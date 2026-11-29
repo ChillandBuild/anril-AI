@@ -449,7 +449,19 @@ export interface WrapupBookingTime {
   resource_name: string;
 }
 
+/** What the AI thinks the wrap-up should be. Only ever pre-fills the form; the telecaller's Save is what counts. */
+export interface AiSuggestion {
+  version: number;
+  manual_status: "connected";
+  outcome?: CallResult;
+  temperature?: "hot" | "warm" | "cold";
+  visit?: { wanted: boolean; start_at: string | null; said: string | null };
+  story?: string;
+  topic?: string;
+}
+
 export interface WrapupContext {
+  ai_suggestion?: AiSuggestion | null;
   connect_prefill: CallConnect | null;
   never_connected: boolean;
   failed_before: number;
@@ -647,6 +659,8 @@ export interface CallEvaluation {
   crm_correction?: { from: CallTemperature; to: CallTemperature } | null;
   /** Manager review route only. */
   report?: CallReport;
+  /** The AI's wrap-up suggestion (only ever pre-fills the telecaller's form). */
+  suggestion?: AiSuggestion | null;
 }
 
 export type CallAiStatus = "pending" | "transcribing" | "scoring" | "done" | "failed";
@@ -791,6 +805,8 @@ export interface CallLog {
   leads?: { phone: string | null; name: string | null } | null;
   callers?: { name: string | null } | null;
   caller_id?: string | null;
+  /** Call Review only: a manager already sent this call's coach tip to the telecaller's bell. */
+  tip_shared?: boolean;
 }
 
 export interface NoteWithLead {
@@ -1496,6 +1512,7 @@ export interface TelecallingConfig {
   channels?: string[];
   scripts?: Record<string, string>;
   assignment_mode?: "push" | "pull";
+  max_call_attempts?: number;
 }
 
 export interface FunnelAnalytics {
@@ -3304,6 +3321,12 @@ export const api = {
       const res = await apiFetch<{ data: CallLog[] }>(`/api/v1/call-review/leads/${leadId}/calls?${reviewQuery(range)}`);
       return res.data || [];
     },
+    /** Sends the call's coach tip to that telecaller's bell, once per call. */
+    shareTip: (callLogId: string) =>
+      apiFetch<{ shared: boolean; already: boolean; to: string }>(
+        `/api/v1/call-review/calls/${encodeURIComponent(callLogId)}/share-tip`,
+        { method: "POST" },
+      ),
   },
   segments: {
     templates: async () => {

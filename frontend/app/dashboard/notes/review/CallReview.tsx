@@ -689,7 +689,7 @@ function CallDetail({
           <p className="font-label text-[11px] italic text-[#94a3b8]">No recording for this call.</p>
         )}
       </div>
-      {isTelecmi && <CallReport log={call} onSeek={call.recording_url ? seek : undefined} />}
+      {isTelecmi && <CallReport log={call} onSeek={call.recording_url ? seek : undefined} canShareTip />}
       {isTelecmi ? (
         <CallAiDetail log={call} onChanged={onChanged} />
       ) : (

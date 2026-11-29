@@ -1,5 +1,5 @@
 /** The wrap-up form's state and rules, kept pure so they are unit-tested and mirror the server. */
-import type { CallConnect, CallResult, OutcomeReason, PreferredLanguage, WrapupContext, WrapupPayload } from "@/lib/api";
+import type { AiSuggestion, CallConnect, CallResult, OutcomeReason, PreferredLanguage, WrapupContext, WrapupPayload } from "@/lib/api";
 import { resultOption } from "@/lib/call-wrapup";
 
 export interface SaleLine {
@@ -88,6 +88,27 @@ export function applyContext(draft: WrapupDraft, context: WrapupContext): Wrapup
     return { ...draft, nextActionAt: context.retry_suggestions[draft.manualStatus] };
   }
   return draft;
+}
+
+/**
+ * Pre-fill the form from the AI's suggestion so Save is one tap. Never touches a form the
+ * telecaller has already started, and never sets `booking` (a booking messages the customer:
+ * BookVisit offers it, the telecaller's Save creates it). The time is a plain next-step time.
+ */
+export function applySuggestion(draft: WrapupDraft, s: AiSuggestion | null | undefined): WrapupDraft {
+  // "Connected" alone (e.g. the cloud pre-fill) isn't a pick of the telecaller's own.
+  const picked = draft.outcome !== null || (draft.manualStatus !== null && draft.manualStatus !== "connected");
+  if (!s || !s.outcome || picked) return draft;
+  const option = resultOption(s.outcome);
+  const startAt = s.visit?.wanted ? s.visit.start_at : null;
+  return {
+    ...draft,
+    manualStatus: "connected",
+    outcome: s.outcome,
+    nextActionAt: option.time && startAt ? startAt : null,
+    retrySuggested: false,
+    // Notes stay the telecaller's own words (they earn CRM-update credit); the story shows in the blue note only.
+  };
 }
 
 export function amountPaise(rupees: string): number | null {

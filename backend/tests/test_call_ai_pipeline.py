@@ -159,6 +159,7 @@ class NewFlowTests(unittest.IsolatedAsyncioTestCase):
              patch.object(pipe, "transcribe_tracks", AsyncMock(return_value=_tracks())), \
              patch.object(pipe, "sort_call", AsyncMock(return_value=_sort(group))), \
              patch.object(pipe, "mark_call", AsyncMock(return_value=marking)) as mark, \
+             patch.object(pipe, "suggest_wrapup", AsyncMock(return_value=None)), \
              patch.object(pipe, "raise_alert") as alert, \
              patch("app.services.knowledge_service.get_knowledge_context", AsyncMock(return_value="")):
             await pipe._process(db, row, None)
@@ -185,6 +186,7 @@ class NewFlowTests(unittest.IsolatedAsyncioTestCase):
              patch.object(pipe, "transcribe_tracks", AsyncMock(return_value=_tracks())), \
              patch.object(pipe, "sort_call", AsyncMock(return_value=_sort("real_conversation"))) as sort_mock, \
              patch.object(pipe, "mark_call", AsyncMock(return_value=marking)) as mark_mock, \
+             patch.object(pipe, "suggest_wrapup", AsyncMock(return_value=None)), \
              patch.object(pipe, "raise_alert"), \
              patch("app.services.knowledge_service.get_knowledge_context", kb_mock):
             await pipe._process(MagicMock(), {"id": "c", "tenant_id": "t", "duration_seconds": 90, "lead_id": None}, None)
@@ -387,6 +389,7 @@ class ReportPersistenceTests(unittest.IsolatedAsyncioTestCase):
              patch.object(pipe, "transcribe_tracks", AsyncMock(return_value=tracks)), \
              patch.object(pipe, "sort_call", AsyncMock(return_value=_sort(group))), \
              patch.object(pipe, "mark_call", AsyncMock(return_value=marking)), \
+             patch.object(pipe, "suggest_wrapup", AsyncMock(return_value=None)), \
              patch.object(pipe, "raise_alert"), \
              patch("app.services.knowledge_service.get_knowledge_context", AsyncMock(return_value="")):
             await pipe._process(db, {"id": "c", "tenant_id": "t", "duration_seconds": 90, "lead_id": None}, None)

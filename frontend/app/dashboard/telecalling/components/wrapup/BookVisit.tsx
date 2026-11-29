@@ -1,8 +1,8 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CalendarCheck, X } from "lucide-react";
-import { api, type WrapupBookingOptions, type WrapupBookingTime } from "@/lib/api";
-import { formatIstWhen } from "@/lib/call-wrapup";
+import { api, type AiSuggestion, type WrapupBookingOptions, type WrapupBookingTime } from "@/lib/api";
+import { formatIstWhen, toIstInputs } from "@/lib/call-wrapup";
 import { setBooking, type WrapupDraft } from "../../lib/wrapup-draft";
 
 const CHIP = "px-3 py-1.5 rounded-full border font-label text-[11px] font-bold transition-all";
@@ -18,8 +18,12 @@ function clock(iso: string): string {
   return new Date(iso).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" });
 }
 
-/** "Interested, next step booked": book the visit now. Shows nothing if the business has no Bookings set up. */
-export default function BookVisit({ draft, onChange }: { draft: WrapupDraft; onChange: (d: WrapupDraft) => void }) {
+/** "Interested, next step booked": book the visit now. Shows nothing if the business has no Bookings set up.
+ * With an AI suggestion that names a time, pre-fills the visit when that time is still free; the booking is
+ * only made when the telecaller saves the wrap-up. */
+export default function BookVisit({ draft, onChange, suggestion }: {
+  draft: WrapupDraft; onChange: (d: WrapupDraft) => void; suggestion?: AiSuggestion | null;
+}) {
   const [options, setOptions] = useState<WrapupBookingOptions | null>(null);
   const [serviceId, setServiceId] = useState<string | null>(null);
   const [days, setDays] = useState<string[]>([]);
@@ -27,12 +31,48 @@ export default function BookVisit({ draft, onChange }: { draft: WrapupDraft; onC
   const [times, setTimes] = useState<WrapupBookingTime[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [asked, setAsked] = useState<string | null>(null);
+  const draftRef = useRef(draft);
+  const onChangeRef = useRef(onChange);
+  const tried = useRef(false);
+  useEffect(() => {
+    draftRef.current = draft;
+    onChangeRef.current = onChange;
+  });
 
   useEffect(() => {
     let live = true;
     api.calls.wrapupBooking().then((o) => live && setOptions(o)).catch(() => live && setOptions({ enabled: false, services: [] }));
     return () => { live = false; };
   }, []);
+
+  const suggestedAt = suggestion?.visit?.wanted ? suggestion.visit.start_at : null;
+  const suggestedTopic = suggestion?.topic ?? null;
+  useEffect(() => {
+    if (!options?.enabled || !suggestedAt || tried.current || draftRef.current.booking) return;
+    tried.current = true;
+    const when = formatIstWhen(new Date(suggestedAt), new Date());
+    const topic = (suggestedTopic ?? "").toLowerCase();
+    const service = (topic && options.services.find((s) => s.name.toLowerCase().includes(topic) || topic.includes(s.name.toLowerCase())))
+      || (options.services.length === 1 ? options.services[0] : null);
+    if (!service) {
+      setAsked(when);
+      return;
+    }
+    let live = true;
+    api.calls.wrapupBookingTimes(service.id, toIstInputs(new Date(suggestedAt)).date)
+      .then((r) => {
+        if (!live) return;
+        const free = r.times.find((t) => new Date(t.start_at).getTime() === new Date(suggestedAt).getTime());
+        if (free && !draftRef.current.booking) {
+          onChangeRef.current(setBooking(draftRef.current, { serviceId: service.id, startAt: free.start_at, label: `${service.name}, ${when} (suggested)` }));
+        } else if (!free) {
+          setAsked(when);
+        }
+      })
+      .catch(() => live && setAsked(when));
+    return () => { live = false; };
+  }, [options, suggestedAt, suggestedTopic]);
 
   function pickService(id: string) {
     setServiceId(id);
@@ -77,6 +117,7 @@ export default function BookVisit({ draft, onChange }: { draft: WrapupDraft; onC
   return (
     <section className="space-y-2 rounded-2xl border border-[#e2e8f0] bg-[#f8fafc] p-3">
       <p className="font-label text-[10px] font-extrabold uppercase tracking-wider text-[#94a3b8]">Book the visit now (optional)</p>
+      {asked && <p className="font-label text-[11px] font-bold text-primary">Customer asked for {asked} — pick a time.</p>}
       <div className="flex flex-wrap gap-1.5">
         {options.services.map((s) => (
           <button key={s.id} type="button" onClick={() => pickService(s.id)} className={`${CHIP} ${serviceId === s.id ? ON : OFF}`}>{s.name}</button>

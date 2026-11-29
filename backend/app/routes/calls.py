@@ -1788,7 +1788,7 @@ async def get_wrapup_context(
     row = None
     if call_log_id:
         rows = (
-            db.table("call_logs").select("id,provider,status,duration_seconds,lead_id")
+            db.table("call_logs").select("id,provider,status,duration_seconds,lead_id,manual_status,evaluation")
             .eq("id", str(call_log_id)).eq("tenant_id", tenant_id).limit(1).execute()
         ).data or []
         if not rows:

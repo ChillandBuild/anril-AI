@@ -32,9 +32,16 @@ const KNOWN = [
   "intake_trigger_failed", "system_error", "handover_new", "deal_double_payment", "intake_double_payment",
   "intake_paid", "intake_bridge_auth_failed", "intake_astro_push_failed", "intake_reply_undelivered", "lead_hot",
   "booking_new", "booking_cancelled", "booking_call_now", "hot_lead_waiting", "refund_done", "stock_low", "course_seat_free",
+  "call_tip",
 ];
 
 describe("alertKindFor", () => {
+  it("files a shared call tip under Calls and opens the customer it was about", () => {
+    expect(alertKindFor("call_tip").category).toBe("calls");
+    expect(alertHref(mk("call_tip", { url: "/dashboard/telecalling?lead_id=abc" }))).toBe("/dashboard/telecalling?lead_id=abc");
+    expect(alertHref(mk("call_tip"))).toBe("/dashboard/telecalling");
+  });
+
   it("knows every type in use (none fall to the unknown bucket by accident)", () => {
     for (const t of KNOWN) {
       const k = alertKindFor(t);

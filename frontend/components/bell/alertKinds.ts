@@ -81,6 +81,8 @@ const KINDS: Record<string, AlertKind> = {
   leads_waiting: { category: "calls", icon: "phone", module: "Calling", action: fixed("Open", TELECALLING) },
   sim_call_handoff: { category: "calls", icon: "phone", module: "Calling", action: { label: "Open", href: () => null } },
   call_alerts_summary: { category: "calls", icon: "phone", module: "Calling", action: fixed("Open", NEEDS_ATTENTION) },
+  // A manager shared a Call Report tip; the stored link opens that customer on the telecaller's calling page.
+  call_tip: { category: "calls", icon: "info", module: "Calling", action: fixed("Open", TELECALLING) },
 
   deal_double_payment: { category: "money", icon: "money", module: "Orders", action: fixed("See", "/dashboard/deals") },
   intake_double_payment: { category: "money", icon: "money", module: "Paid forms", action: fixed("See", "/dashboard/intake") },

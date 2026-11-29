@@ -11,24 +11,45 @@ import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import OutcomeBreakdown from "@/app/dashboard/telecalling/components/sections/OutcomeBreakdown";
 import CallsPerHour from "@/app/dashboard/telecalling/components/sections/CallsPerHour";
 import {
-  RESULTS_PERIODS, canDownloadCalls, canSeeCallCharts, getResults, periodDates, pickedUpText, showsMoney, sortResults, talkText,
-  type ResultsPeriod, type ResultsResponse, type ResultsRow, type ResultsSortKey,
+  RESULTS_PERIODS, canDownloadCalls, canSeeCallCharts, getResults, periodDates, showsMoney, sortResults, talkText,
+  type ResultsPeriod, type ResultsResponse, type ResultsSortKey,
 } from "@/lib/callIqApi";
 import { MobileRecordCard, MobileRecordHeader } from "@/components/MobileRecord";
 import { Card, ErrorBox, PeriodPicker, Stat } from "./CallIqShell";
+import { callbacksValue, changeLabel, connectPct, inShort } from "./resultsLogic";
 import { useCallIqData } from "./useCallIqData";
 
-function Totals({ row, money }: { row: ResultsRow; money: boolean }) {
+/** The green one-sentence summary. Nothing is shown when there is nothing to say. */
+function InShort({ data, money }: { data: ResultsResponse; money: boolean }) {
+  const text = inShort(data.totals, data.callers, money, data.callbacks);
+  if (!text) return null;
+  return (
+    <section className="min-w-0 rounded-card bg-emerald-50 p-4 ring-1 ring-emerald-200">
+      <p className="font-label text-xs font-bold uppercase tracking-wide text-emerald-800">In short</p>
+      <p className="mt-1 font-label text-sm text-emerald-950">{text}</p>
+    </section>
+  );
+}
+
+function Totals({ data, period, money }: { data: ResultsResponse; period: ResultsPeriod; money: boolean }) {
+  const row = data.totals;
+  const prev = data.previous;
+  const pct = connectPct(row);
+  const interested = row.interested ?? 0;
+  const visits = row.visits ?? 0;
+  const late = data.callbacks;
   return (
     <Card className="bg-primary/5">
       <h2 className="font-display text-base font-bold text-primary">Everyone together</h2>
-      <div className={money ? "mt-3 grid grid-cols-2 gap-3 sm:grid-cols-6" : "mt-3 grid grid-cols-2 gap-3 sm:grid-cols-5"}>
-        <Stat label="Calls" value={row.calls} />
-        <Stat label="Picked up" value={row.connected} hint={pickedUpText(row)} />
-        <Stat label="Time on calls" value={talkText(row.talk_seconds)} />
-        <Stat label="Visits booked" value={row.visits ?? 0} hint="Booked by phone" />
-        <Stat label="Orders" value={row.orders} />
-        {money ? <Stat label="Money" value={formatRupees(row.revenue_paise ?? 0)} hint="Sales before GST" /> : null}
+      <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <Stat label="Calls" value={row.calls} hint={prev ? changeLabel(row.calls, prev.calls, period) : undefined} />
+        <Stat label="Connected" value={pct === null ? row.connected : `${row.connected} · ${pct}%`} />
+        <Stat label="Interested" value={interested} hint={prev ? changeLabel(interested, prev.interested, period) : undefined} />
+        <Stat label="Visits booked" value={visits} hint={prev ? changeLabel(visits, prev.visits, period) : "Booked by phone"} />
+        <Stat label="Paid" value={money ? `${row.orders} · ${formatRupees(row.revenue_paise ?? 0)}` : row.orders} hint="Orders sold" />
+        {late !== undefined ? (
+          <Stat label="Callbacks late" value={callbacksValue(late)} hint={late?.total ? "Scheduled calls" : undefined} />
+        ) : null}
       </div>
     </Card>
   );
@@ -37,7 +58,9 @@ function Totals({ row, money }: { row: ResultsRow; money: boolean }) {
 const COLUMNS: { key: ResultsSortKey; label: string; money?: boolean }[] = [
   { key: "name", label: "Telecaller" },
   { key: "calls", label: "Calls" },
-  { key: "connected", label: "Picked up" },
+  { key: "connected", label: "Connected" },
+  { key: "connect_pct", label: "Connected %" },
+  { key: "interested", label: "Interested" },
   { key: "talk_seconds", label: "Time on calls" },
   { key: "visits", label: "Visits" },
   { key: "orders", label: "Orders" },
@@ -63,7 +86,7 @@ function PeopleTable({ data, money }: { data: ResultsResponse; money: boolean })
       <h2 className="font-display text-base font-bold text-primary">Each telecaller</h2>
       <p className="mt-1 font-label text-xs text-ink-secondary">Tap a column name to sort by it.</p>
       <div className="mt-3 hidden overflow-x-auto md:block">
-        <table className="w-full min-w-[560px] border-collapse text-left font-label text-sm">
+        <table className="w-full min-w-[680px] border-collapse text-left font-label text-sm">
           <thead>
             <tr className="border-b border-[#c4c7c7]/40">
               {columns.map((c) => (
@@ -86,10 +109,9 @@ function PeopleTable({ data, money }: { data: ResultsResponse; money: boolean })
               <tr key={p.caller_id} className="border-b border-[#c4c7c7]/20 last:border-0">
                 <td className="py-2.5 pr-3 font-bold text-primary">{p.name}</td>
                 <td className="py-2.5 pr-3">{p.calls}</td>
-                <td className="py-2.5 pr-3">
-                  {p.connected}
-                  <span className="block text-xs text-ink-secondary">{p.calls ? `${Math.round((p.connected / p.calls) * 100)}%` : "No calls"}</span>
-                </td>
+                <td className="py-2.5 pr-3">{p.connected}</td>
+                <td className="py-2.5 pr-3">{connectPct(p) === null ? "No calls" : `${connectPct(p)}%`}</td>
+                <td className="py-2.5 pr-3">{p.interested ?? 0}</td>
                 <td className="py-2.5 pr-3">{talkText(p.talk_seconds)}</td>
                 <td className="py-2.5 pr-3">{p.visits ?? 0}</td>
                 <td className="py-2.5 pr-3">{p.orders}</td>
@@ -130,7 +152,8 @@ function PeopleTable({ data, money }: { data: ResultsResponse; money: boolean })
               <MobileRecordHeader title={p.name} />
               <div className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-1 font-label text-[13px] text-on-surface">
                 <span>Calls {p.calls}</span>
-                <span>Picked up {p.connected}{p.calls ? ` (${Math.round((p.connected / p.calls) * 100)}%)` : ""}</span>
+                <span>Connected {p.connected}{connectPct(p) !== null ? ` (${connectPct(p)}%)` : ""}</span>
+                <span>Interested {p.interested ?? 0}</span>
                 <span>Orders {p.orders}</span>
                 {money ? <span>Money {formatRupees(p.revenue_paise ?? 0)}</span> : null}
                 <span>Time {talkText(p.talk_seconds)}</span>
@@ -207,11 +230,12 @@ export function ResultsBoard() {
           <Card><p className="font-label text-sm text-ink-secondary">No telecallers to show yet.</p></Card>
         ) : (
           <div className="space-y-3">
-            <Totals row={data.totals} money={money} />
+            <InShort data={data} money={money} />
+            <Totals data={data} period={period} money={money} />
             <PeopleTable data={data} money={money} />
             {charts ? <CallCharts period={period} /> : null}
             <p className="font-label text-xs text-ink-secondary">
-              An order counts for the person who sold it, on the day it was paid. Picked up means the telecaller marked the call as connected. A visit counts for the person who booked it, on the day they booked it. Time on calls adds up each call&apos;s recorded length.
+              Paid = orders marked sold by this person in Orders, counted on the day they were paid. Connected means the telecaller marked the call as connected. A visit counts for the person who booked it, on the day they booked it. Time on calls adds up each call&apos;s recorded length.
             </p>
           </div>
         )

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Check, PhoneCall, PhoneMissed, PhoneOff, Power, RefreshCw } from "lucide-react";
+import { Check, PhoneCall, PhoneMissed, PhoneOff, Power, RefreshCw, Sparkles } from "lucide-react";
 import type { CallConnect, CatalogItem, WrapupContext } from "@/lib/api";
 import {
   CONNECT_OPTIONS, DISQUALIFIED_REASONS, LANGUAGE_OPTIONS, NOT_INTERESTED_REASONS, RESULT_OPTIONS, TONE_CHIP, resultOption,
@@ -94,6 +94,21 @@ export default function WrapupModal({
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5 sm:px-7">
+          {context?.ai_suggestion?.outcome && (
+            <section className="rounded-2xl border border-sky-200 bg-sky-50/70 p-3">
+              <p className="flex items-center gap-1.5 font-label text-xs font-bold text-sky-800">
+                <Sparkles size={13} className="shrink-0" />
+                <span className="min-w-0">
+                  Anril filled this in from the call. Check it and tap Save.
+                  {draft.booking && context.ai_suggestion.visit?.start_at ? " Saving books the visit and tells the customer." : ""}
+                </span>
+              </p>
+              {context.ai_suggestion.story && (
+                <p className="mt-1 min-w-0 break-words font-body text-[11px] text-sky-900/80">{context.ai_suggestion.story}</p>
+              )}
+            </section>
+          )}
+
           {simTiming && (
             <section className="rounded-2xl border border-primary-muted bg-primary-light/40 p-4">
               <div className="flex items-center justify-between gap-3">
@@ -198,7 +213,7 @@ export default function WrapupModal({
             </section>
           )}
 
-          {draft.outcome === "interested_booked" && <BookVisit draft={draft} onChange={onChange} />}
+          {draft.outcome === "interested_booked" && <BookVisit draft={draft} onChange={onChange} suggestion={context?.ai_suggestion} />}
 
           {option?.time && !draft.booking && (
             <section>

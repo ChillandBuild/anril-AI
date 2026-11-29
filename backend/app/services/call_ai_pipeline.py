@@ -23,6 +23,7 @@ from app.services.call_metrics import dead_air, longest_monologue
 from app.services.call_metrics import talk_share as compute_talk_share
 from app.services.call_scorer import finalize_call_score
 from app.services.call_sorting import sort_call
+from app.services.call_suggestion import suggest_wrapup
 from app.services.call_tracks import count_interruptions, per_5_min
 from app.services.call_transcribe import transcribe_tracks, tracks_look_swapped
 from app.services.scoring_rules import MIN_SCORED_SECONDS, RULES_VERSION, WRAPUP_CUTOFF_HOURS
@@ -250,6 +251,9 @@ async def _process(db, row: dict, appid_override: str | None) -> None:
             "checks": marking.checks, "top_improve": top_improve(marking.checks), "tips": marking.tips,
             "wrong_info": marking.wrong_info, "unverified_claims": marking.unverified_claims,
         })
+        suggestion = await suggest_wrapup(tracks.lines, tenant_id=tenant_id, now=datetime.now(timezone.utc))
+        if suggestion:
+            evaluation["suggestion"] = suggestion
         report = {**marking.report, **report}
         rude_quote = rude_quote or marking.rude_quote
         for item in marking.wrong_info:

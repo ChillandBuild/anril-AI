@@ -84,7 +84,8 @@ def test_live_states_counts_and_breaks():
     assert people["Bala"]["state"] == "on_break" and people["Bala"]["break_minutes_today"] == 30
     assert people["Chitra"]["state"] == "off"
     assert people["Dev"]["state"] == "idle" and people["Dev"]["calls_today"] == 0  # yesterday's call is not today's
-    assert set(people["Anitha"]) == {"caller_id", "name", "state", "since", "calls_today", "break_minutes_today"}
+    assert set(people["Anitha"]) == {"caller_id", "name", "state", "since", "calls_today", "break_minutes_today",
+                                     "connected", "talk_seconds", "provider", "on_call_lead", "open_leads"}
     assert out["as_of"] == NOW.isoformat()
     assert c  # silence unused
 
@@ -248,16 +249,16 @@ def test_results_today_calls_to_orders_to_money_with_totals():
     a, b = seed_results(db)
     out = svc.results(db, ctx(role="owner"), "today", NOW)
     rows = {r["name"]: r for r in out["callers"]}
-    assert rows["Anitha"] == {"caller_id": a, "name": "Anitha", "calls": 4, "connected": 3, "talk_seconds": 150, "visits": 2, "orders": 2, "revenue_paise": 150000}
-    assert rows["Bala"] == {"caller_id": b, "name": "Bala", "calls": 1, "connected": 1, "talk_seconds": 30, "visits": 0, "orders": 0, "revenue_paise": 0}
-    assert out["totals"] == {"calls": 5, "connected": 4, "talk_seconds": 180, "visits": 2, "orders": 2, "revenue_paise": 150000}
+    assert rows["Anitha"] == {"caller_id": a, "name": "Anitha", "calls": 4, "connected": 3, "interested": 0, "talk_seconds": 150, "visits": 2, "orders": 2, "revenue_paise": 150000}
+    assert rows["Bala"] == {"caller_id": b, "name": "Bala", "calls": 1, "connected": 1, "interested": 0, "talk_seconds": 30, "visits": 0, "orders": 0, "revenue_paise": 0}
+    assert out["totals"] == {"calls": 5, "connected": 4, "interested": 0, "talk_seconds": 180, "visits": 2, "orders": 2, "revenue_paise": 150000}
 
 
 def test_results_7d_adds_the_earlier_days():
     db = FakeSupabase()
     seed_results(db)
     out = svc.results(db, ctx(role="owner"), "7d", NOW)
-    assert out["totals"] == {"calls": 6, "connected": 5, "talk_seconds": 225, "visits": 3, "orders": 3, "revenue_paise": 220000}
+    assert out["totals"] == {"calls": 6, "connected": 5, "interested": 0, "talk_seconds": 225, "visits": 3, "orders": 3, "revenue_paise": 220000}
 
 
 def test_results_money_is_left_out_without_deals_view():
@@ -271,7 +272,7 @@ def test_results_money_is_left_out_without_deals_view():
 
 def test_results_with_nobody_to_show_is_empty_not_an_error():
     out = svc.results(FakeSupabase(), ctx(role="owner"), "today", NOW)
-    assert out["callers"] == [] and out["totals"] == {"calls": 0, "connected": 0, "talk_seconds": 0, "visits": 0, "orders": 0, "revenue_paise": 0}
+    assert out["callers"] == [] and out["totals"] == {"calls": 0, "connected": 0, "interested": 0, "talk_seconds": 0, "visits": 0, "orders": 0, "revenue_paise": 0}
 
 
 # ── Routes ───────────────────────────────────────────────────────────────────

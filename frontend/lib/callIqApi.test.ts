@@ -164,6 +164,7 @@ describe("results table", () => {
     expect(periodDates("today", "2026-11-23")).toEqual({ from: "2026-11-23", to: "2026-11-23" });
     expect(periodDates("7d", "2026-11-23")).toEqual({ from: "2026-11-17", to: "2026-11-23" });
     expect(periodDates("30d", "2026-03-01")).toEqual({ from: "2026-01-31", to: "2026-03-01" });
+    expect(periodDates("month", "2026-11-23")).toEqual({ from: "2026-11-01", to: "2026-11-23" });
   });
 
   it("shows charts to the owner, Reports access or a Team leader; the download needs Reports and lead download", () => {

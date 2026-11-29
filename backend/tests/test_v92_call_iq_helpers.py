@@ -132,4 +132,4 @@ def test_live_waiting_hot_leads_not_called_today():
 
 def test_live_lists_empty_when_nobody_visible():
     out = svc.live(FakeSupabase(), _ctx("caller", None, ["telecalling.view"]), NOW)
-    assert out["callbacks_due"] == [] and out["waiting"] == {"total": 0, "rows": []}
+    assert out["callbacks_due"] == [] and out["waiting"] == {"total": 0, "rows": [], "oldest_wait_minutes": None}

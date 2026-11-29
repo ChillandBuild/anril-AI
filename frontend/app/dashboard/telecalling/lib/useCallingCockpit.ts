@@ -7,7 +7,7 @@ import { useActiveCall } from "../../contexts/ActiveCallContext";
 import { fetchNotes, fetchTodayCallbacks, saveNote, createCallback } from "./notes-api";
 import { isMobileDialSurface, openNativeDialer } from "./sim-dialer";
 import { formatIstWhen, fromIstInputs, toIstInputs } from "@/lib/call-wrapup";
-import { applyContext, draftError, draftToPayload, emptyDraft, type WrapupDraft } from "./wrapup-draft";
+import { applyContext, applySuggestion, draftError, draftToPayload, emptyDraft, type WrapupDraft } from "./wrapup-draft";
 import type { LeadDetailPanelProps } from "../components/LeadDetailPanel";
 
 interface UseCallingCockpitArgs {
@@ -342,7 +342,8 @@ export function useCallingCockpit({ callerId, blockingWrapups, refreshQueue }: U
       .then((ctx) => {
         if (cancelled) return;
         setWrapupContext(ctx);
-        setWrapupDraft((draft) => applyContext(draft, ctx));
+        // Suggestion first: it only fills an untouched form, then the context's checks still apply.
+        setWrapupDraft((draft) => applyContext(applySuggestion(draft, ctx.ai_suggestion), ctx));
       })
       .catch(() => {
         if (!cancelled) setWrapupContext(null);

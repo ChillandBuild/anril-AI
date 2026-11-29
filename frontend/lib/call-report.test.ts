@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { CallLog, CallReport } from "./api";
 import {
   directionLabel, directionTone, formatSeconds, handlingLabel, handlingTone, hasReportContent, hasSegments, hasVerdict,
-  segmentsDuration,
+  inShortOf, segmentsDuration,
   moodLabel, moodTone, speechBars, temperatureLabel, temperatureTone, temperatureOf,
 } from "./call-report";
 
@@ -168,5 +168,54 @@ describe("segmentsDuration", () => {
     expect(segmentsDuration(null)).toBe(0);
     expect(segmentsDuration({ telecaller: [], customer: [] })).toBe(0);
     expect(segmentsDuration({ telecaller: [[0, Number.NaN]] as unknown as [number, number][] })).toBe(0);
+  });
+});
+
+describe("inShortOf", () => {
+  const suggestion = {
+    version: 1, manual_status: "connected" as const, outcome: "interested_booked" as const, temperature: "hot" as const,
+    visit: { wanted: true, start_at: null, said: "Saturday morning" }, story: "Wants the weekend batch, will visit Saturday.",
+    topic: "Loan",
+  };
+
+  it("uses the AI story and its chips on a call nobody wrapped up yet", () => {
+    const s = inShortOf(log({ manual_status: null, evaluation: { evaluation_version: 4, suggestion } }));
+    expect(s?.story).toBe("Wants the weekend batch, will visit Saturday.");
+    expect(s?.chips.map((c) => c.label)).toEqual(["Hot", "Visit asked", "Loan"]);
+    expect(s?.note).toBe("Anril's reading of this call. Not wrapped up yet.");
+  });
+
+  it("points to the wrap-up once the call is wrapped up, and prefers the saved temperature", () => {
+    const s = inShortOf(log({ manual_status: "connected", ai_call_status: "cold", evaluation: { evaluation_version: 4, suggestion } }));
+    expect(s?.chips[0]).toEqual({ label: "Cold", tone: "cold" });
+    expect(s?.note).toBe("Anril's reading of this call. The telecaller's saved result is in the wrap-up.");
+  });
+
+  it("falls back to the AI summary when there is no suggestion on an open call", () => {
+    const s = inShortOf(log({ manual_status: null, ai_summary: { brief: "Asked about fees.\nSecond line." }, evaluation: { evaluation_version: 4 } }));
+    expect(s?.story).toBe("Asked about fees.");
+    expect(s?.chips).toEqual([]);
+    expect(s?.note).toBe("Anril's reading of this call. Not wrapped up yet.");
+  });
+
+  it("names the mood most of the call was in; a tie goes to the later mood", () => {
+    const mood = (m: "positive" | "neutral" | "negative", start: number) => ({ ...moment, start, mood: m });
+    const many = inShortOf(log({ evaluation: { evaluation_version: 4, report: { mood: [mood("negative", 1), mood("positive", 2), mood("positive", 3)] } } }));
+    expect(many?.chips).toEqual([{ label: "Happy", tone: "won" }]);
+    const tie = inShortOf(log({ evaluation: { evaluation_version: 4, report: { mood: [mood("positive", 5), mood("negative", 9)] } } }));
+    expect(tie?.chips).toEqual([{ label: "Unhappy", tone: "missed" }]);
+  });
+
+  it("never claims a visit the suggestion does not have", () => {
+    const base = { version: 1, manual_status: "connected" as const, story: "Asked about fees." };
+    for (const visit of [undefined, { wanted: false, start_at: null, said: null }]) {
+      const s = inShortOf(log({ evaluation: { evaluation_version: 4, suggestion: { ...base, visit } } }));
+      expect(s?.chips.map((c) => c.label)).not.toContain("Visit asked");
+    }
+  });
+
+  it("is null when there is nothing to say", () => {
+    expect(inShortOf(log({ evaluation: { evaluation_version: 4 } }))).toBeNull();
+    expect(inShortOf(log({}))).toBeNull();
   });
 });

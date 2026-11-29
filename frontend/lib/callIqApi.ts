@@ -17,6 +17,15 @@ export interface LivePerson {
   since: string | null;
   calls_today: number;
   break_minutes_today: number;
+  /** Today's calls this person marked Connected. */
+  connected?: number;
+  talk_seconds?: number;
+  /** How their latest call today went out: cloud (telecmi) or own SIM (sim_basic). Null with no call today. */
+  provider?: "telecmi" | "sim_basic" | null;
+  /** The lead on the call right now: name only, never the number. */
+  on_call_lead?: { lead_id: string; name: string | null } | null;
+  /** Leads still being worked that this person holds. */
+  open_leads?: number;
 }
 
 /** A scheduled call due from 30 minutes ago to 15 minutes from now, not done yet. */
@@ -30,6 +39,8 @@ export interface LiveCallback {
   caller_name: string | null;
   due_at: string;
   why: string | null;
+  /** The time has already passed. */
+  late?: boolean;
 }
 
 /** A Hot lead nobody has called yet today. */
@@ -41,11 +52,104 @@ export interface LiveWaitingLead {
   caller_name: string | null;
 }
 
+/** "Connected" is safe above this share of today's calls (the server's CONNECT_SAFE_PCT). */
+export const CONNECT_SAFE_PCT = 40;
+
+export interface LiveStats {
+  calls_today: number;
+  calls_yesterday: number;
+  connected: number;
+  connected_pct: number;
+  interested: number;
+  visits_today: number;
+  callbacks_due: number;
+  callbacks_late: number;
+  hot_waiting: number;
+  oldest_wait_minutes: number | null;
+}
+
+/** Someone not logged in today while open leads wait with them. */
+export interface LiveIdlePerson {
+  caller_id: string;
+  name: string;
+  open_leads: number;
+  /** When their status last changed (left out by an older server). */
+  since?: string | null;
+}
+
 export interface LiveResponse {
   callers: LivePerson[];
   as_of?: string;
   callbacks_due?: LiveCallback[];
-  waiting?: { total: number; rows: LiveWaitingLead[] };
+  waiting?: { total: number; rows: LiveWaitingLead[]; oldest_wait_minutes?: number | null };
+  stats?: LiveStats;
+  idle_with_leads?: LiveIdlePerson[];
+}
+
+export interface MoveLeadsResult {
+  moved: number;
+  to: { name: string; count: number }[];
+  /** Nobody could take the leads (the chosen person is on leave, or nobody else is free): nothing moved. */
+  no_one_free: boolean;
+  /** More than 10,000 leads: only the first 10,000 moved. */
+  capped?: boolean;
+  /** Give a list only: leads left where they are because their holder can already take them. */
+  kept?: number;
+}
+
+/** Hand one person's open leads to `to` (a caller id) or share them evenly (null). Needs team.manage. */
+export function moveLeads(fromCallerId: string, toCallerId: string | null): Promise<MoveLeadsResult> {
+  return apiFetch<MoveLeadsResult>("/api/v1/call-iq/move-leads", {
+    method: "POST",
+    body: JSON.stringify({ from_caller_id: fromCallerId, to_caller_id: toCallerId }),
+  });
+}
+
+export function canMoveLeads(role: string | null, permissions: string[]): boolean {
+  return role === "owner" || permissions.includes("team.manage");
+}
+
+// ─── Leads to call ────────────────────────────────────────────────────────────
+
+export interface CallListRow {
+  lead_id: string;
+  name: string | null;
+  /** Masked (98•••••210) for a telecaller when the business hides numbers. */
+  phone: string;
+  caller_id: string | null;
+  caller_name: string | null;
+  /** The language of their latest call that named one, else "Any". */
+  language: string;
+  waiting_since: string | null;
+}
+
+export interface CallList {
+  key: string;
+  label: string;
+  kind: "fills_itself" | "upload";
+  count: number;
+  given_to: { caller_id: string; name: string; count: number }[];
+  /** Leads on the list that nobody holds yet. */
+  unassigned: number;
+  /** The first 20, longest waiting first. */
+  rows: CallListRow[];
+}
+
+export interface LeadsToCallResponse {
+  lists: CallList[];
+  as_of?: string;
+}
+
+export function getLeadLists(): Promise<LeadsToCallResponse> {
+  return apiFetch<LeadsToCallResponse>("/api/v1/call-iq/lists");
+}
+
+/** Give a whole list to `to` (a caller id) or share it evenly (null). Needs team.manage. */
+export function giveList(key: string, toCallerId: string | null): Promise<MoveLeadsResult> {
+  return apiFetch<MoveLeadsResult>(`/api/v1/call-iq/lists/${encodeURIComponent(key)}/give`, {
+    method: "POST",
+    body: JSON.stringify({ to_caller_id: toCallerId }),
+  });
 }
 
 /** "due in 10 min" / "due now" / "20 min late", from the minutes between now and the scheduled time. */
@@ -176,7 +280,7 @@ export function callReviewHref(callLogId: string): string {
 
 // ─── Results ──────────────────────────────────────────────────────────────────
 
-export type ResultsPeriod = "today" | "7d" | "30d";
+export type ResultsPeriod = "today" | "7d" | "30d" | "month";
 
 export interface ResultsRow {
   calls: number;
@@ -185,7 +289,19 @@ export interface ResultsRow {
   talk_seconds?: number;
   /** Visits booked by phone. Left out by an older server. */
   visits?: number;
+  /** Calls whose result was one of the two "interested" ones. Left out by an older server. */
+  interested?: number;
   orders: number;
+  revenue_paise?: number;
+}
+
+/** The same totals for the days before (yesterday, the 7 days before, ... or last month up to the same day). */
+export interface ResultsPrevious {
+  calls: number;
+  connected: number;
+  visits: number;
+  orders: number;
+  interested: number;
   revenue_paise?: number;
 }
 
@@ -195,12 +311,18 @@ export interface ResultsResponse {
   period: ResultsPeriod;
   callers: ResultsPerson[];
   totals: ResultsRow;
+  /** Left out by an older server. */
+  previous?: ResultsPrevious;
+  /** Scheduled calls that fell due in the days, and how many of them were late. null = the lookup failed
+   * (show "Couldn't load", never "None due"); left out by an older server. */
+  callbacks?: { late: number; total: number } | null;
 }
 
 export const RESULTS_PERIODS: { value: ResultsPeriod; label: string }[] = [
   { value: "today", label: "Today" },
   { value: "7d", label: "Last 7 days" },
   { value: "30d", label: "Last 30 days" },
+  { value: "month", label: "This month" },
 ];
 
 export function getResults(period: ResultsPeriod): Promise<ResultsResponse> {
@@ -228,7 +350,7 @@ export function talkText(seconds: number | undefined): string {
   return `${Math.floor(mins / 60)} h ${mins % 60} min`;
 }
 
-export type ResultsSortKey = "name" | "calls" | "connected" | "talk_seconds" | "visits" | "orders" | "revenue_paise";
+export type ResultsSortKey = "name" | "calls" | "connected" | "connect_pct" | "interested" | "talk_seconds" | "visits" | "orders" | "revenue_paise";
 
 /** The per-person rows sorted by one column; ties fall back to the name. Names sort A to Z when going up. */
 export function sortResults(rows: ResultsPerson[], key: ResultsSortKey, dir: "asc" | "desc"): ResultsPerson[] {
@@ -236,13 +358,15 @@ export function sortResults(rows: ResultsPerson[], key: ResultsSortKey, dir: "as
   return [...rows].sort((a, b) => {
     const byName = a.name.localeCompare(b.name);
     if (key === "name") return sign * byName;
-    const diff = (a[key] ?? 0) - (b[key] ?? 0);
+    const value = (r: ResultsPerson) => (key === "connect_pct" ? (r.calls ? r.connected / r.calls : 0) : (r[key as Exclude<ResultsSortKey, "name" | "connect_pct">] ?? 0));
+    const diff = value(a) - value(b);
     return diff !== 0 ? sign * diff : byName;
   });
 }
 
 /** The India-time dates a period covers, as YYYY-MM-DD, the same days the server counts. */
 export function periodDates(period: ResultsPeriod, todayIso: string): { from: string; to: string } {
+  if (period === "month") return { from: `${todayIso.slice(0, 8)}01`, to: todayIso };
   const days = period === "today" ? 1 : period === "7d" ? 7 : 30;
   const d = new Date(`${todayIso}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() - (days - 1));

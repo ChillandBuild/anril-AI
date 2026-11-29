@@ -17,7 +17,7 @@ interface Target {
 }
 
 /** Start a call from a Live row. The server refuses Do Not Call and Said stop customers. */
-function useDial() {
+export function useDial() {
   const { setActiveCall } = useActiveCall();
   const { callerId } = useAuthRole();
   return async (t: Target) => {
@@ -40,7 +40,7 @@ function useDial() {
   };
 }
 
-function CallButton({ onClick }: { onClick: () => void }) {
+export function CallButton({ onClick }: { onClick: () => void }) {
   return (
     <button type="button" onClick={onClick} className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3 font-label text-sm font-bold text-white hover:bg-primary-dark">
       <Phone size={14} aria-hidden /> Call
@@ -48,15 +48,24 @@ function CallButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-function Row({ title, sub, action }: { title: string; sub: string; action: React.ReactNode }) {
+function Row({ title, sub, action, badge }: { title: string; sub: string; action: React.ReactNode; badge?: React.ReactNode }) {
   return (
     <li className="flex items-center justify-between gap-3 py-2">
       <div className="min-w-0">
-        <p className="truncate font-label text-sm font-bold text-primary">{title}</p>
+        <div className="flex min-w-0 items-center gap-2">
+          <p className="min-w-0 truncate font-label text-sm font-bold text-primary">{title}</p>
+          {badge}
+        </div>
         <p className="truncate font-label text-xs text-ink-secondary">{sub}</p>
       </div>
       {action}
     </li>
+  );
+}
+
+function LateChip() {
+  return (
+    <span className="shrink-0 rounded-full bg-red-50 px-2 py-0.5 font-label text-[11px] font-bold text-red-700 ring-1 ring-red-200">Late</span>
   );
 }
 
@@ -74,6 +83,7 @@ export function CallbacksDue({ rows, now }: { rows: LiveCallback[]; now: Date })
               key={r.job_id}
               title={`${r.name || "Unnamed"} · ${r.phone}`}
               sub={[dueText(r.due_at, now), r.caller_name, r.why].filter(Boolean).join(" · ")}
+              badge={r.late ? <LateChip /> : undefined}
               action={<CallButton onClick={() => dial({ leadId: r.lead_id, name: r.name, phone: r.phone, callbackJobId: r.job_id })} />}
             />
           ))}

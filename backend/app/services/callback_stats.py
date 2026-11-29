@@ -42,16 +42,17 @@ def on_time_counts(jobs: list[dict], calls: list[dict]) -> tuple[int, int]:
     return kept, due
 
 
-def kept_on_time(db, tenant_id: str, scope: set[str] | None, now: datetime | None = None) -> dict:
-    """{kept, due, percent, days}. scope: the caller ids a Team leader may see (None = everyone).
-    percent is None until at least one scheduled call has fallen due in the window."""
+def callbacks_in(db, tenant_id: str, scope: set[str] | None, start_iso: str, end_iso: str,
+                 now: datetime | None = None) -> dict:
+    """Scheduled calls that fell due between start_iso and end_iso: {kept, due, late, total}.
+    late = due - kept (not kept on time); total = due. The end is cut back to 15 minutes ago so a call
+    whose window is still open is never counted as missed. scope: caller ids a Team leader may see (None = all)."""
     now = now or datetime.now(timezone.utc)
-    since = (now - timedelta(days=DAYS)).isoformat()
-    until = (now - WINDOW).isoformat()
+    until = min(_parse(end_iso) or now, now - WINDOW).isoformat()
     jobs = paged(lambda: (
         db.table("follow_up_jobs").select("id,lead_id,scheduled_for,status").eq("tenant_id", tenant_id)
         .eq("cadence", "callback").in_("status", ["sent", "pending"])
-        .gte("scheduled_for", since).lte("scheduled_for", until)
+        .gte("scheduled_for", start_iso).lte("scheduled_for", until)
     ))
     if scope is not None:
         if not scope:
@@ -70,4 +71,13 @@ def kept_on_time(db, tenant_id: str, scope: set[str] | None, now: datetime | Non
             .in_("follow_up_job_id", part).execute().data or []
         )
     kept, due = on_time_counts(jobs, calls)
+    return {"kept": kept, "due": due, "late": due - kept, "total": due}
+
+
+def kept_on_time(db, tenant_id: str, scope: set[str] | None, now: datetime | None = None) -> dict:
+    """{kept, due, percent, days} for the last DAYS days. scope: the caller ids a Team leader may see (None = everyone).
+    percent is None until at least one scheduled call has fallen due in the window."""
+    now = now or datetime.now(timezone.utc)
+    got = callbacks_in(db, tenant_id, scope, (now - timedelta(days=DAYS)).isoformat(), (now - WINDOW).isoformat(), now)
+    kept, due = got["kept"], got["due"]
     return {"kept": kept, "due": due, "percent": round(100 * kept / due) if due else None, "days": DAYS}

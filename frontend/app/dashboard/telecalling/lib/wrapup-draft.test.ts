@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { WrapupContext } from "@/lib/api";
-import { applyContext, draftError, draftToPayload, emptyDraft, selectConnect, selectOutcome, setBooking, type WrapupDraft } from "./wrapup-draft";
+import type { AiSuggestion, WrapupContext } from "@/lib/api";
+import { applyContext, applySuggestion, draftError, draftToPayload, emptyDraft, selectConnect, selectOutcome, setBooking, type WrapupDraft } from "./wrapup-draft";
 
 const NOW = new Date("2026-09-27T08:30:00Z");
 const LATER = "2026-09-27T12:30:00.000Z";
@@ -152,5 +152,41 @@ describe("visit booking on Interested, next step booked", () => {
     expect(d.booking).toBeNull();
     expect(d.nextActionAt).toBeNull();
     expect(selectConnect(setBooking(connected("interested_booked"), VISIT), "busy", CTX).booking).toBeNull();
+  });
+});
+
+const SUG: AiSuggestion = {
+  version: 1, manual_status: "connected", outcome: "interested_booked", temperature: "hot",
+  visit: { wanted: true, start_at: "2026-09-29T05:30:00.000Z", said: "Tuesday 11 AM" }, story: "Wants to visit on Tuesday.",
+};
+
+describe("applySuggestion", () => {
+  it("fills result and time on an untouched form, but never notes or a booking", () => {
+    const d = applySuggestion(emptyDraft(), SUG);
+    expect(d).toMatchObject({ manualStatus: "connected", outcome: "interested_booked", nextActionAt: SUG.visit!.start_at, notes: "", retrySuggested: false });
+    expect(d.booking).toBeNull();
+  });
+
+  it("keeps a telecaller's own pick", () => {
+    const mine = selectOutcome(selectConnect(emptyDraft(), "connected", null), "not_interested");
+    expect(applySuggestion(mine, SUG)).toBe(mine);
+    const busy = selectConnect(emptyDraft(), "busy", CTX);
+    expect(applySuggestion(busy, SUG)).toBe(busy);
+  });
+
+  it("ignores null and a suggestion without a result", () => {
+    const d = emptyDraft();
+    expect(applySuggestion(d, null)).toBe(d);
+    expect(applySuggestion(d, undefined)).toBe(d);
+    expect(applySuggestion(d, { ...SUG, outcome: undefined })).toBe(d);
+  });
+
+  it("fills over a bare cloud Connected pre-fill", () => {
+    const bare = selectConnect(emptyDraft(), "connected", null);
+    expect(applySuggestion(bare, SUG).outcome).toBe("interested_booked");
+  });
+
+  it("drops the time for a result that has no time", () => {
+    expect(applySuggestion(emptyDraft(), { ...SUG, outcome: "not_interested" }).nextActionAt).toBeNull();
   });
 });
