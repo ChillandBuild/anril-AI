@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronRight, Loader2, Plus, Printer, Search, Sparkles, Upload } from "lucide-react";
+import { ChevronRight, Loader2, PackagePlus, Plus, Printer, Search, Sparkles, Upload } from "lucide-react";
 import { api, CatalogItem, CatalogVariantGroup } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Pagination, usePagedList } from "@/components/ui/Pagination";
@@ -210,6 +210,12 @@ export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolb
             <Link href="/dashboard/catalog/price-list"
               className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-white px-3 text-sm font-semibold text-ink hover:bg-surface-low">
               <Upload size={15} /> Upload price list
+            </Link>
+          )}
+          {canManage && (
+            <Link href="/dashboard/purchases/stock-in" aria-label="Stock in" title="Stock in"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-white px-3 text-sm font-semibold text-ink hover:bg-surface-low max-md:h-8 max-md:w-8 max-md:justify-center max-md:px-0">
+              <PackagePlus size={15} /> <span className="max-md:hidden">Stock in</span>
             </Link>
           )}
           {canManage && (

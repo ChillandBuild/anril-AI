@@ -4,22 +4,34 @@ import { useEffect, useState } from "react";
 import { Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import {
+  fetchBillNumbers,
   fetchBusinessDetails,
   imageProblem,
   removeBrandImage,
+  saveBillNumber,
   saveBusinessDetails,
   uploadBrandImage,
   withDefaults,
   EMPTY_BUSINESS_DETAILS,
+  type BillNumbers,
+  type BillNumberSeries,
   type BrandImageKind,
   type BusinessDetails,
 } from "@/lib/businessDetailsApi";
 import { BUSINESS_DETAILS_GROUPS, BusinessDetailsFields } from "@/components/business-details/BusinessDetailsFields";
 import { InvoicePreview } from "@/components/business-details/InvoicePreview";
-import { businessDetailErrors } from "@/components/business-details/validate";
+import { businessDetailErrors, nextNumberProblem } from "@/components/business-details/validate";
+import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { SaveButton, SaveStatus } from "../SettingsSection";
 import { useSettingsForm } from "../SettingsFormContext";
 import { AiraLoader } from "@/components/AiraLoader";
+
+const SERIES: BillNumberSeries[] = ["bill", "credit_note"];
+type NextDraft = Record<BillNumberSeries, string>;
+
+function draftOf(numbers: BillNumbers): NextDraft {
+  return { bill: String(numbers.bill.next), credit_note: String(numbers.credit_note.next) };
+}
 
 /** The part of the details the form edits: pictures and their links are handled on their own. */
 function typedFields(d: BusinessDetails) {
@@ -30,6 +42,9 @@ function typedFields(d: BusinessDetails) {
 
 export default function AccountSettingsPage() {
   const { canManageSettings } = useSettingsForm();
+  const { role, permissions } = useAuthRole();
+  // Moving a bill number touches the books: settings AND orders manage (the server checks both).
+  const canEditNumbers = canManageSettings && (role === "owner" || permissions.includes("deals.manage"));
 
   const [profile, setProfile] = useState<BusinessDetails>(EMPTY_BUSINESS_DETAILS);
   const [draft, setDraft] = useState<BusinessDetails>(EMPTY_BUSINESS_DETAILS);
@@ -38,6 +53,14 @@ export default function AccountSettingsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
   const [showErrors, setShowErrors] = useState(false);
+  const [numbers, setNumbers] = useState<BillNumbers | null>(null);
+  const [nextDraft, setNextDraft] = useState<NextDraft>({ bill: "", credit_note: "" });
+  const [numberServerErrors, setNumberServerErrors] = useState<Partial<NextDraft>>({});
+
+  function adoptNumbers(data: BillNumbers) {
+    setNumbers(data);
+    setNextDraft(draftOf(data));
+  }
 
   function adopt(data: BusinessDetails, keepDraft = false) {
     setProfile(data);
@@ -54,30 +77,72 @@ export default function AccountSettingsPage() {
       .finally(() => setIsLoading(false));
   }, []);
 
-  const isDirty = JSON.stringify(typedFields(draft)) !== JSON.stringify(typedFields(profile));
-  const errors = businessDetailErrors(draft);
-  const hasErrors = Object.keys(errors).length > 0;
+  useEffect(() => {
+    if (!canEditNumbers) return;
+    // Without it the block just shows the prefixes; nothing else on the page depends on it.
+    fetchBillNumbers().then(adoptNumbers).catch(() => setNumbers(null));
+  }, [canEditNumbers]);
+
+  const changedSeries = numbers ? SERIES.filter((s) => nextDraft[s].trim() !== String(numbers[s].next)) : [];
+  const profileDirty = JSON.stringify(typedFields(draft)) !== JSON.stringify(typedFields(profile));
+  const isDirty = profileDirty || changedSeries.length > 0;
+  const errors = businessDetailErrors(draft, profile);
+  // A number the screen can already tell is wrong blocks Save; the server's own refusal shows until it is retyped.
+  const numberProblems: Partial<NextDraft> = {};
+  for (const s of changedSeries) {
+    const problem = numbers && nextNumberProblem(s, nextDraft[s], numbers[s].next);
+    if (problem) numberProblems[s] = problem;
+  }
+  const numberErrors: Partial<NextDraft> = { ...numberServerErrors, ...(showErrors ? numberProblems : {}) };
+  const hasErrors = Object.keys(errors).length + Object.keys(numberProblems).length > 0;
+  const previewBillNext = numbers ? (numberProblems.bill ? numbers.bill.next : Number(nextDraft.bill.trim())) : undefined;
 
   async function handleSave() {
     if (!canManageSettings) return;
     if (hasErrors) {
       setShowErrors(true);
-      const n = Object.keys(errors).length;
+      const n = Object.keys(errors).length + Object.keys(numberProblems).length;
       toast.error(`${n} field${n === 1 ? " needs" : "s need"} fixing before you can save`);
       requestAnimationFrame(() => document.querySelector("[data-field-error]")?.scrollIntoView({ behavior: "smooth", block: "center" }));
       return;
     }
     setSaveState("saving");
     try {
-      const saved = await saveBusinessDetails(typedFields(draft));
-      adopt(saved);
-      setSaveState("saved");
-      toast.success("Business details saved");
-      setTimeout(() => setSaveState("idle"), 2000);
+      if (profileDirty) adopt(await saveBusinessDetails(typedFields(draft)));
     } catch (err) {
       setSaveState("idle");
       toast.error(err instanceof Error ? err.message : "Failed to save business details");
+      return;
     }
+    // Each changed number goes on its own. A refused one keeps what was typed and shows why under its box.
+    const refused: Partial<NextDraft> = {};
+    let latest: BillNumbers | null = null;
+    for (const s of changedSeries) {
+      try {
+        latest = await saveBillNumber(s, Number(nextDraft[s].trim()));
+      } catch (err) {
+        refused[s] = err instanceof Error ? err.message : "Couldn't change this number";
+      }
+    }
+    if (changedSeries.length) {
+      const fresh = latest ?? (await fetchBillNumbers().catch(() => null));
+      if (fresh) {
+        setNumbers(fresh);
+        setNextDraft((prev) => ({
+          bill: refused.bill ? prev.bill : String(fresh.bill.next),
+          credit_note: refused.credit_note ? prev.credit_note : String(fresh.credit_note.next),
+        }));
+      }
+    }
+    setNumberServerErrors(refused);
+    if (Object.keys(refused).length) {
+      setSaveState("idle");
+      toast.error(profileDirty ? "Details saved, but a number wasn't changed" : "That number wasn't changed");
+      return;
+    }
+    setSaveState("saved");
+    toast.success("Business details saved");
+    setTimeout(() => setSaveState("idle"), 2000);
   }
 
   async function handlePickImage(kind: BrandImageKind, file: File) {
@@ -134,6 +199,14 @@ export default function AccountSettingsPage() {
                 busyImage={busyImage}
                 onPickImage={handlePickImage}
                 onRemoveImage={handleRemoveImage}
+                billNumbers={numbers}
+                nextDraft={nextDraft}
+                nextErrors={numberErrors}
+                canEditNumbers={canEditNumbers && !!numbers}
+                onNextChange={(series, value) => {
+                  setNextDraft((prev) => ({ ...prev, [series]: value }));
+                  setNumberServerErrors((prev) => ({ ...prev, [series]: undefined }));
+                }}
               />
             </section>
           ))
@@ -148,6 +221,8 @@ export default function AccountSettingsPage() {
               type="button"
               onClick={() => {
                 setDraft(profile);
+                if (numbers) setNextDraft(draftOf(numbers));
+                setNumberServerErrors({});
                 setShowErrors(false);
               }}
               disabled={!isDirty || saveState === "saving" || isLoading}
@@ -165,7 +240,12 @@ export default function AccountSettingsPage() {
           <span className="font-label text-xs font-bold uppercase tracking-wider text-ink-secondary">Bill preview</span>
           <span className="font-body text-xs text-ink-secondary">Updates as you type</span>
         </div>
-        <InvoicePreview details={draft} logoUrl={pictures.logo} signatureUrl={pictures.signature} />
+        <InvoicePreview
+          details={draft}
+          logoUrl={pictures.logo}
+          signatureUrl={pictures.signature}
+          billNumber={previewBillNext}
+        />
       </aside>
     </div>
   );

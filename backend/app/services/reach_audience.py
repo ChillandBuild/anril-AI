@@ -51,6 +51,71 @@ _CHUNK = 100   # phones per `in.(...)` lookup (each is looked up in two spelling
 _NON_WHATSAPP_SOURCES = ("instagram", "facebook", "telegram")
 _PHONE_SHAPE = re.compile(r"\+?[\d\s\-().]+")
 
+# How strong each "how they agreed" answer is, for one campaign built from several lists (v9.2 P63: a saved
+# group + a notebook scan + a file). Lower = stricter. A number found in two lists keeps the STRICTER answer, so
+# "Not sure" (manual) in any list keeps that number out of every list. Empty or any other value counts as 0.
+CONSENT_RANK = {"manual": 0, "offline_event": 1, "previous_enquiry": 1, "imported": 1,
+                "website_form": 2, "click_to_wa_ad": 2}
+
+
+# ── consent across lists ─────────────────────────────────────────────────────
+
+def _source(value) -> str:
+    return (value or "").strip().lower()
+
+
+def can_message(source) -> bool:
+    """The send pipeline's own rule: a consent is recorded and is not "Not sure" (manual)."""
+    s = _source(source)
+    return bool(s) and s != "manual"
+
+
+def consent_rank(source) -> int:
+    return CONSENT_RANK.get(_source(source), 0)
+
+
+def _strictness(source) -> tuple[int, int]:
+    """Sort key, lowest = strictest. Within one rank a row that may NOT be messaged (Not sure / none) wins,
+    so a past chatter's own consent ("whatsapp", rank 0) never outranks a Not-sure row."""
+    return consent_rank(source), 1 if can_message(source) else 0
+
+
+def _columns(lead) -> int:
+    """How many filled columns a row carries (a group row has only Name and Phone, a file row has its CSV columns)."""
+    return sum(1 for v in (getattr(lead, "extra_cols", None) or {}).values() if str(v or "").strip())
+
+
+def strictest_per_number(leads: list, key=None) -> list:
+    """One row per phone: the row with the strictest consent (ties: more columns, then the first seen), at the place the number
+    first appeared. `leads` are BulkLeadItem rows (.phone, .opt_in_source); `key` normalises a phone (default
+    phone_key). Rows whose phone can't be read are kept as they are, for the pipeline's invalid-number handling."""
+    key = key or phone_key
+    order: list = []   # (phone key or None, row) in first-seen order
+    best: dict = {}
+    for lead in leads:
+        k = key(lead.phone or "")
+        if not k:
+            order.append((None, lead))
+        elif k not in best:
+            best[k] = lead
+            order.append((k, lead))
+        else:
+            mine, theirs = _strictness(lead.opt_in_source), _strictness(best[k].opt_in_source)
+            # Stricter consent always wins. On a tie, the row with more columns wins (a file row over a group
+            # row with only Name/Phone), so the number keeps its file values. Consent strength never changes.
+            if mine < theirs or (mine == theirs and _columns(lead) > _columns(best[k])):
+                best[k] = lead
+    return [best[k] if k else lead for k, lead in order]
+
+
+def strictest_source(sources: list) -> str:
+    """The strictest of several consents (ties: the first seen), for a campaign's own opt_in_source label."""
+    out = None
+    for s in sources:
+        if out is None or _strictness(s) < _strictness(out):
+            out = s
+    return out or ""
+
 
 # ── phones ────────────────────────────────────────────────────────────────────
 
@@ -295,7 +360,7 @@ class GroupNotFound(Exception):
     """The group does not exist for this tenant (another tenant's group reads as missing)."""
 
 
-def resolve_group(db, ctx: dict, group_id: str) -> dict:
+def resolve_group(db, ctx: dict, group_id: str, with_phones: bool = False) -> dict:
     """The people of one Customers group, ready for the Reach pipeline.
 
     Members come from the SAME code the Customers page uses (routes/leads.py _filtered_leads_query):
@@ -306,6 +371,9 @@ def resolve_group(db, ctx: dict, group_id: str) -> dict:
     Returns {"group": {id, name, kind}, "members": N, "stopped": N, "no_whatsapp": N,
              "people": [{lead_id, phone, name, source, opt_in_source, opted_in}]}.
     "members" = everyone the Groups table counts (the people plus said-stop plus those with no number).
+    with_phones=True (a group plus a list, v9.2 P63) also returns "stopped_phones" and "no_whatsapp_phones":
+    the raw phones of the members who said stop / have no WhatsApp number, so a repeat in a list is counted
+    once and never re-saved as an upload.
     """
     from app.routes.leads import LeadFilters, _fetch_all, _filtered_leads_query  # local: routes import services
 
@@ -323,13 +391,21 @@ def resolve_group(db, ctx: dict, group_id: str) -> dict:
                       order_by=("created_at", "id")) if live_query is not None else []
     stop_query = _filtered_leads_query(db, ctx, filters, columns="id", count="exact", memo=memo, opted_out_only=True)
     stopped = (stop_query.limit(1).execute().count or 0) if stop_query is not None else 0
+    stopped_phones: list[str] = []
+    if with_phones and stop_query is not None:
+        stopped_phones = [r["phone"] for r in _fetch_all(
+            lambda: _filtered_leads_query(db, ctx, filters, columns="id,phone", memo=memo, opted_out_only=True),
+            order_by=("created_at", "id")) if r.get("phone")]
 
     people: list[dict] = []
     no_whatsapp = 0
+    no_whatsapp_phones: list[str] = []
     for lead in live:
         key = phone_key(lead.get("phone"))
         if not key or (lead.get("source") or "") in _NON_WHATSAPP_SOURCES:
             no_whatsapp += 1
+            if lead.get("phone"):
+                no_whatsapp_phones.append(lead["phone"])
             continue
         source = (lead.get("opt_in_source") or "").strip()
         people.append({
@@ -337,7 +413,11 @@ def resolve_group(db, ctx: dict, group_id: str) -> dict:
             "source": lead.get("source"), "opt_in_source": source,
             "opted_in": bool(source) and source.lower() != "manual",
         })
-    return {
+    out = {
         "group": {"id": str(group["id"]), "name": group.get("name") or "", "kind": group.get("kind") or "picked"},
         "members": len(live) + stopped, "stopped": stopped, "no_whatsapp": no_whatsapp, "people": people,
     }
+    if with_phones:
+        out["stopped_phones"] = stopped_phones
+        out["no_whatsapp_phones"] = no_whatsapp_phones
+    return out

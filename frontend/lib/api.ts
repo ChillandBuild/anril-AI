@@ -4548,7 +4548,9 @@ export const api = {
     get: (id: string) => apiFetch<OrderDetail>(`/api/v1/orders/${encodeURIComponent(id)}`),
     billOptions: () => apiFetch<NewBillOptions>("/api/v1/orders/new-bill/options"),
     findCustomer: (phone: string) =>
-      apiFetch<{ found: boolean; lead_id?: string; name?: string | null; orders?: number; unpaid_orders?: number; unpaid_order_id?: string | null }>(
+      apiFetch<{ found: boolean; lead_id?: string; name?: string | null; orders?: number; unpaid_orders?: number; unpaid_order_id?: string | null;
+        unpaid_balance_paise?: number; unpaid_order_label?: string | null;
+        handled_by?: string | null; total_spent_paise?: number }>(
         `/api/v1/orders/customer?phone=${encodeURIComponent(phone)}`,
       ),
     createBill: (body: NewBillInput) =>
@@ -6287,6 +6289,20 @@ export interface NewBillInput {
   notes?: string;
   /** v9.2 #74: "send once" key made on the device (offline billing). */
   client_ref?: string;
+  /** v9.2 P77 "Add to this bill": an older order of this customer and its whole balance (both or neither). */
+  settle_order_id?: string;
+  settle_paise?: number;
+  /** Sent later from the offline queue (the server saves it and reports an old balance it couldn't take). */
+  queued?: boolean;
+}
+
+/** P77: what happened to the older order's balance added to a bill. */
+export interface PreviousBalanceResult {
+  order_id: string;
+  order_label: string | null;
+  paise: number;
+  status: "settled" | "already" | "failed";
+  reason?: string;
 }
 
 export interface NewBillResult {
@@ -6297,6 +6313,7 @@ export interface NewBillResult {
   stock_warnings: { name: string; available: number | null }[];
   /** True when this bill was already made by an earlier try with the same client_ref. */
   repeated?: boolean;
+  previous_balance?: PreviousBalanceResult;
 }
 
 export interface OrderTemplatesSetup {
@@ -6638,6 +6655,9 @@ export interface BillRead {
     variant_id: string | null;
     /** A size/colour the bill has but the item doesn't yet: added under the item on Save. */
     new_variant?: { size: string | null; colour: string | null } | null;
+    /** Read from the photo; only filled for items that track batches. */
+    batch_no?: string | null;
+    expiry?: string | null;
     label: string | null;
     qty_good: number;
     unit_cost_paise: number;

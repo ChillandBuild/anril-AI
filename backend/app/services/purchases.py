@@ -837,8 +837,10 @@ async def remind_short(db, now: datetime | None = None, limit: int = 100) -> int
 BILL_INSTRUCTION = (
     "This is a supplier's bill (purchase invoice) from an Indian shop. Read it and answer with JSON only, no prose:\n"
     '{"supplier": str|null, "bill_no": str|null, "date": "YYYY-MM-DD"|null, "gstin": str|null, '
-    '"lines": [{"name": str, "size": str|null, "colour": str|null, "qty": int, "unit_cost": number, "gst_rate": number|null}]}\n'
-    "unit_cost is the price of ONE piece before GST, in rupees. Copy names as printed. Skip totals, tax and round-off rows."
+    '"lines": [{"name": str, "size": str|null, "colour": str|null, "qty": int, "unit_cost": number, "gst_rate": number|null, '
+    '"batch_no": str|null, "expiry": str|null}]}\n'
+    "unit_cost is the price of ONE piece before GST, in rupees. Copy names as printed. Skip totals, tax and round-off rows. "
+    "batch_no and expiry are the Batch and Exp/Expiry columns exactly as printed (for example 10/28 or Oct-28); null if the bill has none. Never guess."
 )
 
 
@@ -850,11 +852,43 @@ def _parse_json(text: str) -> dict:
         return {}
 
 
+_MONTHS = {m: i for i, m in enumerate(
+    ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
+
+
+def normalise_expiry(raw) -> str | None:
+    """A printed expiry as YYYY-MM-DD. Month/year forms mean the last day of that month; anything unclear is None."""
+    import calendar
+
+    text = str(raw or "").strip().lower()
+    if not text:
+        return None
+    month = year = day = None
+    if m := re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", text):
+        year, month, day = int(m[1]), int(m[2]), int(m[3])
+    elif m := re.fullmatch(r"(\d{4})[-/](\d{1,2})", text):
+        year, month = int(m[1]), int(m[2])
+    elif m := re.fullmatch(r"(\d{1,2})[-/ .](\d{4}|\d{2})", text):
+        month, year = int(m[1]), int(m[2])
+    elif m := re.fullmatch(r"([a-z]{3})[a-z]*[-/ .,]*(\d{4}|\d{2})", text):
+        month, year = _MONTHS.get(m[1]), int(m[2])
+    if not month or not year or not 1 <= month <= 12:
+        return None
+    if year < 100:
+        year += 2000
+    last = calendar.monthrange(year, month)[1]
+    if day is None:
+        day = last
+    if not 1 <= day <= last:
+        return None
+    return f"{year:04d}-{month:02d}-{day:02d}"
+
+
 def match_lines(db, tenant_id: str, lines: list[dict]) -> list[dict]:
     """Match read lines to Catalogue items and sizes/colours by name; unmatched stay for staff."""
     from app.services.deals import variant_label
 
-    items = db.table("catalog_items").select("id, name, gst_rate").eq("tenant_id", tenant_id).limit(5000).execute().data or []
+    items = db.table("catalog_items").select("id, name, gst_rate, tracks_batches").eq("tenant_id", tenant_id).limit(5000).execute().data or []
     variants = (db.table("catalog_item_variants").select("id, catalog_item_id, size, colour").eq("tenant_id", tenant_id)
                 .limit(20000).execute().data or [])
 
@@ -881,7 +915,11 @@ def match_lines(db, tenant_id: str, lines: list[dict]) -> list[dict]:
             cost = max(0, int(round(float(raw.get("unit_cost") or 0) * 100)))
         except (TypeError, ValueError):
             qty, cost = 0, 0
+        batch_no = _one_line(raw.get("batch_no"))
+        tracked = bool(item and item.get("tracks_batches"))
         out.append({
+            "batch_no": batch_no if tracked and 0 < len(batch_no) <= 40 else None,
+            "expiry": normalise_expiry(raw.get("expiry")) if tracked else None,
             "read_name": _one_line(raw.get("name"))[:120], "catalog_item_id": item["id"] if item else None,
             "variant_id": variant["id"] if variant else None,
             "label": (item["name"] + (f" · {variant_label(variant)}" if variant else

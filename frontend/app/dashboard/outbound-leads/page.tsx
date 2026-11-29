@@ -19,12 +19,12 @@ import { downloadCsv, type CsvColumn } from "@/components/chats/exportCsv";
 import { phoneCell } from "@/lib/csvPhone";
 import { Select } from "@/components/ui/Select";
 import { NO_REACH_OFFER, ReachOfferBox, reachOfferPayload, reachOfferProblem, type ReachOfferDraft } from "./ReachOfferBox";
-import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { Pagination, usePagedList } from "@/components/ui/Pagination";
 import { CampaignResultsDrawer } from "./CampaignResultsDrawer";
 import { OverLimitPicker } from "./OverLimitPicker";
 import { keepKnown, type OverLimitPerson } from "./overLimit";
 import { SCHEDULE_HOURS_NOTE, dripTimeProblem, scheduleChoices, scheduleProblem } from "./reachSchedule";
+import { campaignFileName, combineSources, consentKind, differentNumbers, listVariableProblem, selectedLine, type BulkLeadItem } from "./reachSources";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -41,12 +41,6 @@ type ParsedData = {
   csv_file_name: string | null;
 };
 
-type OptInValidation = {
-  allowed: boolean;
-  template_type: string;
-  message: string;
-};
-
 type SendResult = {
   queued: number;
   failed: number;
@@ -60,7 +54,7 @@ type SendResult = {
 
 // Who a campaign would reach, from POST /upload/reach-preview.
 type ReachPreview = {
-  audience: "group" | "list";
+  audience: "group" | "list" | "group+list";
   group: { id: string; name: string; kind: string; members: number } | null;
   in_audience: number;
   said_stop: number;
@@ -377,6 +371,33 @@ const OPT_IN_RESULT: Record<string, string> = {
   utility: "Best for updates and reminders. Offers to people who only enquired get more of them saying stop.",
   blocked: "Don't WhatsApp people who haven't agreed — they report you and WhatsApp lowers your number's quality. Call them instead.",
 };
+
+// ─── Step 1 source cards (v9.2 P63) ───────────────────────────────────────────
+
+const PHOTO_EXT = /\.(jpe?g|png|pdf)$/i;
+const SHEET_EXT = /\.(csv|xlsx|xls)$/i;
+
+function sourceCardCls(active: boolean) {
+  return cn("flex min-w-0 flex-col gap-3 rounded-2xl border p-4 transition-colors",
+    active ? "border-primary/50 bg-primary/[0.03]" : "border-surface-mid bg-surface-low");
+}
+
+function dropZoneCls(filled: boolean) {
+  return cn("flex min-h-[112px] cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed px-3 py-4 text-center transition-colors",
+    filled ? "border-primary/40 bg-primary/5" : "border-primary/30 hover:border-primary/70 hover:bg-primary/[0.04]");
+}
+
+function SourceHead({ id, icon, title, sub }: { id: string; icon: ReactNode; title: string; sub: string }) {
+  return (
+    <div className="flex min-w-0 items-center gap-2.5">
+      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">{icon}</div>
+      <div className="min-w-0">
+        <h3 id={id} className="truncate font-display text-base font-bold text-on-surface">{title}</h3>
+        <p className="truncate font-body text-xs text-on-surface-muted">{sub}</p>
+      </div>
+    </div>
+  );
+}
 
 // ─── Step Indicator ───────────────────────────────────────────────────────────
 
@@ -847,12 +868,15 @@ export default function OutboundLeadsPage() {
   const [parsedData, setParsedData] = useState<ParsedData | null>(null);
   const [parseLoading, setParseLoading] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
-  // v9.2 #116: what we read off a notebook photo, checked by the owner before it becomes a list.
-  const [scanRows, setScanRows] = useState<ScanRow[] | null>(null);
-  const [scanFileName, setScanFileName] = useState("scan.csv");
-  const [optInSource, setOptInSource] = useState("");
-  const [optInValidation, setOptInValidation] = useState<OptInValidation | null>(null);
-  const [optInLoading, setOptInLoading] = useState(false);
+  // v9.2 #116 + P63: the notebook scan is its own list beside the file. Every photo adds its names and
+  // numbers; the owner checks them in Step 3.
+  const [notebookRows, setNotebookRows] = useState<ScanRow[]>([]);
+  const [notebookPhotos, setNotebookPhotos] = useState(0);
+  const [scanLoading, setScanLoading] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
+  // Step 2: how each list agreed. Consent stays per list; a group's people keep their own.
+  const [fileOptIn, setFileOptIn] = useState("");
+  const [notebookOptIn, setNotebookOptIn] = useState("");
 
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -873,18 +897,35 @@ export default function OutboundLeadsPage() {
   const [activeBroadcastId, setActiveBroadcastId] = useState<string | null>(null);
   const [aborting, setAborting] = useState(false);
 
-  // Who the campaign goes to: an uploaded list, or a Customers group (Customers → Groups).
+  // Who the campaign goes to (v9.2 P63): a saved group, a notebook scan and a file, one or more of them.
+  // Each keeps its own consent: the group's from Customers, each list's from Step 2. The server sends a
+  // repeated number once, with the stricter answer.
   // ?group=<id> (from Customers → Groups → Send a campaign) opens with that group picked.
-  const [audience, setAudience] = useState<"list" | "group">(searchParams.get("group") ? "group" : "list");
-  const isGroup = audience === "group";
   const [groups, setGroups] = useState<CustomerGroup[] | null>(null);
   const [groupsError, setGroupsError] = useState<string | null>(null);
   const [groupId, setGroupId] = useState(searchParams.get("group") ?? "");
   const selectedGroup = groups?.find((g) => g.id === groupId) ?? null;
-  // v9.2: an uploaded list (file or notebook photo) can also take a Customers group. Each keeps its own
-  // consent: the group's from Customers, the list's from step 2. Repeated numbers get one message.
-  const [addGroupId, setAddGroupId] = useState("");
-  const addedGroup = groups?.find((g) => g.id === addGroupId) ?? null;
+  const hasGroup = !!groupId;
+  const hasFile = !!parsedData && !!csvFile;
+  const hasNotebook = notebookRows.length > 0;
+  const hasList = hasFile || hasNotebook;
+  // A group alone keeps the group flow: no consent or check step (its people keep how they agreed).
+  const isGroup = hasGroup && !hasList;
+  const sourceCounts = {
+    group: hasGroup ? selectedGroup?.member_count ?? 0 : 0,
+    notebook: notebookRows.length,
+    file: hasFile ? parsedData?.total_rows ?? 0 : 0,
+  };
+  const selectedTotal = sourceCounts.group + sourceCounts.notebook + sourceCounts.file;
+  // The lists asked about in Step 2, each with its own answer.
+  const consentLists = [
+    ...(hasNotebook ? [{ key: "notebook", label: "Notebook scan", count: sourceCounts.notebook, value: notebookOptIn, set: setNotebookOptIn }] : []),
+    ...(hasFile ? [{ key: "file", label: csvFile?.name ?? "Your file", count: sourceCounts.file, value: fileOptIn, set: setFileOptIn }] : []),
+  ];
+  const consentMissing = consentLists.some((l) => !l.value);
+  // Every list "Not sure" and no group: nobody could get it.
+  const nobodyMayGetIt = !hasGroup && consentLists.length > 0 && consentLists.every((l) => consentKind(l.value) === "blocked");
+  const sourceNames = [hasGroup && "group", hasNotebook && "notebook", hasFile && "file"].filter(Boolean).join(" + ");
   // The confirm step's numbers: who is left out and why, who will get it, and Meta's charge.
   const [reachPreview, setReachPreview] = useState<ReachPreview | null>(null);
   // People over this week's limit whom the client ticked to still get this campaign (phones).
@@ -897,11 +938,15 @@ export default function OutboundLeadsPage() {
   // will_get plus the over-limit people the client ticked; one value for every number shown next to the picker.
   const willGetWithPicks = reachPreview ? reachPreview.will_get + overLimitPicked.size : null;
   const audienceTotal = isGroup ? (willGetWithPicks ?? selectedGroup?.member_count ?? 0)
-    : addedGroup ? (willGetWithPicks ?? (parsedData?.total_rows ?? 0) + addedGroup.member_count)
+    : (hasGroup || hasNotebook) ? (willGetWithPicks ?? selectedTotal)
     : (parsedData?.total_rows ?? 0);
-  const uniqueAudience = isGroup ? audienceTotal : (parsedData?.unique_phone_count ?? parsedData?.total_rows ?? 0);
+  // The columns a template variable can use: the file's, or a notebook's name and phone.
+  const listColumns = parsedData?.columns ?? (hasNotebook ? ["Name", "Phone"] : []);
+  const uniqueAudience = isGroup || hasGroup || hasNotebook ? audienceTotal : (parsedData?.unique_phone_count ?? parsedData?.total_rows ?? 0);
+  // Step 3's count of rows and different numbers across the lists.
+  const [listCheck, setListCheck] = useState<{ rows: number; different: number } | null>(null);
 
-  // Load the groups once, the first time "Customers group" is picked.
+  // Load the groups once, for the Saved group card.
   useEffect(() => {
     if (groups !== null) return;
     let cancelled = false;
@@ -913,7 +958,7 @@ export default function OutboundLeadsPage() {
         setGroupsError(err instanceof Error ? err.message : "Could not load your groups.");
       });
     return () => { cancelled = true; };
-  }, [isGroup, groups]);
+  }, [groups]);
 
   // Drive the sending ticker off the real backend counts while an immediate
   // broadcast runs as a background job — never claims progress the server hasn't
@@ -990,6 +1035,17 @@ export default function OutboundLeadsPage() {
 
   const activeTemplateForVars = templates.find(t => t.name === templateName);
   const varCount = templateVarCount(activeTemplateForVars?.body_text);
+  // Notebook and group rows beside a file carry only a name and a phone: a {{n}} mapped to another file column
+  // would send them "Customer", so it is refused (group people carry only "Name" and "Phone").
+  const fileMapping = parsedData?.suggested_mapping;
+  const usedMapping = variableMapping.slice(0, varCount);
+  const fileNameCol = fileMapping?.name ? [fileMapping.name] : [];
+  const variableProblem = !hasFile ? null
+    : (hasGroup ? listVariableProblem(usedMapping, ["Name", "Phone"],
+        parsedData?.columns?.includes("Name") ? "Name" : null, "group", fileNameCol) : null)
+      ?? (hasNotebook ? listVariableProblem(usedMapping,
+        ["Name", "Phone", ...fileNameCol, ...(fileMapping?.phone ? [fileMapping.phone] : [])],
+        fileMapping?.name ?? "Name", "notebook") : null);
 
   // One mapping slot per {{n}} the selected template uses. Positions are kept
   // as-is; only a template change clears them.
@@ -1037,12 +1093,24 @@ export default function OutboundLeadsPage() {
   const [includeOptedOut, setIncludeOptedOut] = useState(false);
 
   // The confirm step asks the server who this would reach. It asks again when a switch on that
-  // step changes who is included.
+  // step, any source or any list's answer changes who is included.
   useEffect(() => {
     if (currentStep !== 5) return;
     fetchReachPreview();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentStep, excludeNegativeReplies, includeOptedOut, selectedTag, isGroup, groupId, addGroupId]);
+  }, [currentStep, excludeNegativeReplies, includeOptedOut, selectedTag, groupId, csvFile, parsedData, notebookRows, fileOptIn, notebookOptIn]);
+
+  // Step 3 counts the rows and the different numbers across the lists (the server sends each number once).
+  useEffect(() => {
+    if (currentStep !== 3) return;
+    let cancelled = false;
+    setListCheck(null);
+    buildListLeads()
+      .then((leads) => { if (!cancelled) setListCheck({ rows: leads.length, different: differentNumbers(leads) }); })
+      .catch(() => { if (!cancelled) setListCheck(null); });
+    return () => { cancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentStep, csvFile, parsedData, notebookRows]);
 
   // Tags management state
   const [tagsList, setTagsList] = useState<BroadcastTag[]>([]);
@@ -1364,6 +1432,7 @@ export default function OutboundLeadsPage() {
   }
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const notebookInputRef = useRef<HTMLInputElement>(null);
 
   // Fetch broadcast history once on mount
   useEffect(() => {
@@ -1451,8 +1520,11 @@ export default function OutboundLeadsPage() {
     setCsvFileUrl(null);
     setCsvFilePath(null);
     setCsvFileName(null);
-    setOptInSource("");
-    setOptInValidation(null);
+    setFileOptIn("");
+    setNotebookOptIn("");
+    setNotebookRows([]);
+    setNotebookPhotos(0);
+    setScanError(null);
     setTemplateName("");
     setScheduleType("now");
     setReachOffer(NO_REACH_OFFER);
@@ -1467,12 +1539,12 @@ export default function OutboundLeadsPage() {
     setRiskLoading(false);
     setExcludeNegativeReplies(false);
     setIncludeOptedOut(false);
-    setAudience("list");
     setGroupId("");
     setReachPreview(null);
     setOverLimitPicked(new Set());
     setReachError(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
+    if (notebookInputRef.current) notebookInputRef.current.value = "";
   }
 
   async function loadTags() {
@@ -1554,29 +1626,15 @@ export default function OutboundLeadsPage() {
     return new File([csv], file.name.replace(/\.(xlsx|xls)$/i, ".csv"), { type: "text/csv" });
   }
 
+  // The file card. A new file replaces only the file; the group and the notebook stay.
   async function processFile(picked: File) {
-    setCsvFile(null);
-    setParsedData(null);
-    setParseError(null);
-    setCsvFileUrl(null);
-    setCsvFilePath(null);
-    setCsvFileName(null);
-
-    setScanRows(null);
-
+    if (PHOTO_EXT.test(picked.name)) {
+      await addNotebookPhotos([picked]); // a photo dropped on the file card joins the notebook
+      return;
+    }
+    clearFile();
     setParseLoading(true);
     try {
-      const lowerName = picked.name.toLowerCase();
-      const isScan = lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png") || lowerName.endsWith(".pdf");
-      if (isScan) {
-        // Stop here: the owner checks what we read (names, wrong numbers) before the normal upload runs.
-        const scanned = await convertScanToCsv(picked);
-        const rows = parseScanCsv(await scanned.text());
-        if (!rows.length) throw new Error("We couldn't read any phone numbers in this photo. Try a clearer photo, or type them into a sheet.");
-        setScanFileName(scanned.name);
-        setScanRows(rows);
-        return;
-      }
       await parseCsvFile(await toCsvFile(picked));
     } catch (err) {
       setParseError(err instanceof Error ? err.message : "Parse failed");
@@ -1585,19 +1643,55 @@ export default function OutboundLeadsPage() {
     }
   }
 
-  async function useScanRows() {
-    if (!scanRows?.length) return;
+  function clearFile() {
+    setCsvFile(null);
+    setParsedData(null);
     setParseError(null);
-    setParseLoading(true);
+    setCsvFileUrl(null);
+    setCsvFilePath(null);
+    setCsvFileName(null);
+    setFileOptIn("");
+    setReachPreview(null);
+    setOverLimitPicked(new Set());
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  }
+
+  // v9.2 #116 + P63: each photo's names and numbers are added to the notebook; the owner checks them in Step 3.
+  async function addNotebookPhotos(photos: File[]) {
+    setScanError(null);
+    setScanLoading(true);
+    setReachPreview(null);
+    setOverLimitPicked(new Set());
     try {
-      const f = new File([rowsToCsv(scanRows)], scanFileName, { type: "text/csv" });
-      await parseCsvFile(f);
-      setScanRows(null); // only once it worked: a failed upload keeps the owner's fixes on screen
+      for (const photo of photos) {
+        const scanned = await convertScanToCsv(photo);
+        const rows = parseScanCsv(await scanned.text());
+        if (!rows.length) throw new Error("We couldn't read any phone numbers in this photo. Try a clearer photo, or type them into a sheet.");
+        setNotebookRows((prev) => [...prev, ...rows]);
+        setNotebookPhotos((n) => n + 1);
+      }
     } catch (err) {
-      setParseError(err instanceof Error ? err.message : "Parse failed");
+      setScanError(err instanceof Error ? err.message : "We couldn't read this photo.");
     } finally {
-      setParseLoading(false);
+      setScanLoading(false);
+      if (notebookInputRef.current) notebookInputRef.current.value = "";
     }
+  }
+
+  function clearNotebook() {
+    setNotebookRows([]);
+    setNotebookPhotos(0);
+    setNotebookOptIn("");
+    setScanError(null);
+    setReachPreview(null);
+    setOverLimitPicked(new Set());
+  }
+
+  function pickGroup(id: string) {
+    setGroupId(id);
+    setReachPreview(null);
+    setOverLimitPicked(new Set());
+    setReachError(null);
   }
 
   async function parseCsvFile(f: File) {
@@ -1625,12 +1719,25 @@ export default function OutboundLeadsPage() {
     e.stopPropagation();
     const dropped = e.dataTransfer.files?.[0];
     if (!dropped) return;
-    const lowerName = dropped.name.toLowerCase();
-    if (lowerName.endsWith(".csv") || lowerName.endsWith(".xlsx") || lowerName.endsWith(".xls") || lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png") || lowerName.endsWith(".pdf")) {
+    if (SHEET_EXT.test(dropped.name) || PHOTO_EXT.test(dropped.name)) {
       await processFile(dropped);
     } else {
-      setParseError("Invalid file format. Please upload a .csv, .xlsx, .xls, .jpg, .png, or .pdf file.");
+      setParseError("Please upload a .csv, .xlsx or .xls file. Notebook photos go in Scan a notebook.");
     }
+  }
+
+  async function handleNotebookSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    const picked = Array.from(e.target.files ?? []);
+    if (picked.length) await addNotebookPhotos(picked);
+  }
+
+  async function handleNotebookDrop(e: React.DragEvent<HTMLLabelElement>) {
+    e.preventDefault();
+    e.stopPropagation();
+    const dropped = Array.from(e.dataTransfer.files ?? []);
+    const photos = dropped.filter((f) => PHOTO_EXT.test(f.name));
+    if (photos.length) await addNotebookPhotos(photos);
+    else if (dropped.length) setScanError("Please use a photo (.jpg or .png) or a .pdf of the notebook page.");
   }
 
   function handleDragOver(e: React.DragEvent<HTMLLabelElement>) {
@@ -1638,29 +1745,8 @@ export default function OutboundLeadsPage() {
     e.stopPropagation();
   }
 
-  async function handleOptInSelect(value: string) {
-    setOptInSource(value);
-    setOptInValidation(null);
-    setOptInLoading(true);
-    try {
-      const auth = await getAuthHeaders();
-      const res = await fetch(`${API_URL}/api/v1/upload/validate-optin`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...auth },
-        body: JSON.stringify({ opt_in_source: value }),
-      });
-      if (!res.ok) throw new Error(await res.text());
-      const data: OptInValidation = await res.json();
-      setOptInValidation(data);
-    } catch {
-      setOptInValidation(null);
-    } finally {
-      setOptInLoading(false);
-    }
-  }
-
-  // The uploaded file's rows as the server wants them (phone, name, consent, every column).
-  async function buildCsvLeads() {
+  // The uploaded file's rows (phone, name, every column).
+  async function buildFileRows() {
     if (!parsedData || !csvFile) return [];
     const text = await csvFile.text();
     const lines = text.split(/\r?\n/).filter(Boolean);
@@ -1675,18 +1761,37 @@ export default function OutboundLeadsPage() {
       return {
         phone: phoneIdx >= 0 ? cols[phoneIdx] ?? "" : "",
         name: nameIdx >= 0 ? cols[nameIdx] ?? undefined : undefined,
-        opt_in_source: optInSource,
         extra_cols,
       };
     }).filter((l) => l.phone);
   }
 
+  // Every list's rows as the server wants them, each with its own list's answer from Step 2.
+  async function buildListLeads(): Promise<BulkLeadItem[]> {
+    const mapping = parsedData?.suggested_mapping;
+    // Through the scan's CSV rules: unreadable names go blank and formula-like names stay plain text.
+    const notebook = parseScanCsv(rowsToCsv(notebookRows)).filter((r) => r.phone).map((r) => ({
+      phone: r.phone,
+      name: r.name || undefined,
+      // The file's column names too, so a {{1}} mapped to the file's name column also fills for notebook people.
+      extra_cols: {
+        Name: r.name, Phone: r.phone,
+        ...(hasFile && mapping?.name ? { [mapping.name]: r.name } : {}),
+        ...(hasFile && mapping?.phone ? { [mapping.phone]: r.phone } : {}),
+      },
+    }));
+    return combineSources([
+      { kind: "notebook", label: "Notebook scan", rows: notebook, optIn: notebookOptIn },
+      { kind: "file", label: csvFile?.name ?? "file", rows: await buildFileRows(), optIn: fileOptIn },
+    ]).leads;
+  }
+
   async function fetchRiskAudit() {
-    if (!parsedData || !csvFile) return;
+    if (!hasList) return;
     setRiskLoading(true);
     setRiskSummary(null);
     try {
-      const leads = await buildCsvLeads();
+      const leads = await buildListLeads();
       const auth = await getAuthHeaders();
       const res = await fetch(`${API_URL}/api/v1/upload/risk-audit`, {
         method: "POST",
@@ -1704,17 +1809,17 @@ export default function OutboundLeadsPage() {
   // Who this campaign would reach and what Meta charges for it. Only the latest answer is kept.
   async function fetchReachPreview() {
     const mine = ++reachRequestRef.current;
-    if (isGroup ? !groupId : !parsedData || !csvFile) return;
+    if (!hasGroup && !hasList) return;
     setReachLoading(true);
     setReachError(null);
     try {
-      const leads = isGroup ? [] : await buildCsvLeads();
+      const leads = hasList ? await buildListLeads() : [];
       const auth = await getAuthHeaders();
       const res = await fetch(`${API_URL}/api/v1/upload/reach-preview`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...auth },
         body: JSON.stringify({
-          group_id: isGroup ? groupId : addGroupId || undefined,
+          group_id: groupId || undefined,
           leads,
           tag_id: selectedTag || undefined,
           exclude_negative_replies: isGroup ? false : excludeNegativeReplies,
@@ -1758,7 +1863,7 @@ export default function OutboundLeadsPage() {
   }
 
   async function handleSend() {
-    if (isGroup ? !groupId : !parsedData || !csvFile) return;
+    if (!hasGroup && !hasList) return;
     if (!canManageOutbound) {
       setSendError("Read-only role: campaign dispatch is disabled.");
       return;
@@ -1771,7 +1876,7 @@ export default function OutboundLeadsPage() {
     }
 
     try {
-      let leads: Awaited<ReturnType<typeof buildCsvLeads>> = [];
+      let leads: BulkLeadItem[] = [];
       if (isGroup) {
         // The server reads the group's people itself; the browser sends only the group's id.
         const count = willGetWithPicks ?? selectedGroup?.member_count ?? 0;
@@ -1781,14 +1886,14 @@ export default function OutboundLeadsPage() {
         }
         setSendingNames(Array.from({ length: count }, () => "Customer"));
       } else {
-        const mapping = parsedData!.suggested_mapping;
-        leads = await buildCsvLeads();
-        if (!mapping.phone) {
+        leads = await buildListLeads();
+        const mapping = parsedData?.suggested_mapping;
+        if (hasFile && !mapping?.phone) {
           setSendError("We couldn't find a phone number column in this CSV. Rename that column to \"Phone\" or \"Mobile\" and upload it again.");
           return;
         }
-        if (leads.length === 0) {
-          setSendError(`The "${mapping.phone}" column has no phone numbers in it.`);
+        if (leads.length === 0 && !hasGroup) {
+          setSendError(hasFile ? `The "${mapping?.phone}" column has no phone numbers in it.` : "There are no phone numbers in your lists.");
           return;
         }
         setSendingNames(leads.map((l) => l.name || l.phone));
@@ -1798,7 +1903,7 @@ export default function OutboundLeadsPage() {
 
       const payload = {
         leads,
-        group_id: isGroup ? groupId : addGroupId || undefined,
+        group_id: groupId || undefined,
         template_name: templateName,
         schedule_type: scheduleType,
         // scheduleAt is a naive local wall-clock string from <input type="datetime-local">
@@ -1807,9 +1912,10 @@ export default function OutboundLeadsPage() {
         schedule_at: scheduleType === "scheduled" && scheduleAt ? new Date(scheduleAt).toISOString() : undefined,
         drip_days: scheduleType === "drip" && dripDays ? parseInt(dripDays, 10) : undefined,
         drip_send_time: scheduleType === "drip" && dripSendTime ? dripSendTime : undefined,
-        csv_file_url: isGroup ? null : csvFileUrl,
-        csv_file_path: isGroup ? null : csvFilePath,
-        csv_file_name: isGroup ? null : csvFileName,
+        // The file stays the uploaded CSV, as before; the name also tells History about the notebook.
+        csv_file_url: isGroup || !hasFile ? null : csvFileUrl,
+        csv_file_path: isGroup || !hasFile ? null : csvFilePath,
+        csv_file_name: isGroup ? null : campaignFileName(hasFile ? csvFileName : null, notebookRows.length),
         variable_mapping: isGroup ? [] : variableMapping,
         tag_id: selectedTag || undefined,
         exclude_negative_replies: isGroup ? false : excludeNegativeReplies,
@@ -1885,344 +1991,230 @@ export default function OutboundLeadsPage() {
         <div className="flex min-h-[600px] flex-col rounded-2xl bg-surface p-4 shadow-lg ring-1 ring-[#c4c7c7]/20 md:rounded-[2rem] md:p-8">
           <StepIndicator current={currentStep} />
 
-          {/* ── Step 1: Upload CSV ─────────────────────────────────────────── */}
+          {/* ── Step 1: Who gets it (v9.2 P63: a saved group, a notebook scan and a file — one or more) ── */}
           {currentStep === 1 && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start flex-1">
-              {/* Left Column: Upload Controls (7 cols) */}
-                <div className="lg:col-span-7 space-y-6">
-                  <div>
-                    <h2 className="font-display text-lg md:text-2xl font-bold text-on-surface mb-1 break-words">
-                      {isGroup ? "Pick a Customers group" : "Upload your CSV, Excel, or scanned notebook"}
-                    </h2>
-                    <p className="font-body text-sm text-on-surface-muted">
-                      {isGroup ? "Send to a group you made under Customers. It is read fresh when you send." : "We\u2019ll detect column mappings automatically."}
+            <div className="flex min-w-0 flex-1 flex-col gap-6">
+              <div className="min-w-0">
+                <h2 className="font-display text-lg md:text-2xl font-bold text-on-surface mb-1 break-words">
+                  Who should get this offer? Use one or more.
+                </h2>
+                <p className="font-body text-sm text-on-surface-muted">
+                  Only message people who agreed to hear from you. Messages to people who didn&apos;t can get your number reported and lower its quality.
+                </p>
+              </div>
+
+              <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-3">
+                {/* Saved group: one group, its people keep how they agreed */}
+                <section aria-labelledby="src-group" className={sourceCardCls(hasGroup)}>
+                  <SourceHead id="src-group" icon={<Users size={16} />} title="Saved group" sub="People already in Anril" />
+                  {groups === null ? (
+                    <p className="font-body text-xs text-on-surface-muted">Loading groups…</p>
+                  ) : groupsError ? (
+                    <p className="font-body text-xs text-red-700">{groupsError}</p>
+                  ) : groups.length === 0 ? (
+                    <p className="font-body text-xs text-on-surface-muted">
+                      You have no groups yet. <Link href="/dashboard/leads" className="underline text-primary">Make one under Customers →</Link>
                     </p>
-                  </div>
-
-                  <div className="space-y-2">
-                    <p id="audience-label" className="font-label text-xs font-bold text-on-surface-muted uppercase tracking-wider">Who gets it</p>
-                    <SegmentedControl
-                      aria-labelledby="audience-label"
-                      value={audience}
-                      onChange={(v) => { setAudience(v); setReachPreview(null); setOverLimitPicked(new Set()); setReachError(null); }}
-                      options={[
-                        { value: "list", label: "Uploaded list" },
-                        { value: "group", label: "Customers group" },
-                      ]}
-                    />
-                  </div>
-
-                  {isGroup && (
-                    <div className="space-y-3">
-                      <label htmlFor="group-select" className="block font-label text-xs font-bold text-on-surface-muted uppercase tracking-wider">
-                        Group
-                      </label>
-                      <Select
-                        id="group-select"
-                        value={groupId}
-                        onChange={(v) => { setGroupId(v); setReachPreview(null); setOverLimitPicked(new Set()); }}
-                        placeholder={groups === null ? "Loading groups…" : "Pick a group…"}
-                        disabled={groups === null || groups.length === 0}
-                        options={(groups ?? []).map((g) => ({
-                          value: g.id,
-                          label: `${g.name} (${g.member_count.toLocaleString()} ${g.member_count === 1 ? "person" : "people"}${g.kind === "rule" ? ", fills itself" : ""})`,
-                          text: g.name,
-                        }))}
-                      />
-                      {groupsError && (
-                        <p className="font-body text-xs text-red-700">{groupsError}</p>
-                      )}
-                      {groups !== null && groups.length === 0 && !groupsError && (
-                        <p className="font-body text-xs text-on-surface-muted">
-                          You have no groups yet. <Link href="/dashboard/leads" className="underline text-primary">Make one under Customers →</Link>
-                        </p>
-                      )}
-                      {selectedGroup && (
-                        <div className="rounded-xl border border-surface-mid bg-surface-low p-4 space-y-1.5">
-                          <p className="font-body text-sm font-semibold text-on-surface">
-                            {selectedGroup.name}: {selectedGroup.member_count.toLocaleString()} {selectedGroup.member_count === 1 ? "person" : "people"}
-                          </p>
-                          {selectedGroup.rule_text && (
-                            <p className="font-body text-xs text-on-surface-muted">{selectedGroup.rule_text}</p>
+                  ) : (
+                    <div role="radiogroup" aria-labelledby="src-group" className="max-h-64 min-w-0 space-y-1.5 overflow-y-auto pr-1">
+                      {[{ id: "", name: "No group", member_count: null as number | null, kind: "" }, ...groups].map((g) => (
+                        <label
+                          key={g.id || "none"}
+                          className={cn(
+                            "flex min-w-0 cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 transition-colors",
+                            groupId === g.id ? "border-primary bg-primary/5" : "border-surface-mid bg-white hover:border-primary/40",
                           )}
-                          {selectedGroup.stop_count > 0 && (
-                            <p className="font-body text-xs text-on-surface-muted">
-                              {selectedGroup.stop_count.toLocaleString()} said stop and will be left out.
-                            </p>
+                        >
+                          <input
+                            type="radio"
+                            name="reach-group"
+                            value={g.id}
+                            checked={groupId === g.id}
+                            onChange={() => pickGroup(g.id)}
+                            className="shrink-0 accent-[var(--color-primary)]"
+                          />
+                          <span className={cn("min-w-0 flex-1 truncate font-body text-sm", g.id ? "text-on-surface" : "text-on-surface-muted")}>
+                            {g.name}
+                            {g.kind === "rule" && <span className="text-on-surface-muted"> · fills itself</span>}
+                          </span>
+                          {g.member_count !== null && (
+                            <span className="shrink-0 font-label text-xs font-bold tabular-nums text-on-surface-muted">
+                              {g.member_count.toLocaleString("en-IN")}
+                            </span>
                           )}
-                        </div>
-                      )}
-                      <p className="font-body text-xs text-on-surface-muted">
-                        People who said stop, are blocked, or never agreed to messages are left out. You will see the exact numbers before you send.
-                      </p>
+                        </label>
+                      ))}
                     </div>
                   )}
+                  {selectedGroup && selectedGroup.stop_count > 0 && (
+                    <p className="font-body text-xs text-on-surface-muted">
+                      {selectedGroup.stop_count.toLocaleString("en-IN")} said stop and will be left out.
+                    </p>
+                  )}
+                </section>
 
-                  {!isGroup && (<>
-                  <label
-                    onDrop={handleDrop}
-                    onDragOver={handleDragOver}
-                    className={`relative flex flex-col items-center justify-center gap-3 py-6 md:gap-5 md:py-12 rounded-2xl border-2 border-dashed cursor-pointer transition-colors group
-                    ${csvFile ? "border-primary bg-primary/5" : "border-primary/30 hover:border-primary/70 hover:bg-primary/[0.04]"}`}
-                  >
-                    <div className={`w-12 h-12 md:w-16 md:h-16 rounded-2xl flex items-center justify-center transition-colors shadow-sm
-                      ${csvFile ? "bg-primary text-white" : "bg-primary/10 text-primary group-hover:bg-primary/20"}`}>
-                      {csvFile ? <Check size={28} /> : <Upload size={28} />}
-                    </div>
-                    <div className="text-center px-4 w-full min-w-0">
-                      <p className="font-display text-base md:text-lg font-bold text-on-surface break-words md:truncate max-w-md mx-auto">
-                        {csvFile ? csvFile.name : (<><span className="md:hidden">Tap to choose a file</span><span className="max-md:hidden">Drop your CSV, Excel, or scanned notebook photo here</span></>)}
-                      </p>
-                      <p className="font-body text-xs text-on-surface-muted mt-1.5 break-words">
-                        {csvFile
-                          ? `${(csvFile.size / 1024).toFixed(1)} KB · click to change file`
-                          : "or click to browse — .csv, .xlsx, .xls, .jpg, .png, .pdf · name and phone columns required"}
-                      </p>
-                    </div>
-                    {!csvFile && (
-                      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[10px] text-on-surface-muted font-label border-t border-dashed border-primary/20 w-full justify-center pt-4 mt-1">
-                        <span>✓ Auto-detects columns</span>
-                        <span>✓ Deduplicates leads</span>
-                        <span>✓ OCRs handwritten scans</span>
-                      </div>
-                    )}
-                    <input ref={fileInputRef} type="file" accept=".csv,.xlsx,.xls,.jpg,.jpeg,.png,.pdf" className="hidden" onChange={handleFileSelect} />
+                {/* Scan a notebook: every photo adds its names and numbers */}
+                <section aria-labelledby="src-notebook" className={sourceCardCls(hasNotebook)}>
+                  <SourceHead id="src-notebook" icon={<ImageIcon size={16} />} title="Scan a notebook" sub="Stall visitors, walk-in register" />
+                  <label onDrop={handleNotebookDrop} onDragOver={handleDragOver} className={dropZoneCls(hasNotebook)}>
+                    {hasNotebook ? <Plus size={22} className="text-primary" /> : <ImageIcon size={22} className="text-primary" />}
+                    <span className="font-label text-sm font-bold text-on-surface">{hasNotebook ? "Add another photo" : "Take or choose photos"}</span>
+                    <span className="font-body text-xs text-on-surface-muted">.jpg, .png or .pdf</span>
+                    <input ref={notebookInputRef} type="file" accept="image/*,.pdf" multiple className="hidden" onChange={handleNotebookSelect} />
                   </label>
-
-                  {parseLoading && (
-                    <div className="flex items-center gap-2 py-2">
-                      <div className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-                      <p className="font-body text-sm text-on-surface-muted">Parsing file…</p>
+                  {scanLoading && (
+                    <p className="flex items-center gap-2 font-body text-xs text-on-surface-muted" aria-live="polite">
+                      <span className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+                      Reading the photo…
+                    </p>
+                  )}
+                  {scanError && (
+                    <p className="flex items-start gap-1.5 rounded-lg bg-red-50 p-2.5 font-body text-xs text-red-700">
+                      <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+                      <span className="min-w-0">{scanError}</span>
+                    </p>
+                  )}
+                  {hasNotebook && (
+                    <div className="flex min-w-0 items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 ring-1 ring-surface-mid">
+                      <p className="min-w-0 truncate font-body text-sm text-on-surface">
+                        {notebookPhotos.toLocaleString("en-IN")} {notebookPhotos === 1 ? "photo" : "photos"} · <b>{notebookRows.length.toLocaleString("en-IN")}</b> {notebookRows.length === 1 ? "name" : "names"}
+                      </p>
+                      <button type="button" onClick={clearNotebook} className="shrink-0 font-label text-xs text-on-surface-muted underline underline-offset-2 hover:text-red-700">
+                        Remove
+                      </button>
                     </div>
+                  )}
+                  <p className="font-body text-xs text-on-surface-muted">
+                    Take photos of each page. Anril reads names and numbers. You check them in Step 3.
+                  </p>
+                </section>
+
+                {/* Upload a file: a new file replaces only the file */}
+                <section aria-labelledby="src-file" className={sourceCardCls(hasFile)}>
+                  <SourceHead id="src-file" icon={<FileSpreadsheet size={16} />} title="Upload a file" sub="Excel or CSV" />
+                  <label onDrop={handleDrop} onDragOver={handleDragOver} className={dropZoneCls(hasFile)}>
+                    {hasFile ? <Check size={22} className="text-primary" /> : <Upload size={22} className="text-primary" />}
+                    <span className="font-label text-sm font-bold text-on-surface">
+                      {hasFile ? "Replace file" : (<><span className="md:hidden">Tap to choose a file</span><span className="max-md:hidden">Drop a file or click to browse</span></>)}
+                    </span>
+                    <span className="font-body text-xs text-on-surface-muted">.csv, .xlsx or .xls · needs a phone column</span>
+                    <input ref={fileInputRef} type="file" accept=".csv,.xlsx,.xls" className="hidden" onChange={handleFileSelect} />
+                  </label>
+                  {parseLoading && (
+                    <p className="flex items-center gap-2 font-body text-xs text-on-surface-muted" aria-live="polite">
+                      <span className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+                      Reading the file…
+                    </p>
                   )}
                   {parseError && (
-                    <div className="flex items-start gap-2 p-3.5 bg-red-50 text-red-700 rounded-xl font-body text-sm">
-                      <AlertTriangle size={16} className="mt-0.5 shrink-0" />
-                      {parseError}
-                    </div>
+                    <p className="flex items-start gap-1.5 rounded-lg bg-red-50 p-2.5 font-body text-xs text-red-700">
+                      <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+                      <span className="min-w-0 break-words">{parseError}</span>
+                    </p>
                   )}
-
-                  {scanRows && (
-                    <ScanReview rows={scanRows} onChange={setScanRows} onUse={useScanRows} onCancel={() => setScanRows(null)} busy={parseLoading} />
-                  )}
-
-                  {parsedData && (
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                      <div className="p-4 bg-primary/5 border border-primary/15 rounded-xl text-center">
-                        <p className="font-display text-2xl font-bold text-primary">{parsedData.total_rows.toLocaleString()}</p>
-                        <p className="font-label text-xs text-on-surface-muted mt-1">Total Rows</p>
+                  {hasFile && parsedData && csvFile && (
+                    <div className="min-w-0 space-y-1 rounded-lg bg-white px-3 py-2 ring-1 ring-surface-mid">
+                      <div className="flex min-w-0 items-center justify-between gap-2">
+                        <p className="min-w-0 truncate font-body text-sm font-semibold text-on-surface">{csvFile.name}</p>
+                        <span className="shrink-0 font-label text-sm font-bold tabular-nums text-primary">{parsedData.total_rows.toLocaleString("en-IN")}</span>
                       </div>
-                      <div className={`p-4 rounded-xl text-center border ${parsedData.duplicate_count > 0 ? "bg-amber-50 border-amber-200" : "bg-surface-low border-surface-mid"}`}>
-                        <p className={`font-display text-2xl font-bold ${parsedData.duplicate_count > 0 ? "text-amber-700" : "text-on-surface-muted"}`}>{parsedData.duplicate_count}</p>
-                        <p className="font-label text-xs text-on-surface-muted mt-1">Duplicates</p>
-                      </div>
-                      <div className="p-4 bg-green-50 border border-green-200 rounded-xl text-center">
-                        <p className="font-display text-2xl font-bold text-green-700">{(parsedData.total_rows - parsedData.duplicate_count).toLocaleString()}</p>
-                        <p className="font-label text-xs text-on-surface-muted mt-1">New Leads</p>
-                      </div>
-                      <div className="rounded-xl bg-surface-low p-3 sm:col-span-3">
-                        <p className="font-label text-xs text-on-surface-muted mb-1.5">Columns detected</p>
-                        <div className="flex flex-wrap gap-1.5">
-                          {parsedData.columns.map(col => (
-                            <span key={col} className={`px-2.5 py-0.5 rounded-md text-[10px] font-semibold tracking-wide
-                              ${Object.values(parsedData.suggested_mapping).includes(col) ? "bg-primary/10 text-primary border border-primary/10" : "bg-surface-mid text-on-surface-muted"}`}>
-                              {col}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Also send to a Customers group: one campaign, two lists, a running total. */}
-                  <div className="space-y-2 rounded-2xl border border-surface-mid bg-surface-low p-4">
-                    <label htmlFor="add-group" className="block font-label text-xs font-bold text-on-surface-muted uppercase tracking-wider">
-                      Also send to a Customers group <span className="normal-case font-normal">(optional)</span>
-                    </label>
-                    <Select
-                      id="add-group"
-                      value={addGroupId}
-                      onChange={(v) => { setAddGroupId(v === "none" ? "" : v); setReachPreview(null); setOverLimitPicked(new Set()); }}
-                      placeholder={groups === null ? "Loading groups…" : "No group"}
-                      disabled={groups === null || groups.length === 0}
-                      options={[{ value: "none", label: "No group" }, ...(groups ?? []).map((g) => ({
-                        value: g.id,
-                        label: `${g.name} (${g.member_count.toLocaleString()} ${g.member_count === 1 ? "person" : "people"})`,
-                        text: g.name,
-                      }))]}
-                    />
-                    {addedGroup && (
-                      <p className="font-body text-sm text-on-surface">
-                        Selected: <b>{addedGroup.member_count.toLocaleString()}</b> from the group
-                        {parsedData ? <> + <b>{parsedData.total_rows.toLocaleString()}</b> from {csvFile?.name ?? "your list"}</> : null}
-                        {" "}= <b>{(addedGroup.member_count + (parsedData?.total_rows ?? 0)).toLocaleString()} people</b>.
-                        {" "}Repeats get one message. The group&apos;s consent comes from Customers; the list&apos;s from the next step.
-                      </p>
-                    )}
-                  </div>
-                  </>)}
-                  <div className="flex justify-end pt-2">
-                    <button
-                      onClick={() => setCurrentStep(isGroup ? 4 : 2)}
-                      disabled={isGroup ? !groupId : !parsedData}
-                      className="flex items-center gap-2 px-5 py-2.5 bg-primary text-white rounded-xl font-label text-sm font-semibold hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-sm"
-                    >
-                      Next <ChevronRight size={16} />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Right Column: Templates Guide & Policy (5 cols) */}
-                <div className="lg:col-span-5 lg:border-l lg:border-surface-mid lg:pl-8 space-y-6">
-                  {isGroup ? (
-                    <div>
-                      <div className="flex items-center gap-2 mb-3">
-                        <div className="w-8 h-8 rounded-xl bg-blue-50 flex items-center justify-center text-blue-600">
-                          <Users size={16} />
-                        </div>
-                        <h3 className="font-display font-bold text-on-surface text-base">How a group send works</h3>
-                      </div>
-                      <ul className="space-y-2 font-body text-xs text-on-surface-muted">
-                        <li className="flex gap-2"><span className="text-emerald-500 font-bold">✓</span><span>The people are read from the group when you send, so a group that fills itself is always up to date.</span></li>
-                        <li className="flex gap-2"><span className="text-emerald-500 font-bold">✓</span><span>Anyone who said stop, is blocked, or never agreed to messages is left out.</span></li>
-                        <li className="flex gap-2"><span className="text-emerald-500 font-bold">✓</span><span>Each person gets at most your weekly number of broadcasts (Sunday to Saturday; 2 unless you change it in Settings › Limits &amp; Meta charges). You can still pick people over it on the last step.</span></li>
-                      </ul>
-                    </div>
-                  ) : (
-                  <div>
-                    <div className="flex items-center gap-2 mb-3">
-                      <div className="w-8 h-8 rounded-xl bg-blue-50 flex items-center justify-center text-blue-600">
-                        <FileSpreadsheet size={16} />
-                      </div>
-                      <h3 className="font-display font-bold text-on-surface text-base">CSV Template</h3>
-                    </div>
-
-                    {parsedData ? (
-                      <div className="space-y-3 text-xs">
-                        <div className="p-3 bg-surface-low rounded-xl">
-                          <p className="font-label text-[10px] text-on-surface-muted uppercase font-bold">Uploaded File</p>
-                          <p className="font-body font-semibold text-on-surface truncate mt-0.5">{csvFile?.name}</p>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2 text-center">
-                          <div className="p-2 bg-green-50 border border-green-100 rounded-xl">
-                            <p className="font-label text-[9px] text-green-700 uppercase font-bold">Leads</p>
-                            <p className="font-display font-bold text-green-700 mt-0.5">{(parsedData.total_rows - parsedData.duplicate_count).toLocaleString()}</p>
-                          </div>
-                          <div className="p-2 bg-surface-low rounded-xl">
-                            <p className="font-label text-[9px] text-on-surface-muted uppercase font-bold">Headers</p>
-                            <p className="font-display font-bold text-on-surface mt-0.5">{parsedData.columns.length}</p>
-                          </div>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="space-y-4">
-                        <p className="font-body text-xs text-on-surface-muted leading-relaxed">
-                          Make sure your CSV file includes these headers. Match additional variables with custom columns.
+                      <div className="flex min-w-0 items-center justify-between gap-2">
+                        <p className="min-w-0 truncate font-body text-xs text-on-surface-muted">
+                          {parsedData.suggested_mapping.phone ? `Phone column: ${parsedData.suggested_mapping.phone}` : "No phone column found"}
                         </p>
-
-                        <div className="divide-y divide-surface-mid border-t border-b border-surface-mid">
-                          <div className="py-2 flex justify-between text-xs font-body">
-                            <span className="font-mono text-on-surface font-semibold">phone</span>
-                            <span className="text-red-700 font-bold bg-red-50 px-1.5 py-0.5 rounded text-[9px]">Required</span>
-                          </div>
-                          <div className="py-2 flex justify-between text-xs font-body">
-                            <span className="font-mono text-on-surface font-semibold">name</span>
-                            <span className="text-on-surface-muted bg-surface-low px-1.5 py-0.5 rounded text-[9px]">Optional</span>
-                          </div>
-                          <div className="py-2 flex justify-between text-xs font-body">
-                            <span className="font-mono text-on-surface font-semibold">course / other</span>
-                            <span className="text-on-surface-muted bg-surface-low px-1.5 py-0.5 rounded text-[9px]">Optional</span>
-                          </div>
-                        </div>
-
-                        <button
-                          onClick={downloadSampleCSV}
-                          className="w-full flex items-center justify-center gap-2 py-2.5 bg-surface-low hover:bg-surface-mid rounded-xl font-label text-xs font-bold text-on-surface transition-colors border border-surface-mid/60"
-                        >
-                          <Download size={13} />
-                          Download Sample CSV
+                        <button type="button" onClick={clearFile} className="shrink-0 font-label text-xs text-on-surface-muted underline underline-offset-2 hover:text-red-700">
+                          Remove
                         </button>
                       </div>
-                    )}
-                  </div>
-                  )}
-
-                  <div className="border-t border-surface-mid/40 pt-6">
-                    <div className="flex items-center gap-2 mb-3">
-                      <div className="w-8 h-8 rounded-xl bg-orange-50 flex items-center justify-center text-orange-600">
-                        <ShieldCheck size={16} />
-                      </div>
-                      <h3 className="font-display font-bold text-on-surface text-base">Policy Guide</h3>
                     </div>
-                    <ul className="space-y-2 font-body text-xs text-on-surface-muted">
-                      <li className="flex gap-2">
-                        <span className="text-emerald-500 font-bold">✓</span>
-                        <span><strong>Opt-in rule</strong>: Only send messages to leads who explicitly agreed to receive updates.</span>
-                      </li>
-                      <li className="flex gap-2">
-                        <span className="text-emerald-500 font-bold">✓</span>
-                        <span><strong>Limits</strong>: Keep dispatches below your tier limits to protect WABA quality rating.</span>
-                      </li>
-                      <li className="flex gap-2">
-                        <span className="text-emerald-500 font-bold">✓</span>
-                        <span><strong>24h rule</strong>: Users can reply to template broadcasts to open a 24h custom chat session.</span>
-                      </li>
-                    </ul>
-                  </div>
-                </div>
+                  )}
+                  {!hasFile && (
+                    <button type="button" onClick={downloadSampleCSV} className="inline-flex items-center gap-1.5 self-start font-label text-xs font-semibold text-primary hover:underline">
+                      <Download size={12} /> Download a sample file
+                    </button>
+                  )}
+                </section>
               </div>
+
+              <div className="sticky bottom-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom,0px)+0.5rem)] lg:bottom-4 z-20 mt-auto flex min-w-0 flex-col gap-3 rounded-xl border border-surface-mid bg-surface/95 p-3 shadow-md backdrop-blur sm:flex-row sm:items-center sm:justify-between">
+                <p className="min-w-0 break-words font-body text-sm text-on-surface" aria-live="polite">{selectedLine(sourceCounts)}</p>
+                <button
+                  onClick={() => setCurrentStep(isGroup ? 4 : 2)}
+                  disabled={selectedTotal === 0}
+                  className="flex shrink-0 items-center justify-center gap-2 px-5 py-2.5 bg-primary text-white rounded-xl font-label text-sm font-semibold hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-sm"
+                >
+                  {isGroup ? "Next: pick message" : "Next: they agreed"} <ChevronRight size={16} />
+                </button>
+              </div>
+            </div>
           )}
 
-          {/* ── Step 2: Opt-in Source ──────────────────────────────────────── */}
+          {/* ── Step 2: How each list agreed (consent stays per list) ──────── */}
           {currentStep === 2 && (
-            <div className="space-y-6 flex-1">
+            <div className="space-y-6 flex-1 min-w-0">
               <div>
                 <h2 className="font-display text-lg md:text-2xl font-bold text-on-surface mb-1">Did these people agree to hear from you?</h2>
-                <p className="font-body text-sm text-on-surface-muted">Pick the one that fits most of the list. Meta doesn&apos;t see this answer — it only decides what we let you send, so answer honestly.</p>
+                <p className="font-body text-sm text-on-surface-muted">
+                  {consentLists.length > 1 ? "Answer for each list. A number in two lists gets the stricter answer." : "Pick the one that fits most of the list."}
+                  {" "}Meta doesn&apos;t see this answer — it only decides what we let you send, so answer honestly.
+                </p>
               </div>
 
-              <div className="space-y-2">
-                {OPT_IN_OPTIONS.map((opt) => (
-                  <label
-                    key={opt.value}
-                    className={`flex items-start gap-3 p-4 rounded-xl border cursor-pointer transition-colors
-                      ${optInSource === opt.value ? "border-primary bg-primary/5" : "border-surface-mid bg-surface-low hover:border-primary/40"}`}
-                  >
-                    <input
-                      type="radio"
-                      name="opt_in_source"
-                      value={opt.value}
-                      checked={optInSource === opt.value}
-                      onChange={() => handleOptInSelect(opt.value)}
-                      className="mt-0.5 accent-[var(--color-primary)]"
-                    />
-                    <div>
-                      <p className="font-label text-sm font-semibold text-on-surface">{opt.label}</p>
-                      <p className="font-body text-xs text-on-surface-muted mt-0.5">{opt.description}</p>
-                    </div>
-                  </label>
-                ))}
-              </div>
-
-              {optInLoading && (
-                <div className="flex items-center gap-2 py-2">
-                  <div className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-                  <p className="font-body text-sm text-on-surface-muted">Validating consent rule…</p>
-                </div>
-              )}
-
-              {optInValidation && (
-                <div className={`flex items-start gap-2.5 p-3.5 rounded-xl font-body text-sm border
-                  ${optInValidation.allowed ? "bg-green-50 text-green-700 border-green-100" : "bg-red-50 text-red-700 border-red-100"}`}>
-                  {optInValidation.allowed ? <Check size={16} className="mt-0.5 shrink-0" /> : <AlertTriangle size={16} className="mt-0.5 shrink-0" />}
-                  <span>
-                    {OPT_IN_RESULT[optInValidation.template_type] ?? optInValidation.message}
-                    {!optInValidation.allowed && (
-                      <Link href="/dashboard/telecalling/upload" className="ml-1 font-semibold underline underline-offset-2">Upload this list for calling</Link>
-                    )}
+              {hasGroup && (
+                <div className="flex min-w-0 items-start gap-2.5 rounded-xl border border-surface-mid bg-surface-low p-4 font-body text-sm text-on-surface">
+                  <Users size={16} className="mt-0.5 shrink-0 text-primary" />
+                  <span className="min-w-0 break-words">
+                    <b>{selectedGroup?.name ?? "Your group"}</b>: People in this group keep how they agreed.
                   </span>
                 </div>
               )}
+
+              {consentLists.map((list) => {
+                const kind = list.value ? consentKind(list.value) : null;
+                return (
+                  <div key={list.key} role="radiogroup" aria-labelledby={`consent-${list.key}`} className="min-w-0 space-y-2">
+                    <p id={`consent-${list.key}`} className="flex min-w-0 items-baseline gap-2 font-label text-sm font-bold text-on-surface">
+                      <span className="min-w-0 truncate">{list.label}</span>
+                      <span className="shrink-0 font-normal text-on-surface-muted">
+                        {list.count.toLocaleString("en-IN")} {list.count === 1 ? "person" : "people"}
+                      </span>
+                    </p>
+                    {OPT_IN_OPTIONS.map((opt) => (
+                      <label
+                        key={opt.value}
+                        className={`flex items-start gap-3 p-4 rounded-xl border cursor-pointer transition-colors
+                          ${list.value === opt.value ? "border-primary bg-primary/5" : "border-surface-mid bg-surface-low hover:border-primary/40"}`}
+                      >
+                        <input
+                          type="radio"
+                          name={`opt_in_source_${list.key}`}
+                          value={opt.value}
+                          checked={list.value === opt.value}
+                          onChange={() => list.set(opt.value)}
+                          className="mt-0.5 accent-[var(--color-primary)]"
+                        />
+                        <div className="min-w-0">
+                          <p className="font-label text-sm font-semibold text-on-surface">{opt.label}</p>
+                          <p className="font-body text-xs text-on-surface-muted mt-0.5">{opt.description}</p>
+                        </div>
+                      </label>
+                    ))}
+                    {kind && (
+                      <div className={`flex items-start gap-2.5 p-3.5 rounded-xl font-body text-sm border
+                        ${kind !== "blocked" ? "bg-green-50 text-green-700 border-green-100" : "bg-red-50 text-red-700 border-red-100"}`}>
+                        {kind !== "blocked" ? <Check size={16} className="mt-0.5 shrink-0" /> : <AlertTriangle size={16} className="mt-0.5 shrink-0" />}
+                        <span className="min-w-0">
+                          {OPT_IN_RESULT[kind]}
+                          {kind === "blocked" && (hasGroup || consentLists.length > 1) && " These numbers are left out of this campaign, also when they are in another list."}
+                          {kind === "blocked" && (
+                            <Link href="/dashboard/telecalling/upload" className="ml-1 font-semibold underline underline-offset-2">Upload this list for calling</Link>
+                          )}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
 
               <div className="flex items-center justify-between pt-4 border-t border-surface-mid/30">
                 <button
@@ -2233,7 +2225,7 @@ export default function OutboundLeadsPage() {
                 </button>
                 <button
                   onClick={() => setCurrentStep(3)}
-                  disabled={!optInValidation?.allowed}
+                  disabled={consentMissing || nobodyMayGetIt}
                   className="flex items-center gap-2 px-5 py-2.5 bg-primary text-white rounded-xl font-label text-sm font-semibold hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-sm"
                 >
                   Next <ChevronRight size={16} />
@@ -2242,40 +2234,62 @@ export default function OutboundLeadsPage() {
             </div>
           )}
 
-          {/* ── Step 3: Preview ───────────────────────────────────────────── */}
-          {currentStep === 3 && parsedData && (
-            <div className="space-y-6 flex-1">
+          {/* ── Step 3: Check the list(s) ─────────────────────────────────── */}
+          {currentStep === 3 && (
+            <div className="space-y-6 flex-1 min-w-0">
               <div>
-                <h2 className="font-display text-lg md:text-2xl font-bold text-on-surface mb-1">Preview Data</h2>
-                <p className="font-body text-sm text-on-surface-muted">
-                  Showing first {parsedData.preview.length} of {parsedData.total_rows.toLocaleString()} rows.
+                <h2 className="font-display text-lg md:text-2xl font-bold text-on-surface mb-1">Check your list</h2>
+                <p className="font-body text-sm text-on-surface-muted" aria-live="polite">
+                  {listCheck
+                    ? `${listCheck.rows.toLocaleString("en-IN")} ${listCheck.rows === 1 ? "row" : "rows"}, ${listCheck.different.toLocaleString("en-IN")} different ${listCheck.different === 1 ? "number" : "numbers"}. A number in more than one list gets one message, with the stricter answer from Step 2.`
+                    : "Counting your numbers…"}
+                  {hasGroup && selectedGroup && ` Plus ${selectedGroup.member_count.toLocaleString("en-IN")} from the group ${selectedGroup.name}; repeats with the group are counted on the last step.`}
                 </p>
               </div>
 
-              <div className="overflow-x-auto rounded-xl ring-1 ring-[#c4c7c7]/20 bg-white max-h-[350px]">
-                <table className="w-full text-left text-xs">
-                  <thead className="sticky top-0 z-20">
-                    <tr className="bg-surface-low border-b border-surface-mid">
-                      {parsedData.columns.map((col) => (
-                        <th key={col} className="px-3.5 py-3 font-label font-bold text-on-surface-muted whitespace-nowrap bg-surface-low">
-                          {col}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {parsedData.preview.map((row, ri) => (
-                      <tr key={ri} className="border-b border-surface-mid/50 hover:bg-surface-low transition-colors">
-                        {parsedData.columns.map((col) => (
-                          <td key={col} className="px-3.5 py-3 font-body text-on-surface whitespace-nowrap">
-                            {row[col] ?? "—"}
-                          </td>
+              {hasNotebook && (
+                <div className="min-w-0 space-y-2">
+                  <p className="font-label text-xs font-bold uppercase tracking-wider text-on-surface-muted">Notebook scan</p>
+                  <ScanReview rows={notebookRows} onChange={setNotebookRows} busy={false} />
+                </div>
+              )}
+
+              {hasFile && parsedData && (
+                <div className="min-w-0 space-y-2">
+                  <p className="min-w-0 truncate font-label text-xs font-bold uppercase tracking-wider text-on-surface-muted">{csvFile?.name}</p>
+                  <p className="font-body text-sm text-on-surface-muted">
+                    Showing first {parsedData.preview.length} of {parsedData.total_rows.toLocaleString()} rows.
+                  </p>
+                  <div className="overflow-x-auto rounded-xl ring-1 ring-[#c4c7c7]/20 bg-white max-h-[350px]">
+                    <table className="w-full text-left text-xs">
+                      <thead className="sticky top-0 z-20">
+                        <tr className="bg-surface-low border-b border-surface-mid">
+                          {parsedData.columns.map((col) => (
+                            <th key={col} className="px-3.5 py-3 font-label font-bold text-on-surface-muted whitespace-nowrap bg-surface-low">
+                              {col}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {parsedData.preview.map((row, ri) => (
+                          <tr key={ri} className="border-b border-surface-mid/50 hover:bg-surface-low transition-colors">
+                            {parsedData.columns.map((col) => (
+                              <td key={col} className="px-3.5 py-3 font-body text-on-surface whitespace-nowrap">
+                                {row[col] ?? "—"}
+                              </td>
+                            ))}
+                          </tr>
                         ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {!hasList && (
+                <p className="font-body text-sm text-on-surface-muted">Nothing is left in your lists. Go back to Step 1 to add people.</p>
+              )}
 
               <div className="flex items-center justify-between pt-4 border-t border-surface-mid/30">
                 <button
@@ -2286,7 +2300,8 @@ export default function OutboundLeadsPage() {
                 </button>
                 <button
                   onClick={() => setCurrentStep(4)}
-                  className="flex items-center gap-2 px-5 py-2.5 bg-primary text-white rounded-xl font-label text-sm font-semibold hover:bg-primary/90 transition-colors shadow-sm"
+                  disabled={!hasList}
+                  className="flex items-center gap-2 px-5 py-2.5 bg-primary text-white rounded-xl font-label text-sm font-semibold hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-sm"
                 >
                   Next <ChevronRight size={16} />
                 </button>
@@ -2340,7 +2355,7 @@ export default function OutboundLeadsPage() {
                     placeholder="Select a template…"
                     options={templates.map(t => ({ value: t.name, label: `${t.name} (${t.category.toLowerCase()})` }))}
                   />
-                  {!isGroup && optInValidation?.template_type === "utility" &&
+                  {!isGroup && consentLists.some((l) => consentKind(l.value) === "utility") &&
                     templates.find((t) => t.name === templateName)?.category?.toUpperCase() === "MARKETING" && (
                     <p className="flex items-start gap-1.5 font-label text-xs text-amber-700 mt-2">
                       <AlertTriangle size={13} className="mt-0.5 shrink-0" />
@@ -2388,7 +2403,7 @@ export default function OutboundLeadsPage() {
                 </div>
 
                 {/* ── Template Variable Mapping ─────────────────────────── */}
-                {templateName && varCount > 0 && parsedData && parsedData.columns.length > 0 && (
+                {templateName && varCount > 0 && listColumns.length > 0 && (
                   <div className="bg-surface-low border border-surface-mid rounded-xl p-4 space-y-4">
                     <div>
                       <p className="font-label text-xs font-bold text-on-surface uppercase tracking-wider">
@@ -2414,12 +2429,18 @@ export default function OutboundLeadsPage() {
                             className="flex-1"
                             options={[
                               { value: "", label: "— pick a column —" },
-                              ...parsedData.columns.map(c => ({ value: c, label: c })),
+                              ...listColumns.map(c => ({ value: c, label: c })),
                             ]}
                           />
                         </div>
                       ))}
                     </div>
+                    {variableProblem && (
+                      <p className="flex items-start gap-1.5 font-label text-xs text-red-700" role="alert">
+                        <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+                        <span className="min-w-0 break-words">{variableProblem}</span>
+                      </p>
+                    )}
                   </div>
                 )}
 
@@ -2531,7 +2552,7 @@ export default function OutboundLeadsPage() {
                   </button>
                   <button
                     onClick={async () => { setReachPreview(null); setCurrentStep(5); if (!isGroup) await fetchRiskAudit(); }}
-                    disabled={!templateName.trim() || !sender || (scheduleType === "scheduled" && !!scheduleProblem(scheduleAt)) || (scheduleType === "drip" && !!dripTimeProblem(dripSendTime))}
+                    disabled={!templateName.trim() || !sender || !!variableProblem || (scheduleType === "scheduled" && !!scheduleProblem(scheduleAt)) || (scheduleType === "drip" && !!dripTimeProblem(dripSendTime))}
                     title={!sender ? "No number can send broadcasts right now" : undefined}
                     className="flex items-center gap-2 px-5 py-2.5 bg-primary text-white rounded-xl font-label text-sm font-semibold hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-sm"
                   >
@@ -2729,7 +2750,7 @@ export default function OutboundLeadsPage() {
           )}
 
           {/* ── Step 5: Confirm & Send ────────────────────────────────────── */}
-          {currentStep === 5 && (parsedData || isGroup) && sendLoading && scheduleType === "now" && (
+          {currentStep === 5 && (hasList || hasGroup) && sendLoading && scheduleType === "now" && (
             <div className="space-y-4">
               <SendingProgress
                 names={sendingNames}
@@ -2756,7 +2777,7 @@ export default function OutboundLeadsPage() {
               )}
             </div>
           )}
-          {currentStep === 5 && (parsedData || isGroup) && !(sendLoading && scheduleType === "now") && (
+          {currentStep === 5 && (hasList || hasGroup) && !(sendLoading && scheduleType === "now") && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start flex-1">
               {/* Left Column: Confirm details (7 cols) */}
               <div className="lg:col-span-7 space-y-6">
@@ -2772,7 +2793,9 @@ export default function OutboundLeadsPage() {
                       : { label: "People", value: audienceTotal.toLocaleString() },
                     isGroup
                       ? { label: "Customers Group", value: selectedGroup?.name ?? "—" }
-                      : { label: "Consent Source", value: optInSource.replace(/_/g, " ") },
+                      : consentLists.length === 1 && !hasGroup
+                        ? { label: "Consent Source", value: consentLists[0].value.replace(/_/g, " ") }
+                        : { label: "Lists", value: sourceNames },
                     { label: "Active Template", value: templateName },
                     { label: "When to send", value: scheduleType === "now" ? "Send Immediately" : scheduleType === "scheduled" ? `At ${scheduleAt ? new Date(scheduleAt).toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true }) : "—"}` : `Spread over ${dripDays} days${dripSendTime ? ` · ${dripSendTime} IST daily` : ""}` },
                   ].map(({ label, value }) => (
@@ -2828,7 +2851,7 @@ export default function OutboundLeadsPage() {
                 )}
                 {reachPreview && (() => {
                   const r = reachPreview;
-                  const parts: string[] = [`${r.in_audience.toLocaleString()} in ${r.audience === "group" ? "group" : "list"}`];
+                  const parts: string[] = [`${r.in_audience.toLocaleString()} in ${r.audience === "group" ? "group" : r.audience === "group+list" ? "group and lists" : "list"}`];
                   if (r.said_stop > 0) parts.push(`${r.said_stop.toLocaleString()} said stop`);
                   if (r.no_opt_in > 0) parts.push(`${r.no_opt_in.toLocaleString()} never agreed to messages`);
                   if (r.no_number > 0) parts.push(`${r.no_number.toLocaleString()} with no usable number`);
@@ -2980,7 +3003,7 @@ export default function OutboundLeadsPage() {
                   </button>
                   <button
                     onClick={handleSend}
-                    disabled={sendLoading || !canManageOutbound || (isGroup && (reachLoading || !reachPreview || (willGetWithPicks ?? 0) === 0))}
+                    disabled={sendLoading || !canManageOutbound || ((hasGroup || hasNotebook) && (reachLoading || !reachPreview || (willGetWithPicks ?? 0) === 0))}
                     title={canManageOutbound ? "Dispatch campaign" : "Read-only role: dispatch is disabled"}
                     className="flex items-center gap-2 px-6 py-2.5 bg-primary text-white rounded-xl font-label text-sm font-semibold hover:bg-primary/90 disabled:opacity-50 disabled:blur-[0.5px] disabled:cursor-not-allowed transition-colors shadow-sm"
                   >
@@ -4128,7 +4151,7 @@ export default function OutboundLeadsPage() {
 
 /** v9.2 #116: check what we read off a notebook photo — type names we couldn't read, fix or remove wrong numbers. */
 function ScanReview({ rows, onChange, onUse, onCancel, busy }: {
-  rows: ScanRow[]; onChange: (rows: ScanRow[]) => void; onUse: () => void; onCancel: () => void; busy: boolean;
+  rows: ScanRow[]; onChange: (rows: ScanRow[]) => void; onUse?: () => void; onCancel?: () => void; busy: boolean;
 }) {
   const checks = rows.map(checkRow);
   const wrong = checks.filter((c) => c.phoneWrong).length;
@@ -4181,19 +4204,23 @@ function ScanReview({ rows, onChange, onUse, onCancel, busy }: {
         ))}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={onUse} disabled={busy || rows.length === 0}
-          className="rounded-lg bg-primary px-4 py-2 font-label text-sm font-semibold text-white disabled:opacity-50">
-          Use these {rows.length}
-        </button>
+        {onUse && (
+          <button type="button" onClick={onUse} disabled={busy || rows.length === 0}
+            className="rounded-lg bg-primary px-4 py-2 font-label text-sm font-semibold text-white disabled:opacity-50">
+            Use these {rows.length}
+          </button>
+        )}
         {wrong > 0 && (
           <button type="button" onClick={() => onChange(rows.filter((r) => !checkRow(r).phoneWrong))}
             className="rounded-lg border border-red-200 px-3 py-2 font-label text-sm text-red-700 hover:bg-red-50">
             Remove the {wrong} wrong number{wrong === 1 ? "" : "s"}
           </button>
         )}
-        <button type="button" onClick={onCancel} className="rounded-lg px-3 py-2 font-label text-sm text-on-surface-muted hover:bg-surface-low">
-          Start again
-        </button>
+        {onCancel && (
+          <button type="button" onClick={onCancel} className="rounded-lg px-3 py-2 font-label text-sm text-on-surface-muted hover:bg-surface-low">
+            Start again
+          </button>
+        )}
       </div>
     </section>
   );

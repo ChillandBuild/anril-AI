@@ -6,7 +6,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import require_owner, require_permission
@@ -75,8 +75,12 @@ def find_customer(phone: str = Query(..., min_length=6, max_length=20), ctx: dic
         db.table("deals").select("id").eq("tenant_id", ctx["tenant_id"]).eq("lead_id", rows[0]["id"]).neq("stage", "lost").execute()
     ).data or []
     from app.services.order_unpaid import unpaid_for_lead  # the "1 unpaid order · Open it" hint
-    return {"found": True, "lead_id": rows[0]["id"], "name": rows[0].get("name"), "orders": len(orders),
-            **unpaid_for_lead(db, ctx["tenant_id"], rows[0]["id"])}
+    from app.services.customer_summary import handled_by_for_lead, total_spent_paise
+    lead_id = rows[0]["id"]
+    return {"found": True, "lead_id": lead_id, "name": rows[0].get("name"), "orders": len(orders),
+            **unpaid_for_lead(db, ctx["tenant_id"], lead_id),
+            "handled_by": handled_by_for_lead(db, ctx["tenant_id"], lead_id),  # a suggestion; staff can change it
+            "total_spent_paise": total_spent_paise(db, ctx["tenant_id"], lead_id)}
 
 
 class BillLine(BaseModel):
@@ -105,6 +109,17 @@ class NewBillIn(BaseModel):
     notes: str | None = Field(None, max_length=2000)
     # v9.2 #74: "send once" key made on the device, so a bill saved offline and retried is never made twice.
     client_ref: str | None = Field(None, min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    # v9.2 P77 "Add to this bill": the customer's older order and its whole balance, paid with this bill.
+    settle_order_id: str | None = Field(None, max_length=64,
+                                        pattern=r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+    settle_paise: int | None = Field(None, gt=0, le=10_000_000_00)
+    queued: bool = False  # sent later from the offline queue: an old balance that can't be paid is reported, not refused
+
+    @model_validator(mode="after")
+    def _settle_both_or_neither(self):
+        if (self.settle_order_id is None) != (self.settle_paise is None):
+            raise ValueError("Send the old order and its balance together")
+        return self
 
 
 @router.post("/bills")

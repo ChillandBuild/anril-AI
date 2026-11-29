@@ -13,34 +13,8 @@ import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { cn } from "@/lib/utils";
 import { DeliveryBadge, PaymentBadge, Ticks, dateTime, reportSend, rupees } from "../orderUi";
 import { RefundDialog } from "../RefundDialog";
+import { stepsFor } from "../orderSteps";
 import { advanceChangeText, type AdvanceChange } from "@/lib/billBrand";
-
-type Step = { key: string; label: string; at: string | null; done: boolean };
-
-function stepsFor(o: OrderDetail): Step[] {
-  const paidOrAdvance = o.payment === "paid" || o.payment === "advance";
-  if (o.handover === "taken") {
-    return [
-      { key: "billed", label: "Billed", at: o.created_at, done: true },
-      { key: "paid", label: o.payment === "paid" ? "Paid" : "Payment", at: o.won_at, done: o.payment === "paid" },
-      { key: "taken", label: "Taken in store", at: o.delivered_at, done: true },
-    ];
-  }
-  if (o.handover === "courier") {
-    return [
-      { key: "ordered", label: "Ordered", at: o.created_at, done: true },
-      { key: "ready", label: "Packed", at: o.ready_at, done: ["ready", "shipped", "delivered"].includes(o.delivery) },
-      { key: "shipped", label: "Shipped", at: o.shipped_at, done: ["shipped", "delivered"].includes(o.delivery) },
-      { key: "delivered", label: "Delivered", at: o.delivered_at, done: o.delivery === "delivered" },
-    ];
-  }
-  return [
-    { key: "ordered", label: paidOrAdvance && o.payment === "advance" ? "Advance paid" : "Ordered", at: o.created_at, done: true },
-    { key: "working", label: o.settings?.working_label || "Working on it", at: null, done: ["working", "ready", "delivered"].includes(o.delivery) },
-    { key: "ready", label: "Ready", at: o.ready_at, done: ["ready", "delivered"].includes(o.delivery) },
-    { key: "delivered", label: "Picked up", at: o.delivered_at, done: o.delivery === "delivered" },
-  ];
-}
 
 const KIND_TITLE: Record<string, string> = {
   bill: "Bill", confirmed: "Order confirmed", ready: "Ready", shipped: "On the way", delivered: "Delivered",

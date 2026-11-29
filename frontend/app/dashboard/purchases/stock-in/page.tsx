@@ -14,6 +14,7 @@ import { MobileRecordCard } from "@/components/MobileRecord";
 import { usePurchaseOptions, usePurchaseOrder } from "@/hooks/useApi";
 import { Field, GST_RATES, ItemPicker, inputCls, lastCost, rupees, toPaise, todayIso, variantLabel } from "../shared";
 import { ScanBox } from "../../catalog/ScanBox";
+import { expiryTone, type ExpiryTone } from "./expiry";
 
 /* Stock in: what came from a supplier. Opened with ?po=<id> it is "Goods came" for that purchase
  * order: the lines are the order's, so staff only tick what arrived. */
@@ -34,8 +35,31 @@ interface Line {
   /** Batches & expiry: only for items that track batches. */
   batch_no?: string;
   expiry?: string;
+  /** The batch no. / the expiry was read from the bill photo and not edited yet (one flag each). */
+  batchFromBill?: boolean;
+  expiryFromBill?: boolean;
   /** From the bill photo: a size/colour the item doesn't have yet (made on Save). */
   newVariant?: { size: string | null; colour: string | null } | null;
+}
+
+const TONE_NOTE: Record<ExpiryTone, { text: string; cls: string } | null> = {
+  empty: { text: "Add the expiry so Anril can warn you before it.", cls: "text-amber-700" },
+  expired: { text: "Already expired", cls: "font-semibold text-red-600" },
+  soon: { text: "Expires in less than 6 months", cls: "font-semibold text-orange-600" },
+  ok: null,
+};
+
+function ExpiryNote({ line }: { line: Line }) {
+  const note = TONE_NOTE[expiryTone(line.expiry ?? "", new Date())];
+  const readByAi = line.batchFromBill && line.expiryFromBill ? "read by AI"
+    : line.batchFromBill ? "batch read by AI" : line.expiryFromBill ? "expiry read by AI" : null;
+  if (!note && !readByAi) return null;
+  return (
+    <span className="flex w-full flex-wrap items-center gap-1.5 text-[11px]">
+      {readByAi && <span className="rounded-full bg-sky-50 px-2 py-0.5 font-semibold text-sky-700">{readByAi}</span>}
+      {note && <span className={note.cls}>{note.text}</span>}
+    </span>
+  );
 }
 
 const DAMAGED: { value: DamagedAction; label: string }[] = [
@@ -132,6 +156,7 @@ export default function StockInPage() {
         newVariant: li.variant_id ? null : li.new_variant ?? null,
         label: li.label!, ordered: null, still: null, good: String(li.qty_good), damaged: "0", action: null,
         cost: String(li.unit_cost_paise / 100), gst_rate: Number(li.gst_rate) || 0,
+        batch_no: li.batch_no || undefined, expiry: li.expiry || undefined, batchFromBill: Boolean(li.batch_no), expiryFromBill: Boolean(li.expiry),
       }))]);
       const missed = read.lines.length - matched.length;
       if (missed) toast.message(`Read ${matched.length} lines. ${missed} didn't match an item (${read.lines.filter((l) => !l.catalog_item_id).map((l) => l.read_name).join(", ")}): add them with “Add item”.`);
@@ -253,12 +278,12 @@ export default function StockInPage() {
                     {opts.items.find((it) => it.id === li.catalog_item_id)?.tracks_batches && (
                       <div className="mt-2 flex flex-wrap gap-1.5">
                         <input value={li.batch_no ?? ""} maxLength={40} placeholder="Batch no." aria-label={`Batch no. of ${li.label}`}
-                          onChange={(e) => update(li.key, { batch_no: e.target.value })}
+                          onChange={(e) => update(li.key, { batch_no: e.target.value, batchFromBill: false })}
                           className="min-h-10 w-32 rounded-lg border border-border px-2 font-mono text-base uppercase" />
                         <input type="date" value={li.expiry ?? ""} aria-label={`Expiry of ${li.label}`}
-                          onChange={(e) => update(li.key, { expiry: e.target.value })}
+                          onChange={(e) => update(li.key, { expiry: e.target.value, expiryFromBill: false })}
                           className={cn("min-h-10 rounded-lg border px-2 text-base", li.expiry ? "border-border" : "border-amber-300")} />
-                        {!li.expiry && <span className="w-full text-[11px] text-amber-700">Add the expiry so Anril can warn you before it.</span>}
+                        <ExpiryNote line={li} />
                       </div>
                     )}
                     <div className="mt-3 grid grid-cols-2 gap-2">
@@ -337,12 +362,12 @@ export default function StockInPage() {
                         {opts.items.find((it) => it.id === li.catalog_item_id)?.tracks_batches && (
                           <div className="mt-1.5 flex flex-wrap gap-1.5 font-normal">
                             <input value={li.batch_no ?? ""} maxLength={40} placeholder="Batch no." aria-label={`Batch no. of ${li.label}`}
-                              onChange={(e) => update(li.key, { batch_no: e.target.value })}
+                              onChange={(e) => update(li.key, { batch_no: e.target.value, batchFromBill: false })}
                               className="h-8 w-28 rounded-lg border border-border px-2 font-mono text-xs uppercase" />
                             <input type="date" value={li.expiry ?? ""} aria-label={`Expiry of ${li.label}`}
-                              onChange={(e) => update(li.key, { expiry: e.target.value })}
+                              onChange={(e) => update(li.key, { expiry: e.target.value, expiryFromBill: false })}
                               className={cn("h-8 rounded-lg border px-2 text-xs", li.expiry ? "border-border" : "border-amber-300")} />
-                            {!li.expiry && <span className="w-full text-[11px] text-amber-700">Add the expiry so Anril can warn you before it.</span>}
+                            <ExpiryNote line={li} />
                           </div>
                         )}
                       </td>

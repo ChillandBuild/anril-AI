@@ -3,10 +3,10 @@
 import { useRef } from "react";
 import { ImagePlus, Trash2 } from "lucide-react";
 import { SwitchPill } from "@/components/ui/controls";
-import type { BrandImageKind, BusinessDetails, GstType } from "@/lib/businessDetailsApi";
+import type { BillNumbers, BillNumberSeries, BrandImageKind, BusinessDetails, GstType } from "@/lib/businessDetailsApi";
 import { fillFromGstin, readGstin } from "@/lib/gstin";
-import { cleanPrefix, financialYear, previewBillNumber, stateCodeOf } from "./taxSplit";
-import type { FieldErrors } from "./validate";
+import { cleanPrefix, financialYear, previewBillNumber, previewCreditNoteNumber, stateCodeOf } from "./taxSplit";
+import { nextNumberProblem, type FieldErrors } from "./validate";
 
 
 export type BusinessDetailsGroup = "name" | "contact" | "tax" | "paid" | "terms";
@@ -32,7 +32,17 @@ type Props = {
   busyImage: BrandImageKind | null;
   onPickImage: (kind: BrandImageKind, file: File) => void;
   onRemoveImage: (kind: BrandImageKind) => void;
+  /** The real next numbers from the server; null when they can't be read (or this person can't change them). */
+  billNumbers?: BillNumbers | null;
+  /** What is typed in the two Next number boxes. */
+  nextDraft?: Record<BillNumberSeries, string>;
+  nextErrors?: Partial<Record<BillNumberSeries, string>>;
+  canEditNumbers?: boolean;
+  onNextChange?: (series: BillNumberSeries, value: string) => void;
 };
+
+/** A jump this big leaves a gap the accountant will ask about. */
+const BIG_JUMP = 1000;
 
 const INPUT =
   "w-full rounded-xl border border-border bg-white px-3 py-2.5 font-body text-sm text-ink outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/15 disabled:cursor-not-allowed disabled:opacity-60";
@@ -147,6 +157,11 @@ export function BusinessDetailsFields({
   busyImage,
   onPickImage,
   onRemoveImage,
+  billNumbers = null,
+  nextDraft = { bill: "", credit_note: "" },
+  nextErrors = {},
+  canEditNumbers = false,
+  onNextChange,
 }: Props) {
   const off = !canManage;
   const derivedState = stateCodeOf("", draft.gstin);
@@ -161,7 +176,43 @@ export function BusinessDetailsFields({
     ) : (
       "Leave blank if you're not GST-registered. State and PAN fill in from it."
     );
-  const sample = previewBillNumber(draft.bill_prefix, financialYear(new Date()), 1);
+  const fy = billNumbers?.fy ?? financialYear(new Date());
+  /** The next number as typed when it is a good one, else the server's; null when not known. */
+  const nextOf = (series: BillNumberSeries): number | null => {
+    if (!billNumbers) return null;
+    const known = billNumbers[series].next;
+    return nextNumberProblem(series, nextDraft[series], known) ? known : Number(nextDraft[series].trim());
+  };
+  const numberHint = (series: BillNumberSeries, label: string, sampleFor: (n: number) => string) => {
+    const next = nextOf(series);
+    if (next === null) return `Your ${label}s read like ${sampleFor(1)}.`;
+    const skipped = billNumbers ? next - billNumbers[series].next : 0;
+    return (
+      <>
+        Your next {label} reads <span className="font-mono">{sampleFor(next)}</span>.
+        {skipped > BIG_JUMP && (
+          <span className="mt-1 block text-warning">
+            This skips {skipped.toLocaleString("en-IN")} numbers. Your accountant will see the gap.
+          </span>
+        )}
+      </>
+    );
+  };
+  const billHint = numberHint("bill", "bill", (n) => previewBillNumber(draft.bill_prefix, fy, n));
+  const creditHint = numberHint("credit_note", "credit note", (n) => previewCreditNoteNumber(draft.credit_note_prefix, fy, n));
+  const numberBox = (series: BillNumberSeries, label: string) => (
+    <Field label="Next number" error={nextErrors[series]}>
+      <input
+        className={`${INPUT} font-mono`}
+        value={nextDraft[series]}
+        disabled={off || !canEditNumbers}
+        inputMode="numeric"
+        maxLength={6}
+        aria-label={`Next ${label} number`}
+        onChange={(e) => onNextChange?.(series, e.target.value.replace(/[^0-9]/g, ""))}
+      />
+    </Field>
+  );
 
   return (
     <>
@@ -319,22 +370,52 @@ export function BusinessDetailsFields({
             aria-label="Prices include GST"
           />
         </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field
-            label="Bill prefix"
-            hint={`Optional, like DS. Your next bill reads ${sample}. The count starts again every April.`}
-          >
-            <input
-              className={`${INPUT} font-mono uppercase`}
-              value={draft.bill_prefix}
-              disabled={off}
-              maxLength={6}
-              placeholder="e.g. DS"
-              onChange={(e) => onChange({ bill_prefix: cleanPrefix(e.target.value) })}
-            />
-          </Field>
+        <div className="min-w-0 space-y-4 rounded-xl border border-border p-4">
+          <p className="font-label text-sm font-semibold text-ink">Bill numbers</p>
+          <div>
+            <p className="mb-2 font-label text-xs font-semibold text-ink">Bills</p>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Starts with" hint={billNumbers ? "Optional, like DS." : billHint}>
+                <input
+                  className={`${INPUT} font-mono uppercase`}
+                  value={draft.bill_prefix}
+                  disabled={off}
+                  maxLength={6}
+                  placeholder="e.g. DS"
+                  aria-label="Bills start with"
+                  onChange={(e) => onChange({ bill_prefix: cleanPrefix(e.target.value) })}
+                />
+              </Field>
+              {billNumbers && numberBox("bill", "bill")}
+            </div>
+            {billNumbers && <p className={`${HINT} break-words`}>{billHint}</p>}
+          </div>
+          <div>
+            <p className="mb-2 font-label text-xs font-semibold text-ink">Credit notes</p>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field
+                label="Starts with"
+                error={errors.credit_note_prefix}
+                hint={billNumbers ? "For refunds, like CN." : creditHint}
+              >
+                <input
+                  className={`${INPUT} font-mono uppercase`}
+                  value={draft.credit_note_prefix}
+                  disabled={off}
+                  maxLength={6}
+                  placeholder="CN"
+                  aria-label="Credit notes start with"
+                  onChange={(e) => onChange({ credit_note_prefix: cleanPrefix(e.target.value) })}
+                />
+              </Field>
+              {billNumbers && numberBox("credit_note", "credit note")}
+            </div>
+            {billNumbers && <p className={`${HINT} break-words`}>{creditHint}</p>}
+          </div>
+          <p className={HINT}>
+            Starts again at 1 every April. Bills and credit notes you have already given keep their numbers.
+          </p>
         </div>
-        <p className={HINT}>Bills you have already given keep their old numbers. Refund notes (CN) keep their own numbers.</p>
       </div>
       )}
 

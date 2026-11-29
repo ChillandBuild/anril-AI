@@ -51,6 +51,12 @@ export function previewBillNumber(prefix: string, fy: string, n: number): string
   return cleaned ? `${cleaned}/${fy.slice(2)}/${seq}` : `${fy}/${seq}`;
 }
 
+/** How a credit note number reads: CN/2026-27/0001 (the full year, unlike bills). */
+export function previewCreditNoteNumber(prefix: string, fy: string, n: number): string {
+  const cleaned = prefix.trim().toUpperCase() || "CN";
+  return `${cleaned}/${fy}/${String(n).padStart(4, "0")}`;
+}
+
 /** Indian financial year (April to March) for a date: Nov 2026 -> "2026-27". */
 export function financialYear(at: Date): string {
   const start = at.getMonth() >= 3 ? at.getFullYear() : at.getFullYear() - 1;

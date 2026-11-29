@@ -317,26 +317,6 @@ async def upload_leads(
     }
 
 
-_OPTIN_MAP = {
-    "click_to_wa_ad": ("marketing", True),
-    "website_form": ("marketing", True),
-    "offline_event": ("utility", True),
-    "previous_enquiry": ("utility", True),
-    "imported": ("utility", True),
-    "manual": ("blocked", False),
-}
-
-_OPTIN_MESSAGES = {
-    "marketing": "Leads from this source can receive WhatsApp marketing templates.",
-    "utility": "Leads from this source can receive WhatsApp utility templates.",
-    "blocked": "Leads without explicit consent cannot receive WhatsApp messages. Use call-only outreach.",
-}
-
-
-class OptInRequest(BaseModel):
-    opt_in_source: str
-
-
 class BulkLeadItem(BaseModel):
     phone: str
     name: Optional[str] = None
@@ -639,17 +619,6 @@ async def get_csv_signed_url(
     return {"url": signed_url, "expires_in": 300}
 
 
-@router.post("/validate-optin")
-async def validate_optin(body: OptInRequest):
-    source = (body.opt_in_source or "").strip().lower()
-    template_type, allowed = _OPTIN_MAP.get(source, ("blocked", False))
-    return {
-        "allowed": allowed,
-        "template_type": template_type,
-        "message": _OPTIN_MESSAGES.get(template_type, "Unknown opt-in source."),
-    }
-
-
 @router.post("/risk-audit")
 async def risk_audit(body: RiskAuditRequest, tenant_id: str = Depends(get_tenant_id)):
     """Return risk counts for a set of leads before a broadcast is confirmed."""
@@ -739,7 +708,7 @@ async def risk_audit(body: RiskAuditRequest, tenant_id: str = Depends(get_tenant
     }
 
 
-def _resolve_group_or_http(db, ctx: dict, group_id: str) -> dict:
+def _resolve_group_or_http(db, ctx: dict, group_id: str, with_phones: bool = False) -> dict:
     """A Customers group's people for Reach, or a plain 403 / 404. Reading a group needs the same
     access as the Customers page (leads.view); another tenant's group reads as missing."""
     if not _has_permission(ctx, "leads.view"):
@@ -749,7 +718,7 @@ def _resolve_group_or_http(db, ctx: dict, group_id: str) -> dict:
     except ValueError:
         raise HTTPException(status_code=404, detail="Group not found")
     try:
-        return reach_audience.resolve_group(db, ctx, group_id)
+        return reach_audience.resolve_group(db, ctx, group_id, with_phones=with_phones)
     except reach_audience.GroupNotFound:
         raise HTTPException(status_code=404, detail="Group not found")
 
@@ -763,11 +732,45 @@ def _group_leads(resolved: dict) -> list[BulkLeadItem]:
     ]
 
 
+def _is_combined(has_group: bool, rows: list) -> bool:
+    """True when one campaign joins lists (v9.2 P63): a group plus uploaded rows, or uploaded rows with more than
+    one "how they agreed" answer (a notebook scan plus a file). Then a number in two lists keeps the stricter
+    consent. One list alone, or a group alone, keeps the old flow exactly."""
+    if has_group:
+        return bool(rows)
+    return len({reach_audience._source(r.opt_in_source) for r in rows}) > 1
+
+
+def _campaign_source(leads: list, combined: bool) -> str | None:
+    """The campaign's own opt_in_source label: the strictest of a combined campaign, else the first row's (as before)."""
+    if combined:
+        return _clean_text(reach_audience.strictest_source([l.opt_in_source for l in leads]))
+    return _clean_text(leads[0].opt_in_source)
+
+
+def _normalized(phones) -> set[str]:
+    return {k for k in (_normalize_phone(p or "") for p in phones) if k}
+
+
+def _group_member_phones(resolved: dict) -> set[str]:
+    """Every member of a resolved group by the send key: the people, those who said stop, those with no
+    WhatsApp number (the last two only when resolved with_phones)."""
+    return (_normalized(p["phone"] for p in resolved["people"])
+            | _normalized(resolved.get("stopped_phones") or [])
+            | _normalized(resolved.get("no_whatsapp_phones") or []))
+
+
 def _merge_group_into(body: "BulkSendRequest", resolved: dict) -> None:
-    """A group, alone or with an uploaded list: the group's people first (so a repeated number keeps the
-    group's consent and is sent once by the dedupe below), then the list's rows with their own consent."""
+    """A group, alone or with an uploaded list: the group's people first, then the list's rows with their own
+    consent (bulk_send then keeps the stricter consent per number, so a repeat is sent once). A group member with
+    no consent who is also in the list is added as a row that can't be messaged, so the list can't send to them."""
     uploaded = list(body.leads)
-    body.leads = _group_leads(resolved) + uploaded
+    blockers: list[BulkLeadItem] = []
+    if uploaded:
+        listed = {_normalize_phone(l.phone or "") for l in uploaded} - {None}
+        blockers = [BulkLeadItem(phone=p["phone"], name=p.get("name"), opt_in_source=p["opt_in_source"])
+                    for p in resolved["people"] if not p["opted_in"] and _normalize_phone(p["phone"]) in listed]
+    body.leads = _group_leads(resolved) + blockers + uploaded
     body.include_opted_out = False
     label = f"{reach_audience.GROUP_LABEL_PREFIX}{resolved['group']['name']}"
     if uploaded:
@@ -786,28 +789,53 @@ async def reach_preview(body: ReachPreviewRequest, ctx: dict = Depends(require_o
     group = None
     stopped_in_group = 0
     no_number = 0
-    people = []
+    group_rows: list[BulkLeadItem] = []
     if body.group_id:
-        resolved = await asyncio.to_thread(_resolve_group_or_http, db, ctx, body.group_id)
+        resolved = await asyncio.to_thread(_resolve_group_or_http, db, ctx, body.group_id, bool(body.leads))
         group = {**resolved["group"], "members": resolved["members"]}
         stopped_in_group = resolved["stopped"]
         no_number = resolved["no_whatsapp"]
-        people = [{"phone": p["phone"], "opted_in": p["opted_in"], "name": p.get("name")} for p in resolved["people"]]
+        group_rows = [BulkLeadItem(phone=p["phone"], name=p.get("name"), opt_in_source=p["opt_in_source"])
+                      for p in resolved["people"]]
         # People who said stop are never sent to, whatever the include_opted_out switch says.
         include_opted_out = False
     else:
         include_opted_out = body.include_opted_out
-    # The uploaded list, alone or added to the group (repeats are counted once below).
-    for lead in body.leads:
-        source = (lead.opt_in_source or "").strip().lower()
-        people.append({"phone": lead.phone, "opted_in": bool(source) and source != "manual", "name": lead.name})
+    # The uploaded list(s), alone or added to the group. Joined lists keep the stricter consent per number,
+    # exactly like bulk_send; repeats are counted once below.
+    list_rows = list(body.leads)
+    stopped_keys: set[str] = set()
+    no_wa_repeats = 0
+    if group is not None and list_rows:
+        # A list row repeating a group member who said stop is that member: counted once, in "said stop".
+        # One repeating a member with no WhatsApp number can still be sent from the list, so it leaves
+        # "no number" and is counted once in the audience.
+        stopped_keys = _normalized(resolved.get("stopped_phones") or [])
+        list_rows = [l for l in list_rows if _normalize_phone(l.phone or "") not in stopped_keys]
+        people_keys = _normalized(l.phone for l in group_rows)
+        no_wa_keys = _normalized(resolved.get("no_whatsapp_phones") or []) - people_keys
+        no_wa_repeats = len(no_wa_keys & _normalized(l.phone for l in list_rows))
+    rows = group_rows + list_rows
+    combined = _is_combined(group is not None, body.leads)
+    if combined:
+        # The send key (_normalize_phone), so a repeat merges here exactly as bulk_send merges it.
+        rows = reach_audience.strictest_per_number(rows, key=_normalize_phone)
+        people = [{"phone": _normalize_phone(l.phone or "") or l.phone,
+                   "opted_in": reach_audience.can_message(l.opt_in_source), "name": l.name} for l in rows]
+    else:
+        people = [{"phone": l.phone, "opted_in": reach_audience.can_message(l.opt_in_source), "name": l.name} for l in rows]
     nums = await asyncio.to_thread(
         lambda: reach_audience.preview_numbers(
             db, tenant_id, people, tag_id=body.tag_id, include_opted_out=include_opted_out,
             exclude_negative_replies=body.exclude_negative_replies))
-    no_number += nums["invalid"]
+    no_number += nums["invalid"] - no_wa_repeats
     said_stop = nums["said_stop"] + stopped_in_group
-    in_audience = (group["members"] if group else 0) + (len(body.leads) if body.leads else (0 if group else nums["total"] + nums["invalid"]))
+    if group and body.leads:
+        # Everyone in the group, plus the list's people who are not already in it (each once).
+        group_keys = {reach_audience.phone_key(l.phone) for l in group_rows} - {None}
+        in_audience = group["members"] + nums["total"] - len(group_keys) + nums["invalid"] - no_wa_repeats
+    else:
+        in_audience = group["members"] if group else nums["total"] + nums["invalid"]
     return {
         "audience": ("group+list" if body.leads else "group") if group else "list",
         "from_list": len(body.leads),
@@ -851,6 +879,7 @@ async def _execute_immediate_send(
     _has_fail_reason: bool,
     blocked_keys: frozenset | set = frozenset(),
     weekly_limit_keys: frozenset | set = frozenset(),
+    combined: bool = False,
 ) -> None:
     """Background worker for an immediate 'Send Now' broadcast. bulk_send() has already
     returned {"status": "queued", ...} to the client by the time this runs — progress is
@@ -1161,7 +1190,7 @@ async def _execute_immediate_send(
                     "leads_json": [l.model_dump() for l in deferred_leads],
                     "recipient_count": len(deferred_leads),
                     "variable_mapping": body.variable_mapping,
-                    "opt_in_source": _clean_text(deferred_leads[0].opt_in_source) or "unknown",
+                    "opt_in_source": _campaign_source(deferred_leads, combined) or "unknown",
                     "csv_file_url": body.csv_file_url,
                     "csv_file_path": body.csv_file_path,
                     "csv_file_name": body.csv_file_name,
@@ -1220,7 +1249,7 @@ async def _execute_immediate_send(
                 except Exception:
                     history = []
 
-            opt_in_src = _clean_text(eligible[0].opt_in_source) if eligible else "unknown"
+            opt_in_src = _campaign_source(eligible, combined) if eligible else "unknown"
 
             history.insert(0, {
                 "broadcast_id": broadcast_id,
@@ -1307,9 +1336,15 @@ async def bulk_send(
     # people with no opt-in are left out up front; blocked people and the weekly limit are handled at
     # send time, like for an uploaded list.
     group_resolved: dict | None = None
+    combined = _is_combined(bool(body.group_id), body.leads)
     if body.group_id:
-        group_resolved = await asyncio.to_thread(_resolve_group_or_http, get_supabase(), _ctx, body.group_id)
+        group_resolved = await asyncio.to_thread(_resolve_group_or_http, get_supabase(), _ctx, body.group_id,
+                                                 bool(body.leads))
         _merge_group_into(body, group_resolved)
+    if combined:
+        # One campaign from several lists (v9.2 P63): one row per number, the stricter consent wins, BEFORE the
+        # split below, so a "Not sure" row in any list keeps that number out of every list.
+        body.leads = reach_audience.strictest_per_number(body.leads, key=_normalize_phone)
 
     eligible = []
     rejected = []
@@ -1366,7 +1401,7 @@ async def bulk_send(
     # ── Scheduled / Drip: store and return early ─────────────────────────────
     if body.schedule_type in ("scheduled", "drip"):
         leads_payload = [l.model_dump() for l in eligible]
-        opt_in_src = _clean_text(eligible[0].opt_in_source) if eligible else "unknown"
+        opt_in_src = _campaign_source(eligible, combined) if eligible else "unknown"
 
         if body.schedule_type == "scheduled" and body.schedule_at:
             try:
@@ -1456,6 +1491,42 @@ async def bulk_send(
             detail="No number can send broadcasts right now: today's limit is used up, or your primary is Red. Add a standby number, or schedule this for tomorrow.",
         )
 
+    # Who said stop (leads.opted_out), read BEFORE anything is saved or uploaded. Fails closed for every
+    # campaign: if the lookup errors, nothing is sent and nothing is changed.
+    globally_opted_out_phones: set[str] = set()
+    listed_flags: dict[str, dict] = {}   # send key -> lead row, for list rows beside a group
+    pre_phones = [p for p in (_normalize_phone(l.phone or "") for l in eligible + rejected) if p]
+    try:
+        if group_resolved is None:
+            if pre_phones:
+                rows = (
+                    db.table("leads")
+                    .select("phone")
+                    .in_("phone", pre_phones)
+                    .eq("tenant_id", tenant_id)
+                    .eq("opted_out", True)
+                    .execute()
+                )
+                globally_opted_out_phones = {r["phone"] for r in (rows.data or []) if r.get("phone")}
+        else:
+            # A group plus a list: members who said stop are known from the group; the list's other people
+            # are looked up like an uploaded list.
+            globally_opted_out_phones = _normalized(group_resolved.get("stopped_phones") or []) & set(pre_phones)
+            norm_by_key = {reach_audience.phone_key(p): p for p in pre_phones}
+            norm_by_key.pop(None, None)
+            others = set(norm_by_key) - {reach_audience.phone_key(p["phone"]) for p in group_resolved["people"]}
+            if others:
+                flags = await asyncio.to_thread(reach_audience._lead_flags, db, tenant_id, others)
+                for key, row in flags.items():
+                    phone = norm_by_key.get(key)
+                    if phone:
+                        listed_flags[phone] = row
+                        if row.get("opted_out"):
+                            globally_opted_out_phones.add(phone)
+    except Exception as e:
+        logger.error(f"Bulk-send said-stop lookup failed, nothing sent: {e}")
+        raise HTTPException(status_code=503, detail="Couldn't check who said stop. Nothing was sent. Try again.")
+
     # Download original CSV, add broadcast_id column, re-upload
     csv_download_url = body.csv_file_url
     if body.csv_file_path:
@@ -1518,9 +1589,10 @@ async def bulk_send(
             "tenant_id": tenant_id,
         })
 
+    group_phones = _group_member_phones(group_resolved) if group_resolved is not None else set()
     for lead in rejected:
         phone = _normalize_phone(lead.phone or "")
-        if not phone:
+        if not phone or phone in group_phones:  # a group member keeps their own Customers record
             continue
         existing = [r for r in upsert_rows if r["phone"] == phone]
         if not existing:
@@ -1533,7 +1605,24 @@ async def bulk_send(
                 "tenant_id": tenant_id,
             })
 
-    if upsert_rows:
+    if upsert_rows and combined:
+        db.table("leads").upsert(upsert_rows, on_conflict="tenant_id,phone").execute()
+        # Joined lists: each new person keeps the consent of the row kept for them. A row that can't be
+        # messaged ("Not sure") records none, never another list's consent.
+        saved = {r["phone"] for r in upsert_rows}
+        by_source: dict[str, list[str]] = {}
+        for lead in eligible:
+            phone = _normalize_phone(lead.phone or "")
+            if phone in saved and _clean_text(lead.opt_in_source):
+                by_source.setdefault(_clean_text(lead.opt_in_source), []).append(phone)
+        for source, phones in by_source.items():
+            db.table("leads") \
+                .update({"opt_in_source": source}) \
+                .in_("phone", phones) \
+                .eq("tenant_id", tenant_id) \
+                .is_("opt_in_source", "null") \
+                .execute()
+    elif upsert_rows:
         db.table("leads").upsert(upsert_rows, on_conflict="tenant_id,phone").execute()
         batch_opt_in_source = _clean_text(eligible[0].opt_in_source) if eligible else "imported"
         batch_phones = [r["phone"] for r in upsert_rows]
@@ -1549,13 +1638,15 @@ async def bulk_send(
         # The group already told us each person's lead id: no phone lookup (a big group would not fit in one request).
         phone_to_lead_id = {p["phone"]: p["lead_id"] for p in group_resolved["people"]}
         phone_to_lead_name = {p["phone"]: p.get("name") for p in group_resolved["people"]}
+        for phone, row in listed_flags.items():  # list rows beside the group that are already leads
+            phone_to_lead_id.setdefault(phone, row.get("id"))
+            phone_to_lead_name.setdefault(phone, row.get("name"))
     else:
         lead_rows = db.table("leads").select("id,phone,name").in_("phone", all_phones).eq("tenant_id", tenant_id).execute()
         phone_to_lead_id = {r["phone"]: r["id"] for r in (lead_rows.data or [])}
         phone_to_lead_name = {r["phone"]: r.get("name") for r in (lead_rows.data or [])}
 
     tag_opted_out_phones: set[str] = set()
-    globally_opted_out_phones: set[str] = set()
     if group_resolved is not None:
         # Chunked lookups for a big group. Said-stop people are already out of a group, so only tag opt-outs remain.
         tag_opted_out_phones = {
@@ -1591,20 +1682,6 @@ async def bulk_send(
                     tag_opted_out_phones.add(r["leads"]["phone"])
         except Exception as e:
             logger.warning(f"Global tag opt-out lookup failed: {e}")
-
-    if all_phones and group_resolved is None:
-        try:
-            rows = (
-                db.table("leads")
-                .select("phone")
-                .in_("phone", all_phones)
-                .eq("tenant_id", tenant_id)
-                .eq("opted_out", True)
-                .execute()
-            )
-            globally_opted_out_phones = {r["phone"] for r in (rows.data or []) if r.get("phone")}
-        except Exception as e:
-            logger.warning(f"Global opted-out lead lookup failed: {e}")
 
     all_opted_out_phones = tag_opted_out_phones | globally_opted_out_phones
 
@@ -1648,7 +1725,7 @@ async def bulk_send(
     # Tracking row created up front (status='running') so /broadcast/{id}/progress and
     # /abort work from the first poll — the actual sends happen in a background task
     # below, started AFTER this request already has something to return.
-    opt_in_src = _clean_text(eligible[0].opt_in_source) if eligible else "unknown"
+    opt_in_src = _campaign_source(eligible, combined) if eligible else "unknown"
     try:
         _insert_scheduled_broadcast(db, {
             "id": broadcast_id,
@@ -1696,6 +1773,7 @@ async def bulk_send(
         _has_fail_reason=_has_fail_reason,
         blocked_keys=blocked_keys,
         weekly_limit_keys=weekly_limit_keys,
+        combined=combined,
     ))
 
     _record_reach_offer(db, tenant_id, body, broadcast_id, _ctx.get("user_id"))

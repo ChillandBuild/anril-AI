@@ -88,7 +88,8 @@ export async function sendQueued(
   for (const bill of read()) {
     if (only ? bill.client_ref !== only : Boolean(bill.error)) continue;
     try {
-      await send({ ...bill.body, notes: offlineNote(bill.made_at, bill.body.notes) });
+      // queued: an old balance (P77) that was paid meanwhile is reported on the saved bill, not refused.
+      await send({ ...bill.body, queued: true, notes: offlineNote(bill.made_at, bill.body.notes) });
       dropBill(bill.client_ref);
       sent++;
     } catch (e) {

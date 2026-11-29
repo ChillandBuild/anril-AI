@@ -23,6 +23,8 @@ export interface BusinessDetails {
   phone: string;
   prices_include_gst: boolean;
   bill_prefix: string;
+  /** Printed before credit-note numbers ("CN/2026-27/0001"). Never empty: the server uses CN. */
+  credit_note_prefix: string;
   licence_number: string;
   terms: string;
   upi_id: string;
@@ -52,6 +54,7 @@ export const EMPTY_BUSINESS_DETAILS: BusinessDetails = {
   phone: "",
   prices_include_gst: true,
   bill_prefix: "",
+  credit_note_prefix: "CN",
   licence_number: "",
   terms: "",
   upi_id: "",
@@ -102,3 +105,32 @@ export function imageProblem(file: { size: number; type: string }): string | nul
   if (file.size > 1024 * 1024) return "The picture must be under 1 MB.";
   return null;
 }
+
+export type BillNumberSeries = "bill" | "credit_note";
+
+/** One number series: what it starts with, the next number it will give, and how that reads. */
+export interface BillNumberSeriesInfo {
+  prefix: string;
+  next: number;
+  sample: string;
+}
+
+/** The next bill and credit-note number for this financial year (needs settings and orders manage). */
+export interface BillNumbers {
+  fy: string;
+  bill: BillNumberSeriesInfo;
+  credit_note: BillNumberSeriesInfo;
+}
+
+export function fetchBillNumbers(): Promise<BillNumbers> {
+  return apiFetch<BillNumbers>("/api/v1/business-details/bill-numbers");
+}
+
+/** Move a next number up. The server refuses (plain message) a number already used. */
+export function saveBillNumber(series: BillNumberSeries, nextNumber: number): Promise<BillNumbers> {
+  return apiFetch<BillNumbers>("/api/v1/business-details/bill-numbers", {
+    method: "PUT",
+    body: JSON.stringify({ series, next_number: nextNumber }),
+  });
+}
+

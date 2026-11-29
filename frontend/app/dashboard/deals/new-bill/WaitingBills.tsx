@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
 import { api } from "@/lib/api";
 import { dropBill, queuedBills, sendQueued, type QueuedBill } from "@/lib/offlineBills";
+import { previousBalanceProblem } from "./unpaidHint";
 
 function when(iso: string): string {
   const d = new Date(iso);
@@ -27,7 +28,13 @@ export function WaitingBills({ onSent }: { onSent?: () => void }) {
     running.current = true;
     setBusy(only ?? "all");
     try {
-      const out = await sendQueued((body) => api.orders.createBill(body), only);
+      const out = await sendQueued(async (body) => {
+        const made = await api.orders.createBill(body);
+        // P77: the bill went, but an added old balance didn't: say so, it is not left to look paid.
+        const problem = previousBalanceProblem(made.previous_balance);
+        if (problem) toast.error(problem, { duration: 15000 });
+        return made;
+      }, only);
       if (out.sent) {
         toast.success(out.sent === 1 ? "1 bill saved that was waiting to send" : `${out.sent} bills saved that were waiting to send`);
         onSent?.();

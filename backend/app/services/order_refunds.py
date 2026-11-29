@@ -9,13 +9,15 @@ Money goes back by Razorpay (against the order's own link payments, newest first
 than was paid that way), or by cash / UPI / bank, recorded as given. Every refund row lowers
 deals.refunded_paise' total (trigger, migration 295), so Money in, Meta Ads Earned and the
 order page all net it out. A refund on a GST invoice gets a credit note number per financial
-year ("CN/2026-27/0001"). The customer gets a WhatsApp ("refund started, 5-7 days" or "given
-back by cash"), or a Share on WhatsApp link when it can't be sent.
+year ("CN/2026-27/0001"; the shop can pick its own prefix, the count stays the same). The
+customer gets a WhatsApp ("refund started, 5-7 days" or "given back by cash"), or a Share on
+WhatsApp link when it can't be sent.
 """
 import asyncio
 import logging
 
 from app.services import deals as deals_service
+from app.services.bill_counters import counter_key, credit_note_prefix, format_credit_note
 from app.services import orders
 from app.services.orders import IST, OrderError, _now, _rpc_int, fiscal_year
 
@@ -32,8 +34,9 @@ def can_refund(ctx: dict) -> bool:
 def _credit_note(db, tenant_id: str) -> str | None:
     try:
         fy = fiscal_year(_now())
-        n = _rpc_int(db.rpc("next_invoice_number", {"p_tenant_id": tenant_id, "p_fy": f"CN/{fy}"}).execute().data)
-        return f"CN/{fy}/{n:04d}" if n else None
+        # The counter stays "CN/<fy>" whatever prefix the shop prints, so a prefix change never restarts at 1.
+        n = _rpc_int(db.rpc("next_invoice_number", {"p_tenant_id": tenant_id, "p_fy": counter_key("credit_note", fy)}).execute().data)
+        return format_credit_note(credit_note_prefix(tenant_id, db), fy, n) if n else None
     except Exception as e:
         logger.warning(f"Credit note number failed for tenant {tenant_id}: {e}")
         return None

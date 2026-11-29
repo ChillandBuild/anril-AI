@@ -65,6 +65,23 @@ describe("offline bills (v9.2 #74)", () => {
     expect(queuedBills()).toEqual([]);
   });
 
+  it("keeps an added previous balance and its first key through a reload and a resend (P77)", async () => {
+    const ref = "bill-p77aaaaa";
+    queueBill(bill(ref, { body: { ...bill(ref).body, settle_order_id: "old-order", settle_paise: 630000 } }));
+    const reloaded = JSON.parse(store["anril_offline_bills_v1"]) as QueuedBill[]; // what a reload reads back
+    expect(reloaded[0].client_ref).toBe(ref);
+    expect([reloaded[0].body.settle_order_id, reloaded[0].body.settle_paise]).toEqual(["old-order", 630000]);
+    const send = vi.fn()
+      .mockRejectedValueOnce(new Error("Cannot reach server — it may be restarting."))
+      .mockResolvedValueOnce({});
+    await sendQueued(send);
+    await sendQueued(send);
+    expect(send.mock.calls.map((c) => [c[0].client_ref, c[0].settle_order_id, c[0].settle_paise])).toEqual([
+      [ref, "old-order", 630000], [ref, "old-order", 630000]]); // the same key both times: recorded once
+    expect(send.mock.calls.every((c) => c[0].queued === true)).toBe(true); // a later send: saved and reported, not refused
+    expect(queuedBills()).toEqual([]);
+  });
+
   it("keeps the shop's own note and adds when it was billed", () => {
     expect(offlineNote("2026-11-23T09:35:00Z", "Gift wrap")).toMatch(/^Gift wrap\nBilled offline at .+; sent when the internet was back\.$/);
   });
