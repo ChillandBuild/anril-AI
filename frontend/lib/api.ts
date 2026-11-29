@@ -734,10 +734,9 @@ export interface DialCheckRow {
 }
 
 export interface DialCheck {
-  customer: { id: string; name: string | null; segment: string | null; phone: string | null; came_from: string | null; last_chat_at: string | null } | null;
+  customer: { id: string; name: string | null; segment: string | null; phone: string | null; came_from: string | null; source?: string | null; last_chat_at: string | null } | null;
   checks: DialCheckRow[];
   calling_from: "office" | "sim";
-  office_ready: boolean;
   can_call: boolean;
   blocked_reason: string | null;
 }
@@ -1041,6 +1040,9 @@ export interface ReengagementStep {
   template_variables?: string[] | null;
   fallback_template_name?: string | null;
   fallback_template_variables?: string[] | null;
+  /** Stop messaging a lead once they are Booked / marked Lost (off = as before). */
+  stop_on_booked?: boolean;
+  stop_on_lost?: boolean;
   created_at: string;
 }
 
@@ -1767,6 +1769,10 @@ export function errorDetailText(detail: unknown, fallback: string): string {
       .map((d) => (typeof d === "string" ? d : d && typeof d === "object" && typeof (d as { msg?: unknown }).msg === "string" ? (d as { msg: string }).msg : ""))
       .filter(Boolean);
     return msgs.length ? msgs.join("; ") : fallback;
+  }
+  // {code, message} details (e.g. template_ai_off): the plain message is for the person.
+  if (detail && typeof detail === "object" && typeof (detail as { message?: unknown }).message === "string") {
+    return (detail as { message: string }).message || fallback;
   }
   return fallback;
 }
@@ -2568,6 +2574,13 @@ export interface TeachOfferInput {
   ends_on: string | null;
 }
 
+export interface TemplateTranslateParts {
+  header: string;
+  body: string;
+  footer: string;
+  buttons: { type: string | null; text: string; value: string | null }[];
+}
+
 export const api = {
   otp: {
     overview: () => apiFetch<OtpOverview>("/api/v1/otp-console/overview"),
@@ -3179,10 +3192,10 @@ export const api = {
       }),
   },
   calls: {
-    initiate: (target: { leadId?: string; phone?: string; callbackJobId?: string; mode?: "office" | "sim" }, callerId?: string) =>
+    initiate: (target: { leadId?: string; phone?: string; callbackJobId?: string }, callerId?: string) =>
       apiFetch<{ call_log_id: string; call_sid: string; status: string; provider: "telecmi" | "sim_basic"; lead_id: string | null; lead_name: string | null; phone?: string | null }>(
         `/api/v1/calls/initiate`,
-        { method: "POST", keepalive: true, body: JSON.stringify({ lead_id: target.leadId, phone: target.phone, caller_id: callerId, callback_job_id: target.callbackJobId, mode: target.mode }) }
+        { method: "POST", keepalive: true, body: JSON.stringify({ lead_id: target.leadId, phone: target.phone, caller_id: callerId, callback_job_id: target.callbackJobId }) }
       ),
     recent: async (limit = 20, callerId?: string, opts?: { today?: boolean }) => {
       const qs = new URLSearchParams({ limit: String(limit) });
@@ -3255,7 +3268,7 @@ export const api = {
     nextLead: (callerId?: string) =>
       apiFetch<Lead>(`/api/v1/calls/next-lead${callerId ? `?caller_id=${callerId}` : ""}`),
     assignmentMode: () =>
-      apiFetch<{ mode: "push" | "pull"; enabled: boolean; calling_provider: "telecmi" | "sim_basic"; office_ready?: boolean }>(`/api/v1/calls/assignment-mode`),
+      apiFetch<{ mode: "push" | "pull"; enabled: boolean; calling_provider: "telecmi" | "sim_basic" }>(`/api/v1/calls/assignment-mode`),
     sendToMobile: (leadId: string, callerId?: string | null) =>
       apiFetch<{
         sent: boolean;
@@ -3329,6 +3342,8 @@ export const api = {
       template_variables?: string[] | null;
       fallback_template_name?: string | null;
       fallback_template_variables?: string[] | null;
+      stop_on_booked?: boolean;
+      stop_on_lost?: boolean;
     }) =>
       apiFetch<ReengagementStep>(`/api/v1/reengagement/steps`, {
         method: "POST",
@@ -3346,6 +3361,8 @@ export const api = {
         template_variables?: string[] | null;
         fallback_template_name?: string | null;
         fallback_template_variables?: string[] | null;
+        stop_on_booked?: boolean;
+        stop_on_lost?: boolean;
       }
     ) =>
       apiFetch<ReengagementStep>(`/api/v1/reengagement/steps/${stepId}`, {
@@ -4237,6 +4254,9 @@ export const api = {
       const res = await apiFetch<{ data: WabaTemplate[] }>("/api/v1/templates/");
       return res.data || [];
     },
+    /** "Add English version": the template's words translated; {{n}} kept, button values copied as they are. */
+    translate: (data: TemplateTranslateParts & { target?: string }) =>
+      apiFetch<TemplateTranslateParts>("/api/v1/templates/translate", { method: "POST", body: JSON.stringify(data) }, 60_000), // server allows the AI call 40s
   },
   autoMessages: {
     setup: () => apiFetch<AutoMessageSetup>("/api/v1/auto-messages/setup"),

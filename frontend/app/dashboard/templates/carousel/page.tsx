@@ -12,6 +12,7 @@ import {
   CornerUpLeft,
   Image as ImageIcon,
   Lock,
+  Package,
   Plus,
   Trash2,
   Video,
@@ -31,7 +32,9 @@ import {
 import type { Blocker } from "../template-rules";
 import FieldMessages, { SampleInputs, focusFirst, useFixNotes } from "../components/field-messages";
 import Section, { ChecklistCard } from "../components/builder-section";
-import { MAX_CARDS, MIN_CARDS, isComplete, moveCard, shapeProblems } from "../carousel-rules";
+import { MAX_CARDS, MIN_CARDS, cardFromCatalogItem, isComplete, moveCard, shapeProblems } from "../carousel-rules";
+import { cleanTemplateName } from "../template-english";
+import CataloguePicker from "../components/catalogue-picker";
 
 type CardButton = {
   type: "QUICK_REPLY" | "URL";
@@ -68,10 +71,6 @@ function cardBlockers(card: Card, i: number): Blocker[] {
   return [...body, ...samples, ...buttons];
 }
 
-function toTemplateName(title: string): string {
-  return title.toLowerCase().replace(/[^a-z0-9\s_]/g, "").trim().replace(/\s+/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "");
-}
-
 const isHttp = (u: string) => /^https?:\/\//i.test(u.trim());
 
 /** The picture (or a soft placeholder) for a card tile and the preview. */
@@ -103,8 +102,11 @@ export default function CarouselTemplateBuilderPage() {
   const [active, setActive] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Which card's "Pick from Catalogue" box is open, and whether to get a bell when Meta approves
+  const [pickerFor, setPickerFor] = useState<number | null>(null);
+  const [remind, setRemind] = useState(true);
 
-  const generatedName = toTemplateName(title);
+  const generatedName = cleanTemplateName(title);
   const doneCards = cards.filter(isComplete);
   const shape = shapeProblems(cards);
   const introBlockers = useMemo(() => {
@@ -188,6 +190,7 @@ export default function CarouselTemplateBuilderPage() {
           name: generatedName,
           category: "MARKETING",
           language,
+          remind_on_approval: remind,
           body_text: bodyText.trim(),
           body_examples: detectVariables(bodyText).map((n) => (bodySamples[n] ?? "").trim()),
           carousel_cards: doneCards.map((c) => ({
@@ -383,6 +386,26 @@ export default function CarouselTemplateBuilderPage() {
                     ))}
                   </div>
                   <CardMedia card={card} className="h-28 w-full rounded-xl" />
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setPickerFor(pickerFor === i ? null : i)}
+                      aria-expanded={pickerFor === i}
+                      className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-[#e2ddd5] bg-white px-3 text-[13px] font-semibold text-ink transition hover:border-primary-200"
+                    >
+                      <Package size={14} aria-hidden="true" /> Pick from Catalogue
+                    </button>
+                    {pickerFor === i && (
+                      <CataloguePicker
+                        onClose={() => setPickerFor(null)}
+                        onPick={(item) => {
+                          // A Catalogue photo is a picture: the card becomes an image card
+                          updateCard(i, { ...cardFromCatalogItem(item), header_media_type: "IMAGE", body_samples: {} });
+                          setPickerFor(null);
+                        }}
+                      />
+                    )}
+                  </div>
                 </div>
 
                 {/* text, link, buttons */}
@@ -506,6 +529,17 @@ export default function CarouselTemplateBuilderPage() {
                 </div>
               </div>
             </div>
+          </Section>
+
+          {/* 3. After Meta approves */}
+          <Section n={3} title="After Meta approves" hint="nothing is sent by itself" done>
+            <label className="flex cursor-pointer items-start gap-3">
+              <input type="checkbox" checked={remind} onChange={(e) => setRemind(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--primary)]" />
+              <span>
+                <span className="block text-[13.5px] font-semibold text-ink">Remind me to send it</span>
+                <span className="mt-0.5 block text-[12.5px] text-ink-muted">You&apos;ll get a bell when Meta approves it. Nothing is sent by itself.</span>
+              </span>
+            </label>
           </Section>
         </div>
 

@@ -5,7 +5,7 @@ import re
 from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import get_tenant_id, require_permission
 from app.services import meta_cloud
@@ -193,6 +193,7 @@ class CreateTemplate(BaseModel):
     carousel_cards: list[CarouselCard] | None = None
     body_examples: list[str] | None = None
     header_example: str | None = None
+    remind_on_approval: bool = False  # one bell to the owner once Meta approves it; never messages customers
 
     @field_validator("language")
     @classmethod
@@ -289,6 +290,42 @@ async def ai_draft_template(
     except template_ai.TemplateAiError as e:
         raise HTTPException(status_code=e.status, detail=str(e))
     return {"drafts": drafts}
+
+
+class TemplateTranslateButton(BaseModel):
+    type: Optional[str] = None
+    text: str = Field("", max_length=25)
+    value: Optional[str] = None
+
+
+class TemplateTranslatePayload(BaseModel):
+    header: str = Field("", max_length=60)
+    body: str = Field("", max_length=1024)
+    footer: str = Field("", max_length=60)
+    buttons: list[TemplateTranslateButton] = []
+    target: str = "en"
+
+
+@router.post("/translate")
+async def translate_template_route(
+    payload: TemplateTranslatePayload,
+    tenant_id: str = Depends(get_tenant_id),
+    _ctx: dict = Depends(require_templates_manage),
+):
+    """The same template in another language (English by default), for "Add English version".
+    Saves nothing and sends nothing to Meta; the owner reviews it in the builder first."""
+    if not payload.body.strip():
+        raise HTTPException(status_code=400, detail="There is no message text to translate yet.")
+    if payload.target not in _SUPPORTED_TEMPLATE_LANGUAGES:
+        raise HTTPException(status_code=400, detail="Pick one of the listed languages.")
+    api_key = get_setting(template_ai.AI_KEY, tenant_id=tenant_id)
+    if not api_key:
+        raise HTTPException(status_code=400, detail={"code": "template_ai_off", "message": template_ai.TRANSLATE_NO_KEY_MESSAGE})
+    try:
+        return await template_ai.translate_template(
+            api_key, payload.model_dump(exclude={"target"}), payload.target, tenant_id=tenant_id)
+    except template_ai.TemplateAiError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
 
 
 def _bulk_existing(db, tenant_id: str, waba_id: str | None) -> list[dict]:
@@ -556,6 +593,7 @@ async def create_template_record(payload: CreateTemplate, tenant_id: str) -> dic
         "submitted_at": datetime.now(timezone.utc).isoformat(),
         "approved_at": None,
         "rejection_reason": None,
+        "remind_on_approval": bool(payload.remind_on_approval),
     }
     if payload.header_text:
         db_insert["header_text"] = payload.header_text
@@ -652,6 +690,8 @@ async def sync_template_status(
     updates["rejection_reason"] = _clean_rejection_reason(meta_info.get("rejected_reason"))
 
     db.table("message_templates").update(updates).eq("id", template_id).eq("tenant_id", tenant_id).execute()
+    if new_status == "APPROVED":
+        remind_if_approved(db, tenant_id, name=row.data[0]["name"])
     updated = db.table("message_templates").select("*").eq("id", template_id).eq("tenant_id", tenant_id).limit(1).execute()
     return updated.data[0] if updated.data else None
 
@@ -750,6 +790,8 @@ async def sync_templates_from_meta(
             if changed:
                 db.table("message_templates").update(updates).eq("name", name).eq("tenant_id", tenant_id).execute()
                 updated += 1
+                if status == "APPROVED":
+                    remind_if_approved(db, tenant_id, name=name)
         else:
             # Insert new template with full component data
             insert_row: dict = {
@@ -832,6 +874,36 @@ def _merge_reported_buttons(existing: list | None, reported: list | None) -> lis
     return kept + fresh
 
 
+def remind_if_approved(db, tenant_id: str | None, *, meta_id: str | None = None, name: str | None = None) -> None:
+    """The owner asked to be told when this template is approved: one bell, then the flag is cleared
+    (before the bell, so a second sync or a webhook retry cannot repeat it). Best-effort, never raises,
+    and nothing is sent to customers."""
+    try:
+        q = db.table("message_templates").select("id,tenant_id,name").eq("status", "APPROVED").eq("remind_on_approval", True)
+        if meta_id:
+            q = q.eq("meta_template_id", meta_id)
+        if name:
+            q = q.eq("name", name)
+        if tenant_id:
+            q = q.eq("tenant_id", tenant_id)
+        from app.services.automation_store import owner_user_ids
+        from app.services.notify import notify_user
+        for row in q.limit(20).execute().data or []:
+            tid = row.get("tenant_id")
+            claimed = db.table("message_templates").update({"remind_on_approval": False}).eq("id", row["id"]).eq("remind_on_approval", True).execute()
+            if not tid or not (claimed.data or []):
+                continue
+            tpl = row.get("name") or ""
+            for uid in owner_user_ids(db, tid):
+                notify_user(
+                    tid, uid, "template_approved", "Your message is approved",
+                    f'Your carousel "{tpl}" is approved. Send it now.',
+                    db=db, push_url=f"/dashboard/outbound-leads?template={tpl}",
+                )
+    except Exception as e:
+        logger.warning(f"approval reminder failed (template {name or meta_id}): {e}")
+
+
 def apply_template_change(db, field: str, value: dict, tenant_id: str | None = None) -> None:
     """One template webhook change -> message_templates. tenant_id scopes the
     write to that tenant's rows (the WhatsApp webhook); None updates every row
@@ -856,6 +928,8 @@ def apply_template_change(db, field: str, value: dict, tenant_id: str | None = N
             updates["approved_at"] = datetime.now(timezone.utc).isoformat()
         _rows(db.table("message_templates").update(updates)).execute()
         logger.info(f"Template {meta_id} status -> {new_status}")
+        if new_status == "APPROVED":
+            remind_if_approved(db, tenant_id, meta_id=meta_id)
 
     elif field == "message_template_components_update":
         # Someone edited the template (e.g. in WhatsApp Manager). Keep Anril's

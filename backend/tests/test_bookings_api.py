@@ -215,7 +215,7 @@ def test_templates_setup_needs_both_permissions_and_returns_b2s_answer(env):
 def test_day_board_shape_and_free_ranges(env):
     add_booking(env.db)
     body = as_(env, MANAGER).get("/api/v1/bookings/day?date=2026-11-24").json()
-    assert set(body) == {"date", "resources", "bookings", "free"}
+    assert set(body) == {"date", "resources", "bookings", "free", "free_slots"}
     assert body["date"] == "2026-11-24" and len(body["resources"]) == 2
     b = body["bookings"][0]
     assert set(b) >= {"id", "number", "code", "status", "start_at", "end_at", "block_end_at", "service_name",

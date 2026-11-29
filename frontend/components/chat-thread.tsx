@@ -28,6 +28,7 @@ import { SendTemplateModal } from "@/app/dashboard/leads/SendTemplateModal";
 import { ReplyFeedback } from "@/components/ai-setup/ReplyFeedback";
 import { LikeReply } from "@/components/ai-setup/LikeReply";
 import { VoiceNote } from "@/components/chats/VoiceNote";
+import { wantsBudgetLine } from "@/components/chats/wantsBudget";
 import { PhoneAvatar, SegmentChip } from "@/components/chats/PhoneAvatar";
 
 function isSameDay(a: Date, b: Date): boolean {
@@ -302,6 +303,7 @@ export function ChatThread({
   const [loading, setLoading] = useState(true);
   const [current, setCurrent] = useState<Lead>(lead);
   const hasEscalation = Boolean(current.needs_human_attention || current.needs_human_intervention);
+  const wantsLine = wantsBudgetLine(current.collected_data);
   const [converting, setConverting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -774,6 +776,12 @@ export function ChatThread({
               <>
                 <span className="text-[#cbd5e1]">·</span>
                 <span className="truncate">{cameFromLabel(current)}</span>
+              </>
+            ) : null}
+            {wantsLine ? (
+              <>
+                <span className="text-[#cbd5e1] md:hidden">·</span>
+                <span className="min-w-0 truncate md:hidden">{wantsLine}</span>
               </>
             ) : null}
           </p>

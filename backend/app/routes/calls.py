@@ -101,6 +101,14 @@ def _call_queue_sort_key(lead: dict, last_call_map: dict[str, str], last_inbound
     )
 
 
+def _sim_hidden_for(db, tenant_id: str, ctx: dict, caller_id) -> bool:
+    """True when the person the call is for hides numbers: a telecaller is themself; an owner or manager acting
+    as a selected telecaller is judged as that telecaller."""
+    if ctx.get("role") != "caller" and caller_id:
+        return hides_numbers(db, tenant_id, {"role": "caller", "caller_id": str(caller_id)})
+    return hides_numbers(db, tenant_id, ctx)
+
+
 SIM_HIDDEN_MESSAGE = "Your business hides numbers, so your calls go through the office number."
 
 
@@ -109,8 +117,6 @@ class InitiateCall(BaseModel):
     phone: str | None = None      # manual dial — provide either lead_id or phone
     caller_id: UUID | None = None
     callback_job_id: UUID | None = None
-    # Manual Dial's Office number / My SIM choice. None = the person's usual mode.
-    mode: Literal["office", "sim"] | None = None
 
 
 class SendToMobilePayload(BaseModel):
@@ -164,6 +170,9 @@ async def send_lead_to_mobile(payload: SendToMobilePayload, ctx: dict = Depends(
     _require_dialer_permission(ctx)
     tenant_id = ctx["tenant_id"]
     db = get_supabase()
+    # The SIM handoff ends in the phone's own dialer, which needs the full number.
+    if _sim_hidden_for(db, tenant_id, ctx, payload.caller_id):
+        raise HTTPException(status_code=403, detail=SIM_HIDDEN_MESSAGE)
 
     lead = (
         db.table("leads")
@@ -246,11 +255,6 @@ async def initiate_call(payload: InitiateCall, ctx: dict = Depends(get_tenant_an
     calling_provider = effective_calling_mode(
         get_supabase(), tenant_id, mode_caller_id, business_provider=business_provider,
     )
-    if payload.mode == "sim" and hides_numbers(get_supabase(), tenant_id, ctx):
-        # A SIM call hands the full number back, which this business hides from telecallers.
-        raise HTTPException(status_code=403, detail=SIM_HIDDEN_MESSAGE)
-    if payload.mode:
-        calling_provider = "telecmi" if payload.mode == "office" else "sim_basic"
 
     if not check_quota(get_supabase(), tenant_id, "call_minute"):
         raise HTTPException(
@@ -1250,13 +1254,12 @@ def _dial_check_sync(phone: str, caller_id: str | None, ctx: dict) -> dict:
             "id": lead["id"], "name": lead.get("name"), "segment": lead.get("segment"),
             "phone": mask(lead["phone"]) if mask else lead["phone"], "came_from": came_from,
             "last_chat_at": lead.get("last_inbound_at"),
+            "source": lead.get("source"),
         }
     return {
         "customer": customer,
         "checks": checks,
         "calling_from": "sim" if mode == "sim_basic" else "office",
-        "office_ready": bool(get_setting("telecmi_secret", tenant_id=tenant_id)),
-        "sim_allowed": not hides_numbers(db, tenant_id, ctx),
         "can_call": blocked_reason is None,
         "blocked_reason": blocked_reason,
     }
@@ -1655,9 +1658,6 @@ async def get_assignment_mode(ctx: dict = Depends(get_tenant_and_role)):
         "mode": "pull" if any_mode(get_channel_rules(cfg), "pull") else "push",
         "enabled": cfg.get("enabled", False),
         "calling_provider": cfg.get("calling_provider", "telecmi"),
-        # Manual Dial greys out "Office number" until the business has an office line set up.
-        "office_ready": bool(get_setting("telecmi_secret", tenant_id=ctx["tenant_id"])),
-        "sim_allowed": not hides_numbers(get_supabase(), ctx["tenant_id"], ctx),
     }
 
 

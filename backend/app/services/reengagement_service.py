@@ -88,6 +88,16 @@ def _header_component(db, tenant_id: str, template_name: str, lead: dict) -> dic
     return None
 
 
+def should_skip_for_stops(step: dict, lead: dict) -> bool:
+    """True when this step is set to stop for a Booked (or Came / Paid) / Lost lead and the lead is one.
+    Both flags default off, so existing steps behave exactly as before."""
+    if step.get("stop_on_booked") and (lead.get("booked_at") or lead.get("converted_at")):
+        return True
+    if step.get("stop_on_lost") and lead.get("lost_at"):
+        return True
+    return False
+
+
 def _is_day_step(step: dict) -> bool:
     try:
         return int(step.get("delay_hours") or 0) >= DAY_STEP_HOURS
@@ -185,7 +195,7 @@ def _fetch_leads_by_id(db, tenant_id: str, lead_ids: list[str]) -> dict[str, dic
         batch = lead_ids[i:i + _IN_CLAUSE_BATCH_SIZE]
         res = (
             db.table("leads")
-            .select("id, name, phone, last_inbound_phone_number_id, segment, last_inbound_at, source, ad_campaign_id, whatsapp_undeliverable, opted_out, blocked_at, converted_at")
+            .select("id, name, phone, last_inbound_phone_number_id, segment, last_inbound_at, source, ad_campaign_id, whatsapp_undeliverable, opted_out, blocked_at, converted_at, booked_at, lost_at")
             .eq("tenant_id", tenant_id)
             .in_("id", batch)
             .execute()
@@ -302,6 +312,9 @@ async def process_due_reengagements() -> int:
                 if _is_day_step(step) and lead.get("converted_at"):
                     continue
 
+                if should_skip_for_stops(step, lead):
+                    continue
+
                 # Process sending
                 success = await _send_reengagement(db, tenant_id, lead, step)
                 if success:
@@ -338,6 +351,8 @@ async def process_due_reengagements() -> int:
                     continue
                 if lead.get("converted_at"):
                     continue
+                if should_skip_for_stops(step, lead):
+                    continue
                 success = await _send_reengagement(db, tenant_id, lead, step)
                 if success:
                     sent_count += 1
@@ -352,7 +367,7 @@ async def process_due_reengagements() -> int:
             cutoff = (now - timedelta(hours=delay_hours)).isoformat()
             leads = paged(
                 lambda: db.table("leads")
-                .select("id, name, phone, last_inbound_phone_number_id, segment, last_inbound_at, source, ad_campaign_id, whatsapp_undeliverable, opted_out, blocked_at, converted_at")
+                .select("id, name, phone, last_inbound_phone_number_id, segment, last_inbound_at, source, ad_campaign_id, whatsapp_undeliverable, opted_out, blocked_at, converted_at, booked_at, lost_at")
                 .eq("tenant_id", tenant_id)
                 .not_.is_("last_inbound_at", "null")
                 .lte("last_inbound_at", cutoff)
@@ -386,6 +401,9 @@ async def process_due_reengagements() -> int:
 
                 # Day-steps never chase someone who already bought; skip here so they cost no query each tick.
                 if _is_day_step(step) and lead.get("converted_at"):
+                    continue
+
+                if should_skip_for_stops(step, lead):
                     continue
 
                 # Process sending

@@ -27,6 +27,9 @@ class ReengagementStepCreate(BaseModel):
     fallback_template_variables: list[str] | None = None
     # Only people in this Customers group (customer_groups.id). None = everybody the other rules pick.
     target_group_id: str | None = None
+    # Stop chasing a lead once they are Booked / marked Lost. Off = behaves as before.
+    stop_on_booked: bool = False
+    stop_on_lost: bool = False
 
 
 class ReengagementStepUpdate(BaseModel):
@@ -41,6 +44,9 @@ class ReengagementStepUpdate(BaseModel):
     fallback_template_variables: list[str] | None = None
     # Left out = keep what is saved; null = back to everybody; an id = only that group.
     target_group_id: str | None = None
+    # Left out = keep what is saved.
+    stop_on_booked: bool = False
+    stop_on_lost: bool = False
 
 
 @router.get("/steps")
@@ -141,6 +147,8 @@ def create_step(
         "template_variables": payload.template_variables,
         "fallback_template_name": payload.fallback_template_name,
         "fallback_template_variables": payload.fallback_template_variables,
+        "stop_on_booked": payload.stop_on_booked,
+        "stop_on_lost": payload.stop_on_lost,
     }
     group_id = _check_group(db, ctx["tenant_id"], payload.target_group_id)
     if group_id:
@@ -184,6 +192,9 @@ def update_step(
         "fallback_template_name": payload.fallback_template_name,
         "fallback_template_variables": payload.fallback_template_variables,
     }
+    for flag in ("stop_on_booked", "stop_on_lost"):
+        if flag in payload.model_fields_set:
+            row[flag] = getattr(payload, flag)
     sets_group = "target_group_id" in payload.model_fields_set
     group_id = _check_group(db, ctx["tenant_id"], payload.target_group_id) if sets_group else None
     if sets_group and (group_id or payload.target_group_id is None):

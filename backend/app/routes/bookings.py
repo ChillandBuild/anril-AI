@@ -262,6 +262,18 @@ def _visible(db, ctx: dict) -> list[dict]:
     return bk.scoped_columns(db, ctx)
 
 
+def _free_slots(db, tid: str, day) -> int:
+    """What the public booking link would list for the shortest service it offers that day: distinct start times,
+    same notice, days-ahead, open-hours and closed-day rules. Not scoped to the viewer's columns."""
+    active = bsetup.list_resources(db, tid, active_only=True)
+    covered = {i for r in active for i in r["service_ids"]}
+    offered = [s for s in bsetup.list_services(db, tid, active_only=True) if s["id"] in covered]
+    if not offered:
+        return 0
+    shortest = min(offered, key=lambda s: int(s["duration_min"]))
+    return len(bk.times_for_day(db, tid, shortest, "any", day, bsetup.get_settings(db, tid), staff=False))
+
+
 @router.get("/day")
 def get_day(date: str | None = Query(None, max_length=10), ctx: dict = Depends(view)):
     db, tid = get_supabase(), ctx["tenant_id"]
@@ -281,8 +293,13 @@ def get_day(date: str | None = Query(None, max_length=10), ctx: dict = Depends(v
         off = any(a <= day <= b for a, b in leave.get(r["id"], []))
         free[r["id"]] = [[bk.iso(a), bk.iso(b)] for a, b in
                          bk.free_ranges(r.get("hours") or {}, day, earliest=earliest, live=live[r["id"]], on_leave=off)]
+    try:
+        free_slots = _free_slots(db, tid, day)
+    except Exception as e:  # the label is a nicety; never break the board for it
+        logger.warning("bookings day: free slots failed: %s", e)
+        free_slots = None
     return {"date": day.isoformat(), "resources": [_resource_out(r) for r in resources],
-            "bookings": _shape_all(db, ctx, rows), "free": free}
+            "bookings": _shape_all(db, ctx, rows), "free": free, "free_slots": free_slots}
 
 
 @router.get("/week")

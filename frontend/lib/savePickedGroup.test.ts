@@ -11,7 +11,7 @@ vi.mock("@/lib/api", () => ({
   api: { customerGroups: { create: (...a: unknown[]) => create(...a), addMembers: (...a: unknown[]) => addMembers(...a), remove: (...a: unknown[]) => remove(...a) } },
 }));
 
-import { savePickedPeopleAsGroup } from "./customersApi";
+import { createGroupAvoidingNameClash, savePickedPeopleAsGroup } from "./customersApi";
 
 const NOW = new Date("2026-11-23T10:15:30Z");
 
@@ -60,5 +60,27 @@ describe("savePickedPeopleAsGroup", () => {
     create.mockRejectedValue(new Error("Permission required: leads.manage"));
     await expect(savePickedPeopleAsGroup(["a"], NOW)).rejects.toThrow("Permission required");
     expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("trims a long name to 78 letters so the retry number fits the 80 limit", async () => {
+    const long = "x".repeat(80);
+    create.mockRejectedValueOnce(new Error("A group with this name already exists"));
+    create.mockResolvedValueOnce({ id: "g1", name: "ok" });
+    addMembers.mockResolvedValue({ added: 1 });
+    await savePickedPeopleAsGroup(["a"], NOW, long);
+    expect(create).toHaveBeenNthCalledWith(1, "x".repeat(78));
+    expect(create).toHaveBeenNthCalledWith(2, `${"x".repeat(78)} 2`);
+  });
+});
+
+describe("createGroupAvoidingNameClash", () => {
+  beforeEach(() => create.mockReset());
+
+  it("keeps the rule and tries 'name 2' when the name is taken", async () => {
+    create.mockRejectedValueOnce(new Error("A group with this name already exists"));
+    create.mockResolvedValueOnce({ id: "g2", name: "Hot 2" });
+    const g = await createGroupAvoidingNameClash("Hot", { segment: "A", source_filter: "inbound" });
+    expect(g.id).toBe("g2");
+    expect(create).toHaveBeenNthCalledWith(2, "Hot 2", { segment: "A", source_filter: "inbound" });
   });
 });

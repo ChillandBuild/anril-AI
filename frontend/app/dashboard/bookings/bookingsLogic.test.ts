@@ -4,7 +4,7 @@ import {
   addBlock, bookingFlags, canMarkNoShow, canMarkVisit, canSetVisitOutcome, isSiteVisit, visitOutcomeNote, LOAN_HELP_LINE, rupees, sameInstant, clickMinutes, columnAt, copyDayToAll, defaultHours, dropMinutes, freeBands, gridRange,
   historyNote, hoursSummary, normaliseHours, parsePhone, placeBooking, resourcesForService, snapMinutes, summariseDay, timesByPart, validateDay,
   minutesInWords, paiseToRupeesText, rupeesTextToPaise, templateStatusText, validateRules,
-  validateHours,
+  validateHours, freeSlotsText,
 } from "./bookingsLogic";
 import { addDays, clock, dayLabel, formatDateTime, formatDay, istOf, mondayOf, toIso, todayIst, weekdayIndex } from "./bookingsTime";
 
@@ -352,5 +352,16 @@ describe("site visit outcome", () => {
     expect(visitOutcomeNote("liked_thinking")).toBe(LOAN_HELP_LINE);
     expect(visitOutcomeNote("ready_to_book")).toBeNull();
     expect(visitOutcomeNote(null)).toBeNull();
+  });
+});
+
+describe("freeSlotsText", () => {
+  it("adds 'today' only on today's board", () => {
+    expect(freeSlotsText(14, "2026-11-26", "2026-11-26")).toBe("Free slots: 14 today");
+    expect(freeSlotsText(14, "2026-11-27", "2026-11-26")).toBe("Free slots: 14");
+  });
+  it("shows 0, never blank or negative", () => {
+    expect(freeSlotsText(0, "2026-11-26", "2026-11-26")).toBe("Free slots: 0 today");
+    expect(freeSlotsText(-3, "2026-11-27", "2026-11-26")).toBe("Free slots: 0");
   });
 });

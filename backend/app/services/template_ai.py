@@ -37,6 +37,7 @@ DRAFT_MODEL = "gemini-3.5-flash-lite"
 DRAFT_COUNT = 3
 
 NO_KEY_MESSAGE = "Write with AI needs your Gemini AI key, which isn't added yet. Ask Anril support to add it."
+TRANSLATE_NO_KEY_MESSAGE = "Add English version needs your Gemini AI key, which isn't added yet. Ask Anril support to add it."
 KEY_REFUSED_MESSAGE = "Google refused your Gemini AI key. Ask Anril support to check it."
 
 LANGUAGE_NAMES = {
@@ -227,14 +228,15 @@ def _parse_drafts(raw: str, *, language: str, category: str | None) -> list[dict
     return drafts
 
 
-async def _ask(api_key: str, messages: list[dict], tenant_id: str) -> str:
+async def _ask(api_key: str, messages: list[dict], tenant_id: str | None, purpose: str = "template_ai_draft",
+               temperature: float = 0.8) -> str:
     system_instruction, steps = _messages_to_gemini_input(messages)
     request_json = {
         "model": DRAFT_MODEL,
         "store": False,
         "input": steps,
         "system_instruction": system_instruction,
-        "generation_config": {"temperature": 0.8, "max_output_tokens": 2200, "thinking_level": thinking_level(DRAFT_MODEL)},
+        "generation_config": {"temperature": temperature, "max_output_tokens": 2200, "thinking_level": thinking_level(DRAFT_MODEL)},
     }
     try:
         async with httpx.AsyncClient(timeout=40.0) as client:
@@ -247,11 +249,11 @@ async def _ask(api_key: str, messages: list[dict], tenant_id: str) -> str:
             data = resp.json()
     except httpx.HTTPStatusError as exc:
         # Status code only: the request carried the key in a header, never log the request itself.
-        logger.info("template AI draft refused by Google for tenant %s: HTTP %s", tenant_id, exc.response.status_code)
+        logger.info("%s refused by Google for tenant %s: HTTP %s", purpose, tenant_id, exc.response.status_code)
         raise TemplateAiError(_google_says(exc), 502) from None
     except httpx.TransportError:
         raise TemplateAiError("Couldn't reach Google's AI service. Try again in a minute.", 502) from None
-    _record(tenant_id, "template_ai_draft", DRAFT_MODEL, data)
+    _record(tenant_id, purpose, DRAFT_MODEL, data)
     return _gemini_output_text(data.get("steps") or [])
 
 
@@ -303,3 +305,64 @@ async def draft_templates(*, api_key: str, idea: str, category: str | None, lang
     if not drafts:
         raise TemplateAiError("The AI's drafts could not be read. Try again, or say it a little differently.", 502)
     return drafts
+
+
+# ── Add English version: the same template, translated, nothing saved ──
+
+TRANSLATE_FAILED = "Couldn't translate this. Try again."
+_TOKEN = re.compile(r"\{\{\s*(\d+)\s*\}\}")
+
+_TRANSLATE_PROMPT = """You translate WhatsApp Business message templates.
+Return ONLY one JSON object, no markdown fences:
+{"header": "...", "body": "...", "footer": "...", "buttons": [{"text": "..."}]}
+Rules:
+- Translate into the target language, keeping the meaning, tone, emojis and *bold* marks.
+- Keep every numbered variable like {{1}} exactly as written: same variables, same count, same order. Never add, drop, renumber or translate them.
+- Keep header and footer empty ("") if they are empty. Do not add text that is not in the original.
+- "buttons" has exactly one entry per input button, in the same order; translate only each button's text."""
+
+
+def _tokens(text: str) -> list[str]:
+    return [m.group(1) for m in _TOKEN.finditer(text or "")]
+
+
+async def translate_template(api_key: str, parts: dict, target: str = "en", tenant_id: str | None = None) -> dict:
+    """The template's header, body, footer and button words in `target`. `{{n}}` variables must come
+    back unchanged (same ones, same count, same order) or this raises TemplateAiError(422). Button
+    values (links, phone numbers) never go to the model: they are copied from `parts`."""
+    buttons = [b for b in (parts.get("buttons") or []) if isinstance(b, dict)]
+    source = {
+        "header": str(parts.get("header") or ""),
+        "body": str(parts.get("body") or ""),
+        "footer": str(parts.get("footer") or ""),
+        "buttons": [{"text": str(b.get("text") or "")} for b in buttons],
+    }
+    ask = f"Target language: {LANGUAGE_NAMES.get(target, target)}\n" + json.dumps(source, ensure_ascii=False)
+    messages = [{"role": "system", "content": _TRANSLATE_PROMPT}, {"role": "user", "content": ask}]
+    def _fail(why: str) -> TemplateAiError:
+        # Which check failed, never the template words.
+        logger.warning("template translate failed for tenant %s: %s", tenant_id, why)
+        return TemplateAiError(TRANSLATE_FAILED, 422)  # not 5xx: the app retries those as "server down"
+
+    raw = await _ask(api_key, messages, tenant_id, "template_ai_translate", temperature=0.2)
+    try:
+        data = _extract_json(raw)
+        out = {k: str(data.get(k) or "").strip() for k in ("header", "body", "footer")}
+        got = data.get("buttons")
+        if not isinstance(got, list) or len(got) != len(buttons):
+            raise ValueError("button count changed")
+        texts = [str((g.get("text") if isinstance(g, dict) else g) or "").strip() for g in got]
+    except json.JSONDecodeError:
+        raise _fail("reply was not readable JSON") from None
+    except ValueError as exc:
+        raise _fail("button count changed" if "button count" in str(exc) else "reply was not readable JSON") from None
+    for k in ("header", "body", "footer"):
+        if _tokens(out[k]) != _tokens(source[k]):
+            raise _fail(f"{k} placeholders changed")
+    if source["body"] and not out["body"]:
+        raise _fail("body came back empty")
+    out["buttons"] = [
+        {"type": b.get("type"), "text": t or str(b.get("text") or ""), "value": b.get("value")}
+        for b, t in zip(buttons, texts)
+    ]
+    return out

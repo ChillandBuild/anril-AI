@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { api, CustomerGroup, ReengagementLog, ReengagementStep, WabaTemplate } from "@/lib/api";
+import { stopFlagsFromParam } from "../inbound-leads/followUpStops";
 import { Select } from "@/components/ui/Select";
 import {
   DelayUnit,
@@ -114,9 +115,11 @@ interface ReengagementBuilderProps {
   canManage?: boolean;
   /** Opens the add form with this group picked (the Groups page "Start an auto-message" button). */
   initialGroupId?: string;
+  /** From ?stops=booked,lost (Start a follow-up sheet): steps created here stop on Booked / Lost. Absent = both off. */
+  initialStops?: string | null;
 }
 
-export default function ReengagementBuilder({ type, broadcastId, templates, canManage = false, initialGroupId }: ReengagementBuilderProps) {
+export default function ReengagementBuilder({ type, broadcastId, templates, canManage = false, initialGroupId, initialStops }: ReengagementBuilderProps) {
   const [steps, setSteps] = useState<StepRow[]>([]);
   const [groups, setGroups] = useState<CustomerGroup[]>([]);
   // "" = everyone who fits the other choices; otherwise only people in this group.
@@ -296,6 +299,7 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
           type,
           broadcast_id: type === "inbound" ? null : broadcastId ?? null,
           ...payload,
+          ...stopFlagsFromParam(initialStops),
         });
         toast.success("Message added to sequence");
       }

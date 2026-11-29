@@ -21,7 +21,8 @@ import type { Option } from "@/components/chats/inboxFilters";
 import { CheckTick } from "@/components/ui/controls";
 import { SendMessageModal } from "@/app/dashboard/leads/SendMessageModal";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
-import { followUpHrefForGroup, savePickedPeopleAsGroup, tagsApi, type TagCount } from "@/lib/customersApi";
+import { tagsApi, type TagCount } from "@/lib/customersApi";
+import { FollowUpStartSheet } from "./components/FollowUpStartSheet";
 import { InboundTabs, InsightsList, MoneyTodayCards, type InboundTab } from "./InboundInsights";
 import { SendTemplateAudience } from "./SendTemplateAudience";
 
@@ -577,7 +578,7 @@ export function InboundLeadsClient({ fallbackInboundLeads, initialResult }: Inbo
   /** A customer tag, or "all". */
   const [tag, setTag] = useState("all");
   const [tagCounts, setTagCounts] = useState<TagCount[]>([]);
-  const [startingFollowUp, setStartingFollowUp] = useState(false);
+  const [followUpSheetOpen, setFollowUpSheetOpen] = useState(false);
   /** One Meta ad (its Meta id), offered once "Ad: From an ad" is picked. */
   const [adId, setAdId] = useState("");
   const [added, setAdded] = useState("30");
@@ -685,18 +686,10 @@ export function InboundLeadsClient({ fallbackInboundLeads, initialResult }: Inbo
     setSelected(next);
   }
 
-  /** The ticked people become a fixed "Picked" group, then Follow-ups opens with that group chosen. */
-  async function startFollowUp() {
-    if (selectedRows.length === 0 || startingFollowUp) return;
-    setStartingFollowUp(true);
-    try {
-      const group = await savePickedPeopleAsGroup(selectedRows.map((l) => l.id));
-      toast.success(`Saved ${selectedRows.length} ${selectedRows.length === 1 ? "person" : "people"} as "${group.name}"`);
-      router.push(followUpHrefForGroup(group.id));
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not save the group");
-      setStartingFollowUp(false);
-    }
+  /** Opens the Start a follow-up sheet; its Continue saves the group and opens Follow-ups with it chosen. */
+  function startFollowUp() {
+    if (selectedRows.length === 0) return;
+    setFollowUpSheetOpen(true);
   }
 
   async function undoAutoLost(lead: InboundLead) {
@@ -846,12 +839,12 @@ export function InboundLeadsClient({ fallbackInboundLeads, initialResult }: Inbo
               className="flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-1.5 text-xs font-bold hover:bg-white/20">
               <MessageSquare size={12} /> Send message or template
             </button>
-            <button type="button" onClick={() => void startFollowUp()} disabled={startingFollowUp || !canManageLeads}
+            <button type="button" onClick={startFollowUp} disabled={!canManageLeads}
               title={canManageLeads
                 ? "Saves these people as a group and opens Follow-ups with it picked"
                 : "You need permission to manage customers"}
               className="flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-1.5 text-xs font-bold hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-50">
-              <Repeat size={12} /> {startingFollowUp ? "Saving…" : "Start a follow-up"}
+              <Repeat size={12} /> Start a follow-up
             </button>
             <button type="button" onClick={() => setSelected(new Set())} className="ml-auto text-xs font-semibold text-white/70 hover:text-white">
               Clear
@@ -1007,6 +1000,13 @@ export function InboundLeadsClient({ fallbackInboundLeads, initialResult }: Inbo
           startWithTemplate
           onClose={() => setAudience(null)}
           onAfterSend={() => { setAudience(null); refresh(); }}
+        />
+      )}
+      {followUpSheetOpen && selectedRows.length > 0 && (
+        <FollowUpStartSheet
+          leadIds={selectedRows.map((l) => l.id)}
+          onClose={() => setFollowUpSheetOpen(false)}
+          onContinue={(href) => router.push(href)}
         />
       )}
       {sendOpen && selectedRows.length > 0 && (

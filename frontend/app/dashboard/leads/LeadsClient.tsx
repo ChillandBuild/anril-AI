@@ -997,6 +997,7 @@ export function LeadsClient() {
             templates={wabaTemplates}
             canManage={canManageLeads}
             initialGroupId={searchParams.get("group") || undefined}
+            initialStops={searchParams.get("stops")}
           />
         </div>
       )}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callingFromLabel, checkKey, defaultDialMode, initialsOf, lastChatWords, stateTone, worthChecking } from "./dialCheck";
+import { cameFromWords, checkKey, initialsOf, lastChatWords, stateTone, worthChecking } from "./dialCheck";
 
 describe("dial check helpers", () => {
   it("maps a check state to a tone", () => {
@@ -7,10 +7,6 @@ describe("dial check helpers", () => {
     expect(stateTone("blocked")).toBe("bad");
     expect(stateTone("warn")).toBe("warn");
     expect(stateTone("not_checked")).toBe("muted");
-  });
-  it("names where the call comes from", () => {
-    expect(callingFromLabel("sim")).toBe("Your phone (SIM)");
-    expect(callingFromLabel("office")).toBe("Office number");
   });
   it("only checks when there are 10 digits and no letters", () => {
     expect(worthChecking("98431 2")).toBe(false);
@@ -21,13 +17,6 @@ describe("dial check helpers", () => {
     expect(checkKey("9843120123", "a", 0)).not.toBe(checkKey("9843120123", "b", 0));
     expect(checkKey("9843120123", "a", 0)).not.toBe(checkKey("9843120123", "a", 1));
     expect(checkKey("9843120123", null, 0)).toBe(checkKey("9843120123", undefined, 0));
-  });
-  it("picks the default Office / SIM choice from the check, else the business setting", () => {
-    expect(defaultDialMode("sim", "telecmi")).toBe("sim");
-    expect(defaultDialMode("office", "sim_basic")).toBe("office");
-    expect(defaultDialMode(undefined, "sim_basic")).toBe("sim");
-    expect(defaultDialMode(undefined, "telecmi")).toBe("office");
-    expect(defaultDialMode(null, "telecmi")).toBe("office");
   });
   it("makes two-letter initials, or # when there is no name", () => {
     expect(initialsOf("Asha Raman")).toBe("AR");
@@ -44,5 +33,14 @@ describe("dial check helpers", () => {
     expect(lastChatWords("2026-10-01T09:00:00+05:30", now)).toBe("58 days ago");
     expect(lastChatWords("nonsense", now)).toBeNull();
     expect(lastChatWords(null, now)).toBeNull();
+  });
+  it("says where a customer came from: the ad / QR label first, else the lead source", () => {
+    expect(cameFromWords("Google Ads", "whatsapp")).toBe("Google Ads");
+    expect(cameFromWords(null, "whatsapp")).toBe("WhatsApp");
+    expect(cameFromWords(null, "meta_form")).toBe("Instant form");
+    expect(cameFromWords("", "walk_in")).toBe("Walk in");
+    expect(cameFromWords(null, "something_new")).toBe("Something new");
+    expect(cameFromWords(undefined, "toString")).toBe("ToString");
+    expect(cameFromWords(null, null)).toBeNull();
   });
 });

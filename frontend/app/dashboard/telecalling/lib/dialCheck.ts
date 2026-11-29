@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type CallLog, type DialCheck, type DialCheckRow } from "@/lib/api";
+import { leadSourceLabel } from "@/lib/leadSources";
 
 export type { DialCheck, DialCheckRow };
 
@@ -10,15 +11,11 @@ export function stateTone(state: DialCheckRow["state"]): "ok" | "bad" | "warn" |
   return "muted";
 }
 
-export function callingFromLabel(v: "office" | "sim"): string {
-  return v === "sim" ? "Your phone (SIM)" : "Office number";
-}
-
-export type DialMode = "office" | "sim";
-
-/** Office number / My SIM starts on the check's answer for this person, else the business setting. */
-export function defaultDialMode(callingFrom: DialMode | null | undefined, provider: "telecmi" | "sim_basic"): DialMode {
-  return callingFrom ?? (provider === "sim_basic" ? "sim" : "office");
+/** Where the customer came from: the ad / QR / dialled-by label when there is one, else the lead's source in plain words (an unlisted source is title-cased); null when neither is known. */
+export function cameFromWords(cameFrom: string | null | undefined, source: string | null | undefined): string | null {
+  if (cameFrom) return cameFrom;
+  if (!source || !source.trim()) return null;
+  return leadSourceLabel(source);
 }
 
 /** Up to two letters for the round avatar; # when there is no name. */

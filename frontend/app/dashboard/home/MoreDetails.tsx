@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 import type { AnalyticsOverview } from "@/lib/api";
-import { CHANNEL_LABELS } from "@/components/dashboard/LeadSourceSection";
+import { CHANNEL_LABELS } from "@/lib/leadSources";
 import { AdSpendCard } from "./AdSpendCard";
 import { CARD, ChartCard, WIDE_CARD } from "./ChartCard";
 import { TeamCallsCard } from "./TeamCallsCard";

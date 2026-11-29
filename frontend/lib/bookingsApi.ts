@@ -110,6 +110,8 @@ export interface DayView {
   resources: BookingResource[];
   bookings: Booking[];
   free: FreeRanges;
+  /** Bookable start times left on this day for the shortest active service (0 when none). */
+  free_slots: number | null;
 }
 
 export interface WeekView {

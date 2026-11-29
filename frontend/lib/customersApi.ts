@@ -1,5 +1,5 @@
 import useSWR from "swr";
-import { API_URL, api, apiFetch, getAuthHeaders, type CustomerGroup, type Lead, type LeadFilters, type LeadsSummary } from "@/lib/api";
+import { API_URL, api, apiFetch, getAuthHeaders, type CustomerGroup, type GroupRule, type Lead, type LeadFilters, type LeadsSummary } from "@/lib/api";
 
 /**
  * Customers screens (Batch H, #17): tags, "Came from" / "Leads only" filters, Send to calling, Feedback.
@@ -255,21 +255,34 @@ export function pickedGroupName(at: Date = new Date(), attempt = 0): string {
   return `Picked · ${day}, ${clock}${tail}`;
 }
 
-/** The people ticked on a list become a fixed group, the same kind Chats > Save as a group makes
- *  (POST customer-groups, then members). Returns the group so the caller can open Follow-ups or Reach with it. */
-export async function savePickedPeopleAsGroup(leadIds: string[], now: Date = new Date()): Promise<CustomerGroup> {
-  const ids = Array.from(new Set(leadIds));
-  if (ids.length === 0) throw new Error("Pick at least one person first");
-  let group: CustomerGroup | null = null;
-  for (let attempt = 0; attempt < 3 && !group; attempt++) {
+/** Makes a group; when the name is taken, tries "<name> 2", then "<name> 3". The base is trimmed to 78 letters
+ *  so the number still fits the 80-letter limit. With no name, `fallbackName(attempt)` supplies each try. */
+export async function createGroupAvoidingNameClash(
+  name: string | undefined, rule?: GroupRule, fallbackName?: (attempt: number) => string,
+): Promise<CustomerGroup> {
+  const base = name?.trim().slice(0, 78).trim();
+  for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      group = await api.customerGroups.create(pickedGroupName(now, attempt));
+      const tryName = base ? (attempt === 0 ? base : `${base} ${attempt + 1}`) : (fallbackName?.(attempt) ?? `Group ${attempt + 1}`);
+      return await (rule ? api.customerGroups.create(tryName, rule) : api.customerGroups.create(tryName));
     } catch (err) {
       const taken = err instanceof Error && /already exists/i.test(err.message);
       if (!taken || attempt === 2) throw err;
     }
   }
-  if (!group) throw new Error("Could not save the group. Try again.");
+  throw new Error("Could not save the group. Try again.");
+}
+
+/** The people ticked on a list become a fixed group, the same kind Chats > Save as a group makes
+ *  (POST customer-groups, then members). Returns the group so the caller can open Follow-ups or Reach with it. */
+export async function savePickedPeopleAsGroup(
+  leadIds: string[], now: Date = new Date(), name?: string,
+): Promise<CustomerGroup> {
+  const ids = Array.from(new Set(leadIds));
+  if (ids.length === 0) throw new Error("Pick at least one person first");
+  const group = await createGroupAvoidingNameClash(
+    name?.trim() || undefined, undefined, (attempt) => pickedGroupName(now, attempt),
+  );
   try {
     for (let i = 0; i < ids.length; i += MEMBERS_PER_CALL) {
       await api.customerGroups.addMembers(group.id, ids.slice(i, i + MEMBERS_PER_CALL));

@@ -17,7 +17,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { API_URL, getAuthHeaders } from "@/lib/api";
+import { API_URL, api, getAuthHeaders } from "@/lib/api";
 import { Select } from "@/components/ui/Select";
 import { LANGUAGES, CATEGORIES, detectVariables } from "../types";
 import type { Button } from "../types";
@@ -43,6 +43,9 @@ import type { TemplatePrefill } from "../template-prefill";
 import AiWriter from "../components/ai-writer";
 import CopyPicker from "../components/copy-picker";
 import Section, { ChecklistCard } from "../components/builder-section";
+import EnglishVersion from "../components/english-version";
+import { MAX_BODY, cleanTemplateName, englishBlockers, englishName, liveEnglish, originalChanged } from "../template-english";
+import type { EnglishDraft, EnglishSnapshot } from "../template-english";
 
 type Category = "MARKETING" | "UTILITY" | "AUTHENTICATION";
 type HeaderKind = "NONE" | "TEXT" | "IMAGE" | "VIDEO" | "DOCUMENT";
@@ -91,6 +94,14 @@ export default function NewTemplatePage() {
   // Buttons State
   const [buttons, setButtons] = useState<Button[]>([]);
 
+  // "+ Add English version": a second template named <name>_en, sent right after the first
+  const [en, setEn] = useState<EnglishDraft | null>(null);
+  const [enSnap, setEnSnap] = useState<EnglishSnapshot | null>(null);
+  const [enLoading, setEnLoading] = useState(false);
+  const [enError, setEnError] = useState<string | null>(null);
+  // The first template is already with Meta (the English one failed): do not send it twice
+  const [originalSent, setOriginalSent] = useState(false);
+
   // How the form was started, and the live preview's mode
   const [start, setStart] = useState<"blank" | "copy" | "ai">("blank");
   const [copyOpen, setCopyOpen] = useState(false);
@@ -121,13 +132,7 @@ export default function NewTemplatePage() {
     if (new URLSearchParams(window.location.search).get("ai") === "1") setStart("ai");
   }, []);
 
-  const generatedName = name
-    .toLowerCase()
-    .replace(/[^a-z0-9\s_]/g, "")
-    .trim()
-    .replace(/\s+/g, "_")
-    .replace(/_+/g, "_")
-    .replace(/^_|_$/g, "");
+  const generatedName = cleanTemplateName(name);
 
   const hasContent = !!(name || bodyText || headerText || footerText || buttons.length);
   function startBlank() {
@@ -179,6 +184,12 @@ export default function NewTemplatePage() {
 
   // Meta's rules, per section. Submit stays disabled until all of them are clear.
   const headerVars = headerType === "TEXT" ? detectVariables(headerText) : [];
+  // What is shown and sent: English words as edited, but links, types and untouched samples from the live original
+  const enLive = useMemo(
+    () => (en && enSnap ? liveEnglish(en, enSnap, { buttons, bodySamples, headerSample }) : en),
+    [en, enSnap, buttons, bodySamples, headerSample],
+  );
+  const enStale = !!(enSnap && originalChanged(enSnap, { header: headerType === "TEXT" ? headerText : "", body: bodyText, footer: footerText, buttonCount: buttons.length }));
   const blockers = useMemo(() => {
     const info: Blocker[] = generatedName
       ? []
@@ -197,8 +208,46 @@ export default function NewTemplatePage() {
     const samples = bodyRules.length ? [] : sampleBlockers(bodyText, bodySamples, "template-body-sample-");
     const footer = footerBlockers(footerText, "template-footer");
     const btns = buttonBlockers(buttons);
-    return { info, header, bodyRules, samples, footer, btns, all: [...info, ...header, ...bodyRules, ...samples, ...footer, ...btns] };
-  }, [generatedName, headerType, headerText, headerVars.length, headerSample, headerMediaUrl, bodyText, bodySamples, footerText, buttons]);
+    const english = enLive ? englishBlockers(enLive, headerType === "TEXT") : [];
+    const mine = [...info, ...header, ...bodyRules, ...samples, ...footer, ...btns];
+    return { info, header, bodyRules, samples, footer, btns, english, all: originalSent ? english : [...mine, ...english] };
+  }, [generatedName, headerType, headerText, headerVars.length, headerSample, headerMediaUrl, bodyText, bodySamples, footerText, buttons, enLive, originalSent]);
+
+  const isEnglish = language === "en" || language.startsWith("en_");
+  async function addEnglish() {
+    setEnLoading(true);
+    setEnError(null);
+    try {
+      const t = await api.templates.translate({
+        header: headerType === "TEXT" ? headerText.trim() : "",
+        body: bodyText.trim(),
+        footer: footerText.trim(),
+        buttons: buttons.map((b) => ({ type: b.type, text: b.text, value: b.url ?? b.phone ?? b.form_ref ?? null })),
+        target: "en",
+      });
+      setEn({
+        header: t.header,
+        body: t.body,
+        footer: t.footer,
+        // Same {{n}} in the same places: start from the samples already given, editable
+        buttons: buttons.map((b, i) => ({ ...b, text: t.buttons[i]?.text || b.text })),
+        bodySamples: { ...bodySamples },
+        headerSample,
+      });
+      setEnSnap({
+        header: headerType === "TEXT" ? headerText : "",
+        body: bodyText,
+        footer: footerText,
+        buttonCount: buttons.length,
+        bodySamples: { ...bodySamples },
+        headerSample,
+      });
+    } catch (e) {
+      setEnError(e instanceof Error ? e.message : "Couldn't translate this. Try again.");
+    } finally {
+      setEnLoading(false);
+    }
+  }
 
   // "Check before sending to Meta": the same rules, in plain words
   const checks = [
@@ -207,6 +256,7 @@ export default function NewTemplatePage() {
     { ok: !!bodyText.trim() && blockers.bodyRules.length === 0 && blockers.samples.length === 0, text: "Every {{ }} has a sample" },
     { ok: blockers.header.length === 0, text: "Header is complete" },
     { ok: blockers.footer.length === 0 && blockers.btns.length === 0, text: "Footer and buttons are fine" },
+    ...(en ? [{ ok: blockers.english.length === 0, text: "English version is fine" }] : []),
   ];
   const fixCount = blockers.all.length;
 
@@ -214,6 +264,11 @@ export default function NewTemplatePage() {
   async function handleSubmit() {
     if (!canManageTemplates) {
       setError("Read-only role: submitting templates to Meta is disabled.");
+      return;
+    }
+    if (originalSent && !en) {
+      // Nothing left to send: the first template is already with Meta
+      router.push("/dashboard/templates");
       return;
     }
     if (blockers.all.length) {
@@ -224,37 +279,64 @@ export default function NewTemplatePage() {
     setError(null);
     try {
       const authHeaders = await getAuthHeaders();
-      const payload = {
-        name: generatedName,
-        category,
-        language,
-        body_text: bodyText.trim(),
-        body_examples: detectVariables(bodyText).map((n) => (bodySamples[n] ?? "").trim()),
-        header_text: headerType === "TEXT" ? headerText.trim() : null,
-        header_example: headerVars.length === 1 ? headerSample.trim() : null,
-        header_media_type: headerType !== "NONE" && headerType !== "TEXT" ? headerType : null,
-        header_media_url: headerType !== "NONE" && headerType !== "TEXT" ? headerMediaUrl : null,
-        footer_text: footerText.trim() || null,
-        buttons: buttons.length > 0 ? buttons : null,
+      const post = async (payload: Record<string, unknown>) => {
+        const res = await fetch(`${API_URL}/api/v1/templates/`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...authHeaders },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          const text = await res.text();
+          let detail = text;
+          try { detail = JSON.parse(text).detail ?? text; } catch { /* plain text */ }
+          throw new Error(detail || "Failed to submit template to WhatsApp");
+        }
       };
-
-      const res = await fetch(`${API_URL}/api/v1/templates/`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...authHeaders },
-        body: JSON.stringify(payload),
-      });
-
-      if (!res.ok) {
-        // Nothing was saved: the form stays filled in so it can be fixed and resent.
-        const text = await res.text();
-        let detail = text;
-        try { detail = JSON.parse(text).detail ?? text; } catch { /* plain text */ }
-        throw new Error(detail || "Failed to submit template to WhatsApp");
+      if (!originalSent) {
+        await post({
+          name: generatedName,
+          category,
+          language,
+          body_text: bodyText.trim(),
+          body_examples: detectVariables(bodyText).map((n) => (bodySamples[n] ?? "").trim()),
+          header_text: headerType === "TEXT" ? headerText.trim() : null,
+          header_example: headerVars.length === 1 ? headerSample.trim() : null,
+          header_media_type: headerType !== "NONE" && headerType !== "TEXT" ? headerType : null,
+          header_media_url: headerType !== "NONE" && headerType !== "TEXT" ? headerMediaUrl : null,
+          footer_text: footerText.trim() || null,
+          buttons: buttons.length > 0 ? buttons : null,
+        });
+        setOriginalSent(true);
       }
-
-      toast.success("Sent to Meta for approval. Usually approved within minutes to 24 hours.");
+      if (enLive) {
+        const e2 = enLive;
+        try {
+          await post({
+            name: englishName(name),
+            category,
+            language: "en",
+            body_text: e2.body.trim(),
+            body_examples: detectVariables(e2.body).map((n) => (e2.bodySamples[n] ?? "").trim()),
+            header_text: headerType === "TEXT" ? e2.header.trim() : null,
+            header_example: headerType === "TEXT" && detectVariables(e2.header).length === 1 ? e2.headerSample.trim() : null,
+            header_media_type: headerType !== "NONE" && headerType !== "TEXT" ? headerType : null,
+            header_media_url: headerType !== "NONE" && headerType !== "TEXT" ? headerMediaUrl : null,
+            footer_text: e2.footer.trim() || null,
+            buttons: e2.buttons.length > 0 ? e2.buttons : null,
+          });
+        } catch (e) {
+          // The first one is with Meta already; the English panel stays so it can be fixed and resent.
+          const why = e instanceof Error ? e.message : "something went wrong";
+          const clash = /already exists/i.test(why);
+          setError(`The English version wasn't sent: ${clash ? `An English template named ${englishName(name)} already exists. Remove the English version here, or change the template name before sending.` : why}`);
+          window.scrollTo({ top: 0, behavior: "smooth" });
+          return;
+        }
+      }
+      toast.success(en ? "Both templates sent to Meta for approval. Usually approved within minutes to 24 hours." : "Sent to Meta for approval. Usually approved within minutes to 24 hours.");
       router.push("/dashboard/templates");
     } catch (e) {
+      // Nothing was saved: the form stays filled in so it can be fixed and resent.
       setError(e instanceof Error ? e.message : "An unexpected error occurred");
       window.scrollTo({ top: 0, behavior: "smooth" });
     } finally {
@@ -266,6 +348,8 @@ export default function NewTemplatePage() {
   const selectCategory = (val: Category) => {
     setCategory(val);
     if (val === "AUTHENTICATION") {
+      setEn(null);
+      setEnSnap(null);
       // Setup default OTP configuration
       setHeaderType("NONE");
       setBodyText("{{1}} is your verification code. For security, do not share this code.");
@@ -341,6 +425,13 @@ export default function NewTemplatePage() {
             </div>
           )}
 
+          {originalSent && (
+            <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
+              <Check size={16} className="mt-0.5 shrink-0" />
+              <p className="font-body">Your first template is already with Meta. {en ? "Fix the English version below, then send it." : "You can leave now."}</p>
+            </div>
+          )}
+
           {error && (
             <div className="flex animate-slide-up items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
               <AlertCircle size={16} className="mt-0.5 shrink-0" />
@@ -356,6 +447,7 @@ export default function NewTemplatePage() {
                 <input
                   id="template-name"
                   value={name}
+                  disabled={originalSent}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="e.g. payment_reminder or Diwali offer"
                   className="input font-mono"
@@ -372,13 +464,48 @@ export default function NewTemplatePage() {
                 <span className="mb-1.5 block text-[13px] font-semibold text-ink">Language</span>
                 <Select
                   aria-label="Language"
+                  disabled={originalSent}
                   value={language}
-                  onChange={setLanguage}
+                  onChange={(code) => {
+                    setLanguage(code);
+                    if (code === "en" || code.startsWith("en_")) setEn(null);
+                  }}
                   options={LANGUAGES.map((lang) => ({ value: lang.code, label: lang.label }))}
                 />
                 <p className="mt-1.5 text-[12px] text-ink-muted">The language Meta checks the words in.</p>
+                {canManageTemplates && !isEnglish && !en && category !== "AUTHENTICATION" && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={addEnglish}
+                      disabled={enLoading || !bodyText.trim() || originalSent}
+                      title={bodyText.trim() ? undefined : "Write the message first, then Anril can translate it"}
+                      className="mt-1.5 inline-flex min-h-8 items-center text-[12.5px] font-bold text-primary hover:underline disabled:cursor-not-allowed disabled:text-[#94a3b8] disabled:no-underline disabled:opacity-60"
+                    >
+                      {enLoading ? "Translating…" : "+ Add English version"}
+                    </button>
+                    {enError && <p className="mt-0.5 text-[12px] text-red-700" role="alert">{enError}</p>}
+                  </>
+                )}
               </div>
             </div>
+            {en && !isEnglish && (
+              <EnglishVersion
+                name={englishName(name)}
+                draft={enLive ?? en}
+                onChange={setEn}
+                onRemove={() => { setEn(null); setEnSnap(null); }}
+                stale={enStale}
+                onRetranslate={addEnglish}
+                busy={enLoading}
+                error={enError}
+                headerType={headerType}
+                headerMediaUrl={headerMediaUrl}
+                headerMediaPreview={mediaPreview?.url}
+                headerMediaName={mediaPreview?.name}
+                previewWithSamples={previewWithSamples}
+              />
+            )}
             <div className="mt-4">
               <span className="mb-1.5 block text-[13px] font-semibold text-ink">
                 Type <span className="font-normal text-ink-muted">(Meta calls it Category)</span>
@@ -391,6 +518,7 @@ export default function NewTemplatePage() {
                     role="radio"
                     aria-checked={category === c.value}
                     onClick={() => selectCategory(c.value)}
+                    disabled={originalSent}
                     className={`h-8 min-w-0 flex-1 truncate rounded-full border px-2 text-[12.5px] font-semibold transition ${
                       category === c.value ? "border-primary bg-primary-50 text-primary-800 ring-2 ring-primary-100" : "border-[#e2ddd5] bg-white text-ink"
                     }`}
@@ -413,6 +541,7 @@ export default function NewTemplatePage() {
                       role="radio"
                       aria-checked={on}
                       onClick={() => selectCategory(c.value)}
+                      disabled={originalSent}
                       className={`flex min-w-0 flex-col rounded-xl border p-3.5 text-left transition ${
                         on ? "border-primary bg-primary-50/50 ring-2 ring-primary-100" : "border-[#e2ddd5] bg-white hover:border-primary-200"
                       }`}
@@ -559,7 +688,7 @@ export default function NewTemplatePage() {
               samples={bodySamples}
               onSamplesChange={setBodySamples}
               rows={5}
-              maxLength={1024}
+              maxLength={MAX_BODY}
               placeholder="Write the message your customers will get…"
             />
             {!isAuth && (
@@ -678,7 +807,7 @@ export default function NewTemplatePage() {
             title={canManageTemplates ? "Submit template to WhatsApp" : "Read-only role: submit is disabled"}
             className="inline-flex h-11 items-center justify-center rounded-xl bg-primary px-5 text-sm font-bold text-white shadow-md transition hover:bg-primary/90 disabled:opacity-50"
           >
-            {loading ? "Submitting…" : "Submit to Meta for approval"}
+            {loading ? "Submitting…" : originalSent ? (en ? "Send the English version" : "Done") : en ? "Submit both to Meta" : "Submit to Meta for approval"}
           </button>
         </div>
       </div>

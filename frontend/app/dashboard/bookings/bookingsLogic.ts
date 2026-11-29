@@ -451,3 +451,9 @@ export function templateStatusText(state: string | null | undefined): { text: st
   if (s === "REJECTED") return { text: "WhatsApp said no — set up again", ready: false };
   return { text: "Not set up yet", ready: false };
 }
+
+/** "Free slots: 14 today" on today's board, "Free slots: 14" on any other day. */
+export function freeSlotsText(count: number, date: string, today: string): string {
+  const n = Math.max(0, Math.floor(count) || 0);
+  return `Free slots: ${n}${date === today ? " today" : ""}`;
+}

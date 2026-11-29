@@ -6,7 +6,7 @@ import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { bookingsApi, type BookingResource, type BookingSetup } from "@/lib/bookingsApi";
-import { customerLabel, sortByStart, summariseDay } from "./bookingsLogic";
+import { customerLabel, sortByStart, summariseDay, freeSlotsText } from "./bookingsLogic";
 import { addDays, dayLabel, formatDay, formatTime, istOf, todayIst } from "./bookingsTime";
 import { BookingSheet } from "./BookingSheet";
 import { DayTimeline, type MoveRequest } from "./DayTimeline";
@@ -100,10 +100,17 @@ export function DayTab({
           toolbarSlot,
         )}
 
-      <h2 className="font-display text-lg font-bold text-ink">
-        {dayLabel(date, today)}
-        {dayLabel(date, today) !== formatDay(date) && <span className="ml-2 text-sm font-semibold text-ink-muted">{formatDay(date)}</span>}
-      </h2>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 className="font-display text-lg font-bold text-ink">
+          {dayLabel(date, today)}
+          {dayLabel(date, today) !== formatDay(date) && <span className="ml-2 text-sm font-semibold text-ink-muted">{formatDay(date)}</span>}
+        </h2>
+        {view && resources.length > 0 && view.free_slots != null && (
+          <span className="text-sm font-semibold text-ink-secondary" data-testid="free-slots">
+            {freeSlotsText(view.free_slots, date, today)}
+          </span>
+        )}
+      </div>
 
       {view && counts.total + counts.noShow > 0 && <DayTiles bookings={bookings.filter((b) => istOf(b.start_at)?.date === date)} />}
 

@@ -76,6 +76,7 @@ export function CustomerActions({
   const canReply = role === "owner" || permissions.includes("conversations.reply");
   const canManageDeals = role === "owner" || permissions.includes("deals.manage");
   const canSeeMoney = role === "owner" || permissions.includes("deals.view") || canManageDeals;
+  const canViewLeads = role === "owner" || permissions.includes("leads.view");
   const canEditDetails = role === "owner" || permissions.includes("leads.manage");
   // Real bookings: only people who can make them ask, and only when at least one service is offered.
   const canBook = role === "owner" || permissions.includes("bookings.manage");
@@ -290,6 +291,14 @@ export function CustomerActions({
           )}
         </div>
         <CustomerDetails leadId={lead.id} canEdit={canEditDetails} version={JSON.stringify(lead.collected_data ?? {})} />
+        {canViewLeads && (
+          <Link
+            href={`/dashboard/leads/${encodeURIComponent(lead.id)}`}
+            className="mt-3 inline-flex items-center gap-0.5 text-[12.5px] font-semibold text-primary hover:underline"
+          >
+            All details · tags · notes <ChevronRight size={13} />
+          </Link>
+        )}
       </div>
 
       {/* ── What they've bought ── */}

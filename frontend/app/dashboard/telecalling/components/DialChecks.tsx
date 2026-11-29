@@ -4,7 +4,7 @@ import { Loader2 } from "lucide-react";
 import { formatPhone } from "@/lib/utils";
 import { callResultKey, callResultLabel } from "@/lib/call-wrapup";
 import { SEGMENT_WORD } from "../lib/dialLookup";
-import { initialsOf, lastChatWords, stateTone, worthChecking, type DialCheckRow, type DialCheckState } from "../lib/dialCheck";
+import { cameFromWords, initialsOf, lastChatWords, stateTone, worthChecking, type DialCheckRow, type DialCheckState } from "../lib/dialCheck";
 
 const MARK: Record<DialCheckRow["state"], string> = { ok: "✓", blocked: "⛔", warn: "!", not_checked: "–" };
 const TONE_CLASS: Record<ReturnType<typeof stateTone>, string> = {
@@ -38,6 +38,7 @@ export default function DialChecks({
   const { check, loading, error, today } = dial;
   const showChecks = worthChecking(phone);
   const customer = check?.customer ?? null;
+  const cameFrom = customer ? cameFromWords(customer.came_from, customer.source) : null;
 
   return (
     <div className={`w-full space-y-3 ${className}`}>
@@ -66,7 +67,7 @@ export default function DialChecks({
                 <p className="break-words font-label text-[11px] text-[#94a3b8]">
                   {[
                     customer.name && customer.phone ? customer.phone : null,
-                    customer.came_from ? `came from ${customer.came_from}` : null,
+                    cameFrom ? `came from ${cameFrom}` : null,
                     lastChatWords(customer.last_chat_at) ? `last chat ${lastChatWords(customer.last_chat_at)}` : null,
                   ].filter(Boolean).join(" · ")}
                 </p>
@@ -77,8 +78,8 @@ export default function DialChecks({
             </div>
           ) : (
             <div className="mt-3">
-              <p className="font-body text-sm font-bold text-[#13284A]">New number</p>
-              <p className="font-label text-[11px] text-[#94a3b8]">Not in Customers yet. It&apos;s added when you call.</p>
+              <p className="font-body text-sm font-bold text-[#13284A]">No customer to show</p>
+              <p className="font-label text-[11px] text-[#94a3b8]">Calls to a new number add it to Customers.</p>
             </div>
           )}
         </section>

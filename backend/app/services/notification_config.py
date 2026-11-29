@@ -67,6 +67,7 @@ _NOTIFICATION_CONFIG_DEFAULT: dict = {
         "scheduled_template_failed": True,
         "number_disconnected": True,
         "template_paused": True,
+        "template_approved": True,
         "campaign_paused": True,
     },
     "claimable_threshold_minutes": 15,

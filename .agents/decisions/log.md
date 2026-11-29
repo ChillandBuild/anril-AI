@@ -2547,3 +2547,8 @@ Moved by the second-brain audit so the active backlog lists only open work. Text
 - **Migration 351** `351_companion_app_data_log.sql`: one new table, RLS on with no policies, rows cascade from `companion_messages`, `companion_end_users`, `companions`. Undo in `undo/351_…`. Applied live 2026-11-28 via Supabase MCP, before the code.
 - **Item 5 follow-up, same day:** the time window is a `[window: ...]` slot that code puts first (`reply_format.place_window`), asked for only on when questions of chart guard characters. Replay: 8/8 when answers window-first (was 3/10). The first wording made every topic a "chance high" window; rule 18's check and the "no clear sign" form listed first fixed that.
 
+
+## 2026-11-29 — v9.2 leftovers wave 2: follow-up stop flags, approval reminder (migration 352)
+- **Migration 352** `352_followup_stops_and_template_remind.sql`: `reengagement_steps.stop_on_booked`, `stop_on_lost`, `message_templates.remind_on_approval` — all `boolean not null default false`, so existing follow-ups and templates are unchanged. Applied live on 2026-11-28 under the name `351_followup_stops_and_template_remind` (the Supabase ledger keeps that name); the file was renumbered to 352 because 351 was already `351_companion_app_data_log.sql`.
+- Why per-step flags and not a global Booked/Lost skip: a global skip would silently change who running follow-ups message. Only follow-ups started from the new "Start a follow-up" sheet (Inbound leads) set them.
+- Why a reminder and not auto-send after Meta approves a carousel: auto-send is irreversible and unattended (Keerthi's decision). The bell rings once (flag claimed before ringing).
