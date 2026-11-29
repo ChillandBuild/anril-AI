@@ -6,7 +6,7 @@ import { useNavAccess } from "@/components/nav/useNavAccess";
 import {
   SETTINGS_GROUP_INFO,
   groupSettingsItems,
-  settingsItemsFor,
+  settingsHomeItemsFor,
   type SettingsNavItem,
 } from "@/components/settingsNavigation";
 
@@ -28,7 +28,7 @@ function SettingsLink({ item }: { item: SettingsNavItem }) {
 
 /**
  * The Settings home: one card per group, each with its links. Every link is
- * gated exactly like the page it opens (settingsItemsFor), a card with no
+ * gated exactly like the page it opens (settingsHomeItemsFor), a card with no
  * visible link is not drawn, and the page itself needs no gate of its own: it
  * only ever shows links the user may open.
  */
@@ -36,7 +36,7 @@ export default function SettingsHomePage() {
   const { access, purchasedFeatures, claudeOn, roleLoading } = useNavAccess();
   if (roleLoading) return <AiraLoader inline />;
 
-  const { groups, loose } = groupSettingsItems(settingsItemsFor(access, purchasedFeatures, claudeOn));
+  const { groups, loose } = groupSettingsItems(settingsHomeItemsFor(access, purchasedFeatures, claudeOn));
 
   if (groups.length === 0 && loose.length === 0) {
     return (

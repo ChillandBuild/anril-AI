@@ -11,6 +11,7 @@ import {
   SETTINGS_ITEMS,
   settingsItemsFor,
   settingsItemsForMember,
+  settingsHomeItemsFor,
 } from "./settingsNavigation";
 
 describe("getVisibleSettingsItems", () => {
@@ -214,5 +215,25 @@ describe("per-item gates (phone drawer: permissions only, no subscription check,
     expect(labels("agent", ["subscription.manage"])).toEqual(["Your account", "Text size", "Plans & subscription"]);
     expect(labels("agent", ["leads.view"])).toEqual(["Your account", "Text size"]);
     expect(labels(null, [])).toEqual(["Your account", "Text size"]);
+  });
+});
+
+describe("Settings home extras", () => {
+  const nav = (role: string, permissions: string[]) => ({
+    role, permissions, isSubscribed: true,
+    canAny: (p: string[]) => role === "owner" || p.some((x) => permissions.includes(x)),
+  }) as unknown as Parameters<typeof settingsHomeItemsFor>[0];
+
+  it("shows Auto-reply & handover on the home cards, before Automations, for people who may open it", () => {
+    const labels = settingsHomeItemsFor(nav("owner", []), [], false).map((i) => i.label);
+    const at = labels.indexOf("Auto-reply & handover");
+    expect(at).toBeGreaterThan(-1);
+    expect(labels[at + 1]).toBe("Automations");
+    expect(settingsHomeItemsFor(nav("caller", ["roles.view"]), [], false).map((i) => i.label)).not.toContain("Auto-reply & handover");
+  });
+
+  it("keeps it out of the Settings list itself, so the sidebar and phone menu are unchanged", () => {
+    expect(SETTINGS_ITEMS.map((i) => i.href)).not.toContain("/dashboard/settings/auto-reply");
+    expect(isSettingsPath("/dashboard/settings/auto-reply")).toBe(false);
   });
 });

@@ -1,5 +1,6 @@
 import {
   BellRing,
+  Bot,
   Building2,
   Clock,
   CreditCard,
@@ -76,6 +77,15 @@ export const SETTINGS_ITEMS: SettingsNavItem[] = [
   { href: SUBSCRIPTION_HREF, icon: CreditCard, label: "Plans & subscription", group: null, permissionAny: SUBSCRIPTION_PERMS, needsSubscription: false },
 ];
 
+/**
+ * Rows the Settings home cards also show, without being Settings pages: they live elsewhere in the
+ * sidebar (Replies & handover sits under Anril Setup), so the sidebar's Settings mode and the
+ * phone menu leave them out. Inserted before Automations.
+ */
+export const SETTINGS_HOME_EXTRAS: SettingsNavItem[] = [
+  { href: "/dashboard/settings/auto-reply", icon: Bot, label: "Auto-reply & handover", group: "Alerts & automations", permissionAny: SETTINGS_PERMS, needsSubscription: true },
+];
+
 /** Groups, in display order, for rendering group headings above their items. */
 export const SETTINGS_GROUP_ORDER: SettingsGroup[] = ["My business", "Connections", "Team & roles", "Alerts & automations"];
 
@@ -84,7 +94,7 @@ export const SETTINGS_GROUP_INFO: Record<SettingsGroup, { description: string }>
   "My business": { description: "Business details, open hours, payments, your target and text size." },
   Connections: { description: "Connect your messaging channels and set how calling works." },
   "Team & roles": { description: "Add your team and choose what each person can see." },
-  "Alerts & automations": { description: "Choose which alerts reach you and when, and see every automatic message." },
+  "Alerts & automations": { description: "Choose which alerts reach you and when, how the AI replies, and see every automatic message." },
 };
 
 const matchesPath = (pathname: string, href: string) => pathname === href || pathname.startsWith(`${href}/`);
@@ -143,6 +153,14 @@ export function settingsItemsForMember(
   return getVisibleSettingsItems(purchasedFeatures, claudeOn).filter(
     (item) => role === "owner" || item.openToAll === true || item.permissionAny.some((permission) => permissions.includes(permission)),
   );
+}
+
+/** The Settings home cards: the Settings pages this user may open, plus SETTINGS_HOME_EXTRAS (same gates), extras before Automations. */
+export function settingsHomeItemsFor(access: NavAccess, purchasedFeatures: string[], claudeOn: boolean): SettingsNavItem[] {
+  const items = settingsItemsFor(access, purchasedFeatures, claudeOn);
+  const extras = SETTINGS_HOME_EXTRAS.filter((item) => settingsItemVisible(item, access));
+  const at = items.findIndex((item) => item.href === "/dashboard/automations");
+  return at < 0 ? [...items, ...extras] : [...items.slice(0, at), ...extras, ...items.slice(at)];
 }
 
 /** The grouped shape the sidebar list, the drawer and the home cards all render. */
