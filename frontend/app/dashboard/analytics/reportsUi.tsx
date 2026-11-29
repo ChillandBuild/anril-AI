@@ -2,24 +2,30 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { Download, Printer, RefreshCw, X } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { Download, FileSpreadsheet, MessageCircle, Printer, RefreshCw, Send, Users, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { AiraLoader } from "@/components/AiraLoader";
 import { MobileRecordCard, MobileRecordField, MobileRecordGrid } from "@/components/MobileRecord";
+import { useNavAccess } from "@/components/nav/useNavAccess";
+import type { NavAccess } from "@/components/nav/navSections";
+import { campaignHrefForGroup, pickedGroupName, savePickedPeopleAsGroup } from "@/lib/customersApi";
 import {
-  deltaOf, formatValue, getPeople, leadHref, lowerIsBetter,
+  deltaOf, downloadPeopleFile, formatValue, getPeople, leadHref, lowerIsBetter, visibleTabs,
   type MetricKind, type PeopleRef, type PersonRow,
 } from "@/lib/reportsApi";
 
 // ─── Loading one report ───────────────────────────────────────────────────────
 
-export interface ReportState<T> { data: T | null; err: string | null; loading: boolean; reload: () => void }
+export interface ReportState<T> { data: T | null; err: string | null; loading: boolean; reload: () => void; loadedAt: number | null }
 
 /** Runs `load` whenever `query` changes. A null query (custom dates not complete) loads nothing. */
 export function useReport<T>(query: string | null, load: (query: string) => Promise<T>): ReportState<T> {
   const [data, setData] = useState<T | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  const [loadedAt, setLoadedAt] = useState<number | null>(null);
   const loadRef = useRef(load);
   loadRef.current = load;
 
@@ -32,14 +38,15 @@ export function useReport<T>(query: string | null, load: (query: string) => Prom
     let current = true;
     setData(null);
     setErr(null);
+    setLoadedAt(null);
     loadRef.current(query)
-      .then((d) => { if (current) setData(d); })
+      .then((d) => { if (current) { setData(d); setLoadedAt(Date.now()); } })
       .catch((e: unknown) => { if (current) setErr(e instanceof Error ? e.message : "This report did not load. Try again."); });
     return () => { current = false; };
   }, [query, tick]);
 
   const reload = useCallback(() => setTick((t) => t + 1), []);
-  return { data, err, loading: !!query && !data && !err, reload };
+  return { data, err, loading: !!query && !data && !err, reload, loadedAt };
 }
 
 // ─── Small pieces ─────────────────────────────────────────────────────────────
@@ -227,9 +234,29 @@ export function PeopleNumber({ value, onClick, label }: { value: number | null |
 
 const BTN = "flex items-center justify-center gap-2 rounded-xl border border-[#e2e8f0] bg-white px-3 py-2 font-label text-xs font-bold text-[#0A1528] shadow-sm transition-colors hover:bg-[#f1f5f9] disabled:opacity-40";
 
-export function ReportActions({ onReload, onDownload, downloadLabel = "Download", busy }: { onReload: () => void; onDownload?: () => void; downloadLabel?: string; busy?: boolean }) {
+export function whatsAppShareHref(text: string): string {
+  return `https://wa.me/?text=${encodeURIComponent(text)}`;
+}
+
+export function updatedLabel(loadedAt: number, now: number): string {
+  const mins = Math.max(0, Math.floor((now - loadedAt) / 60000));
+  if (mins < 1) return "Updated just now";
+  if (mins < 60) return `Updated ${mins} min ago`;
+  return `Updated ${Math.floor(mins / 60)} hr ago`;
+}
+
+export function ReportActions({ onReload, onDownload, downloadLabel = "Download", busy, shareText, loadedAt }: {
+  onReload: () => void; onDownload?: () => void; downloadLabel?: string; busy?: boolean;
+  shareText?: string; loadedAt?: number | null;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!loadedAt) return;
+    const id = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(id);
+  }, [loadedAt]);
   return (
-    <div data-print-hide className="flex flex-wrap gap-2">
+    <div data-print-hide className="flex flex-wrap items-center gap-2">
       <button type="button" onClick={onReload} className={BTN}>
         <RefreshCw size={12} className={busy ? "animate-spin" : ""} /> Refresh
       </button>
@@ -241,6 +268,12 @@ export function ReportActions({ onReload, onDownload, downloadLabel = "Download"
       <button type="button" onClick={() => window.print()} className={BTN}>
         <Printer size={12} /> Print / Save as PDF
       </button>
+      {shareText && (
+        <a href={whatsAppShareHref(shareText)} target="_blank" rel="noopener noreferrer" className={BTN}>
+          <MessageCircle size={12} /> Send on WhatsApp
+        </a>
+      )}
+      {loadedAt ? <span className="min-w-0 font-label text-xs text-[#556274]">{updatedLabel(loadedAt, Math.max(now, loadedAt))}</span> : null}
     </div>
   );
 }
@@ -292,13 +325,139 @@ export function PeopleSheet({ request, query, onClose }: { request: PeopleReques
           {!rows && !err && <Loading />}
           {rows && rows.length === 0 && <div className="p-3"><Empty>Nobody to show for this number.</Empty></div>}
           {rows && rows.map((p) => (
-            <Link key={p.lead_id} href={leadHref(p.lead_id)} className="block rounded-xl px-3 py-2.5 hover:bg-surface-low">
-              <span className="block font-body text-sm font-semibold text-on-surface">{p.name || p.phone || "No name"}</span>
-              <span className="block font-label text-xs text-[#556274]">{[p.name ? p.phone : null, p.detail].filter(Boolean).join(" · ")}</span>
+            <Link key={p.lead_id} href={leadHref(p.lead_id)} className="block min-w-0 rounded-xl px-3 py-2.5 hover:bg-surface-low">
+              <span className="block truncate font-body text-sm font-semibold text-on-surface">{p.name || p.phone || "No name"}</span>
+              <span className="block truncate font-label text-xs text-[#556274]">{[p.name ? p.phone : null, p.detail].filter(Boolean).join(" · ")}</span>
             </Link>
           ))}
         </div>
+        {rows && rows.length > 0 && query && <PeopleSheetFooter rows={rows} request={request} query={query} />}
       </aside>
+    </div>
+  );
+}
+
+// ─── People sheet actions ─────────────────────────────────────────────────────
+
+export interface PeopleActionRights { messageAll: boolean; saveGroup: boolean; excel: boolean }
+
+/** Who may do what with a people list. Message all opens Reach, so Reach must be on the menu too.
+ *  Excel is the "Download lists" right on top of Reports (owner, or analytics.view + leads.download). */
+export function peopleActionsFor(access: NavAccess): PeopleActionRights {
+  const manage = access.can("leads.manage");
+  return {
+    messageAll: manage && visibleTabs(access).includes("campaigns"),
+    saveGroup: manage,
+    excel: access.can("analytics.view") && access.can("leads.download"),
+  };
+}
+
+export function PeopleActions({
+  rights, count, busy, defaultName, onMessageAll, onSaveGroup, onExcel,
+}: {
+  rights: PeopleActionRights;
+  count: number;
+  busy: boolean;
+  defaultName: string;
+  onMessageAll: () => void;
+  /** Resolves true when the group was saved (the name field then closes). */
+  onSaveGroup: (name: string) => Promise<boolean>;
+  onExcel: () => void;
+}) {
+  const [naming, setNaming] = useState(false);
+  const [name, setName] = useState(defaultName);
+  if (count === 0 || !(rights.messageAll || rights.saveGroup || rights.excel)) return null;
+
+  if (naming) {
+    return (
+      <form
+        className="space-y-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void onSaveGroup(name).then((ok) => { if (ok) setNaming(false); });
+        }}
+      >
+        <label className="block font-label text-xs font-bold text-[#556274]" htmlFor="people-group-name">Group name</label>
+        <input
+          id="people-group-name" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} autoFocus
+          className="h-10 w-full min-w-0 rounded-xl border border-[#e2e8f0] px-3 font-body text-sm text-on-surface"
+        />
+        <div className="flex flex-wrap gap-2">
+          <button type="submit" disabled={busy || !name.trim()} className={BTN}>{busy ? "Saving…" : "Save group"}</button>
+          <button type="button" onClick={() => setNaming(false)} disabled={busy} className={BTN}>Cancel</button>
+        </div>
+      </form>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap gap-2">
+        {rights.messageAll && (
+          <button type="button" onClick={onMessageAll} disabled={busy} className={BTN}
+            title="Saves these people as a group and opens Reach with it picked. Nothing is sent until you send it there.">
+            <Send size={14} /> Message all
+          </button>
+        )}
+        {rights.saveGroup && (
+          <button type="button" onClick={() => { setName(defaultName); setNaming(true); }} disabled={busy} className={BTN}>
+            <Users size={14} /> Save as group
+          </button>
+        )}
+        {rights.excel && (
+          <button type="button" onClick={onExcel} disabled={busy} className={BTN}>
+            <FileSpreadsheet size={14} /> Excel
+          </button>
+        )}
+      </div>
+      {count >= 500 && <p className="font-label text-xs text-[#556274]">Only the first 500 people are in this list.</p>}
+    </div>
+  );
+}
+
+/** The sheet's footer. Mounted only once people have loaded, so a tab's first render needs no router. */
+function PeopleSheetFooter({ rows, request, query }: { rows: PersonRow[]; request: PeopleRequest; query: string }) {
+  const router = useRouter();
+  const { access } = useNavAccess();
+  const rights = peopleActionsFor(access);
+  const [busy, setBusy] = useState(false);
+  const ids = rows.map((p) => p.lead_id).filter(Boolean);
+  const people = (n: number) => `${n.toLocaleString("en-IN")} ${n === 1 ? "person" : "people"}`;
+
+  const saveGroup = async (name?: string): Promise<{ id: string; name: string } | null> => {
+    setBusy(true);
+    try {
+      const group = await savePickedPeopleAsGroup(ids, new Date(), name);
+      toast.success(`Saved ${people(ids.length)} as "${group.name}"`);
+      return group;
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not save the group. Try again.");
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const messageAll = async () => {
+    const group = await saveGroup();
+    if (group) router.push(campaignHrefForGroup(group.id));
+  };
+
+  const excel = () => {
+    setBusy(true);
+    downloadPeopleFile(request.ref.metric, query, request.ref.id)
+      .catch((e: unknown) => toast.error(e instanceof Error ? e.message : "The download did not work. Try again."))
+      .finally(() => setBusy(false));
+  };
+
+  if (ids.length === 0) return null;
+  return (
+    <div className="border-t border-surface-mid p-3">
+      <PeopleActions
+        rights={rights} count={ids.length} busy={busy} defaultName={pickedGroupName()}
+        onMessageAll={() => { void messageAll(); }}
+        onSaveGroup={async (name) => (await saveGroup(name)) !== null}
+        onExcel={excel}
+      />
     </div>
   );
 }
@@ -309,4 +468,23 @@ export function usePeopleSheet() {
   const open = useCallback((ref: PeopleRef, title: string) => setRequest({ ref, title }), []);
   const close = useCallback(() => setRequest(null), []);
   return { request, open, close };
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "2026-11-01" -> "1 Nov" (read from the text, so the time zone can't shift the day). */
+function shortDate(iso: string): string | null {
+  const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(iso);
+  if (!m) return null;
+  const month = MONTHS[Number(m[1]) - 1];
+  return month ? `${Number(m[2])} ${month}` : null;
+}
+
+/** "1 Nov – 29 Nov" style text from the report query's from/to dates. */
+export function periodLabel(query: string): string {
+  const qs = new URLSearchParams(query);
+  const from = shortDate(qs.get("from") ?? "");
+  const to = shortDate(qs.get("to") ?? "");
+  if (from && to) return from === to ? from : `${from} – ${to}`;
+  return "this period";
 }

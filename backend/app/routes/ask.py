@@ -6,6 +6,7 @@ from datetime import timedelta
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from app.db.supabase import get_supabase
 from app.dependencies.tenant import _has_permission, get_tenant_and_role
 from app.routes.analytics import (
     _tenant_id_for_permission,
@@ -290,6 +291,38 @@ _ANSWER_SYSTEM_PROMPT = (
     "guess or round in a way that changes the meaning. If the data doesn't actually answer the "
     "question, say so plainly instead of answering something close. Rupee figures in the data are in rupees." + _LANGUAGE_RULE
 )
+
+
+# ── pinned questions (shown on Overview; only the question text is stored, never an answer) ──
+
+from app.services.report_pins import MAX_PINS, read_pins, save_pins
+
+
+class PinsPayload(BaseModel):
+    pins: list[str] = Field(default_factory=list, max_length=20)
+
+
+@router.get("/ask/pins")
+async def pins_get(ctx: dict = Depends(require_analytics_view)):
+    return {"pins": await asyncio.to_thread(read_pins, get_supabase(), ctx["tenant_id"])}
+
+
+@router.put("/ask/pins")
+async def pins_put(payload: PinsPayload, ctx: dict = Depends(require_analytics_view)):
+    """Pins are per business, so only the owner or settings.manage may change them."""
+    if ctx.get("role") != "owner" and not _has_permission(ctx, "settings.manage"):
+        raise HTTPException(status_code=403, detail="Permission required: settings.manage")
+    clean: list[str] = []
+    for raw in payload.pins:
+        text = " ".join(raw.split())
+        if not 3 <= len(text) <= 200:
+            raise HTTPException(status_code=400, detail="Each pinned question must be 3 to 200 letters.")
+        if text.lower() not in {c.lower() for c in clean}:
+            clean.append(text)
+    if len(clean) > MAX_PINS:
+        raise HTTPException(status_code=400, detail=f"You can pin up to {MAX_PINS} questions. Unpin one first.")
+    await asyncio.to_thread(save_pins, get_supabase(), ctx["tenant_id"], clean)
+    return {"pins": clean}
 
 
 class AskPayload(BaseModel):

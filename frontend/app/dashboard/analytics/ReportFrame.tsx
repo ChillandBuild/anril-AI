@@ -2,10 +2,10 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  downloadCsv, getReport, type CsvTab, type PeopleRef, type ReportBase, type ReportTab,
+  downloadCsv, getReport, TAB_LABELS, type CsvTab, type PeopleRef, type ReportBase, type ReportTab,
 } from "@/lib/reportsApi";
 import {
-  Empty, ErrorBox, InShort, Loading, PeopleSheet, PlainNote, ReportActions, usePeopleSheet, useReport,
+  Empty, ErrorBox, InShort, Loading, PeopleSheet, PlainNote, ReportActions, periodLabel, usePeopleSheet, useReport,
 } from "./reportsUi";
 
 export interface FrameTools {
@@ -28,7 +28,7 @@ export function ReportFrame<T extends ReportBase>({
   extraLoading?: boolean;
   children: (data: T, tools: FrameTools) => ReactNode;
 }) {
-  const { data, err, loading, reload } = useReport<T>(query, (q) => getReport<T>(tab, q));
+  const { data, err, loading, reload, loadedAt } = useReport<T>(query, (q) => getReport<T>(tab, q));
   const sheet = usePeopleSheet();
   const [downloadErr, setDownloadErr] = useState<string | null>(null);
 
@@ -47,7 +47,10 @@ export function ReportFrame<T extends ReportBase>({
 
   return (
     <div className="space-y-5">
-      <ReportActions onReload={reload} onDownload={onDownload} downloadLabel="Download (CSV)" busy={loading} />
+      <ReportActions
+        onReload={reload} onDownload={onDownload} downloadLabel="Download (CSV)" busy={loading} loadedAt={loadedAt}
+        shareText={data?.in_short && !data.money_hidden ? `${TAB_LABELS[tab]} · ${periodLabel(query)}: ${data.in_short}` : undefined}
+      />
       {downloadErr && <ErrorBox message={downloadErr} />}
       {err && <ErrorBox message={err} onRetry={reload} />}
       {(loading || (extraLoading && !err)) && <Loading />}

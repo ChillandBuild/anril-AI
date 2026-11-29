@@ -22,7 +22,25 @@ log = logging.getLogger(__name__)
 FONTS = Path(__file__).resolve().parents[1] / "assets" / "fonts"
 REGULAR = FONTS / "NotoSans-Regular.ttf"
 BOLD = FONTS / "NotoSans-Bold.ttf"
+TAMIL_REGULAR = FONTS / "NotoSansTamil-Regular.ttf"
+TAMIL_BOLD = FONTS / "NotoSansTamil-Bold.ttf"
 IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def add_noto_fonts(pdf) -> None:
+    """Noto Sans for the page, with Noto Sans Tamil behind it so Tamil names print instead of blanks.
+    Only with text shaping (the uharfbuzz package): without it Tamil vowel signs land on the wrong side
+    (கெளரி prints as களெரி), and a wrong name is worse than a blank one."""
+    pdf.add_font("Noto", "", str(REGULAR))
+    pdf.add_font("Noto", "B", str(BOLD))
+    try:
+        pdf.set_text_shaping(True)
+    except Exception:  # uharfbuzz not installed: keep Tamil out
+        log.info("PDF text shaping is off (uharfbuzz not installed): Tamil names stay blank")
+        return
+    pdf.add_font("NotoTamil", "", str(TAMIL_REGULAR))
+    pdf.add_font("NotoTamil", "B", str(TAMIL_BOLD))
+    pdf.set_fallback_fonts(["NotoTamil"])
 MAX_LINES = 14  # more than this and the picture says "+ N more items"
 
 INK = (17, 27, 33)
@@ -298,8 +316,7 @@ def invoice_pdf(bill: dict) -> bytes:
 
     pdf = FPDF(format="A4", unit="mm")
     pdf.set_auto_page_break(auto=True, margin=18)
-    pdf.add_font("Noto", "", str(REGULAR))
-    pdf.add_font("Noto", "B", str(BOLD))
+    add_noto_fonts(pdf)
     pdf.set_title(f"Invoice {bill_number(bill)}")
     pdf.add_page()
     left, right = 16, 194
@@ -534,8 +551,7 @@ def purchase_order_pdf(po: dict, business: dict) -> bytes:
 
     pdf = FPDF(format="A4", unit="mm")
     pdf.set_auto_page_break(auto=True, margin=18)
-    pdf.add_font("Noto", "", str(REGULAR))
-    pdf.add_font("Noto", "B", str(BOLD))
+    add_noto_fonts(pdf)
     pdf.set_title(f"Purchase order {po['po_number']}")
     pdf.add_page()
     left, right = 16, 194

@@ -2405,6 +2405,7 @@ Backend: 27/27 `test_expert_handoff.py` (4 new), full suite 864/864 (same 2 pre-
 - **How**: `app_settings.sender_for_<alerts|otp|reach>` = `phone_numbers.id`, unset = Automatic (`services/number_jobs.py`, `PUT /api/v1/numbers/senders`, numbers.manage). Always re-read against the tenant's own rows. Alerts/OTP: picked number while it is connected to Meta, else Main. Reach (`SenderPicker(job="reach")`, broadcasts and sheet uploads only): only the picked number while it may broadcast; when its cap is used the rest waits (same as the daily-limit carry-over); when it turns red/paused/disconnected Reach goes back to Main-then-Standby. The dropdown greys out numbers that can't take the job now, with the reason.
 - **Meta's limit** is one per business portfolio (shared by every number), so a backup number never adds sending room; Anril stops broadcasts at 90% of it across all numbers.
 - **Migration 348** `348_number_role_extra_removed.sql`: Extra rows -> standby (none existed live 2026-11-24: 7 primary, 1 standby), role check back to primary/standby/archived. Undo in `undo/348_…`. Not applied live yet: apply after the code deploys (old code still offers Extra).
+- **Applied live 2026-11-29** (it had been missed: the role check still allowed 'extra'; no Extra numbers existed, 7 primary + 1 standby kept).
 
 ## 2026-11-25 — Anril Agents quality loop: reply trace, thumbs up/down, eval score history (migration 349)
 
@@ -2552,3 +2553,8 @@ Moved by the second-brain audit so the active backlog lists only open work. Text
 - **Migration 352** `352_followup_stops_and_template_remind.sql`: `reengagement_steps.stop_on_booked`, `stop_on_lost`, `message_templates.remind_on_approval` — all `boolean not null default false`, so existing follow-ups and templates are unchanged. Applied live on 2026-11-28 under the name `351_followup_stops_and_template_remind` (the Supabase ledger keeps that name); the file was renumbered to 352 because 351 was already `351_companion_app_data_log.sql`.
 - Why per-step flags and not a global Booked/Lost skip: a global skip would silently change who running follow-ups message. Only follow-ups started from the new "Start a follow-up" sheet (Inbound leads) set them.
 - Why a reminder and not auto-send after Meta approves a carousel: auto-send is irreversible and unattended (Keerthi's decision). The bell rings once (flag claimed before ringing).
+
+
+## 2026-11-29 — PDFs print Tamil names (Noto Sans Tamil + text shaping)
+- `bill_files.add_noto_fonts` (bills, purchase orders, accountant PDF) adds Noto Sans Tamil (OFL, `backend/app/assets/fonts/`) as a fallback font, only when fpdf2 text shaping works.
+- **Why shaping**: without `uharfbuzz` Tamil vowel signs land on the wrong side (கெளரி printed as களெரி); a wrong name is worse than a blank, so with no shaping Tamil stays out. `uharfbuzz>=0.39` added to requirements.txt.

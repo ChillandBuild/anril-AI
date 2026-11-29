@@ -1,4 +1,5 @@
 import type { CompareMoney, CompareResponseTimes } from "@/lib/api";
+import { formatRupees, type OverviewHighlight } from "@/lib/reportsApi";
 
 type Summary = Record<string, number>;
 
@@ -140,4 +141,21 @@ export function buildTrend(current: OverviewPeriod): LeadTrendPoint[] {
     day: point.day,
     count: point.hot + point.warm + point.cold + point.disqualified,
   }));
+}
+
+/** The words on one "Right now" tile. Rupees appear only when the server sent them. */
+export function highlightText(h: OverviewHighlight): { title: string; value: string; sub?: string } {
+  if (h.key === "money_back") {
+    const v = typeof h.value === "number" ? h.value : null;
+    return { title: h.label, value: v === null ? "—" : `₹${v.toFixed(2)} back per ₹1` };
+  }
+  if (h.key === "top_seller") {
+    const bits: string[] = [];
+    if (typeof h.qty === "number") bits.push(`${h.qty.toLocaleString("en-IN")} sold`);
+    if (typeof h.sales_paise === "number") bits.push(formatRupees(h.sales_paise));
+    return { title: h.label, value: String(h.value ?? "—"), sub: bits.length ? bits.join(" · ") : undefined };
+  }
+  const value = typeof h.value === "number" ? h.value.toLocaleString("en-IN") : String(h.value ?? "—");
+  const sub = typeof h.to_collect_paise === "number" && h.to_collect_paise > 0 ? `${formatRupees(h.to_collect_paise)} to collect` : undefined;
+  return { title: h.label, value, sub };
 }

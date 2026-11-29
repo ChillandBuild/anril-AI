@@ -1,16 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight } from "lucide-react";
-import { useState } from "react";
+import { ArrowRight, X } from "lucide-react";
+import { useEffect, useState } from "react";
 import useSWR from "swr";
 import type { RangeValue } from "@/components/analytics/RangePicker";
 import type { ComparisonSelection } from "@/components/analytics/periodSelection";
-import { formatRupees, monthLabel, type OverviewReport, type SalesTarget } from "@/lib/reportsApi";
+import { formatRupees, getAskPins, monthLabel, saveAskPins, type OverviewReport, type SalesTarget } from "@/lib/reportsApi";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { propertiesApi } from "@/lib/propertiesApi";
 import { CompareTab } from "./CompareTab";
 import { orderOverviewCards } from "./overviewCardOrder";
+import { highlightText } from "./overviewPresentation";
 import { ReportFrame } from "./ReportFrame";
 import { Metric, MetricGrid, SectionCard } from "./reportsUi";
 
@@ -64,6 +65,12 @@ export function OverviewTab({
   });
   // Both reports start loading together; one loader covers them until both are ready.
   const [compareReady, setCompareReady] = useState(false);
+  const canPin = role === "owner" || permissions.includes("settings.manage");
+  const [pins, setPins] = useState<string[]>([]);
+  useEffect(() => {
+    getAskPins().then(setPins).catch(() => setPins([]));
+  }, []);
+  const unpin = (q: string) => saveAskPins(pins.filter((p) => p !== q)).then(setPins).catch(() => undefined);
   return (
     <div className="space-y-6">
       <ReportFrame<OverviewReport> tab="overview" query={query} csvTab="overview" onMoneyHidden={onMoneyHidden} extraLoading={!compareReady}>
@@ -109,6 +116,42 @@ export function OverviewTab({
                   />
                 ))}
               </MetricGrid>
+            )}
+            {pins.length > 0 && (
+              <section aria-label="Pinned questions" className="min-w-0">
+                <h2 className="mb-2 font-display text-sm font-bold text-primary">Pinned questions</h2>
+                <div className="flex flex-wrap gap-2">
+                  {pins.map((q) => (
+                    <span key={q} className="inline-flex max-w-full items-center rounded-full bg-surface-low ring-1 ring-surface-mid">
+                      <Link href={`/dashboard/analytics?tab=ask&q=${encodeURIComponent(q)}`} className="min-w-0 truncate px-3 py-1.5 font-label text-xs text-on-surface hover:text-primary">
+                        {q}
+                      </Link>
+                      {canPin && (
+                        <button type="button" onClick={() => void unpin(q)} aria-label={`Unpin: ${q}`} className="shrink-0 rounded-full p-1.5 text-[#556274] hover:text-red-700">
+                          <X size={12} />
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              </section>
+            )}
+            {data.highlights && data.highlights.length > 0 && (
+              <section aria-label="Highlights" className="min-w-0">
+                <h2 className="mb-2 font-display text-sm font-bold text-primary">Highlights</h2>
+                <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+                  {data.highlights.map((h) => {
+                    const t = highlightText(h);
+                    return (
+                      <Link key={h.key} href={h.href} className="min-w-0 rounded-xl bg-surface p-3 shadow-card ring-1 ring-[#c4c7c7]/15 hover:bg-surface-low">
+                        <span className="block truncate font-label text-xs text-[#556274]">{t.title}</span>
+                        <span className="mt-1 block break-words font-display text-base font-bold text-primary">{t.value}</span>
+                        {t.sub && <span className="block truncate font-label text-xs text-[#556274]">{t.sub}</span>}
+                      </Link>
+                    );
+                  })}
+                </div>
+              </section>
             )}
           </div>
         )}

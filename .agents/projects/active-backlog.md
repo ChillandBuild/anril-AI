@@ -684,3 +684,75 @@ The user no longer needs the Services page (`/dashboard/services`, intake_config
 3. Total removal: Services page, settings/intake-config + settings/packages, nav entries, Services form card, intake routes/service, AI package-selling path, the intake part of the Razorpay webhook, then a migration dropping intake_config rows + `intake_sessions` (check the 1 paid sale has its order first; apply after deploy).
 4. Check the AI still sells Catalogue items in chat for them (safe mode), full pytest, security pass on the webhook change.
 - Also unapproved from the same day: a paid WhatsApp Booking form that books into the Bookings module (service tick list per form, 15-min hold + one reminder at ~10 min; the form's own diary and `whatsapp_form_bookings` removed). Choices approved, build not approved.
+
+## v9.2 leftovers waves 3–6 — follow-ups (open, 2026-11-29; built uncommitted, ledgers in `.superpowers/sdd/2026-11-29-v92-wave{3..6}/progress.md`)
+Security / permissions (highest first)
+- RLS: staff can read cost data straight from Supabase with their own login + the anon key — `catalog_items` (FOR ALL member policy: read AND write `cost_price_paise`), and member SELECT on `catalog_item_variants`, `cash_expenses`, `stock_batches`, `stock_counts`, `day_closings`. The P119 switch only guards the API. Fix = migrations tightening those policies; check which frontend screens read those tables directly first.
+- PATCH /settings/ (settings.manage) can write owner-only keys that have their own owner routes: `sales_target`, `claude_daily_send_cap` (skips the owner check and the `claude.cap.change` audit row), order/advance settings, probably inbound result labels. Only `cost_privacy` is blocked now. Fix with a deny-list or allow-list.
+- `costs_locked` fails open: if app_settings can't be read, staff see costs again.
+- `/calls/wrapup-context` and `GET /calls/{id}` are tenant-scoped, not caller-scoped (a telecaller with a call id can read another caller's AI summary/suggestion); `wrapup-context` skips the SIM `strip_evaluation`.
+Money / books
+- `deals._tag_last_payment` can tag the wrong payment row if `mark_won`'s insert fails silently; P77's "already" check (`_paid_with`) relies on that note.
+- P77: a part payment on the order page between the balance check and the claim can over-pay the old order (tiny window); an open Razorpay pay link on the old order stays live after it's settled on a new bill (late payment lands as "over").
+- P78: the bill-number audit row's `from` can be off by one under a concurrent sale; a page loaded 31 Mar and saved 1 Apr applies the number to the new year's counter; `test_bill_numbers_route_needs_settings_and_deals_manage` flaked once.
+- Tally export (P105 later).
+- Catalogue: a brand-new size/colour gets no price-change Activity row; one extra read per product save.
+Call IQ / telecalling
+- Inactive "from" caller can't have their leads moved from the Live board; leads held by inactive callers or the owner never appear in "Leads to call".
+- Move-leads' open filter doesn't exclude archived/lost leads (give-list does); its open read stops at 2×MAX_MOVE rows without saying it capped.
+- Owner Results callbacks are business-wide while the people table leaves out the owner; two different "hot not called" numbers on the Live page; "oldest waited" can count a lead already called before today.
+- "Forms" list includes Instagram/Facebook chat sources; openness isn't re-checked at the moment of moving.
+- Not built (by decision): Listen in (ask TeleCMI), the 8 PM call line, "We tried calling you" WhatsApp, by-language sharing.
+Reports / Reach
+- Customers counts (lost reasons, warm/cold, gone quiet) stay business-wide for a telecaller while "See who" shows only theirs.
+- Overview "Orders waiting" tile repeats the to-do line; Money's payment-split row order changed (now by label).
+- Reach: the server guards who gets a message, not whether a marketing template goes to utility-only consent (browser warning only).
+
+## v9.2 redesign — items the user marked "Later" (2026-11-29; partly built, rest deferred)
+- **P6 Setup step 2 (Catalogue):** today step 2 is only a link to /dashboard/catalog plus "Let the Anril team do it" (`FirstSetupWizard.tsx` ~57, ~325). Still to build: the catalogue choices inside the step and the list of items added so far (design screens 80, 81).
+- **P10 Home Today:** only the phone greeting exists (`DashboardClient.tsx` 24-40). Still to build: the greeting on laptop, "Money in vs yesterday", and "Ads ₹ per chat" on Home (needs backend; screens 57, 58).
+- **P17 Chats filters:** IndiaMART / JustDial (`inboxFilters.ts` 54-55) and Save as a group are built. Still to build: an "Instagram post" came-from option (needs backend; screens 110, 111).
+- **P11 (not decided yet):** "Remind all" exists on the Orders tab (`deals/OrdersTab.tsx` 113, 260) but not on Home Today's "Still to collect" card. It sends WhatsApp messages (costs money), so the user decides before it is built.
+
+## v9.2 redesign — not built yet, kept for later (2026-11-29; from the 28 Nov code check)
+Dropped by the user: P14 ("AI is handling N, you answer N" in Chats), P21 (customer page "+ New bill", city, "Likes" card).
+Bug first:
+- **P124** Catalogue › Labels returns 400 on load (`/stock/labels/options`, routes/barcodes.py:24). Cause not found from the code; needs a live repro.
+Setup / Home
+- **P5** Setup step 1: "For a boutique, the AI agent will ask…" line.
+- **P7** Setup step 4: "+ Add a person" + 3 default alert switches (today text + link only, FirstSetupWizard.tsx ~336).
+- **P8** "All connected" screen after connecting (ConnectStep.tsx ~181 has only "Done, next step").
+- **P9** First-day Home: welcome + empty cards (only FinishSetupCard today).
+- **P12** Edit Today subtitle "Started from … in setup"; real Renewals box (todayLayout.ts ~94 is a greyed COMING_SOON box).
+Search / leads / AI
+- **P13** Search filter chips with counts (SearchPanel.tsx, GlobalSearch.tsx).
+- **P25** Inbound leads empty state: test it, share link, 3 step cards (InboundLeadsClient.tsx ~867).
+- **P43** Couldn't answer: Skip, asker names, "AI said" line (brain/couldnt-answer/page.tsx).
+Ads
+- **P56** Meta token expired: "Why did this happen?" + "No bookings yet" tile (AdPerformanceTab.tsx ~959).
+- **P57** Instant forms: Booked column, what happened to each lead, call-back card.
+Reach
+- **P65** Step 3 check list: tiles, search, status + Remove, skip Not interested (page.tsx Step 3 is a plain preview table).
+- **P66** Step 4: write a new message, waiting-for-Meta state, fixed value into a blank.
+- **P69** Sent list: month tiles, In short, follow-up action, scheduled rows with Edit.
+Orders / payments / stock
+- **P75** Order page: form answers panel, download, correct with a log, balance parts (answers only on FormAnswersTab today).
+- **P76** Settings › Payments: refund message on/off; "N items with own rule" count (payments/page.tsx ~289, ~210).
+- **P80** Stock count: progress per section, "Done with my section".
+- **P82** Scan to bill: keep scanning, beep, torch, count check (ScanBox is single-scan).
+- **P83** Expenses: Repair category; "every month" inside the quick-add form.
+- **P84** Purchases: count badges on tabs (headerTabs.ts ~63).
+Calling
+- **P89** Scripts: language, fill-in fields, create from call reviews, undo.
+- **P98** Scheduled calls: source chips, telecaller dropdown, Made by.
+- **P100** Assignment log: From list, Done by, quick chips.
+Settings / app-wide
+- **P111** Settings home: one-line summary per row, counts, moved-out footer.
+- **P115** Automations: sent this week, fix template, + New, send test, results (AutomationLine.tsx).
+- **P117** WhatsApp down: paused counts, fix steps, SMS fallback (WhatsAppDisconnectedBanner.tsx).
+- **P120** Developer page: form link, named keys, webhooks per event, activity.
+- **P121** Display: "Bigger buttons on phone" (text size only today).
+- **P122** Offline on laptop: banner, saved lists, mark results offline, replies waiting.
+OTP (the design pack itself parked further OTP changes; kept here at the user's request, 2026-11-29)
+- **P86** OTP send & check: message preview, last 3 tests; History: arrived / typed, unblock, place filter (design screens 145, 146). Built already: send a test and check the code; History filters by result / channel / source.
+- **P87** OTP setup and misuse rules: only these countries, hide codes from staff, where to ask (screen 147; needs backend).

@@ -14,7 +14,7 @@ from fastapi.responses import Response
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import _has_permission, require_permission
 from app.services import (
-    reports_ads, reports_campaigns, reports_csv, reports_customers, reports_items, reports_money,
+    call_rules, reports_ads, reports_campaigns, reports_csv, reports_customers, reports_items, reports_money,
     reports_overview, reports_people, reports_team,
 )
 from app.services.download_gate import log_download, require_download
@@ -83,22 +83,61 @@ async def accountant_file(month: str | None = None, ctx: dict = Depends(require_
     return Response(content, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
-@router.get("/people")
-async def people_behind(metric: str, id: str | None = None, ctx: dict = Depends(require_view),
-                        from_day: str | None = Query(None, alias="from"), to_day: str | None = Query(None, alias="to"),
-                        compare: str = "previous"):
-    """The people behind a number: [{lead_id, name, phone, detail}], 500 at most.
-    Names and phones are customer details, so this also needs "See leads" (leads.view), and a telecaller
-    sees only the people given to them, the same as on the Customers list."""
+@router.get("/money/accountant.pdf")
+async def accountant_pdf_file(month: str | None = None, ctx: dict = Depends(require_books)):
+    """The same file as the Excel, as a PDF (same permissions: purchases.view and deals.view)."""
+    if not _has_permission(ctx, "deals.view"):
+        raise HTTPException(status_code=403, detail="Permission required: deals.view")
+    from app.services import accountant_pdf
+    content, name = await asyncio.to_thread(accountant_pdf.accountant_pdf, get_supabase(), ctx["tenant_id"], month)
+    log_download(get_supabase(), ctx, list_name="Report: accountant file (PDF)", row_count=0, filters={"month": month})
+    return Response(content, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+def _people_for(ctx: dict, metric: str, item_id: str | None, from_day, to_day) -> list[dict]:
+    """The people behind a number as this viewer may see them: needs "See leads" (leads.view); a telecaller
+    gets only the people given to them, and numbers masked when the business hides them (the same check as
+    the leads list). The sheet and its Excel both come from here, so the file never holds more than the screen."""
     if not _has_permission(ctx, "leads.view"):
         raise HTTPException(status_code=403, detail="Permission required: leads.view")
     period = resolve_period(from_day, to_day)
     flags = flags_for(ctx)
     db = get_supabase()
-    rows = await asyncio.to_thread(reports_people.people, db, ctx["tenant_id"], metric, period, id, flags.sees_money)
+    rows = reports_people.people(db, ctx["tenant_id"], metric, period, item_id, flags.sees_money)
     if ctx.get("role") == "caller":
-        rows = await asyncio.to_thread(_only_assigned, db, ctx, rows)
+        rows = _only_assigned(db, ctx, rows)
+    mask = call_rules.phone_mask_for(db, ctx["tenant_id"], ctx) if rows else None
+    for r in rows:
+        hidden = bool(mask and r.get("phone"))
+        if hidden:
+            r["phone"] = mask(r["phone"])
+        r["phone_hidden"] = hidden
+    return rows
+
+
+@router.get("/people")
+async def people_behind(metric: str, id: str | None = None, ctx: dict = Depends(require_view),
+                        from_day: str | None = Query(None, alias="from"), to_day: str | None = Query(None, alias="to"),
+                        compare: str = "previous"):
+    """The people behind a number: [{lead_id, name, phone, phone_hidden, detail}], 500 at most."""
+    rows = await asyncio.to_thread(_people_for, ctx, metric, id, from_day, to_day)
     return {"people": rows, "count": len(rows), "capped": len(rows) >= reports_people.MAX_PEOPLE}
+
+
+@router.get("/people.xlsx")
+async def people_file(metric: str, id: str | None = None, ctx: dict = Depends(require_view),
+                      from_day: str | None = Query(None, alias="from"), to_day: str | None = Query(None, alias="to"),
+                      compare: str = "previous"):
+    """The same people as an Excel. Taking a customer list out also needs "Download lists" (leads.download),
+    and each download goes to the Activity log."""
+    if not _has_permission(ctx, "leads.view"):
+        raise HTTPException(status_code=403, detail="Permission required: leads.view")
+    require_download(ctx)
+    rows = await asyncio.to_thread(_people_for, ctx, metric, id, from_day, to_day)
+    body = await asyncio.to_thread(reports_people.people_file, get_supabase(), ctx["tenant_id"], rows, flags_for(ctx).sees_money)
+    log_download(get_supabase(), ctx, list_name=f"Report: people · {metric}", row_count=len(rows),
+                 filters={"metric": metric, "id": id, "from": from_day, "to": to_day})
+    return Response(body, media_type=XLSX, headers={"Content-Disposition": f'attachment; filename="people-{metric}.xlsx"'})
 
 
 def _only_assigned(db, ctx: dict, rows: list[dict]) -> list[dict]:
