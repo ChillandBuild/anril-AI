@@ -1,4 +1,4 @@
-"""Batch H, Customers backend: list filters (only / came_from / tag), tags on rows, Send to calling,
+"""Batch H, Customers backend: list filters (came_from / tag), tags on rows, Send to calling,
 the customer page's new events, Said stop with Don't call, and follow-ups aimed at a group.
 In-memory fake database; tenant-1 is the caller's, tenant-2 must never be reached."""
 import sys
@@ -80,17 +80,6 @@ class ListFilterTests(_Base):
         self.db.rows("ad_campaigns").append({"id": U("mc"), "tenant_id": "tenant-1", "platform": "facebook"})
         _lead(self.db, "other", tenant_id="tenant-2")
 
-    def test_only_leads_is_people_who_never_bought(self):
-        got = self.names("only=leads&limit=200")
-        self.assertNotIn("paid", got)
-        self.assertNotIn("won", got)
-        self.assertIn("never", got)
-        self.assertIn("lost", got)  # a lost deal is not a purchase
-        self.assertNotIn("other", got)
-
-    def test_only_rejects_other_values(self):
-        self.assertEqual(self.client.get("/api/v1/leads/?only=buyers").status_code, 422)
-
     def test_came_from_choices(self):
         self.assertEqual(self.names("came_from=qr"), ["scanner"])
         self.assertEqual(self.names("came_from=instant_form"), ["form"])
@@ -110,7 +99,6 @@ class ListFilterTests(_Base):
     def test_came_from_works_with_the_existing_filters(self):
         self.assertEqual(self.names("came_from=upload&segment=C"), ["upl"])
         self.assertEqual(self.names("came_from=upload&segment=A"), [])
-        self.assertEqual(self.names("came_from=upload&only=leads"), ["upl"])
 
     def test_tag_filter_ignores_case_and_tenant_and_rows_carry_tags(self):
         self.db.add("lead_tags", tenant_id="tenant-1", lead_id=U("never"), tag="VIP")

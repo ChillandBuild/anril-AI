@@ -24,16 +24,16 @@ import {
 } from "./customersApi";
 
 describe("buildLeadsQuery", () => {
-  it("keeps every old filter and adds only, came_from and tag", () => {
+  it("keeps every old filter and adds came_from and tag", () => {
     const qs = buildLeadsQuery({
-      segment: "A", buyer: true, bought: "repeat", search: "priya", only: "leads", came_from: "qr", tag: " VIP ",
+      segment: "A", buyer: true, bought: "repeat", search: "priya", came_from: "qr", tag: " VIP ",
       page: 2, limit: 25, sort: "urgent",
     });
     expect(qs.get("segment")).toBe("A");
     expect(qs.get("buyer")).toBe("true");
     expect(qs.get("bought")).toBe("repeat");
     expect(qs.get("search")).toBe("priya");
-    expect(qs.get("only")).toBe("leads");
+    expect(qs.has("only")).toBe(false);
     expect(qs.get("came_from")).toBe("qr");
     expect(qs.get("tag")).toBe("VIP");
     expect(qs.get("page")).toBe("2");

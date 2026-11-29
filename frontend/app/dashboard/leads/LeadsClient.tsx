@@ -406,8 +406,7 @@ export function LeadsClient() {
   // Repeat buyers / Not back in 90 days cards, as a filter (?bought=repeat|quiet).
   const rawBought = searchParams.get("bought");
   const bought = rawBought === "repeat" || rawBought === "quiet" ? rawBought : undefined;
-  // Leads only / Came from / Tag live in the URL too, so Reports and other pages can link straight to them.
-  const onlyLeads = searchParams.get("only") === "leads";
+  // Came from / Tag live in the URL too, so Reports and other pages can link straight to them.
   const cameFrom = searchParams.get("came_from") || undefined;
   const tagFilter = searchParams.get("tag") || undefined;
   // Google Ads > Open: one campaign's people (cleared with the chip above the table).
@@ -491,7 +490,6 @@ export function LeadsClient() {
     date_to: dateTo,
     assigned_to: assigned,
     reply_window: replyWindow,
-    only: onlyLeads ? "leads" : undefined,
     came_from: cameFrom,
     tag: tagFilter,
   };
@@ -512,11 +510,11 @@ export function LeadsClient() {
   const totalLeads = pageData?.total ?? 0;
   const hasFilters = !!(
     search || sourceFilter !== "ALL" || dateFrom || dateTo || assigned || replyWindow || status !== "ALL" || groupId || bought ||
-    onlyLeads || cameFrom || tagFilter
+    cameFrom || tagFilter
   );
   const firstDay = totalLeads === 0 && !hasFilters;
   const groupName = groups.find((g) => g.id === groupId)?.name ?? "Group";
-  const phoneFilterCount = [sourceFilter !== "ALL", dateFrom || dateTo, assigned, replyWindow, groupId, bought, onlyLeads, cameFrom, tagFilter].filter(Boolean).length;
+  const phoneFilterCount = [sourceFilter !== "ALL", dateFrom || dateTo, assigned, replyWindow, groupId, bought, cameFrom, tagFilter].filter(Boolean).length;
   const statusValue = status === "ALL" ? "all" : status === "BUYERS" ? "buyers" : status;
   const statusOptions: FilterMenuOption[] =
     status === "D" ? [...STATUS_OPTIONS, { value: "D", label: "Not interested" }] : STATUS_OPTIONS;
@@ -536,7 +534,7 @@ export function LeadsClient() {
   useEffect(() => {
     setPage(1);
     setSelectedIds(new Set());
-  }, [search, sourceFilter, selectedCampaignId, selectedBroadcastId, dateFrom, dateTo, assigned, replyWindow, sort, status, groupId, bought, onlyLeads, cameFrom, tagFilter]);
+  }, [search, sourceFilter, selectedCampaignId, selectedBroadcastId, dateFrom, dateTo, assigned, replyWindow, sort, status, groupId, bought, cameFrom, tagFilter]);
 
   // Search debounce effect
   useEffect(() => {
@@ -654,7 +652,7 @@ export function LeadsClient() {
     if (!name) return;
     try {
       const group = await api.customerGroups.create(name, savedRule);
-      const left = [search && "the search", getDatePreset() === "custom" && "the custom dates", groupId && "the group filter", (onlyLeads || cameFrom) && "Leads only or Came from"].filter(Boolean);
+      const left = [search && "the search", getDatePreset() === "custom" && "the custom dates", groupId && "the group filter", cameFrom && "Came from"].filter(Boolean);
       toast.success(
         `Saved "${group.name}": ${group.member_count} people today. It updates by itself.` +
           (left.length ? ` (${left.join(" and ")} isn't part of it.)` : ""),
@@ -895,7 +893,7 @@ export function LeadsClient() {
     setAssigned(undefined);
     setReplyWindow(undefined);
     replaceLeadsUrl((params) => {
-      for (const key of ["date_from", "date_to", "segment", "buyer", "group_id", "bought", "only", "came_from", "tag"]) params.delete(key);
+      for (const key of ["date_from", "date_to", "segment", "buyer", "group_id", "bought", "came_from", "tag"]) params.delete(key);
     });
   }
 
@@ -1256,20 +1254,6 @@ export function LeadsClient() {
                 }}
                 showValue={true}
               />
-
-              {/* Leads only: people who never bought. */}
-              <button
-                type="button"
-                aria-pressed={onlyLeads}
-                onClick={() => setUrlParam("only", onlyLeads ? undefined : "leads")}
-                title={onlyLeads ? "Showing people who never bought. Click to show everyone" : "Show only people who never bought"}
-                className={cn(
-                  "shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors",
-                  onlyLeads ? "bg-primary text-white" : "border border-[#e2e8f0] bg-white text-[#0A1528] hover:border-slate-300",
-                )}
-              >
-                Leads only
-              </button>
 
               <FilterMenu
                 label="Came from"

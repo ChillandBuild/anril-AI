@@ -2,7 +2,7 @@ import useSWR from "swr";
 import { API_URL, api, apiFetch, getAuthHeaders, type CustomerGroup, type GroupRule, type Lead, type LeadFilters, type LeadsSummary } from "@/lib/api";
 
 /**
- * Customers screens (Batch H, #17): tags, "Came from" / "Leads only" filters, Send to calling, Feedback.
+ * Customers screens (Batch H, #17): tags, "Came from" filter, Send to calling, Feedback.
  * lib/api.ts is not touched: the extra list filters and the new calls live here and use the same apiFetch.
  * Shapes follow the CB1 (tags, filters, calling) and CB2 (feedback) backend contracts; anything the backend may
  * leave out is optional so an older backend never crashes a screen.
@@ -16,8 +16,6 @@ import { API_URL, api, apiFetch, getAuthHeaders, type CustomerGroup, type GroupR
 export type LeadRow = Lead & { tags?: string[] };
 
 export interface LeadFiltersX extends LeadFilters {
-  /** "leads" = people who never bought. */
-  only?: "leads";
   /** One of CAME_FROM_OPTIONS (qr, google_ads, ...). */
   came_from?: string;
   tag?: string;
@@ -55,7 +53,6 @@ export function buildLeadsQuery(
   if (params.date_from) qs.set("date_from", params.date_from);
   if (params.date_to) qs.set("date_to", params.date_to);
   if (params.reply_window) qs.set("reply_window", params.reply_window);
-  if (params.only) qs.set("only", params.only);
   if (params.came_from && params.came_from !== "all") qs.set("came_from", params.came_from);
   if (params.tag && params.tag.trim()) qs.set("tag", params.tag.trim());
   if (params.sort) qs.set("sort", params.sort);

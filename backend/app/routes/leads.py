@@ -104,8 +104,6 @@ class LeadFilters(BaseModel):
     # The clickable KPI cards: "repeat" = 2+ won deals, "quiet" = bought before but not
     # in the last BUYER_QUIET_DAYS days.
     bought: str | None = Field(None, pattern="^(repeat|quiet)$")
-    # "leads" = people who have never bought (no paid mark, no won deal). The mirror of buyer=true.
-    only: str | None = Field(None, pattern="^leads$")
     # Where the person first came from: qr, google_ads, meta_ad, instant_form, website, inbound,
     # organic, broadcast, or a plain source (upload, manual, whatsapp, ...). See _CAME_FROM_SOURCES.
     came_from: str | None = Field(None, max_length=30)
@@ -526,9 +524,6 @@ def _filtered_leads_query(db, ctx: dict, f: LeadFilters, columns: str = "*", cou
         query = query.gte("total_spent_paise", int(f.spend_min_paise))
     if f.spend_max_paise is not None:
         query = query.lte("total_spent_paise", int(f.spend_max_paise))
-    if f.only == "leads":
-        # Never bought: not marked paid and no won deal (won_deal_count is the computed field above).
-        query = query.is_("converted_at", "null").eq("won_deal_count", 0)
     if f.came_from:
         query = _apply_came_from(db, tenant_id, query, f.came_from, memo)
         if query is None:
@@ -573,7 +568,6 @@ def _lead_filters(
     buyer: bool | None = Query(None),
     group_id: str | None = Query(None, max_length=64),
     bought: str | None = Query(None, pattern="^(repeat|quiet)$"),
-    only: str | None = Query(None, pattern="^leads$"),
     came_from: str | None = Query(None, max_length=30),
     tag: str | None = Query(None, max_length=30),
 ) -> LeadFilters:
@@ -582,7 +576,7 @@ def _lead_filters(
         segment=segment, assigned_to=assigned_to, source_filter=source_filter, broadcast_id=broadcast_id,
         ad_campaign_id=ad_campaign_id, date_from=date_from, date_to=date_to, search=search,
         reply_window=reply_window, buyer=buyer, group_id=group_id, bought=bought,
-        only=only, came_from=came_from, tag=tag,
+        came_from=came_from, tag=tag,
     )
 
 
