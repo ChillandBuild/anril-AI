@@ -89,33 +89,25 @@ export default function AdminView({ fallbackData, readOnly = false }: { fallback
   const todayBy = pickedCallerName ? `by ${pickedCallerName}` : "by your team";
 
   return (
-    <div className="flex min-h-0 flex-col lg:min-h-[calc(100vh-8rem)] bg-transparent xl:-my-4 xl:h-[calc(100vh-5.5rem)] xl:min-h-0 xl:overflow-hidden">
+    <div className="flex min-h-0 flex-col lg:min-h-[calc(100vh-8rem)] bg-transparent xl:-mt-4 xl:-mb-28 xl:h-[calc(100vh-5.5rem)] xl:min-h-0 xl:overflow-hidden">
       <div className="grid flex-1 grid-cols-1 gap-4 pb-4 xl:grid-cols-12 xl:min-h-0 xl:pb-0">
         {/* Left Side: Admin Queue (4/12) */}
         <div className="flex flex-col gap-5 pr-0 xl:col-span-4 xl:min-h-0 xl:pr-1">
           <div className="flex flex-1 flex-col rounded-3xl border border-[#e2e8f0] bg-[#f8fafc] p-4 shadow-sm xl:min-h-0 xl:p-5">
-            {/* Header: title + Calling as + Config */}
-            <div className="flex items-start justify-between mb-4 shrink-0 gap-2">
-              <div>
-                <h2 className="font-display text-xl font-extrabold text-[#0A1528] tracking-tight">Lead Queue</h2>
-                <p className="font-label text-xs text-[#475569] mt-0.5">
-                  Calling as <span className="text-[var(--primary-800)] font-semibold">{selectedCallerName}</span>
-                </p>
+            {/* Header: title, and who the calls go out as, on one line */}
+            <div className="mb-3 flex shrink-0 items-center justify-between gap-3">
+              <h2 className="shrink-0 font-display text-xl font-extrabold tracking-tight text-[#0A1528]">Lead Queue</h2>
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="shrink-0 font-label text-[11px] font-semibold text-[#475569]">Calling as</span>
+                <Select
+                  size="sm"
+                  aria-label="Calling as"
+                  className="w-40 min-w-0"
+                  value={selectedCallerId || ""}
+                  onChange={(v) => setSelectedCallerId(v || null)}
+                  options={[{ value: "", label: "Admin (me)" }, ...callers.map((c) => ({ value: c.id, label: c.name }))]}
+                />
               </div>
-              <div className="flex items-center gap-2 shrink-0">
-              </div>
-            </div>
-
-            {/* Calling as selector */}
-            <div className="mb-3 shrink-0">
-              <label className="block font-label text-[9px] text-[#94a3b8] uppercase tracking-widest mb-1 font-extrabold">Calling as</label>
-              <Select
-                size="sm"
-                aria-label="Calling as"
-                value={selectedCallerId || ""}
-                onChange={(v) => setSelectedCallerId(v || null)}
-                options={[{ value: "", label: "Admin (me)" }, ...callers.map((c) => ({ value: c.id, label: c.name }))]}
-              />
             </div>
 
             {/* Queue / Manual Dial tabs */}
@@ -158,16 +150,17 @@ export default function AdminView({ fallbackData, readOnly = false }: { fallback
                 </div>
 
                 {/* Filters */}
-                <div className="grid grid-cols-2 gap-2 mb-4 shrink-0 sm:grid-cols-3">
+                <div className="grid grid-cols-2 gap-2 mb-3 shrink-0 sm:grid-cols-3">
                   {[
                     { value: queueSegment, set: setQueueSegment, label: "Segment", opts: [["all", "All Seg"], ["A", "A"], ["B", "B"], ["C", "C"], ["D", "D"]] },
                     { value: queueStatus, set: setQueueStatus, label: "Status", opts: [["all", "All"], ...LEAD_CALL_STATUSES.map((s) => [s, LEAD_STATUS_LABEL[s]] as [string, string])] },
                     { value: queueAssignedTo, set: setQueueAssignedTo, label: "Assigned", opts: [["all", "All"], ["unassigned", "Unassigned"], ...callers.map((c) => [c.id, c.name] as [string, string])] },
                   ].map((f) => (
                     <div key={f.label} className="min-w-0">
-                      <label className="block font-label text-[8px] text-[#94a3b8] uppercase tracking-widest mb-1 font-extrabold">{f.label}</label>
+                      <label className="block font-label text-[8px] text-[#94a3b8] uppercase tracking-widest mb-0.5 font-extrabold">{f.label}</label>
                       <Select
                         size="sm"
+                        className="h-7 text-xs"
                         aria-label={f.label}
                         value={f.value}
                         onChange={f.set}

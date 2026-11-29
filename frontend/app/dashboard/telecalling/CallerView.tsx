@@ -165,7 +165,7 @@ export default function CallerView({ callerId, readOnly = false }: { callerId: s
         onExportCsv={handleDownloadCSV}
         exporting={exporting}
       />}
-    <div className="hidden min-h-[calc(100vh-8rem)] flex-col bg-transparent lg:flex xl:-my-4 xl:h-[calc(100vh-5.5rem)] xl:min-h-0 xl:overflow-hidden">
+    <div className="hidden min-h-[calc(100vh-8rem)] flex-col bg-transparent lg:flex xl:-mt-4 xl:-mb-28 xl:h-[calc(100vh-5.5rem)] xl:min-h-0 xl:overflow-hidden">
       <div className="grid flex-1 grid-cols-1 gap-4 pb-4 xl:grid-cols-12 xl:min-h-0 xl:pb-0">
         {/* Left Side: Lead List (4/12) */}
         <div className="flex flex-col gap-5 pr-0 xl:col-span-4 xl:min-h-0 xl:pr-1">

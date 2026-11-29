@@ -3,6 +3,7 @@ import mimetypes
 from uuid import UUID
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from app.db.supabase import get_supabase
+from app.services import voice_note_store
 from app.services.actor import sender_fields
 from app.services.outbound_router import reply_number_for
 from app.dependencies.tenant import require_permission
@@ -177,22 +178,27 @@ async def send_media_to_lead(
 @router.get("/{lead_id}/messages/{message_id}/audio")
 async def voice_note_audio(lead_id: UUID, message_id: UUID, ctx: dict = Depends(require_conversations_view)):
     """Play a WhatsApp voice note in the chat. The file stays on WhatsApp (media_url "meta:<id>"),
-    so it is fetched from Meta on each play; WhatsApp keeps it about 30 days, after that 410."""
+    and our copy (services/voice_note_store, saved on arrival) plays first. Older notes have no copy, so they
+    are fetched from Meta; WhatsApp keeps received media about a week (seen live 29 Nov), after that 410."""
     db = get_supabase()
     tenant_id = ctx["tenant_id"]
     lead = (db.table("leads").select("id,assigned_to").eq("id", str(lead_id)).eq("tenant_id", tenant_id)
             .is_("deleted_at", "null").limit(1).execute()).data or []
     if not lead or (ctx.get("role") == "caller" and ctx.get("caller_id") and lead[0].get("assigned_to") != ctx["caller_id"]):
         raise HTTPException(status_code=404, detail="Voice note not found")
-    rows = (db.table("messages").select("media_url,media_type").eq("id", str(message_id)).eq("lead_id", str(lead_id))
-            .eq("tenant_id", tenant_id).limit(1).execute()).data or []
+    rows = (db.table("messages").select("media_url,media_type,media_mime_type").eq("id", str(message_id))
+            .eq("lead_id", str(lead_id)).eq("tenant_id", tenant_id).limit(1).execute()).data or []
     media_url = (rows[0].get("media_url") or "") if rows else ""
     if not rows or rows[0].get("media_type") != "audio" or not media_url.startswith("meta:"):
         raise HTTPException(status_code=404, detail="Voice note not found")
+    kept = voice_note_store.load(db, tenant_id, media_url[5:])  # our copy, saved when it arrived
+    if kept:
+        mime = (rows[0].get("media_mime_type") or "audio/ogg").split(";")[0].strip() or "audio/ogg"
+        return Response(content=kept, media_type=mime, headers={"Cache-Control": "private, max-age=3600"})
     try:
         data, mime, _ = await download_media_from_meta(media_url[5:], tenant_id=tenant_id)
     except HTTPException:
-        raise HTTPException(status_code=410, detail="WhatsApp no longer has this voice note. It keeps them for about 30 days.")
+        raise HTTPException(status_code=410, detail="WhatsApp no longer has this voice note. It keeps them for about a week.")
     except Exception:
         logger.exception("Voice note download failed for message %s", message_id)
         raise HTTPException(status_code=502, detail="Couldn't get the voice note from WhatsApp. Try again.")

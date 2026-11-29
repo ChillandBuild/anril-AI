@@ -756,3 +756,8 @@ Settings / app-wide
 OTP (the design pack itself parked further OTP changes; kept here at the user's request, 2026-11-29)
 - **P86** OTP send & check: message preview, last 3 tests; History: arrived / typed, unblock, place filter (design screens 145, 146). Built already: send a test and check the code; History filters by result / channel / source.
 - **P87** OTP setup and misuse rules: only these countries, hide codes from staff, where to ask (screen 147; needs backend).
+
+## Chats media follow-ups (2026-11-29)
+- Customer photos/documents are still fetched from WhatsApp only, so they also vanish after about a week; the voice-note copy (migration 353, `services/voice_note_store`) could be widened to them.
+- Saved voice notes (`chat-media` bucket) are not removed when a lead or business is deleted; add that to the lead/tenant delete path.
+- A voice note whose transcription fails or comes back empty is never saved to the chat at all (`webhook._process_inbound_message_background` returns early); it should still appear as a voice note with no "AI heard" line.

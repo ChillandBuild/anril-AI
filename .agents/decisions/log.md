@@ -404,6 +404,8 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **348** | number role extra removed |
 | **349** | companion reply quality |
 | **350** | message template text |
+| **351** | follow-up stops and template remind (file 352; applied as 351) / companion app data log |
+| **353** | chat-media bucket (voice note copies) |
 
 ---
 
@@ -2558,3 +2560,8 @@ Moved by the second-brain audit so the active backlog lists only open work. Text
 ## 2026-11-29 — PDFs print Tamil names (Noto Sans Tamil + text shaping)
 - `bill_files.add_noto_fonts` (bills, purchase orders, accountant PDF) adds Noto Sans Tamil (OFL, `backend/app/assets/fonts/`) as a fallback font, only when fpdf2 text shaping works.
 - **Why shaping**: without `uharfbuzz` Tamil vowel signs land on the wrong side (கெளரி printed as களெரி); a wrong name is worse than a blank, so with no shaping Tamil stays out. `uharfbuzz>=0.39` added to requirements.txt.
+
+## 2026-11-29 — Chats keep their own copy of voice notes (migration 353)
+- **Why**: WhatsApp keeps a customer's media only about a week (live test 29 Nov on kelirsm: 6-day-old files load, 9-day-old fail with GraphMethodException subcode 33; a reconnect on 23 Nov was ruled out). Chats stored only `meta:<id>`, so voice notes stopped playing after a week while the copy said 30 days.
+- **How**: the webhook already downloads each voice note to transcribe it; `services/voice_note_store.save` keeps those bytes in the private `chat-media` bucket at `voice/<tenant_id>/<media id>` (server-only, no member policies). Play (`routes/media.voice_note_audio`) reads the copy first and falls back to Meta. Message rows are unchanged.
+- **Not covered**: notes received before this deploy (already gone after a week); images/documents still Meta-only; copies are not deleted with the lead yet (backlog).

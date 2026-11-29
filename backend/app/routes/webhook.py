@@ -332,6 +332,13 @@ async def _transcribe_whatsapp_audio(media_id: str, tenant_id: str) -> tuple[str
     from app.services.gemini_client import gemini_speech_to_text
 
     audio_bytes, mime_type, _media_url = await download_media_from_meta(media_id, tenant_id=tenant_id)
+    # WhatsApp keeps a customer's voice note only about a week: keep our own copy for Play (best effort).
+    try:
+        from app.db.supabase import get_supabase
+        from app.services import voice_note_store
+        voice_note_store.save(get_supabase(), tenant_id, media_id, audio_bytes, mime_type)
+    except Exception as e:
+        logger.warning(f"Voice note copy skipped for media {media_id}: {type(e).__name__}")
     transcript = await gemini_speech_to_text(
         audio_bytes=audio_bytes,
         mime_type=mime_type,

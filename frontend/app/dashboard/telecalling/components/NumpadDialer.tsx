@@ -8,11 +8,9 @@ interface NumpadDialerProps {
   onDial: () => void;
   dialing: boolean;
   disabled?: boolean;
-  /** A customer picked from the matches: Call Now works even if the text is a name. */
-  hasSelection?: boolean;
 }
 
-export default function NumpadDialer({ value, onChange, onDial, dialing, disabled = false, hasSelection = false }: NumpadDialerProps) {
+export default function NumpadDialer({ value, onChange, onDial, dialing, disabled = false }: NumpadDialerProps) {
   const buttons = [
     { digit: "1", sub: "" },
     { digit: "2", sub: "ABC" },
@@ -44,8 +42,8 @@ export default function NumpadDialer({ value, onChange, onDial, dialing, disable
           value={value}
           disabled={disabled}
           onChange={(e) => onChange(e.target.value)}
-          placeholder="Enter a number or a name"
-          aria-label="Number or name"
+          placeholder="Enter a number"
+          aria-label="Number"
           className="flex-1 bg-transparent font-body text-base font-bold text-[#13284A] text-center tracking-wider outline-none"
         />
         {value.length > 0 && (
@@ -74,7 +72,7 @@ export default function NumpadDialer({ value, onChange, onDial, dialing, disable
 
         <button
           onClick={onDial}
-          disabled={disabled || dialing || (!hasSelection && (!value.trim() || /[a-z]/i.test(value)))}
+          disabled={disabled || dialing || !value.trim() || /[a-z]/i.test(value)}
           className="col-span-3 mt-1 py-3.5 bg-primary hover:bg-primary-dark text-white rounded-2xl flex items-center justify-center gap-2 font-display text-sm font-extrabold shadow-[0_4px_12px_rgba(var(--primary-500-rgb),0.25)] hover:shadow-[0_6px_16px_rgba(var(--primary-500-rgb),0.4)] disabled:opacity-50 transition-all hover:scale-[1.01] active:scale-[0.99]"
         >
           <Phone size={14} className="fill-white" />

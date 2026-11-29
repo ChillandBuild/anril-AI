@@ -56,7 +56,7 @@ class VoiceNoteAudioTests(unittest.TestCase):
         self.download.side_effect = HTTPException(status_code=404, detail="gone")
         res = self.client.get(URL)
         self.assertEqual(res.status_code, 410)
-        self.assertIn("30 days", res.json()["detail"])
+        self.assertIn("about a week", res.json()["detail"])
 
     def test_not_a_voice_note_is_404(self):
         self.assertEqual(self.client.get(f"/api/v1/leads/{LEAD}/messages/{TEXT}/audio").status_code, 404)

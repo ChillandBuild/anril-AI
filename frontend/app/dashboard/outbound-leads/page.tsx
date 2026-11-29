@@ -3474,11 +3474,12 @@ export default function OutboundLeadsPage() {
                   </div>
 
                   {/* Quick Starter Suggestions */}
-                  <div className="mt-8 pt-6 border-t border-primary-50">
+                  <div className="mt-8 pt-6 border-t border-primary-50 sm:-mx-20">
                     <p className="font-label text-[11px] font-bold uppercase tracking-wider text-gray-400 mb-2.5">
                       Suggested starter tags
                     </p>
-                    <div className="flex flex-wrap items-center justify-center gap-2">
+                    {/* One row from tablet up (the card is wide enough); wraps on a phone. */}
+                    <div className="flex flex-wrap items-center justify-center gap-2 sm:flex-nowrap">
                       {[
                         { name: "VIP Customers", color: "var(--primary-500)" },
                         { name: "Product Launch", color: "#3B82F6" },
@@ -3494,7 +3495,7 @@ export default function OutboundLeadsPage() {
                             setCustomTagColor("");
                             setShowCreateTag(true);
                           }}
-                          className="group inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-primary-50/70 border border-primary-100 hover:border-primary-200 hover:bg-primary-100/60 transition-all font-label text-xs font-medium text-gray-700 shadow-2xs"
+                          className="group inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-1.5 rounded-full bg-primary-50/70 border border-primary-100 hover:border-primary-200 hover:bg-primary-100/60 transition-all font-label text-xs font-medium text-gray-700 shadow-2xs"
                         >
                           <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: item.color }} />
                           <span>{item.name}</span>
@@ -3891,7 +3892,7 @@ export default function OutboundLeadsPage() {
             {historyPages.pageItems.map((item, i) => (
               <div key={i} className="p-4 first:pt-4 last:pb-4 md:p-6">
                 {/* Campaign Info Bar */}
-                <div className="flex items-center gap-2 mb-3 pb-3 border-b border-gray-100 flex-wrap xl:flex-nowrap">
+                <div className="flex items-center gap-2 mb-3 pb-3 border-b border-gray-100 flex-wrap">
                   {/* Date */}
                   <div className="flex min-w-0 items-center gap-1.5 sm:min-w-[140px] sm:shrink-0">
                     <Calendar size={14} className="text-gray-400 shrink-0" />
