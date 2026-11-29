@@ -269,11 +269,20 @@ def put_balance_reminders(payload: RemindersIn, ctx: dict = Depends(require_owne
 
 # ── Day closing ───────────────────────────────────────────────────────────────
 
+def _day_for(db, ctx: dict, summary: dict) -> dict:
+    """P119: with "Only I can see cost price and profit" on, a non-owner sees each cash expense without its
+    amount (label kept); the drawer totals stay so the cash can still be counted."""
+    from app.services import day_closing as dc
+    from app.services.cost_privacy import costs_locked
+    return dc.without_expense_amounts(summary) if costs_locked(ctx, db) else summary
+
+
 @router.get("/day-closing")
 def day_closing(day: str | None = Query(None, max_length=10), ctx: dict = Depends(require_deals_view)):
     from app.services import day_closing as dc
+    db = get_supabase()
     try:
-        return dc.summary(get_supabase(), ctx["tenant_id"], dc.parse_day(day))
+        return _day_for(db, ctx, dc.summary(db, ctx["tenant_id"], dc.parse_day(day)))
     except OrderError as e:
         raise _bad(e)
 
@@ -292,7 +301,7 @@ def add_cash_expense(payload: CashExpenseIn, ctx: dict = Depends(require_deals_m
     try:
         day = dc.parse_day(payload.day)
         dc.add_expense(db, ctx["tenant_id"], day, payload.label, payload.amount_paise, payload.spent_by, ctx.get("user_id"))
-        return dc.summary(db, ctx["tenant_id"], day)
+        return _day_for(db, ctx, dc.summary(db, ctx["tenant_id"], day))
     except OrderError as e:
         raise _bad(e)
 
@@ -304,7 +313,7 @@ def delete_cash_expense(expense_id: str, day: str | None = Query(None, max_lengt
     try:
         d = dc.parse_day(day)
         dc.delete_expense(db, ctx["tenant_id"], expense_id)
-        return dc.summary(db, ctx["tenant_id"], d)
+        return _day_for(db, ctx, dc.summary(db, ctx["tenant_id"], d))
     except OrderError as e:
         raise _bad(e)
 
@@ -319,10 +328,11 @@ class CloseDayIn(BaseModel):
 @router.post("/day-closing/close")
 def close_day(payload: CloseDayIn, ctx: dict = Depends(require_deals_manage)):
     from app.services import day_closing as dc
+    db = get_supabase()
     try:
-        return dc.close_day(get_supabase(), ctx["tenant_id"], dc.parse_day(payload.day), opening_paise=payload.opening_paise,
-                            counted_paise=payload.counted_paise, note=payload.note, user_id=ctx.get("user_id"),
-                            user_role=ctx.get("role"))
+        return _day_for(db, ctx, dc.close_day(db, ctx["tenant_id"], dc.parse_day(payload.day),
+                                              opening_paise=payload.opening_paise, counted_paise=payload.counted_paise,
+                                              note=payload.note, user_id=ctx.get("user_id"), user_role=ctx.get("role")))
     except OrderError as e:
         raise _bad(e)
 
@@ -335,7 +345,9 @@ def export_day_closing(day: str | None = Query(None, max_length=10), ctx: dict =
         d = dc.parse_day(day)
     except OrderError as e:
         raise _bad(e)
-    content = dc.export_csv(get_supabase(), ctx["tenant_id"], d)
+    from app.services.cost_privacy import costs_locked
+    db = get_supabase()
+    content = dc.export_csv(db, ctx["tenant_id"], d, hide_expense_amounts=costs_locked(ctx, db))
     return Response(content="\ufeff" + content, media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="day-closing-{d.isoformat()}.csv"'})
 

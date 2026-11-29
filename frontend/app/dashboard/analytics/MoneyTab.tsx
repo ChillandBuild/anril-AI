@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Receipt } from "lucide-react";
 import { downloadAccountantFile, formatRupees, previousMonth, type MoneyReport } from "@/lib/reportsApi";
+import { COSTS_HIDDEN_NOTE, OWNER_ONLY_TEXT, costsWereHidden } from "@/lib/costPrivacy";
+import { useAuthRole } from "../contexts/AuthRoleContext";
 import { accountantMonthFromParam } from "./accountantMonth";
 import { PeriodMetrics } from "./PeriodMetrics";
 import { ReportFrame } from "./ReportFrame";
@@ -37,6 +39,8 @@ export function AccountantFile({ startOpen }: { startOpen: boolean }) {
   const [busyFormat, setBusyFormat] = useState<"xlsx" | "pdf" | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // "Only I can see cost price and profit": the accountant file is all amounts, so it stays with the owner.
+  const { costsOwnerOnly } = useAuthRole();
 
   const go = async (format: "xlsx" | "pdf") => {
     if (!/^\d{4}-\d{2}$/.test(month)) {
@@ -71,6 +75,7 @@ export function AccountantFile({ startOpen }: { startOpen: boolean }) {
           <p className="font-body text-sm text-on-surface">
             One file for the month (Excel or PDF, same numbers): sales to businesses and to customers, credit notes, purchases, expenses and how you were paid.
           </p>
+          {costsOwnerOnly && <p className="font-body text-sm font-semibold text-[#556274]">{OWNER_ONLY_TEXT}</p>}
           <div className="flex flex-wrap items-end gap-3">
             <label className="flex flex-col gap-1 font-label text-xs font-bold text-[#556274]">
               Month
@@ -84,7 +89,7 @@ export function AccountantFile({ startOpen }: { startOpen: boolean }) {
             <button
               type="button"
               onClick={() => go("xlsx")}
-              disabled={busy}
+              disabled={busy || costsOwnerOnly}
               className="h-10 rounded-xl bg-primary px-4 font-label text-xs font-bold text-white hover:bg-primary/90 disabled:opacity-40"
             >
               {busyFormat === "xlsx" ? "Getting the file…" : "Excel"}
@@ -92,7 +97,7 @@ export function AccountantFile({ startOpen }: { startOpen: boolean }) {
             <button
               type="button"
               onClick={() => go("pdf")}
-              disabled={busy}
+              disabled={busy || costsOwnerOnly}
               className="h-10 rounded-xl bg-primary px-4 font-label text-xs font-bold text-white hover:bg-primary/90 disabled:opacity-40"
             >
               {busyFormat === "pdf" ? "Getting the file…" : "PDF"}
@@ -112,18 +117,22 @@ export function MoneyTab({
   onMoneyHidden: (hidden: boolean) => void;
   accountant: boolean;
 }) {
+  const { costsOwnerOnly } = useAuthRole();
   return (
     <div className="space-y-5">
       <AccountantFile startOpen={accountant} />
       <ReportFrame<MoneyReport> tab="money" query={query} onMoneyHidden={onMoneyHidden}>
         {(data, tools) => {
           const cov = data.cost_coverage;
-          const noCosts = data.has_cost_prices === false || (!!cov && cov.total > 0 && cov.with_cost === 0);
+          // The owner keeps cost price and profit to themselves: say so, instead of "add cost prices".
+          const profitHidden = costsOwnerOnly && costsWereHidden(data);
+          const noCosts = !profitHidden && (data.has_cost_prices === false || (!!cov && cov.total > 0 && cov.with_cost === 0));
           return (
             <div className="space-y-5">
               {data.scope === "month" && (
                 <PlainNote>Profit and expenses are for {data.scope_label || "this month"}, not only the days you picked.</PlainNote>
               )}
+              {profitHidden && <PlainNote>{COSTS_HIDDEN_NOTE}</PlainNote>}
               {noCosts && (
                 <PlainNote>
                   Add cost prices to items to see real profit.{" "}

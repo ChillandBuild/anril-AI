@@ -29,9 +29,9 @@ import {
   X,
 } from "lucide-react";
 import { api, API_URL, AuditLogEntry, ClientRole, PermissionDef, RbacUser } from "@/lib/api";
-import { actionLabel, activityDetail, isMoneyRow, typeOptions } from "@/lib/activityLog";
+import { activityDetail, activitySentence, isHighlighted, ownerAlerted, quickFilters, typeOptions } from "@/lib/activityLog";
 import { useAuthRole } from "../contexts/AuthRoleContext";
-import { cn } from "@/lib/utils";
+import { cn, istTodayIso } from "@/lib/utils";
 import { formatRupees } from "@/lib/reportsApi";
 import { KpiCard } from "@/components/kpi-card";
 import { ConfirmModal } from "@/components/ConfirmModal";
@@ -40,6 +40,7 @@ import { PAGE_SIZE } from "@/lib/pagination";
 import { Pagination } from "@/components/ui/Pagination";
 import { Select } from "@/components/ui/Select";
 import { AiraLoader } from "@/components/AiraLoader";
+import { RoleGrid } from "./RoleGrid";
 
 type Tab = "roles" | "users" | "audit";
 type CallingProvider = "telecmi" | "sim_basic";
@@ -198,6 +199,8 @@ export default function RolesPage() {
   const urlTab: Tab = searchParams.get("tab") === "users" ? "users" : searchParams.get("tab") === "audit" ? "audit" : "roles";
   const [tab, setTab] = useState<Tab>(urlTab);
   const [roles, setRoles] = useState<ClientRole[]>([]);
+  const [gridRows, setGridRows] = useState<{ key: string; label: string }[]>([]);
+  const [costSwitchOn, setCostSwitchOn] = useState(false);
   const [users, setUsers] = useState<RbacUser[]>([]);
   const [permissions, setPermissions] = useState<PermissionDef[]>([]);
   const [callingProvider, setCallingProvider] = useState<CallingProvider>("telecmi");
@@ -283,6 +286,8 @@ export default function RolesPage() {
         api.calls.assignmentMode().catch(() => null),
       ]);
       setRoles(roleRes.data);
+      setGridRows(roleRes.grid_rows ?? []);
+      setCostSwitchOn(roleRes.costs_owner_only === true);
       setPermissions(roleRes.permissions);
       setUsers(userRes.data);
       setTelecallerSeats(userRes.telecaller_seats ?? null);
@@ -725,6 +730,7 @@ export default function RolesPage() {
       </div>
 
       {tab === "roles" ? (
+        <>
         <div className="grid gap-5 xl:h-[calc(100vh-9rem)] xl:grid-cols-[380px_minmax(0,1fr)]">
           <aside className="card rounded-3xl p-4">
             <div className="relative">
@@ -963,6 +969,8 @@ export default function RolesPage() {
             </div>
           </form>
         </div>
+        <RoleGrid roles={roles} rows={gridRows} costsOwnerOnly={costSwitchOn} viewerIsOwner={role === "owner"} />
+        </>
       ) : tab === "users" ? (
         <div className="grid gap-5 xl:grid-cols-[0.9fr_1.1fr]">
           {canWrite && (
@@ -1114,6 +1122,11 @@ export default function RolesPage() {
                           )}
                         </div>
                         {user.can_do && <p className="mt-1 font-body text-xs text-ink-muted">{user.can_do}</p>}
+                        {user.works_in && user.works_in.length > 0 && (
+                          <p className="mt-0.5 break-words font-body text-xs text-ink-muted">
+                            <span className="font-bold text-ink">Works in:</span> {user.works_in.join(" \u00b7 ")}
+                          </p>
+                        )}
                         {typeof user.sales_paise === "number" && (
                           <p className="mt-0.5 font-body text-xs font-bold text-ink">
                             Sales this month: {formatRupees(user.sales_paise)}
@@ -1191,6 +1204,31 @@ export default function RolesPage() {
           <div className="mb-4 flex items-center justify-between">
             <span className="rounded-full bg-surface-subtle px-2.5 py-1 font-label text-[10px] font-bold text-ink-muted">{auditLoading ? "—" : auditTotal} total</span>
           </div>
+          <div className="mb-3 flex gap-2 overflow-x-auto pb-1">
+            {quickFilters(auditTypes).map((f) => {
+              const today = istTodayIso();
+              const on = f.type ? auditType === f.type : auditFrom === today && auditTo === today;
+              return (
+                <button
+                  key={f.key}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => {
+                    if (f.type) setAuditType(on ? "" : f.type);
+                    else if (on) { setAuditFrom(""); setAuditTo(""); }
+                    else { setAuditFrom(today); setAuditTo(today); }
+                    setAuditPage(1);
+                  }}
+                  className={cn(
+                    "h-8 shrink-0 whitespace-nowrap rounded-full px-3 font-label text-[12.5px] font-bold transition-colors",
+                    on ? "bg-navy text-white" : "bg-surface-mid text-ink-secondary",
+                  )}
+                >
+                  {f.label}
+                </button>
+              );
+            })}
+          </div>
           <div className="mb-3 flex flex-wrap items-end gap-2">
             <label className="flex flex-col gap-1 font-label text-[10px] font-bold text-ink-muted">Person
               <select className="input h-9 py-0 text-xs" value={auditPerson} onChange={(e) => { setAuditPerson(e.target.value); setAuditPage(1); }}>
@@ -1200,7 +1238,7 @@ export default function RolesPage() {
             </label>
             <label className="flex flex-col gap-1 font-label text-[10px] font-bold text-ink-muted">Type
               <select className="input h-9 py-0 text-xs" value={auditType} onChange={(e) => { setAuditType(e.target.value); setAuditPage(1); }}>
-                {typeOptions(auditTypes).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                {typeOptions(auditTypes, auditType).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
             </label>
             <label className="flex flex-col gap-1 font-label text-[10px] font-bold text-ink-muted">From
@@ -1225,13 +1263,16 @@ export default function RolesPage() {
               {auditEntries.map((entry) => {
                 const user = users.find((u) => u.user_id === entry.actor_user_id);
                 const metaText = activityDetail(entry, canSeeMoney);
-                const money = isMoneyRow(entry);
+                const highlight = isHighlighted(entry);
                 return (
-                  <div key={entry.id} className={`flex flex-col gap-1 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-2${money ? " rounded-xl bg-yellow-50" : ""}`}>
+                  <div key={entry.id} className={`flex flex-col gap-1 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-2${highlight ? " rounded-xl bg-yellow-50" : ""}`}>
                     <div className="min-w-0">
-                      <p className="font-body text-sm font-bold text-ink">
-                        {actionLabel(entry.action)} <span className="font-body text-xs font-normal text-ink-muted">by {user?.full_name || user?.email || entry.actor_role || "system"}</span>
+                      <p className="break-words font-body text-sm font-bold text-ink">
+                        {activitySentence(entry, canSeeMoney)} <span className="font-body text-xs font-normal text-ink-muted">by {user?.full_name || user?.email || entry.actor_role || "system"}</span>
                       </p>
+                      {ownerAlerted(entry) && (
+                        <span className="mt-1 inline-flex rounded-full bg-yellow-100 px-2 py-0.5 font-label text-[10px] font-bold text-yellow-800">Owner was alerted</span>
+                      )}
                       {metaText && <p className="mt-0.5 truncate font-body text-xs text-ink-muted">{metaText}</p>}
                     </div>
                     <p className="shrink-0 font-label text-[10px] font-bold text-ink-muted">{new Date(entry.created_at).toLocaleString()}</p>

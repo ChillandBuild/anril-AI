@@ -1,4 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+const apiFetchMock = vi.hoisted(() => vi.fn());
+const authMock = vi.hoisted(() => vi.fn(async () => ({ Authorization: "Bearer t" } as Record<string, string>)));
+vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), apiFetch: apiFetchMock, getAuthHeaders: authMock }));
 import { afterHoursProblem, MEDIA_RULE_PRESETS } from "./replySettingsApi";
 import { tidyWebsite, undoQuestion } from "./knowledgeWebApi";
 import { canReconnect, disconnectedMessage, reportClientError } from "./connectionStatusApi";
@@ -48,20 +52,61 @@ describe("connection banner helpers", () => {
 });
 
 describe("reportClientError", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    apiFetchMock.mockReset();
+    authMock.mockReset();
+    authMock.mockResolvedValue({ Authorization: "Bearer t" });
+  });
   function fakeStorage() {
     const data = new Map<string, string>();
     return { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v) };
   }
-  it("marks the session before sending, so a second error is not sent", () => {
+  it("marks the session when it sends, so a second error is not sent", async () => {
     const store = fakeStorage();
     vi.stubGlobal("sessionStorage", store);
-    reportClientError("abc", "/dashboard");
+    apiFetchMock.mockResolvedValue({ ok: true, stored: true });
+    expect(await reportClientError("abc", "/dashboard")).toBe("sent");
     expect(store.getItem("anril_error_reported")).toBe("1");
-    reportClientError("def", "/dashboard"); // returns early, never throws
+    expect(await reportClientError("def", "/dashboard")).toBe("not_sent");
+    expect(apiFetchMock).toHaveBeenCalledTimes(1);
   });
-  it("never throws when storage is blocked", () => {
+  it("a signed-out visit does not use up the once-per-session report", async () => {
+    const store = fakeStorage();
+    vi.stubGlobal("sessionStorage", store);
+    authMock.mockResolvedValue({});
+    expect(await reportClientError("abc", "/dashboard")).toBe("not_sent");
+    expect(store.getItem("anril_error_reported")).toBeNull();
+    authMock.mockResolvedValue({ Authorization: "Bearer t" });
+    apiFetchMock.mockResolvedValue({ ok: true, stored: true });
+    expect(await reportClientError("abc", "/dashboard")).toBe("sent");
+    expect(store.getItem("anril_error_reported")).toBe("1");
+  });
+  it("never throws when storage is blocked", async () => {
     vi.stubGlobal("sessionStorage", { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } });
-    expect(() => reportClientError("abc", "/x")).not.toThrow();
+    await expect(reportClientError("abc", "/x")).resolves.toBeDefined();
+  });
+  it("force sends even when the session flag is already set", async () => {
+    const store = fakeStorage();
+    store.setItem("anril_error_reported", "1");
+    vi.stubGlobal("sessionStorage", store);
+    apiFetchMock.mockResolvedValue({ ok: true, stored: true });
+    expect(await reportClientError("abc", "/dashboard")).toBe("not_sent");
+    expect(apiFetchMock).not.toHaveBeenCalled();
+    expect(await reportClientError("abc", "/dashboard", { force: true })).toBe("sent");
+    expect(apiFetchMock).toHaveBeenCalledTimes(1);
+  });
+  it("does not fetch when signed out", async () => {
+    vi.stubGlobal("sessionStorage", fakeStorage());
+    authMock.mockResolvedValue({});
+    expect(await reportClientError("a", "/x", { force: true })).toBe("not_sent");
+    expect(apiFetchMock).not.toHaveBeenCalled();
+  });
+  it("is not_sent when the request fails or the server did not keep it", async () => {
+    vi.stubGlobal("sessionStorage", fakeStorage());
+    apiFetchMock.mockRejectedValueOnce(new Error("offline"));
+    expect(await reportClientError("a", "/x", { force: true })).toBe("not_sent");
+    apiFetchMock.mockResolvedValueOnce({ ok: true, stored: false });
+    expect(await reportClientError("a", "/x", { force: true })).toBe("not_sent");
   });
 });

@@ -4,7 +4,8 @@ Every report takes ?from=YYYY-MM-DD&to=YYYY-MM-DD (India days, `to` included; no
 ?compare=previous|off, and answers {"period": {...}, "before": {...}|null, "in_short": "...", ...}.
 Seeing it needs analytics.view. Rupee figures need the owner or deals.view; profit, expenses, GST paid
 and supplier dues also need purchases.view. A person without the permission gets those keys left out
-and "money_hidden": true (see services/reports_common.py).
+and "money_hidden": true (see services/reports_common.py). While "Only I can see cost price and profit"
+is on, profit and the rest are the owner's only (profit_hidden), and the accountant file is 403.
 """
 import asyncio
 
@@ -17,12 +18,13 @@ from app.services import (
     call_rules, reports_ads, reports_campaigns, reports_csv, reports_customers, reports_items, reports_money,
     reports_overview, reports_people, reports_team,
 )
+from app.services.cost_privacy import require_cost_view
 from app.services.download_gate import log_download, require_download
 from app.services.reports_common import flags_for, resolve_period, run_report, want_before
 
 router = APIRouter()
 require_view = require_permission("analytics.view")
-require_books = require_permission("purchases.view")
+require_books = require_cost_view("purchases.view")  # plus: not while the cost switch keeps it to the owner
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 

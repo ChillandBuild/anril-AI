@@ -182,3 +182,57 @@ def test_new_bill_refuses_a_changed_advance_when_the_owner_locked_it(db):
             run(orders.create_bill(db, T, {**bill, "advance_paise": 100000}, user_id="u1", may_change_advance=False))
         ok = run(orders.create_bill(db, T, {**bill, "advance_paise": 195000}, user_id="u1", may_change_advance=False))
     assert ok["order"]["advance_note"] is None
+
+
+# ── P119: "Only I can see cost price and profit" on the day closing ─────────────
+
+def _day_routes(db, monkeypatch, role, on):
+    import json as _json
+
+    from app.routes import orders as orders_routes
+    monkeypatch.setattr(orders_routes, "get_supabase", lambda: db)
+    if on is not None:
+        db.rows("app_settings").append({"tenant_id": T, "key": "cost_privacy", "value": _json.dumps({"owner_only": on}),
+                                        "is_secret": False})
+    ctx = {"tenant_id": T, "user_id": "u1", "role": role, "caller_id": None, "permissions": ["deals.view", "deals.manage"]}
+    return orders_routes, ctx
+
+
+@pytest.mark.parametrize("on", [None, False])
+def test_day_closing_switch_off_is_unchanged(db, monkeypatch, on):
+    _today_money(db)
+    dc.add_expense(db, T, TODAY, "Tea & food", 35000, "Meena", "u1")
+    routes, ctx = _day_routes(db, monkeypatch, "manager", on)
+    assert routes.day_closing(day=None, ctx=ctx) == dc.summary(db, T, TODAY)
+    assert routes.export_day_closing(day=None, ctx=ctx).body.decode("utf-8-sig") == dc.export_csv(db, T, TODAY)
+
+
+def test_day_closing_switch_on_hides_each_expense_amount_but_keeps_the_totals(db, monkeypatch):
+    _today_money(db)
+    dc.add_expense(db, T, TODAY, "Tea & food", 35000, "Meena", "u1")
+    dc.add_expense(db, T, TODAY, "Transport", 120000, "Bala", "u1")
+    full = dc.summary(db, T, TODAY)
+    routes, ctx = _day_routes(db, monkeypatch, "manager", True)
+    s = routes.day_closing(day=None, ctx=ctx)
+    assert s["costs_hidden"] is True
+    assert [e["label"] for e in s["expenses"]["items"]] == ["Tea & food", "Transport"]
+    assert all("amount_paise" not in e for e in s["expenses"]["items"])
+    assert s["drawer"] == full["drawer"] and s["drawer"]["cash_expenses_paise"] == 155000  # staff still count the cash
+    after_add = routes.add_cash_expense(routes.CashExpenseIn(label="Milk", amount_paise=2000), ctx=ctx)
+    assert all("amount_paise" not in e for e in after_add["expenses"]["items"]) and after_add["costs_hidden"] is True
+    csv_text = routes.export_day_closing(day=None, ctx=ctx).body.decode("utf-8-sig")
+    assert "350.0" not in csv_text and "1200.0" not in csv_text and "Tea & food" in csv_text
+    # the owner sees every amount
+    owner = {**ctx, "role": "owner"}
+    assert routes.day_closing(day=None, ctx=owner) == dc.summary(db, T, TODAY)
+
+
+def test_close_day_switch_on_hides_each_expense_amount(db, monkeypatch):
+    _today_money(db)
+    dc.add_expense(db, T, TODAY, "Tea & food", 35000, "Meena", "u1")
+    routes, ctx = _day_routes(db, monkeypatch, "manager", True)
+    out = routes.close_day(routes.CloseDayIn(opening_paise=200000, counted_paise=980000), ctx=ctx)
+    assert out["costs_hidden"] is True
+    assert [e["label"] for e in out["expenses"]["items"]] == ["Tea & food"]
+    assert all("amount_paise" not in e for e in out["expenses"]["items"])
+    assert "difference_paise" in out  # the drawer result stays: staff counted it

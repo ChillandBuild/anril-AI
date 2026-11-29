@@ -16,7 +16,8 @@ import { MobileRecordCard, MobileRecordHeader } from "@/components/MobileRecord"
 import { usePurchaseOrders, useStockIns, useSuppliers } from "@/hooks/useApi";
 import { useAuthRole } from "../contexts/AuthRoleContext";
 import { StatCard } from "../catalog/ItemsTab";
-import { Field, PoStatusChip, inputCls, openShare, rupees, shortDate, toPaise, todayIso } from "./shared";
+import { costsWereHidden, downloadErrorText, isAmount, OWNER_ONLY_TEXT } from "@/lib/costPrivacy";
+import { CostsHiddenNote, Field, PoStatusChip, inputCls, openShare, rupees, shortDate, toPaise, todayIso } from "./shared";
 
 /* Purchases & suppliers. The header shows the tabs (AppHeader HEADER_TABS): Purchase orders,
  * Stock in, Suppliers. */
@@ -93,7 +94,7 @@ function OrdersTab({ canManage, canTemplates }: { canManage: boolean; canTemplat
         )}
       </Toolbar>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-        <StatCard icon="📝" label="Open orders" value={String(data.open.count)} sub={`${rupees(data.open.paise)} ordered`} />
+        <StatCard icon="📝" label="Open orders" value={String(data.open.count)} sub={isAmount(data.open.paise) ? `${rupees(data.open.paise)} ordered` : "ordered"} />
         <StatCard icon="🚚" label="Coming this week" value={String(data.coming_this_week.count)}
           sub={data.coming_this_week.suppliers.join(" · ") || "Nothing due this week"} />
         <StatCard icon="⚠️" label="Late" tone={data.late.count ? "red" : "plain"} value={String(data.late.count)}
@@ -103,6 +104,7 @@ function OrdersTab({ canManage, canTemplates }: { canManage: boolean; canTemplat
         <StatCard icon="📦" label="Short or damaged" value={`${data.short_or_damaged.pieces} pcs`}
           sub={`this month${data.short_or_damaged.claim_paise ? ` · claim ${rupees(data.short_or_damaged.claim_paise)}` : ""}`} />
       </div>
+      {costsWereHidden(data) && <CostsHiddenNote />}
 
       {data.to_reorder.count > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-amber-200 bg-amber-50 px-4 py-3">
@@ -231,6 +233,7 @@ function OrdersTab({ canManage, canTemplates }: { canManage: boolean; canTemplat
 
 function StockInTab({ canManage }: { canManage: boolean }) {
   const { data, error, mutate } = useStockIns();
+  const { costsOwnerOnly } = useAuthRole();
   const [month, setMonth] = useState(todayIso().slice(0, 7));
   const [downloading, setDownloading] = useState(false);
   const paged = usePagedList(data?.data ?? [], month);
@@ -240,7 +243,10 @@ function StockInTab({ canManage }: { canManage: boolean }) {
     setDownloading(true);
     try {
       const res = await fetch(`${API_URL}${api.purchases.registerCsvPath(month)}`, { headers: await getAuthHeaders() });
-      if (!res.ok) throw new Error("Couldn't download it. Try again.");
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        throw new Error(downloadErrorText(res.status, body?.detail, "Couldn't download it. Try again."));
+      }
       const url = URL.createObjectURL(await res.blob());
       const link = document.createElement("a");
       link.href = url;
@@ -261,9 +267,11 @@ function StockInTab({ canManage }: { canManage: boolean }) {
       <Toolbar note="Everything that came in, newest first.">
         <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} aria-label="Month for the purchase register"
           className="h-9 rounded-xl border border-border bg-white px-3 text-sm" />
-        <button type="button" onClick={download} disabled={downloading}
-          className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-white px-3 text-sm font-semibold text-ink hover:bg-surface-low disabled:opacity-60">
-          {downloading ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />} Purchase register (for your accountant)
+        <button type="button" onClick={download} disabled={downloading || costsOwnerOnly}
+          title={costsOwnerOnly ? OWNER_ONLY_TEXT : undefined}
+          className="inline-flex h-9 min-w-0 items-center gap-1.5 rounded-xl border border-border bg-white px-3 text-left text-sm font-semibold text-ink enabled:hover:bg-surface-low disabled:opacity-60">
+          {downloading ? <Loader2 size={14} className="shrink-0 animate-spin" /> : <Download size={14} className="shrink-0" />}
+          <span className="min-w-0 truncate">{costsOwnerOnly ? `Purchase register · ${OWNER_ONLY_TEXT}` : "Purchase register (for your accountant)"}</span>
         </button>
         {canManage && (
           <Link href="/dashboard/purchases/stock-in" className="btn-primary inline-flex h-9 items-center gap-1.5 !py-0">
@@ -271,6 +279,7 @@ function StockInTab({ canManage }: { canManage: boolean }) {
           </Link>
         )}
       </Toolbar>
+      {data && costsWereHidden(data) && <CostsHiddenNote />}
       {!data ? <AiraLoader inline className="min-h-[30vh]" /> : (
         <div className="md:overflow-x-auto md:rounded-card md:border md:border-border md:bg-white md:shadow-sm">
           <div className="space-y-2 md:hidden">
@@ -378,10 +387,11 @@ function SuppliersTab({ canManage }: { canManage: boolean }) {
           sub={`${data.bought_from} ${data.bought_from === 1 ? "supplier" : "suppliers"}`} />
         <StatCard icon="⏳" label="You owe" tone={data.owe_paise ? "red" : "plain"} value={rupees(data.owe_paise)}
           sub={`${data.owe_to} ${data.owe_to === 1 ? "supplier" : "suppliers"}`} />
-        <StatCard icon="📦" label="Stock value" value={rupees(data.stock_value_paise ?? 0)} sub="at cost price" />
+        <StatCard icon="📦" label="Stock value" value={rupees(costsWereHidden(data) ? undefined : data.stock_value_paise ?? 0)} sub="at cost price" />
         <StatCard icon="📉" label="Low stock" tone={data.low_stock ? "amber" : "plain"}
           value={`${data.low_stock} ${data.low_stock === 1 ? "item" : "items"}`} sub="reorder suggested" />
       </div>
+      {costsWereHidden(data) && <CostsHiddenNote />}
       <div className="flex flex-wrap gap-2">
         <button type="button" onClick={() => setView("suppliers")} aria-pressed={view === "suppliers"}
           className={cn("h-9 rounded-full px-4 text-sm font-semibold", view === "suppliers" ? "bg-primary text-white" : "border border-border bg-white text-ink hover:bg-surface-low")}>
@@ -408,6 +418,7 @@ function SuppliersTab({ canManage }: { canManage: boolean }) {
                 title={row.name}
                 subtitle={[row.city, maskPhone(row.phone)].filter(Boolean).join(" · ") || undefined}
                 aside={row.overdue_days ? <span className="rounded-full bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-700">Overdue {row.overdue_days} {row.overdue_days === 1 ? "day" : "days"}</span>
+                  : !isAmount(row.owe_paise) ? <span className="text-sm text-ink-muted">—</span>
                   : row.owe_paise ? <span className="font-bold tabular-nums text-rose-700">{rupees(row.owe_paise)}</span>
                     : <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">Nothing owed</span>}
               />
@@ -459,7 +470,8 @@ function SuppliersTab({ canManage }: { canManage: boolean }) {
                 <td className="px-3 py-3 text-ink">{row.supplies || "—"}</td>
                 <td className="px-3 py-3 font-bold tabular-nums text-ink">{rupees(row.bought_this_month_paise)}</td>
                 <td className="px-3 py-3">
-                  {row.owe_paise ? <span className="font-bold tabular-nums text-rose-700">{rupees(row.owe_paise)}</span>
+                  {!isAmount(row.owe_paise) ? <span className="text-ink-muted">—</span>
+                    : row.owe_paise ? <span className="font-bold tabular-nums text-rose-700">{rupees(row.owe_paise)}</span>
                     : <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">Nothing</span>}
                 </td>
                 <td className="px-3 py-3">

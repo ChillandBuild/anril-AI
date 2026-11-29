@@ -14,6 +14,8 @@ interface RoleCtx {
   tenantName: string | null;
   isSystemAdmin: boolean;
   forcePasswordReset: boolean;
+  /** "Only I can see cost price and profit" is on and this login is not the owner: cost amounts are left out for them. */
+  costsOwnerOnly: boolean;
   bootstrapError: string | null;
   loading: boolean;
 }
@@ -29,6 +31,7 @@ const AuthRoleContext = createContext<RoleCtx>({
   tenantName: null,
   isSystemAdmin: false,
   forcePasswordReset: false,
+  costsOwnerOnly: false,
   bootstrapError: null,
   loading: true,
 });
@@ -47,6 +50,7 @@ interface CacheEntry {
   tenantName: string | null;
   isSystemAdmin: boolean;
   forcePasswordReset: boolean;
+  costsOwnerOnly?: boolean;
 }
 
 function readCache(): CacheEntry | null {
@@ -75,6 +79,7 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
   const [tenantName, setTenantName] = useState<string | null>(null);
   const [isSystemAdmin, setIsSystemAdmin] = useState(false);
   const [forcePasswordReset, setForcePasswordReset] = useState(false);
+  const [costsOwnerOnly, setCostsOwnerOnly] = useState(false);
   const [bootstrapError, setBootstrapError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -103,6 +108,7 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
           setTenantName(cached.tenantName ?? null);
           setIsSystemAdmin(cached.isSystemAdmin);
           setForcePasswordReset(cached.forcePasswordReset ?? false);
+          setCostsOwnerOnly(cached.costsOwnerOnly === true);
           setLoading(false);
         }
       }
@@ -143,6 +149,8 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
           const newIsAdmin = d.is_system_admin ?? false;
           const newCallerId = d.caller_id ?? null;
           const newForcePasswordReset = d.force_password_reset ?? false;
+          // True only for a non-owner while the owner keeps costs to themselves (backend cost_privacy.costs_locked).
+          const newCostsOwnerOnly = d.costs_owner_only === true;
           if (currentUserId) {
             writeCache({
               userId: currentUserId,
@@ -156,6 +164,7 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
               tenantName: newTenantName,
               isSystemAdmin: newIsAdmin,
               forcePasswordReset: newForcePasswordReset,
+              costsOwnerOnly: newCostsOwnerOnly,
             });
           }
           // The cached role we already committed to was wrong (role changed
@@ -176,6 +185,7 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
           setTenantName(newTenantName);
           setIsSystemAdmin(newIsAdmin);
           setForcePasswordReset(newForcePasswordReset);
+          setCostsOwnerOnly(newCostsOwnerOnly);
           setBootstrapError(null);
           return;
         } catch (err) {
@@ -192,7 +202,7 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <AuthRoleContext.Provider value={{ role, roleId, roleName, roleSlug, permissions, callerId, enabledFeatures, tenantName, isSystemAdmin, forcePasswordReset, bootstrapError, loading }}>
+    <AuthRoleContext.Provider value={{ role, roleId, roleName, roleSlug, permissions, callerId, enabledFeatures, tenantName, isSystemAdmin, forcePasswordReset, costsOwnerOnly, bootstrapError, loading }}>
       {children}
     </AuthRoleContext.Provider>
   );

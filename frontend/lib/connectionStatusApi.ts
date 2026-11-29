@@ -1,4 +1,4 @@
-import { apiFetch } from "@/lib/api";
+import { apiFetch, getAuthHeaders } from "@/lib/api";
 
 /** v9.2 #23 the red "WhatsApp disconnected" banner, and #24 the error page's one-time report. */
 
@@ -24,14 +24,37 @@ const REPORTED_KEY = "anril_error_reported";
 
 /**
  * Tell Anril support an error page was shown: the error code and the page path only (the server hides ids and
- * drops the query string). Once per browser session; any failure is ignored because the error page must still work.
+ * drops the query string). By itself it goes once per browser session; the flag is set only when a signed-in send
+ * is really tried, so a signed-out visit does not use it up. The "Tell Anril support" button passes `force` to send
+ * now whatever the flag says (the server rate-limits). Never throws: the error page must still work.
+ * "not_sent" = skipped, failed, signed out, or the server dropped it (`stored: false`).
  */
-export function reportClientError(digest: string | undefined, path: string): void {
+export async function reportClientError(
+  digest: string | undefined,
+  path: string,
+  opts?: { force?: boolean },
+): Promise<"sent" | "not_sent"> {
   try {
-    if (sessionStorage.getItem(REPORTED_KEY)) return;
-    sessionStorage.setItem(REPORTED_KEY, "1");
-    void apiFetch("/api/v1/client-errors", { method: "POST", body: JSON.stringify({ digest: digest ?? null, path }) }).catch(() => {});
+    if (!opts?.force && sessionStorage.getItem(REPORTED_KEY)) return "not_sent";
   } catch {
-    /* storage blocked or offline: skip */
+    /* storage blocked: still try to send */
+  }
+  try {
+    // Signed out: nothing to send, and apiFetch would bounce the page to /login.
+    if (!(await getAuthHeaders()).Authorization) return "not_sent";
+    if (!opts?.force) {
+      try {
+        sessionStorage.setItem(REPORTED_KEY, "1");
+      } catch {
+        /* storage blocked: still send */
+      }
+    }
+    const res = await apiFetch<{ ok?: boolean; stored?: boolean }>("/api/v1/client-errors", {
+      method: "POST",
+      body: JSON.stringify({ digest: digest ?? null, path }),
+    });
+    return res?.stored === true ? "sent" : "not_sent";
+  } catch {
+    return "not_sent";
   }
 }

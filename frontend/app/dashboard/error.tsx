@@ -1,7 +1,8 @@
 "use client";
 import { useEffect } from "react";
 import { RefreshCw, AlertTriangle } from "lucide-react";
-import { reportClientError } from "@/lib/connectionStatusApi";
+import { errorCode } from "@/components/first-setup/helpers";
+import { ErrorSupport } from "@/components/ErrorSupport";
 
 export default function DashboardError({
   error,
@@ -12,8 +13,6 @@ export default function DashboardError({
 }) {
   useEffect(() => {
     console.error("Dashboard render error:", error);
-    // v9.2 #24: tell Anril support (code and page only), once per browser session.
-    reportClientError(error?.digest, window.location.pathname);
   }, [error]);
 
   const isNetwork =
@@ -25,12 +24,12 @@ export default function DashboardError({
         <AlertTriangle size={26} />
       </div>
       <h2 className="font-display text-xl font-extrabold text-[#0A1528] tracking-tight">
-        {isNetwork ? "Can't reach the server" : "Something went wrong"}
+        {isNetwork ? "Can't reach the server" : "This page didn't load"}
       </h2>
       <p className="font-body text-sm text-[#475569] max-w-md mt-2 leading-relaxed">
         {isNetwork
           ? "The backend may be waking up or briefly unavailable. Your data is safe — give it a few seconds and retry."
-          : "This page hit a problem. Nothing you saved is lost. Try again, and if it keeps happening tell the Anril team the code below."}
+          : "Nothing you saved is lost."}
       </p>
       <button
         onClick={reset}
@@ -39,9 +38,7 @@ export default function DashboardError({
         <RefreshCw size={15} />
         Try again
       </button>
-      {error?.digest ? (
-        <p className="font-body text-xs text-[#475569] mt-4">Code: {error.digest}</p>
-      ) : null}
+      <ErrorSupport digest={error?.digest} code={errorCode(error?.digest)} />
     </div>
   );
 }

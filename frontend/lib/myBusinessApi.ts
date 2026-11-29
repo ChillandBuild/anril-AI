@@ -22,9 +22,17 @@ export type TargetOverview = {
   last3: { month: string; money_in_paise: number | null }[];
   this_month: { month: string; target_paise: number | null; money_in_paise: number | null; pct: number | null };
   cost_coverage: { with_cost: number; total: number } | null;
+  /** "Only I can see cost price and profit", as saved. Missing (older backend) reads as off. */
+  costs_owner_only?: boolean;
 };
 
-export type TargetSaveBody = { monthly_paise: number | null; months: Record<string, number>; show_team: boolean };
+export type TargetSaveBody = {
+  monthly_paise: number | null;
+  months: Record<string, number>;
+  show_team: boolean;
+  /** Left out keeps what is saved. */
+  costs_owner_only?: boolean;
+};
 
 export const myBusinessApi = {
   payments: () => apiFetch<PaymentsOverview>("/api/v1/my-business/payments"),

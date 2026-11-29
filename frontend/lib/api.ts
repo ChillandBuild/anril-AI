@@ -1420,6 +1420,8 @@ export interface ClientRole {
   permissions: string[];
   is_system_template: boolean;
   is_telecaller: boolean;
+  /** P112: what this role can do, by grid row key. Display only. */
+  grid?: Record<string, boolean>;
   created_at: string;
   updated_at: string;
 }
@@ -1440,6 +1442,8 @@ export interface RbacUser {
   leads_teams?: string[];
   /** v9.2 #48: one line from their role, e.g. "Can make calls and see leads". */
   can_do?: string;
+  /** P112: plain area names this person's role works in, e.g. ["Chats", "Leads"]; the owner gets ["All"]. */
+  works_in?: string[];
   on_leave_today?: boolean;
   leave_until?: string | null;
   /** This month's sales before GST, in paise. Only sent when you can view deals. */
@@ -1456,6 +1460,7 @@ export interface AuditLogEntry {
   metadata: Record<string, unknown> | null;
   created_at: string;
   money?: boolean;
+  amounts_hidden?: boolean; // the server took the rupee figures out of metadata for this viewer
 }
 
 export interface TelecallingAnalytics {
@@ -4020,7 +4025,7 @@ export const api = {
     permissions: () =>
       apiFetch<{ data: PermissionDef[] }>("/api/v1/rbac/permissions"),
     roles: () =>
-      apiFetch<{ data: ClientRole[]; permissions: PermissionDef[]; setup_required?: boolean; detail?: string }>("/api/v1/rbac/roles"),
+      apiFetch<{ data: ClientRole[]; permissions: PermissionDef[]; grid_rows?: { key: string; label: string }[]; costs_owner_only?: boolean; setup_required?: boolean; detail?: string }>("/api/v1/rbac/roles"),
     createRole: (data: { name: string; permissions: string[] }) =>
       apiFetch<ClientRole>("/api/v1/rbac/roles", {
         method: "POST",
@@ -6158,7 +6163,9 @@ export interface ExpensesMonth {
   expenses: Expense[];
   auto: { key: string; label: string; amount_paise: number; note: string; in_profit: boolean }[];
   repeats: ExpenseRepeat[];
-  profit: { sales_paise: number; refunds_paise: number; cogs_paise: number; expenses_paise: number; profit_paise: number };
+  /** Left out (with every other amount) while "Only I can see cost price and profit" hides costs from this login. */
+  profit?: { sales_paise: number; refunds_paise: number; cogs_paise: number; expenses_paise: number; profit_paise: number };
+  costs_hidden?: boolean;
 }
 
 /** Stock count (backend services/stock_counts.py). */

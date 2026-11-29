@@ -127,7 +127,7 @@ def _evening(db, tenant_id: str) -> list[dict]:
     return [{
         "key": "evening_summary", "name": "Evening summary to the owner, 8 PM", "kind": "evening_summary", "on": s["on"],
         "template_name": evening_summary.TEMPLATE_NAME, "template_status": s["template_status"],
-        "href": HREFS["evening_summary"], "switchable": True, "note": s["note"],
+        "v2_status": s["v2_status"], "href": HREFS["evening_summary"], "switchable": True, "note": s["note"],
     }]
 
 

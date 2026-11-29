@@ -2,7 +2,8 @@
 
 Only the error code (Next.js "digest") and the page path come in. No error text (it can hold names or numbers),
 no query string, no body. Per business: 5 an hour, past that the report is dropped quietly (the page works the
-same either way). The page also sends at most one per browser session. Rows are for the Anril team, in the
+same either way). The page sends one by itself per browser session, and the "Tell Anril support" button sends on demand.
+`stored` says whether this one was kept (false when rate-limited). Rows are for the Anril team, in the
 database and as one log line."""
 import logging
 import re
@@ -47,11 +48,13 @@ def clean_digest(raw: str | None) -> str | None:
 @router.post("")
 def report_error(body: ErrorReportIn, tenant_id: str = Depends(get_tenant_id)):
     if not _limiter.allow(tenant_id):
-        return {"ok": True}
+        return {"ok": True, "stored": False}
     digest, path = clean_digest(body.digest), clean_path(body.path)
     logger.warning("client error report: tenant=%s digest=%r path=%r", tenant_id, digest, path)
+    stored = True
     try:
         get_supabase().table("client_error_reports").insert({"tenant_id": tenant_id, "digest": digest, "path": path}).execute()
     except Exception as e:  # noqa: BLE001  the table may not exist yet: the log line above still has it
+        stored = False
         logger.warning("client error report not stored (%s)", type(e).__name__)
-    return {"ok": True}
+    return {"ok": True, "stored": stored}

@@ -12,7 +12,9 @@ import { AiraLoader } from "@/components/AiraLoader";
 import { Select } from "@/components/ui/Select";
 import { MobileRecordCard } from "@/components/MobileRecord";
 import { usePurchaseOptions, usePurchaseOrder } from "@/hooks/useApi";
-import { Field, GST_RATES, ItemPicker, inputCls, lastCost, rupees, toPaise, todayIso, variantLabel } from "../shared";
+import { costTextOf, costsWereHidden, isAmount } from "@/lib/costPrivacy";
+import { useAuthRole } from "../../contexts/AuthRoleContext";
+import { CostsHiddenNote, Field, GST_RATES, ItemPicker, inputCls, lastCostText, rupees, toPaise, todayIso, variantLabel } from "../shared";
 import { ScanBox } from "../../catalog/ScanBox";
 import { expiryTone, type ExpiryTone } from "./expiry";
 
@@ -73,6 +75,10 @@ export default function StockInPage() {
   const poId = useSearchParams().get("po");
   const { data: opts, error } = usePurchaseOptions();
   const { data: po } = usePurchaseOrder(poId);
+  const { costsOwnerOnly } = useAuthRole();
+  // "Only I can see cost price and profit": saved costs don't come to this login, so each cost box
+  // starts empty and must be typed from the supplier's bill (an empty box would save ₹0 as the cost price).
+  const noCosts = costsOwnerOnly || costsWereHidden(opts) || costsWereHidden(po);
   const [supplierId, setSupplierId] = useState("");
   const [newSupplier, setNewSupplier] = useState("");
   const [billNo, setBillNo] = useState("");
@@ -104,7 +110,7 @@ export default function StockInPage() {
       return {
         key: li.id, catalog_item_id: li.catalog_item_id, variant_id: li.variant_id, po_line_id: li.id, label: li.label,
         ordered: li.qty_ordered, still, good: String(still), damaged: "0", action: null,
-        cost: String(li.unit_cost_paise / 100), gst_rate: Number(li.gst_rate),
+        cost: costTextOf(li.unit_cost_paise), gst_rate: Number(li.gst_rate),
       };
     }));
   }, [po]);
@@ -129,13 +135,14 @@ export default function StockInPage() {
   const addPicked = (item: (typeof opts.items)[number], variantId: string | null) => {
     setLines((ls) => [...ls, { key: `${item.id}:${variantId ?? ""}:${Date.now()}`, catalog_item_id: item.id, variant_id: variantId,
       po_line_id: null, label: variantLabel(item, variantId), ordered: null, still: null, good: "1", damaged: "0", action: null,
-      cost: String(lastCost(item, variantId) / 100), gst_rate: item.gst_rate }]);
+      cost: lastCostText(item, variantId, noCosts), gst_rate: item.gst_rate }]);
   };
   const update = (key: string, patch: Partial<Line>) => setLines((ls) => ls.map((li) => (li.key === key ? { ...li, ...patch } : li)));
   const needsAction = lines.some((li) => Number(li.damaged) > 0 && !li.action);
   const paidPaise = toPaise(paidText);
   const payBad = pay === "part" && !(paidPaise > 0 && paidPaise < totals.total);
-  const ready = lines.some((li) => (Number(li.good) || 0) + (Number(li.damaged) || 0) > 0) && !needsAction && !payBad
+  const costMissing = noCosts && lines.some((li) => (Number(li.good) || 0) + (Number(li.damaged) || 0) > 0 && !li.cost.trim());
+  const ready = lines.some((li) => (Number(li.good) || 0) + (Number(li.damaged) || 0) > 0) && !needsAction && !payBad && !costMissing
     && (pay === "later" || Boolean(supplierId || newSupplier.trim()));
   const short = lines.reduce((n, li) => n + (li.still != null ? Math.max(0, li.still - (Number(li.good) || 0)) : 0), 0);
   const damagedAside = lines.reduce((n, li) => n + (li.action && li.action !== "discount" ? Number(li.damaged) || 0 : 0), 0);
@@ -201,7 +208,7 @@ export default function StockInPage() {
         <p className="text-4xl" aria-hidden>📥</p>
         <h1 className="font-display text-xl font-bold text-ink">Stock +{done.pieces_in} saved</h1>
         <p className="text-sm text-ink-muted">
-          Bill {rupees(done.total_paise)}. Cost prices updated.{done.damaged_aside ? ` ${done.damaged_aside} damaged kept aside.` : ""}
+          {isAmount(done.total_paise) ? `Bill ${rupees(done.total_paise)}. ` : ""}{noCosts ? "" : "Cost prices updated."}{done.damaged_aside ? ` ${done.damaged_aside} damaged kept aside.` : ""}
         </p>
         {people > 0 && (
           <div className="rounded-card border border-primary/30 bg-primary-50/60 px-4 py-3 text-sm text-ink">
@@ -471,11 +478,15 @@ export default function StockInPage() {
           </div>
           <ul className="space-y-1 rounded-card border border-border bg-surface-low/60 px-4 py-3 text-sm text-ink">
             <li>✓ Stock goes up by <b>{totals.pieces}</b> {totals.pieces === 1 ? "piece" : "pieces"}{damagedAside ? ` (${damagedAside} damaged kept aside)` : ""}</li>
-            <li>✓ Cost price updated, so profit is real</li>
+            {!noCosts && <li>✓ Cost price updated, so profit is real</li>}
             {pay !== "paid" && totals.total > 0 && <li>✓ You owe the supplier {rupees(pay === "part" && paidPaise > 0 ? totals.total - paidPaise : totals.total)}</li>}
             {poId && short > 0 && <li>✓ {short} still to come is tracked on the order; on the expected date the supplier gets a reminder</li>}
           </ul>
           {needsAction && <p className="text-xs font-semibold text-amber-800">Pick what to do with the damaged pieces.</p>}
+          {noCosts && (
+            <CostsHiddenNote>Type each cost from the supplier&apos;s bill. You see it only while you type it.</CostsHiddenNote>
+          )}
+          {costMissing && <p className="text-xs font-semibold text-amber-800">Type the cost of each item from the bill.</p>}
           <button type="button" onClick={save} disabled={!ready || saving} className="btn-primary flex h-11 w-full items-center justify-center gap-2 disabled:opacity-50">
             {saving && <Loader2 size={16} className="animate-spin" />} Save stock in
           </button>

@@ -8,6 +8,7 @@ from app.db.supabase import get_supabase
 from app.dependencies.tenant import get_tenant_and_role, require_permission, invalidate_tenant_cache
 from app.services.assignment import get_telecalling_config, save_telecalling_config
 from app.services.call_teams import assert_caller_in_scope, attach_team, caller_scope, team_by_caller
+from app.services.cost_privacy import costs_locked
 from app.services.attendance import build_attendance_map, compute_team_summary, date_range
 from app.services.rbac import ensure_default_roles
 
@@ -117,6 +118,10 @@ def get_me(request: Request, ctx: dict = Depends(get_tenant_and_role)):
         "enabled_features": enabled_features,
         "is_system_admin": is_system_admin,
         "tenant_name": tenant_row.get("name"),
+        # True when "Only I can see cost price and profit" is on and this person is not the owner (read fresh,
+        # never cached on ctx). Pages stay usable: the app hides cost prices, profit and expense amounts, and
+        # the amount-only downloads answer 403. It is not the raw switch: the owner always gets False here.
+        "costs_owner_only": costs_locked(ctx, db),
     }
 
 

@@ -19,7 +19,7 @@ from app.services.assignment import (
     _INBOX_CONFIG_DEFAULT, _TELECALLING_CONFIG_DEFAULT,
 )
 from app.services.assignment_rules import get_channel_rules, legacy_fields, validate_channel_rules
-from app.services import astro_bridge, razorpay_oauth
+from app.services import astro_bridge, cost_privacy, razorpay_oauth
 from app.services.intake import get_intake_config, save_intake_config
 from app.services.numbers_pool import normalize_phone_number
 
@@ -43,6 +43,10 @@ OPERATOR_ONLY_PREFIXES = ("sms_", "bulk9_")
 
 def _operator_only(key: str) -> bool:
     return key.startswith(OPERATOR_ONLY_PREFIXES)
+
+
+# Keys that have their own owner-only route and must never be written through PATCH /settings/.
+_OWN_ROUTE_ONLY_KEYS = frozenset({cost_privacy.SETTING_KEY})
 
 
 # The handover wording is the 8th Description section now (owner-only, edited through
@@ -478,6 +482,10 @@ async def update_settings(
         raise HTTPException(status_code=400, detail="Razorpay connection details are set by Connect with Razorpay only.")
     if any(_operator_only(k) for k in payload.updates):
         raise HTTPException(status_code=403, detail="SMS settings are managed by Anril")
+    if any(k in _OWN_ROUTE_ONLY_KEYS for k in payload.updates):
+        # "Only I can see cost price and profit": owner only, saved by PUT /my-business/target alone, so
+        # settings.manage staff can't switch it off (or delete it) here. Blocked for the owner too.
+        raise HTTPException(status_code=403, detail="Only the owner can change this, in Settings > Target & profit.")
     if "ai_reply_model" in payload.updates:
         from app.services.ai_reply import REPLY_MODELS
         if payload.updates["ai_reply_model"] not in REPLY_MODELS:

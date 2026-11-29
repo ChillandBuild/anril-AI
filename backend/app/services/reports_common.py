@@ -4,8 +4,9 @@ Days are IST calendar days, `to` inclusive. A report is {"period": {...}, "befor
 "in_short": "<one plain sentence>"}. The sentence is built here from the numbers, never by an AI.
 
 Money: any rupee figure (keys ending _paise, plus money_back) needs the owner or deals.view.
-Profit, expenses, GST paid and supplier dues also need purchases.view. A person without the
-permission gets the key left OUT (not zero) and "money_hidden": true.
+Profit, expenses, GST paid and supplier dues also need purchases.view, and only the owner sees them
+while "Only I can see cost price and profit" is on (services/cost_privacy.py). A person without the
+permission gets the key left OUT (not zero) and "money_hidden": true (or "profit_hidden": true).
 """
 import logging
 import re
@@ -15,6 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 from fastapi import HTTPException
 
 from app.dependencies.tenant import _has_permission
+from app.services.cost_privacy import costs_locked
 from app.services.sales_target import indian_rupees
 
 logger = logging.getLogger(__name__)
@@ -120,7 +122,8 @@ class Flags:
 
 def flags_for(ctx: dict) -> Flags:
     money = _has_permission(ctx, "deals.view")
-    return Flags(sees_money=money, sees_profit=money and _has_permission(ctx, "purchases.view"))
+    return Flags(sees_money=money,
+                 sees_profit=money and _has_permission(ctx, "purchases.view") and not costs_locked(ctx))
 
 
 def strip_money(obj, flags: Flags):

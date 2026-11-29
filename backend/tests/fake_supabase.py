@@ -404,6 +404,11 @@ class _Query:
                 elif op == "ilike":
                     if actual is not None and _like_regex(value).match(str(actual)):
                         return True
+                elif op == "like":  # case-sensitive; % is any run of characters
+                    import re
+                    if actual is not None and re.fullmatch(
+                            "".join(".*" if ch == "%" else re.escape(ch) for ch in value), str(actual), re.S):
+                        return True
                 elif op == "is":
                     if value == "null" and actual is None:
                         return True

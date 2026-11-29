@@ -26,6 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 from app.dependencies.tenant import _has_permission
+from app.services.cost_privacy import costs_locked
 
 logger = logging.getLogger(__name__)
 
@@ -203,7 +204,9 @@ def _gates(db, ctx: dict, tenant_id: str) -> dict:
     if _has_permission(ctx, "bookings.view"):
         # the client uses bookings once it has set up a service people can book
         checks["bookings"] = lambda: _count_one(db, "booking_services", tenant_id, active=True)
-    if _has_permission(ctx, "purchases.view"):
+    # "Only I can see cost price and profit" (read fresh, only for someone who could see them at all)
+    sees_costs = _has_permission(ctx, "purchases.view") and not costs_locked(ctx, db)
+    if sees_costs:
         # the shop has written down at least one expense (a missing table reads as "no")
         checks["expenses"] = lambda: _count_one(db, "cash_expenses", tenant_id)
     if _has_permission(ctx, "leads.view"):
@@ -229,8 +232,8 @@ def _gates(db, ctx: dict, tenant_id: str) -> dict:
             gates["callbacks_today"] = True
 
     gates["bookings_today"] = bool(found.get("bookings"))
-    # Profit: the Reports > Money rule (see orders AND see purchases), and the shop has sold something.
-    gates["profit_month"] = has_deals and _has_permission(ctx, "purchases.view")
+    # Profit: the Reports > Money rule (see orders AND see purchases, and the cost switch), and the shop has sold something.
+    gates["profit_month"] = has_deals and sees_costs
     gates["expenses_today"] = bool(found.get("expenses"))
     gates["feedback_week"] = bool(found.get("feedback"))
 

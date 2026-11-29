@@ -12,6 +12,8 @@ import { ItemThumb } from "./ItemThumb";
 import { MetaCatalogueBar } from "./MetaCatalogueBar";
 import { formatPaise, isLow, stockValuePaise } from "./money";
 import { costsHidden } from "@/lib/billBrand";
+import { COSTS_HIDDEN_NOTE } from "@/lib/costPrivacy";
+import { useAuthRole } from "../contexts/AuthRoleContext";
 import { MobileRecordCard, MobileRecordHeader } from "@/components/MobileRecord";
 
 type Filter = "all" | "out" | "low" | "waiting" | "not_selling" | "draft";
@@ -124,6 +126,8 @@ export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolb
   const missingIndex = useMemo(() => items.filter((i) => i.status === "ready" && !i.embedding).length, [items]);
 
   // The API leaves cost prices out for people without Orders access: no stock value then.
+  // costsOwnerOnly: the owner's "Only I can see cost price and profit" switch is why, so say that instead.
+  const { costsOwnerOnly } = useAuthRole();
   const costsAreHidden = useMemo(() => items.length > 0 && items.every((i) => costsHidden(i as { costs_hidden?: boolean })), [items]);
 
   const stats = useMemo(() => {
@@ -237,7 +241,7 @@ export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolb
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         {costsAreHidden ? (
-          <StatCard icon="📦" label="Stock value" value="Not shown" sub={`${stats.pieces} pieces · cost prices are for people who can see Orders`} />
+          <StatCard icon="📦" label="Stock value" value="Not shown" sub={`${stats.pieces} pieces · ${costsOwnerOnly ? COSTS_HIDDEN_NOTE : "cost prices are for people who can see Orders"}`} />
         ) : (
           <StatCard icon="📦" label="Stock value" value={formatPaise(stats.value)}
             sub={`at cost price · ${stats.pieces} pieces${stats.noCost ? ` · ${stats.noCost} without cost` : ""}`} />

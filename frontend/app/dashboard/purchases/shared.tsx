@@ -5,14 +5,29 @@ import { Plus } from "lucide-react";
 import type { PurchaseOptionItem, PurchaseOrderStatus } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Select } from "@/components/ui/Select";
+import { COSTS_HIDDEN_NOTE, amountOrDash } from "@/lib/costPrivacy";
 
 /* Shared bits of Purchases & suppliers (backend services/purchases.py). */
 
 export const GST_RATES = [0, 0.25, 3, 5, 12, 18, 28, 40];
 
-export function rupees(paise: number | null | undefined): string {
-  const value = (paise ?? 0) / 100;
+function formatPaise(paise: number): string {
+  const value = paise / 100;
   return `₹${value.toLocaleString("en-IN", { maximumFractionDigits: value % 1 ? 2 : 0 })}`;
+}
+
+/** null reads as ₹0 (as before); a key the API left out ("Only I can see cost price and profit") reads "—". */
+export function rupees(paise: number | null | undefined): string {
+  return amountOrDash(paise === null ? 0 : paise, formatPaise);
+}
+
+/** The calm line shown where amounts are blank because the owner keeps costs to themselves. */
+export function CostsHiddenNote({ className, children }: { className?: string; children?: React.ReactNode }) {
+  return (
+    <p className={cn("rounded-card border border-border bg-surface-low px-4 py-2.5 text-sm text-ink-muted", className)}>
+      <span aria-hidden>🔒 </span>{COSTS_HIDDEN_NOTE}{children ? <> {children}</> : null}
+    </p>
+  );
 }
 
 /** "480" or "480.50" typed in rupees -> paise (NaN when it isn't a number). */
@@ -118,6 +133,13 @@ export function lastCost(item: PurchaseOptionItem | undefined, variantId: string
   if (!item) return 0;
   const v = variantId ? item.variants.find((x) => x.id === variantId) : null;
   return v?.cost_price_paise ?? item.cost_price_paise ?? 0;
+}
+
+/** The "Cost each" box to start with. While costs are hidden the box starts empty, so the person
+ * types the cost from the supplier's bill instead of saving ₹0 over the real cost price. */
+export function lastCostText(item: PurchaseOptionItem | undefined, variantId: string | null, hidden: boolean): string {
+  const paise = lastCost(item, variantId);
+  return hidden && !paise ? "" : String(paise / 100);
 }
 
 /** Open a wa.me link in a new tab (the team sends it from their own phone). */

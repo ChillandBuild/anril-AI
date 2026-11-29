@@ -155,7 +155,10 @@ def bill_url(db, tenant_id: str, expense_id: str) -> str:
 # ── repeats (rent, salary…) ──────────────────────────────────────────────────
 
 
-def save_repeat(db, tenant_id: str, data: dict, user_id: str | None, repeat_id: str | None = None) -> dict:
+def save_repeat(db, tenant_id: str, data: dict, user_id: str | None, repeat_id: str | None = None,
+                keep_amount: bool = False) -> dict:
+    """keep_amount (P119: a non-owner while "Only I can see cost price and profit" is on, who never sees the
+    amount): editing a repeat, e.g. "Stop repeating", keeps the saved amount and needs none in `data`."""
     category = data.get("category") if data.get("category") in CATEGORIES else "other"
     try:
         day = int(data.get("day_of_month"))
@@ -164,9 +167,10 @@ def save_repeat(db, tenant_id: str, data: dict, user_id: str | None, repeat_id: 
     if not 1 <= day <= 31:
         raise ExpenseError("Pick the day of the month.")
     fields = {"category": category, "label": " ".join(str(data.get("label") or "").split())[:80] or CATEGORIES[category],
-              "amount_paise": _amount(data.get("amount_paise")),
               "method": data.get("method") if data.get("method") in METHODS else "bank", "day_of_month": day,
               "active": data.get("active", True) is not False}
+    if not (repeat_id and keep_amount):
+        fields["amount_paise"] = _amount(data.get("amount_paise"))
     if repeat_id:
         if not _UUID.fullmatch(str(repeat_id)):
             raise ExpenseError("That repeat isn't there any more.")

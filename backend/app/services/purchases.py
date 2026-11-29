@@ -293,10 +293,13 @@ def _rate(value) -> float:
 # ── stock in ──────────────────────────────────────────────────────────────────
 
 
-def stock_in(db, tenant_id: str, data: dict, user_id: str | None) -> dict:
+def stock_in(db, tenant_id: str, data: dict, user_id: str | None, keep_catalog_cost: bool = False) -> dict:
     """Save what came: good pieces go into stock at the place (and damaged ones kept to sell at a
     discount); the cost price becomes this bill's; a PO's lines count what came; the payment is
-    recorded. Returns the stock-in with what happened."""
+    recorded. Returns the stock-in with what happened.
+    keep_catalog_cost (P119: a non-owner while "Only I can see cost price and profit" is on): the bill
+    lines and batches keep the typed cost, but the Catalogue item's and size's cost price are not
+    changed, like the Catalogue edit form ignores a cost from that person."""
     from app.services.deals import adjust_stock, adjust_variant_stock
 
     request_id = str(data.get("request_id") or "") or None
@@ -396,16 +399,18 @@ def stock_in(db, tenant_id: str, data: dict, user_id: str | None) -> dict:
             if li["variant"]:
                 adjust_variant_stock(tenant_id, li["variant"]["id"], into_stock, "restock", note=note,
                                      created_by=user_id, place_id=place_id, new_batch=new_batch, db=db)
-                db.table("catalog_item_variants").update({"cost_price_paise": li["cost"]}) \
-                    .eq("id", li["variant"]["id"]).eq("tenant_id", tenant_id).execute()
+                if not keep_catalog_cost:
+                    db.table("catalog_item_variants").update({"cost_price_paise": li["cost"]}) \
+                        .eq("id", li["variant"]["id"]).eq("tenant_id", tenant_id).execute()
             else:
                 if li["item"].get("stock_quantity") is None:  # starts being tracked
                     db.table("catalog_items").update({"stock_quantity": 0}).eq("id", li["item"]["id"]) \
                         .eq("tenant_id", tenant_id).is_("stock_quantity", "null").execute()
                 adjust_stock(tenant_id, li["item"]["id"], into_stock, "restock", note=note, created_by=user_id,
                              place_id=place_id, new_batch=new_batch, db=db)
-            db.table("catalog_items").update({"cost_price_paise": li["cost"]}).eq("id", li["item"]["id"]) \
-                .eq("tenant_id", tenant_id).execute()
+            if not keep_catalog_cost:
+                db.table("catalog_items").update({"cost_price_paise": li["cost"]}).eq("id", li["item"]["id"]) \
+                    .eq("tenant_id", tenant_id).execute()
             pieces += into_stock
         if li["po_line"] and li["good"]:
             db.rpc("add_po_line_received", {"p_tenant_id": tenant_id, "p_line_id": li["po_line"]["id"],

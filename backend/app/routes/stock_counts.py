@@ -5,7 +5,8 @@ import asyncio
 from fastapi import APIRouter, Body, Depends, HTTPException
 
 from app.db.supabase import get_supabase
-from app.dependencies.tenant import _has_permission, get_tenant_and_role, get_tenant_id, require_any_permission, require_permission
+from app.dependencies.tenant import get_tenant_and_role, get_tenant_id, require_any_permission, require_permission
+from app.routes.catalog import sees_costs
 from app.services import stock_counts as sc
 from app.services.actor import actor_name
 from app.services.audit_log import record_audit_event
@@ -26,14 +27,15 @@ async def _run(fn, *args, **kwargs):
                                                                     "deals.manage"))])
 async def counts(tenant_id: str = Depends(get_tenant_id), ctx: dict = Depends(get_tenant_and_role)):
     view = await _run(sc.view, get_supabase(), tenant_id)
-    return view if _has_permission(ctx, "deals.view") else without_money(view)
+    # deals.view, and only the owner while "Only I can see cost price and profit" is on (catalog.sees_costs)
+    return view if await asyncio.to_thread(sees_costs, ctx) else without_money(view)
 
 
 _COUNT_MONEY = {"value_paise", "loss_paise", "gain_paise"}
 
 
 def without_money(view: dict) -> dict:
-    """A stock count for someone who can't see money (no deals.view): pieces only, never "₹ at cost"
+    """A stock count for someone who can't see costs (no deals.view, or the cost switch): pieces only, never "₹ at cost"
     (value / pieces would give the cost price away)."""
     def strip(row: dict) -> dict:
         return {k: v for k, v in row.items() if k not in _COUNT_MONEY}

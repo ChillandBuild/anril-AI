@@ -131,7 +131,8 @@ class TestAuditLogFilters(unittest.TestCase):
         self.assertNotIn("order.", scope)
         self.assertNotIn("claude", scope)
         self.assertIn("auth.login", scope)
-        self.assertEqual(resp.json()["types"], ["team", "roles", "login"])
+        self.assertNotIn("day.closed", scope)
+        self.assertEqual(resp.json()["types"], ["team", "roles", "login", "downloads", "stock"])
 
     def test_staff_asking_for_money_type_gets_nothing(self):
         ctx = {"tenant_id": T, "role": "staff", "user_id": "u1", "permissions": ["roles.view"]}
@@ -153,8 +154,9 @@ class TestAuditLogFilters(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(tbl.select.return_value.eq.return_value.or_.call_args.args[0], "action.eq.auth.login")
         chain.eq.assert_called_with("actor_user_id", UID)
-        chain.gte.assert_called_with("created_at", "2026-11-01")
-        chain.lte.assert_called_with("created_at", "2026-11-23T23:59:59.999Z")
+        # Indian-time days: 1 Nov 00:00 IST is 31 Oct 18:30 UTC; 23 Nov ends 18:29:59.999 UTC
+        chain.gte.assert_called_with("created_at", "2026-10-31T18:30:00.000Z")
+        chain.lte.assert_called_with("created_at", "2026-11-23T18:29:59.999Z")
 
     def test_bad_input_is_refused_before_it_reaches_the_query(self):
         ctx = {"tenant_id": T, "role": "owner", "user_id": "o1", "permissions": []}

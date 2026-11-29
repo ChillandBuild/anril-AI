@@ -97,4 +97,4 @@ def modules_in_use(db, tenant_id: str) -> dict:
         return bool(safe(lambda: db.table(table).select("id").eq("tenant_id", tenant_id).limit(1).execute().data,
                          [], table))
     return {"orders": any_row("deals"), "calls": any_row("call_logs"), "ads": any_row("ad_campaigns"),
-            "bookings": any_row("bookings")}
+            "bookings": any_row("bookings"), "stock": any_row("catalog_items"), "reach": any_row("broadcast_recipients")}

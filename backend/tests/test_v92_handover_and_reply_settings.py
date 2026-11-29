@@ -299,11 +299,15 @@ def test_error_report_is_stored_cleaned_and_rate_limited(monkeypatch):
     monkeypatch.setattr(client_errors, "_limiter", _SlidingWindow(5, 3600))
     client = _client(client_errors.router, db, monkeypatch, client_errors, role="agent")
     res = client.post("/x", json={"digest": "d1g3st", "path": "/dashboard/leads/9876543210?name=Asha"})
-    assert res.status_code == 200 and res.json() == {"ok": True}
+    assert res.status_code == 200 and res.json() == {"ok": True, "stored": True}
     row = db.rows("client_error_reports")[0]
     assert row == {**row, "tenant_id": T, "digest": "d1g3st", "path": "/dashboard/leads/:id"}
+    bodies = []
     for _ in range(10):
-        assert client.post("/x", json={"digest": "again", "path": "/dashboard"}).status_code == 200
+        res = client.post("/x", json={"digest": "again", "path": "/dashboard"})
+        assert res.status_code == 200
+        bodies.append(res.json())
+    assert bodies[0]["stored"] is True and bodies[-1] == {"ok": True, "stored": False}  # rate-limited: stored false
     assert len(db.rows("client_error_reports")) == 5  # past 5 an hour the report is dropped, the page is unaffected
 
 
@@ -314,7 +318,7 @@ def test_error_report_survives_a_missing_table(monkeypatch):
     monkeypatch.setattr(client_errors, "_limiter", _SlidingWindow(5, 3600))
     client = _client(client_errors.router, FakeSupabase(), monkeypatch)
     monkeypatch.setattr(client_errors, "get_supabase", lambda: NoTable())
-    assert client.post("/x", json={"digest": "x", "path": "/a"}).json() == {"ok": True}
+    assert client.post("/x", json={"digest": "x", "path": "/a"}).json() == {"ok": True, "stored": False}
 
 
 def test_error_report_log_line_cannot_be_split_by_a_newline(monkeypatch, caplog):

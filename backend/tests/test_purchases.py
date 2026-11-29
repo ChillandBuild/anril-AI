@@ -87,6 +87,17 @@ class TestStockIn:
         assert db.rows("catalog_items")[0]["cost_price_paise"] == 48000
         assert [v for v in db.rows("catalog_item_variants") if v["id"] == KURTI_M][0]["cost_price_paise"] == 38000
 
+    def test_keep_catalog_cost_saves_the_bill_cost_but_leaves_the_catalogue_cost(self, db):
+        """P119: a non-owner while "Only I can see cost price and profit" is on (they may type 0)."""
+        out = p.stock_in(db, T, {"lines": [
+            {"catalog_item_id": SAREE, "qty_good": 2, "unit_cost_paise": 0, "gst_rate": 0},
+            {"catalog_item_id": KURTI, "variant_id": KURTI_M, "qty_good": 1, "unit_cost_paise": 38000, "gst_rate": 0},
+        ]}, None, keep_catalog_cost=True)
+        assert out["pieces_in"] == 3
+        assert db.rows("catalog_items")[0]["cost_price_paise"] == 45000
+        assert [v for v in db.rows("catalog_item_variants") if v["id"] == KURTI_M][0].get("cost_price_paise") is None
+        assert sorted(li["unit_cost_paise"] for li in db.rows("stock_in_lines")) == [0, 38000]
+
     def test_damaged_kept_to_sell_at_a_discount_are_paid_for_and_go_in(self, db):
         out = p.stock_in(db, T, {"lines": [{"catalog_item_id": SAREE, "qty_good": 2, "qty_damaged": 1,
                                             "damaged_action": "discount", "unit_cost_paise": 100, "gst_rate": 0}]}, None)

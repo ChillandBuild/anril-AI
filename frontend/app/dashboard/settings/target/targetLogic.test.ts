@@ -6,6 +6,7 @@ import {
   draftFromSaved,
   editableMonths,
   effectiveTarget,
+  missingCostLabel,
   monthLabel,
   paiseToText,
   percentOf,
@@ -115,5 +116,19 @@ describe("lines", () => {
   it("cost coverage", () => {
     expect(costCoverageLine({ with_cost: 1, total: 7 })).toBe("Items with a cost price: 1 of 7");
     expect(costCoverageLine(null)).toBeNull();
+  });
+});
+
+describe("missingCostLabel", () => {
+  it("names how many items still need a cost price", () => {
+    expect(missingCostLabel({ with_cost: 3, total: 7 })).toBe("Add 4 missing in Catalogue");
+    expect(missingCostLabel({ with_cost: 0, total: 1 })).toBe("Add 1 missing in Catalogue");
+  });
+
+  it("is null when nothing is missing or it can't be counted", () => {
+    expect(missingCostLabel({ with_cost: 7, total: 7 })).toBeNull();
+    expect(missingCostLabel({ with_cost: 0, total: 0 })).toBeNull();
+    expect(missingCostLabel(null)).toBeNull();
+    expect(missingCostLabel(undefined)).toBeNull();
   });
 });

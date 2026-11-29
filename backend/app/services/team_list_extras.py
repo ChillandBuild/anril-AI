@@ -62,6 +62,55 @@ def role_summary(role_slug: str | None, permissions: list[str] | None) -> str:
     return "Can " + ", ".join(said[:-1]) + " and " + said[-1]
 
 
+# P112: the read-only "what each role can do" grid. Show only: nothing here grants or changes a permission.
+# Rows are the things an owner worries about handing out; each is backed by a real permission key.
+# "See money" is deals.view: whoever holds it sees amounts on Deals and Home (the default telecaller does).
+GRID_ROWS = [
+    {"key": "money", "label": "See money", "perms": ["deals.view"]},
+    {"key": "reports", "label": "See reports", "perms": ["analytics.view"]},
+    {"key": "refund", "label": "Refund / cancel", "perms": ["deals.refund"]},
+    {"key": "price", "label": "Change price", "perms": ["catalog.manage"]},
+    {"key": "download", "label": "Download customers", "perms": ["leads.download"]},
+    {"key": "ai", "label": "Change AI agent", "perms": ["companions.manage"]},
+]
+
+# "Works in": the areas a person's role touches, in the order shown. Any one key is enough.
+_WORKS_IN = [
+    ("Chats", ["conversations.view", "conversations.reply"]),
+    ("Leads", ["leads.view"]),
+    ("Calls", ["telecalling.dialer.view", "telecalling.dialer"]),
+    ("New bill", ["deals.manage"]),
+    ("Stock", ["purchases.view"]),
+    ("Reports", ["analytics.view"]),
+]
+
+
+def _is_owner(role: dict | None) -> bool:
+    role = role or {}
+    return role.get("slug") == "owner"  # by slug only: a custom role that happens to be named "Owner" is not the owner
+
+
+def _holds(role: dict | None, key: str) -> bool:
+    perms = set((role or {}).get("permissions") or [])
+    if _has(perms, key):
+        return True
+    return key == "conversations.view" and "conversations.reply" in perms
+
+
+def role_grid(role: dict | None) -> dict[str, bool]:
+    """{row key: can this role do it}. The owner can do everything."""
+    if _is_owner(role):
+        return {r["key"]: True for r in GRID_ROWS}
+    return {r["key"]: all(_holds(role, p) for p in r["perms"]) for r in GRID_ROWS}
+
+
+def works_in(role: dict | None) -> list[str]:
+    """Plain area names this role works in. The owner works in everything."""
+    if _is_owner(role):
+        return ["All"]
+    return [name for name, keys in _WORKS_IN if any(_holds(role, k) for k in keys)]
+
+
 def month_so_far(today: date) -> Period:
     return Period(today.replace(day=1), today)
 

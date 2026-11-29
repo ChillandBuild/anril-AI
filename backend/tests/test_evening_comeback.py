@@ -72,10 +72,12 @@ def test_build_summary_counts_only_today_and_this_business():
 
 def test_off_by_default_and_waiting_note():
     db = _base()
-    s = ev.get_settings(db, T)
+    with _waba():
+        s = ev.get_settings(db, T)
     assert s["on"] is False and s["waiting_for_approval"] is True and s["note"] == "Waiting for WhatsApp to approve"
     _tpl(db, ev.TEMPLATE_NAME)
-    s = ev.get_settings(db, T)
+    with _waba():
+        s = ev.get_settings(db, T)
     assert s["waiting_for_approval"] is False and s["note"] is None
     assert ev.save_on(db, T, True)["on"] is True
 

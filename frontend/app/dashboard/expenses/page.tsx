@@ -11,6 +11,7 @@ import { Select } from "@/components/ui/Select";
 import { MobileRecordCard, MobileRecordHeader } from "@/components/MobileRecord";
 import { Pagination, usePagedList } from "@/components/ui/Pagination";
 import { useAuthRole } from "../contexts/AuthRoleContext";
+import { COSTS_HIDDEN_NOTE, OWNER_ONLY_TEXT, costsWereHidden, downloadErrorText, isAmount } from "@/lib/costPrivacy";
 
 /* Expenses (backend services/expenses.py, migration 313): what the business spends, so profit is real.
  * Rent and salary repeat by themselves; purchases, Meta ads, the Anril plan and stock loss are added by themselves. */
@@ -30,7 +31,9 @@ const METHODS: { value: ExpenseMethod; label: string }[] = [
   { value: "cash", label: "Cash" }, { value: "upi", label: "UPI" }, { value: "bank", label: "Bank" }, { value: "card", label: "Card" },
 ];
 
-function rupees(paise: number) {
+/** "—" when the amount was left out ("Only I can see cost price and profit"), never ₹NaN. */
+function rupees(paise: number | null | undefined) {
+  if (!isAmount(paise)) return "—";
   return `${paise < 0 ? "−" : ""}₹${Math.round(Math.abs(paise) / 100).toLocaleString("en-IN")}`;
 }
 function toPaise(text: string) {
@@ -46,7 +49,7 @@ function thisMonth() {
 }
 
 export default function ExpensesPage() {
-  const { role, permissions } = useAuthRole();
+  const { role, permissions, costsOwnerOnly } = useAuthRole();
   const canView = role === "owner" || permissions.includes("purchases.view") || permissions.includes("purchases.manage");
   const canAdd = role === "owner" || permissions.includes("purchases.manage") || permissions.includes("deals.manage");
   const canManage = role === "owner" || permissions.includes("purchases.manage");
@@ -59,7 +62,10 @@ export default function ExpensesPage() {
     setDownloading(true);
     try {
       const res = await fetch(`${API_URL}${api.expenses.excelPath(month)}`, { headers: await getAuthHeaders() });
-      if (!res.ok) throw new Error("Couldn't make the file. Try again.");
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        throw new Error(downloadErrorText(res.status, body?.detail, "Couldn't make the file. Try again."));
+      }
       const url = URL.createObjectURL(await res.blob());
       const link = document.createElement("a");
       link.href = url;
@@ -104,12 +110,19 @@ export default function ExpensesPage() {
           </div>
           <div className="min-w-0 space-y-3">
             <Profit data={data} />
+            {costsWereHidden(data) && (
+              <p className="rounded-card border border-border bg-surface-low px-4 py-2.5 text-sm text-ink-muted">
+                <span aria-hidden>🔒 </span>{COSTS_HIDDEN_NOTE} You can still add what you spend; you see the amount while you type it.
+              </p>
+            )}
             <p className="rounded-card border border-primary/20 bg-primary-50/60 px-4 py-3 text-sm leading-relaxed text-ink">
               Purchases are not counted twice: stock you bought becomes &ldquo;cost of items sold&rdquo; when it sells (at its cost price).
             </p>
-            <button type="button" onClick={download} disabled={downloading}
-              className="flex h-11 w-full items-center justify-center gap-2 rounded-card border border-border bg-white text-sm font-bold text-ink shadow-sm hover:bg-surface-low disabled:opacity-60">
-              {downloading ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />} Send month to accountant (Excel)
+            <button type="button" onClick={download} disabled={downloading || costsOwnerOnly}
+              title={costsOwnerOnly ? OWNER_ONLY_TEXT : undefined}
+              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-card border border-border bg-white px-3 text-center text-sm font-bold text-ink shadow-sm enabled:hover:bg-surface-low disabled:opacity-60">
+              {downloading ? <Loader2 size={15} className="shrink-0 animate-spin" /> : <Download size={15} className="shrink-0" />}
+              <span className="min-w-0">{costsOwnerOnly ? `Month for the accountant · ${OWNER_ONLY_TEXT}` : "Send month to accountant (Excel)"}</span>
             </button>
           </div>
         </div>
@@ -139,7 +152,8 @@ function QuickAdd({ onAdded }: { onAdded: () => void }) {
           toast.error(`Saved, but the bill photo didn't upload: ${err instanceof Error ? err.message : "try again"}`);
         }
       }
-      toast.success(`${rupees(row.amount_paise)} ${row.category_label ?? ""} saved.`);
+      // The answer leaves the amount out while costs are owner-only, so say what was typed.
+      toast.success(`${rupees(isAmount(row.amount_paise) ? row.amount_paise : toPaise(amount))} ${row.category_label ?? ""} saved.`);
       setAmount(""); setLabel(""); setBill(null);
       if (file.current) file.current.value = "";
       onAdded();
@@ -331,7 +345,9 @@ function ExpenseTable({ data, canAdd, onChanged, onEditRepeat }: {
 
 function Profit({ data }: { data: ExpensesMonth }) {
   const p = data.profit;
-  const row = (label: string, paise: number, tone?: string) => (
+  // Left out while "Only I can see cost price and profit" is on: the box is not shown at all.
+  if (!p || !isAmount(p.profit_paise)) return null;
+  const row = (label: string, paise: number | undefined, tone?: string) => (
     <div className="flex justify-between text-sm"><span className={cn("text-ink", tone)}>{label}</span><span className={cn("font-semibold tabular-nums text-ink", tone)}>{rupees(paise)}</span></div>
   );
   return (
@@ -409,7 +425,9 @@ function RepeatDialog({ value, onClose, onSaved }: { value: Partial<ExpenseRepea
           <p className="text-xs text-ink-muted">Added by itself on that day every month (the last day in shorter months). You can delete or change a month&apos;s entry.</p>
         </div>
         <div className="flex items-center justify-between gap-2 border-t border-border px-5 py-3">
-          {value.id ? <button type="button" onClick={() => save(false)} disabled={busy} className="text-sm font-semibold text-danger">Stop repeating</button> : <span />}
+          {value.id && !isAmount(value.amount_paise)
+            ? <p className="text-sm text-ink-muted">Ask the owner to stop this.</p>
+            : value.id ? <button type="button" onClick={() => save(false)} disabled={busy} className="text-sm font-semibold text-danger">Stop repeating</button> : <span />}
           <div className="flex gap-2">
             <button type="button" onClick={onClose} className="h-10 rounded-xl border border-border px-4 text-sm font-semibold text-ink">Cancel</button>
             <button type="button" onClick={() => save(true)} disabled={busy || toPaise(amount) <= 0 || !(Number(day) >= 1 && Number(day) <= 31)}
