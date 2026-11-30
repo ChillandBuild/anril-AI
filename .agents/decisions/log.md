@@ -405,11 +405,7 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **349** | companion reply quality |
 | **350** | message template text |
 | **351** | companion app data log |
-<<<<<<< HEAD
 | **352** | follow-up stops and template remind (applied live under the name 351_…) |
-=======
-| **352** | follow-up stops and template remind (applied live under the name 351) |
->>>>>>> adafc72819ccdf8cf86523ff8a744b2829526c60
 | **353** | chat-media bucket (voice note copies) |
 | **354** | companion chips (shown pairs 30 days + starter sets); applied live 2026-11-30 |
 
@@ -2572,14 +2568,6 @@ Moved by the second-brain audit so the active backlog lists only open work. Text
 - **How**: the webhook already downloads each voice note to transcribe it; `services/voice_note_store.save` keeps those bytes in the private `chat-media` bucket at `voice/<tenant_id>/<media id>` (server-only, no member policies). Play (`routes/media.voice_note_audio`) reads the copy first and falls back to Meta. Message rows are unchanged.
 - **Not covered**: notes received before this deploy (already gone after a week); images/documents still Meta-only; copies are not deleted with the lead yet (backlog).
 
-<<<<<<< HEAD
-## 2026-11-30 — Lead Reply Follow-up: separate follow-ups with step ladders (migrations 355, 356)
-- **What**: Lead Reply Follow-up (the old `inbound` reengagement step) is now named follow-ups, newest first, each with its own lead types / sources / group / skip-if-Booked-or-Lost and 1-5 steps. Step 1 waits from the lead's last message, each next step from the one before; when the lead writes again the ladder starts over. A step is AI-written, the business's own text, or an approved template (24 h or more in: template only). Sends any day; only quiet hours (on/off, IST, shared) hold it; a daily limit per lead across these follow-ups. History per follow-up, 25 a page. Design + API contract: `docs/superpowers/specs/2026-11-30-lead-reply-followups-design.md`; mockup approved by Keerthi from a clickable canvas.
-- **Why**: Keerthi: Lead Reply Follow-up and "Within 24 hours (any text)" did almost the same thing; the 24-hour section's flow (AI message, ladder, quiet hours, daily limit) moves into Lead Reply, and a business can run different ladders per source (e.g. Instant forms 2 messages 2 h apart, Meta Ads 3 reminders 1 h apart). **"Within 24 hours (any text)" (silence nudge) is deliberately untouched** (Keerthi, explicit).
-- **Rules kept from the old engine** (Keerthi: "the previous rules stay, only the flow changes"): blockers and AI-replies-off write no row and retry; text past 24 h uses the backup template or writes `skipped_window`; templates only from a healthy number (SenderPicker), unapproved = wait; a 24 h+ step never goes to a bought lead and at most one 24 h+ step a lead per IST day. **Dropped**: the 10 AM-8 PM Mon-Sat window. **Added from the 24-hour section**: daily limit; hold while the team has taken over or an intake is open.
-- **Data**: 355 `lead_reply_followups` (steps jsonb) + `lead_reply_followup_sends` (History; unique per follow-up/lead/cycle/step), copied the one live `inbound` step (kelirsm). Applied live 2026-11-30. **356 deletes `inbound` steps and drops it from the type check: apply only after the new backend is live on Render** (the old backend still runs those rows).
-- **Auto-Reply**: new "Meta Ads" lead-source row (AI only), matched by the lead's ad (`ad_campaign_id`, platform not `google`), not `leads.source`; `ai_replies_allowed(..., from_meta_ad)`.
-=======
 ## 2026-11-30 — Every companion reply shows exactly 2 chips (migration 354)
 - **Why**: Prem's rule, no exceptions: every reply with a reply_format shows 2 follow-up chips (chip 1 this topic, chip 2 another), none repeating what the person asked or tapped in 7 days. Before, the design was "0 or 2": greetings, ask_back, hand-offs, failed calls, distress, questions_left 0 and dedup leftovers all ended with 0 (normal answers had chips in 36 of 50, eval 28 Nov).
 - **Options weighed** (a blind subagent's 4 plus 2 more): a hard-coded topic grid (prewritten, astrology-only in a generic engine: rejected), code-assigned slots worded by the model (still needs the grid), a second chip-writer call per reply (doubles calls on the one prepaid key, dies with it), a per-customer bank written in the background (empty on a first message), a question bank from the uploaded books (nothing for a business without files). **Picked by Prem: the ladder** (`chip_pair.py`): model ideas → this person's own past chips → the character's starter set → FLOOR lines, then `exactly_two` as the final count check. 0 extra model calls per reply.
@@ -2587,7 +2575,13 @@ Moved by the second-brain audit so the active backlog lists only open work. Text
 - **Migration 354** `354_companion_chips.sql` (undo in `undo/`): table `companion_chips` (shown rows per person, 30 days, nightly `companion-chips-prune` 03:25 IST; seed rows per character + language). **Applied live 2026-11-30** via Supabase MCP (Prem's go-ahead), before the backend that uses it is deployed; verified: RLS on, 0 policies, 3 indexes + pkey, 4 checks, 0 rows.
 - **API**: /chat and /widget/chat docstring now "always exactly 2"; a 503 (`busy`, `companion_not_configured`) with a reply_format carries `"chips"`. Gap: none on /chat/continue 503s.
 - **Measured** (eval_chips, seeds 29+30, final code): 50 of 50 replies with exactly 2 chips; repeats 7.0 per 100 chips (bar 5, was 7.1), all the known cross-script miss; ~$0.18 per 50-reply run. Notes: `subsystem-notes.md` § "Every reply with a reply_format shows exactly 2 chips".
->>>>>>> adafc72819ccdf8cf86523ff8a744b2829526c60
+
+## 2026-11-30 — Lead Reply Follow-up: separate follow-ups with step ladders (migrations 355, 356)
+- **What**: Lead Reply Follow-up (the old `inbound` reengagement step) is now named follow-ups, newest first, each with its own lead types / sources / group / skip-if-Booked-or-Lost and 1-5 steps. Step 1 waits from the lead's last message, each next step from the one before; when the lead writes again the ladder starts over. A step is AI-written, the business's own text, or an approved template (24 h or more in: template only). Sends any day; only quiet hours (on/off, IST, shared) hold it; a daily limit per lead across these follow-ups. History per follow-up, 25 a page. Design + API contract: `docs/superpowers/specs/2026-11-30-lead-reply-followups-design.md`; mockup approved by Keerthi from a clickable canvas.
+- **Why**: Keerthi: Lead Reply Follow-up and "Within 24 hours (any text)" did almost the same thing; the 24-hour section's flow (AI message, ladder, quiet hours, daily limit) moves into Lead Reply, and a business can run different ladders per source (e.g. Instant forms 2 messages 2 h apart, Meta Ads 3 reminders 1 h apart). **"Within 24 hours (any text)" (silence nudge) is deliberately untouched** (Keerthi, explicit).
+- **Rules kept from the old engine** (Keerthi: "the previous rules stay, only the flow changes"): blockers and AI-replies-off write no row and retry; text past 24 h uses the backup template or writes `skipped_window`; templates only from a healthy number (SenderPicker), unapproved = wait; a 24 h+ step never goes to a bought lead and at most one 24 h+ step a lead per IST day. **Dropped**: the 10 AM-8 PM Mon-Sat window. **Added from the 24-hour section**: daily limit; hold while the team has taken over or an intake is open.
+- **Data**: 355 `lead_reply_followups` (steps jsonb) + `lead_reply_followup_sends` (History; unique per follow-up/lead/cycle/step), copied the one live `inbound` step (kelirsm). Applied live 2026-11-30. **356 deletes `inbound` steps and drops it from the type check: apply only after the new backend is live on Render** (the old backend still runs those rows).
+- **Auto-Reply**: new "Meta Ads" lead-source row (AI only), matched by the lead's ad (`ad_campaign_id`, platform not `google`), not `leads.source`; `ai_replies_allowed(..., from_meta_ad)`.
 
 ## 2026-11-30 — AstroTamil 30 Nov polish list: verdict first, topic chips, 110-char bubbles, chart-guard cut, name once (`1956f623`)
 - **Why**: AstroTamil's re-test list (Manjari test chat, 30 Nov 3:13-3:27 PM), 5 items, all Anril-side.
