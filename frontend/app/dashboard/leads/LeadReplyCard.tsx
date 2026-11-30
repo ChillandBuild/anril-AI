@@ -17,7 +17,7 @@ import {
   type FollowUpDraft,
 } from "./leadReplyLogic";
 
-const HEADER_BTN = "h-[34px] rounded-lg px-3 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40";
+const HEADER_BTN = "h-7 rounded-lg px-2.5 text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-40";
 
 /** One follow-up. `fu` is null for a brand-new draft that has not been saved yet. */
 export default function LeadReplyCard({
@@ -129,9 +129,10 @@ export default function LeadReplyCard({
       )}
     >
       {/* On a phone the name keeps its own row and History / Edit / Remove wrap under it. */}
-      <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 px-4 py-2.5">
-        <div className="flex min-w-0 flex-[1_1_240px] items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 px-3.5 py-1.5">
+        <div className="flex min-w-0 flex-[1_1_240px] items-center gap-2.5">
           <SwitchPill
+            size="sm"
             on={draft.enabled}
             onChange={(next) => patch({ enabled: next })}
             disabled={!canManage}
@@ -141,10 +142,10 @@ export default function LeadReplyCard({
             type="button"
             aria-expanded={showBody}
             onClick={toggleOpen}
-            className="flex h-10 min-w-0 flex-1 items-center gap-2.5 text-left"
+            className="flex h-8 min-w-0 flex-1 items-center gap-2 text-left"
           >
-            <span className="truncate text-[15px] font-extrabold">{draft.name || "Untitled follow-up"}</span>
-            <ChevronDown size={16} aria-hidden className={cn("shrink-0 text-ink-muted transition-transform", showBody && "rotate-180")} />
+            <span className="truncate text-sm font-extrabold">{draft.name || "Untitled follow-up"}</span>
+            <ChevronDown size={14} aria-hidden className={cn("shrink-0 text-ink-muted transition-transform", showBody && "rotate-180")} />
           </button>
           {switchChanged && (
             <button

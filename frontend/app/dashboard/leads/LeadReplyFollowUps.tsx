@@ -196,14 +196,14 @@ export default function LeadReplyFollowUps({
       </div>
 
       <div className="flex items-center justify-between gap-2 px-0.5 pt-1">
-        <h2 className="text-[15px] font-extrabold">
+        <h2 className="text-sm font-extrabold">
           Follow-ups <span className="font-bold text-ink-muted">· {rows.length} · newest first</span>
         </h2>
         {canManage && (
           <button
             type="button"
             onClick={addDraft}
-            className="h-9 rounded-[10px] bg-primary px-3.5 text-[13px] font-bold text-white hover:bg-primary-900"
+            className="h-8 rounded-lg bg-primary px-3 text-xs font-bold text-white hover:bg-primary-900"
           >
             + New follow-up
           </button>
