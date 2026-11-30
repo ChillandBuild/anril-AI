@@ -419,8 +419,9 @@ def test_server_chat_without_reply_format_has_the_four_fields_null(env):
 def test_server_chat_with_reply_format_returns_bubbles(env):
     body = env.client.post(f"{PUB}/chat", headers=bearer(env.key), json={
         "companion_id": env.live["id"], "user_id": "48213", "message": "Vanakkam", "reply_format": FORMAT}).json()
-    assert (body["text"], body["bubbles"], body["chips"], body["button"], body["tag"]) == \
-        ("Vanakkam Karthik!", ["Vanakkam Karthik!"], [], None, "counted")
+    assert (body["text"], body["bubbles"], body["button"], body["tag"]) == \
+        ("Vanakkam Karthik!", ["Vanakkam Karthik!"], None, "counted")
+    assert len(body["chips"]) == 2   # the model wrote none: the fallback fills the pair (chip_pair.py)
 
 
 @pytest.mark.parametrize("bad", [
@@ -593,7 +594,8 @@ def test_playground_app_view_gets_the_reply_as_the_app_does(env):
     the button and the tag. Without it the Playground stays plain text."""
     url = f"{DASH}/{env.live['id']}/test-chat"
     body = env.client.post(url, json={"message": "Vanakkam", "reply_format": FORMAT}).json()
-    assert (body["bubbles"], body["chips"], body["button"], body["tag"]) == (["Vanakkam Karthik!"], [], None, "counted")
+    assert (body["bubbles"], body["button"], body["tag"]) == (["Vanakkam Karthik!"], None, "counted")
+    assert len(body["chips"]) == 2
     plain = env.client.post(url, json={"message": "Vanakkam"}).json()
     assert plain["bubbles"] is None and plain["tag"] is None
     assert env.client.post(url, json={"message": "Vanakkam", "reply_format": {"buttons": [

@@ -55,7 +55,7 @@ def test_generate_reply_path_never_passes_a_model():
 
 def test_public_companion_routes_never_pass_model_or_use_memory():
     calls = list(_calls(APP / "routes" / "companion_public.py", {"reply", "continue_reply"}))
-    assert len(calls) == 4
+    assert len(calls) == 3   # /chat and /widget/chat share _reply
     for node in calls:
         assert not _passes(node, "model") and not _passes(node, "use_memory"), node.lineno
 

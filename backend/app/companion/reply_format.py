@@ -11,12 +11,14 @@ Example, with buttons porutham / astrologer (handoff) / helpline. The model writ
     [chips: Kalyanam eppo nadakkum? | Velai eppadi irukkum?]
 read_format -> bubbles ["Karthik, unga 7th house la Guru irukku.", "Porutham paartha innum theliva sollalaam."],
 chips ["Kalyanam eppo nadakkum?", "Velai eppadi irukkum?"], button "porutham", tag "counted".
-finalize then applies the code-side rules (a failed call, a Strict hand-off, no chips when nothing is counted).
+finalize then applies the code-side rules (a failed call, a Strict hand-off). Every reply gets its 2 chips
+afterwards (chip_pair.py): the ideas here first, a fallback ladder when they run short.
 
 A when answer may carry a [window: ...] line (prompt.WINDOW_RULE): place_window puts it first, the engine calls it.
 
-Chips: the model writes up to CHIP_IDEAS ideas and the engine shows CHIPS of them, the first that repeat no
-question the person already asked (chip_repeats.py, by meaning). Those questions ride on ReplyFormat.asked
+Chips: the model writes up to CHIP_IDEAS ideas on every reply (a greeting, a question back and a hand-off too)
+and the engine shows exactly CHIPS (chip_pair.py): the first that repeats no question the person already asked
+(chip_repeats.py, by meaning), then the one on the most different subject. Those questions ride on ReplyFormat.asked
 (set by the engine, never by the request) and are NOT listed in the prompt: listed, flash-lite copied them
 back as chips (41% of 196 ideas repeated one, against 24% of 184 unlisted; chips eval, 28 Nov 2026).
 """
@@ -64,7 +66,7 @@ class ButtonSpec(BaseModel):
 class ReplyFormat(BaseModel):
     model_config = ConfigDict(extra="forbid")
     buttons: list[ButtonSpec] = Field(default_factory=list, max_length=MAX_BUTTONS)
-    questions_left: int | None = Field(None, ge=0)   # 0 = no chips (the person can't ask more); None = unknown
+    questions_left: int | None = Field(None, ge=0)   # the app's count; chips show at 0 too (Prem, 30 Nov 2026)
     _asked: list[str] = PrivateAttr(default_factory=list)   # set by the engine (with_asked), never by the request
 
     @model_validator(mode="after")
@@ -125,8 +127,9 @@ def format_block(fmt: ReplyFormat) -> str:
         "--- between bubbles. A small question gets 1 bubble. No headings, lists or bold.\n"
         f"4. Last line: [chips: question | question | question | question]: {CHIP_IDEAS} short follow-up "
         "questions they might tap next, as they would type them, in their own language and script, at most 6 "
-        "words each. First: deeper on this topic. Then linked new topics. Never one they already asked, in any "
-        "wording or script. [chips: none] when the tag is not counted, or they are distressed or frightened.\n"
+        "words each. First: deeper on this topic, or the next step. The others: each on a different subject. "
+        "Never one they already asked, in any wording or script. Always write them, whatever the tag: after a "
+        "greeting, a question back or a decline too. If they are distressed or frightened, make them gentle.\n"
         "Never show tags, button ids or chips inside a bubble."
     )
 
@@ -197,8 +200,8 @@ def _bubbles(text: str) -> list[str]:
 
 def _chips(text: str) -> list[str]:
     """The chip ideas: '[chips: Eppo? › | velai? | Velai? | none-too-long...]' -> ['Eppo?', 'velai?'], at most
-    CHIP_IDEAS, each once (case aside) and at most MAX_CHIP_CHARS. Which CHIPS of them show is the engine's
-    (chip_repeats.fresh); [chips: none] -> []."""
+    CHIP_IDEAS, each once (case aside) and at most MAX_CHIP_CHARS. Which CHIPS of them show is chip_pair's;
+    [chips: none] -> [] (then chip_pair fills the pair)."""
     for value in _values(_CHIPS, text):
         ideas: list[str] = []
         for part in value.split("|"):
@@ -233,13 +236,13 @@ def finalize(shaped: Shaped, fmt: ReplyFormat, *, small_talk: bool, handed_off: 
             failed = True
     if failed:
         return Shaped([fallback_text], [], None, "failed")
-    if handed_off:
+    if handed_off:   # the answer is swapped for the hand-off line; its chips still fit the question
         target = next((b.id for b in fmt.buttons if b.handoff), None)
-        return Shaped([fallback_text], [], target, target or "handoff")
+        return Shaped([fallback_text], shaped.chips, target, target or "handoff")
     tag = shaped.tag or ("greeting" if small_talk else "counted")
     if shaped.button and tag != "counted":
         tag = shaped.button   # "[tag: ask_back] [button: helpline]" is a helpline reply: the button names its kind
-    chips = shaped.chips if tag == "counted" and fmt.questions_left != 0 else []
+    chips = shaped.chips   # the ideas, whatever the tag: chip_pair makes them exactly 2
     button = shaped.button
     if own and button is None and tag == "counted":
         button = next((b.id for b in fmt.buttons if b.handoff), None)

@@ -1,0 +1,246 @@
+"""Every reply with a reply_format shows exactly 2 chips (Prem, 30 Nov 2026; chip_pair.py).
+
+One test per row of the old "0 or 2" table (each used to end with 0 chips except the first two), then the
+ladder's own rules. The fake embedding is a bag of words: texts sharing words are alike, others are not.
+"""
+import asyncio
+
+import pytest
+
+from app.companion import chip_pair, chip_repeats, engine, memory_embed, store
+from app.companion.kb.types import KbResult
+from app.companion.reply_format import ReplyFormat
+from tests.test_companion_engine import FMT, SHAPED, _strict, env  # noqa: F401
+
+TAMIL_JOB = "வேலை எப்போ கிடைக்கும்?"
+REAL_SCHEDULE_SEED = chip_pair._schedule_seed
+
+
+@pytest.fixture(autouse=True)
+def _no_starter_sets(monkeypatch):
+    """A starter set is a model call: tests that want one call chip_pair._seed themselves."""
+    asked_for = []
+    monkeypatch.setattr(chip_pair, "_schedule_seed", lambda tenant_id, companion, language: asked_for.append(language))
+    chip_pair._seeding.clear()
+    chip_repeats._CACHE.clear()   # vectors are cached per process: one test's must not leak into the next
+    chip_repeats._PENDING.clear()
+    return asked_for
+
+
+def ask(env, message, **kw):  # noqa: F811
+    """One reply, then the background chip save, in one event loop."""
+    async def go():
+        r = await engine.reply(env.jothidar["id"], "t1", "48213", message, **kw)
+        await asyncio.gather(*list(chip_pair._tasks))
+        return r
+    return asyncio.run(go())
+
+
+def model(tag: str, chips: str, body: str = "Guru 7th house la irukku.") -> str:
+    return f"[mood: calm] [used: 1] [tag: {tag}] [button: none]\n{body}\n[chips: {chips}]"
+
+
+# ---- one per row of the old table: every one ends with exactly 2 ------------------------------------------
+
+def test_row_normal_answer(env):  # noqa: F811
+    env.state["replies"] = [SHAPED]
+    assert ask(env, "Guru 7th house?", reply_format=FMT).chips == ["Eppo kalyanam?", "Velai eppadi?"]
+
+
+def test_row_button_reply(env):  # noqa: F811
+    env.state["replies"] = ["[mood: calm] [used: none] [tag: porutham] [button: porutham]\nRendu jathagam venum.\n"
+                            "[chips: Porutham eppadi paakanum? | Kalyanam eppo?]"]
+    r = ask(env, "Porutham paarunga", reply_format=FMT)
+    assert (r.tag, r.chips) == ("porutham", ["Porutham eppadi paakanum?", "Kalyanam eppo?"])
+
+
+@pytest.mark.parametrize("tag", ["greeting", "ask_back", "need_details", "off_topic"])
+def test_row_not_counted_replies_keep_the_models_chips(env, tag):  # noqa: F811
+    env.state["replies"] = [model(tag, "Velai eppo? | Kalyanam eppo nadakkum?")]
+    r = ask(env, "Vanakkam", reply_format=FMT)
+    assert (r.tag, r.chips) == (tag, ["Velai eppo?", "Kalyanam eppo nadakkum?"])
+
+
+def test_row_greeting_with_no_ideas_gets_the_floor_in_the_characters_language(env):  # noqa: F811
+    env.state["kb_result"] = KbResult(needs_docs=False)
+    env.state["replies"] = ["[mood: warm] [used: talk] Vanakkam! [chips: none]"]
+    r = ask(env, "hi", reply_format=FMT)
+    assert r.tag == "greeting" and len(r.chips) == 2 and set(r.chips) <= set(chip_pair.FLOOR["ta-en"])
+
+
+def test_row_strict_handoff_keeps_the_models_chips(env):  # noqa: F811
+    _strict(env, env.jothidar)
+    env.state["replies"] = ["[mood: calm] [used: none] [tag: counted] En karuthu idhu.\n"
+                            "[chips: Dasa eppadi irukku? | Veedu eppo vaangalam?]"]
+    r = ask(env, "Innum sollunga", reply_format=FMT)
+    assert (r.tag, r.chips) == ("astrologer", ["Dasa eppadi irukku?", "Veedu eppo vaangalam?"])
+
+
+def test_row_failed_call_on_the_very_first_message_gets_2_chips_in_his_script(env, _no_starter_sets):  # noqa: F811
+    """Karthik's first message, and the AI call fails: no ideas, no past chips, no starter set yet."""
+    env.state["replies"] = [RuntimeError("gemini 503")]
+    r = ask(env, TAMIL_JOB, reply_format=FMT)
+    assert r.tag == "failed" and r.message_id is None and env.db.rows("companion_messages") == []
+    assert len(r.chips) == 2 and set(r.chips) <= set(chip_pair.FLOOR["ta"])
+    assert _no_starter_sets == ["ta"]            # the Tamil starter set is asked for, for next time
+
+
+def test_row_failed_call_uses_the_starter_set_when_there_is_one(env):  # noqa: F811
+    for text in ("அரசு வேலை கிடைக்குமா?", "கல்யாணம் எப்போ நடக்கும்?", "Kalyanam eppo?"):
+        env.db.add("companion_chips", tenant_id="t1", companion_id=env.jothidar["id"], end_user_id=None,
+                   text=text, language="ta" if "?" in text and not text.startswith("K") else "ta-en", source="seed")
+    env.state["replies"] = [RuntimeError("gemini 503")]
+    r = ask(env, TAMIL_JOB, reply_format=FMT)
+    assert sorted(r.chips) == sorted(["அரசு வேலை கிடைக்குமா?", "கல்யாணம் எப்போ நடக்கும்?"])
+
+
+def test_row_failed_call_later_reuses_the_untapped_chip_never_the_tapped_one(env):  # noqa: F811
+    env.state["replies"] = [model("counted", "Love-a arranged-a? | Dasa eppadi?"), RuntimeError("gemini 503")]
+    assert ask(env, "Kalyanam eppo?", reply_format=FMT).chips == ["Love-a arranged-a?", "Dasa eppadi?"]
+    r = ask(env, "Dasa eppadi?", reply_format=FMT)      # he tapped chip 2; the call fails
+    assert r.tag == "failed" and len(r.chips) == 2
+    assert "Love-a arranged-a?" in r.chips and "Dasa eppadi?" not in r.chips
+
+
+def test_row_distressed_customer_still_gets_2(env):  # noqa: F811
+    env.state["replies"] = ["[mood: concerned] [used: none] [tag: counted]\nKavalai vendaam.\n[chips: none]"]
+    r = ask(env, "Romba bayama irukku", reply_format=FMT)
+    assert len(r.chips) == 2
+    prompt = env.state["llm"][0]["messages"][0]["content"]
+    assert "[chips: none] when" not in prompt and "make them gentle" in prompt
+
+
+def test_row_no_questions_left_still_gets_2(env):  # noqa: F811
+    env.state["replies"] = [SHAPED]
+    r = ask(env, "Guru 7th house?", reply_format=ReplyFormat(questions_left=0))
+    assert r.chips == ["Eppo kalyanam?", "Velai eppadi?"]
+
+
+def test_row_model_wrote_one_idea(env):  # noqa: F811
+    env.state["replies"] = [model("counted", "Velai eppo maarum")]
+    r = ask(env, "Guru 7th house?", reply_format=FMT)
+    assert r.chips[0] == "Velai eppo maarum" and len(r.chips) == 2
+
+
+def test_row_dedup_leaves_fewer_than_two(env):  # noqa: F811
+    env.state["replies"] = [model("counted", "eppo vaangalam sontha veedu | sontha veedu eppo vaangalam")]
+    r = ask(env, "Sontha veedu eppo vaangalam", reply_format=FMT)
+    assert len(r.chips) == 2 and not any("veedu" in c for c in r.chips)
+
+
+# ---- the ladder's rules ------------------------------------------------------------------------------------
+
+def test_chip_2_is_the_most_different_subject_not_the_second_idea(env):  # noqa: F811
+    env.state["replies"] = [model("counted", "Velai eppo maarum | Velai promotion eppo varum | Kalyanam eppo nadakkum")]
+    r = ask(env, "Velai eppo kidaikkum", reply_format=FMT)
+    assert r.chips == ["Velai eppo maarum", "Kalyanam eppo nadakkum"]
+
+
+def test_chip_2_also_keeps_away_from_older_questions(env, monkeypatch):  # noqa: F811
+    """Both later ideas are another topic than the question; the one near an older question loses."""
+    monkeypatch.setattr(engine, "_asked_since", lambda: "2025-12-31T00:00:00")
+    env.state["replies"] = [model("counted", "Kalyanam eppo"),
+                            model("counted", "Velinaadu eppo pogalam | Udambu health parthu sollunga | Veedu vaangalama")]
+    ask(env, "Udambu health epdi irkum", reply_format=FMT)
+    r = ask(env, "Velinaadu settle aaga mudiyuma", reply_format=FMT)
+    assert r.chips == ["Velinaadu eppo pogalam", "Veedu vaangalama"]
+
+
+def test_with_embeddings_down_the_first_two_fresh_ideas_show(env, monkeypatch):  # noqa: F811
+    async def down(texts, kind, tenant_id, model=None, retries=True):
+        return [None] * len(texts)
+    monkeypatch.setattr(memory_embed, "embed", down)
+    env.state["replies"] = [model("counted", "Velai eppo maarum | Velai promotion eppo varum | Kalyanam eppo")]
+    assert ask(env, "Velai eppo kidaikkum", reply_format=FMT).chips == ["Velai eppo maarum",
+                                                                         "Velai promotion eppo varum"]
+
+
+def test_the_apps_reply_language_wins_over_the_messages_script(env):  # noqa: F811
+    env.state["replies"] = [RuntimeError("gemini 503")]
+    r = ask(env, TAMIL_JOB, reply_format=FMT, reply_language="en")
+    assert set(r.chips) <= set(chip_pair.FLOOR["en"])
+
+
+def test_shown_chips_are_kept_for_the_person_and_floor_lines_are_not(env):  # noqa: F811
+    env.state["replies"] = ["[mood: warm] [used: talk] Vanakkam! [chips: none]", SHAPED]
+    assert set(ask(env, "hi", reply_format=FMT).chips) <= set(chip_pair.FLOOR["ta-en"])
+    assert env.db.rows("companion_chips") == []
+    ask(env, "Guru 7th house?", reply_format=FMT)
+    rows = env.db.rows("companion_chips")
+    assert [(r["text"], r["source"], r["language"]) for r in rows] == [
+        ("Eppo kalyanam?", "shown", "ta-en"), ("Velai eppadi?", "shown", "ta-en")]
+    assert rows[0]["end_user_id"] == env.db.rows("companion_end_users")[0]["id"]
+
+
+def test_another_customers_chips_are_never_used(env):  # noqa: F811
+    other = asyncio.run(store.find_or_create_end_user("t1", "99999"))
+    env.db.add("companion_chips", tenant_id="t1", companion_id=env.jothidar["id"], end_user_id=other["id"],
+               text="Priya-oda kalyanam eppo?", language="ta-en", source="shown")
+    env.state["replies"] = [RuntimeError("gemini 503")]
+    assert "Priya-oda kalyanam eppo?" not in ask(env, "Velai eppo kidaikkum", reply_format=FMT).chips
+
+
+def test_forget_me_deletes_the_shown_chips(env):  # noqa: F811
+    env.state["replies"] = [SHAPED]
+    ask(env, "Guru 7th house?", reply_format=FMT)
+    person = env.db.rows("companion_end_users")[0]
+    asyncio.run(store.forget_end_user("t1", person["id"]))
+    assert env.db.rows("companion_chips") == []
+
+
+def test_without_reply_format_there_are_still_no_chips(env):  # noqa: F811
+    assert ask(env, "En velai eppo kidaikkum?").chips is None
+
+
+# ---- pure parts ----------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("message, language", [
+    (TAMIL_JOB, "ta"), ("velai eppo kidaikkum", "ta-en"), ("When will I marry?", "en"), ("hi", "ta-en")])
+def test_chip_language_follows_the_message(message, language):
+    assert chip_pair.chip_language({"language": "ta-en"}, message) == language
+
+
+def test_exactly_two_pads_from_the_floor_without_copying_and_trims():
+    assert chip_pair.exactly_two(["A?", "B?", "C?"], "en", []) == ["A?", "B?"]
+    assert chip_pair.exactly_two([], "en", ["What can you help me with?"]) == ["What else can I ask?",
+                                                                               "How does this work?"]
+    assert chip_pair.exactly_two(None, "xx", []) == chip_pair.FLOOR["en"][:2]
+    assert len(chip_pair.exactly_two([], "en", chip_pair.FLOOR["en"])) == 2   # all used: shown anyway
+
+
+def test_parse_seed_keeps_clean_questions_in_the_right_script():
+    raw = "1. Kalyanam eppo?\n- Velai kidaikuma?\nkalyanam eppo?\n\nவேலை எப்போ?\n" + "x" * 90
+    assert chip_pair.parse_seed(raw, "ta-en") == ["Kalyanam eppo?", "Velai kidaikuma?"]
+    assert chip_pair.parse_seed(raw, "ta") == ["வேலை எப்போ?"]
+
+
+def test_a_starter_set_is_written_from_the_characters_settings(env):  # noqa: F811
+    env.state["replies"] = ["\n".join(f"Kelvi {n} eppo?" for n in range(12))]
+    companion = env.db.rows("companions")[0]
+    asyncio.run(chip_pair._seed("t1", companion, "ta-en"))
+    rows = env.db.rows("companion_chips")
+    assert len(rows) == 12 and {(r["source"], r["language"], r["end_user_id"]) for r in rows} == {
+        ("seed", "ta-en", None)}
+    assert env.state["llm"][-1]["purpose"] == "companion_chip_seed"
+    assert "Jothidar AI" in env.state["llm"][-1]["messages"][0]["content"]
+
+
+def test_a_starter_set_is_asked_for_once_an_hour(monkeypatch):
+    started = []
+    monkeypatch.setattr(chip_pair, "_schedule_seed", REAL_SCHEDULE_SEED)
+    monkeypatch.setattr(chip_pair, "_background", lambda coro: (started.append(1), coro.close()))
+    chip_pair._seeding.clear()
+    for _ in range(3):
+        chip_pair._schedule_seed("t1", {"id": "c1"}, "ta")
+    chip_pair._schedule_seed("t1", {"id": "c1"}, "hi")     # no starter sets in other languages
+    assert started == [1]
+
+
+def test_prune_deletes_old_shown_chips_only(env):  # noqa: F811
+    for source, at in (("shown", "2020-01-01T00:00:00"), ("seed", "2020-01-01T00:00:00"),
+                       ("shown", "2999-01-01T00:00:00")):
+        env.db.add("companion_chips", tenant_id="t1", companion_id="c1", end_user_id=None if source == "seed" else "u",
+                   text="a", language="en", source=source, created_at=at)
+    asyncio.run(chip_pair.prune())
+    assert sorted((r["source"], r["created_at"][:4]) for r in env.db.rows("companion_chips")) == [
+        ("seed", "2020"), ("shown", "2999")]

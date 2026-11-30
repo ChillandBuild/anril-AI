@@ -406,6 +406,7 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **350** | message template text |
 | **351** | follow-up stops and template remind (file 352; applied as 351) / companion app data log |
 | **353** | chat-media bucket (voice note copies) |
+| **354** | companion chips (shown pairs 30 days + starter sets); NOT applied live yet |
 
 ---
 
@@ -2565,3 +2566,11 @@ Moved by the second-brain audit so the active backlog lists only open work. Text
 - **Why**: WhatsApp keeps a customer's media only about a week (live test 29 Nov on kelirsm: 6-day-old files load, 9-day-old fail with GraphMethodException subcode 33; a reconnect on 23 Nov was ruled out). Chats stored only `meta:<id>`, so voice notes stopped playing after a week while the copy said 30 days.
 - **How**: the webhook already downloads each voice note to transcribe it; `services/voice_note_store.save` keeps those bytes in the private `chat-media` bucket at `voice/<tenant_id>/<media id>` (server-only, no member policies). Play (`routes/media.voice_note_audio`) reads the copy first and falls back to Meta. Message rows are unchanged.
 - **Not covered**: notes received before this deploy (already gone after a week); images/documents still Meta-only; copies are not deleted with the lead yet (backlog).
+
+## 2026-11-30 — Every companion reply shows exactly 2 chips (migration 354, not applied live)
+- **Why**: Prem's rule, no exceptions: every reply with a reply_format shows 2 follow-up chips (chip 1 this topic, chip 2 another), none repeating what the person asked or tapped in 7 days. Before, the design was "0 or 2": greetings, ask_back, hand-offs, failed calls, distress, questions_left 0 and dedup leftovers all ended with 0 (normal answers had chips in 36 of 50, eval 28 Nov).
+- **Options weighed** (a blind subagent's 4 plus 2 more): a hard-coded topic grid (prewritten, astrology-only in a generic engine: rejected), code-assigned slots worded by the model (still needs the grid), a second chip-writer call per reply (doubles calls on the one prepaid key, dies with it), a per-customer bank written in the background (empty on a first message), a question bank from the uploaded books (nothing for a business without files). **Picked by Prem: the ladder** (`chip_pair.py`): model ideas → this person's own past chips → the character's starter set → FLOOR lines, then `exactly_two` as the final count check. 0 extra model calls per reply.
+- **Changed from the proposal**: the bank is never shared across customers (a model chip can carry a chart name); FLOOR lines only fill the count (in the ladder they won chip 2 in 7 of 50 replies); chip 2 is ranked by distance, not a fixed cosine (measured overlap: different topics 0.52-0.85, same topic 0.59-0.93).
+- **Migration 354** `354_companion_chips.sql` (undo in `undo/`): table `companion_chips` (shown rows per person, 30 days, nightly `companion-chips-prune` 03:25 IST; seed rows per character + language). **Not applied live**: until it is, reads and writes log a warning and the pair falls back to FLOOR lines.
+- **API**: /chat and /widget/chat docstring now "always exactly 2"; a 503 (`busy`, `companion_not_configured`) with a reply_format carries `"chips"`. Gap: none on /chat/continue 503s.
+- **Measured** (eval_chips, seeds 29+30, final code): 50 of 50 replies with exactly 2 chips; repeats 7.0 per 100 chips (bar 5, was 7.1), all the known cross-script miss; ~$0.18 per 50-reply run. Notes: `subsystem-notes.md` § "Every reply with a reply_format shows exactly 2 chips".

@@ -30,6 +30,7 @@ RETRY_CLASS: dict[str, str] = {
     "password-help-prune": "B",
     "scheduler-runs-prune": "B",
     "companion-app-data-prune": "B",
+    "companion-chips-prune": "B",
     "private-send-meta-reconcile": "B",
     "auto-archive-idle": "B",
     "crm-cutoff-sweep": "A",
@@ -264,6 +265,14 @@ async def scheduler_runs_prune(timestamp: int) -> None:
 async def companion_app_data_prune(timestamp: int) -> None:
     """The app data each live reply was given is kept 7 days (companion_app_data_log, migration 351)."""
     from app.companion.app_data_log import prune
+    await prune()
+
+
+@queue_app.periodic(cron="55 21 * * *", periodic_id="companion-chips-prune")  # 03:25 IST
+@queue_app.task(name="companion-chips-prune", queue="maintenance")
+async def companion_chips_prune(timestamp: int) -> None:
+    """The chips a person was shown are kept 30 days (companion_chips, migration 354); starter sets stay."""
+    from app.companion.chip_pair import prune
     await prune()
 
 

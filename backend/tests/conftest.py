@@ -81,6 +81,15 @@ def _no_shared_rewrite(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_chip_starter_sets(monkeypatch):
+    """A reply short of chips asks for the character's starter set: a model call in the background, which would
+    take the next scripted LLM answer. Off by default; test_companion_chip_pair.py tests it."""
+    from app.companion import chip_pair
+
+    monkeypatch.setattr(chip_pair, "_schedule_seed", lambda *a, **k: None)
+
+
+@pytest.fixture(autouse=True)
 def _kb_helper_inline(monkeypatch):
     """The knowledge base reads PDFs in a helper process. Tests fake those reads with closures,
     which cannot cross to another process, so the helper runs inline (in a thread) by default;

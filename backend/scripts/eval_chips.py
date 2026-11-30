@@ -3,11 +3,13 @@ Nothing is saved.
 
     cd backend && .venv/bin/python -m scripts.eval_chips                    # 25 cases, up to 50 chips
     cd backend && .venv/bin/python -m scripts.eval_chips --seed 28 --runs 2  # other cases, each asked twice
+    cd backend && .venv/bin/python -m scripts.eval_chips --cases 6           # a cheap first look
 
 Each case is one person: questions they asked this week (5, 15 or 29, in Tanglish, Tamil or English) and the
 message they just sent. The message goes through the real reply (engine._reply_without_memory) with those
-questions (ReplyFormat.with_asked), as live: the prompt lists them and code drops the chip ideas that repeat
-one by meaning. The chips that come back are the ones the app would show.
+questions (ReplyFormat.with_asked), as live: code drops the chip ideas that repeat one by meaning and fills
+the pair down chip_pair's ladder (here no person: the starter set or the floor lines). The chips that come
+back are the ones the app would show; every reply must show exactly 2 (30 Nov 2026).
 A grader model then marks each chip shown against the case's questions:
   SAME    asks the same thing as a line, in any wording, language or script ("will it be delayed" = when) -> the bug
   DEEPER  same subject as a line, but a different ask                                                   -> allowed
@@ -29,7 +31,7 @@ import sys
 import time
 from pathlib import Path
 
-from app.companion import chip_repeats, engine, playground, store
+from app.companion import chip_pair, engine, playground, store
 from app.companion.prompt import who_block
 from app.companion.reply_format import ReplyFormat
 from scripts import eval_companion as base
@@ -122,16 +124,16 @@ LABEL_ONLY = re.compile(r"^[a-z]+ (when|whether|how|which|what|advice|why)$", re
 _SEEN: contextvars.ContextVar[dict | None] = contextvars.ContextVar("chips_seen", default=None)
 
 
-def _watch_fresh():
-    fresh = chip_repeats.fresh
+def _watch_ladder():
+    two = chip_pair.two
 
-    async def watched(tenant_id, ideas, asked):
-        out = await fresh(tenant_id, ideas, asked)
+    async def watched(tenant_id, companion, person_id, ideas, asked, language, **kw):
+        out = await two(tenant_id, companion, person_id, ideas, asked, language, **kw)
         seen = _SEEN.get()
         if seen is not None:
             seen.update(ideas=list(ideas), checked_against=len(asked))
         return out
-    chip_repeats.fresh = watched
+    chip_pair.two = watched
 
 
 async def _ask(case: dict, companion: dict, spec: dict, fmt: ReplyFormat, sem: asyncio.Semaphore) -> dict:
@@ -169,7 +171,10 @@ def report(rows: list[dict], calls: list) -> int:
     marked = [r for r in rows if r["marks"]]
     chips = [(r, n) for r in marked for n in ("1", "2")]
     bad = [(r, n) for r, n in chips if _bad(r, n)]
-    print(f"\n{len(rows)} cases: {sum(bool(r['chips']) for r in rows)} show chips, {len(chips)} chips marked")
+    print(f"\n{len(rows)} cases: {sum(len(r['chips']) == 2 for r in rows)} show exactly 2 chips, "
+          f"{len(chips)} chips marked")
+    filled = sum(c not in r["ideas"] for r in rows for c in r["chips"])
+    print(f"  chips from the fallback (not the model's ideas): {filled} of {sum(len(r['chips']) for r in rows)}")
     for script in POOLS:
         for size in (5, 15, 29):
             mine = [(r, n) for r, n in chips if r["script"] == script and len(r["asked"]) == size]
@@ -203,6 +208,7 @@ async def main() -> int:
     parser.add_argument("--runs", type=int, default=1, help="ask every case this many times")
     parser.add_argument("--out", default=None)
     parser.add_argument("--parallel", type=int, default=4)
+    parser.add_argument("--cases", type=int, default=None, help="only the first N cases (a cheap first look)")
     args = parser.parse_args()
     spec = json.loads(Path(SPEC).read_text(encoding="utf-8"))
     companion = await store.get_companion(spec["tenant_id"], spec["companion_id"])
@@ -213,9 +219,10 @@ async def main() -> int:
     base._meter()
     calls: list = []
     base._CALLS.set(calls)
-    _watch_fresh()
+    _watch_ladder()
+    chip_pair._schedule_seed = lambda *a: None   # no starter-set calls on the shared key (and 354 may not be live)
     sem = asyncio.Semaphore(args.parallel)
-    cases = build_cases(args.seed) * args.runs
+    cases = build_cases(args.seed)[:args.cases] * args.runs
     print(f"{len(cases)} messages, each with the questions asked before it "
           f"({companion['name']} on {engine.character_model(companion)})")
 

@@ -13,6 +13,7 @@ A chip is dropped when an asked question (or a chip picked before it) is at leas
 a kind, or at least NEAR_COPY alike whatever its words (that also covers languages kinds() has no words for):
     asked "kalyanam eppo"; ideas "கல்யாணம் எப்போ" (0.96, when) | "Love-a arranged-a?" (0.80, which) | "Veedu eppo?"
     -> chips ["Love-a arranged-a?", "Veedu eppo?"]
+repeats() is that rule; chip_pair.py applies it to every chip on its fallback ladder (30 Nov 2026).
 Vectors are cached per business and text, so the person's questions are embedded once (prefetch() starts that
 while the model writes the reply). A failed or slow embedding costs the meaning check, never the reply: then
 only an exact copy is dropped.
@@ -25,7 +26,6 @@ from array import array
 from collections import OrderedDict
 
 from app.companion import memory_embed
-from app.companion.reply_format import CHIPS, copy_key as _copy_key
 
 logger = logging.getLogger(__name__)
 
@@ -61,35 +61,21 @@ def kinds(question: str) -> set[str]:
     return {kind for kind, pattern in _KIND_RES.items() if pattern.search(text)}
 
 
-def _cos(a, b) -> float:
+def cos(a, b) -> float:
     return sum(x * y for x, y in zip(a, b))   # unit vectors
 
 
-def _repeats(chip: str, vector, other: str, other_vector) -> bool:
+def repeats(chip: str, vector, other: str, other_vector) -> bool:
     if vector is None or other_vector is None:
         return False
-    alike = _cos(vector, other_vector)
+    alike = cos(vector, other_vector)
     if alike >= NEAR_COPY:
         return True
+    if alike < SAME_TOPIC:   # another topic: no need to read the question words
+        return False
     mine, theirs = kinds(chip), kinds(other)
     # no question words in either ("what is my lagnam" ~ "my lagnam pathi sollunga"): the same plain ask
-    return alike >= SAME_TOPIC and (bool(mine & theirs) or not (mine or theirs))
-
-
-def pick(ideas: list[str], vectors: list, asked: list[str], asked_vectors: list) -> list[str]:
-    """The first CHIPS ideas that repeat neither an asked question nor an idea picked before them; fewer
-    than CHIPS -> []. vectors / asked_vectors: one unit vector or None per text (None: copy check only)."""
-    picked: list[tuple[str, object]] = []
-    seen = list(zip(asked, asked_vectors))
-    copies = {_copy_key(q) for q in asked}
-    for idea, vector in zip(ideas, vectors):
-        key = _copy_key(idea)
-        if not key or key in copies or any(_repeats(idea, vector, q, v) for q, v in seen):
-            continue
-        copies.add(key)
-        seen.append((idea, vector))
-        picked.append((idea, vector))
-    return [idea for idea, _ in picked[:CHIPS]] if len(picked) >= CHIPS else []
+    return bool(mine & theirs) or not (mine or theirs)
 
 
 def _unit(vector: list[float]) -> array | None:
@@ -137,28 +123,17 @@ def prefetch(tenant_id: str, texts: list[str]) -> None:
         _PENDING[(tenant_id, text)] = task
 
 
-async def _vectors(tenant_id: str, texts: list[str]) -> list:
+async def vectors(tenant_id: str, texts: list[str]) -> list:
+    """One unit vector per text, or None (failed, or slower than WAIT_SECONDS: only the copy check then).
+    Never raises."""
     prefetch(tenant_id, texts)
     tasks = {task for t in texts if _in_flight(task := _PENDING.get((tenant_id, t)))}
     if tasks:
         await asyncio.wait(tasks, timeout=WAIT_SECONDS)   # a slow call keeps going and fills the cache later
-    vectors = []
+    out = []
     for text in texts:
         vector = _CACHE.get((tenant_id, text))
         if vector is not None:
             _CACHE.move_to_end((tenant_id, text))
-        vectors.append(vector)
-    return vectors
-
-
-async def fresh(tenant_id: str, ideas: list[str], asked: list[str]) -> list[str]:
-    """The chips to show out of the model's ideas: pick() with vectors. asked: the person's questions,
-    the newest message included. Never raises."""
-    if len(ideas) < CHIPS:
-        return []
-    try:
-        vectors = await _vectors(tenant_id, list(asked) + list(ideas))
-    except Exception as exc:
-        logger.warning("chip repeats: meaning check skipped (%s)", type(exc).__name__)
-        vectors = [None] * (len(asked) + len(ideas))
-    return pick(ideas, vectors[len(asked):], asked, vectors[:len(asked)])
+        out.append(vector)
+    return out

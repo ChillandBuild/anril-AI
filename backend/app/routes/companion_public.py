@@ -58,6 +58,7 @@ _last_touch: dict[str, float] = {}
 class ApiError(Exception):
     def __init__(self, status: int, code: str, message: str, headers: dict | None = None):
         self.status, self.code, self.message, self.headers = status, code, message, headers or {}
+        self.extra: dict = {}   # more body fields, e.g. a 503's "chips" (_reply)
 
 
 def _json(content: dict, status: int = 200, headers: dict | None = None) -> JSONResponse:
@@ -65,7 +66,7 @@ def _json(content: dict, status: int = 200, headers: dict | None = None) -> JSON
 
 
 def _error(exc: ApiError) -> JSONResponse:
-    return _json({"error": exc.message, "code": exc.code}, exc.status, exc.headers)
+    return _json({**exc.extra, "error": exc.message, "code": exc.code}, exc.status, exc.headers)
 
 
 _RATE = ApiError(429, "rate_limited", "Too many messages. Try again in a minute.", {"Retry-After": "60"})
@@ -300,6 +301,24 @@ async def _run(call, kind: str, log: dict) -> JSONResponse:
     return response
 
 
+async def _reply(tenant_id: str, person_key: str, body) -> dict:
+    """One chat message (/chat and /widget/chat). With a reply_format, a 503 (busy, or no AI model set up) still
+    carries the 2 chips every reply shows (engine.error_chips), so the app has a pair under its error line."""
+    try:
+        result = await engine.reply(str(body.companion_id), tenant_id, person_key, body.message.strip(),
+                                    display_name=body.display_name, tools=body.tools, require_live=True,
+                                    timezone_name=body.timezone, app_data=body.app_data,
+                                    profile_name=body.profile_name, reply_format=body.reply_format,
+                                    reply_language=body.reply_language)
+    except (engine.CompanionBusy, engine.CompanionMisconfigured) as exc:
+        api = _engine_error(exc)
+        if body.reply_format is not None:
+            api.extra = {"chips": await engine.error_chips(tenant_id, str(body.companion_id), person_key,
+                                                           body.message.strip(), body.reply_language)}
+        raise api from exc
+    return result.model_dump()
+
+
 # --- server to server -------------------------------------------------------------------------
 
 @public_router.post("/chat")
@@ -309,22 +328,20 @@ async def server_chat(body: ServerChatIn, request: Request):
     or status "tool_call" with a turn_id: run the tools and POST /chat/continue. app_data rides with every
     message (e.g. AstroTamil's chart for this user) and is never stored.
     reply_format {"buttons"?: [{"id", "when", "handoff"?}] (0-6), "questions_left"?}: the reply also carries
-    "bubbles" (1-3 short texts), "chips" (0 or 2 follow-up questions), "button" (one of your ids or null) and
-    "tag" ("counted" = count this question; "ask_back", "greeting", "off_topic", "need_details", a button id,
-    "handoff" or "failed" = don't). "text" is then the bubbles joined by a blank line. Without reply_format
-    those four are null. The format carries over to /chat/continue on its own."""
+    "bubbles" (1-3 short texts), "chips" (always exactly 2 follow-up questions: the first goes on with this
+    reply's topic, the second opens another; none repeats what this person asked or tapped in the last 7 days),
+    "button" (one of your ids or null) and "tag" ("counted" = count this question; "ask_back", "greeting",
+    "off_topic", "need_details", a button id, "handoff" or "failed" = don't). "text" is then the bubbles joined by
+    a blank line. Every reply carries its 2 chips, a "failed" one, a hand-off and questions_left 0 included, and a
+    503 ("busy", "companion_not_configured") carries "chips" next to "error" too. Without reply_format those four
+    are null. The format carries over to /chat/continue on its own."""
     log = {"companion_id": str(body.companion_id), "user_id": body.user_id}
 
     async def call():
         tenant_id = log["tenant_id"] = await _server_tenant(request)
         person_key = _check_person(tenant_id, body.user_id, body.profile_id)
         _require_text(body.message)
-        result = await engine.reply(str(body.companion_id), tenant_id, person_key, body.message.strip(),
-                                    display_name=body.display_name, tools=body.tools, require_live=True,
-                                    timezone_name=body.timezone, app_data=body.app_data,
-                                    profile_name=body.profile_name, reply_format=body.reply_format,
-                                    reply_language=body.reply_language)
-        return result.model_dump()
+        return await _reply(tenant_id, person_key, body)
     return await _run(call, "chat", log)
 
 
@@ -454,12 +471,7 @@ async def widget_chat(body: WidgetChatIn, request: Request):
         tenant_id = log["tenant_id"] = await _widget_tenant(request, body)
         person_key = _check_person(tenant_id, body.user_id, body.profile_id)
         _require_text(body.message)
-        result = await engine.reply(str(body.companion_id), tenant_id, person_key, body.message.strip(),
-                                    display_name=body.display_name, tools=body.tools, require_live=True,
-                                    timezone_name=body.timezone, app_data=body.app_data,
-                                    profile_name=body.profile_name, reply_format=body.reply_format,
-                                    reply_language=body.reply_language)
-        return result.model_dump()
+        return await _reply(tenant_id, person_key, body)
     return await _run(call, "widget_chat", log)
 
 

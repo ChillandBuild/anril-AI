@@ -71,7 +71,7 @@ def test_unknown_button_and_tag_are_none():
 
 
 def test_chips_are_up_to_four_different_short_ideas():
-    # which two show is the engine's (chip_repeats.fresh): here they are only read
+    # which two show is chip_pair's: here they are only read
     assert read_format("x [chips: only one]", FMT).chips == ["only one"]
     assert read_format("x [chips: a | b | c | d | e]", FMT).chips == ["a", "b", "c", "d"]
     assert read_format("x [chips: same | Same | other]", FMT).chips == ["same", "other"]
@@ -122,17 +122,17 @@ def test_failed_gets_the_fallback_and_tag_failed():
 
 def test_handed_off_points_to_the_handoff_button():
     assert _fin(GOOD, handed_off=True, fallback_text="Ask our team.") == \
-        Shaped(["Ask our team."], [], "astrologer", "astrologer")
+        Shaped(["Ask our team."], ["Deeper?", "Next?"], "astrologer", "astrologer")
 
 
 def test_handed_off_without_a_handoff_button_is_tag_handoff():
     assert _fin(GOOD, NO_HANDOFF, handed_off=True, fallback_text="Ask our team.") == \
-        Shaped(["Ask our team."], [], None, "handoff")
+        Shaped(["Ask our team."], ["Deeper?", "Next?"], None, "handoff")
 
 
 def test_no_tag_defaults_to_greeting_for_small_talk_else_counted():
     untagged = GOOD._replace(tag=None)
-    assert _fin(untagged, small_talk=True) == Shaped(["Answer."], [], None, "greeting")
+    assert _fin(untagged, small_talk=True) == Shaped(["Answer."], ["Deeper?", "Next?"], None, "greeting")
     assert _fin(untagged) == GOOD
 
 
@@ -140,15 +140,16 @@ def test_counted_may_carry_a_button_and_keeps_chips():
     assert _fin(GOOD._replace(button="porutham")) == GOOD._replace(button="porutham")
 
 
-def test_no_questions_left_drops_chips():
+def test_no_questions_left_keeps_chips():
+    """Every reply shows 2 chips (Prem, 30 Nov 2026): questions_left 0 and a not-counted tag keep the ideas."""
     fmt = FMT.model_copy(update={"questions_left": 0})
-    assert _fin(GOOD, fmt).chips == []
-    assert _fin(GOOD, ReplyFormat()).chips == ["Deeper?", "Next?"]   # questions_left unknown: keep
+    assert _fin(GOOD, fmt).chips == ["Deeper?", "Next?"]
+    assert _fin(GOOD, ReplyFormat()).chips == ["Deeper?", "Next?"]
 
 
-def test_a_non_counted_tag_drops_chips():
-    assert _fin(GOOD._replace(tag="ask_back")).chips == []
-    assert _fin(GOOD._replace(tag="porutham")).chips == []
+def test_a_non_counted_tag_keeps_chips():
+    assert _fin(GOOD._replace(tag="ask_back")).chips == ["Deeper?", "Next?"]
+    assert _fin(GOOD._replace(tag="porutham")).chips == ["Deeper?", "Next?"]
 
 
 def test_empty_bubbles_use_the_text_or_count_as_failed():
