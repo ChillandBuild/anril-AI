@@ -2588,3 +2588,9 @@ Moved by the second-brain audit so the active backlog lists only open work. Text
 - **API**: /chat and /widget/chat docstring now "always exactly 2"; a 503 (`busy`, `companion_not_configured`) with a reply_format carries `"chips"`. Gap: none on /chat/continue 503s.
 - **Measured** (eval_chips, seeds 29+30, final code): 50 of 50 replies with exactly 2 chips; repeats 7.0 per 100 chips (bar 5, was 7.1), all the known cross-script miss; ~$0.18 per 50-reply run. Notes: `subsystem-notes.md` § "Every reply with a reply_format shows exactly 2 chips".
 >>>>>>> adafc72819ccdf8cf86523ff8a744b2829526c60
+
+## 2026-11-30 — AstroTamil 30 Nov polish list: verdict first, topic chips, 110-char bubbles, chart-guard cut, name once (`1956f623`)
+- **Why**: AstroTamil's re-test list (Manjari test chat, 30 Nov 3:13-3:27 PM), 5 items, all Anril-side.
+- **Decided by Prem**: chips follow AstroTamil (no chip on any topic asked, any kind or script), which drops his 30 Nov "chip 1 goes on with this topic"; shorter answers with 110-char bubbles; a redo still flagged cuts the flagged sentence instead of sending the handoff line; when an answer needs more than 3 bubbles, keep all text (bubble 3 may run over 110).
+- **Measured** (replay of Manjari's 21 questions on her chart, Compare path): verdict first 8/8 (was 0/7), chips on an asked topic 0/42, handoff line 0/21 + 0/3 (was 2), name after reply 1 0/20 (was 5/8), median answer 270 chars (was ~580), 11/60 bubbles over 110.
+- **How it works / traps**: subsystem-notes "AstroTamil 30 Nov polish list".
