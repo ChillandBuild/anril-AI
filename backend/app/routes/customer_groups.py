@@ -210,7 +210,7 @@ def _used_by(db, tenant_id: str, rows: list[dict]) -> dict[str, list[str]]:
 
     used: dict[str, set[str]] = {str(r["id"]): set() for r in rows}
     by_label = {f"{GROUP_LABEL_PREFIX}{r['name']}": str(r["id"]) for r in rows}
-    for table in ("reengagement_steps", "lead_reply_followups"):
+    for table in ("reengagement_steps", "lead_reply_followups", "campaign_followups"):
         try:  # Follow-ups: a campaign step (migration 320) or a Lead Reply follow-up (355) aimed at the group
             steps = (db.table(table).select("target_group_id").eq("tenant_id", tenant_id)
                      .not_.is_("target_group_id", "null").execute().data or [])
@@ -426,7 +426,7 @@ def delete_group(group_id: UUID, ctx: dict = Depends(require_leads_manage)):
     # A follow-up aimed at this group would turn into "send to everybody" if the group vanished
     # (the link is ON DELETE SET NULL), so the group stays until that follow-up is changed.
     in_use = []
-    for table in ("reengagement_steps", "lead_reply_followups"):
+    for table in ("reengagement_steps", "lead_reply_followups", "campaign_followups"):
         try:
             in_use += (db.table(table).select("id").eq("tenant_id", tenant_id)
                        .eq("target_group_id", gid).limit(1).execute()).data or []

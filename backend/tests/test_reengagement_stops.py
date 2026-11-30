@@ -59,13 +59,12 @@ def test_route_saves_stop_flags():
     with patch.object(r, "get_supabase", return_value=_fake_db(cap)), \
          patch.object(r, "_validate_step_fields", return_value=None):
         r.create_step(r.ReengagementStepCreate(
-            type="broadcast", broadcast_id="b1", delay_hours=24, target_segments=["A"], message_type="freeform",
-            message_content="hi", stop_on_booked=True, stop_on_lost=True), ctx)
+            type="campaign_reply", delay_hours=48, target_segments=["A"], message_type="template", template_name="promo",
+            stop_on_booked=True, stop_on_lost=True), ctx)
         assert cap["insert"]["stop_on_booked"] is True and cap["insert"]["stop_on_lost"] is True
         cap.clear()
         r.create_step(r.ReengagementStepCreate(
-            type="broadcast", broadcast_id="b1", delay_hours=24, target_segments=["A"], message_type="freeform",
-            message_content="hi"), ctx)
+            type="campaign_reply", delay_hours=48, target_segments=["A"], message_type="template", template_name="promo"), ctx)
         assert cap["insert"]["stop_on_booked"] is False and cap["insert"]["stop_on_lost"] is False
         cap.clear()
         r.update_step("s1", r.ReengagementStepUpdate(
@@ -85,28 +84,27 @@ def test_stop_on_booked_also_stops_came_or_paid_lead():
     assert should_skip_for_stops(on, _lead(converted_at=None, booked_at=None)) is False
 
 
-async def _run_hour_step(step_flag, lead_kw):
+async def _run_day_step(step_flag, lead_kw):
     from datetime import datetime, timezone
     from unittest.mock import patch
     from app.services import reengagement_service as svc
     from tests.fake_supabase import FakeSupabase
-    now = datetime(2026, 11, 23, 6, 30, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 23, 6, 30, tzinfo=timezone.utc)  # Monday noon IST: inside the day-step window
     db = FakeSupabase()
-    db.add("reengagement_steps", tenant_id="t1", type="broadcast", broadcast_id="b1", delay_hours=2,
+    db.add("reengagement_steps", tenant_id="t1", type="campaign_reply", delay_hours=48,
            target_segments=["Hot"], message_type="template", template_name="promo", stop_on_booked=step_flag)
     lead = db.add("leads", tenant_id="t1", name="L", phone="9100", segment="Hot",
                   last_inbound_at="2026-11-20T00:00:00+00:00", **lead_kw)
-    db.add("broadcast_recipients", tenant_id="t1", broadcast_id="b1", lead_id=lead["id"], send_status="sent",
-           created_at="2026-11-20T00:00:00+00:00")
     seen = []
 
     async def fake_send(_db, _t, lead, _step):
         seen.append(lead["name"])
         return True
 
+    svc._CAMPAIGN_REPLY_SCANNED.clear()
     with patch.object(svc, "get_supabase", return_value=db), patch.object(svc, "utcnow", return_value=now), \
          patch.object(svc, "_send_reengagement", new=fake_send), \
-         patch.object(svc, "_already_processed_lead_ids", return_value=set(), create=True):
+         patch.object(svc.campaign_reply_followup, "due_lead_ids", return_value=[lead["id"]]):
         await svc.process_due_reengagements()
     return seen
 
@@ -115,7 +113,7 @@ import pytest
 
 
 @pytest.mark.asyncio
-async def test_hour_step_with_flag_on_does_not_send_to_booked_or_paid_lead():
-    assert await _run_hour_step(True, {"converted_at": "2026-11-21T00:00:00+00:00"}) == []
-    assert await _run_hour_step(True, {"booked_at": "2026-11-21T00:00:00+00:00"}) == []
-    assert await _run_hour_step(True, {}) == ["L"]
+async def test_day_step_with_flag_on_does_not_send_to_booked_or_paid_lead():
+    assert await _run_day_step(True, {"converted_at": "2026-11-21T00:00:00+00:00"}) == []
+    assert await _run_day_step(True, {"booked_at": "2026-11-21T00:00:00+00:00"}) == []
+    assert await _run_day_step(True, {}) == ["L"]

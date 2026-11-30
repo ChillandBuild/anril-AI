@@ -23,6 +23,7 @@ def U(name: str) -> str:
 
 NOW = datetime.now(timezone.utc)
 ago = lambda days: (NOW - timedelta(days=days)).isoformat()
+MON_NOON_IST = datetime(2026, 11, 23, 6, 30, tzinfo=timezone.utc)  # inside the 10-8 Mon-Sat day-step window
 OWNER = {"tenant_id": "tenant-1", "role": "owner", "user_id": "user-1", "permissions": []}
 VIEWER = {"tenant_id": "tenant-1", "role": "member", "user_id": "user-2", "permissions": ["leads.view"]}
 
@@ -320,10 +321,11 @@ class FollowUpGroupRouteTests(_Base):
         super().setUp()
         self.db.rows("customer_groups").append({"id": U("g"), "tenant_id": "tenant-1", "name": "VIP", "kind": "picked"})
         self.db.rows("customer_groups").append({"id": U("gx"), "tenant_id": "tenant-2", "name": "Theirs", "kind": "picked"})
+        self.db.add("message_templates", tenant_id="tenant-1", name="promo", language="en", status="APPROVED", body_text="Hi")
 
     def body(self, **kw):
-        return {"type": "broadcast", "broadcast_id": "b1", "delay_hours": 2, "target_segments": ["Hot"], "message_type": "freeform",
-                "message_content": "hi", **kw}
+        return {"type": "campaign_reply", "delay_hours": 48, "target_segments": ["Hot"], "message_type": "template",
+                "template_name": "promo", **kw}
 
     def test_create_with_own_group_saves_it(self):
         res = self.client.post("/api/v1/reengagement/steps", json=self.body(target_group_id=U("g")))
@@ -342,8 +344,8 @@ class FollowUpGroupRouteTests(_Base):
         self.assertNotIn("target_group_id", self.db.rows("reengagement_steps")[0])
 
     def _step(self):
-        return self.db.add("reengagement_steps", tenant_id="tenant-1", type="broadcast", delay_hours=2,
-                           target_segments=["Hot"], message_type="freeform", message_content="hi", target_group_id=U("g"))
+        return self.db.add("reengagement_steps", tenant_id="tenant-1", type="campaign_reply", delay_hours=48,
+                           target_segments=["Hot"], message_type="template", template_name="promo", target_group_id=U("g"))
 
     def test_update_keeps_group_when_left_out_changes_it_and_clears_on_null(self):
         step = self._step()
@@ -357,8 +359,8 @@ class FollowUpGroupRouteTests(_Base):
         self.assertIsNone(self.db.rows("reengagement_steps")[0]["target_group_id"])
 
     def test_missing_column_group_is_a_plain_400_and_null_still_saves(self):
-        step = self.db.add("reengagement_steps", tenant_id="tenant-1", type="broadcast", delay_hours=2,
-                           target_segments=["Hot"], message_type="freeform", message_content="hi")
+        step = self.db.add("reengagement_steps", tenant_id="tenant-1", type="campaign_reply", delay_hours=48,
+                           target_segments=["Hot"], message_type="template", template_name="promo")
         real = self.db.table
 
         def table(name):
@@ -391,6 +393,16 @@ class FollowUpGroupRouteTests(_Base):
         self.db.tables["reengagement_steps"] = []
         self.assertEqual(self.client.delete(f"/api/v1/customer-groups/{U('g')}").status_code, 200)
 
+    def test_group_in_use_by_a_campaign_follow_up_cannot_be_deleted_and_shows_under_follow_ups(self):
+        self.db.add("campaign_followups", tenant_id="tenant-1", name="Diwali", enabled=True, target_group_id=U("g"), steps=[])
+        res = self.client.delete(f"/api/v1/customer-groups/{U('g')}")
+        self.assertEqual(res.status_code, 409)
+        self.assertIn("auto-message", res.json()["detail"])
+        listed = {g["id"]: g for g in self.client.get("/api/v1/customer-groups").json()}
+        self.assertIn("Follow-ups", listed[U("g")]["used_by"])
+        self.db.tables["campaign_followups"] = []
+        self.assertEqual(self.client.delete(f"/api/v1/customer-groups/{U('g')}").status_code, 200)
+
 
 class FollowUpGroupRunTests(unittest.IsolatedAsyncioTestCase):
     """process_due_reengagements: a step with a group only reaches members of that group."""
@@ -402,25 +414,21 @@ class FollowUpGroupRunTests(unittest.IsolatedAsyncioTestCase):
         self.db.rows("customer_groups").append({"id": U("g"), "tenant_id": "tenant-1", "name": "VIP", "kind": "picked"})
         for n in ("in1", "in2", "coldmember"):
             self.db.rows("customer_group_members").append({"group_id": U("g"), "lead_id": U(n), "tenant_id": "tenant-1"})
-        self.got_campaign()
-
-    def got_campaign(self):
-        """Everyone got broadcast b1 three hours ago (each lead once)."""
-        have = {r["lead_id"] for r in self.db.rows("broadcast_recipients")}
-        for lead in self.db.rows("leads"):
-            if lead["id"] not in have:
-                self.db.add("broadcast_recipients", tenant_id="tenant-1", broadcast_id="b1", lead_id=lead["id"],
-                            send_status="sent", created_at=ago(3))
 
     def step(self, **kw):
-        row = {"tenant_id": "tenant-1", "type": "broadcast", "broadcast_id": "b1", "delay_hours": 2,
-               "target_segments": ["Hot"], "message_type": "freeform", "message_content": "hi", **kw}
+        row = {"tenant_id": "tenant-1", "type": "campaign_reply", "delay_hours": 48,
+               "target_segments": ["Hot"], "message_type": "template", "template_name": "promo", **kw}
         return self.db.add("reengagement_steps", **row)
 
     async def run_it(self):
         from app.services import reengagement_service as svc
         send = AsyncMock(return_value=True)
-        with patch.object(svc, "get_supabase", return_value=self.db), patch.object(svc, "_send_reengagement", new=send):
+        svc._CAMPAIGN_REPLY_SCANNED.clear()
+        everyone = [r["id"] for r in self.db.rows("leads")]  # the campaign-reply scan is not what is tested here
+        with patch.object(svc, "get_supabase", return_value=self.db), \
+                patch.object(svc, "_send_reengagement", new=send), \
+                patch.object(svc, "utcnow", return_value=MON_NOON_IST), \
+                patch.object(svc.campaign_reply_followup, "due_lead_ids", return_value=everyone):
             count = await svc.process_due_reengagements()
         return count, sorted(c.args[2]["name"] for c in send.await_args_list)
 
@@ -439,7 +447,6 @@ class FollowUpGroupRunTests(unittest.IsolatedAsyncioTestCase):
                                                "rule": {"segment": "A"}})
         _lead(self.db, "arule", segment="A", last_inbound_at=ago(3), phone="+919876511111")
         self.db.rows("leads")[-1]["segment"] = "A"
-        self.got_campaign()
         self.step(target_group_id=U("rg"), target_segments=["A"])
         count, names = await self.run_it()
         self.assertEqual(names, ["arule"])
@@ -455,7 +462,7 @@ class FollowUpGroupRunTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_group_is_worked_out_once_per_run(self):
         self.step(target_group_id=U("g"))
-        self.step(target_group_id=U("g"), delay_hours=3)
+        self.step(target_group_id=U("g"), delay_hours=72)
         from app.services import reach_audience
         real = reach_audience.resolve_group
         with patch.object(reach_audience, "resolve_group", side_effect=real) as spy:

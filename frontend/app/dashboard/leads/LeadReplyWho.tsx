@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { Select } from "@/components/ui/Select";
 import { TickMark } from "@/components/ui/controls";
@@ -26,10 +26,21 @@ function Row({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function ReadWho({ draft, groupName }: { draft: FollowUpDraft; groupName: string | null }) {
+export function ReadWho({
+  draft,
+  groupName,
+  extraRows,
+}: {
+  draft: FollowUpDraft;
+  groupName: string | null;
+  extraRows?: { label: string; value: string }[];
+}) {
   return (
     <div className="flex flex-col gap-2.5 text-[13px]">
       <span className={LABEL}>Who gets it</span>
+      {extraRows?.map((r) => (
+        <Row key={r.label} label={r.label} value={r.value} />
+      ))}
       <Row label="Lead type" value={segmentSummary(draft.segments)} />
       <Row label="Sources" value={sourceSummary(draft.sources)} />
       <Row label="Group" value={draft.groupId ? groupName ?? "A group" : "Any"} />
@@ -124,6 +135,7 @@ export function EditWho({
   onChange,
   onCancel,
   onSave,
+  extra,
 }: {
   draft: FollowUpDraft;
   groups: CustomerGroup[];
@@ -131,6 +143,7 @@ export function EditWho({
   onChange: (patch: Partial<FollowUpDraft>) => void;
   onCancel: () => void;
   onSave: () => void;
+  extra?: ReactNode;
 }) {
   const segRows: PickRow[] = SEGMENTS.map((s) => ({
     key: s.key,
@@ -172,6 +185,8 @@ export function EditWho({
           className="h-9 rounded-[10px] border border-border bg-white px-2.5 text-[13px] font-semibold focus:border-primary focus:outline-none"
         />
       </label>
+
+      {extra}
 
       <MultiPick title="Lead type" summary={segmentSummary(draft.segments)} rows={segRows} />
       <MultiPick title="Lead sources" summary={sourceSummary(draft.sources)} rows={srcRows} />

@@ -109,6 +109,17 @@ def test_other_tenants_rows_never_leak():
     assert mine["id"] not in r and theirs["id"] not in r
 
 
+def test_campaign_follow_up_steps_count_as_follow_ups():
+    db = FakeSupabase()
+    a = tpl(db, T1, "camp_day1")
+    b = tpl(db, T1, "camp_fallback")
+    db.add("campaign_followups", tenant_id=T1, name="Diwali", steps=[
+        {"delay_minutes": 60, "message_type": "template", "template_name": "camp_day1",
+         "fallback_template_name": "camp_fallback"}])
+    r = usage(db)
+    assert labels(r, a["id"]) == ["Follow-ups"] and labels(r, b["id"]) == ["Follow-ups"]
+
+
 def test_a_failing_source_is_left_out_not_fatal():
     db = FakeSupabase()
     t = tpl(db, T1, "nudge_day3")

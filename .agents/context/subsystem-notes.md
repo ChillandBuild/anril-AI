@@ -1373,6 +1373,16 @@ Catalogue was removed from the Nira config on 2026-09-06 for this reason.
 - **Source keys** live in `services/lead_sources.py` (11 keys). Meta vs Google ads is `ad_campaigns.platform` (`google` = Google, anything else = Meta), read once per process. The Auto-Reply "Meta Ads" row uses the same test (`is_meta_ad_lead`).
 - **AI-written steps** call `generate_silence_nudge(..., include_open_hours=True)` (Business hours block, 220 chars). The silence nudge itself calls it without, so its copy is unchanged.
 - **Sent page**: a template row links to its delivery; AI and text rows stay "sent" (the text isn't logged, so there is nothing exact to match).
+- **Held by campaign follow-ups**: `_run_tenant` asks `campaign_followups.campaign_holds()` once per tenant per run and skips a held lead, and after a campaign round ends skips any cycle that started before it ended (only her next message is Lead Reply's). The daily limit and "one 24 h+ step a day" count BOTH sends tables (`sent_today`).
+
+## Campaign follow-ups (`services/campaign_followups.py`, 2026-12-01, migrations 358/359)
+Design: `docs/superpowers/specs/2026-12-01-campaign-followups-design.md`. Same gates, sender and History logger as Lead Reply (`must_wait`, `_deliver`, `_log(table=...)`). Traps:
+- **Runs before Lead Reply** in `process_due_reengagements` (campaign_reply steps → campaign → Lead Reply) and caches its holds per tenant for 90 s (`_HOLDS`), so Lead Reply's `campaign_holds()` call is free in the same job.
+- **Who** = `broadcast_recipients` with `send_status='sent'` (earliest row per lead), then the filters. **A round** starts at that time (clock `broadcast`) or at the later of it and `last_inbound_at` (clock `last_reply`). `after_done='hand_back'` stops new rounds once any round has a row for the last step.
+- **Switch-on rule**: a round counts only if its step 1 fell due no earlier than `enabled_at - 2 days`. `enabled_at` resets on create, switch-on, and broadcast/clock change. This is what stops an old broadcast (or the two follow-ups 358 copied) from blasting everyone. Don't compare `cycle_at >= enabled_at` like Lead Reply does: the broadcast clock is almost always before `enabled_at`.
+- **Claims only live rounds**: newest follow-up with a live round wins, so a new follow-up on an old broadcast steals nobody.
+- **Hand back uses up the one round only when something went out** in a round of this broadcast (skipped-only rounds don't count). **Horizon** (`horizon()` = all waits + 2 days a step): past it a broadcast-clock follow-up isn't read at all and a last-reply one only reads leads who wrote within it; this is the per-minute cost bound. A Booked/Lost lead is released at the campaign's last act (`Round.last_at`), never at `now` (that would lock Lead Reply out for good).
+- **History reasons**: rows keep `meta_message_id`; the API joins `messages` for Delivered/Read/Meta's error and runs `send_reasons.explain`. A send WhatsApp accepted counts as sent even if the chat-row insert after it fails (`send_followup_template` and `_deliver` swallow that error), which is what made Karthika Devi's 27 Nov row wrongly say "Server disconnected".
 
 ## Bulk Calls: recorded-message calls through TeleCMI Piopiy (2026-11-30, migration 357)
 Why and measurements: `decisions/log.md` § "Bulk Calls, Mode A". Traps the code cannot show:

@@ -22,6 +22,19 @@ def test_empty_business_lists_none_of_the_four():
     assert not {"balance_reminders", "fee_reminders", "booking_reminders", "back_in_stock"} & set(items)
 
 
+def test_campaign_follow_ups_listed_one_row_each_with_first_template():
+    db = FakeSupabase()
+    fu = db.add("campaign_followups", tenant_id=T, name="Diwali push", enabled=True, steps=[
+        {"delay_minutes": 60, "message_type": "ai"},
+        {"delay_minutes": 1440, "message_type": "template", "template_name": "diwali_t"}])
+    db.add("campaign_followups", tenant_id="t2", name="Other", enabled=True, steps=[])
+    items = _by_key(db)
+    assert [k for k in items if k.startswith("campaign:")] == [f"campaign:{fu['id']}"]
+    row = items[f"campaign:{fu['id']}"]
+    assert row["name"] == "Campaign Follow-up: Diwali push" and row["on"] is True and row["switchable"] is False
+    assert row["template_name"] == "diwali_t" and row["note"] == "2 steps" and row["kind"] == "reengagement"
+
+
 def test_balance_reminders_listed_once_there_are_orders_and_follow_the_switch():
     db = FakeSupabase()
     db.add("deals", id="d1", tenant_id=T)

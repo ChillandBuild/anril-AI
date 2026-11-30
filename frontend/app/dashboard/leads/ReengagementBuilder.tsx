@@ -102,8 +102,8 @@ const DAY_STEP_NOTE =
 type StepRow = ReengagementStep & { target_group_id?: string | null };
 
 interface ReengagementBuilderProps {
-  /** "campaign_reply" = someone replied to a campaign and has not ordered. broadcastId is optional there (blank = any campaign). */
-  type: "broadcast" | "campaign_reply";
+  /** Someone replied to a campaign and has not ordered. broadcastId is optional (blank = any campaign). */
+  type: "campaign_reply";
   broadcastId?: string;
   templates: WabaTemplate[];
   canManage?: boolean;
@@ -121,12 +121,11 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
   const [expandedLog, setExpandedLog] = useState<string | null>(null);
 
   // A campaign-reply follow-up is always a day-step (approved template only), so it starts at 1 day.
-  const isCampaignReply = type === "campaign_reply";
-  const [delayValue, setDelayValue] = useState(isCampaignReply ? 1 : 6);
-  const [delayUnit, setDelayUnit] = useState<DelayUnit>(isCampaignReply ? "days" : "hours");
+  const [delayValue, setDelayValue] = useState(1);
+  const [delayUnit, setDelayUnit] = useState<DelayUnit>("days");
   const [segments, setSegments] = useState<string[]>(["C"]);
   const [sources, setSources] = useState<string[]>([]);
-  const [messageType, setMessageType] = useState<"freeform" | "template">(isCampaignReply ? "template" : "freeform");
+  const [messageType, setMessageType] = useState<"freeform" | "template">("template");
   const [content, setContent] = useState("");
   const [templateName, setTemplateName] = useState("");
   const [fallbackTemplate, setFallbackTemplate] = useState("");
@@ -154,20 +153,11 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
   }
 
   const fetchSteps = useCallback(async () => {
-    if (type === "broadcast" && !broadcastId) {
-      setSteps([]);
-      setLoading(false);
-      return;
-    }
     setLoading(true);
     try {
-      const rows = await api.reengagement.listSteps(
-        type === "broadcast"
-          ? { type: "broadcast", broadcast_id: broadcastId }
-          : { type: "campaign_reply", broadcast_id: broadcastId }
-      );
+      const rows = await api.reengagement.listSteps({ type, broadcast_id: broadcastId });
       // With no campaign picked, show only the "any campaign" steps.
-      const shown = type === "campaign_reply" && !broadcastId ? rows.filter((r) => !r.broadcast_id) : rows;
+      const shown = !broadcastId ? rows.filter((r) => !r.broadcast_id) : rows;
       setSteps([...shown].sort((a, b) => a.delay_hours - b.delay_hours));
     } catch {
       toast.error("Failed to load sequence");
@@ -195,11 +185,11 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
   }
 
   function resetForm() {
-    setDelayValue(isCampaignReply ? 1 : 6);
-    setDelayUnit(isCampaignReply ? "days" : "hours");
+    setDelayValue(1);
+    setDelayUnit("days");
     setSegments(["C"]);
     setSources([]);
-    setMessageType(isCampaignReply ? "template" : "freeform");
+    setMessageType("template");
     setContent("");
     setTemplateName("");
     setFallbackTemplate("");
@@ -300,25 +290,19 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
 
   // The bar covers the 24-hour window, or stretches to the longest day-step.
   const timelineMax = Math.max(24, ...steps.map((s) => s.delay_hours));
-  const anchorLabel = isCampaignReply ? "after they replied to a campaign" : "after the broadcast was sent";
+  const anchorLabel = "after they replied to a campaign";
 
   return (
     <div className="space-y-6">
       {/* Clock explainer */}
       <div className="rounded-2xl border border-on-surface/10 bg-surface/50 p-5">
         <h3 className="font-label text-xs uppercase tracking-widest text-on-surface-muted">
-          {isCampaignReply ? "Campaign Reply, No Order" : "Campaign Follow-up"} — how timing works
+          Campaign Reply, No Order — how timing works
         </h3>
         <p className="mt-2 text-sm text-on-surface">
-          {isCampaignReply ? (
-            <>Each message goes out a set number of <strong>days after someone replied to a campaign</strong>, if they
-            have <strong>not ordered</strong> since. It always uses an approved template. Pick one campaign, or leave it
-            on &quot;Any campaign&quot; to cover them all.</>
-          ) : (
-            <>Each message fires a set number of hours <strong>after the broadcast is sent</strong>. Per lead, when a
-            message fires: if their 24h WhatsApp window is still open it sends as <strong>freeform</strong>; otherwise
-            your <strong>backup template</strong> is sent instead (or the lead is skipped if no backup is set).</>
-          )}
+          Each message goes out a set number of <strong>days after someone replied to a campaign</strong>, if they
+          have <strong>not ordered</strong> since. It always uses an approved template. Pick one campaign, or leave it
+          on &quot;Any campaign&quot; to cover them all.
         </p>
         <p className="mt-2 text-sm text-on-surface">
           Want to follow up after a day or more? Set the wait in <strong>days</strong> (up to {MAX_DELAY_DAYS}). Those
@@ -449,14 +433,7 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
                   value={delayUnit}
                   onChange={(v) => changeDelay(delayValue, v as DelayUnit)}
                   className="w-28"
-                  options={
-                    isCampaignReply
-                      ? [{ value: "days", label: "Days" }]
-                      : [
-                          { value: "hours", label: "Hours" },
-                          { value: "days", label: "Days" },
-                        ]
-                  }
+                  options={[{ value: "days", label: "Days" }]}
                 />
               </div>
               {delayHours === null && (
@@ -607,7 +584,7 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
       ) : (
         <button
           onClick={() => setShowAdd(true)}
-          disabled={!canManage || (type === "broadcast" && !broadcastId)}
+          disabled={!canManage}
           className="w-full rounded-xl border-2 border-dashed border-on-surface/20 py-3 text-sm text-on-surface-muted hover:border-on-surface/40 disabled:opacity-40"
         >
           + Add message

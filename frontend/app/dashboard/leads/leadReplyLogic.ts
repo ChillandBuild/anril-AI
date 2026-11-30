@@ -229,3 +229,20 @@ export function draftToBody(draft: FollowUpDraft, varsFor: (templateName: string
     steps,
   };
 }
+
+/** The words a follow-up ladder uses for "the moment step 1 counts from". Lead Reply counts from the lead's last message. */
+export type LadderOrigin = {
+  top: string;
+  after: string;
+  pillAfter: string;
+  backupLabel: string;
+  reachNote?: string;
+  footer?: string;
+};
+
+export const LEAD_REPLY_ORIGIN: LadderOrigin = {
+  top: "The lead's last message",
+  after: "after the lead's last message",
+  pillAfter: "their last message",
+  backupLabel: "Backup template if quiet hours push it past 24 h",
+};

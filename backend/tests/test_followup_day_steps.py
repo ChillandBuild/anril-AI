@@ -40,7 +40,7 @@ def _tpl(db, name, status="APPROVED", tenant=T):
 
 
 def _body(delay, message_type="template", template="promo", **kw):
-    return {"type": "broadcast", "broadcast_id": "b1", "delay_hours": delay, "target_segments": ["Hot"], "message_type": message_type,
+    return {"type": "campaign_reply", "delay_hours": delay, "target_segments": ["Hot"], "message_type": message_type,
             "message_content": kw.pop("message_content", None), "template_name": template, **kw}
 
 
@@ -82,17 +82,9 @@ def test_longest_wait_is_30_days(client, db):
     assert client.post("/api/v1/reengagement/steps", json=_body(0)).status_code == 400
 
 
-def test_under_24_hours_is_unchanged(client, db):
-    # free text, no template needed, nothing looked up
-    r = client.post("/api/v1/reengagement/steps", json=_body(2, "freeform", None, message_content="hi"))
-    assert r.status_code == 200
-    # a template step under 24h need not even be approved (today's rule)
-    assert client.post("/api/v1/reengagement/steps", json=_body(23, "template", "whatever")).status_code == 200
-
-
 def test_update_applies_the_same_rule(client, db):
     _tpl(db, "promo")
-    sid = client.post("/api/v1/reengagement/steps", json=_body(2, "freeform", None, message_content="hi")).json()["id"]
+    sid = client.post("/api/v1/reengagement/steps", json=_body(24)).json()["id"]
     patch_body = {k: v for k, v in _body(48, "freeform", None, message_content="hi").items() if k not in ("type",)}
     assert client.patch(f"/api/v1/reengagement/steps/{sid}", json=patch_body).status_code == 400
     ok = {k: v for k, v in _body(48).items() if k != "type"}

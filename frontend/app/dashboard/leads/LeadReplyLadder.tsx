@@ -12,10 +12,12 @@ import {
   effectiveKind,
   formatSpan,
   isInsideWindow,
+  LEAD_REPLY_ORIGIN,
   newStep,
   placeholderCount,
   waitToMinutes,
   type DraftStep,
+  type LadderOrigin,
   type StepKind,
   type WaitUnit,
 } from "./leadReplyLogic";
@@ -45,7 +47,7 @@ function Rail({ n, last }: { n: number; last: boolean }) {
   );
 }
 
-function WindowPill({ cum, long }: { cum: number; long?: boolean }) {
+function WindowPill({ cum, long, after }: { cum: number; long?: boolean; after?: string }) {
   const inside = isInsideWindow(cum);
   const state = inside ? "inside 24 h" : "template only";
   return (
@@ -56,18 +58,18 @@ function WindowPill({ cum, long }: { cum: number; long?: boolean }) {
         inside ? "bg-emerald-100 text-emerald-800" : "bg-orange-100 text-orange-800",
       )}
     >
-      {long ? `Goes ${formatSpan(cum)} after their last message · ${state}` : `${formatSpan(cum)} in · ${state}`}
+      {long ? `Goes ${formatSpan(cum)} after ${after} · ${state}` : `${formatSpan(cum)} in · ${state}`}
     </span>
   );
 }
 
-function LadderTop({ count }: { count: number }) {
+function LadderTop({ count, label }: { count: number; label: string }) {
   return (
     <div className="flex items-center gap-2.5">
       <span className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
         <Check size={13} strokeWidth={3} aria-hidden />
       </span>
-      <span className="text-[13px] font-semibold text-ink-secondary">The lead&apos;s last message</span>
+      <span className="text-[13px] font-semibold text-ink-secondary">{label}</span>
       <span className="ml-auto rounded-md bg-surface-mid px-2 py-0.5 text-xs font-bold">
         {count} {count === 1 ? "step" : "steps"}
       </span>
@@ -76,13 +78,25 @@ function LadderTop({ count }: { count: number }) {
 }
 
 const cumOf = (steps: DraftStep[]) => cumulativeMinutes(steps.map((s) => waitToMinutes(s.wait, s.unit)));
-const afterText = (i: number) => (i === 0 ? "after the lead's last message" : `after step ${i}`);
+const afterText = (i: number, origin: LadderOrigin) => (i === 0 ? origin.after : `after step ${i}`);
 
-export function ReadLadder({ steps }: { steps: DraftStep[] }) {
+/** The last node of a ladder: what happens once every step has run. */
+function LadderFooter({ text }: { text: string }) {
+  return (
+    <div className="flex items-center gap-2.5">
+      <span className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-surface-mid text-ink-secondary">
+        <Check size={13} strokeWidth={3} aria-hidden />
+      </span>
+      <span className="text-[13px] text-ink-secondary">{text}</span>
+    </div>
+  );
+}
+
+export function ReadLadder({ steps, origin = LEAD_REPLY_ORIGIN }: { steps: DraftStep[]; origin?: LadderOrigin }) {
   const cum = cumOf(steps);
   return (
     <div className="flex flex-col gap-2.5">
-      <LadderTop count={steps.length} />
+      <LadderTop count={steps.length} label={origin.top} />
       {steps.map((st, i) => {
         const kind = effectiveKind(st.kind, cum[i]);
         const mins = waitToMinutes(st.wait, st.unit) ?? 0;
@@ -94,10 +108,10 @@ export function ReadLadder({ steps }: { steps: DraftStep[] }) {
               <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[13px] font-bold text-emerald-800">
                 Wait {formatSpan(mins)}
               </span>
-              <span className="text-[13px] text-ink-secondary">{afterText(i)}</span>
+              <span className="text-[13px] text-ink-secondary">{afterText(i, origin)}</span>
               <span aria-hidden className="text-slate-400">·</span>
               <span className="text-[13px] font-bold">{msgLabel(kind, st.template)}</span>
-              <span className="ml-auto"><WindowPill cum={cum[i]} /></span>
+              <span className="ml-auto"><WindowPill cum={cum[i]} after={origin.pillAfter} /></span>
               {kind === "text" && st.text && (
                 <span className="basis-full truncate text-[13px] text-ink-secondary">&ldquo;{st.text}&rdquo;</span>
               )}
@@ -105,6 +119,7 @@ export function ReadLadder({ steps }: { steps: DraftStep[] }) {
           </div>
         );
       })}
+      {origin.footer && <LadderFooter text={origin.footer} />}
     </div>
   );
 }
@@ -126,6 +141,7 @@ function EditStepCard({
   cum,
   templates,
   canRemove,
+  origin,
   onChange,
   onRemove,
 }: {
@@ -134,6 +150,7 @@ function EditStepCard({
   cum: number;
   templates: WabaTemplate[];
   canRemove: boolean;
+  origin: LadderOrigin;
   onChange: (patch: Partial<DraftStep>) => void;
   onRemove: () => void;
 }) {
@@ -175,7 +192,7 @@ function EditStepCard({
               { value: "days", label: "days" },
             ]}
           />
-          <span className="text-[13px] text-ink-secondary">{afterText(n - 1)}</span>
+          <span className="text-[13px] text-ink-secondary">{afterText(n - 1, origin)}</span>
         </div>
         {canRemove && (
           <button
@@ -207,7 +224,7 @@ function EditStepCard({
           );
         })}
         <span className="ml-auto">
-          <WindowPill cum={cum} long />
+          <WindowPill cum={cum} long after={origin.pillAfter} />
         </span>
       </div>
       {badWait && <p className="text-xs text-red-700">Enter a whole number. The longest wait is 30 days.</p>}
@@ -265,7 +282,7 @@ function EditStepCard({
           )}
           {inside && kind !== "template" && (
             <label className="flex flex-wrap items-center gap-1.5">
-              <span className="text-xs text-ink-secondary">Backup template if quiet hours push it past 24 h</span>
+              <span className="text-xs text-ink-secondary">{origin.backupLabel}</span>
               <Select
                 size="sm"
                 aria-label={`Step ${n} backup template`}
@@ -275,6 +292,9 @@ function EditStepCard({
                 options={templateOptions(templates, step.backup, "No backup (skip it)")}
               />
             </label>
+          )}
+          {inside && kind !== "template" && origin.reachNote && (
+            <p className="text-xs text-ink-muted">{origin.reachNote}</p>
           )}
         </div>
       </div>
@@ -286,16 +306,18 @@ export function EditLadder({
   steps,
   templates,
   onChange,
+  origin = LEAD_REPLY_ORIGIN,
 }: {
   steps: DraftStep[];
   templates: WabaTemplate[];
   onChange: (steps: DraftStep[]) => void;
+  origin?: LadderOrigin;
 }): ReactNode {
   const cum = cumOf(steps);
   const patch = (i: number, p: Partial<DraftStep>) => onChange(steps.map((s, j) => (j === i ? { ...s, ...p } : s)));
   return (
     <div className="flex flex-col gap-2.5">
-      <LadderTop count={steps.length} />
+      <LadderTop count={steps.length} label={origin.top} />
       {steps.map((st, i) => (
         <div key={i} className="flex gap-2.5">
           <Rail n={i + 1} last={false} />
@@ -305,6 +327,7 @@ export function EditLadder({
             cum={cum[i]}
             templates={templates}
             canRemove={steps.length > 1}
+            origin={origin}
             onChange={(p) => patch(i, p)}
             onRemove={() => onChange(steps.filter((_, j) => j !== i))}
           />
@@ -324,6 +347,7 @@ export function EditLadder({
           </button>
         </div>
       )}
+      {origin.footer && <LadderFooter text={origin.footer} />}
     </div>
   );
 }

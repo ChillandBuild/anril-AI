@@ -10,7 +10,7 @@ import { timeAgo, formatPhone } from "@/lib/utils";
 import { useAuthRole } from "../contexts/AuthRoleContext";
 import { AssignButton } from "./AssignButton";
 import LeadReplyFollowUps from "./LeadReplyFollowUps";
-import ReengagementBuilder from "./ReengagementBuilder";
+import CampaignFollowUps from "./CampaignFollowUps";
 import {
   CAME_FROM_OPTIONS,
   ADD_CALLER_HREF,
@@ -971,24 +971,6 @@ export function LeadsClient() {
             </button>
           </div>
 
-          {reengageTrigger === "broadcast" && (
-            <label className="block">
-              <span className="font-label text-xs uppercase tracking-widest text-on-surface-muted">Broadcast</span>
-              <Select
-                value={selectedBroadcastId}
-                onChange={setSelectedBroadcastId}
-                placeholder="Select a broadcast…"
-                className="mt-1 max-w-md"
-                options={broadcastHistory
-                  .flatMap((b) => (b.broadcast_id ? [{ ...b, broadcast_id: b.broadcast_id }] : []))
-                  .map((b) => ({
-                    value: b.broadcast_id,
-                    label: `${b.template_name} · ${new Date(b.timestamp).toLocaleString()}`,
-                  }))}
-              />
-            </label>
-          )}
-
           {reengageTrigger === "inbound" ? (
             <LeadReplyFollowUps
               templates={wabaTemplates}
@@ -997,13 +979,7 @@ export function LeadsClient() {
               initialStops={searchParams.get("stops")}
             />
           ) : (
-            <ReengagementBuilder
-              key={selectedBroadcastId ?? ""}
-              type="broadcast"
-              broadcastId={selectedBroadcastId}
-              templates={wabaTemplates}
-              canManage={canManageLeads}
-            />
+            <CampaignFollowUps templates={wabaTemplates} canManage={canManageLeads} />
           )}
         </div>
       )}

@@ -82,19 +82,19 @@ def _scheduled(db, tenant_id: str) -> list[dict]:
     }]
 
 
-def _lead_reply_followups(db, tenant_id: str) -> list[dict]:
-    """Lead Reply follow-ups (migration 355): one row each, with its first template if it has one."""
+def _followup_rows(db, tenant_id: str, table: str, key: str, title: str) -> list[dict]:
+    """Lead Reply (355) / Campaign (358) follow-ups: one row each, with its first template if it has one."""
     try:
-        rows = (db.table("lead_reply_followups").select("id, name, enabled, steps").eq("tenant_id", tenant_id)
+        rows = (db.table(table).select("id, name, enabled, steps").eq("tenant_id", tenant_id)
                 .order("created_at", desc=True).execute().data or [])
-    except Exception:  # migration 355 not applied yet
+    except Exception:  # migration not applied yet
         return []
     out = []
     for r in rows:
         steps = [s for s in (r.get("steps") or []) if isinstance(s, dict)]
         name = next((s.get("template_name") for s in steps if s.get("template_name")), None)
         out.append({
-            "key": f"lead_reply:{r['id']}", "name": f"Lead Reply Follow-up: {r.get('name') or 'Follow-up'}",
+            "key": f"{key}:{r['id']}", "name": f"{title}: {r.get('name') or 'Follow-up'}",
             "kind": "reengagement", "on": bool(r.get("enabled")), "template_name": name,
             "template_status": template_status_of(db, tenant_id, name) if name else None,
             "href": HREFS["reengagement"], "switchable": False,
@@ -103,12 +103,20 @@ def _lead_reply_followups(db, tenant_id: str) -> list[dict]:
     return out
 
 
+def _lead_reply_followups(db, tenant_id: str) -> list[dict]:
+    return _followup_rows(db, tenant_id, "lead_reply_followups", "lead_reply", "Lead Reply Follow-up")
+
+
+def _campaign_followups(db, tenant_id: str) -> list[dict]:
+    return _followup_rows(db, tenant_id, "campaign_followups", "campaign", "Campaign Follow-up")
+
+
 def _reengagement(db, tenant_id: str) -> list[dict]:
     steps = (
         db.table("reengagement_steps").select("id, type, delay_hours, message_type, template_name")
-        .eq("tenant_id", tenant_id).in_("type", ["broadcast", "campaign_reply"]).order("delay_hours").execute().data or []
+        .eq("tenant_id", tenant_id).eq("type", "campaign_reply").order("delay_hours").execute().data or []
     )
-    out = _lead_reply_followups(db, tenant_id)
+    out = _campaign_followups(db, tenant_id) + _lead_reply_followups(db, tenant_id)
     for s in steps:
         hours = int(s.get("delay_hours") or 0)
         wait = f"{hours // 24} day{'s' if hours // 24 != 1 else ''}" if hours >= 24 and hours % 24 == 0 else f"{hours} hours"
@@ -290,7 +298,7 @@ def set_automation_on(db, tenant_id: str, key: str, on: bool) -> None:
         evening_summary.save_on(db, tenant_id, on)
     elif key == "comeback_offer":
         comeback_offer.set_on(db, tenant_id, on)
-    elif key in OWN_PAGE_KEYS or key == "scheduled_templates" or key.startswith("reengagement:"):
+    elif key in OWN_PAGE_KEYS or key == "scheduled_templates" or key.startswith(("reengagement:", "lead_reply:", "campaign:")):
         raise NotSwitchable(key)
     else:
         raise LookupError(key)

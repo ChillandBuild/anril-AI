@@ -1045,7 +1045,7 @@ export interface WabaTemplate {
 export interface ReengagementStep {
   id: string;
   tenant_id: string;
-  type: "broadcast" | "campaign_reply";
+  type: "campaign_reply";
   broadcast_id?: string | null;
   delay_hours: number;
   target_segments: string[];
@@ -1126,6 +1126,45 @@ export interface LeadReplyHistoryRow {
 
 export interface LeadReplyHistoryPage {
   data: LeadReplyHistoryRow[];
+  total: number;
+  page: number;
+  per_page: number;
+}
+
+/** What a campaign follow-up's wait counts from: the broadcast send, or the lead's last reply. */
+export type CampaignClock = "broadcast" | "last_reply";
+/** What happens when the steps run out: hand the lead back, or start again. */
+export type CampaignAfterDone = "hand_back" | "restart";
+
+export interface CampaignFollowUp extends LeadReplyFollowUp {
+  broadcast_id: string;
+  /** "template · 27 Nov, 10:38 AM · 34 people"; null when the broadcast can't be read. */
+  broadcast_label: string | null;
+  clock: CampaignClock;
+  after_done: CampaignAfterDone;
+}
+
+export type CampaignFollowUpBody = Omit<CampaignFollowUp, "id" | "sent_count" | "created_at" | "broadcast_label">;
+
+export interface CampaignHistoryRow {
+  id: string;
+  lead_id: string;
+  lead_name: string | null;
+  lead_phone: string | null;
+  step_number: number;
+  what: string | null;
+  status: "sent" | "delivered" | "read" | "not_sent";
+  why: string | null;
+  sent_at: string;
+}
+
+export interface CampaignBroadcastOption {
+  id: string;
+  label: string;
+}
+
+export interface CampaignHistoryPage {
+  data: CampaignHistoryRow[];
   total: number;
   page: number;
   per_page: number;
@@ -3428,7 +3467,7 @@ export const api = {
       return res.data || [];
     },
     createStep: (data: {
-      type: "broadcast" | "campaign_reply";
+      type: "campaign_reply";
       broadcast_id?: string | null;
       delay_hours: number;
       target_segments: string[];
@@ -3484,6 +3523,18 @@ export const api = {
       apiFetch<LeadReplyHistoryPage>(`/api/v1/lead-reply-followups/${id}/history?page=${page}`),
     saveSettings: (body: LeadReplySettings) =>
       apiFetch<LeadReplySettings>("/api/v1/lead-reply-followups/settings", { method: "PUT", body: JSON.stringify(body) }),
+  },
+  campaignFollowUps: {
+    list: () => apiFetch<{ data: CampaignFollowUp[]; settings: LeadReplySettings }>("/api/v1/campaign-followups"),
+    broadcasts: () => apiFetch<{ data: CampaignBroadcastOption[] }>("/api/v1/campaign-followups/broadcasts"),
+    create: (body: CampaignFollowUpBody) =>
+      apiFetch<CampaignFollowUp>("/api/v1/campaign-followups", { method: "POST", body: JSON.stringify(body) }),
+    update: (id: string, body: CampaignFollowUpBody) =>
+      apiFetch<CampaignFollowUp>(`/api/v1/campaign-followups/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+    remove: (id: string) =>
+      apiFetch<{ deleted: boolean }>(`/api/v1/campaign-followups/${id}`, { method: "DELETE" }),
+    history: (id: string, page: number) =>
+      apiFetch<CampaignHistoryPage>(`/api/v1/campaign-followups/${id}/history?page=${page}`),
   },
   knowledge: {
     listDocuments: async () => {

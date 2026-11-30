@@ -8,7 +8,6 @@ from app.services.automation_guards import ai_replies_allowed, lead_blocks_autom
 from app.services.lead_sources import is_meta_ad_lead
 from app.services.meta_cloud import send_template_message
 from app.services.outbound_router import SenderPicker
-from app.services.reports_common import paged
 from app.services.send_reasons import REASON_TEXT, plain_reason
 from app.services.template_params import template_status
 
@@ -227,19 +226,23 @@ def _group_member_ids(db, tenant_id: str, group_id: str, cache: dict) -> set[str
 
 
 async def process_due_reengagements() -> int:
-    """Every due Campaign Follow-up and Campaign reply, no order step for all tenants, then the
-    Lead Reply follow-ups (lead_reply_followups.py), which share this every-minute job."""
+    """Every due "Campaign reply, no order" step for all tenants, then Campaign follow-ups
+    (campaign_followups.py), then Lead Reply follow-ups (lead_reply_followups.py). Campaign follow-ups
+    go before Lead Reply because they win over it for the leads they hold."""
+    from app.services.campaign_followups import process_due as process_due_campaigns
     from app.services.lead_reply_followups import process_due as process_due_lead_replies
 
     db = get_supabase()
     sent = await _process_due_steps(db)
+    sent += await process_due_campaigns(db)
     return sent + await process_due_lead_replies(db)
 
 
 async def _process_due_steps(db) -> int:
-    # 'inbound' rows are the old Lead Reply steps: copied into lead_reply_followups (migration 355)
-    # and never run here; 356 deletes them.
-    steps_res = (db.table("reengagement_steps").select("*").in_("type", ["broadcast", "campaign_reply"])
+    # Only "Campaign reply, no order" steps run here. 'inbound' rows (old Lead Reply steps, copied into
+    # lead_reply_followups by 355) and 'broadcast' rows (old Campaign Follow-up steps, copied into
+    # campaign_followups by 358) are never run; 356 and 359 delete them.
+    steps_res = (db.table("reengagement_steps").select("*").eq("type", "campaign_reply")
                  .order("delay_hours").execute())
     steps = steps_res.data or []
     if not steps:
@@ -252,10 +255,8 @@ async def _process_due_steps(db) -> int:
     for step in steps:
         step_id = step["id"]
         tenant_id = step["tenant_id"]
-        delay_hours = step["delay_hours"]
         target_segments = step["target_segments"] or []
         target_sources = step.get("target_sources") or []
-        message_type = step["message_type"]
 
         # Day-steps only go out 10 AM-8 PM IST, Mon-Sat: don't even look for due leads outside it.
         if _is_day_step(step) and not _in_day_send_window(now):
@@ -269,68 +270,7 @@ async def _process_due_steps(db) -> int:
             if not group_ids:
                 continue
 
-        if step["type"] == "broadcast":
-            # A. Broadcast-specific re-engagement
-            broadcast_id = step["broadcast_id"]
-            if not broadcast_id:
-                continue
-
-            # Fetch recipients who received this broadcast
-            # Paged: one answer is capped at 1000 rows, so a bigger broadcast would silently lose the rest.
-            recipients = paged(
-                lambda: db.table("broadcast_recipients")
-                .select("id, lead_id, created_at, phone, name")
-                .eq("broadcast_id", broadcast_id)
-                .eq("tenant_id", tenant_id)
-                .eq("send_status", "sent")
-            )
-            if not recipients:
-                continue
-
-            # Filter by elapsed delay in-memory first — no DB round-trip yet.
-            due_recipients = []
-            for rec in recipients:
-                try:
-                    sent_at = datetime.fromisoformat(rec["created_at"].replace("Z", "+00:00"))
-                except Exception:
-                    continue
-                if now - sent_at >= timedelta(hours=delay_hours):
-                    due_recipients.append(rec)
-            if not due_recipients:
-                continue
-
-            # Dedup lead_ids: broadcast_recipients has no unique(broadcast_id, lead_id)
-            # constraint, so a duplicate row must not produce a duplicate send.
-            due_lead_ids = list(dict.fromkeys(rec["lead_id"] for rec in due_recipients))
-            processed_ids = _already_processed_lead_ids(db, step_id, due_lead_ids)
-            pending_lead_ids = [lid for lid in due_lead_ids if lid not in processed_ids]
-            if not pending_lead_ids:
-                continue
-
-            leads_by_id = _fetch_leads_by_id(db, tenant_id, pending_lead_ids)
-
-            for lead_id in pending_lead_ids:
-                lead = leads_by_id.get(lead_id)
-                if not lead or lead.get("segment") not in target_segments:
-                    continue
-                if not _lead_matches_sources(lead, target_sources):
-                    continue
-                if group_ids is not None and str(lead_id) not in group_ids:
-                    continue
-
-                # Day-steps never chase someone who already bought; skip here so they cost no query each tick.
-                if _is_day_step(step) and lead.get("converted_at"):
-                    continue
-
-                if should_skip_for_stops(step, lead):
-                    continue
-
-                # Process sending
-                success = await _send_reengagement(db, tenant_id, lead, step)
-                if success:
-                    sent_count += 1
-
-        elif step["type"] == "campaign_reply":
+        if step["type"] == "campaign_reply":
             # C. Replied to a Reach campaign, no order since (services/campaign_reply_followup.py)
             if not target_segments or not _is_day_step(step):
                 continue  # a wait under 24h is not allowed for this trigger (it would need a freeform message)
@@ -428,16 +368,19 @@ async def send_followup_template(
     )
     sid = res.get("messages", [{}])[0].get("id") if res else None
 
-    db.table("messages").insert({
-        "lead_id": lead_id,
-        "tenant_id": tenant_id,
-        "direction": "outbound",
-        "channel": "whatsapp",
-        "content": f"[Template Broadcast: {template_name}]",
-        "is_ai_generated": True,
-        "meta_message_id": sid or "",
-        "reply_source": "reengagement",
-    }).execute()
+    try:
+        db.table("messages").insert({
+            "lead_id": lead_id,
+            "tenant_id": tenant_id,
+            "direction": "outbound",
+            "channel": "whatsapp",
+            "content": f"[Template Broadcast: {template_name}]",
+            "is_ai_generated": True,
+            "meta_message_id": sid or "",
+            "reply_source": "reengagement",
+        }).execute()
+    except Exception as e:  # noqa: BLE001 - Meta already accepted it: the send counts, only the chat row is lost
+        logger.error(f"Follow-up template {template_name} went out but its chat row failed for lead {lead_id}: {e}")
     return sid
 
 

@@ -63,8 +63,8 @@ def _approved(db, tenant_id: str, name: str | None) -> bool:
     return bool((name or "").strip()) and template_status(db, tenant_id, name.strip()) == "APPROVED"
 
 
-def clean_steps(db, tenant_id: str, steps: list[StepIn]) -> list[dict]:
-    """The steps as stored, or a 400 in plain words."""
+def clean_steps(db, tenant_id: str, steps: list[StepIn], origin: str = "the lead's last message") -> list[dict]:
+    """The steps as stored, or a 400 in plain words. `origin` names what the 24-hour clock counts from."""
     if not steps:
         _bad("Add at least one step")
     if len(steps) > svc.MAX_STEPS:
@@ -77,7 +77,7 @@ def clean_steps(db, tenant_id: str, steps: list[StepIn]) -> list[dict]:
             _bad(f"Step {n}: pick AI, your text or a template")
         total += s.delay_minutes
         if total >= svc.WINDOW_MINUTES and s.message_type != "template":
-            _bad(f"Step {n} goes 24 hours or more after the lead's last message, so it needs an approved template")
+            _bad(f"Step {n} goes 24 hours or more after {origin}, so it needs an approved template")
         row = {"delay_minutes": s.delay_minutes, "message_type": s.message_type, "message_content": None,
                "template_name": None, "template_variables": None,
                "fallback_template_name": None, "fallback_template_variables": None}
@@ -103,7 +103,7 @@ def clean_steps(db, tenant_id: str, steps: list[StepIn]) -> list[dict]:
     return out
 
 
-def _clean(db, tenant_id: str, body: FollowUpIn) -> dict:
+def _clean(db, tenant_id: str, body: FollowUpIn, origin: str = "the lead's last message") -> dict:
     from app.routes.reengagement import _check_group
 
     name = body.name.strip()
@@ -124,7 +124,7 @@ def _clean(db, tenant_id: str, body: FollowUpIn) -> dict:
         "target_group_id": _check_group(db, tenant_id, body.target_group_id),
         "stop_on_booked": body.stop_on_booked,
         "stop_on_lost": body.stop_on_lost,
-        "steps": clean_steps(db, tenant_id, body.steps),
+        "steps": clean_steps(db, tenant_id, body.steps, origin=origin),
     }
 
 

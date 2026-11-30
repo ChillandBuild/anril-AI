@@ -5,6 +5,7 @@ One newest-first list merged from five logs, all tenant-scoped:
   scheduled_template_sends  one-time sends (label "One-time send . <template>")
   silence_nudge_jobs     quick AI nudges inside 24 hours ("Quick nudge")
   reengagement_logs      campaign follow-up steps ("Follow-up . Day 3" / "Follow-up . 2 hrs")
+  campaign_followup_sends  Campaign follow-ups, same shape as Lead Reply ("<follow-up name> . Step 2")
   lead_reply_followup_sends  Lead Reply follow-ups ("<follow-up name> . Step 2"); a template row
                          is linked to its delivery, an AI or text row stays "sent" (its text isn't logged)
 
@@ -133,16 +134,15 @@ def _read_nudges(db, tenant_id: str, since: str) -> list[dict]:
     } for r in rows]
 
 
-def _read_lead_reply_followups(db, tenant_id: str, since: str) -> list[dict]:
-    """Lead Reply follow-ups (lead_reply_followup_sends, migration 355): "Follow-up name · Step N"."""
+def _read_followup_sends(db, tenant_id: str, since: str, sends: str, followups: str) -> list[dict]:
     rows = (
-        db.table("lead_reply_followup_sends").select("id, followup_id, lead_id, step_index, status, reason, what, created_at")
+        db.table(sends).select("id, followup_id, lead_id, step_index, status, reason, what, created_at")
         .eq("tenant_id", tenant_id).gte("created_at", since)
         .order("created_at", desc=True).limit(PER_SOURCE_CAP).execute().data or []
     )
     names: dict[str, str] = {}
     for batch in _chunks(list({r["followup_id"] for r in rows if r.get("followup_id")})):
-        for f in (db.table("lead_reply_followups").select("id, name").eq("tenant_id", tenant_id)
+        for f in (db.table(followups).select("id, name").eq("tenant_id", tenant_id)
                   .in_("id", batch).execute().data or []):
             names[f["id"]] = f.get("name") or "Follow-up"
     out = []
@@ -159,6 +159,16 @@ def _read_lead_reply_followups(db, tenant_id: str, since: str) -> list[dict]:
                       "reply_source": "reengagement"},
         })
     return out
+
+
+def _read_lead_reply_followups(db, tenant_id: str, since: str) -> list[dict]:
+    """Lead Reply follow-ups (lead_reply_followup_sends, migration 355): "Follow-up name · Step N"."""
+    return _read_followup_sends(db, tenant_id, since, "lead_reply_followup_sends", "lead_reply_followups")
+
+
+def _read_campaign_followups(db, tenant_id: str, since: str) -> list[dict]:
+    """Campaign follow-ups (campaign_followup_sends, migration 358): same shape as Lead Reply."""
+    return _read_followup_sends(db, tenant_id, since, "campaign_followup_sends", "campaign_followups")
 
 
 def _read_followups(db, tenant_id: str, since: str) -> list[dict]:
@@ -178,13 +188,15 @@ def _read_followups(db, tenant_id: str, since: str) -> list[dict]:
     for batch in _chunks(step_ids):
         for s in (
             db.table("reengagement_steps")
-            .select("id, delay_hours, message_type, message_content, template_name, fallback_template_name")
+            .select("id, type, delay_hours, message_type, message_content, template_name, fallback_template_name")
             .eq("tenant_id", tenant_id).in_("id", batch).execute().data or []
         ):
             steps[s["id"]] = s
     out = []
     for r in rows:
         step = steps.get(r.get("step_id")) or {}
+        if step.get("type") == "broadcast":
+            continue  # old Campaign Follow-up steps: their sends were copied to campaign_followup_sends (358)
         hours = int(step.get("delay_hours") or 0)
         label = f"Follow-up · Day {hours // 24}" if hours >= 24 and hours % 24 == 0 else f"Follow-up · {hours} hrs"
         if r.get("status") == "sent_fallback":
@@ -338,7 +350,8 @@ def list_sent(
     rows: list[dict] = []
     for name, reader in (("auto_message_sends", _read_auto_sends), ("scheduled_template_sends", _read_scheduled),
                          ("silence_nudge_jobs", _read_nudges), ("reengagement_logs", _read_followups),
-                         ("lead_reply_followup_sends", _read_lead_reply_followups)):
+                         ("lead_reply_followup_sends", _read_lead_reply_followups),
+                         ("campaign_followup_sends", _read_campaign_followups)):
         rows += _safe(name, lambda reader=reader: reader(db, tenant_id, since))
     rows = [r for r in rows if r.get("at")]
     rows.sort(key=lambda r: str(r["at"]), reverse=True)

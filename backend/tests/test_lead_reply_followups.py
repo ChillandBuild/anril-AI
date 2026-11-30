@@ -461,3 +461,70 @@ async def test_reaches_people_past_the_first_1000(db, sends):
     with patch.object(svc, "_send_step", new=fake_send):
         assert await run(db) == 1205
     assert "9100" not in seen
+
+
+# ── shared pieces (also used by campaign follow-ups) ─────────────────────────────────────────────
+
+_REAL_SEND_TEMPLATE = reng.send_followup_template
+
+
+def _chat_insert_fails(db):
+    """db.table that raises on any insert into `messages`."""
+    real_table = db.table
+
+    def broken(name):
+        q = real_table(name)
+        if name == "messages":
+            def insert(payload):
+                raise Exception("Server disconnected")
+            q.insert = insert
+        return q
+
+    return patch.object(db, "table", side_effect=broken)
+
+
+@pytest.mark.asyncio
+async def test_template_accepted_then_chat_row_fails_counts_as_sent(db, sends):
+    _fu(db, [_step(60, "template")])
+    _lead(db, wrote=NOW - timedelta(hours=2))
+    svc._UNLOGGED.clear()
+    sender = MagicMock()
+    sender.next.return_value = {"meta_phone_number_id": "pn1"}
+    accepted = AsyncMock(return_value={"messages": [{"id": "wamid.x"}]})
+    with patch.object(reng, "send_followup_template", new=_REAL_SEND_TEMPLATE), \
+         patch.object(reng, "template_status", return_value="APPROVED"), \
+         patch.object(reng, "_header_component", return_value=None), \
+         patch.object(reng, "SenderPicker", return_value=sender), \
+         patch.object(reng, "send_template_message", new=accepted), \
+         _chat_insert_fails(db):
+        assert await run(db) == 1
+        assert await run(db, NOW + timedelta(minutes=1)) == 0
+    assert accepted.await_count == 1
+    assert len(rows(db)) == 1 and rows(db)[0]["status"] == "sent"
+    svc._UNLOGGED.clear()
+
+
+@pytest.mark.asyncio
+async def test_text_accepted_then_chat_row_fails_counts_as_sent(db, sends):
+    _fu(db, [_step(60)])
+    _lead(db, wrote=NOW - timedelta(hours=2))
+    svc._UNLOGGED.clear()
+    with _chat_insert_fails(db):
+        assert await run(db) == 1
+        assert await run(db, NOW + timedelta(minutes=1)) == 0
+    assert sends.whatsapp.await_count == 1
+    assert len(rows(db)) == 1 and rows(db)[0]["status"] == "sent"
+    svc._UNLOGGED.clear()
+
+
+@pytest.mark.asyncio
+async def test_daily_limit_counts_campaign_sends(db, sends, settings):
+    settings[svc.DAILY_CAP_KEY] = "3"
+    _fu(db, [_step(60)])
+    lead = _lead(db, wrote=NOW - timedelta(hours=2))
+    for _ in range(3):
+        db.add("campaign_followup_sends", tenant_id=T, lead_id=lead["id"], status="sent",
+               day_step=False, created_at=iso(NOW - timedelta(minutes=30)))
+    assert await run(db) == 0
+    assert rows(db) == []
+    sends.whatsapp.assert_not_awaited()

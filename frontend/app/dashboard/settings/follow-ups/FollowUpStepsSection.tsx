@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { api, BroadcastHistoryItem, WabaTemplate } from "@/lib/api";
 import { Select } from "@/components/ui/Select";
 import LeadReplyFollowUps from "@/app/dashboard/leads/LeadReplyFollowUps";
+import CampaignFollowUps from "@/app/dashboard/leads/CampaignFollowUps";
 import ReengagementBuilder from "@/app/dashboard/leads/ReengagementBuilder";
 
 // Radix Select cannot hold an empty item value, so "any campaign" travels as this word.
@@ -42,16 +43,16 @@ export default function FollowUpStepsSection({ canManage }: { canManage: boolean
         </button>
       </div>
 
-      {(trigger === "broadcast" || trigger === "campaign_reply") && (
+      {trigger === "campaign_reply" && (
         <label className="block">
           <span className="font-label text-xs uppercase tracking-widest text-on-surface-muted">Broadcast</span>
           <Select
-            value={trigger === "campaign_reply" && !broadcastId ? ANY_CAMPAIGN : broadcastId}
+            value={broadcastId || ANY_CAMPAIGN}
             onChange={(v) => setBroadcastId(v === ANY_CAMPAIGN ? "" : v)}
             placeholder="Select a broadcast…"
             className="mt-1 max-w-md"
             options={[
-              ...(trigger === "campaign_reply" ? [{ value: ANY_CAMPAIGN, label: "Any campaign" }] : []),
+              { value: ANY_CAMPAIGN, label: "Any campaign" },
               ...broadcasts
               .flatMap((b) => (b.broadcast_id ? [{ ...b, broadcast_id: b.broadcast_id }] : []))
               .map((b) => ({
@@ -65,10 +66,12 @@ export default function FollowUpStepsSection({ canManage }: { canManage: boolean
 
       {trigger === "inbound" ? (
         <LeadReplyFollowUps templates={templates} canManage={canManage} />
+      ) : trigger === "broadcast" ? (
+        <CampaignFollowUps templates={templates} canManage={canManage} />
       ) : (
         <ReengagementBuilder
-          key={`${trigger}:${broadcastId}`}
-          type={trigger}
+          key={broadcastId}
+          type="campaign_reply"
           broadcastId={broadcastId || undefined}
           templates={templates}
           canManage={canManage}

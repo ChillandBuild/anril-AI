@@ -183,7 +183,12 @@ async def _run_tenant(db, tenant_id: str, fus: list[dict], now: datetime) -> int
     settings = read_settings(tenant_id)
     if in_quiet_hours(settings, now):
         return 0
+    from app.services.campaign_followups import campaign_holds
     from app.services.reengagement_service import _group_member_ids
+
+    # A campaign follow-up wins: skip the leads it holds, and once it lets go, the messages she wrote
+    # during it (only a newer message starts a Lead Reply round).
+    holds = campaign_holds(db, tenant_id, now)
 
     claimed: set[str] = set()   # a lead belongs to the newest follow-up that fits it
     work: list[tuple[dict, list[tuple[dict, datetime, str]]]] = []
@@ -218,6 +223,8 @@ async def _run_tenant(db, tenant_id: str, fus: list[dict], now: datetime) -> int
                 continue
             cycle = cycle_start(lead, key)
             if not cycle or cycle < enabled_at:
+                continue
+            if lid in holds and (holds[lid] is None or cycle <= holds[lid]):
                 continue
             claimed.add(lid)
             mine.append((lead, cycle, key))
@@ -265,10 +272,14 @@ def _ist_day_start(now: datetime) -> datetime:
     return ist.replace(hour=0, minute=0, second=0, microsecond=0) - IST
 
 
-def _sent_today(db, tenant_id: str, lead_id: str, now: datetime) -> list[dict]:
-    return (db.table("lead_reply_followup_sends").select("id, day_step")
-            .eq("tenant_id", tenant_id).eq("lead_id", lead_id).in_("status", list(SENT_STATUSES))
-            .gte("created_at", _iso(_ist_day_start(now))).execute().data or [])
+def sent_today(db, tenant_id: str, lead_id: str, now: datetime) -> list[dict]:
+    """Messages this lead got since the IST day start from Lead Reply and campaign follow-ups."""
+    out: list[dict] = []
+    for table in ("lead_reply_followup_sends", "campaign_followup_sends"):
+        out += (db.table(table).select("id, day_step")
+                .eq("tenant_id", tenant_id).eq("lead_id", lead_id).in_("status", list(SENT_STATUSES))
+                .gte("created_at", _iso(_ist_day_start(now))).execute().data or [])
+    return out
 
 
 def _team_has_it(db, lead: dict) -> bool:
@@ -284,13 +295,14 @@ def _team_has_it(db, lead: dict) -> bool:
 
 
 # Steps that went out but whose History row could not be written: never sent twice by this process.
-_UNLOGGED: set[tuple[str, str, str, int]] = set()
+_UNLOGGED: set[tuple[str, str, str, str, int]] = set()
 
 
-def _already_logged(db, followup_id: str, lead_id: str, cycle: datetime, step_index: int) -> bool:
-    if (str(followup_id), str(lead_id), _iso(cycle), step_index) in _UNLOGGED:
+def _already_logged(db, followup_id: str, lead_id: str, cycle: datetime, step_index: int,
+                    table: str = "lead_reply_followup_sends") -> bool:
+    if (table, str(followup_id), str(lead_id), _iso(cycle), step_index) in _UNLOGGED:
         return True
-    rows = (db.table("lead_reply_followup_sends").select("cycle_at").eq("followup_id", followup_id)
+    rows = (db.table(table).select("cycle_at").eq("followup_id", followup_id)
             .eq("lead_id", lead_id).eq("step_index", step_index).gte("cycle_at", _iso(cycle))
             .execute().data or [])
     return any(_ts(r.get("cycle_at")) == cycle for r in rows)
@@ -303,21 +315,28 @@ def _window_open(lead: dict, now: datetime) -> bool:
     return bool(last) and now - last <= timedelta(minutes=WINDOW_MINUTES)
 
 
+def must_wait(db, tenant_id: str, fu: dict, lead: dict, key: str, day_step: bool,
+              settings: dict, now: datetime) -> bool:
+    """True when this lead must not get a follow-up right now (nothing is logged)."""
+    lead_id = str(lead["id"])
+    if lead_blocks_automated_outbound(lead):
+        return True
+    if not ai_replies_allowed(tenant_id, "whatsapp", lead.get("source"), key == "meta_ads"):
+        return True
+    if _stopped(fu, lead) or (day_step and lead.get("converted_at")):
+        return True
+    if _team_has_it(db, lead):
+        return True
+    today = sent_today(db, tenant_id, lead_id, now)
+    return len(today) >= settings["daily_cap"] or (day_step and any(r.get("day_step") for r in today))
+
+
 async def _send_step(db, tenant_id: str, fu: dict, k: int, offset_minutes: int, lead: dict,
                      cycle: datetime, key: str, settings: dict, now: datetime) -> bool:
     """Gates, then one step to one lead. True when a message went out."""
     lead_id = str(lead["id"])
     day_step = offset_minutes >= WINDOW_MINUTES
-    if lead_blocks_automated_outbound(lead):
-        return False
-    if not ai_replies_allowed(tenant_id, "whatsapp", lead.get("source"), key == "meta_ads"):
-        return False
-    if _stopped(fu, lead) or (day_step and lead.get("converted_at")):
-        return False
-    if _team_has_it(db, lead):
-        return False
-    today = _sent_today(db, tenant_id, lead_id, now)
-    if len(today) >= settings["daily_cap"] or (day_step and any(r.get("day_step") for r in today)):
+    if must_wait(db, tenant_id, fu, lead, key, day_step, settings, now):
         return False
     if _already_logged(db, fu["id"], lead_id, cycle, k):
         return False
@@ -325,7 +344,7 @@ async def _send_step(db, tenant_id: str, fu: dict, k: int, offset_minutes: int, 
     step = fu["steps"][k]
     row = {"tenant_id": tenant_id, "followup_id": fu["id"], "lead_id": lead_id, "step_index": k,
            "cycle_at": _iso(cycle), "day_step": day_step}
-    status, reason, what = await _deliver(db, tenant_id, lead, step, _window_open(lead, now))
+    status, reason, what, _ = await _deliver(db, tenant_id, lead, step, _window_open(lead, now))
     if status is None:
         return False  # nothing could go right now (no number free, template under review): no row
     _log(db, {**row, "status": status, "reason": reason, "what": what, "created_at": _iso(now)})
@@ -333,7 +352,7 @@ async def _send_step(db, tenant_id: str, fu: dict, k: int, offset_minutes: int, 
 
 
 async def _deliver(db, tenant_id: str, lead: dict, step: dict, window_open: bool):
-    """(status, reason, what) for the row, or (None, ..) when it must simply wait."""
+    """(status, reason, what, meta_message_id) for the row, or (None, ..) when it must simply wait."""
     from app.services import reengagement_service as reng
     from app.services.send_reasons import REASON_TEXT, plain_reason
 
@@ -342,21 +361,21 @@ async def _deliver(db, tenant_id: str, lead: dict, step: dict, window_open: bool
 
     async def _template(name: str, variables, status: str):
         try:
-            await reng.send_followup_template(db, tenant_id, lead, template_name=name,
-                                              template_variables=variables)
+            sid = await reng.send_followup_template(db, tenant_id, lead, template_name=name,
+                                                    template_variables=variables)
         except reng.NoSenderAvailable:
-            return None, None, None
+            return None, None, None, None
         except Exception as e:  # noqa: BLE001
             logger.error("Lead Reply follow-up template %s failed for lead %s: %s", name, lead.get("id"), e)
-            return "failed", reng._failure_reason(e)[:300], name
-        return status, None, name
+            return "failed", reng._failure_reason(e)[:300], name, None
+        return status, None, name, sid
 
     if kind == "template":
         return await _template(step.get("template_name") or "", step.get("template_variables"), "sent")
     if not window_open:
         if fallback:
             return await _template(fallback, step.get("fallback_template_variables"), "sent_fallback")
-        return "skipped_window", REASON_TEXT["skipped_window"], step_label(step)
+        return "skipped_window", REASON_TEXT["skipped_window"], step_label(step), None
 
     from app.services.ai_reply import generate_silence_nudge, get_last_send_error, send_whatsapp
 
@@ -365,32 +384,35 @@ async def _deliver(db, tenant_id: str, lead: dict, step: dict, window_open: bool
         if not check_quota(db, tenant_id, "ai_reply"):
             if fallback:
                 return await _template(fallback, step.get("fallback_template_variables"), "sent_fallback")
-            return "failed", "Your plan's AI replies are used up", "AI message"
+            return "failed", "Your plan's AI replies are used up", "AI message", None
         text = await generate_silence_nudge(str(lead["id"]), db=db, include_open_hours=True)
     else:
         text = (step.get("message_content") or "").strip()
     sid = await send_whatsapp(lead["phone"], text, tenant_id=tenant_id)
     if not sid:
-        return "failed", plain_reason(get_last_send_error() or "channel send returned no id")[:300], step_label(step)
-    db.table("messages").insert({
-        "lead_id": str(lead["id"]), "tenant_id": tenant_id, "direction": "outbound", "channel": "whatsapp",
-        "content": text, "is_ai_generated": True, "meta_message_id": sid, "reply_source": "reengagement",
-    }).execute()
+        return "failed", plain_reason(get_last_send_error() or "channel send returned no id")[:300], step_label(step), None
+    try:
+        db.table("messages").insert({
+            "lead_id": str(lead["id"]), "tenant_id": tenant_id, "direction": "outbound", "channel": "whatsapp",
+            "content": text, "is_ai_generated": True, "meta_message_id": sid, "reply_source": "reengagement",
+        }).execute()
+    except Exception as e:  # noqa: BLE001 - the text already went out: it still counts as sent
+        logger.error("Lead Reply follow-up: chat row not stored for lead %s: %s", lead.get("id"), e)
     if kind == "ai":
         meter(db, tenant_id, "ai_reply")
-    return "sent", None, step_label(step)
+    return "sent", None, step_label(step), sid
 
 
-def _log(db, row: dict) -> None:
+def _log(db, row: dict, table: str = "lead_reply_followup_sends") -> None:
     """Write the History row. It is what stops a step going twice, so try twice, and if it still
     fails remember the step in this process (a duplicate key means another run already wrote it)."""
     for attempt in range(2):
         try:
-            db.table("lead_reply_followup_sends").insert(row).execute()
+            db.table(table).insert(row).execute()
             return
         except Exception as e:  # noqa: BLE001
             if "23505" in str(e) or "duplicate" in str(e).lower():
                 return
             if attempt:
                 logger.error("lead_reply_followups: history row not written (%s)", e)
-    _UNLOGGED.add((str(row["followup_id"]), str(row["lead_id"]), row["cycle_at"], int(row["step_index"])))
+    _UNLOGGED.add((table, str(row["followup_id"]), str(row["lead_id"]), row["cycle_at"], int(row["step_index"])))

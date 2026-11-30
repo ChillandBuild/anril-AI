@@ -192,6 +192,21 @@ def test_scheduled_nudge_and_follow_up_links(client, db):
     assert rows[2]["why"].startswith("More than 24 hours")
 
 
+def test_campaign_follow_up_rows_are_labelled_and_linked_to_delivery(client, db):
+    lead = _lead(db)
+    fu = db.add("campaign_followups", tenant_id=T, name="Diwali push", steps=[])["id"]
+    ts = _ago(hours=1)
+    db.add("campaign_followup_sends", tenant_id=T, followup_id=fu, lead_id=lead, step_index=1, status="sent_fallback",
+           what="promo", created_at=ts)
+    _msg(db, lead, "[Template Broadcast: promo]", "reengagement", ts, delivery_status="delivered")
+    db.add("campaign_followup_sends", tenant_id=T, followup_id=fu, lead_id=lead, step_index=0, status="skipped_window",
+           what="AI message", created_at=_ago(hours=2))
+    rows = _get(client)["rows"]
+    assert [r["label"] for r in rows] == ["Diwali push · Step 2", "Diwali push · Step 1"]
+    assert [r["status"] for r in rows] == ["delivered", "not_sent"]
+    assert {r["source"] for r in rows} == {"follow_up"}
+
+
 def test_failing_source_is_left_out_not_a_500(client, db):
     lead = _lead(db)
     db.add("auto_message_sends", tenant_id=T, lead_id=lead, phone="9199", event="interested", status="sent", sent_at=_ago(hours=1))
