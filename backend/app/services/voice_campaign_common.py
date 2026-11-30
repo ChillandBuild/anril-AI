@@ -1,6 +1,6 @@
 """Bulk Calls (Call IQ > Bulk Calls): the names every part of the feature shares.
 
-Tables (migration 355): voice_campaigns, voice_campaign_calls.
+Tables (migration 357, live name 355_voice_campaigns): voice_campaigns, voice_campaign_calls.
 
 Who owns what:
   piopiy_client.py             ask Piopiy to place one call

@@ -337,7 +337,7 @@ def _counts(db, tenant_id: str, campaign_ids: list[str]) -> dict[str, dict[str, 
     out = {cid: dict.fromkeys(_COUNT_KEYS, 0) for cid in campaign_ids}
     if not campaign_ids:
         return out
-    # Counted in the database (migration 355): one small answer instead of every call row.
+    # Counted in the database (migration 357): one small answer instead of every call row.
     rows = db.rpc("voice_campaign_counts", {"p_tenant_id": tenant_id, "p_campaign_ids": campaign_ids}).execute().data
     for r in rows or []:
         bucket = out.get(r.get("campaign_id"))

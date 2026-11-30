@@ -143,7 +143,7 @@ class FakeDB:
         return _Query(self, name)
 
     def rpc(self, fn, params):
-        """voice_campaign_counts (migration 355): people per (campaign, status, result) for ONE tenant."""
+        """voice_campaign_counts (migration 357): people per (campaign, status, result) for ONE tenant."""
         assert fn == "voice_campaign_counts"
         groups: dict[tuple, int] = {}
         for r in self.tables.get(CALLS, []):

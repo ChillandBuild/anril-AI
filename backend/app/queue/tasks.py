@@ -232,7 +232,7 @@ async def otp_sweep(timestamp: int) -> None:
 
 
 @queue_app.periodic(cron="* * * * *", periodic_id="voice-campaign-dispatch")
-# Bulk Calls (migration 355). Class A: each call row is claimed queued -> dialing before Piopiy is asked,
+# Bulk Calls (migration 357). Class A: each call row is claimed queued -> dialing before Piopiy is asked,
 # so a re-run never phones anyone twice. Locked so two copies never count the 4 free lines at once.
 # Call reports also wake the dispatcher (routes/voice_campaign_hooks.py); this tick is the safety net.
 @queue_app.task(name="voice-campaign-dispatch", **_one_at_a_time("voice-campaign-dispatch"), queue="messages")
