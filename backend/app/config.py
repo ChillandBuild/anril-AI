@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     telecmi_agent_password: str | None = None
     telecmi_callerid: str | None = None
     telecmi_recording_base_url: str | None = None
-    # Bulk Calls (Reach > Bulk Calls) run on TeleCMI's Piopiy product: ONE Anril account for every client,
+    # Bulk Calls (Call IQ > Bulk Calls) run on TeleCMI's Piopiy product: ONE Anril account for every client,
     # each client locked to its own number (app_settings 'bulk_calls'). A deliberate exception to "provider
     # keys are per client" (decisions log, 30 Nov 2026). Env: PIOPIY_TOKEN, PIOPIY_APP_ID,
     # PIOPIY_WEBHOOK_SECRET (the secret word in the addresses Piopiy calls), PIOPIY_MAX_CONCURRENT.

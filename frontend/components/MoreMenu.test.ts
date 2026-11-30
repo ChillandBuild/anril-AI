@@ -183,6 +183,7 @@ describe("Call IQ in the drawer: Leads to call, Call reviews, Team", () => {
       ["/dashboard/team", "log", "Leads to call"],
       ["/dashboard/team", "", "Team"],
       ["/dashboard/notes", "", "Call reviews"],
+      ["/dashboard/call-iq/bulk-calls", "", "Bulk Calls"],
     ]) {
       expect(callIq.filter((r) => isItemActive(r, path, tab)).map((r) => r.label), `${path}?${tab}`).toEqual([expected]);
     }

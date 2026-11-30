@@ -13,6 +13,9 @@ export type VoiceConfig = {
 
 export type VoiceAudio = { audio_url: string; audio_seconds: number | null; file_name: string };
 
+/** A saved group as the Bulk Calls picker sees it: name and size only (GET /voice-campaigns/groups). */
+export type VoiceGroup = { id: string; name: string; member_count: number };
+
 export type VoiceContact = { phone: string; name?: string };
 
 export type VoiceAudience = { group_id?: string; contacts?: VoiceContact[] };
@@ -115,6 +118,8 @@ async function call<T>(path: string, init: RequestInit = {}, json?: unknown): Pr
 
 export const voiceCampaigns = {
   config: () => call<VoiceConfig>("/config"),
+
+  groups: () => call<VoiceGroup[]>("/groups"),
 
   uploadAudio: (file: File) => {
     const fd = new FormData();

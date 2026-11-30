@@ -3,8 +3,7 @@ import { useRef, type ReactNode } from "react";
 import { FileSpreadsheet, Loader2, Phone, RefreshCw, Users } from "lucide-react";
 import { Select } from "@/components/ui/Select";
 import { cn } from "@/lib/utils";
-import type { CustomerGroup } from "@/lib/api";
-import type { VoiceAudio, VoicePreview } from "@/lib/voiceCampaigns";
+import type { VoiceAudio, VoiceGroup, VoicePreview } from "@/lib/voiceCampaigns";
 
 const primaryBtn = "inline-flex items-center gap-2 rounded-xl bg-primary px-6 py-2.5 font-label text-sm font-semibold text-white shadow-sm transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50";
 const backBtn = "rounded-xl px-4 py-2.5 font-label text-sm text-on-surface-muted transition-colors hover:bg-surface-low";
@@ -26,7 +25,7 @@ function plural(n: number, one: string, many: string): string {
 export type AudienceSource = "group" | "file";
 
 export function StepAudience(p: {
-  groups: CustomerGroup[] | null;
+  groups: VoiceGroup[] | null;
   groupsError: string | null;
   source: AudienceSource;
   onSource: (s: AudienceSource) => void;

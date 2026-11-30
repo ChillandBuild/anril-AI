@@ -537,3 +537,20 @@ def test_upload_refused_when_bulk_calls_is_switched_off(env):
 
 def test_audio_address_with_a_trailing_newline_is_refused(env):
     assert _create(env, [{"phone": "9840011223"}], audio_url=GOOD_AUDIO + "\n").status_code == 400
+
+
+def test_groups_list_is_slim_and_needs_only_bulk_calls(env, monkeypatch):
+    """A Bulk-Calls-only staff member can pick a saved group: names and sizes only, no rules, makers or spend."""
+    from app.routes import customer_groups
+    seen = {}
+
+    def fake_list(ctx):
+        seen["ctx"] = ctx
+        return [{"id": "g1", "name": "Hot leads", "kind": "rule", "rule": {"min_spend": 5000}, "made_by": "Asha",
+                 "used_by": ["Reach"], "member_count": 42, "stop_count": 3}]
+
+    monkeypatch.setattr(customer_groups, "list_groups", fake_list)
+    r = env.client.get("/vc/groups")
+    assert r.status_code == 200
+    assert r.json() == [{"id": "g1", "name": "Hot leads", "member_count": 42}]
+    assert seen["ctx"]["tenant_id"] == TENANT

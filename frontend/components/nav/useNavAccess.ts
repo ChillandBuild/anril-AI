@@ -66,6 +66,7 @@ export function buildNavAccess({ role, permissions, enabledFeatures, subStatus }
     brainGate,
     telecallingVisible: isSubscribed && telecallingOn && tcGroupItems.length > 0,
     telecallingPages: tcGroupItems.map((item) => item.href),
+    bulkCallsOn: enabledFeatures.includes("bulk_calls"),
     can,
     canAny,
     isCaller: role === "caller",

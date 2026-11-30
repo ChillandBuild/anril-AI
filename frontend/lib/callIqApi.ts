@@ -386,6 +386,11 @@ export function canOpenLive(role: string | null, permissions: string[]): boolean
   return hasView(role, permissions, "team.view") || hasView(role, permissions, "telecalling.view");
 }
 
+/** Bulk Calls has its own Roles switch (bulk_calls.view; bulk_calls.manage implies it), same as the API. */
+export function canOpenBulkCalls(role: string | null, permissions: string[]): boolean {
+  return hasView(role, permissions, "bulk_calls.view");
+}
+
 export function canOpenTeamReports(role: string | null, permissions: string[]): boolean {
   return hasView(role, permissions, "team.view");
 }

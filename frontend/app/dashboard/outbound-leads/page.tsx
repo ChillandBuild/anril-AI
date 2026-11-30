@@ -22,7 +22,6 @@ import { NO_REACH_OFFER, ReachOfferBox, reachOfferPayload, reachOfferProblem, ty
 import { Pagination, usePagedList } from "@/components/ui/Pagination";
 import { CampaignResultsDrawer } from "./CampaignResultsDrawer";
 import { OverLimitPicker } from "./OverLimitPicker";
-import { BulkCallsTab } from "./BulkCallsTab";
 import { keepKnown, type OverLimitPerson } from "./overLimit";
 import { SCHEDULE_HOURS_NOTE, dripTimeProblem, scheduleChoices, scheduleProblem } from "./reachSchedule";
 import { campaignFileName, combineSources, consentKind, differentNumbers, listVariableProblem, selectedLine, type BulkLeadItem } from "./reachSources";
@@ -1183,9 +1182,9 @@ export default function OutboundLeadsPage() {
     }
   }
   const rawTab = searchParams.get("tab");
-  const activeTab = (rawTab === "history" || rawTab === "calls" || rawTab === "tags" || rawTab === "opted-out" ? rawTab : "upload") as "upload" | "history" | "calls" | "tags" | "opted-out";
+  const activeTab = (rawTab === "history" || rawTab === "tags" || rawTab === "opted-out" ? rawTab : "upload") as "upload" | "history" | "tags" | "opted-out";
 
-  const setActiveTab = (val: "upload" | "history" | "calls" | "tags" | "opted-out") => {
+  const setActiveTab = (val: "upload" | "history" | "tags" | "opted-out") => {
     const params = new URLSearchParams(searchParams.toString());
     params.set("tab", val);
     router.replace(`/dashboard/outbound-leads?${params.toString()}`, { scroll: false });
@@ -3249,9 +3248,6 @@ export default function OutboundLeadsPage() {
       )}
 
       {/* Broadcast History */}
-      {/* Bulk Calls Tab */}
-      {activeTab === "calls" && <BulkCallsTab />}
-
       {/* Tags Tab */}
       {activeTab === "tags" && (
         <div className="overflow-hidden rounded-2xl border border-primary-100/70 bg-white shadow-lg">

@@ -94,6 +94,7 @@ const ACCESS_MODULES: AccessModule[] = [
   { id: "upload", title: "Telecalling Upload", description: "View or upload call lists and batches.", group: "Telecalling", readKeys: ["telecalling.upload.view"], writeKeys: ["telecalling.upload"] },
   { id: "scheduled", title: "Scheduled Calls", description: "View or work callback queues.", group: "Telecalling", readKeys: ["telecalling.scheduled.view"], writeKeys: ["telecalling.scheduled"] },
   { id: "notes", title: "Call Notes", description: "Read or write call notes.", group: "Telecalling", readKeys: ["telecalling.notes.view"], writeKeys: ["telecalling.notes"] },
+  { id: "bulk_calls", title: "Bulk Calls", description: "See or start recorded-message calls to a whole list (uses Anril's paid call lines).", group: "Telecalling", readKeys: ["bulk_calls.view"], writeKeys: ["bulk_calls.manage"] },
 ];
 
 const emptyRole = { name: "", permissions: [] as string[] };

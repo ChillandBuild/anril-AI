@@ -1,4 +1,4 @@
-"""Bulk Calls (Reach > Bulk Calls): the names every part of the feature shares.
+"""Bulk Calls (Call IQ > Bulk Calls): the names every part of the feature shares.
 
 Tables (migration 355): voice_campaigns, voice_campaign_calls.
 
@@ -81,6 +81,24 @@ def get_bulk_calls_config(tenant_id: str, strict: bool = False) -> BulkCallsConf
         caller_id=caller_id,
         monthly_answered_cap=max(cap, 0),
     )
+
+
+BULK_CALLS_FEATURE = "bulk_calls"
+
+
+def with_bulk_calls_feature(features: list[str], tenant_id: str) -> list[str]:
+    """/team/me's feature list plus "bulk_calls" when this client's switch is on, so the Call IQ menu shows the
+    row only to clients the Anril team turned it on for. Display only: every route still checks the switch.
+    A settings read that fails leaves the row hidden rather than failing /team/me (every page load uses it)."""
+    out = [f for f in features if f != BULK_CALLS_FEATURE]
+    try:
+        config = get_bulk_calls_config(tenant_id)
+    except Exception:
+        logger.warning("bulk_calls switch unreadable for /team/me, tenant %s", tenant_id, exc_info=True)
+        return out
+    if config.enabled and config.caller_id:
+        out.append(BULK_CALLS_FEATURE)
+    return out
 
 
 def normalize_phone(value: str) -> str | None:

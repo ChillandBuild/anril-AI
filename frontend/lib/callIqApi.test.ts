@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   callReviewHref,
+  canOpenBulkCalls,
   canOpenLive,
   canOpenTeamReports,
   canDownloadCalls,
@@ -115,6 +116,13 @@ describe("who may open what", () => {
   it("lets a telecaller open Live only", () => {
     expect(canOpenLive("caller", ["telecalling.view"])).toBe(true);
     expect(canOpenTeamReports("caller", ["telecalling.view"])).toBe(false);
+  });
+
+  it("opens Bulk Calls only with its own permission", () => {
+    expect(canOpenBulkCalls("owner", [])).toBe(true);
+    expect(canOpenBulkCalls("caller", ["bulk_calls.view"])).toBe(true);
+    expect(canOpenBulkCalls("caller", ["bulk_calls.manage"])).toBe(true);
+    expect(canOpenBulkCalls("caller", ["outbound_leads.manage", "telecalling.upload"])).toBe(false);
   });
 
   it("counts a manage permission as view", () => {

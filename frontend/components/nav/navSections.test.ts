@@ -32,6 +32,7 @@ const allAccess: NavAccess = {
   brainGate: true,
   telecallingVisible: true,
   telecallingPages: TELECALLING_ITEMS.map((item) => item.href),
+  bulkCallsOn: true,
   can: () => true,
   canAny: () => true,
 };
@@ -48,6 +49,7 @@ const noAccess: NavAccess = {
   brainGate: false,
   telecallingVisible: false,
   telecallingPages: [],
+  bulkCallsOn: false,
   can: () => false,
   canAny: () => false,
 };
@@ -143,7 +145,7 @@ describe("navSections tab coverage", () => {
     expect(allLeaves()).toHaveLength(OLD_TABS.length - 2 /* settings pages; Inbox & Handover left OLD_TABS, it redirects */ - 2 + 1 - 2 + 1 - 7 + 3 /* Calling, Leads to call, Call reviews */
       + 1 /* Purchases (2026-11-21) */ + 1 /* Teach & offers (2026-11-22) */ + 1 /* Expenses (2026-11-23) */
       + 3 /* Bookings, Google Ads, QR & links (2026-11-23) */
-      + 3 /* Call IQ Live, Evaluation, Results */ + 3 /* Couldn't answer, AI report card, Questions & scoring */);
+      + 3 /* Call IQ Live, Evaluation, Results */ + 1 /* Bulk Calls (2026-11-30, moved from Reach) */ + 3 /* Couldn't answer, AI report card, Questions & scoring */);
     expect(allEntries().every((e) => e.kind === "link")).toBe(true);
   });
 
@@ -577,7 +579,7 @@ describe("Call IQ reorganised: Calling, Leads to call, Call reviews, Team", () =
 
   it("the section holds its plain rows in this order (Call IQ pages last), and the nested Telecalling group is gone", () => {
     expect(callIq.entries.map((entry) => [entry.key, entry.label])).toEqual([
-      ["calling", "Calling"], ["leads-to-call", "Leads to call"], ["call-reviews", "Call reviews"], ["team", "Team"],
+      ["calling", "Calling"], ["bulk-calls", "Bulk Calls"], ["leads-to-call", "Leads to call"], ["call-reviews", "Call reviews"], ["team", "Team"],
       ["call-iq-live", "Live"], ["call-iq-evaluation", "Evaluation"], ["call-iq-results", "Results"],
     ]);
     expect(callIq.entries.every((entry) => entry.kind === "link")).toBe(true);
@@ -595,6 +597,7 @@ describe("Call IQ reorganised: Calling, Leads to call, Call reviews, Team", () =
     ["/dashboard/team", "", "team"],
     ["/dashboard/team", "performance", "team"],
     ["/dashboard/notes", "", "call-reviews"],
+    ["/dashboard/call-iq/bulk-calls", "", "bulk-calls"],
   ];
 
   it.each(ACTIVE)("%s ?tab=%s lights only the %s row and opens Call IQ", (path, tab, row) => {
@@ -753,5 +756,39 @@ describe("Replies & handover is one page (2026-11-23)", () => {
     expect(resolveOpenSection(undefined, NAV_SECTIONS, path)).toBe("aiSetup");
     expect(chipSetFor(path)).toBeNull();
     expect(isSettingsPath(path)).toBe(false);
+  });
+});
+
+describe("Bulk Calls row (Call IQ, 2026-11-30)", () => {
+  const row = leafByKey("bulk-calls");
+  const ON = { bulkCallsOn: true };
+
+  it("shows for someone with the Bulk Calls permission on a client it is switched on for", () => {
+    expect(row.visible(only(["bulk_calls.view"], ON))).toBe(true);
+    expect(row.visible(only(["bulk_calls.manage"], ON))).toBe(true);
+    expect(leafHref(row, only(["bulk_calls.view"], ON))).toBe("/dashboard/call-iq/bulk-calls");
+  });
+
+  it("stays hidden until the Anril team switches it on, even for the owner", () => {
+    const owner = buildNavAccess({ role: "owner", permissions: [], enabledFeatures: ["telecalling_sim"], subStatus: "active" }).access;
+    expect(row.visible(owner)).toBe(false);
+    const ownerOn = buildNavAccess({ role: "owner", permissions: [], enabledFeatures: ["bulk_calls"], subStatus: "active" }).access;
+    expect(row.visible(ownerOn)).toBe(true);
+  });
+
+  it("is not opened by the Reach or telecalling permissions", () => {
+    expect(row.visible(only(["outbound_leads.manage"], ON))).toBe(false);
+    expect(row.visible(only(["telecalling.upload", "telecalling.dialer"], ON))).toBe(false);
+  });
+
+  it("needs an active subscription", () => {
+    expect(row.visible(only(["bulk_calls.manage"], { ...ON, isSubscribed: false }))).toBe(false);
+  });
+
+  it("names the page in the header", () => {
+    expect(callIqRouteMeta("/dashboard/call-iq/bulk-calls")).toEqual({
+      title: "Call IQ / Bulk Calls",
+      description: "Call a list of people with a recorded message and see who is interested.",
+    });
   });
 });

@@ -1,6 +1,6 @@
 import {
   ArrowDownToLine, BarChart2, BookOpen, Brain, Calendar, Coins, FileCheck, GraduationCap, HandCoins,
-  Layers, Megaphone, MessageSquare, MessageSquareText, Phone, PhoneCall, RadioTower, Send, Settings,
+  Layers, Megaphone, MessageSquare, MessageSquareText, Phone, PhoneCall, PhoneOutgoing, RadioTower, Send, Settings,
   ShoppingBag, Sparkles, StickyNote, Trophy, Upload, Users, Zap, type LucideIcon,
   BookUser, Code2, History, KeyRound, LayoutDashboard, ListChecks, ReceiptText, SlidersHorizontal,
   Truck, CalendarClock, QrCode, MousePointerClick,
@@ -27,6 +27,8 @@ export interface NavAccess {
   telecallingVisible: boolean;
   /** The Telecalling pages (keys of TC_FEATURE_MAP) this user may open: feature flags and permissions applied. */
   telecallingPages: readonly string[];
+  /** The Anril team switched Bulk Calls on for this client (/team/me lists "bulk_calls"). Optional so fixtures need no change. */
+  bulkCallsOn?: boolean;
   can: (permission: string) => boolean;
   canAny: (permissions: string[]) => boolean;
   /** True for the telecaller role. Optional so existing callers and fixtures need no change. */
@@ -427,6 +429,18 @@ const LEADS_TO_CALL_PAGES: readonly NavPage[] = [
 const CALLING = pagesLeaf({ key: "calling", label: "Calling", icon: PhoneCall, pages: CALLING_PAGES });
 const LEADS_TO_CALL = pagesLeaf({ key: "leads-to-call", label: "Leads to call", icon: ListChecks, pages: LEADS_TO_CALL_PAGES });
 
+/** Bulk Calls: one recording phoned to a whole list (moved from Reach 2026-11-30). Its own Roles switch, and only for
+ * clients the Anril team switched it on for: it dials on Anril's paid Piopiy account. */
+const BULK_CALLS: NavLeaf = {
+  kind: "link",
+  key: "bulk-calls",
+  href: "/dashboard/call-iq/bulk-calls",
+  label: "Bulk Calls",
+  icon: PhoneOutgoing,
+  visible: (a) => a.isSubscribed && Boolean(a.bulkCallsOn) && a.canAny(["bulk_calls.view", "bulk_calls.manage"]),
+  isActive: (p) => p.startsWith("/dashboard/call-iq/bulk-calls"),
+};
+
 const CALL_REVIEWS: NavLeaf = {
   kind: "link",
   key: "call-reviews",
@@ -609,7 +623,7 @@ const ENGAGE: NavSection = { key: "engage", title: "Engage", icon: RadioTower, e
 const SMS: NavSection = { key: "sms", title: "Anril SMS", icon: MessageSquareText, entries: SMS_PAGES };
 const OTP: NavSection = { key: "otp", title: "Anril OTP", icon: KeyRound, entries: OTP_PAGES };
 const COMMERCE: NavSection = { key: "commerce", title: "Commerce", icon: Coins, entries: [DEALS, CATALOGUE, PURCHASES, EXPENSES] };
-const CALL_IQ: NavSection = { key: "callIq", title: "Call IQ", icon: Phone, entries: [CALLING, LEADS_TO_CALL, CALL_REVIEWS, TEAM_ROW, CALL_IQ_LIVE, CALL_IQ_EVALUATION, CALL_IQ_RESULTS] };
+const CALL_IQ: NavSection = { key: "callIq", title: "Call IQ", icon: Phone, entries: [CALLING, BULK_CALLS, LEADS_TO_CALL, CALL_REVIEWS, TEAM_ROW, CALL_IQ_LIVE, CALL_IQ_EVALUATION, CALL_IQ_RESULTS] };
 const AI_SETUP: NavSection = { key: "aiSetup", title: "Anril Setup", icon: Brain, entries: [ANRIL_BRAIN, COULDNT_ANSWER, AI_REPORT_CARD, QUESTIONS_SCORING, KNOWLEDGE_BASE, TEACH_AND_OFFERS, REPLIES_AND_HANDOVER] };
 const WHATSAPP: NavSection = { key: "whatsappSetup", title: "WhatsApp", icon: FileCheck, entries: [TEMPLATES, NUMBERS_POOL, QR_LINKS] };
 
@@ -692,6 +706,7 @@ const CALL_IQ_META: Record<string, { title: string; description: string }> = {
   [TC_QUEUE]: { title: "Calling / Call from the queue", description: "Manage calls, callers, and lead queues in real time." },
   [TC_SCHEDULED]: { title: "Leads to call / Scheduled calls", description: "View and manage upcoming scheduled calls for leads." },
   [NOTES]: { title: "Call reviews", description: "Listen to calls, read the AI's marks and leave coaching notes." },
+  "/dashboard/call-iq/bulk-calls": { title: "Call IQ / Bulk Calls", description: "Call a list of people with a recorded message and see who is interested." },
   "/dashboard/call-iq/live": { title: "Call IQ / Live", description: "Who is on a call, on a break, free or not logged in, right now." },
   "/dashboard/call-iq/evaluation": { title: "Call IQ / Evaluation", description: "How well each telecaller talks to customers, scored by the AI, and where each one can improve." },
   "/dashboard/call-iq/results": { title: "Call IQ / Results", description: "Calls, then visits booked, then orders, then money, for each telecaller." },

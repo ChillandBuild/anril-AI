@@ -1,4 +1,4 @@
-"""Bulk Calls (Reach > Bulk Calls): the screens the client's browser calls. Mounted at /api/v1/voice-campaigns.
+"""Bulk Calls (Call IQ > Bulk Calls): the screens the client's browser calls. Mounted at /api/v1/voice-campaigns.
 
 Example: AstroTamil opens the tab, uploads one recording, picks the saved group "Chennai buyers" (126 people)
 and asks for a preview: 8 are skipped (5 asked not to be called, 3 numbers are not real phone numbers), so 118
@@ -34,8 +34,10 @@ from app.services.voice_campaign_common import (
 
 logger = logging.getLogger(__name__)
 
-require_manage = require_permission("outbound_leads.manage")
-require_view = require_permission("outbound_leads.view")  # manage implies view (same rule as upload.py)
+# Bulk Calls sits under Call IQ with its own Roles switch, not Reach's: it dials on Anril's paid Piopiy
+# account, so no built-in staff role gets it until the owner ticks it. Manage implies view (_has_permission).
+require_manage = require_permission("bulk_calls.manage")
+require_view = require_permission("bulk_calls.view")
 
 router = APIRouter()
 
@@ -228,6 +230,15 @@ def get_config(ctx: dict = Depends(require_view)):
     config = get_bulk_calls_config(ctx["tenant_id"])
     return {"enabled": config.enabled, "caller_id": config.caller_id if config.enabled else None,
             "at_a_time": settings.piopiy_max_concurrent, "calling_hours": "9 am to 9 pm"}
+
+
+@router.get("/groups")
+def list_call_groups(ctx: dict = Depends(require_view)):
+    """Saved groups for the picker, for someone who may have Bulk Calls but not Leads (the full list needs
+    leads.view). Names and sizes only: no rules, makers, spend or where each group is used. Must stay above
+    "/{campaign_id}" or "groups" would be read as a campaign id."""
+    from app.routes.customer_groups import list_groups  # the one place group sizes are worked out
+    return [{"id": g["id"], "name": g["name"], "member_count": g.get("member_count", 0)} for g in list_groups(ctx)]
 
 
 @router.post("/audio")

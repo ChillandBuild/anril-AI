@@ -1,7 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Loader2 } from "lucide-react";
-import { api, type CustomerGroup } from "@/lib/api";
 import {
   readContactsCsv,
   voiceCampaigns,
@@ -10,6 +9,7 @@ import {
   type VoiceConfig,
   type VoiceContact,
   type VoiceDraft,
+  type VoiceGroup,
   type VoicePreview,
 } from "@/lib/voiceCampaigns";
 import { BulkCallsPast, BulkCallsResults } from "./BulkCallsResults";
@@ -21,7 +21,7 @@ function errText(err: unknown): string {
   return err instanceof Error ? err.message : "Something went wrong. Please try again.";
 }
 
-/** Reach, Bulk Calls tab: pick people, upload a recording, start, watch the results. */
+/** Call IQ > Bulk Calls: pick people, upload a recording, start, watch the results. */
 export function BulkCallsTab() {
   const [config, setConfig] = useState<VoiceConfig | null>(null);
   const [configError, setConfigError] = useState<string | null>(null);
@@ -29,7 +29,7 @@ export function BulkCallsTab() {
 
   // Step 1: who
   const [source, setSource] = useState<AudienceSource>("group");
-  const [groups, setGroups] = useState<CustomerGroup[] | null>(null);
+  const [groups, setGroups] = useState<VoiceGroup[] | null>(null);
   const [groupsError, setGroupsError] = useState<string | null>(null);
   const [groupId, setGroupId] = useState("");
   const [contacts, setContacts] = useState<VoiceContact[] | null>(null);
@@ -85,7 +85,7 @@ export function BulkCallsTab() {
   useEffect(() => {
     if (!config?.enabled) return;
     let cancelled = false;
-    api.customerGroups.list()
+    voiceCampaigns.groups()
       .then((rows) => { if (!cancelled) setGroups(rows); })
       .catch(() => { if (!cancelled) { setGroups([]); setGroupsError("We could not load your groups. Refresh the page to try again."); } });
     return () => { cancelled = true; };

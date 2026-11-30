@@ -32,7 +32,6 @@ export const HEADER_TABS: Record<string, HeaderTabSet> = {
     tabs: [
       { value: "upload", label: "Broadcast Message" },
       { value: "history", label: "Broadcast History" },
-      { value: "calls", label: "Bulk Calls" },
       { value: "tags", label: "Tags" },
       { value: "opted-out", label: "Opted-Out" },
     ],
