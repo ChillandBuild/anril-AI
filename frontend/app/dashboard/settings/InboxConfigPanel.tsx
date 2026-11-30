@@ -146,7 +146,7 @@ export function HandoverFields({ state, disabled }: { state: InboxConfigState; d
         checked={draft.auto_assign_enabled}
         disabled={disabled}
         onChange={(v) => setDraft({ ...draft, auto_assign_enabled: v })}
-        label="Share out in turn to the team"
+        label="Auto-assign (round robin)"
         description="Each handed-over chat goes to the active telecaller with the fewest leads."
       />
       <div>

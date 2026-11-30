@@ -3892,29 +3892,31 @@ export default function OutboundLeadsPage() {
             {historyPages.pageItems.map((item, i) => (
               <div key={i} className="p-4 first:pt-4 last:pb-4 md:p-6">
                 {/* Campaign Info Bar */}
-                <div className="flex items-center gap-2 mb-3 pb-3 border-b border-gray-100 flex-wrap">
+                {/* One line on a laptop (xl+, sidebar open or not): long names shrink with "…" so the buttons always fit. Narrower screens wrap. */}
+                <div className="flex min-w-0 flex-wrap items-center gap-2 mb-3 pb-3 border-b border-gray-100 xl:flex-nowrap xl:gap-1.5">
                   {/* Date */}
-                  <div className="flex min-w-0 items-center gap-1.5 sm:min-w-[140px] sm:shrink-0">
+                  <div className="flex min-w-0 items-center gap-1.5 sm:shrink-0">
                     <Calendar size={14} className="text-gray-400 shrink-0" />
-                    <span className="font-display text-xs font-semibold text-gray-800">
-                      {new Date(item.timestamp).toLocaleString("en-IN", { 
-                        day: "numeric", 
-                        month: "short", 
-                        year: "numeric",
-                        hour: "2-digit", 
+                    <span className="whitespace-nowrap font-display text-xs font-semibold text-gray-800">
+                      {new Date(item.timestamp).toLocaleString("en-IN", {
+                        day: "numeric",
+                        month: "short",
+                        // The year only when it isn't this year: keeps the row on one line.
+                        ...(new Date(item.timestamp).getFullYear() !== new Date().getFullYear() ? { year: "numeric" as const } : {}),
+                        hour: "2-digit",
                         minute: "2-digit",
-                        hour12: false 
+                        hour12: false,
                       })}
                     </span>
                   </div>
                   
                   {/* Template Badge */}
-                  <span className="inline-flex items-center gap-1 pl-2.5 pr-1 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-label text-[11px] font-semibold border border-emerald-100 shrink-0 whitespace-nowrap">
-                    {item.template_name}
+                  <span title={item.template_name} className="inline-flex min-w-[6.5rem] max-w-[18rem] items-center gap-1 pl-2.5 pr-1 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-label text-[11px] font-semibold border border-emerald-100 whitespace-nowrap">
+                    <span className="min-w-0 truncate">{item.template_name}</span>
                     <CopyValue value={item.template_name} label="Broadcast name" />
                   </span>
                   {item.tag_name && (
-                    <span className="px-2.5 py-1 rounded-full bg-primary-50 text-primary-700 font-label text-[11px] font-semibold border border-primary-100 shrink-0 whitespace-nowrap">
+                    <span title={item.tag_name} className="min-w-0 max-w-[10rem] shrink-[3] truncate px-2.5 py-1 rounded-full bg-primary-50 text-primary-700 font-label text-[11px] font-semibold border border-primary-100 whitespace-nowrap">
                       {item.tag_name}
                     </span>
                   )}
@@ -3926,7 +3928,7 @@ export default function OutboundLeadsPage() {
                   )}
                   
                   {/* Spacer */}
-                  <div className="hidden min-w-[20px] flex-1 sm:block" />
+                  <div className="hidden min-w-0 flex-1 sm:block" />
                   
                   {/* Phone Number */}
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -3936,9 +3938,9 @@ export default function OutboundLeadsPage() {
                   
                   {/* Customers group this went to */}
                   {item.audience_type === "group" && (
-                    <span className="inline-flex items-center gap-1 px-2 py-1 bg-gray-50 text-gray-700 rounded-md font-label text-xs font-semibold border border-gray-200 shrink-0 whitespace-nowrap" title={item.group_name ? `Group: ${item.group_name}` : "Customers group"}>
-                      <Users size={12} />
-                      {item.group_name ? (item.group_name.length > 24 ? item.group_name.slice(0, 23) + "…" : item.group_name) : "Customers group"}
+                    <span className="inline-flex min-w-0 max-w-[12rem] shrink-[3] items-center gap-1 px-2 py-1 bg-gray-50 text-gray-700 rounded-md font-label text-xs font-semibold border border-gray-200 whitespace-nowrap" title={item.group_name ? `Group: ${item.group_name}` : "Customers group"}>
+                      <Users size={12} className="shrink-0" />
+                      <span className="min-w-0 truncate">{item.group_name || "Customers group"}</span>
                     </span>
                   )}
 
@@ -3946,12 +3948,17 @@ export default function OutboundLeadsPage() {
                   {(item.csv_file_path || item.csv_file_url) && (
                     <button
                       onClick={() => openBroadcastCsv(item)}
+                      title={item.csv_file_name || "CSV"}
                       className="inline-flex h-8 items-center gap-1.5 px-3 rounded-lg border font-label text-[11px] font-semibold transition-colors shrink-0 whitespace-nowrap bg-white hover:bg-gray-50 text-gray-700 border-gray-200"
                     >
                       <Download size={12} />
-                      {item.csv_file_name && item.csv_file_name.length > 15
-                        ? item.csv_file_name.slice(0, 8) + "..." + item.csv_file_name.slice(-4)
-                        : item.csv_file_name || "CSV"}
+                      {/* The file's name only on very wide screens; "CSV" keeps the row on one line elsewhere. */}
+                      <span className="2xl:hidden">CSV</span>
+                      <span className="hidden 2xl:inline">
+                        {item.csv_file_name && item.csv_file_name.length > 15
+                          ? item.csv_file_name.slice(0, 8) + "..." + item.csv_file_name.slice(-4)
+                          : item.csv_file_name || "CSV"}
+                      </span>
                     </button>
                   )}
                   
@@ -3975,17 +3982,6 @@ export default function OutboundLeadsPage() {
                         onDownload={downloadBroadcastTagCsv}
                       />
                     </div>
-                  )}
-
-                  {/* One campaign's results: paid, said stop, who paid */}
-                  {item.broadcast_id && item.sent > 0 && (
-                    <button
-                      onClick={() => setResultsFor({ id: item.broadcast_id!, title: item.template_name })}
-                      className="inline-flex h-8 items-center gap-1.5 px-3 rounded-lg border font-label text-[11px] font-semibold transition-colors shrink-0 whitespace-nowrap bg-white hover:bg-gray-50 text-gray-700 border-gray-200"
-                    >
-                      <BarChart3 size={12} />
-                      Results
-                    </button>
                   )}
 
                   {/* Delete history entry */}
@@ -4041,7 +4037,18 @@ export default function OutboundLeadsPage() {
                     <span key="warm" className={cn(chip, "bg-amber-50 border-amber-200 text-amber-700")}>✦ {item.warm} warm</span>);
                   if ((item.cold ?? 0) > 0) chips.push(
                     <span key="cold" className={cn(chip, "bg-sky-50 border-sky-200 text-sky-700")}>❄ {item.cold} cold</span>);
-                  return chips.length > 0 ? <div className="flex flex-wrap gap-2 mb-3">{chips}</div> : null;
+                  // One campaign's results (paid, said stop, who paid), at the end of this line so the top row stays on one line.
+                  if (item.broadcast_id && item.sent > 0) chips.push(
+                    <button
+                      key="results"
+                      type="button"
+                      onClick={() => setResultsFor({ id: item.broadcast_id!, title: item.template_name })}
+                      className="inline-flex h-7 items-center gap-1.5 px-3 rounded-lg border font-label text-[11px] font-semibold transition-colors shrink-0 whitespace-nowrap bg-white hover:bg-gray-50 text-gray-700 border-gray-200"
+                    >
+                      <BarChart3 size={12} />
+                      Results
+                    </button>);
+                  return chips.length > 0 ? <div className="flex flex-wrap items-center gap-2 mb-3">{chips}</div> : null;
                 })()}
 
                 {/* Metrics Grid - 4 Equal Columns */}
