@@ -62,6 +62,7 @@ Read ONLY the file your task's scope points to:
 5. [.agents/context/subsystem-notes.md](.agents/context/subsystem-notes.md) — broadcasts/delivery, scoring, call evaluation, knowledge RAG, frontend perf, telecalling, chat escalation, operator console: the *why* and the traps the code can't show.
 6. [.agents/context/security-checklist.md](.agents/context/security-checklist.md) — auth, webhooks, payments (Razorpay), file uploads, RLS, any route reading `tenant_id`. New auth/webhook/payment code or RLS changes → run `/security-review` on the diff.
 7. [docs/whatsapp-master-prompt.md](docs/whatsapp-master-prompt.md) — `_build_base_prompt()` / `ai_reply.py` prompt assembly, or the `ai_prompts` `master` row. Canonical text; explains why the per-channel rows (`whatsapp_reply` etc.) are dead weight.
+8. Reference docs, read only when the task touches them: [docs/otp-api.md](docs/otp-api.md) (client OTP API), [docs/private-send.md](docs/private-send.md) (Private Send setup for client IT), [docs/meta-leads-app-review.md](docs/meta-leads-app-review.md) (Meta app review for Instant form leads), [docs/bulk9-api-review.md](docs/bulk9-api-review.md) (Bulk9 SMS provider review).
 
 ## Project conventions
 - Customer-facing copy says "Anril", never "Aira" (the repo and code still say Aira).

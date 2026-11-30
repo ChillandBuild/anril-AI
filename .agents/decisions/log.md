@@ -404,7 +404,8 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **348** | number role extra removed |
 | **349** | companion reply quality |
 | **350** | message template text |
-| **351** | follow-up stops and template remind (file 352; applied as 351) / companion app data log |
+| **351** | companion app data log |
+| **352** | follow-up stops and template remind (applied live under the name 351_…) |
 | **353** | chat-media bucket (voice note copies) |
 
 ---

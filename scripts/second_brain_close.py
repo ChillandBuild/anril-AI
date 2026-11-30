@@ -87,10 +87,24 @@ def check_generated_artifact_churn():
     return issues
 
 
+def find_tool(name: str) -> str | None:
+    """A tool on PATH, else where this repo's hooks actually find it: node_modules/.bin (lefthook,
+    which the .git/hooks scripts call) and winget's folders on Windows (gitleaks, as
+    scripts/hooks/secret-scan.sh does). Without this the check reported working tools as missing."""
+    found = shutil.which(name)
+    if found:
+        return found
+    candidates = [ROOT / "node_modules" / ".bin" / name, ROOT / "node_modules" / ".bin" / f"{name}.cmd"]
+    local = Path.home() / "AppData" / "Local" / "Microsoft" / "WinGet"
+    candidates += [local / "Links" / f"{name}.exe"]
+    candidates += [d / f"{name}.exe" for d in local.glob(f"Packages/*{name.capitalize()}*")] if local.exists() else []
+    return next((str(c) for c in candidates if c.is_file()), None)
+
+
 def check_hook_liveness():
     issues = []
     if (ROOT / "lefthook.yml").exists() or (ROOT / ".lefthook.yml").exists():
-        if not shutil.which("lefthook"):
+        if not find_tool("lefthook"):
             issues.append("lefthook.yml present but `lefthook` binary not on PATH — hooks are silently no-op'ing")
     return issues
 
@@ -127,7 +141,8 @@ def check_credential_patterns():
     if not files:
         return []
 
-    if not shutil.which("gitleaks"):
+    gitleaks = find_tool("gitleaks")
+    if not gitleaks:
         return [
             "gitleaks not installed — only 4 narrow fallback patterns checked, NOT full coverage. "
             "Install: brew install gitleaks (or see https://github.com/gitleaks/gitleaks)."
@@ -146,7 +161,7 @@ def check_credential_patterns():
             report_path = Path(tmp) / "gitleaks-report.json"
             try:
                 subprocess.run(
-                    ["gitleaks", "detect", "--no-git", "--source", str(p),
+                    [gitleaks, "detect", "--no-git", "--source", str(p),
                      "--report-format", "json", "--report-path", str(report_path)],
                     cwd=ROOT, capture_output=True, timeout=15,
                 )

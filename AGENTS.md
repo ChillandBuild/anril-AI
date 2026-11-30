@@ -76,6 +76,9 @@ To prevent context dilution, general invariants and rules have been split into m
 7.  **AI Reply Master Prompt**:
     *   Location: [docs/whatsapp-master-prompt.md](docs/whatsapp-master-prompt.md)
     *   Read when: Touching `_build_base_prompt()` / `ai_reply.py`'s prompt assembly — this is the canonical text.
+8.  **Reference Docs**:
+    *   Location: [docs/otp-api.md](docs/otp-api.md), [docs/private-send.md](docs/private-send.md), [docs/meta-leads-app-review.md](docs/meta-leads-app-review.md), [docs/bulk9-api-review.md](docs/bulk9-api-review.md)
+    *   Read when: The client OTP API, Private Send (client IT setup), Meta app review for Instant form leads, or the Bulk9 SMS provider.
 
 ## Project conventions
 - Customer-facing copy says "Anril", never "Aira" (the repo and code still say Aira).

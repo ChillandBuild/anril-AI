@@ -459,11 +459,13 @@ Supersedes the 2026-09-23 Mac notes. Work now happens on Windows (Git Bash + Pow
 
 - **Hooks work.** `lefthook` is not on PATH, but `.git/hooks/{pre-commit,pre-push,post-merge}`
   fall back to `node_modules/lefthook-windows-x64/bin/lefthook.exe` (v2.1.6, from the root
-  `package.json` devDependency). The audit script's "binary MISSING" flag is a false positive here.
+  `package.json` devDependency). `scripts/second_brain_close.py` now finds it there (and finds a winget gitleaks the
+  way `scripts/hooks/secret-scan.sh` does), since 2026-11-30; the global audit skill's `detect.sh` still flags it.
 - **`graphify` is absent** — ✅ Closed 2026-11-28: no longer wanted. Graphify and the wiki were removed from the
   workflow (decisions/log.md, 2026-11-28); lookup step 1 in CLAUDE.md and AGENTS.md is a targeted grep on every machine.
-- **Port 8000 is OS-reserved on this Windows machine.** For local UI QA use the `.claude/launch.json`
-  configs `backend-safe-win` (port 8002) + `frontend-local-8002`, not the 8000 ones.
+- **Local UI QA ports** — ✅ Re-checked 2026-11-30: `backend-safe-win` runs on port 8000 (not 8002) and
+  `frontend-local` points at it; both ran all day on 2026-11-29/30. The old "8000 is OS-reserved" note is
+  stale. `frontend-local-8002` is only for a backend started on 8002 by hand.
 
 ## AI reply context — gaps found while building the persona simulator (open, 2026-09-22)
 Measured against Astro Tamil (`eba3ed94`) with `backend/scripts/sim/`, which runs the real
