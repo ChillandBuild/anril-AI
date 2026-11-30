@@ -566,7 +566,8 @@ def test_reply_format_shapes_the_reply_and_saves_only_clean_text(env):
 def test_reply_format_llm_failure_is_tag_failed_and_saves_nothing(env):
     env.state["replies"] = [RuntimeError("groq 500")]
     r = reply(env.jothidar["id"], "Guru?", reply_format=FMT)
-    assert (r.bubbles, r.chips, r.button, r.tag) == ([engine.FALLBACK_LINES["ta-en"]], [], None, "failed")
+    assert (r.bubbles, r.button, r.tag) == ([engine.FALLBACK_LINES["ta-en"]], None, "failed")
+    assert len(r.chips) == 2   # every reply shows 2 chips, a failed one too (chip_pair.py)
     assert r.text == engine.FALLBACK_LINES["ta-en"] and env.db.rows("companion_messages") == []
 
 
@@ -583,7 +584,7 @@ def test_reply_format_strict_handoff_points_to_the_handoff_button(env):
     env.state["replies"] = ["[mood: calm] [used: none] [tag: counted] En karuthu idhu. [chips: a? | b?]"]
     r = reply(env.jothidar["id"], "Innum sollunga", reply_format=FMT)
     line = "Idharku engal team-idam ketpadhu nalladhu."
-    assert (r.text, r.bubbles, r.chips, r.button, r.tag) == (line, [line], [], "astrologer", "astrologer")
+    assert (r.text, r.bubbles, r.chips, r.button, r.tag) == (line, [line], ["a?", "b?"], "astrologer", "astrologer")
 
 
 def test_reply_format_strict_keeps_a_reply_the_model_tagged_as_not_an_answer(env):
@@ -594,15 +595,15 @@ def test_reply_format_strict_keeps_a_reply_the_model_tagged_as_not_an_answer(env
     env.state["replies"] = ["[mood: concerned] [used: none] [tag: porutham] [button: porutham]\n"
                             "Rendu jathagamum venum.\n[chips: none]"]
     r = reply(env.jothidar["id"], "Porutham paarunga", reply_format=FMT)
-    assert (r.bubbles, r.chips, r.button, r.tag, r.basis) == (["Rendu jathagamum venum."], [], "porutham",
-                                                              "porutham", "chat")
+    assert (r.bubbles, r.button, r.tag, r.basis) == (["Rendu jathagamum venum."], "porutham", "porutham", "chat")
+    assert len(r.chips) == 2
 
 
-def test_reply_format_small_talk_without_a_tag_is_greeting_with_no_chips(env):
+def test_reply_format_small_talk_without_a_tag_is_greeting_and_keeps_its_chips(env):
     env.state["kb_result"] = KbResult(needs_docs=False)
     env.state["replies"] = ["[mood: warm] [used: talk] Vanakkam! [chips: Eppo? | Ean?]"]
     r = reply(env.jothidar["id"], "hi", reply_format=FMT)
-    assert (r.bubbles, r.chips, r.tag) == (["Vanakkam!"], [], "greeting")
+    assert (r.bubbles, r.chips, r.tag) == (["Vanakkam!"], ["Eppo?", "Ean?"], "greeting")
 
 
 def test_reply_format_works_on_the_compare_reply_without_memory(env):
@@ -660,14 +661,12 @@ def test_a_failed_read_of_the_past_questions_costs_them_never_the_reply(env, mon
     assert r.status == "done" and r.chips == ["eppo vaangalam sontha veedu", "Love-a arranged-a?"]
 
 
-def test_without_chips_to_show_the_past_questions_are_not_read(env, monkeypatch):
+def test_without_a_reply_format_the_past_questions_are_not_read(env, monkeypatch):
     async def never(*a, **kw):
         raise AssertionError("read although no chips can show")
     monkeypatch.setattr(store, "asked_questions", never)
-    env.state["replies"] = [VEEDU_AGAIN, VEEDU_AGAIN]
+    env.state["replies"] = [VEEDU_AGAIN]
     assert reply(env.jothidar["id"], "Velai kidaikuma?").chips is None
-    no_more = ReplyFormat(questions_left=0)
-    assert reply(env.jothidar["id"], "Velai kidaikuma?", reply_format=no_more).chips == []
 
 
 def test_a_birth_detail_in_a_past_question_is_never_embedded(env, monkeypatch):

@@ -4,6 +4,7 @@ Uses the service-role client (RLS bypassed), so EVERY query filters on tenant_id
 Sync supabase calls run in a thread so they don't block the event loop.
 """
 import asyncio
+import logging
 import re
 import unicodedata
 from datetime import datetime, timedelta, timezone
@@ -11,6 +12,8 @@ from datetime import datetime, timedelta, timezone
 from app.companion.models import CompanionSettings
 from app.db.supabase import get_supabase
 from app.services.pagination import fetch_all_rows
+
+logger = logging.getLogger(__name__)
 
 
 class DuplicateCompanionName(Exception):
@@ -594,6 +597,10 @@ async def forget_end_user(tenant_id: str, end_user_id: str) -> None:
             (db.table("companion_pending_turns").delete()
              .eq("tenant_id", tenant_id).in_("conversation_id", conv_ids).execute())
         db.table("companion_messages").delete().eq("tenant_id", tenant_id).eq("end_user_id", end_user_id).execute()
+        try:   # the chips they were shown (migration 354, maybe not applied yet): must not stop the forget
+            db.table("companion_chips").delete().eq("tenant_id", tenant_id).eq("end_user_id", end_user_id).execute()
+        except Exception as exc:
+            logger.warning("companion forget: chips not deleted (%s)", type(exc).__name__)
         (db.table("companion_conversations").delete()
          .eq("tenant_id", tenant_id).eq("end_user_id", end_user_id).execute())
         (db.table("companion_end_users").update({"display_name": None, "profile_name": None, "forgotten_at": _now()})
@@ -729,6 +736,41 @@ async def prune_app_data_log(cutoff_iso: str) -> None:
     """Deletes the app data log rows created before cutoff_iso (all businesses: a 7-day keep rule)."""
     def _q():
         get_supabase().table("companion_app_data_log").delete().lt("created_at", cutoff_iso).execute()
+    await asyncio.to_thread(_q)
+
+
+async def shown_chips(tenant_id: str, companion_id: str, end_user_id: str, limit: int) -> list[str]:
+    """The chips this person was shown by this character, newest first, each once (chip_pair.py, migration 354).
+    The first 2 are their last reply's."""
+    def _q():
+        return (get_supabase().table("companion_chips").select("text, created_at")
+                .eq("tenant_id", tenant_id).eq("companion_id", companion_id).eq("end_user_id", end_user_id)
+                .eq("source", "shown").order("created_at", desc=True).limit(limit * 2).execute().data)
+    rows = await asyncio.to_thread(_q) or []
+    return list(dict.fromkeys(r["text"] for r in rows if r.get("text")))[:limit]
+
+
+async def seed_chips(tenant_id: str, companion_id: str, language: str) -> list[str]:
+    """The character's starter chips in one language (chip_pair.py)."""
+    def _q():
+        return (get_supabase().table("companion_chips").select("text")
+                .eq("tenant_id", tenant_id).eq("companion_id", companion_id).eq("language", language)
+                .eq("source", "seed").limit(200).execute().data)
+    rows = await asyncio.to_thread(_q) or []
+    return list(dict.fromkeys(r["text"] for r in rows if r.get("text")))
+
+
+async def save_chips(rows: list[dict]) -> None:
+    def _q():
+        get_supabase().table("companion_chips").insert(rows).execute()
+    await asyncio.to_thread(_q)
+
+
+async def prune_shown_chips(cutoff_iso: str) -> None:
+    """Deletes the shown chips created before cutoff_iso (all businesses). Starter sets stay."""
+    def _q():
+        (get_supabase().table("companion_chips").delete().eq("source", "shown")
+         .lt("created_at", cutoff_iso).execute())
     await asyncio.to_thread(_q)
 
 

@@ -26,8 +26,8 @@ import time
 import weakref
 from datetime import datetime, timedelta, timezone
 
-from app.companion import (app_data_log, chart_check, chip_repeats, memory_card, memory_refresh, memory_search,
-                           playground, store, trace, tools as app_tools)
+from app.companion import (app_data_log, chart_check, chip_pair, chip_repeats, memory_card, memory_refresh,
+                           memory_search, playground, store, trace, tools as app_tools)
 from app.companion.birth_guard import strip_app_data, strip_birth_text
 from app.companion.memory import forget_providers, provider_for
 from app.companion.models import AppTool, CompanionReply, ToolResult
@@ -55,6 +55,7 @@ def _max_tokens(companion: dict) -> int:
 LLM_TEMPERATURE = 0.5
 LLM_PURPOSE = "companion_reply"
 SLOT_WAIT_SECONDS = 5.0
+ERROR_CHIPS_SECONDS = 2.5   # longest a 503 waits for its 2 chips (error_chips)
 MAX_ROUNDS = 3
 
 FALLBACK_LINES = {
@@ -451,16 +452,12 @@ def _asked_since() -> str:
     return (datetime.now(timezone.utc) - timedelta(days=ASKED_DAYS)).isoformat()
 
 
-def _wants_chips(fmt: ReplyFormat | None) -> bool:
-    return fmt is not None and fmt.questions_left != 0
-
-
 async def _with_asked(fmt: ReplyFormat | None, tenant_id: str, companion_id: str,
                       person: dict) -> ReplyFormat | None:
     """fmt carrying what this person asked this character in the last ASKED_DAYS days, so no chip repeats
     it. Unchanged when no chips can show. A failed read costs the older questions, never the reply: the
     newest message is still checked."""
-    if not _wants_chips(fmt):
+    if fmt is None:   # no reply_format, no chips (with one: always 2, questions_left 0 too)
         return fmt
     try:
         questions = await store.asked_questions(tenant_id, companion_id, person["id"], since=_asked_since(),
@@ -485,17 +482,47 @@ def _asked_texts(fmt: ReplyFormat, message: str) -> list[str]:
 
 
 def _prefetch_asked(tenant_id: str, fmt: ReplyFormat | None, message: str) -> None:
-    if _wants_chips(fmt):
+    if fmt is not None:
         chip_repeats.prefetch(tenant_id, _asked_texts(fmt, message))
 
 
 async def _shaped(tenant_id: str, text: str, raw: str | None, basis: str | None, kb: KbResult | None,
-                  companion: dict, fmt: ReplyFormat | None, question: str) -> tuple[str, dict]:
-    """_shape, then the chips the person may see: the first pair of ideas that repeat nothing they asked."""
+                  companion: dict, fmt: ReplyFormat | None, question: str,
+                  person_id: str | None = None) -> tuple[str, dict]:
+    """_shape, then the 2 chips the person sees (chip_pair.py): from the model's ideas, else down the fallback
+    ladder; a failed call or a hand-off gets them too. Every reply_format reply passes here, so the final count
+    check (exactly_two) is here: with a reply_format, no path returns anything but 2 chips."""
     text, shape = _shape(text, raw, basis, kb, companion, fmt, question)
-    if shape.get("chips"):
-        shape["chips"] = await chip_repeats.fresh(tenant_id, shape["chips"], _asked_texts(fmt, question))
+    if fmt is not None:
+        asked = _asked_texts(fmt, question)
+        language = chip_pair.chip_language(companion, question)
+        chips = await chip_pair.two(tenant_id, companion, person_id, shape["chips"], asked, language)
+        shape["chips"] = chip_pair.exactly_two(chips, language, asked)
+        chip_pair.remember(tenant_id, companion["id"], person_id, shape["chips"], language)
     return text, shape
+
+
+async def error_chips(tenant_id: str, companion_id: str, external_user_id: str, message: str,
+                      reply_language: str | None = None) -> list[str]:
+    """The 2 chips for a reply that never ran (503: busy, or no AI model set up), so the app still has a pair to
+    show. No model call: the person's own past chips, the starter set or FLOOR, checked against what they asked
+    this week. Bounded by ERROR_CHIPS_SECONDS; never raises."""
+    language = chip_pair.chip_language(with_reply_language({}, reply_language), message)   # before any DB read
+    asked, chips = [_clean(message)], []
+    try:
+        async with asyncio.timeout(ERROR_CHIPS_SECONDS):
+            companion, person = await asyncio.gather(store.get_companion(tenant_id, companion_id),
+                                                     store.find_end_user(tenant_id, external_user_id))
+            if companion:
+                companion = with_reply_language(companion, reply_language)
+                language = chip_pair.chip_language(companion, message)
+                fmt = await _with_asked(ReplyFormat(), tenant_id, companion_id, person) if person else ReplyFormat()
+                asked = _asked_texts(fmt, message)
+                chips = await chip_pair.two(tenant_id, companion, (person or {}).get("id"), [], asked, language,
+                                            may_seed=False)
+    except Exception as exc:
+        logger.warning("companion %s: error chips fell back to the floor (%s)", companion_id, type(exc).__name__)
+    return chip_pair.exactly_two(chips, language, asked)
 
 
 async def _no_kb() -> None:
@@ -767,7 +794,10 @@ def _shape(text: str, raw: str | None, basis: str | None, kb: KbResult | None, c
     handed = _handed_off(basis, companion)
     # the astrologer button comes with an own reading, not with a chart lookup ("What is my lagnam?")
     reading = basis == "own" and not chart_check.is_chart_lookup(question)
-    shaped = finalize(read_format(text, fmt), fmt, small_talk=is_small_talk(kb), handed_off=handed,
+    read = read_format(text, fmt)
+    if handed:   # text is already the hand-off line: the model's chip ideas are only in its own reply
+        read = read._replace(chips=read_format(raw or "", fmt).chips)
+    shaped = finalize(read, fmt, small_talk=is_small_talk(kb), handed_off=handed,
                       failed=not _has_text(raw, with_format=True), text=text, own=reading,
                       fallback_text=handoff_line(companion) if handed else fallback_line(line_language(companion)))
     return "\n\n".join(shaped.bubbles), shaped._asdict()
@@ -797,7 +827,8 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
     companion_id = companion["id"]
     text, mood, basis, sources = _read_reply(raw, _mood(conversation, companion), kb, companion,
                                              reply_format, chart_failed)
-    text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, user_message)
+    text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, user_message,
+                                conversation["end_user_id"])
     if not _has_text(raw, with_format=reply_format is not None):
         # The AI call failed (or came back empty): the person gets the sorry line, and nothing is saved,
         # so it isn't counted toward the memory step and isn't read back as something the character said.

@@ -4,8 +4,19 @@ import math
 
 import pytest
 
-from app.companion import chip_repeats, memory_embed
-from app.companion.chip_repeats import kinds, pick
+from app.companion import chip_pair, chip_repeats, memory_embed
+from app.companion.chip_repeats import kinds
+
+
+def pick(ideas, vectors, asked, asked_vectors):
+    """The ladder's first step on its own (chip_pair.pair, no question vector): the first 2 fresh ideas."""
+    return chip_pair.pair([list(zip(ideas, vectors))], list(zip(asked, asked_vectors)), None, strict=False)
+
+
+async def fresh(tenant_id, ideas, asked):
+    """pick with vectors from the cache, as chip_pair.two reads them."""
+    vectors = await chip_repeats.vectors(tenant_id, list(asked) + list(ideas))
+    return pick(ideas, vectors[len(asked):], asked, vectors[:len(asked)])
 
 
 @pytest.fixture(autouse=True)
@@ -104,11 +115,12 @@ def test_two_questions_without_question_words_count_as_the_same_ask():
 def test_without_vectors_only_an_exact_copy_is_dropped():
     ideas = ["Kalyanam  EPPO?", "Love-a arranged-a?", "Veedu eppo?"]
     assert pick(ideas, [None, None, None], ASKED, [None]) == ["Love-a arranged-a?", "Veedu eppo?"]
-    assert pick(["Velai?", "velai"], [None, None], [], []) == []     # a copy of the chip before it
+    assert pick(["Velai?", "velai"], [None, None], [], []) == ["Velai?"]   # a copy of the chip before it
 
 
-def test_fewer_than_two_fresh_chips_show_none():
-    assert pick(["கல்யாணம் எப்போ", "Veedu eppo?"], [_at(0.95), _at(0.1)], ASKED, ASKED_V) == []
+def test_fewer_than_two_fresh_chips_show_what_is_fresh():
+    """The ladder's next steps fill the rest (chip_pair.two, tested in test_companion_chip_pair.py)."""
+    assert pick(["கல்யாணம் எப்போ", "Veedu eppo?"], [_at(0.95), _at(0.1)], ASKED, ASKED_V) == ["Veedu eppo?"]
     assert pick([], [], ASKED, ASKED_V) == []
 
 
@@ -135,9 +147,9 @@ def test_fresh_embeds_each_text_once_and_reuses_it_on_the_next_reply(monkeypatch
 
     async def two_replies():
         chip_repeats.prefetch("t1", ["kalyanam eppo"])
-        first = await chip_repeats.fresh("t1", ["கல்யாணம் எப்போ", "Love-a arranged-a?", "Veedu eppo?"],
+        first = await fresh("t1", ["கல்யாணம் எப்போ", "Love-a arranged-a?", "Veedu eppo?"],
                                          ["kalyanam eppo"])
-        second = await chip_repeats.fresh("t1", ["Love-a arranged-a?", "Veedu eppo?"], ["kalyanam eppo"])
+        second = await fresh("t1", ["Love-a arranged-a?", "Veedu eppo?"], ["kalyanam eppo"])
         return first, second
     first, second = asyncio.run(two_replies())
     assert first == ["Love-a arranged-a?", "Veedu eppo?"] and second == first
@@ -146,8 +158,8 @@ def test_fresh_embeds_each_text_once_and_reuses_it_on_the_next_reply(monkeypatch
 
 def test_a_cache_entry_belongs_to_one_business(monkeypatch):
     calls = _counting_embed(monkeypatch)
-    asyncio.run(chip_repeats.fresh("t1", ["a?", "b?"], ["c"]))
-    asyncio.run(chip_repeats.fresh("t2", ["a?", "b?"], ["c"]))
+    asyncio.run(fresh("t1", ["a?", "b?"], ["c"]))
+    asyncio.run(fresh("t2", ["a?", "b?"], ["c"]))
     assert len(calls) == 2
 
 
@@ -155,7 +167,7 @@ def test_a_failed_embedding_falls_back_to_the_copy_check(monkeypatch):
     async def broken(*a, **kw):
         raise RuntimeError("quota")
     monkeypatch.setattr(memory_embed, "embed", broken)
-    chips = asyncio.run(chip_repeats.fresh("t1", ["Kalyanam eppo?", "Love-a arranged-a?", "Veedu eppo?"],
+    chips = asyncio.run(fresh("t1", ["Kalyanam eppo?", "Love-a arranged-a?", "Veedu eppo?"],
                                            ["kalyanam eppo"]))
     assert chips == ["Love-a arranged-a?", "Veedu eppo?"]
     assert not chip_repeats._CACHE   # nothing cached, so the next reply tries again
@@ -168,12 +180,12 @@ def test_a_slow_embedding_costs_the_meaning_check_not_the_reply(monkeypatch):
         await asyncio.sleep(1)
         return [[1.0, 0.0] for _ in texts]
     monkeypatch.setattr(memory_embed, "embed", slow)
-    chips = asyncio.run(chip_repeats.fresh("t1", ["Kalyanam eppo?", "Velai?", "Veedu?"], ["kalyanam eppo"]))
+    chips = asyncio.run(fresh("t1", ["Kalyanam eppo?", "Velai?", "Veedu?"], ["kalyanam eppo"]))
     assert chips == ["Velai?", "Veedu?"]
 
 
 def test_the_cache_keeps_only_the_newest_entries(monkeypatch):
     _counting_embed(monkeypatch)
     monkeypatch.setattr(chip_repeats, "CACHE_MAX", 3)
-    asyncio.run(chip_repeats.fresh("t1", ["a?", "b?", "c?", "d?"], []))
+    asyncio.run(fresh("t1", ["a?", "b?", "c?", "d?"], []))
     assert [text for _, text in chip_repeats._CACHE] == ["b?", "c?", "d?"]
