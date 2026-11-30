@@ -1,0 +1,130 @@
+"""Bulk Calls: the addresses TeleCMI Piopiy calls. No login: Piopiy cannot sign in.
+
+  POST /api/v1/voice-campaigns/hooks/<secret>/keypress?row=<our call row id>   someone pressed a key
+  POST /api/v1/voice-campaigns/hooks/<secret>/cdr                              a call ended (the report)
+  POST /api/v1/voice-campaigns/hooks/<secret>/notify                           ringing / answered / ended (unused)
+
+Piopiy signs nothing and sends no secret header (measured 30 Nov 2026), so the long random word in
+the path (env PIOPIY_WEBHOOK_SECRET) is the only proof a message is from Piopiy. A wrong word gets a
+plain 404. The tenant is never read from the message: it comes from our own row, and
+services/voice_campaign_results drops a message whose phone number does not match that row.
+
+The cdr and notify addresses are set once, account-wide, in the Piopiy dashboard
+(Settings > Developer > Webhooks, types "CDR" and "Notify"). The keypress address travels inside
+each call request (services/piopiy_client.py).
+"""
+from __future__ import annotations
+
+import hmac
+import json
+import logging
+import re
+
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
+
+from app.config import settings
+from app.services import piopiy_client, voice_campaign_results
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+MAX_BODY_BYTES = 64 * 1024  # the largest real report measured was about 1.6 KB
+HANG_UP = [{"action": "hangup"}]  # what Piopiy should do after a key press
+_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+
+
+MIN_SECRET_CHARS = piopiy_client.MIN_SECRET_CHARS  # the word in the path is the only lock: a short one is no lock
+_SECRET_IN_PATH = re.compile(r"(/voice-campaigns/hooks/)[^/?\s]+")
+
+
+def hide_secret(path: str) -> str:
+    """'/api/v1/voice-campaigns/hooks/<secret>/cdr' -> '/api/v1/voice-campaigns/hooks/***/cdr'.
+    Used wherever a request path is written down (access log, error log, slow-query log)."""
+    return _SECRET_IN_PATH.sub(r"\1***", path)
+
+
+class _HideSecretInAccessLog(logging.Filter):
+    """uvicorn writes every request path to its access log, secret included. Rewrite it first."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(hide_secret(a) if isinstance(a, str) else a for a in record.args)
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_HideSecretInAccessLog())
+
+
+def _check_secret(secret: str) -> None:
+    configured = settings.piopiy_webhook_secret
+    if not configured or len(configured) < MIN_SECRET_CHARS:
+        raise HTTPException(status_code=404, detail="Not found")  # not set, or too short to trust
+    if not hmac.compare_digest(secret.encode(), configured.encode()):
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+async def _read_object(request: Request) -> dict:
+    """The body as a JSON object, or a 4xx. Size is checked on the bytes actually read."""
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > MAX_BODY_BYTES:
+        raise HTTPException(status_code=413, detail="Body too large")
+    raw = await request.body()
+    if len(raw) > MAX_BODY_BYTES:
+        raise HTTPException(status_code=413, detail="Body too large")
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    return data
+
+
+async def _kick_dispatcher() -> None:
+    """A line just became free: start the next queued call now instead of waiting for the minute tick."""
+    try:
+        from app.services import voice_campaign_dispatcher
+        await voice_campaign_dispatcher.dispatch_once()
+    except Exception as exc:
+        logger.warning("bulk calls: dispatcher kick failed: %s", exc)
+
+
+@router.post("/{secret}/keypress")
+async def piopiy_keypress(secret: str, request: Request):
+    """Someone pressed a key. Whatever happens on our side, the reply ends the call cleanly."""
+    _check_secret(secret)
+    payload = await _read_object(request)
+    row_id = request.query_params.get("row") or ""
+    if _UUID_RE.match(row_id):
+        try:
+            await run_in_threadpool(voice_campaign_results.record_keypress, row_id, payload)
+        except Exception as exc:
+            logger.warning("bulk call %s: key press not saved: %s", row_id, exc)
+    return JSONResponse(HANG_UP)
+
+
+@router.post("/{secret}/cdr")
+async def piopiy_call_report(secret: str, request: Request, background_tasks: BackgroundTasks):
+    """A call ended. Reports for calls that are not ours (no row id in the tag) are accepted and ignored."""
+    _check_secret(secret)
+    payload = await _read_object(request)
+    variables = payload.get("variables")
+    row_id = str(variables.get("vc_row") or "") if isinstance(variables, dict) else ""
+    if not _UUID_RE.match(row_id):
+        return {"ok": True}
+    saved = await run_in_threadpool(voice_campaign_results.record_report, row_id, payload)
+    logger.info("bulk call %s: report status=%s saved=%s", row_id, payload.get("status"), saved)
+    if saved:
+        background_tasks.add_task(_kick_dispatcher)
+    return {"ok": True}
+
+
+@router.post("/{secret}/notify")
+async def piopiy_notify(secret: str, request: Request):
+    """Ringing / answered / ended. Not used yet: the report alone decides the result."""
+    _check_secret(secret)
+    await _read_object(request)
+    return {"ok": True}

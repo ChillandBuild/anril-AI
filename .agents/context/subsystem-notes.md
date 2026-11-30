@@ -1374,3 +1374,15 @@ Catalogue was removed from the Nira config on 2026-09-06 for this reason.
 - **AI-written steps** call `generate_silence_nudge(..., include_open_hours=True)` (Business hours block, 220 chars). The silence nudge itself calls it without, so its copy is unchanged.
 - **Sent page**: a template row links to its delivery; AI and text rows stay "sent" (the text isn't logged, so there is nothing exact to match).
 
+## Bulk Calls: recorded-message calls through TeleCMI Piopiy (2026-11-30, migration 357)
+Why and measurements: `decisions/log.md` § "Bulk Calls, Mode A". Traps the code cannot show:
+- **Two webhook kinds, two places they are set.** The key-press address travels inside each call request. The call report ("CDR") address is set ONCE for the whole Piopiy account in its dashboard (Settings > Developer > Webhooks). Without the CDR webhook an unanswered call reports nothing at all and every such row waits 5 minutes for the stuck sweep.
+- **Phone formats differ.** `voice_campaign_calls.phone` is bare digits (`919840011223`, what Piopiy wants). `leads.phone` has a plus (`+919840011223`). Any lookup between the two must try both forms; a bare-digits-only lookup made duplicate leads (fixed, test `test_a_lead_stored_with_a_plus_sign_is_reused_not_duplicated`).
+- **The 4-line limit is account-wide, all clients together**, so the in-flight count has no tenant filter. That is on purpose, not a missing tenant check.
+- **`asyncio.Lock` only covers one server.** The queue worker runs inside the web process, so the lock is enough day to day; the after-claim re-count in `_dial` is what covers a deploy (old and new server alive together).
+- **Result counts come from the database function `voice_campaign_counts`**, not from reading call rows: the results screen refreshes every few seconds and a campaign can hold 5,000 rows.
+- **The recording bucket is public** (Piopiy downloads by plain HTTPS). The create route only accepts an address inside the client's own folder with a 32-hex file name, so a client cannot point Piopiy at someone else's file or an outside site.
+- **A saved group leaves out people with no WhatsApp number** (`reach_audience.resolve_group` was built for WhatsApp). They could be phoned but are not in the audience yet.
+- **Piopiy errors come in three kinds** (`_dial`): never sent (no key, unreachable, 401/403/429) hands the person back and ends the pass; about one number (400/404/422) closes that row and carries on; unclear (timeout, 5xx) closes that one row AND ends the pass, because the call may have been placed and must never be retried by us.
+- **Only Indian mobiles are phoned** (`INDIA_MOBILE_RE`); the caller id may be a landline and uses the looser `PHONE_RE`.
+- **Laptop safety**: `make dev-backend` sets dry-run, and the outbound guard answers instead of Piopiy (`DRYRUN-` request id). The scheduler is paused there too, so nothing dials.

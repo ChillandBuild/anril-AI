@@ -25,6 +25,7 @@ RETRY_CLASS: dict[str, str] = {
     "sms-reconcile": "A",
     "sms-balance-sync": "A",
     "otp-sweep": "A",
+    "voice-campaign-dispatch": "A",
     "numbers-pool-sync": "B",
     "send-log-prune": "B",
     "password-help-prune": "B",
@@ -228,6 +229,16 @@ async def otp_sweep(timestamp: int) -> None:
     from app.db.supabase import get_supabase
     from app.services.otp import sweep
     await sweep(get_supabase())
+
+
+@queue_app.periodic(cron="* * * * *", periodic_id="voice-campaign-dispatch")
+# Bulk Calls (migration 355). Class A: each call row is claimed queued -> dialing before Piopiy is asked,
+# so a re-run never phones anyone twice. Locked so two copies never count the 4 free lines at once.
+# Call reports also wake the dispatcher (routes/voice_campaign_hooks.py); this tick is the safety net.
+@queue_app.task(name="voice-campaign-dispatch", **_one_at_a_time("voice-campaign-dispatch"), queue="messages")
+async def voice_campaign_dispatch(timestamp: int) -> None:
+    from app.services.voice_campaign_dispatcher import dispatch_once
+    await dispatch_once()
 
 
 @queue_app.periodic(cron="30 0,12 * * *", periodic_id="numbers-pool-sync")  # 06:00 and 18:00 IST

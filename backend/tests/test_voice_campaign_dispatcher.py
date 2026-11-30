@@ -1,0 +1,462 @@
+"""Bulk Calls dispatcher: which queued call starts next, 4 at a time across the whole account.
+
+Times: 13:30 UTC = 7:00 pm IST (inside calling hours), 17:00 UTC = 10:30 pm IST (outside).
+"""
+import asyncio
+import copy
+import sys
+import types
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import app.services as _services_pkg  # noqa: E402
+
+try:  # the real client may or may not exist yet; the dispatcher only needs these two names
+    from app.services import piopiy_client  # noqa: E402
+except ImportError:
+    piopiy_client = types.ModuleType("app.services.piopiy_client")
+
+    class _PiopiyError(Exception):
+        status = 0
+        detail = ""
+
+    async def _start_call(**_kw):
+        raise NotImplementedError
+
+    piopiy_client.PiopiyError = _PiopiyError
+    piopiy_client.start_call = _start_call
+    sys.modules["app.services.piopiy_client"] = piopiy_client
+    _services_pkg.piopiy_client = piopiy_client
+
+from app.config import settings  # noqa: E402
+from app.services import voice_campaign_dispatcher as disp  # noqa: E402
+from app.services.voice_campaign_common import (  # noqa: E402
+    CALLS, CAMPAIGNS, BulkCallsConfig,
+)
+
+TENANT = "aaaaaaaa-0000-0000-0000-000000000001"
+OTHER = "bbbbbbbb-0000-0000-0000-000000000002"
+CAMP_A = "cccccccc-0000-0000-0000-00000000000a"
+CAMP_B = "cccccccc-0000-0000-0000-00000000000b"
+INSIDE = datetime(2026, 11, 30, 13, 30, tzinfo=timezone.utc)
+OUTSIDE = datetime(2026, 11, 30, 17, 0, tzinfo=timezone.utc)
+
+
+class _Result:
+    def __init__(self, data, count=None):
+        self.data, self.count = data, count
+
+
+class _Query:
+    """The supabase query-builder calls the dispatcher makes, over plain lists of dicts."""
+
+    def __init__(self, db, table):
+        self.db, self.table = db, table
+        self.filters, self.op, self.payload = [], "select", None
+        self.cap, self.sort, self.want_count = None, None, False
+
+    def select(self, *_a, count=None, **_k):
+        self.want_count = bool(count)
+        return self
+
+    def update(self, payload):
+        self.op, self.payload = "update", payload
+        return self
+
+    def _cmp(self, col, val, fn):
+        self.filters.append(lambda r: r.get(col) is not None and fn(r.get(col), val))
+        return self
+
+    def eq(self, col, val):
+        self.filters.append(lambda r: r.get(col) == val)
+        return self
+
+    def neq(self, col, val):
+        self.filters.append(lambda r: r.get(col) != val)
+        return self
+
+    def in_(self, col, vals):
+        self.filters.append(lambda r: r.get(col) in vals)
+        return self
+
+    def is_(self, col, val):
+        self.filters.append(lambda r: (r.get(col) is None) == (val == "null"))
+        return self
+
+    def lt(self, col, val):
+        return self._cmp(col, val, lambda a, b: a < b)
+
+    def gt(self, col, val):
+        return self._cmp(col, val, lambda a, b: a > b)
+
+    def gte(self, col, val):
+        return self._cmp(col, val, lambda a, b: a >= b)
+
+    def order(self, col, desc=False, **_k):
+        self.sort = (col, desc)
+        return self
+
+    def limit(self, n):
+        self.cap = n
+        return self
+
+    def execute(self):
+        rows = self.db.tables.setdefault(self.table, [])
+        hit = [r for r in rows if all(f(r) for f in self.filters)]
+        if self.op == "update":
+            for r in hit:
+                r.update(self.payload)
+            return _Result([dict(r) for r in hit])
+        total = len(hit)
+        if self.sort:
+            col, desc = self.sort
+            hit.sort(key=lambda r: (r.get(col) is None, r.get(col) or ""), reverse=desc)
+        if self.cap is not None:
+            hit = hit[: self.cap]
+        return _Result([dict(r) for r in hit], count=total if self.want_count else None)
+
+
+class FakeDB:
+    def __init__(self, **tables):
+        self.tables = {k: copy.deepcopy(v) for k, v in tables.items()}
+
+    def table(self, name):
+        return _Query(self, name)
+
+    def get(self, table, row_id):
+        return next(r for r in self.tables[table] if r["id"] == row_id)
+
+
+def _campaign(cid=CAMP_A, tenant=TENANT, started="2026-11-30T12:00:00+00:00", **over):
+    row = {"id": cid, "tenant_id": tenant, "status": "running", "caller_id": "917948568665",
+           "audio_url": f"https://files.example/{cid}.wav", "started_at": started,
+           "stop_reason": None, "finished_at": None}
+    row.update(over)
+    return row
+
+
+def _call(rid, cid=CAMP_A, tenant=TENANT, status="queued", n=0, **over):
+    row = {"id": rid, "campaign_id": cid, "tenant_id": tenant, "phone": f"9198400000{n:02d}",
+           "status": status, "result": None, "hangup_reason": None, "dialed_at": None,
+           "ended_at": None, "billed_seconds": None, "piopiy_request_id": None,
+           "created_at": f"2026-11-30T11:{n:02d}:00+00:00"}
+    row.update(over)
+    return row
+
+
+class World:
+    """One fake database plus a recorder for every call sent to Piopiy."""
+
+    def __init__(self, monkeypatch, campaigns, calls, cap=2000, enabled=True, max_concurrent=4):
+        self.db = FakeDB(**{CAMPAIGNS: campaigns, CALLS: calls})
+        self.started, self.fail = [], {}
+        self.config = BulkCallsConfig(enabled=enabled, caller_id="917948568665", monthly_answered_cap=cap)
+        monkeypatch.setattr(disp, "get_supabase", lambda: self.db)
+        self.config_error = {}  # tenant id -> exception raised when its settings are read
+        monkeypatch.setattr(disp, "get_bulk_calls_config", self._config)
+        monkeypatch.setattr(settings, "piopiy_max_concurrent", max_concurrent)
+        monkeypatch.setattr(piopiy_client, "start_call", self._start_call)
+
+    def _config(self, tenant_id, strict=False):
+        assert strict, "the dispatcher must tell a database hiccup apart from 'switched off'"
+        if tenant_id in self.config_error:
+            raise self.config_error[tenant_id]
+        return self.config
+
+    async def _start_call(self, *, caller_id, to_number, audio_url, call_row_id):
+        if call_row_id in self.fail:
+            raise self.fail[call_row_id]
+        self.started.append(call_row_id)
+        return f"req-{call_row_id}"
+
+    def run(self, now=INSIDE):
+        return asyncio.run(disp.dispatch_once(now))
+
+
+def _piopiy_error(status=503, detail="boom"):
+    err = piopiy_client.PiopiyError.__new__(piopiy_client.PiopiyError)
+    err.status, err.detail = status, detail
+    return err
+
+
+def test_fills_only_the_free_slots(monkeypatch):
+    calls = [_call("d1", status="dialing", n=1, dialed_at=INSIDE.isoformat()),
+             _call("d2", cid=CAMP_B, status="dialing", n=2, dialed_at=INSIDE.isoformat()),
+             *[_call(f"q{i}", n=10 + i) for i in range(5)]]
+    w = World(monkeypatch, [_campaign(), _campaign(CAMP_B)], calls)
+    assert w.run() == 2
+    assert len(w.started) == 2
+    assert sum(1 for r in w.db.tables[CALLS] if r["status"] == "dialing") == 4
+
+
+def test_takes_turns_between_campaigns(monkeypatch):
+    calls = [*[_call(f"a{i}", CAMP_A, n=i) for i in range(5)],
+             *[_call(f"b{i}", CAMP_B, n=20 + i) for i in range(2)]]
+    camps = [_campaign(CAMP_B, started="2026-11-30T12:05:00+00:00"), _campaign(CAMP_A)]
+    w = World(monkeypatch, camps, calls)
+    assert w.run() == 4
+    assert w.started == ["a0", "b0", "a1", "b1"]
+
+
+def test_outside_hours_starts_nothing_but_still_sweeps(monkeypatch):
+    stuck = _call("s1", status="dialing", n=1, dialed_at=(OUTSIDE - timedelta(minutes=10)).isoformat())
+    w = World(monkeypatch, [_campaign()], [stuck, _call("q1", n=2)])
+    assert w.run(OUTSIDE) == 0
+    assert w.started == []
+    assert w.db.get(CALLS, "s1")["status"] == "done"
+    assert w.db.get(CALLS, "q1")["status"] == "queued"
+
+
+def test_stuck_row_becomes_done_no_answer_no_report(monkeypatch):
+    old = (INSIDE - timedelta(minutes=6)).isoformat()
+    fresh = (INSIDE - timedelta(minutes=1)).isoformat()
+    w = World(monkeypatch, [_campaign()], [_call("s1", status="dialing", n=1, dialed_at=old),
+                                           _call("f1", status="dialing", n=2, dialed_at=fresh)])
+    w.run()
+    row = w.db.get(CALLS, "s1")
+    assert (row["status"], row["result"], row["hangup_reason"]) == ("done", "no_answer", "no_report")
+    assert row["ended_at"] == INSIDE.isoformat()
+    assert w.db.get(CALLS, "f1")["status"] == "dialing"
+
+
+def test_campaign_with_nothing_left_becomes_done(monkeypatch):
+    w = World(monkeypatch, [_campaign()], [_call("x1", status="done", n=1, result="interested")])
+    w.run()
+    camp = w.db.get(CAMPAIGNS, CAMP_A)
+    assert camp["status"] == "done"
+    assert camp["finished_at"] == INSIDE.isoformat()
+
+
+def test_switched_off_client_is_stopped_and_queue_cancelled(monkeypatch):
+    w = World(monkeypatch, [_campaign()], [_call("q1", n=1), _call("q2", n=2),
+                                           _call("x1", status="done", n=3, result="no_answer")], enabled=False)
+    assert w.run() == 0
+    camp = w.db.get(CAMPAIGNS, CAMP_A)
+    assert (camp["status"], camp["stop_reason"]) == ("stopped", "switched_off")
+    assert camp["finished_at"] == INSIDE.isoformat()
+    assert [w.db.get(CALLS, i)["status"] for i in ("q1", "q2")] == ["cancelled", "cancelled"]
+    assert w.db.get(CALLS, "x1")["status"] == "done"
+    assert w.started == []
+
+
+def test_monthly_cap_stops_the_campaign(monkeypatch):
+    answered = [_call(f"m{i}", status="done", n=i, result="interested", billed_seconds=9,
+                      ended_at="2026-11-02T10:00:00+00:00") for i in range(2)]
+    last_month = _call("old", status="done", n=9, result="interested", billed_seconds=9,
+                       ended_at="2026-10-31T18:29:00+00:00")  # 11:59 pm IST on 31 Oct: not this month
+    w = World(monkeypatch, [_campaign()], [*answered, last_month, _call("q1", n=5)], cap=2)
+    assert w.run() == 0
+    camp = w.db.get(CAMPAIGNS, CAMP_A)
+    assert (camp["status"], camp["stop_reason"]) == ("stopped", "monthly_cap")
+    assert w.db.get(CALLS, "q1")["status"] == "cancelled"
+
+
+def test_month_start_is_india_midnight(monkeypatch):
+    first = _call("m1", status="done", n=1, result="interested", billed_seconds=9,
+                  ended_at="2026-10-31T18:30:00+00:00")  # 12:00 am IST on 1 Nov: counts
+    w = World(monkeypatch, [_campaign()], [first, _call("q1", n=5)], cap=1)
+    w.run()
+    assert w.db.get(CAMPAIGNS, CAMP_A)["stop_reason"] == "monthly_cap"
+
+
+def test_a_refusal_about_one_number_marks_that_row_and_the_pass_continues(monkeypatch):
+    w = World(monkeypatch, [_campaign()], [_call("q0", n=0), _call("q1", n=1)])
+    w.fail["q0"] = _piopiy_error(400)
+    assert w.run() == 1
+    bad = w.db.get(CALLS, "q0")
+    assert (bad["status"], bad["result"], bad["hangup_reason"]) == ("done", "no_answer", "start_failed:400")
+    assert bad["ended_at"] == INSIDE.isoformat()
+    good = w.db.get(CALLS, "q1")
+    assert (good["status"], good["piopiy_request_id"]) == ("dialing", "req-q1")
+    assert good["dialed_at"] == INSIDE.isoformat()
+
+
+@pytest.mark.parametrize("error", [
+    _piopiy_error(0, "not_configured"), _piopiy_error(0, "unreachable"),
+    _piopiy_error(401), _piopiy_error(403), _piopiy_error(429),
+])
+def test_piopiy_not_taking_calls_burns_nobody(monkeypatch, error):
+    """Regression: a missing key or a busy account used to mark every person 'no answer' within
+    minutes, though nobody was phoned. Now the person keeps their place and the pass ends."""
+    w = World(monkeypatch, [_campaign()], [_call("q0", n=0), _call("q1", n=1)])
+    w.fail["q0"] = w.fail["q1"] = error
+    assert w.run() == 0
+    for rid in ("q0", "q1"):
+        row = w.db.get(CALLS, rid)
+        assert (row["status"], row["result"], row["dialed_at"]) == ("queued", None, None)
+    assert w.db.get(CAMPAIGNS, CAMP_A)["status"] == "running"
+
+
+@pytest.mark.parametrize("error,reason", [
+    (_piopiy_error(503), "start_failed:503"), (_piopiy_error(0, "network"), "start_failed:0"),
+    (RuntimeError("blew up"), "start_failed:error"),
+])
+def test_an_unclear_failure_closes_one_row_and_stops_the_pass(monkeypatch, error, reason):
+    """A timeout or a 5xx: the call may have been placed, so this person is never retried by us,
+    and the rest of the list is not burned while Piopiy is unwell."""
+    w = World(monkeypatch, [_campaign()], [_call("q0", n=0), _call("q1", n=1)])
+    w.fail["q0"] = error
+    assert w.run() == 0
+    assert w.db.get(CALLS, "q0")["hangup_reason"] == reason
+    assert w.db.get(CALLS, "q1")["status"] == "queued"
+
+
+@pytest.mark.parametrize("flag", [{"do_not_call": True}, {"opted_out": True}, {"call_status": "dnc"}])
+@pytest.mark.parametrize("stored", ["+919840000000", "919840000000", "9840000000"])
+def test_someone_who_said_stop_after_the_list_was_made_is_not_phoned(monkeypatch, flag, stored):
+    w = World(monkeypatch, [_campaign()], [_call("q0", n=0), _call("q1", n=1)])
+    w.db.tables["leads"] = [{"id": "L0", "tenant_id": TENANT, "phone": stored, "deleted_at": "2026-11-29", **flag},
+                            {"id": "L1", "tenant_id": OTHER, "phone": "+919840000001", "do_not_call": True}]
+    assert w.run() == 1
+    assert w.started == ["q1"]  # the other client's do-not-call does not block OUR q1
+    gone = w.db.get(CALLS, "q0")
+    assert (gone["status"], gone["result"], gone["hangup_reason"]) == ("cancelled", None, "do_not_call")
+
+
+def test_unreadable_settings_do_not_stop_a_running_campaign(monkeypatch):
+    """Regression: one failed database read looked like 'switched off' and cancelled the whole queue."""
+    from app.config_dynamic import SettingReadError
+    w = World(monkeypatch, [_campaign()], [_call("q0", n=0)])
+    w.config_error[TENANT] = SettingReadError("db down")
+    assert w.run() == 0
+    assert w.db.get(CAMPAIGNS, CAMP_A)["status"] == "running"
+    assert w.db.get(CALLS, "q0")["status"] == "queued"
+
+
+def test_one_clients_trouble_does_not_stop_another_clients_calls(monkeypatch):
+    camps = [_campaign(CAMP_B, tenant=OTHER), _campaign()]
+    w = World(monkeypatch, camps, [_call("b0", CAMP_B, tenant=OTHER, n=0), _call("a0", n=1)])
+    w.config_error[OTHER] = RuntimeError("boom")
+    assert w.run() == 1
+    assert w.started == ["a0"]
+
+
+def test_a_placed_call_is_not_marked_failed_when_saving_its_id_fails(monkeypatch):
+    w = World(monkeypatch, [_campaign()], [_call("q0", n=0)])
+    real_table = w.db.table
+
+    def table(name):
+        q = real_table(name)
+        real_execute = q.execute
+
+        def execute():
+            if q.op == "update" and "piopiy_request_id" in q.payload:
+                raise RuntimeError("db hiccup")
+            return real_execute()
+        q.execute = execute
+        return q
+
+    monkeypatch.setattr(w.db, "table", table)
+    assert w.run() == 1
+    assert (w.db.get(CALLS, "q0")["status"], w.db.get(CALLS, "q0")["result"]) == ("dialing", None)
+
+
+def test_row_whose_claim_returns_nothing_is_skipped(monkeypatch):
+    w = World(monkeypatch, [_campaign()], [_call("q0", n=0), _call("q1", n=1)])
+    real_table = w.db.table
+
+    def table(name):
+        q = real_table(name)
+        real_execute = q.execute
+
+        def execute():
+            # someone else grabs q0 right before our claim lands
+            if q.op == "update" and q.payload.get("status") == "dialing":
+                w.db.get(CALLS, "q0")["status"] = "dialing"
+            return real_execute()
+        q.execute = execute
+        return q
+
+    monkeypatch.setattr(w.db, "table", table)
+    assert w.run() == 1
+    assert w.started == ["q1"]
+
+
+def test_overlapping_pass_returns_zero(monkeypatch):
+    w = World(monkeypatch, [_campaign()], [_call("q0", n=0)])
+
+    async def while_locked():
+        async with disp._LOCK:
+            return await disp.dispatch_once(INSIDE)
+
+    assert asyncio.run(while_locked()) == 0
+    assert w.started == []
+    assert w.db.get(CALLS, "q0")["status"] == "queued"
+    assert w.run() == 1  # the lock is released afterwards
+
+
+def _meanwhile(monkeypatch, w, when, do):
+    """Run `do()` right before the first query that matches `when(query)` reaches the database:
+    that is what another server (or a client's click) doing something at the same instant looks like."""
+    real_table, fired = w.db.table, []
+
+    def table(name):
+        q = real_table(name)
+        real_execute = q.execute
+
+        def execute():
+            if not fired and when(q):
+                fired.append(1)
+                do()
+            return real_execute()
+        q.execute = execute
+        return q
+
+    monkeypatch.setattr(w.db, "table", table)
+
+
+def test_a_second_server_filling_the_lines_makes_us_hand_the_row_back(monkeypatch):
+    """During a deploy two servers run for a moment and each sees 4 free lines. After claiming a
+    row we count again; over the limit means the row goes back in the queue and nobody is called."""
+    theirs = [_call(f"o{i}", cid=CAMP_B, tenant=OTHER, n=40 + i) for i in range(4)]
+    w = World(monkeypatch, [_campaign()], [*[_call(f"q{i}", n=i) for i in range(4)], *theirs])
+
+    def other_server_dials():
+        for r in theirs:
+            w.db.get(CALLS, r["id"]).update(status="dialing", dialed_at=INSIDE.isoformat())
+
+    _meanwhile(monkeypatch, w, lambda q: q.op == "update" and q.payload.get("status") == "dialing",
+               other_server_dials)
+    assert w.run() == 0
+    assert w.started == []
+    assert [w.db.get(CALLS, f"q{i}")["status"] for i in range(4)] == ["queued"] * 4
+    assert w.db.get(CALLS, "q0")["dialed_at"] is None
+    assert sum(1 for r in w.db.tables[CALLS] if r["status"] == "dialing") == 4
+
+
+def test_a_client_stop_at_the_same_instant_is_not_overwritten(monkeypatch):
+    w = World(monkeypatch, [_campaign()], [_call("q0", n=0)], enabled=False)
+
+    def client_stops():
+        w.db.get(CAMPAIGNS, CAMP_A).update(status="stopped", stop_reason="client", finished_at="t-client")
+
+    _meanwhile(monkeypatch, w, lambda q: q.table == CAMPAIGNS and q.op == "update", client_stops)
+    w.run()
+    camp = w.db.get(CAMPAIGNS, CAMP_A)
+    assert (camp["stop_reason"], camp["finished_at"]) == ("client", "t-client")
+
+
+def test_finishing_does_not_overwrite_a_stop(monkeypatch):
+    done_row = _call("x0", status="done", n=0, result="no_answer")
+    w = World(monkeypatch, [_campaign()], [done_row])
+
+    def client_stops():
+        w.db.get(CAMPAIGNS, CAMP_A).update(status="stopped", stop_reason="client")
+
+    _meanwhile(monkeypatch, w, lambda q: q.table == CAMPAIGNS and q.op == "update", client_stops)
+    w.run()
+    assert w.db.get(CAMPAIGNS, CAMP_A)["status"] == "stopped"
+
+
+def test_no_running_campaign_means_no_line_count(monkeypatch):
+    """Most minutes nothing is running: the pass must stay at two cheap questions to the database."""
+    w = World(monkeypatch, [_campaign(status="done")], [])
+    asked = []
+    real_table = w.db.table
+    monkeypatch.setattr(w.db, "table", lambda name: (asked.append(name), real_table(name))[1])
+    assert w.run() == 0
+    assert asked == [CALLS, CAMPAIGNS]

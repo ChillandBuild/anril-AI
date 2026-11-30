@@ -18,6 +18,7 @@ from app.routes import webhook, leads, messages, analytics, upload, segments, ca
 from app.routes.calls import public_router as calls_public_router
 from app.routes.intake import public_router as intake_public_router
 from app.routes import intake
+from app.routes import voice_campaigns, voice_campaign_hooks
 from app.routes import call_review
 from app.routes import call_translate
 from app.routes import call_teams
@@ -322,13 +323,14 @@ app.add_middleware(SlowAPIASGIMiddleware)
 
 @app.middleware("http")
 async def server_error_json_middleware(request: Request, call_next):
-    current_route.set(f"{request.method} {request.url.path}")
+    safe_path = voice_campaign_hooks.hide_secret(request.url.path)  # that path carries a secret word
+    current_route.set(f"{request.method} {safe_path}")
     try:
         return await call_next(request)
     except RateLimitExceeded:
         raise
     except Exception:
-        logger.exception("Unhandled request error: %s %s", request.method, request.url.path)
+        logger.exception("Unhandled request error: %s %s", request.method, safe_path)
         return JSONResponse(
             status_code=500,
             content={"detail": "Internal server error"},
@@ -450,6 +452,10 @@ app.include_router(instagram.router, prefix="/webhook/instagram", tags=["instagr
 app.include_router(facebook.router, prefix="/webhook/facebook", tags=["facebook-webhook"])
 app.include_router(calls_public_router, prefix="/api/v1/calls", tags=["calls-telecmi"])
 app.include_router(intake_public_router, prefix="/api/v1/intake", tags=["intake-webhook"])
+# Bulk Calls. The hooks are public (TeleCMI Piopiy cannot sign in; a secret word in the path guards them).
+# No clash with the signed-in routes below: hooks paths have three parts after the prefix, theirs at most two.
+app.include_router(voice_campaign_hooks.router, prefix="/api/v1/voice-campaigns/hooks", tags=["voice-campaigns-webhook"])
+app.include_router(voice_campaigns.router, prefix="/api/v1/voice-campaigns", tags=["voice-campaigns"], dependencies=_auth)
 app.include_router(intake.router, prefix="/api/v1/intake", tags=["intake"], dependencies=_auth)
 # Authed router MUST come first: its POST /{provider}/token would otherwise be
 # swallowed by the public POST /{provider}/{ingest_token}, which reads "token"

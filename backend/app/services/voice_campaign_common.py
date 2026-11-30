@@ -1,0 +1,118 @@
+"""Bulk Calls (Reach > Bulk Calls): the names every part of the feature shares.
+
+Tables (migration 355): voice_campaigns, voice_campaign_calls.
+
+Who owns what:
+  piopiy_client.py             ask Piopiy to place one call
+  voice_campaign_dispatcher.py decide which queued call goes next (4 at a time, account-wide)
+  voice_campaign_results.py    turn Piopiy's key-press + call-report messages into a result
+  routes/voice_campaigns.py    what the client's screen calls
+  routes/voice_campaign_hooks.py  what Piopiy calls
+
+Per-client switch lives in app_settings under the key 'bulk_calls' (JSON), set by an operator:
+  {"enabled": true, "caller_id": "917948568665", "monthly_answered_cap": 2000}
+Example: AstroTamil has enabled=true and its own TeleCMI number; a client without the row sees the
+tab switched off and cannot create a campaign.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+from dataclasses import dataclass
+from datetime import datetime, time, timedelta, timezone
+
+from app.config_dynamic import get_setting, get_setting_strict
+
+logger = logging.getLogger(__name__)
+
+CAMPAIGNS = "voice_campaigns"
+CALLS = "voice_campaign_calls"
+AUDIO_BUCKET = "voice-campaign-audio"
+SETTINGS_KEY = "bulk_calls"
+
+# voice_campaigns.status
+DRAFT, RUNNING, STOPPED, DONE = "draft", "running", "stopped", "done"
+# voice_campaign_calls.status
+QUEUED, DIALING, CALL_DONE, CANCELLED = "queued", "dialing", "done", "cancelled"
+# voice_campaign_calls.result
+INTERESTED, NOT_INTERESTED, NO_ANSWER = "interested", "not_interested", "no_answer"
+
+IST = timezone(timedelta(hours=5, minutes=30))
+CALLING_HOURS_START = time(9, 0)   # first call may start at 9:00 am IST
+CALLING_HOURS_END = time(21, 0)    # no call starts at or after 9:00 pm IST
+SECONDS_PER_CALL_ESTIMATE = 45     # for the "about 22 min" line on the confirm step
+# A call may ring 30 s and then run 180 s (piopiy_client.RING_SECONDS + MAX_CALL_SECONDS). Sweeping sooner
+# would free the line of a call that is still live and let a 5th one start.
+STUCK_AFTER = timedelta(minutes=5)  # a call 'dialing' longer than this never sent its report
+DEFAULT_MONTHLY_ANSWERED_CAP = 2000
+
+PHONE_RE = re.compile(r"^[1-9][0-9]{6,15}$")        # any full number: used for the caller id (can be a landline)
+INDIA_MOBILE_RE = re.compile(r"^91[6-9][0-9]{9}$")  # the only numbers we phone: one shared account pays for every call
+
+
+@dataclass(frozen=True)
+class BulkCallsConfig:
+    enabled: bool
+    caller_id: str | None
+    monthly_answered_cap: int
+
+
+def get_bulk_calls_config(tenant_id: str, strict: bool = False) -> BulkCallsConfig:
+    """This client's Bulk Calls switch. Missing or broken setting = switched off.
+    strict=True raises SettingReadError when the database could not be read, so the dispatcher can
+    skip a pass instead of treating a hiccup as "switched off" and cancelling a running campaign."""
+    raw = (get_setting_strict if strict else get_setting)(SETTINGS_KEY, tenant_id=tenant_id)
+    try:
+        data = json.loads(raw) if raw else {}
+    except (TypeError, ValueError):
+        logger.warning("bulk_calls setting is not valid JSON for tenant %s", tenant_id)
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    caller_digits = re.sub(r"\D", "", str(data.get("caller_id") or ""))
+    caller_id = caller_digits if PHONE_RE.match(caller_digits) else None
+    try:
+        cap = int(data.get("monthly_answered_cap", DEFAULT_MONTHLY_ANSWERED_CAP))
+    except (TypeError, ValueError):
+        cap = DEFAULT_MONTHLY_ANSWERED_CAP
+    return BulkCallsConfig(
+        enabled=bool(data.get("enabled")) and caller_id is not None,
+        caller_id=caller_id,
+        monthly_answered_cap=max(cap, 0),
+    )
+
+
+def normalize_phone(value: str) -> str | None:
+    """'+91 98400 11223' -> '919840011223'. A bare 10-digit Indian mobile gets 91 in front.
+    Returns None for anything that is not an Indian mobile: '2125551234' would otherwise be dialled
+    as country 212 (Morocco) on the one Piopiy account Anril pays for."""
+    digits = re.sub(r"\D", "", value or "").lstrip("0")
+    if len(digits) == 10 and digits[0] in "6789":
+        digits = "91" + digits
+    return digits if INDIA_MOBILE_RE.match(digits) else None
+
+
+def phone_forms(phone: str) -> list[str]:
+    """Every way leads.phone may hold the number on a call row. '919840011223' ->
+    ['+919840011223', '919840011223', '9840011223'] (routes/upload.py saves the first form)."""
+    return [f"+{phone}", phone, phone[2:]]
+
+
+def is_blocked(lead: dict) -> bool:
+    """A lead we must never phone. Three flags mean it, set by different screens: do_not_call
+    (migration 102, what telecalling and follow-ups check), call_status 'dnc', and opted_out (said stop)."""
+    return bool(lead.get("do_not_call")) or bool(lead.get("opted_out")) or lead.get("call_status") == "dnc"
+
+
+def within_calling_hours(now: datetime | None = None) -> bool:
+    """True between 9:00 am and 9:00 pm India time. Example: 8:59 pm -> True, 9:00 pm -> False."""
+    local = (now or datetime.now(timezone.utc)).astimezone(IST).time()
+    return CALLING_HOURS_START <= local < CALLING_HOURS_END
+
+
+def estimate_minutes(people: int, at_a_time: int) -> int:
+    """How long a campaign takes. Example: 118 people, 4 at a time -> 22 minutes."""
+    if people <= 0:
+        return 0
+    return max(1, round(people * SECONDS_PER_CALL_ESTIMATE / max(at_a_time, 1) / 60))

@@ -189,6 +189,7 @@ function getBaseRouteMetadata(pathname: string, searchParams: URLSearchParams) {
   if (pathname === "/dashboard/outbound-leads") {
     let desc = "Import a CSV and broadcast a WhatsApp campaign to all eligible leads.";
     if (tab === "history") desc = "Track delivery status, read rates, and failures of sent broadcast campaigns.";
+    if (tab === "calls") desc = "Call a list of people with a recorded message and see who is interested.";
     if (tab === "tags") desc = "Create and manage tags to segment and label leads for outbound campaigns.";
     if (tab === "opted-out") desc = "Leads who opted out of broadcasts, globally or for one tag.";
     return {
