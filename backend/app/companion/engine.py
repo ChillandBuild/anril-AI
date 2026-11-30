@@ -22,12 +22,14 @@ Logs carry ids, timings and error types only, never message text.
 import asyncio
 import logging
 import os
+import re
 import time
 import weakref
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 
 from app.companion import (app_data_log, chart_check, chip_pair, chip_repeats, memory_card, memory_refresh,
-                           memory_search, playground, store, trace, tools as app_tools)
+                           memory_search, name_once, playground, store, trace, tools as app_tools)
 from app.companion.birth_guard import strip_app_data, strip_birth_text
 from app.companion.memory import forget_providers, provider_for
 from app.companion.models import AppTool, CompanionReply, ToolResult
@@ -56,6 +58,9 @@ LLM_TEMPERATURE = 0.5
 LLM_PURPOSE = "companion_reply"
 SLOT_WAIT_SECONDS = 5.0
 ERROR_CHIPS_SECONDS = 2.5   # longest a 503 waits for its 2 chips (error_chips)
+# The person's names to take off the start of a line: set by _reply once the character has answered them today
+# (name_once.py, AstroTamil item 5); empty on every other path. Reset when reply() returns.
+_DROP_NAMES: ContextVar[tuple[str, ...]] = ContextVar("companion_drop_names", default=())
 MAX_ROUNDS = 3
 
 FALLBACK_LINES = {
@@ -280,6 +285,7 @@ async def reply(
     companion, provider = await _live_companion(tenant_id, companion_id, require_live, model)
     companion = with_reply_language(companion, reply_language)
     sem = await _take_slot(companion_id)
+    names_token = _DROP_NAMES.set(())
     try:
         if not use_memory:
             return await _reply_without_memory(companion, tenant_id, message, model, app_data,
@@ -287,6 +293,7 @@ async def reply(
         return await _reply(companion, provider, tenant_id, external_user_id, message, display_name, tools,
                             model, timezone_name, app_data, profile_name, reply_format)
     finally:
+        _DROP_NAMES.reset(names_token)
         sem.release()
 
 
@@ -419,6 +426,9 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
                               after=person.get("chat_read_after")),
         _with_asked(reply_format, tenant_id, companion_id, person))
     _prefetch_asked(tenant_id, reply_format, message)
+    if name_once.answered_today(history, memory_card.zone_for(companion, person.get("timezone")),
+                                _person_today(companion, person)):   # the name opened today's first reply
+        _DROP_NAMES.set(tuple(n for n in (person.get("profile_name"), person.get("display_name")) if n))
     ov = playground.current()   # None on the live path
     agentic = ov is not None and ov.mode == "agentic"
     with_kb = ov is None or (not agentic and ov.sources != "memories")
@@ -715,13 +725,40 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
     except Exception as exc:
         logger.warning("companion %s: chart redo failed (%s)", companion["id"], type(exc).__name__)
     still = chart_check.find_wrong(chart, _visible(redo)) if _has_text(redo) else wrong
-    logger.info("companion %s: chart check wrong=%d redo=%s", companion["id"], len(wrong),
-                "handoff" if still else "ok")
-    trace.note(chart_wrong=len(wrong), chart_redo="handoff" if still else "ok")
+    trimmed = _drop_wrong(chart, redo if _has_text(redo) else raw) if still else None
+    outcome = "ok" if not still else "trimmed" if trimmed else "handoff"
+    logger.info("companion %s: chart check wrong=%d redo=%s", companion["id"], len(wrong), outcome)
+    trace.note(chart_wrong=len(wrong), chart_redo=outcome)
     if ov is not None:
         ov.note("Chart check: redo passed" if not still else
-                f"Chart check: redo still wrong ({'; '.join(still[:3])}), sent the handoff line")
-    return (redo, False) if not still else (raw, True)
+                f"Chart check: redo still wrong ({'; '.join(still[:3])}), "
+                + ("cut those sentences" if trimmed else "sent the handoff line"))
+    if not still:
+        return redo, False
+    return (trimmed, False) if trimmed else (raw, True)
+
+
+# A reply cut into pieces for _drop_wrong: a tag ([mood: calm], [chips: ...]) is one piece and always kept, except
+# [window: ...], which states a dasa-bhukti fact and is checked like a sentence; else a sentence, a line end, a char.
+_PIECE = re.compile(r"\[\s*\w+\s*:[^\]]*\]|[^.!?।\n\[]+[.!?।]*|\n|.", re.S)
+_WINDOW_TAG = re.compile(r"^\[\s*window\s*:", re.I)
+
+
+def _drop_wrong(chart, raw: str | None) -> str | None:
+    """The reply without the sentences the chart check flags, or None when no answer is left (-> the handoff line).
+    Example (Guru in Simmam): "Guru is in Simmam, your 8th house. Guru is in your 7th house too. Patience."
+    -> "Guru is in Simmam, your 8th house. Patience." Each sentence is checked together with the ones kept
+    before it, so "your" and the navamsa carry from sentence to sentence as in find_claims."""
+    kept = ""
+    for piece in _PIECE.findall(split_working(raw)[0] or ""):
+        if piece.startswith("[") and not _WINDOW_TAG.match(piece) or not piece.strip():
+            kept += piece
+        elif not chart_check.find_wrong(chart, _visible(kept + piece)):
+            kept += piece
+    kept = re.sub(r"[ \t]{2,}", " ", kept)
+    # a bubble break with nothing around it is no answer (review 30 Nov: the person saw a bubble reading "---")
+    words = re.sub(r"(?m)^[ \t]*-{3,}[ \t]*$", "", _visible(kept))
+    return kept if words.strip() and _has_text(kept, with_format=True) else None
 
 
 def _visible(raw: str | None) -> str:
@@ -827,6 +864,7 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
     companion_id = companion["id"]
     text, mood, basis, sources = _read_reply(raw, _mood(conversation, companion), kb, companion,
                                              reply_format, chart_failed)
+    text = name_once.drop_name(text, _DROP_NAMES.get())   # the name opens only the day's first reply
     text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, user_message,
                                 conversation["end_user_id"])
     if not _has_text(raw, with_format=reply_format is not None):

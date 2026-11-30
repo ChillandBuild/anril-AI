@@ -67,6 +67,7 @@ def test_sign_names(raw, name):
     ("You are now running Guru dasa.", "the running dasa is ராகு தசை"),
     ("Guru dasa-la 2030-la kalyanam nadakkum.", "2030 is outside குரு 2044-2060"),
     ("Venus is your 7th lord.", "the lord of house 7"),
+    ("உங்கள் ஜாதகத்தில் 10ம் இடத்தில் சூரியன் இருக்கிறார்.", "சூரியன் in house 10"),
 ])
 def test_wrong_claims_found(chart, reply, expect):
     wrong = find_wrong(chart, reply)
@@ -93,6 +94,14 @@ def test_wrong_claims_found(chart, reply, expect):
     "Guru moved from Kadagam to Simmam this year.",
     "You said your lagnam is Kanni, but your chart shows Magaram lagnam.",
     "சனிக்கிழமை சிம்ம ராசிக்காரர்கள் கோவிலுக்கு செல்லலாம்.",
+    # live 30 Nov (AstroTamil item 4): "the 10th house AND the Sun's position" lists two things to look at
+    "அரசு வேலைக்கான வாய்ப்பை உங்கள் ஜாதகத்தில் 10ம் இடம் மற்றும் சூரியனின் நிலையை வைத்து பார்க்கலாம்.",
+    "We look at your 10th house and the Sun's position for a government job.",
+    "Unga 10th house matrum Suriyan position paakkanum.",
+    # replay 30 Nov: "the Sun needs a link WITH the 10th house" (-ஓட / -உடன் = with), not "the Sun is in it"
+    "அரசு வேலைக்கு சூரியன் 10ம் இடத்தோட தொடர்பு வேணும்.",
+    "சூரியன் 10ம் இடத்துடன் தொடர்பு கொண்டால் அரசு வேலை கிடைக்கும்.",
+    "For a government job the Sun needs a link with your 10th house.",
 ])
 def test_no_false_alarm(chart, reply):
     assert find_wrong(chart, reply) == []

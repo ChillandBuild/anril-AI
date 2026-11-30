@@ -154,7 +154,9 @@ def test_a_non_counted_tag_keeps_chips():
 
 def test_empty_bubbles_use_the_text_or_count_as_failed():
     empty = Shaped([], ["a?", "b?"], None, "counted")
-    assert _fin(empty, text="[tag: counted] ---") == Shaped(["---"], ["a?", "b?"], None, "counted")
+    assert _fin(empty, text="[tag: counted] Guru 7th la.") == Shaped(["Guru 7th la."], ["a?", "b?"], None, "counted")
+    # a lone bubble break is no answer (review 30 Nov: it showed as a bubble reading "---")
+    assert _fin(empty, text="[tag: counted] ---", fallback_text="Sorry.") == Shaped(["Sorry."], [], None, "failed")
     assert _fin(empty, text="[tag: counted] [chips: a? | b?]", fallback_text="Sorry.") == \
         Shaped(["Sorry."], [], None, "failed")
 
@@ -201,3 +203,51 @@ def test_a_blank_line_inside_a_bubble_is_closed_up():
     fmt = ReplyFormat()
     shaped = read_format("Vanakkam 🙏\n\nKalyanam varum.\n---\nIppove paarunga.", fmt)
     assert shaped.bubbles == ["Vanakkam 🙏\nKalyanam varum.", "Ippove paarunga."]
+
+
+# --- bubble length (AstroTamil item 3, 30 Nov 2026) --------------------------------------------------------
+# The app team: about 110 Tamil characters fit 3 lines on a normal phone. Live 30 Nov, "முதலீடு செய்ய நல்ல காலமா?"
+# came as one 646-character bubble. Code packs whole sentences into bubbles of at most BUBBLE_CHARS, max 3.
+LONG = ("உங்க ஜாதகத்துல 11-ம் இடத்துல கேது இருக்கார், இது முதலீடுகள் விஷயத்துல கொஞ்சம் நிதானமா இருக்கணும்னு காட்டுது. "
+        "இப்போ நடக்குற சனி தசை - சனி புத்தி டிசம்பர் 2029 வரை இருக்கு. "
+        "பெரிய முதலீடுகளை இப்போ தவிர்க்கலாம். சின்ன சேமிப்பு திட்டங்கள் நல்லது.")
+
+
+def test_a_long_bubble_is_cut_at_sentence_ends_into_bubbles_of_at_most_110():
+    from app.companion.reply_format import BUBBLE_CHARS
+    assert BUBBLE_CHARS == 110
+    bubbles = read_format(LONG, FMT).bubbles
+    assert 2 <= len(bubbles) <= MAX_BUBBLES and all(len(b) <= BUBBLE_CHARS for b in bubbles), [len(b) for b in bubbles]
+    assert " ".join(bubbles) == LONG                       # whole sentences, nothing lost or reordered
+    assert all(b.endswith(".") for b in bubbles)
+
+
+def test_never_more_than_3_bubbles_and_no_text_lost():
+    text = " ".join(f"வாக்கியம் எண் {i}, இது கொஞ்சம் நீளமான ஒரு வாக்கியம் தான், ஆனா பொருள் முக்கியம்." for i in range(9))
+    bubbles = read_format(text, FMT).bubbles
+    assert len(bubbles) == MAX_BUBBLES and " ".join(bubbles) == text
+
+
+def test_the_models_own_bubble_breaks_are_kept_when_they_fit():
+    assert read_format("Guru 7th la.\n---\nNalla time.", FMT).bubbles == ["Guru 7th la.", "Nalla time."]
+
+
+def test_the_window_line_stays_the_first_line_of_the_first_bubble():
+    text = "வாய்ப்பு அதிகம்: ராகு தசை - புதன் புத்தி, ஜூலை 2028 - ஜனவரி 2031\n" + LONG
+    first = read_format(text, FMT).bubbles[0]
+    assert first.startswith("வாய்ப்பு அதிகம்: ராகு தசை - புதன் புத்தி, ஜூலை 2028 - ஜனவரி 2031")
+
+
+def test_one_sentence_longer_than_110_stays_whole():
+    sentence = "இது " + "ரொம்ப " * 30 + "நீளம்."
+    assert read_format(sentence, FMT).bubbles == [sentence]
+
+
+def test_small_talk_gets_one_bubble_and_no_astrologer_button():
+    """Live 30 Nov: "Ok" got a closing line plus the ask-the-astrologer prompt (the app's handoff button)."""
+    shaped = Shaped(["சரிங்க, வேற ஏதாவது சந்தேகம் இருந்தா கேளுங்க.", "நம்ம ஜோதிடர்கிட்ட கேக்கலாம்."], ["a?", "b?"],
+                    "astrologer", "greeting")
+    out = _fin(shaped, small_talk=True)
+    assert out.button is None and len(out.bubbles) == 1
+    assert out.bubbles[0].startswith("சரிங்க")
+    assert _fin(shaped._replace(button="helpline"), small_talk=True).button == "helpline"   # never drop a helpline

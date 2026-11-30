@@ -19,7 +19,8 @@ def test_the_window_becomes_the_first_line_of_the_first_bubble():
     text = (f"[tag: counted] [button: none]\nஉங்க 4ம் அதிபதி சூரியன் லக்னத்துல இருக்கார்.\n---\nமுயற்சி பண்ணலாம்.\n"
             f"[window: {WINDOW}]\n[chips: none]")
     shaped = read_format(place_window(text), ReplyFormat())
-    assert shaped.bubbles == [f"{WINDOW}\nஉங்க 4ம் அதிபதி சூரியன் லக்னத்துல இருக்கார்.", "முயற்சி பண்ணலாம்."]
+    # window + reason = 120 characters, over BUBBLE_CHARS (item 3, 30 Nov): the window is a bubble of its own
+    assert shaped.bubbles == [WINDOW, "உங்க 4ம் அதிபதி சூரியன் லக்னத்துல இருக்கார்.", "முயற்சி பண்ணலாம்."]
     assert shaped.tag == "counted" and "[window" not in "".join(shaped.bubbles)
 
 
@@ -91,3 +92,64 @@ def test_the_reply_format_puts_the_window_in_the_first_bubble(env):  # noqa: F81
     r = reply(env.jothidar["id"], "Kalyanam eppo?", app_data=APP_DATA, reply_format=ReplyFormat())
     assert r.bubbles == ["சுக்கிர புத்தி, 2028\nGuru is in Simmam, your 8th house.", "Patience."]
     assert "[" not in "".join(r.bubbles) and "window" not in json.dumps(r.bubbles)
+
+
+# --- yes/no questions get a verdict first (AstroTamil item 1, 30 Nov 2026) -------------------------------
+# Live 30 Nov: all 7 opened with house theory ("உயர் கல்விக்கு 9-ம் இடமான..."). The old whether words matched
+# only as the LAST word, so "padikalama again" missed, and "-angala" / "unda" were not listed at all.
+YES_NO = ["Nan ME padikalama again", "Sari next new house vangalama", "Enaku job transfer irkuma",
+          "Salary hike kudupangala", "சோலோ ட்ரிப் போகலாமா?", "Business panlama", "முதலீடு செய்ய நல்ல காலமா?",
+          "அரசு வேலை வாய்ப்பு உண்டா?", "Enaala en appa amma ku naladhalu nadakuma means konjam favour ah irkaanu"]
+
+
+def test_the_seven_live_yes_no_questions_get_the_verdict_rule_not_the_window_rule():
+    from app.companion.prompt import VERDICT_RULE
+    card = {"name": "Jothidar", "rules": [], "chart_guard": True}
+    for q in YES_NO:
+        system = build_messages(card, "calm", None, "", [], q, app_data=APP_DATA)[0]["content"]
+        assert VERDICT_RULE in system and WINDOW_RULE not in system, q
+    assert "[window:" in VERDICT_RULE and "வாய்ப்பு குறைவு" in VERDICT_RULE
+
+
+def test_when_beats_whether_and_open_questions_and_chart_lookups_get_no_verdict():
+    from app.companion.prompt import VERDICT_RULE
+    card = {"name": "Jothidar", "rules": [], "chart_guard": True}
+
+    def system(q):
+        return build_messages(card, "calm", None, "", [], q, app_data=APP_DATA)[0]["content"]
+    assert WINDOW_RULE in system("Kalyanam thaamadham aaguma?") and VERDICT_RULE not in system("Kalyanam thaamadham aaguma?")
+    for q in ["Health epdi irkum enaku", "En son studies epdi irkum", "Is my rasi Simmam?", "En lagnam Kanni ah?",
+              "Enga akka kalyanam pathi sollunga", "Enaku inum elame smooth ah nala iruka edadu pariharam iruka"]:
+        assert VERDICT_RULE not in system(q), q
+    assert VERDICT_RULE not in build_messages({**card, "chart_guard": False}, "calm", None, "", [], "Business panlama",
+                                              app_data=APP_DATA)[0]["content"]
+
+
+def test_a_verdict_answer_starts_with_its_verdict(env):  # noqa: F811
+    _guard(env)
+    env.state["replies"] = ["[mood: calm] [used: none] Guru is in Simmam, your 8th house. Patience.\n"
+                            "[window: வாய்ப்பு அதிகம்: ராகு தசை - சனி புத்தி, ஜூன் 2026 - மார்ச் 2029]"]
+    r = reply(env.jothidar["id"], "Sari next new house vangalama", app_data=APP_DATA)
+    assert r.text.startswith("வாய்ப்பு அதிகம்: ராகு தசை - சனி புத்தி")
+
+
+def test_the_window_line_is_a_numbered_step_of_the_reply_format():
+    """Replay 30 Nov: with the rule only in its own section, the numbered format steps won and the window line
+    was left out in about half the replies. Now it is step 3 whenever a window or verdict is wanted."""
+    from app.companion.prompt import VERDICT_RULE
+    card = {"name": "Jothidar", "rules": [], "chart_guard": True}
+
+    def system(q):
+        return build_messages(card, "calm", None, "", [], q, app_data=APP_DATA, reply_format=ReplyFormat())[0]["content"]
+    assert "3. [window: ...] on a line of its own, exactly as [VERDICT] above says" in system("Business panlama")
+    assert "3. [window: ...] on a line of its own, exactly as [TIME WINDOW] above says" in system("Kalyanam eppo?")
+    assert "[window:" not in system("Health epdi irkum").split("[REPLY FORMAT]")[1]
+    assert VERDICT_RULE in system("Business panlama")
+
+
+def test_thanks_and_statements_get_no_verdict():
+    """Review 30 Nov: "நன்றி ஐயா" ends in ா and "trauma" ends in uma; neither is a yes/no question."""
+    from app.companion.prompt import VERDICT_RULE
+    card = {"name": "Jothidar", "rules": [], "chart_guard": True}
+    for q in ["நன்றி ஐயா", "Do you know astrology", "புரியுது ஆனா நல்லா", "trauma pathi sollunga"]:
+        assert VERDICT_RULE not in build_messages(card, "calm", None, "", [], q, app_data=APP_DATA)[0]["content"], q

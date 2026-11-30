@@ -42,6 +42,27 @@ def test_still_wrong_after_the_redo_sends_the_handoff_line_and_saves_no_wrong_fa
     assert [entry[3] for entry in env.state["logged"]] == ["handoff"]
 
 
+MIXED = ("[mood: calm] [used: none] Guru is in Simmam, your 8th house. Guru is in your 7th house too. "
+         "Marriage needs patience.")
+
+
+def test_still_wrong_after_the_redo_cuts_only_the_wrong_sentence(env):
+    """AstroTamil item 4 (30 Nov): one flagged sentence turned a whole real answer into the astrologer line.
+    Now only that sentence goes; the rest is sent as the answer."""
+    _guard(env)
+    env.state["replies"] = [MIXED, MIXED]
+    r = reply(env.jothidar["id"], "Kalyanam eppo?", app_data=APP_DATA)
+    assert r.text == "Guru is in Simmam, your 8th house. Marriage needs patience."
+    assert r.basis == "own" and "7th" not in env.db.rows("companion_messages")[-1]["content"]
+
+
+def test_a_failed_redo_cuts_the_wrong_sentence_from_the_draft(env):
+    _guard(env)
+    env.state["replies"] = [MIXED, RuntimeError("gemini down")]
+    assert reply(env.jothidar["id"], "Kalyanam eppo?", app_data=APP_DATA).text == (
+        "Guru is in Simmam, your 8th house. Marriage needs patience.")
+
+
 def test_a_failed_redo_also_hands_off(env):
     _guard(env)
     env.state["replies"] = [WRONG, RuntimeError("gemini down")]
@@ -208,3 +229,14 @@ def test_the_astrologer_button_comes_with_readings_not_with_chart_facts(env, ans
 def test_a_chart_lookup_is_told_apart_from_a_reading(question, lookup):
     from app.companion.chart_check import is_chart_lookup
     assert is_chart_lookup(question) is lookup
+
+
+def test_a_cut_that_leaves_only_a_bubble_break_hands_off(env):
+    """Review 30 Nov: every sentence flagged but a '---' left -> the person saw a bubble reading '---'."""
+    from tests.test_companion_engine import FMT
+    _guard(env)
+    both_wrong = ("[mood: calm] [used: none] [tag: counted] [button: none]\nGuru is in your 7th house.\n---\n"
+                  "Guru is in your 5th house.\n[chips: a? | b?]")
+    env.state["replies"] = [both_wrong, both_wrong]
+    r = reply(env.jothidar["id"], "Kalyanam eppo?", app_data=APP_DATA, reply_format=FMT)
+    assert r.text == HANDOFF and "---" not in "".join(r.bubbles)

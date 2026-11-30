@@ -25,7 +25,7 @@ NUMBERS = frozenset({
     "dropped_recent_days", "passages", "chart_wrong", "rounds", "tool_calls", "prep_ms",
 })
 FLAGS = frozenset({"small_talk", "memory_cleaning", "kb_failed", "kb_small_talk", "shortcut_hit"})
-WORDS = {"chart_redo": frozenset({"ok", "handoff"})}
+WORDS = {"chart_redo": frozenset({"ok", "trimmed", "handoff"})}
 MAX_NUMBER = 10_000_000
 MODEL_MAX = 80
 
