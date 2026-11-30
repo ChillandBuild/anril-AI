@@ -749,9 +749,9 @@ def find_claims(c: Chart, text: str) -> list[tuple[str, str]]:
         used = set()
         for gi, (a, b) in enumerate(groups):
             target = None
-            if b + 1 < len(ms) and ms[b + 1][0] in "sh" and b + 1 not in used:
+            if b + 1 < len(ms) and ms[b + 1][0] in "sh" and b + 1 not in used and not _listed(clause, ms[b], ms[b + 1]):
                 target = b + 1
-            elif a > 0 and ms[a - 1][0] in "sh" and a - 1 not in used:
+            elif a > 0 and ms[a - 1][0] in "sh" and a - 1 not in used and not _listed(clause, ms[a - 1], ms[a]):
                 target = a - 1
             if target is None:
                 continue
@@ -790,6 +790,32 @@ def _names_birth_lagna(c: Chart, clause: str) -> bool:
     return any(sign_name(w) == c.lagna and ((i + 1 < len(words) and _LAGNA_WORD.match(words[i + 1]))
                                             or (i > 0 and _LAGNA_WORD.match(words[i - 1])))
                for i, w in enumerate(words))
+
+
+_AND = re.compile(r"(?:^|\s)(?:மற்றும்|and|matrum|marrum|mattrum|&)(?=\s|$)", re.I)
+
+
+_WITH = re.compile(r"(?:ோட|ோடு|ோடே|ோடும்|ுடன்|உடன்)$")   # "இடத்தோட", "இடத்துடன்": with the house
+_WITH_WORD = re.compile(r"\bwith\b", re.I)
+
+
+def _listed(clause: str, first, second) -> bool:
+    """True when the two mentions are not a planet placed in a house or sign:
+    - an "and" between them: two things to look at. "10ம் இடம் மற்றும் சூரியனின் நிலையை வைத்து பார்க்கலாம்" (live
+      30 Nov, read as "Sun in the 10th" and the whole answer became the handoff line);
+    - the house is what the planet goes WITH: "சூரியன் 10ம் இடத்தோட தொடர்பு வேணும்" (replay 30 Nov), "a link with
+      your 10th house". "10ம் இடத்தில் சூரியன்" -> False (a placement, checked)."""
+    i = clause.find(first[2])
+    j = clause.find(second[2], i + len(first[2])) if i >= 0 else -1
+    if j < 0:
+        return False
+    between = clause[i + len(first[2]):j]
+    if _AND.search(between) or _WITH_WORD.search(between):
+        return True
+    place = first if first[0] in "sh" else second
+    k = clause.find(place[2])
+    words = clause[k + len(place[2]):].split(None, 1) if k >= 0 else []
+    return bool(_WITH.search(place[2]) or (words and _WITH.search(words[0].rstrip(",."))))
 
 
 def _spans(clause: str, ms) -> list[tuple[int, int]]:

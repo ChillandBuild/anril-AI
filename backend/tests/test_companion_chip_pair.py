@@ -49,9 +49,9 @@ def test_row_normal_answer(env):  # noqa: F811
 
 def test_row_button_reply(env):  # noqa: F811
     env.state["replies"] = ["[mood: calm] [used: none] [tag: porutham] [button: porutham]\nRendu jathagam venum.\n"
-                            "[chips: Porutham eppadi paakanum? | Kalyanam eppo?]"]
+                            "[chips: Velai eppadi? | Veedu eppo vaangalam?]"]
     r = ask(env, "Porutham paarunga", reply_format=FMT)
-    assert (r.tag, r.chips) == ("porutham", ["Porutham eppadi paakanum?", "Kalyanam eppo?"])
+    assert (r.tag, r.chips) == ("porutham", ["Velai eppadi?", "Veedu eppo vaangalam?"])
 
 
 @pytest.mark.parametrize("tag", ["greeting", "ask_back", "need_details", "off_topic"])
@@ -86,20 +86,20 @@ def test_row_failed_call_on_the_very_first_message_gets_2_chips_in_his_script(en
 
 
 def test_row_failed_call_uses_the_starter_set_when_there_is_one(env):  # noqa: F811
-    for text in ("அரசு வேலை கிடைக்குமா?", "கல்யாணம் எப்போ நடக்கும்?", "Kalyanam eppo?"):
+    for text in ("வீடு வாங்கலாமா?", "கல்யாணம் எப்போ நடக்கும்?", "Kalyanam eppo?"):
         env.db.add("companion_chips", tenant_id="t1", companion_id=env.jothidar["id"], end_user_id=None,
                    text=text, language="ta" if "?" in text and not text.startswith("K") else "ta-en", source="seed")
     env.state["replies"] = [RuntimeError("gemini 503")]
     r = ask(env, TAMIL_JOB, reply_format=FMT)
-    assert sorted(r.chips) == sorted(["அரசு வேலை கிடைக்குமா?", "கல்யாணம் எப்போ நடக்கும்?"])
+    assert sorted(r.chips) == sorted(["வீடு வாங்கலாமா?", "கல்யாணம் எப்போ நடக்கும்?"])
 
 
 def test_row_failed_call_later_reuses_the_untapped_chip_never_the_tapped_one(env):  # noqa: F811
-    env.state["replies"] = [model("counted", "Love-a arranged-a? | Dasa eppadi?"), RuntimeError("gemini 503")]
-    assert ask(env, "Kalyanam eppo?", reply_format=FMT).chips == ["Love-a arranged-a?", "Dasa eppadi?"]
+    env.state["replies"] = [model("counted", "Veedu eppo vaangalam? | Dasa eppadi?"), RuntimeError("gemini 503")]
+    assert ask(env, "Kalyanam eppo?", reply_format=FMT).chips == ["Veedu eppo vaangalam?", "Dasa eppadi?"]
     r = ask(env, "Dasa eppadi?", reply_format=FMT)      # he tapped chip 2; the call fails
     assert r.tag == "failed" and len(r.chips) == 2
-    assert "Love-a arranged-a?" in r.chips and "Dasa eppadi?" not in r.chips
+    assert "Veedu eppo vaangalam?" in r.chips and "Dasa eppadi?" not in r.chips
 
 
 def test_row_distressed_customer_still_gets_2(env):  # noqa: F811
@@ -131,28 +131,28 @@ def test_row_dedup_leaves_fewer_than_two(env):  # noqa: F811
 # ---- the ladder's rules ------------------------------------------------------------------------------------
 
 def test_chip_2_is_the_most_different_subject_not_the_second_idea(env):  # noqa: F811
-    env.state["replies"] = [model("counted", "Velai eppo maarum | Velai promotion eppo varum | Kalyanam eppo nadakkum")]
+    env.state["replies"] = [model("counted", "Dasa eppo maarum | Dasa bhukti eppo maarum | Kalyanam eppo nadakkum")]
     r = ask(env, "Velai eppo kidaikkum", reply_format=FMT)
-    assert r.chips == ["Velai eppo maarum", "Kalyanam eppo nadakkum"]
+    assert r.chips == ["Dasa eppo maarum", "Kalyanam eppo nadakkum"]
 
 
 def test_chip_2_also_keeps_away_from_older_questions(env, monkeypatch):  # noqa: F811
     """Both later ideas are another topic than the question; the one near an older question loses."""
     monkeypatch.setattr(engine, "_asked_since", lambda: "2025-12-31T00:00:00")
     env.state["replies"] = [model("counted", "Kalyanam eppo"),
-                            model("counted", "Velinaadu eppo pogalam | Udambu health parthu sollunga | Veedu vaangalama")]
+                            model("counted", "Kalyanam eppo nadakkum | Udambu parthu sollunga | Veedu vaangalama")]
     ask(env, "Udambu health epdi irkum", reply_format=FMT)
     r = ask(env, "Velinaadu settle aaga mudiyuma", reply_format=FMT)
-    assert r.chips == ["Velinaadu eppo pogalam", "Veedu vaangalama"]
+    assert r.chips == ["Kalyanam eppo nadakkum", "Veedu vaangalama"]
 
 
 def test_with_embeddings_down_the_first_two_fresh_ideas_show(env, monkeypatch):  # noqa: F811
     async def down(texts, kind, tenant_id, model=None, retries=True):
         return [None] * len(texts)
     monkeypatch.setattr(memory_embed, "embed", down)
-    env.state["replies"] = [model("counted", "Velai eppo maarum | Velai promotion eppo varum | Kalyanam eppo")]
-    assert ask(env, "Velai eppo kidaikkum", reply_format=FMT).chips == ["Velai eppo maarum",
-                                                                         "Velai promotion eppo varum"]
+    env.state["replies"] = [model("counted", "Dasa eppo maarum | Dasa bhukti eppo varum | Kalyanam eppo")]
+    assert ask(env, "Velai eppo kidaikkum", reply_format=FMT).chips == ["Dasa eppo maarum",
+                                                                         "Dasa bhukti eppo varum"]
 
 
 def test_the_apps_reply_language_wins_over_the_messages_script(env):  # noqa: F811

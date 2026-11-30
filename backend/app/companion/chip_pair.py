@@ -1,6 +1,6 @@
-"""Every reply with a reply_format shows exactly 2 follow-up chips (Prem, 30 Nov 2026). Chip 1 goes on with this
-reply's topic; chip 2 opens a different one. Neither repeats what the person asked (or tapped: a tap comes back as
-their message) in the last 7 days, by meaning, in any script (chip_repeats.py).
+"""Every reply with a reply_format shows exactly 2 follow-up chips (Prem, 30 Nov 2026). Neither chip is on a
+topic the person asked (or tapped: a tap comes back as their message) in the last 7 days, this message included,
+in any script (chip_repeats.py; AstroTamil item 2, 30 Nov: until then chip 1 went on with this reply's topic).
 
 The pair comes down a ladder, each step only when the one above left it short:
   1. the model's own ideas for this reply (4 of them; reply_format.format_block)

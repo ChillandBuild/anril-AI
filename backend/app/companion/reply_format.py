@@ -34,6 +34,7 @@ from app.companion.prompt import fence
 GENERIC_TAGS = ("counted", "ask_back", "greeting", "off_topic", "need_details")
 RESERVED_IDS = GENERIC_TAGS + ("none", "failed", "handoff")   # tags code sets itself
 MAX_BUBBLES = 3
+BUBBLE_CHARS = 110   # AstroTamil's app team: ~110 Tamil characters fill 3 lines on a normal phone (30 Nov)
 CHIPS = 2
 MAX_BUTTONS = 6
 MAX_CHIP_CHARS = 80
@@ -108,8 +109,11 @@ class Shaped(NamedTuple):
     tag: str | None
 
 
-def format_block(fmt: ReplyFormat) -> str:
-    """The [REPLY FORMAT] prompt section (goes right after [OUTPUT])."""
+def format_block(fmt: ReplyFormat, window: str | None = None) -> str:
+    """The [REPLY FORMAT] prompt section (goes right after [OUTPUT]). window: the name of the prompt section that
+    asks for a [window: ...] line ("TIME WINDOW" or "VERDICT"), made a numbered step of its own. Replay 30 Nov:
+    with the window rule only in its own section, the numbered steps below won and the line was left out in about
+    half the replies (when questions too)."""
     tags = ("counted = a real answer to their question; ask_back = you only ask something you need before "
             "answering; greeting = hello, thanks, ok, small talk; off_topic = not your subject, or you decline; "
             "need_details = you need their details or another person's profile first")
@@ -119,19 +123,23 @@ def format_block(fmt: ReplyFormat) -> str:
                    + "\n".join(f"- {b.id}: {' '.join(fence(b.when).split())}" for b in fmt.buttons))
     else:
         buttons = "2. [button: none]"
-    return (
-        "[REPLY FORMAT]\nAfter [mood] and [used], write:\n"
-        f"1. [tag: X]. X: {tags}.\n"
-        f"{buttons}\n"
-        f"3. The reply: 1 to {MAX_BUBBLES} short chat bubbles, each 1 to 3 short lines, with a line holding only "
-        "--- between bubbles. A small question gets 1 bubble. No headings, lists or bold.\n"
-        f"4. Last line: [chips: question | question | question | question]: {CHIP_IDEAS} short follow-up "
+    steps = [f"[tag: X]. X: {tags}.", buttons.split(". ", 1)[1]]
+    if window:
+        steps.append(f"[window: ...] on a line of its own, exactly as [{window}] above says. Never leave it out.")
+    steps.append(
+        f"The reply: 1 to {MAX_BUBBLES} chat bubbles, with a line holding only --- between bubbles. Each bubble is ONE "
+        f"sentence of at most 15 words (a phone shows {BUBBLE_CHARS} characters in 3 lines): the answer, the main "
+        "reason, one practical line. Leave out everything else. A small question gets 1 bubble; ok, thanks or a "
+        "greeting gets 1 short bubble and no button. No headings, lists or bold.")
+    steps.append(
+        f"Last line: [chips: question | question | question | question]: {CHIP_IDEAS} short follow-up "
         "questions they might tap next, as they would type them, in their own language and script, at most 6 "
-        "words each. First: deeper on this topic, or the next step. The others: each on a different subject. "
-        "Never one they already asked, in any wording or script. Always write them, whatever the tag: after a "
-        "greeting, a question back or a decline too. If they are distressed or frightened, make them gentle.\n"
-        "Never show tags, button ids or chips inside a bubble."
-    )
+        "words each. Each on a different subject from this question and from each other: never a subject they "
+        "already asked about, in any wording or script. Always write them, whatever the tag: after a "
+        "greeting, a question back or a decline too. If they are distressed or frightened, make them gentle.")
+    numbered = "\n".join(f"{n}. {step}" for n, step in enumerate(steps, 1))
+    return ("[REPLY FORMAT]\nAfter [mood] and [used], write:\n" + numbered +
+            "\nNever show tags, button ids or chips inside a bubble.")
 
 
 def _tag_re(name: str) -> re.Pattern:
@@ -190,12 +198,52 @@ def _values(pattern: re.Pattern, text: str) -> list[str]:
     return [v.strip() for v in pattern.findall(text or "")]
 
 
+_SENTENCE_END = re.compile(r"(?<=[.!?।])[ \t]+|[ \t]*\n+[ \t]*")
+
+
+def _sentences(part: str) -> list[tuple[str, str]]:
+    """'A. B\\nC' -> [('A.', ' '), ('B', '\\n'), ('C', ' ')]: each sentence with what came after it."""
+    out, pos = [], 0
+    for m in _SENTENCE_END.finditer(part):
+        out.append((part[pos:m.start()], "\n" if "\n" in m.group() else " "))
+        pos = m.end()
+    out.append((part[pos:], " "))
+    return [(s, gap) for s, gap in out if s.strip()]
+
+
+def _pack(parts: list[str]) -> list[str]:
+    """Whole sentences into bubbles of at most BUBBLE_CHARS, a new bubble at each part. One sentence longer than
+    that stays whole (cutting inside a sentence reads worse than a long bubble)."""
+    bubbles = []
+    for part in parts:
+        current, gap = "", ""
+        for sentence, after in _sentences(part):
+            if current and len(current) + len(gap) + len(sentence) > BUBBLE_CHARS:
+                bubbles.append(current)
+                current = sentence
+            else:
+                current = current + gap + sentence if current else sentence
+            gap = after
+        if current:
+            bubbles.append(current)
+    return bubbles
+
+
 def _bubbles(text: str) -> list[str]:
+    """The model's bubbles (split at ---, else at blank lines), each cut at sentence ends to fit BUBBLE_CHARS
+    (AstroTamil item 3, 30 Nov: a 646-character answer came as one bubble). Too many -> packed again across the
+    model's breaks; still too many -> the extras join the last bubble: no text is ever lost, so the last bubble
+    may pass BUBBLE_CHARS (Prem, 30 Nov: keep all text over a strict 110; replay: 11 of 60 bubbles over, most
+    of them bubble 3)."""
     parts = _SEPARATOR.split(text) if _SEPARATOR.search(text) else _BLANK_LINE.split(text)
     parts = [_BLANK_LINE.sub("\n", p.strip()) for p in parts if p.strip()]   # a gap inside a bubble closes up
-    if len(parts) > MAX_BUBBLES:   # merge the extras into the last bubble: no text is lost
-        parts = parts[:MAX_BUBBLES - 1] + ["\n".join(parts[MAX_BUBBLES - 1:])]
-    return parts
+    bubbles = _pack(parts)
+    if len(bubbles) > MAX_BUBBLES:
+        merged = bubbles[:MAX_BUBBLES - 1] + ["\n".join(bubbles[MAX_BUBBLES - 1:])]
+        bubbles = merged if len(merged[-1]) <= BUBBLE_CHARS else _pack(["\n".join(parts)])
+    if len(bubbles) > MAX_BUBBLES:
+        bubbles = bubbles[:MAX_BUBBLES - 1] + [" ".join(bubbles[MAX_BUBBLES - 1:])]
+    return bubbles
 
 
 def _chips(text: str) -> list[str]:
@@ -225,11 +273,11 @@ def read_format(text: str, fmt: ReplyFormat) -> Shaped:
 def finalize(shaped: Shaped, fmt: ReplyFormat, *, small_talk: bool, handed_off: bool, failed: bool,
              fallback_text: str, text: str = "", own: bool = False) -> Shaped:
     """Code-side rules over what the model wrote. text: the reply read_format was given, used only when
-    no bubble came out of it (e.g. a lone '---'). own: the answer came from the model's own reading, not
+    no bubble came out of it; a lone '---' is nothing, so that reply has failed. own: the answer came from the model's own reading, not
     the business's files -> it keeps its bubbles and chips and also gets the handoff button ("astrologer"),
     unless the model chose a button itself."""
     if not failed and not shaped.bubbles:
-        rest = strip_tags(text)
+        rest = _SEPARATOR.sub("", strip_tags(text)).strip()   # a lone "---" is not a bubble
         if rest:
             shaped = shaped._replace(bubbles=[rest])
         else:
@@ -239,11 +287,15 @@ def finalize(shaped: Shaped, fmt: ReplyFormat, *, small_talk: bool, handed_off: 
     if handed_off:   # the answer is swapped for the hand-off line; its chips still fit the question
         target = next((b.id for b in fmt.buttons if b.handoff), None)
         return Shaped([fallback_text], shaped.chips, target, target or "handoff")
+    if small_talk:   # "Ok", thanks, hi: one bubble and never the astrologer button (live 30 Nov, item 3b)
+        handoff = {b.id for b in fmt.buttons if b.handoff}
+        shaped = shaped._replace(bubbles=["\n".join(shaped.bubbles)],
+                                 button=None if shaped.button in handoff else shaped.button)
     tag = shaped.tag or ("greeting" if small_talk else "counted")
     if shaped.button and tag != "counted":
         tag = shaped.button   # "[tag: ask_back] [button: helpline]" is a helpline reply: the button names its kind
     chips = shaped.chips   # the ideas, whatever the tag: chip_pair makes them exactly 2
     button = shaped.button
-    if own and button is None and tag == "counted":
+    if own and button is None and tag == "counted" and not small_talk:
         button = next((b.id for b in fmt.buttons if b.handoff), None)
     return Shaped(shaped.bubbles, chips, button, tag)

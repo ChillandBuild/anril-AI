@@ -215,6 +215,39 @@ WINDOW_RULE = (
     "The app shows this line first, so never repeat it in the reply: start the reply with the chart reason.")
 
 
+VERDICT_RULE = (
+    "[VERDICT]\nThey ask a yes/no question. Before your reply, write one line [window: ...]: the verdict, then the "
+    "தசை-புத்தி from APP DATA that it rests on, month + year only (never a day), in the reply's language. Before you "
+    "write it, check: does the running or a coming தசை or புத்தி lord rule or sit in their topic's houses?\n"
+    "- No clear link: [window: இப்போ தெளிவான அறிகுறி இல்ல; next: X தசை - Y புத்தி, month year] (leave out next if none).\n"
+    "- The link is weak or troubled: [window: வாய்ப்பு குறைவு: X தசை - Y புத்தி, month year - month year].\n"
+    "- The link is clear and supportive: [window: வாய்ப்பு அதிகம்: X தசை - Y புத்தி, month year - month year].\n"
+    "Pick by the chart, not to please them. The app shows this line first, so never repeat it in the reply: "
+    "start the reply with the chart reason.")
+
+
+# A yes/no question, by its ending anywhere in the message (live 30 Nov: "Nan ME padikalama again", "Salary hike
+# kudupangala", "அரசு வேலை வாய்ப்பு உண்டா?"), or an English one that starts with a helper verb and ends with "?".
+# Stricter than chip_repeats.kinds "whether": "நன்றி ஐயா" ends in ா and "trauma" ends in uma (review 30 Nov).
+_YES_NO = re.compile(
+    r"[bcdfghjklmnpqrstvwxyz]umaa?\b|(?:lama|laama|lamaa|angala|ngalaa|unda|undaa|rukka|rkka|kkaa)\b"
+    r"|(?:லாமா|குமா|ருமா|டுமா|யுமா|ண்டா|ருக்கா|ங்களா|லமா)(?=[\s?!.,]|$)"
+    r"|^\s*(?:will|would|is|are|am|can|could|should|shall|do|does|did)\b.*\?\s*$", re.IGNORECASE)
+
+
+def wants_verdict(settings: Mapping, message: str | None) -> bool:
+    """A chart guard character asked a yes/no question (not a when, not a remedy, not a chart lookup): the reply
+    carries a [window: verdict ...] line that code puts first, like a when answer. AstroTamil item 1, 30 Nov 2026:
+    "Sari next new house vangalama" opened with "சொந்த வீடு வாங்குறதுக்கு 4-ம் இடமான...".
+    wants_verdict(jothidar, "Business panlama") -> True; "Is my rasi Simmam?" -> False (a lookup)."""
+    from app.companion.chart_check import is_chart_lookup
+    from app.companion.chip_repeats import kinds
+    if not settings.get("chart_guard") or not _YES_NO.search(message or ""):
+        return False
+    # a remedy question ("pariharam iruka") wants the remedy, not a verdict (replay 30 Nov: it got "no clear sign")
+    return not kinds(message or "") & {"when", "advice"} and not is_chart_lookup(message)
+
+
 def wants_window(settings: Mapping, message: str | None) -> bool:
     """A chart guard character (astrology) asked a when question: the reply carries a [window: ...] line that
     code puts first (reply_format.place_window). wants_window(jothidar, "புதிய வீடு எப்போது?") -> True;
@@ -314,11 +347,14 @@ def build_messages(settings: Mapping, mood: str, kb: KbResult | None, memory_con
     if settings.get("working_step") and not (kb is not None and not kb.needs_docs):   # not for small talk
         sections.append(WORKING_RULE)
     sections.append(OUTPUT_RULE)
-    if wants_window(settings, user_message):
-        sections.append(WINDOW_RULE)
+    small_talk = kb is not None and not kb.needs_docs
+    window = ("TIME WINDOW" if wants_window(settings, user_message) else
+              "VERDICT" if wants_verdict(settings, user_message) and not small_talk else None)
+    if window:
+        sections.append(WINDOW_RULE if window == "TIME WINDOW" else VERDICT_RULE)
     if reply_format is not None:
         from app.companion.reply_format import format_block
-        sections.append(format_block(reply_format))
+        sections.append(format_block(reply_format, window))
     app_button = reply_format is not None and any(b.handoff for b in reply_format.buttons)
     sections.append(OWN_REASONING_OFF if settings.get("own_reasoning") is False
                     else own_reasoning_allowed(settings, app_button=app_button))
