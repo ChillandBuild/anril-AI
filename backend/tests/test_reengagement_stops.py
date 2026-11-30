@@ -59,12 +59,12 @@ def test_route_saves_stop_flags():
     with patch.object(r, "get_supabase", return_value=_fake_db(cap)), \
          patch.object(r, "_validate_step_fields", return_value=None):
         r.create_step(r.ReengagementStepCreate(
-            type="inbound", delay_hours=24, target_segments=["A"], message_type="freeform",
+            type="broadcast", broadcast_id="b1", delay_hours=24, target_segments=["A"], message_type="freeform",
             message_content="hi", stop_on_booked=True, stop_on_lost=True), ctx)
         assert cap["insert"]["stop_on_booked"] is True and cap["insert"]["stop_on_lost"] is True
         cap.clear()
         r.create_step(r.ReengagementStepCreate(
-            type="inbound", delay_hours=24, target_segments=["A"], message_type="freeform",
+            type="broadcast", broadcast_id="b1", delay_hours=24, target_segments=["A"], message_type="freeform",
             message_content="hi"), ctx)
         assert cap["insert"]["stop_on_booked"] is False and cap["insert"]["stop_on_lost"] is False
         cap.clear()
@@ -92,10 +92,12 @@ async def _run_hour_step(step_flag, lead_kw):
     from tests.fake_supabase import FakeSupabase
     now = datetime(2026, 11, 23, 6, 30, tzinfo=timezone.utc)
     db = FakeSupabase()
-    db.add("reengagement_steps", tenant_id="t1", type="inbound", delay_hours=2, target_segments=["Hot"],
-           message_type="template", template_name="promo", stop_on_booked=step_flag)
-    db.add("leads", tenant_id="t1", name="L", phone="9100", segment="Hot",
-           last_inbound_at="2026-11-20T00:00:00+00:00", **lead_kw)
+    db.add("reengagement_steps", tenant_id="t1", type="broadcast", broadcast_id="b1", delay_hours=2,
+           target_segments=["Hot"], message_type="template", template_name="promo", stop_on_booked=step_flag)
+    lead = db.add("leads", tenant_id="t1", name="L", phone="9100", segment="Hot",
+                  last_inbound_at="2026-11-20T00:00:00+00:00", **lead_kw)
+    db.add("broadcast_recipients", tenant_id="t1", broadcast_id="b1", lead_id=lead["id"], send_status="sent",
+           created_at="2026-11-20T00:00:00+00:00")
     seen = []
 
     async def fake_send(_db, _t, lead, _step):

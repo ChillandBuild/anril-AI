@@ -23,7 +23,7 @@ DEFAULT_CHANNEL = "whatsapp"
 AI_REPLY_METRIC = "ai_reply"
 LEAD_COLUMNS = (
     "id,tenant_id,name,segment,score,phone,ai_enabled,blocked_at,opted_out,"
-    "needs_human_attention,tamil_locked,assigned_to,source"
+    "needs_human_attention,tamil_locked,assigned_to,source,ad_campaign_id"
 )
 RETRIEVAL_OFF_NOTE = (
     "Not retrieved. Retrieving knowledge costs one embedding call, so it only runs when you ask."
@@ -71,11 +71,12 @@ def _latest_inbound(db, tenant_id: str, lead_id: str) -> dict | None:
     return rows[0] if rows else None
 
 
-def _auto_reply_block(tenant_id: str, channel: str, lead: dict) -> str | None:
+def _auto_reply_block(db, tenant_id: str, channel: str, lead: dict) -> str | None:
     """The Settings > Auto-Reply check generate_reply makes: the AI master, the channel's
-    row and the lead's source row. Returns the plain reason, or None when nothing blocks."""
+    row, the lead's source row and the Meta Ads row. Returns the plain reason, or None."""
     from app.services.automation_guards import ai_reply_block_reason
-    return ai_reply_block_reason(tenant_id, channel, lead.get("source"))
+    from app.services.lead_sources import is_meta_ad_lead
+    return ai_reply_block_reason(tenant_id, channel, lead.get("source"), is_meta_ad_lead(db, lead))
 
 
 def _quota_exhausted(db, tenant_id: str) -> bool:
@@ -101,7 +102,7 @@ def _gate(key: str, label: str, active: bool, blocks_reply: bool, detail: str) -
 
 def build_gates(db, tenant_id: str, lead: dict, channel: str = DEFAULT_CHANNEL) -> list[dict]:
     """Every check that can stop or change a reply, in the order generate_reply applies them."""
-    auto_reply_block = _auto_reply_block(tenant_id, channel, lead)
+    auto_reply_block = _auto_reply_block(db, tenant_id, channel, lead)
     return [
         _gate("blocked", "Lead is blocked", bool(lead.get("blocked_at")), True,
               "A blocked lead gets no auto-reply."),

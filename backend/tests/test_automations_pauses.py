@@ -21,7 +21,7 @@ def _seed() -> FakeSupabase:
     db.add("message_templates", id="tpl-fb", tenant_id=T, name="feedback_ask", status="APPROVED")
     db.add("auto_message_rules", id="r1", tenant_id=T, event="purchased", template_id="tpl-a", enabled=True)
     db.add("auto_message_rules", id="r2", tenant_id=T, event="interested", template_id="tpl-b", enabled=True)
-    db.add("reengagement_steps", id="s1", tenant_id=T, type="inbound", delay_hours=48, message_type="template",
+    db.add("reengagement_steps", id="s1", tenant_id=T, type="broadcast", delay_hours=48, message_type="template",
            template_name="thanks_order")
     db.add("tenant_users", tenant_id=T, user_id="owner-1", role="owner")
     db.add("app_settings", tenant_id=T, key="feedback_on", value="true")

@@ -1034,12 +1034,15 @@ Do not use markdown or quotes."""
         return REENGAGEMENT_FALLBACKS.get(cadence, "Hi! Just checking in — happy to help if you have any questions.")
 
 
-async def generate_silence_nudge(lead_id: str, db=None) -> str:
+async def generate_silence_nudge(lead_id: str, db=None, include_open_hours: bool = False) -> str:
     """One short line for a lead who went quiet minutes after a live AI reply.
 
     Deliberately does NOT go through _build_base_prompt(): that carries catalog
     context, and commits 24494b3d and 5716c840 both fixed link/catalog leaks
     into outbound copy. Keep this prompt self-contained and link-free.
+
+    include_open_hours (Lead Reply follow-ups, AI-written steps): add the Business hours facts so a
+    message sent while the business is closed can say when it opens. The silence nudge leaves it off.
     """
     from app.services.silence_nudge import SILENCE_NUDGE_FALLBACK
 
@@ -1081,13 +1084,21 @@ Rules:
 - Offer to help further. Low pressure, never pushy.
 - NEVER include links, URLs, prices, discounts, or new offers.
 - No markdown, no quotes, at most one emoji.{language_rule}"""
+    max_chars = 160
+    if include_open_hours:
+        from app.services import open_hours as _open_hours
+        hours_block = _open_hours.prompt_block(db, tenant_id)
+        if hours_block:
+            max_chars = 220
+            prompt += (hours_block + "\nIf the business is closed right now, you may add one short clause "
+                       "saying when it opens next. Under 220 characters in total.")
 
     try:
-        text = await _llm_complete(prompt, max_tokens=60, tenant_id=tenant_id)
+        text = await _llm_complete(prompt, max_tokens=80 if include_open_hours else 60, tenant_id=tenant_id)
         text = " ".join((text or "").split())
         if not text:
             return SILENCE_NUDGE_FALLBACK
-        return text[:160]
+        return text[:max_chars]
     except Exception as e:
         logger.error(f"Silence nudge copy failed for lead {lead_id}: {e}")
         return SILENCE_NUDGE_FALLBACK
@@ -2025,7 +2036,7 @@ async def generate_reply(
     db = get_supabase()
 
     # Step 0: fetch lead + load module configs
-    _lead_cols = "ai_enabled,score,segment,phone,converted_at,tenant_id,assigned_to,name,blocked_at,needs_human_attention,tamil_locked,source"
+    _lead_cols = "ai_enabled,score,segment,phone,converted_at,tenant_id,assigned_to,name,blocked_at,needs_human_attention,tamil_locked,source,ad_campaign_id"
     try:
         # interested_item_ids (migration 333) rides along so the prompt needs no extra leads read
         lead_row = db.table("leads").select(_lead_cols + ",interested_item_ids").eq("id", str(lead_id)).limit(1).execute()
@@ -2083,9 +2094,12 @@ async def generate_reply(
     from app.services import handover_triggers
     if "G" in inbox_cfg.get("triggers", []) and handover_triggers.angry(message):
         escalation_flags.add("G")
-    # Settings > Auto-Reply: the AI master, this channel's row and the lead's source row.
+    # Settings > Auto-Reply: the AI master, this channel's row, the lead's source row, and the
+    # Meta Ads row for a chat that started from a Meta ad.
     from app.services.automation_guards import ai_replies_allowed
-    global_ai_enabled = ai_replies_allowed(tenant_id, channel, lead_data.get("source"))
+    from app.services.lead_sources import is_meta_ad_lead
+    global_ai_enabled = ai_replies_allowed(tenant_id, channel, lead_data.get("source"),
+                                           is_meta_ad_lead(db, lead_data))
     if (lead_data and lead_data.get("ai_enabled") is False) or not global_ai_enabled:
         logger.info(f"AI auto-reply is disabled (lead_ai_enabled={lead_data.get('ai_enabled')}, global_ai_enabled={global_ai_enabled}) — skipping auto-reply")
         # Still rescore via Score Engine v2 so admin sees segment updates during manual handling

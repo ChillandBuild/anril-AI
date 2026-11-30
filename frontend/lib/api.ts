@@ -1045,7 +1045,7 @@ export interface WabaTemplate {
 export interface ReengagementStep {
   id: string;
   tenant_id: string;
-  type: "broadcast" | "inbound" | "campaign_reply";
+  type: "broadcast" | "campaign_reply";
   broadcast_id?: string | null;
   delay_hours: number;
   target_segments: string[];
@@ -1056,10 +1056,79 @@ export interface ReengagementStep {
   template_variables?: string[] | null;
   fallback_template_name?: string | null;
   fallback_template_variables?: string[] | null;
-  /** Stop messaging a lead once they are Booked / marked Lost (off = as before). */
-  stop_on_booked?: boolean;
-  stop_on_lost?: boolean;
   created_at: string;
+}
+
+/** The 11 lead sources a Lead Reply follow-up can be limited to. Empty list = every source. */
+export type LeadReplySourceKey =
+  | "whatsapp"
+  | "meta_ads"
+  | "google_ads"
+  | "instant_forms"
+  | "instagram"
+  | "facebook"
+  | "telegram"
+  | "justdial"
+  | "indiamart"
+  | "website"
+  | "upload";
+
+export interface LeadReplyStep {
+  /** Wait before this step: from the lead's last message (step 1) or from the step before. 1 minute to 30 days. */
+  delay_minutes: number;
+  message_type: "ai" | "text" | "template";
+  message_content: string | null;
+  template_name: string | null;
+  template_variables: string[] | null;
+  fallback_template_name: string | null;
+  fallback_template_variables: string[] | null;
+}
+
+export interface LeadReplyFollowUp {
+  id: string;
+  name: string;
+  enabled: boolean;
+  target_segments: ("A" | "B" | "C" | "D")[];
+  target_sources: LeadReplySourceKey[];
+  target_group_id: string | null;
+  stop_on_booked: boolean;
+  stop_on_lost: boolean;
+  steps: LeadReplyStep[];
+  sent_count: number;
+  created_at: string;
+}
+
+/** What POST and PUT take: a follow-up without the fields the server fills in. */
+export type LeadReplyFollowUpBody = Omit<LeadReplyFollowUp, "id" | "sent_count" | "created_at">;
+
+export interface LeadReplySettings {
+  quiet_enabled: boolean;
+  /** "HH:MM", India time. */
+  quiet_start: string;
+  quiet_end: string;
+  /** Most follow-up messages one lead gets in an India day, 1 to 10. */
+  daily_cap: number;
+}
+
+export interface LeadReplyHistoryRow {
+  id: string;
+  lead_id: string;
+  lead_name: string | null;
+  lead_phone: string | null;
+  lead_segment: string | null;
+  source_label: string | null;
+  step_number: number;
+  what: string | null;
+  status: "sent" | "sent_fallback" | "failed" | "skipped_window";
+  reason: string | null;
+  sent_at: string;
+}
+
+export interface LeadReplyHistoryPage {
+  data: LeadReplyHistoryRow[];
+  total: number;
+  page: number;
+  per_page: number;
 }
 
 export interface ReengagementLog {
@@ -3359,7 +3428,7 @@ export const api = {
       return res.data || [];
     },
     createStep: (data: {
-      type: "broadcast" | "inbound" | "campaign_reply";
+      type: "broadcast" | "campaign_reply";
       broadcast_id?: string | null;
       delay_hours: number;
       target_segments: string[];
@@ -3370,8 +3439,6 @@ export const api = {
       template_variables?: string[] | null;
       fallback_template_name?: string | null;
       fallback_template_variables?: string[] | null;
-      stop_on_booked?: boolean;
-      stop_on_lost?: boolean;
     }) =>
       apiFetch<ReengagementStep>(`/api/v1/reengagement/steps`, {
         method: "POST",
@@ -3389,8 +3456,6 @@ export const api = {
         template_variables?: string[] | null;
         fallback_template_name?: string | null;
         fallback_template_variables?: string[] | null;
-        stop_on_booked?: boolean;
-        stop_on_lost?: boolean;
       }
     ) =>
       apiFetch<ReengagementStep>(`/api/v1/reengagement/steps/${stepId}`, {
@@ -3406,6 +3471,19 @@ export const api = {
       const res = await apiFetch<{ data: ReengagementLog[] }>(`/api/v1/reengagement/logs${qs}`);
       return res.data || [];
     },
+  },
+  leadReplyFollowUps: {
+    list: () => apiFetch<{ data: LeadReplyFollowUp[]; settings: LeadReplySettings }>("/api/v1/lead-reply-followups"),
+    create: (body: LeadReplyFollowUpBody) =>
+      apiFetch<LeadReplyFollowUp>("/api/v1/lead-reply-followups", { method: "POST", body: JSON.stringify(body) }),
+    update: (id: string, body: LeadReplyFollowUpBody) =>
+      apiFetch<LeadReplyFollowUp>(`/api/v1/lead-reply-followups/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+    remove: (id: string) =>
+      apiFetch<{ deleted: boolean }>(`/api/v1/lead-reply-followups/${id}`, { method: "DELETE" }),
+    history: (id: string, page: number) =>
+      apiFetch<LeadReplyHistoryPage>(`/api/v1/lead-reply-followups/${id}/history?page=${page}`),
+    saveSettings: (body: LeadReplySettings) =>
+      apiFetch<LeadReplySettings>("/api/v1/lead-reply-followups/settings", { method: "PUT", body: JSON.stringify(body) }),
   },
   knowledge: {
     listDocuments: async () => {

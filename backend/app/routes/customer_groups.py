@@ -210,14 +210,15 @@ def _used_by(db, tenant_id: str, rows: list[dict]) -> dict[str, list[str]]:
 
     used: dict[str, set[str]] = {str(r["id"]): set() for r in rows}
     by_label = {f"{GROUP_LABEL_PREFIX}{r['name']}": str(r["id"]) for r in rows}
-    try:  # Follow-ups: a step with target_group_id (migration 320)
-        steps = (db.table("reengagement_steps").select("target_group_id").eq("tenant_id", tenant_id)
-                 .not_.is_("target_group_id", "null").execute().data or [])
-        for s in steps:
-            if str(s.get("target_group_id")) in used:
-                used[str(s["target_group_id"])].add("Follow-ups")
-    except Exception as e:
-        logger.info("Groups: follow-up use not read: %s", e)
+    for table in ("reengagement_steps", "lead_reply_followups"):
+        try:  # Follow-ups: a campaign step (migration 320) or a Lead Reply follow-up (355) aimed at the group
+            steps = (db.table(table).select("target_group_id").eq("tenant_id", tenant_id)
+                     .not_.is_("target_group_id", "null").execute().data or [])
+            for s in steps:
+                if str(s.get("target_group_id")) in used:
+                    used[str(s["target_group_id"])].add("Follow-ups")
+        except Exception as e:
+            logger.info("Groups: follow-up use not read from %s: %s", table, e)
     try:  # Reach: a group send is saved with the group's name in the file-name slot (see upload.bulk_send)
         held = (db.table("app_settings").select("value").eq("tenant_id", tenant_id).eq("key", "broadcast_history")
                 .maybe_single().execute())
@@ -424,11 +425,13 @@ def delete_group(group_id: UUID, ctx: dict = Depends(require_leads_manage)):
     _group_or_404(db, tenant_id, gid)
     # A follow-up aimed at this group would turn into "send to everybody" if the group vanished
     # (the link is ON DELETE SET NULL), so the group stays until that follow-up is changed.
-    try:
-        in_use = (db.table("reengagement_steps").select("id").eq("tenant_id", tenant_id)
-                  .eq("target_group_id", gid).limit(1).execute()).data or []
-    except Exception:
-        in_use = []  # column not there yet: no follow-up can point at a group
+    in_use = []
+    for table in ("reengagement_steps", "lead_reply_followups"):
+        try:
+            in_use += (db.table(table).select("id").eq("tenant_id", tenant_id)
+                       .eq("target_group_id", gid).limit(1).execute()).data or []
+        except Exception:
+            pass  # column / table not there yet: no follow-up there can point at a group
     if in_use:
         raise HTTPException(status_code=409, detail="An auto-message is using this group. Change or delete that auto-message first.")
     # customer_group_members rows go with it (ON DELETE CASCADE).

@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { api, CustomerGroup, ReengagementLog, ReengagementStep, WabaTemplate } from "@/lib/api";
-import { stopFlagsFromParam } from "../inbound-leads/followUpStops";
 import { Select } from "@/components/ui/Select";
 import {
   DelayUnit,
@@ -14,6 +13,7 @@ import {
   splitDelay,
   toDelayHours,
 } from "./reengagementDelay";
+import { placeholderCount } from "./leadReplyLogic";
 
 const STATUS_LABELS: Record<string, { label: string; cls: string }> = {
   sent: { label: "Sent", cls: "bg-emerald-100 text-emerald-700" },
@@ -98,42 +98,25 @@ const SOURCE_LABELS: Record<string, string> = {
 const DAY_STEP_NOTE =
   "After 24 hours WhatsApp only allows an approved template (Meta charges for it). Sends 10 AM–8 PM, Mon–Sat, at most 1 a day per person.";
 
-function placeholderCount(body?: string | null): number {
-  if (!body) return 0;
-  const matches = body.match(/\{\{[^}]+\}\}/g);
-  return matches ? new Set(matches).size : 0;
-}
-
 /** A step may be limited to one Customers group (target_group_id). Older backends leave it out. */
 type StepRow = ReengagementStep & { target_group_id?: string | null };
 
 interface ReengagementBuilderProps {
   /** "campaign_reply" = someone replied to a campaign and has not ordered. broadcastId is optional there (blank = any campaign). */
-  type: "broadcast" | "inbound" | "campaign_reply";
+  type: "broadcast" | "campaign_reply";
   broadcastId?: string;
   templates: WabaTemplate[];
   canManage?: boolean;
-  /** Opens the add form with this group picked (the Groups page "Start an auto-message" button). */
-  initialGroupId?: string;
-  /** From ?stops=booked,lost (Start a follow-up sheet): steps created here stop on Booked / Lost. Absent = both off. */
-  initialStops?: string | null;
 }
 
-export default function ReengagementBuilder({ type, broadcastId, templates, canManage = false, initialGroupId, initialStops }: ReengagementBuilderProps) {
+export default function ReengagementBuilder({ type, broadcastId, templates, canManage = false }: ReengagementBuilderProps) {
   const [steps, setSteps] = useState<StepRow[]>([]);
   const [groups, setGroups] = useState<CustomerGroup[]>([]);
   // "" = everyone who fits the other choices; otherwise only people in this group.
-  const [groupId, setGroupId] = useState(canManage && initialGroupId ? initialGroupId : "");
+  const [groupId, setGroupId] = useState("");
   // Starts true: the first fetch runs on mount, so "No messages yet" mustn't flash first.
   const [loading, setLoading] = useState(true);
-  const [showAdd, setShowAdd] = useState(Boolean(canManage && initialGroupId));
-  // Permissions load after the first render: apply the group from the link (?group=) once they arrive.
-  useEffect(() => {
-    if (canManage && initialGroupId) {
-      setGroupId(initialGroupId);
-      setShowAdd(true);
-    }
-  }, [canManage, initialGroupId]);
+  const [showAdd, setShowAdd] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [expandedLog, setExpandedLog] = useState<string | null>(null);
 
@@ -181,9 +164,7 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
       const rows = await api.reengagement.listSteps(
         type === "broadcast"
           ? { type: "broadcast", broadcast_id: broadcastId }
-          : type === "campaign_reply"
-            ? { type: "campaign_reply", broadcast_id: broadcastId }
-            : { type: "inbound" }
+          : { type: "campaign_reply", broadcast_id: broadcastId }
       );
       // With no campaign picked, show only the "any campaign" steps.
       const shown = type === "campaign_reply" && !broadcastId ? rows.filter((r) => !r.broadcast_id) : rows;
@@ -295,12 +276,7 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
         await api.reengagement.updateStep(editingId, payload);
         toast.success("Message updated");
       } else {
-        await api.reengagement.createStep({
-          type,
-          broadcast_id: type === "inbound" ? null : broadcastId ?? null,
-          ...payload,
-          ...stopFlagsFromParam(initialStops),
-        });
+        await api.reengagement.createStep({ type, broadcast_id: broadcastId ?? null, ...payload });
         toast.success("Message added to sequence");
       }
       cancelForm();
@@ -324,29 +300,24 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
 
   // The bar covers the 24-hour window, or stretches to the longest day-step.
   const timelineMax = Math.max(24, ...steps.map((s) => s.delay_hours));
-  const anchorLabel =
-    type === "broadcast" ? "after the broadcast was sent" : isCampaignReply ? "after they replied to a campaign" : "after the lead replied";
+  const anchorLabel = isCampaignReply ? "after they replied to a campaign" : "after the broadcast was sent";
 
   return (
     <div className="space-y-6">
       {/* Clock explainer */}
       <div className="rounded-2xl border border-on-surface/10 bg-surface/50 p-5">
         <h3 className="font-label text-xs uppercase tracking-widest text-on-surface-muted">
-          {type === "broadcast" ? "Campaign Follow-up" : isCampaignReply ? "Campaign Reply, No Order" : "Lead Reply Follow-up"} — how timing works
+          {isCampaignReply ? "Campaign Reply, No Order" : "Campaign Follow-up"} — how timing works
         </h3>
         <p className="mt-2 text-sm text-on-surface">
           {isCampaignReply ? (
             <>Each message goes out a set number of <strong>days after someone replied to a campaign</strong>, if they
             have <strong>not ordered</strong> since. It always uses an approved template. Pick one campaign, or leave it
             on &quot;Any campaign&quot; to cover them all.</>
-          ) : type === "broadcast" ? (
+          ) : (
             <>Each message fires a set number of hours <strong>after the broadcast is sent</strong>. Per lead, when a
             message fires: if their 24h WhatsApp window is still open it sends as <strong>freeform</strong>; otherwise
             your <strong>backup template</strong> is sent instead (or the lead is skipped if no backup is set).</>
-          ) : (
-            <>Each message fires a set number of hours <strong>after the lead replies</strong> — which is the moment
-            their 24h window opens. A message at the Nth hour leaves <strong>24 − N</strong> hours of window.
-            Freeform delivers inside the window; add a backup template to be safe near the edge.</>
           )}
         </p>
         <p className="mt-2 text-sm text-on-surface">

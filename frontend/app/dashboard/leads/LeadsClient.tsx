@@ -9,6 +9,7 @@ import { Pagination } from "@/components/ui/Pagination";
 import { timeAgo, formatPhone } from "@/lib/utils";
 import { useAuthRole } from "../contexts/AuthRoleContext";
 import { AssignButton } from "./AssignButton";
+import LeadReplyFollowUps from "./LeadReplyFollowUps";
 import ReengagementBuilder from "./ReengagementBuilder";
 import {
   CAME_FROM_OPTIONS,
@@ -988,15 +989,22 @@ export function LeadsClient() {
             </label>
           )}
 
-          <ReengagementBuilder
-            key={`${reengageTrigger}:${selectedBroadcastId ?? ""}`}
-            type={reengageTrigger}
-            broadcastId={reengageTrigger === "broadcast" ? selectedBroadcastId : undefined}
-            templates={wabaTemplates}
-            canManage={canManageLeads}
-            initialGroupId={searchParams.get("group") || undefined}
-            initialStops={searchParams.get("stops")}
-          />
+          {reengageTrigger === "inbound" ? (
+            <LeadReplyFollowUps
+              templates={wabaTemplates}
+              canManage={canManageLeads}
+              initialGroupId={searchParams.get("group") || undefined}
+              initialStops={searchParams.get("stops")}
+            />
+          ) : (
+            <ReengagementBuilder
+              key={selectedBroadcastId ?? ""}
+              type="broadcast"
+              broadcastId={selectedBroadcastId}
+              templates={wabaTemplates}
+              canManage={canManageLeads}
+            />
+          )}
         </div>
       )}
 

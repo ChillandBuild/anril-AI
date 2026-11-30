@@ -14,7 +14,7 @@ import os
 from app.config import settings
 from app.db.supabase import current_route
 from app.routes import chat_actions
-from app.routes import webhook, leads, messages, analytics, upload, segments, calls, callers, ai_tune, knowledge, system, follow_ups, numbers, incidents, lead_notes, voice_numbers, app_settings, templates, onboarding, team, media, todos, conversations, operator, chat_handovers, telegram, instagram, facebook, tags, inbound_leads, reengagement, notifications, assignment_log, call_scripts, telecalling_upload, assignment_offers, push, subscriptions, catalog, rbac, feedback, ask, consistency
+from app.routes import webhook, leads, messages, analytics, upload, segments, calls, callers, ai_tune, knowledge, system, follow_ups, numbers, incidents, lead_notes, voice_numbers, app_settings, templates, onboarding, team, media, todos, conversations, operator, chat_handovers, telegram, instagram, facebook, tags, inbound_leads, reengagement, lead_reply_followups, notifications, assignment_log, call_scripts, telecalling_upload, assignment_offers, push, subscriptions, catalog, rbac, feedback, ask, consistency
 from app.routes.calls import public_router as calls_public_router
 from app.routes.intake import public_router as intake_public_router
 from app.routes import intake
@@ -576,6 +576,7 @@ app.include_router(instant_forms.router, prefix="/api/v1/instant-forms", tags=["
 app.include_router(whatsapp_form_designs.router, prefix="/api/v1/whatsapp-forms", tags=["whatsapp-forms"], dependencies=_auth)
 app.include_router(whatsapp_form_designs.public_router, prefix="/api/v1/whatsapp-forms/data", tags=["whatsapp-forms-live"])
 app.include_router(reengagement.router, prefix="/api/v1/reengagement", tags=["reengagement"], dependencies=_auth)
+app.include_router(lead_reply_followups.router, prefix="/api/v1/lead-reply-followups", tags=["lead-reply-followups"], dependencies=_auth)
 app.include_router(notifications.router, prefix="/api/v1/notifications", tags=["notifications"], dependencies=_auth)
 app.include_router(assignment_log.router, prefix="/api/v1/assignment-log", tags=["assignment-log"], dependencies=_auth)
 from app.routes import dial_lookup as dial_lookup_routes  # v9.2 #231: Dial a number > matching customers

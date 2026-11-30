@@ -2654,6 +2654,7 @@ _ALL_TENANT_TABLES = [
     "caller_status_logs", "callers", "conversations",
     "incidents", "knowledge_chunks", "knowledge_documents", "message_templates",
     "meta_templates", "phone_number_quality_history", "phone_numbers",
+    "lead_reply_followup_sends", "lead_reply_followups",
     "reengagement_logs", "reengagement_steps", "segment_templates",
     "telecalling_upload_batches", "voice_numbers", "whatsapp_insights_snapshots",
     "ad_campaigns", "app_notifications", "employee_todos",

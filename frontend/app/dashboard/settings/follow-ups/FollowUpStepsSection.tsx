@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, BroadcastHistoryItem, WabaTemplate } from "@/lib/api";
 import { Select } from "@/components/ui/Select";
+import LeadReplyFollowUps from "@/app/dashboard/leads/LeadReplyFollowUps";
 import ReengagementBuilder from "@/app/dashboard/leads/ReengagementBuilder";
 
 // Radix Select cannot hold an empty item value, so "any campaign" travels as this word.
@@ -62,13 +63,17 @@ export default function FollowUpStepsSection({ canManage }: { canManage: boolean
         </label>
       )}
 
-      <ReengagementBuilder
-        key={`${trigger}:${broadcastId}`}
-        type={trigger}
-        broadcastId={trigger === "inbound" ? undefined : broadcastId || undefined}
-        templates={templates}
-        canManage={canManage}
-      />
+      {trigger === "inbound" ? (
+        <LeadReplyFollowUps templates={templates} canManage={canManage} />
+      ) : (
+        <ReengagementBuilder
+          key={`${trigger}:${broadcastId}`}
+          type={trigger}
+          broadcastId={broadcastId || undefined}
+          templates={templates}
+          canManage={canManage}
+        />
+      )}
     </div>
   );
 }

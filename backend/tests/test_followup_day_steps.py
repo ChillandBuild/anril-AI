@@ -40,7 +40,7 @@ def _tpl(db, name, status="APPROVED", tenant=T):
 
 
 def _body(delay, message_type="template", template="promo", **kw):
-    return {"type": "inbound", "delay_hours": delay, "target_segments": ["Hot"], "message_type": message_type,
+    return {"type": "broadcast", "broadcast_id": "b1", "delay_hours": delay, "target_segments": ["Hot"], "message_type": message_type,
             "message_content": kw.pop("message_content", None), "template_name": template, **kw}
 
 
@@ -125,7 +125,7 @@ def engine(db):
 
 
 def _step(db, hours=48, **kw):
-    return db.add("reengagement_steps", tenant_id=T, type="inbound", delay_hours=hours, target_segments=["Hot"],
+    return db.add("reengagement_steps", tenant_id=T, type="broadcast", delay_hours=hours, target_segments=["Hot"],
                   message_type="template", template_name="promo", **kw)
 
 
@@ -207,7 +207,7 @@ async def test_failed_send_writes_plain_reason(db, engine):
 
 @pytest.mark.asyncio
 async def test_skipped_window_row_has_a_reason(db, engine):
-    step = db.add("reengagement_steps", tenant_id=T, type="inbound", delay_hours=2, target_segments=["Hot"],
+    step = db.add("reengagement_steps", tenant_id=T, type="broadcast", delay_hours=2, target_segments=["Hot"],
                   message_type="freeform", message_content="hi")
     lead = _lead(db, last_inbound_at="2026-01-01T00:00:00+00:00")
     assert await _run(step, lead, db, MON_NOON_IST) is False
@@ -235,33 +235,6 @@ async def test_log_is_written_even_if_reason_column_is_missing(db, engine):
     with patch.object(db, "table", side_effect=table):
         await _run(_step(db), _lead(db), db, MON_NOON_IST)
     assert db.rows("reengagement_logs")[0]["status"] == "failed"
-
-
-# ---------------------------------------------------------------- every page of leads (bug: 1000-row cap)
-
-@pytest.mark.asyncio
-async def test_inbound_step_reaches_people_past_the_first_1000(db):
-    """A business with more than 1000 quiet leads used to have everyone past row 1000 skipped silently."""
-    db.max_rows = 1000
-    db.add("reengagement_steps", tenant_id=T, type="inbound", delay_hours=2, target_segments=["Hot"],
-           message_type="template", template_name="promo")
-    old = "2026-11-20T00:00:00+00:00"
-    for i in range(1205):
-        db.add("leads", tenant_id=T, name=f"L{i}", phone=f"91{i:08d}", segment="Hot", last_inbound_at=old)
-    db.add("leads", tenant_id=T, name="Cold", phone="9100", segment="Cold", last_inbound_at=old)
-    db.add("leads", tenant_id=T, name="Fresh", phone="9101", segment="Hot", last_inbound_at="2026-11-23T06:00:00+00:00")
-    seen = []
-
-    async def fake_send(_db, _t, lead, _step):
-        seen.append(lead["name"])
-        return True
-
-    with patch.object(svc, "get_supabase", return_value=db), patch.object(svc, "utcnow", return_value=MON_NOON_IST), \
-         patch.object(svc, "_send_reengagement", new=fake_send), \
-         patch.object(svc, "_already_processed_lead_ids", return_value=set(), create=True):
-        await svc.process_due_reengagements()
-    assert len(seen) == 1205
-    assert "Cold" not in seen and "Fresh" not in seen
 
 
 def test_campaign_reply_before_the_migration_is_a_plain_503(client, db):

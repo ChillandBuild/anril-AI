@@ -14,7 +14,7 @@ require_leads_manage = require_permission("leads.manage")
 
 
 class ReengagementStepCreate(BaseModel):
-    type: str  # 'broadcast', 'inbound' or 'campaign_reply'
+    type: str  # 'broadcast' or 'campaign_reply' (Lead Reply follow-ups: routes/lead_reply_followups.py)
     broadcast_id: str | None = None
     delay_hours: int
     target_segments: list[str]
@@ -123,7 +123,7 @@ def create_step(
     payload: ReengagementStepCreate,
     ctx: dict = Depends(require_leads_manage),
 ):
-    if payload.type not in ("broadcast", "inbound", "campaign_reply"):
+    if payload.type not in ("broadcast", "campaign_reply"):
         raise HTTPException(status_code=400, detail="Invalid step type")
     if payload.type == "campaign_reply" and payload.delay_hours < DAY_STEP_HOURS:
         raise HTTPException(status_code=400, detail="This follow-up waits at least 1 day")

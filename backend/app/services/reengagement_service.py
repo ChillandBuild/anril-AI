@@ -5,6 +5,7 @@ from app.db.supabase import get_supabase
 from app.services.ai_reply import send_whatsapp, get_last_send_error
 from app.services import campaign_reply_followup
 from app.services.automation_guards import ai_replies_allowed, lead_blocks_automated_outbound
+from app.services.lead_sources import is_meta_ad_lead
 from app.services.meta_cloud import send_template_message
 from app.services.outbound_router import SenderPicker
 from app.services.reports_common import paged
@@ -226,11 +227,20 @@ def _group_member_ids(db, tenant_id: str, group_id: str, cache: dict) -> set[str
 
 
 async def process_due_reengagements() -> int:
-    """Query and process all pending re-engagement steps for all tenants."""
+    """Every due Campaign Follow-up and Campaign reply, no order step for all tenants, then the
+    Lead Reply follow-ups (lead_reply_followups.py), which share this every-minute job."""
+    from app.services.lead_reply_followups import process_due as process_due_lead_replies
+
     db = get_supabase()
-    
-    # 1. Fetch all re-engagement steps
-    steps_res = db.table("reengagement_steps").select("*").order("delay_hours").execute()
+    sent = await _process_due_steps(db)
+    return sent + await process_due_lead_replies(db)
+
+
+async def _process_due_steps(db) -> int:
+    # 'inbound' rows are the old Lead Reply steps: copied into lead_reply_followups (migration 355)
+    # and never run here; 356 deletes them.
+    steps_res = (db.table("reengagement_steps").select("*").in_("type", ["broadcast", "campaign_reply"])
+                 .order("delay_hours").execute())
     steps = steps_res.data or []
     if not steps:
         return 0
@@ -357,81 +367,26 @@ async def process_due_reengagements() -> int:
                 if success:
                     sent_count += 1
 
-        elif step["type"] == "inbound":
-            # B. Inbound lead-specific re-engagement (relative to last_inbound_at)
-            # Find leads with last_inbound_at
-            if not target_segments:
-                continue
-            # Only people quiet for at least the delay, in the step's segments, and every page of them:
-            # one answer is capped at 1000 rows, so a bigger business used to skip everyone past that.
-            cutoff = (now - timedelta(hours=delay_hours)).isoformat()
-            leads = paged(
-                lambda: db.table("leads")
-                .select("id, name, phone, last_inbound_phone_number_id, segment, last_inbound_at, source, ad_campaign_id, whatsapp_undeliverable, opted_out, blocked_at, converted_at, booked_at, lost_at")
-                .eq("tenant_id", tenant_id)
-                .not_.is_("last_inbound_at", "null")
-                .lte("last_inbound_at", cutoff)
-                .in_("segment", list(target_segments))
-            )
-
-            # Filter by elapsed delay + segment/source in-memory first — no DB round-trip yet.
-            due_leads = []
-            for lead in leads:
-                try:
-                    last_inbound = datetime.fromisoformat(lead["last_inbound_at"].replace("Z", "+00:00"))
-                except Exception:
-                    continue
-                if now - last_inbound < timedelta(hours=delay_hours):
-                    continue
-                if lead.get("segment") not in target_segments:
-                    continue
-                if not _lead_matches_sources(lead, target_sources):
-                    continue
-                if group_ids is not None and str(lead["id"]) not in group_ids:
-                    continue
-                due_leads.append(lead)
-            if not due_leads:
-                continue
-
-            processed_ids = _already_processed_lead_ids(db, step_id, [lead["id"] for lead in due_leads])
-
-            for lead in due_leads:
-                if lead["id"] in processed_ids:
-                    continue
-
-                # Day-steps never chase someone who already bought; skip here so they cost no query each tick.
-                if _is_day_step(step) and lead.get("converted_at"):
-                    continue
-
-                if should_skip_for_stops(step, lead):
-                    continue
-
-                # Process sending
-                success = await _send_reengagement(db, tenant_id, lead, step)
-                if success:
-                    sent_count += 1
-
     return sent_count
 
 
-async def _send_step_template(
+async def send_followup_template(
     db,
     tenant_id: str,
     lead: dict,
-    step: dict,
     *,
     template_name: str,
     template_variables: list[str] | None,
-    log_status: str,
-) -> bool:
-    """Send a template message for a step and write message + reengagement logs."""
+) -> str | None:
+    """Send one follow-up template to a lead and store it in the chat. Returns Meta's message id.
+    Raises NoSenderAvailable (try again later, write no log row) or another error (a failed send).
+    Shared by these steps and Lead Reply follow-ups (lead_reply_followups.py)."""
     lead_id = lead["id"]
     phone = lead["phone"]
-    step_id = step["id"]
     if not template_name:
         raise ValueError("Template name not configured")
     if template_status(db, tenant_id, template_name) != "APPROVED":
-        logger.info(f"Re-engagement step {step_id}: template {template_name} isn't approved right now; retrying later")
+        logger.info(f"Follow-up template {template_name} isn't approved right now; retrying later")
         raise NoSenderAvailable()
 
     parameters = []
@@ -483,7 +438,24 @@ async def _send_step_template(
         "meta_message_id": sid or "",
         "reply_source": "reengagement",
     }).execute()
+    return sid
 
+
+async def _send_step_template(
+    db,
+    tenant_id: str,
+    lead: dict,
+    step: dict,
+    *,
+    template_name: str,
+    template_variables: list[str] | None,
+    log_status: str,
+) -> bool:
+    """Send a template message for a step and write message + reengagement logs."""
+    lead_id = lead["id"]
+    step_id = step["id"]
+    await send_followup_template(db, tenant_id, lead, template_name=template_name,
+                                 template_variables=template_variables)
     db.table("reengagement_logs").insert({
         "tenant_id": tenant_id,
         "lead_id": lead_id,
@@ -512,7 +484,7 @@ async def _send_reengagement(db, tenant_id: str, lead: dict, step: dict) -> bool
     # do nothing and write no log row, so the step goes at the next allowed minute.
     if day_step and not _in_day_send_window(utcnow()):
         return False
-    if not ai_replies_allowed(tenant_id, "whatsapp", lead.get("source")):
+    if not ai_replies_allowed(tenant_id, "whatsapp", lead.get("source"), is_meta_ad_lead(db, lead)):
         logger.info(f"Re-engagement step {step_id} skipped for lead {lead_id} (ai_auto_reply disabled for tenant {tenant_id})")
         return False
     message_type = step["message_type"]

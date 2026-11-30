@@ -1341,3 +1341,15 @@ Catalogue was removed from the Nira config on 2026-09-06 for this reason.
 - **Property units back**: `deals.mark_lost` → `properties.on_deal_lost` → SQL `property_give_units` (deletes the order's `property_unit_log` rows, adds `taken` back capped at `units_total`). Covers cancel and full refund; a re-paid order is counted again.
 - **Intake GST gate**: `intake.get_intake_config` sets `gst_blocked` (never stored) when the business is composition / not registered; `effective_gst_percent` and `deal_engine.gst_percent` read it. The saved % is kept so it returns if the GST type changes.
 - **Purchases shows cost to `purchases.view`** on purpose (ordering needs it); everywhere else cost needs `deals.view`.
+
+## Lead Reply follow-ups (`services/lead_reply_followups.py`, 2026-11-30, migration 355)
+
+- **No job of its own**: it runs at the end of `reengagement_service.process_due_reengagements` (the every-minute `reengagement-rules` job), so the 54-job list in `test_queue_tasks.py` did not change.
+- **A cycle is `leads.last_inbound_at`**; the History row stores it as `cycle_at`, and a new inbound message makes the old rows stop matching, which is what "starts over" means. Nothing cancels anything. A lead who never wrote starts at `created_at` **only for form sources** (Instant forms, JustDial, IndiaMART, Website/API): an uploaded list must never start follow-ups by itself.
+- **`enabled_at` gates old conversations**: only cycles that start after the follow-up was created or switched back on count. Without it, switching on a "1 hour" follow-up would message every past lead at once.
+- **Newest follow-up wins**: a lead that fits several gets only the newest (claimed per run, newest first). Two follow-ups never message one lead.
+- **Waiting writes no row** (quiet hours, daily limit, team has taken over, AI replies off, no number free, template under review); only a handled step does (sent / sent_fallback / failed / skipped_window). Step N+1 waits from step N's row `created_at`.
+- **Source keys** live in `services/lead_sources.py` (11 keys). Meta vs Google ads is `ad_campaigns.platform` (`google` = Google, anything else = Meta), read once per process. The Auto-Reply "Meta Ads" row uses the same test (`is_meta_ad_lead`).
+- **AI-written steps** call `generate_silence_nudge(..., include_open_hours=True)` (Business hours block, 220 chars). The silence nudge itself calls it without, so its copy is unchanged.
+- **Sent page**: a template row links to its delivery; AI and text rows stay "sent" (the text isn't logged, so there is nothing exact to match).
+

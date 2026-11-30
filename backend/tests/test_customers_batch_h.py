@@ -322,7 +322,7 @@ class FollowUpGroupRouteTests(_Base):
         self.db.rows("customer_groups").append({"id": U("gx"), "tenant_id": "tenant-2", "name": "Theirs", "kind": "picked"})
 
     def body(self, **kw):
-        return {"type": "inbound", "delay_hours": 2, "target_segments": ["Hot"], "message_type": "freeform",
+        return {"type": "broadcast", "broadcast_id": "b1", "delay_hours": 2, "target_segments": ["Hot"], "message_type": "freeform",
                 "message_content": "hi", **kw}
 
     def test_create_with_own_group_saves_it(self):
@@ -342,7 +342,7 @@ class FollowUpGroupRouteTests(_Base):
         self.assertNotIn("target_group_id", self.db.rows("reengagement_steps")[0])
 
     def _step(self):
-        return self.db.add("reengagement_steps", tenant_id="tenant-1", type="inbound", delay_hours=2,
+        return self.db.add("reengagement_steps", tenant_id="tenant-1", type="broadcast", delay_hours=2,
                            target_segments=["Hot"], message_type="freeform", message_content="hi", target_group_id=U("g"))
 
     def test_update_keeps_group_when_left_out_changes_it_and_clears_on_null(self):
@@ -357,7 +357,7 @@ class FollowUpGroupRouteTests(_Base):
         self.assertIsNone(self.db.rows("reengagement_steps")[0]["target_group_id"])
 
     def test_missing_column_group_is_a_plain_400_and_null_still_saves(self):
-        step = self.db.add("reengagement_steps", tenant_id="tenant-1", type="inbound", delay_hours=2,
+        step = self.db.add("reengagement_steps", tenant_id="tenant-1", type="broadcast", delay_hours=2,
                            target_segments=["Hot"], message_type="freeform", message_content="hi")
         real = self.db.table
 
@@ -402,10 +402,19 @@ class FollowUpGroupRunTests(unittest.IsolatedAsyncioTestCase):
         self.db.rows("customer_groups").append({"id": U("g"), "tenant_id": "tenant-1", "name": "VIP", "kind": "picked"})
         for n in ("in1", "in2", "coldmember"):
             self.db.rows("customer_group_members").append({"group_id": U("g"), "lead_id": U(n), "tenant_id": "tenant-1"})
+        self.got_campaign()
+
+    def got_campaign(self):
+        """Everyone got broadcast b1 three hours ago (each lead once)."""
+        have = {r["lead_id"] for r in self.db.rows("broadcast_recipients")}
+        for lead in self.db.rows("leads"):
+            if lead["id"] not in have:
+                self.db.add("broadcast_recipients", tenant_id="tenant-1", broadcast_id="b1", lead_id=lead["id"],
+                            send_status="sent", created_at=ago(3))
 
     def step(self, **kw):
-        row = {"tenant_id": "tenant-1", "type": "inbound", "delay_hours": 2, "target_segments": ["Hot"],
-               "message_type": "freeform", "message_content": "hi", **kw}
+        row = {"tenant_id": "tenant-1", "type": "broadcast", "broadcast_id": "b1", "delay_hours": 2,
+               "target_segments": ["Hot"], "message_type": "freeform", "message_content": "hi", **kw}
         return self.db.add("reengagement_steps", **row)
 
     async def run_it(self):
@@ -430,6 +439,7 @@ class FollowUpGroupRunTests(unittest.IsolatedAsyncioTestCase):
                                                "rule": {"segment": "A"}})
         _lead(self.db, "arule", segment="A", last_inbound_at=ago(3), phone="+919876511111")
         self.db.rows("leads")[-1]["segment"] = "A"
+        self.got_campaign()
         self.step(target_group_id=U("rg"), target_segments=["A"])
         count, names = await self.run_it()
         self.assertEqual(names, ["arule"])

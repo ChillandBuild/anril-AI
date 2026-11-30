@@ -82,19 +82,39 @@ def _scheduled(db, tenant_id: str) -> list[dict]:
     }]
 
 
+def _lead_reply_followups(db, tenant_id: str) -> list[dict]:
+    """Lead Reply follow-ups (migration 355): one row each, with its first template if it has one."""
+    try:
+        rows = (db.table("lead_reply_followups").select("id, name, enabled, steps").eq("tenant_id", tenant_id)
+                .order("created_at", desc=True).execute().data or [])
+    except Exception:  # migration 355 not applied yet
+        return []
+    out = []
+    for r in rows:
+        steps = [s for s in (r.get("steps") or []) if isinstance(s, dict)]
+        name = next((s.get("template_name") for s in steps if s.get("template_name")), None)
+        out.append({
+            "key": f"lead_reply:{r['id']}", "name": f"Lead Reply Follow-up: {r.get('name') or 'Follow-up'}",
+            "kind": "reengagement", "on": bool(r.get("enabled")), "template_name": name,
+            "template_status": template_status_of(db, tenant_id, name) if name else None,
+            "href": HREFS["reengagement"], "switchable": False,
+            "note": f"{len(steps)} step{'s' if len(steps) != 1 else ''}",
+        })
+    return out
+
+
 def _reengagement(db, tenant_id: str) -> list[dict]:
     steps = (
         db.table("reengagement_steps").select("id, type, delay_hours, message_type, template_name")
-        .eq("tenant_id", tenant_id).order("delay_hours").execute().data or []
+        .eq("tenant_id", tenant_id).in_("type", ["broadcast", "campaign_reply"]).order("delay_hours").execute().data or []
     )
-    out = []
+    out = _lead_reply_followups(db, tenant_id)
     for s in steps:
         hours = int(s.get("delay_hours") or 0)
         wait = f"{hours // 24} day{'s' if hours // 24 != 1 else ''}" if hours >= 24 and hours % 24 == 0 else f"{hours} hours"
-        who = "a broadcast" if s.get("type") == "broadcast" else "a chat"
         name = s.get("template_name") if s.get("message_type") == "template" else None
         label = (f"Follow-up {wait} after a campaign reply with no order" if s.get("type") == "campaign_reply"
-                 else f"Follow-up {wait} after {who} goes quiet")
+                 else f"Follow-up {wait} after a broadcast goes quiet")
         out.append({
             "key": f"reengagement:{s['id']}", "name": label, "kind": "reengagement",
             "on": True, "template_name": name, "template_status": template_status_of(db, tenant_id, name) if name else None,
