@@ -37,7 +37,16 @@ const RESULT_BADGE: Record<VoiceResult, { label: string; cls: string }> = {
   no_answer: { label: "No answer", cls: "bg-amber-50 text-amber-700 border-amber-200" },
 };
 
-function callBadge(call: VoiceCall): { label: string; cls: string } {
+function callBadge(call: VoiceCall, connect: boolean): { label: string; cls: string } {
+  if (connect && call.result === "interested") {
+    const cls = RESULT_BADGE.interested.cls;
+    if (call.connect_status === "answered") {
+      const who = call.connect_caller_name?.trim();
+      return { label: who ? `Interested · talked to ${who}` : "Interested · talked live", cls };
+    }
+    if (call.connect_status === "ringing") return { label: "Interested · ringing telecaller", cls };
+    return { label: "Interested · call back", cls };
+  }
   if (call.result) return RESULT_BADGE[call.result];
   const waiting = "bg-gray-50 text-gray-500 border-gray-200";
   if (call.status === "dialing") return { label: "Calling…", cls: "bg-primary-50 text-primary-700 border-primary-200" };
@@ -139,6 +148,13 @@ export function BulkCallsResults({ campaignId, onNewCampaign, onCallAgain }: {
   const pct = c.total_count > 0 ? Math.min(100, Math.round((called / c.total_count) * 100)) : 0;
   const running = c.status === "running";
   const finished = c.status === "done";
+  const connect = c.on_interested === "connect";
+  const tiles: (readonly [string, number, string])[] = [
+    ["Interested", c.counts.interested, "text-green-700"],
+    ...(connect ? [["Talked live", Math.min(c.counts.talked_live ?? 0, c.counts.interested), "text-green-700"] as const] : []),
+    ["Not interested", c.counts.not_interested, "text-on-surface"],
+    ["No answer", c.counts.no_answer, "text-amber-700"],
+  ];
 
   return (
     <div className="rounded-2xl border border-gray-100 bg-white p-4 shadow-sm md:p-6">
@@ -161,8 +177,8 @@ export function BulkCallsResults({ campaignId, onNewCampaign, onCallAgain }: {
       </div>
       {badge.note && <p className="mt-2 font-body text-sm text-gray-600">{badge.note}</p>}
 
-      <div className="mt-5 grid grid-cols-3 gap-3">
-        {([["Interested", c.counts.interested, "text-green-700"], ["Not interested", c.counts.not_interested, "text-on-surface"], ["No answer", c.counts.no_answer, "text-amber-700"]] as const).map(([label, n, tone]) => (
+      <div className={cn("mt-5 grid gap-3", connect ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3")}>
+        {tiles.map(([label, n, tone]) => (
           <div key={label} className="rounded-xl bg-surface-low px-4 py-3">
             <p className={cn("font-headline text-2xl font-bold", tone)}>{n}</p>
             <p className="font-body text-xs text-gray-500">{label}</p>
@@ -179,7 +195,17 @@ export function BulkCallsResults({ campaignId, onNewCampaign, onCallAgain }: {
         </div>
       )}
 
-      {finished && c.counts.interested > 0 && (
+      {finished && connect && c.counts.interested > 0 && (() => {
+        const talked = Math.min(c.counts.talked_live ?? 0, c.counts.interested);
+        const rest = c.counts.interested - talked;
+        return (
+          <p className="mt-4 font-body text-sm text-gray-700">
+            {talked > 0 && `${talked} ${talked === 1 ? "person" : "people"} talked to a telecaller on the call. `}
+            {rest > 0 && `${talked > 0 ? "The other " : "The "}${rest} interested ${rest === 1 ? "person is" : "people are"} in your telecallers' call-back list.`}
+          </p>
+        );
+      })()}
+      {finished && !connect && c.counts.interested > 0 && (
         <p className="mt-4 font-body text-sm text-gray-700">
           The {c.counts.interested} interested {c.counts.interested === 1 ? "person is" : "people are"} now in your telecallers&apos; call-back list.
         </p>
@@ -222,7 +248,7 @@ export function BulkCallsResults({ campaignId, onNewCampaign, onCallAgain }: {
       ) : (
         <ul className="mt-3 divide-y divide-gray-100 rounded-xl border border-gray-100">
           {detail.calls.map((call) => {
-            const b = callBadge(call);
+            const b = callBadge(call, connect);
             return (
               <li key={call.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
                 <div className="min-w-0">

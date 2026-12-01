@@ -4,6 +4,8 @@ import { ChevronDown, Loader2 } from "lucide-react";
 import {
   readContactsCsv,
   voiceCampaigns,
+  telecallersOf,
+  type OnInterested,
   type VoiceAudience,
   type VoiceAudio,
   type VoiceConfig,
@@ -53,6 +55,7 @@ export function BulkCallsTab() {
   const startingRef = useRef(false);
   const touchedRef = useRef(false);
   const [startError, setStartError] = useState<string | null>(null);
+  const [onInterested, setOnInterested] = useState<OnInterested>("callback");
 
   // Step 4 and the past list
   const [campaignId, setCampaignId] = useState<string | null>(null);
@@ -178,6 +181,7 @@ export function BulkCallsTab() {
           name: name.trim(),
           audio_url: audio.audio_url,
           ...(audio.audio_seconds != null ? { audio_seconds: audio.audio_seconds } : {}),
+          on_interested: onInterested,
           ...audience(),
         });
         setDraft(current);
@@ -211,6 +215,7 @@ export function BulkCallsTab() {
     setDraft(null);
     setIsAgain(false);
     setStartError(null);
+    setOnInterested("callback");
     setCampaignId(null);
   }
 
@@ -289,6 +294,11 @@ export function BulkCallsTab() {
           callingHours={config.calling_hours}
           busy={starting}
           error={startError}
+          onInterested={onInterested}
+          onOnInterested={setOnInterested}
+          telecallers={telecallersOf(config)}
+          showChoice={!isAgain}
+          choiceLocked={draft !== null}
           onBack={backFromConfirm}
           onStart={() => void startCalling()}
         />

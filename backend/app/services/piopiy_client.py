@@ -26,7 +26,7 @@ import uuid
 import httpx
 
 from app.config import settings
-from app.services.voice_campaign_common import PHONE_RE
+from app.services.voice_campaign_common import CONNECT_MAX_CALL_SECONDS, CONNECT_RING_SECONDS, PHONE_RE
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +53,26 @@ def hook_url(kind: str) -> str:
     return f"{(settings.public_base_url or '').rstrip('/')}{HOOKS_PATH}/{settings.piopiy_webhook_secret}/{kind}"
 
 
-def build_call_body(*, caller_id: str, to_number: str, audio_url: str, call_row_id: str) -> dict:
+def build_connect_step(*, caller_id: str, to_number: str, call_row_id: str) -> dict:
+    """The step that rings a telecaller's mobile and joins the live call to it. Sent as the reply to the
+    key-press message (proven on real calls, 1 Dec 2026: the second phone rings about 1.5 s later).
+    Piopiy treats the telecaller's side as a second call ("leg b") with its own report; whatever is in
+    `metadata` comes back as that report's `variables`, which is how the report finds our row.
+    Example: Ravi pressed 1 -> ring Lakshmi on 919840011223 for 20 s, showing AstroTamil's number."""
+    return {
+        "action": "connect",
+        "params": {
+            "caller_id": caller_id,
+            "strategy": "sequential",
+            "options": {"ring_timeout_sec": CONNECT_RING_SECONDS},
+            "metadata": {"vc_row": call_row_id, "vc_leg": "b"},
+        },
+        "endpoints": [{"type": "pstn", "number": to_number}],
+    }
+
+
+def build_call_body(*, caller_id: str, to_number: str, audio_url: str, call_row_id: str,
+                    max_seconds: int = MAX_CALL_SECONDS) -> dict:
     return {
         "caller_id": caller_id,
         "to_number": to_number,
@@ -66,13 +85,16 @@ def build_call_body(*, caller_id: str, to_number: str, audio_url: str, call_row_
             "retries": {"max": 1},
             "on_result": {"type": "url", "url": f"{hook_url('keypress')}?row={call_row_id}"},
         }],
-        "options": {"max_duration_sec": MAX_CALL_SECONDS, "ring_timeout_sec": RING_SECONDS, "record": False},
+        "options": {"max_duration_sec": max_seconds, "ring_timeout_sec": RING_SECONDS, "record": False},
         "variables": {"vc_row": call_row_id},
     }
 
 
-async def start_call(*, caller_id: str, to_number: str, audio_url: str, call_row_id: str) -> str:
-    """Place one call. Returns Piopiy's request id. Raises PiopiyError; never retries."""
+async def start_call(*, caller_id: str, to_number: str, audio_url: str, call_row_id: str,
+                     max_seconds: int = MAX_CALL_SECONDS) -> str:
+    """Place one call. Returns Piopiy's request id. Raises PiopiyError; never retries.
+    max_seconds caps the whole call: 180 for a plain campaign, CONNECT_MAX_CALL_SECONDS (900) when a
+    press of 1 joins the person to a telecaller, so the talk is not cut at 3 minutes."""
     if not (settings.piopiy_token and settings.piopiy_app_id and settings.public_base_url
             and len(settings.piopiy_webhook_secret or "") >= MIN_SECRET_CHARS):
         raise PiopiyError(0, "not_configured")  # a short secret counts as none: its hooks would 404 anyway
@@ -80,7 +102,11 @@ async def start_call(*, caller_id: str, to_number: str, audio_url: str, call_row
             and (audio_url or "").startswith("https://") and _UUID_RE.match(call_row_id or "")):
         raise PiopiyError(0, "bad_input")
 
-    body = build_call_body(caller_id=caller_id, to_number=to_number, audio_url=audio_url, call_row_id=call_row_id)
+    if not (MAX_CALL_SECONDS <= max_seconds <= CONNECT_MAX_CALL_SECONDS):
+        raise PiopiyError(0, "bad_input")
+
+    body = build_call_body(caller_id=caller_id, to_number=to_number, audio_url=audio_url, call_row_id=call_row_id,
+                           max_seconds=max_seconds)
     headers = {"Authorization": f"Bearer {settings.piopiy_token}", "Content-Type": "application/json"}
     try:
         async with httpx.AsyncClient(timeout=20) as client:

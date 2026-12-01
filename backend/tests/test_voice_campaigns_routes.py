@@ -137,6 +137,7 @@ class FakeDB:
     def __init__(self, **tables):
         self.tables = {k: copy.deepcopy(v) for k, v in tables.items()}
         self.inserts, self.uploads = [], []
+        self.rpc_calls, self.fail_connect_counts = [], False
         self.storage = _Storage(self)
 
     def table(self, name):
@@ -144,7 +145,19 @@ class FakeDB:
 
     def rpc(self, fn, params):
         """voice_campaign_counts (migration 357): people per (campaign, status, result) for ONE tenant."""
-        assert fn == "voice_campaign_counts"
+        assert fn in ("voice_campaign_counts", "voice_campaign_connect_counts")
+        if fn == "voice_campaign_connect_counts":  # migration 360: people per (campaign, connect_status)
+            if self.fail_connect_counts:
+                raise RuntimeError("rpc down")
+            by_status: dict[tuple, int] = {}
+            for r in self.tables.get(CALLS, []):
+                if (r["tenant_id"] == params["p_tenant_id"] and r["campaign_id"] in params["p_campaign_ids"]
+                        and r.get("connect_status")):
+                    key = (r["campaign_id"], r["connect_status"])
+                    by_status[key] = by_status.get(key, 0) + 1
+            rows = [{"campaign_id": c, "connect_status": s, "people": n} for (c, s), n in by_status.items()]
+            self.rpc_calls.append(fn)
+            return type("_Rpc", (), {"execute": lambda _self: _Result(rows)})()
         groups: dict[tuple, int] = {}
         for r in self.tables.get(CALLS, []):
             if r["tenant_id"] == params["p_tenant_id"] and r["campaign_id"] in params["p_campaign_ids"]:
@@ -193,6 +206,15 @@ def env(monkeypatch):
     app.dependency_overrides[vc.require_view] = ctx
     monkeypatch.setattr(vc, "get_supabase", lambda: state.db)
     monkeypatch.setattr(vc, "get_bulk_calls_config", lambda _t: state.config)
+    state.telecallers = {"with_mobile": 3, "free_now": 2, "free_names": ["Lakshmi", "Priya"]}
+    state.telecaller_error = None
+
+    def fake_ready(_db, _tenant, now=None):
+        if state.telecaller_error:
+            raise state.telecaller_error
+        return dict(state.telecallers)
+
+    monkeypatch.setattr(vc, "count_ready_telecallers", fake_ready)
 
     async def fake_dispatch(now=None):
         state.dispatched.append(now)
@@ -224,7 +246,8 @@ def _create(env, contacts, **over):
 
 def test_config_shape(env):
     body = env.client.get("/vc/config").json()
-    assert body == {"enabled": True, "caller_id": "917948568665", "at_a_time": 4, "calling_hours": "9 am to 9 pm"}
+    assert body == {"enabled": True, "caller_id": "917948568665", "at_a_time": 4, "calling_hours": "9 am to 9 pm",
+                    "telecallers": {"with_mobile": 3, "free_now": 2, "free_names": ["Lakshmi", "Priya"]}}
     env.config = BulkCallsConfig(False, None, 2000)
     assert env.client.get("/vc/config").json()["enabled"] is False
 
@@ -401,14 +424,17 @@ def _seed_counts(env):
 
 def test_counts_in_list_and_detail(env):
     cid = _seed_counts(env)
-    want = {"queued": 2, "dialing": 1, "interested": 1, "not_interested": 1, "no_answer": 1, "cancelled": 1}
+    want = {"queued": 2, "dialing": 1, "interested": 1, "not_interested": 1, "no_answer": 1, "cancelled": 1,
+            "talked_live": 0, "connect_missed": 0}
     listed = env.client.get("/vc/").json()["campaigns"]
     assert len(listed) == 1 and listed[0]["id"] == cid and listed[0]["counts"] == want
     detail = env.client.get(f"/vc/{cid}").json()
     assert detail["campaign"]["counts"] == want and detail["total_calls"] == 7 and len(detail["calls"]) == 7
-    assert set(detail["calls"][0]) == {"id", "name", "phone", "status", "result", "ended_at"}
+    assert set(detail["calls"][0]) == {"id", "name", "phone", "status", "result", "ended_at",
+                                       "connect_status", "connect_caller_name"}
     assert set(detail["campaign"]) == {"id", "name", "status", "stop_reason", "total_count", "audio_seconds",
-                                       "caller_id", "created_at", "started_at", "finished_at", "counts"}
+                                       "caller_id", "created_at", "started_at", "finished_at", "on_interested",
+                                       "counts"}
 
 
 def test_detail_paging_and_result_filter(env):
@@ -554,3 +580,150 @@ def test_groups_list_is_slim_and_needs_only_bulk_calls(env, monkeypatch):
     assert r.status_code == 200
     assert r.json() == [{"id": "g1", "name": "Hot leads", "member_count": 42}]
     assert seen["ctx"]["tenant_id"] == TENANT
+
+
+# ── live connect: what a press of 1 does ──────────────────────────────────────
+
+NO_MOBILE = "Add a mobile number for at least one telecaller to use live connect."
+
+
+def test_create_defaults_to_callback_and_never_counts_telecallers(env):
+    env.telecaller_error = AssertionError("must not be asked for a callback campaign")
+    assert _create(env, [{"phone": "9840011223"}]).status_code == 200
+    assert env.db.tables[CAMPAIGNS][0]["on_interested"] == "callback"
+
+
+def test_create_connect_is_saved(env):
+    assert _create(env, [{"phone": "9840011223"}], on_interested="connect").status_code == 200
+    assert env.db.tables[CAMPAIGNS][0]["on_interested"] == "connect"
+
+
+def test_create_connect_refused_when_no_telecaller_has_a_mobile(env):
+    env.telecallers = {"with_mobile": 0, "free_now": 0, "free_names": []}
+    res = _create(env, [{"phone": "9840011223"}], on_interested="connect")
+    assert res.status_code == 400 and res.json()["detail"] == NO_MOBILE
+    assert env.db.tables[CAMPAIGNS] == [] and env.db.tables[CALLS] == []
+
+
+def test_create_unknown_on_interested_is_422(env):
+    assert _create(env, [{"phone": "9840011223"}], on_interested="whatsapp").status_code == 422
+    assert env.db.tables[CAMPAIGNS] == []
+
+
+def test_summary_on_interested_reads_callback_when_the_row_has_none(env):
+    old, new = _campaign(status="done"), _campaign(status="done", on_interested="connect")
+    env.db.tables[CAMPAIGNS] = [old, new]
+    listed = {c["id"]: c["on_interested"] for c in env.client.get("/vc/").json()["campaigns"]}
+    assert listed == {old["id"]: "callback", new["id"]: "connect"}
+    assert env.client.get(f"/vc/{old['id']}").json()["campaign"]["on_interested"] == "callback"
+    assert env.client.get(f"/vc/{new['id']}").json()["campaign"]["on_interested"] == "connect"
+
+
+def _seed_connect(env):
+    camp = _campaign(status="done", on_interested="connect")
+    other = _campaign(status="done", on_interested="connect", name="Other offer")
+    env.db.tables[CAMPAIGNS] = [camp, other, _campaign(tenant=OTHER, status="done")]
+    lakshmi = str(uuid.uuid4())
+    env.db.tables["callers"] = [{"id": lakshmi, "name": "Lakshmi", "tenant_id": TENANT},
+                                {"id": "other-c", "name": "Stranger", "tenant_id": OTHER}]
+    cid = camp["id"]
+    env.db.tables[CALLS] = [
+        _call(cid, "919840011223", "done", "interested", connect_status="answered", connect_caller_id=lakshmi),
+        _call(cid, "919840011224", "done", "interested", connect_status="answered", connect_caller_id=lakshmi),
+        _call(cid, "919840011225", "done", "interested", connect_status="missed", connect_caller_id=lakshmi),
+        _call(cid, "919840011226", "done", "interested", connect_status="none_free"),
+        _call(cid, "919840011227", "done", "interested", connect_status="ringing", connect_caller_id=lakshmi),
+        _call(cid, "919840011228", "done", "no_answer"),
+        _call(other["id"], "919840011229", "done", "interested", connect_status="answered"),
+        _call(str(uuid.uuid4()), "919840011230", "done", "interested", tenant=OTHER, connect_status="answered"),
+    ]
+    return cid, other["id"], lakshmi
+
+
+def test_counts_talked_live_and_connect_missed_with_one_extra_rpc(env):
+    cid, other_id, _ = _seed_connect(env)
+    listed = {c["id"]: c["counts"] for c in env.client.get("/vc/").json()["campaigns"]}
+    assert (listed[cid]["talked_live"], listed[cid]["connect_missed"]) == (2, 2)
+    assert (listed[other_id]["talked_live"], listed[other_id]["connect_missed"]) == (1, 0)
+    assert env.db.rpc_calls == ["voice_campaign_connect_counts"]   # once for the whole page, not per campaign
+    detail = env.client.get(f"/vc/{cid}").json()["campaign"]["counts"]
+    assert (detail["talked_live"], detail["connect_missed"]) == (2, 2)
+
+
+def test_connect_counts_failure_gives_zeros_and_a_warning(env, caplog):
+    cid, _, _ = _seed_connect(env)
+    env.db.fail_connect_counts = True
+    with caplog.at_level("WARNING"):
+        res = env.client.get(f"/vc/{cid}")
+    assert res.status_code == 200
+    counts = res.json()["campaign"]["counts"]
+    assert (counts["talked_live"], counts["connect_missed"]) == (0, 0) and counts["interested"] == 5
+    assert any(r.levelname == "WARNING" for r in caplog.records)
+    assert env.client.get("/vc/").status_code == 200
+
+
+def test_detail_rows_carry_connect_status_and_telecaller_name(env):
+    cid, _, _ = _seed_connect(env)
+    calls = {c["phone"]: c for c in env.client.get(f"/vc/{cid}?limit=200").json()["calls"]}
+    assert (calls["919840011223"]["connect_status"], calls["919840011223"]["connect_caller_name"]) == ("answered", "Lakshmi")
+    assert (calls["919840011226"]["connect_status"], calls["919840011226"]["connect_caller_name"]) == ("none_free", None)
+    assert (calls["919840011228"]["connect_status"], calls["919840011228"]["connect_caller_name"]) == (None, None)
+
+
+def test_detail_looks_up_names_once_and_skips_the_query_when_nobody_was_connected(env, monkeypatch):
+    cid, _, lakshmi = _seed_connect(env)
+    seen = []
+    real = FakeDB.table
+
+    def spy(self, name):
+        if name == "callers":
+            seen.append(name)
+        return real(self, name)
+
+    monkeypatch.setattr(FakeDB, "table", spy)
+    env.client.get(f"/vc/{cid}?limit=200")
+    assert seen == ["callers"]
+    plain = _campaign()
+    env.db.tables[CAMPAIGNS].append(plain)
+    env.db.tables[CALLS].append(_call(plain["id"], "919840011299", "done", "no_answer"))
+    seen.clear()
+    assert env.client.get(f"/vc/{plain['id']}").status_code == 200
+    assert seen == []
+
+
+def test_config_telecallers_falls_back_to_zeros_with_a_warning(env, caplog):
+    env.telecaller_error = RuntimeError("db down")
+    with caplog.at_level("WARNING"):
+        res = env.client.get("/vc/config")
+    assert res.status_code == 200
+    assert res.json()["telecallers"] == {"with_mobile": 0, "free_now": 0, "free_names": []}
+    assert any(r.levelname == "WARNING" for r in caplog.records)
+
+
+def _again_setup(env, **camp_over):
+    camp = _campaign(status="done", **camp_over)
+    env.db.tables[CAMPAIGNS] = [camp]
+    env.db.tables[CALLS] = [_call(camp["id"], "919840011223", "done", "no_answer", name="Lakshmi")]
+    return camp["id"]
+
+
+def test_again_copies_on_interested(env):
+    cid = _again_setup(env, on_interested="connect")
+    body = env.client.post(f"/vc/{cid}/call-no-answers-again").json()
+    new = [c for c in env.db.tables[CAMPAIGNS] if c["id"] == body["id"]][0]
+    assert new["on_interested"] == "connect"
+    cid = _again_setup(env)   # an old campaign with no such column value
+    body = env.client.post(f"/vc/{cid}/call-no-answers-again").json()
+    new = [c for c in env.db.tables[CAMPAIGNS] if c["id"] == body["id"]][0]
+    assert new["on_interested"] == "callback"
+
+
+def test_again_on_a_connect_campaign_falls_back_to_call_back_when_no_telecaller_has_a_mobile(env):
+    # The choice is not shown on "call again", so a refusal would leave the user stuck. Every telecaller
+    # mobile was removed since: same as "nobody is free", the people who press 1 get a call-back.
+    cid = _again_setup(env, on_interested="connect")
+    env.telecallers = {"with_mobile": 0, "free_now": 0, "free_names": []}
+    res = env.client.post(f"/vc/{cid}/call-no-answers-again")
+    assert res.status_code == 200
+    new = [c for c in env.db.tables[CAMPAIGNS] if c["id"] == res.json()["id"]][0]
+    assert new["on_interested"] == "callback"

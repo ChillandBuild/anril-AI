@@ -427,3 +427,283 @@ def test_a_short_configured_secret_opens_nothing(db, monkeypatch):
     app = FastAPI()
     app.include_router(hooks.router, prefix="/hooks")
     assert TestClient(app).post("/hooks/short/cdr", json={}).status_code == 404
+
+
+# ---- live connect (migration 360): a press of 1 rings a telecaller instead of ending the call ----
+# Payload shapes are from 7 real calls on 1 Dec 2026. Piopiy treats the telecaller's side as a second
+# call, "leg b", with its own report; its `variables` are the metadata we put on the connect step.
+CALLER = "ffffffff-0000-0000-0000-000000000006"       # Lakshmi, the telecaller
+OTHER_ROW = "dddddddd-0000-0000-0000-000000000099"
+TELECALLER_PHONE = "919840011223"
+LAKSHMI = {"id": CALLER, "name": "Lakshmi", "phone": TELECALLER_PHONE, "user_id": "user-lakshmi"}
+
+REPORT_LEG_B_ANSWERED = {
+    "version": "1.3.2", "conversation_id": KEYPRESS["call_id"], "call_id": "893f8300-2f78-4980-b30c-e63027fb5643",
+    "leg": "b", "direction": "outbound", "duration": 22, "status": "answered",
+    "timestamps": {"start": {"utc_iso": "2026-12-01T04:12:36.481Z"}, "answer": {"utc_iso": "2026-12-01T04:12:42.861Z"},
+                   "bridge": {"utc_iso": "2026-12-01T04:12:42.901Z"}, "end": {"utc_iso": "2026-12-01T04:12:58.581Z"}},
+    "disconnect_info": {"leg": "b", "answered": True, "bridged": True, "reason_code": "REMOTE_PARTY_HANGUP"},
+    "billing": {"interval_sec": 60, "voice": {"billed_sec": 16, "call_rate": "0.39", "billed_amount": "0.39"}},
+    "caller_id": "917948568665", "to": TELECALLER_PHONE,
+    "variables": {"vc_row": ROW, "vc_leg": "b"},
+}
+REPORT_LEG_B_MISSED = {
+    **{k: v for k, v in REPORT_LEG_B_ANSWERED.items() if k not in ("timestamps", "billing", "disconnect_info")},
+    "duration": 20, "status": "unanswered",
+    "timestamps": {"start": {"utc_iso": "2026-12-01T04:18:38.000Z"}, "end": {"utc_iso": "2026-12-01T04:18:58.000Z"}},
+    "disconnect_info": {"leg": "b", "answered": False, "bridged": False, "reason_code": "LEG_B_NO_ANSWER"},
+    "billing": {"interval_sec": 60, "voice": {"billed_sec": 0, "call_rate": "0.39"}},
+}
+REPORT_LEG_A_BRIDGED = {
+    **REPORT_ANSWERED,
+    "disconnect_info": {"leg": "a", "answered": True, "bridged": True, "reason_code": "LOCAL_PARTY_HANGUP"},
+    "billing": {"interval_sec": 60, "voice": {"billed_sec": 31, "call_rate": "0.39", "billed_amount": "0.39"}},
+}
+REPORT_LEG_A_NOT_BRIDGED = {
+    **REPORT_ANSWERED,
+    "disconnect_info": {"leg": "a", "answered": True, "bridged": False, "other_leg_raw_cause": "NO_ANSWER",
+                        "reason_code": "REMOTE_PARTY_HANGUP"},
+    "billing": {"interval_sec": 60, "voice": {"billed_sec": 25, "call_rate": "0.39", "billed_amount": "0.39"}},
+}
+
+
+@pytest.fixture
+def connect_db(db, monkeypatch):
+    """The same call, on a campaign set to ring a telecaller, with Lakshmi free and the lead unassigned."""
+    db.tables[CAMPAIGNS][0].update({"on_interested": "connect", "caller_id": "917948568665"})
+    db.tables["leads"][0]["assigned_to"] = None
+    db.picked, db.assigned = [], []
+
+    def fake_pick(_db, tenant_id, *, prefer_caller_id=None, exclude=(), now=None):
+        db.picked.append((tenant_id, prefer_caller_id))
+        free = [t for t in db.free if t["id"] not in exclude]
+        return dict(free[0]) if free else None
+
+    db.free = [LAKSHMI]
+
+    def fake_assign(_db, lead_id, tenant_id, caller, **kwargs):
+        db.assigned.append((lead_id, tenant_id, caller["id"], kwargs.get("reason")))
+        return caller["id"]
+
+    monkeypatch.setattr(results, "pick_free_telecaller", fake_pick)
+    monkeypatch.setattr(results, "_assign_to", fake_assign)
+    return db
+
+
+def _jobs(db):
+    return db.tables["follow_up_jobs"]
+
+
+def test_press_1_on_a_connect_campaign_rings_the_free_telecaller(connect_db):
+    reply = results.handle_keypress(ROW, KEYPRESS)
+
+    assert reply == [{
+        "action": "connect",
+        "params": {"caller_id": "917948568665", "strategy": "sequential",
+                   "options": {"ring_timeout_sec": 20}, "metadata": {"vc_row": ROW, "vc_leg": "b"}},
+        "endpoints": [{"type": "pstn", "number": TELECALLER_PHONE}],
+    }]
+    call = _call(connect_db)
+    assert call["status"] == DIALING and call["digits"] == "1"       # the call is still up
+    assert (call["connect_status"], call["connect_caller_id"], call["connect_phone"]) == ("ringing", CALLER, TELECALLER_PHONE)
+    assert call["connect_started_at"]
+    assert connect_db.picked == [(TENANT, None)]
+    assert connect_db.assigned == [(LEAD, TENANT, CALLER, "bulk_call_connect")]   # Lakshmi sees Ravi as her lead at once
+    assert _jobs(connect_db) == []                                    # no call-back yet: they may talk now
+
+
+def test_press_1_on_a_callback_campaign_still_just_hangs_up(db, monkeypatch):
+    monkeypatch.setattr(results, "pick_free_telecaller", lambda *a, **k: pytest.fail("must not pick anyone"))
+    assert results.handle_keypress(ROW, KEYPRESS) is None
+    assert _call(db)["digits"] == "1" and not _call(db).get("connect_status")
+
+
+def test_a_lead_who_already_has_a_telecaller_asks_for_that_one_and_is_not_reassigned(connect_db):
+    connect_db.tables["leads"][0]["assigned_to"] = "caller-priya"
+    assert results.handle_keypress(ROW, KEYPRESS)
+    assert connect_db.picked == [(TENANT, "caller-priya")] and connect_db.assigned == []
+
+
+def test_nobody_free_means_hang_up_and_the_usual_call_back(connect_db, monkeypatch):
+    monkeypatch.setattr(results, "pick_free_telecaller", lambda *a, **k: None)
+    assert results.handle_keypress(ROW, KEYPRESS) is None
+    assert _call(connect_db)["connect_status"] == "none_free" and not _call(connect_db).get("connect_caller_id")
+
+    assert results.record_report(ROW, REPORT_LEG_A_NOT_BRIDGED) is True
+    assert _call(connect_db)["result"] == INTERESTED and len(_jobs(connect_db)) == 1
+
+
+@pytest.mark.parametrize("digit", ["2", "9", "#"])
+def test_any_other_key_never_rings_a_telecaller(connect_db, digit):
+    assert results.handle_keypress(ROW, {**KEYPRESS, "digits": digit, "dtmf": digit}) is None
+    assert not _call(connect_db).get("connect_status") and connect_db.picked == []
+
+
+def test_a_repeated_key_press_does_not_ring_a_second_telecaller(connect_db):
+    assert results.handle_keypress(ROW, KEYPRESS)
+    assert results.handle_keypress(ROW, KEYPRESS) is None
+    assert len(connect_db.picked) == 1
+
+
+def test_a_call_that_already_ended_is_never_joined(connect_db):
+    connect_db.tables[CALLS][0].update({"status": CALL_DONE, "result": NOT_INTERESTED, "hangup_reason": "X"})
+    assert results.handle_keypress(ROW, KEYPRESS) is None
+    assert not _call(connect_db).get("connect_status")
+
+
+def test_a_failing_telecaller_lookup_ends_the_call_cleanly(connect_db, monkeypatch):
+    def boom(*_a, **_k):
+        raise RuntimeError("database hiccup")
+    monkeypatch.setattr(results, "pick_free_telecaller", boom)
+    assert results.handle_keypress(ROW, KEYPRESS) is None
+    assert _call(connect_db)["digits"] == "1" and _call(connect_db).get("connect_status") != "ringing"
+
+
+def test_two_people_pressing_1_at_once_do_not_both_get_the_same_telecaller(connect_db, monkeypatch):
+    # Meena's call claimed Lakshmi a moment earlier. The database allows one live call per telecaller
+    # (unique index, migration 360), so Ravi's claim is refused and he gets the usual call-back.
+    connect_db.tables[CALLS].append(_row(
+        id=OTHER_ROW, phone="919840011226", digits="1", connect_status="ringing", connect_caller_id=CALLER,
+        connect_phone=TELECALLER_PHONE, connect_started_at="2026-12-01T04:12:00+00:00"))
+
+    class Refusing(_Query):
+        def execute(self):
+            if self.op == "update" and self.payload.get("connect_status") == "ringing":
+                raise RuntimeError("duplicate key value violates unique constraint")
+            return super().execute()
+
+    monkeypatch.setattr(connect_db, "table", lambda name: Refusing(connect_db, name))
+    assert results.handle_keypress(ROW, KEYPRESS) is None
+    call = _call(connect_db)
+    assert call["connect_status"] == "none_free" and not call.get("connect_caller_id") and not call.get("connect_phone")
+    assert connect_db.assigned == []                                      # Ravi was not handed to Lakshmi
+    assert connect_db.tables[CALLS][1]["connect_status"] == "ringing"     # Meena keeps Lakshmi
+
+    assert results.record_report(ROW, REPORT_LEG_A_NOT_BRIDGED) is True
+    assert len(_jobs(connect_db)) == 1
+
+
+def test_when_the_first_telecaller_was_just_taken_the_next_free_one_is_rung(connect_db, monkeypatch):
+    # Four calls play the same recording, so presses come in the same second. Meena's call took Lakshmi
+    # an instant ago and the database refuses ours: Ravi must get Priya, not a call-back.
+    priya = {"id": "caller-priya", "name": "Priya", "phone": "919840011224", "user_id": "user-priya"}
+    connect_db.free = [LAKSHMI, priya]
+
+    class LakshmiTaken(_Query):
+        def execute(self):
+            if self.op == "update" and self.payload.get("connect_caller_id") == CALLER:
+                raise RuntimeError("duplicate key value violates unique constraint")
+            return super().execute()
+
+    monkeypatch.setattr(connect_db, "table", lambda name: LakshmiTaken(connect_db, name))
+    reply = results.handle_keypress(ROW, KEYPRESS)
+    assert reply and reply[0]["endpoints"] == [{"type": "pstn", "number": "919840011224"}]
+    call = _call(connect_db)
+    assert (call["connect_status"], call["connect_caller_id"], call["connect_phone"]) == ("ringing", "caller-priya", "919840011224")
+    assert len(connect_db.picked) == 2 and connect_db.assigned == [(LEAD, TENANT, "caller-priya", "bulk_call_connect")]
+
+
+def test_a_telecaller_claimed_while_the_lead_report_is_being_saved_is_not_left_ringing_forever(connect_db, monkeypatch):
+    # Ravi presses 1 and hangs up at once. His report reads the row (nobody rung yet); a blink later the
+    # key-press handler claims Lakshmi; then the report writes. The row must not end as done + "ringing".
+    _call(connect_db)["digits"] = "1"
+    real_load, loads = results._load_row, []
+
+    def racing_load(db, row_id):
+        row = real_load(db, row_id)
+        if not loads:
+            _call(connect_db).update({"connect_status": "ringing", "connect_caller_id": CALLER, "connect_phone": TELECALLER_PHONE})
+        loads.append(1)
+        return row
+
+    monkeypatch.setattr(results, "_load_row", racing_load)
+    assert results.record_report(ROW, REPORT_LEG_A_NOT_BRIDGED) is True
+    call = _call(connect_db)
+    assert (call["status"], call["result"], call["connect_status"]) == (CALL_DONE, INTERESTED, "missed")
+    assert len(_jobs(connect_db)) == 1
+
+
+# ---- the two reports of a joined call ----
+def _ringing(db):
+    assert results.handle_keypress(ROW, KEYPRESS)
+    return db
+
+
+def test_talked_telecaller_report_then_lead_report_and_no_call_back(connect_db):
+    _ringing(connect_db)
+    assert results.record_connect_report(ROW, REPORT_LEG_B_ANSWERED) is True
+    call = _call(connect_db)
+    assert call["status"] == DIALING                                   # only the lead's report closes the call
+    assert (call["connect_status"], call["connect_seconds"], call["connect_cost_inr"]) == ("answered", 16, 0.39)
+    assert call["connect_call_id"] == REPORT_LEG_B_ANSWERED["call_id"]
+
+    assert results.record_report(ROW, REPORT_LEG_A_BRIDGED) is True
+    call = _call(connect_db)
+    assert (call["status"], call["result"], call["connect_status"]) == (CALL_DONE, INTERESTED, "answered")
+    assert (call["billed_seconds"], call["cost_inr"]) == (31, 0.39)    # the lead's side only
+    assert _jobs(connect_db) == []                                     # they already talked
+
+
+def test_missed_telecaller_report_then_lead_report_makes_one_call_back(connect_db):
+    _ringing(connect_db)
+    assert results.record_connect_report(ROW, REPORT_LEG_B_MISSED) is True
+    assert _call(connect_db)["connect_status"] == "missed" and _jobs(connect_db) == []
+
+    assert results.record_report(ROW, REPORT_LEG_A_NOT_BRIDGED) is True
+    assert _call(connect_db)["result"] == INTERESTED and len(_jobs(connect_db)) == 1
+
+
+@pytest.mark.parametrize("lead_report,status,callbacks", [
+    (REPORT_LEG_A_BRIDGED, "answered", 0),
+    (REPORT_LEG_A_NOT_BRIDGED, "missed", 1),
+])
+def test_the_lead_report_alone_decides_when_the_telecaller_report_is_lost(connect_db, lead_report, status, callbacks):
+    _ringing(connect_db)
+    assert results.record_report(ROW, lead_report) is True
+    assert _call(connect_db)["connect_status"] == status and len(_jobs(connect_db)) == callbacks
+
+
+def test_telecaller_report_arriving_after_the_lead_report_only_adds_the_bill(connect_db):
+    _ringing(connect_db)
+    results.record_report(ROW, REPORT_LEG_A_BRIDGED)
+    assert results.record_connect_report(ROW, REPORT_LEG_B_ANSWERED) is True
+    call = _call(connect_db)
+    assert (call["status"], call["connect_status"], call["connect_seconds"]) == (CALL_DONE, "answered", 16)
+    assert _jobs(connect_db) == []
+
+
+def test_same_telecaller_report_twice_changes_nothing(connect_db):
+    _ringing(connect_db)
+    assert results.record_connect_report(ROW, REPORT_LEG_B_ANSWERED) is True
+    assert results.record_connect_report(ROW, {**REPORT_LEG_B_ANSWERED, "status": "unanswered"}) is False
+    assert _call(connect_db)["connect_status"] == "answered"
+
+
+def test_telecaller_report_for_a_different_phone_or_an_unjoined_call_is_ignored(connect_db):
+    assert results.record_connect_report(ROW, REPORT_LEG_B_ANSWERED) is False      # nobody was rung on this call
+    _ringing(connect_db)
+    assert results.record_connect_report(ROW, {**REPORT_LEG_B_ANSWERED, "to": "919000000001"}) is False
+    assert _call(connect_db)["connect_status"] == "ringing"
+
+
+def test_a_telecaller_report_can_never_be_read_as_the_lead_report(connect_db):
+    # Its `to` is the telecaller's number, not the lead's: the lead's result must stay undecided.
+    _ringing(connect_db)
+    assert results.record_report(ROW, REPORT_LEG_B_ANSWERED) is False
+    assert _call(connect_db)["status"] == DIALING and _call(connect_db)["result"] is None
+
+
+# ---- the addresses Piopiy calls ----
+def test_keypress_address_replies_with_the_connect_step(client, connect_db):
+    res = client.post(f"{BASE}/{SECRET}/keypress?row={ROW}", json=KEYPRESS)
+    assert res.status_code == 200
+    assert res.json()[0]["action"] == "connect" and res.json()[0]["endpoints"] == [{"type": "pstn", "number": TELECALLER_PHONE}]
+
+
+def test_report_address_sends_each_side_of_a_joined_call_to_the_right_place(client, connect_db):
+    client.post(f"{BASE}/{SECRET}/keypress?row={ROW}", json=KEYPRESS)
+    assert client.post(f"{BASE}/{SECRET}/cdr", json=REPORT_LEG_B_ANSWERED).json() == {"ok": True}
+    assert _call(connect_db)["status"] == DIALING and _call(connect_db)["connect_status"] == "answered"
+    assert client.kicked == [1]                                        # the telecaller's line is free again
+    assert client.post(f"{BASE}/{SECRET}/cdr", json=REPORT_LEG_A_BRIDGED).json() == {"ok": True}
+    assert _call(connect_db)["result"] == INTERESTED and client.kicked == [1, 1]

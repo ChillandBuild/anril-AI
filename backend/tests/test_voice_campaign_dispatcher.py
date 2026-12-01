@@ -153,13 +153,15 @@ class World:
 
     def __init__(self, monkeypatch, campaigns, calls, cap=2000, enabled=True, max_concurrent=4):
         self.db = FakeDB(**{CAMPAIGNS: campaigns, CALLS: calls})
-        self.started, self.fail = [], {}
+        self.started, self.fail, self.extra = [], {}, {}
         self.config = BulkCallsConfig(enabled=enabled, caller_id="917948568665", monthly_answered_cap=cap)
         monkeypatch.setattr(disp, "get_supabase", lambda: self.db)
         self.config_error = {}  # tenant id -> exception raised when its settings are read
         monkeypatch.setattr(disp, "get_bulk_calls_config", self._config)
         monkeypatch.setattr(settings, "piopiy_max_concurrent", max_concurrent)
         monkeypatch.setattr(piopiy_client, "start_call", self._start_call)
+        self.callbacks = []  # row ids the sweep put in the telecaller call-back list
+        monkeypatch.setattr(disp, "put_in_callback_list", lambda _db, row: self.callbacks.append(row["id"]))
 
     def _config(self, tenant_id, strict=False):
         assert strict, "the dispatcher must tell a database hiccup apart from 'switched off'"
@@ -167,7 +169,8 @@ class World:
             raise self.config_error[tenant_id]
         return self.config
 
-    async def _start_call(self, *, caller_id, to_number, audio_url, call_row_id):
+    async def _start_call(self, *, caller_id, to_number, audio_url, call_row_id, **extra):
+        self.extra[call_row_id] = extra  # e.g. {"max_seconds": 900}; empty when the dispatcher passed nothing
         if call_row_id in self.fail:
             raise self.fail[call_row_id]
         self.started.append(call_row_id)
@@ -460,3 +463,139 @@ def test_no_running_campaign_means_no_line_count(monkeypatch):
     monkeypatch.setattr(w.db, "table", lambda name: (asked.append(name), real_table(name))[1])
     assert w.run() == 0
     assert asked == [CALLS, CAMPAIGNS]
+
+
+# ---- live connect (migration 360): a call joined to a telecaller uses a second Piopiy line ----
+
+def _joined(rid, n, status="ringing", minutes_ago=1, **over):
+    """A call whose person pressed 1 and whose telecaller's mobile is ringing / talking."""
+    return _call(rid, status="dialing", n=n, connect_status=status, digits="1",
+                 dialed_at=(INSIDE - timedelta(minutes=minutes_ago)).isoformat(), **over)
+
+
+def test_a_call_joined_to_a_telecaller_counts_as_two_lines(monkeypatch):
+    """3 calls dialing, Ravi's is joined to Lakshmi: 3 + 1 = 4 lines in use, so nothing new starts."""
+    calls = [_joined("d1", 1, "answered"), _call("d2", status="dialing", n=2, dialed_at=INSIDE.isoformat()),
+             _call("d3", status="dialing", n=3, dialed_at=INSIDE.isoformat()), _call("q1", n=10)]
+    w = World(monkeypatch, [_campaign()], calls)
+    assert w.run() == 0
+    assert w.started == []
+    assert w.db.get(CALLS, "q1")["status"] == "queued"
+
+
+def test_a_missed_or_empty_connect_status_costs_one_line(monkeypatch):
+    calls = [_joined("d1", 1, "missed"), _joined("d2", 2, "none_free"),
+             _call("d3", status="dialing", n=3, dialed_at=INSIDE.isoformat()), _call("q1", n=10)]
+    w = World(monkeypatch, [_campaign()], calls)
+    assert w.run() == 1  # 3 lines in use, one free
+    assert w.started == ["q1"]
+
+
+def test_free_lines_shrink_by_the_joined_calls(monkeypatch):
+    """2 dialing, one joined = 3 lines: only 1 of the 3 queued rows starts."""
+    calls = [_joined("d1", 1), _call("d2", status="dialing", n=2, dialed_at=INSIDE.isoformat()),
+             *[_call(f"q{i}", n=10 + i) for i in range(3)]]
+    w = World(monkeypatch, [_campaign()], calls)
+    assert w.run() == 1
+
+
+def test_recount_after_claim_also_counts_joined_calls(monkeypatch):
+    """2 dialing + our claim = 3 lines. Before the re-count both of the others join a telecaller (+2 = 5):
+    over 4, so our row goes back to the queue."""
+    calls = [_call("d1", status="dialing", n=1, dialed_at=INSIDE.isoformat()),
+             _call("d2", status="dialing", n=2, dialed_at=INSIDE.isoformat()),
+             _call("q1", n=10)]
+    w = World(monkeypatch, [_campaign()], calls)
+
+    def two_get_joined():
+        for rid in ("d1", "d2"):
+            w.db.get(CALLS, rid)["connect_status"] = "ringing"
+
+    _meanwhile(monkeypatch, w, lambda q: q.op == "update" and q.payload.get("status") == "dialing",
+               two_get_joined)
+    assert w.run() == 0
+    assert w.started == []
+    assert w.db.get(CALLS, "q1")["status"] == "queued"
+
+
+def test_a_joined_call_survives_the_five_minute_sweep(monkeypatch):
+    """Ravi has talked to Lakshmi for 10 minutes: not swept. At 21 minutes: swept."""
+    w = World(monkeypatch, [_campaign()], [_joined("j1", 1, "answered", minutes_ago=10)])
+    w.run()
+    assert w.db.get(CALLS, "j1")["status"] == "dialing"
+    w = World(monkeypatch, [_campaign()], [_joined("j1", 1, "answered", minutes_ago=21)])
+    w.run()
+    row = w.db.get(CALLS, "j1")
+    assert (row["status"], row["result"], row["hangup_reason"]) == ("done", "interested", "no_report")
+    assert w.callbacks == []   # they talked: no call-back
+
+
+def test_other_stuck_rows_keep_the_five_minute_rule(monkeypatch):
+    calls = [_joined("m1", 1, "missed", minutes_ago=6), _joined("n1", 2, "none_free", minutes_ago=6),
+             _call("p1", status="dialing", n=3, dialed_at=(INSIDE - timedelta(minutes=6)).isoformat())]
+    w = World(monkeypatch, [_campaign()], calls)
+    w.run()
+    assert [w.db.get(CALLS, r)["status"] for r in ("m1", "n1", "p1")] == ["done"] * 3
+
+
+def test_connect_campaign_passes_the_longer_call_cap(monkeypatch):
+    w = World(monkeypatch, [_campaign(on_interested="connect")], [_call("q1", n=1)])
+    assert w.run() == 1
+    assert w.extra["q1"] == {"max_seconds": 900}
+
+
+def test_callback_or_old_campaign_keeps_the_default_cap(monkeypatch):
+    w = World(monkeypatch, [_campaign(on_interested="callback"), _campaign(CAMP_B)],  # CAMP_B: no key at all
+             [_call("a1", CAMP_A, n=1), _call("b1", CAMP_B, n=2)])
+    assert w.run() == 2
+    assert w.extra == {"a1": {}, "b1": {}}
+
+
+# ---- a lost report must not lose someone who pressed 1 ----
+# The key press reached us, so we KNOW the person answered and wants a call. If the call report never
+# comes, the sweep used to close them as "no answer": no call-back, no conversation, gone.
+@pytest.mark.parametrize("connect_status,minutes_ago,ends_as", [
+    (None, 6, None),              # call-back campaign: Ravi pressed 1, the report was lost
+    ("none_free", 6, "none_free"),  # no telecaller was free
+    ("missed", 6, "missed"),      # Lakshmi did not pick up
+    ("ringing", 21, "missed"),    # neither report ever came
+])
+def test_swept_call_whose_person_pressed_1_is_interested_and_gets_a_call_back(monkeypatch, connect_status, minutes_ago, ends_as):
+    row = _call("p1", status="dialing", n=1, digits="1", connect_status=connect_status,
+                dialed_at=(INSIDE - timedelta(minutes=minutes_ago)).isoformat())
+    w = World(monkeypatch, [_campaign()], [row])
+    w.run()
+    got = w.db.get(CALLS, "p1")
+    assert (got["status"], got["result"], got["hangup_reason"]) == ("done", "interested", "no_report")
+    assert got["connect_status"] == ends_as
+    assert w.callbacks == ["p1"]
+
+
+def test_swept_call_with_another_key_or_none_stays_no_answer(monkeypatch):
+    old = (INSIDE - timedelta(minutes=6)).isoformat()
+    w = World(monkeypatch, [_campaign()], [_call("k2", status="dialing", n=1, digits="2", dialed_at=old),
+                                           _call("k0", status="dialing", n=2, dialed_at=old)])
+    w.run()
+    assert [w.db.get(CALLS, r)["result"] for r in ("k2", "k0")] == ["no_answer", "no_answer"]
+    assert w.callbacks == []
+
+
+def test_a_report_landing_during_the_sweep_wins_and_no_call_back_is_made(monkeypatch):
+    row = _call("p1", status="dialing", n=1, digits="1", dialed_at=(INSIDE - timedelta(minutes=6)).isoformat())
+    w = World(monkeypatch, [_campaign()], [row])
+    real_table = w.db.table
+
+    def table(name):
+        q = real_table(name)
+        real_execute = q.execute
+
+        def execute():
+            if q.op == "update" and q.payload.get("hangup_reason") == "no_report":
+                w.db.get(CALLS, "p1").update({"status": "done", "result": "interested"})  # the real report got there first
+            return real_execute()
+        q.execute = execute
+        return q
+
+    monkeypatch.setattr(w.db, "table", table)
+    w.run()
+    assert w.callbacks == [] and w.db.get(CALLS, "p1")["hangup_reason"] is None

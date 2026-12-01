@@ -9,7 +9,24 @@ export type VoiceConfig = {
   caller_id: string | null;
   at_a_time: number;
   calling_hours: string;
+  /** Missing on an older backend: read it through telecallersOf(). */
+  telecallers?: Partial<VoiceTelecallers>;
 };
+
+/** What a press of 1 does: add to the call-back list, or ring a free telecaller right away. */
+export type OnInterested = "callback" | "connect";
+
+export type VoiceTelecallers = { with_mobile: number; free_now: number; free_names: string[] };
+
+/** Telecaller numbers with every missing field defaulted. */
+export function telecallersOf(config: VoiceConfig): VoiceTelecallers {
+  const t = config.telecallers ?? {};
+  return {
+    with_mobile: t.with_mobile ?? 0,
+    free_now: t.free_now ?? 0,
+    free_names: Array.isArray(t.free_names) ? t.free_names : [],
+  };
+}
 
 export type VoiceAudio = { audio_url: string; audio_seconds: number | null; file_name: string };
 
@@ -45,6 +62,9 @@ export type VoiceCounts = {
   not_interested: number;
   no_answer: number;
   cancelled: number;
+  /** Interested people who talked to a telecaller live (connect campaigns). Missing on an older backend. */
+  talked_live?: number;
+  connect_missed?: number;
 };
 
 export type CampaignSummary = {
@@ -59,7 +79,11 @@ export type CampaignSummary = {
   started_at: string | null;
   finished_at: string | null;
   counts: VoiceCounts;
+  /** Missing on an older backend: treat as "callback". */
+  on_interested?: OnInterested;
 };
+
+export type ConnectStatus = "ringing" | "answered" | "missed" | "none_free";
 
 export type VoiceCall = {
   id: string;
@@ -68,6 +92,8 @@ export type VoiceCall = {
   status: string;
   result: VoiceResult | null;
   ended_at: string | null;
+  connect_status?: ConnectStatus | null;
+  connect_caller_name?: string | null;
 };
 
 export type CampaignDetail = { campaign: CampaignSummary; calls: VoiceCall[]; total_calls: number };
@@ -129,7 +155,7 @@ export const voiceCampaigns = {
 
   preview: (audience: VoiceAudience) => call<VoicePreview>("/preview", { method: "POST" }, audience),
 
-  create: (body: { name: string; audio_url: string; audio_seconds?: number } & VoiceAudience) =>
+  create: (body: { name: string; audio_url: string; audio_seconds?: number; on_interested?: OnInterested } & VoiceAudience) =>
     call<VoiceDraft>("/", { method: "POST" }, body),
 
   start: (id: string) => call<{ id: string; status: VoiceStatus }>(`/${id}/start`, { method: "POST" }),

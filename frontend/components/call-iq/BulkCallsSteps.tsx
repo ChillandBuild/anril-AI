@@ -3,7 +3,7 @@ import { useRef, type ReactNode } from "react";
 import { FileSpreadsheet, Loader2, Phone, RefreshCw, Users } from "lucide-react";
 import { Select } from "@/components/ui/Select";
 import { cn } from "@/lib/utils";
-import type { VoiceAudio, VoiceGroup, VoicePreview } from "@/lib/voiceCampaigns";
+import type { OnInterested, VoiceAudio, VoiceGroup, VoicePreview, VoiceTelecallers } from "@/lib/voiceCampaigns";
 
 const primaryBtn = "inline-flex items-center gap-2 rounded-xl bg-primary px-6 py-2.5 font-label text-sm font-semibold text-white shadow-sm transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50";
 const backBtn = "rounded-xl px-4 py-2.5 font-label text-sm text-on-surface-muted transition-colors hover:bg-surface-low";
@@ -198,6 +198,73 @@ export function StepRecording(p: {
   );
 }
 
+/** The hint under the "connect" option: who is free right now, or what happens when nobody is. */
+function connectHint(t: VoiceTelecallers): string | null {
+  if (t.free_now > 0) {
+    const names = t.free_names.slice(0, 3).join(", ");
+    const lead = `${t.free_now} ${plural(t.free_now, "telecaller is", "telecallers are")} free right now`;
+    return names ? `${lead}: ${names}.` : `${lead}.`;
+  }
+  if (t.with_mobile > 0) return "No telecaller is free right now. People who press 1 will go to the call-back list until one is.";
+  return null;
+}
+
+function OnInterestedChoice(p: {
+  value: OnInterested;
+  onChange: (v: OnInterested) => void;
+  telecallers: VoiceTelecallers;
+  disabled: boolean;
+}) {
+  const noMobile = p.telecallers.with_mobile === 0;
+  const options: { value: OnInterested; label: string; help: string; off: boolean }[] = [
+    { value: "callback", label: "Add to the call-back list", help: "A telecaller rings them back from the dashboard.", off: false },
+    {
+      value: "connect",
+      label: "Connect to a telecaller right away",
+      help: noMobile
+        ? "Add a mobile number for a telecaller in Team to use this."
+        : "Rings a free telecaller's mobile. If nobody picks up, they go to the call-back list.",
+      off: noMobile,
+    },
+  ];
+  const hint = p.value === "connect" && !noMobile ? connectHint(p.telecallers) : null;
+  return (
+    <fieldset className="mt-5" disabled={p.disabled}>
+      <legend className="font-label text-sm font-semibold text-on-surface">When someone presses 1</legend>
+      <div className="mt-2 space-y-2">
+        {options.map((o) => {
+          const checked = p.value === o.value;
+          return (
+            <label
+              key={o.value}
+              className={cn(
+                "flex items-start gap-3 rounded-xl border px-4 py-3 transition-colors",
+                checked ? "border-primary bg-primary-50" : "border-gray-200",
+                o.off || p.disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:bg-surface-low",
+              )}
+            >
+              <input
+                type="radio"
+                name="bulk-calls-on-interested"
+                value={o.value}
+                checked={checked}
+                disabled={o.off}
+                onChange={() => p.onChange(o.value)}
+                className="mt-1 h-4 w-4 shrink-0 accent-primary"
+              />
+              <span className="min-w-0">
+                <span className="block font-label text-sm font-semibold text-on-surface">{o.label}</span>
+                <span className="block font-body text-xs text-gray-500">{o.help}</span>
+              </span>
+            </label>
+          );
+        })}
+      </div>
+      {hint && <p className="mt-2 font-body text-sm text-gray-700" aria-live="polite">{hint}</p>}
+    </fieldset>
+  );
+}
+
 export function StepConfirm(p: {
   people: number;
   atATime: number;
@@ -205,6 +272,13 @@ export function StepConfirm(p: {
   callingHours?: string | null;
   busy: boolean;
   error: string | null;
+  onInterested: OnInterested;
+  onOnInterested: (v: OnInterested) => void;
+  telecallers: VoiceTelecallers;
+  /** False when the campaign already exists (call-the-no-answers-again): its choice is not ours to change. */
+  showChoice: boolean;
+  /** True once a draft exists, so a later pick would not reach it. */
+  choiceLocked: boolean;
   onBack: () => void;
   onStart: () => void;
 }) {
@@ -224,6 +298,14 @@ export function StepConfirm(p: {
         ))}
       </div>
       <p className="mt-4 font-body text-sm text-gray-700">Calls go out only during calling hours ({p.callingHours || "9 am to 9 pm"}). Each person is called once.</p>
+      {p.showChoice && (
+        <OnInterestedChoice
+          value={p.onInterested}
+          onChange={p.onOnInterested}
+          telecallers={p.telecallers}
+          disabled={p.busy || p.choiceLocked}
+        />
+      )}
       {p.error && <p className="mt-3 font-body text-sm text-red-600">{p.error}</p>}
       <div className="mt-5 flex justify-between">
         <button type="button" onClick={p.onBack} disabled={p.busy} className={backBtn}>Back</button>

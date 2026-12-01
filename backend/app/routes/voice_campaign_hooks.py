@@ -2,6 +2,7 @@
 
   POST /api/v1/voice-campaigns/hooks/<secret>/keypress?row=<our call row id>   someone pressed a key
   POST /api/v1/voice-campaigns/hooks/<secret>/cdr                              a call ended (the report)
+       a call joined to a telecaller sends TWO reports: the person's side and the telecaller's side ("leg b")
   POST /api/v1/voice-campaigns/hooks/<secret>/notify                           ringing / answered / ended (unused)
 
 Piopiy signs nothing and sends no secret header (measured 30 Nov 2026), so the long random word in
@@ -32,7 +33,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 MAX_BODY_BYTES = 64 * 1024  # the largest real report measured was about 1.6 KB
-HANG_UP = [{"action": "hangup"}]  # what Piopiy should do after a key press
+HANG_UP = [{"action": "hangup"}]  # what Piopiy does after a key press, unless a telecaller is to be rung
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 
 
@@ -93,17 +94,21 @@ async def _kick_dispatcher() -> None:
 
 
 @router.post("/{secret}/keypress")
-async def piopiy_keypress(secret: str, request: Request):
-    """Someone pressed a key. Whatever happens on our side, the reply ends the call cleanly."""
+async def piopiy_keypress(secret: str, request: Request, background_tasks: BackgroundTasks):
+    """Someone pressed a key. The reply is what Piopiy does next: ring a telecaller (a 'connect' campaign
+    with someone free) or hang up. Whatever goes wrong on our side, the reply ends the call cleanly."""
     _check_secret(secret)
     payload = await _read_object(request)
     row_id = request.query_params.get("row") or ""
+    steps = None
     if _UUID_RE.match(row_id):
         try:
-            await run_in_threadpool(voice_campaign_results.record_keypress, row_id, payload)
+            steps = await run_in_threadpool(
+                voice_campaign_results.handle_keypress, row_id, payload, later=background_tasks.add_task)
         except Exception as exc:
-            logger.warning("bulk call %s: key press not saved: %s", row_id, exc)
-    return JSONResponse(HANG_UP)
+            # The type only: a database error message can quote the whole row, phone numbers included.
+            logger.warning("bulk call %s: key press not saved: %s", row_id, type(exc).__name__)
+    return JSONResponse(steps or HANG_UP, background=background_tasks)
 
 
 @router.post("/{secret}/cdr")
@@ -115,8 +120,12 @@ async def piopiy_call_report(secret: str, request: Request, background_tasks: Ba
     row_id = str(variables.get("vc_row") or "") if isinstance(variables, dict) else ""
     if not _UUID_RE.match(row_id):
         return {"ok": True}
-    saved = await run_in_threadpool(voice_campaign_results.record_report, row_id, payload)
-    logger.info("bulk call %s: report status=%s saved=%s", row_id, payload.get("status"), saved)
+    # The telecaller's side of a joined call carries the tag we put on the connect step (vc_leg "b").
+    telecaller_side = variables.get("vc_leg") == "b" or str(payload.get("leg") or "").lower() == "b"
+    record = voice_campaign_results.record_connect_report if telecaller_side else voice_campaign_results.record_report
+    saved = await run_in_threadpool(record, row_id, payload)
+    logger.info("bulk call %s: report side=%s status=%s saved=%s", row_id,
+                "telecaller" if telecaller_side else "person", payload.get("status"), saved)
     if saved:
         background_tasks.add_task(_kick_dispatcher)
     return {"ok": True}

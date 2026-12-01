@@ -18,9 +18,12 @@ from app.config import settings
 from app.config_dynamic import SettingReadError
 from app.db.supabase import get_supabase
 from app.services.voice_campaign_common import (
-    CALLS, CAMPAIGNS, CALL_DONE, CANCELLED, DIALING, DONE, IST, NO_ANSWER, QUEUED, RUNNING,
-    STOPPED, STUCK_AFTER, get_bulk_calls_config, is_blocked, phone_forms, within_calling_hours,
+    CALLS, CAMPAIGNS, CALL_DONE, CANCELLED, CONNECT_ANSWERED, CONNECT_LIVE, CONNECT_MAX_CALL_SECONDS, CONNECT_MISSED,
+    CONNECT_RINGING, DIALING, DONE, INTERESTED, IST, NO_ANSWER, ON_CALLBACK, ON_CONNECT, QUEUED, RUNNING, STOPPED, STUCK_AFTER, STUCK_AFTER_CONNECT,
+    get_bulk_calls_config, is_blocked, phone_forms, within_calling_hours,
 )
+
+from app.services.voice_campaign_results import classify, put_in_callback_list
 
 logger = logging.getLogger(__name__)
 
@@ -70,18 +73,45 @@ def _count(query) -> int:
 
 
 def _in_flight(db) -> int:
-    """Calls on the line right now, all clients together."""
-    return _count(db.table(CALLS).select("id", count="exact").eq("status", DIALING))
+    """Piopiy lines in use right now, all clients together. A call joined to a telecaller uses a second
+    line (the telecaller's mobile is its own call). Example: 3 dialing, one joined -> 4 lines."""
+    dialing = _count(db.table(CALLS).select("id", count="exact").eq("status", DIALING))
+    joined = _count(db.table(CALLS).select("id", count="exact").eq("status", DIALING)
+                    .in_("connect_status", list(CONNECT_LIVE)))
+    return dialing + joined
 
 
 def _sweep_stuck(db, now: datetime) -> None:
-    """A call 'dialing' for over STUCK_AFTER never sent its report: close it as unanswered."""
+    """A call 'dialing' for over STUCK_AFTER never sent its report: close it. Nobody pressed 1 -> unanswered.
+    One joined to a telecaller may legitimately talk for 15 minutes, so it waits STUCK_AFTER_CONNECT
+    (Ravi, 10 min in: kept)."""
     cutoff = (now - STUCK_AFTER).isoformat()
-    stuck = db.table(CALLS).select("id, tenant_id").eq("status", DIALING).lt("dialed_at", cutoff).execute().data or []
-    for row in stuck:  # status filter: a report landing at the same instant wins
-        db.table(CALLS).update(
-            {"status": CALL_DONE, "result": NO_ANSWER, "hangup_reason": "no_report", "ended_at": now.isoformat()}
-        ).eq("id", row["id"]).eq("tenant_id", row["tenant_id"]).eq("status", DIALING).execute()
+    stuck = (db.table(CALLS).select("id, tenant_id, campaign_id, lead_id, phone, name, digits, connect_status, dialed_at")
+             .eq("status", DIALING).lt("dialed_at", cutoff).execute().data or [])
+    for row in stuck:
+        connect = row.get("connect_status")
+        if connect in CONNECT_LIVE and not _older_than(row.get("dialed_at"), now, STUCK_AFTER_CONNECT):
+            continue
+        # A saved press of 1 proves the person answered and wants a call. Losing the report must not lose
+        # them: Ravi pressed 1, Lakshmi did not pick up, the report never came -> still interested, and
+        # still in the call-back list (unless they did talk).
+        pressed_1 = classify("answered", row.get("digits")) == INTERESTED
+        update = {"status": CALL_DONE, "result": INTERESTED if pressed_1 else NO_ANSWER,
+                  "hangup_reason": "no_report", "ended_at": now.isoformat()}
+        if connect == CONNECT_RINGING:
+            update["connect_status"] = CONNECT_MISSED  # nobody told us they talked
+        closed = (db.table(CALLS).update(update).eq("id", row["id"]).eq("tenant_id", row["tenant_id"])
+                  .eq("status", DIALING).execute().data)  # status filter: a report landing at the same instant wins
+        if closed and pressed_1 and connect != CONNECT_ANSWERED:
+            put_in_callback_list(db, row)
+
+
+def _older_than(stamp: str | None, now: datetime, age) -> bool:
+    """True when `stamp` (an ISO time from the database) is more than `age` before `now`."""
+    try:
+        return datetime.fromisoformat(stamp) < now - age
+    except (TypeError, ValueError):
+        return True  # unreadable time: treat it as old rather than hold a line forever
 
 
 def _month_start_utc(now: datetime) -> str:
@@ -186,10 +216,13 @@ async def _dial(db, campaign: dict, row: dict, stamp: str) -> int:
         return 0
 
     last4 = row["phone"][-4:]
+    # A 'connect' campaign keeps the call up for the telecaller's talk: allow 15 minutes, not 3.
+    # A missing key (old rows) means callback, which keeps the default.
+    extra = {"max_seconds": CONNECT_MAX_CALL_SECONDS} if campaign.get("on_interested", ON_CALLBACK) == ON_CONNECT else {}
     try:
         request_id = await piopiy_client.start_call(
             caller_id=campaign["caller_id"], to_number=row["phone"],
-            audio_url=campaign["audio_url"], call_row_id=row["id"])
+            audio_url=campaign["audio_url"], call_row_id=row["id"], **extra)
     except piopiy_client.PiopiyError as err:
         logger.warning("Piopiy did not take the call to ...%s: %s %s", last4, err.status, err.detail)
         if err.detail in _NOT_SENT or err.status in _NOT_SENT_STATUS:

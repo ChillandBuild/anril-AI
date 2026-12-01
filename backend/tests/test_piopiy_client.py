@@ -145,3 +145,31 @@ def test_a_short_webhook_secret_counts_as_not_configured(monkeypatch):
     with pytest.raises(piopiy_client.PiopiyError) as err:
         asyncio.run(piopiy_client.start_call(**ARGS))
     assert err.value.detail == "not_configured"
+
+
+# ---- live connect (migration 360) ----
+def test_connect_step_is_the_shape_that_rang_the_second_phone():
+    # The exact step a real call accepted on 1 Dec 2026 (second phone rang about 1.5 s later).
+    step = piopiy_client.build_connect_step(caller_id="917948568665", to_number="919840011223", call_row_id=ROW)
+    assert step == {
+        "action": "connect",
+        "params": {"caller_id": "917948568665", "strategy": "sequential",
+                   "options": {"ring_timeout_sec": 20},
+                   "metadata": {"vc_row": ROW, "vc_leg": "b"}},   # comes back as the telecaller report's `variables`
+        "endpoints": [{"type": "pstn", "number": "919840011223"}],
+    }
+
+
+def test_a_plain_campaign_call_is_capped_at_three_minutes_and_a_connect_one_at_fifteen(monkeypatch):
+    assert piopiy_client.build_call_body(**ARGS)["options"]["max_duration_sec"] == 180
+    sent = _answer(monkeypatch, 200, {"request": "2286a39f", "message": "call_queued"})
+    asyncio.run(piopiy_client.start_call(**ARGS, max_seconds=900))
+    assert sent["body"]["options"]["max_duration_sec"] == 900     # room for the talk with the telecaller
+
+
+@pytest.mark.parametrize("seconds", [0, 60, 901, 86400])
+def test_a_call_length_outside_3_to_15_minutes_refuses_before_any_request(seconds):
+    # One shared account pays per minute: nothing may ask Piopiy for an hours-long call.
+    with pytest.raises(piopiy_client.PiopiyError) as err:
+        asyncio.run(piopiy_client.start_call(**ARGS, max_seconds=seconds))
+    assert err.value.detail == "bad_input"

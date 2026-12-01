@@ -19,6 +19,7 @@ import re
 import uuid
 import wave
 from datetime import datetime, timezone
+from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
@@ -27,9 +28,10 @@ from app.config import settings
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import require_permission
 from app.services import reach_audience
+from app.services.voice_campaign_connect import count_ready_telecallers
 from app.services.voice_campaign_common import (
-    AUDIO_BUCKET, CALLS, CAMPAIGNS, CANCELLED, DIALING, DONE, DRAFT, INTERESTED, NO_ANSWER, NOT_INTERESTED,
-    QUEUED, RUNNING, STOPPED, estimate_minutes, get_bulk_calls_config, is_blocked, normalize_phone, phone_forms,
+    AUDIO_BUCKET, CALLS, CAMPAIGNS, CANCELLED, CONNECT_ANSWERED, CONNECT_MISSED, CONNECT_NONE_FREE, DIALING, DONE,
+    DRAFT, INTERESTED, NO_ANSWER, NOT_INTERESTED, ON_CALLBACK, ON_CONNECT, QUEUED, RUNNING, STOPPED, estimate_minutes, get_bulk_calls_config, is_blocked, normalize_phone, phone_forms,
 )
 
 logger = logging.getLogger(__name__)
@@ -68,6 +70,7 @@ class CampaignIn(AudienceIn):
     name: str = Field(min_length=1, max_length=120)
     audio_url: str = Field(max_length=1000)
     audio_seconds: int | None = Field(default=None, ge=1, le=600)
+    on_interested: Literal["callback", "connect"] = ON_CALLBACK  # what a press of 1 does
 
 
 def _now() -> str:
@@ -228,8 +231,13 @@ def _store_audio(db, path: str, content: bytes, content_type: str) -> str:
 @router.get("/config")
 def get_config(ctx: dict = Depends(require_view)):
     config = get_bulk_calls_config(ctx["tenant_id"])
+    try:
+        telecallers = count_ready_telecallers(get_supabase(), ctx["tenant_id"])
+    except Exception:  # the tab must still load; the screen just shows no telecaller hint
+        logger.warning("bulk calls: counting ready telecallers failed for tenant %s", ctx["tenant_id"], exc_info=True)
+        telecallers = {"with_mobile": 0, "free_now": 0, "free_names": []}
     return {"enabled": config.enabled, "caller_id": config.caller_id if config.enabled else None,
-            "at_a_time": settings.piopiy_max_concurrent, "calling_hours": "9 am to 9 pm"}
+            "at_a_time": settings.piopiy_max_concurrent, "calling_hours": "9 am to 9 pm", "telecallers": telecallers}
 
 
 @router.get("/groups")
@@ -283,14 +291,22 @@ def _insert_calls(db, tenant_id: str, campaign_id: str, people: list[dict]) -> N
         db.table(CALLS).insert(rows[i:i + INSERT_CHUNK]).execute()
 
 
+def _require_telecaller_for_connect(db, tenant_id: str, on_interested: str) -> None:
+    """Live connect needs someone to ring. Example: AstroTamil picks "connect" but no telecaller has a mobile
+    saved (Lakshmi has none) -> 400 now, instead of every pressed 1 silently falling back to the call-back list."""
+    if on_interested == ON_CONNECT and not count_ready_telecallers(db, tenant_id).get("with_mobile"):
+        raise _bad("Add a mobile number for at least one telecaller to use live connect.")
+
+
 def _create_draft(db, ctx: dict, name: str, audio_url: str, audio_seconds: int | None,
-                  audience: _Audience, caller_id: str) -> dict:
+                  audience: _Audience, caller_id: str, on_interested: str = ON_CALLBACK) -> dict:
     """One 'draft' campaign plus one 'queued' call row per person. Zero people = 400."""
     if not audience.people:
         raise _bad("Nobody is left to call. Everyone was skipped (do-not-call or not a real phone number).")
     tenant_id = ctx["tenant_id"]
     row = {"tenant_id": tenant_id, "name": name, "audio_url": audio_url, "audio_seconds": audio_seconds,
-           "caller_id": caller_id, "status": DRAFT, "total_count": len(audience.people)}
+           "caller_id": caller_id, "status": DRAFT, "total_count": len(audience.people),
+           "on_interested": on_interested}
     if ctx.get("user_id"):
         row["created_by"] = ctx["user_id"]
     campaign_id = db.table(CAMPAIGNS).insert(row).execute().data[0]["id"]
@@ -315,13 +331,16 @@ def create_campaign(body: CampaignIn, ctx: dict = Depends(require_manage)):
     db = get_supabase()
     _check_audio_url(db, tenant_id, body.audio_url)
     audience = _build_audience(db, ctx, body)
-    return _create_draft(db, ctx, name, body.audio_url, body.audio_seconds, audience, config.caller_id)
+    _require_telecaller_for_connect(db, tenant_id, body.on_interested)
+    return _create_draft(db, ctx, name, body.audio_url, body.audio_seconds, audience, config.caller_id,
+                         body.on_interested)
 
 
 # ── one campaign: read, start, stop, call again ───────────────────────────────
 
-_SUMMARY_COLUMNS = "id,name,status,stop_reason,total_count,audio_seconds,caller_id,created_at,started_at,finished_at"
-_COUNT_KEYS = (QUEUED, DIALING, INTERESTED, NOT_INTERESTED, NO_ANSWER, CANCELLED)
+_SUMMARY_COLUMNS = ("id,name,status,stop_reason,total_count,audio_seconds,caller_id,created_at,started_at,finished_at,"
+                    "on_interested")
+_COUNT_KEYS = (QUEUED, DIALING, INTERESTED, NOT_INTERESTED, NO_ANSWER, CANCELLED, "talked_live", "connect_missed")
 
 
 def _get_campaign(db, tenant_id: str, campaign_id: str, columns: str = _SUMMARY_COLUMNS) -> dict:
@@ -333,7 +352,8 @@ def _get_campaign(db, tenant_id: str, campaign_id: str, columns: str = _SUMMARY_
 
 
 def _counts(db, tenant_id: str, campaign_ids: list[str]) -> dict[str, dict[str, int]]:
-    """campaign id -> {queued, dialing, interested, not_interested, no_answer, cancelled}."""
+    """campaign id -> {queued, dialing, interested, not_interested, no_answer, cancelled, talked_live, connect_missed}.
+    Example: AstroTamil's "New year offer": 9 pressed 1, 6 talked to Lakshmi (talked_live), 3 got nobody (connect_missed)."""
     out = {cid: dict.fromkeys(_COUNT_KEYS, 0) for cid in campaign_ids}
     if not campaign_ids:
         return out
@@ -348,12 +368,29 @@ def _counts(db, tenant_id: str, campaign_ids: list[str]) -> dict[str, dict[str, 
             bucket[r["status"]] += people
         if r.get("result") in RESULTS:
             bucket[r["result"]] += people
+    # Live-connect outcomes (migration 360): one extra answer per request. A failure must not break the page.
+    try:
+        connect = db.rpc("voice_campaign_connect_counts",
+                         {"p_tenant_id": tenant_id, "p_campaign_ids": campaign_ids}).execute().data
+    except Exception:
+        logger.warning("bulk calls: live-connect counts failed for tenant %s, showing zeros", tenant_id, exc_info=True)
+        connect = []
+    for r in connect or []:
+        bucket = out.get(r.get("campaign_id"))
+        if bucket is None:
+            continue
+        people = int(r.get("people") or 0)
+        if r.get("connect_status") == CONNECT_ANSWERED:
+            bucket["talked_live"] += people
+        elif r.get("connect_status") in (CONNECT_MISSED, CONNECT_NONE_FREE):
+            bucket["connect_missed"] += people
     return out
 
 
 def _summary(row: dict, counts: dict[str, int]) -> dict:
     keys = _SUMMARY_COLUMNS.split(",")
-    return {**{k: row.get(k) for k in keys}, "counts": counts}
+    return {**{k: row.get(k) for k in keys}, "on_interested": row.get("on_interested") or ON_CALLBACK,
+            "counts": counts}
 
 
 async def _kick_dispatcher() -> None:
@@ -409,6 +446,15 @@ def list_campaigns(ctx: dict = Depends(require_view)):
     return {"campaigns": [_summary(r, counts[r["id"]]) for r in rows]}
 
 
+def _telecaller_names(db, tenant_id: str, ids: set[str]) -> dict[str, str]:
+    """telecaller id -> name for one page of calls, in ONE query (none at all when nobody was connected).
+    Example: the page has 3 people Lakshmi talked to -> {"<Lakshmi's id>": "Lakshmi"}."""
+    if not ids:
+        return {}
+    found = db.table("callers").select("id,name").eq("tenant_id", tenant_id).in_("id", list(ids)).execute().data or []
+    return {r["id"]: r.get("name") for r in found}
+
+
 @router.get("/{campaign_id}")
 def get_campaign(campaign_id: str, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
                  result: str | None = None, ctx: dict = Depends(require_view)):
@@ -417,12 +463,15 @@ def get_campaign(campaign_id: str, limit: int = Query(50, ge=1, le=200), offset:
         raise _bad("result must be one of: interested, not_interested, no_answer.")
     db = get_supabase()
     row = _get_campaign(db, tenant_id, campaign_id)
-    query = (db.table(CALLS).select("id,name,phone,status,result,ended_at", count="exact")
+    query = (db.table(CALLS).select("id,name,phone,status,result,ended_at,connect_status,connect_caller_id", count="exact")
              .eq("campaign_id", row["id"]).eq("tenant_id", tenant_id))
     if result:
         query = query.eq("result", result)
     page = query.order("created_at").order("id").range(offset, offset + limit - 1).execute()
-    calls = [{k: c.get(k) for k in ("id", "name", "phone", "status", "result", "ended_at")} for c in page.data or []]
+    rows = page.data or []
+    names = _telecaller_names(db, tenant_id, {c["connect_caller_id"] for c in rows if c.get("connect_caller_id")})
+    calls = [{**{k: c.get(k) for k in ("id", "name", "phone", "status", "result", "ended_at", "connect_status")},
+              "connect_caller_name": names.get(c.get("connect_caller_id"))} for c in rows]
     counts = _counts(db, tenant_id, [row["id"]])[row["id"]]
     total = page.count if page.count is not None else len(calls)
     return {"campaign": _summary(row, counts), "calls": calls, "total_calls": total}
@@ -432,7 +481,7 @@ def get_campaign(campaign_id: str, limit: int = Query(50, ge=1, le=200), offset:
 def call_no_answers_again(campaign_id: str, ctx: dict = Depends(require_manage)):
     tenant_id = ctx["tenant_id"]
     db = get_supabase()
-    old = _get_campaign(db, tenant_id, campaign_id, columns="id,name,status,audio_url,audio_seconds")
+    old = _get_campaign(db, tenant_id, campaign_id, columns="id,name,status,audio_url,audio_seconds,on_interested")
     if old["status"] not in (DONE, STOPPED):
         raise _bad("You can call the people who did not answer once the campaign has finished or been stopped.", 409)
     config = _require_enabled(tenant_id)
@@ -441,5 +490,11 @@ def call_no_answers_again(campaign_id: str, ctx: dict = Depends(require_manage))
     if not rows:
         raise _bad("Nobody missed this call, so there is no one to call again.")
     audience = _filter_people(db, tenant_id, rows)
+    on_interested = old.get("on_interested") or ON_CALLBACK
+    # The choice is not shown on this path, so never refuse here. Every telecaller mobile was removed
+    # since the first campaign: same as "nobody is free", people who press 1 get a call-back.
+    if on_interested == ON_CONNECT and not count_ready_telecallers(db, tenant_id).get("with_mobile"):
+        on_interested = ON_CALLBACK
     name = f"{old['name'][:112]} (again)"
-    return _create_draft(db, ctx, name, old["audio_url"], old.get("audio_seconds"), audience, config.caller_id)
+    return _create_draft(db, ctx, name, old["audio_url"], old.get("audio_seconds"), audience, config.caller_id,
+                         on_interested)

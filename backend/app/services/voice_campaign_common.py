@@ -1,11 +1,13 @@
 """Bulk Calls (Call IQ > Bulk Calls): the names every part of the feature shares.
 
 Tables (migration 357, live name 355_voice_campaigns): voice_campaigns, voice_campaign_calls.
+Live connect (migration 360): a press of 1 can ring a free telecaller's mobile and join the two.
 
 Who owns what:
   piopiy_client.py             ask Piopiy to place one call
   voice_campaign_dispatcher.py decide which queued call goes next (4 at a time, account-wide)
   voice_campaign_results.py    turn Piopiy's key-press + call-report messages into a result
+  voice_campaign_connect.py    live connect: which telecaller is free to be rung
   routes/voice_campaigns.py    what the client's screen calls
   routes/voice_campaign_hooks.py  what Piopiy calls
 
@@ -38,6 +40,18 @@ QUEUED, DIALING, CALL_DONE, CANCELLED = "queued", "dialing", "done", "cancelled"
 # voice_campaign_calls.result
 INTERESTED, NOT_INTERESTED, NO_ANSWER = "interested", "not_interested", "no_answer"
 
+# Live connect (migration 360). voice_campaigns.on_interested: what a press of 1 does.
+#   callback = the person lands in the telecaller call-back list (the only behaviour before 360)
+#   connect  = the call stays up and a free telecaller's mobile rings; nobody free or nobody picks up -> callback
+ON_CALLBACK, ON_CONNECT = "callback", "connect"
+# voice_campaign_calls.connect_status: empty until a 1 is pressed on a 'connect' campaign.
+# Example (AstroTamil, "New year offer"): Ravi presses 1 -> 'ringing' (Lakshmi's mobile rings) ->
+# 'answered' (they talked) or 'missed' (20 s, nobody picked up). 'none_free' = no telecaller could be rung.
+CONNECT_RINGING, CONNECT_ANSWERED, CONNECT_MISSED, CONNECT_NONE_FREE = "ringing", "answered", "missed", "none_free"
+CONNECT_LIVE = (CONNECT_RINGING, CONNECT_ANSWERED)  # the telecaller's line is in use: a second Piopiy call
+CONNECT_RING_SECONDS = 20          # how long the telecaller's mobile rings (measured 1 Dec 2026: obeyed exactly)
+CONNECT_MAX_CALL_SECONDS = 900     # whole call on a 'connect' campaign: recording + up to ~14 min of talk
+
 IST = timezone(timedelta(hours=5, minutes=30))
 CALLING_HOURS_START = time(9, 0)   # first call may start at 9:00 am IST
 CALLING_HOURS_END = time(21, 0)    # no call starts at or after 9:00 pm IST
@@ -45,6 +59,8 @@ SECONDS_PER_CALL_ESTIMATE = 45     # for the "about 22 min" line on the confirm 
 # A call may ring 30 s and then run 180 s (piopiy_client.RING_SECONDS + MAX_CALL_SECONDS). Sweeping sooner
 # would free the line of a call that is still live and let a 5th one start.
 STUCK_AFTER = timedelta(minutes=5)  # a call 'dialing' longer than this never sent its report
+# A call joined to a telecaller may legitimately run CONNECT_MAX_CALL_SECONDS (15 min): give it 20.
+STUCK_AFTER_CONNECT = timedelta(minutes=20)
 DEFAULT_MONTHLY_ANSWERED_CAP = 2000
 
 PHONE_RE = re.compile(r"^[1-9][0-9]{6,15}$")        # any full number: used for the caller id (can be a landline)
