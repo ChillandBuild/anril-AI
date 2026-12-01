@@ -3,6 +3,7 @@
 ## Core Commands
 - **Backend Dev**: `make dev-backend` (safe mode: scheduler paused, outbound dry-run). No `make` on the Windows machine: run `bash scripts/dev-backend.sh` (same thing). Never plain `uvicorn` on a laptop — it shares the live DB, so the scheduler would message real leads.
 - **Backend Test**: `cd backend && python -m pytest` — never bare `pytest` (dies at collection). On Windows: `PYTHONUTF8=1 python -m pytest`. Why: [stack-and-rules.md § Running the Backend Tests](.agents/context/stack-and-rules.md).
+- **Frontend Checks**: `cd frontend && npm run typecheck && npm run lint` — both; CI runs `next lint`, which catches what tsc passes.
 - **Production Run (Render)**: `uvicorn app.main:app --host 0.0.0.0 --port $PORT` (executed from `backend/` directory)
 
 ---
