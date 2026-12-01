@@ -32,6 +32,7 @@ from datetime import datetime, timezone
 
 from app.db.supabase import get_supabase
 from app.services.assignment import _assign_to, maybe_assign_lead
+from app.services.call_wrapup import CLOSED_LEAD_STATUSES
 from app.services.piopiy_client import build_connect_step
 from app.services.segmentation import new_lead_score_and_segment
 from app.services.voice_campaign_common import (
@@ -285,11 +286,17 @@ def put_in_callback_list(db, row: dict) -> None:
         }).execute()
 
         lead = (
-            db.table("leads").select("assigned_to, segment")
+            db.table("leads").select("assigned_to, segment, call_status, converted_at")
             .eq("id", lead_id).eq("tenant_id", tenant_id).maybe_single().execute()
         )
-        if lead and lead.data and not lead.data.get("assigned_to"):
-            maybe_assign_lead(lead_id, tenant_id, lead.data.get("segment"), None, reason="bulk_call_interested")
+        found = (lead.data if lead else None) or {}
+        if found and not found.get("assigned_to"):
+            maybe_assign_lead(lead_id, tenant_id, found.get("segment"), None, reason="bulk_call_interested")
+        # A call-back now really exists, so the lead says so. The same rule as a telecaller's own
+        # "call back later" (routes/follow_ups.py): a closed or converted customer keeps their status.
+        # Last on purpose: the label is the least important write here, so it must not block the others.
+        if found and found.get("call_status") not in CLOSED_LEAD_STATUSES and not found.get("converted_at"):
+            db.table("leads").update({"call_status": "callback"}).eq("id", lead_id).eq("tenant_id", tenant_id).execute()
     except Exception as exc:  # the result must survive a failed hand-off
         logger.warning("bulk call %s: could not create the call-back for tenant %s: %s", row["id"], tenant_id, exc)
 
@@ -304,8 +311,10 @@ def _find_or_create_lead(db, row: dict) -> str | None:
         lead_id = match.data[0]["id"]
     else:
         score, segment = new_lead_score_and_segment(tenant_id)
+        # "new", not "callback": at this moment nobody knows whether they will talk to a telecaller.
+        # put_in_callback_list sets "callback" if and when a call-back is really made.
         new = {"phone": f"+{phone}", "source": "manual", "score": score, "segment": segment,
-               "tenant_id": tenant_id, "call_status": "callback"}
+               "tenant_id": tenant_id, "call_status": "new"}
         if row.get("name"):
             new["name"] = row["name"]
         created = db.table("leads").insert(new).execute()

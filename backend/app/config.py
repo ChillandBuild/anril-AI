@@ -1,6 +1,6 @@
 import logging
 
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings
 
 logger = logging.getLogger(__name__)
@@ -88,6 +88,16 @@ class Settings(BaseSettings):
     trusted_proxy_cidrs: str | None = None
 
     model_config = {"env_file": ".env", "case_sensitive": False, "extra": "ignore"}
+
+    @field_validator("piopiy_token", "piopiy_app_id", "piopiy_webhook_secret", "public_base_url", mode="before")
+    @classmethod
+    def _trim_pasted_setting(cls, value):
+        # A value pasted into Render can carry a space or a line break at an end. In the token that
+        # makes a header that cannot be sent; in the secret it makes hook addresses that never match;
+        # in PUBLIC_BASE_URL it lands in the middle of every address we hand out (the key-press address
+        # sent with each bulk call, pay links, webhook addresses shown in settings).
+        # (1 Dec 2026: a line break after PIOPIY_TOKEN failed the first trial call.) Only spaces = not set.
+        return (value.strip() or None) if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def _check_outbound_mode(self) -> "Settings":

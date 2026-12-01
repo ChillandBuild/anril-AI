@@ -109,6 +109,24 @@ def test_never_reaching_piopiy_is_told_apart_from_no_reply(monkeypatch):
     assert err.value.status == 0 and err.value.detail == "network"
 
 
+@pytest.mark.parametrize("error", [
+    httpx.LocalProtocolError("Illegal header value b'Bearer tok-123\\n'"),  # the 1 Dec 2026 trial: a line break in the token
+    httpx.UnsupportedProtocol("Request URL has an unsupported protocol"),
+    httpx.InvalidURL("Invalid non-printable ASCII character in URL"),
+])
+def test_a_request_that_could_not_even_be_built_counts_as_never_sent(monkeypatch, error):
+    """Regression: these were filed under 'network' (sent, maybe placed), so the person was closed as
+    'no answer' and never tried again although nothing left the server. They are a broken setting:
+    the same label as a missing one, which hands the person back and stops the pass."""
+    async def cannot_send(self, request, **_kwargs):
+        raise error
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", cannot_send)
+    with pytest.raises(piopiy_client.PiopiyError) as err:
+        asyncio.run(piopiy_client.start_call(**ARGS))
+    assert err.value.status == 0 and err.value.detail == "not_configured"
+
+
 @pytest.mark.parametrize("missing", ["piopiy_token", "piopiy_app_id", "piopiy_webhook_secret", "public_base_url"])
 def test_missing_setting_refuses_before_any_request(monkeypatch, missing):
     monkeypatch.setattr(settings, missing, None)

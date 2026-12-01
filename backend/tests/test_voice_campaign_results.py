@@ -288,6 +288,50 @@ def test_a_lead_stored_with_a_plus_sign_is_reused_not_duplicated(db):
     assert db.tables["follow_up_jobs"][0]["lead_id"] == LEAD
 
 
+# ---- the lead's "callback" label matches reality ----
+
+def _lead(db):
+    return [l for l in db.tables["leads"] if l["tenant_id"] == TENANT][0]
+
+
+def test_a_brand_new_lead_who_gets_a_call_back_is_labelled_callback(db):
+    _call(db)["lead_id"] = None
+    db.tables["leads"].clear()
+    results.record_keypress(ROW, KEYPRESS)
+    results.record_report(ROW, REPORT_ANSWERED)
+    assert len(db.tables["follow_up_jobs"]) == 1 and _lead(db)["call_status"] == "callback"
+
+
+def test_a_lead_already_in_the_crm_who_gets_a_call_back_is_labelled_callback(db):
+    """The same thing a telecaller's own "call back later" button does (routes/follow_ups.py)."""
+    _lead(db)["call_status"] = "new"
+    results.record_keypress(ROW, KEYPRESS)
+    results.record_report(ROW, REPORT_ANSWERED)
+    assert len(db.tables["follow_up_jobs"]) == 1 and _lead(db)["call_status"] == "callback"
+
+
+@pytest.mark.parametrize("closed", [
+    {"call_status": "converted"}, {"call_status": "dnc"}, {"call_status": "unreachable"},
+    {"call_status": "disqualified"}, {"call_status": "wrong_number"},
+    {"call_status": "new", "converted_at": "2026-11-20T10:00:00+00:00"},
+])
+def test_a_closed_or_converted_customer_keeps_their_label_when_a_call_back_is_made(db, closed):
+    _lead(db).update(closed)
+    results.record_keypress(ROW, KEYPRESS)
+    results.record_report(ROW, REPORT_ANSWERED)
+    assert len(db.tables["follow_up_jobs"]) == 1          # the telecaller still gets the call-back
+    assert _lead(db)["call_status"] == closed["call_status"]
+
+
+def test_an_interested_lead_with_a_call_back_already_waiting_keeps_their_label(db):
+    _lead(db)["call_status"] = "new"
+    db.tables["follow_up_jobs"].append(
+        {"id": "job-1", "tenant_id": TENANT, "lead_id": LEAD, "cadence": "callback", "status": "pending"})
+    results.record_keypress(ROW, KEYPRESS)
+    results.record_report(ROW, REPORT_ANSWERED)
+    assert len(db.tables["follow_up_jobs"]) == 1 and _lead(db)["call_status"] == "new"
+
+
 # ---- the two addresses Piopiy calls ----
 
 @pytest.fixture
@@ -642,6 +686,27 @@ def test_talked_telecaller_report_then_lead_report_and_no_call_back(connect_db):
     assert (call["status"], call["result"], call["connect_status"]) == (CALL_DONE, INTERESTED, "answered")
     assert (call["billed_seconds"], call["cost_inr"]) == (31, 0.39)    # the lead's side only
     assert _jobs(connect_db) == []                                     # they already talked
+
+
+def test_a_brand_new_lead_who_talked_to_a_telecaller_is_not_labelled_callback(connect_db):
+    """Regression (trial calls, 1 Dec 2026): the lead was created as "callback" the moment 1 was pressed,
+    talked to the telecaller, got no call-back job, and still said "callback"."""
+    _call(connect_db)["lead_id"] = None
+    connect_db.tables["leads"].clear()
+    _ringing(connect_db)
+    assert results.record_connect_report(ROW, REPORT_LEG_B_ANSWERED) is True
+    assert results.record_report(ROW, REPORT_LEG_A_BRIDGED) is True
+    assert _jobs(connect_db) == [] and _lead(connect_db)["call_status"] == "new"
+
+
+def test_a_brand_new_lead_whose_telecaller_did_not_pick_up_is_labelled_callback(connect_db):
+    _call(connect_db)["lead_id"] = None
+    connect_db.tables["leads"].clear()
+    _ringing(connect_db)
+    assert _lead(connect_db)["call_status"] == "new"                   # nothing is known yet while it rings
+    assert results.record_connect_report(ROW, REPORT_LEG_B_MISSED) is True
+    assert results.record_report(ROW, REPORT_LEG_A_NOT_BRIDGED) is True
+    assert len(_jobs(connect_db)) == 1 and _lead(connect_db)["call_status"] == "callback"
 
 
 def test_missed_telecaller_report_then_lead_report_makes_one_call_back(connect_db):

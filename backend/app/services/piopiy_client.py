@@ -115,6 +115,14 @@ async def start_call(*, caller_id: str, to_number: str, audio_url: str, call_row
         # We never reached Piopiy, so no call was placed: the caller may safely try this person again.
         logger.warning("piopiy: unreachable for call row %s (%s)", call_row_id, type(exc).__name__)
         raise PiopiyError(0, "unreachable") from None
+    except (httpx.LocalProtocolError, httpx.UnsupportedProtocol, httpx.InvalidURL) as exc:
+        # The request could not even be built, so nothing left this server and no call was placed. It is
+        # a broken setting (1 Dec 2026: a line break in the token made an Authorization header that cannot
+        # be sent), so it gets the label of a missing one: the person goes back in the queue and the pass
+        # stops. Must sit above httpx.HTTPError: the first two are kinds of it and would be read as "sent".
+        logger.warning("piopiy: request could not be built for call row %s (%s), check the Piopiy settings",
+                       call_row_id, type(exc).__name__)
+        raise PiopiyError(0, "not_configured") from None
     except httpx.HTTPError as exc:
         # Sent, but no reply came back: Piopiy may or may not have placed the call.
         logger.warning("piopiy: no answer for call row %s (%s)", call_row_id, type(exc).__name__)
