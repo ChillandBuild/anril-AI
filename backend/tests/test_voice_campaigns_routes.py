@@ -232,6 +232,8 @@ def env(monkeypatch):
         return dict(state.telecallers)
 
     monkeypatch.setattr(vc, "count_ready_telecallers", fake_ready)
+    monkeypatch.setattr(vc, "_has_gemini_key", lambda _tenant: False)   # never a real settings read in tests
+    monkeypatch.setattr(vc.settings, "piopiy_ai_second_agent_id", None)
 
     async def fake_dispatch(now=None):
         state.dispatched.append(now)
@@ -266,7 +268,8 @@ def test_config_shape(env):
     assert body == {"enabled": True, "caller_id": "917948568665", "at_a_time": 4, "calling_hours": "9 am to 9 pm",
                     "telecallers": {"with_mobile": 3, "free_now": 2, "free_names": ["Lakshmi", "Priya"]},
                     "usage": {"answered_this_month": 0, "monthly_cap": 2000, "rupees_this_month": 0.0, "in_flight": 0},
-                    "paused": False, "paused_reason": None}
+                    "paused": False, "paused_reason": None,
+                    "ai": {"enabled": False, "has_gemini_key": False, "second_agent": False, "usage": None}}
     env.config = BulkCallsConfig(False, None, 2000)
     assert env.client.get("/vc/config").json()["enabled"] is False
 
@@ -451,10 +454,12 @@ def test_counts_in_list_and_detail(env):
     assert detail["campaign"]["counts"] == want and detail["total_calls"] == 7 and len(detail["calls"]) == 7
     assert set(detail["calls"][0]) == {"id", "name", "phone", "status", "result", "ended_at",
                                        "connect_status", "connect_caller_name",
-                                       "live_status", "digits", "contact_values"}
+                                       "live_status", "digits", "contact_values",
+                                       "call_kind", "ai_reason", "ai_note", "ai_handover"}
     assert set(detail["campaign"]) == {"id", "name", "status", "stop_reason", "total_count", "audio_seconds",
                                        "caller_id", "created_at", "started_at", "finished_at", "on_interested",
-                                       "counts", "scheduled_for", "recording_id", "key_actions", "cost_inr"}
+                                       "counts", "scheduled_for", "recording_id", "key_actions", "cost_inr",
+                                       "mode", "ai_settings"}
 
 
 def test_detail_paging_and_result_filter(env):

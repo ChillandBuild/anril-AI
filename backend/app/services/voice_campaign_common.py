@@ -69,6 +69,36 @@ MAX_CONTACT_VALUES = 5                 # extra columns kept per person from an u
 _VALUE_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,29}$")  # Piopiy's rule for a variable name, capped at 30
 RESERVED_VALUE_KEYS = ("vc_row", "vc_leg")  # our own tags on a call: a file column may not replace them
 
+# Migration 362: the AI agent. voice_campaigns.mode: how a call starts. on_interested 'ai': press 1 hands the
+# person to the AI. Example: "Pongal offer" (mode ai) talks from the first second; "New year offer" (mode
+# recording, on_interested ai) plays the recording and a press of 1 joins Ravi to the AI.
+MODE_RECORDING, MODE_AI = "recording", "ai"
+ON_AI = "ai"
+KEY_AI = "ai"                          # what key 1 means on a campaign whose on_interested is 'ai'
+AI_CALLS = "voice_ai_calls"            # one row per AI conversation: the meter and the transcript
+# voice_campaigns.ai_settings.handover / on_ai_down (the client picks per campaign)
+HANDOVER_WARM, HANDOVER_BLIND = "warm", "blind"
+AI_DOWN_PAUSE, AI_DOWN_RECORDING, AI_DOWN_TELECALLER, AI_DOWN_SECOND = "pause", "recording", "telecaller", "second_agent"
+AI_DOWN_CHOICES = (AI_DOWN_PAUSE, AI_DOWN_RECORDING, AI_DOWN_TELECALLER, AI_DOWN_SECOND)
+AI_MAX_SECONDS_DEFAULT, AI_MAX_SECONDS_MIN, AI_MAX_SECONDS_MAX = 300, 60, 900
+DEFAULT_AI_MONTHLY_MINUTES_CAP = 500
+# voice_campaign_calls.call_kind: what was really placed (an AI-down fallback can differ from the mode)
+KIND_RECORDING, KIND_AI, KIND_TELECALLER = "recording", "ai", "telecaller"
+# The client's Call AI page (app_settings, JSON), separate from the WhatsApp setup so a calls-only client
+# can use it. Example: {"about": "AstroTamil: horoscope reports...", "products": "Marriage match Rs 499",
+# "questions": "Q: Is it in Tamil? A: Yes", "tone": "warm, respectful, Tanglish", "never": "never promise
+# results", "voice": "Kore", "transcript": "full"}
+CALL_AI_PROFILE_KEY = "call_ai_profile"
+TRANSCRIPT_FULL, TRANSCRIPT_SUMMARY, TRANSCRIPT_NONE = "full", "summary", "none"
+TRANSCRIPT_CHOICES = (TRANSCRIPT_FULL, TRANSCRIPT_SUMMARY, TRANSCRIPT_NONE)
+CALL_AI_TEXT_FIELDS = {"about": 1500, "products": 3000, "questions": 4000, "tone": 600, "never": 800}
+DEFAULT_AI_VOICE = "Kore"
+# Every prebuilt voice Gemini's live audio models offer (Prem: "any voice the provider offers").
+AI_VOICES = ("Zephyr", "Puck", "Charon", "Kore", "Fenrir", "Leda", "Orus", "Aoede", "Callirrhoe", "Autonoe",
+             "Enceladus", "Iapetus", "Umbriel", "Algieba", "Despina", "Erinome", "Algenib", "Rasalgethi",
+             "Laomedeia", "Achernar", "Alnilam", "Schedar", "Gacrux", "Pulcherrima", "Achird", "Zubenelgenubi",
+             "Vindemiatrix", "Sadachbia", "Sadaltager", "Sulafat")
+
 IST = timezone(timedelta(hours=5, minutes=30))
 CALLING_HOURS_START = time(9, 0)   # first call may start at 9:00 am IST
 CALLING_HOURS_END = time(21, 0)    # no call starts at or after 9:00 pm IST
@@ -89,6 +119,8 @@ class BulkCallsConfig:
     enabled: bool
     caller_id: str | None
     monthly_answered_cap: int
+    ai_enabled: bool = False                       # operator-only (migration 362); never on while Bulk Calls is off
+    ai_monthly_minutes_cap: int = DEFAULT_AI_MONTHLY_MINUTES_CAP
 
 
 def get_bulk_calls_config(tenant_id: str, strict: bool = False) -> BulkCallsConfig:
@@ -105,15 +137,26 @@ def get_bulk_calls_config(tenant_id: str, strict: bool = False) -> BulkCallsConf
         data = {}
     caller_digits = re.sub(r"\D", "", str(data.get("caller_id") or ""))
     caller_id = caller_digits if PHONE_RE.match(caller_digits) else None
-    try:
-        cap = int(data.get("monthly_answered_cap", DEFAULT_MONTHLY_ANSWERED_CAP))
-    except (TypeError, ValueError):
-        cap = DEFAULT_MONTHLY_ANSWERED_CAP
+    cap = _int_or(data.get("monthly_answered_cap"), DEFAULT_MONTHLY_ANSWERED_CAP)
+    ai_cap = _int_or(data.get("ai_monthly_minutes_cap"), DEFAULT_AI_MONTHLY_MINUTES_CAP)
+    enabled = bool(data.get("enabled")) and caller_id is not None
     return BulkCallsConfig(
-        enabled=bool(data.get("enabled")) and caller_id is not None,
+        enabled=enabled,
         caller_id=caller_id,
         monthly_answered_cap=max(cap, 0),
+        ai_enabled=enabled and data.get("ai_enabled") is True,
+        ai_monthly_minutes_cap=max(ai_cap, 0),
     )
+
+
+def _int_or(value, default: int) -> int:
+    """A whole number from a setting, or the default when it is missing or not a number. Example: "600" -> 600."""
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
 
 
 BULK_CALLS_FEATURE = "bulk_calls"
@@ -201,14 +244,37 @@ def clean_key_actions(raw) -> dict | None:
 
 
 def key_action(campaign: dict | None, digits: str | None) -> str | None:
-    """What the pressed key means on this campaign: 'connect', 'callback', 'stop', or None (no meaning).
-    Key 1 follows on_interested, exactly as before migration 361; other keys follow key_actions.
+    """What the pressed key means on this campaign: 'connect', 'callback', 'stop', 'ai', or None (no meaning).
+    Key 1 follows on_interested ('ai' since migration 362); other keys follow key_actions.
     Example (on_interested 'connect', key_actions {"2": "callback", "9": "stop"}):
       "1" -> 'connect'   "2" -> 'callback'   "9" -> 'stop'   "5" -> None   None -> None"""
     digit = (digits or "").strip()
     if digit == "1":
-        return KEY_CONNECT if (campaign or {}).get("on_interested") == ON_CONNECT else KEY_CALLBACK
+        on_interested = (campaign or {}).get("on_interested")
+        return {ON_CONNECT: KEY_CONNECT, ON_AI: KEY_AI}.get(on_interested, KEY_CALLBACK)
     return (clean_key_actions((campaign or {}).get("key_actions")) or {}).get(digit)
+
+
+def clean_call_ai_profile(raw) -> dict:
+    """The Call AI page's settings made safe: every text field present (trimmed, capped), a known voice and a
+    known transcript choice. Example: {"about": "  AstroTamil  ", "voice": "Bogus"} ->
+    {"about": "AstroTamil", "products": "", ..., "voice": "Kore", "transcript": "summary"}."""
+    data = raw if isinstance(raw, dict) else {}
+    clean = {key: str(data.get(key) or "").strip()[:limit] for key, limit in CALL_AI_TEXT_FIELDS.items()}
+    clean["voice"] = data.get("voice") if data.get("voice") in AI_VOICES else DEFAULT_AI_VOICE
+    clean["transcript"] = data.get("transcript") if data.get("transcript") in TRANSCRIPT_CHOICES else TRANSCRIPT_SUMMARY
+    return clean
+
+
+def get_call_ai_profile(tenant_id: str) -> dict:
+    """This client's Call AI page, cleaned. A missing or broken setting reads as an empty page."""
+    raw = get_setting(CALL_AI_PROFILE_KEY, tenant_id=tenant_id)
+    try:
+        data = json.loads(raw) if raw else {}
+    except (TypeError, ValueError):
+        logger.warning("call_ai_profile setting is not valid JSON for tenant %s", tenant_id)
+        data = {}
+    return clean_call_ai_profile(data)
 
 
 def month_start_utc(now: datetime) -> str:

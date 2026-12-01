@@ -13,6 +13,7 @@ tenant always comes from the sign-in, never from the request body.
 from __future__ import annotations
 
 import io
+import json
 import logging
 import math
 import re
@@ -22,9 +23,10 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.config import settings
+from app.config_dynamic import get_setting, invalidate_cache
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import require_permission
 from app.services import reach_audience
@@ -35,6 +37,11 @@ from app.services.voice_campaign_common import (
     KEY_CONNECT, NO_ANSWER, NOT_INTERESTED, ON_CALLBACK, ON_CONNECT, QUEUED, RECORDINGS, RUNNING, SCHEDULED,
     STOPPED, clean_contact_values, clean_key_actions, estimate_minutes, get_bulk_calls_config, is_blocked,
     month_start_utc, normalize_phone, phone_forms,
+)
+from app.services.voice_campaign_common import (
+    AI_DOWN_PAUSE, AI_DOWN_RECORDING, AI_DOWN_SECOND, AI_DOWN_TELECALLER, AI_MAX_SECONDS_DEFAULT,
+    AI_MAX_SECONDS_MAX, AI_MAX_SECONDS_MIN, AI_VOICES, CALL_AI_PROFILE_KEY, CALL_AI_TEXT_FIELDS, HANDOVER_WARM,
+    MODE_AI, MODE_RECORDING, ON_AI, TRANSCRIPT_CHOICES, clean_call_ai_profile, get_call_ai_profile,
 )
 
 logger = logging.getLogger(__name__)
@@ -78,8 +85,48 @@ class CampaignIn(AudienceIn):
     audio_url: str | None = Field(default=None, max_length=1000)   # a fresh upload ...
     audio_seconds: int | None = Field(default=None, ge=1, le=600)
     recording_id: str | None = Field(default=None, max_length=64)  # ... or a saved recording: exactly one
-    on_interested: Literal["callback", "connect"] = ON_CALLBACK  # what a press of 1 does
+    on_interested: Literal["callback", "connect", "ai"] = ON_CALLBACK  # what a press of 1 does
     key_actions: dict[str, Literal["connect", "callback", "stop"]] | None = None  # what other keys do
+    mode: Literal["recording", "ai"] = MODE_RECORDING  # how the call starts (migration 362)
+    ai_settings: "AiSettingsIn | None" = None          # used when the AI starts the call or takes a press of 1
+
+
+class AiSettingsIn(BaseModel):
+    """One campaign's AI choices. Example: goal "Pongal offer: 20% off reports till 15 Jan", interested_rule
+    "wants the offer or asks for a call back", handover warm, on_ai_down recording, max_seconds 300."""
+    goal: str = Field(default="", max_length=300)
+    interested_rule: str = Field(default="", max_length=300)
+    handover: Literal["warm", "blind"] = HANDOVER_WARM
+    on_ai_down: Literal["pause", "recording", "telecaller", "second_agent"] = AI_DOWN_PAUSE
+    max_seconds: int = Field(default=AI_MAX_SECONDS_DEFAULT, ge=AI_MAX_SECONDS_MIN, le=AI_MAX_SECONDS_MAX)
+
+
+CampaignIn.model_rebuild()
+
+
+class CallAiIn(BaseModel):
+    """The Call AI page. Unknown voice or transcript choice = 422 (never silently swapped for a default)."""
+    about: str = Field(default="", max_length=CALL_AI_TEXT_FIELDS["about"])
+    products: str = Field(default="", max_length=CALL_AI_TEXT_FIELDS["products"])
+    questions: str = Field(default="", max_length=CALL_AI_TEXT_FIELDS["questions"])
+    tone: str = Field(default="", max_length=CALL_AI_TEXT_FIELDS["tone"])
+    never: str = Field(default="", max_length=CALL_AI_TEXT_FIELDS["never"])
+    voice: str = "Kore"
+    transcript: str = "summary"
+
+    @field_validator("voice")
+    @classmethod
+    def _known_voice(cls, value: str) -> str:
+        if value not in AI_VOICES:
+            raise ValueError("Pick one of the listed voices.")
+        return value
+
+    @field_validator("transcript")
+    @classmethod
+    def _known_transcript(cls, value: str) -> str:
+        if value not in TRANSCRIPT_CHOICES:
+            raise ValueError("Pick full, summary or none.")
+        return value
 
 
 def _utcnow() -> datetime:
@@ -107,6 +154,59 @@ def _require_enabled(tenant_id: str):
     if not config.enabled or not config.caller_id:
         raise _bad("Bulk Calls is not switched on for your account yet. Please ask the Anril team to turn it on.", 403)
     return config
+
+
+AI_OFF = "The AI agent is not switched on for your account yet. Please ask the Anril team to turn it on."
+
+
+def _has_gemini_key(tenant_id: str) -> bool:
+    """The AI runs on the client's own Gemini key (Anril's per-client key rule); without it the AI cannot talk."""
+    return bool(get_setting("gemini_api_key", tenant_id=tenant_id))
+
+
+def _save_tenant_setting(tenant_id: str, key: str, value: str) -> None:
+    """Upsert one app_settings row for this client. Unlike save_setting, a failed write is a 502, never silent."""
+    try:
+        get_supabase().table("app_settings").upsert(
+            {"key": key, "value": value, "tenant_id": tenant_id, "is_secret": False}, on_conflict="key,tenant_id",
+        ).execute()
+    except Exception:
+        logger.exception("bulk calls: saving %s failed for tenant %s", key, tenant_id)
+        raise _bad("We could not save that. Please try again in a minute.", 502)
+    invalidate_cache(key)
+
+
+def _uses_ai(mode: str, on_interested: str) -> bool:
+    return mode == MODE_AI or on_interested == ON_AI
+
+
+def _checked_ai_settings(db, tenant_id: str, config, mode: str, on_interested: str, raw: "AiSettingsIn | None",
+                         has_recording: bool) -> dict | None:
+    """The campaign's AI choices, or None when the AI is not used. Each choice is refused here, in a plain
+    sentence, when what it needs is missing. Example: on_ai_down "recording" with no recording picked -> 400
+    "Pick a recording to play when the AI agent cannot take a call."; Kelir with the AI off -> 403."""
+    if not _uses_ai(mode, on_interested):
+        return None
+    if mode == MODE_AI and on_interested == ON_AI:
+        raise _bad("When the AI agent starts the call, a press of 1 cannot go to the AI again. Pick a telecaller or the call-back list.")
+    if not config.ai_enabled:
+        raise _bad(AI_OFF, 403)
+    if not _has_gemini_key(tenant_id):
+        raise _bad("The AI agent talks using your own Gemini key. Please add it in Settings first.")
+    goal, rule = (raw.goal.strip(), raw.interested_rule.strip()) if raw else ("", "")
+    if not goal or not rule:
+        raise _bad("Please write the AI agent's goal for this campaign and what counts as interested.")
+    ai = raw.model_dump()
+    ai.update(goal=goal, interested_rule=rule)
+    if mode == MODE_AI:
+        down = ai["on_ai_down"]
+        if down == AI_DOWN_RECORDING and not has_recording:
+            raise _bad("Pick a recording to play when the AI agent cannot take a call.")
+        if down == AI_DOWN_TELECALLER and not count_ready_telecallers(db, tenant_id).get("with_mobile"):
+            raise _bad("Add a mobile number for at least one telecaller to ring them when the AI agent is down.")
+        if down == AI_DOWN_SECOND and not settings.piopiy_ai_second_agent_id:
+            raise _bad("A second AI agent is not set up yet. Please pick another choice for when the AI is down.")
+    return ai
 
 
 def _audio_prefix(db, tenant_id: str) -> str:
@@ -294,7 +394,64 @@ def get_config(ctx: dict = Depends(require_view)):
     return {"enabled": config.enabled, "caller_id": config.caller_id if config.enabled else None,
             "at_a_time": settings.piopiy_max_concurrent, "calling_hours": "9 am to 9 pm", "telecallers": telecallers,
             "usage": _usage(db, ctx["tenant_id"], config.monthly_answered_cap),
-            "paused": paused, "paused_reason": PAUSED_REASON if paused else None}
+            "paused": paused, "paused_reason": PAUSED_REASON if paused else None,
+            "ai": {"enabled": config.ai_enabled, "has_gemini_key": _has_gemini_key(ctx["tenant_id"]),
+                   "second_agent": bool(settings.piopiy_ai_second_agent_id),
+                   "usage": _ai_usage(db, ctx["tenant_id"], config.ai_monthly_minutes_cap) if config.ai_enabled else None}}
+
+
+def _ai_usage(db, tenant_id: str, minutes_cap: int) -> dict:
+    """The AI tiles: AI calls, minutes (of the monthly cap), estimated provider rupees and line rupees this month.
+    Example: AstroTamil, 1-12 Dec: 140 calls, 355 of 600 minutes, Rs 196.40 Gemini (estimated), Rs 136.50 line.
+    A read that fails shows zeros: the tab must still load."""
+    out = {"calls": 0, "minutes": 0, "minutes_cap": minutes_cap, "provider_rupees": 0.0, "line_rupees": 0.0}
+    try:
+        rows = db.rpc("voice_ai_month_usage", {"p_tenant_id": tenant_id,
+                                                "p_since": month_start_utc(datetime.now(timezone.utc))}).execute().data
+        row = (rows or [{}])[0]
+        out.update(calls=int(row.get("calls") or 0), minutes=int(row.get("seconds") or 0) // 60,
+                   provider_rupees=round(float(row.get("provider_inr") or 0), 2),
+                   line_rupees=round(float(row.get("line_inr") or 0), 2))
+    except Exception:
+        logger.warning("bulk calls: this month's AI usage failed for tenant %s, showing zeros", tenant_id, exc_info=True)
+    return out
+
+
+# ── the Call AI page: the AI's own facts, separate from the WhatsApp setup ─────
+
+def _call_ai_page(tenant_id: str, profile: dict) -> dict:
+    return {"profile": profile, "voices": list(AI_VOICES),
+            "has_whatsapp_setup": bool((get_setting("business_description", tenant_id=tenant_id) or "").strip()),
+            "has_gemini_key": _has_gemini_key(tenant_id)}
+
+
+@router.get("/call-ai")
+def get_call_ai(ctx: dict = Depends(require_view)):
+    return _call_ai_page(ctx["tenant_id"], get_call_ai_profile(ctx["tenant_id"]))
+
+
+@router.put("/call-ai")
+def save_call_ai(body: CallAiIn, ctx: dict = Depends(require_manage)):
+    profile = clean_call_ai_profile(body.model_dump())
+    _save_tenant_setting(ctx["tenant_id"], CALL_AI_PROFILE_KEY, json.dumps(profile, ensure_ascii=False))
+    return _call_ai_page(ctx["tenant_id"], profile)
+
+
+@router.get("/call-ai/from-whatsapp")
+def call_ai_from_whatsapp(ctx: dict = Depends(require_view)):
+    """A filled-in Call AI page from the client's WhatsApp business profile, NOT saved: the client checks it
+    and presses Save. Example: ABOUT US -> about, HOW CUSTOMERS BUY -> products, HOW TO SOUND -> tone,
+    WHAT YOU MUST NEVER DO -> never. 404 for a client with no WhatsApp setup (a calls-only client)."""
+    from app.services import business_profile
+    tenant_id = ctx["tenant_id"]
+    description = (get_setting("business_description", tenant_id=tenant_id) or "").strip()
+    if not description:
+        raise _bad("There is no WhatsApp setup to copy from. Please fill in the page yourself.", 404)
+    sections = business_profile.parse(description).sections
+    current = get_call_ai_profile(tenant_id)
+    filled = {**current, "about": sections.get("about", ""), "products": sections.get("how_to_buy", ""),
+              "tone": sections.get("voice", ""), "never": sections.get("never", "")}
+    return _call_ai_page(tenant_id, clean_call_ai_profile(filled))
 
 
 @router.get("/groups")
@@ -474,7 +631,8 @@ def _checked_key_actions(raw: dict | None) -> dict | None:
 
 def _create_draft(db, ctx: dict, name: str, audio_url: str, audio_seconds: int | None,
                   audience: _Audience, caller_id: str, on_interested: str = ON_CALLBACK,
-                  recording_id: str | None = None, key_actions: dict | None = None) -> dict:
+                  recording_id: str | None = None, key_actions: dict | None = None,
+                  mode: str = MODE_RECORDING, ai_settings: dict | None = None) -> dict:
     """One 'draft' campaign plus one 'queued' call row per person. Zero people = 400."""
     if not audience.people:
         raise _bad("Nobody is left to call. Everyone was skipped (do-not-call or not a real phone number).")
@@ -486,6 +644,10 @@ def _create_draft(db, ctx: dict, name: str, audio_url: str, audio_seconds: int |
         row["recording_id"] = recording_id
     if key_actions:
         row["key_actions"] = key_actions
+    if mode != MODE_RECORDING:
+        row["mode"] = mode
+    if ai_settings:
+        row["ai_settings"] = ai_settings
     if ctx.get("user_id"):
         row["created_by"] = ctx["user_id"]
     campaign_id = db.table(CAMPAIGNS).insert(row).execute().data[0]["id"]
@@ -507,27 +669,34 @@ def create_campaign(body: CampaignIn, ctx: dict = Depends(require_manage)):
     name = body.name.strip()
     if not name:
         raise _bad("Please give the campaign a name.")
-    if bool(body.audio_url) == bool(body.recording_id):
+    if body.audio_url and body.recording_id:
+        raise _bad("Pick a saved recording or upload one.")
+    # A recording campaign must have a recording; an AI campaign only when its "AI is down" choice plays it.
+    if body.mode == MODE_RECORDING and not (body.audio_url or body.recording_id):
         raise _bad("Pick a saved recording or upload one.")
     key_actions = _checked_key_actions(body.key_actions)
     db = get_supabase()
+    ai_settings = _checked_ai_settings(db, tenant_id, config, body.mode, body.on_interested, body.ai_settings,
+                                       bool(body.audio_url or body.recording_id))
+    audio_url = audio_seconds = recording_id = None
     if body.recording_id:
         recording = _live_recording(db, tenant_id, body.recording_id)
         audio_url, audio_seconds, recording_id = recording["audio_url"], recording.get("audio_seconds"), recording["id"]
-    else:
+    elif body.audio_url:
         _check_audio_url(db, tenant_id, body.audio_url)
-        audio_url, audio_seconds, recording_id = body.audio_url, body.audio_seconds, None
+        audio_url, audio_seconds = body.audio_url, body.audio_seconds
     audience = _build_audience(db, ctx, body)
     _require_telecaller_for_connect(db, tenant_id, body.on_interested, key_actions)
     return _create_draft(db, ctx, name, audio_url, audio_seconds, audience, config.caller_id,
-                         body.on_interested, recording_id, key_actions)
+                         body.on_interested, recording_id, key_actions, body.mode, ai_settings)
 
 
 # ── one campaign: read, start, stop, call again ───────────────────────────────
 
 _SUMMARY_COLUMNS = ("id,name,status,stop_reason,total_count,audio_seconds,caller_id,created_at,started_at,finished_at,"
-                    "on_interested,scheduled_for,recording_id,key_actions")
-_CALL_COLUMNS = "id,name,phone,status,result,ended_at,connect_status,live_status,digits,contact_values"
+                    "on_interested,scheduled_for,recording_id,key_actions,mode,ai_settings")
+_CALL_COLUMNS = ("id,name,phone,status,result,ended_at,connect_status,live_status,digits,contact_values,"
+                 "call_kind,ai_reason,ai_note,ai_handover")
 _COUNT_KEYS = (QUEUED, DIALING, INTERESTED, NOT_INTERESTED, NO_ANSWER, CANCELLED, "talked_live", "connect_missed")
 
 
@@ -591,7 +760,7 @@ def _costs(db, tenant_id: str, campaign_ids: list[str]) -> dict[str, float]:
 def _summary(row: dict, counts: dict[str, int], cost_inr: float = 0) -> dict:
     keys = _SUMMARY_COLUMNS.split(",")
     return {**{k: row.get(k) for k in keys}, "on_interested": row.get("on_interested") or ON_CALLBACK,
-            "counts": counts, "cost_inr": cost_inr}
+            "mode": row.get("mode") or MODE_RECORDING, "counts": counts, "cost_inr": cost_inr}
 
 
 async def _kick_dispatcher() -> None:
@@ -712,10 +881,14 @@ def get_campaign(campaign_id: str, limit: int = Query(50, ge=1, le=200), offset:
 def call_no_answers_again(campaign_id: str, ctx: dict = Depends(require_manage)):
     tenant_id = ctx["tenant_id"]
     db = get_supabase()
-    old = _get_campaign(db, tenant_id, campaign_id, columns="id,name,status,audio_url,audio_seconds,on_interested,recording_id,key_actions")
+    old = _get_campaign(db, tenant_id, campaign_id,
+                        columns="id,name,status,audio_url,audio_seconds,on_interested,recording_id,key_actions,mode,ai_settings")
     if old["status"] not in (DONE, STOPPED):
         raise _bad("You can call the people who did not answer once the campaign has finished or been stopped.", 409)
     config = _require_enabled(tenant_id)
+    mode = old.get("mode") or MODE_RECORDING
+    if _uses_ai(mode, old.get("on_interested") or ON_CALLBACK) and not config.ai_enabled:
+        raise _bad(AI_OFF, 403)
     rows = _paged(lambda: db.table(CALLS).select("id,phone,name,lead_id").eq("tenant_id", tenant_id)
                   .eq("campaign_id", old["id"]).eq("result", NO_ANSWER))
     if not rows:
@@ -729,5 +902,5 @@ def call_no_answers_again(campaign_id: str, ctx: dict = Depends(require_manage))
         on_interested = ON_CALLBACK if on_interested == ON_CONNECT else on_interested
         key_actions = {k: (KEY_CALLBACK if v == KEY_CONNECT else v) for k, v in (key_actions or {}).items()} or None
     name = f"{old['name'][:112]} (again)"
-    return _create_draft(db, ctx, name, old["audio_url"], old.get("audio_seconds"), audience, config.caller_id,
-                         on_interested, old.get("recording_id"), key_actions)
+    return _create_draft(db, ctx, name, old.get("audio_url"), old.get("audio_seconds"), audience, config.caller_id,
+                         on_interested, old.get("recording_id"), key_actions, mode, old.get("ai_settings"))
