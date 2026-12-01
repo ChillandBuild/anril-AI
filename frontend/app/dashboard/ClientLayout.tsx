@@ -173,9 +173,10 @@ export function ClientLayout({ children }: { children: React.ReactNode }) {
                   <div className={isCallReviewPage
                     ? "w-full min-w-0 max-w-none"
                     : isMetaAds
-                    ? "w-full min-w-0 max-w-none overflow-x-clip px-3 py-4 pb-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+1.5rem)] sm:px-4 lg:pb-28 md:px-5 md:py-5"
-                    // Every page uses the Customers spacing: 20px under the header, 28px at the sides
-                    : "w-full min-w-0 max-w-none overflow-x-clip px-3 py-4 pb-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+1.5rem)] sm:px-4 lg:pb-28 md:px-7 md:py-5"}>
+                    ? "w-full min-w-0 max-w-none overflow-x-clip px-3 py-4 pb-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+1.5rem)] sm:px-4 lg:pb-28 md:px-5 md:pt-5"
+                    // Every page uses the Customers spacing: 20px under the header, 28px at the sides.
+                    // md:pt-5, not md:py-5: the phone bar shows until lg, so the bottom padding has to clear it until lg:pb-28.
+                    : "w-full min-w-0 max-w-none overflow-x-clip px-3 py-4 pb-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+1.5rem)] sm:px-4 lg:pb-28 md:px-7 md:pt-5"}>
                     {children}
                   </div>
                 </main>
