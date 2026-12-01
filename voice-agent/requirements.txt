@@ -1,0 +1,5 @@
+# Exact versions that were installed and read for this program (Python 3.11).
+pipecat-piopiy==0.2.4
+pipecat-ai[google,livekit,silero]==1.17.0
+piopiy-agent==1.2.1
+httpx==0.29.0
