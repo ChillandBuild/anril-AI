@@ -7,6 +7,7 @@ import { Select } from "@/components/ui/Select";
 import { SmsConnectionPanel } from "./SmsConnectionPanel";
 import { SkeletonCard } from "../components/skeleton";
 import { OperatorToggle } from "../../../components/operator-toggle";
+import { BulkCallsView } from "./bulk-calls";
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const auth = await getAuthHeaders();
@@ -758,6 +759,8 @@ export function ConfigView({ tenantId }: { tenantId: string }) {
           })}
         </div>
       </div>
+
+      <BulkCallsView tenantId={tenantId} />
 
       {pendingProvider && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">

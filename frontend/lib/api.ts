@@ -2711,6 +2711,28 @@ export interface TemplateTranslateParts {
   buttons: { type: string | null; text: string; value: string | null }[];
 }
 
+// Operator Console: a client's Bulk Calls switch, this month's usage and the AI agent meter.
+export interface OperatorBulkCallsSettings {
+  enabled: boolean;
+  caller_id: string | null;
+  monthly_answered_cap: number;
+  ai_enabled: boolean;
+  ai_monthly_minutes_cap: number;
+}
+export interface OperatorAiMeter {
+  calls: number;
+  minutes: number;
+  provider_rupees: number;
+  line_rupees: number;
+  outcomes: { interested: number; not_interested: number; handed_over: number; order_notes: number; failed: number };
+  quality: { reply_ms_avg: number | null; reply_ms_max: number | null; interruptions: number; cut_off: number };
+}
+export interface OperatorBulkCalls extends OperatorBulkCallsSettings {
+  tenant_id: string;
+  usage: { answered: number; rupees: number };
+  ai_meter: OperatorAiMeter;
+}
+
 export const api = {
   otp: {
     overview: () => apiFetch<OtpOverview>("/api/v1/otp-console/overview"),
@@ -4091,6 +4113,13 @@ export const api = {
           method: "PATCH",
           body: JSON.stringify({ calling_provider: callingProvider }),
         }
+      ),
+    getOperatorBulkCalls: (tenantId: string) =>
+      apiFetch<OperatorBulkCalls>(`/api/v1/operator/clients/${tenantId}/bulk-calls`),
+    updateOperatorBulkCalls: (tenantId: string, settings: OperatorBulkCallsSettings) =>
+      apiFetch<OperatorBulkCallsSettings & { tenant_id: string }>(
+        `/api/v1/operator/clients/${tenantId}/bulk-calls`,
+        { method: "PATCH", body: JSON.stringify(settings) }
       ),
   },
   callTeams: {
