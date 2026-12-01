@@ -17,6 +17,7 @@ import {
   RotateCcw,
   ShoppingBag,
   Star,
+  Trash2,
   UserPlus,
   X,
   type LucideIcon,
@@ -388,6 +389,8 @@ export default function CustomerPage() {
   const [filter, setFilter] = useState<ChipKey>("all");
   const [stopDialog, setStopDialog] = useState<"add" | "remove" | null>(null);
   const [stopBusy, setStopBusy] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
   const [tagInput, setTagInput] = useState("");
   const [tagBusy, setTagBusy] = useState(false);
 
@@ -430,6 +433,20 @@ export default function CustomerPage() {
       toast.error(err instanceof Error ? err.message : "Could not update Said stop");
     } finally {
       setStopBusy(false);
+    }
+  }
+
+  async function deleteCustomer() {
+    if (!leadId || !profile) return;
+    const name = profile.lead.name || maskPhone(profile.lead.phone);
+    setDeleteBusy(true);
+    try {
+      await api.leads.delete(leadId);
+      toast.success(`${name} deleted`);
+      router.push("/dashboard/leads");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not delete this customer");
+      setDeleteBusy(false);
     }
   }
 
@@ -946,6 +963,15 @@ export default function CustomerPage() {
           <p className="px-1 text-xs text-[#64748b]">
             One customer = one phone number. Chats, orders and calls from every channel join here.
           </p>
+          {canManage && (
+            <button
+              type="button"
+              onClick={() => setDeleteOpen(true)}
+              className="inline-flex min-h-9 items-center gap-1.5 self-start rounded-xl px-1 text-xs font-bold text-[#b42318] hover:underline"
+            >
+              <Trash2 size={13} aria-hidden /> Delete customer
+            </button>
+          )}
         </aside>
       </div>
 
@@ -972,6 +998,17 @@ export default function CustomerPage() {
             confirmLabel="Remove from said stop"
             loading={stopBusy}
             loadingLabel="Removing…"
+          />
+          <ConfirmModal
+            open={deleteOpen}
+            onClose={() => setDeleteOpen(false)}
+            onConfirm={() => void deleteCustomer()}
+            title={`Delete ${displayName}?`}
+            description="They leave Customers and Chats, and their follow-ups stop. Their orders, bills and payments stay in your records. If they message you again on WhatsApp, they come back."
+            tone="danger"
+            confirmLabel="Delete customer"
+            loading={deleteBusy}
+            loadingLabel="Deleting…"
           />
         </>
       )}
