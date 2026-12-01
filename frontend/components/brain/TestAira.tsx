@@ -8,11 +8,13 @@ import { SectionCard } from "./SectionCard";
 import {
   INITIAL_SANDBOX_STATE,
   MAX_MESSAGE_CHARS,
-  canSend,
+  heldAfterFailure,
+  holdMessage,
   isWindowed,
   messageForStatus,
   parseSandboxReply,
   resetState,
+  submitAction,
   toRequestMessages,
   withReply,
   withUserTurn,
@@ -82,6 +84,9 @@ export function TestAira({
   const [draft, setDraft] = useState(initialQuestion);
   const [pendingId, setPendingId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // A message sent while Anril is still replying waits here and goes out after the reply.
+  const [held, setHeld] = useState<string | null>(null);
+  const heldRef = useRef<string | null>(null);
   const latest = useRef(chat);
   const transcriptRef = useRef<HTMLDivElement>(null);
   const lastInitialQuestion = useRef(initialQuestion);
@@ -99,19 +104,35 @@ export function TestAira({
   useEffect(() => {
     const transcript = transcriptRef.current;
     if (transcript) transcript.scrollTop = transcript.scrollHeight;
-  }, [chat.turns, isPending]);
+  }, [chat.turns, isPending, held]);
 
   function update(next: SandboxState): void {
     latest.current = next;
     setChat(next);
   }
 
-  async function send(message = draft): Promise<void> {
-    if (!canSend(message, isPending, canUse)) return;
-    const text = message.trim();
+  function putHeld(next: string | null): void {
+    heldRef.current = next;
+    setHeld(next);
+  }
+
+  function takeHeld(): string | null {
+    const text = heldRef.current;
+    putHeld(null);
+    return text;
+  }
+
+  function submit(): void {
+    const action = submitAction(draft, isPending, canUse);
+    if (action === "ignore") return;
+    setDraft("");
+    if (action === "hold") putHeld(holdMessage(heldRef.current, draft));
+    else void send(draft.trim());
+  }
+
+  async function send(text: string): Promise<void> {
     const sent = withUserTurn(latest.current, text);
     update(sent);
-    setDraft("");
     setError(null);
     setPendingId(sent.requestId);
     try {
@@ -120,11 +141,14 @@ export function TestAira({
     } catch (e) {
       if (latest.current.requestId !== sent.requestId) return;
       update(withoutFailedTurn(latest.current, sent.requestId));
-      setDraft(text);
+      setDraft(heldAfterFailure(text, takeHeld()));
       setError(e instanceof Error ? e.message : messageForStatus(500));
+      return;
     } finally {
       setPendingId((current) => (current === sent.requestId ? null : current));
     }
+    const next = takeHeld();
+    if (next && latest.current.requestId === sent.requestId) void send(next);
   }
 
   function reset(): void {
@@ -132,6 +156,7 @@ export function TestAira({
     setDraft("");
     setError(null);
     setPendingId(null);
+    putHeld(null);
   }
 
   const content = (
@@ -197,6 +222,12 @@ export function TestAira({
             <Loader2 size={12} className="animate-spin" aria-hidden /> Anril is typing
           </p>
         )}
+        {held && (
+          <div className="flex flex-col items-end gap-1">
+            <div className={cn(BUBBLE_BASE, "border border-dashed border-primary/40 bg-primary-50 text-ink")}>{held}</div>
+            <span className="font-label text-[10px] text-ink-muted">Sends when Anril finishes replying</span>
+          </div>
+        )}
       </div>
 
       {error && (
@@ -209,7 +240,7 @@ export function TestAira({
         className="mt-3 flex flex-col gap-2"
         onSubmit={(event) => {
           event.preventDefault();
-          void send();
+          submit();
         }}
       >
         <label htmlFor={`${reasonId}-input`} className="sr-only">
@@ -222,7 +253,7 @@ export function TestAira({
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey) {
               event.preventDefault();
-              void send();
+              submit();
             }
           }}
           rows={2}
@@ -241,7 +272,7 @@ export function TestAira({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="submit"
-            disabled={!canSend(draft, isPending, canUse)}
+            disabled={submitAction(draft, isPending, canUse) === "ignore"}
             aria-describedby={canUse ? undefined : reasonId}
             className={cn(ICON_BUTTON_CLASS, "bg-primary text-white hover:bg-primary-dark")}
           >
@@ -250,7 +281,7 @@ export function TestAira({
           <button
             type="button"
             onClick={reset}
-            disabled={chat.turns.length === 0 && !isPending && draft === "" && error === null}
+            disabled={chat.turns.length === 0 && !isPending && draft === "" && error === null && held === null}
             className={cn(ICON_BUTTON_CLASS, "border border-border bg-white text-ink hover:border-primary/40")}
           >
             <RotateCcw size={14} aria-hidden /> Reset

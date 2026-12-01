@@ -4,6 +4,9 @@ import {
   MAX_MESSAGE_CHARS,
   MAX_TURNS,
   canSend,
+  holdMessage,
+  submitAction,
+  heldAfterFailure,
   isWindowed,
   messageForStatus,
   parseSandboxReply,
@@ -110,5 +113,27 @@ describe("conversation state", () => {
     const before = withUserTurn(INITIAL_SANDBOX_STATE, "hours?");
     withReply(before, before.requestId, REPLY);
     expect(before.turns).toHaveLength(1);
+  });
+});
+
+describe("a message typed while Anril is replying", () => {
+  it("is held, not dropped, when Enter is pressed during a reply", () => {
+    expect(submitAction("Do you have silk?", true, true)).toBe("hold");
+  });
+  it("is sent right away when nothing is pending", () => {
+    expect(submitAction("Do you have silk?", false, true)).toBe("send");
+  });
+  it("does nothing for an empty, too long or not-allowed message", () => {
+    expect(submitAction("   ", true, true)).toBe("ignore");
+    expect(submitAction("x".repeat(MAX_MESSAGE_CHARS + 1), true, true)).toBe("ignore");
+    expect(submitAction("Hi", true, false)).toBe("ignore");
+  });
+  it("keeps every held line, in order, like a customer sending two messages", () => {
+    expect(holdMessage(null, " Do you have silk? ")).toBe("Do you have silk?");
+    expect(holdMessage("Do you have silk?", "In red")).toBe("Do you have silk?\nIn red");
+  });
+  it("puts a held message back in the box with the failed one, so neither is lost", () => {
+    expect(heldAfterFailure("Price?", "In red")).toBe("Price?\nIn red");
+    expect(heldAfterFailure("Price?", null)).toBe("Price?");
   });
 });

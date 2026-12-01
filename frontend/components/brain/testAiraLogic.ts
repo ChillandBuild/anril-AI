@@ -37,6 +37,23 @@ export function canSend(draft: string, isPending: boolean, canUse: boolean): boo
   return canUse && !isPending && draft.trim().length > 0 && draft.length <= MAX_MESSAGE_CHARS;
 }
 
+/** What Enter or Send does. While Anril is still replying, the message is held and goes out after
+ *  the reply (sending at once would throw that reply away), so nothing typed is lost. */
+export function submitAction(draft: string, isPending: boolean, canUse: boolean): "send" | "hold" | "ignore" {
+  if (!canSend(draft, false, canUse)) return "ignore";
+  return isPending ? "hold" : "send";
+}
+
+/** A second message typed during the same reply joins the held one, like a customer sending two lines. */
+export function holdMessage(held: string | null, text: string): string {
+  return held ? `${held}\n${text.trim()}` : text.trim();
+}
+
+/** When a send fails, its text goes back in the box, with anything held after it, so neither is lost. */
+export function heldAfterFailure(failed: string, held: string | null): string {
+  return held ? `${failed}\n${held}` : failed;
+}
+
 /** What goes to the server: the newest turns only (the server accepts at most MAX_TURNS), roles and text only. */
 export function toRequestMessages(turns: readonly SandboxTurn[]): { role: SandboxRole; content: string }[] {
   return turns.slice(-MAX_TURNS).map(({ role, content }) => ({ role, content }));

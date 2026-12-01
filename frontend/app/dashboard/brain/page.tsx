@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BrainOverview } from "@/components/brain/BrainOverview";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
@@ -60,10 +60,44 @@ export default function AiraBrainPage() {
 
   const [activeSection, setActiveSection] = useState("overview");
   const [pendingAnchor, setPendingAnchor] = useState<string | null>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const landedOn = useRef<string | null>(null);
+  const linkedSection = requestedSection && ["overview", "approvals", "knowledge", "handovers", "test"].includes(requestedSection) ? requestedSection : null;
 
   useEffect(() => {
-    if (requestedSection && ["overview", "approvals", "knowledge", "handovers", "test"].includes(requestedSection)) setActiveSection(requestedSection);
-  }, [requestedSection]);
+    if (linkedSection) setActiveSection(linkedSection);
+  }, [linkedSection]);
+
+  // A link to one section (Test chat on Teach & offers, "All approvals") must land on it: the
+  // overview above is taller than a laptop screen. It also loads after the sections and pushes
+  // them down, so keep them in view while the page settles, until the person scrolls or types.
+  const loaded = data !== null;
+  useEffect(() => {
+    const page = pageRef.current;
+    const target = workspaceRef.current;
+    if (!loaded || !linkedSection || !page || !target || landedOn.current === linkedSection) return;
+    const land = () => target.scrollIntoView({ block: "start" });
+    const observer = new ResizeObserver(land);
+    const events = ["wheel", "touchstart", "keydown", "mousedown"] as const;
+    const stop = () => {
+      observer.disconnect();
+      events.forEach((name) => window.removeEventListener(name, done));
+    };
+    // Marked only when the hold ends, not on cleanup: dev mode runs this effect twice.
+    function done() {
+      landedOn.current = linkedSection;
+      stop();
+    }
+    land();
+    observer.observe(page);
+    events.forEach((name) => window.addEventListener(name, done, { passive: true }));
+    const timer = window.setTimeout(done, 5000);
+    return () => {
+      window.clearTimeout(timer);
+      stop();
+    };
+  }, [loaded, linkedSection]);
 
   function addAnswer(question: string) {
     router.push(`/dashboard/knowledge?${new URLSearchParams({ tab: "documents", question })}`);
@@ -114,7 +148,7 @@ export default function AiraBrainPage() {
 
   return (
     <>
-      <div className="flex w-full min-w-0 flex-col gap-5">
+      <div ref={pageRef} className="flex w-full min-w-0 flex-col gap-5">
         {isLoading && <LoadingState />}
         {!isLoading && error && data === null && <ErrorState message={error} isRetrying={isRetrying} onRetry={retry} />}
         {data && (
@@ -139,13 +173,15 @@ export default function AiraBrainPage() {
             {refreshError && <p role="alert" className="font-body text-sm text-danger">{refreshError} Showing the last loaded status; try refreshing again.</p>}
             <BrainOverview canManage={isOwner || permissions.includes("settings.manage")} canSeeMoney={isOwner || permissions.includes("deals.view")} />
             <NextBrainAction brain={data} onSelect={setActiveSection} activeSection={activeSection} canManageSettings={isOwner || permissions.includes("settings.manage")} />
-            <BrainWorkspace activeId={activeSection} onSelect={setActiveSection} sections={[
-              { id: "overview", label: "Overview", description: "How Anril is doing and where its answers can improve.", content: <HeadlineStrip headline={data.headline} /> },
-              { id: "approvals", label: "Needs attention", description: "Review sorted files, resolve conflicts, and fix failed inputs.", count: data.waiting.count, content: <WaitingOnYou waiting={data.waiting} canManage={canManage} isOwner={isOwner} panelKey={panelKey} onConflictsChanged={announceApprovalsChanged} onOpenReview={openReview} onTest={() => setActiveSection("test")} /> },
-              { id: "knowledge", label: "What Anril knows", description: "Check the information Anril reads before answering.", content: <InputsList inputs={data.inputs} /> },
-              { id: "handovers", label: "Handovers", description: "See which conversations needed a person.", content: <HandoverFeed handovers={data.handovers} canManageKnowledge={canManage} /> },
-              { id: "test", scrollable: false, label: "Test Anril", description: "Try a customer message and inspect Anril’s response.", content: <TestAira endpoint={TEST_AIRA_ENDPOINT} canUse={canManage} disabledReason={NEEDS_MANAGE_REASON} initialQuestion={testQuestion} onAddAnswer={canManage ? addAnswer : undefined} /> },
-            ]} />
+            <div ref={workspaceRef} className="min-w-0 scroll-mt-20">
+              <BrainWorkspace activeId={activeSection} onSelect={setActiveSection} sections={[
+                { id: "overview", label: "Overview", description: "How Anril is doing and where its answers can improve.", content: <HeadlineStrip headline={data.headline} /> },
+                { id: "approvals", label: "Needs attention", description: "Review sorted files, resolve conflicts, and fix failed inputs.", count: data.waiting.count, content: <WaitingOnYou waiting={data.waiting} canManage={canManage} isOwner={isOwner} panelKey={panelKey} onConflictsChanged={announceApprovalsChanged} onOpenReview={openReview} onTest={() => setActiveSection("test")} /> },
+                { id: "knowledge", label: "What Anril knows", description: "Check the information Anril reads before answering.", content: <InputsList inputs={data.inputs} /> },
+                { id: "handovers", label: "Handovers", description: "See which conversations needed a person.", content: <HandoverFeed handovers={data.handovers} canManageKnowledge={canManage} /> },
+                { id: "test", scrollable: false, label: "Test Anril", description: "Try a customer message and inspect Anril’s response.", content: <TestAira endpoint={TEST_AIRA_ENDPOINT} canUse={canManage} disabledReason={NEEDS_MANAGE_REASON} initialQuestion={testQuestion} onAddAnswer={canManage ? addAnswer : undefined} /> },
+              ]} />
+            </div>
           </>
         )}
       </div>
