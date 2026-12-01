@@ -94,8 +94,8 @@ function SharedInboxEmpty() {
 export default function ConversationsPage() {
   const { callerId, role, permissions } = useAuthRole();
   const canReplyToConversations = role === "owner" || permissions.includes("conversations.reply");
-  // Save as a group puts people into Customers > Groups, so it needs the same permission as making a group there.
-  const canSaveAsGroup = role === "owner" || permissions.includes("leads.manage");
+  // Save as a group and Delete both change Customers, so they need the same permission as Customers does.
+  const canManageLeads = role === "owner" || permissions.includes("leads.manage");
   const router = useRouter();
   const [leads, setLeads] = useState<Lead[]>([]);
   const [selected, setSelected] = useState<Lead | null>(null);
@@ -387,9 +387,10 @@ export default function ConversationsPage() {
     onPin: handlePin,
     onArchive: handleArchive,
     canArchive: canReplyToConversations,
+    canDelete: canManageLeads,
     onBlock: handleBlock,
     escalationCount,
-    onSaveAsGroup: canSaveAsGroup ? handleSaveAsGroup : undefined,
+    onSaveAsGroup: canManageLeads ? handleSaveAsGroup : undefined,
     matchTotal: total,
   };
 

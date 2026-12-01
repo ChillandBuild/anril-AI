@@ -45,6 +45,8 @@ interface Props {
   onRefresh?: () => void;
   onArchive?: (id: string) => void;
   canArchive?: boolean;
+  /** Owner or leads.manage, same as the server's DELETE /leads/{id}. Off by default. */
+  canDelete?: boolean;
   onBlock?: (id: string) => void;
   hasMore?: boolean;
   loadingMore?: boolean;
@@ -81,7 +83,7 @@ export function ConversationList(props: Props) {
   const {
     leads, selectedId, onSelect, onDeleted, view, onViewChange, channel, onChannelChange, counts, filters,
     onFiltersChange, countFor, team, tags, searchQuery, onSearchChange, onPin, onRefresh, onArchive,
-    canArchive = false, onBlock, hasMore = false, loadingMore = false, loading = false, onLoadMore,
+    canArchive = false, canDelete = false, onBlock, hasMore = false, loadingMore = false, loading = false, onLoadMore,
     escalationCount = 0, fullPageContent, onSaveAsGroup, matchTotal,
   } = props;
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -515,9 +517,11 @@ export function ConversationList(props: Props) {
                             Block
                           </button>
                         )}
-                        <button onClick={() => handleDeleteOne(lead.id)} className="flex min-h-10 w-full items-center gap-2 px-3 text-left text-[13px] text-red-600 hover:bg-red-50">
-                          <Trash2 size={14} /> Delete
-                        </button>
+                        {canDelete && (
+                          <button onClick={() => handleDeleteOne(lead.id)} className="flex min-h-10 w-full items-center gap-2 px-3 text-left text-[13px] text-red-600 hover:bg-red-50">
+                            <Trash2 size={14} /> Delete
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -655,9 +659,11 @@ export function ConversationList(props: Props) {
                             Block
                           </button>
                         )}
-                        <button onClick={() => handleDeleteOne(lead.id)} className="w-full flex items-center gap-2 px-3 py-2 text-left text-[12.5px] text-red-600 hover:bg-red-50 transition-colors">
-                          <Trash2 size={14} /> Delete
-                        </button>
+                        {canDelete && (
+                          <button onClick={() => handleDeleteOne(lead.id)} className="w-full flex items-center gap-2 px-3 py-2 text-left text-[12.5px] text-red-600 hover:bg-red-50 transition-colors">
+                            <Trash2 size={14} /> Delete
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>

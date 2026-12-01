@@ -1859,7 +1859,9 @@ async def clear_data(lead_id: UUID, tenant_id: str = Depends(get_owner_tenant_id
 
 
 @router.delete("/{lead_id}")
-async def delete_lead(lead_id: UUID, tenant_id: str = Depends(get_tenant_id)):
+async def delete_lead(lead_id: UUID, ctx: dict = Depends(require_leads_manage)):
+    """Soft delete (deleted_at): orders, bills and messages stay, and their next message brings them back."""
+    tenant_id = ctx["tenant_id"]
     db = get_supabase()
     now = datetime.now(timezone.utc).isoformat()
     result = db.table("leads").update({"deleted_at": now, "ai_enabled": False}).eq("id", str(lead_id)).eq("tenant_id", tenant_id).execute()

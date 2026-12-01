@@ -298,6 +298,8 @@ export function ChatThread({
   const masterAiEnabled = useMasterAiEnabled();
   const canReplyToConversations = role === "owner" || permissions.includes("conversations.reply");
   const canManageDeals = role === "owner" || permissions.includes("deals.manage");
+  // Same rule as the server's DELETE /leads/{id} (owner or leads.manage).
+  const canDeleteLead = role === "owner" || permissions.includes("leads.manage");
   const [paymentDealOpen, setPaymentDealOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(true);
@@ -419,7 +421,7 @@ export function ChatThread({
   }
 
   async function deleteConversation() {
-    if (!confirm(`Delete the conversation with ${current.name || current.phone}? This removes the lead from every page. This action cannot be undone from the dashboard.`)) return;
+    if (!confirm(`Delete ${current.name || current.phone}? They leave every page, but their orders and bills are kept. If they message you again, they come back with their old chat.`)) return;
     setDeleting(true);
     try {
       await api.leads.delete(lead.id);
@@ -848,8 +850,8 @@ export function ChatThread({
             </a>
           )}
 
-          {/* More menu */}
-          <div className="relative shrink-0" ref={dropdownRef}>
+          {/* More menu (hidden when it would open empty: a sold chat, for someone who can't delete) */}
+          <div className={cn("relative shrink-0", converted && !canDeleteLead && "hidden")} ref={dropdownRef}>
             <button
               onClick={() => setDropdownOpen((v) => !v)}
               className="flex h-11 w-11 items-center justify-center rounded-lg hover:bg-slate-100 text-[#64748b] hover:text-[#0A1528] transition-colors md:h-auto md:w-auto md:p-1.5"
@@ -868,23 +870,27 @@ export function ChatThread({
                     <CheckCircle2 size={13} /> {converting ? "Saving…" : "Mark as sold"}
                   </button>
                 )}
-                <div className="border-t border-[#e2e8f0] my-1" />
-                {role === "owner" && (
-                  <button
-                    onClick={() => { setDropdownOpen(false); clearData(); }}
-                    disabled={clearing}
-                    className="w-full text-left px-4 py-3 md:py-2 text-[13px] font-medium text-orange-600 hover:bg-orange-50 transition-colors flex items-center gap-2 disabled:opacity-40"
-                  >
-                    <Eraser size={13} /> {clearing ? "Clearing…" : "Clear Data"}
-                  </button>
+                {canDeleteLead && (
+                  <>
+                    {!converted && <div className="border-t border-[#e2e8f0] my-1" />}
+                    {role === "owner" && (
+                      <button
+                        onClick={() => { setDropdownOpen(false); clearData(); }}
+                        disabled={clearing}
+                        className="w-full text-left px-4 py-3 md:py-2 text-[13px] font-medium text-orange-600 hover:bg-orange-50 transition-colors flex items-center gap-2 disabled:opacity-40"
+                      >
+                        <Eraser size={13} /> {clearing ? "Clearing…" : "Clear Data"}
+                      </button>
+                    )}
+                    <button
+                      onClick={() => { setDropdownOpen(false); deleteConversation(); }}
+                      disabled={deleting}
+                      className="w-full text-left px-4 py-3 md:py-2 text-[13px] font-medium text-red-600 hover:bg-red-50 transition-colors flex items-center gap-2 disabled:opacity-40"
+                    >
+                      <Trash2 size={13} /> {deleting ? "Deleting…" : "Delete"}
+                    </button>
+                  </>
                 )}
-                <button
-                  onClick={() => { setDropdownOpen(false); deleteConversation(); }}
-                  disabled={deleting}
-                  className="w-full text-left px-4 py-3 md:py-2 text-[13px] font-medium text-red-600 hover:bg-red-50 transition-colors flex items-center gap-2 disabled:opacity-40"
-                >
-                  <Trash2 size={13} /> {deleting ? "Deleting…" : "Delete"}
-                </button>
               </div>
             )}
           </div>
