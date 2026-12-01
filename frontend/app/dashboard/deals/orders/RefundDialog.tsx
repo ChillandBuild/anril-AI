@@ -6,6 +6,7 @@ import { Check, Loader2, Lock, Undo2, X, Zap } from "lucide-react";
 import { api, type OrderDetail, type RefundMethod } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { reportSend, rupees } from "./orderUi";
+import { refundReason } from "./refundReason";
 
 const REASONS = ["Customer changed mind", "Wrong size / colour", "Damaged", "Late delivery", "Out of stock", "Other"];
 
@@ -42,10 +43,10 @@ export function RefundDialog({ order, onClose, onDone }: { order: OrderDetail; o
   const first = (order.customer_full.name || "").split(" ")[0] || "The customer";
   const stockBack = mode !== "part" && order.payment === "paid" && order.items_full.length > 0;
   const tooMuchForLink = method === "razorpay" && amount > order.razorpay_refundable_paise;
-  const why = reason === "Other" ? other.trim() : reason;
+  const { why, error: whyError } = refundReason(reason, other);
 
   async function submit() {
-    if (!why) return toast.error("Pick why");
+    if (whyError) return toast.error(whyError);
     if (mode === "part" && (amount < 100 || amount > held)) return toast.error(`Type an amount up to ${rupees(held)}`);
     setBusy(true);
     try {
