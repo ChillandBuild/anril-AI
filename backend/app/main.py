@@ -18,7 +18,7 @@ from app.routes import webhook, leads, messages, analytics, upload, segments, ca
 from app.routes.calls import public_router as calls_public_router
 from app.routes.intake import public_router as intake_public_router
 from app.routes import intake
-from app.routes import voice_campaigns, voice_campaign_hooks
+from app.routes import voice_campaigns, voice_campaign_hooks, voice_ai
 from app.routes import call_review
 from app.routes import call_translate
 from app.routes import call_teams
@@ -299,6 +299,8 @@ def _rate_limit_key(request: Request) -> str:
     reads request.client.host, which uvicorn on Render fills from the caller-typed X-Forwarded-For.
     The prefixes keep the two kinds of key from ever colliding."""
     ip_key = f"ip:{_client_ip(request)}"
+    if request.scope.get("path", "").startswith(voice_ai.PREFIX) and voice_ai.secret_ok(request.headers.get("authorization")):
+        return "voice-ai:worker"  # our AI program: its own bucket, never shared with others on Render's address
     scheme, _, token = (request.headers.get("authorization") or "").partition(" ")
     if scheme.lower() == "bearer":
         user_id = rate_limit_user_id(token.strip())
@@ -319,6 +321,7 @@ async def _rate_limit_handler(request: Request, exc: RateLimitExceeded):
 
 app.add_exception_handler(RateLimitExceeded, _rate_limit_handler)
 app.add_middleware(SlowAPIASGIMiddleware)
+app.add_middleware(voice_ai.VoiceAiGate)  # outermost of the two: a wrong secret is refused before rate counting
 
 
 @app.middleware("http")
@@ -455,6 +458,8 @@ app.include_router(intake_public_router, prefix="/api/v1/intake", tags=["intake-
 # Bulk Calls. The hooks are public (TeleCMI Piopiy cannot sign in; a secret word in the path guards them).
 # No clash with the signed-in routes below: hooks paths have three parts after the prefix, theirs at most two.
 app.include_router(voice_campaign_hooks.router, prefix="/api/v1/voice-campaigns/hooks", tags=["voice-campaigns-webhook"])
+# The AI agent program's door: no sign-in, a bearer secret (VOICE_AI_SECRET) checked in routes/voice_ai.py.
+app.include_router(voice_ai.router, prefix="/api/v1/voice-ai", tags=["voice-ai"])
 app.include_router(voice_campaigns.router, prefix="/api/v1/voice-campaigns", tags=["voice-campaigns"], dependencies=_auth)
 app.include_router(intake.router, prefix="/api/v1/intake", tags=["intake"], dependencies=_auth)
 # Authed router MUST come first: its POST /{provider}/token would otherwise be

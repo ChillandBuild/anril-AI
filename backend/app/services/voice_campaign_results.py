@@ -37,7 +37,7 @@ from app.services.piopiy_client import build_connect_step
 from app.services.segmentation import new_lead_score_and_segment
 from app.services.voice_campaign_common import (
     CALL_DONE, CALLS, CAMPAIGNS, CONNECT_ANSWERED, CONNECT_MISSED, CONNECT_NONE_FREE, CONNECT_RINGING, DIALING,
-    INTERESTED, KEY_CALLBACK, KEY_CONNECT, KEY_STOP, LIVE_ENDED, LIVE_ORDER, LIVE_RINGING, NO_ANSWER, NOT_INTERESTED,
+    INTERESTED, KEY_AI, KEY_CALLBACK, KEY_CONNECT, KEY_STOP, LIVE_ENDED, LIVE_ORDER, LIVE_RINGING, NO_ANSWER, NOT_INTERESTED,
     PHONE_RE, key_action, normalize_phone, phone_forms,
 )
 from app.services.voice_campaign_connect import pick_free_telecaller
@@ -48,20 +48,27 @@ _CONNECT_TRIES = 3  # telecallers asked for one press of 1 (each try is about ha
 NO_REPORT = "no_report"  # hangup_reason the dispatcher writes when a call never sent its report
 START_FAILED = "start_failed"  # …and the start of the one it writes when asking Piopiy went wrong
 _ROW_FIELDS = ("id, campaign_id, tenant_id, lead_id, phone, name, status, result, digits, hangup_reason, "
-               "connect_status, connect_phone, connect_call_id, live_status, piopiy_call_id")
+               "connect_status, connect_phone, connect_call_id, live_status, piopiy_call_id, ai_verdict, call_kind")
 _CAMPAIGN_FIELDS = "on_interested, caller_id, key_actions"
 
 
-def classify(report_status: str | None, digits: str | None, campaign: dict | None = None) -> str:
+def classify(report_status: str | None, digits: str | None, campaign: dict | None = None,
+             ai_verdict: str | None = None) -> str:
     """The one rule. Example: ('answered', '1') -> interested; ('answered', None) -> not_interested;
     ('unanswered', '1') -> no_answer (a key press without an answered call cannot be real).
     With the campaign, its other keys count too: key_actions {"2": "callback", "9": "stop"} makes
     ('answered', '2') interested and ('answered', '9') not_interested."""
     if (report_status or "").strip().lower() != "answered":
         return NO_ANSWER
+    # The AI agent judged the talk against the campaign's own "interested" rule (migration 362): that wins over
+    # a key press. Example: Ravi pressed 1, then told the AI "no, I asked by mistake" -> not_interested.
+    if ai_verdict in (INTERESTED, NOT_INTERESTED):
+        return ai_verdict
+    # A press of 1 handed to the AI (KEY_AI) with no verdict (the AI was down or the call dropped) still
+    # asked for a person, so it counts as interested and lands in the call-back list.
     # Interested = the key asks for a person: ring a telecaller now, or the call-back list. With no campaign
     # given only key 1 counts, which is the rule every campaign had before migration 361.
-    return INTERESTED if key_action(campaign, digits) in (KEY_CONNECT, KEY_CALLBACK) else NOT_INTERESTED
+    return INTERESTED if key_action(campaign, digits) in (KEY_CONNECT, KEY_CALLBACK, KEY_AI) else NOT_INTERESTED
 
 
 def record_keypress(row_id: str, payload: dict) -> bool:
@@ -127,7 +134,18 @@ def _start_connect(db, row: dict, campaign: dict, later) -> list[dict] | None:
     # Key 1 on a 'connect' campaign, or another key the campaign mapped to "connect".
     if key_action(campaign, row.get("digits")) != KEY_CONNECT or not PHONE_RE.match(campaign.get("caller_id") or ""):
         return None
+    telecaller = claim_free_telecaller(db, row, later)
+    if not telecaller:
+        return None
+    return [build_connect_step(caller_id=campaign["caller_id"], to_number=telecaller["phone"], call_row_id=row["id"])]
 
+
+def claim_free_telecaller(db, row: dict, later) -> dict | None:
+    """Claim ONE free telecaller for this live call (the lead's own one first) and return them, or None after
+    noting 'none_free'. Shared by a press of 1 and the AI agent's "hand to a person" (migration 362).
+    The claim is the row's connect_status 'ringing' + connect_caller_id; the database allows one live call
+    per telecaller (unique index, migration 360), so two calls can never take the same person."""
+    tenant_id = row["tenant_id"]
     lead_id, owner, telecaller, claimed = row.get("lead_id"), None, None, None
     try:
         lead_id = lead_id or _find_or_create_lead(db, row)
@@ -169,7 +187,7 @@ def _start_connect(db, row: dict, campaign: dict, later) -> list[dict] | None:
 
     if lead_id and not owner:
         later(lambda: _give_lead_to(db, lead_id, tenant_id, telecaller, row["id"]))
-    return [build_connect_step(caller_id=campaign["caller_id"], to_number=telecaller["phone"], call_row_id=row["id"])]
+    return telecaller
 
 
 def _give_lead_to(db, lead_id: str, tenant_id: str, telecaller: dict, row_id: str) -> None:
@@ -240,7 +258,7 @@ def _close_with_report(db, row: dict, payload: dict) -> bool | None:
     voice = (payload.get("billing") or {}).get("voice") or {}
     stamps = payload.get("timestamps") or {}
     campaign = _campaign_of(db, row) if row.get("digits") else None  # no key pressed: nothing to look up
-    result = classify(payload.get("status"), row.get("digits"), campaign)
+    result = classify(payload.get("status"), row.get("digits"), campaign, row.get("ai_verdict"))
     update = {
         "status": CALL_DONE,
         "result": result,

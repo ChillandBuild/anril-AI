@@ -954,3 +954,22 @@ def test_a_row_id_with_a_line_break_is_not_a_row_id(client, db, monkeypatch, cap
     else:
         res = client.post(f"{BASE}/{SECRET}/keypress", params={"row": forged}, json=KEYPRESS)
     assert res.status_code == 200 and seen == [] and ROW not in caplog.text
+
+
+# ---- the AI agent's verdict (migration 362) ----
+
+@pytest.mark.parametrize("status,digits,verdict,campaign,expected", [
+    ("answered", "1", NOT_INTERESTED, None, NOT_INTERESTED),           # pressed 1, then told the AI "no"
+    ("answered", None, INTERESTED, None, INTERESTED),                  # AI call: no key, the AI judged yes
+    ("unanswered", None, INTERESTED, None, NO_ANSWER),                 # no answered call: no verdict is real
+    ("answered", "1", None, {"on_interested": "ai"}, INTERESTED),      # handed to the AI, which never judged
+    ("answered", "1", "maybe", None, INTERESTED),                      # an unknown verdict is ignored
+])
+def test_the_ai_verdict_decides_an_answered_call(status, digits, verdict, campaign, expected):
+    assert results.classify(status, digits, campaign, verdict) == expected
+
+
+def test_a_report_on_an_ai_call_uses_the_ai_verdict(db):
+    _call(db).update(call_kind="ai", ai_verdict=INTERESTED)
+    assert results.record_report(ROW, REPORT_ANSWERED)
+    assert _call(db)["result"] == INTERESTED
