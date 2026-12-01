@@ -1208,6 +1208,32 @@ def _staff_place(db, tenant_id: str, user_id: str | None) -> str | None:
     return place if isinstance(place, str) else None
 
 
+LINK_NOT_SET_UP = "Payment links need Razorpay. Connect it in Settings › Payments, or pick Cash / UPI / Card."
+LINK_KEYS_REJECTED = ("Razorpay turned down this shop's keys, so no link was made. "
+                      "Check them in Settings › Payments, or pick Cash / UPI / Card.")
+LINK_FAILED = "Couldn't make a payment link. Check Razorpay in Settings › Payments, or pick Cash / UPI / Card."
+BILL_IN_PROGRESS = "This bill is still being saved from your last press. Wait a few seconds, then press again."
+
+
+def _link_problem(e: Exception) -> str:
+    """What staff read on New bill when the pay link couldn't be made."""
+    from app.services.payment_razorpay import RazorpayKeysRejected, RazorpayNotSetUp
+    if isinstance(e, RazorpayNotSetUp):
+        return LINK_NOT_SET_UP
+    if isinstance(e, RazorpayKeysRejected):
+        return LINK_KEYS_REJECTED
+    return LINK_FAILED
+
+
+def _drop_unsent_bill(db, tenant_id: str, deal_id: str) -> None:
+    """Take back a bill whose pay link failed (its items go too). Never raises: the link error is what staff see."""
+    try:
+        db.table("deal_items").delete().eq("deal_id", deal_id).eq("tenant_id", tenant_id).execute()
+        db.table("deals").delete().eq("id", deal_id).eq("tenant_id", tenant_id).execute()
+    except Exception as e:
+        logger.warning(f"Bill {deal_id}: couldn't take back the unsent order: {e}")
+
+
 async def create_bill(db, tenant_id: str, data: dict, *, user_id: str | None = None, sender: dict | None = None,
                       may_change_advance: bool = True) -> dict:
     """The shop counter. data:
@@ -1315,10 +1341,6 @@ async def create_bill(db, tenant_id: str, data: dict, *, user_id: str | None = N
             deal = db.table("deals").insert(row).execute().data[0]
         else:
             raise
-    if advance_note:
-        log_advance_change(db, tenant_id, user_id, deal["id"], advance_note, from_paise=asked, to_paise=advance)
-    log_discount(db, tenant_id, user_id, deal["id"], discount_paise=bill.get("discount_paise") or 0,
-                 subtotal_paise=bill.get("subtotal_paise") or 0, kind="bill")
     deals_service._insert_items(tenant_id, deal["id"], lines, db)
     stock_short = _check_stock(db, tenant_id, lines) if mode == "now" else []
 
@@ -1332,12 +1354,20 @@ async def create_bill(db, tenant_id: str, data: dict, *, user_id: str | None = N
             link = made["payment_link"]
         except Exception as e:
             logger.warning(f"Bill {deal['id']}: payment link failed: {e}")
-            raise OrderError("Couldn't make a payment link. Check Razorpay in Settings, or pick Cash / UPI / Card.")
+            # Nothing is paid and no stock has moved yet: take the order back off, so a second press
+            # (same send-once key) starts fresh instead of finding a half-made quote.
+            _drop_unsent_bill(db, tenant_id, deal["id"])
+            raise OrderError(_link_problem(e))
     elif advance > 0:
         outcome = await take_payment(db, tenant_id, deal["id"], advance, method, user_id=user_id, caller_id=caller_id)
         warnings = outcome.get("stock_warnings") or []
     else:
         db.table("deals").update({"stage": "awaiting_payment"}).eq("id", deal["id"]).eq("tenant_id", tenant_id).execute()
+    # Logged once the bill stands, so a link that failed leaves no Activity log rows for an order that is gone.
+    if advance_note:
+        log_advance_change(db, tenant_id, user_id, deal["id"], advance_note, from_paise=asked, to_paise=advance)
+    log_discount(db, tenant_id, user_id, deal["id"], discount_paise=bill.get("discount_paise") or 0,
+                 subtotal_paise=bill.get("subtotal_paise") or 0, kind="bill")
 
     previous = skipped
     if old:
@@ -1540,7 +1570,12 @@ def _bill_by_ref(db, tenant_id: str, client_ref: str) -> dict | None:
         return None
     if not rows:
         return None
-    return {"order": order_detail(db, tenant_id, rows[0]["id"]), "message": None,
+    order = order_detail(db, tenant_id, rows[0]["id"])
+    if order["payment"] == "quote":
+        # A saved bill is never left a quote: this is a press still making its pay link (staff may have
+        # switched to Cash meanwhile), which may yet take it back. Never answer "Bill saved" for it.
+        raise OrderError(BILL_IN_PROGRESS)
+    return {"order": order, "message": None,
             "payment_link": rows[0].get("payment_link"), "stock_short": [], "stock_warnings": [], "repeated": True}
 
 

@@ -1520,6 +1520,9 @@ def _load_catalog_ai_rules(db, tenant_id: str) -> dict:
     return rules
 
 
+NO_DISCOUNT = "NO DISCOUNT"  # the item's "AI never offers a discount" (ai_max_discount_pct 0); send_quote refuses any
+
+
 def catalog_prompt(items: list[dict], directive: str, rules: dict) -> tuple[str, list[dict], dict[str, dict], int]:
     """Pure half of _build_catalog_context: the CATALOG prompt block and tool definitions for
     the given candidate items. Split out so the conversation eval renders exactly this text."""
@@ -1528,6 +1531,7 @@ def catalog_prompt(items: list[dict], directive: str, rules: dict) -> tuple[str,
 
     items_by_id = {row["id"]: row for row in items}
     item_lines: list[str] = []
+    no_discount = capped = False
     for row in items:
         # stock_quantity is NULL for anything that isn't a tracked physical
         # product (services, courses) -- NULL always means "available", only
@@ -1554,9 +1558,14 @@ def catalog_prompt(items: list[dict], directive: str, rules: dict) -> tuple[str,
             line += f" — ON OFFER NOW: {offer}% off, ₹{now_rupees:.0f} (the payment link uses this price)"
         if row.get("description"):
             line += f" — {row['description']}"
-        if int(row.get("ai_max_discount_pct") or 0) > 0:
-            line += (f" — you MAY give up to {int(row['ai_max_discount_pct'])}% off, only if the customer asks for a "
+        max_off = int(row.get("ai_max_discount_pct") or 0)
+        if max_off > 0:
+            line += (f" — you MAY give up to {max_off}% off, only if the customer asks for a "
                      "lower price (start smaller; pass discount_pct to send_quote)")
+            capped = True
+        elif row.get("price_paise"):
+            line += f" — {NO_DISCOUNT}"
+            no_discount = True
         if row.get("advance_text"):
             line += f" — advance to book: {row['advance_text']} (the payment link asks only this)"
         if out_of_stock:
@@ -1595,6 +1604,15 @@ def catalog_prompt(items: list[dict], directive: str, rules: dict) -> tuple[str,
             "not ask for permission to send the link.\n"
             + "\n".join(item_lines)
         )
+    # Said once, not per item: the same limits send_quote enforces, so the AI never promises a discount the
+    # pay link won't give -- a shop-wide offer under OFFERS ON NOW included.
+    if no_discount:
+        text_block += (f"\n\nAn item marked {NO_DISCOUNT} sells only at the price on its line (its ON OFFER NOW price "
+                       "when it has one): never offer, promise or agree to anything lower, even if an offer under "
+                       "OFFERS ON NOW seems to cover it.")
+    if capped:
+        text_block += ("\n\nAn item's \"MAY give up to N% off\" is the most it can ever get in total, even if an offer "
+                       "under OFFERS ON NOW says more.")
     text_block += directive
 
     try:

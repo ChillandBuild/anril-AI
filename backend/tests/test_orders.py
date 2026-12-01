@@ -221,6 +221,65 @@ def test_walk_in_with_no_number_still_counts_and_sends_nothing(db):
         _bill(db, method="link")  # a link needs a phone
 
 
+def test_a_failed_pay_link_leaves_no_order_and_a_retry_starts_fresh(db):
+    # QA 2026-11-27: Razorpay said 401, the order stayed as a quote, and the second press
+    # (same send-once key) showed that quote as "Bill saved".
+    from app.services.payment_razorpay import RazorpayKeysRejected
+    with patch.object(deals_service, "send_payment_link", AsyncMock(side_effect=RazorpayKeysRejected("401"))):
+        with pytest.raises(orders.OrderError) as e:
+            _bill(db, phone="9840012345", method="link", client_ref="ref-link-1")
+    assert str(e.value) == orders.LINK_KEYS_REJECTED
+    assert db.rows("deals") == [] and db.rows("deal_items") == []
+    out, _ = _bill(db, phone="9840012345", method="cash", client_ref="ref-link-1")  # staff switch to Cash
+    assert out["order"]["payment"] == "paid" and not out.get("repeated")
+
+
+def test_link_problems_say_what_is_wrong(db):
+    from app.services.payment_razorpay import RazorpayNotSetUp
+    for err, text in ((RazorpayNotSetUp("no key"), orders.LINK_NOT_SET_UP), (RuntimeError("500"), orders.LINK_FAILED)):
+        with patch.object(deals_service, "send_payment_link", AsyncMock(side_effect=err)):
+            with pytest.raises(orders.OrderError) as e:
+                _bill(db, phone="9840012345", method="link")
+        assert str(e.value) == text
+    assert db.rows("deals") == []
+
+
+def test_a_made_pay_link_is_waiting_and_counts_as_still_to_collect(db):
+    async def made(tenant_id, deal_id, **_):
+        db.table("deals").update({"stage": "awaiting_payment", "payment_link": "https://rzp.io/l/x"}) \
+            .eq("id", deal_id).execute()
+        return {"payment_link": "https://rzp.io/l/x"}
+    with patch.object(deals_service, "send_payment_link", AsyncMock(side_effect=made)):
+        out, sent = _bill(db, phone="9840012345", method="link")
+    assert out["order"]["payment"] == "waiting" and out["payment_link"] == "https://rzp.io/l/x"
+    assert sent.await_args.args[3] == "pay_link"
+    cards = orders._cards(db, T, db.rows("deals"), None, None, orders._now())
+    assert (cards["to_collect"]["orders"], cards["to_collect"]["paise"]) == (1, out["order"]["total_paise"])
+
+
+def test_a_link_bill_without_its_link_is_never_replayed_as_saved(db):
+    # The first press is still making the link: the same send-once key must not read as "Bill saved".
+    _deal(db, id="d9", stage="quoted", source="walk_in", channel="store", client_ref="ref-link-2",
+          payment_link=None, total_paise=890000)
+    for method in ("link", "cash"):  # staff may switch to Cash after the link press timed out
+        with pytest.raises(orders.OrderError) as e:
+            _bill(db, phone="9840012345", method=method, client_ref="ref-link-2")
+        assert str(e.value) == orders.BILL_IN_PROGRESS
+    assert [d["stage"] for d in db.rows("deals")] == ["quoted"] and db.rows("deal_payments") == []
+
+
+def test_only_finished_bills_are_found_by_their_send_once_key(db):
+    # _bill_by_ref also answers the insert race (two presses at once): it must never hand back an unfinished quote.
+    _deal(db, id="d9", stage="quoted", source="walk_in", channel="store", client_ref="ref-q", total_paise=890000)
+    _deal(db, id="d8", deal_number=2, stage="awaiting_payment", source="walk_in", channel="store", client_ref="ref-w",
+          payment_link="https://rzp.io/l/x", total_paise=890000)
+    with pytest.raises(orders.OrderError) as e:
+        orders._bill_by_ref(db, T, "ref-q")
+    assert str(e.value) == orders.BILL_IN_PROGRESS
+    assert orders._bill_by_ref(db, T, "ref-w")["payment_link"] == "https://rzp.io/l/x"
+    assert orders._bill_by_ref(db, T, "ref-none") is None
+
+
 def test_deliver_later_with_an_advance_waits_for_the_balance(db):
     out, _ = _bill(db, mode="later", phone="9840012345", advance_paise=300000, method="upi",
                    items=[{"catalog_item_id": "stitch", "qty": 1}, {"catalog_item_id": "saree", "variant_id": "red-l", "qty": 1}])

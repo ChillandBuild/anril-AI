@@ -25,17 +25,25 @@ _RAZORPAY_BASE = "https://api.razorpay.com/v1"
 _LINK_EXPIRE_SECONDS = 24 * 60 * 60
 
 
+class RazorpayNotSetUp(RuntimeError):
+    """The shop has no Razorpay keys (and no Connect with Razorpay)."""
+
+
+class RazorpayKeysRejected(RuntimeError):
+    """Razorpay answered 401: the shop's saved keys or connection no longer work."""
+
+
 def _get_key_id(tenant_id: str | None = None) -> str:
     v = get_setting("razorpay_key_id", tenant_id=tenant_id)
     if not v:
-        raise RuntimeError("razorpay_key_id not configured in app settings")
+        raise RazorpayNotSetUp("razorpay_key_id not configured in app settings")
     return v
 
 
 def _get_key_secret(tenant_id: str | None = None) -> str:
     v = get_setting("razorpay_key_secret", tenant_id=tenant_id)
     if not v:
-        raise RuntimeError("razorpay_key_secret not configured in app settings")
+        raise RazorpayNotSetUp("razorpay_key_secret not configured in app settings")
     return v
 
 
@@ -122,7 +130,8 @@ async def create_payment_link(
     )
 
     if not resp.is_success:
-        raise RuntimeError(
+        error = RazorpayKeysRejected if resp.status_code == 401 else RuntimeError
+        raise error(
             f"Razorpay payment link creation failed: {resp.status_code} {resp.text}"
         )
 
