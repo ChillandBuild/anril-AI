@@ -208,3 +208,47 @@ def test_start_call_sends_the_values_and_nothing_else_changes(monkeypatch):
     plain = piopiy_client.build_call_body(**ARGS)
     with_values = piopiy_client.build_call_body(**ARGS, values={"city": "Madurai"})
     assert {k: v for k, v in with_values.items() if k != "variables"} == {k: v for k, v in plain.items() if k != "variables"}
+
+
+# ---- the AI agent (migration 362) ----
+AGENT = "7c1e0000-0000-4000-8000-000000000001"
+AI_ARGS = dict(caller_id="917948568665", to_number="919345679286", agent_id=AGENT, call_row_id=ROW, max_seconds=300)
+
+
+def test_an_agent_call_sends_only_the_fields_piopiy_accepts(monkeypatch):
+    sent = _answer(monkeypatch, 200, {"request": "req-ai", "message": "call_queued"})
+    assert asyncio.run(piopiy_client.start_agent_call(**AI_ARGS, values={"city": "Madurai"})) == "req-ai"
+    assert sent["url"] == piopiy_client.AGENT_CALL_URL
+    assert set(sent["body"]) == {"caller_id", "to_number", "agent_id", "variables", "options"}
+    assert sent["body"]["variables"] == {"city": "Madurai", "vc_row": ROW}
+    assert sent["body"]["options"]["max_duration_sec"] == 300
+
+
+def test_agent_not_running_is_told_apart(monkeypatch):
+    _answer(monkeypatch, 400, {"error": "ai_agent_not_running"})
+    with pytest.raises(piopiy_client.PiopiyError) as err:
+        asyncio.run(piopiy_client.start_agent_call(**AI_ARGS))
+    assert err.value.detail == piopiy_client.AI_AGENT_DOWN
+
+
+@pytest.mark.parametrize("agent_id", [None, "", "not-a-uuid"])
+def test_no_agent_set_up_counts_as_the_ai_being_down_and_sends_nothing(monkeypatch, agent_id):
+    sent = _answer(monkeypatch, 200, {"request": "x"})
+    with pytest.raises(piopiy_client.PiopiyError) as err:
+        asyncio.run(piopiy_client.start_agent_call(**{**AI_ARGS, "agent_id": agent_id}))
+    assert err.value.detail == piopiy_client.AI_AGENT_DOWN and sent == {}
+
+
+def test_a_telecaller_call_joins_the_person_straight_to_the_telecaller(monkeypatch):
+    sent = _answer(monkeypatch, 200, {"request": "req-tc"})
+    asyncio.run(piopiy_client.start_telecaller_call(caller_id="917948568665", to_number="919345679286",
+                                                     telecaller_number="919840011223", call_row_id=ROW))
+    [step] = sent["body"]["pipeline"]
+    assert step["action"] == "connect" and step["endpoints"] == [{"type": "pstn", "number": "919840011223"}]
+    assert sent["body"]["options"]["max_duration_sec"] == 900
+
+
+def test_the_join_the_ai_step_names_the_agent_and_our_row():
+    step = piopiy_client.build_agent_join_step(agent_id=AGENT, call_row_id=ROW)
+    assert step["endpoints"] == [{"type": "agent", "id": AGENT}]
+    assert step["params"]["metadata"] == {"vc_row": ROW, "vc_leg": "ai"}

@@ -21,9 +21,14 @@ from app.services.voice_campaign_common import (
     CALLS, CAMPAIGNS, CALL_DONE, CANCELLED, CONNECT_ANSWERED, CONNECT_LIVE, CONNECT_MAX_CALL_SECONDS, CONNECT_MISSED,
     CONNECT_RINGING, DIALING, DONE, HEALTH, INTERESTED, NO_ANSWER, ON_CALLBACK, ON_CONNECT, QUEUED, RUNNING, SCHEDULED, STOPPED,
     ENDED_NO_REPORT_AFTER, KEY_STOP, LIVE_ENDED, STUCK_AFTER, STUCK_AFTER_CONNECT, get_bulk_calls_config, is_blocked, key_action, month_start_utc, phone_forms, within_calling_hours,
+    AI_DOWN_RECORDING, AI_DOWN_SECOND, AI_DOWN_TELECALLER, AI_MAX_SECONDS_DEFAULT, KEY_AI, KIND_AI, KIND_RECORDING,
+    KIND_TELECALLER, MODE_AI, ON_AI,
 )
 
-from app.services.voice_campaign_results import classify, mark_do_not_call, put_in_callback_list
+from app.services.voice_ai_meter import minutes_used as ai_minutes_used
+from app.services.voice_campaign_results import (
+    claim_free_telecaller, classify, mark_do_not_call, put_in_callback_list,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -49,9 +54,12 @@ async def _pass(now: datetime) -> int:
         return 0
     started = 0
     health = _Health(db, stamp)
+    paused: set[str] = set()  # AI campaigns whose AI is down and whose choice is "pause": skipped this pass
     for campaign, row in _take_turns(db, campaigns, free):
+        if campaign["id"] in paused:
+            continue
         try:
-            started += await _dial(db, campaign, row, stamp, health)
+            started += await _dial(db, campaign, row, stamp, health, paused)
         except _StopPass as stop:
             logger.warning("bulk calls: pass stopped early (%s); the next pass tries again", stop)
             break
@@ -138,19 +146,24 @@ def _sweep_stuck(db, now: datetime) -> None:
     A key that means "I want a person" on this campaign keeps its meaning; anything else -> unanswered."""
     live = (db.table(CALLS)
             .select("id, tenant_id, campaign_id, lead_id, phone, name, digits, connect_status, dialed_at, "
-                    "live_status, live_ended_at")
+                    "live_status, live_ended_at, call_kind, ai_verdict")
             .eq("status", DIALING).execute().data or [])
-    stuck = [row for row in live if _is_stuck(row, now)]
+    # Only rows past the short wait (or already ended) can be stuck; read the key settings of those with a key.
+    maybe = [row for row in live if _is_stuck(row, now, long_call=False)]
+    if not maybe:
+        return
+    campaigns = _campaigns_of(db, [row for row in maybe if row.get("digits")])
+    stuck = [row for row in maybe
+             if _is_stuck(row, now, long_call=_long_call(row, campaigns.get((row["campaign_id"], row["tenant_id"]))))]
     if not stuck:
         return
-    campaigns = _campaigns_of(db, [row for row in stuck if row.get("digits")])
     for row in stuck:
         connect = row.get("connect_status")
         # A saved key that asks for a person proves they answered and want a call. Losing the report must
         # not lose them: Ravi pressed 1, Lakshmi did not pick up, the report never came -> still
         # interested, and still in the call-back list (unless they did talk).
         campaign = campaigns.get((row["campaign_id"], row["tenant_id"]))
-        wants_a_person = classify("answered", row.get("digits"), campaign) == INTERESTED
+        wants_a_person = classify("answered", row.get("digits"), campaign, row.get("ai_verdict")) == INTERESTED
         update = {"status": CALL_DONE, "result": INTERESTED if wants_a_person else NO_ANSWER,
                   "hangup_reason": "no_report", "ended_at": now.isoformat()}
         if connect == CONNECT_RINGING:
@@ -164,12 +177,19 @@ def _sweep_stuck(db, now: datetime) -> None:
             mark_do_not_call(db, row)
 
 
-def _is_stuck(row: dict, now: datetime) -> bool:
+def _is_stuck(row: dict, now: datetime, long_call: bool) -> bool:
     if row.get("live_status") == LIVE_ENDED and _older_than(row.get("live_ended_at"), now, ENDED_NO_REPORT_AFTER):
         return True  # the person's side is over, so a joined call is over too
     if not _older_than(row.get("dialed_at"), now, STUCK_AFTER):
         return False
-    return row.get("connect_status") not in CONNECT_LIVE or _older_than(row.get("dialed_at"), now, STUCK_AFTER_CONNECT)
+    return not long_call or _older_than(row.get("dialed_at"), now, STUCK_AFTER_CONNECT)
+
+
+def _long_call(row: dict, campaign: dict | None) -> bool:
+    """A call that may rightly talk past STUCK_AFTER: joined to a telecaller, an AI conversation (up to 15 min),
+    or a recording call whose press of 1 went to the AI. Ravi, 7 min into a talk with the AI: kept."""
+    return (row.get("connect_status") in CONNECT_LIVE or row.get("call_kind") in (KIND_AI, KIND_TELECALLER)
+            or key_action(campaign, row.get("digits")) == KEY_AI)
 
 
 def _campaigns_of(db, rows: list[dict]) -> dict:
@@ -263,6 +283,13 @@ def _review_one(db, campaign: dict, now: datetime) -> bool:
     if answered >= config.monthly_answered_cap:
         _stop(db, campaign, "monthly_cap", now)
         return False
+    if campaign.get("mode") == MODE_AI:  # a recording campaign whose press of 1 goes to the AI keeps dialling:
+        if not config.ai_enabled:        # its presses fall back to the call-back list (voice_campaign_results)
+            _stop(db, campaign, "ai_switched_off", now)
+            return False
+        if ai_minutes_used(db, tenant, month_start_utc(now)) >= config.ai_monthly_minutes_cap:
+            _stop(db, campaign, "ai_monthly_cap", now)
+            return False
     left = _count(db.table(CALLS).select("id", count="exact").eq("campaign_id", cid)
                   .eq("tenant_id", tenant).in_("status", [QUEUED, DIALING]))
     if left == 0:
@@ -291,7 +318,8 @@ def _take_turns(db, campaigns: list[dict], free: int) -> list[tuple[dict, dict]]
     return chosen
 
 
-async def _dial(db, campaign: dict, row: dict, stamp: str, health: _Health | None = None) -> int:
+async def _dial(db, campaign: dict, row: dict, stamp: str, health: _Health | None = None,
+                paused: set | None = None) -> int:
     """Claim one row, ask Piopiy to call it. Returns 1 if the call started, else 0.
     Raises only _StopPass, when the failure is about Piopiy and not about this person."""
     from app.services import piopiy_client
@@ -318,15 +346,17 @@ async def _dial(db, campaign: dict, row: dict, stamp: str, health: _Health | Non
         return 0
 
     last4 = row["phone"][-4:]
-    # A 'connect' campaign keeps the call up for the telecaller's talk: allow 15 minutes, not 3.
-    # A missing key (old rows) means callback, which keeps the default.
-    extra = {"max_seconds": CONNECT_MAX_CALL_SECONDS} if campaign.get("on_interested", ON_CALLBACK) == ON_CONNECT else {}
-    if row.get("contact_values"):
-        extra["values"] = row["contact_values"]  # Ravi's {"city": "Madurai"} rides along as call variables
     try:
-        request_id = await piopiy_client.start_call(
-            caller_id=campaign["caller_id"], to_number=row["phone"],
-            audio_url=campaign["audio_url"], call_row_id=row["id"], **extra)
+        request_id, kind = await _place(db, campaign, row)
+    except _AiPaused:
+        _hand_back(db, row)  # nobody was phoned: Ravi keeps his place for when the AI is back
+        _mark_ai_paused(db, campaign, True)
+        if paused is not None:
+            paused.add(campaign["id"])
+        return 0
+    except _NotPlaced as gave_up:
+        _close_unplaced(db, row, gave_up.reason, stamp)
+        return 0
     except piopiy_client.PiopiyError as err:
         logger.warning("Piopiy did not take the call to ...%s: %s %s", last4, err.status, err.detail)
         if err.detail in _NOT_SENT or err.status in _NOT_SENT_STATUS:
@@ -346,11 +376,122 @@ async def _dial(db, campaign: dict, row: dict, stamp: str, health: _Health | Non
         raise _StopPass("unexpected error") from None
     if health:
         health.clear()
+    if kind == KIND_AI and campaign.get("stop_reason") == AI_PAUSED:
+        _mark_ai_paused(db, campaign, False)  # the AI took a call again: the banner goes
     try:  # the call IS placed: failing to note its id must not mark it failed
-        db.table(CALLS).update({"piopiy_request_id": request_id}).eq("id", row["id"]).eq("tenant_id", tenant).execute()
+        db.table(CALLS).update({"piopiy_request_id": request_id, "call_kind": kind}).eq("id", row["id"]).eq(
+            "tenant_id", tenant).execute()
     except Exception:
         logger.exception("voice call %s: could not save the Piopiy request id", row["id"])
     return 1
+
+
+# ---------------------------------------------------------------- what is placed (migration 362)
+
+AI_PAUSED = "ai_paused"  # voice_campaigns.stop_reason while a RUNNING campaign waits for the AI to come back
+
+
+class _AiPaused(Exception):
+    """No AI program took the call and the campaign's choice is "pause and retry"."""
+
+
+class _NotPlaced(Exception):
+    """Nothing was placed and nothing will be: the person goes to the call-back list."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _ai_settings(campaign: dict) -> dict:
+    return campaign.get("ai_settings") if isinstance(campaign.get("ai_settings"), dict) else {}
+
+
+def _recording_seconds(campaign: dict) -> int:
+    """How long a recording call may run. Plain: 3 min. A press of 1 joined to a telecaller: 15 min.
+    A press of 1 handed to the AI: 3 min + the AI's own limit (Pongal offer, 5 min AI -> 8 min), at most 15."""
+    from app.services import piopiy_client
+    on_interested = campaign.get("on_interested", ON_CALLBACK)
+    if on_interested == ON_CONNECT:
+        return CONNECT_MAX_CALL_SECONDS
+    if on_interested == ON_AI:
+        ai_seconds = int(_ai_settings(campaign).get("max_seconds") or AI_MAX_SECONDS_DEFAULT)
+        return min(CONNECT_MAX_CALL_SECONDS, piopiy_client.MAX_CALL_SECONDS + ai_seconds)
+    return piopiy_client.MAX_CALL_SECONDS
+
+
+async def _place(db, campaign: dict, row: dict) -> tuple[str, str]:
+    """Ask Piopiy for this person's call. Returns (request id, what was placed: recording | ai | telecaller).
+    An AI campaign whose AI is not running follows its "if the AI is down" choice. Example, "Pongal offer"
+    with choice "recording": agent not running -> Ravi gets today's recording call instead (call_kind
+    'recording'). Raises PiopiyError like start_call, _AiPaused or _NotPlaced."""
+    from app.services import piopiy_client as pc
+    extra = {"values": row["contact_values"]} if row.get("contact_values") else {}  # {"city": "Madurai"}
+    who = {"caller_id": campaign["caller_id"], "to_number": row["phone"], "call_row_id": row["id"]}
+    if campaign.get("mode") != MODE_AI:
+        return await pc.start_call(**who, audio_url=campaign["audio_url"],
+                                   max_seconds=_recording_seconds(campaign), **extra), KIND_RECORDING
+
+    ai = _ai_settings(campaign)
+    choice = ai.get("on_ai_down")
+    agents = [settings.piopiy_ai_agent_id]
+    if choice == AI_DOWN_SECOND:
+        agents.append(settings.piopiy_ai_second_agent_id)
+    for agent_id in agents:
+        try:
+            return await pc.start_agent_call(**who, agent_id=agent_id, **extra,
+                                             max_seconds=int(ai.get("max_seconds") or AI_MAX_SECONDS_DEFAULT)), KIND_AI
+        except pc.PiopiyError as err:
+            if err.detail != pc.AI_AGENT_DOWN:
+                raise
+            logger.warning("bulk calls: AI agent not running for campaign %s", campaign["id"])
+
+    if choice == AI_DOWN_RECORDING and campaign.get("audio_url"):
+        return await pc.start_call(**who, audio_url=campaign["audio_url"], max_seconds=_recording_seconds(campaign),
+                                   **extra), KIND_RECORDING
+    if choice == AI_DOWN_TELECALLER:
+        telecaller = claim_free_telecaller(db, {**row, "status": DIALING}, lambda job: job())
+        if not telecaller:
+            raise _NotPlaced("ai_down_none_free")
+        try:
+            return await pc.start_telecaller_call(**who, telecaller_number=telecaller["phone"], **extra), KIND_TELECALLER
+        except pc.PiopiyError:
+            _release_telecaller(db, row)  # nobody is on that line: Lakshmi must not stay "busy"
+            raise
+    raise _AiPaused()
+
+
+def _release_telecaller(db, row: dict) -> None:
+    try:
+        db.table(CALLS).update({"connect_status": None, "connect_caller_id": None, "connect_phone": None,
+                                "connect_started_at": None}).eq("id", row["id"]).eq("tenant_id", row["tenant_id"]
+                                                                                    ).eq("connect_status", CONNECT_RINGING).execute()
+    except Exception:
+        logger.exception("voice call %s: could not free the telecaller claim", row["id"])
+
+
+def _close_unplaced(db, row: dict, reason: str, stamp: str) -> None:
+    """The AI was down and no telecaller was free: nobody was phoned, so the person goes to the call-back list."""
+    try:
+        closed = db.table(CALLS).update(
+            {"status": CALL_DONE, "result": NO_ANSWER, "hangup_reason": reason, "ended_at": stamp}
+        ).eq("id", row["id"]).eq("tenant_id", row["tenant_id"]).eq("status", DIALING).execute().data
+        if closed:
+            put_in_callback_list(db, row)
+    except Exception:
+        logger.exception("voice call %s: could not close the call that was not placed", row["id"])
+
+
+def _mark_ai_paused(db, campaign: dict, on: bool) -> None:
+    """The "AI calls are paused" banner: stop_reason 'ai_paused' on a campaign that is still RUNNING (it is
+    tried again every pass). Cleared by the first AI call that goes out. Never raises."""
+    try:
+        query = db.table(CAMPAIGNS).update({"stop_reason": AI_PAUSED if on else None}).eq(
+            "id", campaign["id"]).eq("tenant_id", campaign["tenant_id"]).eq("status", RUNNING)
+        query = query.is_("stop_reason", "null") if on else query.eq("stop_reason", AI_PAUSED)
+        query.execute()
+    except Exception as exc:
+        logger.warning("voice campaign %s: AI paused note not written (%s)", campaign["id"], type(exc).__name__)
 
 
 def _hand_back(db, row: dict) -> None:

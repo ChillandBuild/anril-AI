@@ -973,3 +973,10 @@ def test_a_report_on_an_ai_call_uses_the_ai_verdict(db):
     _call(db).update(call_kind="ai", ai_verdict=INTERESTED)
     assert results.record_report(ROW, REPORT_ANSWERED)
     assert _call(db)["result"] == INTERESTED
+
+
+def test_the_ai_agents_own_side_of_a_join_never_closes_the_persons_row(client, db):
+    ai_side = {**REPORT_ANSWERED, "variables": {**REPORT_ANSWERED["variables"], "vc_leg": "ai"}}
+    assert client.post(f"{BASE}/{SECRET}/cdr", json=ai_side).json() == {"ok": True}
+    assert client.post(f"{BASE}/{SECRET}/notify", json=ai_side).json() == {"ok": True}
+    assert _call(db)["status"] == DIALING and _call(db).get("live_status") is None

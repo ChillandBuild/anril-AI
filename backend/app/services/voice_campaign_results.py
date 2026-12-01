@@ -30,15 +30,16 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta, timezone
 
+from app.config import settings
 from app.db.supabase import get_supabase
 from app.services.assignment import _assign_to, maybe_assign_lead
 from app.services.call_wrapup import CLOSED_LEAD_STATUSES
-from app.services.piopiy_client import build_connect_step
+from app.services.piopiy_client import _UUID_RE, build_agent_join_step, build_connect_step
 from app.services.segmentation import new_lead_score_and_segment
 from app.services.voice_campaign_common import (
     CALL_DONE, CALLS, CAMPAIGNS, CONNECT_ANSWERED, CONNECT_MISSED, CONNECT_NONE_FREE, CONNECT_RINGING, DIALING,
     INTERESTED, KEY_AI, KEY_CALLBACK, KEY_CONNECT, KEY_STOP, LIVE_ENDED, LIVE_ORDER, LIVE_RINGING, NO_ANSWER, NOT_INTERESTED,
-    PHONE_RE, key_action, normalize_phone, phone_forms,
+    PHONE_RE, get_bulk_calls_config, key_action, month_start_utc, normalize_phone, phone_forms,
 )
 from app.services.voice_campaign_connect import pick_free_telecaller
 
@@ -89,9 +90,12 @@ def handle_keypress(row_id: str, payload: dict, *, later=None) -> list[dict] | N
     run = later or (lambda job: job())
     try:
         campaign = _campaign_of(db, row)
-        if key_action(campaign, row.get("digits")) == KEY_STOP:  # "press 9 to stop these calls"
+        action = key_action(campaign, row.get("digits"))
+        if action == KEY_STOP:  # "press 9 to stop these calls"
             run(lambda: mark_do_not_call(db, row))
             return None
+        if action == KEY_AI:
+            return _start_ai(db, row)
         return _start_connect(db, row, campaign, run)
     except Exception as exc:  # whatever breaks here, the person still gets the call-back from the report
         logger.warning("bulk call %s: live connect not started: %s", row["id"], type(exc).__name__)
@@ -138,6 +142,24 @@ def _start_connect(db, row: dict, campaign: dict, later) -> list[dict] | None:
     if not telecaller:
         return None
     return [build_connect_step(caller_id=campaign["caller_id"], to_number=telecaller["phone"], call_row_id=row["id"])]
+
+
+def _start_ai(db, row: dict) -> list[dict] | None:
+    """Press 1 on a campaign that hands it to the AI: join the live call to our AI agent. None (hang up, and the
+    report makes the usual call-back, because key 1 still means "I want a person") when the operator switched
+    the AI off, this month's AI minutes are used up, or no agent is set up.
+    Example: Ravi presses 1 on "Diwali recording" -> [connect to agent 7c1e...]; the AI greets him by name."""
+    from app.services.voice_ai_meter import minutes_used
+    agent_id = settings.piopiy_ai_agent_id or ""
+    if row["status"] != DIALING or not _UUID_RE.match(agent_id):
+        return None
+    config = get_bulk_calls_config(row["tenant_id"])
+    if not config.ai_enabled:
+        return None
+    if minutes_used(db, row["tenant_id"], month_start_utc(datetime.now(timezone.utc))) >= config.ai_monthly_minutes_cap:
+        logger.info("bulk call %s: AI minutes used up this month, press of 1 goes to the call-back list", row["id"])
+        return None
+    return [build_agent_join_step(agent_id=agent_id, call_row_id=row["id"])]
 
 
 def claim_free_telecaller(db, row: dict, later) -> dict | None:

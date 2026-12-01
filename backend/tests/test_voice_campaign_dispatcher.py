@@ -553,7 +553,7 @@ def test_callback_or_old_campaign_keeps_the_default_cap(monkeypatch):
     w = World(monkeypatch, [_campaign(on_interested="callback"), _campaign(CAMP_B)],  # CAMP_B: no key at all
              [_call("a1", CAMP_A, n=1), _call("b1", CAMP_B, n=2)])
     assert w.run() == 2
-    assert w.extra == {"a1": {}, "b1": {}}
+    assert w.extra == {"a1": {"max_seconds": 180}, "b1": {"max_seconds": 180}}  # the 3-minute default, said out loud
 
 
 # ---- a lost report must not lose someone who pressed 1 ----
@@ -758,8 +758,8 @@ def test_trouble_with_the_health_row_never_breaks_the_pass(monkeypatch, caplog):
 def test_the_rows_contact_values_are_passed_to_piopiy(monkeypatch):
     w = World(monkeypatch, [_campaign()], [_call("q0", n=0, contact_values={"city": "Madurai"}), _call("q1", n=1)])
     assert w.run() == 2
-    assert w.extra["q0"] == {"values": {"city": "Madurai"}}
-    assert w.extra["q1"] == {}                            # nothing extra is sent for a row without values
+    assert w.extra["q0"] == {"values": {"city": "Madurai"}, "max_seconds": 180}
+    assert w.extra["q1"] == {"max_seconds": 180}          # no values are sent for a row without values
 
 
 # ---- Piopiy said "ended" but the report never came (migration 361: live events) ----

@@ -58,6 +58,13 @@ def month_meter(db, tenant_id: str, since_iso: str) -> dict:
         return _zero()
 
 
+def minutes_used(db, tenant_id: str, since_iso: str) -> int:
+    """AI minutes this client used since since_iso, for the monthly cap. Raises when it cannot be read: the
+    caller must not take "unreadable" for "zero". Example: 21,300 seconds -> 355."""
+    rows = db.rpc("voice_ai_month_usage", {"p_tenant_id": tenant_id, "p_since": since_iso}).execute().data
+    return int(((rows or [{}])[0]).get("seconds") or 0) // 60
+
+
 def campaign_meter(db, tenant_id: str, campaign_id: str) -> dict:
     """The AI numbers of one campaign. Example: "Pongal offer": 40 calls, 62 minutes, Rs 31.20 line."""
     try:

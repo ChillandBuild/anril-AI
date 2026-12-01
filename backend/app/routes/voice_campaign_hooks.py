@@ -33,6 +33,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 MAX_BODY_BYTES = 64 * 1024  # the largest real report measured was about 1.6 KB
+AI_LEG = "ai"  # vc_leg on the step that joins a call to our AI agent (piopiy_client.build_agent_join_step)
 HANG_UP = [{"action": "hangup"}]  # what Piopiy does after a key press, unless a telecaller is to be rung
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 
@@ -120,6 +121,8 @@ async def piopiy_call_report(secret: str, request: Request, background_tasks: Ba
     row_id = str(variables.get("vc_row") or "") if isinstance(variables, dict) else ""
     if not _UUID_RE.fullmatch(row_id):
         return {"ok": True}
+    if variables.get("vc_leg") == AI_LEG:
+        return {"ok": True}  # the AI agent's own side of a press-1 join: the person's report decides (migration 362)
     # The telecaller's side of a joined call carries the tag we put on the connect step (vc_leg "b").
     telecaller_side = variables.get("vc_leg") == "b" or str(payload.get("leg") or "").lower() == "b"
     record = voice_campaign_results.record_connect_report if telecaller_side else voice_campaign_results.record_report
@@ -140,7 +143,7 @@ async def piopiy_notify(secret: str, request: Request):
     payload = await _read_object(request)
     variables = payload.get("variables")
     row_id = str(variables.get("vc_row") or "") if isinstance(variables, dict) else ""
-    if _UUID_RE.fullmatch(row_id) and variables.get("vc_leg") != "b":  # the telecaller's side has its own columns
+    if _UUID_RE.fullmatch(row_id) and variables.get("vc_leg") not in ("b", AI_LEG):  # other sides: not the person
         try:
             await run_in_threadpool(voice_campaign_results.record_live_event, row_id, payload)
         except Exception as exc:
