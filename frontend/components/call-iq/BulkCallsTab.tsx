@@ -1,23 +1,32 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import {
+  buildKeyActions,
+  defaultScheduleValue,
+  estimateCostInr,
+  keptColumns,
+  keyRowsProblem,
   readContactsCsv,
+  ringsTelecaller,
+  scheduleIso,
+  scheduleProblem,
   voiceCampaigns,
   telecallersOf,
+  type KeyRow,
   type OnInterested,
   type VoiceAudience,
-  type VoiceAudio,
   type VoiceConfig,
   type VoiceContact,
   type VoiceDraft,
   type VoiceGroup,
   type VoicePreview,
+  type VoiceRecording,
 } from "@/lib/voiceCampaigns";
-import { BulkCallsPast, BulkCallsResults } from "./BulkCallsResults";
-import { StepAudience, StepConfirm, StepRecording, type AudienceSource } from "./BulkCallsSteps";
-
-const MAX_AUDIO_BYTES = 5 * 1024 * 1024;
+import { BulkCallsHome } from "./BulkCallsHome";
+import { BulkCallsResults } from "./BulkCallsResults";
+import { StepRecording } from "./BulkCallsRecordingStep";
+import { StepAudience, StepConfirm, type AudienceSource } from "./BulkCallsSteps";
 
 function errText(err: unknown): string {
   return err instanceof Error ? err.message : "Something went wrong. Please try again.";
@@ -27,7 +36,8 @@ function errText(err: unknown): string {
 export function BulkCallsTab() {
   const [config, setConfig] = useState<VoiceConfig | null>(null);
   const [configError, setConfigError] = useState<string | null>(null);
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  // 0 = home (campaigns and recordings), 1-3 = the new-campaign steps, 4 = results
+  const [step, setStep] = useState<0 | 1 | 2 | 3 | 4>(0);
 
   // Step 1: who
   const [source, setSource] = useState<AudienceSource>("group");
@@ -41,11 +51,11 @@ export function BulkCallsTab() {
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const previewSeq = useRef(0);
+  const sourceRef = useRef<AudienceSource>("group");   // the choice right now, for code that runs after an await
+  const fileSeq = useRef(0);
 
-  // Step 2: recording and name
-  const [audio, setAudio] = useState<VoiceAudio | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const [audioError, setAudioError] = useState<string | null>(null);
+  // Step 2: a saved recording and the campaign name
+  const [recordingId, setRecordingId] = useState("");
   const [name, setName] = useState("");
 
   // Step 3: a draft campaign (made on Start, or by "Call the N again")
@@ -56,10 +66,15 @@ export function BulkCallsTab() {
   const touchedRef = useRef(false);
   const [startError, setStartError] = useState<string | null>(null);
   const [onInterested, setOnInterested] = useState<OnInterested>("callback");
+  const [keyRows, setKeyRows] = useState<KeyRow[]>([]);
+  const [when, setWhen] = useState<"now" | "later">("now");
+  const [scheduleAt, setScheduleAt] = useState(defaultScheduleValue);
+  // A "call the no-answers again" draft copies its keys from the old campaign: true when one of them rings a telecaller.
+  const [againRings, setAgainRings] = useState(false);
 
-  // Step 4 and the past list
+  // Step 4, and a recording picked on Home with "Use in a campaign"
   const [campaignId, setCampaignId] = useState<string | null>(null);
-  const [showPast, setShowPast] = useState(false);
+  const [preselectedRecording, setPreselectedRecording] = useState<VoiceRecording | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -69,21 +84,19 @@ export function BulkCallsTab() {
     return () => { cancelled = true; };
   }, []);
 
-  // On open, jump to a campaign that is still running (once, errors ignored).
+  // The tiles and the "calls are paused" banner (home) and the "free right now" hint (confirm step) come from
+  // config, so it is read again every 30 seconds on those two screens, and at once on reaching the confirm step.
+  const enabled = config?.enabled;
   useEffect(() => {
+    if (!enabled || (step !== 0 && step !== 3)) return;
     let cancelled = false;
-    voiceCampaigns.list()
-      .then(({ campaigns }) => {
-        const live = campaigns.find((c) => c.status === "running");
-        if (live && !cancelled && !touchedRef.current) {
-          setCampaignId(live.id);
-          setStep(4);
-        }
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    const refresh = () => {
+      voiceCampaigns.config().then((c) => { if (!cancelled) setConfig(c); }).catch(() => {});
+    };
+    if (step === 3) refresh();
+    const timer = setInterval(refresh, 30_000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [enabled, step]);
 
   useEffect(() => {
     if (!config?.enabled) return;
@@ -110,6 +123,7 @@ export function BulkCallsTab() {
   }
 
   function chooseSource(s: AudienceSource) {
+    sourceRef.current = s;
     setSource(s);
     previewSeq.current++;
     setPreview(null);
@@ -127,6 +141,7 @@ export function BulkCallsTab() {
 
   async function chooseFile(f: File) {
     touchedRef.current = true;
+    const seq = ++fileSeq.current;
     setFileName(f.name);
     setFileError(null);
     setContacts(null);
@@ -135,32 +150,17 @@ export function BulkCallsTab() {
     setPreviewError(null);
     try {
       const rows = await readContactsCsv(f);
+      if (seq !== fileSeq.current) return;   // a newer file was picked while this one was being read
       if (rows.length > 5000) {
         setFileError(`This file has ${rows.length.toLocaleString()} people. The most we can call at once is 5,000.`);
         return;
       }
       setContacts(rows);
-      void runPreview({ contacts: rows });
+      // Only count the file when "Upload a file" is still the choice: switching to a group meanwhile must not
+      // show the file's numbers under the group. Switching back runs the count then (chooseSource).
+      if (sourceRef.current === "file") void runPreview({ contacts: rows });
     } catch (err) {
-      setFileError(errText(err));
-    }
-  }
-
-  async function pickAudio(f: File) {
-    touchedRef.current = true;
-    setAudioError(null);
-    if (f.size > MAX_AUDIO_BYTES) {
-      setAudioError("This recording is bigger than 5 MB. Please choose a smaller .wav or .mp3 file.");
-      return;
-    }
-    setUploading(true);
-    try {
-      setAudio(await voiceCampaigns.uploadAudio(f));
-      setDraft(null);
-    } catch (err) {
-      setAudioError(errText(err));
-    } finally {
-      setUploading(false);
+      if (seq === fileSeq.current) setFileError(errText(err));
     }
   }
 
@@ -174,19 +174,27 @@ export function BulkCallsTab() {
     setStarting(true);
     setStartError(null);
     try {
+      const problem = !isAgain ? keyRowsProblem(keyRows) : null;
+      if (problem) throw new Error(problem);
+      // Checked BEFORE the campaign is made: a refused start time must not leave a "Not started" campaign behind.
+      const timeProblem = when === "later" ? scheduleProblem(scheduleAt) : null;
+      if (timeProblem) throw new Error(timeProblem);
+      const at = when === "later" ? scheduleIso(scheduleAt) : null;
       let current = draft;
       if (!current) {
-        if (!audio) throw new Error("Upload your recording first.");
+        if (!recordingId) throw new Error("Pick a recording first.");
+        // The keys and the recording are fixed here, when the draft is made; choiceLocked keeps them from changing after.
+        const keyActions = buildKeyActions(keyRows);
         current = await voiceCampaigns.create({
           name: name.trim(),
-          audio_url: audio.audio_url,
-          ...(audio.audio_seconds != null ? { audio_seconds: audio.audio_seconds } : {}),
+          recording_id: recordingId,
           on_interested: onInterested,
+          ...(keyActions ? { key_actions: keyActions } : {}),
           ...audience(),
         });
         setDraft(current);
       }
-      await voiceCampaigns.start(current.id);
+      await voiceCampaigns.start(current.id, at ?? undefined);
       setCampaignId(current.id);
       setStep(4);
     } catch (err) {
@@ -200,6 +208,8 @@ export function BulkCallsTab() {
   function reset() {
     touchedRef.current = true;
     previewSeq.current++;
+    fileSeq.current++;
+    sourceRef.current = "group";
     setStep(1);
     setSource("group");
     setGroupId("");
@@ -209,29 +219,46 @@ export function BulkCallsTab() {
     setPreview(null);
     setPreviewError(null);
     setPreviewLoading(false);
-    setAudio(null);
-    setAudioError(null);
+    setRecordingId("");
     setName("");
     setDraft(null);
     setIsAgain(false);
     setStartError(null);
     setOnInterested("callback");
+    setKeyRows([]);
+    setWhen("now");
+    setScheduleAt(defaultScheduleValue());
+    setAgainRings(false);
     setCampaignId(null);
+    setPreselectedRecording(null);
   }
 
-  function openPast(id: string) {
+  function goHome() {
+    reset();
+    setStep(0);
+    voiceCampaigns.config().then(setConfig).catch(() => {});
+  }
+
+  function useRecording(r: VoiceRecording) {
+    reset();
+    setPreselectedRecording(r);
+  }
+
+  function openCampaign(id: string) {
     setCampaignId(id);
     setStep(4);
   }
 
   function backFromConfirm() {
     setStartError(null);
+    // A campaign already made here (a "call again" one, or one whose start failed) is cancelled, so it does not
+    // sit in the list as "Not started" for ever. A fresh one is made on the next Start.
+    if (draft) voiceCampaigns.stop(draft.id).catch(() => {});
+    setDraft(null);
     if (isAgain) {
-      setDraft(null);
       setIsAgain(false);
       setStep(4);
     } else {
-      setDraft(null);
       setStep(2);
     }
   }
@@ -256,6 +283,14 @@ export function BulkCallsTab() {
 
   return (
     <div className="min-w-0 space-y-4">
+      {step === 0 && (
+        <BulkCallsHome
+          config={config}
+          onNewCampaign={() => { reset(); setStep(1); }}
+          onUseRecording={useRecording}
+          onOpenCampaign={openCampaign}
+        />
+      )}
       {step === 1 && (
         <StepAudience
           groups={groups}
@@ -267,18 +302,19 @@ export function BulkCallsTab() {
           fileName={fileName}
           onFile={(f) => void chooseFile(f)}
           fileError={fileError}
+          keptColumns={source === "file" ? keptColumns(contacts) : []}
           preview={preview}
           previewLoading={previewLoading}
           previewError={previewError}
           onNext={() => setStep(2)}
+          onCancel={goHome}
         />
       )}
       {step === 2 && (
         <StepRecording
-          audio={audio}
-          uploading={uploading}
-          error={audioError}
-          onPick={(f) => void pickAudio(f)}
+          selectedId={recordingId}
+          onSelect={(id) => { touchedRef.current = true; setRecordingId(id); }}
+          preselectedRecording={preselectedRecording}
           name={name}
           onName={setName}
           callerId={config.caller_id}
@@ -296,9 +332,19 @@ export function BulkCallsTab() {
           error={startError}
           onInterested={onInterested}
           onOnInterested={setOnInterested}
+          keyRows={keyRows}
+          onKeyRows={setKeyRows}
           telecallers={telecallersOf(config)}
           showChoice={!isAgain}
           choiceLocked={draft !== null}
+          when={when}
+          onWhen={setWhen}
+          scheduleAt={scheduleAt}
+          onScheduleAt={setScheduleAt}
+          costInr={estimateCostInr(
+            draft?.total_count ?? preview?.total ?? 0,
+            isAgain ? againRings : ringsTelecaller(onInterested, keyRows),
+          )}
           onBack={backFromConfirm}
           onStart={() => void startCalling()}
         />
@@ -308,27 +354,18 @@ export function BulkCallsTab() {
           key={campaignId}
           campaignId={campaignId}
           onNewCampaign={reset}
-          onCallAgain={(d) => {
+          onAllCampaigns={goHome}
+          onCallAgain={(d, old) => {
             setDraft(d);
             setIsAgain(true);
+            setAgainRings(old.on_interested === "connect" || Object.values(old.key_actions ?? {}).includes("connect"));
+            setWhen("now");
             setStartError(null);
             setStep(3);
           }}
         />
       )}
 
-      <div>
-        <button
-          type="button"
-          onClick={() => setShowPast((v) => !v)}
-          aria-expanded={showPast}
-          className="inline-flex items-center gap-1.5 font-label text-sm font-semibold text-on-surface-muted hover:text-on-surface"
-        >
-          <ChevronDown size={14} className={showPast ? "rotate-180 transition-transform" : "transition-transform"} />
-          Past campaigns
-        </button>
-        {showPast && <BulkCallsPast onOpen={openPast} />}
-      </div>
     </div>
   );
 }

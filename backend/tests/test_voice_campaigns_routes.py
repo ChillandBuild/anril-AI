@@ -138,6 +138,9 @@ class FakeDB:
         self.tables = {k: copy.deepcopy(v) for k, v in tables.items()}
         self.inserts, self.uploads = [], []
         self.rpc_calls, self.fail_connect_counts = [], False
+        self.fail_rpc: set[str] = set()                   # migration 361 functions that should error
+        self.usage_calls, self.cost_calls = [], []        # params each was asked with
+        self.usage = {"answered": 0, "rupees": 0}
         self.storage = _Storage(self)
 
     def table(self, name):
@@ -145,7 +148,21 @@ class FakeDB:
 
     def rpc(self, fn, params):
         """voice_campaign_counts (migration 357): people per (campaign, status, result) for ONE tenant."""
-        assert fn in ("voice_campaign_counts", "voice_campaign_connect_counts")
+        assert fn in ("voice_campaign_counts", "voice_campaign_connect_counts", "voice_campaign_month_usage",
+                      "voice_campaign_costs")
+        if fn in self.fail_rpc:
+            raise RuntimeError("rpc down")
+        if fn == "voice_campaign_month_usage":  # migration 361: answered calls + rupees since p_since
+            self.usage_calls.append(params)
+            return type("_Rpc", (), {"execute": lambda _self: _Result([dict(self.usage)])})()
+        if fn == "voice_campaign_costs":  # migration 361: rupees per campaign (own side + telecaller side)
+            self.cost_calls.append(params)
+            sums: dict[str, float] = {}
+            for r in self.tables.get(CALLS, []):
+                if r["tenant_id"] == params["p_tenant_id"] and r["campaign_id"] in params["p_campaign_ids"]:
+                    sums[r["campaign_id"]] = sums.get(r["campaign_id"], 0) + (r.get("cost_inr") or 0) + (r.get("connect_cost_inr") or 0)
+            rows = [{"campaign_id": c, "rupees": v} for c, v in sums.items()]
+            return type("_Rpc", (), {"execute": lambda _self: _Result(rows)})()
         if fn == "voice_campaign_connect_counts":  # migration 360: people per (campaign, connect_status)
             if self.fail_connect_counts:
                 raise RuntimeError("rpc down")
@@ -247,7 +264,9 @@ def _create(env, contacts, **over):
 def test_config_shape(env):
     body = env.client.get("/vc/config").json()
     assert body == {"enabled": True, "caller_id": "917948568665", "at_a_time": 4, "calling_hours": "9 am to 9 pm",
-                    "telecallers": {"with_mobile": 3, "free_now": 2, "free_names": ["Lakshmi", "Priya"]}}
+                    "telecallers": {"with_mobile": 3, "free_now": 2, "free_names": ["Lakshmi", "Priya"]},
+                    "usage": {"answered_this_month": 0, "monthly_cap": 2000, "rupees_this_month": 0.0, "in_flight": 0},
+                    "paused": False, "paused_reason": None}
     env.config = BulkCallsConfig(False, None, 2000)
     assert env.client.get("/vc/config").json()["enabled"] is False
 
@@ -431,10 +450,11 @@ def test_counts_in_list_and_detail(env):
     detail = env.client.get(f"/vc/{cid}").json()
     assert detail["campaign"]["counts"] == want and detail["total_calls"] == 7 and len(detail["calls"]) == 7
     assert set(detail["calls"][0]) == {"id", "name", "phone", "status", "result", "ended_at",
-                                       "connect_status", "connect_caller_name"}
+                                       "connect_status", "connect_caller_name",
+                                       "live_status", "digits", "contact_values"}
     assert set(detail["campaign"]) == {"id", "name", "status", "stop_reason", "total_count", "audio_seconds",
                                        "caller_id", "created_at", "started_at", "finished_at", "on_interested",
-                                       "counts"}
+                                       "counts", "scheduled_for", "recording_id", "key_actions", "cost_inr"}
 
 
 def test_detail_paging_and_result_filter(env):
@@ -727,3 +747,438 @@ def test_again_on_a_connect_campaign_falls_back_to_call_back_when_no_telecaller_
     assert res.status_code == 200
     new = [c for c in env.db.tables[CAMPAIGNS] if c["id"] == res.json()["id"]][0]
     assert new["on_interested"] == "callback"
+
+
+# ── slice 1-5: config usage + paused, recordings library ──────────────────────
+
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+from app.services.voice_campaign_common import HEALTH, RECORDINGS, month_start_utc  # noqa: E402
+
+PAUSED_SENTENCE = "Calls are paused while Anril fixes a setting. They will carry on by themselves."
+
+
+def _ago(**kw) -> str:
+    return (datetime.now(timezone.utc) - timedelta(**kw)).isoformat()
+
+
+def test_config_usage_comes_from_the_month_rpc_and_counts_dialing_calls(env):
+    env.db.usage = {"answered": 312, "rupees": 127.14}
+    camp = _campaign(status="running")
+    env.db.tables[CAMPAIGNS] = [camp]
+    env.db.tables[CALLS] = [_call(camp["id"], "919840011223", "dialing"), _call(camp["id"], "919840011224", "dialing"),
+                            _call(camp["id"], "919840011225", "queued"),
+                            _call(str(uuid.uuid4()), "919840011226", "dialing", tenant=OTHER)]
+    usage = env.client.get("/vc/config").json()["usage"]
+    assert usage == {"answered_this_month": 312, "monthly_cap": 2000, "rupees_this_month": 127.14, "in_flight": 2}
+    asked = env.db.usage_calls[0]
+    assert asked["p_tenant_id"] == TENANT and asked["p_since"].endswith("+00:00")
+    assert asked["p_since"] == month_start_utc(datetime.now(timezone.utc))
+
+
+def test_config_usage_failure_gives_zeros_and_a_warning(env, caplog):
+    env.db.fail_rpc.add("voice_campaign_month_usage")
+    with caplog.at_level("WARNING"):
+        res = env.client.get("/vc/config")
+    assert res.status_code == 200
+    assert res.json()["usage"] == {"answered_this_month": 0, "monthly_cap": 2000, "rupees_this_month": 0.0,
+                                   "in_flight": 0}
+    assert any(r.levelname == "WARNING" for r in caplog.records)
+
+
+def test_config_paused_only_after_two_minutes_and_never_shows_the_stored_reason(env):
+    env.db.tables[HEALTH] = [{"id": 1, "blocked_since": _ago(minutes=5), "reason": "Piopiy 401 secret-token-xyz"}]
+    body = env.client.get("/vc/config").json()
+    assert body["paused"] is True and body["paused_reason"] == PAUSED_SENTENCE
+    assert "secret-token" not in str(body)
+    env.db.tables[HEALTH] = [{"id": 1, "blocked_since": _ago(seconds=30), "reason": "x"}]   # a blip, not a pause
+    body = env.client.get("/vc/config").json()
+    assert body["paused"] is False and body["paused_reason"] is None
+    env.db.tables[HEALTH] = [{"id": 1, "blocked_since": None, "reason": None}]
+    assert env.client.get("/vc/config").json()["paused"] is False
+
+
+def test_config_health_failure_means_not_paused(env, caplog, monkeypatch):
+    def boom(self, name):
+        raise RuntimeError("db down")
+
+    real = FakeDB.table
+    monkeypatch.setattr(FakeDB, "table", lambda self, name: boom(self, name) if name == HEALTH else real(self, name))
+    with caplog.at_level("WARNING"):
+        res = env.client.get("/vc/config")
+    assert res.status_code == 200 and res.json()["paused"] is False and res.json()["paused_reason"] is None
+    assert any(r.levelname == "WARNING" for r in caplog.records)
+
+
+def _rec(tenant=TENANT, name="Pongal offer", created="2026-11-30T10:00:00+00:00", **over):
+    row = {"id": str(uuid.uuid4()), "tenant_id": tenant, "name": name, "audio_url": GOOD_AUDIO, "audio_seconds": 20,
+           "file_name": "pongal.wav", "created_at": created, "deleted_at": None}
+    row.update(over)
+    return row
+
+
+def test_recordings_list_newest_first_own_live_ones_with_used_count(env):
+    old = _rec(name="Old", created="2026-11-01T10:00:00+00:00")
+    new = _rec(name="New", created="2026-11-20T10:00:00+00:00")
+    gone = _rec(name="Gone", deleted_at="2026-11-25T00:00:00+00:00")
+    theirs = _rec(tenant=OTHER, name="Theirs")
+    env.db.tables[RECORDINGS] = [old, new, gone, theirs]
+    env.db.tables[CAMPAIGNS] = [_campaign(recording_id=new["id"]), _campaign(recording_id=new["id"]),
+                                _campaign(recording_id=old["id"]), _campaign(tenant=OTHER, recording_id=new["id"]),
+                                _campaign()]
+    res = env.client.get("/vc/recordings")
+    assert res.status_code == 200
+    body = res.json()
+    assert [r["name"] for r in body] == ["New", "Old"]
+    assert [r["used_count"] for r in body] == [2, 1]
+    assert set(body[0]) == {"id", "name", "audio_url", "audio_seconds", "file_name", "created_at", "used_count"}
+
+
+def _save(env, file_name="offer.wav", data=None, ctype="audio/wav", **form):
+    return env.client.post("/vc/recordings", files={"file": (file_name, _wav(1.0) if data is None else data, ctype)},
+                           data=form)
+
+
+def test_recording_upload_saves_a_row_named_after_the_file(env):
+    res = _save(env, "Pongal offer.final.wav")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["name"] == "Pongal offer.final" and body["used_count"] == 0
+    assert body["audio_seconds"] == 1 and body["file_name"] == "Pongal offer.final.wav"
+    assert body["audio_url"].startswith(f"{HOST}/{TENANT}/")
+    row = env.db.tables[RECORDINGS][0]
+    assert row["tenant_id"] == TENANT and row["audio_url"] == body["audio_url"] and row.get("deleted_at") is None
+    assert env.db.uploads[0][1].startswith(f"{TENANT}/")
+
+
+def test_recording_upload_takes_a_chosen_name_cut_to_120(env):
+    assert _save(env, "x.wav", name="Diwali (Tamil)").json()["name"] == "Diwali (Tamil)"
+    assert len(_save(env, "y.wav", name="N" * 300).json()["name"]) == 120
+    assert _save(env, "z" * 100 + ".wav").json()["name"] == "z" * 100
+
+
+@pytest.mark.parametrize("name,data,ctype", [
+    ("notes.wav", b"this is only text", "audio/wav"),
+    ("offer.ogg", b"OggS", "audio/ogg"),
+    ("offer.wav", b"", "audio/wav"),
+    ("offer.wav", _wav(121), "audio/wav"),
+])
+def test_recording_upload_has_the_same_checks_as_audio(env, name, data, ctype):
+    old = _upload(env, name, data, ctype)
+    res = _save(env, name, data, ctype)
+    assert res.status_code == 400 and res.json()["detail"] == old.json()["detail"]
+    assert env.db.tables.get(RECORDINGS, []) == []
+
+
+def test_recording_upload_needs_the_switch_and_stops_at_fifty(env):
+    env.config = BulkCallsConfig(False, None, 2000)
+    assert _save(env).status_code == 403
+    env.config = BulkCallsConfig(True, "917948568665", 2000)
+    env.db.tables[RECORDINGS] = [_rec(name=f"R{i}") for i in range(50)] + [_rec(tenant=OTHER)]
+    res = _save(env)
+    assert res.status_code == 400 and "50" in res.json()["detail"]
+    assert env.db.uploads == []
+    env.db.tables[RECORDINGS][0]["deleted_at"] = "2026-11-25T00:00:00+00:00"   # deleted ones do not count
+    assert _save(env).status_code == 200
+
+
+def test_recording_rename_and_delete_are_tenant_scoped(env):
+    mine, theirs = _rec(), _rec(tenant=OTHER, name="Theirs")
+    gone = _rec(deleted_at="2026-11-25T00:00:00+00:00")
+    env.db.tables[RECORDINGS] = [mine, theirs, gone]
+    res = env.client.patch(f"/vc/recordings/{mine['id']}", json={"name": "  Pongal v2  "})
+    assert res.status_code == 200 and res.json()["name"] == "Pongal v2" and res.json()["used_count"] == 0
+    assert env.db.tables[RECORDINGS][0]["name"] == "Pongal v2"
+    for rid in (theirs["id"], gone["id"], str(uuid.uuid4()), "not-a-uuid"):
+        res = env.client.patch(f"/vc/recordings/{rid}", json={"name": "Hijack"})
+        assert (res.status_code, res.json()["detail"]) == (404, "Recording not found.")
+        assert env.client.delete(f"/vc/recordings/{rid}").status_code == 404
+    assert env.client.patch(f"/vc/recordings/{mine['id']}", json={"name": "   "}).status_code == 400
+    assert env.client.patch(f"/vc/recordings/{mine['id']}", json={"name": "N" * 121}).status_code == 422
+    assert env.db.tables[RECORDINGS][1]["name"] == "Theirs" and env.db.tables[RECORDINGS][1]["deleted_at"] is None
+
+
+def test_recording_delete_only_hides_the_row_and_keeps_the_file(env):
+    mine = _rec()
+    env.db.tables[RECORDINGS] = [mine]
+    assert env.client.delete(f"/vc/recordings/{mine['id']}").json() == {"ok": True}
+    assert env.db.tables[RECORDINGS][0]["deleted_at"]
+    assert env.db.uploads == []
+    assert env.client.get("/vc/recordings").json() == []
+    assert env.client.delete(f"/vc/recordings/{mine['id']}").status_code == 404   # already gone
+
+
+# ── create: a saved recording, extra keys, values per person ──────────────────
+
+def _create_with(env, **over):
+    body = {"name": "Pongal offer", "contacts": [{"phone": "9840011223"}]}
+    body.update(over)
+    return env.client.post("/vc/", json=body)
+
+
+def test_create_from_a_saved_recording_copies_its_address_and_length(env):
+    rec = _rec(audio_seconds=33)
+    env.db.tables[RECORDINGS] = [rec]
+    res = _create_with(env, recording_id=rec["id"])
+    assert res.status_code == 200
+    row = env.db.tables[CAMPAIGNS][0]
+    assert (row["recording_id"], row["audio_url"], row["audio_seconds"]) == (rec["id"], GOOD_AUDIO, 33)
+
+
+def test_create_needs_exactly_one_of_recording_or_upload(env):
+    rec = _rec()
+    env.db.tables[RECORDINGS] = [rec]
+    want = "Pick a saved recording or upload one."
+    for over in ({}, {"audio_url": GOOD_AUDIO, "recording_id": rec["id"]}):
+        res = _create_with(env, **over)
+        assert res.status_code == 400 and res.json()["detail"] == want
+    assert env.db.tables[CAMPAIGNS] == []
+
+
+def test_create_with_another_clients_or_deleted_or_unknown_recording_is_404(env):
+    theirs = _rec(tenant=OTHER)
+    gone = _rec(deleted_at="2026-11-25T00:00:00+00:00")
+    env.db.tables[RECORDINGS] = [theirs, gone]
+    for rid in (theirs["id"], gone["id"], str(uuid.uuid4()), "nope"):
+        res = _create_with(env, recording_id=rid)
+        assert (res.status_code, res.json()["detail"]) == (404, "Recording not found.")
+    assert env.db.tables[CAMPAIGNS] == []
+
+
+def test_a_plain_upload_campaign_stores_no_recording_id(env):
+    assert _create(env, [{"phone": "9840011223"}]).status_code == 200
+    assert env.db.tables[CAMPAIGNS][0].get("recording_id") is None
+    assert env.db.tables[CAMPAIGNS][0].get("key_actions") is None
+
+
+def test_key_actions_are_saved_clean(env):
+    res = _create(env, [{"phone": "9840011223"}], key_actions={"2": "callback", "9": "stop", "0": "callback"})
+    assert res.status_code == 200
+    assert env.db.tables[CAMPAIGNS][0]["key_actions"] == {"2": "callback", "9": "stop", "0": "callback"}
+
+
+@pytest.mark.parametrize("key", ["1", "10", "a", "", "#", "-1"])
+def test_key_actions_refuse_key_1_and_anything_not_a_single_digit(env, key):
+    res = _create(env, [{"phone": "9840011223"}], key_actions={key: "callback"})
+    assert res.status_code == 400
+    assert res.json()["detail"] == "Key 1 always means interested. Choose other keys 0, 2 to 9."
+    assert env.db.tables[CAMPAIGNS] == []
+
+
+def test_key_action_unknown_word_is_422(env):
+    assert _create(env, [{"phone": "9840011223"}], key_actions={"2": "whatsapp"}).status_code == 422
+
+
+def test_empty_key_actions_store_nothing(env):
+    assert _create(env, [{"phone": "9840011223"}], key_actions={}).status_code == 200
+    assert env.db.tables[CAMPAIGNS][0].get("key_actions") is None
+
+
+def test_a_connect_key_needs_a_telecaller_mobile_like_on_interested_connect(env):
+    env.telecallers = {"with_mobile": 0, "free_now": 0, "free_names": []}
+    res = _create(env, [{"phone": "9840011223"}], key_actions={"2": "connect"})
+    assert res.status_code == 400 and res.json()["detail"] == NO_MOBILE
+    assert env.db.tables[CAMPAIGNS] == []
+    assert _create(env, [{"phone": "9840011223"}], key_actions={"2": "callback", "9": "stop"}).status_code == 200
+    env.telecallers = {"with_mobile": 2, "free_now": 1, "free_names": ["Lakshmi"]}
+    assert _create(env, [{"phone": "9840011224"}], key_actions={"2": "connect"}).status_code == 200
+
+
+def test_contact_values_are_stored_clean_per_person(env):
+    contacts = [{"phone": "9840011223", "name": "Ravi", "values": {"city": " Madurai ", "amount due": "1200", "vc_row": "x"}},
+                {"phone": "9789044556", "name": "Karthik"}]
+    assert _create(env, contacts).status_code == 200
+    by_phone = {c["phone"]: c for c in env.db.tables[CALLS]}
+    assert by_phone["919840011223"]["contact_values"] == {"city": "Madurai"}
+    assert "contact_values" not in by_phone["919789044556"]    # column omitted when there is none
+
+
+def test_contact_values_over_five_keys_is_422_and_group_people_have_none(env, monkeypatch):
+    six = {f"c{i}": "v" for i in range(6)}
+    assert _create(env, [{"phone": "9840011223", "values": six}]).status_code == 422
+    people = [{"lead_id": "x", "phone": "+919840011223", "name": "Lakshmi"}]
+    monkeypatch.setattr(vc.reach_audience, "resolve_group", lambda db, ctx, gid, **k: {"people": people, "stopped": 0})
+    res = env.client.post("/vc/", json={"name": "G", "audio_url": GOOD_AUDIO, "group_id": str(uuid.uuid4())})
+    assert res.status_code == 200
+    assert "contact_values" not in env.db.tables[CALLS][0]
+
+
+def test_again_copies_recording_id_and_key_actions(env):
+    rec_id = str(uuid.uuid4())
+    cid = _again_setup(env, recording_id=rec_id, key_actions={"2": "callback", "9": "stop"})
+    body = env.client.post(f"/vc/{cid}/call-no-answers-again").json()
+    new = [c for c in env.db.tables[CAMPAIGNS] if c["id"] == body["id"]][0]
+    assert new["recording_id"] == rec_id and new["key_actions"] == {"2": "callback", "9": "stop"}
+    cid = _again_setup(env)   # an old campaign with neither
+    body = env.client.post(f"/vc/{cid}/call-no-answers-again").json()
+    new = [c for c in env.db.tables[CAMPAIGNS] if c["id"] == body["id"]][0]
+    assert new.get("recording_id") is None and new.get("key_actions") is None
+
+
+def test_again_turns_connect_keys_into_callback_when_no_telecaller_has_a_mobile(env):
+    cid = _again_setup(env, key_actions={"2": "connect", "9": "stop"})
+    env.telecallers = {"with_mobile": 0, "free_now": 0, "free_names": []}
+    res = env.client.post(f"/vc/{cid}/call-no-answers-again")
+    assert res.status_code == 200
+    new = [c for c in env.db.tables[CAMPAIGNS] if c["id"] == res.json()["id"]][0]
+    assert new["key_actions"] == {"2": "callback", "9": "stop"}
+
+
+# ── schedule a start, stop a scheduled campaign ───────────────────────────────
+
+from app.services.voice_campaign_common import IST  # noqa: E402
+
+NOW = datetime(2026, 12, 1, 10, 0, tzinfo=IST)   # Tuesday 10:00 am India time
+
+
+def _at(days=0, hours=0, minutes=0, tz=IST, hour=None, minute=0) -> str:
+    when = NOW + timedelta(days=days, hours=hours, minutes=minutes)
+    if hour is not None:
+        when = when.replace(hour=hour, minute=minute)
+    return when.astimezone(tz).isoformat()
+
+
+def _sched(env, scheduled_for, **over):
+    draft = _campaign(status="draft", **over)
+    env.db.tables[CAMPAIGNS] = [draft]
+    return draft, env.client.post(f"/vc/{draft['id']}/start", json={"scheduled_for": scheduled_for})
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    monkeypatch.setattr(vc, "_utcnow", lambda: NOW.astimezone(timezone.utc))
+
+
+def test_schedule_moves_draft_to_scheduled_and_does_not_dial(env, clock):
+    when = _at(days=1, hour=10)    # Wednesday 10:00 IST, sent as a UTC time on purpose
+    draft, res = _sched(env, _at(days=1, hour=10, tz=timezone.utc))
+    assert res.status_code == 200
+    body = res.json()
+    assert body["id"] == draft["id"] and body["status"] == "scheduled"
+    assert datetime.fromisoformat(body["scheduled_for"]) == datetime.fromisoformat(when)
+    row = env.db.tables[CAMPAIGNS][0]
+    assert row["status"] == "scheduled" and datetime.fromisoformat(row["scheduled_for"]) == datetime.fromisoformat(when)
+    assert row.get("started_at") is None
+    assert env.dispatched == []
+
+
+@pytest.mark.parametrize("when,why", [
+    (lambda: _at(minutes=1), "too soon"),
+    (lambda: _at(minutes=-30), "in the past"),
+    (lambda: _at(days=31), "too far"),
+    (lambda: _at(days=1, hour=8, minute=59), "before 9 am"),
+    (lambda: _at(days=1, hour=21, minute=0), "at 9 pm"),
+    (lambda: _at(days=1, hour=23), "night"),
+    ("2026-12-02T10:00:00", "no time zone"),
+    ("tomorrow", "not a time"),
+])
+def test_schedule_refuses_bad_times_with_a_plain_sentence(env, clock, when, why):
+    draft, res = _sched(env, when() if callable(when) else when)
+    assert res.status_code in (400, 422), why
+    if res.status_code == 400:
+        assert isinstance(res.json()["detail"], str) and res.json()["detail"].endswith(".")
+    assert env.db.tables[CAMPAIGNS][0]["status"] == "draft"
+
+
+@pytest.mark.parametrize("when", [lambda: _at(minutes=3), lambda: _at(days=30), lambda: _at(days=1, hour=9),
+                                  lambda: _at(days=1, hour=20, minute=59)])
+def test_schedule_accepts_the_edges(env, clock, when):
+    _, res = _sched(env, when())
+    assert res.status_code == 200, res.text
+
+
+def test_schedule_only_from_draft_and_needs_the_switch(env, clock):
+    running = _campaign(status="running")
+    env.db.tables[CAMPAIGNS] = [running]
+    res = env.client.post(f"/vc/{running['id']}/start", json={"scheduled_for": _at(days=1, hour=10)})
+    assert res.status_code == 409 and env.db.tables[CAMPAIGNS][0]["status"] == "running"
+    env.config = BulkCallsConfig(False, None, 2000)
+    draft, res = _sched(env, _at(days=1, hour=10))
+    assert res.status_code == 403 and env.db.tables[CAMPAIGNS][0]["status"] == "draft"
+
+
+def test_schedule_is_a_compare_and_set_on_draft(env, clock, monkeypatch):
+    draft = _campaign(status="draft")
+    env.db.tables[CAMPAIGNS] = [draft]
+    real = vc._get_campaign
+
+    def stale(db, tenant_id, cid, columns=vc._SUMMARY_COLUMNS):
+        row = real(db, tenant_id, cid, columns)
+        db.tables[CAMPAIGNS][0]["status"] = "stopped"   # someone else stopped it after we looked
+        return row
+
+    monkeypatch.setattr(vc, "_get_campaign", stale)
+    res = env.client.post(f"/vc/{draft['id']}/start", json={"scheduled_for": _at(days=1, hour=10)})
+    assert res.status_code == 409
+    assert env.db.tables[CAMPAIGNS][0]["status"] == "stopped" and not env.db.tables[CAMPAIGNS][0].get("scheduled_for")
+
+
+def test_start_with_null_body_or_null_time_is_the_old_start(env):
+    a, b = _campaign(status="draft"), _campaign(status="draft")
+    env.db.tables[CAMPAIGNS] = [a, b]
+    assert env.client.post(f"/vc/{a['id']}/start", json=None).json() == {"id": a["id"], "status": "running"}
+    assert env.client.post(f"/vc/{b['id']}/start", json={"scheduled_for": None}).json()["status"] == "running"
+
+
+def test_other_tenants_campaign_cannot_be_scheduled(env, clock):
+    theirs = _campaign(tenant=OTHER, status="draft")
+    env.db.tables[CAMPAIGNS] = [theirs]
+    res = env.client.post(f"/vc/{theirs['id']}/start", json={"scheduled_for": _at(days=1, hour=10)})
+    assert res.status_code == 404 and env.db.tables[CAMPAIGNS][0]["status"] == "draft"
+
+
+def test_stop_cancels_a_scheduled_campaign(env):
+    camp = _campaign(status="scheduled", scheduled_for="2026-12-02T04:30:00+00:00")
+    env.db.tables[CAMPAIGNS] = [camp]
+    env.db.tables[CALLS] = [_call(camp["id"], "919840011223", "queued"), _call(camp["id"], "919789044556", "queued")]
+    res = env.client.post(f"/vc/{camp['id']}/stop")
+    assert res.json() == {"id": camp["id"], "status": "stopped"}
+    row = env.db.tables[CAMPAIGNS][0]
+    assert row["stop_reason"] == "client" and row["finished_at"]
+    assert [c["status"] for c in env.db.tables[CALLS]] == ["cancelled", "cancelled"]
+
+
+# ── what the list and the results page now carry ──────────────────────────────
+
+def test_campaigns_carry_schedule_recording_keys_and_rupees(env):
+    rec_id = str(uuid.uuid4())
+    plain = _campaign(status="done", name="Plain")
+    rich = _campaign(status="scheduled", name="Pongal", scheduled_for="2026-12-02T04:30:00+00:00",
+                     recording_id=rec_id, key_actions={"2": "callback", "9": "stop"})
+    env.db.tables[CAMPAIGNS] = [plain, rich, _campaign(tenant=OTHER, name="Theirs")]
+    env.db.tables[CALLS] = [_call(rich["id"], "919840011223", "done", "interested", cost_inr=0.39, connect_cost_inr=0.39),
+                            _call(rich["id"], "919840011224", "done", "no_answer", cost_inr=None, connect_cost_inr=0),
+                            _call(str(uuid.uuid4()), "919840011225", "done", "interested", tenant=OTHER, cost_inr=9)]
+    listed = {c["name"]: c for c in env.client.get("/vc/").json()["campaigns"]}
+    assert listed["Pongal"]["cost_inr"] == 0.78
+    assert listed["Pongal"]["scheduled_for"] == "2026-12-02T04:30:00+00:00" and listed["Pongal"]["recording_id"] == rec_id
+    assert listed["Pongal"]["key_actions"] == {"2": "callback", "9": "stop"}
+    assert listed["Plain"]["cost_inr"] == 0 and listed["Plain"]["key_actions"] is None
+    assert listed["Plain"]["scheduled_for"] is None and listed["Plain"]["recording_id"] is None
+    assert len(env.db.cost_calls) == 1 and env.db.cost_calls[0]["p_tenant_id"] == TENANT   # once for the page
+    detail = env.client.get(f"/vc/{rich['id']}").json()["campaign"]
+    assert detail["cost_inr"] == 0.78 and detail["scheduled_for"] == "2026-12-02T04:30:00+00:00"
+
+
+def test_cost_failure_shows_zero_and_a_warning(env, caplog):
+    camp = _campaign(status="done")
+    env.db.tables[CAMPAIGNS] = [camp]
+    env.db.fail_rpc.add("voice_campaign_costs")
+    with caplog.at_level("WARNING"):
+        res = env.client.get("/vc/")
+    assert res.status_code == 200 and res.json()["campaigns"][0]["cost_inr"] == 0
+    assert any(r.levelname == "WARNING" for r in caplog.records)
+    assert env.client.get(f"/vc/{camp['id']}").json()["campaign"]["cost_inr"] == 0
+
+
+def test_detail_rows_carry_live_status_digits_and_values(env):
+    camp = _campaign(status="running")
+    env.db.tables[CAMPAIGNS] = [camp]
+    env.db.tables[CALLS] = [_call(camp["id"], "919840011223", "dialing", live_status="answered"),
+                            _call(camp["id"], "919840011224", "done", "interested", digits="1",
+                                  contact_values={"city": "Madurai"}),
+                            _call(camp["id"], "919840011225", "queued")]
+    calls = {c["phone"]: c for c in env.client.get(f"/vc/{camp['id']}").json()["calls"]}
+    assert calls["919840011223"]["live_status"] == "answered" and calls["919840011223"]["digits"] is None
+    assert (calls["919840011224"]["digits"], calls["919840011224"]["contact_values"]) == ("1", {"city": "Madurai"})
+    assert calls["919840011225"]["live_status"] is None and calls["919840011225"]["contact_values"] is None

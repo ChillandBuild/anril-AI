@@ -11,7 +11,30 @@ export type VoiceConfig = {
   calling_hours: string;
   /** Missing on an older backend: read it through telecallersOf(). */
   telecallers?: Partial<VoiceTelecallers>;
+  /** This month's use. Missing on an older backend. */
+  usage?: Partial<VoiceUsage>;
+  /** True when calls are held back on Anril's side. Missing on an older backend. */
+  paused?: boolean;
+  paused_reason?: string | null;
 };
+
+export type VoiceUsage = {
+  answered_this_month: number;
+  monthly_cap: number;
+  rupees_this_month: number;
+  in_flight: number;
+};
+
+/** Usage numbers with every missing field defaulted to zero. */
+export function usageOf(config: VoiceConfig): VoiceUsage {
+  const u = config.usage ?? {};
+  return {
+    answered_this_month: u.answered_this_month ?? 0,
+    monthly_cap: u.monthly_cap ?? 0,
+    rupees_this_month: u.rupees_this_month ?? 0,
+    in_flight: u.in_flight ?? 0,
+  };
+}
 
 /** What a press of 1 does: add to the call-back list, or ring a free telecaller right away. */
 export type OnInterested = "callback" | "connect";
@@ -28,12 +51,30 @@ export function telecallersOf(config: VoiceConfig): VoiceTelecallers {
   };
 }
 
+/** What a press of a key does on the call. Key 1 is always "interested" and is not in this map. */
+export type VoiceKeyAction = "connect" | "callback" | "stop";
+export type VoiceKeyActions = Record<string, VoiceKeyAction>;
+
+/** A saved recording in the library (GET /voice-campaigns/recordings). */
+export type VoiceRecording = {
+  id: string;
+  name: string;
+  audio_url: string;
+  audio_seconds: number | null;
+  file_name: string;
+  created_at: string;
+  used_count: number;
+};
+
 export type VoiceAudio = { audio_url: string; audio_seconds: number | null; file_name: string };
 
 /** A saved group as the Bulk Calls picker sees it: name and size only (GET /voice-campaigns/groups). */
 export type VoiceGroup = { id: string; name: string; member_count: number };
 
-export type VoiceContact = { phone: string; name?: string };
+/** Up to 5 extra CSV columns per person, keyed by the cleaned column name (see contactKey). */
+export type VoiceContactValues = Record<string, string>;
+
+export type VoiceContact = { phone: string; name?: string; values?: VoiceContactValues };
 
 export type VoiceAudience = { group_id?: string; contacts?: VoiceContact[] };
 
@@ -52,7 +93,7 @@ export type VoiceDraft = {
   estimate_minutes: number;
 };
 
-export type VoiceStatus = "draft" | "running" | "stopped" | "done";
+export type VoiceStatus = "draft" | "scheduled" | "running" | "stopped" | "done";
 export type VoiceResult = "interested" | "not_interested" | "no_answer";
 
 export type VoiceCounts = {
@@ -81,6 +122,12 @@ export type CampaignSummary = {
   counts: VoiceCounts;
   /** Missing on an older backend: treat as "callback". */
   on_interested?: OnInterested;
+  /** Start time (ISO) of a scheduled campaign. Missing on an older backend. */
+  scheduled_for?: string | null;
+  recording_id?: string | null;
+  key_actions?: VoiceKeyActions | null;
+  /** Rupees spent on this campaign so far. */
+  cost_inr?: number;
 };
 
 export type ConnectStatus = "ringing" | "answered" | "missed" | "none_free";
@@ -94,6 +141,11 @@ export type VoiceCall = {
   ended_at: string | null;
   connect_status?: ConnectStatus | null;
   connect_caller_name?: string | null;
+  /** Where a live call is right now. Missing on an older backend. */
+  live_status?: "ringing" | "answered" | "ended" | null;
+  /** The key the person pressed, as the server sends it. */
+  digits?: string | null;
+  contact_values?: VoiceContactValues | null;
 };
 
 export type CampaignDetail = { campaign: CampaignSummary; calls: VoiceCall[]; total_calls: number };
@@ -153,12 +205,39 @@ export const voiceCampaigns = {
     return call<VoiceAudio>("/audio", { method: "POST", body: fd });
   },
 
+  recordings: () => call<VoiceRecording[]>("/recordings"),
+
+  uploadRecording: (file: File, name?: string) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    if (name?.trim()) fd.append("name", name.trim());
+    return call<VoiceRecording>("/recordings", { method: "POST", body: fd });
+  },
+
+  renameRecording: (id: string, name: string) =>
+    call<VoiceRecording>(`/recordings/${id}`, { method: "PATCH" }, { name }),
+
+  deleteRecording: (id: string) => call<{ ok: boolean }>(`/recordings/${id}`, { method: "DELETE" }),
+
   preview: (audience: VoiceAudience) => call<VoicePreview>("/preview", { method: "POST" }, audience),
 
-  create: (body: { name: string; audio_url: string; audio_seconds?: number; on_interested?: OnInterested } & VoiceAudience) =>
-    call<VoiceDraft>("/", { method: "POST" }, body),
+  /** Send exactly one of audio_url (a fresh upload) or recording_id (a saved recording). */
+  create: (body: {
+    name: string;
+    audio_url?: string;
+    audio_seconds?: number;
+    recording_id?: string;
+    on_interested?: OnInterested;
+    key_actions?: VoiceKeyActions;
+  } & VoiceAudience) => call<VoiceDraft>("/", { method: "POST" }, body),
 
-  start: (id: string) => call<{ id: string; status: VoiceStatus }>(`/${id}/start`, { method: "POST" }),
+  /** scheduled_for: an ISO time with an offset, 2 minutes to 30 days ahead, 9 am to 8:59 pm India time. */
+  start: (id: string, scheduledFor?: string) =>
+    call<{ id: string; status: VoiceStatus; scheduled_for?: string | null }>(
+      `/${id}/start`,
+      { method: "POST" },
+      scheduledFor ? { scheduled_for: scheduledFor } : undefined,
+    ),
 
   stop: (id: string) => call<{ id: string; status: VoiceStatus }>(`/${id}/stop`, { method: "POST" }),
 
@@ -206,7 +285,17 @@ function csvRows(text: string): string[][] {
   return rows;
 }
 
-/** Read phone (and optional name) from a CSV. Throws a plain-words Error when there is no phone column. */
+const MAX_EXTRA_COLUMNS = 5;
+const RESERVED_KEYS = new Set(["vc_row", "vc_leg"]);
+
+/** CSV header -> value key: lowercase, runs of non-alphanumerics become "_", trimmed, max 30. Null when unusable. */
+export function contactKey(header: string): string | null {
+  const key = header.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 30).replace(/_+$/, "");
+  if (!key || !/^[a-z_]/.test(key) || RESERVED_KEYS.has(key)) return null;
+  return key;
+}
+
+/** Read phone (and optional name, plus up to 5 extra columns as values) from a CSV. Throws a plain-words Error when there is no phone column. */
 export async function readContactsCsv(file: File): Promise<VoiceContact[]> {
   const rows = csvRows(await file.text());
   if (rows.length === 0) throw new Error("This file is empty.");
@@ -214,6 +303,12 @@ export async function readContactsCsv(file: File): Promise<VoiceContact[]> {
   const phoneAt = head.findIndex((h) => ["phone", "phone number", "mobile", "mobile number", "number"].includes(h));
   if (phoneAt < 0) throw new Error('We could not find a "phone" column in this file. Add a column named phone.');
   const nameAt = head.indexOf("name");
+  const extras: { at: number; key: string }[] = [];
+  rows[0].forEach((h, at) => {
+    if (at === phoneAt || at === nameAt || extras.length >= MAX_EXTRA_COLUMNS) return;
+    const key = contactKey(h);
+    if (key && !extras.some((e) => e.key === key)) extras.push({ at, key });
+  });
   const contacts: VoiceContact[] = [];
   for (const r of rows.slice(1)) {
     // Our own CSV exports write phones as ="+91..." so Excel keeps them whole.
@@ -223,8 +318,123 @@ export async function readContactsCsv(file: File): Promise<VoiceContact[]> {
       throw new Error("Some phone numbers look like 9.19E+11. Format the phone column as text in Excel and save the file again.");
     }
     const name = nameAt >= 0 ? (r[nameAt] ?? "").trim() : "";
-    contacts.push(name ? { phone, name } : { phone });
+    const values: VoiceContactValues = {};
+    for (const { at, key } of extras) {
+      const v = (r[at] ?? "").trim();
+      if (v) values[key] = v;
+    }
+    contacts.push({ phone, ...(name ? { name } : {}), ...(Object.keys(values).length ? { values } : {}) });
   }
   if (contacts.length === 0) throw new Error("There are no phone numbers in this file.");
   return contacts;
+}
+
+/* ---------- Small helpers for the new-campaign steps ---------- */
+
+/** Rupees per started minute of one answered call: the measured Piopiy rate (1 Dec 2026). */
+export const RATE_PER_CALL_INR = 0.39;
+
+/** The most a campaign can cost, in whole rupees (rounded up). Doubled when a press rings a telecaller, as that is a second call. */
+export function estimateCostInr(people: number, ringsTelecaller: boolean): number {
+  return Math.max(0, Math.ceil(people * RATE_PER_CALL_INR * (ringsTelecaller ? 2 : 1) - 1e-9));
+}
+
+/** One "Other keys" row on the confirm step. Empty strings mean "not picked yet". */
+export type KeyRow = { key: string; action: VoiceKeyAction | "" };
+
+export const OTHER_KEYS = ["0", "2", "3", "4", "5", "6", "7", "8", "9"];
+export const MAX_KEY_ROWS = 3;
+
+/** The rows that are fully filled in, as the key_actions the API wants. Undefined when there are none. */
+export function buildKeyActions(rows: KeyRow[]): VoiceKeyActions | undefined {
+  const out: VoiceKeyActions = {};
+  for (const r of rows) {
+    if (r.action && OTHER_KEYS.includes(r.key) && !(r.key in out)) out[r.key] = r.action;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** A plain sentence when a row is half filled in, otherwise null. */
+export function keyRowsProblem(rows: KeyRow[]): string | null {
+  return rows.some((r) => !r.key || !r.action) ? "Pick a key and an action for each row, or remove the row." : null;
+}
+
+/** True when any of the rows rings a telecaller. */
+export function ringsTelecaller(onInterested: OnInterested, rows: KeyRow[]): boolean {
+  return onInterested === "connect" || rows.some((r) => r.action === "connect");
+}
+
+/** The extra CSV columns kept for these people, in order, at most 5. */
+export function keptColumns(contacts: VoiceContact[] | null): string[] {
+  const seen: string[] = [];
+  for (const c of contacts ?? []) {
+    for (const k of Object.keys(c.values ?? {})) {
+      if (!seen.includes(k) && seen.length < MAX_EXTRA_COLUMNS) seen.push(k);
+    }
+  }
+  return seen;
+}
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+/* Every Bulk Calls time is on the INDIA clock: the server allows starts from 9:00 am to 8:59 pm India time,
+   so the picker, the checks and the labels all use that one clock, whatever zone the browser is in. */
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+export const INDIA_TIME_ZONE = "Asia/Kolkata";
+
+/** An instant as the India wall clock, in the form a datetime-local input wants ("2026-12-02T10:00"). */
+function indiaClock(d: Date): string {
+  return new Date(d.getTime() + IST_OFFSET_MS).toISOString().slice(0, 16);
+}
+
+/** Tomorrow 10:00 am India time, in the form a datetime-local input wants. */
+export function defaultScheduleValue(now: Date = new Date()): string {
+  const india = new Date(now.getTime() + IST_OFFSET_MS);
+  const next = new Date(Date.UTC(india.getUTCFullYear(), india.getUTCMonth(), india.getUTCDate() + 1, 10, 0));
+  return next.toISOString().slice(0, 16);
+}
+
+/** A datetime-local value, read as INDIA time, to a full ISO time. Null when it is empty or not a date. */
+export function scheduleIso(value: string): string | null {
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(value);
+  if (!m) return null;
+  const d = new Date(`${m[1]}T${m[2]}:00+05:30`);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+/** The first and last minute the picker allows, on the India clock: 5 minutes to 30 days from now. */
+export function scheduleBounds(now: Date = new Date()): { min: string; max: string } {
+  return { min: indiaClock(new Date(now.getTime() + 5 * 60_000)), max: indiaClock(new Date(now.getTime() + 30 * 86_400_000)) };
+}
+
+/** A plain sentence when the start time would be refused, otherwise null. The server checks the same rules again. */
+export function scheduleProblem(value: string, now: Date = new Date()): string | null {
+  const iso = scheduleIso(value);
+  if (!iso) return "Pick the day and time to start.";
+  const at = new Date(iso).getTime();
+  if (at < now.getTime() + 3 * 60_000) return "Pick a start time a few minutes from now, or choose Start now.";
+  if (at > now.getTime() + 30 * 86_400_000) return "Pick a start time within the next 30 days.";
+  const hour = Number(value.slice(11, 13));
+  if (hour < 9 || hour >= 21) return "Calls can only start between 9 am and 9 pm India time. Please pick a time in that window.";
+  return null;
+}
+
+/** A day and time on the India clock, e.g. "2 Dec, 10:00 am". Empty when there is none. */
+export function indiaTimeText(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: INDIA_TIME_ZONE });
+}
+
+/** Rupees the same way everywhere: up to 2 decimals, Indian commas. A missing number is zero. */
+export function rupeesText(n: number | null | undefined): string {
+  return `\u20b9${(n ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+}
+
+/** Seconds as m:ss, or null when unknown. */
+export function clockText(seconds: number | null | undefined): string | null {
+  if (seconds == null || !Number.isFinite(seconds)) return null;
+  const s = Math.max(0, Math.round(seconds));
+  return `${Math.floor(s / 60)}:${pad2(s % 60)}`;
 }

@@ -414,6 +414,7 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **358** | Campaign follow-ups: `campaign_followups`, `campaign_followup_sends`; copied the 2 live broadcast steps + 57 logs (Keerthi); applied live 2026-12-01 |
 | **359** | drop old `broadcast` + `inbound` reengagement steps, type check → `campaign_reply` only (Keerthi); applied 2026-12-01 in the SQL editor, not in the live migration list |
 | **360** | Bulk Calls live connect: `voice_campaigns.on_interested`, seven `connect_*` columns on `voice_campaign_calls`, unique index `voice_campaign_calls_connect_live` (one live call per telecaller), function `voice_campaign_connect_counts`. Applied live 2026-12-01 as `360_voice_campaign_live_connect`, before the backend push. |
+| **361** | Bulk Calls library, schedule, live events, more keys: table `voice_recordings` (soft delete), one-row table `voice_dispatch_health`, `voice_campaigns.recording_id / scheduled_for / key_actions`, status check gains `scheduled` (+ `voice_campaigns_scheduled_has_time`), `voice_campaign_calls.live_status / ringing_at / live_ended_at / contact_values`, functions `voice_campaign_month_usage` and `voice_campaign_costs`. Applied live 2026-12-01 as `361_bulk_calls_library_schedule_live` (version 20261201151949), before the backend push. |
 
 ---
 

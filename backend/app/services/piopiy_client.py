@@ -26,7 +26,9 @@ import uuid
 import httpx
 
 from app.config import settings
-from app.services.voice_campaign_common import CONNECT_MAX_CALL_SECONDS, CONNECT_RING_SECONDS, PHONE_RE
+from app.services.voice_campaign_common import (
+    CONNECT_MAX_CALL_SECONDS, CONNECT_RING_SECONDS, PHONE_RE, clean_contact_values,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +74,10 @@ def build_connect_step(*, caller_id: str, to_number: str, call_row_id: str) -> d
 
 
 def build_call_body(*, caller_id: str, to_number: str, audio_url: str, call_row_id: str,
-                    max_seconds: int = MAX_CALL_SECONDS) -> dict:
+                    max_seconds: int = MAX_CALL_SECONDS, values: dict | None = None) -> dict:
+    """The request body. `values` are the person's extra columns from the uploaded file; they ride along
+    as call variables and our own vc_row tag always wins.
+    Example: values {"city": "Madurai"} -> variables {"city": "Madurai", "vc_row": "<row id>"}."""
     return {
         "caller_id": caller_id,
         "to_number": to_number,
@@ -86,15 +91,16 @@ def build_call_body(*, caller_id: str, to_number: str, audio_url: str, call_row_
             "on_result": {"type": "url", "url": f"{hook_url('keypress')}?row={call_row_id}"},
         }],
         "options": {"max_duration_sec": max_seconds, "ring_timeout_sec": RING_SECONDS, "record": False},
-        "variables": {"vc_row": call_row_id},
+        "variables": {**(clean_contact_values(values) or {}), "vc_row": call_row_id},
     }
 
 
 async def start_call(*, caller_id: str, to_number: str, audio_url: str, call_row_id: str,
-                     max_seconds: int = MAX_CALL_SECONDS) -> str:
+                     max_seconds: int = MAX_CALL_SECONDS, values: dict | None = None) -> str:
     """Place one call. Returns Piopiy's request id. Raises PiopiyError; never retries.
     max_seconds caps the whole call: 180 for a plain campaign, CONNECT_MAX_CALL_SECONDS (900) when a
-    press of 1 joins the person to a telecaller, so the talk is not cut at 3 minutes."""
+    press of 1 joins the person to a telecaller, so the talk is not cut at 3 minutes.
+    values: the person's extra columns (voice_campaign_calls.contact_values), sent as call variables."""
     if not (settings.piopiy_token and settings.piopiy_app_id and settings.public_base_url
             and len(settings.piopiy_webhook_secret or "") >= MIN_SECRET_CHARS):
         raise PiopiyError(0, "not_configured")  # a short secret counts as none: its hooks would 404 anyway
@@ -106,7 +112,7 @@ async def start_call(*, caller_id: str, to_number: str, audio_url: str, call_row
         raise PiopiyError(0, "bad_input")
 
     body = build_call_body(caller_id=caller_id, to_number=to_number, audio_url=audio_url, call_row_id=call_row_id,
-                           max_seconds=max_seconds)
+                           max_seconds=max_seconds, values=values)
     headers = {"Authorization": f"Bearer {settings.piopiy_token}", "Content-Type": "application/json"}
     try:
         async with httpx.AsyncClient(timeout=20) as client:

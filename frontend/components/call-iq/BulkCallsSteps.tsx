@@ -1,12 +1,14 @@
 "use client";
 import { useRef, type ReactNode } from "react";
-import { FileSpreadsheet, Loader2, Phone, RefreshCw, Users } from "lucide-react";
+import Link from "next/link";
+import { CalendarClock, FileSpreadsheet, Loader2, Phone, Users } from "lucide-react";
 import { Select } from "@/components/ui/Select";
 import { cn } from "@/lib/utils";
-import type { OnInterested, VoiceAudio, VoiceGroup, VoicePreview, VoiceTelecallers } from "@/lib/voiceCampaigns";
+import type { KeyRow, OnInterested, VoiceGroup, VoicePreview, VoiceTelecallers } from "@/lib/voiceCampaigns";
+import { OtherKeys, WhenToStart } from "./BulkCallsKeys";
 
-const primaryBtn = "inline-flex items-center gap-2 rounded-xl bg-primary px-6 py-2.5 font-label text-sm font-semibold text-white shadow-sm transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50";
-const backBtn = "rounded-xl px-4 py-2.5 font-label text-sm text-on-surface-muted transition-colors hover:bg-surface-low";
+export const primaryBtn = "inline-flex items-center gap-2 rounded-xl bg-primary px-6 py-2.5 font-label text-sm font-semibold text-white shadow-sm transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50";
+export const backBtn = "rounded-xl px-4 py-2.5 font-label text-sm text-on-surface-muted transition-colors hover:bg-surface-low";
 
 export function StepCard({ step, title, children }: { step: number; title: string; children: ReactNode }) {
   return (
@@ -22,6 +24,16 @@ function plural(n: number, one: string, many: string): string {
   return n === 1 ? one : many;
 }
 
+/** Under the group picker: where to make a group when none fits. */
+function MakeGroupHint() {
+  return (
+    <p className="mt-2 font-body text-xs text-gray-500">
+      No group for this?{" "}
+      <Link href="/dashboard/leads?tab=groups" className="font-semibold text-primary hover:underline">Make one in Customers › Groups</Link>
+    </p>
+  );
+}
+
 export type AudienceSource = "group" | "file";
 
 export function StepAudience(p: {
@@ -34,10 +46,13 @@ export function StepAudience(p: {
   fileName: string | null;
   onFile: (f: File) => void;
   fileError: string | null;
+  /** Extra CSV columns kept for each person (up to 5), shown as "Also keeping: ...". */
+  keptColumns: string[];
   preview: VoicePreview | null;
   previewLoading: boolean;
   previewError: string | null;
   onNext: () => void;
+  onCancel: () => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const choices: { value: AudienceSource; label: string; icon: ReactNode }[] = [
@@ -70,15 +85,21 @@ export function StepAudience(p: {
           p.groups === null ? (
             <p className="flex items-center gap-2 font-body text-sm text-gray-500"><Loader2 size={14} className="animate-spin" /> Loading your groups…</p>
           ) : p.groups.length === 0 ? (
-            <p className="font-body text-sm text-gray-500">{p.groupsError ?? "You have no saved groups yet. Upload a file instead."}</p>
+            <>
+              <p className="font-body text-sm text-gray-500">{p.groupsError ?? "You have no saved groups yet. Upload a file instead."}</p>
+              {!p.groupsError && <MakeGroupHint />}
+            </>
           ) : (
-            <Select
-              aria-label="Saved group"
-              value={p.groupId}
-              onChange={p.onGroup}
-              placeholder="Pick a group"
-              options={p.groups.map((g) => ({ value: g.id, label: `${g.name} (${g.member_count})`, text: g.name }))}
-            />
+            <>
+              <Select
+                aria-label="Saved group"
+                value={p.groupId}
+                onChange={p.onGroup}
+                placeholder="Pick a group"
+                options={p.groups.map((g) => ({ value: g.id, label: `${g.name} (${g.member_count})`, text: g.name }))}
+              />
+              <MakeGroupHint />
+            </>
           )
         ) : (
           <div>
@@ -98,6 +119,9 @@ export function StepAudience(p: {
             </button>
             {p.fileName && <p className="mt-2 font-body text-sm text-gray-600">{p.fileName}</p>}
             <p className="mt-2 font-body text-xs text-gray-500">One column named phone. A column named name is optional.</p>
+            {p.keptColumns.length > 0 && !p.fileError && (
+              <p className="mt-2 font-body text-xs text-gray-500">Also keeping: {p.keptColumns.join(", ")}</p>
+            )}
             {p.fileError && <p className="mt-2 font-body text-sm text-red-600">{p.fileError}</p>}
           </div>
         )}
@@ -120,78 +144,8 @@ export function StepAudience(p: {
         )}
       </div>
 
-      <div className="mt-5 flex justify-end">
-        <button type="button" onClick={p.onNext} disabled={!ready} className={primaryBtn}>Next</button>
-      </div>
-    </StepCard>
-  );
-}
-
-export function StepRecording(p: {
-  audio: VoiceAudio | null;
-  uploading: boolean;
-  error: string | null;
-  onPick: (f: File) => void;
-  name: string;
-  onName: (v: string) => void;
-  callerId: string | null;
-  onBack: () => void;
-  onNext: () => void;
-}) {
-  const fileRef = useRef<HTMLInputElement>(null);
-  const ready = !!p.audio && p.name.trim().length > 0 && !p.uploading;
-
-  return (
-    <StepCard step={2} title="What should they hear?">
-      <input
-        ref={fileRef}
-        type="file"
-        accept=".wav,.mp3,audio/wav,audio/x-wav,audio/mpeg"
-        className="hidden"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          e.target.value = "";
-          if (f) p.onPick(f);
-        }}
-      />
-      {p.audio ? (
-        <div className="rounded-xl bg-surface-low p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="min-w-0 truncate font-body text-sm font-medium text-on-surface">
-              {p.audio.file_name}
-              {p.audio.audio_seconds != null && <span className="font-normal text-gray-500"> · {Math.round(p.audio.audio_seconds)} seconds</span>}
-            </p>
-            <button type="button" onClick={() => fileRef.current?.click()} disabled={p.uploading} className="inline-flex items-center gap-1.5 font-label text-sm font-semibold text-primary hover:underline disabled:opacity-50">
-              {p.uploading ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />} Replace
-            </button>
-          </div>
-          <audio controls src={p.audio.audio_url} className="mt-3 w-full" />
-        </div>
-      ) : (
-        <button type="button" onClick={() => fileRef.current?.click()} disabled={p.uploading} className="inline-flex items-center gap-2 rounded-xl border border-dashed border-gray-300 px-5 py-4 font-label text-sm font-semibold text-on-surface hover:bg-surface-low disabled:opacity-50">
-          {p.uploading ? <Loader2 size={14} className="animate-spin" /> : <Phone size={14} />}
-          {p.uploading ? "Uploading…" : "Upload your recording (.wav or .mp3, up to 5 MB)"}
-        </button>
-      )}
-      {p.error && <p className="mt-2 font-body text-sm text-red-600">{p.error}</p>}
-
-      <div className="mt-3 space-y-1 font-body text-xs text-gray-500">
-        <p>Your recording must end by asking them to press 1 if interested.</p>
-        {p.callerId && <p>They see your number: {p.callerId}</p>}
-      </div>
-
-      <label className="mt-5 block font-label text-sm font-semibold text-on-surface" htmlFor="bulk-calls-name">Campaign name</label>
-      <input
-        id="bulk-calls-name"
-        value={p.name}
-        onChange={(e) => p.onName(e.target.value)}
-        maxLength={80}
-        placeholder="New year offer"
-        className="mt-1.5 w-full rounded-xl border-0 bg-surface-low px-4 py-3 font-body text-sm text-on-surface outline-none focus:ring-2 focus:ring-primary"
-      />
-
       <div className="mt-5 flex justify-between">
-        <button type="button" onClick={p.onBack} className={backBtn}>Back</button>
+        <button type="button" onClick={p.onCancel} className={backBtn}>Cancel</button>
         <button type="button" onClick={p.onNext} disabled={!ready} className={primaryBtn}>Next</button>
       </div>
     </StepCard>
@@ -274,11 +228,19 @@ export function StepConfirm(p: {
   error: string | null;
   onInterested: OnInterested;
   onOnInterested: (v: OnInterested) => void;
+  keyRows: KeyRow[];
+  onKeyRows: (rows: KeyRow[]) => void;
   telecallers: VoiceTelecallers;
-  /** False when the campaign already exists (call-the-no-answers-again): its choice is not ours to change. */
+  /** False when the campaign already exists (call-the-no-answers-again): its choices are not ours to change. */
   showChoice: boolean;
   /** True once a draft exists, so a later pick would not reach it. */
   choiceLocked: boolean;
+  when: "now" | "later";
+  onWhen: (w: "now" | "later") => void;
+  scheduleAt: string;
+  onScheduleAt: (v: string) => void;
+  /** The most this campaign can cost, whole rupees. */
+  costInr: number;
   onBack: () => void;
   onStart: () => void;
 }) {
@@ -286,10 +248,12 @@ export function StepConfirm(p: {
     ["People to call", String(p.people)],
     ["Calls at a time", String(p.atATime)],
     ["Time needed", `About ${Math.max(1, Math.round(p.minutes))} min`],
+    ["Costs at most", `₹${p.costInr.toLocaleString("en-IN")}`],
   ];
+  const later = p.when === "later";
   return (
     <StepCard step={3} title="Confirm and start">
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {tiles.map(([label, value]) => (
           <div key={label} className="rounded-xl bg-surface-low px-4 py-3">
             <p className="font-headline text-xl font-bold text-on-surface">{value}</p>
@@ -299,19 +263,35 @@ export function StepConfirm(p: {
       </div>
       <p className="mt-4 font-body text-sm text-gray-700">Calls go out only during calling hours ({p.callingHours || "9 am to 9 pm"}). Each person is called once.</p>
       {p.showChoice && (
-        <OnInterestedChoice
-          value={p.onInterested}
-          onChange={p.onOnInterested}
-          telecallers={p.telecallers}
-          disabled={p.busy || p.choiceLocked}
-        />
+        <>
+          <OnInterestedChoice
+            value={p.onInterested}
+            onChange={p.onOnInterested}
+            telecallers={p.telecallers}
+            disabled={p.busy || p.choiceLocked}
+          />
+          <OtherKeys
+            rows={p.keyRows}
+            onChange={p.onKeyRows}
+            canConnect={p.telecallers.with_mobile > 0}
+            disabled={p.busy || p.choiceLocked}
+          />
+        </>
       )}
-      {p.error && <p className="mt-3 font-body text-sm text-red-600">{p.error}</p>}
+      <WhenToStart
+        when={p.when}
+        onWhen={p.onWhen}
+        at={p.scheduleAt}
+        onAt={p.onScheduleAt}
+        callingHours={p.callingHours || "9 am to 9 pm"}
+        disabled={p.busy}
+      />
+      {p.error && <p role="alert" className="mt-3 font-body text-sm text-red-600">{p.error}</p>}
       <div className="mt-5 flex justify-between">
         <button type="button" onClick={p.onBack} disabled={p.busy} className={backBtn}>Back</button>
         <button type="button" onClick={p.onStart} disabled={p.busy} className={primaryBtn}>
-          {p.busy ? <Loader2 size={14} className="animate-spin" /> : <Phone size={14} />}
-          {p.busy ? "Starting…" : "Start calling"}
+          {p.busy ? <Loader2 size={14} className="animate-spin" /> : later ? <CalendarClock size={14} /> : <Phone size={14} />}
+          {p.busy ? (later ? "Scheduling…" : "Starting…") : later ? "Schedule calls" : "Start calling"}
         </button>
       </div>
     </StepCard>

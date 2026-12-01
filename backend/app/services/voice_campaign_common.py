@@ -35,6 +35,7 @@ SETTINGS_KEY = "bulk_calls"
 
 # voice_campaigns.status
 DRAFT, RUNNING, STOPPED, DONE = "draft", "running", "stopped", "done"
+SCHEDULED = "scheduled"  # migration 361: created, waiting for voice_campaigns.scheduled_for
 # voice_campaign_calls.status
 QUEUED, DIALING, CALL_DONE, CANCELLED = "queued", "dialing", "done", "cancelled"
 # voice_campaign_calls.result
@@ -51,6 +52,22 @@ CONNECT_RINGING, CONNECT_ANSWERED, CONNECT_MISSED, CONNECT_NONE_FREE = "ringing"
 CONNECT_LIVE = (CONNECT_RINGING, CONNECT_ANSWERED)  # the telecaller's line is in use: a second Piopiy call
 CONNECT_RING_SECONDS = 20          # how long the telecaller's mobile rings (measured 1 Dec 2026: obeyed exactly)
 CONNECT_MAX_CALL_SECONDS = 900     # whole call on a 'connect' campaign: recording + up to ~14 min of talk
+
+# Migration 361. Tables next to the two above.
+RECORDINGS = "voice_recordings"        # a client's saved recordings (upload once, pick in any campaign)
+HEALTH = "voice_dispatch_health"       # ONE row for the whole account: are calls going out?
+# voice_campaigns.key_actions: what keys OTHER than 1 do. Key 1 always follows on_interested.
+# Example: {"2": "callback", "9": "stop"} -> Meena presses 2: call-back list. Arun presses 9: never phoned again.
+KEY_CONNECT, KEY_CALLBACK, KEY_STOP = "connect", "callback", "stop"
+KEY_ACTIONS = (KEY_CONNECT, KEY_CALLBACK, KEY_STOP)
+# voice_campaign_calls.live_status, from Piopiy's live events for the person's side. Forward only.
+LIVE_RINGING, LIVE_ANSWERED, LIVE_ENDED = "ringing", "answered", "ended"
+LIVE_ORDER = {None: 0, LIVE_RINGING: 1, LIVE_ANSWERED: 2, LIVE_ENDED: 3}
+# Piopiy said "ended" but the report never came: close the call after this long instead of STUCK_AFTER.
+ENDED_NO_REPORT_AFTER = timedelta(minutes=2)
+MAX_CONTACT_VALUES = 5                 # extra columns kept per person from an uploaded file
+_VALUE_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,29}$")  # Piopiy's rule for a variable name, capped at 30
+RESERVED_VALUE_KEYS = ("vc_row", "vc_leg")  # our own tags on a call: a file column may not replace them
 
 IST = timezone(timedelta(hours=5, minutes=30))
 CALLING_HOURS_START = time(9, 0)   # first call may start at 9:00 am IST
@@ -150,3 +167,52 @@ def estimate_minutes(people: int, at_a_time: int) -> int:
     if people <= 0:
         return 0
     return max(1, round(people * SECONDS_PER_CALL_ESTIMATE / max(at_a_time, 1) / 60))
+
+
+def clean_contact_values(raw) -> dict | None:
+    """Extra values for one person, made safe to store and to send to Piopiy as call variables.
+    Keeps at most MAX_CONTACT_VALUES pairs; a key must be a plain name ('city', 'amount_due'); a value is
+    cut to 100 characters; our own tags (vc_row, vc_leg) can never be replaced. Nothing usable -> None.
+    Example: {"city": " Madurai ", "amount due": "1200", "vc_row": "x"} -> {"city": "Madurai"}."""
+    if not isinstance(raw, dict):
+        return None
+    clean: dict[str, str] = {}
+    for key, value in raw.items():
+        if len(clean) >= MAX_CONTACT_VALUES:
+            break
+        if not isinstance(key, str) or not _VALUE_KEY_RE.match(key) or key in RESERVED_VALUE_KEYS:
+            continue
+        if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+            continue
+        text = str(value).strip()[:100]
+        if text:
+            clean[key] = text
+    return clean or None
+
+
+def clean_key_actions(raw) -> dict | None:
+    """voice_campaigns.key_actions made safe: single keys 0, 2-9 (never 1) mapped to a known action.
+    Example: {"2": "callback", "9": "stop", "1": "stop", "x": "callback"} -> {"2": "callback", "9": "stop"}."""
+    if not isinstance(raw, dict):
+        return None
+    clean = {key: action for key, action in raw.items()
+             if isinstance(key, str) and len(key) == 1 and key in "023456789" and action in KEY_ACTIONS}
+    return clean or None
+
+
+def key_action(campaign: dict | None, digits: str | None) -> str | None:
+    """What the pressed key means on this campaign: 'connect', 'callback', 'stop', or None (no meaning).
+    Key 1 follows on_interested, exactly as before migration 361; other keys follow key_actions.
+    Example (on_interested 'connect', key_actions {"2": "callback", "9": "stop"}):
+      "1" -> 'connect'   "2" -> 'callback'   "9" -> 'stop'   "5" -> None   None -> None"""
+    digit = (digits or "").strip()
+    if digit == "1":
+        return KEY_CONNECT if (campaign or {}).get("on_interested") == ON_CONNECT else KEY_CALLBACK
+    return (clean_key_actions((campaign or {}).get("key_actions")) or {}).get(digit)
+
+
+def month_start_utc(now: datetime) -> str:
+    """First instant of this month in India time, as a UTC ISO string: where "this month" starts for the
+    monthly limit and the usage tiles. Example: 1 Dec 2026 18:00 IST -> '2026-11-30T18:30:00+00:00'."""
+    local = now.astimezone(IST)
+    return local.replace(day=1, hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).isoformat()

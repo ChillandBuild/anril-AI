@@ -28,7 +28,7 @@ wrong order; a finished row is never changed by a repeat.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from app.db.supabase import get_supabase
 from app.services.assignment import _assign_to, maybe_assign_lead
@@ -37,7 +37,8 @@ from app.services.piopiy_client import build_connect_step
 from app.services.segmentation import new_lead_score_and_segment
 from app.services.voice_campaign_common import (
     CALL_DONE, CALLS, CAMPAIGNS, CONNECT_ANSWERED, CONNECT_MISSED, CONNECT_NONE_FREE, CONNECT_RINGING, DIALING,
-    INTERESTED, NO_ANSWER, NOT_INTERESTED, ON_CONNECT, PHONE_RE, normalize_phone, phone_forms,
+    INTERESTED, KEY_CALLBACK, KEY_CONNECT, KEY_STOP, LIVE_ENDED, LIVE_ORDER, LIVE_RINGING, NO_ANSWER, NOT_INTERESTED,
+    PHONE_RE, key_action, normalize_phone, phone_forms,
 )
 from app.services.voice_campaign_connect import pick_free_telecaller
 
@@ -47,15 +48,20 @@ _CONNECT_TRIES = 3  # telecallers asked for one press of 1 (each try is about ha
 NO_REPORT = "no_report"  # hangup_reason the dispatcher writes when a call never sent its report
 START_FAILED = "start_failed"  # …and the start of the one it writes when asking Piopiy went wrong
 _ROW_FIELDS = ("id, campaign_id, tenant_id, lead_id, phone, name, status, result, digits, hangup_reason, "
-               "connect_status, connect_phone, connect_call_id")
+               "connect_status, connect_phone, connect_call_id, live_status, piopiy_call_id")
+_CAMPAIGN_FIELDS = "on_interested, caller_id, key_actions"
 
 
-def classify(report_status: str | None, digits: str | None) -> str:
+def classify(report_status: str | None, digits: str | None, campaign: dict | None = None) -> str:
     """The one rule. Example: ('answered', '1') -> interested; ('answered', None) -> not_interested;
-    ('unanswered', '1') -> no_answer (a key press without an answered call cannot be real)."""
+    ('unanswered', '1') -> no_answer (a key press without an answered call cannot be real).
+    With the campaign, its other keys count too: key_actions {"2": "callback", "9": "stop"} makes
+    ('answered', '2') interested and ('answered', '9') not_interested."""
     if (report_status or "").strip().lower() != "answered":
         return NO_ANSWER
-    return INTERESTED if (digits or "").strip() == "1" else NOT_INTERESTED
+    # Interested = the key asks for a person: ring a telecaller now, or the call-back list. With no campaign
+    # given only key 1 counts, which is the rule every campaign had before migration 361.
+    return INTERESTED if key_action(campaign, digits) in (KEY_CONNECT, KEY_CALLBACK) else NOT_INTERESTED
 
 
 def record_keypress(row_id: str, payload: dict) -> bool:
@@ -73,8 +79,13 @@ def handle_keypress(row_id: str, payload: dict, *, later=None) -> list[dict] | N
     row = _save_keypress(db, row_id, payload)
     if not row:
         return None
+    run = later or (lambda job: job())
     try:
-        return _start_connect(db, row, later or (lambda job: job()))
+        campaign = _campaign_of(db, row)
+        if key_action(campaign, row.get("digits")) == KEY_STOP:  # "press 9 to stop these calls"
+            run(lambda: mark_do_not_call(db, row))
+            return None
+        return _start_connect(db, row, campaign, run)
     except Exception as exc:  # whatever breaks here, the person still gets the call-back from the report
         logger.warning("bulk call %s: live connect not started: %s", row["id"], type(exc).__name__)
         return None
@@ -96,7 +107,8 @@ def _save_keypress(db, row_id: str, payload: dict) -> dict | None:
     # Wrong order: the report beat the key press here, so the row already says "not interested".
     # Read the row again first: the report may have landed between our read above and our write.
     row = _load_row(db, row_id) or {**row, "digits": digits}
-    if row["status"] == CALL_DONE and row.get("result") == NOT_INTERESTED and classify("answered", digits) == INTERESTED:
+    if (row["status"] == CALL_DONE and row.get("result") == NOT_INTERESTED
+            and classify("answered", digits, _campaign_of(db, row)) == INTERESTED):
         changed = (
             db.table(CALLS).update({"result": INTERESTED})
             .eq("id", row["id"]).eq("tenant_id", row["tenant_id"]).eq("result", NOT_INTERESTED).execute()
@@ -106,16 +118,14 @@ def _save_keypress(db, row_id: str, payload: dict) -> dict | None:
     return row
 
 
-def _start_connect(db, row: dict, later) -> list[dict] | None:
+def _start_connect(db, row: dict, campaign: dict, later) -> list[dict] | None:
     """Ring ONE free telecaller for a person who just pressed 1. None = hang up; the report that follows
     then makes the usual call-back, because the row says nobody talked to them."""
-    if classify("answered", row.get("digits")) != INTERESTED or row["status"] != DIALING or row.get("connect_status"):
+    if row["status"] != DIALING or row.get("connect_status"):
         return None
     tenant_id = row["tenant_id"]
-    found = (db.table(CAMPAIGNS).select("on_interested, caller_id")
-             .eq("id", row["campaign_id"]).eq("tenant_id", tenant_id).maybe_single().execute())
-    campaign = (found.data if found else None) or {}
-    if campaign.get("on_interested") != ON_CONNECT or not PHONE_RE.match(campaign.get("caller_id") or ""):
+    # Key 1 on a 'connect' campaign, or another key the campaign mapped to "connect".
+    if key_action(campaign, row.get("digits")) != KEY_CONNECT or not PHONE_RE.match(campaign.get("caller_id") or ""):
         return None
 
     lead_id, owner, telecaller, claimed = row.get("lead_id"), None, None, None
@@ -229,7 +239,8 @@ def _close_with_report(db, row: dict, payload: dict) -> bool | None:
 
     voice = (payload.get("billing") or {}).get("voice") or {}
     stamps = payload.get("timestamps") or {}
-    result = classify(payload.get("status"), row.get("digits"))
+    campaign = _campaign_of(db, row) if row.get("digits") else None  # no key pressed: nothing to look up
+    result = classify(payload.get("status"), row.get("digits"), campaign)
     update = {
         "status": CALL_DONE,
         "result": result,
@@ -256,6 +267,10 @@ def _close_with_report(db, row: dict, payload: dict) -> bool | None:
 
     if result == INTERESTED and connect != CONNECT_ANSWERED:  # they already talked to a telecaller: no call-back
         put_in_callback_list(db, row)
+    # The second chance for "press 9 to stop": the key press may have saved the digit and then lost the
+    # do-not-call write (a database blip, a restart). Doing it twice changes nothing.
+    if campaign and key_action(campaign, row.get("digits")) == KEY_STOP:
+        mark_do_not_call(db, row)
     return True
 
 
@@ -322,6 +337,72 @@ def _find_or_create_lead(db, row: dict) -> str | None:
     if lead_id:
         db.table(CALLS).update({"lead_id": lead_id}).eq("id", row["id"]).eq("tenant_id", tenant_id).execute()
     return lead_id
+
+
+def _campaign_of(db, row: dict) -> dict:
+    """The few campaign settings a key press depends on. Always this tenant's own campaign."""
+    found = (db.table(CAMPAIGNS).select(_CAMPAIGN_FIELDS)
+             .eq("id", row["campaign_id"]).eq("tenant_id", row["tenant_id"]).maybe_single().execute())
+    return (found.data if found else None) or {}
+
+
+def mark_do_not_call(db, row: dict) -> None:
+    """The person pressed the campaign's "stop calling me" key. Sets the lead's do_not_call flag, the one
+    every calling screen already obeys (is_blocked), so no campaign, telecaller or follow-up phones them again.
+    Someone from an uploaded file who is not a lead yet becomes one first, or the block would have nowhere
+    to live. Never raises: the call result is saved either way."""
+    try:
+        lead_id = row.get("lead_id") or _find_or_create_lead(db, row)
+        if lead_id:
+            db.table("leads").update({"do_not_call": True}).eq("id", lead_id).eq("tenant_id", row["tenant_id"]).execute()
+    except Exception as exc:
+        logger.warning("bulk call %s: could not mark do-not-call: %s", row["id"], type(exc).__name__)
+
+
+def record_live_event(row_id: str, payload: dict) -> bool:
+    """One of Piopiy's live messages for the PERSON's side of a call: ringing, answered or ended.
+    Saves how far the call has got (forward only: a late 'ringing' never undoes 'answered') and Piopiy's
+    id for the call, which is otherwise unknown until the call is over. It never closes a call and never
+    sets a result: the report does that. Returns True when something was saved.
+    Example: Ravi's phone starts ringing -> live_status 'ringing', ringing_at 10:02:10, piopiy_call_id saved."""
+    status = str(payload.get("status") or "").strip().lower()
+    if status not in LIVE_ORDER or str(payload.get("leg") or "a").strip().lower() != "a":
+        return False
+    db = get_supabase()
+    row = _load_row(db, row_id)
+    if not row or row["status"] != DIALING or not _same_phone(row, payload):
+        return False
+    seen = row.get("live_status")
+    if LIVE_ORDER[status] <= LIVE_ORDER.get(seen, 0):
+        return False
+    update = {"live_status": status}
+    call_id = _text(payload.get("call_id"), 80)
+    if call_id and not row.get("piopiy_call_id"):
+        update["piopiy_call_id"] = call_id
+    if status == LIVE_RINGING:
+        update["ringing_at"] = _event_time(payload)
+    elif status == LIVE_ENDED:
+        update["live_ended_at"] = _event_time(payload)
+    # Compare-and-set on the state we read: two events landing together cannot move the call backwards.
+    query = (db.table(CALLS).update(update).eq("id", row["id"]).eq("tenant_id", row["tenant_id"])
+             .eq("status", DIALING))
+    query = query.is_("live_status", "null") if seen is None else query.eq("live_status", seen)
+    return bool(query.execute().data)
+
+
+_EVENT_CLOCK_SLACK = timedelta(minutes=10)
+
+
+def _event_time(payload: dict) -> str:
+    """Piopiy stamps a live message in milliseconds. A missing or silly value, or one over 10 minutes away
+    from our own clock, becomes "now": the stuck sweep closes a call 2 minutes after live_ended_at, so a
+    forged "ended in 1970" must not be able to close a call that is still going on."""
+    now = datetime.now(timezone.utc)
+    try:
+        stamped = datetime.fromtimestamp(int(payload.get("timestamp_utc_ms")) / 1000, tz=timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return now.isoformat()
+    return (stamped if abs(now - stamped) <= _EVENT_CLOCK_SLACK else now).isoformat()
 
 
 def _load_row(db, row_id: str) -> dict | None:

@@ -1,0 +1,239 @@
+"use client";
+import { useCallback, useEffect, useState } from "react";
+import { Loader2, PhoneCall, Square } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { indiaTimeText, rupeesText, usageOf, voiceCampaigns, type CampaignSummary, type VoiceConfig, type VoiceRecording } from "@/lib/voiceCampaigns";
+import { campaignBadge } from "./BulkCallsResults";
+import { BulkCallsRecordings } from "./BulkCallsRecordings";
+
+const POLL_MS = 5000;
+
+function errText(err: unknown): string {
+  return err instanceof Error ? err.message : "Something went wrong. Please try again.";
+}
+
+const rupees = rupeesText;
+
+function startsAt(iso: string | null | undefined): string | null {
+  return indiaTimeText(iso) || null;
+}
+
+/** The shared badge, with a "Scheduled" case that the results file does not know. */
+function badgeFor(c: CampaignSummary): { label: string; cls: string; note: string | null } {
+  if (c.status !== "scheduled") return campaignBadge(c);
+  const at = startsAt(c.scheduled_for);
+  return { label: at ? `Scheduled · ${at}` : "Scheduled", cls: "bg-gray-50 text-gray-600 border-gray-200", note: null };
+}
+
+const CARD = "rounded-2xl border border-gray-100 bg-white p-4 shadow-sm md:p-5";
+const SMALL_BTN = "rounded-lg border border-gray-200 px-3 py-1.5 font-label text-xs font-semibold text-on-surface hover:bg-gray-50 disabled:opacity-50";
+const PRIMARY_BTN = "inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 font-label text-sm font-semibold text-white hover:bg-primary/90";
+
+function Tile({ label, children, hint }: { label: string; children: React.ReactNode; hint?: React.ReactNode }) {
+  return (
+    <div className="rounded-2xl border border-gray-100 bg-white px-4 py-3 shadow-sm">
+      <p className="font-body text-xs text-on-surface-muted">{label}</p>
+      <p className="mt-0.5 font-headline text-xl font-bold text-on-surface">{children}</p>
+      {hint}
+    </div>
+  );
+}
+
+function Tiles({ config }: { config: VoiceConfig }) {
+  const usage = usageOf(config);
+  const last4 = (config.caller_id ?? "").replace(/\D/g, "").slice(-4);
+  const pct = usage.monthly_cap > 0 ? Math.min(100, Math.round((usage.answered_this_month / usage.monthly_cap) * 100)) : 0;
+  return (
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <Tile label="Your calling number" hint={<p className="font-body text-xs text-on-surface-muted">People see this number</p>}>
+        {last4 ? `+91 …${last4}` : "Not set up yet"}
+      </Tile>
+      <Tile
+        label="Answered calls this month"
+        hint={usage.monthly_cap > 0 && (
+          <div
+            role="progressbar"
+            aria-label="Answered calls this month"
+            aria-valuemin={0}
+            aria-valuemax={usage.monthly_cap}
+            aria-valuenow={Math.min(usage.answered_this_month, usage.monthly_cap)}
+            className="mt-2 h-1.5 overflow-hidden rounded-full bg-gray-100"
+          >
+            <div className="h-full rounded-full bg-primary" style={{ width: `${pct}%` }} />
+          </div>
+        )}
+      >
+        {usage.answered_this_month.toLocaleString("en-IN")}
+        {usage.monthly_cap > 0 && <span className="ml-1 font-body text-xs font-normal text-on-surface-muted">of {usage.monthly_cap.toLocaleString("en-IN")}</span>}
+      </Tile>
+      <Tile label="Spent this month">{rupees(usage.rupees_this_month)}</Tile>
+      <Tile label="Calling hours" hint={<p className="font-body text-xs text-on-surface-muted">{config.at_a_time} {config.at_a_time === 1 ? "call" : "calls"} at a time</p>}>
+        {config.calling_hours}
+      </Tile>
+    </div>
+  );
+}
+
+function HowItWorks() {
+  const steps = [
+    ["1. Upload a recording", 'Your own voice message. It must end with "press 1 if interested".'],
+    ["2. Pick who to call", "A saved group from Customers, or a file of numbers."],
+    ["3. Press Start", "Anril calls everyone. Whoever presses 1 talks to your telecaller, or goes to the call-back list."],
+  ];
+  return (
+    <div className={CARD}>
+      <h3 className="font-headline text-base font-bold text-on-surface">How Bulk Calls works</h3>
+      <div className="mt-3 grid gap-3 sm:grid-cols-3">
+        {steps.map(([title, text]) => (
+          <div key={title} className="rounded-xl border border-primary-100 bg-primary-50 px-3 py-2.5">
+            <p className="font-label text-sm font-bold text-primary-700">{title}</p>
+            <p className="mt-0.5 font-body text-sm text-on-surface">{text}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function CampaignRow({ c, busy, onOpen, onStop }: {
+  c: CampaignSummary;
+  busy: boolean;
+  onOpen: () => void;
+  onStop: () => void;
+}) {
+  const b = badgeFor(c);
+  const called = c.counts.interested + c.counts.not_interested + c.counts.no_answer;
+  const pct = c.total_count > 0 ? Math.min(100, Math.round((called / c.total_count) * 100)) : 0;
+  const talked = c.on_interested === "connect" ? Math.min(c.counts.talked_live ?? 0, c.counts.interested) : null;
+  const parts = [
+    c.status === "scheduled" || c.status === "draft" ? `${c.total_count} to call` : `${called} of ${c.total_count} called`,
+    c.status === "scheduled" || c.status === "draft" ? null : `${c.counts.interested} interested`,
+    talked !== null && c.status !== "scheduled" ? `${talked} talked live` : null,
+    c.status === "scheduled" || c.status === "draft" ? null : `${c.counts.no_answer} no answer`,
+    rupees(c.cost_inr ?? 0),
+  ].filter(Boolean);
+  return (
+    <li className="flex flex-wrap items-center gap-3 py-3">
+      <div className="min-w-0 flex-1 basis-56">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="truncate font-body text-sm font-semibold text-on-surface">{c.name}</p>
+          <span className={cn("shrink-0 rounded-full border px-2.5 py-0.5 font-label text-[11px] font-bold", b.cls)}>{b.label}</span>
+        </div>
+        <p className="font-body text-xs text-on-surface-muted">{parts.join(" · ")}</p>
+        {b.note && <p className="font-body text-xs text-amber-700">{b.note}</p>}
+        {c.status === "running" && (
+          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-gray-100">
+            <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${pct}%` }} />
+          </div>
+        )}
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        {(c.status === "running" || c.status === "scheduled") && (
+          <button type="button" onClick={onStop} disabled={busy} aria-label={`${c.status === "scheduled" ? "Cancel" : "Stop"} ${c.name}`} className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-1.5 font-label text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50">
+            {busy ? <Loader2 size={12} className="animate-spin" /> : <Square size={11} />} {c.status === "scheduled" ? "Cancel" : "Stop"}
+          </button>
+        )}
+        <button type="button" onClick={onOpen} aria-label={`View results of ${c.name}`} className={SMALL_BTN}>View results</button>
+      </div>
+    </li>
+  );
+}
+
+function CampaignsCard({ onNew, onOpen, onCount }: {
+  onNew: () => void;
+  onOpen: (id: string) => void;
+  onCount: (count: number) => void;
+}) {
+  const [rows, setRows] = useState<CampaignSummary[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [stopping, setStopping] = useState<string | null>(null);
+  const [stopError, setStopError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const r = await voiceCampaigns.list();
+      setRows(r.campaigns);
+      setError(null);
+      onCount(r.campaigns.length);
+    } catch (err) {
+      setError(errText(err));
+    }
+  }, [onCount]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const live = rows?.some((c) => c.status === "running" || c.status === "scheduled") ?? false;
+  useEffect(() => {
+    if (!live) return;
+    const timer = setInterval(() => { void load(); }, POLL_MS);
+    return () => clearInterval(timer);
+  }, [live, load]);
+
+  async function stop(id: string) {
+    setStopping(id);
+    setStopError(null);
+    try {
+      await voiceCampaigns.stop(id);
+      await load();
+    } catch (err) {
+      setStopError(errText(err));
+    } finally {
+      setStopping(null);
+    }
+  }
+
+  return (
+    <div className={CARD}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="font-headline text-base font-bold text-on-surface">Campaigns</h3>
+        <button type="button" onClick={onNew} className={PRIMARY_BTN}><PhoneCall size={14} /> New campaign</button>
+      </div>
+      {error && rows && (
+        <p role="status" className="mt-3 font-body text-xs text-amber-700">We could not refresh this list just now, so the numbers may be a little old. {live ? "Trying again by itself." : "Refresh the page to try again."}</p>
+      )}
+      {error && !rows ? (
+        <p className="mt-3 font-body text-sm text-red-600">{error}</p>
+      ) : !rows ? (
+        <p className="mt-3 flex items-center gap-2 font-body text-sm text-gray-500"><Loader2 size={14} className="animate-spin" /> Loading…</p>
+      ) : rows.length === 0 ? (
+        <div className="py-6 text-center">
+          <p className="font-body text-sm text-on-surface-muted">No campaigns yet.</p>
+          <button type="button" onClick={onNew} className={cn(PRIMARY_BTN, "mt-3")}>Start your first campaign</button>
+        </div>
+      ) : (
+        <ul className="mt-3 divide-y divide-gray-100 border-t border-gray-100">
+          {rows.map((c) => (
+            <CampaignRow key={c.id} c={c} busy={stopping === c.id} onOpen={() => onOpen(c.id)} onStop={() => void stop(c.id)} />
+          ))}
+        </ul>
+      )}
+      {stopError && <p role="alert" className="mt-3 font-body text-sm text-red-600">{stopError}</p>}
+    </div>
+  );
+}
+
+/** Bulk Calls home: this month's numbers, your campaigns, your saved recordings. */
+export function BulkCallsHome({ config, onNewCampaign, onUseRecording, onOpenCampaign }: {
+  config: VoiceConfig;
+  onNewCampaign: () => void;
+  onUseRecording: (recording: VoiceRecording) => void;
+  onOpenCampaign: (id: string) => void;
+}) {
+  const [campaignCount, setCampaignCount] = useState<number | null>(null);
+  const [recordingCount, setRecordingCount] = useState<number | null>(null);
+  const firstVisit = campaignCount === 0 && recordingCount === 0;
+
+  return (
+    <div className="space-y-4">
+      {config.paused && (
+        <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 font-body text-sm font-semibold text-amber-800">
+          Calls are paused. Something is wrong on Anril&apos;s side and nobody is being called. Your campaign will carry on by itself once it is fixed.
+        </div>
+      )}
+      <Tiles config={config} />
+      {firstVisit && <HowItWorks />}
+      <CampaignsCard onNew={onNewCampaign} onOpen={onOpenCampaign} onCount={setCampaignCount} />
+      <BulkCallsRecordings onUse={onUseRecording} onCount={setRecordingCount} />
+    </div>
+  );
+}

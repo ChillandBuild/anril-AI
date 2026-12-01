@@ -18,10 +18,10 @@ import math
 import re
 import uuid
 import wave
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
 from app.config import settings
@@ -30,8 +30,11 @@ from app.dependencies.tenant import require_permission
 from app.services import reach_audience
 from app.services.voice_campaign_connect import count_ready_telecallers
 from app.services.voice_campaign_common import (
-    AUDIO_BUCKET, CALLS, CAMPAIGNS, CANCELLED, CONNECT_ANSWERED, CONNECT_MISSED, CONNECT_NONE_FREE, DIALING, DONE,
-    DRAFT, INTERESTED, NO_ANSWER, NOT_INTERESTED, ON_CALLBACK, ON_CONNECT, QUEUED, RUNNING, STOPPED, estimate_minutes, get_bulk_calls_config, is_blocked, normalize_phone, phone_forms,
+    AUDIO_BUCKET, CALLS, CALLING_HOURS_END, CALLING_HOURS_START, CAMPAIGNS, CANCELLED, CONNECT_ANSWERED,
+    CONNECT_MISSED, CONNECT_NONE_FREE, DIALING, DONE, DRAFT, HEALTH, IST, INTERESTED, KEY_CALLBACK,
+    KEY_CONNECT, NO_ANSWER, NOT_INTERESTED, ON_CALLBACK, ON_CONNECT, QUEUED, RECORDINGS, RUNNING, SCHEDULED,
+    STOPPED, clean_contact_values, clean_key_actions, estimate_minutes, get_bulk_calls_config, is_blocked,
+    month_start_utc, normalize_phone, phone_forms,
 )
 
 logger = logging.getLogger(__name__)
@@ -46,6 +49,9 @@ router = APIRouter()
 MAX_AUDIO_BYTES = 5 * 1024 * 1024
 MAX_AUDIO_SECONDS = 120
 MAX_PEOPLE = 5000
+MAX_RECORDINGS = 50          # saved recordings per client (deleted ones do not count)
+PAUSED_AFTER = timedelta(minutes=2)   # a blocked dispatcher shorter than this is a blip, not a pause
+PAUSED_REASON = "Calls are paused while Anril fixes a setting. They will carry on by themselves."
 INSERT_CHUNK = 500
 PAGE = 1000
 RESULTS = (INTERESTED, NOT_INTERESTED, NO_ANSWER)
@@ -59,6 +65,7 @@ _AUDIO_FILE_RE = re.compile(r"^[0-9a-f]{32}\.(wav|mp3)$")
 class Contact(BaseModel):
     phone: str = Field(max_length=40)
     name: str | None = Field(default=None, max_length=200)
+    values: dict[str, str] | None = Field(default=None, max_length=5)  # extra columns from the file: {"city": "Madurai"}
 
 
 class AudienceIn(BaseModel):
@@ -68,13 +75,19 @@ class AudienceIn(BaseModel):
 
 class CampaignIn(AudienceIn):
     name: str = Field(min_length=1, max_length=120)
-    audio_url: str = Field(max_length=1000)
+    audio_url: str | None = Field(default=None, max_length=1000)   # a fresh upload ...
     audio_seconds: int | None = Field(default=None, ge=1, le=600)
+    recording_id: str | None = Field(default=None, max_length=64)  # ... or a saved recording: exactly one
     on_interested: Literal["callback", "connect"] = ON_CALLBACK  # what a press of 1 does
+    key_actions: dict[str, Literal["connect", "callback", "stop"]] | None = None  # what other keys do
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return _utcnow().isoformat()
 
 
 def _bad(detail: str, code: int = 400) -> HTTPException:
@@ -177,7 +190,8 @@ def _filter_people(db, tenant_id: str, raw: list[dict], already_stopped: int = 0
             blocked += 1
             continue
         people.append({"phone": key, "name": (item.get("name") or lead.get("name") or None),
-                       "lead_id": lead.get("id") or item.get("lead_id")})
+                       "lead_id": lead.get("id") or item.get("lead_id"),
+                       "values": clean_contact_values(item.get("values"))})
     return _Audience(people=people, skipped_do_not_call=blocked, skipped_invalid=invalid)
 
 
@@ -228,6 +242,45 @@ def _store_audio(db, path: str, content: bytes, content_type: str) -> str:
         raise _bad("We could not save your recording. Please try again in a minute.", 502)
 
 
+def _usage(db, tenant_id: str, cap: int) -> dict:
+    """The tiles on the page: answered calls and rupees this month, and calls ringing right now.
+    Example: AstroTamil, 1-12 Dec: 312 answered of 2000, Rs 127.14, 3 phones ringing.
+    A read that fails shows zeros: the tab must still load."""
+    out = {"answered_this_month": 0, "monthly_cap": cap, "rupees_this_month": 0.0, "in_flight": 0}
+    try:
+        rows = db.rpc("voice_campaign_month_usage", {"p_tenant_id": tenant_id,
+                                                      "p_since": month_start_utc(datetime.now(timezone.utc))}).execute().data
+        row = (rows or [{}])[0]
+        out["answered_this_month"] = int(row.get("answered") or 0)
+        out["rupees_this_month"] = round(float(row.get("rupees") or 0), 2)
+    except Exception:
+        logger.warning("bulk calls: this month's usage failed for tenant %s, showing zeros", tenant_id, exc_info=True)
+    try:
+        res = (db.table(CALLS).select("id", count="exact").eq("tenant_id", tenant_id).eq("status", DIALING)
+               .limit(1).execute())
+        out["in_flight"] = int(res.count or 0)
+    except Exception:
+        logger.warning("bulk calls: counting live calls failed for tenant %s", tenant_id, exc_info=True)
+    return out
+
+
+def _is_paused(db) -> bool:
+    """True when the dispatcher has been blocked for over 2 minutes (a broken Piopiy setting stops everyone).
+    Example: blocked_since 5 minutes ago -> True; 30 seconds ago -> False (a blip). A failed read -> False."""
+    try:
+        rows = db.table(HEALTH).select("blocked_since").eq("id", 1).limit(1).execute().data or []
+        since = (rows[0] if rows else {}).get("blocked_since")
+        if not since:
+            return False
+        started = datetime.fromisoformat(str(since).replace("Z", "+00:00"))
+        if started.tzinfo is None:
+            started = started.replace(tzinfo=timezone.utc)
+        return datetime.now(timezone.utc) - started > PAUSED_AFTER
+    except Exception:
+        logger.warning("bulk calls: reading the dispatch health failed, showing not paused", exc_info=True)
+        return False
+
+
 @router.get("/config")
 def get_config(ctx: dict = Depends(require_view)):
     config = get_bulk_calls_config(ctx["tenant_id"])
@@ -236,8 +289,12 @@ def get_config(ctx: dict = Depends(require_view)):
     except Exception:  # the tab must still load; the screen just shows no telecaller hint
         logger.warning("bulk calls: counting ready telecallers failed for tenant %s", ctx["tenant_id"], exc_info=True)
         telecallers = {"with_mobile": 0, "free_now": 0, "free_names": []}
+    db = get_supabase()
+    paused = _is_paused(db)
     return {"enabled": config.enabled, "caller_id": config.caller_id if config.enabled else None,
-            "at_a_time": settings.piopiy_max_concurrent, "calling_hours": "9 am to 9 pm", "telecallers": telecallers}
+            "at_a_time": settings.piopiy_max_concurrent, "calling_hours": "9 am to 9 pm", "telecallers": telecallers,
+            "usage": _usage(db, ctx["tenant_id"], config.monthly_answered_cap),
+            "paused": paused, "paused_reason": PAUSED_REASON if paused else None}
 
 
 @router.get("/groups")
@@ -249,10 +306,9 @@ def list_call_groups(ctx: dict = Depends(require_view)):
     return [{"id": g["id"], "name": g["name"], "member_count": g.get("member_count", 0)} for g in list_groups(ctx)]
 
 
-@router.post("/audio")
-async def upload_audio(file: UploadFile = File(...), ctx: dict = Depends(require_manage)):
-    tenant_id = ctx["tenant_id"]
-    _require_enabled(tenant_id)  # the bucket is public and shared: only clients with Bulk Calls on may fill it
+async def _check_and_store_audio(file: UploadFile, tenant_id: str) -> tuple[str, int | None, str]:
+    """The one set of checks for every recording upload. Returns (public address, seconds or None, file name).
+    Example: Lakshmi's "offer.wav", 1 second long -> (".../<tenant>/<random>.wav", 1, "offer.wav")."""
     file_name = (file.filename or "recording").strip()[:120] or "recording"
     ext = file_name.rsplit(".", 1)[-1].lower() if "." in file_name else ""
     if ext not in _AUDIO_TYPES:
@@ -274,7 +330,110 @@ async def upload_audio(file: UploadFile = File(...), ctx: dict = Depends(require
     elif not _looks_like_mp3(content):
         raise _bad("That file is not a readable .mp3 recording. Please export it again and upload it.")
     url = _store_audio(get_supabase(), f"{tenant_id}/{uuid.uuid4().hex}.{ext}", content, content_type)
+    return url, seconds, file_name
+
+
+@router.post("/audio")
+async def upload_audio(file: UploadFile = File(...), ctx: dict = Depends(require_manage)):
+    tenant_id = ctx["tenant_id"]
+    _require_enabled(tenant_id)  # the bucket is public and shared: only clients with Bulk Calls on may fill it
+    url, seconds, file_name = await _check_and_store_audio(file, tenant_id)
     return {"audio_url": url, "audio_seconds": seconds, "file_name": file_name}
+
+
+# ── the recordings library: upload once, pick in any campaign ─────────────────
+
+_RECORDING_COLUMNS = "id,name,audio_url,audio_seconds,file_name,created_at"
+
+
+class RecordingRename(BaseModel):
+    name: str = Field(max_length=120)
+
+
+def _recording_view(row: dict, used_count: int) -> dict:
+    return {**{k: row.get(k) for k in _RECORDING_COLUMNS.split(",")}, "used_count": used_count}
+
+
+def _used_counts(db, tenant_id: str, recording_ids: list[str]) -> dict[str, int]:
+    """recording id -> how many of this client's campaigns use it. Example: "Pongal offer" is in 2 -> {id: 2}."""
+    out = dict.fromkeys(recording_ids, 0)
+    if not recording_ids:
+        return out
+    rows = _paged(lambda: db.table(CAMPAIGNS).select("id,recording_id").eq("tenant_id", tenant_id)
+                  .in_("recording_id", recording_ids))
+    for r in rows:
+        if r.get("recording_id") in out:
+            out[r["recording_id"]] += 1
+    return out
+
+
+def _live_recording(db, tenant_id: str, recording_id: str) -> dict:
+    """This client's recording that is not deleted. 404 "Recording not found." for anyone else's, a deleted one
+    or an id that is not an id."""
+    rid = _uuid_or_404(recording_id, "Recording")
+    rows = (db.table(RECORDINGS).select(_RECORDING_COLUMNS).eq("id", rid).eq("tenant_id", tenant_id)
+            .is_("deleted_at", "null").limit(1).execute().data or [])
+    if not rows:
+        raise _bad("Recording not found.", 404)
+    return rows[0]
+
+
+@router.get("/recordings")
+def list_recordings(ctx: dict = Depends(require_view)):
+    tenant_id = ctx["tenant_id"]
+    db = get_supabase()
+    rows = (db.table(RECORDINGS).select(_RECORDING_COLUMNS).eq("tenant_id", tenant_id).is_("deleted_at", "null")
+            .order("created_at", desc=True).limit(MAX_RECORDINGS).execute().data or [])
+    used = _used_counts(db, tenant_id, [r["id"] for r in rows])
+    return [_recording_view(r, used[r["id"]]) for r in rows]
+
+
+@router.post("/recordings")
+async def save_recording(file: UploadFile = File(...), name: str | None = Form(default=None),
+                         ctx: dict = Depends(require_manage)):
+    tenant_id = ctx["tenant_id"]
+    _require_enabled(tenant_id)
+    db = get_supabase()
+    live = db.table(RECORDINGS).select("id", count="exact").eq("tenant_id", tenant_id).is_("deleted_at", "null").limit(1).execute()
+    if (live.count or 0) >= MAX_RECORDINGS:
+        raise _bad(f"You can keep up to {MAX_RECORDINGS} recordings. Please delete one you no longer use first.")
+    url, seconds, file_name = await _check_and_store_audio(file, tenant_id)
+    title = (name or "").strip() or file_name.rsplit(".", 1)[0]
+    row = {"tenant_id": tenant_id, "name": title[:120] or "Recording", "audio_url": url, "audio_seconds": seconds,
+           "file_name": file_name}
+    if ctx.get("user_id"):
+        row["created_by"] = ctx["user_id"]
+    try:
+        saved = db.table(RECORDINGS).insert(row).execute().data[0]
+    except Exception:
+        logger.exception("bulk calls: saving a recording row failed for tenant %s", tenant_id)
+        raise _bad("We could not save your recording. Please try again in a minute.", 502)
+    return _recording_view(saved, 0)
+
+
+@router.patch("/recordings/{recording_id}")
+def rename_recording(recording_id: str, body: RecordingRename, ctx: dict = Depends(require_manage)):
+    tenant_id = ctx["tenant_id"]
+    db = get_supabase()
+    row = _live_recording(db, tenant_id, recording_id)
+    title = body.name.strip()
+    if not title:
+        raise _bad("Please give the recording a name.")
+    won = (db.table(RECORDINGS).update({"name": title}).eq("id", row["id"]).eq("tenant_id", tenant_id)
+           .is_("deleted_at", "null").execute().data)
+    if not won:
+        raise _bad("Recording not found.", 404)
+    return _recording_view({**row, "name": title}, _used_counts(db, tenant_id, [row["id"]])[row["id"]])
+
+
+@router.delete("/recordings/{recording_id}")
+def delete_recording(recording_id: str, ctx: dict = Depends(require_manage)):
+    """Hides the recording from the library. The file stays: campaigns made with it still play it."""
+    tenant_id = ctx["tenant_id"]
+    db = get_supabase()
+    row = _live_recording(db, tenant_id, recording_id)
+    db.table(RECORDINGS).update({"deleted_at": _now()}).eq("id", row["id"]).eq("tenant_id", tenant_id).execute()
+    return {"ok": True}
 
 
 # ── preview and create ────────────────────────────────────────────────────────
@@ -286,20 +445,36 @@ def preview_audience(body: AudienceIn, ctx: dict = Depends(require_view)):
 
 def _insert_calls(db, tenant_id: str, campaign_id: str, people: list[dict]) -> None:
     rows = [{"campaign_id": campaign_id, "tenant_id": tenant_id, "lead_id": p["lead_id"], "phone": p["phone"],
-             "name": p["name"], "status": QUEUED} for p in people]
+             "name": p["name"], "status": QUEUED, **({"contact_values": p["values"]} if p.get("values") else {})}
+            for p in people]
     for i in range(0, len(rows), INSERT_CHUNK):
         db.table(CALLS).insert(rows[i:i + INSERT_CHUNK]).execute()
 
 
-def _require_telecaller_for_connect(db, tenant_id: str, on_interested: str) -> None:
-    """Live connect needs someone to ring. Example: AstroTamil picks "connect" but no telecaller has a mobile
-    saved (Lakshmi has none) -> 400 now, instead of every pressed 1 silently falling back to the call-back list."""
-    if on_interested == ON_CONNECT and not count_ready_telecallers(db, tenant_id).get("with_mobile"):
+def _uses_connect(on_interested: str, key_actions: dict | None) -> bool:
+    return on_interested == ON_CONNECT or KEY_CONNECT in (key_actions or {}).values()
+
+
+def _require_telecaller_for_connect(db, tenant_id: str, on_interested: str, key_actions: dict | None = None) -> None:
+    """Live connect needs someone to ring. Example: AstroTamil picks "connect" (for key 1 or key 2) but no
+    telecaller has a mobile saved (Lakshmi has none) -> 400 now, instead of every pressed key silently
+    falling back to the call-back list."""
+    if _uses_connect(on_interested, key_actions) and not count_ready_telecallers(db, tenant_id).get("with_mobile"):
         raise _bad("Add a mobile number for at least one telecaller to use live connect.")
 
 
+def _checked_key_actions(raw: dict | None) -> dict | None:
+    """Keys other than 1: single digits 0, 2 to 9. Anything else is a 400 (never silently dropped, so the client
+    sees that key 1 cannot be changed). Example: {"2": "callback", "9": "stop"} -> same; {"1": "stop"} -> 400."""
+    for key in raw or {}:
+        if len(key) != 1 or key not in "023456789":
+            raise _bad("Key 1 always means interested. Choose other keys 0, 2 to 9.")
+    return clean_key_actions(raw)
+
+
 def _create_draft(db, ctx: dict, name: str, audio_url: str, audio_seconds: int | None,
-                  audience: _Audience, caller_id: str, on_interested: str = ON_CALLBACK) -> dict:
+                  audience: _Audience, caller_id: str, on_interested: str = ON_CALLBACK,
+                  recording_id: str | None = None, key_actions: dict | None = None) -> dict:
     """One 'draft' campaign plus one 'queued' call row per person. Zero people = 400."""
     if not audience.people:
         raise _bad("Nobody is left to call. Everyone was skipped (do-not-call or not a real phone number).")
@@ -307,6 +482,10 @@ def _create_draft(db, ctx: dict, name: str, audio_url: str, audio_seconds: int |
     row = {"tenant_id": tenant_id, "name": name, "audio_url": audio_url, "audio_seconds": audio_seconds,
            "caller_id": caller_id, "status": DRAFT, "total_count": len(audience.people),
            "on_interested": on_interested}
+    if recording_id:
+        row["recording_id"] = recording_id
+    if key_actions:
+        row["key_actions"] = key_actions
     if ctx.get("user_id"):
         row["created_by"] = ctx["user_id"]
     campaign_id = db.table(CAMPAIGNS).insert(row).execute().data[0]["id"]
@@ -328,18 +507,27 @@ def create_campaign(body: CampaignIn, ctx: dict = Depends(require_manage)):
     name = body.name.strip()
     if not name:
         raise _bad("Please give the campaign a name.")
+    if bool(body.audio_url) == bool(body.recording_id):
+        raise _bad("Pick a saved recording or upload one.")
+    key_actions = _checked_key_actions(body.key_actions)
     db = get_supabase()
-    _check_audio_url(db, tenant_id, body.audio_url)
+    if body.recording_id:
+        recording = _live_recording(db, tenant_id, body.recording_id)
+        audio_url, audio_seconds, recording_id = recording["audio_url"], recording.get("audio_seconds"), recording["id"]
+    else:
+        _check_audio_url(db, tenant_id, body.audio_url)
+        audio_url, audio_seconds, recording_id = body.audio_url, body.audio_seconds, None
     audience = _build_audience(db, ctx, body)
-    _require_telecaller_for_connect(db, tenant_id, body.on_interested)
-    return _create_draft(db, ctx, name, body.audio_url, body.audio_seconds, audience, config.caller_id,
-                         body.on_interested)
+    _require_telecaller_for_connect(db, tenant_id, body.on_interested, key_actions)
+    return _create_draft(db, ctx, name, audio_url, audio_seconds, audience, config.caller_id,
+                         body.on_interested, recording_id, key_actions)
 
 
 # ── one campaign: read, start, stop, call again ───────────────────────────────
 
 _SUMMARY_COLUMNS = ("id,name,status,stop_reason,total_count,audio_seconds,caller_id,created_at,started_at,finished_at,"
-                    "on_interested")
+                    "on_interested,scheduled_for,recording_id,key_actions")
+_CALL_COLUMNS = "id,name,phone,status,result,ended_at,connect_status,live_status,digits,contact_values"
 _COUNT_KEYS = (QUEUED, DIALING, INTERESTED, NOT_INTERESTED, NO_ANSWER, CANCELLED, "talked_live", "connect_missed")
 
 
@@ -387,10 +575,23 @@ def _counts(db, tenant_id: str, campaign_ids: list[str]) -> dict[str, dict[str, 
     return out
 
 
-def _summary(row: dict, counts: dict[str, int]) -> dict:
+def _costs(db, tenant_id: str, campaign_ids: list[str]) -> dict[str, float]:
+    """campaign id -> rupees spent (the person's side plus a telecaller's side), one answer for the whole page.
+    A campaign with no calls yet, or a failed read, shows 0: the page must still load."""
+    if not campaign_ids:
+        return {}
+    try:
+        rows = db.rpc("voice_campaign_costs", {"p_tenant_id": tenant_id, "p_campaign_ids": campaign_ids}).execute().data
+    except Exception:
+        logger.warning("bulk calls: campaign costs failed for tenant %s, showing zeros", tenant_id, exc_info=True)
+        return {}
+    return {r["campaign_id"]: round(float(r.get("rupees") or 0), 2) for r in rows or [] if r.get("campaign_id")}
+
+
+def _summary(row: dict, counts: dict[str, int], cost_inr: float = 0) -> dict:
     keys = _SUMMARY_COLUMNS.split(",")
     return {**{k: row.get(k) for k in keys}, "on_interested": row.get("on_interested") or ON_CALLBACK,
-            "counts": counts}
+            "counts": counts, "cost_inr": cost_inr}
 
 
 async def _kick_dispatcher() -> None:
@@ -403,14 +604,42 @@ async def _kick_dispatcher() -> None:
         logger.exception("bulk calls: first dispatch failed (the scheduler retries within a minute)")
 
 
+class StartIn(BaseModel):
+    scheduled_for: datetime | None = None   # ISO time with its offset, e.g. "2026-12-02T10:00:00+05:30"
+
+
+def _check_start_time(when: datetime) -> str:
+    """The start time of a scheduled campaign, as a UTC ISO string. 400 with a plain sentence when it is not
+    between 2 minutes and 30 days away, or when its India-time clock is outside 9:00 am to 8:59 pm.
+    Example: Friday 10:00 am IST -> fine; 8:30 am or 11 pm -> "Calls can only start between 9 am and 9 pm ..."."""
+    if when.tzinfo is None:
+        raise _bad("Please include the time zone in the start time.")
+    now = _utcnow()
+    if when < now + timedelta(minutes=2):
+        raise _bad("Pick a start time at least 2 minutes from now.")
+    if when > now + timedelta(days=30):
+        raise _bad("Pick a start time within the next 30 days.")
+    if not CALLING_HOURS_START <= when.astimezone(IST).time() < CALLING_HOURS_END:
+        raise _bad("Calls can only start between 9 am and 9 pm India time. Please pick a time in that window.")
+    return when.astimezone(timezone.utc).isoformat()
+
+
 @router.post("/{campaign_id}/start")
-def start_campaign(campaign_id: str, background_tasks: BackgroundTasks, ctx: dict = Depends(require_manage)):
+def start_campaign(campaign_id: str, background_tasks: BackgroundTasks, body: StartIn | None = None,
+                   ctx: dict = Depends(require_manage)):
     tenant_id = ctx["tenant_id"]
     db = get_supabase()
     row = _get_campaign(db, tenant_id, campaign_id)
     if row["status"] != DRAFT:
         raise _bad("This campaign was already started or stopped.", 409)
     _require_enabled(tenant_id)
+    if body and body.scheduled_for:
+        when = _check_start_time(body.scheduled_for)
+        won = (db.table(CAMPAIGNS).update({"status": SCHEDULED, "scheduled_for": when})
+               .eq("id", row["id"]).eq("tenant_id", tenant_id).eq("status", DRAFT).execute().data)
+        if not won:
+            raise _bad("This campaign was already started or stopped.", 409)
+        return {"id": row["id"], "status": SCHEDULED, "scheduled_for": when}   # the dispatcher starts it at that time
     won = (db.table(CAMPAIGNS).update({"status": RUNNING, "started_at": _now()})
            .eq("id", row["id"]).eq("tenant_id", tenant_id).eq("status", DRAFT).execute().data)
     if not won:
@@ -424,10 +653,10 @@ def stop_campaign(campaign_id: str, ctx: dict = Depends(require_manage)):
     tenant_id = ctx["tenant_id"]
     db = get_supabase()
     row = _get_campaign(db, tenant_id, campaign_id)
-    if row["status"] not in (RUNNING, DRAFT):
+    if row["status"] not in (RUNNING, DRAFT, SCHEDULED):
         raise _bad("This campaign is already finished or stopped.", 409)
     won = (db.table(CAMPAIGNS).update({"status": STOPPED, "stop_reason": "client", "finished_at": _now()})
-           .eq("id", row["id"]).eq("tenant_id", tenant_id).in_("status", [RUNNING, DRAFT]).execute().data)
+           .eq("id", row["id"]).eq("tenant_id", tenant_id).in_("status", [RUNNING, DRAFT, SCHEDULED]).execute().data)
     if not won:
         raise _bad("This campaign is already finished or stopped.", 409)
     # People still waiting are cancelled; calls already ringing finish on their own.
@@ -442,8 +671,9 @@ def list_campaigns(ctx: dict = Depends(require_view)):
     db = get_supabase()
     rows = (db.table(CAMPAIGNS).select(_SUMMARY_COLUMNS).eq("tenant_id", tenant_id)
             .order("created_at", desc=True).limit(50).execute().data or [])
-    counts = _counts(db, tenant_id, [r["id"] for r in rows])
-    return {"campaigns": [_summary(r, counts[r["id"]]) for r in rows]}
+    ids = [r["id"] for r in rows]
+    counts, costs = _counts(db, tenant_id, ids), _costs(db, tenant_id, ids)
+    return {"campaigns": [_summary(r, counts[r["id"]], costs.get(r["id"], 0)) for r in rows]}
 
 
 def _telecaller_names(db, tenant_id: str, ids: set[str]) -> dict[str, str]:
@@ -463,25 +693,26 @@ def get_campaign(campaign_id: str, limit: int = Query(50, ge=1, le=200), offset:
         raise _bad("result must be one of: interested, not_interested, no_answer.")
     db = get_supabase()
     row = _get_campaign(db, tenant_id, campaign_id)
-    query = (db.table(CALLS).select("id,name,phone,status,result,ended_at,connect_status,connect_caller_id", count="exact")
+    query = (db.table(CALLS).select(_CALL_COLUMNS + ",connect_caller_id", count="exact")
              .eq("campaign_id", row["id"]).eq("tenant_id", tenant_id))
     if result:
         query = query.eq("result", result)
     page = query.order("created_at").order("id").range(offset, offset + limit - 1).execute()
     rows = page.data or []
     names = _telecaller_names(db, tenant_id, {c["connect_caller_id"] for c in rows if c.get("connect_caller_id")})
-    calls = [{**{k: c.get(k) for k in ("id", "name", "phone", "status", "result", "ended_at", "connect_status")},
+    calls = [{**{k: c.get(k) for k in _CALL_COLUMNS.split(",")},
               "connect_caller_name": names.get(c.get("connect_caller_id"))} for c in rows]
     counts = _counts(db, tenant_id, [row["id"]])[row["id"]]
     total = page.count if page.count is not None else len(calls)
-    return {"campaign": _summary(row, counts), "calls": calls, "total_calls": total}
+    cost = _costs(db, tenant_id, [row["id"]]).get(row["id"], 0)
+    return {"campaign": _summary(row, counts, cost), "calls": calls, "total_calls": total}
 
 
 @router.post("/{campaign_id}/call-no-answers-again")
 def call_no_answers_again(campaign_id: str, ctx: dict = Depends(require_manage)):
     tenant_id = ctx["tenant_id"]
     db = get_supabase()
-    old = _get_campaign(db, tenant_id, campaign_id, columns="id,name,status,audio_url,audio_seconds,on_interested")
+    old = _get_campaign(db, tenant_id, campaign_id, columns="id,name,status,audio_url,audio_seconds,on_interested,recording_id,key_actions")
     if old["status"] not in (DONE, STOPPED):
         raise _bad("You can call the people who did not answer once the campaign has finished or been stopped.", 409)
     config = _require_enabled(tenant_id)
@@ -493,8 +724,10 @@ def call_no_answers_again(campaign_id: str, ctx: dict = Depends(require_manage))
     on_interested = old.get("on_interested") or ON_CALLBACK
     # The choice is not shown on this path, so never refuse here. Every telecaller mobile was removed
     # since the first campaign: same as "nobody is free", people who press 1 get a call-back.
-    if on_interested == ON_CONNECT and not count_ready_telecallers(db, tenant_id).get("with_mobile"):
-        on_interested = ON_CALLBACK
+    key_actions = clean_key_actions(old.get("key_actions"))
+    if _uses_connect(on_interested, key_actions) and not count_ready_telecallers(db, tenant_id).get("with_mobile"):
+        on_interested = ON_CALLBACK if on_interested == ON_CONNECT else on_interested
+        key_actions = {k: (KEY_CALLBACK if v == KEY_CONNECT else v) for k, v in (key_actions or {}).items()} or None
     name = f"{old['name'][:112]} (again)"
     return _create_draft(db, ctx, name, old["audio_url"], old.get("audio_seconds"), audience, config.caller_id,
-                         on_interested)
+                         on_interested, old.get("recording_id"), key_actions)

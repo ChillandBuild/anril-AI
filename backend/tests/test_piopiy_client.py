@@ -191,3 +191,20 @@ def test_a_call_length_outside_3_to_15_minutes_refuses_before_any_request(second
     with pytest.raises(piopiy_client.PiopiyError) as err:
         asyncio.run(piopiy_client.start_call(**ARGS, max_seconds=seconds))
     assert err.value.detail == "bad_input"
+
+
+def test_a_persons_values_travel_with_the_call_and_vc_row_always_wins():
+    """Madurai's Ravi: {"city": "Madurai"} rides along; a file column named vc_row cannot replace our tag."""
+    body = piopiy_client.build_call_body(**ARGS, values={"city": "Madurai", "vc_row": "evil", "bad key": "x"})
+    assert body["variables"] == {"city": "Madurai", "vc_row": ROW}
+    assert piopiy_client.build_call_body(**ARGS, values=None)["variables"] == {"vc_row": ROW}
+    assert piopiy_client.build_call_body(**ARGS, values={})["variables"] == {"vc_row": ROW}
+
+
+def test_start_call_sends_the_values_and_nothing_else_changes(monkeypatch):
+    sent = _answer(monkeypatch, 200, {"request": "2286a39f", "message": "call_queued"})
+    asyncio.run(piopiy_client.start_call(**ARGS, values={"city": "Madurai"}))
+    assert sent["body"]["variables"] == {"city": "Madurai", "vc_row": ROW}
+    plain = piopiy_client.build_call_body(**ARGS)
+    with_values = piopiy_client.build_call_body(**ARGS, values={"city": "Madurai"})
+    assert {k: v for k, v in with_values.items() if k != "variables"} == {k: v for k, v in plain.items() if k != "variables"}

@@ -3,7 +3,7 @@
   POST /api/v1/voice-campaigns/hooks/<secret>/keypress?row=<our call row id>   someone pressed a key
   POST /api/v1/voice-campaigns/hooks/<secret>/cdr                              a call ended (the report)
        a call joined to a telecaller sends TWO reports: the person's side and the telecaller's side ("leg b")
-  POST /api/v1/voice-campaigns/hooks/<secret>/notify                           ringing / answered / ended (unused)
+  POST /api/v1/voice-campaigns/hooks/<secret>/notify                           ringing / answered / ended (live state)
 
 Piopiy signs nothing and sends no secret header (measured 30 Nov 2026), so the long random word in
 the path (env PIOPIY_WEBHOOK_SECRET) is the only proof a message is from Piopiy. A wrong word gets a
@@ -101,7 +101,7 @@ async def piopiy_keypress(secret: str, request: Request, background_tasks: Backg
     payload = await _read_object(request)
     row_id = request.query_params.get("row") or ""
     steps = None
-    if _UUID_RE.match(row_id):
+    if _UUID_RE.fullmatch(row_id):
         try:
             steps = await run_in_threadpool(
                 voice_campaign_results.handle_keypress, row_id, payload, later=background_tasks.add_task)
@@ -118,7 +118,7 @@ async def piopiy_call_report(secret: str, request: Request, background_tasks: Ba
     payload = await _read_object(request)
     variables = payload.get("variables")
     row_id = str(variables.get("vc_row") or "") if isinstance(variables, dict) else ""
-    if not _UUID_RE.match(row_id):
+    if not _UUID_RE.fullmatch(row_id):
         return {"ok": True}
     # The telecaller's side of a joined call carries the tag we put on the connect step (vc_leg "b").
     telecaller_side = variables.get("vc_leg") == "b" or str(payload.get("leg") or "").lower() == "b"
@@ -133,7 +133,17 @@ async def piopiy_call_report(secret: str, request: Request, background_tasks: Ba
 
 @router.post("/{secret}/notify")
 async def piopiy_notify(secret: str, request: Request):
-    """Ringing / answered / ended. Not used yet: the report alone decides the result."""
+    """Ringing / answered / ended for the person's side: shown live on the results page, and the only way
+    to learn Piopiy's id for a call before it is over. The report alone still decides the result, so a
+    message we cannot save is dropped quietly: answering with an error would only make Piopiy send it again."""
     _check_secret(secret)
-    await _read_object(request)
+    payload = await _read_object(request)
+    variables = payload.get("variables")
+    row_id = str(variables.get("vc_row") or "") if isinstance(variables, dict) else ""
+    if _UUID_RE.fullmatch(row_id) and variables.get("vc_leg") != "b":  # the telecaller's side has its own columns
+        try:
+            await run_in_threadpool(voice_campaign_results.record_live_event, row_id, payload)
+        except Exception as exc:
+            # The type only: a database error message can quote the whole row, phone numbers included.
+            logger.warning("bulk call %s: live event not saved: %s", row_id, type(exc).__name__)
     return {"ok": True}

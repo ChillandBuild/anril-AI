@@ -4,6 +4,8 @@ The payloads are the ones a real test call produced on 30 Nov 2026 (lead tag swa
 """
 import copy
 import sys
+import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -772,3 +774,183 @@ def test_report_address_sends_each_side_of_a_joined_call_to_the_right_place(clie
     assert client.kicked == [1]                                        # the telecaller's line is free again
     assert client.post(f"{BASE}/{SECRET}/cdr", json=REPORT_LEG_A_BRIDGED).json() == {"ok": True}
     assert _call(connect_db)["result"] == INTERESTED and client.kicked == [1, 1]
+
+
+# ---- more keys than 1 (migration 361: voice_campaigns.key_actions) ----
+
+def _press(digit):
+    return {**KEYPRESS, "dtmf": digit, "digits": digit}
+
+
+@pytest.fixture
+def menu_db(db):
+    """"Press 1 for the offer, 2 to be called later, 9 to stop these calls.\""""
+    db.tables[CAMPAIGNS][0]["key_actions"] = {"2": "callback", "9": "stop"}
+    return db
+
+
+def test_a_key_mapped_to_call_back_counts_as_interested_and_reaches_telecallers(menu_db):
+    results.handle_keypress(ROW, _press("2"))
+    results.record_report(ROW, REPORT_ANSWERED)
+    assert _call(menu_db)["result"] == INTERESTED and len(menu_db.tables["follow_up_jobs"]) == 1
+
+
+def test_key_1_still_means_interested_when_other_keys_are_set(menu_db):
+    results.handle_keypress(ROW, KEYPRESS)
+    results.record_report(ROW, REPORT_ANSWERED)
+    assert _call(menu_db)["result"] == INTERESTED and len(menu_db.tables["follow_up_jobs"]) == 1
+
+
+def test_a_key_with_no_meaning_is_not_interested(menu_db):
+    results.handle_keypress(ROW, _press("5"))
+    results.record_report(ROW, REPORT_ANSWERED)
+    assert _call(menu_db)["result"] == NOT_INTERESTED and menu_db.tables["follow_up_jobs"] == []
+
+
+def test_the_same_key_means_nothing_on_a_campaign_that_did_not_set_it(db):
+    results.handle_keypress(ROW, _press("2"))
+    results.record_report(ROW, REPORT_ANSWERED)
+    assert _call(db)["result"] == NOT_INTERESTED and db.tables["follow_up_jobs"] == []
+
+
+def test_the_stop_key_marks_the_lead_do_not_call_and_makes_no_call_back(menu_db):
+    assert results.handle_keypress(ROW, _press("9")) is None            # hang up
+    results.record_report(ROW, REPORT_ANSWERED)
+    assert _call(menu_db)["result"] == NOT_INTERESTED and menu_db.tables["follow_up_jobs"] == []
+    assert menu_db.tables["leads"][0]["do_not_call"] is True
+
+
+def test_the_stop_key_from_someone_who_is_not_a_lead_yet_still_blocks_the_number(menu_db):
+    _call(menu_db)["lead_id"] = None
+    menu_db.tables["leads"].clear()
+    results.handle_keypress(ROW, _press("9"))
+    mine = [l for l in menu_db.tables["leads"] if l["tenant_id"] == TENANT]
+    assert len(mine) == 1 and mine[0]["phone"] == f"+{PHONE}" and mine[0]["do_not_call"] is True
+
+
+def test_the_stop_key_only_blocks_on_a_campaign_that_set_it(db):
+    results.handle_keypress(ROW, _press("9"))
+    assert not db.tables["leads"][0].get("do_not_call")
+
+
+def test_a_call_back_key_arriving_after_the_report_upgrades_to_interested(menu_db):
+    results.record_report(ROW, REPORT_ANSWERED)
+    assert _call(menu_db)["result"] == NOT_INTERESTED
+    results.handle_keypress(ROW, _press("2"))
+    assert _call(menu_db)["result"] == INTERESTED and len(menu_db.tables["follow_up_jobs"]) == 1
+
+
+def test_a_key_mapped_to_connect_rings_a_free_telecaller(connect_db):
+    connect_db.tables[CAMPAIGNS][0].update({"on_interested": "callback", "key_actions": {"3": "connect"}})
+    steps = results.handle_keypress(ROW, _press("3"))
+    assert steps and steps[0]["action"] == "connect" and _call(connect_db)["connect_status"] == "ringing"
+
+
+def test_key_1_on_a_call_back_campaign_never_rings_a_telecaller_even_if_another_key_does(connect_db):
+    connect_db.tables[CAMPAIGNS][0].update({"on_interested": "callback", "key_actions": {"3": "connect"}})
+    assert results.handle_keypress(ROW, KEYPRESS) is None and _call(connect_db).get("connect_status") is None
+
+
+# ---- live events: ringing, answered, ended (the "Notify" messages) ----
+
+EVENT = {"org_id": "ddd8bcca-b592-49c3-a114-54c0982d4986", "timestamp_utc_ms": 1796120422181, "leg": "a",
+         "direction": "outbound", "call_id": "8f18b124-3e00-489b-946c-842d98bc86e0", "caller_id": "917948568665",
+         "to": PHONE, "api_init": True, "request_id": "2286a39f-e716-4856-9b09-ce5070884318",
+         "variables": {"vc_row": ROW}}
+
+
+def _event(status, **over):
+    return {**EVENT, "status": status, **over}
+
+
+def test_ringing_event_is_saved_with_piopiys_call_id(db):
+    rang = datetime.now(timezone.utc) - timedelta(seconds=4)       # Piopiy's own clock, a few seconds back
+    assert results.record_live_event(ROW, _event("ringing", timestamp_utc_ms=int(rang.timestamp() * 1000))) is True
+    call = _call(db)
+    assert call["live_status"] == "ringing"
+    assert abs((datetime.fromisoformat(call["ringing_at"]) - rang).total_seconds()) < 1   # their time is kept
+    assert call["piopiy_call_id"] == EVENT["call_id"] and call["status"] == DIALING   # an event never closes a call
+
+
+def test_live_events_only_move_forward(db):
+    for status, saved in (("answered", True), ("ringing", False), ("answered", False), ("ended", True), ("answered", False)):
+        assert results.record_live_event(ROW, _event(status)) is saved
+    assert _call(db)["live_status"] == "ended" and _call(db)["live_ended_at"] and _call(db)["status"] == DIALING
+
+
+@pytest.mark.parametrize("event", [
+    _event("ringing", to="919999999999"),      # a different phone number
+    _event("ringing", leg="b"),                # the telecaller's side
+    _event("exploded"),                        # a state we do not know
+    _event(None),
+])
+def test_live_events_that_are_not_ours_are_ignored(db, event):
+    assert results.record_live_event(ROW, event) is False and _call(db).get("live_status") is None
+
+
+def test_a_live_event_for_a_closed_or_unknown_call_is_ignored(db):
+    results.record_report(ROW, REPORT_ANSWERED)
+    assert results.record_live_event(ROW, _event("ended")) is False
+    assert results.record_live_event(str(uuid.uuid4()), _event("ringing")) is False
+
+
+def test_notify_address_saves_the_event(client, db):
+    assert client.post(f"{BASE}/{SECRET}/notify", json=_event("ringing")).json() == {"ok": True}
+    assert _call(db)["live_status"] == "ringing"
+
+
+def test_notify_address_ignores_the_telecaller_side_and_other_peoples_calls(client, db):
+    side_b = _event("ringing", variables={"vc_row": ROW, "vc_leg": "b"})
+    for body in (side_b, _event("ringing", variables={}), _event("ringing", variables={"vc_row": "not-a-row"})):
+        assert client.post(f"{BASE}/{SECRET}/notify", json=body).json() == {"ok": True}
+    assert _call(db).get("live_status") is None
+
+
+def test_notify_address_stays_ok_when_saving_fails(client, db, monkeypatch):
+    def boom(*_a, **_k):
+        raise RuntimeError("database is down, phone 919345679286")
+
+    monkeypatch.setattr(results, "record_live_event", boom)
+    assert client.post(f"{BASE}/{SECRET}/notify", json=_event("ringing")).status_code == 200
+
+
+# ---- security review, 1 Dec 2026 ----
+
+@pytest.mark.parametrize("stamp", [0, -5, 4102444800000, "soon"])   # 1970, negative, the year 2100, not a number
+def test_a_live_event_with_a_time_far_from_now_is_stamped_now(db, stamp):
+    """A forged "ended" dated 1970 would make the stuck sweep close a call that is still going on (it closes
+    2 minutes after live_ended_at). Piopiy's stamp is kept only when it is within 10 minutes of our clock."""
+    assert results.record_live_event(ROW, _event("ended", timestamp_utc_ms=stamp)) is True
+    saved = datetime.fromisoformat(_call(db)["live_ended_at"])
+    assert abs((datetime.now(timezone.utc) - saved).total_seconds()) < 60
+
+
+def test_a_stop_key_whose_do_not_call_write_was_lost_is_applied_by_the_report(menu_db):
+    """Meena presses 9. The digit is saved, but the do-not-call write is lost (a database blip, a restart).
+    The report is the second chance: without it the next campaign dials her again."""
+    _call(menu_db)["digits"] = "9"                       # what the key press left behind
+    assert not menu_db.tables["leads"][0].get("do_not_call")
+    results.record_report(ROW, REPORT_ANSWERED)
+    assert menu_db.tables["leads"][0]["do_not_call"] is True
+    assert _call(menu_db)["result"] == NOT_INTERESTED and menu_db.tables["follow_up_jobs"] == []
+
+
+def test_the_report_blocks_nobody_when_the_key_is_not_a_stop_key(menu_db):
+    _call(menu_db)["digits"] = "2"                       # "call me later", not "stop"
+    results.record_report(ROW, REPORT_ANSWERED)
+    assert not menu_db.tables["leads"][0].get("do_not_call")
+
+
+@pytest.mark.parametrize("path", ["notify", "keypress"])
+def test_a_row_id_with_a_line_break_is_not_a_row_id(client, db, monkeypatch, caplog, path):
+    """"<uuid>" plus a line break passed the old check ($ also matches before a last line break), then went
+    into a log line and a database filter. Only an exact id may get past the door."""
+    seen = []
+    monkeypatch.setattr(results, "record_live_event", lambda *a, **k: seen.append(a))
+    monkeypatch.setattr(results, "handle_keypress", lambda *a, **k: seen.append(a))
+    forged = ROW + "\n"
+    if path == "notify":
+        res = client.post(f"{BASE}/{SECRET}/notify", json=_event("ringing", variables={"vc_row": forged}))
+    else:
+        res = client.post(f"{BASE}/{SECRET}/keypress", params={"row": forged}, json=KEYPRESS)
+    assert res.status_code == 200 and seen == [] and ROW not in caplog.text

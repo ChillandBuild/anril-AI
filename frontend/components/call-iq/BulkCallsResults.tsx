@@ -1,8 +1,10 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, PhoneCall, RotateCcw, Square } from "lucide-react";
+import { CalendarClock, Layers, Loader2, PhoneCall, RotateCcw, Square, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
+  indiaTimeText,
+  rupeesText,
   voiceCampaigns,
   type CampaignDetail,
   type CampaignSummary,
@@ -20,6 +22,7 @@ function errText(err: unknown): string {
 
 /** The badge next to the campaign name, plus the reason line when it was stopped early. */
 export function campaignBadge(c: CampaignSummary): { label: string; cls: string; note: string | null } {
+  if (c.status === "scheduled") return { label: "Scheduled", cls: "bg-primary-50 text-primary-700 border-primary-200", note: null };
   if (c.status === "running") return { label: "Calling…", cls: "bg-primary-50 text-primary-700 border-primary-200", note: null };
   if (c.status === "done") return { label: "Finished", cls: "bg-green-50 text-green-700 border-green-200", note: null };
   if (c.status === "stopped") {
@@ -37,6 +40,29 @@ const RESULT_BADGE: Record<VoiceResult, { label: string; cls: string }> = {
   no_answer: { label: "No answer", cls: "bg-amber-50 text-amber-700 border-amber-200" },
 };
 
+/** "Ringing now" or "Talking now" while the call is on the line; null otherwise. */
+function liveLabel(call: VoiceCall): string | null {
+  if (call.status !== "dialing") return null;
+  if (call.live_status === "ringing") return "Ringing now";
+  if (call.live_status === "answered") return "Talking now";
+  return null;
+}
+
+const LIVE_CLS = "bg-primary-50 text-primary-700 border-primary-200";
+
+/** "city: Madurai · amount: 1,200", or null when the person has no extra columns. */
+function valuesLine(call: VoiceCall): string | null {
+  const entries = Object.entries(call.contact_values ?? {}).filter(([, v]) => v);
+  return entries.length ? entries.map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`).join(" · ") : null;
+}
+
+/** The key they pressed, when it is not 1 (a press of 1 already shows as Interested). */
+function pressedLine(call: VoiceCall): string | null {
+  const d = call.digits?.trim();
+  return d && d !== "1" ? `pressed ${d}` : null;
+}
+
+
 function callBadge(call: VoiceCall, connect: boolean): { label: string; cls: string } {
   if (connect && call.result === "interested") {
     const cls = RESULT_BADGE.interested.cls;
@@ -49,7 +75,7 @@ function callBadge(call: VoiceCall, connect: boolean): { label: string; cls: str
   }
   if (call.result) return RESULT_BADGE[call.result];
   const waiting = "bg-gray-50 text-gray-500 border-gray-200";
-  if (call.status === "dialing") return { label: "Calling…", cls: "bg-primary-50 text-primary-700 border-primary-200" };
+  if (call.status === "dialing") return { label: liveLabel(call) ?? "Calling…", cls: LIVE_CLS };
   if (call.status === "cancelled") return { label: "Not called", cls: waiting };
   return { label: "Waiting", cls: waiting };
 }
@@ -65,10 +91,12 @@ const FILTERS: { value: VoiceResult | "all"; label: string }[] = [
   { value: "no_answer", label: "No answer" },
 ];
 
-export function BulkCallsResults({ campaignId, onNewCampaign, onCallAgain }: {
+export function BulkCallsResults({ campaignId, onNewCampaign, onAllCampaigns, onCallAgain }: {
   campaignId: string;
   onNewCampaign: () => void;
-  onCallAgain: (draft: VoiceDraft) => void;
+  onAllCampaigns: () => void;
+  /** Gets the new draft and the campaign it was made from. */
+  onCallAgain: (draft: VoiceDraft, from: CampaignSummary) => void;
 }) {
   const [detail, setDetail] = useState<CampaignDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -96,9 +124,9 @@ export function BulkCallsResults({ campaignId, onNewCampaign, onCallAgain }: {
     void load();
   }, [load]);
 
-  // Poll while the campaign is running; the timer goes away when the status changes or we unmount.
+  // Poll while the campaign is running or waiting to start; the timer goes away when the status changes or we unmount.
   useEffect(() => {
-    if (status !== "running") return;
+    if (status !== "running" && status !== "scheduled") return;
     const timer = setInterval(() => { void load(); }, POLL_MS);
     return () => clearInterval(timer);
   }, [status, load]);
@@ -120,7 +148,8 @@ export function BulkCallsResults({ campaignId, onNewCampaign, onCallAgain }: {
     setBusy("again");
     setActionError(null);
     try {
-      onCallAgain(await voiceCampaigns.callNoAnswersAgain(campaignId));
+      const d = await voiceCampaigns.callNoAnswersAgain(campaignId);
+      if (detail) onCallAgain(d, detail.campaign);
     } catch (err) {
       setActionError(errText(err));
       setBusy(null);
@@ -147,13 +176,15 @@ export function BulkCallsResults({ campaignId, onNewCampaign, onCallAgain }: {
   const called = c.counts.interested + c.counts.not_interested + c.counts.no_answer;
   const pct = c.total_count > 0 ? Math.min(100, Math.round((called / c.total_count) * 100)) : 0;
   const running = c.status === "running";
+  const scheduled = c.status === "scheduled";
   const finished = c.status === "done";
   const connect = c.on_interested === "connect";
-  const tiles: (readonly [string, number, string])[] = [
-    ["Interested", c.counts.interested, "text-green-700"],
-    ...(connect ? [["Talked live", Math.min(c.counts.talked_live ?? 0, c.counts.interested), "text-green-700"] as const] : []),
-    ["Not interested", c.counts.not_interested, "text-on-surface"],
-    ["No answer", c.counts.no_answer, "text-amber-700"],
+  const tiles: (readonly [string, string, string])[] = [
+    ["Interested", String(c.counts.interested), "text-green-700"],
+    ...(connect ? [["Talked live", String(Math.min(c.counts.talked_live ?? 0, c.counts.interested)), "text-green-700"] as const] : []),
+    ["Not interested", String(c.counts.not_interested), "text-on-surface"],
+    ["No answer", String(c.counts.no_answer), "text-amber-700"],
+    ["Cost", rupeesText(c.cost_inr), "text-on-surface"],
   ];
 
   return (
@@ -163,21 +194,26 @@ export function BulkCallsResults({ campaignId, onNewCampaign, onCallAgain }: {
           <h2 className="truncate font-headline text-lg font-bold text-on-surface">{c.name}</h2>
           <Pill label={badge.label} cls={badge.cls} />
         </div>
-        {running && (
+        {(running || scheduled) && (
           <button
             type="button"
             onClick={() => void stop()}
             disabled={busy !== null}
             className="inline-flex items-center gap-2 rounded-xl border border-red-200 px-4 py-2 font-label text-sm font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50"
           >
-            {busy === "stop" ? <Loader2 size={14} className="animate-spin" /> : <Square size={13} />}
-            Stop calling
+            {busy === "stop" ? <Loader2 size={14} className="animate-spin" /> : scheduled ? <X size={14} /> : <Square size={13} />}
+            {scheduled ? "Cancel" : "Stop calling"}
           </button>
         )}
       </div>
       {badge.note && <p className="mt-2 font-body text-sm text-gray-600">{badge.note}</p>}
+      {scheduled && (
+        <p className="mt-2 flex items-center gap-1.5 font-body text-sm text-gray-700">
+          <CalendarClock size={14} className="shrink-0" /> Scheduled for {indiaTimeText(c.scheduled_for)}, India time
+        </p>
+      )}
 
-      <div className={cn("mt-5 grid gap-3", connect ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3")}>
+      <div className={cn("mt-5 grid gap-3 grid-cols-2", connect ? "sm:grid-cols-5" : "sm:grid-cols-4")}>
         {tiles.map(([label, n, tone]) => (
           <div key={label} className="rounded-xl bg-surface-low px-4 py-3">
             <p className={cn("font-headline text-2xl font-bold", tone)}>{n}</p>
@@ -211,19 +247,22 @@ export function BulkCallsResults({ campaignId, onNewCampaign, onCallAgain }: {
         </p>
       )}
 
-      {!running && (
-        <div className="mt-4 flex flex-wrap items-center gap-3">
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        {!running && (
           <button type="button" onClick={onNewCampaign} disabled={busy !== null} className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 font-label text-sm font-semibold text-white hover:bg-primary/90 disabled:opacity-50">
             <PhoneCall size={14} /> New campaign
           </button>
-          {finished && c.counts.no_answer > 0 && (
-            <button type="button" onClick={() => void callAgain()} disabled={busy !== null} className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-5 py-2.5 font-label text-sm font-semibold text-on-surface hover:bg-surface-low disabled:opacity-50">
-              {busy === "again" ? <Loader2 size={14} className="animate-spin" /> : <RotateCcw size={14} />}
-              Call the {c.counts.no_answer} again
-            </button>
-          )}
-        </div>
-      )}
+        )}
+        <button type="button" onClick={onAllCampaigns} disabled={busy !== null} className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-5 py-2.5 font-label text-sm font-semibold text-on-surface hover:bg-surface-low disabled:opacity-50">
+          <Layers size={14} /> All campaigns
+        </button>
+        {finished && c.counts.no_answer > 0 && (
+          <button type="button" onClick={() => void callAgain()} disabled={busy !== null} className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-5 py-2.5 font-label text-sm font-semibold text-on-surface hover:bg-surface-low disabled:opacity-50">
+            {busy === "again" ? <Loader2 size={14} className="animate-spin" /> : <RotateCcw size={14} />}
+            Call the {c.counts.no_answer} again
+          </button>
+        )}
+      </div>
       {actionError && <p className="mt-3 font-body text-sm text-red-600">{actionError}</p>}
       {error && <p className="mt-3 font-body text-sm text-red-600">{error}</p>}
 
@@ -244,18 +283,25 @@ export function BulkCallsResults({ campaignId, onNewCampaign, onCallAgain }: {
       </div>
 
       {detail.calls.length === 0 ? (
-        <p className="mt-4 font-body text-sm text-gray-500">No one to show here yet.</p>
+        <p className="mt-4 font-body text-sm text-gray-500">{scheduled ? "Calls have not started yet." : "No one to show here yet."}</p>
       ) : (
         <ul className="mt-3 divide-y divide-gray-100 rounded-xl border border-gray-100">
           {detail.calls.map((call) => {
             const b = callBadge(call, connect);
+            const live = call.result ? liveLabel(call) : null;
+            const sub = [call.name ? call.phone : null, pressedLine(call)].filter(Boolean).join(" · ");
+            const values = valuesLine(call);
             return (
               <li key={call.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
                 <div className="min-w-0">
                   <p className="truncate font-body text-sm font-medium text-on-surface">{call.name || call.phone}</p>
-                  {call.name && <p className="font-body text-xs text-gray-500">{call.phone}</p>}
+                  {sub && <p className="font-body text-xs text-gray-500">{sub}</p>}
+                  {values && <p className="truncate font-body text-xs text-gray-400">{values}</p>}
                 </div>
-                <Pill label={b.label} cls={b.cls} />
+                <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                  {live && <Pill label={live} cls={LIVE_CLS} />}
+                  <Pill label={b.label} cls={b.cls} />
+                </div>
               </li>
             );
           })}

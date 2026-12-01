@@ -35,7 +35,7 @@ except ImportError:
 from app.config import settings  # noqa: E402
 from app.services import voice_campaign_dispatcher as disp  # noqa: E402
 from app.services.voice_campaign_common import (  # noqa: E402
-    CALLS, CAMPAIGNS, BulkCallsConfig,
+    CALLS, CAMPAIGNS, HEALTH, BulkCallsConfig,
 )
 
 TENANT = "aaaaaaaa-0000-0000-0000-000000000001"
@@ -95,6 +95,9 @@ class _Query:
 
     def gte(self, col, val):
         return self._cmp(col, val, lambda a, b: a >= b)
+
+    def lte(self, col, val):
+        return self._cmp(col, val, lambda a, b: a <= b)
 
     def order(self, col, desc=False, **_k):
         self.sort = (col, desc)
@@ -162,6 +165,8 @@ class World:
         monkeypatch.setattr(piopiy_client, "start_call", self._start_call)
         self.callbacks = []  # row ids the sweep put in the telecaller call-back list
         monkeypatch.setattr(disp, "put_in_callback_list", lambda _db, row: self.callbacks.append(row["id"]))
+        self.blocked = []  # row ids the sweep marked "do not call" (a saved stop key)
+        monkeypatch.setattr(disp, "mark_do_not_call", lambda _db, row: self.blocked.append(row["id"]))
 
     def _config(self, tenant_id, strict=False):
         assert strict, "the dispatcher must tell a database hiccup apart from 'switched off'"
@@ -599,3 +604,221 @@ def test_a_report_landing_during_the_sweep_wins_and_no_call_back_is_made(monkeyp
     monkeypatch.setattr(w.db, "table", table)
     w.run()
     assert w.callbacks == [] and w.db.get(CALLS, "p1")["hangup_reason"] is None
+
+
+# ---- scheduled campaigns start on time (migration 361) ----
+# Example: "Pongal offer" is scheduled for Monday 10:00 IST (04:30 UTC). The 09:59 pass leaves it; the 10:00 pass starts it.
+PONGAL_AT = datetime(2026, 12, 7, 4, 30, tzinfo=timezone.utc)
+
+
+def _scheduled(cid=CAMP_A, at=PONGAL_AT, **over):
+    return _campaign(cid, status="scheduled", started=None, scheduled_for=at.isoformat(), **over)
+
+
+def test_a_scheduled_campaign_starts_when_its_time_comes_and_its_people_are_called(monkeypatch):
+    w = World(monkeypatch, [_scheduled()], [_call("q0", n=0), _call("q1", n=1)])
+    assert w.run(PONGAL_AT - timedelta(minutes=1)) == 0           # 09:59: not yet
+    assert w.db.get(CAMPAIGNS, CAMP_A)["status"] == "scheduled"
+    assert w.run(PONGAL_AT) == 2                                   # 10:00: exactly on time counts
+    camp = w.db.get(CAMPAIGNS, CAMP_A)
+    assert (camp["status"], camp["started_at"]) == ("running", PONGAL_AT.isoformat())
+    assert w.started == ["q0", "q1"]
+
+
+def test_a_scheduled_campaign_waits_for_calling_hours(monkeypatch):
+    late = datetime(2026, 12, 7, 17, 0, tzinfo=timezone.utc)       # 10:30 pm IST, scheduled for 10:00 IST
+    w = World(monkeypatch, [_scheduled()], [_call("q0", n=0)])
+    assert w.run(late) == 0
+    camp = w.db.get(CAMPAIGNS, CAMP_A)
+    assert (camp["status"], camp["started_at"]) == ("scheduled", None)
+    assert w.run(late + timedelta(hours=11)) == 1                  # next morning, inside hours: it starts
+    assert w.db.get(CAMPAIGNS, CAMP_A)["status"] == "running"
+
+
+def test_two_passes_cannot_both_start_a_scheduled_campaign(monkeypatch):
+    """Another server (or a Stop) changed the campaign between our read and our update: our update matches nothing."""
+    w = World(monkeypatch, [_scheduled()], [_call("q0", n=0)])
+    real_table = w.db.table
+
+    def table(name):
+        query = real_table(name)
+        real_update = query.update
+
+        def update(payload):
+            if name == CAMPAIGNS and payload.get("status") == "running":
+                w.db.get(CAMPAIGNS, CAMP_A)["status"] = "stopped"   # the client pressed Stop at this instant
+            return real_update(payload)
+        query.update = update
+        return query
+
+    monkeypatch.setattr(w.db, "table", table)
+    assert w.run(PONGAL_AT) == 0
+    camp = w.db.get(CAMPAIGNS, CAMP_A)
+    assert (camp["status"], camp["started_at"]) == ("stopped", None)
+    assert w.started == []
+
+
+def test_a_scheduled_campaign_of_a_switched_off_client_is_handled_by_the_usual_checks(monkeypatch):
+    w = World(monkeypatch, [_scheduled()], [_call("q0", n=0)], enabled=False)
+    assert w.run(PONGAL_AT) == 0
+    camp = w.db.get(CAMPAIGNS, CAMP_A)
+    assert (camp["status"], camp["stop_reason"]) == ("stopped", "switched_off")
+    assert w.started == []
+
+
+# ---- the health row: "calls are not going out because of a broken setting" ----
+# Example: the token breaks at 10:00 -> the first failed pass writes blocked_since 10:00; the 10:01 and 10:02 passes
+# keep 10:00; fixed at 10:20 -> the first call that goes out clears it.
+def _health(blocked_since=None, reason=None):
+    return [{"id": 1, "blocked_since": blocked_since, "reason": reason, "updated_at": None}]
+
+
+def _with_health(monkeypatch, calls, **health):
+    w = World(monkeypatch, [_campaign()], calls)
+    w.db.tables[HEALTH] = _health(**health)
+    return w
+
+
+@pytest.mark.parametrize("error,reason", [
+    (_piopiy_error(0, "not_configured"), "not_configured"), (_piopiy_error(401), "http_401"),
+    (_piopiy_error(403), "http_403"),
+])
+def test_a_broken_setting_is_written_to_the_health_row(monkeypatch, error, reason):
+    w = _with_health(monkeypatch, [_call("q0", n=0), _call("q1", n=1)])
+    w.fail["q0"] = error
+    assert w.run() == 0
+    row = w.db.get(HEALTH, 1)
+    assert (row["blocked_since"], row["reason"], row["updated_at"]) == (INSIDE.isoformat(), reason, INSIDE.isoformat())
+
+
+def test_the_first_time_blocked_is_kept_by_later_failed_passes(monkeypatch):
+    w = _with_health(monkeypatch, [_call("q0", n=0)])
+    w.fail["q0"] = _piopiy_error(0, "not_configured")
+    w.run(INSIDE)
+    w.fail["q0"] = _piopiy_error(401)
+    w.run(INSIDE + timedelta(minutes=1))
+    row = w.db.get(HEALTH, 1)
+    assert row["blocked_since"] == INSIDE.isoformat()
+    assert (row["reason"], row["updated_at"]) == ("http_401", (INSIDE + timedelta(minutes=1)).isoformat())
+
+
+@pytest.mark.parametrize("error", [_piopiy_error(0, "unreachable"), _piopiy_error(429), _piopiy_error(503),
+                                   _piopiy_error(400)])
+def test_passing_trouble_does_not_touch_the_health_row(monkeypatch, error):
+    w = _with_health(monkeypatch, [_call("q0", n=0), _call("q1", n=1)])
+    w.fail["q0"] = w.fail["q1"] = error
+    w.run()
+    assert w.db.get(HEALTH, 1)["blocked_since"] is None
+
+
+def test_a_call_that_goes_out_clears_the_health_row(monkeypatch):
+    w = _with_health(monkeypatch, [_call("q0", n=0)], blocked_since="2026-11-30T04:30:00+00:00", reason="http_401")
+    assert w.run() == 1
+    row = w.db.get(HEALTH, 1)
+    assert (row["blocked_since"], row["reason"], row["updated_at"]) == (None, None, INSIDE.isoformat())
+
+
+def test_a_healthy_pass_reads_the_health_row_once_and_never_writes_it(monkeypatch):
+    w = _with_health(monkeypatch, [_call(f"q{i}", n=i) for i in range(3)])
+    seen = []
+    real_table = w.db.table
+
+    def table(name):
+        query = real_table(name)
+        if name == HEALTH:
+            seen.append(query)
+            real_update = query.update
+            query.update = lambda payload: (seen.append("WRITE"), real_update(payload))[1]
+        return query
+
+    monkeypatch.setattr(w.db, "table", table)
+    assert w.run() == 3
+    assert len(seen) == 1 and "WRITE" not in seen
+
+
+def test_trouble_with_the_health_row_never_breaks_the_pass(monkeypatch, caplog):
+    w = _with_health(monkeypatch, [_call("q0", n=0), _call("q1", n=1)], blocked_since="2026-11-30T04:30:00+00:00")
+    real_table = w.db.table
+
+    def table(name):
+        if name == HEALTH:
+            raise RuntimeError("db said +919840000000")
+        return real_table(name)
+
+    monkeypatch.setattr(w.db, "table", table)
+    assert w.run() == 2                                   # success path: read fails, calls still go out
+    w.fail["q0"] = _piopiy_error(0, "not_configured")
+    w.db.get(CALLS, "q0").update(status="queued", dialed_at=None)
+    assert w.run() == 0                                   # failure path: write fails, the person still goes back
+    assert w.db.get(CALLS, "q0")["status"] == "queued"
+    assert "919840000000" not in caplog.text and "RuntimeError" in caplog.text
+
+
+# ---- per-person values travel with the call ----
+def test_the_rows_contact_values_are_passed_to_piopiy(monkeypatch):
+    w = World(monkeypatch, [_campaign()], [_call("q0", n=0, contact_values={"city": "Madurai"}), _call("q1", n=1)])
+    assert w.run() == 2
+    assert w.extra["q0"] == {"values": {"city": "Madurai"}}
+    assert w.extra["q1"] == {}                            # nothing extra is sent for a row without values
+
+
+# ---- Piopiy said "ended" but the report never came (migration 361: live events) ----
+# The live event proves the call is over, so there is no reason to hold the line for the full 5 minutes.
+def _ended(minutes_ago):
+    return {"live_status": "ended", "live_ended_at": (INSIDE - timedelta(minutes=minutes_ago)).isoformat()}
+
+
+def test_a_call_that_ended_three_minutes_ago_with_no_report_is_closed_early(monkeypatch):
+    dialed = (INSIDE - timedelta(minutes=4)).isoformat()          # younger than the 5-minute rule
+    w = World(monkeypatch, [_campaign()], [_call("e1", status="dialing", n=1, dialed_at=dialed, **_ended(3)),
+                                           _call("e2", status="dialing", n=2, dialed_at=dialed, **_ended(1)),
+                                           _call("e3", status="dialing", n=3, dialed_at=dialed, live_status="answered")])
+    w.run()
+    got = w.db.get(CALLS, "e1")
+    assert (got["status"], got["result"], got["hangup_reason"]) == ("done", "no_answer", "no_report")
+    assert w.db.get(CALLS, "e2")["status"] == "dialing"           # ended one minute ago: the report may still come
+    assert w.db.get(CALLS, "e3")["status"] == "dialing"           # still talking
+
+
+def test_an_ended_joined_call_keeps_its_talk_and_makes_no_call_back(monkeypatch):
+    row = _call("j1", status="dialing", n=1, digits="1", connect_status="answered",
+                dialed_at=(INSIDE - timedelta(minutes=8)).isoformat(), **_ended(3))
+    w = World(monkeypatch, [_campaign()], [row])
+    w.run()
+    got = w.db.get(CALLS, "j1")
+    assert (got["status"], got["result"], got["connect_status"]) == ("done", "interested", "answered")
+    assert w.callbacks == []
+
+
+@pytest.mark.parametrize("over", [
+    {"dialed_at": (INSIDE - timedelta(minutes=6)).isoformat()},                 # the old 5-minute rule
+    {"dialed_at": (INSIDE - timedelta(minutes=4)).isoformat(), **_ended(3)},    # the new "ended" rule
+])
+def test_a_swept_call_uses_the_campaigns_own_keys(monkeypatch, over):
+    """"Press 2 to be called later": Meena pressed 2, the report was lost. She still gets her call-back."""
+    campaign = _campaign(key_actions={"2": "callback", "9": "stop"})
+    w = World(monkeypatch, [campaign], [_call("m2", status="dialing", n=1, digits="2", **over),
+                                        _call("a9", status="dialing", n=2, digits="9", **over)])
+    w.run()
+    assert (w.db.get(CALLS, "m2")["result"], w.db.get(CALLS, "a9")["result"]) == ("interested", "no_answer")
+    assert w.callbacks == ["m2"]
+
+
+def test_a_swept_key_never_borrows_another_clients_campaign_settings(monkeypatch):
+    other = _campaign(cid=CAMP_B, tenant="other-tenant", key_actions={"2": "callback"})
+    row = _call("x2", cid=CAMP_B, status="dialing", n=1, digits="2", dialed_at=(INSIDE - timedelta(minutes=6)).isoformat())
+    w = World(monkeypatch, [_campaign(), other], [row])              # the row says TENANT, the campaign another client
+    w.run()
+    assert w.db.get(CALLS, "x2")["result"] == "no_answer" and w.callbacks == []
+
+
+def test_a_swept_stop_key_still_blocks_the_person(monkeypatch):
+    """Meena pressed 9 (stop), the do-not-call write was lost and the report never came. The sweep is the last
+    chance to honour it. Ravi pressed 9 on a campaign where 9 means nothing: he is not blocked."""
+    old = (INSIDE - timedelta(minutes=6)).isoformat()
+    w = World(monkeypatch, [_campaign(key_actions={"9": "stop"}), _campaign(CAMP_B)],
+              [_call("s1", status="dialing", n=1, digits="9", dialed_at=old),
+               _call("s2", status="dialing", n=2, digits="9", dialed_at=old, cid=CAMP_B)])
+    w.run()
+    assert w.db.get(CALLS, "s1")["result"] == "no_answer" and w.db.get(CALLS, "s2")["status"] == "done"
+    assert w.blocked == ["s1"] and w.callbacks == []
