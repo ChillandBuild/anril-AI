@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { indiaTimeText, rupeesText, usageOf, voiceCampaigns, type CampaignSummary, type VoiceConfig, type VoiceRecording } from "@/lib/voiceCampaigns";
 import { campaignBadge } from "./BulkCallsResults";
 import { BulkCallsRecordings } from "./BulkCallsRecordings";
+import { BulkCallsCallAi } from "./BulkCallsCallAi";
 
 const POLL_MS = 5000;
 
@@ -233,6 +234,7 @@ export function BulkCallsHome({ config, onNewCampaign, onUseRecording, onOpenCam
       <Tiles config={config} />
       {firstVisit && <HowItWorks />}
       <CampaignsCard onNew={onNewCampaign} onOpen={onOpenCampaign} onCount={setCampaignCount} />
+      <BulkCallsCallAi config={config} />
       <BulkCallsRecordings onUse={onUseRecording} onCount={setRecordingCount} />
     </div>
   );

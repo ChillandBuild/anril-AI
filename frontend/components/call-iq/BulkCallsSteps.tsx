@@ -6,6 +6,7 @@ import { Select } from "@/components/ui/Select";
 import { cn } from "@/lib/utils";
 import type { KeyRow, OnInterested, VoiceGroup, VoicePreview, VoiceTelecallers } from "@/lib/voiceCampaigns";
 import { OtherKeys, WhenToStart } from "./BulkCallsKeys";
+import type { ConfirmAi } from "./BulkCallsAiFields";
 
 export const primaryBtn = "inline-flex items-center gap-2 rounded-xl bg-primary px-6 py-2.5 font-label text-sm font-semibold text-white shadow-sm transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50";
 export const backBtn = "rounded-xl px-4 py-2.5 font-label text-sm text-on-surface-muted transition-colors hover:bg-surface-low";
@@ -168,6 +169,7 @@ function OnInterestedChoice(p: {
   onChange: (v: OnInterested) => void;
   telecallers: VoiceTelecallers;
   disabled: boolean;
+  ai?: ConfirmAi;
 }) {
   const noMobile = p.telecallers.with_mobile === 0;
   const options: { value: OnInterested; label: string; help: string; off: boolean }[] = [
@@ -181,10 +183,11 @@ function OnInterestedChoice(p: {
       off: noMobile,
     },
   ];
+  if (p.ai?.option) options.push({ value: "ai", label: "AI agent", help: p.ai.option.help, off: p.ai.option.off });
   const hint = p.value === "connect" && !noMobile ? connectHint(p.telecallers) : null;
   return (
     <fieldset className="mt-5" disabled={p.disabled}>
-      <legend className="font-label text-sm font-semibold text-on-surface">When someone presses 1</legend>
+      <legend className="font-label text-sm font-semibold text-on-surface">{p.ai?.legend ?? "When someone presses 1"}</legend>
       <div className="mt-2 space-y-2">
         {options.map((o) => {
           const checked = p.value === o.value;
@@ -231,6 +234,7 @@ export function StepConfirm(p: {
   keyRows: KeyRow[];
   onKeyRows: (rows: KeyRow[]) => void;
   telecallers: VoiceTelecallers;
+  ai?: ConfirmAi;
   /** False when the campaign already exists (call-the-no-answers-again): its choices are not ours to change. */
   showChoice: boolean;
   /** True once a draft exists, so a later pick would not reach it. */
@@ -248,7 +252,7 @@ export function StepConfirm(p: {
     ["People to call", String(p.people)],
     ["Calls at a time", String(p.atATime)],
     ["Time needed", `About ${Math.max(1, Math.round(p.minutes))} min`],
-    ["Costs at most", `₹${p.costInr.toLocaleString("en-IN")}`],
+    ["Costs at most", `₹${(p.ai?.costInr ?? p.costInr).toLocaleString("en-IN")}`],
   ];
   const later = p.when === "later";
   return (
@@ -269,13 +273,17 @@ export function StepConfirm(p: {
             onChange={p.onOnInterested}
             telecallers={p.telecallers}
             disabled={p.busy || p.choiceLocked}
+            ai={p.ai}
           />
+          {p.ai?.fields}
+          {p.ai?.mode !== "ai" && (
           <OtherKeys
             rows={p.keyRows}
             onChange={p.onKeyRows}
             canConnect={p.telecallers.with_mobile > 0}
             disabled={p.busy || p.choiceLocked}
           />
+          )}
         </>
       )}
       <WhenToStart

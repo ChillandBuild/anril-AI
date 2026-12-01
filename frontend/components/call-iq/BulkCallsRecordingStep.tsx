@@ -4,6 +4,7 @@ import { Loader2, Pause, Play, Upload } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { clockText, voiceCampaigns, type VoiceRecording } from "@/lib/voiceCampaigns";
 import { StepCard, backBtn, primaryBtn } from "./BulkCallsSteps";
+import type { StartStepAi } from "./BulkCallsAiFields";
 
 const MAX_AUDIO_BYTES = 5 * 1024 * 1024;
 const PLAY_ERROR = "We could not play this recording. Try again in a moment.";
@@ -58,6 +59,8 @@ export function StepRecording(p: {
   name: string;
   onName: (v: string) => void;
   callerId: string | null;
+  /** Set when the AI agent is switched on: adds the "How does the call start?" choice and may hide the recording list. */
+  start?: StartStepAi;
   onBack: () => void;
   onNext: () => void;
 }) {
@@ -107,7 +110,8 @@ export function StepRecording(p: {
   }
 
   function next() {
-    if (!p.selectedId) return setCheckError("Pick a recording, or upload a new one.");
+    if (p.start?.problem) return setCheckError(p.start.problem);
+    if (!p.start?.hideRecording && !p.selectedId) return setCheckError("Pick a recording, or upload a new one.");
     if (!p.name.trim()) return setCheckError("Give this campaign a name.");
     setCheckError(null);
     p.onNext();
@@ -155,7 +159,10 @@ export function StepRecording(p: {
   }
 
   return (
-    <StepCard step={2} title="Which recording should they hear?">
+    <StepCard step={2} title={p.start?.title ?? "Which recording should they hear?"}>
+      {p.start?.before}
+      {!p.start?.hideRecording && (<>
+      {p.start && <p className="mt-5 font-label text-sm font-semibold text-on-surface">{p.start.recordingLabel}</p>}
       {loadError ? (
         <p className="font-body text-sm text-red-600">{loadError}</p>
       ) : !list ? (
@@ -186,9 +193,10 @@ export function StepRecording(p: {
         <span className="font-body text-xs text-gray-500">.wav or .mp3, up to 5 MB</span>
       </div>
       {uploadError && <p role="alert" className="mt-2 font-body text-sm text-red-600">{uploadError}</p>}
+      </>)}
 
       <div className="mt-3 space-y-1 font-body text-xs text-gray-500">
-        <p>Your recording must end by asking them to press 1 if interested.</p>
+        {!p.start?.hideRecording && <p>Your recording must end by asking them to press 1 if interested.</p>}
         {p.callerId && <p>They see your number: {p.callerId}</p>}
       </div>
 

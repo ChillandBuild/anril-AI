@@ -12,6 +12,8 @@ import {
   type VoiceDraft,
   type VoiceResult,
 } from "@/lib/voiceCampaigns";
+import { AI_PAUSED_TEXT, stopReasonNote } from "@/lib/voiceCampaignsAi";
+import { AiCallDetails, AiMeterTiles, AiPausedBanner } from "./BulkCallsAiResults";
 
 const POLL_MS = 5000;
 const PAGE = 50;
@@ -23,12 +25,12 @@ function errText(err: unknown): string {
 /** The badge next to the campaign name, plus the reason line when it was stopped early. */
 export function campaignBadge(c: CampaignSummary): { label: string; cls: string; note: string | null } {
   if (c.status === "scheduled") return { label: "Scheduled", cls: "bg-primary-50 text-primary-700 border-primary-200", note: null };
-  if (c.status === "running") return { label: "Calling…", cls: "bg-primary-50 text-primary-700 border-primary-200", note: null };
+  if (c.status === "running") return { label: "Calling…", cls: "bg-primary-50 text-primary-700 border-primary-200", note: c.stop_reason === "ai_paused" ? AI_PAUSED_TEXT : null };
   if (c.status === "done") return { label: "Finished", cls: "bg-green-50 text-green-700 border-green-200", note: null };
   if (c.status === "stopped") {
     const note = c.stop_reason === "monthly_cap" ? "Stopped: this month's call limit was reached"
       : c.stop_reason === "switched_off" ? "Stopped: Bulk Calls was switched off"
-      : null;
+      : stopReasonNote(c.stop_reason);
     return { label: "Stopped", cls: "bg-amber-50 text-amber-700 border-amber-200", note };
   }
   return { label: "Not started", cls: "bg-gray-50 text-gray-600 border-gray-200", note: null };
@@ -206,7 +208,8 @@ export function BulkCallsResults({ campaignId, onNewCampaign, onAllCampaigns, on
           </button>
         )}
       </div>
-      {badge.note && <p className="mt-2 font-body text-sm text-gray-600">{badge.note}</p>}
+      {badge.note && !(running && c.stop_reason === "ai_paused") && <p className="mt-2 font-body text-sm text-gray-600">{badge.note}</p>}
+      {running && c.stop_reason === "ai_paused" && <AiPausedBanner />}
       {scheduled && (
         <p className="mt-2 flex items-center gap-1.5 font-body text-sm text-gray-700">
           <CalendarClock size={14} className="shrink-0" /> Scheduled for {indiaTimeText(c.scheduled_for)}, India time
@@ -221,6 +224,8 @@ export function BulkCallsResults({ campaignId, onNewCampaign, onAllCampaigns, on
           </div>
         ))}
       </div>
+
+      {detail.ai_meter && <AiMeterTiles meter={detail.ai_meter} />}
 
       {running && (
         <div className="mt-4">
@@ -297,6 +302,7 @@ export function BulkCallsResults({ campaignId, onNewCampaign, onAllCampaigns, on
                   <p className="truncate font-body text-sm font-medium text-on-surface">{call.name || call.phone}</p>
                   {sub && <p className="font-body text-xs text-gray-500">{sub}</p>}
                   {values && <p className="truncate font-body text-xs text-gray-400">{values}</p>}
+                  <AiCallDetails call={call} campaignId={c.id} />
                 </div>
                 <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
                   {live && <Pill label={live} cls={LIVE_CLS} />}

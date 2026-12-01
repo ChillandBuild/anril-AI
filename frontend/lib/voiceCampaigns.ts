@@ -1,4 +1,5 @@
 import { API_URL, getAuthHeaders } from "@/lib/api";
+import type { AiHandover, AiMeter, AiSettings, VoiceAiConfig } from "@/lib/voiceCampaignsAi";
 
 /* Bulk Calls (voice campaigns): typed calls to /api/v1/voice-campaigns. */
 
@@ -16,6 +17,8 @@ export type VoiceConfig = {
   /** True when calls are held back on Anril's side. Missing on an older backend. */
   paused?: boolean;
   paused_reason?: string | null;
+  /** The AI agent: switched on by the Anril team, the client's Gemini key, this month's use. Missing on an older backend. */
+  ai?: VoiceAiConfig;
 };
 
 export type VoiceUsage = {
@@ -37,7 +40,7 @@ export function usageOf(config: VoiceConfig): VoiceUsage {
 }
 
 /** What a press of 1 does: add to the call-back list, or ring a free telecaller right away. */
-export type OnInterested = "callback" | "connect";
+export type OnInterested = "callback" | "connect" | "ai";
 
 export type VoiceTelecallers = { with_mobile: number; free_now: number; free_names: string[] };
 
@@ -128,6 +131,9 @@ export type CampaignSummary = {
   key_actions?: VoiceKeyActions | null;
   /** Rupees spent on this campaign so far. */
   cost_inr?: number;
+  /** "ai" when the AI agent starts the call. Missing on an older backend: treat as "recording". */
+  mode?: "recording" | "ai";
+  ai_settings?: AiSettings | null;
 };
 
 export type ConnectStatus = "ringing" | "answered" | "missed" | "none_free";
@@ -146,9 +152,20 @@ export type VoiceCall = {
   /** The key the person pressed, as the server sends it. */
   digits?: string | null;
   contact_values?: VoiceContactValues | null;
+  /** "ai" when the AI agent talked to this person. */
+  call_kind?: string | null;
+  ai_reason?: string | null;
+  ai_note?: string | null;
+  ai_handover?: AiHandover | null;
 };
 
-export type CampaignDetail = { campaign: CampaignSummary; calls: VoiceCall[]; total_calls: number };
+export type CampaignDetail = {
+  campaign: CampaignSummary;
+  calls: VoiceCall[];
+  total_calls: number;
+  /** The AI numbers of an AI campaign; null for a plain recording one. */
+  ai_meter?: AiMeter | null;
+};
 
 /** Shown whenever the server gives no usable reason. */
 export const VOICE_GENERIC_ERROR = "Something went wrong. Please try again.";
@@ -172,7 +189,7 @@ async function readError(res: Response): Promise<string> {
   return VOICE_GENERIC_ERROR;
 }
 
-async function call<T>(path: string, init: RequestInit = {}, json?: unknown): Promise<T> {
+export async function call<T>(path: string, init: RequestInit = {}, json?: unknown): Promise<T> {
   const auth = await getAuthHeaders();
   const headers: Record<string, string> = { ...auth };
   if (json !== undefined) headers["Content-Type"] = "application/json";
@@ -229,6 +246,8 @@ export const voiceCampaigns = {
     recording_id?: string;
     on_interested?: OnInterested;
     key_actions?: VoiceKeyActions;
+    mode?: "recording" | "ai";
+    ai_settings?: AiSettings;
   } & VoiceAudience) => call<VoiceDraft>("/", { method: "POST" }, body),
 
   /** scheduled_for: an ISO time with an offset, 2 minutes to 30 days ahead, 9 am to 8:59 pm India time. */

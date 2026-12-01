@@ -263,3 +263,88 @@ def test_call_ai_profile_cleaning_keeps_known_values_only():
                                           "products": "p" * 5000, "extra": "dropped"})
     assert clean["about"] == "AstroTamil" and clean["voice"] == "Kore" and clean["transcript"] == "summary"
     assert len(clean["products"]) == 3000 and "extra" not in clean
+
+
+# ── results: the AI meter and one person's conversation ───────────────────────
+
+CALL_ID = "11111111-1111-4111-8111-111111111111"
+METER = {"calls": 40, "minutes": 62, "provider_rupees": 49.5, "line_rupees": 31.2,
+         "outcomes": {"interested": 9, "not_interested": 20, "handed_over": 5, "order_notes": 2, "failed": 1},
+         "quality": {"reply_ms_avg": 900, "reply_ms_max": 2400, "interruptions": 3, "cut_off": 1}}
+
+
+def _ai_campaign_with_call(ai, **over):
+    camp = _campaign(status="done", **over)
+    ai.db.tables[CAMPAIGNS] = [camp]
+    ai.db.tables[CALLS] = [{"id": CALL_ID, "campaign_id": camp["id"], "tenant_id": ai.tenant, "phone": "919840011223",
+                            "name": "Ravi", "status": "done", "result": "interested",
+                            "created_at": "2026-12-02T10:00:00+00:00", "call_kind": "ai"}]
+    return camp
+
+
+def test_detail_carries_the_ai_meter_for_an_ai_campaign(ai, monkeypatch):
+    asked = []
+    monkeypatch.setattr(vc, "campaign_meter", lambda _db, tenant, cid: asked.append((tenant, cid)) or METER)
+    camp = _ai_campaign_with_call(ai, mode="ai", audio_url=None, ai_settings=dict(GOAL))
+    body = ai.client.get(f"/vc/{camp['id']}").json()
+    assert body["ai_meter"] == METER and asked == [(ai.tenant, camp["id"])]
+
+
+def test_detail_carries_the_ai_meter_when_press_1_goes_to_the_ai(ai, monkeypatch):
+    monkeypatch.setattr(vc, "campaign_meter", lambda *_a: METER)
+    camp = _ai_campaign_with_call(ai, mode="recording", on_interested="ai")
+    assert ai.client.get(f"/vc/{camp['id']}").json()["ai_meter"] == METER
+
+
+def test_detail_has_no_ai_meter_for_a_plain_recording_campaign(ai, monkeypatch):
+    monkeypatch.setattr(vc, "campaign_meter", lambda *_a: pytest.fail("meter must not be read"))
+    camp = _ai_campaign_with_call(ai, mode="recording", on_interested="callback")
+    assert ai.client.get(f"/vc/{camp['id']}").json()["ai_meter"] is None
+
+
+def test_detail_shows_why_a_running_ai_campaign_waits(ai):
+    camp = _ai_campaign_with_call(ai, mode="ai", audio_url=None, ai_settings=dict(GOAL))
+    camp.update(status="running", stop_reason="ai_paused")
+    body = ai.client.get(f"/vc/{camp['id']}").json()
+    assert (body["campaign"]["status"], body["campaign"]["stop_reason"]) == ("running", "ai_paused")
+
+
+def _conversation(ai, camp, tenant=None, call_id=CALL_ID):
+    ai.db.tables[vc.AI_CALLS] = [{"id": "a1", "tenant_id": tenant or ai.tenant, "call_row_id": call_id,
+                                  "summary": "Ravi wants the offer for his son.",
+                                  "transcript": [{"role": "ai", "text": "Hello Ravi"},
+                                                 {"role": "person", "text": "Yes, tell me"}]}]
+
+
+def test_conversation_returns_summary_and_transcript(ai):
+    camp = _ai_campaign_with_call(ai, mode="ai", audio_url=None, ai_settings=dict(GOAL))
+    _conversation(ai, camp)
+    res = ai.client.get(f"/vc/{camp['id']}/calls/{CALL_ID}/ai")
+    assert res.status_code == 200, res.text
+    assert res.json() == {"summary": "Ravi wants the offer for his son.",
+                          "transcript": [{"role": "ai", "text": "Hello Ravi"}, {"role": "person", "text": "Yes, tell me"}]}
+
+
+def test_conversation_404_when_the_call_had_no_ai(ai):
+    camp = _ai_campaign_with_call(ai, mode="ai", audio_url=None, ai_settings=dict(GOAL))
+    assert ai.client.get(f"/vc/{camp['id']}/calls/{CALL_ID}/ai").status_code == 404
+
+
+def test_conversation_404_for_another_clients_campaign_and_call(ai):
+    camp = _ai_campaign_with_call(ai, mode="ai", audio_url=None, ai_settings=dict(GOAL))
+    _conversation(ai, camp)
+    ai.tenant = "99999999-9999-4999-8999-999999999999"
+    assert ai.client.get(f"/vc/{camp['id']}/calls/{CALL_ID}/ai").status_code == 404
+
+
+def test_conversation_404_when_the_call_is_in_a_different_campaign(ai):
+    camp = _ai_campaign_with_call(ai, mode="ai", audio_url=None, ai_settings=dict(GOAL))
+    other = _campaign(status="done", mode="ai")
+    ai.db.tables[CAMPAIGNS].append(other)
+    _conversation(ai, camp)
+    assert ai.client.get(f"/vc/{other['id']}/calls/{CALL_ID}/ai").status_code == 404
+
+
+def test_conversation_404_for_a_made_up_id(ai):
+    camp = _ai_campaign_with_call(ai, mode="ai", audio_url=None, ai_settings=dict(GOAL))
+    assert ai.client.get(f"/vc/{camp['id']}/calls/not-an-id/ai").status_code == 404

@@ -23,6 +23,18 @@ import {
   type VoicePreview,
   type VoiceRecording,
 } from "@/lib/voiceCampaigns";
+import {
+  aiCreateFields,
+  aiProblem,
+  defaultAiChoices,
+  estimateAiLineInr,
+  needsRecording,
+  parseMinutes,
+  MINUTES_DEFAULT,
+  type AiChoices,
+  type AiContext,
+} from "@/lib/voiceCampaignsAi";
+import { buildConfirmAi, buildStartStep } from "./BulkCallsAiFields";
 import { BulkCallsHome } from "./BulkCallsHome";
 import { BulkCallsResults } from "./BulkCallsResults";
 import { StepRecording } from "./BulkCallsRecordingStep";
@@ -71,6 +83,14 @@ export function BulkCallsTab() {
   const [scheduleAt, setScheduleAt] = useState(defaultScheduleValue);
   // A "call the no-answers again" draft copies its keys from the old campaign: true when one of them rings a telecaller.
   const [againRings, setAgainRings] = useState(false);
+  // The AI agent: how the call starts and its choices (only used when the account has the AI switched on).
+  const [ai, setAi] = useState<AiChoices>(defaultAiChoices);
+  const aiCtx: AiContext = {
+    hasGeminiKey: config?.ai?.has_gemini_key ?? false,
+    secondAgent: config?.ai?.second_agent ?? false,
+    telecallersWithMobile: config ? telecallersOf(config).with_mobile : 0,
+    recordingId,
+  };
 
   // Step 4, and a recording picked on Home with "Use in a campaign"
   const [campaignId, setCampaignId] = useState<string | null>(null);
@@ -176,13 +196,15 @@ export function BulkCallsTab() {
     try {
       const problem = !isAgain ? keyRowsProblem(keyRows) : null;
       if (problem) throw new Error(problem);
+      const aiIssue = !isAgain && config?.ai?.enabled ? aiProblem(ai, onInterested, aiCtx) : null;
+      if (aiIssue) throw new Error(aiIssue);
       // Checked BEFORE the campaign is made: a refused start time must not leave a "Not started" campaign behind.
       const timeProblem = when === "later" ? scheduleProblem(scheduleAt) : null;
       if (timeProblem) throw new Error(timeProblem);
       const at = when === "later" ? scheduleIso(scheduleAt) : null;
       let current = draft;
       if (!current) {
-        if (!recordingId) throw new Error("Pick a recording first.");
+        if (!recordingId && needsRecording(ai)) throw new Error("Pick a recording first.");
         // The keys and the recording are fixed here, when the draft is made; choiceLocked keeps them from changing after.
         const keyActions = buildKeyActions(keyRows);
         current = await voiceCampaigns.create({
@@ -190,6 +212,7 @@ export function BulkCallsTab() {
           recording_id: recordingId,
           on_interested: onInterested,
           ...(keyActions ? { key_actions: keyActions } : {}),
+          ...aiCreateFields(ai, onInterested),
           ...audience(),
         });
         setDraft(current);
@@ -229,6 +252,7 @@ export function BulkCallsTab() {
     setWhen("now");
     setScheduleAt(defaultScheduleValue());
     setAgainRings(false);
+    setAi(defaultAiChoices());
     setCampaignId(null);
     setPreselectedRecording(null);
   }
@@ -318,6 +342,18 @@ export function BulkCallsTab() {
           name={name}
           onName={setName}
           callerId={config.caller_id}
+          start={config.ai?.enabled ? buildStartStep({
+            ai: config.ai,
+            choices: ai,
+            onChoices: setAi,
+            onMode: (m) => {
+              if (m !== "ai") return;
+              setKeyRows([]);   // an AI call has no keys to press
+              if (onInterested === "ai") setOnInterested("callback");   // a press of 1 cannot go to the AI again
+            },
+            ctx: aiCtx,
+            onInterested,
+          }) : undefined}
           onBack={() => setStep(1)}
           onNext={() => setStep(3)}
         />
@@ -335,6 +371,16 @@ export function BulkCallsTab() {
           keyRows={keyRows}
           onKeyRows={setKeyRows}
           telecallers={telecallersOf(config)}
+          ai={config.ai?.enabled ? buildConfirmAi({
+            ai: config.ai,
+            choices: ai,
+            onChoices: setAi,
+            onInterested,
+            telecallersWithMobile: aiCtx.telecallersWithMobile,
+            people: draft?.total_count ?? preview?.total ?? 0,
+            lineCostInr: estimateAiLineInr(draft?.total_count ?? preview?.total ?? 0, parseMinutes(ai.minutes) ?? MINUTES_DEFAULT),
+            disabled: starting || draft !== null,
+          }) : undefined}
           showChoice={!isAgain}
           choiceLocked={draft !== null}
           when={when}

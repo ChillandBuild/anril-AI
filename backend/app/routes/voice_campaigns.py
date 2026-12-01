@@ -30,9 +30,10 @@ from app.config_dynamic import get_setting, invalidate_cache
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import require_permission
 from app.services import reach_audience
+from app.services.voice_ai_meter import campaign_meter
 from app.services.voice_campaign_connect import count_ready_telecallers
 from app.services.voice_campaign_common import (
-    AUDIO_BUCKET, CALLS, CALLING_HOURS_END, CALLING_HOURS_START, CAMPAIGNS, CANCELLED, CONNECT_ANSWERED,
+    AI_CALLS, AUDIO_BUCKET, CALLS, CALLING_HOURS_END, CALLING_HOURS_START, CAMPAIGNS, CANCELLED, CONNECT_ANSWERED,
     CONNECT_MISSED, CONNECT_NONE_FREE, DIALING, DONE, DRAFT, HEALTH, IST, INTERESTED, KEY_CALLBACK,
     KEY_CONNECT, NO_ANSWER, NOT_INTERESTED, ON_CALLBACK, ON_CONNECT, QUEUED, RECORDINGS, RUNNING, SCHEDULED,
     STOPPED, clean_contact_values, clean_key_actions, estimate_minutes, get_bulk_calls_config, is_blocked,
@@ -874,7 +875,27 @@ def get_campaign(campaign_id: str, limit: int = Query(50, ge=1, le=200), offset:
     counts = _counts(db, tenant_id, [row["id"]])[row["id"]]
     total = page.count if page.count is not None else len(calls)
     cost = _costs(db, tenant_id, [row["id"]]).get(row["id"], 0)
-    return {"campaign": _summary(row, counts, cost), "calls": calls, "total_calls": total}
+    summary = _summary(row, counts, cost)
+    ai_meter = (campaign_meter(db, tenant_id, row["id"])
+                if _uses_ai(summary["mode"], summary["on_interested"]) else None)
+    return {"campaign": summary, "calls": calls, "total_calls": total, "ai_meter": ai_meter}
+
+
+@router.get("/{campaign_id}/calls/{call_id}/ai")
+def get_call_conversation(campaign_id: str, call_id: str, ctx: dict = Depends(require_view)):
+    """What the AI and one person said on one call. Example: Ravi's call in "Pongal offer" -> the summary and
+    the line-by-line transcript (empty when the client chose "summary only" or "none" on the Call AI page)."""
+    tenant_id = ctx["tenant_id"]
+    db = get_supabase()
+    cid = _get_campaign(db, tenant_id, campaign_id, "id")["id"]
+    call_id = _uuid_or_404(call_id, "That call")
+    calls = (db.table(CALLS).select("id").eq("id", call_id).eq("campaign_id", cid).eq("tenant_id", tenant_id)
+             .limit(1).execute().data or [])
+    rows = (db.table(AI_CALLS).select("summary,transcript").eq("call_row_id", call_id).eq("tenant_id", tenant_id)
+            .limit(1).execute().data or []) if calls else []
+    if not rows:
+        raise _bad("There is no AI conversation for that call.", 404)
+    return {"summary": rows[0].get("summary"), "transcript": rows[0].get("transcript") or []}
 
 
 @router.post("/{campaign_id}/call-no-answers-again")
