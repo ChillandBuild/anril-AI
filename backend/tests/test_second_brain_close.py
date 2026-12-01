@@ -109,3 +109,35 @@ def test_log_sections_still_ignore_sub_headings_by_default():
     text = "## 2026-07-01 — Entry\n" + _BULLET * 40 + "### detail\n" + _BULLET * 40
     issues = sbc.oversized_sections(text, limit=20_000)
     assert len(issues) == 1 and "decisions/log.md" in issues[0]
+
+
+# --- false alarms seen in a worktree (2026-12-01) ---------------------------------------------
+
+def test_find_tool_looks_in_the_main_checkout_when_a_worktree_has_no_node_modules(tmp_path, monkeypatch):
+    """A git worktree has no node_modules, but the shared .git/hooks run the main checkout's
+    lefthook, so "hooks are silently no-op'ing" was false there."""
+    worktree, main = tmp_path / "worktree", tmp_path / "main"
+    worktree.mkdir()
+    tool = main / "node_modules" / ".bin" / "lefthook"
+    tool.parent.mkdir(parents=True)
+    tool.write_text("")
+    monkeypatch.setattr(sbc.shutil, "which", lambda name: None)
+    monkeypatch.setattr(sbc, "ROOT", worktree)
+    monkeypatch.setattr(sbc, "_checkout_roots", lambda: [worktree, main])
+    assert sbc.find_tool("lefthook") == str(tool)
+
+
+def test_stale_claims_skip_paths_that_are_gitignored_on_purpose(tmp_path, monkeypatch):
+    """`backend/.env` and the UI test account file are local-only by design (gitignored), so a
+    worktree never has them: not a stale claim. A missing ordinary path still is."""
+    import subprocess
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".gitignore").write_text(".env\n.test-account.json\n")
+    notes = tmp_path / ".agents" / "context"
+    notes.mkdir(parents=True)
+    (notes / "notes.md").write_text(
+        "Secrets live in `backend/.env`; the login is in `backend/evals/ui/.test-account.json`.\n"
+        "The old helper was `backend/app/services/gone_helper.py`.\n")
+    monkeypatch.setattr(sbc, "ROOT", tmp_path)
+    issues = sbc.check_stale_claims()
+    assert len(issues) == 1 and "gone_helper.py" in issues[0]

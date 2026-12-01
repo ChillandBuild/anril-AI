@@ -87,14 +87,27 @@ def check_generated_artifact_churn():
     return issues
 
 
+def _checkout_roots() -> list[Path]:
+    """This checkout, plus the main one when this is a git worktree: worktrees share .git/hooks,
+    and those hooks run the main checkout's node_modules tools (a worktree has no node_modules)."""
+    roots = [ROOT]
+    common = run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"]).strip()
+    if common:
+        main = Path(common).parent
+        if main.resolve() != ROOT.resolve():
+            roots.append(main)
+    return roots
+
+
 def find_tool(name: str) -> str | None:
     """A tool on PATH, else where this repo's hooks actually find it: node_modules/.bin (lefthook,
-    which the .git/hooks scripts call) and winget's folders on Windows (gitleaks, as
-    scripts/hooks/secret-scan.sh does). Without this the check reported working tools as missing."""
+    which the .git/hooks scripts call; in a worktree, the main checkout's) and winget's folders on
+    Windows (gitleaks, as scripts/hooks/secret-scan.sh does). Without this the check reported
+    working tools as missing."""
     found = shutil.which(name)
     if found:
         return found
-    candidates = [ROOT / "node_modules" / ".bin" / name, ROOT / "node_modules" / ".bin" / f"{name}.cmd"]
+    candidates = [root / "node_modules" / ".bin" / f"{name}{ext}" for root in _checkout_roots() for ext in ("", ".cmd")]
     local = Path.home() / "AppData" / "Local" / "Microsoft" / "WinGet"
     candidates += [local / "Links" / f"{name}.exe"]
     candidates += [d / f"{name}.exe" for d in local.glob(f"Packages/*{name.capitalize()}*")] if local.exists() else []
@@ -213,6 +226,13 @@ def _dependency_names():
     return names
 
 
+def _gitignored(path: str) -> bool:
+    try:
+        return subprocess.run(["git", "check-ignore", "-q", path], cwd=ROOT, timeout=15).returncode == 0
+    except Exception:
+        return False
+
+
 def check_stale_claims():
     """Best-effort: file paths quoted in .agents/ notes that no longer exist anywhere.
     Notes commonly abbreviate paths with an implied prefix (e.g. `services/x.py` for
@@ -251,6 +271,8 @@ def check_stale_claims():
             if Path(ref).suffix.lower() in _NEVER_COMMITTED_EXT:
                 continue
             if ref.split("/")[0].lower().replace("-", "_") in deps:
+                continue
+            if _gitignored(ref):  # local-only by design (backend/.env): a worktree never has it
                 continue
             line_start = text.rfind("\n", 0, m.start()) + 1
             line_end = text.find("\n", m.end())

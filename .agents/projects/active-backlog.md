@@ -71,7 +71,8 @@ The 36 partly built ones went on a decision page (https://claude.ai/artifact/9b9
   (Done since: waitlist told when a seat frees `1693cde8`; pay links in fee reminders `7c5e3832`.)
 - Properties: units_left set after an order was paid never counts that order.
   (Done since: "liked, thinking → loan help after 2 days" (visit-loan-followup job); units back on cancel `8a63949c`.)
-- Bills: UPI prints as text (no QR helper); app-level types for brand/advance_changes live as casts, not in lib/api.ts.
+- Bills: app-level types for brand/advance_changes live as casts, not in lib/api.ts.
+  (Done since: UPI QR on bills, `bill_files.upi_qr_png`, `6ea1c0c6`.)
 - Alerts: WhatsApp owner alerts don't obey the off switch (only "AI needs a person", which is always on); the
   60 s alert-policy cache is per process (the queue worker can send a just-disabled alert for up to a minute).
 - Purchases routes still show cost to purchases.view without deals.view (confirm the policy).
