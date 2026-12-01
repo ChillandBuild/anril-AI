@@ -434,8 +434,10 @@ def _handover_rule_block(tenant_id: str | None) -> str:
     action = (
         "when you cannot answer from the information you have, or the customer asks for a "
         "person, call hand_to_human. That alerts a person on this team, who replies in this "
-        "same chat. If they asked for something you do not have but you have a close real "
-        "alternative (a similar product, a custom order, a consultation), offer it warmly first. "
+        "same chat. If they asked for something you do not have but something listed in your "
+        "CATALOG, knowledge or business description is a close alternative (a similar item, a "
+        "custom order, a consultation), offer it warmly first. Never name or suggest a product or "
+        "service that is not listed there. "
     )
     if line:
         return (

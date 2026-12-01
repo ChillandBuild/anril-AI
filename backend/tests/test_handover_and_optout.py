@@ -61,6 +61,17 @@ def test_handover_rule_default_when_client_line_missing():
     assert "callback" in block  # forbidden, not promised
 
 
+def test_an_alternative_must_be_something_the_business_lists():
+    """QA 2026-11-27: with only cotton kurtis in the catalogue, the AI said so and then suggested a
+    silk saree. The rule that asks for an alternative must keep it to what is listed."""
+    for values in ({}, {"handover_line": LINE}):
+        with _with_settings(values):
+            block = ai_reply._handover_rule_block(TENANT)
+        assert "similar product" not in block
+        assert "listed in your CATALOG, knowledge or business description" in block
+        assert "Never name or suggest a product or service that is not listed there" in block
+
+
 def test_base_prompt_routes_missing_link_to_handover_rule():
     with _with_settings({"handover_line": LINE}), \
          patch.object(ai_reply, "get_master_prompt", lambda: "MASTER"):
