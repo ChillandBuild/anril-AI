@@ -1,7 +1,7 @@
 -- 355_lead_reply_followups.sql
 -- Lead Reply Follow-up becomes separate, named follow-ups, each with its own lead sources and a ladder of
 -- 1-5 steps (docs/superpowers/specs/2026-11-30-lead-reply-followups-design.md). Additive and idempotent:
--- the old 'inbound' reengagement_steps rows are copied here and left in place; 356 removes them once the
+-- the old 'inbound' reengagement_steps rows are copied here and left in place; 359 removed them once the
 -- new backend is live (the old backend still runs them until then, the new one never reads them).
 
 CREATE TABLE IF NOT EXISTS public.lead_reply_followups (

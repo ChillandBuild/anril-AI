@@ -344,7 +344,7 @@ api.campaignFollowUps = { list(): {data: CampaignFollowUp[]; settings: LeadReply
 - Create: `backend/supabase/migrations/359_drop_broadcast_reengagement_steps.sql` and its undo.
   - The migration copies any `reengagement_logs` of broadcast steps not yet in `campaign_followup_sends` (`on conflict do nothing`).
   - It deletes `reengagement_steps` with `type='broadcast'`; their logs cascade.
-  - It sets `reengagement_steps_type_check` to `('campaign_reply')`. It must run after 356.
+  - It sets `reengagement_steps_type_check` to `('campaign_reply')`.
 - Modify: `.agents/context/subsystem-notes.md` (a "Campaign follow-ups" section under the Lead Reply one, ≤ 8,000 chars per heading block), `.agents/decisions/log.md` (a "2026-12-01 — Campaign follow-ups" entry, with the 358/359 index rows only if the table has no conflicting edit).
 
 - [ ] **Step 1:** Write 359 and its undo. Do NOT apply it.
@@ -357,4 +357,4 @@ api.campaignFollowUps = { list(): {data: CampaignFollowUp[]; settings: LeadReply
 - [ ] Run frontend `npx tsc --noEmit`, `npx next lint` and `npx vitest run`.
 - [ ] Run `/code-review` on the whole diff, fix what it finds, then `/simplify`.
 - [ ] `git fetch`; check `HEAD..origin/main` for commits touching the same files; tell the user.
-- [ ] Report: what's uncommitted, and that 359 waits for the deploy (after 356).
+- [ ] Report: what's uncommitted, and that 359 waits for the deploy.

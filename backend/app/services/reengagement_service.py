@@ -241,7 +241,8 @@ async def process_due_reengagements() -> int:
 async def _process_due_steps(db) -> int:
     # Only "Campaign reply, no order" steps run here. 'inbound' rows (old Lead Reply steps, copied into
     # lead_reply_followups by 355) and 'broadcast' rows (old Campaign Follow-up steps, copied into
-    # campaign_followups by 358) are never run; 356 and 359 delete them.
+    # campaign_followups by 358) no longer exist: 359 deleted them and the type check allows only
+    # 'campaign_reply'.
     steps_res = (db.table("reengagement_steps").select("*").eq("type", "campaign_reply")
                  .order("delay_hours").execute())
     steps = steps_res.data or []

@@ -151,7 +151,7 @@ per tenant per run, skips `None` leads and drops a Lead Reply cycle older than `
   each, name "<template> · <date>", enabled_at = migration time) and their `reengagement_logs` rows
   become send rows (step_index 0, cycle_at = the recipient's `created_at`), so History keeps them.
   Their rounds fall under the switch-on rule, so nothing is re-sent and nobody is held.
-- After the deploy (like 356): delete `broadcast` steps and their logs' dependency, narrow
+- After the deploy (359): delete `broadcast` steps and their logs' dependency, narrow
   `reengagement_steps_type_check` to `campaign_reply`, remove the broadcast branch from
   `reengagement_service._process_due_steps`.
 - Quiet hours / daily limit: the existing `lead_reply_*` keys in `app_settings`, now shared; no new

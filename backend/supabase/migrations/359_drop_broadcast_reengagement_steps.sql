@@ -1,7 +1,7 @@
 -- 359_drop_broadcast_reengagement_steps.sql
 -- APPLY ONLY AFTER the backend with Campaign follow-ups (358) is live on Render: until then the old backend
 -- still runs these rows. The new backend never reads 'broadcast' (or 'inbound') rows and the API refuses
--- to create them. Self-contained and idempotent: it also does 356's job if 356 hasn't run.
+-- to create them. Idempotent. It also deletes the old 'inbound' (Lead Reply) steps that 355 copied.
 
 -- Broadcast steps made after 358 ran: copy them too (same as 358; re-running copies nothing twice).
 INSERT INTO public.campaign_followups
