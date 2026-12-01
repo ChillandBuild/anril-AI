@@ -108,7 +108,8 @@ def clean_text(value: str | None, limit: int = 120) -> str:
 
 
 def _first_name(name: str | None) -> str:
-    return (clean_text(name, 40).split(" ") or [""])[0] or "there"
+    from app.services.orders import _first_name as greeting_name  # one rule for every message
+    return greeting_name(name)
 
 
 def _one_line(text: str) -> str:

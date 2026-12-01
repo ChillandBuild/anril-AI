@@ -175,8 +175,8 @@ def find_candidates(db, tenant_id: str, now: datetime) -> list[dict]:
 # ───────────────────────────────────────────────────────────── sending
 
 def _first_name(name: str | None) -> str:
-    parts = (name or "").split()
-    return parts[0][:30] if parts else "there"
+    from app.services.orders import _first_name as greeting_name  # one rule for every message
+    return greeting_name(name)[:30]
 
 
 def _business_name(db, tenant_id: str) -> str:

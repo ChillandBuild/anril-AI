@@ -69,8 +69,8 @@ def _parse(ts) -> datetime | None:
 
 
 def _first_name(name: str | None) -> str:
-    from app.services.booking_messages import clean_text
-    return (clean_text(name, 40).split(" ") or [""])[0] or "there"
+    from app.services.orders import _first_name as greeting_name  # one rule for every message
+    return greeting_name(name)
 
 
 # ───────────────────────────────────────────────────────────── settings

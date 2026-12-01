@@ -183,8 +183,28 @@ def bill_url(token: str | None) -> str | None:
     return f"{base}/bill/{token}"
 
 
+_TITLES = frozenset({"mr", "mrs", "ms", "miss", "dr", "sri", "shri", "smt", "thiru", "tmt", "selvi", "prof", "adv", "capt"})
+
+
 def _first_name(name: str | None) -> str:
-    return ((name or "").strip().split(" ") or [""])[0] or "there"
+    """The name a message greets the customer by. Many names here start with an initial
+    ("R Karthik", "P. Sudha", "S P Anand"), so the first word alone would say "Vanakkam R".
+    Skipped: initials, bits with no letters (zero-width marks, emoji), and a word in capitals
+    before a normal-case name ("GK Vasanth", "TEST Priya"). A title stays: "Dr Anitha".
+    Booking, feedback, fee and comeback messages use this too."""
+    from app.services.booking_messages import clean_text  # drops zero-width and control characters
+    words = [w for w in clean_text(name, 40).split() if any(c.isalpha() for c in w)]
+    has_lower = any(not w.isupper() for w in words)
+    title = ""
+    for word in words:
+        if not title and word.rstrip(".").lower() in _TITLES:
+            title = word
+            continue
+        letters = sum(c.isalpha() for c in word)
+        if letters == 1 or (letters <= 3 and "." in word) or (has_lower and word.isupper()):
+            continue
+        return f"{title} {word}" if title else word
+    return "there"
 
 
 def _one_line(text: str) -> str:

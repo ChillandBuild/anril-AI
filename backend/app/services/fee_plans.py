@@ -430,8 +430,8 @@ def _fetch_in(db, table: str, tenant_id: str, column: str, values: list, select:
 
 
 def _first_name(name: str | None) -> str:
-    from app.services.booking_messages import clean_text
-    return (clean_text(name, 40).split(" ") or [""])[0] or "there"
+    from app.services.orders import _first_name as greeting_name  # one rule for every message
+    return greeting_name(name)
 
 
 def _lead_block(lead: dict | None) -> str | None:
