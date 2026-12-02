@@ -203,7 +203,7 @@ function MultiPick({ title, summary, rows }: { title: string; summary: string; r
             aria-multiselectable="true"
             aria-label={title}
             style={{ position: "fixed", left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom }}
-            className="z-50 flex flex-col rounded-xl border border-border bg-white shadow-[0_8px_24px_rgba(10,21,40,0.14)]"
+            className="z-dialog flex flex-col rounded-xl border border-border bg-white shadow-[0_8px_24px_rgba(10,21,40,0.14)]"
           >
             <div style={{ maxHeight: pos.maxH }} className="flex flex-col overflow-y-auto p-1.5">
               {rows.map((r) => (
