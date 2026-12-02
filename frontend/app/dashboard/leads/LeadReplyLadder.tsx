@@ -12,7 +12,7 @@ import {
   effectiveKind,
   formatSpan,
   isInsideWindow,
-  LEAD_REPLY_ORIGIN,
+  leadReplyOriginFor,
   newStep,
   placeholderCount,
   waitToMinutes,
@@ -92,7 +92,7 @@ function LadderFooter({ text }: { text: string }) {
   );
 }
 
-export function ReadLadder({ steps, origin = LEAD_REPLY_ORIGIN }: { steps: DraftStep[]; origin?: LadderOrigin }) {
+export function ReadLadder({ steps, origin = leadReplyOriginFor("both") }:{ steps: DraftStep[]; origin?: LadderOrigin }) {
   const cum = cumOf(steps);
   return (
     <div className="flex flex-col gap-2.5">
@@ -306,7 +306,7 @@ export function EditLadder({
   steps,
   templates,
   onChange,
-  origin = LEAD_REPLY_ORIGIN,
+  origin = leadReplyOriginFor("both"),
 }: {
   steps: DraftStep[];
   templates: WabaTemplate[];

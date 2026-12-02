@@ -1,5 +1,6 @@
 /** Pure helpers for the Lead Reply follow-up builder: waits, the 24-hour rule, labels, request bodies. */
 import type {
+  FollowUpClock,
   LeadReplyFollowUp,
   LeadReplyFollowUpBody,
   LeadReplySourceKey,
@@ -64,6 +65,8 @@ export interface FollowUpDraft {
   groupId: string;
   stopBooked: boolean;
   stopLost: boolean;
+  clock: FollowUpClock;
+  formIds: string[];
   steps: DraftStep[];
 }
 
@@ -128,8 +131,13 @@ export function stopSummary(booked: boolean, lost: boolean): string {
 export const HISTORY_STATUS: Record<string, { label: string; cls: string }> = {
   sent: { label: "Sent", cls: "text-emerald-700" },
   sent_fallback: { label: "Backup sent", cls: "text-emerald-700" },
+  delivered: { label: "Delivered", cls: "text-emerald-700" },
+  read: { label: "Read", cls: "text-emerald-700" },
+  not_sent: { label: "Not sent", cls: "text-orange-700" },
   failed: { label: "Failed", cls: "text-red-700" },
   skipped_window: { label: "Skipped", cls: "text-amber-700" },
+  waiting: { label: "Waiting", cls: "text-amber-700" },
+  skipped: { label: "Skipped", cls: "text-ink-muted" },
 };
 
 /** "30 Nov, 6:40 pm" in India time. */
@@ -157,6 +165,8 @@ export function newDraft(seed: Partial<FollowUpDraft> = {}): FollowUpDraft {
     groupId: "",
     stopBooked: true,
     stopLost: true,
+    clock: "both",
+    formIds: [],
     steps: [{ ...newStep(), wait: "1", kind: "ai" }],
     ...seed,
   };
@@ -171,6 +181,8 @@ export function draftFromFollowUp(fu: LeadReplyFollowUp): FollowUpDraft {
     groupId: fu.target_group_id ?? "",
     stopBooked: fu.stop_on_booked,
     stopLost: fu.stop_on_lost,
+    clock: fu.clock,
+    formIds: [...fu.target_form_ids],
     steps: fu.steps.map((s) => ({
       ...splitMinutes(s.delay_minutes),
       kind: s.message_type,
@@ -226,11 +238,13 @@ export function draftToBody(draft: FollowUpDraft, varsFor: (templateName: string
     target_group_id: draft.groupId || null,
     stop_on_booked: draft.stopBooked,
     stop_on_lost: draft.stopLost,
+    clock: draft.clock,
+    target_form_ids: draft.formIds,
     steps,
   };
 }
 
-/** The words a follow-up ladder uses for "the moment step 1 counts from". Lead Reply counts from the lead's last message. */
+/** The words a follow-up ladder uses for "the moment step 1 counts from", the reach note and the footer. */
 export type LadderOrigin = {
   top: string;
   after: string;
@@ -240,9 +254,32 @@ export type LadderOrigin = {
   footer?: string;
 };
 
-export const LEAD_REPLY_ORIGIN: LadderOrigin = {
-  top: "The lead's last message",
-  after: "after the lead's last message",
-  pillAfter: "their last message",
-  backupLabel: "Backup template if quiet hours push it past 24 h",
+/** The ladder's top line for each clock. Shared by Lead Reply and campaigns. */
+export const CLOCK_TOP: Record<FollowUpClock, string> = {
+  last_reply: "Their last reply",
+  our_last: "Our last message",
+  both: "Their last reply or our last message, whichever came last",
 };
+
+/** The ladder's "after ..." wording for each clock. Shared by Lead Reply and campaigns. */
+export const CLOCK_AFTER: Record<FollowUpClock, string> = {
+  last_reply: "after their last reply",
+  our_last: "after our last message",
+  both: "after whichever came last",
+};
+
+const LEAD_REPLY_PILL: Record<FollowUpClock, string> = {
+  last_reply: "their last message",
+  our_last: "our last message",
+  both: "whichever came last",
+};
+
+/** Lead Reply's ladder words for the clock the draft counts from. */
+export function leadReplyOriginFor(clock: FollowUpClock): LadderOrigin {
+  return {
+    top: CLOCK_TOP[clock],
+    after: CLOCK_AFTER[clock],
+    pillAfter: LEAD_REPLY_PILL[clock],
+    backupLabel: "Backup template if quiet hours push it past 24 h",
+  };
+}

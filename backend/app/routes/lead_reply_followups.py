@@ -5,6 +5,7 @@ the design is docs/superpowers/specs/2026-11-30-lead-reply-followups-design.md. 
 other follow-ups: leads.view to read, leads.manage to change.
 """
 import re
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -14,7 +15,9 @@ from app.config_dynamic import save_setting
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import require_permission
 from app.services import lead_reply_followups as svc
+from app.services import followup_clock as fc
 from app.services import lead_sources
+from app.services.send_reasons import explain
 from app.services.template_params import template_status
 
 router = APIRouter()
@@ -43,6 +46,8 @@ class FollowUpIn(BaseModel):
     target_segments: list[str]
     target_sources: list[str] = []
     target_group_id: str | None = None
+    target_form_ids: list[str] = []
+    clock: Literal["last_reply", "our_last", "both"] = "both"
     stop_on_booked: bool = True
     stop_on_lost: bool = True
     steps: list[StepIn]
@@ -61,6 +66,11 @@ def _bad(detail: str):
 
 def _approved(db, tenant_id: str, name: str | None) -> bool:
     return bool((name or "").strip()) and template_status(db, tenant_id, name.strip()) == "APPROVED"
+
+
+# What the 24-hour rule counts from, by clock (named in the "needs an approved template" message).
+ORIGIN = {"last_reply": "their last reply", "our_last": "our last message",
+          "both": "their last message or ours (whichever came last)"}
 
 
 def clean_steps(db, tenant_id: str, steps: list[StepIn], origin: str = "the lead's last message") -> list[dict]:
@@ -103,6 +113,18 @@ def clean_steps(db, tenant_id: str, steps: list[StepIn], origin: str = "the lead
     return out
 
 
+def _check_forms(db, tenant_id: str, body: FollowUpIn) -> list[str]:
+    """Form ids as stored: only this business's own forms, and only when Instant forms is a ticked source."""
+    wanted = list(dict.fromkeys(str(f) for f in body.target_form_ids))
+    if not wanted or "instant_forms" not in body.target_sources:
+        return []
+    own = {str(r["form_id"]) for r in (db.table("meta_lead_forms").select("form_id").eq("tenant_id", tenant_id)
+                                       .in_("form_id", wanted).execute().data or [])}
+    if set(wanted) - own:
+        _bad("Pick one of your own forms")
+    return wanted
+
+
 def _clean(db, tenant_id: str, body: FollowUpIn, origin: str = "the lead's last message") -> dict:
     from app.routes.reengagement import _check_group
 
@@ -122,6 +144,8 @@ def _clean(db, tenant_id: str, body: FollowUpIn, origin: str = "the lead's last 
         "target_segments": segments,
         "target_sources": [k for k in lead_sources.SOURCE_KEYS if k in set(body.target_sources)],
         "target_group_id": _check_group(db, tenant_id, body.target_group_id),
+        "target_form_ids": _check_forms(db, tenant_id, body),
+        "clock": body.clock,
         "stop_on_booked": body.stop_on_booked,
         "stop_on_lost": body.stop_on_lost,
         "steps": clean_steps(db, tenant_id, body.steps, origin=origin),
@@ -136,8 +160,10 @@ def _sent_count(db, followup_id: str) -> int:
 
 def _out(db, row: dict) -> dict:
     keys = ("id", "name", "enabled", "target_segments", "target_sources", "target_group_id",
-            "stop_on_booked", "stop_on_lost", "steps", "created_at")
-    return {**{k: row.get(k) for k in keys}, "sent_count": _sent_count(db, row["id"])}
+            "target_form_ids", "clock", "stop_on_booked", "stop_on_lost", "steps", "created_at")
+    out = {k: row.get(k) for k in keys}
+    out["target_form_ids"] = out["target_form_ids"] or []
+    return {**out, "sent_count": _sent_count(db, row["id"])}
 
 
 def _own(db, tenant_id: str, followup_id: str) -> dict:
@@ -160,6 +186,14 @@ def list_followups(ctx: dict = Depends(require_leads_view)):
     return {"data": [_out(db, r) for r in rows], "settings": svc.read_settings(ctx["tenant_id"])}
 
 
+@router.get("/forms")
+def list_forms(ctx: dict = Depends(require_leads_view)):
+    db = get_supabase()
+    rows = (db.table("meta_lead_forms").select("form_id, name, status, meta_created_at")
+            .eq("tenant_id", ctx["tenant_id"]).order("meta_created_at", desc=True).execute().data or [])
+    return {"data": [{"form_id": r["form_id"], "name": r.get("name"), "status": r.get("status")} for r in rows]}
+
+
 @router.put("/settings")
 def save_settings(body: SettingsIn, ctx: dict = Depends(require_leads_manage)):
     if not (_TIME.match(body.quiet_start) and _TIME.match(body.quiet_end)):
@@ -179,8 +213,8 @@ def create_followup(body: FollowUpIn, ctx: dict = Depends(require_leads_manage))
     db = get_supabase()
     tenant_id = ctx["tenant_id"]
     now = svc._iso(svc.utcnow())
-    row = {**_clean(db, tenant_id, body), "tenant_id": tenant_id, "enabled_at": now, "created_at": now,
-           "updated_at": now}
+    row = {**_clean(db, tenant_id, body, origin=ORIGIN[body.clock]), "tenant_id": tenant_id, "enabled_at": now,
+           "created_at": now, "updated_at": now}
     created = db.table("lead_reply_followups").insert(row).execute().data or []
     return _out(db, created[0] if created else row)
 
@@ -191,9 +225,13 @@ def update_followup(followup_id: str, body: FollowUpIn, ctx: dict = Depends(requ
     tenant_id = ctx["tenant_id"]
     saved = _own(db, tenant_id, followup_id)
     now = svc._iso(svc.utcnow())
-    row = {**_clean(db, tenant_id, body), "updated_at": now}
-    if row["enabled"] and not saved.get("enabled"):
-        row["enabled_at"] = now  # switched back on: only conversations from now on
+    row = {**_clean(db, tenant_id, body, origin=ORIGIN[body.clock]), "updated_at": now}
+    switched_on = row["enabled"] and not saved.get("enabled")
+    if switched_on or (row["enabled"] and saved.get("clock") != row["clock"]):
+        row["enabled_at"] = now  # switched back on or clock changed: only conversations from now on
+    if "enabled_at" in row or not row["enabled"]:
+        # Steps waiting under the old settings will never go: show them as Skipped, not Waiting forever.
+        fc.close_waiting(db, svc.TABLE, [saved["id"]], "changed", svc.utcnow())
     updated = (db.table("lead_reply_followups").update(row).eq("id", saved["id"]).eq("tenant_id", tenant_id)
                .execute().data or [])
     return _out(db, updated[0] if updated else {**saved, **row})
@@ -205,6 +243,30 @@ def delete_followup(followup_id: str, ctx: dict = Depends(require_leads_manage))
     saved = _own(db, ctx["tenant_id"], followup_id)
     db.table("lead_reply_followups").delete().eq("id", saved["id"]).eq("tenant_id", ctx["tenant_id"]).execute()
     return {"deleted": True}
+
+
+def shape_status(r: dict, delivery: dict | None, channel: str | None = None) -> tuple[str, str | None]:
+    """(status, why) for one History row. Rows with a reason_code use its plain words; older ones fall back to
+    send_reasons on our own reason or on Meta's delivery error."""
+    status = r.get("status")
+    if status in ("waiting", "skipped"):
+        code = r.get("reason_code") or ""
+        if status == "skipped" and r.get("reason"):
+            return status, r["reason"]   # written with its details, e.g. which follow-up has the lead
+        return status, fc.reason_words(code, channel=channel) or None
+    if status == "skipped_window":
+        return "skipped", fc.reason_words("skipped_window")
+    if status == "failed":
+        return "not_sent", explain(r.get("reason"))["text"]
+    if status == "sent_fallback" and not delivery:
+        return "sent_fallback", None
+    ds = ((delivery or {}).get("delivery_status") or "sent").lower()
+    if ds in ("read", "delivered"):
+        return ds, None
+    if ds == "failed":
+        info = explain((delivery or {}).get("delivery_error_title"), code=(delivery or {}).get("delivery_error_code"))
+        return "not_sent", info["text"]
+    return ("sent_fallback" if status == "sent_fallback" else "sent"), None
 
 
 @router.get("/{followup_id}/history")
@@ -228,10 +290,12 @@ def history(followup_id: str, page: int = Query(1, ge=1), ctx: dict = Depends(re
     for r in rows:
         lead = leads.get(str(r["lead_id"]), {})
         key = lead_sources.source_key(lead, platforms) if lead else "other"
+        label = lead_sources.SOURCE_LABELS.get(key, "Other")
+        status, why = shape_status(r, None, channel=label)
         out.append({
             "id": r["id"], "lead_id": r["lead_id"], "lead_name": lead.get("name"), "lead_phone": lead.get("phone"),
-            "lead_segment": lead.get("segment"), "source_label": lead_sources.SOURCE_LABELS.get(key, "Other"),
-            "step_number": int(r.get("step_index") or 0) + 1, "what": r.get("what"), "status": r.get("status"),
-            "reason": r.get("reason"), "sent_at": r.get("created_at"),
+            "lead_segment": lead.get("segment"), "source_label": label,
+            "step_number": int(r.get("step_index") or 0) + 1, "what": r.get("what"), "status": status,
+            "why": why, "reason": r.get("reason"), "sent_at": r.get("created_at"),
         })
     return {"data": out, "total": int(res.count or 0), "page": page, "per_page": PER_PAGE}

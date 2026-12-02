@@ -8,7 +8,7 @@ import { SegmentBadge } from "@/components/segment-badge";
 import { Pagination } from "@/components/ui/Pagination";
 import { HISTORY_PER_PAGE, HISTORY_STATUS, formatSentIst } from "./leadReplyLogic";
 
-const COLS = "grid grid-cols-[40px_1.3fr_1.1fr_64px_110px_1fr_1.4fr_1.1fr_90px_110px] items-center gap-2.5 px-3";
+const COLS = "grid grid-cols-[40px_1.2fr_1.1fr_64px_110px_1fr_1.2fr_1.1fr_88px_1.4fr_112px] items-center gap-2.5 px-3";
 
 /** One line per send, 25 to a page, newest first. */
 export default function LeadReplyHistory({ followUpId }: { followUpId: string }) {
@@ -36,9 +36,9 @@ export default function LeadReplyHistory({ followUpId }: { followUpId: string })
     <div className="space-y-2 rounded-b-2xl border-t border-border-subtle bg-surface-mid/40 px-4 pb-3 pt-2.5">
       <span className="text-[13px] font-bold text-ink-secondary">Sent by this follow-up · newest first</span>
       <div className="overflow-x-auto rounded-[10px] border border-border bg-white">
-        <div className="min-w-[1060px]">
+        <div className="min-w-[1180px]">
           <div className={`${COLS} border-b border-border-subtle bg-surface-mid/60 py-2 font-label text-[11px] font-extrabold uppercase tracking-wider text-ink-muted`}>
-            <span>#</span><span>Lead</span><span>Phone</span><span>Step</span><span>Type</span><span>Source</span><span>What went</span><span>Sent</span><span>Status</span><span />
+            <span>#</span><span>Lead</span><span>Phone</span><span>Step</span><span>Type</span><span>Source</span><span>What went</span><span>Sent</span><span>Status</span><span>Why</span><span />
           </div>
           {loading && !result ? (
             <p className="px-3 py-4 text-xs text-ink-muted">Loading…</p>
@@ -59,6 +59,16 @@ export default function LeadReplyHistory({ followUpId }: { followUpId: string })
                   <span className="truncate text-ink-secondary">{r.what || "—"}</span>
                   <span className="text-ink-secondary">{formatSentIst(r.sent_at)}</span>
                   <span title={r.reason ?? undefined} className={`font-bold ${st.cls}`}>{st.label}</span>
+                  {r.why ? (
+                    <span
+                      title={r.why}
+                      className={`truncate ${r.status === "not_sent" || r.status === "waiting" ? "text-orange-800" : "text-ink-secondary"}`}
+                    >
+                      {r.why}
+                    </span>
+                  ) : (
+                    <span className="text-ink-muted">—</span>
+                  )}
                   <Link
                     href={`/dashboard/conversations?lead=${encodeURIComponent(r.lead_id)}`}
                     className="inline-flex h-7 items-center justify-self-end rounded-lg border border-primary-100 bg-primary-50 px-2.5 text-xs font-bold text-primary-900 hover:bg-primary-100"

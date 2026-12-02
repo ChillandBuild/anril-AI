@@ -53,14 +53,14 @@ def _broadcast(db, tenant=T, status="done", fire=FIRE, result='{"sent": 34, "fai
 def _body(bid, **kw):
     body = {"name": "After diwali", "enabled": True, "target_segments": ["A", "B"], "target_sources": [],
             "target_group_id": None, "stop_on_booked": True, "stop_on_lost": True, "steps": [_step(120)],
-            "broadcast_id": bid, "clock": "broadcast", "after_done": "hand_back"}
+            "broadcast_id": bid, "clock": "our_last", "after_done": "hand_back"}
     body.update(kw)
     return body
 
 
 def _fu(db, bid, tenant=T):
     return db.add("campaign_followups", tenant_id=tenant, name="F", enabled=True, enabled_at=iso(NOW),
-                  created_at=iso(NOW), broadcast_id=bid, clock="broadcast", after_done="hand_back",
+                  created_at=iso(NOW), broadcast_id=bid, clock="our_last", after_done="hand_back",
                   target_segments=["A"], target_sources=[], target_group_id=None, stop_on_booked=True,
                   stop_on_lost=True, steps=[_step(60)])
 
@@ -95,12 +95,14 @@ def test_refuses_missing_or_foreign_broadcast(client, db, bid):
     assert r.status_code == 400 and r.json()["detail"] == "Pick a broadcast"
 
 
-def test_text_step_past_a_day_says_from_the_broadcast(client, db):
+def test_text_step_past_a_day_says_from_the_clock(client, db):
     b = _broadcast(db)
     r = client.post(URL, json=_body(b["id"], steps=[_step(1440)]))
-    assert r.status_code == 400 and "after the broadcast" in r.json()["detail"]
+    assert r.status_code == 400 and "after our last message" in r.json()["detail"]
     r = client.post(URL, json=_body(b["id"], steps=[_step(1440)], clock="last_reply"))
     assert r.status_code == 400 and "after their last reply" in r.json()["detail"]
+    r = client.post(URL, json=_body(b["id"], steps=[_step(1440)], clock="both"))
+    assert r.status_code == 400 and "after their last message or ours (whichever came last)" in r.json()["detail"]
     assert client.post(URL, json=_body(b["id"], steps=[_step(1440, "template")])).status_code == 200
 
 
@@ -165,7 +167,7 @@ def test_history_shows_meta_status_and_why(client, db):
     assert rows[2]["status"] == "not_sent" and "Meta held it back" in rows[2]["why"]
     assert (rows[3]["status"], rows[3]["why"]) == ("sent", None)
     assert rows[4]["status"] == "not_sent" and rows[4]["why"]
-    assert rows[5]["status"] == "not_sent" and "24 hours" in rows[5]["why"]
+    assert rows[5]["status"] == "skipped" and "24 hours" in rows[5]["why"]
     assert rows[1]["lead_name"] == "Asha" and rows[1]["what"] == "Your text"
 
 
@@ -186,3 +188,36 @@ def test_another_businesss_follow_up_is_not_found(client, db):
     assert client.put(f"{URL}/{theirs['id']}", json=_body(mine)).status_code == 404
     assert client.delete(f"{URL}/{theirs['id']}").status_code == 404
     assert client.get(f"{URL}/{theirs['id']}/history").status_code == 404
+
+
+def test_clock_takes_three_values_and_forms_are_validated(client, db):
+    b = _broadcast(db)
+    db.add("meta_lead_forms", tenant_id=T, form_id="f1", name="Diwali form", status="ACTIVE")
+    db.add("meta_lead_forms", tenant_id=OTHER, form_id="f9", name="Theirs", status="ACTIVE")
+    assert client.post(URL, json=_body(b["id"], clock="broadcast")).status_code == 422
+    r = client.post(URL, json=_body(b["id"], clock="both", target_sources=["instant_forms"], target_form_ids=["f1"]))
+    assert r.status_code == 200, r.text
+    assert (r.json()["clock"], r.json()["target_form_ids"]) == ("both", ["f1"])
+    r = client.post(URL, json=_body(b["id"], target_sources=["instant_forms"], target_form_ids=["f9"]))
+    assert r.status_code == 400 and r.json()["detail"] == "Pick one of your own forms"
+    r = client.post(URL, json=_body(b["id"], target_sources=["whatsapp"], target_form_ids=["f1"]))
+    assert r.status_code == 200 and r.json()["target_form_ids"] == []
+
+
+def test_history_shows_waiting_and_skipped_with_words(client, db):
+    fu = _fu(db, _broadcast(db)["id"])
+    lead = db.add("leads", tenant_id=T, name="Asha", phone="9199")
+
+    def send(i, status, code=None, reason=None):
+        db.add("campaign_followup_sends", tenant_id=T, followup_id=fu["id"], lead_id=lead["id"], step_index=i,
+               cycle_at=iso(NOW), status=status, reason_code=code, reason=reason, what="Your text",
+               created_at=iso(NOW + timedelta(minutes=i)))
+    send(0, "waiting", "daily_cap")
+    send(1, "skipped", "bought")
+    send(2, "skipped_window", reason="old text")
+    send(3, "waiting", "taken")
+    rows = {r["step_number"]: r for r in client.get(f"{URL}/{fu['id']}/history").json()["data"]}
+    assert (rows[1]["status"], rows[1]["why"]) == ("waiting", "Daily limit reached today")
+    assert (rows[2]["status"], rows[2]["why"]) == ("skipped", "Bought after this follow-up started")
+    assert (rows[3]["status"], rows[3]["why"]) == ("skipped", "They hadn't written in 24 hours and there's no backup template")
+    assert rows[4]["status"] == "waiting" and "is following up this lead" in rows[4]["why"]

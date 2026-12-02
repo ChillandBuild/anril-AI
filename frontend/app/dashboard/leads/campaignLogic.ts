@@ -1,10 +1,20 @@
 /** Pure helpers for the campaign follow-up builder. Reuses the Lead Reply helpers for everything shared. */
-import type { CampaignAfterDone, CampaignClock, CampaignFollowUp, CampaignFollowUpBody, CampaignHistoryRow } from "@/lib/api";
-import { draftFromFollowUp, draftToBody, firstProblem, newStep, type DraftProblem, type FollowUpDraft, type LadderOrigin } from "./leadReplyLogic";
+import type { CampaignAfterDone, CampaignFollowUp, CampaignFollowUpBody, CampaignHistoryRow, FollowUpClock } from "@/lib/api";
+import {
+  CLOCK_AFTER,
+  CLOCK_TOP,
+  draftFromFollowUp,
+  draftToBody,
+  firstProblem,
+  newStep,
+  type DraftProblem,
+  type FollowUpDraft,
+  type LadderOrigin,
+} from "./leadReplyLogic";
 
+/** `clock` comes from FollowUpDraft: a campaign uses the same three clocks as Lead Reply. */
 export interface CampaignDraft extends FollowUpDraft {
   broadcastId: string;
-  clock: CampaignClock;
   afterDone: CampaignAfterDone;
 }
 
@@ -18,9 +28,10 @@ export function newCampaignDraft(seed: Partial<CampaignDraft> = {}): CampaignDra
     groupId: "",
     stopBooked: true,
     stopLost: true,
+    clock: "both",
+    formIds: [],
     steps: [{ ...newStep(), wait: "2", unit: "hours", kind: "ai" }],
     broadcastId: "",
-    clock: "last_reply",
     afterDone: "hand_back",
     ...seed,
   };
@@ -30,7 +41,6 @@ export function campaignDraftFrom(fu: CampaignFollowUp): CampaignDraft {
   return {
     ...draftFromFollowUp(fu),
     broadcastId: fu.broadcast_id,
-    clock: fu.clock,
     afterDone: fu.after_done,
   };
 }
@@ -39,7 +49,6 @@ export function campaignDraftToBody(draft: CampaignDraft, varsFor: (templateName
   return {
     ...draftToBody(draft, varsFor),
     broadcast_id: draft.broadcastId,
-    clock: draft.clock,
     after_done: draft.afterDone,
   };
 }
@@ -54,25 +63,35 @@ export const CAMPAIGN_STATUS: Record<CampaignHistoryRow["status"], { label: stri
   read: { label: "Read", cls: "text-emerald-700" },
   delivered: { label: "Delivered", cls: "text-emerald-700" },
   sent: { label: "Sent", cls: "text-ink-secondary" },
+  sent_fallback: { label: "Backup sent", cls: "text-emerald-700" },
   not_sent: { label: "Not sent", cls: "text-orange-700" },
+  waiting: { label: "Waiting", cls: "text-amber-700" },
+  skipped: { label: "Skipped", cls: "text-ink-muted" },
+};
+
+const CAMPAIGN_PILL: Record<FollowUpClock, string> = {
+  last_reply: "their last reply",
+  our_last: "our last message",
+  both: "whichever came last",
 };
 
 /** The words a campaign ladder uses for "the moment step 1 counts from", the reach note and the footer. */
-export function originFor(clock: CampaignClock, afterDone: CampaignAfterDone, stepCount: number): LadderOrigin {
-  const fromReply = clock === "last_reply";
-  let footer: string;
-  if (!fromReply) footer = `Ends after step ${stepCount}. Replies don't restart it.`;
-  else if (afterDone === "hand_back")
-    footer = `After step ${stepCount}: back to Lead Reply follow-ups. If they reply before that, it starts over at step 1.`;
-  else footer = `After step ${stepCount}: waits, and starts over at step 1 every time they write.`;
+export function originFor(clock: FollowUpClock, afterDone: CampaignAfterDone, stepCount: number): LadderOrigin {
+  const ifTheyReply =
+    clock === "our_last" ? "If they reply first, the rest is skipped." : "If they reply before that, it starts over at step 1.";
+  const footer =
+    afterDone === "hand_back"
+      ? `After step ${stepCount}: back to Lead Reply follow-ups. ${ifTheyReply}`
+      : `After step ${stepCount}: waits, and starts over at step 1 every time the clock moves.`;
   return {
-    top: fromReply ? "Their last reply (or the broadcast, if they never replied)" : "The broadcast went out",
-    after: fromReply ? "after their last reply" : "after the broadcast",
-    pillAfter: fromReply ? "their last reply" : "the broadcast",
+    top: CLOCK_TOP[clock],
+    after: CLOCK_AFTER[clock],
+    pillAfter: CAMPAIGN_PILL[clock],
     backupLabel: "Backup template for everyone else",
-    reachNote: fromReply
-      ? "People who replied get this. Anyone who never replied gets the backup, or nothing if there is none."
-      : "Only people who wrote to you in the last 24 h get this. Everyone else gets the backup, or nothing if there is none.",
+    reachNote:
+      clock === "our_last"
+        ? "These people haven't replied, so WhatsApp only allows a template: they get the backup, or nothing if there is none."
+        : "People who replied get this. Anyone who never replied gets the backup, or nothing if there is none.",
     footer,
   };
 }

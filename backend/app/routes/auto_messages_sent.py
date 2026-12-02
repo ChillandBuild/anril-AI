@@ -138,6 +138,7 @@ def _read_followup_sends(db, tenant_id: str, since: str, sends: str, followups: 
     rows = (
         db.table(sends).select("id, followup_id, lead_id, step_index, status, reason, what, created_at")
         .eq("tenant_id", tenant_id).gte("created_at", since)
+        .in_("status", ["sent", "sent_fallback", "failed", "skipped_window"])  # waiting / skipped aren't sends
         .order("created_at", desc=True).limit(PER_SOURCE_CAP).execute().data or []
     )
     names: dict[str, str] = {}

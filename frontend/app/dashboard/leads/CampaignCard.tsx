@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import CampaignHistory from "./CampaignHistory";
 import { CampaignWhoExtra, campaignExtraRows } from "./CampaignWho";
 import { EditLadder, ReadLadder } from "./LeadReplyLadder";
-import { EditWho, ReadWho } from "./LeadReplyWho";
+import { EditWho, ReadWho, type FormOption } from "./LeadReplyWho";
 import {
   campaignDraftFrom,
   campaignDraftToBody,
@@ -27,6 +27,7 @@ export default function CampaignCard({
   seed,
   templates,
   groups,
+  forms,
   broadcasts,
   canManage,
   onSaved,
@@ -36,6 +37,7 @@ export default function CampaignCard({
   seed: CampaignDraft;
   templates: WabaTemplate[];
   groups: CustomerGroup[];
+  forms: FormOption[];
   broadcasts: CampaignBroadcastOption[];
   canManage: boolean;
   onSaved: (saved: CampaignFollowUp) => void;
@@ -214,6 +216,7 @@ export default function CampaignCard({
               <EditWho
                 draft={draft}
                 groups={groups}
+                forms={forms}
                 saving={busy}
                 onChange={(p) => patch(p)}
                 onCancel={cancelEdit}
@@ -221,7 +224,7 @@ export default function CampaignCard({
                 extra={<CampaignWhoExtra draft={draft} broadcasts={pickable} onChange={patch} />}
               />
             ) : (
-              <ReadWho draft={draft} groupName={groupName} extraRows={campaignExtraRows(fu, draft)} />
+              <ReadWho draft={draft} groupName={groupName} extraRows={campaignExtraRows(fu, draft)} forms={forms} />
             )}
           </div>
         </div>

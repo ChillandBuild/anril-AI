@@ -5,7 +5,7 @@ import { ChevronDown } from "lucide-react";
 import { Select } from "@/components/ui/Select";
 import { TickMark } from "@/components/ui/controls";
 import { cn } from "@/lib/utils";
-import type { CustomerGroup } from "@/lib/api";
+import type { CustomerGroup, FollowUpClock } from "@/lib/api";
 import {
   SEGMENTS,
   SOURCES,
@@ -26,14 +26,87 @@ function Row({ label, value }: { label: string; value: string }) {
   );
 }
 
+/** A Meta Instant form the follow-up can be limited to. */
+export type FormOption = { form_id: string; name: string; status: string | null };
+
+export const CLOCK_LABEL: Record<FollowUpClock, string> = {
+  last_reply: "The lead's last reply",
+  our_last: "Our last message",
+  both: "Both",
+};
+
+const CLOCK_HINT: Record<FollowUpClock, string> = {
+  last_reply: "Only people who replied. Counts from their last message; a new message starts it over.",
+  our_last: "Only people who haven't replied since our last message. If they reply first, they get nothing from it.",
+  both: "Everyone. Counts from their last message or ours, whichever came last.",
+};
+
+/** A segmented control with a hint line under it. */
+export function Segmented<T extends string>({
+  label,
+  value,
+  options,
+  hint,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: { value: T; label: string }[];
+  hint: string;
+  onChange: (v: T) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      <span className={LABEL}>{label}</span>
+      <div role="group" aria-label={label} className="flex gap-0.5 rounded-[10px] border border-border bg-surface-mid p-[3px]">
+        {options.map((o) => (
+          <button
+            key={o.value}
+            type="button"
+            aria-pressed={value === o.value}
+            onClick={() => onChange(o.value)}
+            className={cn(
+              "min-h-7 flex-1 rounded-lg px-1.5 py-1 text-xs font-bold leading-tight",
+              value === o.value ? "bg-white text-ink shadow-sm" : "text-ink-secondary",
+            )}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+      <p className="text-xs text-ink-muted">{hint}</p>
+    </div>
+  );
+}
+
+/** "Clock starts": what the first wait counts from. Used by Lead Reply and campaign editors. */
+export function ClockPicker({ value, onChange }: { value: FollowUpClock; onChange: (v: FollowUpClock) => void }) {
+  return (
+    <Segmented
+      label="Clock starts"
+      value={value}
+      onChange={onChange}
+      hint={CLOCK_HINT[value]}
+      options={(["last_reply", "our_last", "both"] as const).map((v) => ({ value: v, label: CLOCK_LABEL[v] }))}
+    />
+  );
+}
+
+function formsSummary(draft: FollowUpDraft, forms: FormOption[]): string {
+  if (draft.formIds.length === 0) return "All forms";
+  return draft.formIds.map((id) => forms.find((f) => f.form_id === id)?.name ?? "A form").join(", ");
+}
+
 export function ReadWho({
   draft,
   groupName,
   extraRows,
+  forms = [],
 }: {
   draft: FollowUpDraft;
   groupName: string | null;
   extraRows?: { label: string; value: string }[];
+  forms?: FormOption[];
 }) {
   return (
     <div className="flex flex-col gap-2.5 text-[13px]">
@@ -41,15 +114,17 @@ export function ReadWho({
       {extraRows?.map((r) => (
         <Row key={r.label} label={r.label} value={r.value} />
       ))}
+      {!extraRows && <Row label="Clock starts" value={CLOCK_LABEL[draft.clock]} />}
       <Row label="Lead type" value={segmentSummary(draft.segments)} />
       <Row label="Sources" value={sourceSummary(draft.sources)} />
+      {draft.sources.includes("instant_forms") && <Row label="Forms" value={formsSummary(draft, forms)} />}
       <Row label="Group" value={draft.groupId ? groupName ?? "A group" : "Any"} />
       <Row label="Skips" value={stopSummary(draft.stopBooked, draft.stopLost)} />
     </div>
   );
 }
 
-type PickRow = { key: string; label: string; hint: string; on: boolean; pick: () => void };
+type PickRow = { key: string; label: string; hint: string; on: boolean; pick: () => void; child?: boolean };
 
 /** A button showing the summary that opens a list of ticks. Closes on an outside click, Escape or Done. */
 function MultiPick({ title, summary, rows }: { title: string; summary: string; rows: PickRow[] }) {
@@ -94,8 +169,9 @@ function MultiPick({ title, summary, rows }: { title: string; summary: string; r
           role="listbox"
           aria-multiselectable="true"
           aria-label={title}
-          className="absolute left-0 right-0 top-full z-20 mt-1 flex max-h-[330px] flex-col overflow-y-auto rounded-xl border border-border bg-white p-1.5 shadow-[0_8px_24px_rgba(10,21,40,0.14)]"
+          className="absolute left-0 right-0 top-full z-20 mt-1 flex flex-col rounded-xl border border-border bg-white shadow-[0_8px_24px_rgba(10,21,40,0.14)]"
         >
+          <div className="flex max-h-[300px] flex-col overflow-y-auto p-1.5">
           {rows.map((r) => (
             <button
               key={r.key}
@@ -105,6 +181,7 @@ function MultiPick({ title, summary, rows }: { title: string; summary: string; r
               onClick={r.pick}
               className={cn(
                 "flex min-h-[38px] items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] font-semibold text-ink",
+                r.child && "ml-6 min-h-[34px]",
                 r.on ? "bg-primary-50" : "hover:bg-surface-mid",
               )}
             >
@@ -113,7 +190,8 @@ function MultiPick({ title, summary, rows }: { title: string; summary: string; r
               {r.hint && <span className="text-xs font-medium text-ink-muted">{r.hint}</span>}
             </button>
           ))}
-          <div className="mt-1 flex justify-end border-t border-border-subtle px-1 pb-0.5 pt-1.5">
+          </div>
+          <div className="flex justify-end border-t border-border-subtle px-2.5 py-1.5">
             <button type="button" onClick={() => setOpen(false)} className="h-[30px] rounded-lg bg-on-surface px-3 text-xs font-bold text-white">
               Done
             </button>
@@ -136,6 +214,7 @@ export function EditWho({
   onCancel,
   onSave,
   extra,
+  forms = [],
 }: {
   draft: FollowUpDraft;
   groups: CustomerGroup[];
@@ -144,6 +223,7 @@ export function EditWho({
   onCancel: () => void;
   onSave: () => void;
   extra?: ReactNode;
+  forms?: FormOption[];
 }) {
   const segRows: PickRow[] = SEGMENTS.map((s) => ({
     key: s.key,
@@ -157,18 +237,43 @@ export function EditWho({
   }));
   const every = draft.sources.length === 0;
   const srcRows: PickRow[] = [
-    { key: "every", label: "Every source", hint: "no limit", on: every, pick: () => onChange({ sources: [] }) },
-    ...SOURCES.map((s) => ({
+    { key: "every", label: "Every source", hint: "no limit", on: every, pick: () => onChange({ sources: [], formIds: [] }) },
+  ];
+  for (const s of SOURCES) {
+    const on = draft.sources.includes(s.key);
+    srcRows.push({
       key: s.key,
       label: s.label,
       hint: s.hint,
-      on: draft.sources.includes(s.key),
+      on,
       pick: () => {
         const next = toggle(draft.sources, s.key);
-        onChange({ sources: SOURCES.map((x) => x.key).filter((k) => next.includes(k)) });
+        const patch: Partial<FollowUpDraft> = { sources: SOURCES.map((x) => x.key).filter((k) => next.includes(k)) };
+        if (s.key === "instant_forms" && on) patch.formIds = [];
+        onChange(patch);
       },
-    })),
-  ];
+    });
+    if (s.key === "instant_forms" && on) {
+      srcRows.push({
+        key: "all-forms",
+        label: "All forms",
+        hint: "",
+        on: draft.formIds.length === 0,
+        child: true,
+        pick: () => onChange({ formIds: [] }),
+      });
+      for (const f of forms) {
+        srcRows.push({
+          key: `form-${f.form_id}`,
+          label: f.name,
+          hint: f.status && f.status !== "ACTIVE" ? f.status.toLowerCase() : "",
+          on: draft.formIds.includes(f.form_id),
+          child: true,
+          pick: () => onChange({ formIds: toggle(draft.formIds, f.form_id) }),
+        });
+      }
+    }
+  }
   const stops = [
     { key: "booked", label: "Booked or Came / Paid", on: draft.stopBooked, pick: () => onChange({ stopBooked: !draft.stopBooked }) },
     { key: "lost", label: "Lost", on: draft.stopLost, pick: () => onChange({ stopLost: !draft.stopLost }) },

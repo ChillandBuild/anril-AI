@@ -17,8 +17,9 @@ from app.dependencies.tenant import require_permission
 from app.routes import lead_reply_followups as lead_reply
 from app.routes.lead_reply_followups import FollowUpIn, _bad
 from app.services import campaign_followups as engine
+from app.services import followup_clock as fc
+from app.services import lead_sources
 from app.services import lead_reply_followups as svc
-from app.services.send_reasons import explain
 
 router = APIRouter()
 require_leads_view = require_permission("leads.view")
@@ -27,13 +28,13 @@ require_leads_manage = require_permission("leads.manage")
 PER_PAGE = 25
 MAX_BROADCASTS = 100
 _IST = timezone(timedelta(hours=5, minutes=30))
-_ORIGIN = {"broadcast": "the broadcast", "last_reply": "their last reply"}
+_ORIGIN = lead_reply.ORIGIN
 _NO_BROADCAST = "Pick a broadcast"
 
 
 class CampaignIn(FollowUpIn):
     broadcast_id: str
-    clock: Literal["broadcast", "last_reply"]
+    clock: Literal["last_reply", "our_last", "both"] = "both"
     after_done: Literal["hand_back", "restart"] = "hand_back"
 
 
@@ -96,11 +97,13 @@ def _sent_count(db, followup_id: str) -> int:
 
 def _out(db, row: dict, broadcast: dict | None = None) -> dict:
     keys = ("id", "name", "enabled", "target_segments", "target_sources", "target_group_id",
-            "stop_on_booked", "stop_on_lost", "steps", "created_at", "broadcast_id", "clock", "after_done")
+            "target_form_ids", "stop_on_booked", "stop_on_lost", "steps", "created_at", "broadcast_id", "clock",
+            "after_done")
     if broadcast is None:
         broadcast = _broadcasts(db, row["tenant_id"], [str(row["broadcast_id"])]).get(str(row["broadcast_id"])) \
             if row.get("tenant_id") and row.get("broadcast_id") else None
-    return {**{k: row.get(k) for k in keys}, "broadcast_label": _label(broadcast) if broadcast else None,
+    return {**{k: row.get(k) for k in keys}, "target_form_ids": row.get("target_form_ids") or [],
+            "broadcast_label": _label(broadcast) if broadcast else None,
             "sent_count": _sent_count(db, row["id"])}
 
 
@@ -158,6 +161,9 @@ def update_followup(followup_id: str, body: CampaignIn, ctx: dict = Depends(requ
     moved = row["enabled"] and (str(saved.get("broadcast_id")) != row["broadcast_id"] or saved.get("clock") != row["clock"])
     if switched_on or moved:
         row["enabled_at"] = now  # only rounds that start from now on
+    if "enabled_at" in row or not row["enabled"]:
+        # Steps waiting under the old settings will never go: show them as Skipped, not Waiting forever.
+        fc.close_waiting(db, engine.TABLE, [saved["id"]], "changed", svc.utcnow())
     updated = (db.table("campaign_followups").update(row).eq("id", saved["id"]).eq("tenant_id", tenant_id)
                .execute().data or [])
     return _out(db, updated[0] if updated else {**saved, **row})
@@ -169,19 +175,6 @@ def delete_followup(followup_id: str, ctx: dict = Depends(require_leads_manage))
     saved = _own(db, ctx["tenant_id"], followup_id)
     db.table("campaign_followups").delete().eq("id", saved["id"]).eq("tenant_id", ctx["tenant_id"]).execute()
     return {"deleted": True}
-
-
-def _shape_status(r: dict, delivery: dict | None) -> tuple[str, str | None]:
-    """(status, why) for one History row: our own result, upgraded by what Meta later reported."""
-    if r.get("status") in ("failed", "skipped_window"):
-        return "not_sent", explain(r.get("reason"))["text"]
-    ds = ((delivery or {}).get("delivery_status") or "sent").lower()
-    if ds in ("read", "delivered"):
-        return ds, None
-    if ds == "failed":
-        info = explain((delivery or {}).get("delivery_error_title"), code=(delivery or {}).get("delivery_error_code"))
-        return "not_sent", info["text"]
-    return "sent", None
 
 
 @router.get("/{followup_id}/history")
@@ -196,7 +189,7 @@ def history(followup_id: str, page: int = Query(1, ge=1), ctx: dict = Depends(re
     lead_ids = list({str(r["lead_id"]) for r in rows})
     leads = {}
     if lead_ids:
-        for lead in (db.table("leads").select("id, name, phone").eq("tenant_id", tenant_id)
+        for lead in (db.table("leads").select("id, name, phone, source, ad_campaign_id").eq("tenant_id", tenant_id)
                      .in_("id", lead_ids).execute().data or []):
             leads[str(lead["id"])] = lead
     mids = list({r["meta_message_id"] for r in rows if r.get("meta_message_id")})
@@ -206,10 +199,12 @@ def history(followup_id: str, page: int = Query(1, ge=1), ctx: dict = Depends(re
                   .select("meta_message_id, delivery_status, delivery_error_code, delivery_error_title")
                   .eq("tenant_id", tenant_id).in_("meta_message_id", mids).execute().data or []):
             deliveries[m["meta_message_id"]] = m
+    platforms = lead_sources.ad_platforms(db, [l.get("ad_campaign_id") for l in leads.values()])
     out = []
     for r in rows:
         lead = leads.get(str(r["lead_id"]), {})
-        status, why = _shape_status(r, deliveries.get(r.get("meta_message_id")))
+        channel = lead_sources.SOURCE_LABELS.get(lead_sources.source_key(lead, platforms)) if lead else None
+        status, why = lead_reply.shape_status(r, deliveries.get(r.get("meta_message_id")), channel)
         out.append({"id": r["id"], "lead_id": r["lead_id"], "lead_name": lead.get("name"),
                     "lead_phone": lead.get("phone"), "step_number": int(r.get("step_index") or 0) + 1,
                     "what": r.get("what"), "status": status, "why": why, "sent_at": r.get("created_at")})

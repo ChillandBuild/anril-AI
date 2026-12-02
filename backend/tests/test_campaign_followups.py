@@ -31,7 +31,7 @@ def _step(minutes, kind="template", **kw):
             "fallback_template_variables": []}
 
 
-def _fu_dict(steps, clock="broadcast", after="hand_back", enabled_at=S - D):
+def _fu_dict(steps, clock="our_last", after="hand_back", enabled_at=S - D):
     return {"id": "f1", "steps": steps, "clock": clock, "after_done": after, "enabled_at": iso(enabled_at)}
 
 
@@ -40,16 +40,6 @@ def _row(k, cycle, at, status="sent"):
 
 
 # ── Task 3: pure round planning ──────────────────────────────────────────────────────────────────
-
-def test_broadcast_clock_ignores_replies():
-    assert cf.round_start("broadcast", S, S + H) == S
-
-
-def test_last_reply_clock_uses_the_later_of_broadcast_and_reply():
-    assert cf.round_start("last_reply", S, S + H) == S + H
-    assert cf.round_start("last_reply", S, None) == S
-    assert cf.round_start("last_reply", S, S - D) == S   # wrote before the broadcast
-
 
 def test_step_one_due_its_wait_after_the_clock():
     r = cf.plan_round(_fu_dict([_step(60), _step(120)]), S, None, [], S + 30 * M)
@@ -167,7 +157,7 @@ def _lead(db, wrote=None, tenant=T, **kw):
     return db.add("leads", **row)
 
 
-def _fu(db, steps, bid="b1", clock="broadcast", after="hand_back", enabled_at=S - D, created=S - D, **kw):
+def _fu(db, steps, bid="b1", clock="our_last", after="hand_back", enabled_at=S - D, created=S - D, **kw):
     row = dict(tenant_id=T, name="Chase", enabled=True, enabled_at=iso(enabled_at), created_at=iso(created),
                broadcast_id=bid, clock=clock, after_done=after, target_segments=["A", "B", "C"],
                target_sources=[], target_group_id=None, stop_on_booked=True, stop_on_lost=True, steps=steps)
@@ -186,8 +176,8 @@ def rows(db):
 
 
 @pytest.mark.asyncio
-async def test_broadcast_clock_sends_step_one_its_wait_after_the_broadcast(db, sends):
-    lead = _lead(db, wrote=S + H)                  # her reply doesn't move the broadcast clock
+async def test_our_last_sends_step_one_its_wait_after_the_broadcast(db, sends):
+    lead = _lead(db)                               # never replied
     _broadcast(db, [lead["id"]])
     _fu(db, [_step(600)])
     assert await run(db, S + 599 * M) == 0
@@ -234,7 +224,9 @@ async def test_older_follow_up_keeps_a_lead_mid_ladder(db, sends):
     _fu(db, [_step(60)], bid="b2", created=NOW - H, enabled_at=NOW - H)   # newer, on an old broadcast
     assert await run(db, S + 2 * H) == 1
     assert await run(db, S + 2 * H + 300 * M) == 1
-    assert [r["followup_id"] for r in rows(db)] == [old["id"], old["id"]]
+    assert [r["followup_id"] for r in rows(db) if r["status"] == "sent"] == [old["id"], old["id"]]
+    taken = [r for r in rows(db) if r["status"] == "skipped"]
+    assert taken and all(r["reason_code"] == "taken" and r["followup_id"] != old["id"] for r in taken)
 
 
 @pytest.mark.asyncio
@@ -308,14 +300,13 @@ async def test_booked_lead_is_released_from_the_campaigns_last_act_not_held(db, 
 
 
 @pytest.mark.asyncio
-async def test_broadcast_clock_follow_up_past_its_horizon_is_not_read(db, sends):
+async def test_old_follow_up_past_its_horizon_reads_no_leads(db, sends):
     lead = _lead(db)
     _broadcast(db, [lead["id"]], sent_at=S - 30 * D)
     _fu(db, [_step(60)], enabled_at=S - 31 * D, created=S - 31 * D)
-    with patch.object(cf, "_recipients", wraps=cf._recipients) as spy:
+    with patch.object(cf, "_history", wraps=cf._history) as spy:
         assert await run(db) == 0
-    spy.assert_not_called()
-
+    spy.assert_not_called()        # nobody wrote or got a message from us within the horizon
 
 @pytest.mark.asyncio
 async def test_one_bad_tenant_does_not_stop_the_others(db, sends):
@@ -354,18 +345,18 @@ async def run_lr(db, now):
 async def test_lead_reply_waits_while_a_campaign_holds_the_lead(db, sends):
     lead = _lead(db, wrote=S + 30 * M)
     _broadcast(db, [lead["id"]])
-    _fu(db, [_step(60), _step(300)])
+    _fu(db, [_step(60), _step(300)], clock="both")
     _lr_fu(db, [_step(60, "text")])
     assert await run(db, S + 2 * H) == 1                 # campaign step 1
     assert await run_lr(db, S + 2 * H) == 0              # Lead Reply's step was due at S+90m: held
-    assert db.rows("lead_reply_followup_sends") == []
+    assert [(r["status"], r["reason_code"]) for r in db.rows("lead_reply_followup_sends")] == [("skipped", "taken")]
 
 
 @pytest.mark.asyncio
 async def test_after_the_campaign_lead_reply_only_answers_newer_messages(db, sends):
     lead = _lead(db, wrote=S + 30 * M)                    # replied during a broadcast-clock ladder
     _broadcast(db, [lead["id"]])
-    _fu(db, [_step(60)])
+    _fu(db, [_step(60)], clock="both")
     _lr_fu(db, [_step(60, "text")])
     assert await run(db, S + 2 * H) == 1                 # the campaign's only step: it lets go now
     assert await run_lr(db, S + 3 * H) == 0              # her reply was the campaign's
@@ -401,3 +392,51 @@ async def test_group_limits_a_campaign_follow_up(db, sends):
     with patch.object(reng, "_group_member_ids", return_value={str(inside["id"])}):
         assert await run(db, S + 2 * H) == 1
     assert [r["lead_id"] for r in rows(db)] == [inside["id"]]
+
+
+# ── three clocks, stops, reasons (2026-12-02) ────────────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_our_last_only_non_repliers_last_reply_only_repliers_both_everyone(db, sends):
+    quiet = _lead(db, phone="919800000001")
+    talker = _lead(db, phone="919800000002", wrote=S + 30 * M)
+    _broadcast(db, [quiet["id"], talker["id"]])
+    for clock, expect in (("our_last", {quiet["id"]}), ("last_reply", {talker["id"]}),
+                          ("both", {quiet["id"], talker["id"]})):
+        db.tables.pop("campaign_followups", None)
+        db.tables.pop("campaign_followup_sends", None)
+        _fu(db, [_step(60)], clock=clock)
+        assert await run(db, S + 2 * H) == len(expect), clock
+        assert {r["lead_id"] for r in rows(db)} == expect, clock
+
+
+@pytest.mark.asyncio
+async def test_buyer_before_broadcast_still_followed_up(db, sends):
+    lead = _lead(db, converted_at=iso(S - 5 * D), booked_at=iso(S - 5 * D))
+    _broadcast(db, [lead["id"]])
+    _fu(db, [_step(60), _step(1440)])
+    assert await run(db, S + 2 * H) == 1
+    assert await run(db, S + 2 * H + D) == 1
+
+
+@pytest.mark.asyncio
+async def test_purchase_during_the_round_stops_it(db, sends):
+    lead = _lead(db)
+    _broadcast(db, [lead["id"]])
+    _fu(db, [_step(60), _step(300)])
+    assert await run(db, S + 2 * H) == 1
+    db.rows("leads")[0]["converted_at"] = iso(S + 3 * H)
+    assert await run(db, S + 2 * H + 300 * M) == 0
+    assert [(r["status"], r.get("reason_code")) for r in rows(db)] == [("sent", None), ("skipped", "bought")]
+
+
+@pytest.mark.asyncio
+async def test_waiting_then_sent(db, sends):
+    lead = _lead(db, ai_enabled=False)
+    _broadcast(db, [lead["id"]])
+    _fu(db, [_step(60)])
+    assert await run(db, S + 2 * H) == 0
+    assert [(r["status"], r["reason_code"]) for r in rows(db)] == [("waiting", "team")]
+    db.rows("leads")[0]["ai_enabled"] = True
+    assert await run(db, S + 3 * H) == 1
+    assert [r["status"] for r in rows(db)] == ["sent"] and rows(db)[0]["meta_message_id"] == "wamid.t"

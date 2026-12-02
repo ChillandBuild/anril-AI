@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, type CampaignBroadcastOption, type CampaignFollowUp, type CustomerGroup, type LeadReplySettings, type WabaTemplate } from "@/lib/api";
+import type { FormOption } from "./LeadReplyWho";
 import FollowUpSettingsStrip from "./FollowUpSettingsStrip";
 import CampaignCard from "./CampaignCard";
 import { newCampaignDraft, type CampaignDraft } from "./campaignLogic";
@@ -25,6 +26,7 @@ export default function CampaignFollowUps({
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [groups, setGroups] = useState<CustomerGroup[]>([]);
+  const [forms, setForms] = useState<FormOption[]>([]);
   const [broadcasts, setBroadcasts] = useState<CampaignBroadcastOption[]>([]);
   const [saved, setSaved] = useState<LeadReplySettings | null>(null);
   const [settings, setSettings] = useState<LeadReplySettings | null>(null);
@@ -49,6 +51,10 @@ export default function CampaignFollowUps({
     api.campaignFollowUps
       .broadcasts()
       .then((res) => setBroadcasts(res.data))
+      .catch(() => {});
+    api.leadReplyFollowUps
+      .forms()
+      .then((res) => setForms(res.data))
       .catch(() => {});
   }, []);
 
@@ -83,7 +89,7 @@ export default function CampaignFollowUps({
         canManage={canManage}
         onChange={patchSettings}
         onSave={saveSettings}
-        howItRuns="Each follow-up picks a broadcast. Step 1 waits from the broadcast or from the lead's last reply, each next step from the one before."
+        howItRuns="Each follow-up picks a broadcast. Step 1 waits from the clock you pick (their last reply, our last message, or whichever came last); each next step waits from the one before."
         windowText="AI or your text reach only people who wrote in the last 24 h; the rest get the backup template. After 24 h: template only."
         capNote="a day, shared with Lead Reply follow-ups"
         quietTitle="Quiet hours (IST) · shared"
@@ -116,6 +122,7 @@ export default function CampaignFollowUps({
             seed={r.seed}
             templates={approved}
             groups={groups}
+            forms={forms}
             broadcasts={broadcasts}
             canManage={canManage}
             onSaved={(fu) => onSaved(r.key, fu)}

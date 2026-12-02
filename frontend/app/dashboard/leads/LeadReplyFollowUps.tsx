@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, type CustomerGroup, type LeadReplyFollowUp, type LeadReplySettings, type WabaTemplate } from "@/lib/api";
 import { stopFlagsFromParam } from "../inbound-leads/followUpStops";
+import type { FormOption } from "./LeadReplyWho";
 import FollowUpSettingsStrip from "./FollowUpSettingsStrip";
 import LeadReplyCard from "./LeadReplyCard";
 import { newDraft, type FollowUpDraft } from "./leadReplyLogic";
@@ -30,6 +31,7 @@ export default function LeadReplyFollowUps({
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [groups, setGroups] = useState<CustomerGroup[]>([]);
+  const [forms, setForms] = useState<FormOption[]>([]);
   const [groupsReady, setGroupsReady] = useState(false);
   const [saved, setSaved] = useState<LeadReplySettings | null>(null);
   const [settings, setSettings] = useState<LeadReplySettings | null>(null);
@@ -53,6 +55,10 @@ export default function LeadReplyFollowUps({
       .then(setGroups)
       .catch(() => {})
       .finally(() => setGroupsReady(true));
+    api.leadReplyFollowUps
+      .forms()
+      .then((res) => setForms(res.data))
+      .catch(() => {});
   }, []);
 
   // "Start a follow-up" from Inbound leads: open a new draft at the top with that group picked, once.
@@ -101,7 +107,7 @@ export default function LeadReplyFollowUps({
         canManage={canManage}
         onChange={patchSettings}
         onSave={saveSettings}
-        howItRuns="Step 1 waits from the lead's last message, each next step from the one before. If the lead writes again, it starts over."
+        howItRuns="Step 1 waits from the clock you pick (their last reply, our last message, or whichever came last); each next step waits from the one before. A new message starts it over."
         windowText="Under 24 h from their last message: AI, your text or a template. After that: approved template only."
         capNote="a day, across these follow-ups"
         quietTitle="Quiet hours (IST)"
@@ -134,6 +140,7 @@ export default function LeadReplyFollowUps({
             seed={r.seed}
             templates={approved}
             groups={groups}
+            forms={forms}
             canManage={canManage}
             onSaved={(fu) => onSaved(r.key, fu)}
             onRemoved={() => removeRow(r.key)}

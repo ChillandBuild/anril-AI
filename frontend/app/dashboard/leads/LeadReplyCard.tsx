@@ -8,11 +8,12 @@ import { SwitchPill } from "@/components/ui/controls";
 import { cn } from "@/lib/utils";
 import LeadReplyHistory from "./LeadReplyHistory";
 import { EditLadder, ReadLadder } from "./LeadReplyLadder";
-import { EditWho, ReadWho } from "./LeadReplyWho";
+import { ClockPicker, EditWho, ReadWho, type FormOption } from "./LeadReplyWho";
 import {
   draftFromFollowUp,
   draftToBody,
   firstProblem,
+  leadReplyOriginFor,
   placeholderCount,
   type FollowUpDraft,
 } from "./leadReplyLogic";
@@ -25,6 +26,7 @@ export default function LeadReplyCard({
   seed,
   templates,
   groups,
+  forms,
   canManage,
   onSaved,
   onRemoved,
@@ -33,6 +35,7 @@ export default function LeadReplyCard({
   seed: FollowUpDraft;
   templates: WabaTemplate[];
   groups: CustomerGroup[];
+  forms: FormOption[];
   canManage: boolean;
   onSaved: (saved: LeadReplyFollowUp) => void;
   /** The saved follow-up was deleted, or the unsaved draft was thrown away. */
@@ -194,16 +197,25 @@ export default function LeadReplyCard({
         <div className="flex flex-wrap items-stretch border-t border-border-subtle">
           <div className="flex min-w-0 flex-[999_1_600px] flex-col gap-2.5 px-[18px] py-3.5">
             {editing ? (
-              <EditLadder steps={draft.steps} templates={templates} onChange={(steps) => patch({ steps })} />
+              <EditLadder steps={draft.steps} templates={templates} onChange={(steps) => patch({ steps })} origin={leadReplyOriginFor(draft.clock)} />
             ) : (
-              <ReadLadder steps={draft.steps} />
+              <ReadLadder steps={draft.steps} origin={leadReplyOriginFor(draft.clock)} />
             )}
           </div>
           <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-3 rounded-br-2xl border-border-subtle bg-surface-mid/30 px-[18px] py-3.5 lg:border-l">
             {editing ? (
-              <EditWho draft={draft} groups={groups} saving={busy} onChange={patch} onCancel={cancelEdit} onSave={() => persist(draft)} />
+              <EditWho
+                draft={draft}
+                groups={groups}
+                forms={forms}
+                saving={busy}
+                onChange={patch}
+                onCancel={cancelEdit}
+                onSave={() => persist(draft)}
+                extra={<ClockPicker value={draft.clock} onChange={(clock) => patch({ clock })} />}
+              />
             ) : (
-              <ReadWho draft={draft} groupName={groupName} />
+              <ReadWho draft={draft} groupName={groupName} forms={forms} />
             )}
           </div>
         </div>

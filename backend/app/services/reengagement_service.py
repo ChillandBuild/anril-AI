@@ -24,7 +24,11 @@ class NoSenderAvailable(Exception):
     """The template can't go out right now: no number may send (all
     Red/resting/unverified or the limit is used up), or the template isn't
     APPROVED on Meta (e.g. under review after an edit). The step is retried
-    later, so no log row."""
+    later, so no log row. `reason` says which: "no_sender" or "template"."""
+
+    def __init__(self, reason: str = "no_sender"):
+        super().__init__(reason)
+        self.reason = reason
 
 
 # Tenants with no sender left: skip their re-engagement templates until this
@@ -328,7 +332,7 @@ async def send_followup_template(
         raise ValueError("Template name not configured")
     if template_status(db, tenant_id, template_name) != "APPROVED":
         logger.info(f"Follow-up template {template_name} isn't approved right now; retrying later")
-        raise NoSenderAvailable()
+        raise NoSenderAvailable("template")
 
     parameters = []
     for var_name in (template_variables or []):

@@ -47,7 +47,7 @@ export default function CampaignHistory({ followUpId }: { followUpId: string }) 
           ) : (
             rows.map((r, i) => {
               const st = CAMPAIGN_STATUS[r.status] ?? { label: r.status, cls: "text-ink" };
-              const notSent = r.status === "not_sent";
+              const warm = r.status === "not_sent" || r.status === "waiting";
               return (
                 <div key={r.id} className={`${COLS} h-10 whitespace-nowrap border-b border-border-subtle text-[13px] last:border-b-0`}>
                   <span className="text-ink-muted">{first + i + 1}</span>
@@ -58,7 +58,7 @@ export default function CampaignHistory({ followUpId }: { followUpId: string }) 
                   <span className="text-ink-secondary">{formatSentIst(r.sent_at)}</span>
                   <span className={`font-bold ${st.cls}`}>{st.label}</span>
                   {r.why ? (
-                    <span title={r.why} className={`truncate ${notSent ? "text-orange-800" : "text-ink-secondary"}`}>{r.why}</span>
+                    <span title={r.why} className={`truncate ${warm ? "text-orange-800" : "text-ink-secondary"}`}>{r.why}</span>
                   ) : (
                     <span className="text-ink-muted">—</span>
                   )}

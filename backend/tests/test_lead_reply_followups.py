@@ -152,7 +152,9 @@ async def test_a_lead_fitting_two_follow_ups_gets_only_the_newest(db, sends):
     newer = _fu(db, [_step(60)], created=NOW - timedelta(days=2), name="New")
     _lead(db, wrote=NOW - timedelta(hours=2))
     assert await run(db) == 1
-    assert rows(db)[0]["followup_id"] == newer["id"] != older["id"]
+    sent = [r for r in rows(db) if r["status"] == "sent"]
+    assert [r["followup_id"] for r in sent] == [newer["id"]] and newer["id"] != older["id"]
+    assert [r["reason_code"] for r in rows(db) if r["followup_id"] == older["id"]] == ["taken"]
 
 
 @pytest.mark.asyncio
@@ -206,18 +208,40 @@ async def test_daily_limit_per_lead_across_follow_ups(db, sends, settings):
     _lead(db, wrote=NOW - timedelta(hours=3))
     assert await run(db) == 1
     assert await run(db, NOW + timedelta(hours=1)) == 0      # step 2 is due, the limit holds it
-    assert len(rows(db)) == 1
+    assert [(r["status"], r.get("reason_code")) for r in rows(db)] == [("sent", None), ("waiting", "daily_cap")]
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", [
-    {"opted_out": True}, {"blocked_at": "2026-11-01T00:00:00+00:00"}, {"ai_enabled": False},
-    {"needs_human_attention": True}, {"booked_at": "2026-11-29T00:00:00+00:00"}, {"lost_at": "2026-11-29T00:00:00+00:00"},
+@pytest.mark.parametrize("change, code", [
+    ({"opted_out": True}, "opted_out"), ({"blocked_at": "2026-11-01T00:00:00+00:00"}, "blocked"),
+    ({"ai_enabled": False}, "team"), ({"needs_human_attention": True}, "team"),
 ])
-async def test_lead_blockers_send_nothing_and_write_nothing(db, sends, change):
+async def test_lead_blockers_wait_with_the_reason(db, sends, change, code):
     _fu(db, [_step(60)])
     _lead(db, wrote=NOW - timedelta(hours=2), **change)
-    assert await run(db) == 0 and rows(db) == []
+    assert await run(db) == 0
+    assert [(r["status"], r["reason_code"]) for r in rows(db)] == [("waiting", code)]
+    sends.whatsapp.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field, code", [("booked_at", "bought"), ("converted_at", "bought"), ("lost_at", "lost")])
+async def test_booked_or_lost_after_the_round_started_skips_it(db, sends, field, code):
+    _fu(db, [_step(60), _step(60)])
+    _lead(db, wrote=NOW - timedelta(hours=2), **{field: iso(NOW - timedelta(hours=1))})
+    assert await run(db) == 0
+    assert [(r["status"], r["reason_code"]) for r in rows(db)] == [("skipped", code)]
+    assert await run(db, NOW + timedelta(hours=2)) == 0 and len(rows(db)) == 1   # the round is over
+
+
+@pytest.mark.asyncio
+async def test_a_buyer_from_before_the_round_gets_every_step(db, sends):
+    _fu(db, [_step(60), _step(1440, "template")])
+    _lead(db, wrote=NOW - timedelta(hours=2), converted_at="2026-11-20T00:00:00+00:00",
+          booked_at="2026-11-20T00:00:00+00:00")
+    assert await run(db) == 1
+    assert await run(db, NOW + timedelta(days=1, minutes=1)) == 1
+    assert [r["status"] for r in rows(db)] == ["sent", "sent"]
 
 
 @pytest.mark.asyncio
@@ -227,8 +251,14 @@ async def test_open_handover_or_booking_in_progress_waits(db, sends):
     db.add("chat_handovers", lead_id=lead["id"], tenant_id=T, status="pending")
     assert await run(db) == 0
     db.rows("chat_handovers")[0]["status"] = "resolved"
+    assert [(r["status"], r["reason_code"]) for r in rows(db)] == [("waiting", "team")]
     db.add("intake_sessions", lead_id=lead["id"], tenant_id=T, status="awaiting_payment")
-    assert await run(db) == 0 and rows(db) == []
+    assert await run(db) == 0
+    assert [(r["status"], r["reason_code"]) for r in rows(db)] == [("waiting", "intake")]   # same row, new reason
+    db.rows("intake_sessions")[0]["status"] = "done"
+    assert await run(db, NOW + timedelta(minutes=5)) == 1
+    assert [r["status"] for r in rows(db)] == ["sent"]                                   # the row became sent
+    assert rows(db)[0]["created_at"] == iso(NOW + timedelta(minutes=5))
 
 
 @pytest.mark.asyncio
@@ -236,7 +266,8 @@ async def test_ai_replies_off_waits(db, sends):
     _fu(db, [_step(60)])
     _lead(db, wrote=NOW - timedelta(hours=2))
     sends.allowed.return_value = False
-    assert await run(db) == 0 and rows(db) == []
+    assert await run(db) == 0
+    assert [(r["status"], r["reason_code"]) for r in rows(db)] == [("waiting", "ai_off")]
 
 
 @pytest.mark.asyncio
@@ -244,7 +275,11 @@ async def test_no_number_free_waits_without_a_row(db, sends):
     _fu(db, [_step(60, "template")])
     _lead(db, wrote=NOW - timedelta(hours=2))
     sends.template.side_effect = reng.NoSenderAvailable()
-    assert await run(db) == 0 and rows(db) == []
+    assert await run(db) == 0
+    assert [(r["status"], r["reason_code"]) for r in rows(db)] == [("waiting", "no_sender")]
+    sends.template.side_effect = reng.NoSenderAvailable("template")
+    assert await run(db) == 0
+    assert [(r["status"], r["reason_code"]) for r in rows(db)] == [("waiting", "template")]
 
 
 @pytest.mark.asyncio
@@ -353,8 +388,8 @@ def test_create_and_list_newest_first(client, db):
 
 
 @pytest.mark.parametrize("change, detail", [
-    ({"steps": [_step(1440)]}, "Step 1 goes 24 hours or more after the lead's last message, so it needs an approved template"),
-    ({"steps": [_step(720), _step(720, "ai")]}, "Step 2 goes 24 hours or more after the lead's last message, so it needs an approved template"),
+    ({"steps": [_step(1440)]}, "Step 1 goes 24 hours or more after their last message or ours (whichever came last), so it needs an approved template"),
+    ({"steps": [_step(720), _step(720, "ai")]}, "Step 2 goes 24 hours or more after their last message or ours (whichever came last), so it needs an approved template"),
     ({"steps": [_step(60, message_content="  ")]}, "Step 1 needs a message"),
     ({"steps": [_step(60, "template", template_name="draft")]}, "Step 1: pick an approved template"),
     ({"steps": [_step(60, fallback_template_name="draft")]}, "Step 1: the backup must be an approved template"),
@@ -526,5 +561,207 @@ async def test_daily_limit_counts_campaign_sends(db, sends, settings):
         db.add("campaign_followup_sends", tenant_id=T, lead_id=lead["id"], status="sent",
                day_step=False, created_at=iso(NOW - timedelta(minutes=30)))
     assert await run(db) == 0
-    assert rows(db) == []
+    assert [(r["status"], r["reason_code"]) for r in rows(db)] == [("waiting", "daily_cap")]
     sends.whatsapp.assert_not_awaited()
+
+
+# ── three clocks, forms, rounds (2026-12-02) ─────────────────────────────────────────────────────
+
+def _ours(db, lead, at, source=None):
+    db.add("messages", tenant_id=T, lead_id=lead["id"], direction="outbound", reply_source=source,
+           content="hi", created_at=iso(at))
+
+
+@pytest.mark.asyncio
+async def test_our_last_follows_up_people_who_never_replied(db, sends):
+    _fu(db, [_step(120, "template")], clock="our_last")
+    quiet = _lead(db, wrote=None, phone="919800000001", source="upload")
+    talker = _lead(db, wrote=NOW - timedelta(minutes=150), phone="919800000002", source="upload")
+    _ours(db, quiet, NOW - timedelta(hours=3))
+    _ours(db, talker, NOW - timedelta(hours=3))
+    _ours(db, quiet, NOW - timedelta(hours=4), source="reengagement")   # follow-ups never move the clock
+    assert await run(db) == 1
+    assert [r["lead_id"] for r in rows(db)] == [quiet["id"]]
+    assert rows(db)[0]["cycle_at"] == iso(NOW - timedelta(hours=3))
+
+
+@pytest.mark.asyncio
+async def test_both_counts_from_whichever_came_last(db, sends):
+    _fu(db, [_step(60)], clock="both")
+    lead = _lead(db, wrote=NOW - timedelta(minutes=90))     # "hi"
+    _ours(db, lead, NOW - timedelta(minutes=89), source="ai")  # the AI answered: not "our last message"
+    assert await run(db) == 1
+    assert rows(db)[0]["cycle_at"] == iso(NOW - timedelta(minutes=90))   # counts from her "hi"
+
+
+@pytest.mark.asyncio
+async def test_both_counts_from_our_template_when_it_came_after_her_message(db, sends):
+    _fu(db, [_step(60, "template")], clock="both")
+    lead = _lead(db, wrote=NOW - timedelta(hours=4))
+    _ours(db, lead, NOW - timedelta(hours=2))                # our template, after her last message
+    assert await run(db) == 1
+    assert rows(db)[0]["cycle_at"] == iso(NOW - timedelta(hours=2))
+    assert await run(db, NOW + timedelta(hours=3)) == 0      # one round, not two
+
+
+@pytest.mark.asyncio
+async def test_a_lead_who_writes_drops_the_our_last_round(db, sends):
+    _fu(db, [_step(60, "template"), _step(120, "template")], clock="our_last")
+    lead = _lead(db, wrote=None, source="upload")
+    _ours(db, lead, NOW - timedelta(hours=2))
+    assert await run(db) == 1
+    db.rows("leads")[0]["last_inbound_at"] = iso(NOW + timedelta(minutes=10))   # she replies
+    assert await run(db, NOW + timedelta(hours=3)) == 0
+    assert [(r["status"], r.get("reason_code")) for r in rows(db)] == [("sent", None), ("skipped", "replied")]
+
+
+@pytest.mark.asyncio
+async def test_new_message_supersedes_a_waiting_row(db, sends):
+    _fu(db, [_step(60)])
+    lead = _lead(db, wrote=NOW - timedelta(hours=2))
+    db.add("chat_handovers", lead_id=lead["id"], tenant_id=T, status="pending")
+    assert await run(db) == 0                                    # waiting / team
+    db.rows("chat_handovers")[0]["status"] = "resolved"
+    db.rows("leads")[0]["last_inbound_at"] = iso(NOW + timedelta(minutes=5))   # she writes again
+    assert await run(db, NOW + timedelta(minutes=30)) == 0       # new round, step 1 not due yet
+    assert [(r["status"], r["reason_code"]) for r in rows(db)] == [("skipped", "superseded")]
+    assert await run(db, NOW + timedelta(minutes=66)) == 1
+    assert [r["status"] for r in rows(db)] == ["skipped", "sent"]
+
+
+@pytest.mark.asyncio
+async def test_instant_form_filter(db, sends):
+    _fu(db, [_step(60)], target_sources=["instant_forms", "whatsapp"], target_form_ids=["F1"])
+    a = _lead(db, wrote=NOW - timedelta(hours=2), phone="919800000001", source="meta_form")
+    b = _lead(db, wrote=NOW - timedelta(hours=2), phone="919800000002", source="meta_form")
+    c = _lead(db, wrote=NOW - timedelta(hours=2), phone="919800000003", source="whatsapp")
+    db.add("meta_form_leads", tenant_id=T, lead_id=a["id"], form_id="F1")
+    db.add("meta_form_leads", tenant_id=T, lead_id=b["id"], form_id="F2")
+    assert await run(db) == 2
+    assert sorted(r["lead_id"] for r in rows(db)) == sorted([a["id"], c["id"]])
+
+
+@pytest.mark.asyncio
+async def test_our_last_candidates_past_the_first_1000(db, sends):
+    _fu(db, [_step(60, "template")], clock="our_last")
+    for i in range(1001):
+        lead = _lead(db, wrote=None, phone=f"91980{i:07d}", source="upload")
+        _ours(db, lead, NOW - timedelta(hours=2))
+    assert await run(db) == 1001
+
+
+@pytest.mark.asyncio
+async def test_expired_step_is_skipped_and_ends_the_round(db, sends):
+    _fu(db, [_step(60), _step(60)])
+    _lead(db, wrote=NOW - timedelta(hours=2), ai_enabled=False)
+    assert await run(db) == 0                                    # waiting / team
+    db.rows("leads")[0]["ai_enabled"] = True
+    later = NOW + timedelta(days=3)
+    assert await run(db, later) == 0
+    assert [(r["status"], r["reason_code"]) for r in rows(db)] == [("skipped", "expired")]
+    assert await run(db, later + timedelta(hours=3)) == 0 and len(rows(db)) == 1
+
+
+def test_clock_and_forms_are_validated_and_forms_list_is_tenant_scoped(client, db):
+    db.add("meta_lead_forms", tenant_id=T, form_id="f1", name="Old", status="ACTIVE", meta_created_at=iso(NOW - timedelta(days=9)))
+    db.add("meta_lead_forms", tenant_id=T, form_id="f2", name="New", status="PAUSED", meta_created_at=iso(NOW - timedelta(days=1)))
+    db.add("meta_lead_forms", tenant_id=OTHER, form_id="f9", name="Theirs", status="ACTIVE", meta_created_at=iso(NOW))
+    forms = client.get(f"{URL}/forms")
+    assert forms.status_code == 200
+    assert forms.json()["data"] == [{"form_id": "f2", "name": "New", "status": "PAUSED"},
+                                    {"form_id": "f1", "name": "Old", "status": "ACTIVE"}]
+    r = client.post(URL, json=_body(clock="our_last", target_form_ids=["f1"]))
+    assert r.status_code == 200, r.text
+    assert (r.json()["clock"], r.json()["target_form_ids"]) == ("our_last", ["f1"])
+    assert client.post(URL, json=_body()).json()["clock"] == "both"
+    r = client.post(URL, json=_body(target_form_ids=["f9"]))
+    assert r.status_code == 400 and r.json()["detail"] == "Pick one of your own forms"
+    r = client.post(URL, json=_body(target_sources=["whatsapp"], target_form_ids=["f1"]))
+    assert r.status_code == 200 and r.json()["target_form_ids"] == []
+    assert client.post(URL, json=_body(clock="broadcast")).status_code == 422
+
+
+def test_changing_the_clock_while_on_restarts_enabled_at(client, db):
+    with patch.object(svc, "utcnow", return_value=NOW):
+        fid = client.post(URL, json=_body(clock="last_reply")).json()["id"]
+    later = NOW + timedelta(days=1)
+    with patch.object(svc, "utcnow", return_value=later):
+        client.put(f"{URL}/{fid}", json=_body(clock="last_reply", name="Renamed"))
+    assert db.rows("lead_reply_followups")[0]["enabled_at"] != iso(later)
+    with patch.object(svc, "utcnow", return_value=later):
+        client.put(f"{URL}/{fid}", json=_body(clock="our_last"))
+    assert db.rows("lead_reply_followups")[0]["enabled_at"] == iso(later)
+
+
+def test_history_shows_waiting_and_skipped_with_words(client, db):
+    fu = _fu(db, [_step(60)])
+    lead = _lead(db, source="meta_form", ai_enabled=False)
+
+    def send(i, status, code=None, reason=None):
+        db.add("lead_reply_followup_sends", tenant_id=T, followup_id=fu["id"], lead_id=lead["id"], step_index=i,
+               cycle_at=iso(NOW), status=status, reason_code=code, reason=reason, what="Your text",
+               created_at=iso(NOW + timedelta(minutes=i)))
+    send(0, "waiting", "ai_off")
+    send(1, "skipped", "lost")
+    send(2, "skipped_window", reason="old")
+    send(3, "failed", reason="opted_out")
+    send(4, "sent")
+    rows = {r["step_number"]: r for r in client.get(f"{URL}/{fu['id']}/history").json()["data"]}
+    assert (rows[1]["status"], rows[1]["why"]) == ("waiting", "AI replies are off for Instant forms")
+    assert (rows[2]["status"], rows[2]["why"]) == ("skipped", "Marked Lost after this follow-up started")
+    assert rows[3]["status"] == "skipped" and "24 hours" in rows[3]["why"]
+    assert rows[4]["status"] == "not_sent" and rows[4]["why"]
+    assert (rows[5]["status"], rows[5]["why"]) == ("sent", None)
+    assert rows[1]["lead_name"] == "Asha" and rows[1]["reason"] is None
+
+
+# ── final-review fixes (2026-12-02) ──────────────────────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_our_booking_confirmation_does_not_hide_the_booking(db, sends):
+    _fu(db, [_step(60)], clock="both")
+    lead = _lead(db, wrote=NOW - timedelta(hours=3), booked_at=iso(NOW - timedelta(minutes=170)))
+    _ours(db, lead, NOW - timedelta(minutes=169))     # "you're booked" from the team, after the booking
+    assert await run(db) == 0
+    assert [(r["status"], r["reason_code"]) for r in rows(db)] == [("skipped", "bought")]
+
+
+@pytest.mark.asyncio
+async def test_ai_answers_never_restart_our_last(db, sends):
+    _fu(db, [_step(60, "template")], clock="our_last")
+    lead = _lead(db, wrote=NOW - timedelta(hours=2), source="upload")
+    _ours(db, lead, NOW - timedelta(hours=3))                           # our template
+    _ours(db, lead, NOW - timedelta(minutes=119), source="knowledge")    # the AI answered her reply
+    assert await run(db) == 0 and rows(db) == []
+
+
+@pytest.mark.asyncio
+async def test_older_follow_up_shows_taken_when_a_newer_one_has_the_lead(db, sends):
+    older = _fu(db, [_step(60)], created=NOW - timedelta(days=5), name="Older")
+    _fu(db, [_step(30)], created=NOW - timedelta(days=4), name="Newer")
+    _lead(db, wrote=NOW - timedelta(hours=2))
+    assert await run(db) == 1
+    taken = [r for r in rows(db) if r["followup_id"] == older["id"]]
+    assert [(r["status"], r["reason_code"], r["reason"]) for r in taken] == [
+        ("skipped", "taken", "Newer is following up this lead")]
+
+
+@pytest.mark.asyncio
+async def test_a_wait_nobody_resolves_is_dropped(db, sends):
+    fu = _fu(db, [_step(60)])
+    lead = _lead(db, wrote=NOW - timedelta(hours=2))
+    db.add("lead_reply_followup_sends", tenant_id=T, followup_id=fu["id"], lead_id=lead["id"], step_index=0,
+           cycle_at=iso(NOW - timedelta(days=9)), status="waiting", reason_code="team",
+           created_at=iso(NOW - timedelta(days=4)))
+    await run(db)
+    old = [r for r in rows(db) if r["cycle_at"] == iso(NOW - timedelta(days=9))]
+    assert [(r["status"], r["reason_code"]) for r in old] == [("skipped", "expired")]
+
+
+def test_switching_off_closes_waiting_rows(client, db):
+    fu = client.post("/api/v1/lead-reply-followups", json=_body()).json()
+    db.add("lead_reply_followup_sends", tenant_id=T, followup_id=fu["id"], lead_id="l1", step_index=0,
+           cycle_at=iso(NOW), status="waiting", reason_code="daily_cap", created_at=iso(NOW))
+    r = client.put(f"/api/v1/lead-reply-followups/{fu['id']}", json=_body(enabled=False))
+    assert r.status_code == 200
+    assert [(x["status"], x["reason_code"]) for x in rows(db)] == [("skipped", "changed")]

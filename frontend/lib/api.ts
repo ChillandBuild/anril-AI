@@ -1084,6 +1084,9 @@ export interface LeadReplyStep {
   fallback_template_variables: string[] | null;
 }
 
+/** What a follow-up's wait counts from: the lead's last reply, our last message, or whichever came last. */
+export type FollowUpClock = "last_reply" | "our_last" | "both";
+
 export interface LeadReplyFollowUp {
   id: string;
   name: string;
@@ -1091,6 +1094,9 @@ export interface LeadReplyFollowUp {
   target_segments: ("A" | "B" | "C" | "D")[];
   target_sources: LeadReplySourceKey[];
   target_group_id: string | null;
+  /** Instant forms to limit this follow-up to; empty = any form. */
+  target_form_ids: string[];
+  clock: FollowUpClock;
   stop_on_booked: boolean;
   stop_on_lost: boolean;
   steps: LeadReplyStep[];
@@ -1119,8 +1125,9 @@ export interface LeadReplyHistoryRow {
   source_label: string | null;
   step_number: number;
   what: string | null;
-  status: "sent" | "sent_fallback" | "failed" | "skipped_window";
+  status: "sent" | "sent_fallback" | "delivered" | "read" | "not_sent" | "failed" | "skipped_window" | "waiting" | "skipped";
   reason: string | null;
+  why: string | null;
   sent_at: string;
 }
 
@@ -1131,8 +1138,6 @@ export interface LeadReplyHistoryPage {
   per_page: number;
 }
 
-/** What a campaign follow-up's wait counts from: the broadcast send, or the lead's last reply. */
-export type CampaignClock = "broadcast" | "last_reply";
 /** What happens when the steps run out: hand the lead back, or start again. */
 export type CampaignAfterDone = "hand_back" | "restart";
 
@@ -1140,7 +1145,6 @@ export interface CampaignFollowUp extends LeadReplyFollowUp {
   broadcast_id: string;
   /** "template · 27 Nov, 10:38 AM · 34 people"; null when the broadcast can't be read. */
   broadcast_label: string | null;
-  clock: CampaignClock;
   after_done: CampaignAfterDone;
 }
 
@@ -1153,7 +1157,7 @@ export interface CampaignHistoryRow {
   lead_phone: string | null;
   step_number: number;
   what: string | null;
-  status: "sent" | "delivered" | "read" | "not_sent";
+  status: "sent" | "sent_fallback" | "delivered" | "read" | "not_sent" | "waiting" | "skipped";
   why: string | null;
   sent_at: string;
 }
@@ -3541,6 +3545,7 @@ export const api = {
       apiFetch<LeadReplyFollowUp>(`/api/v1/lead-reply-followups/${id}`, { method: "PUT", body: JSON.stringify(body) }),
     remove: (id: string) =>
       apiFetch<{ deleted: boolean }>(`/api/v1/lead-reply-followups/${id}`, { method: "DELETE" }),
+    forms: () => apiFetch<{ data: { form_id: string; name: string; status: string | null }[] }>("/api/v1/lead-reply-followups/forms"),
     history: (id: string, page: number) =>
       apiFetch<LeadReplyHistoryPage>(`/api/v1/lead-reply-followups/${id}/history?page=${page}`),
     saveSettings: (body: LeadReplySettings) =>

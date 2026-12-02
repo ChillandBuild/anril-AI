@@ -7,6 +7,8 @@ import {
   firstProblem,
   formatSentIst,
   formatSpan,
+  HISTORY_STATUS,
+  leadReplyOriginFor,
   newDraft,
   segmentSummary,
   sourceSummary,
@@ -133,6 +135,8 @@ describe("saving", () => {
       stop_on_lost: false,
       sent_count: 3,
       created_at: "2026-11-30T00:00:00Z",
+      clock: "our_last",
+      target_form_ids: ["form-1"],
       steps: [
         { delay_minutes: 120, message_type: "text", message_content: "hi", template_name: null, template_variables: null, fallback_template_name: "t", fallback_template_variables: ["name"] },
       ],
@@ -141,5 +145,43 @@ describe("saving", () => {
     expect(draft.steps[0]).toEqual({ wait: "2", unit: "hours", kind: "text", text: "hi", template: "", backup: "t" });
     expect(draft.groupId).toBe("g1");
     expect(draft.enabled).toBe(false);
+    expect(draft.clock).toBe("our_last");
+    expect(draft.formIds).toEqual(["form-1"]);
+    const body = draftToBody(draft, varsFor);
+    expect(body.clock).toBe("our_last");
+    expect(body.target_form_ids).toEqual(["form-1"]);
+  });
+
+  it("defaults a new follow-up to the both clock and no forms", () => {
+    const draft = newDraft();
+    expect(draft.clock).toBe("both");
+    expect(draft.formIds).toEqual([]);
+    expect(draftToBody(draft, varsFor)).toMatchObject({ clock: "both", target_form_ids: [] });
+  });
+});
+
+describe("clock words", () => {
+  it("words the ladder around the clock the follow-up counts from", () => {
+    expect(leadReplyOriginFor("last_reply")).toMatchObject({
+      top: "Their last reply",
+      after: "after their last reply",
+      pillAfter: "their last message",
+    });
+    expect(leadReplyOriginFor("our_last")).toMatchObject({
+      top: "Our last message",
+      after: "after our last message",
+      pillAfter: "our last message",
+    });
+    expect(leadReplyOriginFor("both")).toMatchObject({
+      top: "Their last reply or our last message, whichever came last",
+      after: "after whichever came last",
+      pillAfter: "whichever came last",
+      backupLabel: "Backup template if quiet hours push it past 24 h",
+    });
+  });
+
+  it("has Waiting and Skipped labels for history rows", () => {
+    expect(HISTORY_STATUS.waiting).toEqual({ label: "Waiting", cls: "text-amber-700" });
+    expect(HISTORY_STATUS.skipped).toEqual({ label: "Skipped", cls: "text-ink-muted" });
   });
 });

@@ -17,6 +17,7 @@ import logging
 from datetime import datetime, time, timedelta, timezone
 
 from app.config_dynamic import get_setting
+from app.services import followup_clock as fc
 from app.services import lead_sources
 from app.services.automation_guards import ai_replies_allowed, lead_blocks_automated_outbound
 from app.services.reports_common import paged
@@ -33,6 +34,7 @@ MAX_CAP = 10
 SEGMENTS = ("A", "B", "C", "D")
 MESSAGE_TYPES = ("ai", "text", "template")
 SENT_STATUSES = ("sent", "sent_fallback")
+TABLE = "lead_reply_followup_sends"
 
 QUIET_ENABLED_KEY = "lead_reply_quiet_enabled"
 QUIET_START_KEY = "lead_reply_quiet_start"
@@ -126,19 +128,16 @@ def step_label(step: dict) -> str:
     return step.get("template_name") or "Template"
 
 
-def cycle_start(lead: dict, key: str) -> datetime | None:
-    last = _ts(lead.get("last_inbound_at"))
-    if last:
-        return last
-    if key in lead_sources.FORM_SOURCE_KEYS:
+def cycle_start(lead: dict, key: str, clock: str = "last_reply", t_out: datetime | None = None) -> datetime | None:
+    """Where this lead's round starts under the follow-up's clock (followup_clock.clock_start). A lead from a
+    form source who never wrote and got nothing from us starts when the lead came in (not under our_last)."""
+    t_in = _ts(lead.get("last_inbound_at"))
+    start = fc.clock_start(clock, t_in, t_out)
+    if start:
+        return start
+    if clock != "our_last" and not t_in and not t_out and key in lead_sources.FORM_SOURCE_KEYS:
         return _ts(lead.get("created_at"))
     return None
-
-
-def _stopped(fu: dict, lead: dict) -> bool:
-    if fu.get("stop_on_booked") and (lead.get("booked_at") or lead.get("converted_at")):
-        return True
-    return bool(fu.get("stop_on_lost") and lead.get("lost_at"))
 
 
 # ── the run ──────────────────────────────────────────────────────────────────────────────────────
@@ -167,19 +166,29 @@ async def process_due(db=None) -> int:
     return sent
 
 
-def _candidates(db, tenant_id: str, segments: list[str], since: datetime) -> list[dict]:
-    """Leads whose cycle may have started since `since`: they wrote since then, or (form sources)
-    came in since then and never wrote."""
+def _candidates(db, tenant_id: str, segments: list[str], since: datetime, clock: str = "last_reply") -> list[dict]:
+    """Leads whose round may have started since `since`: they wrote since then, or (form sources) came in
+    since then and never wrote, or (our_last / both) we messaged them since then."""
     since_iso = _iso(since)
     wrote = paged(lambda: db.table("leads").select(_LEAD_COLUMNS).eq("tenant_id", tenant_id)
                   .in_("segment", segments).gte("last_inbound_at", since_iso))
     forms = paged(lambda: db.table("leads").select(_LEAD_COLUMNS).eq("tenant_id", tenant_id)
                   .in_("segment", segments).is_("last_inbound_at", "null")
                   .in_("source", _FORM_LEAD_SOURCES).gte("created_at", since_iso))
-    return wrote + forms
+    out = {str(lead["id"]): lead for lead in wrote + forms}
+    if clock in ("our_last", "both"):
+        ids = [i for i in fc.leads_messaged_since(db, tenant_id, since) if i not in out]
+        for i in range(0, len(ids), 200):
+            for lead in (db.table("leads").select(_LEAD_COLUMNS).eq("tenant_id", tenant_id)
+                         .in_("segment", segments).in_("id", ids[i:i + 200]).execute().data or []):
+                out[str(lead["id"])] = lead
+    return list(out.values())
 
 
 async def _run_tenant(db, tenant_id: str, fus: list[dict], now: datetime) -> int:
+    # A wait nobody resolved (the lead left the follow-up's filters, another follow-up took her...) is
+    # dropped after the longest a step may be held.
+    fc.close_waiting(db, TABLE, [str(f["id"]) for f in fus], "expired", now, now - SLACK - timedelta(days=1))
     settings = read_settings(tenant_id)
     if in_quiet_hours(settings, now):
         return 0
@@ -190,7 +199,9 @@ async def _run_tenant(db, tenant_id: str, fus: list[dict], now: datetime) -> int
     # during it (only a newer message starts a Lead Reply round).
     holds = campaign_holds(db, tenant_id, now)
 
-    claimed: set[str] = set()   # a lead belongs to the newest follow-up that fits it
+    claimed: dict[str, str] = {}   # lead id -> the newest follow-up that fits her (its name)
+    lost: list[tuple[dict, dict, datetime, str]] = []   # (fu, lead, round start, who has her)
+    replied: list[tuple[dict, dict, datetime]] = []   # our_last rounds the lead dropped by writing
     work: list[tuple[dict, list[tuple[dict, datetime, str]]]] = []
     group_cache: dict = {}
     for fu in fus:  # newest first
@@ -201,9 +212,13 @@ async def _run_tenant(db, tenant_id: str, fus: list[dict], now: datetime) -> int
             continue
         # Each step can be held up to about a day (daily limit, quiet hours), so allow a day per step.
         since = max(enabled_at, now - timedelta(minutes=offsets(steps)[-1]) - SLACK - timedelta(days=len(steps)))
-        leads = _candidates(db, tenant_id, segments, since)
+        clock = fu.get("clock") or "last_reply"
+        leads = _candidates(db, tenant_id, segments, since, clock)
         if not leads:
             continue
+        ids = [str(lead["id"]) for lead in leads]
+        t_outs = fc.our_last_message_at(db, tenant_id, ids, since) if clock != "last_reply" else {}
+        forms = fc.lead_form_ids(db, tenant_id, ids) if fu.get("target_form_ids") else {}
         members = None
         if fu.get("target_group_id"):
             members = _group_member_ids(db, tenant_id, fu["target_group_id"], group_cache)
@@ -214,42 +229,119 @@ async def _run_tenant(db, tenant_id: str, fus: list[dict], now: datetime) -> int
         mine = []
         for lead in leads:
             lid = str(lead["id"])
-            if lid in claimed:
-                continue
             key = lead_sources.source_key(lead, platforms)
             if wanted and key not in wanted:
                 continue
             if members is not None and lid not in members:
                 continue
-            cycle = cycle_start(lead, key)
+            if not fc.form_matches(fu, key, forms.get(lid, set())):
+                continue
+            cycle = cycle_start(lead, key, clock, t_outs.get(lid))
+            if clock == "our_last" and cycle is None and t_outs.get(lid):
+                replied.append((fu, lead, t_outs[lid]))   # wrote after our last message
             if not cycle or cycle < enabled_at:
                 continue
             if lid in holds and (holds[lid] is None or cycle <= holds[lid]):
+                if holds[lid] is None:
+                    lost.append((fu, lead, cycle, "A campaign follow-up"))
                 continue
-            claimed.add(lid)
+            if lid in claimed:
+                lost.append((fu, lead, cycle, claimed[lid]))
+                continue
+            claimed[lid] = fu.get("name") or "Another follow-up"
             mine.append((lead, cycle, key))
         if mine:
             work.append((fu, mine))
+
+    for fu, lead, t_out in replied:
+        _drop_replied(db, fu, lead, t_out, now)
+    _mark_taken(db, tenant_id, lost, now)
 
     sent = 0
     for fu, mine in work:
         steps = fu["steps"]
         offs = offsets(steps)
+        _supersede(db, TABLE, fu["id"], {str(lead["id"]): cycle for lead, cycle, _ in mine}, now)
         handled = _handled_this_cycle(db, fu["id"], mine)
         for lead, cycle, key in mine:
-            done = handled.get(str(lead["id"]), [])
-            k = (max(r["step_index"] for r in done) + 1) if done else 0
-            if k >= len(steps):
+            k, due = next_step(steps, cycle, handled.get(str(lead["id"]), []))
+            if k is None or now < due:
                 continue
-            prev = cycle if k == 0 else (_ts(max(done, key=lambda r: r["step_index"]).get("created_at")) or cycle)
-            if now < prev + timedelta(minutes=int(steps[k].get("delay_minutes") or 0)):
+            if now > due + SLACK:   # held over 2 days: dropped, and so is the rest of the round
+                _log(db, {**_row_key(tenant_id, fu["id"], lead["id"], cycle, k), "status": "skipped",
+                          "reason_code": "expired", "reason": fc.reason_words("expired"),
+                          "what": step_label(steps[k]), "day_step": offs[k] >= WINDOW_MINUTES,
+                          "created_at": _iso(now)})
                 continue
             if await _send_step(db, tenant_id, fu, k, offs[k], lead, cycle, key, settings, now):
                 sent += 1
     return sent
 
 
-def _handled_this_cycle(db, followup_id: str, mine: list) -> dict[str, list[dict]]:
+def next_step(steps: list[dict], cycle: datetime, rows: list[dict]) -> tuple[int | None, datetime | None]:
+    """(index of the next step, when it is due) for one round, from its History rows. Waiting rows don't
+    count as handled; a step skipped for a reason in ROUND_ENDERS ends the round."""
+    done = [r for r in rows if r.get("status") != "waiting"]
+    if any(r.get("reason_code") in fc.ROUND_ENDERS for r in done):
+        return None, None
+    k = (max(int(r["step_index"]) for r in done) + 1) if done else 0
+    if k >= len(steps):
+        return None, None
+    prev = cycle if k == 0 else (_ts(max(done, key=lambda r: int(r["step_index"])).get("created_at")) or cycle)
+    return k, prev + timedelta(minutes=int(steps[k].get("delay_minutes") or 0))
+
+
+def _mark_taken(db, tenant_id: str, lost: list[tuple[dict, dict, datetime, str]], now: datetime,
+                table: str = TABLE) -> None:
+    """A due step of a lead that another follow-up has: Skipped / taken, once (it ends that round)."""
+    by_fu: dict[str, tuple[dict, list]] = {}
+    for fu, lead, cycle, name in lost:
+        by_fu.setdefault(str(fu["id"]), (fu, []))[1].append((lead, cycle, name))
+    for fu, items in by_fu.values():
+        handled = _handled_this_cycle(db, fu["id"], [(lead, cycle, None) for lead, cycle, _ in items], table)
+        for lead, cycle, name in items:
+            k, due = next_step(fu["steps"], cycle, handled.get(str(lead["id"]), []))
+            if k is None or now < due:
+                continue
+            _log(db, {**_row_key(tenant_id, fu["id"], lead["id"], cycle, k), "status": "skipped",
+                      "reason_code": "taken", "reason": fc.reason_words("taken", name=name),
+                      "what": step_label(fu["steps"][k]),
+                      "day_step": offsets(fu["steps"])[k] >= WINDOW_MINUTES, "created_at": _iso(now)}, table)
+
+
+def _row_key(tenant_id: str, followup_id, lead_id, cycle: datetime, k: int) -> dict:
+    return {"tenant_id": tenant_id, "followup_id": followup_id, "lead_id": str(lead_id),
+            "cycle_at": _iso(cycle), "step_index": k}
+
+
+def _supersede(db, table: str, followup_id, current: dict[str, datetime], now: datetime) -> None:
+    """A Waiting row from an older round of these leads: a newer message started the follow-up over."""
+    ids = list(current)
+    for i in range(0, len(ids), 200):
+        for r in (db.table(table).select("id, lead_id, cycle_at").eq("followup_id", followup_id)
+                  .eq("status", "waiting").in_("lead_id", ids[i:i + 200]).execute().data or []):
+            if _ts(r.get("cycle_at")) != current.get(str(r["lead_id"])):
+                patch = {"status": "skipped", "reason_code": "superseded",
+                         "reason": fc.reason_words("superseded"), "updated_at": _iso(now)}
+                db.table(table).update(patch).eq("id", r["id"]).execute()
+
+
+def _drop_replied(db, fu: dict, lead: dict, t_out: datetime, now: datetime, table: str = TABLE) -> None:
+    """An our_last round the lead left by writing: its next step shows Skipped, once."""
+    rows = [r for r in (db.table(table).select("step_index, cycle_at, status, reason_code, created_at")
+                        .eq("followup_id", fu["id"]).eq("lead_id", str(lead["id"])).execute().data or [])
+            if _ts(r.get("cycle_at")) == t_out]
+    if not rows or any(r.get("reason_code") == "replied" for r in rows):
+        return
+    k, _ = next_step(fu.get("steps") or [], t_out, rows)
+    if k is None:
+        return
+    _log(db, {**_row_key(str(fu["tenant_id"]), fu["id"], lead["id"], t_out, k), "status": "skipped",
+              "reason_code": "replied", "reason": fc.reason_words("replied"),
+              "what": step_label(fu["steps"][k]), "day_step": False, "created_at": _iso(now)}, table)
+
+
+def _handled_this_cycle(db, followup_id: str, mine: list, table: str = TABLE) -> dict[str, list[dict]]:
     """lead id -> this follow-up's rows for the lead's current cycle."""
     cycles = {str(lead["id"]): cycle for lead, cycle, _ in mine}
     earliest = min(cycles.values())
@@ -257,8 +349,8 @@ def _handled_this_cycle(db, followup_id: str, mine: list) -> dict[str, list[dict
     ids = list(cycles)
     for i in range(0, len(ids), 200):
         batch = ids[i:i + 200]
-        rows = paged(lambda: db.table("lead_reply_followup_sends")
-                     .select("lead_id, step_index, cycle_at, created_at")
+        rows = paged(lambda: db.table(table)
+                     .select("lead_id, step_index, cycle_at, created_at, status, reason_code")
                      .eq("followup_id", followup_id).in_("lead_id", batch).gte("cycle_at", _iso(earliest)))
         for r in rows:
             lid = str(r["lead_id"])
@@ -282,16 +374,18 @@ def sent_today(db, tenant_id: str, lead_id: str, now: datetime) -> list[dict]:
     return out
 
 
-def _team_has_it(db, lead: dict) -> bool:
-    """The team has taken over the chat, or a booking / payment is in progress."""
+def _team_has_it(db, lead: dict) -> str | None:
+    """"team" when the team has taken over the chat, "intake" while a booking / payment is in progress."""
     if lead.get("ai_enabled") is False or lead.get("needs_human_attention"):
-        return True
+        return "team"
     lid = str(lead["id"])
     if (db.table("chat_handovers").select("id").eq("lead_id", lid).eq("status", "pending")
             .limit(1).execute().data):
-        return True
-    return bool(db.table("intake_sessions").select("id").eq("lead_id", lid)
-                .in_("status", list(_ACTIVE_INTAKE)).limit(1).execute().data)
+        return "team"
+    if (db.table("intake_sessions").select("id").eq("lead_id", lid)
+            .in_("status", list(_ACTIVE_INTAKE)).limit(1).execute().data):
+        return "intake"
+    return None
 
 
 # Steps that went out but whose History row could not be written: never sent twice by this process.
@@ -302,10 +396,10 @@ def _already_logged(db, followup_id: str, lead_id: str, cycle: datetime, step_in
                     table: str = "lead_reply_followup_sends") -> bool:
     if (table, str(followup_id), str(lead_id), _iso(cycle), step_index) in _UNLOGGED:
         return True
-    rows = (db.table(table).select("cycle_at").eq("followup_id", followup_id)
+    rows = (db.table(table).select("cycle_at, status").eq("followup_id", followup_id)
             .eq("lead_id", lead_id).eq("step_index", step_index).gte("cycle_at", _iso(cycle))
             .execute().data or [])
-    return any(_ts(r.get("cycle_at")) == cycle for r in rows)
+    return any(_ts(r.get("cycle_at")) == cycle and r.get("status") != "waiting" for r in rows)
 
 
 def _window_open(lead: dict, now: datetime) -> bool:
@@ -315,39 +409,59 @@ def _window_open(lead: dict, now: datetime) -> bool:
     return bool(last) and now - last <= timedelta(minutes=WINDOW_MINUTES)
 
 
-def must_wait(db, tenant_id: str, fu: dict, lead: dict, key: str, day_step: bool,
-              settings: dict, now: datetime) -> bool:
-    """True when this lead must not get a follow-up right now (nothing is logged)."""
-    lead_id = str(lead["id"])
-    if lead_blocks_automated_outbound(lead):
-        return True
+def wait_reason(db, tenant_id: str, lead: dict, key: str, day_step: bool,
+                settings: dict, now: datetime) -> str | None:
+    """Why this lead's due step has to wait right now (a reason_code), or None. Tried again next run."""
+    block = lead_blocks_automated_outbound(lead)
+    if block:
+        return fc.BLOCK_CODES.get(block, "blocked")
     if not ai_replies_allowed(tenant_id, "whatsapp", lead.get("source"), key == "meta_ads"):
-        return True
-    if _stopped(fu, lead) or (day_step and lead.get("converted_at")):
-        return True
-    if _team_has_it(db, lead):
-        return True
-    today = sent_today(db, tenant_id, lead_id, now)
-    return len(today) >= settings["daily_cap"] or (day_step and any(r.get("day_step") for r in today))
+        return "ai_off"
+    team = _team_has_it(db, lead)
+    if team:
+        return team
+    today = sent_today(db, tenant_id, str(lead["id"]), now)
+    if len(today) >= settings["daily_cap"]:
+        return "daily_cap"
+    if day_step and any(r.get("day_step") for r in today):
+        return "day_step"
+    return None
 
 
 async def _send_step(db, tenant_id: str, fu: dict, k: int, offset_minutes: int, lead: dict,
-                     cycle: datetime, key: str, settings: dict, now: datetime) -> bool:
-    """Gates, then one step to one lead. True when a message went out."""
+                     cycle: datetime, key: str, settings: dict, now: datetime, table: str = TABLE,
+                     stop_from: datetime | None = None) -> bool:
+    """One due step to one lead: stopped (Skipped row), held (Waiting row) or sent. True when it went.
+    Shared with campaign_followups (table="campaign_followup_sends", stop_from = when the broadcast reached
+    her). A purchase / Lost counts from `stop_from`, else from the earlier of the round start and her last
+    message, so our own "you're booked" message after a booking never makes it look old."""
     lead_id = str(lead["id"])
+    if (table, str(fu["id"]), lead_id, _iso(cycle), k) in _UNLOGGED:
+        return False   # went out earlier in this process; its History row could not be written
     day_step = offset_minutes >= WINDOW_MINUTES
-    if must_wait(db, tenant_id, fu, lead, key, day_step, settings, now):
-        return False
-    if _already_logged(db, fu["id"], lead_id, cycle, k):
-        return False
-
     step = fu["steps"][k]
-    row = {"tenant_id": tenant_id, "followup_id": fu["id"], "lead_id": lead_id, "step_index": k,
-           "cycle_at": _iso(cycle), "day_step": day_step}
-    status, reason, what, _ = await _deliver(db, tenant_id, lead, step, _window_open(lead, now))
-    if status is None:
-        return False  # nothing could go right now (no number free, template under review): no row
-    _log(db, {**row, "status": status, "reason": reason, "what": what, "created_at": _iso(now)})
+    key_row = _row_key(tenant_id, fu["id"], lead_id, cycle, k)
+    base = {"day_step": day_step, "what": step_label(step)}
+    t_in = _ts(lead.get("last_inbound_at"))
+    stop = fc.stop_reason(fu, lead, stop_from or (min(cycle, t_in) if t_in else cycle), day_step)
+    if stop:
+        _log(db, {**key_row, **base, "status": "skipped", "reason_code": stop,
+                  "reason": fc.reason_words(stop), "created_at": _iso(now)}, table)
+        return False
+    code = wait_reason(db, tenant_id, lead, key, day_step, settings, now)
+    if code:
+        fc.record_wait(db, table, key_row, code, now, base)
+        return False
+    if _already_logged(db, fu["id"], lead_id, cycle, k, table=table):
+        return False
+    status, reason, what, sid = await _deliver(db, tenant_id, lead, step, _window_open(lead, now))
+    if status is None:   # no number free / template under review: wait, tried again later
+        fc.record_wait(db, table, key_row, reason or "no_sender", now, base)
+        return False
+    row = {**key_row, **base, "status": status, "reason": reason, "what": what, "created_at": _iso(now)}
+    if table != TABLE:
+        row["meta_message_id"] = sid
+    _log(db, row, table)
     return status in SENT_STATUSES
 
 
@@ -363,8 +477,8 @@ async def _deliver(db, tenant_id: str, lead: dict, step: dict, window_open: bool
         try:
             sid = await reng.send_followup_template(db, tenant_id, lead, template_name=name,
                                                     template_variables=variables)
-        except reng.NoSenderAvailable:
-            return None, None, None, None
+        except reng.NoSenderAvailable as e:
+            return None, getattr(e, "reason", "no_sender"), None, None
         except Exception as e:  # noqa: BLE001
             logger.error("Lead Reply follow-up template %s failed for lead %s: %s", name, lead.get("id"), e)
             return "failed", reng._failure_reason(e)[:300], name, None
@@ -403,16 +517,19 @@ async def _deliver(db, tenant_id: str, lead: dict, step: dict, window_open: bool
     return "sent", None, step_label(step), sid
 
 
-def _log(db, row: dict, table: str = "lead_reply_followup_sends") -> None:
-    """Write the History row. It is what stops a step going twice, so try twice, and if it still
-    fails remember the step in this process (a duplicate key means another run already wrote it)."""
+_KEY = ("tenant_id", "followup_id", "lead_id", "cycle_at", "step_index")
+
+
+def _log(db, row: dict, table: str = TABLE) -> None:
+    """Write a step's final History row (a Waiting row becomes it in place). It is what stops a step going
+    twice, so try twice, and if it still fails remember the step in this process."""
+    key = {k: row[k] for k in _KEY}
+    rest = {k: v for k, v in row.items() if k not in _KEY}
     for attempt in range(2):
         try:
-            db.table(table).insert(row).execute()
+            fc.resolve_row(db, table, key, rest)
             return
         except Exception as e:  # noqa: BLE001
-            if "23505" in str(e) or "duplicate" in str(e).lower():
-                return
             if attempt:
                 logger.error("lead_reply_followups: history row not written (%s)", e)
     _UNLOGGED.add((table, str(row["followup_id"]), str(row["lead_id"]), row["cycle_at"], int(row["step_index"])))
