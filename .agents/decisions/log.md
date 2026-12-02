@@ -2480,6 +2480,11 @@ Moved by the second-brain audit so the active backlog lists only open work. Text
 - ~~Recurring wrong fact "புதன் ஆட்சி in ரிஷபம்"~~ — covered by code since 23 Nov: the chart guard checks ஆட்சி/உச்சம்/நீசம் claims and redoes the reply (rule slot 39/40 still free).
 - ~~services/bill_files.py does not yet print logo, signature, UPI, bank, terms or "Bill of supply"~~ done in 1e4227b6 (bill_brand.py); UPI still prints as text, no QR.
 
+
+## 2026-11-25 — Anril Agents Level 3 memory (links between people/events) built, measured, removed the same day
+- **What / why removed**: Level 3 added relationship links (table `companion_memory_links`, built as migration 350; that number was later reused by `350_message_template_text.sql`). The memory eval scored Level 2 30/30 and Level 3 30/30 on the same people: the links changed no answer while roughly doubling the note-writer's AI calls. Prem: "no need of level 3 remove it". Code removed; Prem dropped the live `companion_memory_links` table himself on 2026-11-25 (verified gone that day). No backup patch survives (checked 2026-12-03).
+- **Don't re-propose** Level 3 or graph memory unless real users' memory cards overflow (trace field `facts_left_out` regularly above zero). Improve Level 2 instead. Same pattern as the 2026-11-28 Graphify removal.
+
 ## 2026-11-26 — Said stop keeps the history; Opted-Out list; Inbox newest-first; template words in chat
 
 - **Stop reply after a broadcast** (`webhook._record_per_broadcast_opt_out`): the recipient row keeps `send_status='sent'` and only gets `opted_out_at` + `fail_reason='opted_out'`. `_classify_broadcast_outcomes` (upload.py) counts them under said stop AND still in sent/delivered/opened. User's rule: saying stop must not change what was delivered; no more messages go out; later replies still arrive; earlier chats stay; the next upload flags the number with a send-anyway option.
