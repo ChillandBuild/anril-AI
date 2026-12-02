@@ -3,7 +3,8 @@
 Design: docs/superpowers/specs/2026-12-01-campaign-followups-design.md (migration 358).
 
 Who: the people the broadcast went to (broadcast_recipients, send_status 'sent'), then the follow-up's lead
-types, sources, Instant forms, group and Booked/Lost skips (a purchase / Lost only counts after the broadcast
+types, group and Booked/Lost skips (no lead-source or form filter: the broadcast already picks the people;
+a purchase / Lost only counts after the broadcast
 reached her). A lead in several campaign follow-ups belongs to the one whose broadcast reached her last (the
 newest follow-up breaks a tie); the others get a Skipped / taken row that ends their round.
 
@@ -223,17 +224,11 @@ def _survey(db, tenant_id: str, fus: list[dict], now: datetime):
             continue
         ids = list(leads)
         platforms = lead_sources.ad_platforms(db, [l.get("ad_campaign_id") for l in leads.values()])
-        wanted = set(fu.get("target_sources") or [])
         t_outs = (fc.our_last_message_at(db, tenant_id, ids, min(recipients[i] for i in ids))
                   if clock != "last_reply" else {})
-        forms = fc.lead_form_ids(db, tenant_id, ids) if fu.get("target_form_ids") else {}
         history = _history(db, str(fu["id"]), ids)
         for lid, lead in leads.items():
-            key = lead_sources.source_key(lead, platforms)
-            if wanted and key not in wanted:
-                continue
-            if not fc.form_matches(fu, key, forms.get(lid, set())):
-                continue
+            key = lead_sources.source_key(lead, platforms)   # for the AI-replies-off check, not a filter
             t_in = lr._ts(lead.get("last_inbound_at"))
             rnd = plan_round(fu, recipients[lid], t_in, history.get(lid, []), now, t_outs.get(lid))
             if rnd is None:

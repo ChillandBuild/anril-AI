@@ -1394,7 +1394,7 @@ Design: `docs/superpowers/specs/2026-12-02-followup-clock-forms-reasons-design.m
 - **Campaign: the follow-up of the broadcast that reached the lead LAST wins**, newest follow-up only breaks ties. Under `our_last` a newer follow-up on an older broadcast would otherwise steal leads from the current campaign.
 - **History rows for waits and skips**: `waiting` (retried; never "handled", never counted in the daily limit / day-step rule / Sent page) and `skipped` (handled) with `reason_code`. One row per (follow-up, lead, round, step): `record_wait` updates the waiting row in place only when the reason changes; `resolve_row` turns it into the final row and moves `created_at` (step N+1 waits from step N's row). Skipped reasons in `ROUND_ENDERS` (expired, bought, lost, taken, replied) end the round. A waiting row from an older round becomes `skipped/superseded`.
 - **"Bought"/"Lost" only count if they happened after the round started** (`stop_reason`), including the old "24 h+ steps never go to buyers" rule. A buyer from before the broadcast is followed up.
-- **Instant forms**: `target_form_ids` filters only leads whose source key is `instant_forms`, matched through `meta_form_leads.form_id`; empty = every form.
+- **Instant forms**: `target_form_ids` filters only leads whose source key is `instant_forms`, matched through `meta_form_leads.form_id`; empty = every form. Lead Reply only: campaign follow-ups have no lead-source or form filter (removed 2026-12-03, the broadcast already picks the people; migration 363 drops the columns after the deploy).
 
 ## Bulk Calls: recorded-message calls through TeleCMI Piopiy (2026-11-30, migration 357)
 Why and measurements: `decisions/log.md` § "Bulk Calls, Mode A". Traps the code cannot show:

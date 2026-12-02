@@ -39,15 +39,19 @@ export function newCampaignDraft(seed: Partial<CampaignDraft> = {}): CampaignDra
 
 export function campaignDraftFrom(fu: CampaignFollowUp): CampaignDraft {
   return {
-    ...draftFromFollowUp(fu),
+    ...draftFromFollowUp({ ...fu, target_sources: [], target_form_ids: [] }),
     broadcastId: fu.broadcast_id,
     afterDone: fu.after_done,
   };
 }
 
 export function campaignDraftToBody(draft: CampaignDraft, varsFor: (templateName: string) => string[]): CampaignFollowUpBody {
+  // Campaign follow-ups have no source or form filter, so those two fields are never sent.
+  const { target_sources: noSources, target_form_ids: noForms, ...shared } = draftToBody(draft, varsFor);
+  void noSources;
+  void noForms;
   return {
-    ...draftToBody(draft, varsFor),
+    ...shared,
     broadcast_id: draft.broadcastId,
     after_done: draft.afterDone,
   };

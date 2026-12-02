@@ -14,7 +14,6 @@ const fu: CampaignFollowUp = {
   name: "Diwali nudge",
   enabled: true,
   target_segments: ["A", "B"],
-  target_sources: ["whatsapp"],
   target_group_id: "grp-9",
   stop_on_booked: false,
   stop_on_lost: true,
@@ -34,7 +33,6 @@ const fu: CampaignFollowUp = {
   broadcast_id: "bc-1",
   broadcast_label: "Diwali offer",
   clock: "our_last",
-  target_form_ids: ["form-7"],
   after_done: "restart",
 };
 
@@ -45,7 +43,8 @@ describe("campaign draft", () => {
     const draft = campaignDraftFrom(fu);
     expect(draft.broadcastId).toBe("bc-1");
     expect(draft.clock).toBe("our_last");
-    expect(draft.formIds).toEqual(["form-7"]);
+    expect(draft.sources).toEqual([]);   // campaign follow-ups have no source or form filter
+    expect(draft.formIds).toEqual([]);
     expect(draft.afterDone).toBe("restart");
 
     const body = campaignDraftToBody(draft, noVars);
@@ -53,9 +52,7 @@ describe("campaign draft", () => {
       name: "Diwali nudge",
       enabled: true,
       target_segments: ["A", "B"],
-      target_sources: ["whatsapp"],
       target_group_id: "grp-9",
-      target_form_ids: ["form-7"],
       stop_on_booked: false,
       stop_on_lost: true,
       steps: fu.steps,

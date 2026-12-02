@@ -1141,7 +1141,8 @@ export interface LeadReplyHistoryPage {
 /** What happens when the steps run out: hand the lead back, or start again. */
 export type CampaignAfterDone = "hand_back" | "restart";
 
-export interface CampaignFollowUp extends LeadReplyFollowUp {
+/** A campaign follow-up has no lead-source or form filter: the broadcast already picks the people. */
+export interface CampaignFollowUp extends Omit<LeadReplyFollowUp, "target_sources" | "target_form_ids"> {
   broadcast_id: string;
   /** "template · 27 Nov, 10:38 AM · 34 people"; null when the broadcast can't be read. */
   broadcast_label: string | null;

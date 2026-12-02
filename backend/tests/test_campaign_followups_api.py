@@ -190,19 +190,17 @@ def test_another_businesss_follow_up_is_not_found(client, db):
     assert client.get(f"{URL}/{theirs['id']}/history").status_code == 404
 
 
-def test_clock_takes_three_values_and_forms_are_validated(client, db):
+def test_clock_takes_three_values_and_sources_and_forms_are_ignored(client, db):
     b = _broadcast(db)
     db.add("meta_lead_forms", tenant_id=T, form_id="f1", name="Diwali form", status="ACTIVE")
-    db.add("meta_lead_forms", tenant_id=OTHER, form_id="f9", name="Theirs", status="ACTIVE")
     assert client.post(URL, json=_body(b["id"], clock="broadcast")).status_code == 422
     r = client.post(URL, json=_body(b["id"], clock="both", target_sources=["instant_forms"], target_form_ids=["f1"]))
     assert r.status_code == 200, r.text
-    assert (r.json()["clock"], r.json()["target_form_ids"]) == ("both", ["f1"])
-    r = client.post(URL, json=_body(b["id"], target_sources=["instant_forms"], target_form_ids=["f9"]))
-    assert r.status_code == 400 and r.json()["detail"] == "Pick one of your own forms"
-    r = client.post(URL, json=_body(b["id"], target_sources=["whatsapp"], target_form_ids=["f1"]))
-    assert r.status_code == 200 and r.json()["target_form_ids"] == []
-
+    body = r.json()
+    assert body["clock"] == "both"
+    assert "target_sources" not in body and "target_form_ids" not in body   # the broadcast picks the people
+    saved = db.rows("campaign_followups")[-1]
+    assert not saved.get("target_sources") and not saved.get("target_form_ids")
 
 def test_history_shows_waiting_and_skipped_with_words(client, db):
     fu = _fu(db, _broadcast(db)["id"])

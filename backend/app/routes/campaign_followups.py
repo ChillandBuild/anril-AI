@@ -85,8 +85,12 @@ def _check_broadcast(db, tenant_id: str, broadcast_id: str) -> str:
 def _clean(db, tenant_id: str, body: CampaignIn) -> dict:
     """Same checks as a Lead Reply follow-up (and the same plain-words 400s), plus the broadcast and clock."""
     bid = _check_broadcast(db, tenant_id, body.broadcast_id)
-    return {**lead_reply._clean(db, tenant_id, body, origin=_ORIGIN[body.clock]),
-            "broadcast_id": bid, "clock": body.clock, "after_done": body.after_done}
+    # No lead-source or form filter for a campaign: the broadcast already picks the people (2026-12-03).
+    body = body.model_copy(update={"target_sources": [], "target_form_ids": []})
+    row = lead_reply._clean(db, tenant_id, body, origin=_ORIGIN[body.clock])
+    row.pop("target_sources", None)
+    row.pop("target_form_ids", None)
+    return {**row, "broadcast_id": bid, "clock": body.clock, "after_done": body.after_done}
 
 
 def _sent_count(db, followup_id: str) -> int:
@@ -96,13 +100,12 @@ def _sent_count(db, followup_id: str) -> int:
 
 
 def _out(db, row: dict, broadcast: dict | None = None) -> dict:
-    keys = ("id", "name", "enabled", "target_segments", "target_sources", "target_group_id",
-            "target_form_ids", "stop_on_booked", "stop_on_lost", "steps", "created_at", "broadcast_id", "clock",
-            "after_done")
+    keys = ("id", "name", "enabled", "target_segments", "target_group_id", "stop_on_booked", "stop_on_lost",
+            "steps", "created_at", "broadcast_id", "clock", "after_done")
     if broadcast is None:
         broadcast = _broadcasts(db, row["tenant_id"], [str(row["broadcast_id"])]).get(str(row["broadcast_id"])) \
             if row.get("tenant_id") and row.get("broadcast_id") else None
-    return {**{k: row.get(k) for k in keys}, "target_form_ids": row.get("target_form_ids") or [],
+    return {**{k: row.get(k) for k in keys},
             "broadcast_label": _label(broadcast) if broadcast else None,
             "sent_count": _sent_count(db, row["id"])}
 

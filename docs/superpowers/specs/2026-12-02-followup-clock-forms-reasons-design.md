@@ -149,6 +149,12 @@ New statuses `waiting` and `skipped`, plus a `reason_code`; History shows `expla
    (literally our last message). With "Start over each time" that starts a new round; with "One round" it
    doesn't. Usually the newer broadcast's own follow-up (newest wins) claims the lead anyway.
 
+## Change on 2026-12-03
+
+Campaign follow-ups no longer have Lead sources or the Instant-forms list (Keerthi): the broadcast already
+picks the people. Lead Reply follow-ups keep both. Migration 363 drops the two campaign columns after the
+deploy.
+
 ## Left to the builder
 
 Exact batching of the T_out reads (bounded by each follow-up's horizon/`since` window), the reason-code →

@@ -106,11 +106,14 @@ export function ReadWho({
   groupName,
   extraRows,
   forms = [],
+  showSources = true,
 }: {
   draft: FollowUpDraft;
   groupName: string | null;
   extraRows?: { label: string; value: string }[];
   forms?: FormOption[];
+  /** Campaign follow-ups have no Lead sources: the broadcast already picks the people. */
+  showSources?: boolean;
 }) {
   return (
     <div className="flex flex-col gap-2.5 text-[13px]">
@@ -120,8 +123,8 @@ export function ReadWho({
       ))}
       {!extraRows && <Row label="Clock starts" value={CLOCK_LABEL[draft.clock]} />}
       <Row label="Lead type" value={segmentSummary(draft.segments)} />
-      <Row label="Sources" value={sourceSummary(draft.sources)} />
-      {draft.sources.includes("instant_forms") && <Row label="Forms" value={formsSummary(draft, forms)} />}
+      {showSources && <Row label="Sources" value={sourceSummary(draft.sources)} />}
+      {showSources && draft.sources.includes("instant_forms") && <Row label="Forms" value={formsSummary(draft, forms)} />}
       <Row label="Group" value={draft.groupId ? groupName ?? "A group" : "Any"} />
       <Row label="Skips" value={stopSummary(draft.stopBooked, draft.stopLost)} />
     </div>
@@ -248,6 +251,7 @@ export function EditWho({
   onSave,
   extra,
   forms = [],
+  showSources = true,
 }: {
   draft: FollowUpDraft;
   groups: CustomerGroup[];
@@ -257,6 +261,8 @@ export function EditWho({
   onSave: () => void;
   extra?: ReactNode;
   forms?: FormOption[];
+  /** Campaign follow-ups have no Lead sources: the broadcast already picks the people. */
+  showSources?: boolean;
 }) {
   const segRows: PickRow[] = SEGMENTS.map((s) => ({
     key: s.key,
@@ -327,7 +333,7 @@ export function EditWho({
       {extra}
 
       <MultiPick title="Lead type" summary={segmentSummary(draft.segments)} rows={segRows} />
-      <MultiPick title="Lead sources" summary={sourceSummary(draft.sources)} rows={srcRows} />
+      {showSources && <MultiPick title="Lead sources" summary={sourceSummary(draft.sources)} rows={srcRows} />}
 
       <label className="flex flex-col gap-1">
         <span className={LABEL}>Only people in group</span>

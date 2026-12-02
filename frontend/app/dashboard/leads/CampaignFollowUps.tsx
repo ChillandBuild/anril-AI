@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, type CampaignBroadcastOption, type CampaignFollowUp, type CustomerGroup, type LeadReplySettings, type WabaTemplate } from "@/lib/api";
-import type { FormOption } from "./LeadReplyWho";
 import FollowUpSettingsStrip from "./FollowUpSettingsStrip";
 import CampaignCard from "./CampaignCard";
 import { newCampaignDraft, type CampaignDraft } from "./campaignLogic";
@@ -26,7 +25,6 @@ export default function CampaignFollowUps({
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [groups, setGroups] = useState<CustomerGroup[]>([]);
-  const [forms, setForms] = useState<FormOption[]>([]);
   const [broadcasts, setBroadcasts] = useState<CampaignBroadcastOption[]>([]);
   const [saved, setSaved] = useState<LeadReplySettings | null>(null);
   const [settings, setSettings] = useState<LeadReplySettings | null>(null);
@@ -51,10 +49,6 @@ export default function CampaignFollowUps({
     api.campaignFollowUps
       .broadcasts()
       .then((res) => setBroadcasts(res.data))
-      .catch(() => {});
-    api.leadReplyFollowUps
-      .forms()
-      .then((res) => setForms(res.data))
       .catch(() => {});
   }, []);
 
@@ -122,7 +116,6 @@ export default function CampaignFollowUps({
             seed={r.seed}
             templates={approved}
             groups={groups}
-            forms={forms}
             broadcasts={broadcasts}
             canManage={canManage}
             onSaved={(fu) => onSaved(r.key, fu)}

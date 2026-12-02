@@ -416,6 +416,7 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **360** | Bulk Calls live connect: `voice_campaigns.on_interested`, seven `connect_*` columns on `voice_campaign_calls`, unique index `voice_campaign_calls_connect_live` (one live call per telecaller), function `voice_campaign_connect_counts`. Applied live 2026-12-01 as `360_voice_campaign_live_connect`, before the backend push. |
 | **361** | Bulk Calls library, schedule, live events, more keys: table `voice_recordings` (soft delete), one-row table `voice_dispatch_health`, `voice_campaigns.recording_id / scheduled_for / key_actions`, status check gains `scheduled` (+ `voice_campaigns_scheduled_has_time`), `voice_campaign_calls.live_status / ringing_at / live_ended_at / contact_values`, functions `voice_campaign_month_usage` and `voice_campaign_costs`. Applied live 2026-12-01 as `361_bulk_calls_library_schedule_live` (version 20261201151949), before the backend push. |
 | **362** | follow-up clocks + forms + reasons: `clock`/`target_form_ids` on both follow-up tables, `waiting`/`skipped` statuses + `reason_code`/`updated_at` on both sends tables; old campaign follow-ups → `our_last` and off; live Lead Reply → `last_reply` (Keerthi); applied live 2026-12-02 |
+| **363** | drop `campaign_followups.target_sources` / `target_form_ids` (campaign follow-ups have no source or form filter, Keerthi 2026-12-03); APPLY ONLY AFTER the 2026-12-03 backend is live |
 
 ---
 
@@ -2627,3 +2628,6 @@ Moved by the second-brain audit so the active backlog lists only open work. Text
 - **Why**: Keerthi wanted one clock rule for both kinds ("if a lead replied we check with that; if there's no message from the lead after our template we check with our time"), to target single forms, and to see why a lead got nothing (most reasons left no trace).
 - **Decided by Keerthi**: our_last drops a lead who replies; Both = whichever came last; the live Lead Reply follow-up keeps today's behaviour; purchases only count after the round started (box + the 24 h rule); make every hidden rule visible.
 - **Planner's calls**: the two old 24/27 Nov campaign follow-ups switched off (our_last would restart them on any new message); campaign claim = latest broadcast wins; rows only for due-and-held or dropped steps (not for filtered-out leads); `skipped_window` shows as Skipped.
+
+## 2026-12-03 — Campaign follow-ups lose the Lead sources filter (migration 363)
+- **What / why**: Keerthi asked why a campaign follow-up needs lead sources. It only narrows the broadcast's own audience, and every broadcast in the 30 days before went only to uploaded-list leads, so it filtered nothing and a wrong tick would silently reach nobody. Removed from the campaign editor, API and engine (Lead Reply keeps sources and the Instant-forms list). **363 drops the two columns: apply only after this backend is live.**
