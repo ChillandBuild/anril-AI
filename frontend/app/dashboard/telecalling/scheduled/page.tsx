@@ -28,6 +28,7 @@ import { TONE_CHIP, callResultKey, callResultLabel, callResultTone } from "@/lib
 import { formatPhone, timeAgo } from "@/lib/utils";
 import { fetchAllNotes, markCallbackDone } from "../lib/notes-api";
 import { isMobileDialSurface, openNativeDialer } from "../lib/sim-dialer";
+import { canClaim } from "../lib/claimRule";
 import type { Note } from "../types";
 import { usePolling } from "@/hooks/usePolling";
 import { useActiveCall } from "../../contexts/ActiveCallContext";
@@ -204,13 +205,9 @@ export default function ScheduledCallsPage() {
   }
 
   function checkTakeoverEligible(cb: CallbackBoardItem) {
-    // Claimable purely on time: 15 minutes past the scheduled slot, regardless of
-    // anyone's status. Anyone with a caller profile (incl. the admin) can claim.
-    if (!callerId) return false;
-    if (cb.lead.assigned_to === callerId) return false;
-    const scheduledTime = new Date(cb.scheduled_for).getTime();
-    const fifteenMinInMs = 15 * 60 * 1000;
-    return Date.now() >= scheduledTime + fifteenMinInMs;
+    // Claimable purely on time, regardless of anyone's status. Anyone with a caller profile (incl. the
+    // admin) can claim. The rule (owner: 15 min past the slot; no owner: once due) lives in claimRule.ts.
+    return canClaim({ assignedTo: cb.lead.assigned_to, scheduledFor: cb.scheduled_for, callerId });
   }
 
   function renderCallerStatus(cb: CallbackBoardItem) {
@@ -295,7 +292,7 @@ export default function ScheduledCallsPage() {
           </div>
           <h3 className="font-display text-lg font-bold text-[#1e293b]">No scheduled callbacks</h3>
           <p className="font-body text-sm text-[#94a3b8] mt-1 max-w-sm mx-auto">
-            Schedule callbacks from the Dialer workspace to view them on the shared board.
+            Call-backs booked in the dialer, and people who pressed 1 on a Bulk Calls campaign, show up here.
           </p>
         </div>
       ) : (
@@ -478,7 +475,9 @@ export default function ScheduledCallsPage() {
                   </h2>
                 </div>
                 <p className="font-body text-xs text-[#475569] mt-1">
-                  Claim this overdue callback. Once claimed, the lead is assigned to you.
+                  {handoffCallback.lead.assigned_to
+                    ? "Claim this overdue callback. Once claimed, the lead is assigned to you."
+                    : "Nobody has this callback yet. Once claimed, the lead is assigned to you."}
                 </p>
               </div>
               <button

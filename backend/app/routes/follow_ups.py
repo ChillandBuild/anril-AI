@@ -301,7 +301,7 @@ async def all_callbacks(tenant_id: str = Depends(get_tenant_id), current_user: d
 
 
 def _team_callbacks(db, tenant_id: str, scope: set[str]) -> tuple[list[dict], dict]:
-    """The first 100 pending callbacks (soonest first) whose lead is assigned to a caller in `scope`."""
+    """The first 100 pending callbacks (soonest first) whose lead is assigned to a caller in `scope`, or to nobody."""
     if not scope:
         return [], {}
     kept: list[dict] = []
@@ -322,7 +322,9 @@ def _team_callbacks(db, tenant_id: str, scope: set[str]) -> tuple[list[dict], di
             db.table("leads").select("id,name,phone,segment,assigned_to,score")
             .in_("id", lead_ids).eq("tenant_id", tenant_id).execute().data or []
         )
-        mine = {l["id"]: l for l in leads if str(l.get("assigned_to")) in scope}
+        # Their team's call-backs, plus the common pool: a call-back nobody owns (e.g. a Bulk Calls press of 1)
+        # belongs to no team, and every telecaller may claim it.
+        mine = {l["id"]: l for l in leads if not l.get("assigned_to") or str(l.get("assigned_to")) in scope}
         for j in jobs:
             if j["lead_id"] in mine and len(kept) < 100:
                 kept.append(j)

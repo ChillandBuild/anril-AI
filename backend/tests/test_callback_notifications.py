@@ -79,6 +79,40 @@ def test_due_pass_pushes_to_assigned_and_sets_guard():
     claim.assert_not_called()
 
 
+def test_an_unowned_callback_is_offered_to_the_team_the_moment_it_is_due():
+    # Ravi pressed 1 on a Bulk Calls campaign, nobody was assigned: there is no owner to push "due" to,
+    # and no owner to wait 15 minutes for, so the "open to claim" push goes out now, once.
+    from app.services import callback_notifications as cn
+    updates = []
+    db = _build_db(
+        [{"id": "j3", "lead_id": "l3"}], [],
+        {"l3": {"id": "l3", "name": "Ravi", "assigned_to": None}},
+        {}, updates,
+    )
+    with patch.object(cn, "get_supabase", return_value=db), \
+         patch.object(cn, "get_notification_config", return_value=_cfg()), \
+         patch.object(cn, "notify_user") as nu, \
+         patch.object(cn, "notify_callback_claimable") as claim:
+        cn.process_callback_notifications()
+    nu.assert_not_called()
+    claim.assert_called_once()
+    assert claim.call_args.kwargs["exclude_user_ids"] == []
+    assert any("due_notified_at" in u and "claimable_notified_at" in u for u in updates)
+
+
+def test_a_callback_whose_lead_is_gone_is_not_offered_to_the_team():
+    from app.services import callback_notifications as cn
+    updates = []
+    db = _build_db([{"id": "j4", "lead_id": "gone"}], [], {}, {}, updates)
+    with patch.object(cn, "get_supabase", return_value=db), \
+         patch.object(cn, "get_notification_config", return_value=_cfg()), \
+         patch.object(cn, "notify_user"), \
+         patch.object(cn, "notify_callback_claimable") as claim:
+        cn.process_callback_notifications()
+    claim.assert_not_called()
+    assert updates == [{"due_notified_at": updates[0]["due_notified_at"]}]
+
+
 def test_claimable_pass_broadcasts_regardless_of_shift():
     from app.services import callback_notifications as cn
     updates = []

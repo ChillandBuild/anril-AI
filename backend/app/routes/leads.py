@@ -2144,8 +2144,13 @@ async def takeover_lead(lead_id: UUID, ctx: dict = Depends(get_tenant_and_role))
             prev_caller_name = caller_res.data.get("name") or "Unknown"
             prev_caller_user_id = caller_res.data.get("user_id")
 
-    # Claimable purely on time: 15 minutes past the scheduled slot, regardless of status.
-    if now < scheduled_for + timedelta(minutes=15):
+    # Claimable purely on time, regardless of status. With an owner: 15 minutes past the slot (the owner
+    # gets first chance). With no owner (a Bulk Calls press of 1 nobody was given): as soon as it is due,
+    # never before, because a claim moves the call-back to "now".
+    if assigned_to is None:
+        if now < scheduled_for:
+            raise HTTPException(status_code=400, detail="Cannot claim yet: callback is not due")
+    elif now < scheduled_for + timedelta(minutes=15):
         raise HTTPException(
             status_code=400,
             detail="Cannot claim yet: callback is not 15 minutes overdue",
@@ -2165,9 +2170,12 @@ async def takeover_lead(lead_id: UUID, ctx: dict = Depends(get_tenant_and_role))
     if not update_result.data:
         raise HTTPException(status_code=409, detail="Lead already claimed by another caller")
 
-    # Update callback scheduled_for to now (so it shows as due now for the claiming caller)
+    # Update callback scheduled_for to now (so it shows as due now for the claiming caller). Both alerts count
+    # as sent: the claimer needs no "due now" push about a call-back they just took, nor others an "open to claim".
     db.table("follow_up_jobs").update({
         "scheduled_for": now.isoformat(),
+        "due_notified_at": now.isoformat(),
+        "claimable_notified_at": now.isoformat(),
     }).eq("id", job_data["id"]).eq("tenant_id", tenant_id).execute()
 
     # Get claiming caller's name
@@ -2181,13 +2189,13 @@ async def takeover_lead(lead_id: UUID, ctx: dict = Depends(get_tenant_and_role))
         segment=lead_data.get("segment"),
         caller_id=caller_id,
         caller_name=me_name,
-        reason="caller_unavailable",
+        reason="caller_unavailable" if assigned_to else "pool_claim",
         method="takeover",
         score=lead_data.get("score"),
         matched_segments=[lead_data.get("segment")] if lead_data.get("segment") else [],
         prev_caller_id=assigned_to,
         prev_caller_name=prev_caller_name,
-        event_type="reassigned",
+        event_type="reassigned" if assigned_to else "assigned",
         db=db,
     )
 
