@@ -459,7 +459,7 @@ def test_counts_in_list_and_detail(env):
     assert set(detail["campaign"]) == {"id", "name", "status", "stop_reason", "total_count", "audio_seconds",
                                        "caller_id", "created_at", "started_at", "finished_at", "on_interested",
                                        "counts", "scheduled_for", "recording_id", "key_actions", "cost_inr",
-                                       "mode", "ai_settings"}
+                                       "mode", "ai_settings", "waiting"}
 
 
 def test_detail_paging_and_result_filter(env):
@@ -1187,3 +1187,49 @@ def test_detail_rows_carry_live_status_digits_and_values(env):
     assert calls["919840011223"]["live_status"] == "answered" and calls["919840011223"]["digits"] is None
     assert (calls["919840011224"]["digits"], calls["919840011224"]["contact_values"]) == ("1", {"city": "Madurai"})
     assert calls["919840011225"]["live_status"] is None and calls["919840011225"]["contact_values"] is None
+
+
+# "waiting": why a running campaign's calls are held. The reason itself is the dispatcher's (tested there);
+# these check WHICH campaigns get it and that it is read at most once per request.
+AFTER_HOURS = {"reason": "after_hours", "resumes_at": "2026-12-03T09:00:00+05:30"}
+
+
+@pytest.fixture
+def reason_reads(env, monkeypatch):
+    from app.services import voice_campaign_dispatcher
+    reads = []
+
+    def fake_reason(_db, our_side, now=None):
+        reads.append(our_side)
+        return AFTER_HOURS
+
+    monkeypatch.setattr(voice_campaign_dispatcher, "waiting_reason", fake_reason)
+    return reads
+
+
+def test_a_held_campaign_carries_the_reason_in_list_and_detail(env, reason_reads):
+    """Myphone at 9:16 pm: running, 1 person queued, nothing ringing."""
+    held = _campaign(status="running", name="Myphone", total_count=1)
+    env.db.tables[CAMPAIGNS] = [held, _campaign(status="done", name="Testing")]
+    env.db.tables[CALLS] = [_call(held["id"], "919345679286")]
+    listed = {c["name"]: c["waiting"] for c in env.client.get("/vc/").json()["campaigns"]}
+    assert listed == {"Myphone": AFTER_HOURS, "Testing": None}
+    assert env.client.get(f"/vc/{held['id']}").json()["campaign"]["waiting"] == AFTER_HOURS
+    assert reason_reads == [False, False]   # once per request; no health row -> not paused
+
+
+def test_a_campaign_with_a_call_ringing_is_not_held(env, reason_reads):
+    """Its own call is on a line: the screen already shows it calling, so no reason and no extra reads."""
+    busy = _campaign(status="running", total_count=2)
+    env.db.tables[CAMPAIGNS] = [busy]
+    env.db.tables[CALLS] = [_call(busy["id"], "919800000001", "dialing"), _call(busy["id"], "919800000002")]
+    assert env.client.get("/vc/").json()["campaigns"][0]["waiting"] is None
+    assert reason_reads == []
+
+
+def test_a_running_campaign_with_nobody_left_is_not_held(env, reason_reads):
+    done = _campaign(status="running", total_count=1)
+    env.db.tables[CAMPAIGNS] = [done]
+    env.db.tables[CALLS] = [_call(done["id"], "919800000001", "done", "interested")]
+    assert env.client.get(f"/vc/{done['id']}").json()["campaign"]["waiting"] is None
+    assert reason_reads == []

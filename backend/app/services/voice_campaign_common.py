@@ -205,6 +205,35 @@ def within_calling_hours(now: datetime | None = None) -> bool:
     return CALLING_HOURS_START <= local < CALLING_HOURS_END
 
 
+def next_calling_start(now: datetime | None = None) -> datetime | None:
+    """When calls may next go out, or None when they may go out right now.
+    Examples (IST): 2 Dec 9:16 pm -> 3 Dec 9:00 am; 3 Dec 12:30 am -> 3 Dec 9:00 am; 2 Dec 3:00 pm -> None."""
+    now = now or datetime.now(timezone.utc)
+    if within_calling_hours(now):
+        return None
+    local = now.astimezone(IST)
+    day = local.date() if local.time() < CALLING_HOURS_START else local.date() + timedelta(days=1)
+    return datetime.combine(day, CALLING_HOURS_START, tzinfo=IST)
+
+
+# Why a running campaign is not dialing anyone right now (the results card shows it).
+WAIT_AFTER_HOURS = "after_hours"   # outside 9 am to 9 pm India time: the dispatcher holds every call
+WAIT_OUR_SIDE = "our_side"         # voice_dispatch_health: a broken setting has stopped calls for over 2 minutes
+WAIT_LINES_BUSY = "lines_busy"     # all Piopiy lines are in use, by any client
+
+
+def pick_waiting_reason(after_hours: bool, our_side: bool, lines_busy: bool) -> str | None:
+    """The ONE reason the client sees when several hold their calls at once, or None when nothing does.
+    Order: the clock first (it holds every call anyway and is the only one with a sure end time), then our
+    side (the client can do nothing), then busy lines (over in a minute or two).
+    Example: 9:16 pm and Piopiy also refusing calls -> after_hours ("calls start at 9:00 am")."""
+    if after_hours:
+        return WAIT_AFTER_HOURS
+    if our_side:
+        return WAIT_OUR_SIDE
+    return WAIT_LINES_BUSY if lines_busy else None
+
+
 def estimate_minutes(people: int, at_a_time: int) -> int:
     """How long a campaign takes. Example: 118 people, 4 at a time -> 22 minutes."""
     if people <= 0:

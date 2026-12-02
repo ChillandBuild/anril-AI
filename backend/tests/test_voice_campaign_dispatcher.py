@@ -822,3 +822,35 @@ def test_a_swept_stop_key_still_blocks_the_person(monkeypatch):
     w.run()
     assert w.db.get(CALLS, "s1")["result"] == "no_answer" and w.db.get(CALLS, "s2")["status"] == "done"
     assert w.blocked == ["s1"] and w.callbacks == []
+
+
+# The reason the results card shows while a running campaign's calls are held (worked out on read).
+EVENING_9_16 = datetime(2026, 12, 2, 15, 46, tzinfo=timezone.utc)   # 9:16 pm IST, when Myphone sat waiting
+
+
+def test_after_9_pm_the_reason_is_the_clock_with_the_resume_time(monkeypatch):
+    w = World(monkeypatch, [_campaign()], [_call("q1")])
+    assert disp.waiting_reason(w.db, False, EVENING_9_16) == {
+        "reason": "after_hours", "resumes_at": "2026-12-03T09:00:00+05:30"}
+
+
+def test_all_lines_in_use_by_anyone_reads_as_lines_busy(monkeypatch):
+    calls = [_call(f"d{i}", cid=CAMP_B, tenant=OTHER, status="dialing", n=i) for i in range(4)] + [_call("q1", n=9)]
+    w = World(monkeypatch, [_campaign()], calls)
+    assert disp.waiting_reason(w.db, False, INSIDE) == {"reason": "lines_busy", "resumes_at": None}
+
+
+def test_a_broken_setting_reads_as_our_side(monkeypatch):
+    w = World(monkeypatch, [_campaign()], [_call("q1")])
+    assert disp.waiting_reason(w.db, True, INSIDE) == {"reason": "our_side", "resumes_at": None}
+
+
+def test_nothing_holding_calls_means_no_reason(monkeypatch):
+    w = World(monkeypatch, [_campaign()], [_call("d1", status="dialing"), _call("q1", n=1)])
+    assert disp.waiting_reason(w.db, False, INSIDE) is None
+
+
+def test_an_unreadable_line_count_is_not_shown_as_busy(monkeypatch):
+    w = World(monkeypatch, [_campaign()], [_call("q1")])
+    monkeypatch.setattr(disp, "_in_flight", lambda _db: (_ for _ in ()).throw(RuntimeError("db down")))
+    assert disp.waiting_reason(w.db, False, INSIDE) is None

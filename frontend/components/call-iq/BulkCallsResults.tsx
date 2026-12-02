@@ -6,6 +6,7 @@ import {
   indiaTimeText,
   rupeesText,
   voiceCampaigns,
+  waitingText,
   type CampaignDetail,
   type CampaignSummary,
   type VoiceCall,
@@ -25,7 +26,11 @@ function errText(err: unknown): string {
 /** The badge next to the campaign name, plus the reason line when it was stopped early. */
 export function campaignBadge(c: CampaignSummary): { label: string; cls: string; note: string | null } {
   if (c.status === "scheduled") return { label: "Scheduled", cls: "bg-primary-50 text-primary-700 border-primary-200", note: null };
-  if (c.status === "running") return { label: "Calling…", cls: "bg-primary-50 text-primary-700 border-primary-200", note: c.stop_reason === "ai_paused" ? AI_PAUSED_TEXT : null };
+  if (c.status === "running") {
+    if (c.stop_reason === "ai_paused") return { label: "Calling…", cls: "bg-primary-50 text-primary-700 border-primary-200", note: AI_PAUSED_TEXT };
+    if (c.waiting) return { ...waitingText(c.waiting), cls: "bg-amber-50 text-amber-700 border-amber-200" };
+    return { label: "Calling…", cls: "bg-primary-50 text-primary-700 border-primary-200", note: null };
+  }
   if (c.status === "done") return { label: "Finished", cls: "bg-green-50 text-green-700 border-green-200", note: null };
   if (c.status === "stopped") {
     const note = c.stop_reason === "monthly_cap" ? "Stopped: this month's call limit was reached"

@@ -1,5 +1,6 @@
 """Bulk Calls: the shared rules (which numbers may be phoned, the client's switch)."""
 import json
+from datetime import datetime, timezone
 import sys
 from pathlib import Path
 
@@ -53,3 +54,37 @@ def test_strict_read_raises_instead_of_looking_switched_off(monkeypatch):
     assert common.get_bulk_calls_config("t1").enabled is False
     with pytest.raises(SettingReadError):
         common.get_bulk_calls_config("t1", strict=True)
+
+
+_IST = common.IST
+
+
+@pytest.mark.parametrize("now,want", [
+    (datetime(2026, 12, 2, 21, 16, tzinfo=_IST), datetime(2026, 12, 3, 9, 0, tzinfo=_IST)),   # Myphone, 9:16 pm
+    (datetime(2026, 12, 2, 21, 0, tzinfo=_IST), datetime(2026, 12, 3, 9, 0, tzinfo=_IST)),    # 9:00 pm sharp is out
+    (datetime(2026, 12, 3, 0, 30, tzinfo=_IST), datetime(2026, 12, 3, 9, 0, tzinfo=_IST)),    # after midnight: same day
+    (datetime(2026, 12, 31, 22, 0, tzinfo=_IST), datetime(2027, 1, 1, 9, 0, tzinfo=_IST)),    # year end
+    (datetime(2026, 12, 2, 15, 0, tzinfo=_IST), None),                                        # calls go out now
+    (datetime(2026, 12, 2, 20, 59, tzinfo=_IST), None),
+])
+def test_next_calling_start_is_the_next_9_am_india_time(now, want):
+    assert common.next_calling_start(now.astimezone(timezone.utc)) == want
+
+
+@pytest.mark.parametrize("facts,want", [
+    ((True, False, False), common.WAIT_AFTER_HOURS),
+    ((False, True, False), common.WAIT_OUR_SIDE),
+    ((False, False, True), common.WAIT_LINES_BUSY),
+    ((False, False, False), None),
+])
+def test_one_reason_alone_is_that_reason(facts, want):
+    assert common.pick_waiting_reason(*facts) == want
+
+
+@pytest.mark.parametrize("facts,want", [
+    ((True, True, True), common.WAIT_AFTER_HOURS),    # 9:16 pm and Piopiy broken: the clock, with its 9 am time
+    ((True, True, False), common.WAIT_AFTER_HOURS),
+    ((False, True, True), common.WAIT_OUR_SIDE),      # broken beats busy: busy lines clear in a minute
+])
+def test_when_several_hold_calls_the_clock_wins_then_our_side(facts, want):
+    assert common.pick_waiting_reason(*facts) == want

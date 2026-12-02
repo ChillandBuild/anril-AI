@@ -764,6 +764,24 @@ def _summary(row: dict, counts: dict[str, int], cost_inr: float = 0) -> dict:
             "mode": row.get("mode") or MODE_RECORDING, "counts": counts, "cost_inr": cost_inr}
 
 
+def _is_held(summary: dict) -> bool:
+    """Running, someone still waiting, and none of its calls ringing: the client deserves a reason.
+    Example: Myphone at 9:16 pm, 1 queued, 0 dialing -> held. A campaign using all 4 lines itself is not."""
+    counts = summary.get("counts") or {}
+    return summary.get("status") == RUNNING and counts.get("queued", 0) > 0 and counts.get("dialing", 0) == 0
+
+
+def _with_waiting(db, summaries: list[dict]) -> list[dict]:
+    """Adds "waiting" to every summary: why its calls are held, or None. Reads the reason at most once
+    per request, and only when some campaign is held."""
+    from app.services.voice_campaign_dispatcher import waiting_reason
+    held = [_is_held(s) for s in summaries]
+    reason = waiting_reason(db, _is_paused(db)) if any(held) else None
+    for s, is_held in zip(summaries, held):
+        s["waiting"] = reason if is_held else None
+    return summaries
+
+
 async def _kick_dispatcher() -> None:
     """Start the first calls now. Runs after the reply is sent, so a slow Piopiy never hangs the
     Start button; if it fails, the every-minute scheduler job picks the campaign up anyway."""
@@ -843,7 +861,7 @@ def list_campaigns(ctx: dict = Depends(require_view)):
             .order("created_at", desc=True).limit(50).execute().data or [])
     ids = [r["id"] for r in rows]
     counts, costs = _counts(db, tenant_id, ids), _costs(db, tenant_id, ids)
-    return {"campaigns": [_summary(r, counts[r["id"]], costs.get(r["id"], 0)) for r in rows]}
+    return {"campaigns": _with_waiting(db, [_summary(r, counts[r["id"]], costs.get(r["id"], 0)) for r in rows])}
 
 
 def _telecaller_names(db, tenant_id: str, ids: set[str]) -> dict[str, str]:
@@ -875,7 +893,7 @@ def get_campaign(campaign_id: str, limit: int = Query(50, ge=1, le=200), offset:
     counts = _counts(db, tenant_id, [row["id"]])[row["id"]]
     total = page.count if page.count is not None else len(calls)
     cost = _costs(db, tenant_id, [row["id"]]).get(row["id"], 0)
-    summary = _summary(row, counts, cost)
+    summary = _with_waiting(db, [_summary(row, counts, cost)])[0]
     ai_meter = (campaign_meter(db, tenant_id, row["id"])
                 if _uses_ai(summary["mode"], summary["on_interested"]) else None)
     return {"campaign": summary, "calls": calls, "total_calls": total, "ai_meter": ai_meter}

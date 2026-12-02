@@ -134,7 +134,12 @@ export type CampaignSummary = {
   /** "ai" when the AI agent starts the call. Missing on an older backend: treat as "recording". */
   mode?: "recording" | "ai";
   ai_settings?: AiSettings | null;
+  /** Why a running campaign is not dialing anyone right now, or null. Missing on an older backend. */
+  waiting?: CampaignWaiting | null;
 };
+
+export type WaitingReason = "after_hours" | "our_side" | "lines_busy";
+export type CampaignWaiting = { reason: WaitingReason; resumes_at: string | null };
 
 export type ConnectStatus = "ringing" | "answered" | "missed" | "none_free";
 
@@ -468,6 +473,37 @@ export function scheduleProblem(value: string, now: Date = new Date()): string |
   const hour = Number(value.slice(11, 13));
   if (hour < 9 || hour >= 21) return "Calls can only start between 9 am and 9 pm India time. Please pick a time in that window.";
   return null;
+}
+
+/** True from 9:00 am to 8:59 pm India time, when Bulk Calls may dial. The server holds calls outside it. */
+export function isCallingHours(now: Date = new Date()): boolean {
+  const hour = new Date(now.getTime() + IST_OFFSET_MS).getUTCHours();
+  return hour >= 9 && hour < 21;
+}
+
+/** When held calls start, in words. Examples (India time): 9:16 pm on 2 Dec -> "9:00 am tomorrow (3 Dec)";
+    12:30 am on 3 Dec -> "9:00 am today"; 3:00 pm -> null (calls go out now). */
+export function nextCallingStartText(now: Date = new Date()): string | null {
+  if (isCallingHours(now)) return null;
+  const india = new Date(now.getTime() + IST_OFFSET_MS);
+  if (india.getUTCHours() < 9) return "9:00 am today";
+  const tomorrow = new Date(Date.UTC(india.getUTCFullYear(), india.getUTCMonth(), india.getUTCDate() + 1));
+  return `9:00 am tomorrow (${tomorrow.toLocaleString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" })})`;
+}
+
+/** The badge and the line under it while a running campaign's calls are held. */
+export function waitingText(w: CampaignWaiting): { label: string; note: string } {
+  if (w.reason === "after_hours") {
+    const at = w.resumes_at ? indiaTimeText(w.resumes_at) : "";
+    return {
+      label: "Waiting for 9 am",
+      note: `Calls only go out 9 am to 9 pm India time. The rest start ${at ? `on ${at}` : "at 9:00 am"}. You can leave this page.`,
+    };
+  }
+  if (w.reason === "our_side") {
+    return { label: "Paused", note: "Calling is paused on Anril's side. Your calls start by themselves once it is fixed. You don't need to do anything." };
+  }
+  return { label: "Waiting for a free line", note: "All phone lines are busy right now. Your calls start in a minute or two." };
 }
 
 /** A day and time on the India clock, e.g. "2 Dec, 10:00 am". Empty when there is none. */

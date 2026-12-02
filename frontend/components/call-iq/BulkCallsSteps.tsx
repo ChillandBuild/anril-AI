@@ -1,10 +1,10 @@
 "use client";
 import { useRef, type ReactNode } from "react";
 import Link from "next/link";
-import { CalendarClock, ClipboardList, FileSpreadsheet, Loader2, Phone, Users } from "lucide-react";
+import { CalendarClock, ClipboardList, Clock, FileSpreadsheet, Loader2, Phone, Users } from "lucide-react";
 import { Select } from "@/components/ui/Select";
 import { cn } from "@/lib/utils";
-import type { KeyRow, OnInterested, VoiceGroup, VoicePreview, VoiceTelecallers } from "@/lib/voiceCampaigns";
+import { nextCallingStartText, type KeyRow, type OnInterested, type VoiceGroup, type VoicePreview, type VoiceTelecallers } from "@/lib/voiceCampaigns";
 import { OtherKeys, WhenToStart } from "./BulkCallsKeys";
 import type { ConfirmAi } from "./BulkCallsAiFields";
 
@@ -272,6 +272,7 @@ export function StepConfirm(p: {
     ["Costs at most", `₹${(p.ai?.costInr ?? p.costInr).toLocaleString("en-IN")}`],
   ];
   const later = p.when === "later";
+  const heldUntil = later ? null : nextCallingStartText();
   return (
     <StepCard step={3} title="Confirm and start">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -311,12 +312,18 @@ export function StepConfirm(p: {
         callingHours={p.callingHours || "9 am to 9 pm"}
         disabled={p.busy}
       />
+      {heldUntil && (
+        <p className="mt-3 flex items-start gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 font-body text-sm text-amber-800">
+          <Clock size={14} className="mt-0.5 shrink-0" />
+          Calls only go out 9 am to 9 pm India time, so the first call rings at {heldUntil}. Or pick Schedule for later.
+        </p>
+      )}
       {p.error && <p role="alert" className="mt-3 font-body text-sm text-red-600">{p.error}</p>}
       <div className="mt-5 flex justify-between">
         <button type="button" onClick={p.onBack} disabled={p.busy} className={backBtn}>Back</button>
         <button type="button" onClick={p.onStart} disabled={p.busy} className={primaryBtn}>
           {p.busy ? <Loader2 size={14} className="animate-spin" /> : later ? <CalendarClock size={14} /> : <Phone size={14} />}
-          {p.busy ? (later ? "Scheduling…" : "Starting…") : later ? "Schedule calls" : "Start calling"}
+          {p.busy ? (later ? "Scheduling…" : "Starting…") : later ? "Schedule calls" : heldUntil ? "Queue for 9 am" : "Start calling"}
         </button>
       </div>
     </StepCard>

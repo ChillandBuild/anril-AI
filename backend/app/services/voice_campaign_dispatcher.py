@@ -21,6 +21,7 @@ from app.services.voice_campaign_common import (
     CALLS, CAMPAIGNS, CALL_DONE, CANCELLED, CONNECT_ANSWERED, CONNECT_LIVE, CONNECT_MAX_CALL_SECONDS, CONNECT_MISSED,
     CONNECT_RINGING, DIALING, DONE, HEALTH, INTERESTED, NO_ANSWER, ON_CALLBACK, ON_CONNECT, QUEUED, RUNNING, SCHEDULED, STOPPED,
     ENDED_NO_REPORT_AFTER, KEY_STOP, LIVE_ENDED, STUCK_AFTER, STUCK_AFTER_CONNECT, get_bulk_calls_config, is_blocked, key_action, month_start_utc, phone_forms, within_calling_hours,
+    WAIT_AFTER_HOURS, next_calling_start, pick_waiting_reason,
     AI_DOWN_RECORDING, AI_DOWN_SECOND, AI_DOWN_TELECALLER, AI_MAX_SECONDS_DEFAULT, KEY_AI, KIND_AI, KIND_RECORDING,
     KIND_TELECALLER, MODE_AI, ON_AI,
 )
@@ -135,6 +136,25 @@ def _in_flight(db) -> int:
     joined = _count(db.table(CALLS).select("id", count="exact").eq("status", DIALING)
                     .in_("connect_status", list(CONNECT_LIVE)))
     return dialing + joined
+
+
+def waiting_reason(db, our_side: bool, now: datetime | None = None) -> dict | None:
+    """Why calls are held right now, for every client: {"reason": ..., "resumes_at": ISO or None}, or None.
+    our_side: the route's _is_paused (the health row, blocked over 2 minutes, so a blip is not shown).
+    The screen asks, so it is worked out on read and never stored: at 9:00 am the next refresh finds nothing.
+    A failed read counts as "not that reason", so the results page always loads.
+    Example: 9:16 pm IST -> {"reason": "after_hours", "resumes_at": "2026-12-03T09:00:00+05:30"}."""
+    now = now or datetime.now(timezone.utc)
+    resumes = next_calling_start(now)
+    lines_busy = False
+    try:
+        lines_busy = _in_flight(db) >= settings.piopiy_max_concurrent
+    except Exception as exc:
+        logger.warning("bulk calls: line count unreadable for the waiting reason (%s)", type(exc).__name__)
+    reason = pick_waiting_reason(resumes is not None, our_side, lines_busy)
+    if reason is None:
+        return None
+    return {"reason": reason, "resumes_at": resumes.isoformat() if reason == WAIT_AFTER_HOURS else None}
 
 
 def _sweep_stuck(db, now: datetime) -> None:

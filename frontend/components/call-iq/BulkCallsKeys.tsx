@@ -2,7 +2,7 @@
 import { Plus, X } from "lucide-react";
 import { Select } from "@/components/ui/Select";
 import { cn } from "@/lib/utils";
-import { MAX_KEY_ROWS, OTHER_KEYS, scheduleBounds, type KeyRow, type VoiceKeyAction } from "@/lib/voiceCampaigns";
+import { MAX_KEY_ROWS, OTHER_KEYS, nextCallingStartText, scheduleBounds, type KeyRow, type VoiceKeyAction } from "@/lib/voiceCampaigns";
 
 const addBtn = "inline-flex items-center gap-1.5 font-label text-sm font-semibold text-primary hover:underline disabled:cursor-not-allowed disabled:opacity-50";
 
@@ -90,8 +90,9 @@ export function WhenToStart(p: {
   disabled: boolean;
 }) {
   const bounds = scheduleBounds();
+  const startsAt = nextCallingStartText();
   const options: { value: "now" | "later"; label: string; help: string }[] = [
-    { value: "now", label: "Start now", help: `Calls go out during calling hours (${p.callingHours}).` },
+    { value: "now", label: "Start now", help: startsAt ? `Outside calling hours: the first call rings at ${startsAt}.` : `Calls go out during calling hours (${p.callingHours}).` },
     { value: "later", label: "Schedule for later", help: "Pick a day and time." },
   ];
   return (
