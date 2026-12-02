@@ -1,7 +1,7 @@
 "use client";
 import { useRef, type ReactNode } from "react";
 import Link from "next/link";
-import { CalendarClock, FileSpreadsheet, Loader2, Phone, Users } from "lucide-react";
+import { CalendarClock, ClipboardList, FileSpreadsheet, Loader2, Phone, Users } from "lucide-react";
 import { Select } from "@/components/ui/Select";
 import { cn } from "@/lib/utils";
 import type { KeyRow, OnInterested, VoiceGroup, VoicePreview, VoiceTelecallers } from "@/lib/voiceCampaigns";
@@ -35,7 +35,7 @@ function MakeGroupHint() {
   );
 }
 
-export type AudienceSource = "group" | "file";
+export type AudienceSource = "group" | "file" | "paste";
 
 export function StepAudience(p: {
   groups: VoiceGroup[] | null;
@@ -47,6 +47,9 @@ export function StepAudience(p: {
   fileName: string | null;
   onFile: (f: File) => void;
   fileError: string | null;
+  pasteText: string;
+  onPaste: (text: string) => void;
+  pasteError: string | null;
   /** Extra CSV columns kept for each person (up to 5), shown as "Also keeping: ...". */
   keptColumns: string[];
   preview: VoicePreview | null;
@@ -59,13 +62,14 @@ export function StepAudience(p: {
   const choices: { value: AudienceSource; label: string; icon: ReactNode }[] = [
     { value: "group", label: "Saved group", icon: <Users size={16} /> },
     { value: "file", label: "Upload a file", icon: <FileSpreadsheet size={16} /> },
+    { value: "paste", label: "Paste numbers", icon: <ClipboardList size={16} /> },
   ];
   const pv = p.preview;
   const ready = !!pv && pv.total > 0 && !p.previewLoading;
 
   return (
     <StepCard step={1} title="Who should get this call?">
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-3 sm:grid-cols-3">
         {choices.map((c) => (
           <button
             key={c.value}
@@ -102,6 +106,19 @@ export function StepAudience(p: {
               <MakeGroupHint />
             </>
           )
+        ) : p.source === "paste" ? (
+          <div>
+            <textarea
+              aria-label="Phone numbers to call"
+              value={p.pasteText}
+              onChange={(e) => p.onPaste(e.target.value)}
+              rows={6}
+              placeholder={"9876543210, Priya\n9811122233"}
+              className="w-full rounded-xl border border-gray-200 px-3 py-2 font-body text-sm text-on-surface focus:border-primary focus:outline-none"
+            />
+            <p className="mt-2 font-body text-xs text-gray-500">One person per line. Add a name after a comma if you like.</p>
+            {p.pasteError && <p className="mt-2 font-body text-sm text-red-600">{p.pasteError}</p>}
+          </div>
         ) : (
           <div>
             <input

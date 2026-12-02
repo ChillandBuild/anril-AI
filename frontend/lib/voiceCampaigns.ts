@@ -348,6 +348,38 @@ export async function readContactsCsv(file: File): Promise<VoiceContact[]> {
   return contacts;
 }
 
+/** True when one comma-separated piece of a pasted line is a phone number, not a name. */
+export function looksLikePhone(piece: string): boolean {
+  // Only digits and the marks people write numbers with ("+91 98765 43210", "(044) 2345-6789"): any letter
+  // means a name or an address, never a half-typed number we would dial ("abc9876543210", "Flat 4B").
+  if (!/^\+?[\d\s().-]+$/.test(piece.trim())) return false;
+  // 10 to 15 digits: a bare mobile, or one with 0 / 91 in front. Whether it can be CALLED (Indian mobile only)
+  // is the server's call: a landline still counts as a number here, so it is never saved as someone's name,
+  // and the count then says "1 number is not valid and will be skipped".
+  const digits = piece.replace(/\D/g, "").length;
+  return digits >= 10 && digits <= 15;
+}
+
+/** The Paste numbers box -> contacts. One person per line; a non-number piece right after a number is that number's name.
+ *  "9876543210, Priya" -> 1 person with a name. "9876543210, 9811122233" -> 2 people. Empty text -> []. */
+export function parsePastedContacts(text: string): VoiceContact[] {
+  const contacts: VoiceContact[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    let last: VoiceContact | null = null;   // the number on this line still waiting for a name
+    for (const raw of line.split(/[,;\t]/)) {
+      const piece = raw.trim();
+      if (!piece) continue;
+      if (looksLikePhone(piece)) {
+        last = { phone: piece };
+        contacts.push(last);
+      } else if (last && !last.name) {
+        last.name = piece.slice(0, 200);   // the server refuses the whole list over a longer name
+      }
+    }
+  }
+  return contacts;
+}
+
 /* ---------- Small helpers for the new-campaign steps ---------- */
 
 /** Rupees per started minute of one answered call: the measured Piopiy rate (1 Dec 2026). */

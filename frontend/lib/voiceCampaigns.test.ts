@@ -3,6 +3,8 @@ import {
   buildKeyActions,
   clockText,
   contactKey,
+  looksLikePhone,
+  parsePastedContacts,
   defaultScheduleValue,
   estimateCostInr,
   keptColumns,
@@ -141,5 +143,36 @@ describe("clockText", () => {
     expect(clockText(37)).toBe("0:37");
     expect(clockText(125)).toBe("2:05");
     expect(clockText(null)).toBeNull();
+  });
+});
+
+describe("parsePastedContacts (Paste numbers box)", () => {
+  it("reads one person per line, with an optional name after a comma", () => {
+    expect(parsePastedContacts("9876543210, Priya\n+91 98111 22233, Ravi Kumar\n9845012345")).toEqual([
+      { phone: "9876543210", name: "Priya" },
+      { phone: "+91 98111 22233", name: "Ravi Kumar" },
+      { phone: "9845012345" },
+    ]);
+  });
+  it("treats several numbers on one line as several people", () => {
+    expect(parsePastedContacts("9876543210, 9811122233")).toEqual([{ phone: "9876543210" }, { phone: "9811122233" }]);
+  });
+  it("skips blank lines and names with no number", () => {
+    expect(parsePastedContacts("\n  \nPriya\n9876543210\n")).toEqual([{ phone: "9876543210" }]);
+  });
+  it("cuts a very long name to 200 characters, so one pasted note cannot sink the whole list", () => {
+    expect(parsePastedContacts(`9876543210, ${"x".repeat(300)}`)[0].name).toHaveLength(200);
+  });
+  it("returns nothing for empty text", () => {
+    expect(parsePastedContacts("")).toEqual([]);
+  });
+});
+
+describe("looksLikePhone", () => {
+  it("accepts numbers written the usual ways", () => {
+    for (const n of ["9876543210", "+91 98765 43210", "098765-43210", "(044) 2345 6789"]) expect(looksLikePhone(n)).toBe(true);
+  });
+  it("rejects names and short or mixed text", () => {
+    for (const n of ["Priya", "Ravi Kumar", "12", "Flat 4B", "abc9876543210"]) expect(looksLikePhone(n)).toBe(false);
   });
 });

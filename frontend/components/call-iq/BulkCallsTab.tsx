@@ -7,6 +7,7 @@ import {
   estimateCostInr,
   keptColumns,
   keyRowsProblem,
+  parsePastedContacts,
   readContactsCsv,
   ringsTelecaller,
   scheduleIso,
@@ -65,6 +66,9 @@ export function BulkCallsTab() {
   const previewSeq = useRef(0);
   const sourceRef = useRef<AudienceSource>("group");   // the choice right now, for code that runs after an await
   const fileSeq = useRef(0);
+  const [pasteText, setPasteText] = useState("");
+  const [pasteError, setPasteError] = useState<string | null>(null);
+  const pasteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Step 2: a saved recording and the campaign name
   const [recordingId, setRecordingId] = useState("");
@@ -127,6 +131,8 @@ export function BulkCallsTab() {
     return () => { cancelled = true; };
   }, [config?.enabled]);
 
+  useEffect(() => () => { if (pasteTimer.current) clearTimeout(pasteTimer.current); }, []);
+
   async function runPreview(audience: VoiceAudience) {
     const seq = ++previewSeq.current;
     setPreview(null);
@@ -151,6 +157,32 @@ export function BulkCallsTab() {
     setPreviewLoading(false);
     if (s === "group" && groupId) void runPreview({ group_id: groupId });
     if (s === "file" && contacts) void runPreview({ contacts });
+    if (s === "paste") checkPaste(pasteText);
+  }
+
+  /** Count the pasted people. Runs once typing stops (onPaste) or when "Paste numbers" is picked again. */
+  function checkPaste(text: string) {
+    if (pasteTimer.current) clearTimeout(pasteTimer.current);
+    pasteTimer.current = null;
+    setPasteError(null);
+    if (!text.trim()) return;
+    const rows = parsePastedContacts(text);
+    if (rows.length === 0) { setPasteError("We could not find a phone number here. Put one number on each line."); return; }
+    if (rows.length > 5000) { setPasteError(`This list has ${rows.length.toLocaleString()} people. The most we can call at once is 5,000.`); return; }
+    if (sourceRef.current === "paste") void runPreview({ contacts: rows });
+  }
+
+  /** Every keypress clears the old count; the new one runs 600 ms after the last keypress, not on each one. */
+  function changePaste(text: string) {
+    touchedRef.current = true;
+    setPasteText(text);
+    setPasteError(null);
+    previewSeq.current++;
+    setPreview(null);
+    setPreviewError(null);
+    setPreviewLoading(false);
+    if (pasteTimer.current) clearTimeout(pasteTimer.current);
+    pasteTimer.current = setTimeout(() => checkPaste(text), 600);
   }
 
   function chooseGroup(id: string) {
@@ -185,7 +217,9 @@ export function BulkCallsTab() {
   }
 
   function audience(): VoiceAudience {
-    return source === "group" ? { group_id: groupId } : { contacts: contacts ?? [] };
+    if (source === "group") return { group_id: groupId };
+    if (source === "paste") return { contacts: parsePastedContacts(pasteText) };
+    return { contacts: contacts ?? [] };
   }
 
   async function startCalling() {
@@ -239,6 +273,10 @@ export function BulkCallsTab() {
     setContacts(null);
     setFileName(null);
     setFileError(null);
+    if (pasteTimer.current) clearTimeout(pasteTimer.current);
+    pasteTimer.current = null;
+    setPasteText("");
+    setPasteError(null);
     setPreview(null);
     setPreviewError(null);
     setPreviewLoading(false);
@@ -326,6 +364,9 @@ export function BulkCallsTab() {
           fileName={fileName}
           onFile={(f) => void chooseFile(f)}
           fileError={fileError}
+          pasteText={pasteText}
+          onPaste={changePaste}
+          pasteError={pasteError}
           keptColumns={source === "file" ? keptColumns(contacts) : []}
           preview={preview}
           previewLoading={previewLoading}
