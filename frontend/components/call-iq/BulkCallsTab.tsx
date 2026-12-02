@@ -379,6 +379,7 @@ export function BulkCallsTab() {
             telecallersWithMobile: aiCtx.telecallersWithMobile,
             people: draft?.total_count ?? preview?.total ?? 0,
             lineCostInr: estimateAiLineInr(draft?.total_count ?? preview?.total ?? 0, parseMinutes(ai.minutes) ?? MINUTES_DEFAULT),
+            atATime: config.at_a_time,
             disabled: starting || draft !== null,
           }) : undefined}
           showChoice={!isAgain}

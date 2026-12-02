@@ -4,11 +4,14 @@ import {
   AI_DOWN_OPTIONS,
   GOAL_MAX,
   HANDOVER_OPTIONS,
+  MINUTES_DEFAULT,
   MINUTES_MAX,
   MINUTES_MIN,
   RULE_MAX,
   aiProblem,
+  estimateAiMinutes,
   needsRecording,
+  parseMinutes,
   type AiChoices,
   type AiContext,
   type AiDown,
@@ -174,6 +177,8 @@ export type ConfirmAi = {
   fields: ReactNode;
   /** Replaces the cost tile when set: the AI talks longer than one minute. */
   costInr?: number;
+  /** Replaces the "Time needed" tile when set: an AI call can run to its max length, not 45 seconds. */
+  minutesText?: string;
   /** The legend over the choice list. */
   legend: string;
 };
@@ -186,6 +191,7 @@ export function buildConfirmAi(a: {
   telecallersWithMobile: number;
   people: number;
   lineCostInr: number;
+  atATime: number;
   disabled: boolean;
 }): ConfirmAi {
   const { choices: c } = a;
@@ -198,6 +204,9 @@ export function buildConfirmAi(a: {
     option: c.mode === "ai" ? null : { off, help },
     legend: c.mode === "ai" ? "When the AI agent finds someone interested" : "When someone presses 1",
     costInr: c.mode === "ai" ? a.lineCostInr : undefined,
+    minutesText: c.mode === "ai"
+      ? `Up to ${estimateAiMinutes(a.people, parseMinutes(c.minutes) ?? MINUTES_DEFAULT, a.atATime)} min`
+      : undefined,
     fields: c.mode === "recording" && a.onInterested === "ai" ? (
       <div className="mt-2">
         <GeminiWarning show={!a.ai.has_gemini_key} />

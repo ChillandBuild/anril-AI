@@ -37,8 +37,8 @@
   from an exact spec. Sonnet: logic changes. Never delegated down (the planner does it itself):
   auth, webhooks, payments, RLS, migrations. The planner runs `/code-review` on every
   worker diff before showing it. Flat only: workers do not spawn workers.
-- UI change → review the design in the plan before building; after building, run a UI QA pass as the UI
-  test tenant — on the live site, or locally (backend via `make dev-backend` only, frontend pointed at it
+- UI change → review the design in the plan before building; after building, run a UI QA pass in the
+  built-in browser, where Prem stays signed in — on the live site, or locally (backend via `make dev-backend` only, frontend pointed at it
   with NEXT_PUBLIC_API_URL=http://localhost:8000).
 - Auth, webhooks, payments, RLS → also `/security-review` + the security-checklist.md;
   anything irreversible → stop and double-check with the user first.

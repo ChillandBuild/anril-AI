@@ -187,6 +187,13 @@ export function aiCreateFields(c: AiChoices, onInterested: string): {
 }
 
 /** The most the line can cost for an AI campaign, whole rupees: every person talking the full length. */
+/** The longest an AI campaign can take: every call runs to its max length. Example: 118 people, 5 min each,
+ *  4 at a time -> 148 min. Shown as "Up to 148 min", the same worst case the "Costs at most" tile uses. */
+export function estimateAiMinutes(people: number, maxMinutes: number, atATime: number): number {
+  if (people <= 0) return 0;
+  return Math.max(1, Math.ceil((people * maxMinutes) / Math.max(atATime, 1)));
+}
+
 export function estimateAiLineInr(people: number, minutes: number, ratePerMinute: number = RATE_PER_CALL_INR): number {
   return Math.max(0, Math.ceil(people * minutes * ratePerMinute - 1e-9));
 }

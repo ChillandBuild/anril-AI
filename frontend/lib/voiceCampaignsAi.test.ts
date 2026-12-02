@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   AI_PAUSED_TEXT,
   aiCreateFields,
+  estimateAiMinutes,
   aiProblem,
   buildAiSettings,
   defaultAiChoices,
@@ -152,3 +153,12 @@ describe("words for results", () => {
     expect(tiles["Hung up mid-sentence"]).toBe("1");
   });
 });
+
+describe("estimateAiMinutes", () => {
+  it("is the worst case: every call runs to its max length", () => {
+    expect(estimateAiMinutes(118, 5, 4)).toBe(148);
+    expect(estimateAiMinutes(1, 1, 4)).toBe(1);
+    expect(estimateAiMinutes(0, 5, 4)).toBe(0);
+  });
+});
+

@@ -251,7 +251,7 @@ export function StepConfirm(p: {
   const tiles: [string, string][] = [
     ["People to call", String(p.people)],
     ["Calls at a time", String(p.atATime)],
-    ["Time needed", `About ${Math.max(1, Math.round(p.minutes))} min`],
+    ["Time needed", p.ai?.minutesText ?? `About ${Math.max(1, Math.round(p.minutes))} min`],
     ["Costs at most", `₹${(p.ai?.costInr ?? p.costInr).toLocaleString("en-IN")}`],
   ];
   const later = p.when === "later";
