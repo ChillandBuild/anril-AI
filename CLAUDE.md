@@ -29,6 +29,9 @@
 - Front door: new feature, idea or behavior change → `superpowers:brainstorming`, one question at a time,
   until ~95% sure what the user wants (glossary of Prem's terms: `.agents/context/prem-glossary.md`).
   Bug → `superpowers:systematic-debugging` first. A fully specified one-liner skips the questions.
+- Plan time → last step before writing a multi-file plan: `git fetch`, then
+  `git log origin/main --author=keerthi-sarav --oneline --name-only -20` against the plan's files; list the
+  migrations folder on origin/main rather than hardcoding the next number (two plans collided on 2026-08-24).
 - Flow: `superpowers:writing-plans` (show the plan, wait for approval) → `superpowers:executing-plans`
   (or `superpowers:subagent-driven-development` for workers) → `superpowers:test-driven-development` →
   `/code-review` → `/simplify` → `superpowers:verification-before-completion`. Bug fix: a regression test first.
@@ -37,6 +40,9 @@
   from an exact spec. Sonnet: logic changes. Never delegated down (the planner does it itself):
   auth, webhooks, payments, RLS, migrations. The planner runs `/code-review` on every
   worker diff before showing it. Flat only: workers do not spawn workers.
+  A worker writing a file over ~100 lines must write it in ~100-line pieces (appending Edits), say almost
+  nothing between tool calls, and report in under ~150 words: Sonnet workers die at the 8,192 output-token cap
+  and lose the whole run (twice on 2026-11-30).
 - UI change → review the design in the plan before building; after building, run a UI QA pass in the
   built-in browser, where Prem stays signed in — on the live site, or locally (backend via `make dev-backend` only, frontend pointed at it
   with NEXT_PUBLIC_API_URL=http://localhost:8000).

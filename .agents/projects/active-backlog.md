@@ -16,6 +16,12 @@ host=github.com
 
 ## Active Backlog
 
+### Bulk Calls AI — A7 deferred by Prem (2026-12-02)
+Slices A1–A6 are on main (9345cbf2..03a9e11a). Prem: "no need of creating any worker for now", so A7 (deploy `voice-agent/` as a Render worker + the real-call test) waits until Prem asks; a worker is a new monthly bill. Until then the AI is inert in production: `VOICE_AI_SECRET` unset means `/api/v1/voice-ai` answers 404, and `ai_enabled` is off for every client.
+- Plan agreed in principle: Render Starter $7/mo background worker in Singapore (same region as the backend), `PIOPIY_MAX_SESSIONS=3`; move to $25 (1 CPU, 2 GB) only if real memory in the test passes ~60%. Measured: program 118 MB loaded, ~11 MB per call voice detector; per-call audio connection unmeasured. No second region (single-region backend: adds latency, not resilience). The second AI agent: same region, created for the test day only, then suspended.
+- Missing before calls work: `VOICE_AI_SECRET` + `PIOPIY_AI_AGENT_ID` on the backend; a `provider_model_rates` row for `models/gemini-3.8-live` (Google: $3/1M in, $12/1M out audio, read 2026-12-02); credit on AstroTamil's Gemini key.
+- Piopiy facts (payloads, ₹0.39 per started minute per leg, what is unproven, the empty account-wide webhook list): decisions/log.md entries 2026-11-30 "Bulk Calls, Mode A" and 2026-12-01 "Bulk Calls, live connect".
+
 ### v9.2 — held for later by Prem (2026-11-24; build list items 1–31 go first)
 Screen numbers come from the pending page, deleted from the repo on 2026-11-25 (e3673906). To read it again: `git show 39755f99:docs/research/v92-pending-list.html`.
 1. Questions & scoring editable: questions table, add, suggest, result %, sample chat, rules per level
