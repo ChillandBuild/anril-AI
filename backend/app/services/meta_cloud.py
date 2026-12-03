@@ -644,9 +644,11 @@ async def send_cta_url_message(
     access_token: Optional[str] = None,
     tenant_id: Optional[str] = None,
     footer_text: Optional[str] = None,
+    header_image_url: Optional[str] = None,
 ) -> dict:
     """One URL button under a message. Meta allows exactly one URL per interactive message and
-    cannot combine it with reply buttons. Validated before _creds(), like the other senders."""
+    cannot combine it with reply buttons. Validated before _creds(), like the other senders.
+    header_image_url: an https picture shown above the text (the WhatsApp shop's banner)."""
     if not body_text or not body_text.strip():
         raise ValueError("A URL button message needs body text")
     if len(body_text) > INTERACTIVE_BODY_MAX:
@@ -671,6 +673,8 @@ async def send_cta_url_message(
     }
     if footer_text:
         interactive["footer"] = {"text": footer_text}
+    if header_image_url:
+        interactive["header"] = {"type": "image", "image": {"link": header_image_url}}
     payload = {
         "messaging_product": "whatsapp",
         "to": to_number,

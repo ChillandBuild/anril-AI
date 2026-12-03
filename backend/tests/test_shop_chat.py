@@ -1,5 +1,5 @@
 """WhatsApp shop, step 1 (Task 8): the chat side. A new customer's first message gets the welcome with
-three buttons; "View catalogue" (or a short "show me kurtis") sends the personal shop link; "My orders"
+View catalogue link + My orders / Talk to us; an old "View catalogue" tap (or a short "show me kurtis") sends the personal shop link; "My orders"
 lists the latest three; "Talk to us" hands the chat to staff; COD taps go to shop_cod. With the shop off,
 everything but COD taps falls through to the AI."""
 import asyncio
@@ -50,15 +50,30 @@ def _handle(db, payload="", text="", first=False, settings=ON):
         return run(shop_chat.handle(db, T, LEAD, PHONE, payload, text, first))
 
 
-def test_first_message_sends_welcome_with_three_buttons(db, sent):
+def test_first_message_sends_catalogue_link_then_two_buttons(db, sent):
+    """WhatsApp allows one link button per message, never next to reply buttons: the banner and the
+    View catalogue link go first (it opens the shop in one tap), then My orders / Talk to us."""
     assert _handle(db, text="Hi", first=True) is True
+    link = sent["url"].await_args.kwargs
+    assert (link["body_text"], link["button_text"], link["button_url"]) == (
+        "Welcome to Meera Threads, Priya! Tap below to see our collection.",
+        "View catalogue", "https://shop.example/shop/tok123")
+    assert link["header_image_url"] == "https://img.example/banner.jpg"
     args, kwargs = sent["buttons"].await_args
-    assert args[1] == ("Welcome to Meera Threads, Priya! "
-                       "Tap below to see our collection, check your orders or talk to us.")
-    assert [b["id"] for b in args[2]] == ["shop:catalogue", "shop:orders", "shop:talk"]
-    assert [b["title"] for b in args[2]] == ["View catalogue", "My orders", "Talk to us"]
-    assert kwargs["header_image_url"] == "https://img.example/banner.jpg"
-    assert db.rows("messages")[-1]["meta_message_id"] == "wamid.b"     # saved to the chat for staff
+    assert args[1] == "Need something else?"
+    assert [(b["id"], b["title"]) for b in args[2]] == [("shop:orders", "My orders"), ("shop:talk", "Talk to us")]
+    assert not kwargs.get("header_image_url")
+    assert [m["meta_message_id"] for m in db.rows("messages")[-2:]] == ["wamid.u", "wamid.b"]   # both in the chat
+
+
+def test_no_banner_sends_the_link_without_a_picture(db, sent):
+    assert _handle(db, text="Hi", first=True, settings={**ON, "banner_url": None}) is True
+    assert sent["url"].await_args.kwargs["header_image_url"] is None
+
+
+def test_buttons_failing_after_the_link_still_counts_as_answered(db, sent):
+    sent["buttons"].side_effect = RuntimeError("meta down")
+    assert _handle(db, text="Hi", first=True) is True       # the shop link went: the AI must not answer too
 
 
 def test_first_message_shop_off_falls_through(db, sent):
@@ -78,10 +93,10 @@ def test_view_catalogue_sends_open_shop_link(db, sent):
 
 
 def test_short_shop_words_send_the_welcome_menu(db, sent):
-    """"products" / "catalogue" get the three-button menu; View catalogue then sends the link."""
+    """"products" / "catalogue" get the same welcome: the View catalogue link, then the two buttons."""
     assert _handle(db, text="send your new collection") is True
-    assert [b["id"] for b in sent["buttons"].await_args.args[2]] == ["shop:catalogue", "shop:orders", "shop:talk"]
-    sent["url"].assert_not_awaited()
+    assert sent["url"].await_args.kwargs["button_text"] == "View catalogue"
+    sent["buttons"].assert_awaited_once()
 
 
 EVERY_HI = {**ON, "welcome_on": "every_hi"}
@@ -174,8 +189,9 @@ def test_cod_payload_routed(db, sent):
 
 
 def test_welcome_send_failure_falls_back_to_the_ai(db, sent):
-    sent["buttons"].side_effect = RuntimeError("meta down")
+    sent["url"].side_effect = RuntimeError("meta down")
     assert _handle(db, text="Hi", first=True) is False
+    sent["buttons"].assert_not_awaited()
 
 
 def test_automatic_replies_respect_auto_reply_off_and_takeover(db, sent):
@@ -185,6 +201,7 @@ def test_automatic_replies_respect_auto_reply_off_and_takeover(db, sent):
         assert _handle(db, text="my orders") is False
         assert _handle(db, payload="shop:catalogue") is True     # a tap is the customer asking: still answered
     sent["buttons"].assert_not_awaited()
+    assert sent["url"].await_count == 1                          # only the tap's link
 
 
 def test_automatic_allowed_checks_ai_flag_and_suppliers(db):
@@ -256,4 +273,20 @@ def test_header_image_is_sent_when_given():
         sent = post.await_args.kwargs["json"]["interactive"]
         assert sent["header"] == {"type": "image", "image": {"link": "https://img.example/b.jpg"}}
         run(meta_cloud.send_interactive_buttons(PHONE, "Hi", [{"id": "a", "title": "A"}], tenant_id=T))
+        assert "header" not in post.await_args.kwargs["json"]["interactive"]
+
+
+def test_cta_url_header_image_is_sent_when_given():
+    resp = MagicMock(is_success=True, json=lambda: {"messages": [{"id": "w"}]})
+    post = AsyncMock(return_value=resp)
+    client = MagicMock()
+    client.__aenter__ = AsyncMock(return_value=MagicMock(post=post))
+    client.__aexit__ = AsyncMock(return_value=False)
+    from app.services import meta_cloud
+    with patch.object(meta_cloud, "guard_whatsapp_recipient", AsyncMock()),          patch.object(meta_cloud, "_creds", return_value=("pid", "tok")),          patch.object(meta_cloud.httpx, "AsyncClient", return_value=client):
+        run(meta_cloud.send_cta_url_message(PHONE, "Hi", "View catalogue", "https://s.example/shop/t", tenant_id=T,
+                                            header_image_url="https://img.example/b.jpg"))
+        sent = post.await_args.kwargs["json"]["interactive"]
+        assert sent["header"] == {"type": "image", "image": {"link": "https://img.example/b.jpg"}}
+        run(meta_cloud.send_cta_url_message(PHONE, "Hi", "View catalogue", "https://s.example/shop/t", tenant_id=T))
         assert "header" not in post.await_args.kwargs["json"]["interactive"]

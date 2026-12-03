@@ -42,11 +42,13 @@ def _sid(resp) -> str | None:
     return ((resp or {}).get("messages") or [{}])[0].get("id")
 
 
-async def _send_url(db, tenant_id: str, lead_id: str | None, phone: str, body: str, label: str, url: str) -> bool:
+async def _send_url(db, tenant_id: str, lead_id: str | None, phone: str, body: str, label: str, url: str,
+                    header_image_url: str | None = None) -> bool:
     """True when WhatsApp took the message."""
     try:
         resp = await meta_cloud.send_cta_url_message(to_number=phone, body_text=body, button_text=label,
-                                                     button_url=url, tenant_id=tenant_id)
+                                                     button_url=url, tenant_id=tenant_id,
+                                                     header_image_url=header_image_url)
         _log(db, tenant_id, lead_id, body, _sid(resp))
         return True
     except Exception as e:

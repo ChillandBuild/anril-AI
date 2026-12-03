@@ -1,5 +1,5 @@
 """The WhatsApp shop inside the chat (spec docs/superpowers/specs/2026-12-02-whatsapp-shop-step1-design.md §1, §8):
-the welcome with three buttons (on a new customer's first message, on "catalogue" / "products", and on any
+the welcome: the View catalogue link, then My orders / Talk to us buttons (on a new customer's first message, on "catalogue" / "products", and on any
 plain hello if the owner chose "every_hi"), the "Open shop" link, "My orders" and
 "Talk to us", plus routing the COD Confirm / Cancel taps to shop_cod.
 
@@ -25,8 +25,10 @@ GREETING = re.compile(r"^(hi+|hello+|helo|hey+|hai+|hlo|vanakkam|namaste|good (m
                       r"( there)?[\s!.]*$")
 ORDERS_WORDS = ("my orders", "my order", "orders")
 ORDERS_MAX_CHARS = 1000
-WELCOME_BUTTONS = [{"id": "shop:catalogue", "title": "View catalogue"},
-                   {"id": "shop:orders", "title": "My orders"},
+# The welcome is two messages: WhatsApp allows one link button per message and never next to reply
+# buttons. The banner + "View catalogue" link (opens the shop in one tap) first, then these two.
+# "shop:catalogue" taps from older three-button welcomes still send the link.
+WELCOME_BUTTONS = [{"id": "shop:orders", "title": "My orders"},
                    {"id": "shop:talk", "title": "Talk to us"}]
 _CHARGE_LINES = ("Delivery", "Cash on delivery charge")
 
@@ -96,9 +98,14 @@ async def _send_buttons(db, tenant_id: str, lead_id: str, phone: str, body: str,
 async def _welcome(db, tenant_id: str, lead_id: str, phone: str, settings: dict) -> bool:
     shop = _shop_name(db, tenant_id) or "our shop"
     first = (str(_lead(db, tenant_id, lead_id).get("name") or "").split() or [""])[0]
-    body = (f"Welcome to {shop}{', ' + first if first else ''}! "
-            "Tap below to see our collection, check your orders or talk to us.")
-    return await _send_buttons(db, tenant_id, lead_id, phone, body, WELCOME_BUTTONS, settings.get("banner_url") or None)
+    body = f"Welcome to {shop}{', ' + first if first else ''}! Tap below to see our collection."
+    url = shop_links.shop_url(shop_links.issue_token(db, tenant_id, lead_id))
+    if not await shop_cod._send_url(db, tenant_id, lead_id, phone, body, "View catalogue", url,
+                                    header_image_url=settings.get("banner_url") or None):
+        return False
+    # The link went, so the customer is answered even if the second message fails: no AI reply on top.
+    await _send_buttons(db, tenant_id, lead_id, phone, "Need something else?", WELCOME_BUTTONS, None)
+    return True
 
 
 async def _open_shop(db, tenant_id: str, lead_id: str, phone: str, body: str = "Here's our shop") -> bool:
