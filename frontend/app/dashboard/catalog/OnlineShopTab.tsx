@@ -258,7 +258,7 @@ export function OnlineShopTab({ canManage }: { canManage: boolean }) {
         )}
       </Card>
 
-      <Card title="WhatsApp welcome menu" hint="Your banner with a View catalogue button that opens the shop, then My orders and Talk to us buttons. Customers who type “catalogue” or “products” always get it.">
+      <Card title="WhatsApp welcome menu" hint="A message with three buttons: View catalogue, My orders and Talk to us. Customers who type “catalogue” or “products” always get it.">
         <div>
           <span className="mb-2 block text-sm font-semibold text-ink">When a customer says hi</span>
           <WelcomeChoice value={form.welcomeOn} onChange={(v) => set("welcomeOn", v)} disabled={ro} />
