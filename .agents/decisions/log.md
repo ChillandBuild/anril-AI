@@ -2636,3 +2636,16 @@ Moved by the second-brain audit so the active backlog lists only open work. Text
 
 ## 2026-12-03 — Campaign follow-ups lose the Lead sources filter (migration 363)
 - **What / why**: Keerthi asked why a campaign follow-up needs lead sources. It only narrows the broadcast's own audience, and every broadcast in the 30 days before went only to uploaded-list leads, so it filtered nothing and a wrong tick would silently reach nobody. Removed from the campaign editor, API and engine (Lead Reply keeps sources and the Instant-forms list). **363 drops the two columns: apply only after this backend is live.**
+
+## 2026-12-03 — Bulk Calls › Interested: a shared pool or auto-give for people who press 1 (migration 365)
+- **What / why:** Prem tested Call IQ and found that a pressed-1 lead was buried as "Cold" in the Dialer, call-back alerts never fired (the telecalling switch is off for every tenant), and only the owner got a Call button. He wanted bulk-call interested people kept apart from the rest of Call IQ, in a shared pool any telecaller can claim. Then he asked for auto-assign too, chosen per campaign on Step 3.
+- **Decided by Prem:** placement is Bulk Calls › Interested; the choice is per campaign on Step 3, not in Settings; calls use the existing Dialer, with no second call screen.
+- **Planner's calls (approved on the whiteboard):**
+  - the campaign beats the general switch
+  - no mixing with Scheduled calls or the old alerts
+  - every telecaller can open the page through the dialer permission
+  - numbers hidden until Take, with the owner and managers seeing full numbers
+  - the 10-min nudge goes to the business owner only
+  - a press is pulled forward instead of swallowed
+- **Migration 365** `365_bulk_calls_interested_pool.sql`: `voice_campaigns.interested_assign` ('shared'|'auto', default 'shared') · `follow_up_jobs.voice_campaign_id`, `pressed_one_at` + partial index `follow_up_jobs_interested_idx`. Applied live 2026-12-03 via Supabase MCP. Undo in `undo/`.
+- **Plan:** `docs/superpowers/plans/2026-12-03-bulk-calls-interested-pool.md`. Notes: subsystem-notes "Bulk Calls › Interested".
