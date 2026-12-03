@@ -149,3 +149,14 @@ def test_ordinary_callbacks_are_ignored():
     _press(db, "l-ravi", "Ravi", minutes_ago=30, campaign=None)
     _, sent = _run(db)
     assert sent == []
+
+
+def test_a_backlog_of_500_old_rows_never_hides_a_new_press():
+    """Review fix: the scan reads the newest 500 pending rows, so a pile of old unworked presses can't starve new ones."""
+    db = _world()
+    for i in range(500):
+        _press(db, f"l-old{i}", f"Old {i}", minutes_ago=600 + i)
+        _job(db, f"l-old{i}").update(claimable_notified_at="x", late_alerted_at="x", reminder_notified_at="x")
+    _press(db, "l-ravi", "Ravi", minutes_ago=1)
+    res, sent = _run(db)
+    assert res["pool"] == 1 and any(s[2] == "Ravi pressed 1 on Bulk Calls. Tap to take." for s in sent)

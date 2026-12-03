@@ -167,3 +167,20 @@ def test_two_takers_in_the_same_second_one_wins_one_hears_already_taken():
 
 def _owner_row(db):
     return next(r for r in db.rows("leads") if r["id"] == LEAD)
+
+
+def test_take_over_rearms_the_bulk_alerts_on_a_tagged_row():
+    """Review fix: Kumar didn't call, Lakshmi takes over; if she doesn't call either, others must be told again."""
+    db = _world(assigned_to=KUMAR, minutes_since_due=20)
+    db.rows("follow_up_jobs")[0].update(voice_campaign_id="camp1", reminder_notified_at="x", late_alerted_at="y")
+    _claim(db, LAKSHMI)
+    job = db.rows("follow_up_jobs")[0]
+    assert job["reminder_notified_at"] is None and job["late_alerted_at"] is None
+
+
+def test_take_over_leaves_the_ordinary_reminders_alone():
+    db = _world(assigned_to=KUMAR, minutes_since_due=20)
+    db.rows("follow_up_jobs")[0].update(reminder_notified_at="x", late_alerted_at="y")
+    _claim(db, LAKSHMI)
+    job = db.rows("follow_up_jobs")[0]
+    assert job["reminder_notified_at"] == "x" and job["late_alerted_at"] == "y"

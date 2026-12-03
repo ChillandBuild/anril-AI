@@ -2190,10 +2190,15 @@ async def takeover_lead(lead_id: UUID, ctx: dict = Depends(get_tenant_and_role))
 
     # Update callback scheduled_for to now (so it shows as due now for the claiming caller). Both alerts count
     # as sent: the claimer needs no "due now" push about a call-back they just took, nor others an "open to claim".
+    rearm = {}
+    if job_data.get("voice_campaign_id"):
+        # Bulk Calls pressed-1 row: a new owner gets a fresh 15 min, then others are told again (interested_alerts).
+        rearm = {"reminder_notified_at": None, "late_alerted_at": None}
     db.table("follow_up_jobs").update({
         "scheduled_for": now.isoformat(),
         "due_notified_at": now.isoformat(),
         "claimable_notified_at": now.isoformat(),
+        **rearm,
     }).eq("id", job_data["id"]).eq("tenant_id", tenant_id).execute()
 
     # Get claiming caller's name

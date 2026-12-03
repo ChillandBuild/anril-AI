@@ -137,3 +137,27 @@ def test_interested_routes_come_before_the_campaign_id_route():
     paths = [r.path for r in voice_campaigns.router.routes if "GET" in getattr(r, "methods", ())]
     assert paths.index("/interested") < paths.index("/{campaign_id}")
     assert paths.index("/interested/count") < paths.index("/{campaign_id}")
+
+
+def test_blocked_or_deleted_people_are_never_listed_or_counted():
+    """Review fix: a blocked or deleted lead is not offered to the team (same rule as the alerts)."""
+    db = _world()
+    db.add("leads", id="l-b", tenant_id=TENANT, name="Blocked", phone="919800000001", assigned_to=None,
+           blocked_at=_iso(100))
+    db.add("leads", id="l-d", tenant_id=TENANT, name="Deleted", phone="919800000002", assigned_to=None,
+           deleted_at=_iso(100))
+    for jid, lid in (("jb", "l-b"), ("jd", "l-d")):
+        db.add("follow_up_jobs", id=jid, tenant_id=TENANT, lead_id=lid, cadence="callback", status="pending",
+               scheduled_for=_iso(2), pressed_one_at=_iso(2), voice_campaign_id="camp1", updated_at=_iso(0))
+    out = _list(db)
+    assert _ids(out["waiting"]) == ["j1"]
+    assert interested_pool.waiting_count(db, TENANT) == 1
+
+
+def test_an_old_call_linked_to_a_pulled_forward_row_does_not_count_as_called():
+    """Review fix: a call-back pulled forward by a new press keeps its id; the call made before the press is old news."""
+    db = _world()
+    db.add("call_logs", id="cl-old", tenant_id=TENANT, lead_id="l-arun", caller_id=KUMAR, status="completed",
+           follow_up_job_id="j3", created_at=_iso(300))
+    arun = _list(db)["others"][0]
+    assert arun["called"] is False and arun["take_over_at"] is not None

@@ -130,7 +130,8 @@ def process_interested_alerts(now: datetime | None = None, db=None) -> dict:
         jobs = (
             db.table("follow_up_jobs").select(_COLUMNS)
             .eq("cadence", "callback").eq("status", "pending").not_.is_("voice_campaign_id", "null")
-            .order("scheduled_for").limit(500).execute().data or []
+            .order("scheduled_for", desc=True).limit(500)  # newest first: old unworked rows never crowd out new presses
+           .execute().data or []
         )
     except Exception as e:
         logger.warning(f"interested alerts skipped: could not read the pending rows ({e})")

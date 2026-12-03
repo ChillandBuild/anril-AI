@@ -282,6 +282,7 @@ def test_existing_pending_callback_is_pulled_forward_and_tagged(db):
     assert job["id"] == "job-1" and job["voice_campaign_id"] == CAMPAIGN
     assert job["scheduled_for"] == job["pressed_one_at"] != tomorrow
     assert job["message_preview"].startswith("Pressed 1 on the bulk call")
+    assert job["message_preview"].endswith(" · Call back tomorrow")  # the telecaller's own note is kept
     assert job["due_notified_at"] is None and job["claimable_notified_at"] is None and job["late_alerted_at"] is None
 
 

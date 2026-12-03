@@ -34,11 +34,15 @@ def _chunks(ids: list[str]):
         yield ids[i:i + _CHUNK]
 
 
-def _fetch_by_ids(db, table: str, columns: str, tenant_id: str, ids, column: str = "id") -> list[dict]:
-    """Rows whose `column` is in `ids`, fetched in small chunks so the request stays short."""
+def _fetch_by_ids(db, table: str, columns: str, tenant_id: str, ids, column: str = "id",
+                  since: str | None = None) -> list[dict]:
+    """Rows whose `column` is in `ids`, fetched in small chunks so the request stays short.
+    since: only rows created at or after it (call_logs), so a busy lead's old history never fills the page."""
     found: list[dict] = []
     for part in _chunks(sorted({str(i) for i in ids if i})):
         query = db.table(table).select(columns).eq("tenant_id", tenant_id).in_(column, part)
+        if since:
+            query = query.gte("created_at", since)
         found.extend(query.execute().data or [])
     return found
 
@@ -52,8 +56,13 @@ def _pending_tagged(db, tenant_id: str) -> list[dict]:
 def waiting_count(db, tenant_id: str) -> int:
     """How many pressed-1 people have no telecaller yet (the badge on the Interested tab)."""
     jobs = _pending_tagged(db, tenant_id)
-    leads = _fetch_by_ids(db, "leads", "id,assigned_to", tenant_id, [j["lead_id"] for j in jobs])
-    return sum(1 for lead in leads if not lead.get("assigned_to"))
+    leads = _fetch_by_ids(db, "leads", "id,assigned_to,blocked_at,deleted_at", tenant_id, [j["lead_id"] for j in jobs])
+    return sum(1 for lead in leads if not lead.get("assigned_to") and _listable(lead))
+
+
+def _listable(lead: dict) -> bool:
+    """A blocked or deleted person is never offered to the team (same rule as the alerts)."""
+    return not lead.get("blocked_at") and not lead.get("deleted_at")
 
 
 def _can_see_full_number(ctx: dict, mine: bool) -> bool:
@@ -61,13 +70,13 @@ def _can_see_full_number(ctx: dict, mine: bool) -> bool:
 
 
 def _matching_calls(job: dict, logs_by_lead: dict[str, list[dict]]) -> list[dict]:
-    """Calls that count as "this person was called": logged against this job, or against this person
-    at or after the slot. Newest first."""
+    """Calls that count as "this person was called": to this person at or after the slot. Newest first.
+    By time only: a call-back pulled forward by a new press keeps its id, so an old call linked to it must not count."""
     slot = _parse(job.get("scheduled_for"))
     hits = []
     for log in logs_by_lead.get(str(job["lead_id"]), []):
         at = _parse(log.get("created_at"))
-        if str(log.get("follow_up_job_id") or "") == str(job["id"]) or (slot and at and at >= slot):
+        if slot and at and at >= slot:
             hits.append(log)
     hits.sort(key=lambda log: str(_parse(log.get("created_at")) or ""), reverse=True)
     return hits
@@ -113,14 +122,16 @@ def list_interested(db, tenant_id: str, ctx: dict, now: datetime) -> dict:
     """The four lists for one viewer. Waiting: oldest press first. The rest: newest first. 200 rows each."""
     pending, done = _pending_tagged(db, tenant_id), _done_today(db, tenant_id, now)
     jobs = pending + done
-    leads = {r["id"]: r for r in _fetch_by_ids(db, "leads", "id,name,phone,assigned_to", tenant_id,
-                                               [j["lead_id"] for j in jobs])}
+    leads = {r["id"]: r for r in _fetch_by_ids(db, "leads", "id,name,phone,assigned_to,blocked_at,deleted_at", tenant_id,
+                                               [j["lead_id"] for j in jobs]) if _listable(r)}
     owners = {r["id"]: r.get("name") for r in _fetch_by_ids(
         db, "callers", "id,name", tenant_id, [lead.get("assigned_to") for lead in leads.values()])}
     campaigns = {r["id"]: r.get("name") for r in _fetch_by_ids(
         db, "voice_campaigns", "id,name", tenant_id, [j["voice_campaign_id"] for j in jobs])}
     logs_by_lead: dict[str, list[dict]] = {}
-    for log in _fetch_by_ids(db, "call_logs", _CALL_COLUMNS, tenant_id, leads.keys(), column="lead_id"):
+    slots = [s for s in (_parse(j.get("scheduled_for")) for j in jobs) if s]
+    since = min(slots).isoformat() if slots else None
+    for log in _fetch_by_ids(db, "call_logs", _CALL_COLUMNS, tenant_id, leads.keys(), column="lead_id", since=since):
         logs_by_lead.setdefault(str(log["lead_id"]), []).append(log)
     hide = call_rules.hides_numbers(db, tenant_id, ctx)
     caller_id = ctx.get("caller_id")

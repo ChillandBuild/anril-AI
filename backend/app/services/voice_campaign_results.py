@@ -335,12 +335,15 @@ def put_in_callback_list(db, row: dict) -> None:
             "message_preview": f"Pressed 1 on the bulk call: {name or 'campaign'}"[:200],
         }
         pending = (
-            db.table("follow_up_jobs").select("id")
+            db.table("follow_up_jobs").select("id, message_preview")
             .eq("tenant_id", tenant_id).eq("lead_id", lead_id)
             .eq("cadence", "callback").eq("status", "pending").limit(1).execute()
         )
         if pending.data:
             # An older call-back already waits: this press pulls it to now (and rearms its alerts), no second row.
+            old_note = pending.data[0].get("message_preview") or ""
+            if old_note and not old_note.startswith("Pressed 1"):  # keep the telecaller's own note
+                tag["message_preview"] = f"{tag['message_preview']} · {old_note}"[:200]
             db.table("follow_up_jobs").update({
                 **tag, "due_notified_at": None, "claimable_notified_at": None, "late_alerted_at": None,
                 "reminder_notified_at": None,
