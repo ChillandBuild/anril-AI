@@ -32,8 +32,9 @@ from datetime import datetime, timedelta, timezone
 
 from app.config import settings
 from app.db.supabase import get_supabase
-from app.services.assignment import _assign_to, maybe_assign_lead
+from app.services.assignment import _assign_to
 from app.services.call_wrapup import CLOSED_LEAD_STATUSES
+from app.services.notify import notify_user
 from app.services.piopiy_client import _UUID_RE, build_agent_join_step, build_connect_step
 from app.services.segmentation import new_lead_score_and_segment
 from app.services.voice_campaign_common import (
@@ -322,38 +323,95 @@ def put_in_callback_list(db, row: dict) -> None:
         lead_id = row.get("lead_id") or _find_or_create_lead(db, row)
         if not lead_id:
             return
+        campaign = (
+            db.table(CAMPAIGNS).select("name, interested_assign")
+            .eq("id", row["campaign_id"]).eq("tenant_id", tenant_id).maybe_single().execute()
+        )
+        found_campaign = (campaign.data if campaign else None) or {}
+        name = found_campaign.get("name")
+        now = datetime.now(timezone.utc).isoformat()
+        tag = {
+            "voice_campaign_id": row["campaign_id"], "pressed_one_at": now, "scheduled_for": now,
+            "message_preview": f"Pressed 1 on the bulk call: {name or 'campaign'}"[:200],
+        }
         pending = (
             db.table("follow_up_jobs").select("id")
             .eq("tenant_id", tenant_id).eq("lead_id", lead_id)
             .eq("cadence", "callback").eq("status", "pending").limit(1).execute()
         )
         if pending.data:
-            return
-        campaign = (
-            db.table(CAMPAIGNS).select("name")
-            .eq("id", row["campaign_id"]).eq("tenant_id", tenant_id).maybe_single().execute()
-        )
-        name = (campaign.data or {}).get("name") if campaign else None
-        db.table("follow_up_jobs").insert({
-            "lead_id": lead_id, "tenant_id": tenant_id, "channel": "phone", "cadence": "callback",
-            "status": "pending", "scheduled_for": datetime.now(timezone.utc).isoformat(),
-            "message_preview": f"Pressed 1 on the bulk call: {name or 'campaign'}"[:200],
-        }).execute()
+            # An older call-back already waits: this press pulls it to now (and rearms its alerts), no second row.
+            db.table("follow_up_jobs").update({
+                **tag, "due_notified_at": None, "claimable_notified_at": None, "late_alerted_at": None,
+                "reminder_notified_at": None,
+            }).eq("id", pending.data[0]["id"]).eq("tenant_id", tenant_id).execute()
+        else:
+            db.table("follow_up_jobs").insert({
+                "lead_id": lead_id, "tenant_id": tenant_id, "channel": "phone", "cadence": "callback",
+                "status": "pending", **tag,
+            }).execute()
 
         lead = (
-            db.table("leads").select("assigned_to, segment, call_status, converted_at")
+            db.table("leads").select("assigned_to, segment, call_status, converted_at, blocked_at")
             .eq("id", lead_id).eq("tenant_id", tenant_id).maybe_single().execute()
         )
         found = (lead.data if lead else None) or {}
-        if found and not found.get("assigned_to"):
-            maybe_assign_lead(lead_id, tenant_id, found.get("segment"), None, reason="bulk_call_interested")
+        # Only the CAMPAIGN decides (never the client's general auto-assign switch): "shared" leaves
+        # them in the pool for any telecaller; "auto" gives them to a free one, or leaves them waiting.
+        if found and not found.get("assigned_to") and found_campaign.get("interested_assign") == "auto":
+            _give_to_free_telecaller(db, row, lead_id, found, name)
+        elif found and found.get("assigned_to"):
+            _tell_owner(db, row, lead_id, found, name)  # Ravi is already Kumar's: Kumar hears it at once
         # A call-back now really exists, so the lead says so. The same rule as a telecaller's own
         # "call back later" (routes/follow_ups.py): a closed or converted customer keeps their status.
         # Last on purpose: the label is the least important write here, so it must not block the others.
-        if found and found.get("call_status") not in CLOSED_LEAD_STATUSES and not found.get("converted_at"):
+        # An older call-back already existed: its own path set the label, so it is left as it was.
+        if (found and not pending.data and found.get("call_status") not in CLOSED_LEAD_STATUSES
+                and not found.get("converted_at")):
             db.table("leads").update({"call_status": "callback"}).eq("id", lead_id).eq("tenant_id", tenant_id).execute()
     except Exception as exc:  # the result must survive a failed hand-off
         logger.warning("bulk call %s: could not create the call-back for tenant %s: %s", row["id"], tenant_id, exc)
+
+
+def _give_to_free_telecaller(db, row: dict, lead_id: str, lead: dict, campaign_name: str | None) -> None:
+    """Campaign set to "give automatically": hand Ravi to a free telecaller and tell them. Nobody free
+    (night, everyone on break or busy) -> nothing happens and he waits in the pool. Never raises."""
+    tenant_id = row["tenant_id"]
+    try:
+        telecaller = pick_free_telecaller(db, tenant_id)
+        if not telecaller:
+            return
+        if not _assign_to(db, lead_id, tenant_id, telecaller, reason="bulk_call_interested",
+                          method="free_now", notify=False):
+            return  # someone else got him first
+        _notify_pressed_one(db, row, lead_id, lead, telecaller.get("user_id"), campaign_name)
+    except Exception as exc:
+        logger.warning("bulk call %s: could not give the interested lead to a telecaller: %s", row["id"], exc)
+
+
+def _tell_owner(db, row: dict, lead_id: str, lead: dict, campaign_name: str | None) -> None:
+    """Ravi already belongs to Kumar (any campaign setting): the pool alerts skip owned people, so Kumar is
+    told here, at once. Never raises."""
+    try:
+        caller = (
+            db.table("callers").select("user_id").eq("id", lead["assigned_to"])
+            .eq("tenant_id", row["tenant_id"]).maybe_single().execute()
+        )
+        _notify_pressed_one(db, row, lead_id, lead, ((caller.data if caller else None) or {}).get("user_id"), campaign_name)
+    except Exception as exc:
+        logger.warning("bulk call %s: could not tell the owner about the press of 1: %s", row["id"], exc)
+
+
+def _notify_pressed_one(db, row: dict, lead_id: str, lead: dict, user_id: str | None, campaign_name: str | None) -> None:
+    """Bell + push to the telecaller who now owns Ravi. A blocked person never alerts the team (same as _assign_to)."""
+    if lead.get("blocked_at") or not user_id:
+        return
+    who = row.get("name") or "A customer"
+    notify_user(
+        row["tenant_id"], user_id, "bulk_interested_assigned", f"{who} pressed 1",
+        f"{who} pressed 1 on {campaign_name or 'a bulk call'}. Call now. [lead_id:{lead_id}]",
+        db=db, push_url="/dashboard/call-iq/bulk-calls/interested",
+    )
 
 
 def _find_or_create_lead(db, row: dict) -> str | None:

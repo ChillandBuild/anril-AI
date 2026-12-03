@@ -142,7 +142,6 @@ def db(monkeypatch):
         "follow_up_jobs": [],
     })
     monkeypatch.setattr(results, "get_supabase", lambda: fake)
-    monkeypatch.setattr(results, "maybe_assign_lead", lambda *a, **k: None)
     monkeypatch.setattr(results, "new_lead_score_and_segment", lambda _t: (0, "C"))
     return fake
 
@@ -257,12 +256,111 @@ def test_first_key_wins(db):
     assert _call(db)["digits"] == "2"
 
 
-def test_existing_pending_callback_is_not_duplicated(db):
-    db.tables["follow_up_jobs"].append(
-        {"id": "job-1", "lead_id": LEAD, "tenant_id": TENANT, "cadence": "callback", "status": "pending"})
+def _press_one_and_report(db):
     results.record_keypress(ROW, KEYPRESS)
     results.record_report(ROW, REPORT_ANSWERED)
-    assert len(db.tables["follow_up_jobs"]) == 1
+
+
+def test_pressed_one_row_is_tagged(db):
+    _press_one_and_report(db)
+    job = db.tables["follow_up_jobs"][0]
+    assert job["voice_campaign_id"] == CAMPAIGN and job["pressed_one_at"]
+    assert job["scheduled_for"] == job["pressed_one_at"]
+
+
+def test_existing_pending_callback_is_pulled_forward_and_tagged(db):
+    """Review focus 1: Ravi already had a call-back for tomorrow and now presses 1. The old press was swallowed."""
+    tomorrow = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+    db.tables["follow_up_jobs"].append({
+        "id": "job-1", "lead_id": LEAD, "tenant_id": TENANT, "cadence": "callback", "status": "pending",
+        "scheduled_for": tomorrow, "message_preview": "Call back tomorrow",
+        "due_notified_at": "x", "claimable_notified_at": "y", "late_alerted_at": "z"})
+    _press_one_and_report(db)
+    jobs = db.tables["follow_up_jobs"]
+    assert len(jobs) == 1
+    job = jobs[0]
+    assert job["id"] == "job-1" and job["voice_campaign_id"] == CAMPAIGN
+    assert job["scheduled_for"] == job["pressed_one_at"] != tomorrow
+    assert job["message_preview"].startswith("Pressed 1 on the bulk call")
+    assert job["due_notified_at"] is None and job["claimable_notified_at"] is None and job["late_alerted_at"] is None
+
+
+@pytest.fixture
+def auto_db(db, monkeypatch):
+    """Campaign set to give interested people to a free telecaller; Ravi has no owner yet."""
+    db.tables[CAMPAIGNS][0]["interested_assign"] = "auto"
+    db.tables["leads"][0]["assigned_to"] = None
+    db.free, db.notified, db.picked = LAKSHMI, [], []
+
+    def fake_pick(_db, tenant_id, **kwargs):
+        db.picked.append(tenant_id)
+        return dict(db.free) if db.free else None
+
+    def fake_assign(_db, lead_id, tenant_id, caller, **kwargs):
+        assert kwargs.get("notify") is False
+        db.tables["leads"][0]["assigned_to"] = caller["id"]
+        return caller["id"]
+
+    monkeypatch.setattr(results, "pick_free_telecaller", fake_pick)
+    monkeypatch.setattr(results, "_assign_to", fake_assign)
+    monkeypatch.setattr(results, "notify_user", lambda *a, **k: db.notified.append((a, k)))
+    return db
+
+
+def test_auto_gives_to_free_telecaller(auto_db):
+    _press_one_and_report(auto_db)
+    assert auto_db.tables["leads"][0]["assigned_to"] == LAKSHMI["id"]
+    assert len(auto_db.notified) == 1
+    args, kwargs = auto_db.notified[0]
+    assert args[:3] == (TENANT, "user-lakshmi", "bulk_interested_assigned")
+    assert f"[lead_id:{LEAD}]" in args[4] and kwargs["push_url"] == "/dashboard/call-iq/bulk-calls/interested"
+
+
+def test_auto_with_nobody_free_leaves_unowned(auto_db):
+    auto_db.free = None
+    _press_one_and_report(auto_db)
+    assert auto_db.tables["leads"][0]["assigned_to"] is None and auto_db.notified == []
+    assert auto_db.tables["follow_up_jobs"][0]["voice_campaign_id"] == CAMPAIGN
+
+
+def test_auto_keeps_existing_owner_and_tells_them(auto_db):
+    auto_db.tables["leads"][0]["assigned_to"] = "kumar"
+    auto_db.tables["callers"] = [{"id": "kumar", "tenant_id": TENANT, "user_id": "user-kumar"}]
+    _press_one_and_report(auto_db)
+    assert auto_db.picked == [] and auto_db.tables["leads"][0]["assigned_to"] == "kumar"
+    assert [a[:3] for a, _ in auto_db.notified] == [(TENANT, "user-kumar", "bulk_interested_assigned")]
+
+
+def test_shared_owned_lead_tells_the_owner(auto_db):
+    auto_db.tables[CAMPAIGNS][0]["interested_assign"] = "shared"
+    auto_db.tables["leads"][0]["assigned_to"] = "kumar"
+    auto_db.tables["callers"] = [{"id": "kumar", "tenant_id": TENANT, "user_id": "user-kumar"}]
+    _press_one_and_report(auto_db)
+    assert [a[1] for a, _ in auto_db.notified] == ["user-kumar"]
+
+
+def test_auto_blocked_lead_is_assigned_but_nobody_is_notified(auto_db):
+    auto_db.tables["leads"][0]["blocked_at"] = "2026-12-01T00:00:00+00:00"
+    _press_one_and_report(auto_db)
+    assert auto_db.tables["leads"][0]["assigned_to"] == LAKSHMI["id"] and auto_db.notified == []
+
+
+def test_auto_failure_never_raises_and_still_labels_callback(auto_db, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("db blip")
+    monkeypatch.setattr(results, "pick_free_telecaller", boom)
+    auto_db.tables["leads"][0]["call_status"] = "new"
+    _press_one_and_report(auto_db)
+    assert len(auto_db.tables["follow_up_jobs"]) == 1 and auto_db.tables["leads"][0]["call_status"] == "callback"
+
+
+def test_shared_never_assigns_even_with_switch_on(auto_db, monkeypatch):
+    """Review focus 5: the client's general auto-assign switch is on, the campaign says shared: campaign wins."""
+    auto_db.tables[CAMPAIGNS][0]["interested_assign"] = "shared"
+    monkeypatch.setattr(results, "pick_free_telecaller", lambda *a, **k: pytest.fail("must not pick"))
+    _press_one_and_report(auto_db)
+    assert auto_db.tables["leads"][0]["assigned_to"] is None and auto_db.notified == []
+    assert not hasattr(results, "maybe_assign_lead")
 
 
 def test_interested_person_who_is_not_a_lead_yet_becomes_one_in_the_same_tenant(db):
