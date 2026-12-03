@@ -41,6 +41,8 @@ export function usageOf(config: VoiceConfig): VoiceUsage {
 
 /** What a press of 1 does: add to the call-back list, or ring a free telecaller right away. */
 export type OnInterested = "callback" | "connect" | "ai";
+/** Where pressed-1 people go on the call-back list: one shared list, or straight to a free telecaller. */
+export type InterestedAssign = "shared" | "auto";
 
 export type VoiceTelecallers = { with_mobile: number; free_now: number; free_names: string[] };
 
@@ -125,6 +127,7 @@ export type CampaignSummary = {
   counts: VoiceCounts;
   /** Missing on an older backend: treat as "callback". */
   on_interested?: OnInterested;
+  interested_assign?: InterestedAssign;
   /** Start time (ISO) of a scheduled campaign. Missing on an older backend. */
   scheduled_for?: string | null;
   recording_id?: string | null;
@@ -250,6 +253,7 @@ export const voiceCampaigns = {
     audio_seconds?: number;
     recording_id?: string;
     on_interested?: OnInterested;
+    interested_assign?: InterestedAssign;
     key_actions?: VoiceKeyActions;
     mode?: "recording" | "ai";
     ai_settings?: AiSettings;

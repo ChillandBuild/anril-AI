@@ -4,7 +4,7 @@ import Link from "next/link";
 import { CalendarClock, ClipboardList, Clock, FileSpreadsheet, Loader2, Phone, Users } from "lucide-react";
 import { Select } from "@/components/ui/Select";
 import { cn } from "@/lib/utils";
-import { nextCallingStartText, type KeyRow, type OnInterested, type VoiceGroup, type VoicePreview, type VoiceTelecallers } from "@/lib/voiceCampaigns";
+import { nextCallingStartText, type InterestedAssign, type KeyRow, type OnInterested, type VoiceGroup, type VoicePreview, type VoiceTelecallers } from "@/lib/voiceCampaigns";
 import { OtherKeys, WhenToStart } from "./BulkCallsKeys";
 import type { ConfirmAi } from "./BulkCallsAiFields";
 
@@ -170,13 +170,18 @@ export function StepAudience(p: {
   );
 }
 
+/** "2 telecallers are free right now: Lakshmi, Kumar." or null when nobody is. */
+function freeNowHint(t: VoiceTelecallers): string | null {
+  if (t.free_now <= 0) return null;
+  const names = t.free_names.slice(0, 3).join(", ");
+  const lead = `${t.free_now} ${plural(t.free_now, "telecaller is", "telecallers are")} free right now`;
+  return names ? `${lead}: ${names}.` : `${lead}.`;
+}
+
 /** The hint under the "connect" option: who is free right now, or what happens when nobody is. */
 function connectHint(t: VoiceTelecallers): string | null {
-  if (t.free_now > 0) {
-    const names = t.free_names.slice(0, 3).join(", ");
-    const lead = `${t.free_now} ${plural(t.free_now, "telecaller is", "telecallers are")} free right now`;
-    return names ? `${lead}: ${names}.` : `${lead}.`;
-  }
+  const free = freeNowHint(t);
+  if (free) return free;
   if (t.with_mobile > 0) return "No telecaller is free right now. People who press 1 will go to the call-back list until one is.";
   return null;
 }
@@ -184,6 +189,8 @@ function connectHint(t: VoiceTelecallers): string | null {
 function OnInterestedChoice(p: {
   value: OnInterested;
   onChange: (v: OnInterested) => void;
+  assign: InterestedAssign;
+  onAssign: (v: InterestedAssign) => void;
   telecallers: VoiceTelecallers;
   disabled: boolean;
   ai?: ConfirmAi;
@@ -202,6 +209,13 @@ function OnInterestedChoice(p: {
   ];
   if (p.ai?.option) options.push({ value: "ai", label: "AI agent", help: p.ai.option.help, off: p.ai.option.off });
   const hint = p.value === "connect" && !noMobile ? connectHint(p.telecallers) : null;
+  // Connect falls back to the call-back list when nobody is free, so both choices need to say who gets those people.
+  const showAssign = p.value === "callback" || p.value === "connect";
+  const assignOptions: { value: InterestedAssign; label: string }[] = [
+    { value: "shared", label: "Shared list: any telecaller takes them" },
+    { value: "auto", label: "Give to a free telecaller automatically" },
+  ];
+  const autoHint = p.value === "callback" && p.assign === "auto" ? freeNowHint(p.telecallers) : null;
   return (
     <fieldset className="mt-5" disabled={p.disabled}>
       <legend className="font-label text-sm font-semibold text-on-surface">{p.ai?.legend ?? "When someone presses 1"}</legend>
@@ -234,6 +248,30 @@ function OnInterestedChoice(p: {
           );
         })}
       </div>
+      {showAssign && (
+        <fieldset className="mt-3 ml-7" disabled={p.disabled}>
+          {p.value === "connect" && <legend className="font-label text-sm font-semibold text-on-surface">If nobody is free:</legend>}
+          <div className="mt-1 space-y-1.5">
+            {assignOptions.map((o) => (
+              <label
+                key={o.value}
+                className={cn("flex items-center gap-2 font-body text-sm text-on-surface", p.disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer")}
+              >
+                <input
+                  type="radio"
+                  name="bulk-calls-interested-assign"
+                  value={o.value}
+                  checked={p.assign === o.value}
+                  onChange={() => p.onAssign(o.value)}
+                  className="h-4 w-4 shrink-0 accent-primary"
+                />
+                {o.label}
+              </label>
+            ))}
+          </div>
+          {autoHint && <p className="mt-1.5 ml-6 font-body text-sm text-gray-700" aria-live="polite">{autoHint}</p>}
+        </fieldset>
+      )}
       {hint && <p className="mt-2 font-body text-sm text-gray-700" aria-live="polite">{hint}</p>}
     </fieldset>
   );
@@ -248,6 +286,8 @@ export function StepConfirm(p: {
   error: string | null;
   onInterested: OnInterested;
   onOnInterested: (v: OnInterested) => void;
+  interestedAssign: InterestedAssign;
+  onInterestedAssign: (v: InterestedAssign) => void;
   keyRows: KeyRow[];
   onKeyRows: (rows: KeyRow[]) => void;
   telecallers: VoiceTelecallers;
@@ -289,6 +329,8 @@ export function StepConfirm(p: {
           <OnInterestedChoice
             value={p.onInterested}
             onChange={p.onOnInterested}
+            assign={p.interestedAssign}
+            onAssign={p.onInterestedAssign}
             telecallers={p.telecallers}
             disabled={p.busy || p.choiceLocked}
             ai={p.ai}

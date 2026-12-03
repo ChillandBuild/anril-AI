@@ -221,6 +221,12 @@ export function BulkCallsResults({ campaignId, onNewCampaign, onAllCampaigns, on
         </p>
       )}
 
+      {(c.on_interested === "callback" || connect) && (
+        <p className="mt-2 font-body text-sm text-gray-600">
+          Pressed-1 people: {c.interested_assign === "auto" ? "Given to a free telecaller" : "Shared list"}
+        </p>
+      )}
+
       <div className={cn("mt-5 grid gap-3 grid-cols-2", connect ? "sm:grid-cols-5" : "sm:grid-cols-4")}>
         {tiles.map(([label, n, tone]) => (
           <div key={label} className="rounded-xl bg-surface-low px-4 py-3">

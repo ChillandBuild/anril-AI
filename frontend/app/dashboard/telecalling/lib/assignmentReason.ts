@@ -4,6 +4,9 @@ const REASON_LABEL: Record<string, string> = {
   autopilot: "Autopilot", call_callback: "Call → callback", call_converted: "Call → won",
   caller_unavailable: "Caller away", backlog_claim: "Claimed on login", pool_claim: "Claimed from the pool",
   escalation: "Escalation", round_robin: "Round-robin",
+  // Bulk calls: someone pressed 1.
+  bulk_call_interested: "Pressed 1 on a bulk call, given automatically",
+  bulk_call_connect: "Pressed 1 on a bulk call, connected live",
   // Call IQ "Leads to call": a whole list given to someone (reason "list_<key>").
   list_hot_chats: "Given from list: Hot chats", list_missed: "Given from list: Missed calls",
   list_forms: "Given from list: Forms", list_uploads: "Given from list: Uploaded lists",

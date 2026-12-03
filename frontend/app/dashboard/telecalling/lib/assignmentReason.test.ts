@@ -18,4 +18,8 @@ describe("assignmentReasonLabel", () => {
     expect(assignmentReasonLabel("something_new")).toBe("something_new");
     expect(assignmentReasonLabel(null)).toBe("—");
   });
+  it("labels the bulk call pressed-1 reasons", () => {
+    expect(assignmentReasonLabel("bulk_call_interested")).toBe("Pressed 1 on a bulk call, given automatically");
+    expect(assignmentReasonLabel("bulk_call_connect")).toBe("Pressed 1 on a bulk call, connected live");
+  });
 });

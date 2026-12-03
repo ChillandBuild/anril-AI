@@ -15,6 +15,7 @@ import {
   voiceCampaigns,
   telecallersOf,
   type KeyRow,
+  type InterestedAssign,
   type OnInterested,
   type VoiceAudience,
   type VoiceConfig,
@@ -82,6 +83,7 @@ export function BulkCallsTab() {
   const touchedRef = useRef(false);
   const [startError, setStartError] = useState<string | null>(null);
   const [onInterested, setOnInterested] = useState<OnInterested>("callback");
+  const [interestedAssign, setInterestedAssign] = useState<InterestedAssign>("shared");
   const [keyRows, setKeyRows] = useState<KeyRow[]>([]);
   const [when, setWhen] = useState<"now" | "later">("now");
   const [scheduleAt, setScheduleAt] = useState(defaultScheduleValue);
@@ -245,6 +247,7 @@ export function BulkCallsTab() {
           name: name.trim(),
           recording_id: recordingId,
           on_interested: onInterested,
+          interested_assign: interestedAssign,
           ...(keyActions ? { key_actions: keyActions } : {}),
           ...aiCreateFields(ai, onInterested),
           ...audience(),
@@ -286,6 +289,7 @@ export function BulkCallsTab() {
     setIsAgain(false);
     setStartError(null);
     setOnInterested("callback");
+    setInterestedAssign("shared");
     setKeyRows([]);
     setWhen("now");
     setScheduleAt(defaultScheduleValue());
@@ -409,6 +413,8 @@ export function BulkCallsTab() {
           error={startError}
           onInterested={onInterested}
           onOnInterested={setOnInterested}
+          interestedAssign={interestedAssign}
+          onInterestedAssign={setInterestedAssign}
           keyRows={keyRows}
           onKeyRows={setKeyRows}
           telecallers={telecallersOf(config)}
