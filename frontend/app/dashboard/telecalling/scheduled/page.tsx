@@ -27,15 +27,14 @@ import { api, CallbackBoardItem, CallLog } from "@/lib/api";
 import { TONE_CHIP, callResultKey, callResultLabel, callResultTone } from "@/lib/call-wrapup";
 import { formatPhone, timeAgo } from "@/lib/utils";
 import { fetchAllNotes, markCallbackDone } from "../lib/notes-api";
-import { isMobileDialSurface, openNativeDialer } from "../lib/sim-dialer";
 import { canClaim } from "../lib/claimRule";
 import type { Note } from "../types";
 import { usePolling } from "@/hooks/usePolling";
-import { useActiveCall } from "../../contexts/ActiveCallContext";
 import { useAuthRole } from "../../contexts/AuthRoleContext";
 import { AiraLoader } from "@/components/AiraLoader";
 import { keptDetail, keptHeadline, type KeptOnTime } from "./keptOnTime";
 import { MoveCallModal, ScheduleCallModal } from "./ScheduleModals";
+import { CallInDialerLink } from "./CallInDialerLink";
 
 type GroupedCallbacks = {
   overdue: CallbackBoardItem[];
@@ -71,8 +70,6 @@ export default function ScheduledCallsPage() {
   const [callbacks, setCallbacks] = useState<CallbackBoardItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [markingDone, setMarkingDone] = useState<string | null>(null);
-  const [callingProvider, setCallingProvider] = useState<"telecmi" | "sim_basic">("telecmi");
-  const { setActiveCall: setActiveCallCtx } = useActiveCall();
   const { role, callerId, permissions } = useAuthRole();
 
   // Context Handoff Modal State
@@ -87,12 +84,8 @@ export default function ScheduledCallsPage() {
 
   const load = useCallback(async () => {
     try {
-      const [res, assignmentMode] = await Promise.all([
-        api.followUps.callbacksBoard(),
-        api.calls.assignmentMode().catch(() => null),
-      ]);
+      const res = await api.followUps.callbacksBoard();
       setCallbacks(Array.isArray(res?.data) ? res.data : []);
-      setCallingProvider(assignmentMode?.calling_provider ?? "telecmi");
       api.followUps.callbacksStats().then(setKept).catch(() => undefined);
     } catch {
       toast.error("Failed to load scheduled calls");
@@ -118,43 +111,6 @@ export default function ScheduledCallsPage() {
       toast.error(err instanceof Error ? err.message : "Failed to mark done");
     } finally {
       setMarkingDone(null);
-    }
-  }
-
-  async function handleCallLead(cb: CallbackBoardItem) {
-    if (!callerId) {
-      toast.error("No caller profile found");
-      return;
-    }
-    const phone = cb.lead.phone ?? "";
-    const openedNativeDialer = callingProvider === "sim_basic" && isMobileDialSurface()
-      ? openNativeDialer(phone)
-      : false;
-
-    if (callingProvider === "sim_basic" && isMobileDialSurface() && !openedNativeDialer) {
-      toast.error("This lead has no callable phone number.");
-      return;
-    }
-
-    try {
-      const res = await api.calls.initiate({ leadId: cb.lead_id, callbackJobId: cb.id }, callerId);
-      setActiveCallCtx({
-        leadId: res.lead_id ?? cb.lead_id,
-        name: res.lead_name ?? cb.lead.name ?? null,
-        phone,
-        callLogId: res.call_log_id ?? null,
-      });
-      if (res.provider === "sim_basic") {
-        if (!openedNativeDialer && !openNativeDialer(phone)) {
-          toast.error("This lead has no callable phone number.");
-          return;
-        }
-        toast.success(`Opening phone dialer for ${cb.lead.name || phone}...`);
-      } else {
-        toast.success(`Calling ${cb.lead.name || phone}...`);
-      }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Call failed");
     }
   }
 
@@ -405,12 +361,7 @@ export default function ScheduledCallsPage() {
                           )}
                           {isAssignedToMe && (
                             <>
-                              <button
-                                onClick={() => handleCallLead(cb)}
-                                className="flex items-center gap-1.5 px-4 py-2 max-md:min-h-11 max-md:text-sm bg-primary hover:bg-primary-dark text-white rounded-xl font-label text-[10px] font-bold transition-all shadow-sm hover:shadow-md hover:scale-[1.02] active:scale-[0.98]"
-                              >
-                                <Phone size={12} className="fill-white text-white" /> Call
-                              </button>
+                              <CallInDialerLink callback={cb} />
                               <button
                                 onClick={() => handleMarkDone(cb.id)}
                                 disabled={markingDone === cb.id}
