@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import require_permission
-from app.services import astro_bridge, partner_send_mode, razorpay_oauth
+from app.services import astro_bridge, order_refunds, partner_send_mode, razorpay_events, razorpay_oauth
 from app.services.audit_log import record_audit_event
 from app.services.ai_reply import send_whatsapp
 from app.services.deals import format_deal_number
@@ -351,7 +351,33 @@ async def razorpay_webhook(request: Request):
         logger.warning(f"Intake Razorpay webhook: invalid signature for tenant {tenant_id}")
         raise HTTPException(status_code=400, detail="Invalid signature")
 
-    return await _handle_payment_event(payload, session_id, deal_id, tenant_id)
+    return await _once(request, tenant_id, payload.get("event", ""),
+                       lambda: _handle_payment_event(payload, session_id, deal_id, tenant_id))
+
+
+async def _once(request: Request, tenant_id: str | None, event: str, handle):
+    """Run a verified Razorpay event's handler once per x-razorpay-event-id (Razorpay delivers at
+    least once). A handler that raises gives its id back, so Razorpay's retry runs it again."""
+    event_id = (request.headers.get("x-razorpay-event-id") or "").strip()[:100]
+    if not event_id:
+        return await handle()
+    db = get_supabase()
+    try:
+        first = razorpay_events.claim(db, event_id, tenant_id, event)
+    except Exception as e:
+        # The repeat check is a safety net, not a gate: if its table is down, run the (idempotent)
+        # handler anyway rather than answer 500 until Razorpay switches the webhook off.
+        logger.error(f"Razorpay event {event_id}: repeat check unavailable, handling anyway: {e}")
+        return await handle()
+    if not first:
+        return {"status": "duplicate", "event": event}
+    try:
+        result = await handle()
+    except BaseException:
+        razorpay_events.release(db, event_id)
+        raise
+    razorpay_events.finish(db, event_id)
+    return result
 
 
 def _payment_note_ids(payload: dict) -> tuple[str | None, str | None]:
@@ -360,10 +386,15 @@ def _payment_note_ids(payload: dict) -> tuple[str | None, str | None]:
     pl_entity = payload_data.get("payment_link", {}).get("entity", {})
     # payment.failed carries no payment_link entity at all -- its notes live one
     # level down, under payload.payment.entity.notes instead. Both are the same
-    # notes dict payment_razorpay.py wrote at link-creation time.
+    # notes dict payment_razorpay.py wrote at link-creation time. refund.* events
+    # carry the refund's own notes too (order_refunds writes deal_id there).
     payment_entity = payload_data.get("payment", {}).get("entity", {})
-    notes = pl_entity.get("notes") or payment_entity.get("notes") or {}
-    return notes.get("booking_id"), notes.get("deal_id")
+    refund_entity = payload_data.get("refund", {}).get("entity", {})
+    for notes in (pl_entity.get("notes"), payment_entity.get("notes"), refund_entity.get("notes")):
+        # Razorpay sends empty notes as [] rather than {}.
+        if isinstance(notes, dict) and (notes.get("booking_id") or notes.get("deal_id")):
+            return notes.get("booking_id"), notes.get("deal_id")
+    return None, None
 
 
 def _payment_note_tenant_id(session_id: str | None, deal_id: str | None) -> str | None:
@@ -396,6 +427,17 @@ async def razorpay_oauth_webhook(request: Request):
     account_id = payload.get("account_id")
     db = get_supabase()
     tenant_id = razorpay_oauth.tenant_for_account(db, account_id)
+    return await _once(request, tenant_id, event,
+                       lambda: _handle_oauth_event(db, payload, event, account_id, tenant_id))
+
+
+async def _handle_oauth_event(db, payload: dict, event: str, account_id: str | None, tenant_id: str | None):
+    account_status = razorpay_oauth.account_status_from_event(event)
+    if account_status:
+        if not tenant_id:
+            return {"status": "ignored", "event": event}
+        saved = razorpay_oauth.record_account_status(db, tenant_id, account_status, payload.get("created_at"))
+        return {"status": "ok" if saved else "ignored", "event": event}
 
     if event == "account.app.authorization_revoked":
         if tenant_id and razorpay_oauth.connected_after(db, tenant_id, payload.get("created_at")):
@@ -429,6 +471,16 @@ async def _handle_payment_event(payload: dict, session_id: str | None, deal_id: 
     """Act on a verified Razorpay event whose tenant is already established."""
     event = payload.get("event", "")
     pl_entity = payload.get("payload", {}).get("payment_link", {}).get("entity", {})
+
+    if event in ("refund.processed", "refund.failed"):
+        # Always 200, even for a refund Anril has no row for (made in Razorpay's own dashboard):
+        # Razorpay switches off a webhook that keeps failing for 24 hours. The daily check backs this up.
+        refund = payload.get("payload", {}).get("refund", {}).get("entity", {})
+        outcome = await asyncio.to_thread(
+            order_refunds.apply_razorpay_refund_status, get_supabase(), tenant_id,
+            refund.get("id") or "", event.removeprefix("refund."),
+        )
+        return {"status": "ok" if outcome != "ignored" else "ignored", "event": event}
 
     if deal_id:
         return await _handle_deal_payment_event(payload, event, deal_id, tenant_id)

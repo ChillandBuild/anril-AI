@@ -36,8 +36,29 @@ export const IDLE_DETAIL: Record<TileId, string> = {
   meta_ads: "Click-to-WhatsApp ad performance",
   indiamart: "Enquiries land in Leads",
   justdial: "Enquiries land in Leads",
-  razorpay: "Take payments inside chats",
+  razorpay: "Take payments inside chats · no Razorpay account? You can make one on the next screen",
 };
+
+/** Razorpay's review of the connected account, from its account.* webhooks (services/razorpay_oauth.py):
+ * "activated", "under_review", "needs_clarification", "suspended" or "rejected". Missing until Razorpay
+ * sends one: an account that was already live when it connected never gets one. */
+export const RAZORPAY_ACCOUNT_STATUS_KEY = "razorpay_oauth_account_status";
+
+/** The Razorpay row's status, given Razorpay's review of the account (null = no word from Razorpay). */
+export function razorpayStatus(accountStatus: string | null): TileStatus {
+  switch (accountStatus) {
+    case "under_review":
+      return { state: "waiting", label: "Under review", detail: "Razorpay is checking your documents · payments start once approved" };
+    case "needs_clarification":
+      return { state: "attention", label: "Needs documents", detail: "Razorpay needs more details · open your Razorpay dashboard" };
+    case "suspended":
+      return { state: "attention", label: "Suspended", detail: "Razorpay paused your account · payments are stopped" };
+    case "rejected":
+      return { state: "attention", label: "Not approved", detail: "Razorpay didn't approve your account · contact Razorpay" };
+    default: // "activated", or no word from Razorpay (an account already live when it connected)
+      return { state: "synced", label: "Connected", detail: "Accepts in-chat payments" };
+  }
+}
 
 /** A stored setting value, or null when the row is missing or never set. */
 export function settingValue(settings: Setting[], key: string): string | null {
@@ -57,7 +78,7 @@ export function channelStatus(channelId: string, settings: Setting[], health: We
     return { state: "attention", label: "Needs attention", detail: "Token rejected by Meta" };
   }
   if (channelId === "razorpay") {
-    return { state: "synced", label: "Connected", detail: "Accepts in-chat payments" };
+    return razorpayStatus(settingValue(settings, RAZORPAY_ACCOUNT_STATUS_KEY));
   }
   // Meta Ads is polled on a schedule, so "no events" would read as broken.
   if (channelId === "meta_ads") {

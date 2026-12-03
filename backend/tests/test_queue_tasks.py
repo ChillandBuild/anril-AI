@@ -29,7 +29,7 @@ MESSAGES = {
 CALLS = {"call-ai-sweep", "crm-cutoff-sweep", "call-break-limits"}
 COMPANION = {"companion-memory", "companion-diary", "companion-kb-ingest", "companion-kb-learning"}
 CLASS_B = {"numbers-pool-sync", "send-log-prune", "password-help-prune", "scheduler-runs-prune", "private-send-meta-reconcile", "auto-archive-idle",
-           "companion-app-data-prune", "companion-chips-prune"}
+           "companion-app-data-prune", "companion-chips-prune", "razorpay-refund-check"}
 CLASS_C = {
     "reengagement-rules", "silence-nudge", "pending-whatsapp-alerts", "callback-notifications",
     "call-alert-summary", "brain-weekly-digest", "unmarked-bookings", "campaign-morning-summary", "order-payment-reminders", "batch-expiry",
@@ -101,6 +101,7 @@ CALLEES = {
     "evening-summary": ("app.services.evening_summary.send_evening_summaries", False, True),
     "comeback-offers": ("app.services.comeback_offer.send_comeback_offers", False, True),
     "fee-reminders": ("app.services.fee_plans.send_fee_reminders", True, False),
+    "razorpay-refund-check": ("app.services.order_refunds.check_pending_razorpay_refunds", True, False),
 }
 
 
@@ -144,6 +145,7 @@ AT_IST = {
     "evening-summary": (["20:00"], None),
     "comeback-offers": (["11:00"], None),
     "fee-reminders": (["10:00"], None),
+    "razorpay-refund-check": (["07:00"], None),
 }
 
 
@@ -165,7 +167,7 @@ def _call_task(name: str):
 def test_every_scheduled_job_has_a_periodic_task():
     every = {pid for (_, pid) in queue_app.periodic_registry.periodic_tasks}
     assert every == set(EVERY) | set(AT_IST) | SAFETY_TASKS
-    assert len(_periodic()) == 56
+    assert len(_periodic()) == 57
 
 
 def test_task_name_matches_periodic_id():
@@ -218,7 +220,7 @@ def test_retry_classes():
         want = "B" if job_id in CLASS_B else "C" if job_id in CLASS_C else "A"
         assert cls == want, job_id
     values = list(queue_tasks.RETRY_CLASS.values())
-    assert (values.count("A"), values.count("B"), values.count("C")) == (27, 8, 21)
+    assert (values.count("A"), values.count("B"), values.count("C")) == (27, 9, 21)
 
 
 def test_sync_and_async_split():

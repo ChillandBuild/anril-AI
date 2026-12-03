@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { assetFor, channelStatus, connectionNote, marketplaceStatus } from "./tiles";
+import { assetFor, channelStatus, connectionNote, marketplaceStatus, razorpayStatus } from "./tiles";
 import type { Setting, WebhookHealth } from "./channels";
 
 function setting(key: string, display_value: string, is_set = true): Setting {
@@ -55,5 +55,23 @@ describe("connectionNote", () => {
     expect(connectionNote("facebook", "waiting", embedded)).toBe("");
     expect(connectionNote("facebook", "off", manual)).toBe("");
     expect(connectionNote("telegram", "waiting", [])).toBe("");
+  });
+});
+
+describe("razorpayStatus", () => {
+  test("no word from Razorpay or activated reads as connected", () => {
+    expect(razorpayStatus(null)).toMatchObject({ state: "synced", label: "Connected" });
+    expect(razorpayStatus("activated")).toMatchObject({ state: "synced", label: "Connected" });
+  });
+  test("under review waits; anything the owner must act on needs attention", () => {
+    expect(razorpayStatus("under_review").state).toBe("waiting");
+    for (const s of ["needs_clarification", "suspended", "rejected"]) expect(razorpayStatus(s).state).toBe("attention");
+  });
+  test("the connected Razorpay row shows the stored review status", () => {
+    const settings = [
+      setting("razorpay_oauth_account_id", "acc_A"),
+      setting("razorpay_oauth_account_status", "needs_clarification"),
+    ];
+    expect(channelStatus("razorpay", settings, null)).toMatchObject({ state: "attention", label: "Needs documents" });
   });
 });

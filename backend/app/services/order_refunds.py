@@ -15,6 +15,7 @@ WhatsApp link when it can't be sent.
 """
 import asyncio
 import logging
+from datetime import timedelta
 
 from app.services import deals as deals_service
 from app.services.bill_counters import counter_key, credit_note_prefix, format_credit_note
@@ -250,3 +251,86 @@ async def refund(db, tenant_id: str, deal_id: str, *, mode: str, amount_paise: i
     partial = given < amount
     return {"refunds": rows, "message": message, "cancelled": closes, "credit_note": credit_note,
             "short_paise": amount - given if partial else 0, "ist_date": _now().astimezone(IST).date().isoformat()}
+
+
+# ── Razorpay finishing a refund (webhook refund.processed / refund.failed, and the daily check) ──
+# A Razorpay refund is saved "pending" when Razorpay answers "pending" (the usual answer). These move
+# it to done or failed. Only a pending row moves: a late or repeated event never undoes a final one.
+# The deal_refunds trigger (migration 295) stops counting a failed refund in deals.refunded_paise.
+RAZORPAY_FINAL = {"processed": "done", "failed": "failed"}
+_CHECK_AFTER = timedelta(hours=1)
+
+
+def apply_razorpay_refund_status(db, tenant_id: str, razorpay_refund_id: str, razorpay_status: str) -> str:
+    """Returns "done" / "failed" when a pending row moved, "ignored" otherwise (not final yet, not
+    ours, made outside Anril, or already final)."""
+    new_status = RAZORPAY_FINAL.get(razorpay_status or "")
+    if not new_status or not razorpay_refund_id:
+        return "ignored"
+    moved = (
+        db.table("deal_refunds").update({"status": new_status})
+        .eq("tenant_id", tenant_id).eq("razorpay_refund_id", razorpay_refund_id).eq("status", "pending")
+        .execute()
+    ).data or []
+    if not moved:
+        logger.info(f"Razorpay refund {razorpay_refund_id} ({razorpay_status}): no pending row for tenant {tenant_id}")
+        return "ignored"
+    if new_status == "failed":
+        _tell_refund_failed(db, tenant_id, moved[0], razorpay_refund_id)
+    return new_status
+
+
+def _tell_refund_failed(db, tenant_id: str, row: dict, razorpay_refund_id: str) -> None:
+    """Bell + Activity line. Never raises: the row is already final, so a retry can't redo this,
+    and an order that can't be read still gets a bell (without its number)."""
+    try:
+        deal = orders._load(db, tenant_id, str(row["deal_id"]))
+    except Exception as e:
+        logger.warning(f"Failed refund {razorpay_refund_id}: order {row.get('deal_id')} not read: {e}")
+        deal = {"id": row["deal_id"], "deal_number": 0}
+    amount = int(row.get("amount_paise") or 0)
+    label = orders.order_label(deal) if deal.get("deal_number") else "an order"
+    try:
+        orders._audit(db, tenant_id, None, "order.refund_failed", str(deal["id"]), {
+            "amount_paise": amount, "method": "razorpay", "order": label, "razorpay_refund_id": razorpay_refund_id,
+        })
+        from app.services import alert_events
+        alert_events.refund_failed(db, tenant_id, deal_id=str(deal["id"]),
+                                   deal_label=f"order {label}" if deal.get("deal_number") else label,
+                                   amount_paise=amount)
+    except Exception as e:
+        logger.error(f"Failed refund {razorpay_refund_id}: bell or Activity line not written: {e}")
+
+
+async def check_pending_razorpay_refunds(db=None, now=None) -> dict:
+    """Daily: ask Razorpay about every refund still pending after an hour. Catches clients whose own
+    Razorpay webhook doesn't send refund events, and a refund event that came before our row existed."""
+    from app.db.supabase import get_supabase
+    from app.services.payment_razorpay import fetch_refund_status
+    db = db or get_supabase()
+    try:
+        from app.services import razorpay_events
+        razorpay_events.prune(db)
+    except Exception as e:
+        logger.warning(f"Razorpay webhook event prune failed: {e}")
+    cutoff = ((now or _now()) - _CHECK_AFTER).isoformat()
+    rows = (
+        db.table("deal_refunds").select("tenant_id, razorpay_payment_id, razorpay_refund_id")
+        .eq("method", "razorpay").eq("status", "pending").lt("created_at", cutoff).limit(500)
+        .execute()
+    ).data or []
+    counts = {"checked": 0, "done": 0, "failed": 0}
+    for r in rows:
+        if not (r.get("razorpay_payment_id") and r.get("razorpay_refund_id")):
+            continue
+        counts["checked"] += 1
+        try:  # one tenant's broken connection or bad row must not stop the others
+            status = await fetch_refund_status(r["razorpay_payment_id"], r["razorpay_refund_id"], str(r["tenant_id"]))
+            outcome = await asyncio.to_thread(apply_razorpay_refund_status, db, str(r["tenant_id"]),
+                                              r["razorpay_refund_id"], status or "")
+        except Exception as e:
+            logger.warning(f"Refund check {r['razorpay_refund_id']} failed: {type(e).__name__}: {e}")
+            continue
+        if outcome in counts:
+            counts[outcome] += 1
+    return counts

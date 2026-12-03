@@ -24,6 +24,7 @@ export const ACTIVITY_TYPE_LABELS: Record<string, string> = {
 
 const ACTION_WORDS: Record<string, string> = {
   "order.refund": "Refund given",
+  "order.refund_failed": "Razorpay refund failed",
   "order.discount": "Discount given on a bill",
   "order.advance_changed": "Advance changed",
   "auth.login": "Signed in",
@@ -68,7 +69,7 @@ export function actionLabel(action: string): string {
 }
 
 export function isMoneyRow(e: ActivityEntry): boolean {
-  return e.money === true || e.action in { "order.refund": 1, "order.discount": 1, "order.advance_changed": 1, "day.closed": 1, "settings.cost_privacy": 1 };
+  return e.money === true || e.action in { "order.refund": 1, "order.refund_failed": 1, "order.discount": 1, "order.advance_changed": 1, "day.closed": 1, "settings.cost_privacy": 1 };
 }
 
 function num(v: unknown): number | null {

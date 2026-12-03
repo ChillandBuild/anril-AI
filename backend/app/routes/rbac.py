@@ -354,7 +354,7 @@ AUDIT_KINDS = {
     "team": ["team.%"],
     "roles": ["role.%"],
     # settings.cost_privacy: the owner turned "Only I can see cost price and profit" on or off (metadata {"on": bool}).
-    "money": ["order.refund", "order.discount", "order.advance_changed", "day.closed", "settings.cost_privacy"],
+    "money": ["order.refund", "order.refund_failed", "order.discount", "order.advance_changed", "day.closed", "settings.cost_privacy"],
     "login": ["auth.login"],
     "downloads": ["leads.download"],
     "stock": ["catalog.price_list", "catalog.price_changed", "stock.corrected", "stock.count_finished"],

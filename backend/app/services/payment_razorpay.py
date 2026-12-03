@@ -73,6 +73,23 @@ async def _post(tenant_id: str | None, path: str, *, json: dict | None = None,
     return resp
 
 
+async def fetch_refund_status(payment_id: str, refund_id: str, tenant_id: str) -> str | None:
+    """Razorpay's status for one refund ("pending", "processed" or "failed"), or None when it
+    couldn't be read. A GET changes nothing, so a 401 on an OAuth token gets one refresh-and-retry."""
+    auth = await _auth_kwargs(tenant_id)
+    for attempt in range(2):
+        async with httpx.AsyncClient(auth=auth.get("auth"), timeout=15.0) as client:
+            resp = await client.get(f"{_RAZORPAY_BASE}/payments/{payment_id}/refunds/{refund_id}",
+                                    headers=auth.get("headers", {}))
+        if resp.status_code != 401 or "auth" in auth or attempt:
+            break
+        auth = await _auth_kwargs(tenant_id, force_refresh=True)
+    if not resp.is_success:
+        logger.warning(f"Razorpay refund {refund_id} status not read: {resp.status_code}")
+        return None
+    return resp.json().get("status")
+
+
 def _get_webhook_secret(tenant_id: str | None = None) -> str:
     v = get_setting("razorpay_webhook_secret", tenant_id=tenant_id)
     if not v:

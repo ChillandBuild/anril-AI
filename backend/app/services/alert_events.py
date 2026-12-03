@@ -100,6 +100,25 @@ def refund_done(db, tenant_id: str, *, deal_id: str, deal_label: str, amount_pai
         return 0
 
 
+def refund_failed(db, tenant_id: str, *, deal_id: str, deal_label: str, amount_paise: int) -> int:
+    """A Razorpay refund Anril sent came back failed: every money viewer must give it another way.
+    Same alert kind as refund_done, so whoever gets refund bells gets this one too."""
+    try:
+        from app.services.deals import _rupees
+        from app.services.notify import notify_user
+        text = (f"The {_rupees(int(amount_paise))} Razorpay refund on {deal_label} failed, so the customer "
+                "got nothing back. Give it back another way (cash, UPI or bank).")
+        told = 0
+        for uid in money_viewers(db, tenant_id):
+            notify_user(tenant_id, uid, "refund_done", "A Razorpay refund failed", text, db=db,
+                        push_url=f"/dashboard/deals/orders/{deal_id}")
+            told += 1
+        return told
+    except Exception as e:
+        logger.warning("alerts: refund_failed for %s failed: %s", deal_id, e)
+        return 0
+
+
 # ── stock running low ─────────────────────────────────────────────────────────
 
 def stock_low(db, tenant_id: str, *, subject_id: str, name: str, quantity_after: int, now: datetime | None = None) -> int:

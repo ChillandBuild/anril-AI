@@ -43,8 +43,14 @@ KEY_ACCOUNT = "razorpay_oauth_account_id"
 KEY_EXPIRES = "razorpay_oauth_expires_at"
 KEY_STATE = "razorpay_oauth_state"
 KEY_STATE_EXPIRES = "razorpay_oauth_state_expires_at"
+# Razorpay's review of the connected account (account.* webhooks): a merchant who signs up during
+# Connect comes back connected but can't take payments until Razorpay activates the account.
+KEY_ACCOUNT_STATUS = "razorpay_oauth_account_status"
+KEY_ACCOUNT_STATUS_AT = "razorpay_oauth_account_status_at"
+STATUS_KEYS = (KEY_ACCOUNT_STATUS, KEY_ACCOUNT_STATUS_AT)
+ACCOUNT_STATUSES = frozenset({"activated", "under_review", "needs_clarification", "suspended", "rejected"})
 TOKEN_KEYS = (KEY_ACCESS, KEY_REFRESH, KEY_PUBLIC, KEY_ACCOUNT, KEY_EXPIRES)
-ALL_KEYS = TOKEN_KEYS + (KEY_STATE, KEY_STATE_EXPIRES)
+ALL_KEYS = TOKEN_KEYS + (KEY_STATE, KEY_STATE_EXPIRES) + STATUS_KEYS
 SECRET_KEYS = frozenset({KEY_ACCESS, KEY_REFRESH, KEY_PUBLIC, KEY_STATE})
 # Only this module writes these; the generic settings PATCH refuses them (a tenant that could
 # set its own account id could have another tenant's webhooks routed to it).
@@ -202,7 +208,9 @@ async def complete(db, tenant_id: str, code: str, state: str) -> dict:
         # that rightly owns this account (and its revoked webhook would clear that workspace).
         raise RazorpayOAuthError("This Razorpay account is already connected to another Anril workspace.", status=409)
 
-    _delete(db, tenant_id, (KEY_PUBLIC,))  # a reconnect to another account must not keep the old one
+    previous = _read(db, tenant_id, (KEY_ACCOUNT,)).get(KEY_ACCOUNT)
+    stale = (KEY_PUBLIC,) + (STATUS_KEYS if previous != account_id else ())
+    _delete(db, tenant_id, stale)  # a reconnect to another account must not keep the old one's token or status
     _write(db, tenant_id, {**_token_values(data), KEY_ACCOUNT: account_id})
     _invalidate()
     return {"account_id": account_id}
@@ -329,6 +337,30 @@ def connected_after(db, tenant_id: str, unix_ts) -> bool:
     )
     connected_at = _parse_ts((row.data or {}).get("updated_at") if row else None)
     return bool(connected_at and connected_at > event_at)
+
+
+def account_status_from_event(event: str) -> str | None:
+    """"account.under_review" (as Razorpay's partner mail names them) or "account.product.under_review"
+    (as the Onboarding API docs do) -> "under_review". None for any other event."""
+    if not event.startswith("account.") or event == "account.app.authorization_revoked":
+        return None
+    status = event.removeprefix("account.").removeprefix("product.")
+    return status if status in ACCOUNT_STATUSES else None
+
+
+def record_account_status(db, tenant_id: str, status: str, unix_ts) -> bool:
+    """Store Razorpay's latest word on the account. Razorpay doesn't promise order, so an event older
+    than the stored one is dropped (an under_review arriving after activated must not undo it)."""
+    try:
+        event_at = int(unix_ts)
+    except (TypeError, ValueError):
+        event_at = int(_now().timestamp())
+    stored_at = _read(db, tenant_id, (KEY_ACCOUNT_STATUS_AT,)).get(KEY_ACCOUNT_STATUS_AT)
+    if stored_at and stored_at.isdigit() and int(stored_at) > event_at:
+        return False
+    _write(db, tenant_id, {KEY_ACCOUNT_STATUS: status, KEY_ACCOUNT_STATUS_AT: str(event_at)})
+    _invalidate()
+    return True
 
 
 def verify_app_webhook(raw_body: bytes, received_signature: str) -> bool:

@@ -62,6 +62,7 @@ RETRY_CLASS: dict[str, str] = {
     "evening-summary": "C",
     "fee-reminders": "C",
     "comeback-offers": "C",
+    "razorpay-refund-check": "B",
 }
 
 
@@ -564,3 +565,12 @@ def comeback_offers(timestamp: int) -> None:
     from app.db.supabase import get_supabase
     from app.services.comeback_offer import send_comeback_offers
     send_comeback_offers(get_supabase())
+
+
+# Razorpay refunds (migration 364). Class B: a refund only moves from pending once, so a re-run is harmless.
+@queue_app.periodic(cron=_daily_ist_as_utc_cron(7, 0), periodic_id="razorpay-refund-check")
+@queue_app.task(name="razorpay-refund-check", queue="maintenance")
+async def razorpay_refund_check(timestamp: int) -> None:
+    """7 AM IST: ask Razorpay about refunds still pending, and forget webhook event ids older than a week."""
+    from app.services.order_refunds import check_pending_razorpay_refunds
+    await check_pending_razorpay_refunds()
