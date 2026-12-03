@@ -58,6 +58,7 @@
 - [ ] Prem runs a 1-person campaign to his own phone, "on press 1: connect to a telecaller" with a second phone as the telecaller. He answers, presses 1, talks ~30 s on the second phone, hangs up.
 - [ ] Read Render logs for `report side=` lines. Write down in this plan: (a) the field holding the link, on which leg's report; (b) does a plain GET of the link return audio, or does it need `Authorization: Bearer <piopiy_token>`; (c) does ONE file contain the message AND the live talk; (d) format/size.
 - [ ] Prem sets `PIOPIY_RECORD_CALLS=false` again until Task 5 ships.
+- **Run 1 (2026-12-03 14:54 UTC, "New year", Astro Tamil - ORG): FAILED, account-side.** Answered at 14:54:37.201, cut at .241; report had a new key `application_error`, hangup reason UNKNOWN. Piopiy dashboard call detail: "Recording not enabled". The record step errors when recording is off for the Piopiy account, and Piopiy then stops the whole pipeline. Flag set back to false (deploy dep-dc8p45uc live 16:02 UTC). Blocked on Piopiy enabling recording for the account; then repeat run 1.
 - **If (c) fails** (record step ignored, like the old "play before prompt" step in the piopiy_client.py header): switch to `connect.params.options.recording = {"enabled": true, "channels": "dual", "format": "mp3"}` in `build_connect_step` — live talk only — and tell Prem before continuing.
 
 ### Task 2: Save the link from the report (migration 366)

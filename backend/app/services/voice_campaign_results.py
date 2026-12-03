@@ -27,6 +27,7 @@ wrong order; a finished row is never changed by a repeat.
 """
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime, timedelta, timezone
 
@@ -49,6 +50,7 @@ logger = logging.getLogger(__name__)
 _CONNECT_TRIES = 3  # telecallers asked for one press of 1 (each try is about half a second of silence)
 NO_REPORT = "no_report"  # hangup_reason the dispatcher writes when a call never sent its report
 START_FAILED = "start_failed"  # …and the start of the one it writes when asking Piopiy went wrong
+PIOPIY_ERROR = "piopiy_error"  # hangup_reason when Piopiy itself ended an answered call (dropped_by_piopiy)
 _ROW_FIELDS = ("id, campaign_id, tenant_id, lead_id, phone, name, status, result, digits, hangup_reason, "
                "connect_status, connect_phone, connect_call_id, live_status, piopiy_call_id, ai_verdict, call_kind")
 _CAMPAIGN_FIELDS = "on_interested, caller_id, key_actions"
@@ -281,14 +283,17 @@ def _close_with_report(db, row: dict, payload: dict) -> bool | None:
     voice = (payload.get("billing") or {}).get("voice") or {}
     stamps = payload.get("timestamps") or {}
     campaign = _campaign_of(db, row) if row.get("digits") else None  # no key pressed: nothing to look up
-    result = classify(payload.get("status"), row.get("digits"), campaign, row.get("ai_verdict"))
+    # Piopiy cut the call itself before anything was heard: no answer, so "Call again" redials them.
+    dropped = not row.get("digits") and not row.get("ai_verdict") and dropped_by_piopiy(payload, row_id=row["id"])
+    result = NO_ANSWER if dropped else classify(payload.get("status"), row.get("digits"), campaign, row.get("ai_verdict"))
     update = {
         "status": CALL_DONE,
         "result": result,
         "piopiy_call_id": _text(payload.get("call_id"), 80),
         "billed_seconds": _int(voice.get("billed_sec")),
         "cost_inr": _money(voice.get("billed_amount")),
-        "hangup_reason": _text((payload.get("disconnect_info") or {}).get("reason_code"), 80) or "unknown",
+        "hangup_reason": PIOPIY_ERROR if dropped
+        else _text((payload.get("disconnect_info") or {}).get("reason_code"), 80) or "unknown",
         "answered_at": _text((stamps.get("answer") or {}).get("utc_iso"), 40),
         "ended_at": _text((stamps.get("end") or {}).get("utc_iso"), 40) or datetime.now(timezone.utc).isoformat(),
     }
@@ -312,6 +317,19 @@ def _close_with_report(db, row: dict, payload: dict) -> bool | None:
     # do-not-call write (a database blip, a restart). Doing it twice changes nothing.
     if campaign and key_action(campaign, row.get("digits")) == KEY_STOP:
         mark_do_not_call(db, row)
+    return True
+
+
+def dropped_by_piopiy(payload: dict, *, row_id: str) -> bool:
+    """True when the report carries a non-empty application_error: Piopiy itself ended the call.
+    Measured 3 Dec 2026: a record step on an account without recording -> answered, cut 0.04 s later,
+    reason UNKNOWN, application_error set (Piopiy's dashboard: "Recording not enabled"). The text is
+    logged (cut to 200) so the next unknown error can be read in our own logs."""
+    error = payload.get("application_error")
+    if not error:
+        return False
+    text = error if isinstance(error, str) else json.dumps(error, default=str)
+    logger.warning("bulk call %s: Piopiy application error %s", row_id, text[:200])
     return True
 
 

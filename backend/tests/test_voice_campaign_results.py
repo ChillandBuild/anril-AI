@@ -204,6 +204,46 @@ def test_unanswered_report_is_no_answer_and_costs_nothing(db):
     assert db.tables["follow_up_jobs"] == []
 
 
+# ---- Piopiy itself dropped the call (3 Dec 2026: a record step on an account without recording) ----
+
+# Measured 3 Dec 2026: answered at :37.201, ended at :37.241, reason UNKNOWN, a new application_error key.
+REPORT_DROPPED = {
+    **REPORT_ANSWERED,
+    "application_error": {"message": "Recording not enabled"},
+    "disconnect_info": {"answered": True, "reason_code": "UNKNOWN"},
+}
+
+
+def test_a_call_piopiy_dropped_before_any_key_is_no_answer_so_it_can_be_called_again(db, caplog):
+    with caplog.at_level("WARNING", logger="app.services.voice_campaign_results"):
+        assert results.record_report(ROW, REPORT_DROPPED) is True
+    call = _call(db)
+    assert (call["status"], call["result"]) == (CALL_DONE, NO_ANSWER)
+    assert call["hangup_reason"] == results.PIOPIY_ERROR
+    assert db.tables["follow_up_jobs"] == []
+    assert "Recording not enabled" in caplog.text
+
+
+def test_a_key_press_before_piopiy_dropped_the_call_still_counts(db):
+    results.record_keypress(ROW, KEYPRESS)
+    assert results.record_report(ROW, REPORT_DROPPED) is True
+    assert _call(db)["result"] == INTERESTED
+    assert len(db.tables["follow_up_jobs"]) == 1
+
+
+@pytest.mark.parametrize("empty", [None, "", {}, []])
+def test_an_empty_application_error_is_an_ordinary_answered_call(db, empty):
+    assert results.record_report(ROW, {**REPORT_ANSWERED, "application_error": empty}) is True
+    call = _call(db)
+    assert call["result"] == NOT_INTERESTED and call["hangup_reason"] == "SYSTEM_HANGUP_NORMAL"
+
+
+def test_piopiy_error_text_in_the_log_is_cut_short(caplog):
+    with caplog.at_level("WARNING", logger="app.services.voice_campaign_results"):
+        assert results.dropped_by_piopiy({"application_error": "x" * 900}, row_id=ROW) is True
+    assert "x" * 200 in caplog.text and "x" * 201 not in caplog.text
+
+
 # ---- repeats, wrong order, forgeries ----
 
 def test_same_report_twice_changes_nothing_and_makes_one_callback(db):
