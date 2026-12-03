@@ -150,8 +150,8 @@ def test_the_window_line_is_a_numbered_step_of_the_reply_format():
 
     def system(q):
         return build_messages(card, "calm", None, "", [], q, app_data=APP_DATA, reply_format=ReplyFormat())[0]["content"]
-    assert "3. [window: ...] on a line of its own, exactly as [VERDICT] above says" in system("Business panlama")
-    assert "3. [window: ...] on a line of its own, exactly as [TIME WINDOW] above says" in system("Kalyanam eppo?")
+    assert "3. [window: ...] and [remedy: ...], each on a line of its own, exactly as [VERDICT] above says" in system("Business panlama")
+    assert "3. [window: ...] and [remedy: ...], each on a line of its own, exactly as [TIME WINDOW] above says" in system("Kalyanam eppo?")
     assert "[window:" not in system("Health epdi irkum").split("[REPLY FORMAT]")[1]
     assert VERDICT_RULE in system("Business panlama")
 

@@ -2,7 +2,7 @@
 -- A repeat question gets the same verdict and the same dates (AstroTamil's answer rules, 3 Dec 2026: "if a question
 -- repeats, even reworded or asked on another day, the verdict and dates must stay exactly the same").
 -- The first [window: ...] line a chart guard character gives a person, per topic, kind of question and running
--- dasa-bhukti, is kept here; the next time that person asks about that topic in that same period, the line is
+-- dasa-bhukti, is kept here with the [remedy: ...] line that came with it; the next time that person asks about that topic in that same period, the line is
 -- shown to the model as its earlier answer and code puts it back word for word (companion/verdicts.py).
 -- A new dasa or bhukti is a new period: the chart has moved on, so a new verdict is allowed.
 --
@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS companion_verdicts (
   kind          text NOT NULL CHECK (kind IN ('when', 'verdict')),
   period        text NOT NULL CHECK (length(period) BETWEEN 1 AND 40),
   line          text NOT NULL CHECK (length(line) BETWEEN 1 AND 200),
+  remedy        text CHECK (remedy IS NULL OR length(remedy) BETWEEN 1 AND 200),
   created_at    timestamptz NOT NULL DEFAULT now(),
   UNIQUE (companion_id, end_user_id, topic, kind, period)
 );
@@ -36,4 +37,4 @@ CREATE TABLE IF NOT EXISTS companion_verdicts (
 ALTER TABLE companion_verdicts ENABLE ROW LEVEL SECURITY;
 
 COMMENT ON TABLE companion_verdicts IS
-  'The first verdict / time window a chart guard character gave a person per topic, question kind and running dasa-bhukti: repeats get the same line.';
+  'The first verdict / time window (and its remedy) a chart guard character gave a person per topic, question kind and running dasa-bhukti: repeats get the same lines.';

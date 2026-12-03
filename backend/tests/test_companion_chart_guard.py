@@ -123,16 +123,16 @@ def test_the_porutham_button_is_not_a_handoff(env):
     assert [entry[3] for entry in env.state["logged"]] == ["chat"]
 
 
-# --- an own-reading answer also points to the business's astrologer -------------------------------------
+# --- an own-reading answer keeps its text; no astrologer button added (AstroTamil's answer rules, 3 Dec 2026) ----
 
-def test_an_own_reading_answer_keeps_its_text_and_gets_the_astrologer_button(env):
+def test_an_own_reading_answer_keeps_its_text_and_gets_no_added_button(env):
     from tests.test_companion_engine import FMT
     env.state["kb_error"] = True   # no file answers -> basis "own"
     env.state["replies"] = ["[mood: calm] [used: none] Naga dosham pothuvaa Rahu Kethu sambandham.\n"
                             "[chips: Parigaaram? | Kovil?]"]
     r = reply(env.jothidar["id"], "Naga dosham na enna?", reply_format=FMT)
     assert r.basis == "own" and r.text == "Naga dosham pothuvaa Rahu Kethu sambandham."
-    assert r.button == "astrologer" and r.tag == "counted" and r.chips
+    assert r.button is None and r.tag == "counted" and r.chips
 
 
 def test_an_answer_from_the_files_gets_no_added_button(env):
@@ -206,16 +206,20 @@ def test_the_prompt_built_with_a_handoff_button_has_no_handoff_line(env):
     ("[mood: calm] [used: none] [tag: counted] [button: none] உங்க ஜாதகப்படி உங்க லக்னம் மகரம் தான்.\n---\n"
      "கன்னி லக்னம் இல்லைங்க, உங்க ஜாதகத்துல லக்னம் மகரம்னு தான் பதிவாகிருக்கு.\n[chips: a? | b?]", None),
     ("[mood: calm] [used: none] [tag: counted] [button: none] Unga rasi Simmam, lagnam Magaram.\n[chips: a? | b?]", None),
-    # a reading: the button stays
+    # a reading: no button either (AstroTamil's answer rules, 3 Dec 2026: the astrologer only for secret or very
+    # personal matters, pooja, or when asked; until then every own reading got it)
     ("[mood: calm] [used: none] [tag: counted] [button: none] 7ம் அதிபதி சந்திரன் 8ம் இடத்துல இருக்கார். இது "
-     "திருமணத்துல கொஞ்சம் தாமதத்தை காட்டலாம்.\n[chips: a? | b?]", "astrologer"),
+     "திருமணத்துல கொஞ்சம் தாமதத்தை காட்டலாம்.\n[chips: a? | b?]", None),
     ("[mood: calm] [used: none] [tag: counted] [button: none] Naga dosham pothuvaa Rahu Kethu sambandham.\n[chips: a? | b?]",
+     None),
+    # the model picks the button itself: it stays
+    ("[mood: calm] [used: none] [tag: counted] [button: astrologer] Idhu romba personal vishayam.\n[chips: a? | b?]",
      "astrologer"),
 ])
-def test_the_astrologer_button_comes_with_readings_not_with_chart_facts(env, answer, button):
+def test_the_astrologer_button_shows_only_when_the_model_picks_it(env, answer, button):
     from tests.test_companion_engine import FMT
     env.state["replies"] = [answer]
-    question = "En lagnam Kanni thaane?" if button is None else "Kalyanam eppo nadakkum?"
+    question = "En lagnam Kanni thaane?" if "lagnam" in answer.lower() or "லக்னம்" in answer else "Kalyanam eppo nadakkum?"
     r = reply(env.jothidar["id"], question, reply_format=FMT)
     assert r.basis == "own" and r.tag == "counted" and r.button == button
 

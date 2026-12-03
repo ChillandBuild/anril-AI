@@ -46,6 +46,7 @@ ASKED_DAYS = 7      # a chip never repeats what the person asked in this many da
 ASKED_MAX = 30      # the newest of those questions, checked against the chips
 ASKED_CHARS = 120   # each cut to this (a long message is no chip anyone would repeat word for word)
 WINDOW_CHARS = 200  # the [window: ...] line of a when answer (prompt.WINDOW_RULE), cut to this
+REMEDY_CHARS = 200  # the [remedy: ...] line that goes with it (prompt.REMEDY_LINE), cut to this
 
 ButtonId = Annotated[str, StringConstraints(min_length=1, max_length=32, pattern=r"^[a-z][a-z0-9_]*$")]
 When = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
@@ -128,15 +129,17 @@ def format_block(fmt: ReplyFormat, window: str | None = None) -> str:
         buttons = "2. [button: none]"
     steps = [f"[tag: X]. X: {tags}.", buttons.split(". ", 1)[1]]
     if window:
-        steps.append(f"[window: ...] on a line of its own, exactly as [{window}] above says. Never leave it out.")
+        steps.append(f"[window: ...] and [remedy: ...], each on a line of its own, exactly as [{window}] above says. "
+                     "Never leave them out.")
     steps.append(
         f"The reply: a real answer is 2 to {MAX_BUBBLES} chat bubbles, with a line holding only --- between bubbles, "
         f"of different lengths: one fuller bubble of 5 to 7 lines (at most {BUBBLE_CHARS} characters) and the others "
         f"shorter, 4 to 5 lines (about {SHORT_BUBBLE_CHARS} characters): never more than "
         f"{BUBBLE_CHARS + (MAX_BUBBLES - 1) * SHORT_BUBBLE_CHARS} characters in all. Together they hold the answer, the chart "
-        "reason in simple words, practical advice and one simple remedy. Split only at sentence ends. "
-        + ("The app puts the [window: ...] line at the top of the first bubble, so make the first bubble a "
-           "shorter one and a later bubble the fuller one. " if window else "") +
+        "reason in simple words and practical advice" + (" (the remedy is only in [remedy: ...])" if window else
+                                                          " and one simple remedy") + ". Split only at sentence ends. "
+        + ("The app puts the [window: ...] line at the top of the first bubble and the [remedy: ...] line at the end "
+           "of the last, so make the first bubble a shorter one and a later bubble the fuller one. " if window else "") +
         "Ok, thanks "
         "or a greeting gets 1 short bubble and no button. No headings, lists or bold.")
     steps.append(
@@ -155,13 +158,14 @@ def _tag_re(name: str) -> re.Pattern:
 
 
 _TAG, _BUTTON, _CHIPS, _WINDOW = _tag_re("tag"), _tag_re("button"), _tag_re("chips"), _tag_re("window")
+_REMEDY = _tag_re("remedy")
 _SEPARATOR = re.compile(r"^[ \t]*-{3,}[ \t]*$", re.MULTILINE)
 _BLANK_LINE = re.compile(r"\n[ \t]*\n")
 
 
 def strip_tags(text: str) -> str:
     """'Vanakkam [button: x] Karthik.\\n[chips: a | b]' -> 'Vanakkam Karthik.' Each line stripped."""
-    for pattern in (_TAG, _BUTTON, _CHIPS, _WINDOW):
+    for pattern in (_TAG, _BUTTON, _CHIPS, _WINDOW, _REMEDY):
         text = pattern.sub(" ", text or "")
     return "\n".join(line.strip() for line in text.splitlines()).strip()
 
@@ -173,6 +177,11 @@ def copy_key(text: str) -> str:
     return "".join(c for c in text if unicodedata.category(c)[0] not in "PZS")
 
 
+def place_lines(text: str | None) -> str | None:
+    """Both slots of a when / yes-no answer put in place: the [window: ...] line first, the [remedy: ...] line last."""
+    return place_remedy(place_window(text))
+
+
 def place_window(text: str | None) -> str | None:
     """A when answer's [window: ...] slot (prompt.WINDOW_RULE) becomes its first line, wherever the model wrote it:
         '[tag: counted]\n4ம் அதிபதி சூரியன்...\n[window: செவ்வாய் தசை - சுக்கிர புத்தி, மே 2027: வாய்ப்பு அதிகம்]'
@@ -180,38 +189,73 @@ def place_window(text: str | None) -> str | None:
     Only the first non-empty window is used ("none" counts as empty), cut to WINDOW_CHARS; a line of the reply that
     copies it word for word is dropped. No window: the text without the tag. Why code places it: told to answer
     first, flash-lite opened with the house reason anyway (3 of 10 timing answers, 28 Nov 2026)."""
-    if not text or not _WINDOW.search(text):
+    found = _place(text, _WINDOW, WINDOW_CHARS)
+    if found is None:
         return text
-    window, lines = window_of(text), _without_windows(text)
-    if window is None:
-        return "\n".join(lines)
-    key = copy_key(window)
-    lines = [line for line in lines if copy_key(line) != key]
-    first = next((i for i, line in enumerate(lines) if strip_tags(line) and not _SEPARATOR.match(line)), len(lines))
-    return "\n".join(lines[:first] + [window] + lines[first:])
+    line, lines = found
+    first = next((i for i, row in enumerate(lines) if strip_tags(row) and not _SEPARATOR.match(row)), len(lines))
+    return "\n".join(lines[:first] + [line] + lines[first:]) if line else "\n".join(lines)
+
+
+def place_remedy(text: str | None) -> str | None:
+    """The [remedy: ...] slot becomes the last line the person sees (end of the last bubble), wherever the model
+    wrote it; a line copying it word for word is dropped. 'Guru 8th la.\n[remedy: வியாழன் குரு வழிபாடு]\n[chips: a | b]'
+    -> 'Guru 8th la.\nவியாழன் குரு வழிபாடு\n[chips: a | b]' (before the chips line: a line after it would become
+    a bubble of its own). Code places it so a repeat question can get the saved remedy back (verdicts.py)."""
+    found = _place(text, _REMEDY, REMEDY_CHARS)
+    if found is None:
+        return text
+    line, lines = found
+    last = max((i for i, row in enumerate(lines) if strip_tags(row) and not _SEPARATOR.match(row)), default=-1)
+    return "\n".join(lines[:last + 1] + [line] + lines[last + 1:]) if line else "\n".join(lines)
+
+
+def _place(text: str | None, pattern: re.Pattern, limit: int) -> tuple[str | None, list[str]] | None:
+    """(the slot's value or None, text's lines without the slot or a line copying it); None = no such slot."""
+    if not text or not pattern.search(text):
+        return None
+    line, lines = _first(pattern, text, limit), _without(text, pattern)
+    if line is not None:
+        key = copy_key(line)
+        lines = [row for row in lines if copy_key(row) != key]
+    return line, lines
 
 
 def window_of(text: str | None) -> str | None:
     """The first non-empty [window: ...] value, as place_window would show it: '[window: none] x' -> None."""
-    for value in _values(_WINDOW, text or ""):
-        value = " ".join(value.split())
-        if value and value.casefold() != "none":
-            return value[:WINDOW_CHARS]
-    return None
+    return _first(_WINDOW, text, WINDOW_CHARS)
+
+
+def remedy_of(text: str | None) -> str | None:
+    """The first non-empty [remedy: ...] value, as place_remedy would show it."""
+    return _first(_REMEDY, text, REMEDY_CHARS)
 
 
 def with_window(text: str, line: str) -> str:
     """Every [window: ...] in text taken out (a line left empty goes too) and [window: line] added at the end,
     for place_window to put first. Used to give a repeat question its saved verdict (verdicts.py)."""
-    return "\n".join(_without_windows(text) + [f"[window: {line}]"])
+    return "\n".join(_without(text, _WINDOW) + [f"[window: {line}]"])
 
 
-def _without_windows(text: str) -> list[str]:
-    """text's lines with every [window: ...] taken out; a line left empty by that goes too."""
+def with_remedy(text: str, line: str) -> str:
+    """The same for [remedy: ...]: a repeat question gets its saved remedy back (verdicts.py)."""
+    return "\n".join(_without(text, _REMEDY) + [f"[remedy: {line}]"])
+
+
+def _first(pattern: re.Pattern, text: str | None, limit: int) -> str | None:
+    for value in _values(pattern, text or ""):
+        value = " ".join(value.split())
+        if value and value.casefold() != "none":
+            return value[:limit]
+    return None
+
+
+def _without(text: str, pattern: re.Pattern) -> list[str]:
+    """text's lines with every such slot taken out; a line left empty by that goes too."""
     lines = []
     for row in text.split("\n"):
-        if _WINDOW.search(row):
-            row = _WINDOW.sub(" ", row).strip()
+        if pattern.search(row):
+            row = pattern.sub(" ", row).strip()
             if not row:
                 continue
         lines.append(row)
@@ -302,11 +346,12 @@ def read_format(text: str, fmt: ReplyFormat) -> Shaped:
 
 
 def finalize(shaped: Shaped, fmt: ReplyFormat, *, small_talk: bool, handed_off: bool, failed: bool,
-             fallback_text: str, text: str = "", own: bool = False) -> Shaped:
+             fallback_text: str, text: str = "") -> Shaped:
     """Code-side rules over what the model wrote. text: the reply read_format was given, used only when
-    no bubble came out of it; a lone '---' is nothing, so that reply has failed. own: the answer came from the model's own reading, not
-    the business's files -> it keeps its bubbles and chips and also gets the handoff button ("astrologer"),
-    unless the model chose a button itself."""
+    no bubble came out of it; a lone '---' is nothing, so that reply has failed. The handoff button ("astrologer")
+    shows only when the model picks it: an answer from its own reading no longer gets it added (AstroTamil's
+    answer rules, 3 Dec 2026: offer the astrologer only for secret or very personal matters, pooja, or when asked;
+    from 23 Nov to 3 Dec every own reading got it, 9 of 14 eval replies)."""
     if not failed and not shaped.bubbles:
         rest = _SEPARATOR.sub("", strip_tags(text)).strip()   # a lone "---" is not a bubble
         if rest:
@@ -326,7 +371,4 @@ def finalize(shaped: Shaped, fmt: ReplyFormat, *, small_talk: bool, handed_off: 
     if shaped.button and tag != "counted":
         tag = shaped.button   # "[tag: ask_back] [button: helpline]" is a helpline reply: the button names its kind
     chips = shaped.chips   # the ideas, whatever the tag: chip_pair makes them exactly 2
-    button = shaped.button
-    if own and button is None and tag == "counted" and not small_talk:
-        button = next((b.id for b in fmt.buttons if b.handoff), None)
-    return Shaped(shaped.bubbles, chips, button, tag)
+    return Shaped(shaped.bubbles, chips, shaped.button, tag)

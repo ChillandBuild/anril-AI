@@ -189,8 +189,8 @@ def hide_pasted_chart(text: str | None) -> str | None:
     return PASTED_CHART
 
 
-APP_BUTTON_NUDGE = ("The app shows its own button to the business's people under your answer, so never write a line "
-                    "sending them to the business's people or experts yourself.")
+APP_BUTTON_NUDGE = ("The app has a button to the business's people: when they need them, pick that button. Never write "
+                    "a line sending them to the business's people or experts yourself.")
 
 
 def own_reasoning_allowed(settings: dict, app_button: bool = False) -> str:
@@ -206,13 +206,20 @@ def own_reasoning_allowed(settings: dict, app_button: bool = False) -> str:
             f"life, end with one short friendly line that they can also ask the business's people, like: \"{line}\"")
 
 
+# The one simple remedy, in a slot of its own like the window line: code puts it at the end of the reply and gives a
+# repeat question the saved one back (verdicts.py). AstroTamil, 3 Dec 2026: the answer changed when asked again.
+REMEDY_LINE = (
+    "\nAlso write one line [remedy: ...]: the one simple remedy for this topic (KNOWLEDGE's பரிகாரம் when it gives "
+    "one), in a few words, in the reply's language. The app adds it at the end of the reply, so never repeat it.")
+
 WINDOW_RULE = (
     "[TIME WINDOW]\nThey ask when. Before your reply, write one line [window: ...] from APP DATA's தசை-புத்தி dates, "
     "month + year only (never a day), in the reply's language. First check: does the running தசை or புத்தி lord "
     "rule or sit in their topic's houses?\n"
     "- No: [window: இப்போ தெளிவான அறிகுறி இல்ல; next: X தசை - Y புத்தி, month year], the next period that links.\n"
     "- Yes: [window: X தசை - Y புத்தி, month year - month year: the answer in a few words].\n"
-    "The app shows this line first, so never repeat it in the reply: start the reply with the chart reason.")
+    "The app shows this line first, so never repeat it in the reply: start the reply with the chart reason."
+    + REMEDY_LINE)
 
 
 # AstroTamil's answer rules (3 Dec 2026): strong chance / good chance / wait and be careful / no clear sign right
@@ -231,7 +238,7 @@ VERDICT_RULE = (
     f"- The link supports it, with some mixed signs: [window: {GOOD}: X தசை - Y புத்தி, month year - month year].\n"
     f"- The link is clear and supportive: [window: {STRONG}: X தசை - Y புத்தி, month year - month year].\n"
     "Pick by the chart, not to please them. The app shows this line first, so never repeat it in the reply: "
-    "start the reply with the chart reason.")
+    "start the reply with the chart reason." + REMEDY_LINE)
 
 
 # A yes/no question, by its ending anywhere in the message (live 30 Nov: "Nan ME padikalama again", "Salary hike
@@ -264,12 +271,13 @@ def window_kind(settings: Mapping, message: str | None, small_talk: bool = False
     return "VERDICT" if wants_verdict(settings, message) and not small_talk else None
 
 
-def earlier_block(line: str) -> str:
-    """The [EARLIER ANSWER] section: a repeat question gets the same verdict and dates (AstroTamil, 3 Dec 2026).
-    Code also puts the line back word for word (verdicts.keep), so this mainly shapes the rest of the reply."""
+def earlier_block(line: str, remedy: str | None = None) -> str:
+    """The [EARLIER ANSWER] section: a repeat question gets the same verdict, dates and remedy (AstroTamil, 3 Dec
+    2026). Code also puts both lines back word for word (verdicts.keep), so this mainly shapes the rest of the reply."""
+    saved = f"[window: {fence(line)}]" + (f"\n[remedy: {fence(remedy)}]" if remedy else "")
     return ("[EARLIER ANSWER]\nYou already answered this person on this topic, in this same தசை-புத்தி:\n"
-            f"[window: {fence(line)}]\n"
-            "Write this exact [window: ...] line again, word for word: the same verdict and the same dates. In the "
+            f"{saved}\n"
+            "Write these exact lines again, word for word: the same verdict, dates and remedy. In the "
             "reply say less astrology: one line that their chart period has not changed, then something new: "
             "practical steps, finer timing or a new angle.")
 
@@ -352,13 +360,15 @@ def today_block(today: date) -> str:
 def build_messages(settings: Mapping, mood: str, kb: KbResult | None, memory_context: str,
                    history: list[dict], user_message: str, today: date | None = None,
                    app_data: str | None = None, who: str | None = None,
-                   reply_format: "ReplyFormat | None" = None, earlier: str | None = None) -> list[dict]:
+                   reply_format: "ReplyFormat | None" = None, earlier: str | None = None,
+                   earlier_remedy: str | None = None) -> list[dict]:
     """settings is a companions row (or any mapping with the character-card keys). today: the person's
     own date (their app's zone); None = the character's zone, else India. app_data: what the client's
     app sent about this person with this message (models.app_data_text); None = no APP DATA section.
     who: who_block(...), placed just before APP DATA; None = no WHO section. reply_format: the request's
     chat-bubble format; its [REPLY FORMAT] section goes right after OUTPUT. None = no section.
-    earlier: the window line this person already got on this topic in this period (verdicts.py); its
+    earlier, earlier_remedy: the window and remedy lines this person already got on this topic in this period
+    (verdicts.py); its
     [EARLIER ANSWER] section follows the window rule. None, or a question with no window = no section."""
     guard = bool(settings.get("chart_guard"))
     if guard:   # birth date, time and place never reach the model (birth_guard.py)
@@ -380,7 +390,7 @@ def build_messages(settings: Mapping, mood: str, kb: KbResult | None, memory_con
     if window:
         sections.append(WINDOW_RULE if window == "TIME WINDOW" else VERDICT_RULE)
         if earlier:
-            sections.append(earlier_block(earlier))
+            sections.append(earlier_block(earlier, earlier_remedy))
     if reply_format is not None:
         from app.companion.reply_format import format_block
         sections.append(format_block(reply_format, window))

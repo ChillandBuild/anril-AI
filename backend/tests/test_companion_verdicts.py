@@ -6,7 +6,8 @@ import asyncio
 import json
 
 from app.companion import store, verdicts
-from app.companion.reply_format import window_of, with_window
+from app.companion.engine import LLM_TEMPERATURE, PREDICTION_TEMPERATURE
+from app.companion.reply_format import place_lines, remedy_of, window_of, with_window
 from tests.test_companion_chart_guard import APP_DATA, _guard
 from tests.test_companion_engine import env, reply  # noqa: F401  (env is a fixture)
 
@@ -16,8 +17,11 @@ OTHER = "வாய்ப்பு அதிகம்: ராகு தசை - �
 CARD = {"name": "Jothidar", "rules": [], "chart_guard": True}
 
 
-def _answer(window: str, body: str = "Guru is in Simmam, your 8th house. Patience.") -> str:
-    return f"[mood: calm] [used: none] {body}\n[window: {window}]"
+REMEDY = "வியாழக்கிழமை குரு வழிபாடு"
+
+
+def _answer(window: str, body: str = "Guru is in Simmam, your 8th house. Patience.", remedy: str | None = None) -> str:
+    return f"[mood: calm] [used: none] {body}\n[window: {window}]" + (f"\n[remedy: {remedy}]" if remedy else "")
 
 
 # --- the key: topic, kind, period ----------------------------------------------------------------------
@@ -113,3 +117,54 @@ def test_forgetting_the_person_deletes_their_verdicts(env):  # noqa: F811
     person = env.db.rows("companion_verdicts")[0]["end_user_id"]
     asyncio.run(store.forget_end_user(env.jothidar["tenant_id"], person))
     assert env.db.rows("companion_verdicts") == []
+
+
+# --- the remedy goes with the verdict (A+B+C+D, 3 Dec 2026) --------------------------------------------------------
+
+def test_the_remedy_line_ends_the_reply_before_the_chips_line():
+    text = f"[tag: counted]\n[remedy: {REMEDY}]\nGuru 8th la.\n---\nPatience.\n{REMEDY}\n[window: {FIRST}]\n[chips: a | b]"
+    assert place_lines(text) == f"[tag: counted]\n{FIRST}\nGuru 8th la.\n---\nPatience.\n{REMEDY}\n[chips: a | b]"
+    assert remedy_of("[remedy: none] x") is None and place_lines("x\n[remedy:  ]") == "x"
+
+
+def test_a_repeat_gets_the_first_remedy_back_word_for_word(env):  # noqa: F811
+    _guard(env)
+    env.state["replies"] = [_answer(FIRST, remedy=REMEDY), _answer(OTHER, "Not changed.", remedy="சனி வழிபாடு")]
+    first = reply(env.jothidar["id"], "Enaku marriage epo nadakum", app_data=APP_DATA)
+    assert first.text.endswith(REMEDY)
+    assert env.db.rows("companion_verdicts")[0]["remedy"] == REMEDY
+    again = reply(env.jothidar["id"], "Kalyanam eppo nadakkum?", app_data=APP_DATA)
+    assert again.text.startswith(FIRST) and again.text.endswith(REMEDY) and "சனி வழிபாடு" not in again.text
+    assert f"[remedy: {REMEDY}]" in env.state["llm"][-1]["messages"][0]["content"]
+
+
+def test_a_first_answer_without_a_remedy_takes_the_next_remedy_given(env):  # noqa: F811
+    _guard(env)
+    env.state["replies"] = [_answer(FIRST), _answer(OTHER, "Not changed.", remedy=REMEDY),
+                            _answer(OTHER, "Still the same.", remedy="சனி வழிபாடு")]
+    reply(env.jothidar["id"], "Enaku marriage epo nadakum", app_data=APP_DATA)
+    again = reply(env.jothidar["id"], "Kalyanam eppo nadakkum?", app_data=APP_DATA)
+    assert again.text.startswith(FIRST) and again.text.endswith(REMEDY)          # the model's, and now saved
+    assert env.db.rows("companion_verdicts")[0]["remedy"] == REMEDY
+    third = reply(env.jothidar["id"], "Marriage eppo?", app_data=APP_DATA)
+    assert third.text.endswith(REMEDY) and "சனி வழிபாடு" not in third.text
+
+
+def test_a_wrong_chart_fact_in_the_remedy_line_is_caught_by_the_chart_guard(env):  # noqa: F811
+    # the person sees the remedy line, so the chart guard checks it like the window line
+    _guard(env)
+    env.state["replies"] = [_answer(FIRST, remedy="Guru is in your 7th house, so pray on Thursday"),
+                            _answer(FIRST, remedy=REMEDY)]
+    r = reply(env.jothidar["id"], "Enaku marriage epo nadakum", app_data=APP_DATA)
+    replies = [c for c in env.state["llm"] if c["purpose"] == "companion_reply"]
+    assert len(replies) == 2 and r.text.endswith(REMEDY)
+
+
+def test_a_prediction_runs_cooler_than_chat(env):  # noqa: F811
+    # same question twice should read the chart the same way; chat keeps its warmth
+    _guard(env)
+    env.state["replies"] = [_answer(FIRST), "[mood: calm] [used: talk] Vanakkam!"]
+    reply(env.jothidar["id"], "Enaku marriage epo nadakum", app_data=APP_DATA)
+    reply(env.jothidar["id"], "Vanakkam", app_data=APP_DATA)
+    replies = [c for c in env.state["llm"] if c["purpose"] == "companion_reply"]
+    assert [c["temperature"] for c in replies] == [PREDICTION_TEMPERATURE, LLM_TEMPERATURE]
