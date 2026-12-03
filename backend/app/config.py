@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     piopiy_app_id: str | None = None
     piopiy_webhook_secret: str | None = None
     piopiy_max_concurrent: int = 4  # calls in flight across ALL clients; the account's channel count
+    # Record every bulk call (PIOPIY_RECORD_CALLS). Off = call bodies exactly as before; also the off switch if
+    # Piopiy starts charging for recordings or a client objects (plan 2026-12-03-record-every-bulk-call).
+    piopiy_record_calls: bool = False
     # Bulk Calls AI agent (migration 362). Our AI program (voice-agent/, a Render worker) serves a Piopiy AI
     # agent; a second copy serves the second agent for the "second AI agent" fallback. Env:
     # PIOPIY_AI_AGENT_ID, PIOPIY_AI_SECOND_AGENT_ID, VOICE_AI_SECRET (the secret word in the addresses the

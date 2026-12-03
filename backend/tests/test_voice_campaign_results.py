@@ -1079,3 +1079,28 @@ def test_the_ai_agents_own_side_of_a_join_never_closes_the_persons_row(client, d
     assert client.post(f"{BASE}/{SECRET}/cdr", json=ai_side).json() == {"ok": True}
     assert client.post(f"{BASE}/{SECRET}/notify", json=ai_side).json() == {"ok": True}
     assert _call(db)["status"] == DIALING and _call(db).get("live_status") is None
+
+
+# ---- recording every bulk call: learn the report's recording field (plan Task 1) ----
+def test_recording_hint_lists_every_key_and_only_record_or_file_values():
+    from app.routes.voice_campaign_hooks import report_recording_hint
+    payload = {"call_id": "c-1", "to": "919840011223", "record_url": "https://p.example/1.mp3",
+               "recording": {"file": "a.mp3"}, "filename": "x" * 300}
+    hint = report_recording_hint(payload)
+    assert hint["keys"] == ["call_id", "filename", "record_url", "recording", "to"]
+    assert hint["record_url"] == "https://p.example/1.mp3"
+    assert hint["recording"] == '{"file": "a.mp3"}'
+    assert hint["filename"] == "x" * 200          # cut: a log line, not a dump
+    assert "to" not in hint and "call_id" not in hint  # phone numbers never reach the log
+
+
+def test_report_logs_the_recording_hint_only_when_recording_is_on(client, db, monkeypatch, caplog):
+    import logging
+    caplog.set_level(logging.INFO, logger="app.routes.voice_campaign_hooks")
+    report = {**REPORT_ANSWERED, "record_url": "https://p.example/1.mp3"}
+    monkeypatch.setattr(settings, "piopiy_record_calls", False)
+    client.post(f"{BASE}/{SECRET}/cdr", json=report)
+    assert "recording hint" not in caplog.text
+    monkeypatch.setattr(settings, "piopiy_record_calls", True)
+    client.post(f"{BASE}/{SECRET}/cdr", json=report)
+    assert "recording hint" in caplog.text and "https://p.example/1.mp3" in caplog.text

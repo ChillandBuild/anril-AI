@@ -252,3 +252,31 @@ def test_the_join_the_ai_step_names_the_agent_and_our_row():
     step = piopiy_client.build_agent_join_step(agent_id=AGENT, call_row_id=ROW)
     assert step["endpoints"] == [{"type": "agent", "id": AGENT}]
     assert step["params"]["metadata"] == {"vc_row": ROW, "vc_leg": "ai"}
+
+
+# ---- recording every bulk call (plan 2026-12-03-record-every-bulk-call, Task 1) ----
+def test_record_off_keeps_the_body_exactly_as_before(monkeypatch):
+    monkeypatch.setattr(settings, "piopiy_record_calls", False)
+    body = piopiy_client.build_call_body(**ARGS)
+    assert [s["action"] for s in body["pipeline"]] == ["play_get_input"]
+    assert body["options"]["record"] is False
+
+
+def test_record_on_puts_the_record_step_first(monkeypatch):
+    # Piopiy's docs: recording starts at the record step and runs until hang-up, so ONE file holds the
+    # message, the key press and any live talk with a telecaller after a press of 1.
+    monkeypatch.setattr(settings, "piopiy_record_calls", True)
+    body = piopiy_client.build_call_body(**ARGS)
+    assert body["pipeline"][0] == piopiy_client.RECORD_STEP == {"action": "record", "format": "mp3", "channels": "dual"}
+    assert body["pipeline"][1]["action"] == "play_get_input"
+    assert "record" not in body["options"]
+
+
+def test_telecaller_call_records_too_when_on(monkeypatch):
+    kwargs = dict(caller_id="917948568665", to_number="919345679286", telecaller_number="919840011223", call_row_id=ROW)
+    monkeypatch.setattr(settings, "piopiy_record_calls", False)
+    off = piopiy_client.build_telecaller_call_body(**kwargs)
+    assert [s["action"] for s in off["pipeline"]] == ["connect"] and off["options"]["record"] is False
+    monkeypatch.setattr(settings, "piopiy_record_calls", True)
+    on = piopiy_client.build_telecaller_call_body(**kwargs)
+    assert [s["action"] for s in on["pipeline"]] == ["record", "connect"] and "record" not in on["options"]

@@ -112,6 +112,20 @@ async def piopiy_keypress(secret: str, request: Request, background_tasks: Backg
     return JSONResponse(steps or HANG_UP, background=background_tasks)
 
 
+_RECORDING_KEY_RE = re.compile(r"record|file", re.I)
+
+
+def report_recording_hint(payload: dict) -> dict:
+    """Every top-level key name, plus the values of keys that look like a recording (cut to 200 characters).
+    Other values stay out: they hold phone numbers. Example: {"to": "9198...", "record_url": "https://..."}
+    -> {"keys": ["record_url", "to"], "record_url": "https://..."}."""
+    hint: dict = {"keys": sorted(str(k) for k in payload)}
+    for key, value in payload.items():
+        if _RECORDING_KEY_RE.search(str(key)):
+            hint[str(key)] = (value if isinstance(value, str) else json.dumps(value))[:200]
+    return hint
+
+
 @router.post("/{secret}/cdr")
 async def piopiy_call_report(secret: str, request: Request, background_tasks: BackgroundTasks):
     """A call ended. Reports for calls that are not ours (no row id in the tag) are accepted and ignored."""
@@ -129,6 +143,10 @@ async def piopiy_call_report(secret: str, request: Request, background_tasks: Ba
     saved = await run_in_threadpool(record, row_id, payload)
     logger.info("bulk call %s: report side=%s status=%s saved=%s", row_id,
                 "telecaller" if telecaller_side else "person", payload.get("status"), saved)
+    if settings.piopiy_record_calls:
+        # Temporary (plan Task 1, removed in Task 2): Piopiy's docs don't name the report's recording field,
+        # so the first recorded test call shows us where the link is.
+        logger.info("bulk call %s: recording hint %s", row_id, json.dumps(report_recording_hint(payload)))
     if saved:
         background_tasks.add_task(_kick_dispatcher)
     return {"ok": True}
