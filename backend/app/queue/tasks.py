@@ -63,6 +63,7 @@ RETRY_CLASS: dict[str, str] = {
     "fee-reminders": "C",
     "comeback-offers": "C",
     "razorpay-refund-check": "B",
+    "call-recordings-sweep": "B",
 }
 
 
@@ -269,6 +270,15 @@ def password_help_prune(timestamp: int) -> None:
     from app.db.supabase import get_supabase
     from app.services.password_help import prune_old
     prune_old(get_supabase())
+
+
+@queue_app.periodic(cron="20 22 * * *", periodic_id="call-recordings-sweep")  # 03:50 IST
+@queue_app.task(name="call-recordings-sweep", queue="maintenance")
+def call_recordings_sweep(timestamp: int) -> None:
+    """Remove call recordings whose call row is gone (lead cascades, operator clears, dashboard deletes)."""
+    from app.db.supabase import get_supabase
+    from app.services.call_recordings import sweep_orphan_recordings
+    sweep_orphan_recordings(get_supabase())
 
 
 @queue_app.periodic(cron="45 21 * * *", periodic_id="scheduler-runs-prune")  # 03:15 IST

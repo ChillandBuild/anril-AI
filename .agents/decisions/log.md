@@ -2657,3 +2657,8 @@ Moved by the second-brain audit so the active backlog lists only open work. Text
 - **Rollout**: deploy the code first (signing also works on a public bucket), then `update storage.buckets set public = false where id = 'call-recordings'` on Prem's go. Undo: set it back to true.
 - **Orphans deleted (Prem's yes, 2026-12-03)**: the 26 files with no call row (24 mp3 May 27-Jun 17, 2 wav Sep 19, ~11.6 MB) were removed through the storage API after a fresh check; the bucket holds 3 files, all with call rows. Why they piled up (a call or lead delete leaves its file) is a separate task.
 - **Notes**: subsystem-notes "Call recordings are private".
+
+## 2026-12-03 — Orphan call recordings: instant delete on 2 buttons + nightly sweep
+- **Finding**: six paths delete `call_logs` rows (Delete call, Clear Data via `leads` ON DELETE CASCADE, operator clear calls/leads, operator delete-client, Supabase dashboard) plus a late upload by the AI pipeline; none removed the audio file. Live DB: no pg_cron, no pg_net, no triggers on `call_logs`.
+- **Decision (Prem, 2026-12-03)**: think-fresh pick B + part of A: nightly sweep `call-recordings-sweep` covers every path; Delete call and Clear Data also remove the file at once. Rejected: per-route deletes only (misses cascades, dashboard, late upload, future routes), DB trigger + outbox (migration + second job, still misses the late upload), pipeline re-check after upload (sweep covers it). Brake and operator paths left on the defaults shown on the whiteboard.
+- **Notes**: subsystem-notes "Call recordings are private".

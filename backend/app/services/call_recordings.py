@@ -9,9 +9,15 @@ people who can see the call can play it. tests/test_call_recordings.py fails if 
 route returns recording_url without signing it.
 
 Any future recording (Bulk Calls, ...) follows the same rule: store the path, sign on read.
+
+Deleting a call row never removes its file by itself (lead cascades, operator clears, dashboard
+deletes, a late upload). Delete call and Clear Data call remove_recordings() at once; the nightly
+sweep_orphan_recordings() job removes every file left with no call row.
 """
 import logging
+import re
 import time
+from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -74,3 +80,68 @@ def download_recording(db, stored: str) -> bytes:
     if not path:
         raise RuntimeError("the call's recording is not in the call-recordings bucket")
     return db.storage.from_(BUCKET).download(path)
+
+
+def remove_recordings(db, stored_values) -> int:
+    """Delete the files behind these stored recording_url values, after their rows are gone.
+    Never raises: a delete that already happened must not fail over its file. A file left
+    behind is removed by the nightly sweep."""
+    paths = sorted({p for v in stored_values if (p := recording_path(v))})
+    if not paths:
+        return 0
+    try:
+        db.storage.from_(BUCKET).remove(paths)
+    except Exception as e:
+        logger.warning(f"Could not remove {len(paths)} call recordings (the nightly sweep will): {type(e).__name__}: {e}")
+        return 0
+    return len(paths)
+
+
+# "<call_log_id>.<ext>" is the only name the pipeline writes; anything else is never touched.
+_RECORDING_NAME = re.compile(r"^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.[a-z0-9]+$")
+SWEEP_MIN_AGE = timedelta(hours=24)  # a file this new may belong to an upload still writing its row
+SWEEP_BRAKE_MIN = 20  # brake only when many files look orphaned...
+_SWEEP_PAGE = 100
+
+
+def _created(obj: dict) -> datetime | None:
+    try:
+        created = datetime.fromisoformat(str(obj.get("created_at")).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return created if created.tzinfo else created.replace(tzinfo=timezone.utc)
+
+
+def sweep_orphan_recordings(db, now: datetime | None = None) -> int:
+    """Nightly job: remove every recording over a day old whose call_logs row is gone.
+    Returns how many files were removed. A failed lookup raises before anything is deleted."""
+    cutoff = (now or datetime.now(timezone.utc)) - SWEEP_MIN_AGE
+    bucket = db.storage.from_(BUCKET)
+    total, candidates, offset = 0, {}, 0  # candidates: call id -> file name
+    while True:
+        page = bucket.list(None, {"limit": _SWEEP_PAGE, "offset": offset, "sortBy": {"column": "name", "order": "asc"}})
+        for obj in page:
+            total += 1
+            match = _RECORDING_NAME.match(obj.get("name") or "")
+            created = _created(obj)
+            if match and created and created < cutoff:
+                candidates[match.group(1)] = obj["name"]
+        if len(page) < _SWEEP_PAGE:
+            break
+        offset += _SWEEP_PAGE
+
+    ids, existing = sorted(candidates), set()
+    for i in range(0, len(ids), _SWEEP_PAGE):
+        rows = db.table("call_logs").select("id").in_("id", ids[i:i + _SWEEP_PAGE]).execute().data or []
+        existing.update(str(r["id"]) for r in rows)
+    orphans = [candidates[i] for i in ids if i not in existing]
+
+    # ...and they are over half the bucket: the signature of a broken row lookup, not of real deletes.
+    if len(orphans) >= SWEEP_BRAKE_MIN and len(orphans) * 2 > total:
+        logger.error(f"Recording sweep skipped: {len(orphans)} of {total} files look orphaned, too many to trust")
+        return 0
+    for i in range(0, len(orphans), _SWEEP_PAGE):
+        bucket.remove(orphans[i:i + _SWEEP_PAGE])
+    if orphans:
+        logger.info(f"Recording sweep removed {len(orphans)} orphan files of {total}")
+    return len(orphans)

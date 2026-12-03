@@ -29,7 +29,7 @@ MESSAGES = {
 CALLS = {"call-ai-sweep", "crm-cutoff-sweep", "call-break-limits"}
 COMPANION = {"companion-memory", "companion-diary", "companion-kb-ingest", "companion-kb-learning"}
 CLASS_B = {"numbers-pool-sync", "send-log-prune", "password-help-prune", "scheduler-runs-prune", "private-send-meta-reconcile", "auto-archive-idle",
-           "companion-app-data-prune", "companion-chips-prune", "razorpay-refund-check"}
+           "companion-app-data-prune", "companion-chips-prune", "razorpay-refund-check", "call-recordings-sweep"}
 CLASS_C = {
     "reengagement-rules", "silence-nudge", "pending-whatsapp-alerts", "callback-notifications",
     "call-alert-summary", "brain-weekly-digest", "unmarked-bookings", "campaign-morning-summary", "order-payment-reminders", "batch-expiry",
@@ -40,7 +40,7 @@ SYNC_JOBS = {
     "assignment-sweep", "recycle-contacts", "password-help-prune", "callback-notifications", "call-alert-summary",
     "ad-insights-sync", "brain-weekly-digest", "handover-stale-alert", "inbound-stopped-replying", "unmarked-bookings", "campaign-morning-summary", "batch-expiry", "alert-sweeps",
     "expense-repeats", "booking-call-now", "reports-monthly-bells", "call-break-limits",
-    "evening-summary", "comeback-offers",
+    "evening-summary", "comeback-offers", "call-recordings-sweep",
 }
 
 # id -> (patch target, is the callee async, receives the Supabase client)
@@ -68,6 +68,7 @@ CALLEES = {
     "numbers-pool-sync": ("app.services.number_sync.sync_all_tenants_pool", True, False),
     "send-log-prune": ("app.services.outbound_router.prune_send_log", True, False),
     "password-help-prune": ("app.services.password_help.prune_old", False, True),
+    "call-recordings-sweep": ("app.services.call_recordings.sweep_orphan_recordings", False, True),
     "scheduler-runs-prune": ("app.main._prune_scheduler_runs", True, False),
     "companion-app-data-prune": ("app.companion.app_data_log.prune", True, False),
     "companion-chips-prune": ("app.companion.chip_pair.prune", True, False),
@@ -134,6 +135,7 @@ AT_IST = {
     "numbers-pool-sync": (["06:00", "18:00"], None),
     "send-log-prune": (["03:00"], None),
     "password-help-prune": (["03:45"], None),
+    "call-recordings-sweep": (["03:50"], None),
     "scheduler-runs-prune": (["03:15"], None),
     "companion-app-data-prune": (["03:20"], None),
     "companion-chips-prune": (["03:25"], None),
@@ -167,7 +169,7 @@ def _call_task(name: str):
 def test_every_scheduled_job_has_a_periodic_task():
     every = {pid for (_, pid) in queue_app.periodic_registry.periodic_tasks}
     assert every == set(EVERY) | set(AT_IST) | SAFETY_TASKS
-    assert len(_periodic()) == 57
+    assert len(_periodic()) == 58
 
 
 def test_task_name_matches_periodic_id():
@@ -220,7 +222,7 @@ def test_retry_classes():
         want = "B" if job_id in CLASS_B else "C" if job_id in CLASS_C else "A"
         assert cls == want, job_id
     values = list(queue_tasks.RETRY_CLASS.values())
-    assert (values.count("A"), values.count("B"), values.count("C")) == (27, 9, 21)
+    assert (values.count("A"), values.count("B"), values.count("C")) == (27, 10, 21)
 
 
 def test_sync_and_async_split():

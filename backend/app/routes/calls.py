@@ -38,7 +38,7 @@ from app.services.assignment import (
 from app.services.assignment_rules import any_mode, get_channel_rules, resolve_row
 from app.services.segmentation import new_lead_score_and_segment
 from app.services.attendance import mark_activity_today
-from app.services.call_recordings import sign_recordings
+from app.services.call_recordings import remove_recordings, sign_recordings
 from app.services.call_rules import effective_calling_mode, hides_numbers, pre_dial_block
 from app.services.dial_check import DO_NOT_CALL_MESSAGE, SAID_STOP_MESSAGE, find_lead_for_dial
 
@@ -1859,4 +1859,5 @@ async def delete_call_log(call_log_id: str, ctx: dict = Depends(get_tenant_and_r
     result = db.table("call_logs").delete().eq("id", call_log_id).eq("tenant_id", ctx["tenant_id"]).execute()
     if not result.data:
         raise HTTPException(status_code=404, detail="Call log not found")
+    remove_recordings(db, [r.get("recording_url") for r in result.data])  # the delete returns the removed rows
     return {"deleted": True}
