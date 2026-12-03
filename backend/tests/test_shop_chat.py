@@ -91,6 +91,17 @@ def test_wants_shop_short_messages_only():
     assert shop_chat.wants_shop("hello") is False
 
 
+@pytest.mark.parametrize("text", ["products", "Products", "show products", "show me your products",
+                                  "do you have any products", "send products pls"])
+def test_products_opens_the_shop(text):
+    assert shop_chat.wants_shop(text) is True
+
+
+@pytest.mark.parametrize("text", ["products price?", "is this product available", "where can I buy your products"])
+def test_products_questions_stay_with_the_ai(text):
+    assert shop_chat.wants_shop(text) is False
+
+
 @pytest.mark.parametrize("question", ["shop timings?", "is the shop open today", "where is your shop",
                                       "Workshop dates?", "show me the price", "cash collection available?",
                                       "shop address pls", "show me kurtis", "when is the new collection coming?"])

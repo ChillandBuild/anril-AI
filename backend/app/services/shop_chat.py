@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 # Whole words only. Bare "shop" and "show me" are left to the AI: "shop timings?", "where is your shop",
 # "show me the price" are real questions, and the AI already answers "show me kurtis" with the products.
-SHOP_WORDS = re.compile(r"\b(catalogue|catalog|collection|collections|all products|new arrivals)\b")
+SHOP_WORDS = re.compile(r"\b(catalogue|catalog|collection|collections|products|new arrivals)\b")
 STORE_QUESTION = re.compile(r"\b(open|opens|timing|timings|hours|address|where|location|close|closes|closed|when|"
                             r"available|availability|cash|price|cost)\b")
 ORDERS_WORDS = ("my orders", "my order", "orders")
