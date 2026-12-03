@@ -4,7 +4,7 @@ import { emptyForm, formFromSettings, paiseToRupees, rupeesToPaise, settingsFrom
 const saved = {
   enabled: true, banner_url: null, categories: ["Sarees"], return_policy: "7 days",
   delivery_charge_paise: 6000, free_above_paise: null, arrives_min_days: 3, arrives_max_days: 5,
-  cod_enabled: true, cod_charge_paise: 3000, cod_max_paise: 500000,
+  cod_enabled: true, cod_charge_paise: 3000, cod_max_paise: 500000, welcome_on: "every_hi" as const,
 };
 
 describe("rupee text and paise", () => {
@@ -56,5 +56,18 @@ describe("form <-> settings", () => {
   });
   it("empty form has the shop defaults", () => {
     expect(emptyForm().enabled).toBe(false);
+  });
+});
+
+describe("welcome menu setting", () => {
+  it("new shops send the menu on the first message only", () => expect(emptyForm().welcomeOn).toBe("first_message"));
+  it("keeps the owner's choice through the form", () => {
+    expect(formFromSettings(saved).welcomeOn).toBe("every_hi");
+    expect(settingsFromForm(formFromSettings(saved)).welcome_on).toBe("every_hi");
+  });
+  it("an older saved shop without the field reads as first message", () => {
+    const old: Partial<typeof saved> = { ...saved };
+    delete old.welcome_on;
+    expect(formFromSettings(old as typeof saved).welcomeOn).toBe("first_message");
   });
 });

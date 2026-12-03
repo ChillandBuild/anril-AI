@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 import { pngFileName } from "@/lib/qrLinks";
 import {
   RETURN_POLICY_MAX, emptyForm, formFromSettings, settingsFromForm, shopSettingsApi, validate,
-  type CounterQr, type ShopForm,
+  type CounterQr, type ShopForm, type WelcomeOn,
 } from "@/lib/shopSettingsApi";
 
 const inputCls = "h-10 w-full rounded-xl border border-border bg-white px-3 text-sm outline-none transition-colors focus:border-primary disabled:bg-surface-low disabled:text-ink-muted";
@@ -54,6 +54,34 @@ function SwitchRow({ title, hint, on, onChange, disabled }: { title: string; hin
         <p className="mt-0.5 text-sm text-ink-muted">{hint}</p>
       </div>
       <SwitchPill on={on} onChange={onChange} disabled={disabled} aria-label={title} />
+    </div>
+  );
+}
+
+const WELCOME_CHOICES: { value: WelcomeOn; title: string; hint: string }[] = [
+  { value: "first_message", title: "Only their first message", hint: "New customers get the menu. After that, “Hi” goes to the AI." },
+  { value: "every_hi", title: "Every time", hint: "Any customer who just says hi, hello or good morning gets the menu." },
+];
+
+function WelcomeChoice({ value, onChange, disabled }: { value: WelcomeOn; onChange: (v: WelcomeOn) => void; disabled: boolean }) {
+  return (
+    <div role="radiogroup" aria-label="When to send the welcome menu" className="grid gap-2 sm:grid-cols-2">
+      {WELCOME_CHOICES.map((c) => {
+        const on = value === c.value;
+        return (
+          <button key={c.value} type="button" role="radio" aria-checked={on} disabled={disabled} onClick={() => onChange(c.value)}
+            className={cn("flex items-start gap-2.5 rounded-xl border p-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60",
+              on ? "border-primary bg-primary/5" : "border-border bg-white hover:bg-surface-low")}>
+            <span className={cn("mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full border", on ? "border-primary" : "border-border")}>
+              {on && <span className="h-2 w-2 rounded-full bg-primary" />}
+            </span>
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold text-ink">{c.title}</span>
+              <span className="mt-0.5 block text-xs text-ink-muted">{c.hint}</span>
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -228,6 +256,13 @@ export function OnlineShopTab({ canManage }: { canManage: boolean }) {
             </span>
           </p>
         )}
+      </Card>
+
+      <Card title="WhatsApp welcome menu" hint="A message with three buttons: View catalogue, My orders and Talk to us. Customers who type “catalogue” or “products” always get it.">
+        <div>
+          <span className="mb-2 block text-sm font-semibold text-ink">When a customer says hi</span>
+          <WelcomeChoice value={form.welcomeOn} onChange={(v) => set("welcomeOn", v)} disabled={ro} />
+        </div>
       </Card>
 
       <Card title="Banner" hint="A wide picture at the top of your shop. JPG or PNG, up to 2 MB.">

@@ -17,7 +17,9 @@ DEFAULTS: dict = {
     "cod_enabled": False,
     "cod_charge_paise": 0,
     "cod_max_paise": None,
+    "welcome_on": "first_message",   # or "every_hi": a plain greeting from any customer gets the menu
 }
+WELCOME_ON = ("first_message", "every_hi")
 
 
 class ShopError(ValueError):
@@ -86,6 +88,9 @@ def save_shop_settings(db, tenant_id: str, data: dict) -> dict:
     hi = _days(data, "arrives_max_days", "Latest arrival")
     if lo > hi:
         raise ShopError("Earliest arrival days cannot be more than the latest arrival days.")
+    welcome_on = data.get("welcome_on") or DEFAULTS["welcome_on"]
+    if welcome_on not in WELCOME_ON:
+        raise ShopError("Choose when the welcome menu is sent.")
     clean = {
         "enabled": bool(data.get("enabled", DEFAULTS["enabled"])),
         "banner_url": banner,
@@ -98,6 +103,7 @@ def save_shop_settings(db, tenant_id: str, data: dict) -> dict:
         "cod_enabled": bool(data.get("cod_enabled", DEFAULTS["cod_enabled"])),
         "cod_charge_paise": _paise(data, "cod_charge_paise", "Cash on delivery charge"),
         "cod_max_paise": _paise(data, "cod_max_paise", "Cash on delivery maximum amount", nullable=True, capped=False),
+        "welcome_on": welcome_on,
     }
     db.table("app_settings").upsert({
         "tenant_id": tenant_id, "key": SETTINGS_KEY, "value": json.dumps(clean), "is_secret": False,

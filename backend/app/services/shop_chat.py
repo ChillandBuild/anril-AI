@@ -1,5 +1,6 @@
 """The WhatsApp shop inside the chat (spec docs/superpowers/specs/2026-12-02-whatsapp-shop-step1-design.md §1, §8):
-the welcome with three buttons on a new customer's first message, the "Open shop" link, "My orders" and
+the welcome with three buttons (on a new customer's first message, on "catalogue" / "products", and on any
+plain hello if the owner chose "every_hi"), the "Open shop" link, "My orders" and
 "Talk to us", plus routing the COD Confirm / Cancel taps to shop_cod.
 
 Called from routes/webhook.py after the inbound message is saved. True = handled here and the AI does not answer.
@@ -20,6 +21,8 @@ logger = logging.getLogger(__name__)
 SHOP_WORDS = re.compile(r"\b(catalogue|catalog|collection|collections|products|new arrivals)\b")
 STORE_QUESTION = re.compile(r"\b(open|opens|timing|timings|hours|address|where|location|close|closes|closed|when|"
                             r"available|availability|cash|price|cost)\b")
+GREETING = re.compile(r"^(hi+|hello+|helo|hey+|hai+|hlo|vanakkam|namaste|good (morning|afternoon|evening))"
+                      r"( there)?[\s!.]*$")
 ORDERS_WORDS = ("my orders", "my order", "orders")
 ORDERS_MAX_CHARS = 1000
 WELCOME_BUTTONS = [{"id": "shop:catalogue", "title": "View catalogue"},
@@ -38,6 +41,11 @@ def wants_shop(text: str) -> bool:
     if not SHOP_WORDS.search(flat) or STORE_QUESTION.search(flat):
         return False
     return not (flat.endswith("?") and len(words) > 2)
+
+
+def is_greeting(text: str) -> bool:
+    """A plain hello and nothing else ("hi", "Hello!", "good morning"). "hi, is the red kurti in L?" is a question."""
+    return bool(GREETING.match(" ".join((text or "").lower().split())))
 
 
 def _automatic_allowed(db, tenant_id: str, lead_id: str, phone: str) -> bool:
@@ -171,12 +179,11 @@ async def handle(db, tenant_id: str, lead_id: str, phone: str, payload: str, tex
         if payload:
             return False
         # The cheap word checks first: most messages trigger nothing, so they never pay for the DB reads.
-        shop_words, order_words = wants_shop(text), _wants_orders(text)
-        welcome = new_customer and bool(text.strip())
-        if not (shop_words or order_words or welcome) or not _automatic_allowed(db, tenant_id, lead_id, phone):
+        order_words = _wants_orders(text)
+        greeting = settings.get("welcome_on") == "every_hi" and is_greeting(text)
+        welcome = wants_shop(text) or greeting or (new_customer and bool(text.strip()))
+        if not (order_words or welcome) or not _automatic_allowed(db, tenant_id, lead_id, phone):
             return False
-        if shop_words:
-            return await _open_shop(db, tenant_id, lead_id, phone)
         if order_words:
             return await _my_orders(db, tenant_id, lead_id, phone)
         return await _welcome(db, tenant_id, lead_id, phone, settings)

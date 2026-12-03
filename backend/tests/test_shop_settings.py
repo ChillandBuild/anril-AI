@@ -49,3 +49,17 @@ def test_save_allows_free_above_over_10000():
 def test_save_rejects_negative_free_above():
     with pytest.raises(ShopError, match="amount"):
         save_shop_settings(MagicMock(), "t1", {"free_above_paise": -5})
+
+
+def test_welcome_on_defaults_to_first_message():
+    assert DEFAULTS["welcome_on"] == "first_message"
+    assert save_shop_settings(MagicMock(), "t1", {})["welcome_on"] == "first_message"
+
+
+def test_save_keeps_every_hi():
+    assert save_shop_settings(MagicMock(), "t1", {"welcome_on": "every_hi"})["welcome_on"] == "every_hi"
+
+
+def test_save_rejects_unknown_welcome_on():
+    with pytest.raises(ShopError, match="welcome"):
+        save_shop_settings(MagicMock(), "t1", {"welcome_on": "always"})

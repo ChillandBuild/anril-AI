@@ -14,7 +14,11 @@ export interface ShopSettings {
   cod_enabled: boolean;
   cod_charge_paise: number;
   cod_max_paise: number | null;
+  /** When the three-button WhatsApp menu goes out: a new customer's first message, or every plain "Hi". */
+  welcome_on: WelcomeOn;
 }
+
+export type WelcomeOn = "first_message" | "every_hi";
 
 export interface ShopSettingsView {
   settings: ShopSettings;
@@ -75,6 +79,7 @@ export interface ShopForm {
   codEnabled: boolean;
   codCharge: string;
   codMax: string;
+  welcomeOn: WelcomeOn;
 }
 
 export const RETURN_POLICY_MAX = 300;
@@ -83,7 +88,7 @@ const MAX_CHARGE_PAISE = 1_000_000;
 export function emptyForm(): ShopForm {
   return {
     enabled: false, bannerUrl: null, categories: [], returnPolicy: "", deliveryCharge: "0", freeAbove: "",
-    minDays: "3", maxDays: "5", codEnabled: false, codCharge: "0", codMax: "",
+    minDays: "3", maxDays: "5", codEnabled: false, codCharge: "0", codMax: "", welcomeOn: "first_message",
   };
 }
 
@@ -93,6 +98,7 @@ export function formFromSettings(s: ShopSettings): ShopForm {
     deliveryCharge: paiseToRupees(s.delivery_charge_paise), freeAbove: paiseToRupees(s.free_above_paise),
     minDays: String(s.arrives_min_days), maxDays: String(s.arrives_max_days), codEnabled: s.cod_enabled,
     codCharge: paiseToRupees(s.cod_charge_paise), codMax: paiseToRupees(s.cod_max_paise),
+    welcomeOn: s.welcome_on === "every_hi" ? "every_hi" : "first_message",
   };
 }
 
@@ -103,6 +109,7 @@ export function settingsFromForm(f: ShopForm): ShopSettings {
     delivery_charge_paise: rupeesToPaise(f.deliveryCharge) ?? 0, free_above_paise: rupeesToPaise(f.freeAbove),
     arrives_min_days: Number(f.minDays), arrives_max_days: Number(f.maxDays), cod_enabled: f.codEnabled,
     cod_charge_paise: rupeesToPaise(f.codCharge) ?? 0, cod_max_paise: rupeesToPaise(f.codMax),
+    welcome_on: f.welcomeOn,
   };
 }
 

@@ -77,9 +77,31 @@ def test_view_catalogue_sends_open_shop_link(db, sent):
         "Here's our shop", "Open shop", "https://shop.example/shop/tok123")
 
 
-def test_short_shop_words_send_the_link(db, sent):
+def test_short_shop_words_send_the_welcome_menu(db, sent):
+    """"products" / "catalogue" get the three-button menu; View catalogue then sends the link."""
     assert _handle(db, text="send your new collection") is True
-    sent["url"].assert_awaited_once()
+    assert [b["id"] for b in sent["buttons"].await_args.args[2]] == ["shop:catalogue", "shop:orders", "shop:talk"]
+    sent["url"].assert_not_awaited()
+
+
+EVERY_HI = {**ON, "welcome_on": "every_hi"}
+
+
+@pytest.mark.parametrize("text", ["Hi", "hii", "Hello!", "hey", "Hai", "hi there", "Good morning", "vanakkam"])
+def test_every_hi_setting_welcomes_returning_customers(db, sent, text):
+    assert _handle(db, text=text, settings=EVERY_HI) is True
+    sent["buttons"].assert_awaited_once()
+
+
+@pytest.mark.parametrize("text", ["hi, is the red kurti in L?", "hello what are your timings", "thanks"])
+def test_every_hi_leaves_real_messages_to_the_ai(db, sent, text):
+    assert _handle(db, text=text, settings=EVERY_HI) is False
+
+
+def test_first_message_only_is_the_default(db, sent):
+    assert _handle(db, text="Hi") is False                                  # returning customer, default setting
+    assert _handle(db, text="Hi", settings={**ON, "welcome_on": "first_message"}) is False
+    sent["buttons"].assert_not_awaited()
 
 
 def test_wants_shop_short_messages_only():
