@@ -1,11 +1,13 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { Loader2, PhoneCall, Square } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { indiaTimeText, rupeesText, usageOf, voiceCampaigns, type CampaignSummary, type VoiceConfig, type VoiceRecording } from "@/lib/voiceCampaigns";
 import { campaignBadge } from "./BulkCallsResults";
 import { BulkCallsRecordings } from "./BulkCallsRecordings";
 import { BulkCallsCallAi } from "./BulkCallsCallAi";
+import { useInterestedCount } from "./InterestedLeads";
 
 const POLL_MS = 5000;
 
@@ -223,6 +225,7 @@ export function BulkCallsHome({ config, onNewCampaign, onUseRecording, onOpenCam
   const [campaignCount, setCampaignCount] = useState<number | null>(null);
   const [recordingCount, setRecordingCount] = useState<number | null>(null);
   const firstVisit = campaignCount === 0 && recordingCount === 0;
+  const waiting = useInterestedCount(true);
 
   return (
     <div className="space-y-4">
@@ -231,6 +234,13 @@ export function BulkCallsHome({ config, onNewCampaign, onUseRecording, onOpenCam
           Calls are paused. Something is wrong on Anril&apos;s side and nobody is being called. Your campaign will carry on by itself once it is fixed.
         </div>
       )}
+      <Link
+        href="/dashboard/call-iq/bulk-calls/interested"
+        className="flex min-h-11 items-center justify-between gap-3 rounded-2xl border border-gray-100 bg-white px-4 py-3 font-label text-sm font-bold text-primary-900 shadow-sm hover:bg-gray-50"
+      >
+        <span>People who pressed 1{waiting !== null && waiting > 0 ? ` (${waiting} waiting)` : ""}</span>
+        <span aria-hidden>&rarr;</span>
+      </Link>
       <Tiles config={config} />
       {firstVisit && <HowItWorks />}
       <CampaignsCard onNew={onNewCampaign} onOpen={onOpenCampaign} onCount={setCampaignCount} />

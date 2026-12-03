@@ -219,6 +219,41 @@ export async function call<T>(path: string, init: RequestInit = {}, json?: unkno
   }
 }
 
+/** The newest call on a person who pressed 1 (the callbacks board's fields). */
+export type InterestedLastCall = {
+  id: string;
+  status: string | null;
+  outcome: string | null;
+  manual_status: string | null;
+  created_at: string;
+  caller_id: string | null;
+};
+
+/** One person who pressed 1 (GET /voice-campaigns/interested). Phone is already masked when the viewer may not see it. */
+export type InterestedItem = {
+  job_id: string;
+  lead_id: string;
+  name: string | null;
+  phone: string;
+  campaign_name: string | null;
+  pressed_one_at: string | null;
+  owner_caller_id: string | null;
+  owner_name: string | null;
+  can_take: boolean;
+  take_over_at: string | null;
+  called: boolean;
+  last_call: InterestedLastCall | null;
+};
+
+export type InterestedList = {
+  waiting: InterestedItem[];
+  mine: InterestedItem[];
+  others: InterestedItem[];
+  done_today: InterestedItem[];
+  /** True when a list was cut at 200 rows. */
+  truncated?: boolean;
+};
+
 export const voiceCampaigns = {
   config: () => call<VoiceConfig>("/config"),
 
@@ -276,6 +311,12 @@ export const voiceCampaigns = {
     if (opts.result) q.set("result", opts.result);
     return call<CampaignDetail>(`/${id}?${q.toString()}`);
   },
+
+  /** People who pressed 1, grouped for the Interested page. */
+  interested: () => call<InterestedList>("/interested"),
+
+  /** How many are waiting for someone to take them (the menu badge). */
+  interestedCount: () => call<{ waiting: number }>("/interested/count"),
 
   callNoAnswersAgain: (id: string) => call<VoiceDraft>(`/${id}/call-no-answers-again`, { method: "POST" }),
 };

@@ -144,7 +144,7 @@ describe("navSections tab coverage", () => {
     // the 7 Call IQ addresses added to OLD_TABS above (upload tabs, team log) are pages, not rows.
     expect(allLeaves()).toHaveLength(OLD_TABS.length - 2 /* settings pages; Inbox & Handover left OLD_TABS, it redirects */ - 2 + 1 - 2 + 1 - 7 + 3 /* Calling, Leads to call, Call reviews */
       + 1 /* Purchases (2026-11-21) */ + 1 /* Teach & offers (2026-11-22) */ + 1 /* Expenses (2026-11-23) */
-      + 3 /* Bookings, Google Ads, QR & links (2026-11-23) */
+      + 3 /* Bookings, Google Ads, QR & links (2026-11-23) */ + 1 /* Bulk Calls › Interested (2026-12-03) */
       + 3 /* Call IQ Live, Evaluation, Results */ + 1 /* Bulk Calls (2026-11-30, moved from Reach) */ + 3 /* Couldn't answer, AI report card, Questions & scoring */);
     expect(allEntries().every((e) => e.kind === "link")).toBe(true);
   });
@@ -579,7 +579,7 @@ describe("Call IQ reorganised: Calling, Leads to call, Call reviews, Team", () =
 
   it("the section holds its plain rows in this order (Call IQ pages last), and the nested Telecalling group is gone", () => {
     expect(callIq.entries.map((entry) => [entry.key, entry.label])).toEqual([
-      ["calling", "Calling"], ["bulk-calls", "Bulk Calls"], ["leads-to-call", "Leads to call"], ["call-reviews", "Call reviews"], ["team", "Team"],
+      ["calling", "Calling"], ["bulk-calls", "Bulk Calls"], ["bulk-calls-interested", "Interested"], ["leads-to-call", "Leads to call"], ["call-reviews", "Call reviews"], ["team", "Team"],
       ["call-iq-live", "Live"], ["call-iq-evaluation", "Evaluation"], ["call-iq-results", "Results"],
     ]);
     expect(callIq.entries.every((entry) => entry.kind === "link")).toBe(true);

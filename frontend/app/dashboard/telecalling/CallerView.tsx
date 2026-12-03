@@ -74,6 +74,9 @@ export default function CallerView({ callerId, readOnly = false }: { callerId: s
   useEffect(() => {
     const leadId = searchParams.get("lead_id");
     if (leadId && leadId !== lastProcessedLeadId.current) {
+      // From the Interested page: keep that row linked so the wrap-up closes it.
+      const jobId = searchParams.get("callback_job_id");
+      if (jobId) cockpit.pinCallbackJob(leadId, jobId);
       cockpit.setSelectedLeadId(leadId);
       const lead = myLeads.find((l) => l.id === leadId);
       if (lead) {
@@ -89,7 +92,7 @@ export default function CallerView({ callerId, readOnly = false }: { callerId: s
         }
       }
     }
-  }, [searchParams, cockpit.setSelectedLeadId, myLeads]);
+  }, [searchParams, cockpit.setSelectedLeadId, cockpit.pinCallbackJob, myLeads]);
 
   async function handleDownloadCSV() {
     setExporting(true);

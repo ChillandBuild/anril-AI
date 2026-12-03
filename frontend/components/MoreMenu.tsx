@@ -10,6 +10,7 @@ import {
   Inbox,
   Layers,
   Megaphone,
+  PhoneIncoming,
   PhoneOutgoing,
   BookUser,
   Code2,
@@ -183,7 +184,8 @@ export const MORE_ITEMS: MoreMenuItem[] = [
   { key: "purchases", icon: Truck, label: "Purchases", section: "commerce", pages: [{ href: "/dashboard/purchases", permissionAny: ["purchases.view", "purchases.manage"] }] },
   { key: "expenses", icon: Wallet, label: "Expenses", section: "commerce", pages: [{ href: "/dashboard/expenses", permissionAny: ["purchases.view", "purchases.manage"] }] },
   // Bulk Calls first: in the sidebar it sits right under Calling, which the drawer does not list.
-  { key: "bulk-calls", icon: PhoneOutgoing, label: "Bulk Calls", section: "callIq", pages: [{ href: "/dashboard/call-iq/bulk-calls", permissionAny: ["bulk_calls.view", "bulk_calls.manage"], feature: "bulk_calls" }] },
+  { key: "bulk-calls", icon: PhoneOutgoing, label: "Bulk Calls", section: "callIq", pages: [{ href: "/dashboard/call-iq/bulk-calls", exact: true, permissionAny: ["bulk_calls.view", "bulk_calls.manage"], feature: "bulk_calls" }] },
+  { key: "bulk-calls-interested", icon: PhoneIncoming, label: "Interested", section: "callIq", pages: [{ href: "/dashboard/call-iq/bulk-calls/interested", permissionAny: ["bulk_calls.view", "bulk_calls.manage", "telecalling.dialer"], feature: "bulk_calls" }] },
   {
     key: "leads-to-call",
     icon: ListChecks,

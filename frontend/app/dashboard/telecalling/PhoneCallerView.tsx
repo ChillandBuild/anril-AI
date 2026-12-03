@@ -132,8 +132,15 @@ export default function PhoneCallerView({
 
   // A link with ?lead_id= (SIM hand-off from a computer, alerts, Call reviews): CallerView selects
   // the lead; here it also opens, once per link.
-  const linkedLeadId = useSearchParams()?.get("lead_id") ?? null;
+  const linkParams = useSearchParams();
+  const linkedLeadId = linkParams?.get("lead_id") ?? null;
+  // From the Interested page: keep that callback row linked so the wrap-up closes it.
+  const linkedJobId = linkParams?.get("callback_job_id") ?? null;
+  const { pinCallbackJob } = cockpit;
   const openedLink = useRef<string | null>(null);
+  useEffect(() => {
+    if (linkedLeadId && linkedJobId) pinCallbackJob(linkedLeadId, linkedJobId);
+  }, [linkedLeadId, linkedJobId, pinCallbackJob]);
   useEffect(() => {
     if (linkedLeadId && linkedLeadId !== openedLink.current && cockpit.selectedLeadId === linkedLeadId) {
       openedLink.current = linkedLeadId;

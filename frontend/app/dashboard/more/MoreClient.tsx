@@ -11,6 +11,7 @@ import { BrainNavBadge } from "@/components/brain/BrainNavBadge";
 import { claudeSettingsOn, groupSettingsItems, settingsItemsForMember } from "@/components/settingsNavigation";
 import { useNavAccess } from "@/components/nav/useNavAccess";
 import { useBrainCount } from "@/hooks/useBrainCount";
+import { useInterestedCount } from "@/components/call-iq/InterestedLeads";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useLogout } from "@/hooks/useLogout";
 
@@ -45,6 +46,7 @@ export function MoreClient() {
     [role, enabledFeatures, permissions, customersTab],
   );
   const brainCount = useBrainCount(items.some((item) => item.key === "brain"));
+  const interestedCount = useInterestedCount(items.some((item) => item.key === "bulk-calls-interested"));
   // Each Settings page is its own row, with the gate it had in the old drawer: Team & roles or
   // Plans & subscription stay reachable for people who cannot open the main Settings page.
   const settingsItems = settingsItemsForMember(role, permissions, purchasedFeatures, claudeSettingsOn(role, enabledFeatures));
@@ -173,6 +175,11 @@ export function MoreClient() {
                     {item.key === "brain" && (
                       <span className="absolute -right-1.5 -top-1.5">
                         <BrainNavBadge count={brainCount} variant="menu" />
+                      </span>
+                    )}
+                    {item.key === "bulk-calls-interested" && (
+                      <span className="absolute -right-1.5 -top-1.5">
+                        <BrainNavBadge count={interestedCount} variant="menu" />
                       </span>
                     )}
                   </span>

@@ -1,6 +1,6 @@
 import {
   ArrowDownToLine, BarChart2, BookOpen, Brain, Calendar, Coins, FileCheck, GraduationCap, HandCoins,
-  Layers, Megaphone, MessageSquare, MessageSquareText, Phone, PhoneCall, PhoneOutgoing, RadioTower, Send, Settings,
+  Layers, Megaphone, MessageSquare, MessageSquareText, Phone, PhoneCall, PhoneIncoming, PhoneOutgoing, RadioTower, Send, Settings,
   ShoppingBag, Sparkles, StickyNote, Trophy, Upload, Users, Zap, type LucideIcon,
   BookUser, Code2, History, KeyRound, LayoutDashboard, ListChecks, ReceiptText, SlidersHorizontal,
   Truck, CalendarClock, QrCode, MousePointerClick,
@@ -438,7 +438,20 @@ const BULK_CALLS: NavLeaf = {
   label: "Bulk Calls",
   icon: PhoneOutgoing,
   visible: (a) => a.isSubscribed && Boolean(a.bulkCallsOn) && a.canAny(["bulk_calls.view", "bulk_calls.manage"]),
-  isActive: (p) => p.startsWith("/dashboard/call-iq/bulk-calls"),
+  isActive: (p) => p.startsWith("/dashboard/call-iq/bulk-calls") && !p.startsWith(INTERESTED),
+};
+
+/** Bulk Calls › Interested: people who pressed 1, for every telecaller to Take (plan 2026-12-03). Telecallers have no
+ * bulk_calls permission, so the dialer permission they all have opens it too. */
+const INTERESTED = "/dashboard/call-iq/bulk-calls/interested";
+const BULK_CALLS_INTERESTED: NavLeaf = {
+  kind: "link",
+  key: "bulk-calls-interested",
+  href: INTERESTED,
+  label: "Interested",
+  icon: PhoneIncoming,
+  visible: (a) => a.isSubscribed && Boolean(a.bulkCallsOn) && a.canAny(["bulk_calls.view", "bulk_calls.manage", "telecalling.dialer"]),
+  isActive: (p) => p.startsWith(INTERESTED),
 };
 
 const CALL_REVIEWS: NavLeaf = {
@@ -623,7 +636,7 @@ const ENGAGE: NavSection = { key: "engage", title: "Engage", icon: RadioTower, e
 const SMS: NavSection = { key: "sms", title: "Anril SMS", icon: MessageSquareText, entries: SMS_PAGES };
 const OTP: NavSection = { key: "otp", title: "Anril OTP", icon: KeyRound, entries: OTP_PAGES };
 const COMMERCE: NavSection = { key: "commerce", title: "Commerce", icon: Coins, entries: [DEALS, CATALOGUE, PURCHASES, EXPENSES] };
-const CALL_IQ: NavSection = { key: "callIq", title: "Call IQ", icon: Phone, entries: [CALLING, BULK_CALLS, LEADS_TO_CALL, CALL_REVIEWS, TEAM_ROW, CALL_IQ_LIVE, CALL_IQ_EVALUATION, CALL_IQ_RESULTS] };
+const CALL_IQ: NavSection = { key: "callIq", title: "Call IQ", icon: Phone, entries: [CALLING, BULK_CALLS, BULK_CALLS_INTERESTED, LEADS_TO_CALL, CALL_REVIEWS, TEAM_ROW, CALL_IQ_LIVE, CALL_IQ_EVALUATION, CALL_IQ_RESULTS] };
 const AI_SETUP: NavSection = { key: "aiSetup", title: "Anril Setup", icon: Brain, entries: [ANRIL_BRAIN, COULDNT_ANSWER, AI_REPORT_CARD, QUESTIONS_SCORING, KNOWLEDGE_BASE, TEACH_AND_OFFERS, REPLIES_AND_HANDOVER] };
 const WHATSAPP: NavSection = { key: "whatsappSetup", title: "WhatsApp", icon: FileCheck, entries: [TEMPLATES, NUMBERS_POOL, QR_LINKS] };
 
@@ -706,6 +719,7 @@ const CALL_IQ_META: Record<string, { title: string; description: string }> = {
   [TC_QUEUE]: { title: "Calling / Call from the queue", description: "Manage calls, callers, and lead queues in real time." },
   [TC_SCHEDULED]: { title: "Leads to call / Scheduled calls", description: "View and manage upcoming scheduled calls for leads." },
   [NOTES]: { title: "Call reviews", description: "Listen to calls, read the AI's marks and leave coaching notes." },
+  "/dashboard/call-iq/bulk-calls/interested": { title: "Call IQ / Bulk Calls / Interested", description: "People who pressed 1 on a bulk call. Take one, then call them from the Dialer." },
   "/dashboard/call-iq/bulk-calls": { title: "Call IQ / Bulk Calls", description: "Call a list of people with a recorded message and see who is interested." },
   "/dashboard/call-iq/live": { title: "Call IQ / Live", description: "Who is on a call, on a break, free or not logged in, right now." },
   "/dashboard/call-iq/evaluation": { title: "Call IQ / Evaluation", description: "How well each telecaller talks to customers, scored by the AI, and where each one can improve." },

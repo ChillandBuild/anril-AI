@@ -391,6 +391,11 @@ export function canOpenBulkCalls(role: string | null, permissions: string[]): bo
   return hasView(role, permissions, "bulk_calls.view");
 }
 
+/** Interested (people who pressed 1): Bulk Calls access, or any telecaller with the Dialer. Same rule as the API. */
+export function canOpenInterested(role: string | null, permissions: string[]): boolean {
+  return hasView(role, permissions, "bulk_calls.view") || permissions.includes("telecalling.dialer");
+}
+
 export function canOpenTeamReports(role: string | null, permissions: string[]): boolean {
   return hasView(role, permissions, "team.view");
 }
