@@ -28,8 +28,8 @@ from pydantic import BaseModel, Field, field_validator
 from app.config import settings
 from app.config_dynamic import get_setting, invalidate_cache
 from app.db.supabase import get_supabase
-from app.dependencies.tenant import require_permission
-from app.services import reach_audience
+from app.dependencies.tenant import require_any_permission, require_permission
+from app.services import interested_pool, reach_audience
 from app.services.voice_ai_meter import campaign_meter
 from app.services.voice_campaign_connect import count_ready_telecallers
 from app.services.voice_campaign_common import (
@@ -876,6 +876,18 @@ def _telecaller_names(db, tenant_id: str, ids: set[str]) -> dict[str, str]:
         return {}
     found = db.table("callers").select("id,name").eq("tenant_id", tenant_id).in_("id", list(ids)).execute().data or []
     return {r["id"]: r.get("name") for r in found}
+
+
+@router.get("/interested")
+def list_interested(ctx: dict = Depends(require_any_permission("bulk_calls.view", "telecalling.dialer"))):
+    """The Interested page: people who pressed 1, as waiting / mine / others / done today."""
+    return interested_pool.list_interested(get_supabase(), ctx["tenant_id"], ctx, datetime.now(timezone.utc))
+
+
+@router.get("/interested/count")
+def interested_count(ctx: dict = Depends(require_any_permission("bulk_calls.view", "telecalling.dialer"))):
+    """The number on the Interested tab: pressed-1 people nobody has been given yet."""
+    return {"waiting": interested_pool.waiting_count(get_supabase(), ctx["tenant_id"])}
 
 
 @router.get("/{campaign_id}")

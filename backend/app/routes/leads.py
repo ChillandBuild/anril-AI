@@ -2114,7 +2114,7 @@ async def takeover_lead(lead_id: UUID, ctx: dict = Depends(get_tenant_and_role))
     # 2. Fetch pending callback details
     job_res = (
         db.table("follow_up_jobs")
-        .select("id,scheduled_for")
+        .select("id,scheduled_for,voice_campaign_id")
         .eq("lead_id", str(lead_id))
         .eq("tenant_id", tenant_id)
         .eq("cadence", "callback")
@@ -2144,6 +2144,16 @@ async def takeover_lead(lead_id: UUID, ctx: dict = Depends(get_tenant_and_role))
             prev_caller_name = caller_res.data.get("name") or "Unknown"
             prev_caller_user_id = caller_res.data.get("user_id")
 
+    # A Bulk Calls "pressed 1" row: once the owner has called this person since the slot, the call is theirs
+    # (they may be mid-call right now), so it cannot be taken out from under them.
+    if job_data.get("voice_campaign_id") and assigned_to:
+        owner_call = (
+            db.table("call_logs").select("id").eq("tenant_id", tenant_id).eq("lead_id", str(lead_id))
+            .eq("caller_id", assigned_to).gte("created_at", scheduled_for.isoformat()).limit(1).execute()
+        )
+        if owner_call.data:
+            raise HTTPException(status_code=409, detail=f"{prev_caller_name} already called this person")
+
     # Claimable purely on time, regardless of status. With an owner: 15 minutes past the slot (the owner
     # gets first chance). With no owner (a Bulk Calls press of 1 nobody was given): as soon as it is due,
     # never before, because a claim moves the call-back to "now".
@@ -2168,7 +2178,15 @@ async def takeover_lead(lead_id: UUID, ctx: dict = Depends(get_tenant_and_role))
         update_query = update_query.eq("assigned_to", assigned_to)
     update_result = update_query.execute()
     if not update_result.data:
-        raise HTTPException(status_code=409, detail="Lead already claimed by another caller")
+        # Lost the race (two telecallers tapped Take in the same second): say who won.
+        winner = db.table("leads").select("assigned_to").eq("id", str(lead_id)).eq("tenant_id", tenant_id).maybe_single().execute()
+        winner_id = winner.data.get("assigned_to") if winner and winner.data else None
+        winner_row = db.table("callers").select("name").eq("id", winner_id).eq("tenant_id", tenant_id).maybe_single().execute() if winner_id else None
+        winner_name = winner_row.data.get("name") if winner_row and winner_row.data else None
+        raise HTTPException(
+            status_code=409,
+            detail=f"Already taken by {winner_name}" if winner_name else "Lead already claimed by another caller",
+        )
 
     # Update callback scheduled_for to now (so it shows as due now for the claiming caller). Both alerts count
     # as sent: the claimer needs no "due now" push about a call-back they just took, nor others an "open to claim".

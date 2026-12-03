@@ -114,3 +114,56 @@ def test_a_team_leader_sees_unowned_callbacks_on_the_board():
            cadence="callback", status="pending", scheduled_for=datetime.now(timezone.utc).isoformat())
     jobs, leads_by_id = follow_ups._team_callbacks(db, TENANT, {LAKSHMI})
     assert [j["id"] for j in jobs] == ["j1"] and LEAD in leads_by_id      # Ravi (nobody's) yes, Asha (other team) no
+
+
+def _tagged_world(tagged: bool):
+    """Kumar owns Ravi's call-back (slot 10:01), and called him at 10:10. Lakshmi tries to take over at 10:20."""
+    db = _world(assigned_to=KUMAR, minutes_since_due=19)
+    if tagged:
+        db.rows("follow_up_jobs")[0].update(voice_campaign_id="camp1", pressed_one_at=db.rows("follow_up_jobs")[0]["scheduled_for"])
+    slot = datetime.fromisoformat(db.rows("follow_up_jobs")[0]["scheduled_for"])
+    db.add("call_logs", id="cl1", tenant_id=TENANT, lead_id=LEAD, caller_id=KUMAR, status="completed",
+           created_at=(slot + timedelta(minutes=9)).isoformat())
+    return db
+
+
+def test_takeover_refused_while_owner_called_tagged_row():
+    db = _tagged_world(tagged=True)
+    with pytest.raises(HTTPException) as err:
+        _claim(db, LAKSHMI)
+    assert err.value.status_code == 409 and err.value.detail == "Kumar already called this person"
+    assert _owner(db) == KUMAR
+
+
+def test_takeover_untagged_row_unchanged():
+    db = _tagged_world(tagged=False)
+    result, _ = _claim(db, LAKSHMI)
+    assert result == {"success": True, "assigned_to": LAKSHMI} and _owner(db) == LAKSHMI
+
+
+def test_two_takers_in_the_same_second_one_wins_one_hears_already_taken():
+    """Both read the lead as nobody's; Kumar's claim lands between Lakshmi's read and her write."""
+    db = _world(assigned_to=None, minutes_since_due=0)
+    db.rows("follow_up_jobs")[0].update(voice_campaign_id="camp1")
+    real_table = db.table
+
+    def racing_table(name):
+        query = real_table(name)
+        if name == "leads":
+            real_update = query.update
+
+            def update(payload):
+                _owner_row(db)["assigned_to"] = KUMAR          # Kumar's tap lands first
+                return real_update(payload)
+            query.update = update
+        return query
+
+    with patch.object(db, "table", side_effect=racing_table):
+        with pytest.raises(HTTPException) as err:
+            _claim(db, LAKSHMI)
+    assert err.value.status_code == 409 and err.value.detail == "Already taken by Kumar"
+    assert _owner(db) == KUMAR
+
+
+def _owner_row(db):
+    return next(r for r in db.rows("leads") if r["id"] == LEAD)
