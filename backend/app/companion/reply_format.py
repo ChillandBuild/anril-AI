@@ -235,14 +235,14 @@ def _sentences(part: str) -> list[tuple[str, str]]:
     return [(s, gap) for s, gap in out if s.strip()]
 
 
-def _pack(parts: list[str]) -> list[str]:
-    """Whole sentences into bubbles of at most BUBBLE_CHARS, a new bubble at each part. One sentence longer than
-    that stays whole (cutting inside a sentence reads worse than a long bubble)."""
+def _pack(parts: list[str], limit: int = BUBBLE_CHARS) -> list[str]:
+    """Whole sentences into bubbles of at most `limit` characters, a new bubble at each part. One sentence longer
+    than that stays whole (cutting inside a sentence reads worse than a long bubble)."""
     bubbles = []
     for part in parts:
         current, gap = "", ""
         for sentence, after in _sentences(part):
-            if current and len(current) + len(gap) + len(sentence) > BUBBLE_CHARS:
+            if current and len(current) + len(gap) + len(sentence) > limit:
                 bubbles.append(current)
                 current = sentence
             else:
@@ -256,17 +256,24 @@ def _pack(parts: list[str]) -> list[str]:
 def _bubbles(text: str) -> list[str]:
     """The model's bubbles (split at ---, else at blank lines), each cut at sentence ends to fit BUBBLE_CHARS
     (AstroTamil item 3, 30 Nov: a 646-character answer came as one bubble). Too many -> packed again across the
-    model's breaks; still too many -> the extras join the last bubble: no text is ever lost, so the last bubble
-    may pass BUBBLE_CHARS (Prem, 30 Nov: keep all text over a strict 110; replay: 11 of 60 bubbles over, most
-    of them bubble 3)."""
+    model's breaks; still too many -> spread evenly over MAX_BUBBLES bubbles (_balanced): no text is ever lost
+    (Prem, 30 Nov), so each may pass BUBBLE_CHARS a little, rather than bubble 3 alone growing (eval 3 Dec: bubbles
+    of 220, 220 and 455)."""
     parts = _SEPARATOR.split(text) if _SEPARATOR.search(text) else _BLANK_LINE.split(text)
     parts = [_BLANK_LINE.sub("\n", p.strip()) for p in parts if p.strip()]   # a gap inside a bubble closes up
     bubbles = _pack(parts)
     if len(bubbles) > MAX_BUBBLES:
         merged = bubbles[:MAX_BUBBLES - 1] + ["\n".join(bubbles[MAX_BUBBLES - 1:])]
-        bubbles = merged if len(merged[-1]) <= BUBBLE_CHARS else _pack(["\n".join(parts)])
-    if len(bubbles) > MAX_BUBBLES:
-        bubbles = bubbles[:MAX_BUBBLES - 1] + [" ".join(bubbles[MAX_BUBBLES - 1:])]
+        bubbles = merged if len(merged[-1]) <= BUBBLE_CHARS else _balanced("\n".join(parts))
+    return bubbles
+
+
+def _balanced(text: str) -> list[str]:
+    """All of text in at most MAX_BUBBLES bubbles of about equal size, cut at sentence ends: the smallest limit,
+    from a third of the text up in steps of 10, that packs it into MAX_BUBBLES. 670 characters -> ~225 each."""
+    limit = max(len(text) // MAX_BUBBLES, 1)
+    while len(bubbles := _pack([text], limit)) > MAX_BUBBLES:
+        limit += 10
     return bubbles
 
 
