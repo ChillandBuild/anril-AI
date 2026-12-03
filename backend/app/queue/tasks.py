@@ -137,8 +137,18 @@ def recycle_contacts(timestamp: int) -> None:
 @queue_app.periodic(cron="* * * * *", periodic_id="callback-notifications")
 @queue_app.task(name="callback-notifications", **_one_at_a_time("callback-notifications"), queue="messages")
 def callback_notifications(timestamp: int) -> None:
+    import logging
     from app.services.callback_notifications import process_callback_notifications
-    process_callback_notifications()
+    logger = logging.getLogger(__name__)
+    try:
+        process_callback_notifications()
+    except Exception as e:
+        logger.warning(f"callback notifications failed: {e}")
+    try:
+        from app.services.interested_alerts import process_interested_alerts
+        process_interested_alerts()
+    except Exception as e:
+        logger.warning(f"interested alerts failed: {e}")
 
 
 @queue_app.periodic(cron="0 */4 * * *", periodic_id="number-quality-sync")

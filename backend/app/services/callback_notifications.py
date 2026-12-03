@@ -78,7 +78,7 @@ def _reminder_pass(db, tid: str, now: datetime, now_iso: str) -> int:
     upper_iso = (now + timedelta(minutes=REMINDER_LEAD_MINUTES)).isoformat()
     jobs = (
         db.table("follow_up_jobs").select("id,lead_id,scheduled_for")
-        .eq("tenant_id", tid).eq("cadence", "callback").eq("status", "pending")
+        .eq("tenant_id", tid).eq("cadence", "callback").eq("status", "pending").is_("voice_campaign_id", "null")
         .gt("scheduled_for", now_iso).lte("scheduled_for", upper_iso)
         .is_("reminder_notified_at", "null").limit(100).execute()
     )
@@ -109,7 +109,7 @@ def _late_alert_pass(db, tid: str, now: datetime, now_iso: str) -> int:
     floor_iso = (now - timedelta(minutes=LATE_ALERT_WINDOW_MINUTES)).isoformat()
     jobs = (
         db.table("follow_up_jobs").select("id,lead_id,scheduled_for")
-        .eq("tenant_id", tid).eq("cadence", "callback").eq("status", "pending")
+        .eq("tenant_id", tid).eq("cadence", "callback").eq("status", "pending").is_("voice_campaign_id", "null")
         .lte("scheduled_for", late_iso).gte("scheduled_for", floor_iso)
         .is_("late_alerted_at", "null").limit(100).execute()
     )
@@ -214,7 +214,7 @@ def process_callback_notifications() -> dict:
             due_jobs = (
                 db.table("follow_up_jobs")
                 .select("id,lead_id")
-                .eq("tenant_id", tid).eq("cadence", "callback").eq("status", "pending")
+                .eq("tenant_id", tid).eq("cadence", "callback").eq("status", "pending").is_("voice_campaign_id", "null")
                 .lte("scheduled_for", now_iso).is_("due_notified_at", "null")
                 .limit(100).execute()
             )
@@ -257,7 +257,7 @@ def process_callback_notifications() -> dict:
             claimable_jobs = (
                 db.table("follow_up_jobs")
                 .select("id,lead_id")
-                .eq("tenant_id", tid).eq("cadence", "callback").eq("status", "pending")
+                .eq("tenant_id", tid).eq("cadence", "callback").eq("status", "pending").is_("voice_campaign_id", "null")
                 .lte("scheduled_for", claimable_cutoff_iso).is_("claimable_notified_at", "null")
                 .limit(100).execute()
             )

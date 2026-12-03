@@ -16,7 +16,7 @@ def _build_db(due_jobs, claimable_jobs, leads, callers, updates, enabled=True):
                 {"tenant_id": "t-1", "value": json.dumps({"enabled": enabled})}
             ]
         elif name == "follow_up_jobs":
-            chain = t.select.return_value.eq.return_value.eq.return_value.eq.return_value.lte.return_value.is_.return_value.limit.return_value
+            chain = t.select.return_value.eq.return_value.eq.return_value.eq.return_value.is_.return_value.lte.return_value.is_.return_value.limit.return_value
             chain.execute.side_effect = [MagicMock(data=due_jobs), MagicMock(data=claimable_jobs)]
 
             def _update(payload):
@@ -163,3 +163,28 @@ def test_tenant_configs_come_from_one_app_settings_read():
     assert res == {"due": 0, "claimable": 0}
     settings.select.assert_called_once_with("tenant_id,value")
     ncfg.assert_not_called()
+
+
+def test_tagged_rows_are_skipped():
+    # A Bulk Calls "pressed 1" row (voice_campaign_id set) has its own alerts (interested_alerts.py):
+    # the ordinary call-back passes must not touch it, however overdue it is.
+    from datetime import datetime, timedelta, timezone
+    from app.services import callback_notifications as cn
+    from tests.fake_supabase import FakeSupabase
+
+    db = FakeSupabase()
+    db.add("app_settings", tenant_id="t-1", key="telecalling_config", value=json.dumps({"enabled": True}))
+    db.add("leads", id="l-ravi", tenant_id="t-1", name="Ravi", assigned_to=None, deleted_at=None)
+    overdue = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    db.add("follow_up_jobs", id="j-tagged", tenant_id="t-1", lead_id="l-ravi", cadence="callback", status="pending",
+           scheduled_for=overdue, voice_campaign_id="camp-1", due_notified_at=None, claimable_notified_at=None,
+           reminder_notified_at=None, late_alerted_at=None)
+    with patch.object(cn, "get_supabase", return_value=db), \
+         patch.object(cn, "get_notification_config", return_value=_cfg()), \
+         patch.object(cn, "notify_user") as nu, \
+         patch.object(cn, "notify_callback_claimable") as claim:
+        res = cn.process_callback_notifications()
+    assert res == {"due": 0, "claimable": 0}
+    nu.assert_not_called(); claim.assert_not_called()
+    job = db.rows("follow_up_jobs")[0]
+    assert job["due_notified_at"] is None and job["claimable_notified_at"] is None and job["late_alerted_at"] is None

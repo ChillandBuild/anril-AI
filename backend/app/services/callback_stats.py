@@ -51,7 +51,7 @@ def callbacks_in(db, tenant_id: str, scope: set[str] | None, start_iso: str, end
     until = min(_parse(end_iso) or now, now - WINDOW).isoformat()
     jobs = paged(lambda: (
         db.table("follow_up_jobs").select("id,lead_id,scheduled_for,status").eq("tenant_id", tenant_id)
-        .eq("cadence", "callback").in_("status", ["sent", "pending"])
+        .eq("cadence", "callback").is_("voice_campaign_id", "null").in_("status", ["sent", "pending"])
         .gte("scheduled_for", start_iso).lte("scheduled_for", until)
     ))
     if scope is not None:

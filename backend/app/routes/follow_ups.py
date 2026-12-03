@@ -234,7 +234,7 @@ async def today_callbacks(tenant_id: str = Depends(get_tenant_id), current_user:
 
     jobs = db.table("follow_up_jobs").select(
         "id,lead_id,scheduled_for,message_preview,status"
-    ).eq("tenant_id", tenant_id).eq("cadence", "callback").eq("status", "pending").gte(
+    ).eq("tenant_id", tenant_id).eq("cadence", "callback").eq("status", "pending").is_("voice_campaign_id", "null").gte(
         "scheduled_for", day_start
     ).lte("scheduled_for", day_end).order("scheduled_for").execute()
 
@@ -275,6 +275,7 @@ async def all_callbacks(tenant_id: str = Depends(get_tenant_id), current_user: d
         .eq("tenant_id", tenant_id)
         .eq("cadence", "callback")
         .eq("status", "pending")
+        .is_("voice_campaign_id", "null")
         .order("scheduled_for")
         .limit(100)
         .execute()
@@ -313,6 +314,7 @@ def _team_callbacks(db, tenant_id: str, scope: set[str]) -> tuple[list[dict], di
             db.table("follow_up_jobs")
             .select("id,lead_id,scheduled_for,message_preview,status,scheduled_by_caller_id")
             .eq("tenant_id", tenant_id).eq("cadence", "callback").eq("status", "pending")
+            .is_("voice_campaign_id", "null")
             .order("scheduled_for").range(start, start + page_size - 1).execute().data or []
         )
         if not jobs:
@@ -370,6 +372,7 @@ async def callbacks_board(ctx: dict = Depends(get_tenant_and_role)):
             .eq("tenant_id", tenant_id)
             .eq("cadence", "callback")
             .eq("status", "pending")
+            .is_("voice_campaign_id", "null")
             .order("scheduled_for")
             .limit(100)
             .execute()
