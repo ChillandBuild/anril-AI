@@ -87,6 +87,7 @@ class CampaignIn(AudienceIn):
     audio_seconds: int | None = Field(default=None, ge=1, le=600)
     recording_id: str | None = Field(default=None, max_length=64)  # ... or a saved recording: exactly one
     on_interested: Literal["callback", "connect", "ai"] = ON_CALLBACK  # what a press of 1 does
+    interested_assign: Literal["shared", "auto"] = "shared"  # call-back list: any telecaller takes them, or a free one is given them (migration 365)
     key_actions: dict[str, Literal["connect", "callback", "stop"]] | None = None  # what other keys do
     mode: Literal["recording", "ai"] = MODE_RECORDING  # how the call starts (migration 362)
     ai_settings: "AiSettingsIn | None" = None          # used when the AI starts the call or takes a press of 1
@@ -633,14 +634,17 @@ def _checked_key_actions(raw: dict | None) -> dict | None:
 def _create_draft(db, ctx: dict, name: str, audio_url: str, audio_seconds: int | None,
                   audience: _Audience, caller_id: str, on_interested: str = ON_CALLBACK,
                   recording_id: str | None = None, key_actions: dict | None = None,
-                  mode: str = MODE_RECORDING, ai_settings: dict | None = None) -> dict:
+                  mode: str = MODE_RECORDING, ai_settings: dict | None = None,
+                  interested_assign: str = "shared") -> dict:
     """One 'draft' campaign plus one 'queued' call row per person. Zero people = 400."""
     if not audience.people:
         raise _bad("Nobody is left to call. Everyone was skipped (do-not-call or not a real phone number).")
     tenant_id = ctx["tenant_id"]
     row = {"tenant_id": tenant_id, "name": name, "audio_url": audio_url, "audio_seconds": audio_seconds,
            "caller_id": caller_id, "status": DRAFT, "total_count": len(audience.people),
-           "on_interested": on_interested}
+           "on_interested": on_interested,
+           # An AI campaign hands interested people to the AI, so the call-back list choice does not apply.
+           "interested_assign": "shared" if on_interested == ON_AI else interested_assign}
     if recording_id:
         row["recording_id"] = recording_id
     if key_actions:
@@ -689,13 +693,13 @@ def create_campaign(body: CampaignIn, ctx: dict = Depends(require_manage)):
     audience = _build_audience(db, ctx, body)
     _require_telecaller_for_connect(db, tenant_id, body.on_interested, key_actions)
     return _create_draft(db, ctx, name, audio_url, audio_seconds, audience, config.caller_id,
-                         body.on_interested, recording_id, key_actions, body.mode, ai_settings)
+                         body.on_interested, recording_id, key_actions, body.mode, ai_settings, body.interested_assign)
 
 
 # ── one campaign: read, start, stop, call again ───────────────────────────────
 
 _SUMMARY_COLUMNS = ("id,name,status,stop_reason,total_count,audio_seconds,caller_id,created_at,started_at,finished_at,"
-                    "on_interested,scheduled_for,recording_id,key_actions,mode,ai_settings")
+                    "on_interested,interested_assign,scheduled_for,recording_id,key_actions,mode,ai_settings")
 _CALL_COLUMNS = ("id,name,phone,status,result,ended_at,connect_status,live_status,digits,contact_values,"
                  "call_kind,ai_reason,ai_note,ai_handover")
 _COUNT_KEYS = (QUEUED, DIALING, INTERESTED, NOT_INTERESTED, NO_ANSWER, CANCELLED, "talked_live", "connect_missed")
@@ -761,6 +765,7 @@ def _costs(db, tenant_id: str, campaign_ids: list[str]) -> dict[str, float]:
 def _summary(row: dict, counts: dict[str, int], cost_inr: float = 0) -> dict:
     keys = _SUMMARY_COLUMNS.split(",")
     return {**{k: row.get(k) for k in keys}, "on_interested": row.get("on_interested") or ON_CALLBACK,
+            "interested_assign": row.get("interested_assign") or "shared",
             "mode": row.get("mode") or MODE_RECORDING, "counts": counts, "cost_inr": cost_inr}
 
 
@@ -921,7 +926,7 @@ def call_no_answers_again(campaign_id: str, ctx: dict = Depends(require_manage))
     tenant_id = ctx["tenant_id"]
     db = get_supabase()
     old = _get_campaign(db, tenant_id, campaign_id,
-                        columns="id,name,status,audio_url,audio_seconds,on_interested,recording_id,key_actions,mode,ai_settings")
+                        columns="id,name,status,audio_url,audio_seconds,on_interested,interested_assign,recording_id,key_actions,mode,ai_settings")
     if old["status"] not in (DONE, STOPPED):
         raise _bad("You can call the people who did not answer once the campaign has finished or been stopped.", 409)
     config = _require_enabled(tenant_id)
@@ -942,4 +947,5 @@ def call_no_answers_again(campaign_id: str, ctx: dict = Depends(require_manage))
         key_actions = {k: (KEY_CALLBACK if v == KEY_CONNECT else v) for k, v in (key_actions or {}).items()} or None
     name = f"{old['name'][:112]} (again)"
     return _create_draft(db, ctx, name, old.get("audio_url"), old.get("audio_seconds"), audience, config.caller_id,
-                         on_interested, old.get("recording_id"), key_actions, mode, old.get("ai_settings"))
+                         on_interested, old.get("recording_id"), key_actions, mode, old.get("ai_settings"),
+                         old.get("interested_assign") or "shared")

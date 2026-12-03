@@ -457,7 +457,7 @@ def test_counts_in_list_and_detail(env):
                                        "live_status", "digits", "contact_values",
                                        "call_kind", "ai_reason", "ai_note", "ai_handover"}
     assert set(detail["campaign"]) == {"id", "name", "status", "stop_reason", "total_count", "audio_seconds",
-                                       "caller_id", "created_at", "started_at", "finished_at", "on_interested",
+                                       "caller_id", "created_at", "started_at", "finished_at", "on_interested", "interested_assign",
                                        "counts", "scheduled_for", "recording_id", "key_actions", "cost_inr",
                                        "mode", "ai_settings", "waiting"}
 
@@ -741,6 +741,33 @@ def test_again_copies_on_interested(env):
     body = env.client.post(f"/vc/{cid}/call-no-answers-again").json()
     new = [c for c in env.db.tables[CAMPAIGNS] if c["id"] == body["id"]][0]
     assert new["on_interested"] == "callback"
+
+
+def test_create_saves_interested_assign_auto(env):
+    assert _create(env, [{"phone": "9840011223"}], on_interested="callback", interested_assign="auto").status_code == 200
+    assert env.db.tables[CAMPAIGNS][0]["interested_assign"] == "auto"
+
+
+def test_create_defaults_interested_assign_shared(env):
+    assert _create(env, [{"phone": "9840011223"}]).status_code == 200
+    assert env.db.tables[CAMPAIGNS][0]["interested_assign"] == "shared"
+
+
+def test_ai_campaign_stores_shared(env, monkeypatch):
+    env.config = BulkCallsConfig(enabled=True, caller_id="917948568665", monthly_answered_cap=2000, ai_enabled=True)
+    monkeypatch.setattr(vc, "_has_gemini_key", lambda _tenant: True)
+    res = _create(env, [{"phone": "9840011223"}], on_interested="ai", interested_assign="auto",
+                  ai_settings={"goal": "Book a visit", "interested_rule": "asks for a call back"})
+    assert res.status_code == 200, res.text
+    assert env.db.tables[CAMPAIGNS][0]["interested_assign"] == "shared"
+
+
+def test_call_again_keeps_interested_assign(env):
+    cid = _again_setup(env, on_interested="callback", interested_assign="auto")
+    body = env.client.post(f"/vc/{cid}/call-no-answers-again").json()
+    new = [c for c in env.db.tables[CAMPAIGNS] if c["id"] == body["id"]][0]
+    assert new["interested_assign"] == "auto"
+    assert env.client.get(f"/vc/{body['id']}").json()["campaign"]["interested_assign"] == "auto"
 
 
 def test_again_on_a_connect_campaign_falls_back_to_call_back_when_no_telecaller_has_a_mobile(env):
