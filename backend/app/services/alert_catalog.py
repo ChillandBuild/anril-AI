@@ -44,6 +44,7 @@ _CATALOG: tuple[dict, ...] = (
     {"key": "intake_double_payment", "label": "A customer paid twice (form)", "area": "Money", "who": ["owner"], "how": ["bell", "push"]},
     {"key": "deal_double_payment", "label": "A customer paid twice (order)", "area": "Money", "who": ["owner"], "how": ["bell", "push"]},
     {"key": "refund_done", "label": "A refund was given", "area": "Money", "who": ["owner"], "how": ["bell", "push"]},
+    {"key": "shop_order", "label": "A WhatsApp shop order needs you", "area": "Money", "who": ["owner"], "how": ["bell", "push"]},
     {"key": "quote_accepted", "label": "A customer accepted a quote", "area": "Orders", "who": ["owner"], "how": ["bell", "push"]},
     {"key": "day_closing", "label": "Cash does not match at day closing", "area": "Orders", "who": ["owner"], "how": ["bell", "push"]},
     {"key": "purchase_order", "label": "A purchase order needs you", "area": "Purchases", "who": ["owner"], "how": ["bell", "push"]},

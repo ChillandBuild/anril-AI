@@ -91,6 +91,9 @@ const KINDS: Record<string, AlertKind> = {
   day_closing: { category: "money", icon: "money", module: "Orders", action: fixed("See", "/dashboard/deals/day-closing") },
   purchase_order: { category: "money", icon: "money", module: "Purchases", action: fixed("See", "/dashboard/purchases") },
   refund_done: { category: "money", icon: "money", module: "Orders", action: fixed("See", "/dashboard/deals") },
+  // "A WhatsApp shop order needs you": paid but short of stock, or a COD order to confirm by phone.
+  // The stored link opens that order; the bell draws "money" as the rupee icon.
+  shop_order: { category: "money", icon: "money", module: "Online shop", action: fixed("Open order", "/dashboard/deals") },
 
   batch_expiry: { category: "stock", icon: "box", module: "Stock", action: fixed("See batches", "/dashboard/catalog?tab=batches") },
   stock_low: { category: "stock", icon: "box", module: "Stock", action: fixed("See stock", "/dashboard/catalog") },

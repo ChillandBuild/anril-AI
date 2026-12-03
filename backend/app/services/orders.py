@@ -623,6 +623,10 @@ def order_detail(db, tenant_id: str, deal_id: str) -> dict:
         "settings": {"working_label": order_settings(tenant_id)["working_label"]},
         "stage": deal.get("stage"),
         "source": deal.get("source"),
+        # WhatsApp shop orders: where to ship and the cash-on-delivery state (None for staff orders).
+        "shop": ({"payment": deal.get("shop_payment"), "ship_to": deal.get("ship_to"),
+                  "cod_confirm_by": deal.get("cod_confirm_by"), "cod_confirmed_at": deal.get("cod_confirmed_at")}
+                 if deal.get("shop_payment") else None),
         "items_full": items,
         "discount_paise": int(deal.get("discount_paise") or 0),
         "gst_paise": int(deal.get("gst_paise") or 0),
@@ -1705,6 +1709,7 @@ async def send_due_reminders(db=None, now: datetime | None = None, limit: int = 
         logger.warning(f"Purchase order reminders failed: {e}")
     rows = (
         db.table("deals").select("*").eq("stage", "awaiting_payment").not_.is_("reminders_from", "null")
+        .is_("shop_payment", "null")  # shop orders: an abandoned online one is cancelled at link expiry, COD is paid at the door
         .lt("reminders_sent", len(REMINDER_DAYS)).not_.is_("lead_id", "null").limit(limit).execute()
     ).data or []
     sent = 0

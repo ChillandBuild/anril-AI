@@ -408,6 +408,14 @@ async def _handle_shop_message(db, tenant_id: str, lead_id: str, phone: str, msg
         if msg_type not in ("text", "button", "interactive"):
             return False
         payload = _button_payload(msg_type, msg)
+        if payload.startswith(("shop:", "cod_yes:", "cod_no:")) or msg_type == "text":
+            # The 24-hour window (COD confirm buttons, the shop's replies) reads leads.last_inbound_at, which
+            # otherwise only the AI path stamps; a message the shop answers never reaches it.
+            try:
+                stamp = {"last_inbound_at": datetime.now(timezone.utc).isoformat()}
+                db.table("leads").update(stamp).eq("id", lead_id).eq("tenant_id", tenant_id).execute()
+            except Exception as stamp_err:
+                logger.warning(f"shop: last_inbound_at not stamped for lead {lead_id}: {stamp_err}")
         if msg_type in ("button", "interactive") and not payload.startswith(("shop:", "cod_yes:", "cod_no:")):
             return False
         text = body if msg_type == "text" else ""

@@ -32,10 +32,18 @@ const KNOWN = [
   "intake_trigger_failed", "system_error", "handover_new", "deal_double_payment", "intake_double_payment",
   "intake_paid", "intake_bridge_auth_failed", "intake_astro_push_failed", "intake_reply_undelivered", "lead_hot",
   "booking_new", "booking_cancelled", "booking_call_now", "hot_lead_waiting", "refund_done", "stock_low", "course_seat_free",
-  "call_tip",
+  "call_tip", "shop_order",
 ];
 
 describe("alertKindFor", () => {
+  it("files a WhatsApp shop order under Money and opens that order", () => {
+    const k = alertKindFor("shop_order");
+    expect([k.category, k.icon, k.module]).toEqual(["money", "money", "Online shop"]);
+    expect(alertHref(mk("shop_order", { url: "/dashboard/deals/orders/d1" }))).toBe("/dashboard/deals/orders/d1");
+    expect(alertHref(mk("shop_order"))).toBe("/dashboard/deals");
+    expect(canSeeAlert({ type: "shop_order" }, { isOwner: false, permissions: [] })).toBe(false);
+  });
+
   it("files a shared call tip under Calls and opens the customer it was about", () => {
     expect(alertKindFor("call_tip").category).toBe("calls");
     expect(alertHref(mk("call_tip", { url: "/dashboard/telecalling?lead_id=abc" }))).toBe("/dashboard/telecalling?lead_id=abc");

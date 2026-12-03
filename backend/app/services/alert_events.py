@@ -130,7 +130,7 @@ def shop_order_alert(db, tenant_id: str, *, deal_id: str, title: str, text: str)
         told = 0
         for uid in money_viewers(db, tenant_id):
             notify_user(tenant_id, uid, "shop_order", title, text, db=db,
-                        push_url=f"/dashboard/deals/orders/{deal_id}")
+                        push_url=f"/dashboard/deals/orders/{deal_id}" if deal_id else "/dashboard/settings/connect-channels")
             told += 1
         return told
     except Exception as e:

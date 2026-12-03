@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, model_validator
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import require_owner, require_permission
 from app.services import orders as orders_service
+from app.services import shop_cod
 from app.services.orders import OrderError
 
 logger = logging.getLogger(__name__)
@@ -492,6 +493,14 @@ async def remind(deal_id: str, ctx: dict = Depends(require_deals_manage)):
     except OrderError as e:
         raise _bad(e)
     return {**out, "order": orders_service.order_detail(db, ctx["tenant_id"], deal_id)}
+
+
+@router.post("/{deal_id}/cod-confirm")
+def cod_confirm(deal_id: str, ctx: dict = Depends(require_deals_manage)):
+    """WhatsApp shop COD order: staff phoned the customer and they said yes. Same claim as the customer's tap."""
+    if not shop_cod.staff_confirm(get_supabase(), ctx["tenant_id"], deal_id):
+        raise HTTPException(status_code=409, detail="This order can't be confirmed now (already confirmed, cancelled or timed out).")
+    return {"confirmed": True}
 
 
 class DeliveryIn(BaseModel):

@@ -4795,6 +4795,9 @@ export const api = {
       ),
     submitTemplates: () =>
       apiFetch<OrderTemplatesSetup & { problems: string[] }>("/api/v1/orders/whatsapp-setup", { method: "POST" }),
+    /** WhatsApp shop COD order: the customer said yes on the phone. 409 when it can't be confirmed now. */
+    codConfirm: (id: string) =>
+      apiFetch<{ confirmed: boolean }>(`/api/v1/orders/${encodeURIComponent(id)}/cod-confirm`, { method: "POST" }),
   },
   deals: {
     list: (
@@ -6276,6 +6279,16 @@ export interface OrderDetail extends OrderRow {
   /** deal_item_id -> pieces that can still go back on the shelf (part refund by items). */
   returnable: Record<string, number>;
   settings: { working_label: string };
+  /** WhatsApp shop orders only (null for staff-made orders): how they pay and where it goes. */
+  shop: OrderShop | null;
+}
+
+export interface OrderShop {
+  payment: "online" | "cod";
+  ship_to: { name: string | null; phone: string | null; line1: string | null; line2: string | null; city: string | null; state: string | null; pincode: string | null };
+  /** COD: the customer must confirm by then or the order is cancelled; null once it can't be confirmed any more. */
+  cod_confirm_by: string | null;
+  cod_confirmed_at: string | null;
 }
 
 export interface OrderSettings {

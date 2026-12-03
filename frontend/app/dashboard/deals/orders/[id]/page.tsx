@@ -6,12 +6,12 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import useSWR from "swr";
 import { toast } from "sonner";
 import {
-  ArrowLeft, Bot, Check, Download, ExternalLink, FileText, Loader2, MessageCircle, Send, Store, Truck, Undo2, User,
+  ArrowLeft, Bot, Check, Download, ExternalLink, FileText, Loader2, MapPin, MessageCircle, Phone, Send, Store, Truck, Undo2, User,
 } from "lucide-react";
 import { api, type OrderDetail } from "@/lib/api";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { cn } from "@/lib/utils";
-import { DeliveryBadge, PaymentBadge, Ticks, dateTime, reportSend, rupees } from "../orderUi";
+import { DeliveryBadge, PaymentBadge, ShopChip, Ticks, dateTime, istTime, reportSend, rupees } from "../orderUi";
 import { RefundDialog } from "../RefundDialog";
 import { stepsFor } from "../orderSteps";
 import { advanceChangeText, type AdvanceChange } from "@/lib/billBrand";
@@ -83,6 +83,8 @@ export default function OrderPage() {
   const [trackOpen, setTrackOpen] = useState(search.get("focus") === "tracking");
   const [courier, setCourier] = useState("");
   const [tracking, setTracking] = useState("");
+  const [codAsk, setCodAsk] = useState(false);
+  const [codError, setCodError] = useState<string | null>(null);
 
   // Arriving with ?focus=payment: bring the Payments panel into view once the order has loaded.
   const paymentsRef = useRef<HTMLDivElement>(null);
@@ -121,6 +123,22 @@ export default function OrderPage() {
       toast.error(e instanceof Error ? e.message : "That didn't work. Try again.");
     } finally {
       setBusy(null);
+    }
+  }
+
+  async function confirmCod() {
+    setBusy("cod");
+    setCodError(null);
+    try {
+      await api.orders.codConfirm(o.id);
+      toast.success("Cash on delivery confirmed");
+      setCodAsk(false);
+    } catch (e) {
+      setCodError(e instanceof Error ? e.message : "That didn't work. Try again.");
+      setCodAsk(false);
+    } finally {
+      setBusy(null);
+      await mutate();
     }
   }
 
@@ -209,6 +227,55 @@ export default function OrderPage() {
               </div>
             </div>
           </Panel>
+
+          {o.shop && (() => {
+            const shop = o.shop;
+            const to = shop.ship_to;
+            const canConfirmCod = canManage && shop.payment === "cod" && !shop.cod_confirmed_at && !!shop.cod_confirm_by && o.stage === "awaiting_payment";
+            return (
+              <Panel title={<span className="inline-flex items-center gap-1.5"><MapPin size={15} /> Deliver to</span>}>
+                <ShopChip shop={shop} open={open} paidPaise={o.paid_paise} />
+                <address className="mt-3 min-w-0 break-words text-sm not-italic leading-6 text-[#334155]">
+                  {to.name && <p className="font-label font-bold text-[#0A1528]">{to.name}</p>}
+                  {to.phone && (
+                    <a href={`tel:${to.phone}`} className="inline-flex items-center gap-1 text-xs font-bold text-primary-700 hover:text-primary-900">
+                      <Phone size={12} /> {to.phone}
+                    </a>
+                  )}
+                  {to.line1 && <p>{to.line1}</p>}
+                  {to.line2 && <p>{to.line2}</p>}
+                  {(to.city || to.state || to.pincode) && (
+                    <p>{[to.city, to.state].filter(Boolean).join(", ")}{to.pincode ? `${to.city || to.state ? " – " : ""}${to.pincode}` : ""}</p>
+                  )}
+                </address>
+                {canConfirmCod && !codAsk && (
+                  <button type="button" disabled={!!busy} onClick={() => { setCodError(null); setCodAsk(true); }}
+                    className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#e2e8f0] bg-white px-4 py-2.5 font-label text-sm font-bold text-[#334155] shadow-sm hover:border-slate-300 disabled:opacity-50">
+                    <Check size={14} /> Mark COD confirmed
+                  </button>
+                )}
+                {canConfirmCod && codAsk && (
+                  <div className="mt-4 rounded-xl border border-[#e2e8f0] bg-[#f8fafc] p-3">
+                    <p className="font-label text-sm font-bold text-[#0A1528]">The customer said yes on the phone?</p>
+                    <p className="mt-0.5 text-xs text-on-surface-muted">
+                      This confirms the order now{shop.cod_confirm_by ? `, so it isn't cancelled at ${istTime(shop.cod_confirm_by)}` : ""}.
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button type="button" disabled={!!busy} onClick={confirmCod}
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-2 font-label text-xs font-bold text-white hover:bg-primary/90 disabled:opacity-50">
+                        {busy === "cod" ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />} Yes, mark confirmed
+                      </button>
+                      <button type="button" disabled={busy === "cod"} onClick={() => setCodAsk(false)}
+                        className="inline-flex flex-1 items-center justify-center rounded-lg border border-[#e2e8f0] bg-white px-3 py-2 font-label text-xs font-bold text-[#334155] disabled:opacity-50">
+                        Not yet
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {codError && <p role="alert" className="mt-3 text-xs font-semibold text-rose-600">{codError}</p>}
+              </Panel>
+            );
+          })()}
 
           {o.stage === "lost" ? (
             <Panel title="Cancelled" right={<PaymentBadge state="cancelled" />}>

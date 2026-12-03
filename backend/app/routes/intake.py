@@ -741,9 +741,12 @@ async def _handle_deal_payment_event(payload: dict, event: str, deal_id: str, te
             shop = _shop_deal(tenant_id, deal_id)
             if shop and not int(shop.get("paid_paise") or 0):
                 # WhatsApp shop: an abandoned checkout (nothing paid) is cancelled so it stops
-                # cluttering Orders. The customer's cart is kept, so they can order again.
+                # cluttering Orders. Its goods go back into the cart, so they can order again.
                 # A shop order with any money on it keeps the normal path below: never cancel paid money.
                 lost = mark_lost(tenant_id, deal_id, "Not paid in 24 hours", only_from=_OPEN_DEAL_STAGES)
+                if lost and shop.get("lead_id"):
+                    from app.services.shop_cart import restore_from_order
+                    restore_from_order(get_supabase(), tenant_id, shop["lead_id"], deal_id)
                 return {"status": "ok" if lost else "ignored", "event": event}
             # D2: a link dying is not a lost sale. Clear it, keep the deal open.
             cleared = expire_deal_link(tenant_id, deal_id)
@@ -820,7 +823,7 @@ def _shop_deal(tenant_id: str, deal_id: str) -> dict | None:
     Never raises: a failed read leaves the deal on the normal path."""
     try:
         row = (
-            get_supabase().table("deals").select("shop_payment, deal_number, bill_token, paid_paise")
+            get_supabase().table("deals").select("shop_payment, deal_number, bill_token, paid_paise, lead_id")
             .eq("id", deal_id).eq("tenant_id", tenant_id).maybe_single().execute()
         )
         data = (row.data if row else None) or {}
