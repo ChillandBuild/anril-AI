@@ -215,13 +215,21 @@ WINDOW_RULE = (
     "The app shows this line first, so never repeat it in the reply: start the reply with the chart reason.")
 
 
+# AstroTamil's answer rules (3 Dec 2026): strong chance / good chance / wait and be careful / no clear sign right
+# now. They replaced "வாய்ப்பு குறைவு" (low chance): the sheet bans words that frighten.
+VERDICT_LABELS = ("வாய்ப்பு அதிகம்", "நல்ல வாய்ப்பு இருக்கு", "கொஞ்சம் பொறுத்து, கவனமா இருங்க",
+                  "இப்போ தெளிவான அறிகுறி இல்ல")
+STRONG, GOOD, WAIT, NO_SIGN = VERDICT_LABELS
+
 VERDICT_RULE = (
     "[VERDICT]\nThey ask a yes/no question. Before your reply, write one line [window: ...]: the verdict, then the "
     "தசை-புத்தி from APP DATA that it rests on, month + year only (never a day), in the reply's language. Before you "
-    "write it, check: does the running or a coming தசை or புத்தி lord rule or sit in their topic's houses?\n"
-    "- No clear link: [window: இப்போ தெளிவான அறிகுறி இல்ல; next: X தசை - Y புத்தி, month year] (leave out next if none).\n"
-    "- The link is weak or troubled: [window: வாய்ப்பு குறைவு: X தசை - Y புத்தி, month year - month year].\n"
-    "- The link is clear and supportive: [window: வாய்ப்பு அதிகம்: X தசை - Y புத்தி, month year - month year].\n"
+    "write it, check: does the running or a coming தசை or புத்தி lord rule or sit in their topic's houses? "
+    "Use only these four verdicts:\n"
+    f"- No clear link: [window: {NO_SIGN}; next: X தசை - Y புத்தி, month year] (leave out next if none).\n"
+    f"- The link is weak or troubled: [window: {WAIT}: X தசை - Y புத்தி, month year - month year].\n"
+    f"- The link supports it, with some mixed signs: [window: {GOOD}: X தசை - Y புத்தி, month year - month year].\n"
+    f"- The link is clear and supportive: [window: {STRONG}: X தசை - Y புத்தி, month year - month year].\n"
     "Pick by the chart, not to please them. The app shows this line first, so never repeat it in the reply: "
     "start the reply with the chart reason.")
 
@@ -246,6 +254,24 @@ def wants_verdict(settings: Mapping, message: str | None) -> bool:
         return False
     # a remedy question ("pariharam iruka") wants the remedy, not a verdict (replay 30 Nov: it got "no clear sign")
     return not kinds(message or "") & {"when", "advice"} and not is_chart_lookup(message)
+
+
+def window_kind(settings: Mapping, message: str | None, small_talk: bool = False) -> str | None:
+    """Which window line a reply carries: "TIME WINDOW" (a when question), "VERDICT" (a yes/no one) or None.
+    window_kind(jothidar, "Kalyanam eppo?") -> "TIME WINDOW"; "Business panlama" -> "VERDICT"; "Thanks" -> None."""
+    if wants_window(settings, message):
+        return "TIME WINDOW"
+    return "VERDICT" if wants_verdict(settings, message) and not small_talk else None
+
+
+def earlier_block(line: str) -> str:
+    """The [EARLIER ANSWER] section: a repeat question gets the same verdict and dates (AstroTamil, 3 Dec 2026).
+    Code also puts the line back word for word (verdicts.keep), so this mainly shapes the rest of the reply."""
+    return ("[EARLIER ANSWER]\nYou already answered this person on this topic, in this same தசை-புத்தி:\n"
+            f"[window: {fence(line)}]\n"
+            "Write this exact [window: ...] line again, word for word: the same verdict and the same dates. In the "
+            "reply say less astrology: one line that their chart period has not changed, then something new: "
+            "practical steps, finer timing or a new angle.")
 
 
 def wants_window(settings: Mapping, message: str | None) -> bool:
@@ -326,12 +352,14 @@ def today_block(today: date) -> str:
 def build_messages(settings: Mapping, mood: str, kb: KbResult | None, memory_context: str,
                    history: list[dict], user_message: str, today: date | None = None,
                    app_data: str | None = None, who: str | None = None,
-                   reply_format: "ReplyFormat | None" = None) -> list[dict]:
+                   reply_format: "ReplyFormat | None" = None, earlier: str | None = None) -> list[dict]:
     """settings is a companions row (or any mapping with the character-card keys). today: the person's
     own date (their app's zone); None = the character's zone, else India. app_data: what the client's
     app sent about this person with this message (models.app_data_text); None = no APP DATA section.
     who: who_block(...), placed just before APP DATA; None = no WHO section. reply_format: the request's
-    chat-bubble format; its [REPLY FORMAT] section goes right after OUTPUT. None = no section."""
+    chat-bubble format; its [REPLY FORMAT] section goes right after OUTPUT. None = no section.
+    earlier: the window line this person already got on this topic in this period (verdicts.py); its
+    [EARLIER ANSWER] section follows the window rule. None, or a question with no window = no section."""
     guard = bool(settings.get("chart_guard"))
     if guard:   # birth date, time and place never reach the model (birth_guard.py)
         app_data = strip_app_data(app_data)
@@ -348,10 +376,11 @@ def build_messages(settings: Mapping, mood: str, kb: KbResult | None, memory_con
         sections.append(WORKING_RULE)
     sections.append(OUTPUT_RULE)
     small_talk = kb is not None and not kb.needs_docs
-    window = ("TIME WINDOW" if wants_window(settings, user_message) else
-              "VERDICT" if wants_verdict(settings, user_message) and not small_talk else None)
+    window = window_kind(settings, user_message, small_talk)
     if window:
         sections.append(WINDOW_RULE if window == "TIME WINDOW" else VERDICT_RULE)
+        if earlier:
+            sections.append(earlier_block(earlier))
     if reply_format is not None:
         from app.companion.reply_format import format_block
         sections.append(format_block(reply_format, window))

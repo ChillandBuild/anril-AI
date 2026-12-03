@@ -29,7 +29,7 @@ from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 
 from app.companion import (app_data_log, chart_check, chip_pair, chip_repeats, memory_card, memory_refresh,
-                           memory_search, name_once, playground, store, trace, tools as app_tools)
+                           memory_search, name_once, playground, store, trace, verdicts, tools as app_tools)
 from app.companion.birth_guard import strip_app_data, strip_birth_text
 from app.companion.memory import forget_providers, provider_for
 from app.companion.models import AppTool, CompanionReply, ToolResult
@@ -61,6 +61,9 @@ ERROR_CHIPS_SECONDS = 2.5   # longest a 503 waits for its 2 chips (error_chips)
 # The person's names to take off the start of a line: set by _reply once the character has answered them today
 # (name_once.py, AstroTamil item 5); empty on every other path. Reset when reply() returns.
 _DROP_NAMES: ContextVar[tuple[str, ...]] = ContextVar("companion_drop_names", default=())
+# This reply's saved-verdict slot (verdicts.py): set by _reply for a when / yes-no question with a topic and a chart;
+# None on every other path. Reset when reply() returns.
+_VERDICT: ContextVar["verdicts.Slot | None"] = ContextVar("companion_verdict", default=None)
 MAX_ROUNDS = 3
 
 FALLBACK_LINES = {
@@ -285,7 +288,7 @@ async def reply(
     companion, provider = await _live_companion(tenant_id, companion_id, require_live, model)
     companion = with_reply_language(companion, reply_language)
     sem = await _take_slot(companion_id)
-    names_token = _DROP_NAMES.set(())
+    names_token, verdict_token = _DROP_NAMES.set(()), _VERDICT.set(None)
     try:
         if not use_memory:
             return await _reply_without_memory(companion, tenant_id, message, model, app_data,
@@ -294,6 +297,7 @@ async def reply(
                             model, timezone_name, app_data, profile_name, reply_format)
     finally:
         _DROP_NAMES.reset(names_token)
+        _VERDICT.reset(verdict_token)
         sem.release()
 
 
@@ -434,9 +438,11 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
     with_kb = ov is None or (not agentic and ov.sources != "memories")
     rewrite = _shared_rewrite(tenant_id, companion, memory, message, history, with_kb)
     try:
-        kb, memory_context = await asyncio.gather(
+        kb, memory_context, slot = await asyncio.gather(
             _knowledge(tenant_id, companion, message, history, rewrite) if with_kb else _no_kb(),
             _memory(memory, tenant_id, companion, person, message, rewrite),
+            # read while the search runs; the agentic Playground path never uses it
+            _no_kb() if agentic else verdicts.find(tenant_id, companion, person, message, app_data),
         )
     finally:
         if rewrite is not None and not rewrite.done():   # memory gave up waiting and nobody else needs it
@@ -448,8 +454,12 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
     if agentic:
         return await _agentic(companion, provider, tenant_id, conversation, person, message, history,
                               memory_context, mood, tools, started, model, ov, app_data, who, reply_format)
+    if slot is not None and slot.kind == "verdict" and is_small_talk(kb):   # build_messages gives small talk no verdict
+        slot = None
+    _VERDICT.set(slot)
     prompt = build_messages(companion, mood, kb, memory_context, history, message, _person_today(companion, person),
-                            app_data=app_data, who=who, reply_format=reply_format)
+                            app_data=app_data, who=who, reply_format=reply_format,
+                            earlier=slot.earlier if slot else None)
     prep_ms = int((time.monotonic() - started) * 1000)
     logger.info("companion %s: prompt ready (prep %dms)", companion_id, prep_ms)
     trace.note(prep_ms=prep_ms, passages=len(kb.passages) if kb else 0, kb_failed=bool(kb and kb.failed),
@@ -862,6 +872,8 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
                   app_data: str | None = None) -> CompanionReply:
     """app_data: what the app sent with this message; a live reply keeps it 7 days (app_data_log.py)."""
     companion_id = companion["id"]
+    slot = _VERDICT.get()
+    raw = verdicts.keep(raw, slot)   # a repeat question gets its saved verdict back, word for word
     text, mood, basis, sources = _read_reply(raw, _mood(conversation, companion), kb, companion,
                                              reply_format, chart_failed)
     text = name_once.drop_name(text, _DROP_NAMES.get())   # the name opens only the day's first reply
@@ -880,6 +892,8 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
                                      tool_calls=tool_log or None, basis=shown, sources=sources)
     if mood != conversation.get("mood"):
         await store.set_conversation_mood(tenant_id, conversation["id"], mood)
+    if not chart_failed and basis != "handoff":   # a window the chart guard rejected twice is not one to repeat
+        await verdicts.remember(slot, raw)   # only a first answer is saved, and keep() left that one as the model wrote it
     try:
         await _provider(companion).record_turn(
             tenant_id, companion_id, conversation["end_user_id"], user_message, text)

@@ -34,7 +34,10 @@ from app.companion.prompt import fence
 GENERIC_TAGS = ("counted", "ask_back", "greeting", "off_topic", "need_details")
 RESERVED_IDS = GENERIC_TAGS + ("none", "failed", "handoff")   # tags code sets itself
 MAX_BUBBLES = 3
-BUBBLE_CHARS = 110   # AstroTamil's app team: ~110 Tamil characters fill 3 lines on a normal phone (30 Nov)
+# AstroTamil's app team: ~110 Tamil characters fill 3 lines on a normal phone (30 Nov), so ~37 a line.
+# Their answer rules (3 Dec): 2-3 bubbles, one fuller of 5-7 lines, the others 4-5 lines.
+BUBBLE_CHARS = 260         # 7 lines: the fuller bubble, and the cap code packs to
+SHORT_BUBBLE_CHARS = 170   # 4-5 lines: the shorter bubbles (asked for in the prompt, not enforced)
 CHIPS = 2
 MAX_BUTTONS = 6
 MAX_CHIP_CHARS = 80
@@ -127,10 +130,15 @@ def format_block(fmt: ReplyFormat, window: str | None = None) -> str:
     if window:
         steps.append(f"[window: ...] on a line of its own, exactly as [{window}] above says. Never leave it out.")
     steps.append(
-        f"The reply: 1 to {MAX_BUBBLES} chat bubbles, with a line holding only --- between bubbles. Each bubble is ONE "
-        f"sentence of at most 15 words (a phone shows {BUBBLE_CHARS} characters in 3 lines): the answer, the main "
-        "reason, one practical line. Leave out everything else. A small question gets 1 bubble; ok, thanks or a "
-        "greeting gets 1 short bubble and no button. No headings, lists or bold.")
+        f"The reply: a real answer is 2 to {MAX_BUBBLES} chat bubbles, with a line holding only --- between bubbles, "
+        f"of different lengths: one fuller bubble of 5 to 7 lines (at most {BUBBLE_CHARS} characters) and the others "
+        f"shorter, 4 to 5 lines (about {SHORT_BUBBLE_CHARS} characters): never more than "
+        f"{BUBBLE_CHARS + (MAX_BUBBLES - 1) * SHORT_BUBBLE_CHARS} characters in all. Together they hold the answer, the chart "
+        "reason in simple words, practical advice and one simple remedy. Split only at sentence ends. "
+        + ("The app puts the [window: ...] line at the top of the first bubble, so make the first bubble a "
+           "shorter one and a later bubble the fuller one. " if window else "") +
+        "Ok, thanks "
+        "or a greeting gets 1 short bubble and no button. No headings, lists or bold.")
     steps.append(
         f"Last line: [chips: question | question | question | question]: {CHIP_IDEAS} short follow-up "
         "questions they might tap next, as they would type them, in their own language and script, at most 6 "
@@ -174,24 +182,40 @@ def place_window(text: str | None) -> str | None:
     first, flash-lite opened with the house reason anyway (3 of 10 timing answers, 28 Nov 2026)."""
     if not text or not _WINDOW.search(text):
         return text
-    window, lines = None, []
-    for line in text.split("\n"):
-        values = _values(_WINDOW, line)
-        if values:
-            for value in values:
-                value = " ".join(value.split())
-                if window is None and value and value.casefold() != "none":
-                    window = value[:WINDOW_CHARS]
-            line = _WINDOW.sub(" ", line).strip()
-            if not line:
-                continue
-        lines.append(line)
+    window, lines = window_of(text), _without_windows(text)
     if window is None:
         return "\n".join(lines)
     key = copy_key(window)
     lines = [line for line in lines if copy_key(line) != key]
     first = next((i for i, line in enumerate(lines) if strip_tags(line) and not _SEPARATOR.match(line)), len(lines))
     return "\n".join(lines[:first] + [window] + lines[first:])
+
+
+def window_of(text: str | None) -> str | None:
+    """The first non-empty [window: ...] value, as place_window would show it: '[window: none] x' -> None."""
+    for value in _values(_WINDOW, text or ""):
+        value = " ".join(value.split())
+        if value and value.casefold() != "none":
+            return value[:WINDOW_CHARS]
+    return None
+
+
+def with_window(text: str, line: str) -> str:
+    """Every [window: ...] in text taken out (a line left empty goes too) and [window: line] added at the end,
+    for place_window to put first. Used to give a repeat question its saved verdict (verdicts.py)."""
+    return "\n".join(_without_windows(text) + [f"[window: {line}]"])
+
+
+def _without_windows(text: str) -> list[str]:
+    """text's lines with every [window: ...] taken out; a line left empty by that goes too."""
+    lines = []
+    for row in text.split("\n"):
+        if _WINDOW.search(row):
+            row = _WINDOW.sub(" ", row).strip()
+            if not row:
+                continue
+        lines.append(row)
+    return lines
 
 
 def _values(pattern: re.Pattern, text: str) -> list[str]:

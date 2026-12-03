@@ -213,12 +213,15 @@ LONG = ("உங்க ஜாதகத்துல 11-ம் இடத்து�
         "பெரிய முதலீடுகளை இப்போ தவிர்க்கலாம். சின்ன சேமிப்பு திட்டங்கள் நல்லது.")
 
 
-def test_a_long_bubble_is_cut_at_sentence_ends_into_bubbles_of_at_most_110():
+def test_a_long_bubble_is_cut_at_sentence_ends_into_bubbles_of_at_most_260():
+    # AstroTamil's answer rules (3 Dec): the fuller bubble is 5-7 lines, about 260 characters
     from app.companion.reply_format import BUBBLE_CHARS
-    assert BUBBLE_CHARS == 110
-    bubbles = read_format(LONG, FMT).bubbles
+    assert BUBBLE_CHARS == 260
+    assert len(LONG) <= BUBBLE_CHARS and read_format(LONG, FMT).bubbles == [LONG]   # a 7-line answer stays whole
+    text = LONG + " " + LONG
+    bubbles = read_format(text, FMT).bubbles
     assert 2 <= len(bubbles) <= MAX_BUBBLES and all(len(b) <= BUBBLE_CHARS for b in bubbles), [len(b) for b in bubbles]
-    assert " ".join(bubbles) == LONG                       # whole sentences, nothing lost or reordered
+    assert " ".join(bubbles) == text                       # whole sentences, nothing lost or reordered
     assert all(b.endswith(".") for b in bubbles)
 
 
