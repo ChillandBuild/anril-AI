@@ -218,7 +218,7 @@ def call_review(limit: int = 50, lead_id: str = "", days: int = 30) -> dict:
     start = end - timedelta(days=days + 1)
     if lead_id:
         lead = lead_lookup.own_lead(db, tenant, lead_id)  # a lead of another client is not found
-        answer = _drive(review.review_lead_calls(
+        answer = _drive(review.lead_call_cards(
             lead_id=lead_lookup.as_uuid(lead["id"]), start=start.isoformat(), end=end.isoformat(),
             caller_id=None, ctx=_owner_ctx(tenant),
         ))

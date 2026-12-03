@@ -38,6 +38,7 @@ from app.services.assignment import (
 from app.services.assignment_rules import any_mode, get_channel_rules, resolve_row
 from app.services.segmentation import new_lead_score_and_segment
 from app.services.attendance import mark_activity_today
+from app.services.call_recordings import sign_recordings
 from app.services.call_rules import effective_calling_mode, hides_numbers, pre_dial_block
 from app.services.dial_check import DO_NOT_CALL_MESSAGE, SAID_STOP_MESSAGE, find_lead_for_dial
 
@@ -1298,7 +1299,7 @@ async def recent_calls(
     rows = query.order("created_at", desc=True).limit(limit).execute()
     is_sim = get_telecalling_config(ctx["tenant_id"], db=db).get("calling_provider", "telecmi") == "sim_basic"
     data = _mask_nested_lead_phones(db, ctx, rows.data or [])
-    return {"data": strip_evaluation(mask_transcripts(data), is_sim)}
+    return {"data": sign_recordings(db, strip_evaluation(mask_transcripts(data), is_sim))}
 
 
 @router.get("/recent-by-leads")
@@ -1699,7 +1700,7 @@ async def get_pending_wrapups(ctx: dict = Depends(get_tenant_and_role)):
 
     rows = _mask_nested_lead_phones(db, ctx, (sim_q.execute().data or []) + (other_q.execute().data or []))
     is_sim = get_telecalling_config(tenant_id, db=db).get("calling_provider", "telecmi") == "sim_basic"
-    return strip_evaluation(mask_transcripts(sorted(rows, key=lambda r: r.get("created_at") or "")), is_sim)
+    return sign_recordings(db, strip_evaluation(mask_transcripts(sorted(rows, key=lambda r: r.get("created_at") or "")), is_sim))
 
 
 @router.get("/pending-wrapups/summary")
@@ -1849,7 +1850,7 @@ async def get_call_log(call_log_id: UUID, ctx: dict = Depends(get_tenant_and_rol
     if not result.data:
         raise HTTPException(status_code=404, detail="Call log not found")
     is_sim = get_telecalling_config(ctx["tenant_id"], db=db).get("calling_provider", "telecmi") == "sim_basic"
-    return strip_evaluation(mask_transcript(result.data), is_sim)
+    return sign_recordings(db, [strip_evaluation(mask_transcript(result.data), is_sim)])[0]
 
 
 @router.delete("/{call_log_id}")

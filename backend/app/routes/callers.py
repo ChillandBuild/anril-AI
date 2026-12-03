@@ -15,6 +15,7 @@ from app.services.assignment import (
 )
 from app.services.call_evaluation import strip_evaluation
 from app.services.call_teams import assert_caller_in_scope, attach_team, caller_scope, owner_or_team_leader, team_by_caller
+from app.services.call_recordings import sign_recordings
 from app.services.call_transcript import mask_transcripts
 from app.services.telecaller_performance import (
     MIN_SCORED_DAILY,
@@ -165,7 +166,7 @@ async def get_my_calls_today(ctx: dict = Depends(get_tenant_and_role)):
         .execute()
     )
     is_sim = get_telecalling_config(ctx["tenant_id"], db=db).get("calling_provider", "telecmi") == "sim_basic"
-    return {"data": strip_evaluation(mask_transcripts(result.data), is_sim)}
+    return {"data": sign_recordings(db, strip_evaluation(mask_transcripts(result.data), is_sim))}
 
 
 @router.get("/my-performance")
@@ -614,7 +615,7 @@ async def list_caller_logs(caller_id: UUID, ctx: dict = Depends(owner_or_team_le
         .execute()
     )
     is_sim = get_telecalling_config(tenant_id, db=db).get("calling_provider", "telecmi") == "sim_basic"
-    return {"data": strip_evaluation(mask_transcripts(result.data), is_sim)}
+    return {"data": sign_recordings(db, strip_evaluation(mask_transcripts(result.data), is_sim))}
 
 
 # ── Winners (daily & monthly leaderboard) ────────────────────────────────────

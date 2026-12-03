@@ -56,6 +56,7 @@ require_conversations_reply = require_permission("conversations.reply")
 router = APIRouter()
 
 
+from app.services.call_recordings import sign_recordings
 from app.services.gemini_client import gemini_chat_completion_json
 
 
@@ -2034,7 +2035,7 @@ async def get_lead_call_logs(lead_id: UUID, tenant_id: str = Depends(get_tenant_
         .execute()
     )
     is_sim = get_telecalling_config(tenant_id, db=db).get("calling_provider", "telecmi") == "sim_basic"
-    return {"data": strip_evaluation(mask_transcripts(result.data), is_sim)}
+    return {"data": sign_recordings(db, strip_evaluation(mask_transcripts(result.data), is_sim))}
 
 
 @router.post("/{lead_id}/compact")

@@ -22,6 +22,7 @@ from app.services.inbound_leads_logic import INBOUND_SOURCES, aggregate_inbound
 from app.services.assignment import get_telecalling_config
 from app.services.call_evaluation import strip_evaluation
 from app.services.call_teams import assert_caller_in_scope, caller_scope
+from app.services.call_recordings import sign_recordings
 from app.services.call_wrapup import CONNECTS, OUTCOMES, connect_rate as wrapup_connect_rate
 from app.services.analytics_compare import (
     CSV_FIELDNAMES,
@@ -847,7 +848,7 @@ async def qa_queue(
     res = await asyncio.to_thread(
         query.order("score").order("created_at", desc=True).range(offset, offset + limit - 1).execute
     )
-    return {"data": mask_transcripts(res.data), "total": res.count or 0, "page": page, "limit": limit}
+    return {"data": sign_recordings(db, mask_transcripts(res.data)), "total": res.count or 0, "page": page, "limit": limit}
 
 
 @router.get("/caller-timeline")
@@ -965,7 +966,7 @@ async def export_telecalling(
     fieldnames = [
         "call_log_id", "created_at", "caller_id", "caller_name",
         "lead_id", "lead_name", "lead_phone", "duration_seconds",
-        "outcome", "disposition", "manual_status", "status", "provider", "feedback_source", "recording_url",
+        "outcome", "disposition", "manual_status", "status", "provider", "feedback_source", "has_recording",
     ]
     # SIM clients get no evaluation at all: no score columns in the export either.
     if not is_sim:
@@ -990,7 +991,8 @@ async def export_telecalling(
             "status": row.get("status") or "",
             "provider": row.get("provider") or "",
             "feedback_source": row.get("feedback_source") or "",
-            "recording_url": row.get("recording_url") or "",
+            # yes/no, never the link: a link in a file would play for whoever gets the file.
+            "has_recording": "yes" if row.get("recording_url") else "no",
         }
         if not is_sim:
             record["score"] = row.get("score") if row.get("score") is not None else ""

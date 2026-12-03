@@ -21,6 +21,8 @@ from app.services.call_lines import format_transcript
 from app.services.call_marking import mark_call, mark_crm_update, top_improve
 from app.services.call_metrics import dead_air, longest_monologue
 from app.services.call_metrics import talk_share as compute_talk_share
+from app.services.call_recordings import BUCKET as RECORDINGS_BUCKET
+from app.services.call_recordings import download_recording
 from app.services.call_scorer import finalize_call_score
 from app.services.call_sorting import sort_call
 from app.services.call_suggestion import suggest_wrapup
@@ -126,10 +128,8 @@ async def _download_from_telecmi(row: dict, appid_override: str | None) -> bytes
 async def _load_audio(db, row: dict, appid_override: str | None) -> tuple[bytes, str]:
     """The call's audio and its Gemini mime type; downloads + stores it on first run."""
     if row.get("recording_url"):
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            resp = await client.get(row["recording_url"])
-            resp.raise_for_status()
-        audio = resp.content
+        # A path in the private bucket (older rows: its old public link); read with the service key.
+        audio = await asyncio.to_thread(download_recording, db, row["recording_url"])
         return audio, detect_gemini_audio_mime(audio, row["recording_url"])
 
     if not row.get("recording_filename"):
@@ -137,9 +137,9 @@ async def _load_audio(db, row: dict, appid_override: str | None) -> tuple[bytes,
     audio = await _download_from_telecmi(row, appid_override)
     extension, content_type = detect_audio_format(audio, row["recording_filename"])
     storage_path = f"{row['id']}.{extension}"
-    db.storage.from_("call-recordings").upload(storage_path, audio, {"content-type": content_type, "upsert": "true"})
-    public_url = db.storage.from_("call-recordings").get_public_url(storage_path)
-    db.table("call_logs").update({"recording_url": public_url}).eq("id", row["id"]).execute()
+    db.storage.from_(RECORDINGS_BUCKET).upload(storage_path, audio, {"content-type": content_type, "upsert": "true"})
+    # The path, never a public link: API responses sign it per request (services/call_recordings.py).
+    db.table("call_logs").update({"recording_url": storage_path}).eq("id", row["id"]).execute()
     logger.info(f"Recording saved for {row['id']}")
     return audio, detect_gemini_audio_mime(audio, row["recording_filename"])
 

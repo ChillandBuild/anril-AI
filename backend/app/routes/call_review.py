@@ -14,6 +14,7 @@ from app.services.call_evaluation import strip_evaluation
 from app.services.call_rules import mask_phone
 from app.services.call_review import summarize_leads
 from app.services.call_teams import assert_caller_in_scope, caller_scope
+from app.services.call_recordings import sign_recordings
 from app.services.call_transcript import mask_transcripts
 from app.services.notify import notify_user
 
@@ -137,6 +138,13 @@ async def review_lead_calls(
     ctx: dict = Depends(require_reviewer),
 ):
     """Full call cards (recording, score, summary, transcript preview) for one lead in the range."""
+    answer = await lead_call_cards(lead_id, start, end, caller_id, ctx)
+    return {"data": sign_recordings(get_supabase(), answer["data"])}
+
+
+async def lead_call_cards(lead_id: UUID, start: str, end: str, caller_id: UUID | None, ctx: dict) -> dict:
+    """The cards behind review_lead_calls, with recording_url still the bucket path (unsigned).
+    The route signs it for the player; the client MCP tool only reports has_recording."""
     start_iso, end_iso = _parse_range(start, end)
     db = get_supabase()
     tenant_id = ctx["tenant_id"]

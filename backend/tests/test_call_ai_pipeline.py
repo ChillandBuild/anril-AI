@@ -250,9 +250,22 @@ class LoadAudioTests(unittest.IsolatedAsyncioTestCase):
         db = FakeDB(call_logs=[_call(recording_url=None)])
         with patch.object(pipe, "_download_from_telecmi", AsyncMock(return_value=b"ID3" + bytes(4000))):
             audio, mime = await pipe._load_audio(db, db.row(), "2222223")
-        self.assertEqual(db.row()["recording_url"], "https://storage.test/c1.mp3")
+        # The private bucket's path, never a public link (security finding 2026-12-03).
+        self.assertEqual(db.row()["recording_url"], "c1.mp3")
         self.assertEqual(mime, "audio/mp3")
         db.storage.from_.assert_called_with("call-recordings")
+        db.storage.from_.return_value.get_public_url.assert_not_called()
+
+    async def test_a_retry_reads_the_stored_file_from_the_private_bucket(self):
+        """Old rows hold the old public link, new rows a path: both are read with the service key."""
+        for stored in ("https://abc.supabase.co/storage/v1/object/public/call-recordings/c1.mp3", "c1.mp3"):
+            db = FakeDB(call_logs=[_call(recording_url=stored)])
+            db.storage.from_.return_value.download.return_value = b"ID3" + bytes(4000)
+            with patch.object(pipe.httpx, "AsyncClient") as http:
+                audio, mime = await pipe._load_audio(db, db.row(), None)
+            http.assert_not_called()
+            db.storage.from_.return_value.download.assert_called_with("c1.mp3")
+            self.assertEqual(mime, "audio/mp3")
 
     async def test_telecmi_download_url_follows_the_play_record_docs(self):
         settings = {"telecmi_app_id": "33337312", "telecmi_secret": "app-secret-xyz", "telecmi_recording_base_url": None}

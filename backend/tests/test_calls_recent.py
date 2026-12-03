@@ -70,6 +70,22 @@ class RecentCallsTests(unittest.TestCase):
         self.assertEqual(body["data"][0]["leads"]["name"], "Keerthi")
         self.assertEqual(body["data"][0]["callers"]["name"], "Prem Kannan")
 
+    @patch("app.routes.calls.get_telecalling_config", return_value={"calling_provider": "telecmi"})
+    @patch("app.routes.calls.get_supabase")
+    def test_the_recording_goes_out_as_a_signed_link_not_the_stored_path(self, mock_get_db, _cfg):
+        """The bucket is private: the player gets a 4-hour signed link (security finding 2026-12-03)."""
+        from app.services.call_recordings import _signed_cache
+        _signed_cache.clear()  # another test may have signed this path already
+        self._as("owner")
+        db, _ = self._mock_db(mock_get_db, rows=({**ROW, "recording_url": "call-1.wav"},))
+        db.storage.from_.return_value.create_signed_urls.return_value = [
+            {"path": "call-1.wav", "signedURL": "https://signed.test/call-1.wav?token=t", "error": None},
+        ]
+
+        body = self.client.get("/api/v1/calls/recent").json()
+
+        self.assertEqual(body["data"][0]["recording_url"], "https://signed.test/call-1.wav?token=t")
+
     @patch("app.routes.calls.get_supabase")
     def test_route_is_not_shadowed_by_the_call_log_id_route(self, mock_get_db):
         """`/recent` must resolve before `/{call_log_id}`, else it 404s."""

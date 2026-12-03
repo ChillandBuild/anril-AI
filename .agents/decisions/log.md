@@ -2649,3 +2649,10 @@ Moved by the second-brain audit so the active backlog lists only open work. Text
   - a press is pulled forward instead of swallowed
 - **Migration 365** `365_bulk_calls_interested_pool.sql`: `voice_campaigns.interested_assign` ('shared'|'auto', default 'shared') · `follow_up_jobs.voice_campaign_id`, `pressed_one_at` + partial index `follow_up_jobs_interested_idx`. Applied live 2026-12-03 via Supabase MCP. Undo in `undo/`.
 - **Plan:** `docs/superpowers/plans/2026-12-03-bulk-calls-interested-pool.md`. Notes: subsystem-notes "Bulk Calls › Interested".
+
+## 2026-12-03 — Call recordings private: signed links instead of permanent public ones
+- **Finding**: bucket `call-recordings` was public and `call_logs.recording_url` stored `get_public_url(...)`: anyone with a link could play a customer's call without logging in. 3 rows carried a link and the bucket held 29 files, 26 of them for deleted call rows.
+- **Decision (Prem, 2026-12-03)**: option A of four (think-fresh): sign on read in the routes that already check login + tenant; 4-hour links; the CSV column becomes `has_recording` yes/no. Rejected: sign-on-Play-click (4 players rewritten), a backend audio stream (the `<audio>` tag can't send the Bearer header), storage RLS per tenant folder (the frontend never talks to Supabase directly; files would have to move).
+- **Measured live**: a signed link answers Range requests with 206 (seeking works); 50 links sign in one call in 0.33 s; an expired link returns 400.
+- **Rollout**: deploy the code first (signing also works on a public bucket), then `update storage.buckets set public = false where id = 'call-recordings'` on Prem's go. Undo: set it back to true.
+- **Notes**: subsystem-notes "Call recordings are private".
