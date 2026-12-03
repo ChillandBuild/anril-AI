@@ -750,7 +750,9 @@ async def send_interactive_buttons(
     phone_number_id: Optional[str] = None,
     access_token: Optional[str] = None,
     tenant_id: Optional[str] = None,
+    header_image_url: Optional[str] = None,
 ) -> dict:
+    # header_image_url: an https picture shown above the text (the WhatsApp shop's banner).
     # Validate before _creds(), which reads settings over the network -- an invalid
     # button set should fail loudly and locally, not after an I/O round trip.
     if not buttons:
@@ -792,6 +794,8 @@ async def send_interactive_buttons(
             },
         },
     }
+    if header_image_url:
+        payload["interactive"]["header"] = {"type": "image", "image": {"link": header_image_url}}
     async with httpx.AsyncClient(timeout=15.0) as client:
         resp = await client.post(url, json=payload, headers={"Authorization": f"Bearer {tok}"})
     if not resp.is_success:

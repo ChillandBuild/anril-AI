@@ -738,6 +738,13 @@ async def _handle_deal_payment_event(payload: dict, event: str, deal_id: str, te
         if _is_stale_link_event("deals", deal_id, tenant_id, event_plink):
             return {"status": "ignored", "event": event}
         if event == "payment_link.expired":
+            shop = _shop_deal(tenant_id, deal_id)
+            if shop and not int(shop.get("paid_paise") or 0):
+                # WhatsApp shop: an abandoned checkout (nothing paid) is cancelled so it stops
+                # cluttering Orders. The customer's cart is kept, so they can order again.
+                # A shop order with any money on it keeps the normal path below: never cancel paid money.
+                lost = mark_lost(tenant_id, deal_id, "Not paid in 24 hours", only_from=_OPEN_DEAL_STAGES)
+                return {"status": "ok" if lost else "ignored", "event": event}
             # D2: a link dying is not a lost sale. Clear it, keep the deal open.
             cleared = expire_deal_link(tenant_id, deal_id)
             return {"status": "ok" if cleared else "ignored", "event": event}
@@ -777,8 +784,18 @@ async def _handle_deal_payment_event(payload: dict, event: str, deal_id: str, te
         .eq("tenant_id", tenant_id).maybe_single().execute()
     ) if lead_id else None
     phone = (lead.data or {}).get("phone") if lead else None
-    if phone and result.get("won", True) and await _send_invoice_if_asked(tenant_id, deal_id):
-        return {"status": "ok"}  # the GST invoice is the receipt
+    shop = _shop_deal(tenant_id, deal_id)
+    won = result.get("won", True)
+    if shop and result.get("stock_warnings"):
+        try:
+            _alert_shop_short_stock(tenant_id, deal_id, shop, result["stock_warnings"])
+        except Exception as e:  # the payment is recorded; an alert must never turn it into a 500
+            logger.warning(f"Shop short-stock alert failed for deal {deal_id}: {e}")
+    if phone and won and await _send_invoice_if_asked(tenant_id, deal_id):
+        # the GST invoice is the receipt
+        if shop:
+            await _send_shop_view_order(tenant_id, phone, shop)
+        return {"status": "ok"}
     if phone:
         receipt = "Payment received, thank you! We'll be in touch shortly to arrange the next steps."
         if not result.get("won", True):
@@ -792,4 +809,51 @@ async def _handle_deal_payment_event(payload: dict, event: str, deal_id: str, te
             await send_whatsapp(phone, receipt, tenant_id=tenant_id)
         except Exception as e:
             logger.error(f"Deal receipt send failed for {phone}: {e}")
+        if shop and won:
+            await _send_shop_view_order(tenant_id, phone, shop)
     return {"status": "ok"}
+
+
+def _shop_deal(tenant_id: str, deal_id: str) -> dict | None:
+    """The deal's number, bill token and money paid when it came from the WhatsApp shop (shop
+    orders carry shop_payment 'online' or 'cod'; source stays 'whatsapp'), else None.
+    Never raises: a failed read leaves the deal on the normal path."""
+    try:
+        row = (
+            get_supabase().table("deals").select("shop_payment, deal_number, bill_token, paid_paise")
+            .eq("id", deal_id).eq("tenant_id", tenant_id).maybe_single().execute()
+        )
+        data = (row.data if row else None) or {}
+        return data if data.get("shop_payment") in ("online", "cod") else None
+    except Exception as e:
+        logger.warning(f"Shop check failed for deal {deal_id}: {e}")
+        return None
+
+
+def _alert_shop_short_stock(tenant_id: str, deal_id: str, shop: dict, warnings: list[dict]) -> None:
+    """A shop order was paid but its stock couldn't be taken (the last piece sold meanwhile):
+    tell the money viewers at once so they restock or refund. Never raises."""
+    from app.services import alert_events
+    from app.services.deals import format_deal_number
+    names = ", ".join(dict.fromkeys(w.get("name") or "an item" for w in warnings))
+    alert_events.shop_order_alert(
+        get_supabase(), tenant_id, deal_id=deal_id, title="Paid order is short of stock",
+        text=f"{format_deal_number(int(shop.get('deal_number') or 0))} was paid but {names} is out of stock. Restock or refund it.",
+    )
+
+
+async def _send_shop_view_order(tenant_id: str, phone: str, shop: dict) -> None:
+    """After a shop payment, a "View order" button to the order's page. Only works inside the
+    24-hour window; a failure is logged and never touches the payment."""
+    from app.services import meta_cloud
+    from app.services.orders import bill_url
+    url = bill_url(shop.get("bill_token"))
+    if not url:
+        return
+    try:
+        await meta_cloud.send_cta_url_message(
+            to_number=phone, body_text="Your order is confirmed. Tap below to see it any time.",
+            button_text="View order", button_url=url, tenant_id=tenant_id,
+        )
+    except Exception as e:
+        logger.info(f"Shop View order button not sent for {phone}: {e}")

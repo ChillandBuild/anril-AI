@@ -417,6 +417,7 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **361** | Bulk Calls library, schedule, live events, more keys: table `voice_recordings` (soft delete), one-row table `voice_dispatch_health`, `voice_campaigns.recording_id / scheduled_for / key_actions`, status check gains `scheduled` (+ `voice_campaigns_scheduled_has_time`), `voice_campaign_calls.live_status / ringing_at / live_ended_at / contact_values`, functions `voice_campaign_month_usage` and `voice_campaign_costs`. Applied live 2026-12-01 as `361_bulk_calls_library_schedule_live` (version 20261201151949), before the backend push. |
 | **362** | follow-up clocks + forms + reasons: `clock`/`target_form_ids` on both follow-up tables, `waiting`/`skipped` statuses + `reason_code`/`updated_at` on both sends tables; old campaign follow-ups → `our_last` and off; live Lead Reply → `last_reply` (Keerthi); applied live 2026-12-02 |
 | **363** | drop `campaign_followups.target_sources` / `target_form_ids` (campaign follow-ups have no source or form filter, Keerthi 2026-12-03); APPLY ONLY AFTER the 2026-12-03 backend is live |
+| **364** | WhatsApp shop step 1: tables `shop_links` (personal 30-day shop link), `shop_carts`, `customer_addresses` (RLS on, no policies); `deals.ship_to`, `shop_payment`, `cod_confirm_by`, `cod_confirmed_at` + partial index `deals_cod_waiting`. Undo file. Applied 2026-12-03. |
 
 ---
 

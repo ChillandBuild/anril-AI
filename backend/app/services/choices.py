@@ -25,6 +25,7 @@ import json
 import logging
 import re
 from typing import NamedTuple
+from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
 
@@ -247,6 +248,11 @@ LINK_LABELS = {
     "ja": ("リンクを開く", "支払う"), "ko": ("링크 열기", "결제하기"),
     "he": ("פתח קישור", "שלם עכשיו"), "el": ("Άνοιγμα συνδέσμου", "Πληρωμή"),
 }
+# The "View product" button on a shop link; other languages fall back to English.
+PRODUCT_LABELS = {
+    "en": "View product", "tanglish": "Product paarunga",
+    "ta": "பொருளைப் பார்க்க", "hi": "प्रोडक्ट देखें",
+}
 _SCRIPT_RANGES = (
     ("ta", 0x0B80, 0x0BFF), ("te", 0x0C00, 0x0C7F), ("kn", 0x0C80, 0x0CFF), ("ml", 0x0D00, 0x0D7F),
     ("hi", 0x0900, 0x097F), ("bn", 0x0980, 0x09FF), ("gu", 0x0A80, 0x0AFF), ("pa", 0x0A00, 0x0A7F),
@@ -332,6 +338,9 @@ def split_link(text: str) -> Link | None:
     if len(body) > INTERACTIVE_BODY_MAX:
         return None
     open_label, pay_label = LINK_LABELS.get(language_of(URL_RE.sub(" ", text)), LINK_LABELS["en"])
+    if "/shop/" in urlsplit(url).path:
+        label = PRODUCT_LABELS.get(language_of(URL_RE.sub(" ", text)), PRODUCT_LABELS["en"])
+        return Link(body, url, label)
     return Link(body, url, pay_label if _PAYMENT_HOST_RE.match(url) else open_label)
 
 

@@ -525,7 +525,7 @@ def balance_paise(deal: dict) -> int:
 
 
 async def send_payment_link(tenant_id: str, deal_id: str, *, send_whatsapp_message: bool = True,
-                            amount_paise: int | None = None, db=None) -> dict:
+                            amount_paise: int | None = None, db=None, callback_url: str | None = None) -> dict:
     """Create the Razorpay link (notes.deal_id routes the webhook back here),
     move the deal to awaiting_payment, and optionally message the customer.
     The link charges what is still due (an advance link passes amount_paise).
@@ -569,6 +569,7 @@ async def send_payment_link(tenant_id: str, deal_id: str, *, send_whatsapp_messa
             customer_phone=phone,
             description=f"{format_deal_number(deal['deal_number'])} — " + ", ".join(i["name"] for i in items)[:200],
             tenant_id=tenant_id,
+            callback_url=callback_url,
         )
         patch = {
             "stage": "awaiting_payment",

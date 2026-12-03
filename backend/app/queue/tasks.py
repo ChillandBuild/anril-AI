@@ -54,6 +54,7 @@ RETRY_CLASS: dict[str, str] = {
     "booking-release-holds": "C",
     "booking-reminders": "C",
     "booking-call-now": "C",
+    "shop-cod-timeout": "C",
     "feedback-ask": "C",
     "visit-loan-followup": "C",
     "course-waitlist-seats": "C",
@@ -487,6 +488,14 @@ async def booking_release_holds(timestamp: int) -> None:
     """A held slot whose advance is not paid within 15 minutes is released; one that was paid is booked."""
     from app.services.booking_messages import release_holds
     await release_holds()
+
+
+@queue_app.periodic(cron="*/5 * * * *", periodic_id="shop-cod-timeout")
+@queue_app.task(name="shop-cod-timeout", **_one_at_a_time("shop-cod-timeout"), queue="messages")
+async def shop_cod_timeout(timestamp: int) -> None:
+    """WhatsApp shop: a cash-on-delivery order not confirmed within 2 hours is cancelled."""
+    from app.services.shop_cod import cancel_unconfirmed
+    await cancel_unconfirmed()
 
 
 @queue_app.periodic(cron="*/5 * * * *", periodic_id="booking-reminders")

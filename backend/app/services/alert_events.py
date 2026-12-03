@@ -3,6 +3,7 @@
   refund_done        a refund was given on an order        -> owner + people who can see money (deals.view)
   stock_low          an item's stock went below 3          -> owner + admins, once per item per day
   hot_lead_waiting   a Hot chat unanswered for 30 minutes  -> the lead's own person + owner, once per lead per day
+  shop_order         a WhatsApp shop order needs a person  -> owner + people who can see money (deals.view)
 
 ("Many said stop" is not here: services/reach_quality.py already stops such a campaign and sends campaign_paused.)
 
@@ -116,6 +117,24 @@ def refund_failed(db, tenant_id: str, *, deal_id: str, deal_label: str, amount_p
         return told
     except Exception as e:
         logger.warning("alerts: refund_failed for %s failed: %s", deal_id, e)
+        return 0
+
+
+# ── WhatsApp shop orders ──────────────────────────────────────
+
+def shop_order_alert(db, tenant_id: str, *, deal_id: str, title: str, text: str) -> int:
+    """One bell to every money viewer about a WhatsApp shop order that needs a person (paid but short
+    of stock, a COD order to confirm by phone). Returns how many were told; never raises."""
+    try:
+        from app.services.notify import notify_user
+        told = 0
+        for uid in money_viewers(db, tenant_id):
+            notify_user(tenant_id, uid, "shop_order", title, text, db=db,
+                        push_url=f"/dashboard/deals/orders/{deal_id}")
+            told += 1
+        return told
+    except Exception as e:
+        logger.warning("alerts: shop_order_alert for %s failed: %s", deal_id, e)
         return 0
 
 

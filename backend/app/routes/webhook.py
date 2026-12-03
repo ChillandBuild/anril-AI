@@ -397,6 +397,26 @@ async def _handle_feedback_message(db, tenant_id: str, lead_id: str, phone: str,
     return False
 
 
+async def _handle_shop_message(db, tenant_id: str, lead_id: str, phone: str, msg_type: str, msg: dict, body: str,
+                               new_customer: bool) -> bool:
+    """WhatsApp shop: the welcome on a brand-new customer's first message, the shop / My orders / Talk to us
+    buttons and words, and the COD Confirm / Cancel taps. True = handled (already saved in the chat;
+    NOT passed to the AI). Only typed text and button taps: a voice note, photo or file is saved and
+    answered by the background task, so it must never be swallowed here. Never raises."""
+    try:
+        from app.services import shop_chat
+        if msg_type not in ("text", "button", "interactive"):
+            return False
+        payload = _button_payload(msg_type, msg)
+        if msg_type in ("button", "interactive") and not payload.startswith(("shop:", "cod_yes:", "cod_no:")):
+            return False
+        text = body if msg_type == "text" else ""
+        return bool(await shop_chat.handle(db, tenant_id, lead_id, phone, payload, text, new_customer))
+    except Exception as e:
+        logger.error(f"shop message handling failed tenant={tenant_id}: {type(e).__name__}: {e}")
+    return False
+
+
 async def _process_inbound_message_background(
     lead_id: str,
     tenant_id: str,
@@ -1416,6 +1436,12 @@ async def whatsapp_webhook(
                     if lead_id and await _handle_booking_message(db, tenant_id, lead_id, phone, msg_type, msg, body):
                         continue
                     if lead_id and await _handle_feedback_message(db, tenant_id, lead_id, phone, msg_type, msg, body):
+                        continue
+                    # The welcome is for a customer the shop never had: a new lead writing first, not one
+                    # who got a broadcast or form message before, and not an ad click (its own form/AI answer).
+                    shop_new_customer = is_first_message and not existing.data and not ad_attributed
+                    if lead_id and await _handle_shop_message(db, tenant_id, lead_id, phone, msg_type, msg, body,
+                                                              shop_new_customer):
                         continue
 
                     # Delegate state tracking, compaction, and reply to background task to avoid Meta timeout

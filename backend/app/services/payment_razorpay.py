@@ -105,9 +105,14 @@ async def create_payment_link(
     customer_phone: str,
     description: str,
     tenant_id: str | None = None,
+    callback_url: str | None = None,
 ) -> dict[str, Any]:
     """
     Create a Razorpay Payment Link and return the short URL.
+
+    callback_url: where Razorpay sends the browser after paying (the WhatsApp shop's
+    order page). Display only: the payment_link.paid webhook stays the one thing that
+    marks the order paid, so a faked redirect changes nothing.
 
     `notes` and `idempotency_key` are caller-supplied rather than a fixed
     booking_id/booking_ref shape -- the webhook resolves what got paid purely
@@ -135,11 +140,14 @@ async def create_payment_link(
         "notify": {"sms": False, "email": False},
         "reminder_enable": False,
         "notes": notes,
-        # No callback_url: delivery is WhatsApp, not a browser redirect flow --
-        # there is nothing to redirect back to, and the payment receipt is
-        # already sent from the payment_link.paid webhook handler.
+        # No callback_url by default: a link sent in WhatsApp has no page to return to,
+        # and the receipt is sent from the payment_link.paid webhook handler. The shop
+        # passes one so the customer lands back on their order page.
         "expire_by": expire_by,
     }
+    if callback_url:
+        payload["callback_url"] = callback_url
+        payload["callback_method"] = "get"
 
     resp = await _post(
         tenant_id, "/payment_links", json=payload,

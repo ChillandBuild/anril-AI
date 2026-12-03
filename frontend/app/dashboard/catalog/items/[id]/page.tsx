@@ -13,6 +13,7 @@ import { ChipInput, SIZE_PRESETS, cellKey } from "../../VariantChips";
 import { StockHistoryDrawer } from "../../StockHistoryDrawer";
 import { DEFAULT_LOW_AT, GST_RATE_OPTIONS, formatPaise } from "../../money";
 import { costsHidden } from "@/lib/billBrand";
+import { shopSettingsApi } from "@/lib/shopSettingsApi";
 
 const ITEM_TYPES = ["product", "service", "property", "course", "other"];
 
@@ -29,6 +30,13 @@ type Saved = { id: string; stock: number };
 type Target = { variantId: string | null; label: string; current: number };
 
 const toPaise = (rupees: string) => (rupees.trim() === "" ? null : Math.round(Number(rupees) * 100));
+/** The item's other attributes stay as they are; only "category" changes (blank removes it). */
+function withCategory(attrs: Record<string, string> | undefined, category: string): Record<string, string> {
+  const { category: _old, ...rest } = attrs ?? {};
+  void _old;
+  const next = category.trim().replace(/\s+/g, " ");
+  return next ? { ...rest, category: next } : rest;
+}
 const toRupees = (paise: number | null | undefined) => (paise == null ? "" : String(paise / 100));
 const badNumber = (v: string) => v.trim() !== "" && (Number.isNaN(Number(v)) || Number(v) < 0);
 
@@ -83,6 +91,8 @@ export default function CatalogueItemPage() {
   const [cost, setCost] = useState("");
   const [lowAt, setLowAt] = useState("");
   const [description, setDescription] = useState("");
+  const [category, setCategory] = useState("");
+  const [categoryChoices, setCategoryChoices] = useState<string[]>([]);
   const [ready, setReady] = useState(true);
   const [batches, setBatches] = useState(false);
   // Barcodes: the maker's barcode (EAN) is typed here; Anril's own code is made when labels are printed.
@@ -126,9 +136,9 @@ export default function CatalogueItemPage() {
   const isProduct = itemType === "product";
 
   const formState = useCallback(() => JSON.stringify({
-    name, itemType, groupId, price, priceNote, gst, hsn, cost, lowAt, description, ready, batches, ean, advMode, advKind, advValue, sharePrice,
+    name, itemType, groupId, price, priceNote, gst, hsn, cost, lowAt, description, category, ready, batches, ean, advMode, advKind, advValue, sharePrice,
     aiDiscount, openingStock, sizes, colours, rowPrice, newStock,
-  }), [name, itemType, groupId, price, priceNote, gst, hsn, cost, lowAt, description, ready, batches, ean, advMode, advKind, advValue,
+  }), [name, itemType, groupId, price, priceNote, gst, hsn, cost, lowAt, description, category, ready, batches, ean, advMode, advKind, advValue,
     sharePrice, aiDiscount, openingStock, sizes, colours, rowPrice, newStock]);
 
   const fill = useCallback((d: CatalogItemDetail) => {
@@ -143,6 +153,7 @@ export default function CatalogueItemPage() {
     setCost(toRupees(d.cost_price_paise));
     setLowAt(d.low_stock_at != null ? String(d.low_stock_at) : "");
     setDescription(d.description ?? "");
+    setCategory(d.attributes?.category ?? "");
     setReady(d.status === "ready");
     setBatches(d.tracks_batches === true);
     const rule = d.advance_rule;
@@ -167,6 +178,7 @@ export default function CatalogueItemPage() {
   useEffect(() => {
     api.catalog.listVariantGroups().then(setGroups).catch(() => setGroups([]));
     api.orders.advanceRule().then(setShopRule).catch(() => setShopRule(null));
+    shopSettingsApi.get().then((v) => setCategoryChoices(v.categories_available)).catch(() => setCategoryChoices([]));
     if (isNew) {
       snapshot.current = "";
       return;
@@ -232,6 +244,7 @@ export default function CatalogueItemPage() {
         name: name.trim(),
         item_type: itemType,
         description: description.trim() || null,
+        attributes: withCategory(detail?.attributes, category),
         variant_group_id: group,
         price_paise: toPaise(price),
         price_note: priceNote.trim() || null,
@@ -463,6 +476,13 @@ export default function CatalogueItemPage() {
             <Field label="Description" className="mt-3" hint="The AI uses this when it tells customers about the item. It also shows on your WhatsApp catalogue.">
               <textarea value={description} onChange={(e) => setDescription(e.target.value)} disabled={ro} rows={2}
                 className="w-full rounded-xl border border-border bg-white px-3 py-2 text-sm outline-none focus:border-primary" placeholder="Pure silk, zari border, 6.2 m with blouse" />
+            </Field>
+            <Field label="Category" className="mt-3" hint="Groups items into tabs in your WhatsApp online shop, like Sarees or Kurtas.">
+              <input value={category} onChange={(e) => setCategory(e.target.value)} disabled={ro} maxLength={30} list="item-category-choices"
+                className={inputCls} placeholder="Sarees" />
+              <datalist id="item-category-choices">
+                {categoryChoices.map((c) => <option key={c} value={c} />)}
+              </datalist>
             </Field>
             <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-xl bg-surface-low px-3 py-2.5">
               <input type="checkbox" checked={ready} disabled={ro} onChange={(e) => setReady(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[var(--primary)]" />

@@ -1767,6 +1767,26 @@ async def _build_catalog_context(db, tenant_id: str, message: str) -> tuple[str,
     return catalog_prompt(_attach_variants(db, tenant_id, items), directive, rules)
 
 
+def _with_product_link(reply_text: str, tenant_id: str, lead_id: str | None, item_ids, db) -> str:
+    """Append the shop's product page link when the reply is about exactly one Ready product.
+    The outbound path turns that link into a "View product" button. Never raises."""
+    try:
+        if not reply_text or not lead_id or len(set(item_ids or [])) != 1:
+            return reply_text
+        from app.services import shop_catalog, shop_links, shop_settings
+        from app.services.choices import urls_in
+        if not shop_settings.get_shop_settings(tenant_id).get("enabled") or urls_in(reply_text):
+            return reply_text
+        item_id = next(iter(set(item_ids)))
+        if not shop_catalog.ready_item(db, tenant_id, item_id):
+            return reply_text
+        token = shop_links.issue_token(db, tenant_id, lead_id)
+        return f"{reply_text}\n\n{shop_links.product_url(token, item_id)}"
+    except Exception as e:
+        logger.warning(f"Product link skipped: {e}")
+        return reply_text
+
+
 def _load_catalog_images(
     db, tenant_id: str, item_ids, max_images: int, items_by_id: dict,
 ) -> list[tuple[str, bytes]]:
@@ -2383,6 +2403,9 @@ async def generate_reply(
             reply_text = f"{reply_text}\n{deal_outcome.payment_link}".strip()
         if deal_outcome and deal_outcome.quote_text:
             reply_text = f"{reply_text}\n\n{deal_outcome.quote_text}".strip()
+        # After the script-mismatch rewrite, like the payment link: a rewrite can never touch the URL.
+        if (channel or "whatsapp") == "whatsapp":  # the shop, cart and COD confirm are WhatsApp-only
+            reply_text = _with_product_link(reply_text, tenant_id, lead_id, deal_outcome.image_item_ids, db)
 
         # Trigger A: AI gave a generic fallback reply
         if _is_generic_fallback(reply_text):

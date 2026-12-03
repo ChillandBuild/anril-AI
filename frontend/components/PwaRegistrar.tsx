@@ -15,6 +15,11 @@ export function PwaRegistrar() {
       return;
     }
 
+    // A customer's WhatsApp shop page (/shop/...) is not the Anril app: no service worker or push there.
+    if (window.location.pathname.startsWith("/shop/")) {
+      return;
+    }
+
     const registerServiceWorker = async () => {
       try {
         await navigator.serviceWorker.register(SERVICE_WORKER_PATH, {

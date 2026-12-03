@@ -1262,7 +1262,12 @@ async def create_bill(db, tenant_id: str, data: dict, *, user_id: str | None = N
        items [{catalog_item_id, variant_id?, qty, unit_price_paise?, name?}]
        discount_paise, bill_type "gst"|"simple", gstin, business (B2B)
        sold_by (caller id) | sold_by_ai
-       method "cash"|"upi"|"card"|"link", advance_paise (later only), handover, ready_by, notes"""
+       method "cash"|"upi"|"card"|"link", advance_paise (later only), handover, ready_by, notes
+       WhatsApp shop only (all optional, defaults keep every staff caller unchanged):
+       lead_id (trusted caller's customer), source "walk_in"|"whatsapp", channel "store"|"online",
+       ship_to (address dict), shop_payment "online"|"cod", return_url_base (the pay link sends the
+       browser to f"{return_url_base}/order/{bill_token}"), send_invoice_on_paid, send_message (False:
+       the customer is on the shop page, so no bill/pay-link WhatsApp message)"""
     from app.services.business_details import prices_include_gst
     mode = data.get("mode")
     if mode not in ("now", "later"):
@@ -1288,7 +1293,13 @@ async def create_bill(db, tenant_id: str, data: dict, *, user_id: str | None = N
         caller = db.table("callers").select("id").eq("id", data["sold_by"]).eq("tenant_id", tenant_id).limit(1).execute().data
         if not caller:
             raise OrderError("That teammate isn't on your team")
-    lead_id = _find_or_make_customer(db, tenant_id, data.get("phone"), data.get("name"))
+    source, channel = data.get("source") or "walk_in", data.get("channel") or "store"
+    if source not in ("walk_in", "whatsapp") or channel not in ("store", "online"):
+        raise OrderError("Unknown order source")
+    shop_payment = data.get("shop_payment") or None
+    if shop_payment not in (None, "online", "cod"):
+        raise OrderError("Unknown shop payment")
+    lead_id = data.get("lead_id") or _find_or_make_customer(db, tenant_id, data.get("phone"), data.get("name"))
     if method == "link" and not lead_id:
         raise OrderError("A payment link needs the customer's phone number")
     try:
@@ -1308,7 +1319,7 @@ async def create_bill(db, tenant_id: str, data: dict, *, user_id: str | None = N
         from app.services.order_quotes import advance_rule, order_advance, rule_text
         rule = advance_rule(tenant_id)
         asked = order_advance(db, tenant_id, lines, total)  # each item's own rule, else the shop's (315)
-        if (rule["kind"] != "none" or asked) and advance != asked:
+        if (rule["kind"] != "none" or asked) and advance != asked and not shop_payment:  # shop: paid in full or COD
             if not may_change_advance:
                 from app.services.order_quotes import LOCKED_ADVANCE
                 raise OrderError(LOCKED_ADVANCE)
@@ -1336,7 +1347,7 @@ async def create_bill(db, tenant_id: str, data: dict, *, user_id: str | None = N
     now = _now().isoformat()
     row = {
         "tenant_id": tenant_id, "lead_id": lead_id, "deal_number": deals_service._next_deal_number(db, tenant_id),
-        "stage": "quoted", "source": "walk_in", "channel": "store", "handover": handover,
+        "stage": "quoted", "source": source, "channel": channel, "handover": handover,
         "delivery_status": "delivered" if mode == "now" else "working",
         "delivered_at": now if mode == "now" else None,
         "total_paise": total, "discount_paise": bill["discount_paise"], "gst_paise": bill["gst_paise"],
@@ -1347,6 +1358,9 @@ async def create_bill(db, tenant_id: str, data: dict, *, user_id: str | None = N
         **({"place_id": staff_place} if (staff_place := _staff_place(db, tenant_id, user_id)) else {}),
         "bill_token": secrets.token_urlsafe(16), "advance_note": advance_note,
         **({"client_ref": client_ref} if client_ref else {}),
+        **({"ship_to": data["ship_to"]} if data.get("ship_to") else {}),
+        **({"shop_payment": shop_payment} if shop_payment else {}),
+        **({"send_invoice_on_paid": True} if data.get("send_invoice_on_paid") else {}),
     }
     try:
         deal = db.table("deals").insert(row).execute().data[0]
@@ -1369,8 +1383,10 @@ async def create_bill(db, tenant_id: str, data: dict, *, user_id: str | None = N
     if method == "link":
         # No advance typed on a later order: the link is for the whole bill.
         try:
-            made = await deals_service.send_payment_link(tenant_id, deal["id"], send_whatsapp_message=False,
-                                                         amount_paise=advance or total, db=db)
+            back = data.get("return_url_base")
+            made = await deals_service.send_payment_link(
+                tenant_id, deal["id"], send_whatsapp_message=False, amount_paise=advance or total, db=db,
+                callback_url=f"{back}/order/{deal['bill_token']}" if back else None)
             link = made["payment_link"]
         except Exception as e:
             logger.warning(f"Bill {deal['id']}: payment link failed: {e}")
@@ -1399,7 +1415,7 @@ async def create_bill(db, tenant_id: str, data: dict, *, user_id: str | None = N
                                           user_id=user_id, caller_id=caller_id)
 
     message = None
-    if lead_id:
+    if lead_id and data.get("send_message", True):
         kind = "pay_link" if method == "link" else "bill"
         paid_too = ({"extra": {"previous_balance": {"order_label": previous["order_label"], "paise": previous["paise"]}}}
                     if previous and previous["status"] == "settled" else {})

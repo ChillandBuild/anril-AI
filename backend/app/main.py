@@ -546,6 +546,10 @@ app.include_router(stock_counts_routes.router, prefix="/api/v1/stock", tags=["st
 from app.routes import expenses as expenses_routes  # noqa: E402
 app.include_router(expenses_routes.router, prefix="/api/v1/expenses", tags=["expenses"], dependencies=_auth)
 app.include_router(catalog.public_router, prefix="/api/v1/public/items", tags=["items-public"])
+from app.routes import shop_public as shop_public_routes  # noqa: E402
+app.include_router(shop_public_routes.public_router, prefix="/api/v1/public/shop", tags=["shop-public"])
+from app.routes import shop as shop_routes  # noqa: E402
+app.include_router(shop_routes.router, prefix="/api/v1/shop", tags=["shop"], dependencies=_auth)
 app.include_router(system.router, prefix="/api/v1/system", tags=["system"], dependencies=_auth)
 app.include_router(follow_ups.router, prefix="/api/v1/follow-ups", tags=["follow-ups"], dependencies=_auth)
 app.include_router(numbers.router, prefix="/api/v1/numbers", tags=["numbers"], dependencies=_auth)

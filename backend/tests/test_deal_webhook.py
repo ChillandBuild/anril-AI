@@ -46,6 +46,7 @@ async def test_retried_paid_delivery_is_ignored_without_second_receipt():
 @pytest.mark.asyncio
 async def test_expired_link_clears_the_link_and_keeps_the_deal_open():
     with patch("app.routes.intake._current_plink_id", return_value=None), \
+         patch("app.routes.intake._shop_deal", return_value=None), \
          patch("app.services.deals.expire_deal_link", return_value=True) as expire, \
          patch("app.services.deals.mark_lost") as lost:
         out = await _handle_deal_payment_event({}, "payment_link.expired", "d1", "t1")
