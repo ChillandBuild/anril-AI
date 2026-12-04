@@ -337,6 +337,17 @@ export interface CatalogAiRules {
   max_images_ceiling: number;
 }
 
+export interface SentCard {
+  kind: "buttons" | "cta" | "list" | "flow" | "catalog";
+  header_image?: string | null;
+  header_text?: string | null;
+  footer?: string | null;
+  buttons?: string[];
+  list_button?: string | null;
+  rows?: string[];
+  cta_label?: string | null;
+}
+
 export interface Message {
   id: string;
   lead_id: string;
@@ -350,6 +361,12 @@ export interface Message {
   media_type?: "image" | "document" | "audio" | "video" | "sticker" | null;
   media_filename?: string | null;
   media_mime_type?: string | null;
+  /** Bytes of the kept file (document card "PDF · 340 KB"). */
+  media_size_bytes?: number | null;
+  /** What the AI read in a photo or short PDF. */
+  media_note?: string | null;
+  /** The buttons / banner / link of a WhatsApp message Anril sent. */
+  card?: SentCard | null;
   created_at: string;
   /** Real WhatsApp/Meta receipt: sent ✓, delivered ✓✓, read ✓✓ (blue), failed. */
   delivery_status?: "sent" | "delivered" | "read" | "failed" | null;

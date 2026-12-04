@@ -13,6 +13,7 @@ from app.services.meta_webhook_verify import (
     matches_any_tenant_verify_token,
 )
 from app.services.segmentation import new_lead_score_and_segment
+from app.services import social_media_messages as social
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -148,9 +149,11 @@ async def facebook_webhook(tenant_id: str, request: Request, background_tasks: B
             background_tasks.add_task(process_leadgen_event, tenant_id, page_id, change.get("value") or {})
         messaging = entry.get("messaging", [])
         for event in messaging:
-            # Ignore echo messages (sent by our page)
             message = event.get("message") or {}
             if message.get("is_echo"):
+                # Sent by the business from the Facebook Page inbox (or Anril's own send, skipped there).
+                background_tasks.add_task(social.record_echo, db, tenant_id, "facebook",
+                                          str((event.get("recipient") or {}).get("id") or ""), message)
                 continue
 
             sender_id = event.get("sender", {}).get("id")
@@ -175,8 +178,8 @@ async def facebook_webhook(tenant_id: str, request: Request, background_tasks: B
             message_id = message.get("mid")
             text = (message.get("text") or "").strip()
 
-            # Skip non-text messages (images, stickers, etc.)
-            if not sender_id or not text or not message_id:
+            attachments = social.parse_attachments(message)
+            if not sender_id or not message_id or (not text and not attachments):
                 continue
 
             # Step 1: Look up or create lead by fb_user_id
@@ -203,19 +206,11 @@ async def facebook_webhook(tenant_id: str, request: Request, background_tasks: B
             if already.data:
                 continue
 
-            # Step 3: Insert inbound message
-            db.table("messages").insert({
-                "lead_id": lead_id,
-                "direction": "inbound",
-                "channel": "facebook",
-                "content": text,
-                "is_ai_generated": False,
-                "fb_message_id": str(message_id),
-                "tenant_id": tenant_id,
-                # See instagram.py: the flag belongs on the message because
-                # the lead-level ad link is not refreshed on repeat contacts.
-                "via_ad_referral": bool(ad_id),
-            }).execute()
+            # Step 3: Insert inbound message (one row per file when it carries files)
+            media_rows = social.message_rows(tenant_id=tenant_id, lead_id=lead_id, channel="facebook",
+                                             mid=str(message_id), text=text, attachments=attachments,
+                                             direction="inbound", via_ad_referral=bool(ad_id))
+            db.table("messages").insert(media_rows if attachments else media_rows[0]).execute()
 
             try:
                 from app.services.notify import notify_assigned_caller_of_reply
@@ -237,6 +232,10 @@ async def facebook_webhook(tenant_id: str, request: Request, background_tasks: B
                 logger.warning(f"Failed to update Facebook lead conversation state: {state_err}")
 
             # Step 5: Queue AI Auto-Reply
+            if attachments:
+                background_tasks.add_task(social.handle_inbound_attachments, db, tenant_id, "facebook",
+                                          lead_id, sender_id, media_rows, attachments)
+                continue
             try:
                 from app.services.context_builder import build_scorer_context
                 context_block = build_scorer_context(lead_id, db)

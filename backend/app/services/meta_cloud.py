@@ -635,6 +635,22 @@ async def send_location_message(
     return data
 
 
+def _remember_card(tenant_id: Optional[str], resp: dict, card: dict) -> None:
+    """Keep the buttons / banner of a sent message so the chat can show them (whatsapp_sent_cards,
+    migration 368). The ~10 callers save their own text row with the same wamid; this one write
+    covers all of them. Best effort: never breaks a send."""
+    wamid = str(((resp or {}).get("messages") or [{}])[0].get("id") or "")
+    if not tenant_id or not wamid:
+        return
+    try:
+        from app.db.supabase import get_supabase
+        get_supabase().table("whatsapp_sent_cards").upsert(
+            {"meta_message_id": wamid, "tenant_id": tenant_id, "card": card}, on_conflict="meta_message_id",
+        ).execute()
+    except Exception as e:
+        logger.warning("Sent card not kept for %s: %s", wamid, type(e).__name__)
+
+
 async def send_cta_url_message(
     to_number: str,
     body_text: str,
@@ -684,6 +700,8 @@ async def send_cta_url_message(
         raise HTTPException(status_code=resp.status_code, detail=resp.text)
     data = resp.json()
     logger.info("Meta cta_url sent to %s", to_number)
+    # The label only: a shop link carries the customer's own token, so the inbox never opens it.
+    _remember_card(tenant_id, data, {"kind": "cta", "cta_label": button_text, "footer": footer_text})
     return data
 
 
@@ -740,7 +758,9 @@ async def send_flow_message(
         logger.error("send_flow_message failed: %s %s", resp.status_code, resp.text)
         raise HTTPException(status_code=resp.status_code, detail=resp.text)
     logger.info("Meta WhatsApp Form sent to %s", to_number)
-    return resp.json()
+    data = resp.json()
+    _remember_card(tenant_id, data, {"kind": "flow", "cta_label": flow_cta})
+    return data
 
 
 async def send_interactive_buttons(
@@ -803,6 +823,8 @@ async def send_interactive_buttons(
         raise HTTPException(status_code=resp.status_code, detail=resp.text)
     data = resp.json()
     logger.info("Meta interactive buttons sent to %s", to_number)
+    _remember_card(tenant_id, data, {"kind": "buttons", "header_image": header_image_url,
+                                     "buttons": [b["title"] for b in buttons]})
     return data
 
 
@@ -910,7 +932,11 @@ async def send_list_message(
         logger.error("send_list_message failed: %s %s", resp.status_code, resp.text)
         raise HTTPException(status_code=resp.status_code, detail=resp.text)
     logger.info("Meta list message sent to %s", to_number)
-    return resp.json()
+    data = resp.json()
+    _remember_card(tenant_id, data, {"kind": "list", "header_text": header_text, "footer": footer_text,
+                                     "list_button": button_text,
+                                     "rows": [r["title"] for sec in sections for r in sec.get("rows") or []]})
+    return data
 
 
 async def send_catalog_message(
@@ -945,17 +971,22 @@ async def send_catalog_message(
         logger.error("send_catalog_message failed: %s %s", resp.status_code, resp.text)
         raise HTTPException(status_code=resp.status_code, detail=resp.text)
     logger.info("Meta catalog message sent to %s", to_number)
-    return resp.json()
+    data = resp.json()
+    _remember_card(tenant_id, data, {"kind": "catalog", "list_button": "View items",
+                                     "rows": [str(sec.get("title") or "") for sec in sections if sec.get("title")]})
+    return data
 
 
 async def download_media_from_meta(
     media_id: str,
     access_token: Optional[str] = None,
     tenant_id: Optional[str] = None,
+    max_bytes: Optional[int] = None,
 ) -> tuple[bytes, str, str]:
     """
     Download media from Meta by media_id.
     Returns: (bytes, mime_type, url)
+    max_bytes: refuse (ValueError) a file Meta says is bigger, before downloading it.
     """
     _, tok = _creds("placeholder", access_token, tenant_id)
     # First get the media URL
@@ -969,6 +1000,8 @@ async def download_media_from_meta(
     info = info_resp.json()
     media_url = info.get("url", "")
     mime_type = info.get("mime_type", "application/octet-stream")
+    if max_bytes and int(info.get("file_size") or 0) > max_bytes:
+        raise ValueError(f"Media {media_id} is {info.get('file_size')} bytes, over {max_bytes}")
 
     # Download the actual file
     async with httpx.AsyncClient(timeout=60.0) as client:

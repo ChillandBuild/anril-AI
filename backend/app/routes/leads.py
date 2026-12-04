@@ -1294,7 +1294,8 @@ def _fill_template_text(db, tenant_id: str, lead_id: str, messages: list[dict], 
 async def get_lead_messages(lead_id: UUID, tenant_id: str = Depends(get_tenant_id)):
     db = get_supabase()
     result = db.table("messages").select("*").eq("lead_id", str(lead_id)).eq("tenant_id", tenant_id).order("created_at").execute()
-    return _fill_template_text(db, tenant_id, str(lead_id), result.data or [])
+    from app.services.sent_cards import attach_cards
+    return attach_cards(db, tenant_id, _fill_template_text(db, tenant_id, str(lead_id), result.data or []))
 
 @router.get("/{lead_id}", response_model=LeadWithMessages)
 async def get_lead(lead_id: UUID, ctx: dict = Depends(get_tenant_and_role)):
@@ -1305,7 +1306,9 @@ async def get_lead(lead_id: UUID, ctx: dict = Depends(get_tenant_and_role)):
         raise HTTPException(status_code=404, detail="Lead not found")
     msgs_result = db.table("messages").select("*").eq("lead_id", str(lead_id)).eq("tenant_id", tenant_id).order("created_at").execute()
     lead = lead_result.data
-    lead["messages"] = _fill_template_text(db, tenant_id, str(lead_id), msgs_result.data or [], lead.get("name") or "")
+    from app.services.sent_cards import attach_cards
+    lead["messages"] = attach_cards(db, tenant_id, _fill_template_text(db, tenant_id, str(lead_id), msgs_result.data or [],
+                                                                        lead.get("name") or ""))
     
     # Enrichment
     lead["broadcast_id"] = None

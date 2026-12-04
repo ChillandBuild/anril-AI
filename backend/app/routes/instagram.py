@@ -13,6 +13,7 @@ from app.services.meta_webhook_verify import (
     matches_any_tenant_verify_token,
 )
 from app.services.segmentation import new_lead_score_and_segment
+from app.services import social_media_messages as social
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -159,8 +160,13 @@ async def instagram_webhook(tenant_id: str, request: Request, background_tasks: 
             referral = event.get("referral") or message.get("referral") or {}
             ad_id = parse_ad_referral(referral)
 
-            if not message or message.get("is_echo"):
-                if not message and ad_id and sender_id:
+            if message.get("is_echo"):
+                # Sent by the business from the Instagram app (or Anril's own send, skipped there).
+                background_tasks.add_task(social.record_echo, db, tenant_id, "instagram",
+                                          str((event.get("recipient") or {}).get("id") or ""), message)
+                continue
+            if not message:
+                if ad_id and sender_id:
                     # Standalone referral event carrying an ad id: credit the ad.
                     lead_id = _get_or_create_instagram_lead(db, tenant_id, sender_id)
                     if lead_id:
@@ -179,7 +185,8 @@ async def instagram_webhook(tenant_id: str, request: Request, background_tasks: 
             message_id = message.get("mid")
             text = (message.get("text") or "").strip()
 
-            if not sender_id or not text or not message_id:
+            attachments = social.parse_attachments(message)
+            if not sender_id or not message_id or (not text and not attachments):
                 # Meta's documented ad-click message can carry only the referral,
                 # no text. Still credit the ad; there is nothing to store or reply to.
                 if ad_id and sender_id:
@@ -222,22 +229,11 @@ async def instagram_webhook(tenant_id: str, request: Request, background_tasks: 
                 continue
 
             # Step 3: Insert inbound message
-            insert_row = {
-                "lead_id": lead_id,
-                "direction": "inbound",
-                "channel": "instagram",
-                "content": text,
-                "is_ai_generated": False,
-                "meta_message_id": str(message_id),
-                "tenant_id": tenant_id,
-                # Stamp the ad flag on the message, not just the lead: the
-                # lead's ad_campaign_id is deliberately left alone on repeat
-                # contacts, so it can't tell us "this particular message came
-                # from an ad". /analytics/overview reads this column to count
-                # returning leads an ad brought back.
-                "via_ad_referral": bool(ad_id),
-            }
-            db.table("messages").insert(insert_row).execute()
+            # (one row per file when it carries files; the ad flag goes on each row)
+            media_rows = social.message_rows(tenant_id=tenant_id, lead_id=lead_id, channel="instagram",
+                                             mid=str(message_id), text=text, attachments=attachments,
+                                             direction="inbound", via_ad_referral=bool(ad_id))
+            db.table("messages").insert(media_rows if attachments else media_rows[0]).execute()
             logger.info(f"Instagram message stored for tenant {tenant_id}: lead={lead_id} mid={message_id}")
 
             try:
@@ -260,6 +256,10 @@ async def instagram_webhook(tenant_id: str, request: Request, background_tasks: 
                 logger.warning(f"Failed to update Instagram lead conversation state: {state_err}")
 
             # Step 5: Queue AI Auto-Reply
+            if attachments:
+                background_tasks.add_task(social.handle_inbound_attachments, db, tenant_id, "instagram",
+                                          lead_id, sender_id, media_rows, attachments)
+                continue
             try:
                 from app.services.context_builder import build_scorer_context
                 context_block = build_scorer_context(lead_id, db)

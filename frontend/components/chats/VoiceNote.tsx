@@ -1,29 +1,38 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Mic, Play, Loader2 } from "lucide-react";
-import { API_URL, getAuthHeaders } from "@/lib/api";
+import { Download, Mic, Play, Loader2 } from "lucide-react";
+import { downloadMessageMedia, fetchMedia } from "@/lib/useMessageMedia";
 import { cn } from "@/lib/utils";
 
 /**
- * A WhatsApp voice note in the chat: "🎤 Voice note" with Play, and under it what the AI heard
- * (the transcript it replied to). The sound is fetched from WhatsApp only when Play is pressed.
+ * A voice note in the chat: "🎤 Voice note" with Play and Download, and under it what the AI heard
+ * (the transcript it replied to). The sound is fetched only when Play is pressed.
  */
+function audioExt(mime?: string | null): string {
+  const m = (mime || "").split(";")[0].trim().toLowerCase();
+  return { "audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/mp4": "m4a", "audio/x-m4a": "m4a", "audio/aac": "aac",
+    "audio/amr": "amr", "audio/wav": "wav", "audio/webm": "webm" }[m] || "ogg";
+}
+
 export function VoiceNote({
   leadId,
   messageId,
   heard,
   playable,
   onDark,
+  mimeType,
 }: {
   leadId: string;
   messageId: string;
   heard: string;
   playable: boolean;
   onDark: boolean;
+  mimeType?: string | null;
 }) {
   const [src, setSrc] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const audioRef = useRef<HTMLAudioElement>(null);
 
   useEffect(() => () => { if (src) URL.revokeObjectURL(src); }, [src]);
@@ -33,17 +42,19 @@ export function VoiceNote({
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`${API_URL}/api/v1/leads/${leadId}/messages/${messageId}/audio`, { headers: await getAuthHeaders() });
-      if (!res.ok) {
-        const body = await res.json().catch(() => null);
-        throw new Error(typeof body?.detail === "string" ? body.detail : "Couldn't play this voice note.");
-      }
-      setSrc(URL.createObjectURL(await res.blob()));
+      setSrc(URL.createObjectURL(await fetchMedia(leadId, messageId)));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't play this voice note.");
     } finally {
       setBusy(false);
     }
+  }
+
+  async function download() {
+    setSaving(true);
+    try { await downloadMessageMedia(leadId, messageId, `voice-note.${audioExt(mimeType)}`); }
+    catch (e) { setError(e instanceof Error ? e.message : "Couldn't download this voice note."); }
+    finally { setSaving(false); }
   }
 
   const muted = onDark ? "text-white/75" : "text-[#64748b]";
@@ -64,6 +75,22 @@ export function VoiceNote({
           >
             {busy ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} fill="currentColor" />}
             {busy ? "Getting it…" : "Play"}
+          </button>
+        )}
+        {playable && (
+          <button
+            type="button"
+            onClick={download}
+            disabled={saving}
+            aria-label="Download voice note"
+            title="Download"
+            className={cn(
+              "inline-flex h-7 w-7 items-center justify-center rounded-full transition disabled:opacity-60",
+              src && "ml-auto",
+              onDark ? "text-white/85 hover:bg-white/15" : "text-[#64748b] hover:bg-slate-100",
+            )}
+          >
+            {saving ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
           </button>
         )}
       </div>

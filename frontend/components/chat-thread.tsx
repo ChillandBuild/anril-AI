@@ -19,8 +19,8 @@ import { fetchHandovers, resolveHandover, type Handover } from "@/lib/escalation
 import {
   CheckCircle2,
   AlertTriangle, Pencil, Trash2,
-  FileText, Image as ImageIcon,
-  Music, Video, Download, X, Eraser, MoreVertical,
+  FileText,
+  X, Eraser, MoreVertical,
   ArrowLeft, Check, CheckCheck, Smile, SendHorizontal, Paperclip, CreditCard, Lock,
   PanelRightOpen, PanelRightClose, UserRound, Loader2, Phone,
 } from "lucide-react";
@@ -28,6 +28,8 @@ import { SendTemplateModal } from "@/app/dashboard/leads/SendTemplateModal";
 import { ReplyFeedback } from "@/components/ai-setup/ReplyFeedback";
 import { LikeReply } from "@/components/ai-setup/LikeReply";
 import { VoiceNote } from "@/components/chats/VoiceNote";
+import { MediaBubble } from "@/components/chats/MediaBubble";
+import { SentCardBanner, SentCardButtons } from "@/components/chats/SentCard";
 import { wantsBudgetLine } from "@/components/chats/wantsBudget";
 import { PhoneAvatar, SegmentChip } from "@/components/chats/PhoneAvatar";
 
@@ -47,82 +49,6 @@ function formatDateDivider(dateStr: string): string {
     month: "long",
     year: date.getFullYear() === now.getFullYear() ? undefined : "numeric",
   });
-}
-
-// ─── Media bubble renderer ────────────────────────────────────────────────────
-function MediaBubble({ msg }: { msg: Message }) {
-  const mediaType = msg.media_type;
-  const filename = msg.media_filename || "file";
-  const isOutbound = msg.direction === "outbound";
-
-  if (!mediaType) return null;
-
-  if (mediaType === "image") {
-    // Images: show placeholder since we store meta:ID not public URL
-    return (
-      <div className={cn(
-        "max-w-[240px] rounded-xl overflow-hidden border",
-        isOutbound ? "border-white/20" : "border-surface-mid"
-      )}>
-        <div className={cn(
-          "flex flex-col items-center justify-center gap-2 p-6 rounded-xl",
-          isOutbound ? "bg-white/10" : "bg-surface-low"
-        )}>
-          <ImageIcon size={32} className={isOutbound ? "text-white/70" : "text-on-surface-muted"} />
-          <span className={cn("font-label text-xs truncate max-w-[180px]", isOutbound ? "text-white/80" : "text-on-surface-muted")}>
-            {filename}
-          </span>
-        </div>
-      </div>
-    );
-  }
-
-  if (mediaType === "audio") {
-    return (
-      <div className={cn(
-        "flex items-center gap-2 px-3 py-2 rounded-xl",
-        isOutbound ? "bg-white/10" : "bg-surface-low"
-      )}>
-        <Music size={16} className={isOutbound ? "text-white/80" : "text-secondary"} />
-        <span className={cn("font-label text-xs", isOutbound ? "text-white/80" : "text-on-surface-muted")}>
-          {filename}
-        </span>
-      </div>
-    );
-  }
-
-  if (mediaType === "video") {
-    return (
-      <div className={cn(
-        "flex items-center gap-2 px-3 py-2 rounded-xl",
-        isOutbound ? "bg-white/10" : "bg-surface-low"
-      )}>
-        <Video size={16} className={isOutbound ? "text-white/80" : "text-secondary"} />
-        <span className={cn("font-label text-xs", isOutbound ? "text-white/80" : "text-on-surface-muted")}>
-          {filename}
-        </span>
-      </div>
-    );
-  }
-
-  // Document / sticker / default
-  return (
-    <div className={cn(
-      "flex items-center gap-2 px-3 py-2 rounded-xl border",
-      isOutbound ? "bg-white/10 border-white/20" : "bg-surface-low border-surface-mid"
-    )}>
-      <FileText size={16} className={isOutbound ? "text-white/80" : "text-secondary"} />
-      <div className="min-w-0">
-        <p className={cn("font-label text-xs font-semibold truncate max-w-[160px]", isOutbound ? "text-white" : "text-on-surface")}>
-          {filename}
-        </p>
-        <p className={cn("font-label text-[10px]", isOutbound ? "text-white/60" : "text-on-surface-muted")}>
-          {mediaType}
-        </p>
-      </div>
-      <Download size={13} className={isOutbound ? "text-white/60" : "text-on-surface-muted"} />
-    </div>
-  );
 }
 
 // ─── Single message bubble (memoized — only re-renders when this message changes) ─
@@ -167,6 +93,7 @@ const MessageBubble = memo(function MessageBubble({ msg, myUserId }: { msg: Mess
             : "bg-primary text-white rounded-tr-md"
           : "bg-white border border-[#eef1f5] text-[#0A1528] rounded-tl-md shadow-sm"
       )}>
+        {msg.card && <SentCardBanner card={msg.card} onDark={isOutbound && !isAi} />}
         {isAi && (
           <p className="mb-0.5 text-[10.5px] font-bold text-primary">
             ✦ Anril AI{aiSource && <span className="font-semibold text-[#64748b]"> · {aiSource}</span>}
@@ -177,15 +104,16 @@ const MessageBubble = memo(function MessageBubble({ msg, myUserId }: { msg: Mess
             <UserRound size={11} strokeWidth={2.5} /> {msg.sent_by_name}{isMine && <span className="font-semibold text-white/70"> (you)</span>}
           </p>
         )}
-        {msg.media_type === "audio" && !isOutbound ? (
+        {msg.media_type === "audio" ? (
           <VoiceNote
             leadId={msg.lead_id}
             messageId={msg.id}
-            heard={msg.content && !msg.content.startsWith("[") ? msg.content : ""}
-            playable={Boolean(msg.media_url?.startsWith("meta:"))}
-            onDark={false}
+            heard={!isOutbound && msg.content && !msg.content.startsWith("[") ? msg.content : ""}
+            playable={Boolean(msg.media_url?.startsWith("meta:") || msg.media_url?.startsWith("store:"))}
+            onDark={isOutbound && !isAi}
+            mimeType={msg.media_mime_type}
           />
-        ) : msg.media_type && <MediaBubble msg={msg} />}
+        ) : msg.media_type && <MediaBubble msg={msg} onDark={isOutbound && !isAi} />}
         {templateName ? (
           <>
             <p className={cn(
@@ -197,11 +125,12 @@ const MessageBubble = memo(function MessageBubble({ msg, myUserId }: { msg: Mess
             </p>
             <p className="whitespace-pre-wrap">{msg.template_text}</p>
           </>
-        ) : msg.content && !(msg.media_type && msg.content.startsWith("[")) && !(msg.media_type === "audio" && !isOutbound) && (
+        ) : msg.content && !(msg.media_type && msg.content.startsWith("[")) && msg.media_type !== "audio" && (
           <p className={cn("whitespace-pre-wrap", msg.media_type && "mt-1.5 text-xs opacity-80")}>
             {msg.content}
           </p>
         )}
+        {msg.card && <SentCardButtons card={msg.card} onDark={isOutbound && !isAi} />}
         <p className={cn(
           "mt-1 flex items-center gap-1 text-[10px] max-lg:text-[11px]",
           isOutbound && !isAi ? "text-white/70" : "text-[#64748b]"
@@ -593,6 +522,7 @@ export function ChatThread({
 
   useEffect(() => {
     let mounted = true;
+    let refetchTimer: ReturnType<typeof setTimeout> | null = null;
     setLoading(true);
 
     const fetchMsgs = async () => {
@@ -619,12 +549,21 @@ export function ChatThread({
           });
           // A scheduled template that just went out is now a real message, so its dashed bubble must go.
           if (payload.new.direction === "outbound") void refreshScheduled.current();
+          // A live row has no buttons / banner (kept beside it) and no file size yet: read the chat
+          // again shortly so they show without a reload.
+          if (payload.new.direction === "outbound" || payload.new.media_type) {
+            if (refetchTimer) clearTimeout(refetchTimer);
+            refetchTimer = setTimeout(() => {
+              api.leads.messages(lead.id).then((msgs) => { if (mounted) setMessages(msgs); }).catch(() => {});
+            }, 2500);
+          }
         }
       )
       .subscribe();
 
     return () => {
       mounted = false;
+      if (refetchTimer) clearTimeout(refetchTimer);
       supabase.removeChannel(channel);
     };
   }, [lead.id]);

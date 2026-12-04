@@ -41,6 +41,9 @@ _MEDIA_ACK_TEXT = (
     "இந்த சாட்டில் படங்கள்/கோப்புகளை படிக்க முடியாது — தயவுசெய்து உங்கள் பதிலை தட்டச்சு செய்யவும்."
 )
 _MEDIA_ACK_DEDUPE_HOURS = 6
+# What the business sends from the WhatsApp Business phone app (coexistence) that the chat shows.
+# media_placeholder (history media older than 14 days) has no file left to show and stays skipped.
+_ECHO_TYPES = ("text", "image", "video", "audio", "document", "sticker")
 # Phones per leads lookup when a coexistence contact sync arrives (keeps the URL short).
 _CONTACT_SYNC_CHUNK = 200
 
@@ -335,8 +338,8 @@ async def _transcribe_whatsapp_audio(media_id: str, tenant_id: str) -> tuple[str
     # WhatsApp keeps a customer's voice note only about a week: keep our own copy for Play (best effort).
     try:
         from app.db.supabase import get_supabase
-        from app.services import voice_note_store
-        voice_note_store.save(get_supabase(), tenant_id, media_id, audio_bytes, mime_type)
+        from app.services import media_store
+        await asyncio.to_thread(media_store.save, get_supabase(), tenant_id, media_id, audio_bytes, mime_type, "audio")
     except Exception as e:
         logger.warning(f"Voice note copy skipped for media {media_id}: {type(e).__name__}")
     transcript = await gemini_speech_to_text(
@@ -442,6 +445,11 @@ async def _process_inbound_message_background(
     from app.db.supabase import get_supabase
     db = get_supabase()
     try:
+        # Keep our own copy of a photo / video / document / sticker: WhatsApp deletes it after about a
+        # week (voice notes are kept by _transcribe_whatsapp_audio). Best effort.
+        kept = None
+        if msg_type in ("image", "video", "document", "sticker") and meta_media_id:
+            kept = await _keep_whatsapp_media(db, tenant_id, meta_media_id, msg_type, meta_message_id)
         if msg_type == "audio" and not body and meta_media_id:
             try:
                 body, media_mime_type = await _transcribe_whatsapp_audio(meta_media_id, tenant_id)
@@ -660,6 +668,19 @@ async def _process_inbound_message_background(
                 logger.error(f"Media ack failed for lead {lead_id}: {e}")
     except Exception as err:
         logger.error(f"Background inbound message processing failed for lead {lead_id}: {err}")
+
+
+async def _keep_whatsapp_media(db, tenant_id: str, media_id: str, media_type: str,
+                               message_id: str) -> tuple[bytes, str] | None:
+    """Save the file to chat-media and note its size on the message (the document card shows it)."""
+    from app.services import media_store
+    kept = await media_store.keep_from_meta(db, tenant_id, media_id, media_type)
+    if kept and message_id:
+        try:
+            db.table("messages").update({"media_size_bytes": len(kept[0])}).eq("meta_message_id", message_id)                 .eq("tenant_id", tenant_id).execute()
+        except Exception:
+            logger.warning("File size not noted for message %s", message_id)
+    return kept
 
 
 def _photo_handover(db, tenant_id: str, lead_id: str) -> None:
@@ -1009,13 +1030,18 @@ async def whatsapp_webhook(
                 for echo in value.get("message_echoes", []):
                     echo_type = echo.get("type")
                     echo_id = echo.get("id", "")
-                    if echo_type != "text":
+                    if echo_type not in _ECHO_TYPES:
                         logger.info(f"smb_message_echoes: skipping unsupported type={echo_type}")
                         continue
-                    body = (echo.get("text") or {}).get("body", "").strip()
+                    echo_media = (echo.get(echo_type) or {}) if echo_type != "text" else {}
+                    echo_media_id = str(echo_media.get("id") or "").strip()
+                    if echo_type == "text":
+                        body = (echo.get("text") or {}).get("body", "").strip()
+                    else:
+                        body = str(echo_media.get("caption") or "").strip() or f"[{echo_type}]"
                     wa_id = echo.get("to", "")
                     phone = f"+{wa_id}" if wa_id and not wa_id.startswith("+") else wa_id
-                    if not phone or not body or not echo_id:
+                    if not phone or not body or not echo_id or (echo_type != "text" and not echo_media_id):
                         continue
 
                     already = db.table("messages").select("id").eq("meta_message_id", echo_id).eq("tenant_id", tenant_id).limit(1).execute()
@@ -1028,7 +1054,7 @@ async def whatsapp_webhook(
                         continue
                     lead_id = lead.data[0]["id"]
 
-                    db.table("messages").insert({
+                    echo_row = {
                         "lead_id": lead_id,
                         "tenant_id": tenant_id,
                         "direction": "outbound",
@@ -1036,8 +1062,23 @@ async def whatsapp_webhook(
                         "content": body,
                         "is_ai_generated": False,
                         "meta_message_id": echo_id,
-                    }).execute()
-                    logger.info(f"smb_message_echoes: recorded phone-app message for lead {lead_id}")
+                    }
+                    if echo_media_id:
+                        echo_row.update({
+                            "media_url": f"meta:{echo_media_id}",
+                            "media_type": echo_type,
+                            "media_mime_type": str(echo_media.get("mime_type") or ""),
+                        })
+                        if echo_media.get("filename"):
+                            echo_row["media_filename"] = str(echo_media["filename"]).strip()[:255]
+                    db.table("messages").insert(echo_row).execute()
+                    if echo_media_id:
+                        if echo_type == "audio":
+                            from app.services import media_store
+                            background_tasks.add_task(media_store.keep_from_meta, db, tenant_id, echo_media_id, "audio")
+                        else:
+                            background_tasks.add_task(_keep_whatsapp_media, db, tenant_id, echo_media_id, echo_type, echo_id)
+                    logger.info(f"smb_message_echoes: recorded phone-app {echo_type} for lead {lead_id}")
 
             elif field == "messages":
                 meta_phone_number_id = value.get("metadata", {}).get("phone_number_id", "")
@@ -1100,6 +1141,7 @@ async def whatsapp_webhook(
                     phone = f"+{wa_id}" if wa_id and not wa_id.startswith("+") else wa_id
                     media_id = ""
                     media_mime_type = ""
+                    media_filename = ""
                     interactive_id = ""
                     form_response = ""
                     is_media_type = msg_type in ("audio", "image", "document", "video", "sticker")
@@ -1133,6 +1175,7 @@ async def whatsapp_webhook(
                         media_obj = msg.get(msg_type) or {}
                         media_id = (media_obj.get("id") or "").strip()
                         media_mime_type = media_obj.get("mime_type", "")
+                        media_filename = str(media_obj.get("filename") or "").strip()[:255]
                         body = (media_obj.get("caption") or "").strip()
                     elif msg_type == "sticker":
                         media_obj = msg.get("sticker") or {}
@@ -1412,6 +1455,8 @@ async def whatsapp_webhook(
                             insert_row["media_url"] = f"meta:{media_id}"
                             insert_row["media_type"] = msg_type
                             insert_row["media_mime_type"] = media_mime_type
+                            if media_filename:
+                                insert_row["media_filename"] = media_filename
                         if interactive_id:
                             insert_row["interactive_id"] = interactive_id
                         db.table("messages").insert(insert_row).execute()
