@@ -188,3 +188,43 @@ def test_lead_patch_other_tenant_lead_404(db):
     lead = db.add("leads", tenant_id=OTHER, business_line_id=None)
     assert _code(r.patch_lead_line, lead["id"], r.LeadLineIn(business_line_id=ln["id"]), CTX) == 404
     assert db.rows("leads")[0]["business_line_id"] is None
+
+
+def _client(db):
+    app = FastAPI()
+    app.include_router(r.router, prefix="/bl")
+    for dep in (r.require_settings_manage, r.require_settings_read, r.require_leads_manage):
+        app.dependency_overrides[dep] = lambda: CTX
+    return TestClient(app)
+
+
+def test_non_uuid_ids_are_422_not_a_postgres_500(db):
+    c = _client(db)
+    assert c.patch("/bl/not-a-uuid", json={"name": "X"}).status_code == 422
+    assert c.delete("/bl/not-a-uuid").status_code == 422
+    assert c.patch("/bl/leads/not-a-uuid", json={"business_line_id": None}).status_code == 422
+    lead = db.add("leads", tenant_id=T, business_line_id=None)
+    assert c.patch(f"/bl/leads/{lead['id']}", json={"business_line_id": "nope"}).status_code == 422
+
+
+def test_uuid_ids_still_work_over_http(db):
+    ln = _line(db, "Saree")
+    lead = db.add("leads", tenant_id=T, business_line_id=None)
+    c = _client(db)
+    assert c.patch(f"/bl/{ln['id']}", json={"blurb": "hi"}).json()["blurb"] == "hi"
+    assert c.patch(f"/bl/leads/{lead['id']}", json={"business_line_id": ln["id"]}).status_code == 200
+    assert db.rows("leads")[0]["business_line_id"] == ln["id"]
+
+
+def test_position_is_bounded():
+    for bad in (-1, 10001):
+        with pytest.raises(ValidationError):
+            r.LinePatch(position=bad)
+    assert r.LinePatch(position=0).position == 0 and r.LinePatch(position=10000).position == 10000
+
+
+def test_settings_enabled_is_required(db, settings):
+    with pytest.raises(ValidationError):
+        r.SettingsIn(welcome="only a welcome")
+    res = _client(db).put("/bl/settings", json={"welcome": "only a welcome"})
+    assert res.status_code == 422 and settings == {}

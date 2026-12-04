@@ -2,6 +2,7 @@
 View = settings.view, edit = settings.manage; putting a lead on a business = leads.manage (as lead_tags).
 A business is never hard-deleted: its private knowledge would turn Shared (FK ON DELETE SET NULL). DELETE archives."""
 from typing import Optional
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
@@ -39,18 +40,18 @@ class LinePatch(BaseModel):
     name: Optional[str] = Field(None, min_length=1, max_length=20)
     blurb: Optional[str] = Field(None, max_length=72)
     about: Optional[str] = Field(None, max_length=4000)
-    position: Optional[int] = None
+    position: Optional[int] = Field(None, ge=0, le=10000)
     active: Optional[bool] = None
     _trim_name = field_validator("name", mode="before")(_trim)
 
 
 class SettingsIn(BaseModel):
-    enabled: bool = False
+    enabled: bool   # required: a PUT with only a welcome must not silently turn the feature off
     welcome: str = Field(DEFAULT_WELCOME, max_length=300)
 
 
 class LeadLineIn(BaseModel):
-    business_line_id: Optional[str] = None
+    business_line_id: Optional[UUID] = None
 
 
 def _out(row: dict) -> dict:
@@ -123,20 +124,23 @@ def create_line(body: LineIn, ctx: dict = Depends(require_settings_manage)):
 
 
 @router.patch("/leads/{lead_id}")
-def patch_lead_line(lead_id: str, body: LeadLineIn, ctx: dict = Depends(require_leads_manage)):
+def patch_lead_line(lead_id: UUID, body: LeadLineIn, ctx: dict = Depends(require_leads_manage)):
     db, tid = get_supabase(), ctx["tenant_id"]
+    lead_id = str(lead_id)
+    line_id = str(body.business_line_id) if body.business_line_id else None
     if not (db.table("leads").select("id").eq("tenant_id", tid).eq("id", lead_id).limit(1).execute().data):
         raise HTTPException(status_code=404, detail="Lead not found")
     try:
-        bl.set_lead_line(db, tid, lead_id, body.business_line_id)
+        bl.set_lead_line(db, tid, lead_id, line_id)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    return {"lead_id": lead_id, "business_line_id": body.business_line_id}
+    return {"lead_id": lead_id, "business_line_id": line_id}
 
 
 @router.patch("/{line_id}")
-def patch_line(line_id: str, body: LinePatch, ctx: dict = Depends(require_settings_manage)):
+def patch_line(line_id: UUID, body: LinePatch, ctx: dict = Depends(require_settings_manage)):
     db, tid = get_supabase(), ctx["tenant_id"]
+    line_id = str(line_id)
     current = _find(db, tid, line_id)
     changes = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None}
     if not changes:
@@ -150,8 +154,9 @@ def patch_line(line_id: str, body: LinePatch, ctx: dict = Depends(require_settin
 
 
 @router.delete("/{line_id}")
-def delete_line(line_id: str, ctx: dict = Depends(require_settings_manage)):
+def delete_line(line_id: UUID, ctx: dict = Depends(require_settings_manage)):
     db, tid = get_supabase(), ctx["tenant_id"]
+    line_id = str(line_id)
     _find(db, tid, line_id)
     rows = _write(db.table("business_lines").update({"active": False}).eq("tenant_id", tid).eq("id", line_id))
     return _out(rows[0])
