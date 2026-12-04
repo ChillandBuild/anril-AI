@@ -4,6 +4,8 @@ import { Loader2, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, type TeachItem } from "@/lib/api";
 import { stripMarkdown } from "@/lib/utils";
+import { BusinessLineSelect, useBusinessLines } from "@/components/BusinessLineSelect";
+import { BusinessBadge, withBusinessLine } from "@/components/BusinessBadge";
 import { SOURCE_LABEL, filterItems, taughtLabel } from "./teachLogic";
 
 const FIELD =
@@ -18,6 +20,8 @@ function message(e: unknown) {
 function Editor({ item, onDone }: { item: TeachItem | null; onDone: (saved?: TeachItem) => void }) {
   const [prompt, setPrompt] = useState(item?.prompt ?? "");
   const [reply, setReply] = useState(item?.reply ?? "");
+  const { lines, shown } = useBusinessLines();
+  const [lineId, setLineId] = useState<string | null>(item?.business_line_id ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -28,8 +32,8 @@ function Editor({ item, onDone }: { item: TeachItem | null; onDone: (saved?: Tea
     setError(null);
     try {
       const saved = item
-        ? await api.aiTeach.saveItem(item.id, { prompt, reply })
-        : await api.aiTeach.addItem({ kind: "answer", prompt, reply });
+        ? await api.aiTeach.saveItem(item.id, withBusinessLine({ prompt, reply }, shown, lineId))
+        : await api.aiTeach.addItem(withBusinessLine({ kind: "answer" as const, prompt, reply }, shown, lineId));
       toast.success(item ? "Answer updated" : "Answer saved");
       onDone(saved);
     } catch (err) {
@@ -51,6 +55,15 @@ function Editor({ item, onDone }: { item: TeachItem | null; onDone: (saved?: Tea
         <textarea value={reply} onChange={(e) => setReply(e.target.value)} maxLength={1000} rows={3} className={`${FIELD} mt-1 resize-y font-normal`}
           placeholder="e.g. Yes, we deliver across India in 2 to 4 days." />
       </label>
+      {shown && (
+        <label className="block font-label text-xs font-bold text-ink">
+          Business
+          <BusinessLineSelect value={lineId} onChange={setLineId} lines={lines} enabled={shown} className="mt-1 w-full" />
+          <span className="mt-1 block font-normal text-ink-secondary">
+            There is one answer per question. Teaching the same question again replaces the earlier answer, whichever business it was for.
+          </span>
+        </label>
+      )}
       {error && <p role="alert" className="font-body text-xs text-danger">{error}</p>}
       <div className="flex gap-2">
         <button type="submit" disabled={busy || !prompt.trim() || !reply.trim()} className="btn-primary min-h-9 disabled:opacity-50">
@@ -67,6 +80,7 @@ export function AnswersCard({ items, canEdit, onChange }: { items: TeachItem[]; 
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
+  const biz = useBusinessLines();
   const shown = useMemo(() => filterItems(items, query), [items, query]);
 
   async function remove(id: string) {
@@ -122,6 +136,7 @@ export function AnswersCard({ items, canEdit, onChange }: { items: TeachItem[]; 
                 <p className="mt-1 whitespace-pre-wrap break-words font-body text-sm text-ink-secondary">{stripMarkdown(item.reply)}</p>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <span className="rounded-full bg-surface-low px-2 py-0.5 font-label text-xs text-ink-secondary">{SOURCE_LABEL[item.source]}</span>
+                  <BusinessBadge id={item.business_line_id} lines={biz.lines} shown={biz.shown} />
                   {taughtLabel(item.times_taught) && (
                     <span className="font-label text-xs text-ink-secondary">{taughtLabel(item.times_taught)}</span>
                   )}

@@ -167,6 +167,8 @@ export interface Lead {
   opted_out: boolean;
   converted_at?: string | null;
   assigned_to?: string | null;
+  /** Business this chat is about (null = none yet). Absent until migration 368 is live. */
+  business_line_id?: string | null;
   needs_human_intervention?: boolean;
   tg_username?: string | null;
   ig_user_id?: string | null;
@@ -257,6 +259,8 @@ export interface CatalogItem {
   cost_price_paise?: number | null;
   hsn_code?: string | null;
   low_stock_at?: number | null;
+  /** Business this item belongs to (null = Shared). Absent until migration 368 is live. */
+  business_line_id?: string | null;
   /** Batches & expiry switched on for this item. */
   tracks_batches?: boolean;
   /** Item page (migration 315): own advance (null = the shop's rule), what the AI may say. */
@@ -2692,6 +2696,8 @@ export interface TeachItem {
   reply: string;
   source: "manual" | "chat" | "couldnt_answer";
   times_taught: number;
+  /** Business this answer belongs to (null = Shared). Absent until migration 368 is live. */
+  business_line_id?: string | null;
   /** The chat message this was saved from (kind "liked" saved with the 👍 in Chats). */
   message_id?: string | null;
   created_at: string;
@@ -2718,12 +2724,15 @@ export interface TeachOffer {
   ends_on: string;
   source: "manual" | "reach";
   status: "live" | "upcoming" | "ended";
+  /** Business this offer belongs to (null = Shared). Absent until migration 368 is live. */
+  business_line_id?: string | null;
 }
 export interface TeachOfferInput {
   title: string;
   details?: string | null;
   starts_on?: string | null;
   ends_on: string | null;
+  business_line_id?: string | null;
 }
 
 export interface TemplateTranslateParts {
@@ -3815,6 +3824,7 @@ export const api = {
       cost_price_paise?: number | null;
       hsn_code?: string | null;
       low_stock_at?: number | null;
+      business_line_id?: string | null;
     }) =>
       apiFetch<CatalogItem>(`/api/v1/catalog/items`, {
         method: "POST",
@@ -3838,6 +3848,7 @@ export const api = {
           | "cost_price_paise"
           | "hsn_code"
           | "low_stock_at"
+          | "business_line_id"
         >
       >
     ) =>
@@ -4719,9 +4730,9 @@ export const api = {
   aiTeach: {
     items: (kind?: TeachKind) =>
       apiFetch<TeachItem[]>(`/api/v1/ai-teach/items${kind ? `?kind=${kind}` : ""}`),
-    addItem: (body: { kind: TeachKind; prompt: string; reply: string; source?: "couldnt_answer" }) =>
+    addItem: (body: { kind: TeachKind; prompt: string; reply: string; source?: "couldnt_answer"; business_line_id?: string | null }) =>
       apiFetch<TeachItem>("/api/v1/ai-teach/items", { method: "POST", body: JSON.stringify(body) }),
-    saveItem: (id: string, body: { prompt?: string; reply?: string }) =>
+    saveItem: (id: string, body: { prompt?: string; reply?: string; business_line_id?: string | null }) =>
       apiFetch<TeachItem>(`/api/v1/ai-teach/items/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) }),
     deleteItem: (id: string) =>
       apiFetch<{ deleted: boolean }>(`/api/v1/ai-teach/items/${encodeURIComponent(id)}`, { method: "DELETE" }),

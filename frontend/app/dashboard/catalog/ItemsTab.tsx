@@ -15,10 +15,13 @@ import { costsHidden } from "@/lib/billBrand";
 import { COSTS_HIDDEN_NOTE } from "@/lib/costPrivacy";
 import { useAuthRole } from "../contexts/AuthRoleContext";
 import { MobileRecordCard, MobileRecordHeader } from "@/components/MobileRecord";
+import { useBusinessLines } from "@/components/BusinessLineSelect";
+import { BusinessBadge } from "@/components/BusinessBadge";
 
 type Filter = "all" | "out" | "low" | "waiting" | "not_selling" | "draft";
 
 const NOT_SELLING_DAYS = 30;
+const BIZ_PILL = "shrink-0 truncate rounded-full bg-primary/10 px-1.5 text-[10px] font-bold text-primary max-w-[7rem]";
 
 function notSelling(item: CatalogItem): boolean {
   if (item.stock_quantity == null || item.stock_quantity <= 0 || (item.sold_30d ?? 0) > 0) return false;
@@ -92,6 +95,7 @@ export function StatCard({ icon, label, value, sub, tone, active, onClick }: {
 
 export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolbarSlot: HTMLElement | null }) {
   const router = useRouter();
+  const biz = useBusinessLines();
   const [items, setItems] = useState<CatalogItem[]>([]);
   const [groups, setGroups] = useState<CatalogVariantGroup[]>([]);
   const [query, setQuery] = useState("");
@@ -307,6 +311,7 @@ export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolb
                       <div className="min-w-0">
                         <p className="flex items-center gap-1.5 font-bold text-ink">
                           <span className="truncate">{item.name}</span>
+                          <BusinessBadge id={item.business_line_id} lines={biz.lines} shown={biz.shown} className={BIZ_PILL} />
                           <SyncDot item={item} />
                           {item.status === "draft" && <span className="rounded-full bg-surface-low px-1.5 text-[10px] font-bold uppercase text-ink-muted">Draft</span>}
                         </p>
@@ -360,6 +365,7 @@ export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolb
                       title={
                         <span className="flex items-center gap-1.5">
                           <span className="truncate">{item.name}</span>
+                          <BusinessBadge id={item.business_line_id} lines={biz.lines} shown={biz.shown} className={BIZ_PILL} />
                           <SyncDot item={item} />
                           {item.status === "draft" && <span className="rounded-full bg-surface-low px-1.5 text-[10px] font-bold uppercase text-ink-muted">Draft</span>}
                         </span>

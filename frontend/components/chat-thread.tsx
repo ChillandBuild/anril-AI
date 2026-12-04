@@ -32,6 +32,8 @@ import { MediaBubble } from "@/components/chats/MediaBubble";
 import { SentCardBanner, SentCardButtons } from "@/components/chats/SentCard";
 import { wantsBudgetLine } from "@/components/chats/wantsBudget";
 import { PhoneAvatar, SegmentChip } from "@/components/chats/PhoneAvatar";
+import { LeadBusinessChip } from "@/components/chats/LeadBusinessChip";
+import { useBusinessLines } from "@/components/BusinessLineSelect";
 
 function isSameDay(a: Date, b: Date): boolean {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
@@ -225,6 +227,7 @@ export function ChatThread({
   const refocusRef = useRef(false);
   const { role, permissions, callerId } = useAuthRole();
   const masterAiEnabled = useMasterAiEnabled();
+  const biz = useBusinessLines();
   const canReplyToConversations = role === "owner" || permissions.includes("conversations.reply");
   const canManageDeals = role === "owner" || permissions.includes("deals.manage");
   // Same rule as the server's DELETE /leads/{id} (owner or leads.manage).
@@ -707,6 +710,18 @@ export function ChatThread({
             </button>
           )}
           <SegmentChip segment={current.segment} className="md:hidden" />
+          <LeadBusinessChip
+            leadId={current.id}
+            value={current.business_line_id}
+            lines={biz.lines}
+            shown={biz.shown}
+            canEdit={canDeleteLead}
+            onChanged={(id) => {
+              const updated = { ...current, business_line_id: id };
+              setCurrent(updated);
+              onLeadUpdate?.(updated);
+            }}
+          />
           </div>
           <p className="mt-0.5 font-label text-[11.5px] text-[#64748b] flex items-center gap-1 min-w-0 overflow-hidden">
             {/* The phone is already the title when there's no name, so don't repeat it. */}

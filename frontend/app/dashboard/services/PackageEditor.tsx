@@ -1,9 +1,12 @@
 "use client";
 import { useState } from "react";
 import { ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
+import { setPackageLine } from "./packageLine";
 import { collectAllKeys, hasOversizedLevel, uniqueKey } from "./packageKeys";
 import { slugify } from "../settings/slugify";
 import { CheckTick } from "@/components/ui/controls";
+import { BusinessLineSelect, useBusinessLines } from "@/components/BusinessLineSelect";
+import { BusinessBadge } from "@/components/BusinessBadge";
 
 export interface IntakeAddon {
   key: string;
@@ -23,6 +26,8 @@ export interface IntakePackage {
   button_label?: string;
   options?: IntakePackage[];
   addons?: IntakeAddon[];
+  /** Top-level packages only: the business this package belongs to. Absent = Shared. */
+  business_line_id?: string | null;
 }
 
 interface PackageEditorProps {
@@ -91,6 +96,7 @@ function PackageNode({
   onChange: (next: IntakePackage) => void; onRemove: () => void; canManage: boolean;
 }) {
   const [expanded, setExpanded] = useState(true);
+  const biz = useBusinessLines();
   const isLeaf = !node.options || node.options.length === 0;
   const hasAddons = !!node.addons && node.addons.length > 0;
 
@@ -99,6 +105,8 @@ function PackageNode({
     others.delete(node.key);
     onChange({ ...node, name, key: uniqueKey(slugify(name) || "package", others) });
   }
+
+  const setLine = (id: string | null) => onChange(setPackageLine(node, id));
 
   function addSubPackage() {
     const key = uniqueKey("package", allKeys);
@@ -178,6 +186,17 @@ function PackageNode({
         disabled={!canManage}
         className="w-full px-3 py-1.5 rounded-lg border border-border text-sm font-body text-ink bg-white"
       />
+
+      {depth === 0 && biz.shown && (
+        <label className="flex items-center gap-2 text-xs font-body text-ink-muted">
+          Business
+          {canManage ? (
+            <BusinessLineSelect value={node.business_line_id ?? null} onChange={setLine} lines={biz.lines} enabled={biz.shown} />
+          ) : (
+            <BusinessBadge id={node.business_line_id} lines={biz.lines} shown />
+          )}
+        </label>
+      )}
 
       {isLeaf && (
         <input
