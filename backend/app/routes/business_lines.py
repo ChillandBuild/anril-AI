@@ -1,5 +1,6 @@
 """Businesses on one number: the Settings page API and the lead's business picker.
-View = settings.view, edit = settings.manage; putting a lead on a business = leads.manage (as lead_tags).
+Read = any signed-in team member (the chat chip and badges need the names; About and the welcome
+line only go to settings.view), edit = settings.manage, edit = settings.manage; putting a lead on a business = leads.manage (as lead_tags).
 A business is never hard-deleted: its private knowledge would turn Shared (FK ON DELETE SET NULL). DELETE archives."""
 from typing import Optional
 from uuid import UUID
@@ -9,11 +10,10 @@ from pydantic import BaseModel, Field, field_validator
 
 from app import config_dynamic
 from app.db.supabase import get_supabase
-from app.dependencies.tenant import require_permission
+from app.dependencies.tenant import _has_permission, get_tenant_and_role, require_permission
 from app.services import business_lines as bl
 
 router = APIRouter()
-require_settings_read = require_permission("settings.view")
 require_settings_manage = require_permission("settings.manage")
 require_leads_manage = require_permission("leads.manage")
 
@@ -90,11 +90,14 @@ def _write(query):
 
 
 @router.get("/")
-def get_business_lines(ctx: dict = Depends(require_settings_read)):
+def get_business_lines(ctx: dict = Depends(get_tenant_and_role)):
     tid = ctx["tenant_id"]
     enabled = (config_dynamic.get_setting("business_lines_enabled", tenant_id=tid) or "").strip().lower() == "true"
+    lines = [_out(x) for x in _all_lines(get_supabase(), tid)]
+    if not _has_permission(ctx, "settings.view"):
+        return {"enabled": enabled, "welcome": "", "lines": [{**x, "about": ""} for x in lines]}
     welcome = config_dynamic.get_setting("business_lines_welcome", tenant_id=tid) or DEFAULT_WELCOME
-    return {"enabled": enabled, "welcome": welcome, "lines": [_out(x) for x in _all_lines(get_supabase(), tid)]}
+    return {"enabled": enabled, "welcome": welcome, "lines": lines}
 
 
 @router.put("/settings")

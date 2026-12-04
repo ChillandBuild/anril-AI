@@ -102,7 +102,7 @@ def test_list_returns_defaults_and_all_lines(db, settings):
     _line(db, "A", position=1)
     _line(db, "Gone", position=3, active=False)
     _line(db, "Other tenant", tenant=OTHER)
-    out = r.get_business_lines(CTX)
+    out = r.get_business_lines({**CTX, "role": "owner"})
     assert out["enabled"] is False and out["welcome"] == "Welcome! What are you here for?"
     assert [x["name"] for x in out["lines"]] == ["A", "B", "Gone"]
     assert set(out["lines"][0]) == {"id", "name", "blurb", "about", "position", "active"}
@@ -193,7 +193,7 @@ def test_lead_patch_other_tenant_lead_404(db):
 def _client(db):
     app = FastAPI()
     app.include_router(r.router, prefix="/bl")
-    for dep in (r.require_settings_manage, r.require_settings_read, r.require_leads_manage):
+    for dep in (r.require_settings_manage, r.get_tenant_and_role, r.require_leads_manage):
         app.dependency_overrides[dep] = lambda: CTX
     return TestClient(app)
 
@@ -228,3 +228,28 @@ def test_settings_enabled_is_required(db, settings):
         r.SettingsIn(welcome="only a welcome")
     res = _client(db).put("/bl/settings", json={"welcome": "only a welcome"})
     assert res.status_code == 422 and settings == {}
+
+
+def test_any_team_member_can_read_names_for_the_chat_chip(db, settings):
+    """A telecaller without settings.view still sees which business a lead is on (chat chip, badges)."""
+    _line(db, "Consultation", about="Chart reading Rs 501", blurb="Talk to an astrologer")
+    settings[(T, "business_lines_enabled")] = "true"
+    settings[(T, "business_lines_welcome")] = "Welcome to Astro Tamil!"
+    out = r.get_business_lines({"tenant_id": T, "role": "agent", "permissions": ["conversations.view"]})
+    assert out["enabled"] is True
+    [line] = out["lines"]
+    assert line["name"] == "Consultation" and line["blurb"] == "Talk to an astrologer"
+    assert line["about"] == "" and out["welcome"] == ""   # settings-only text stays with settings readers
+
+
+def test_settings_reader_gets_about_and_welcome(db, settings):
+    _line(db, "Consultation", about="Chart reading Rs 501")
+    settings[(T, "business_lines_welcome")] = "Welcome to Astro Tamil!"
+    out = r.get_business_lines({"tenant_id": T, "role": "agent", "permissions": ["settings.view"]})
+    assert out["lines"][0]["about"] == "Chart reading Rs 501" and out["welcome"] == "Welcome to Astro Tamil!"
+
+
+def test_get_route_needs_only_a_signed_in_team_member():
+    from app.dependencies.tenant import get_tenant_and_role
+    [route] = [x for x in r.router.routes if x.path == "/" and "GET" in x.methods]
+    assert [d.call for d in route.dependant.dependencies] == [get_tenant_and_role]
