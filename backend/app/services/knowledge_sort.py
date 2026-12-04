@@ -1031,24 +1031,33 @@ def _active_line(db, tenant_id: str, line_id: str) -> dict | None:
     return rows[0] if rows else None
 
 
-def _merge_about(tenant_id: str, line_id: str, about: str, new_lines: list[str]) -> str:
-    """The business's About plus the new rule lines (one per line, skipping lines already there,
-    case-insensitive). Over 4,000 chars the OLDEST lines go from the top; one warning is logged."""
-    lines = [line for line in lines_of(about) if line.strip()]
-    present = {normalize(line).lower() for line in lines}
+def _merge_about(tenant_id: str, line_id: str, about: str, new_lines: list[str]) -> tuple[str, list[str]]:
+    """(the About with the genuinely new rule lines appended, the lines actually added).
+    Lines already there (case-insensitive) are skipped; with nothing to add the owner's text is
+    returned untouched. Only when the result passes 4,000 chars are the OLDEST lines dropped from the
+    top (that is the one time the text is reformatted) and one warning logged."""
+    present = {normalize(line).lower() for line in lines_of(about)}
+    added: list[str] = []
     for line in new_lines:
         key = normalize(line).lower()
         if key and key not in present:
             present.add(key)
-            lines.append(normalize(line))
-    merged = "\n".join(lines)
+            added.append(normalize(line))
+    if not added:
+        return about, []
+    merged = (about if not about.strip() or about.endswith("\n") else about + "\n") + "\n".join(added)
+    if not about.strip():
+        merged = "\n".join(added)
     if len(merged) > ABOUT_MAX:
+        lines = [line for line in lines_of(merged) if line.strip()]
         while len(lines) > 1 and len("\n".join(lines)) > ABOUT_MAX:
             lines.pop(0)
         merged = "\n".join(lines)[-ABOUT_MAX:]   # a single line longer than the cap keeps its tail
+        kept = {normalize(line) for line in lines_of(merged)}
+        added = [line for line in added if line in kept]
         logger.warning(f"knowledge_sort: tenant {tenant_id} business line {line_id}: About passed "
                        f"{ABOUT_MAX} characters, the oldest lines were dropped to keep the newest rules.")
-    return merged
+    return merged, added
 
 
 def apply_review(db, tenant_id: str, document_id: str, choices: ApplyChoices, *, user_id: str | None, is_owner: bool) -> dict:
@@ -1076,16 +1085,18 @@ def apply_review(db, tenant_id: str, document_id: str, choices: ApplyChoices, *,
     new_about = None
     if line_id:
         changed = False   # the shared Description is not touched by this file
-        about = line.get("about") or "" if line else ""
-        new_about = _merge_about(tenant_id, line_id, about, new_lines) if line else None
-        if line and new_about != about and not is_owner:
+        about = (line.get("about") or "") if line else ""
+        new_about, added = _merge_about(tenant_id, line_id, about, new_lines) if line else (None, [])
+        about_changed = bool(line) and normalize_text(new_about) != normalize_text(about)
+        if about_changed and not is_owner:
             raise OwnerRequiredError(
                 "Only an account owner can apply changes to a business's About text. Ask an owner to review this file."
             )
         if not line:
             logger.warning(f"knowledge_sort: tenant {tenant_id} document {document_id}: its business line "
                            f"{line_id} is archived or gone, so its rules were not written anywhere.")
-        scope_lines = {normalize(x) for x in lines_of(new_about if new_about is not None else "")}
+        new_lines = added   # this file claims only the lines it actually put in the About
+        scope_lines = {normalize(x) for x in lines_of(new_about or "")}
     else:
         changed = normalize_text(final) != normalize_text(base_text)
         if changed and not is_owner:
@@ -1102,7 +1113,7 @@ def apply_review(db, tenant_id: str, document_id: str, choices: ApplyChoices, *,
     reason = "resort" if review.get("origin") == "resort" else "upload"
     if changed:
         versions.save_description(db, tenant_id, final, reason, user_id)
-    elif line and new_about != (line.get("about") or ""):
+    elif line_id and about_changed:
         db.table("business_lines").update({"about": new_about}).eq("id", str(line_id)).eq("tenant_id", tenant_id).execute()
 
     facts = review.get("proposed_facts") or ""

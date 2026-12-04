@@ -102,6 +102,35 @@ def test_lines_already_in_about_are_not_added_twice(env):
     review = _review(env, doc, proposed=BASE + "\n" + RULE)
     _apply(env, doc, review)
     assert _about(env) == "We sell books.\n- never promise security."
+    # The owner typed that line; this file did not add it, so deleting the file must not remove it.
+    assert env.db.rows("knowledge_documents")[0]["rule_lines"] == []
+
+
+@pytest.mark.parametrize("about", ["We sell books.\n\nShips in 3 days.", "We sell books.\n", "We sell books.\n\n\nShips in 3 days.\n\n"])
+def test_no_new_rules_leaves_the_about_byte_for_byte_and_needs_no_owner(env, about):
+    env.set_description(BASE)
+    _add_line(env.db, about=about)
+    doc = add_doc(env.db, business_line_id=LINE_A)
+    review = _review(env, doc, proposed=BASE)     # the file adds no rules at all
+
+    _apply(env, doc, review, is_owner=False)       # a non-owner is not refused
+
+    assert _about(env) == about
+
+
+def test_merge_about_with_nothing_to_add_returns_the_text_unchanged():
+    about = "We sell books.\n\nShips in 3 days.\n"
+    assert ks._merge_about(T, LINE_A, about, [])[0] == about
+    assert ks._merge_about(T, LINE_A, about, [])[1] == []
+
+
+def test_new_rules_are_appended_without_reformatting_the_owners_text(env):
+    env.set_description(BASE)
+    _add_line(env.db, about="We sell books.\n\nShips in 3 days.\n")
+    doc = add_doc(env.db, business_line_id=LINE_A)
+    _apply(env, doc, _review(env, doc, proposed=BASE + "\n" + RULE))
+    assert _about(env) == "We sell books.\n\nShips in 3 days.\n" + RULE
+    assert env.db.rows("knowledge_documents")[0]["rule_lines"] == [RULE]
 
 
 def test_archived_line_rules_not_shared(env, caplog):
@@ -117,6 +146,7 @@ def test_archived_line_rules_not_shared(env, caplog):
     assert _about(env) == "We sell books."
     assert env.db.rows("knowledge_reviews")[0]["status"] == "applied"
     assert env.db.rows("knowledge_documents")[0]["status"] == "indexed"
+    assert env.db.rows("knowledge_documents")[0]["rule_lines"] == []   # written nowhere, so claimed nowhere
     assert any(LINE_A in r.getMessage() for r in caplog.records if r.levelno == logging.WARNING)
 
 
