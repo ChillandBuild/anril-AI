@@ -63,7 +63,7 @@ def filter_packages(packages: list[dict], scope: LineScope) -> list[dict]:
 
 def _is_word_char(ch: str) -> bool:
     """Letters, combining marks (Tamil vowel signs are Mn/Mc, which \\w misses) and digits."""
-    return unicodedata.category(ch)[0] in "LMN"
+    return ch == "_" or unicodedata.category(ch)[0] in "LMN"
 
 
 def _name_in_text(name: str, text: str) -> bool:
@@ -89,7 +89,7 @@ def match_by_text(lines: list[dict], text: str) -> Optional[dict]:
         return hits[0] if hits else None
     norm = {id(h): " ".join(h["name"].lower().split()) for h in hits}
     for h in hits:
-        if all(norm[id(o)] in norm[id(h)] for o in hits if o is not h):
+        if all(norm[id(o)] != norm[id(h)] and norm[id(o)] in norm[id(h)] for o in hits if o is not h):
             return h
     return None
 

@@ -152,3 +152,14 @@ def test_match_by_text_any_whitespace_between_words():
     assert bl.match_by_text(lines, "astro  books?")["id"] == "b"
     assert bl.match_by_text(lines, "astro\nbooks")["id"] == "b"
     assert bl.match_by_text(lines, "astro\t books")["id"] == "b"
+
+
+def test_match_by_text_equal_names_stay_ambiguous():
+    lines = [{"id": "a", "name": "Astro"}, {"id": "b", "name": "astro"}]
+    assert bl.match_by_text(lines, "astro") is None
+
+
+def test_match_by_text_underscore_is_a_word_character():
+    lines = [{"id": "a", "name": "Astro"}, {"id": "c", "name": "Consultation"}]
+    assert bl.match_by_text(lines, "astro_books") is None
+    assert bl.match_by_text(lines, "astro books")["id"] == "a"
