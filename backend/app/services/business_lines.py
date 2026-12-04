@@ -61,6 +61,29 @@ def filter_packages(packages: list[dict], scope: LineScope) -> list[dict]:
     return [p for p in packages if allows(scope, p.get("business_line_id"))]
 
 
+def scoped_config(config: dict, scope: Optional[LineScope]) -> dict:
+    """The intake config with its top-level packages cut down to this lead's business (and Shared).
+    Anything else (scope off or None, no packages configured) returns the very same dict."""
+    if scope is None or not scope.active or not config.get("packages"):
+        return config
+    return {**config, "packages": filter_packages(config["packages"], scope)}
+
+
+def prompt_block(db, tenant_id: str, scope: Optional[LineScope]) -> str:
+    """The reply-prompt text that pins the AI to one business. "" when the feature is off."""
+    if scope is None or not scope.active:
+        return ""
+    if scope.line:
+        name = (scope.line.get("name") or "").strip()
+        about = (scope.line.get("about") or "").strip()
+        return (f"\n\nYOU ARE ANSWERING FOR: {name}\n{about}\n"
+                f"Only talk about {name}. If the customer asks about another of our businesses, "
+                "tell them we also offer it and that you can help with it.")
+    names = ", ".join(ln["name"] for ln in active_lines(db, tenant_id))
+    return (f"\n\nTHIS NUMBER SERVES: {names}. The customer has not picked one yet: answer only from "
+            "the shared details above and ask which one they need.")
+
+
 def _is_word_char(ch: str) -> bool:
     """Letters, combining marks (Tamil vowel signs are Mn/Mc, which \\w misses) and digits."""
     return ch == "_" or unicodedata.category(ch)[0] in "LMN"

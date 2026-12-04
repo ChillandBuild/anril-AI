@@ -11,7 +11,7 @@ import logging
 from datetime import datetime, timezone
 
 from app.config_dynamic import get_setting
-from app.services import ai_reply, deal_actions, deal_engine, intake
+from app.services import ai_reply, business_lines, deal_actions, deal_engine, intake
 from app.services.entitlements import compute_period_key
 from app.services.knowledge_service import get_knowledge_context
 
@@ -157,11 +157,12 @@ def _knowledge(context_text: str, retrieval: bool) -> dict:
 
 
 def _build_prompt(db, tenant_id: str, lead_id: str, lead: dict, message: str, channel: str,
-                  campaign_name: str | None, context_text: str) -> dict:
+                  campaign_name: str | None, context_text: str, line_scope=None) -> dict:
     try:
         prompt, mode, intake_active = ai_reply.build_reply_system_prompt(
             db, lead_id, tenant_id, lead, message, channel,
             campaign_name=campaign_name, context_text=context_text, persist=False,
+            line_scope=line_scope,
         )
     except Exception:
         logger.exception("What-Anril-saw prompt build failed for lead %s", lead_id)
@@ -178,9 +179,12 @@ async def build_what_aira_saw(db, tenant_id: str, lead_id: str, *, retrieval: bo
     channel = (inbound or {}).get("channel") or DEFAULT_CHANNEL
     campaign_tag_id, campaign_name = ai_reply._resolve_campaign(db, lead_id)
 
+    # Same business scope the reply gets, so this view shows what the lead really receives.
+    line_scope = business_lines.scope_for_lead(db, tenant_id, lead_id)
     context_text = ""
     if retrieval:
-        context_text = await get_knowledge_context(tenant_id, query=message, campaign_tag_id=campaign_tag_id)
+        context_text = await get_knowledge_context(
+            tenant_id, query=message, campaign_tag_id=campaign_tag_id, line_scope=line_scope)
 
     gates = build_gates(db, tenant_id, lead, channel)
     return {
@@ -198,5 +202,5 @@ async def build_what_aira_saw(db, tenant_id: str, lead_id: str, *, retrieval: bo
         "gates": gates,
         "would_reply": not any(g["active"] and g["blocks_reply"] for g in gates),
         "knowledge": _knowledge(context_text, retrieval),
-        **_build_prompt(db, tenant_id, lead_id, lead, message, channel, campaign_name, context_text),
+        **_build_prompt(db, tenant_id, lead_id, lead, message, channel, campaign_name, context_text, line_scope),
     }

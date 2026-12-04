@@ -193,7 +193,7 @@ def _known_prices(db, tenant_id: str, lead_id: str) -> frozenset:
 
 def build_context(
     db, tenant_id: str, lead_id: str, phone: str | None, *,
-    channel: str = "whatsapp", catalog: dict | None = None, max_images: int = 0,
+    channel: str = "whatsapp", catalog: dict | None = None, max_images: int = 0, line_scope=None,
 ) -> deal_actions.DealContext:
     """Always returns a context: every reply runs through the same guards. Package selling
     (DEAL STATE + package tools) is on only for WhatsApp tenants with active packages."""
@@ -202,6 +202,9 @@ def build_context(
     except Exception:
         logger.exception("Intake config read failed for tenant %s -- replying without package tools", tenant_id)
         config = {}
+    # Businesses on one number: the selling menus and tools only offer this lead's business (and Shared).
+    from app.services import business_lines
+    config = business_lines.scoped_config(config, line_scope)
     return deal_actions.DealContext(
         config=config, db=db, lead_id=lead_id, tenant_id=tenant_id, phone=phone or "",
         catalog=dict(catalog or {}), max_images=max_images,

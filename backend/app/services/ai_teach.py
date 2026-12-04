@@ -84,7 +84,7 @@ def _run(fn):
 
 # ---------------------------------------------------------------- the prompt block
 
-_cache: dict[tuple[str, str], tuple[float, str]] = {}
+_cache: dict[tuple, tuple[float, str]] = {}
 
 
 def clear_cache(tenant_id: str | None = None) -> None:
@@ -148,16 +148,24 @@ def save_media_rule(db, tenant_id: str, rule: str) -> str:
     return text
 
 
-def _taught_text(db, tenant_id: str, today: date) -> str:
+def _taught_text(db, tenant_id: str, today: date, line_scope=None) -> str:
+    # Businesses on one number: only when the scope is active do the reads carry business_line_id
+    # (a database without migration 368 never sees the column), and rows of another business drop out.
+    scoped = bool(line_scope is not None and line_scope.active)
+    if scoped:
+        from app.services import business_lines as _bl
+        _keep = lambda rows: [r for r in rows if _bl.allows(line_scope, r.get("business_line_id"))]  # noqa: E731
+    else:
+        _keep = lambda rows: rows  # noqa: E731
     parts: list[str] = []
     media = read_media_rule(db, tenant_id)
     if media:
         parts.append(f"\n\nWHEN A CUSTOMER SENDS A PHOTO OR VOICE NOTE: {media}")
 
-    offers = _live_offers(_rows(
-        db.table("ai_offers").select("title,details,starts_on,ends_on")
+    offers = _live_offers(_keep(_rows(
+        db.table("ai_offers").select("title,details,starts_on,ends_on,business_line_id" if scoped else "title,details,starts_on,ends_on")
         .eq("tenant_id", tenant_id).is_("deleted_at", "null").gte("ends_on", today.isoformat())
-        .order("ends_on").limit(50).execute()), today)
+        .order("ends_on").limit(50).execute())), today)
     if offers:
         lines = []
         for o in offers:
@@ -176,9 +184,9 @@ def _taught_text(db, tenant_id: str, today: date) -> str:
          "their prices, offers or facts; those come only from the catalogue, knowledge and offers above):",
          "- Customer: {p}\n  Reply: {r}"),
     ):
-        items = _rows(
-            db.table("ai_teach_items").select("prompt,reply,updated_at")
-            .eq("tenant_id", tenant_id).eq("kind", kind).order("updated_at", desc=True).limit(cap_items).execute())
+        items = _keep(_rows(
+            db.table("ai_teach_items").select("prompt,reply,updated_at,business_line_id" if scoped else "prompt,reply,updated_at")
+            .eq("tenant_id", tenant_id).eq("kind", kind).order("updated_at", desc=True).limit(cap_items).execute()))
         lines, used = [], 0
         for it in items:
             line = template.format(p=_squash(it.get("prompt")), r=_squash(it.get("reply")))
@@ -191,19 +199,22 @@ def _taught_text(db, tenant_id: str, today: date) -> str:
     return "".join(parts)
 
 
-def prompt_block(db, tenant_id: str, now: datetime | None = None) -> str:
+def prompt_block(db, tenant_id: str, now: datetime | None = None, line_scope=None) -> str:
     """TODAY line (always) + offers on now + taught answers + words. Cached per tenant for 60 s.
-    Any read problem logs one warning per cache window and adds only the TODAY line."""
+    Any read problem logs one warning per cache window and adds only the TODAY line.
+    line_scope (services/business_lines.LineScope): when active, only Shared rows and the lead's
+    business show, and the cache is kept per business so one business's offers never leak to another."""
     now = now or datetime.now(IST)
     today = today_ist(now)
     head = today_line(now)
-    key = (tenant_id, today.isoformat())
+    active = bool(line_scope is not None and line_scope.active)
+    key = (tenant_id, today.isoformat(), line_scope.line_id if active else "*", active)
     hit = _cache.get(key)
     mono = time.monotonic()
     if hit and mono - hit[0] < _CACHE_SECONDS:
         return head + hit[1]
     try:
-        extra = _taught_text(db, tenant_id, today)
+        extra = _taught_text(db, tenant_id, today, line_scope)
     except Exception as exc:
         logger.warning("Teach & offers prompt block skipped for tenant %s: %s", tenant_id, exc)
         extra = ""

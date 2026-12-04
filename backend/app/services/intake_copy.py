@@ -220,9 +220,11 @@ def _brain_prompt(db, lead_id: str, tenant_id: str, lead_data: dict, message: st
     recommendations have no business interrupting a payment flow.
     """
     from app.services.ai_reply import build_reply_system_prompt
+    from app.services import business_lines
     prompt, _mode, _intake_active = build_reply_system_prompt(
         db, lead_id, tenant_id, lead_data, message,
         include_intake_context=False,
+        line_scope=business_lines.scope_for_lead(db, tenant_id, lead_id),
     )
     return prompt
 
@@ -270,7 +272,9 @@ async def gather_context(db, lead_id: str, tenant_id: str, message: str) -> tupl
     knowledge = ""
     try:
         from app.services.knowledge_service import get_knowledge_context
-        knowledge = await get_knowledge_context(tenant_id, query=message) or ""
+        from app.services import business_lines
+        knowledge = await get_knowledge_context(
+            tenant_id, query=message, line_scope=business_lines.scope_for_lead(db, tenant_id, lead_id)) or ""
     except Exception:
         logger.warning("Intake copy knowledge fetch failed for tenant %s", tenant_id)
     return thread, knowledge
