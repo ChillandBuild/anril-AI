@@ -80,7 +80,7 @@ export const PRICING_FAQ: readonly FaqEntry[] = [
   },
   {
     q: "Is there a setup fee?",
-    a: "Only on monthly plans. Yearly plans have no setup fee.",
+    a: "Only on monthly plans. Quarterly and yearly plans have no setup fee.",
   },
   {
     q: "Can I change or cancel my plan?",

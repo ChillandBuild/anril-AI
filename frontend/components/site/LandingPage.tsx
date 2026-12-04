@@ -7,7 +7,7 @@ import { findPost, postPath } from "./blog-posts";
 import { ALL_LANDINGS, READ_MORE, findLanding, type Landing } from "./landing-content";
 import { PageIntro } from "./PageIntro";
 import { Frame, Kicker } from "./primitives";
-import { JsonLd, breadcrumbSchema, faqSchema } from "./schema";
+import { JsonLd, breadcrumbSchema, faqSchema, productSchema } from "./schema";
 import s from "./Landing.module.css";
 
 /** One product page: the answer under the H1, question headings, FAQs, related pages and the demo form. */
@@ -19,6 +19,7 @@ export function LandingPage({ page, parent }: { page: Landing; parent?: readonly
     <Frame>
       <JsonLd data={breadcrumbSchema(trail)} />
       <JsonLd data={faqSchema(page.faqs)} />
+      {parent?.[1] === "/product" && page.slug !== "social-media-ads" && <JsonLd data={productSchema(page)} />}
       <PageIntro title={page.h1} lede={page.opening}>
         <div className={s.cta}>
           <a className={ui.btn} href={DEMO_HREF}>

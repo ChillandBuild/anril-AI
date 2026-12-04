@@ -385,7 +385,7 @@ const ALL_POSTS: readonly Post[] = [
   },
   {
     slug: "instagram-auto-dm-reply-automatically",
-    seoTitle: "Instagram Auto DM: Reply to Every Message",
+    seoTitle: "Instagram Auto Reply: Auto DM Every Message (2026)",
     title: "Instagram auto DM: how to reply to every Instagram message automatically",
     description:
       "Instagram auto DM replies answer customer messages in seconds, even at night. Learn what automation can do, what to avoid, and how to hand over to a person.",

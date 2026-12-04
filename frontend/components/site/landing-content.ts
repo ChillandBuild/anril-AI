@@ -30,7 +30,7 @@ export const PRODUCT_PAGES: readonly Landing[] = [
     path: "/whatsapp-chatbot",
     kicker: "Engage",
     label: "WhatsApp AI agent",
-    title: "WhatsApp AI Agent in Tanglish for Business | Anril AI",
+    title: "WhatsApp AI Chatbot for Business (Tamil & English) | Anril AI",
     description:
       "Anril's WhatsApp AI agent replies to every enquiry in seconds, day and night, in Tanglish or any language, and scores leads Hot, Warm or Cold. From ₹999.",
     h1: "WhatsApp AI agent that replies to every enquiry",
@@ -85,7 +85,7 @@ export const PRODUCT_PAGES: readonly Landing[] = [
     path: "/bulk-whatsapp-sender",
     kicker: "Reach",
     label: "Bulk WhatsApp sender",
-    title: "Bulk WhatsApp Sender (Official API) | Anril AI",
+    title: "Bulk WhatsApp Sender & Marketing (Official API) | Anril AI",
     description:
       "Send WhatsApp offers and updates to your whole customer list with approved templates, scheduling and delivery reports. Official WhatsApp API. From ₹999/month.",
     h1: "Bulk WhatsApp marketing, the safe and official way",
@@ -186,7 +186,7 @@ export const PRODUCT_PAGES: readonly Landing[] = [
     path: "/telecaller-software",
     kicker: "CallIQ",
     label: "Telecaller software",
-    title: "Telecaller Software with Tamil Call Analysis | Anril CallIQ",
+    title: "AI Telecalling Software with Call Recording | Anril CallIQ",
     description:
       "Record every sales call, understand Tamil conversations and measure each telecaller's performance. Unlimited calls and recording.",
     h1: "Telecaller software that understands Tamil calls",
