@@ -7,6 +7,7 @@ from app.config_dynamic import get_setting
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import get_tenant_id, require_permission
 from app.services import knowledge_sort as ks
+from app.services import knowledge_sort_gate as sort_gate
 from app.services import knowledge_versions as kv
 from app.services.business_profile import get_handover_line
 from app.services.knowledge_kit import readiness
@@ -112,8 +113,12 @@ async def list_documents(tenant_id: str = Depends(get_tenant_id)):
     chunk_rows = db.table("knowledge_chunks").select("document_id").eq("tenant_id", tenant_id).execute()
     chunked_ids = {r["document_id"] for r in (chunk_rows.data or [])}
     has_jina_key = bool(get_setting("jina_api_key", tenant_id=tenant_id))
+    # Files the sort gate has stopped ("Sort again" would be refused). Asked only when a file has failed.
+    any_failed = any(doc.get("sort_state") == "failed" for doc in docs)
+    blocked_ids = sort_gate.blocked_document_ids(db, tenant_id) if any_failed else set()
 
     for doc in docs:
+        doc["sort_blocked"] = doc["id"] in blocked_ids
         doc["has_pending_review"] = doc["id"] in pending_ids
         has_chunks = doc["id"] in chunked_ids
         doc["searchable"] = doc.get("status") == "indexed" and has_chunks

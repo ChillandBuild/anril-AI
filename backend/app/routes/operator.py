@@ -2498,6 +2498,7 @@ _INCIDENT_SEVERITY: dict[str, str] = {
 _INCIDENT_TITLE: dict[str, str] = {
     "sms_pe_tm_proof": "SMS PE-TM proof uploaded",
     "sms_credit_request": "SMS credit requested",
+    "knowledge_sort_blocked": "Knowledge file can't be sorted",
 }
 
 _SEVERITY_RANK: dict[str, int] = {"critical": 0, "warning": 1, "info": 2}

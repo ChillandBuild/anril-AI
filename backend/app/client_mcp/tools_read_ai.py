@@ -31,7 +31,7 @@ MAX_PAGE = 50
 MAX_DOC_TEXT = 30_000
 _DOC_FIELDS = (
     "id", "name", "file_type", "size_bytes", "status", "error_message", "created_at", "sorted_at",
-    "sort_state", "has_pending_review", "searchable", "search_issue",
+    "sort_state", "sort_blocked", "has_pending_review", "searchable", "search_issue",
 )
 _ITEM_FIELDS = (
     "id", "name", "item_type", "description", "status", "attributes", "variant_group_id", "price_paise",

@@ -397,3 +397,41 @@ async def test_sorting_works_before_the_migration_is_applied(env, monkeypatch):
     fake_model(monkeypatch, labels=lambda sid, text: ("FACT", []))
     await _sort(doc)
     assert _state(env.db, doc) == ("review_pending", "review", None)
+
+
+# ─── What the client's file list says ───────────────────────────────────────────
+
+@pytest.fixture
+def listing(sorting, monkeypatch):
+    from app.routes import knowledge as routes
+
+    monkeypatch.setattr(routes, "get_supabase", lambda: sorting.db)
+    monkeypatch.setattr(routes, "get_setting", lambda key, fallback=None, tenant_id=None: None)
+    return routes
+
+
+@pytest.mark.asyncio
+async def test_documents_list_marks_a_blocked_file(sorting, listing, monkeypatch):
+    _cut_off(monkeypatch)
+    blocked = add_doc(sorting.db, name=NAME, source_text=SRC)
+    await _sort(blocked)
+    await _sort(blocked)
+    once = add_doc(sorting.db, name="once.txt", source_text="Fails once.")
+    await _sort(once)
+    live = add_doc(sorting.db, name="live.txt", status="indexed")
+    rows = {r["id"]: r for r in (await listing.list_documents(tenant_id=T))["data"]}
+    assert rows[blocked["id"]]["sort_blocked"] is True
+    assert rows[blocked["id"]]["error_message"] == g.BLOCKED_MESSAGE
+    assert rows[once["id"]]["sort_blocked"] is False
+    assert rows[live["id"]]["sort_blocked"] is False
+
+
+@pytest.mark.asyncio
+async def test_documents_list_skips_the_gate_when_nothing_failed(sorting, listing, monkeypatch):
+    def never(*a, **k):
+        raise AssertionError("the gate was asked although no file has failed")
+
+    monkeypatch.setattr(g, "blocked_document_ids", never)
+    add_doc(sorting.db, name="live.txt", status="indexed")
+    rows = (await listing.list_documents(tenant_id=T))["data"]
+    assert [r["sort_blocked"] for r in rows] == [False]

@@ -52,6 +52,8 @@ interface KnowledgeDoc {
   /** null = uploaded before auto-sort; Anril still reads the whole file. */
   sorted_at?: string | null;
   sort_state?: "sorting" | "review" | "failed" | null;
+  /** The sort failed the same way twice: "Sort again" is paused and Anril's team has been alerted. */
+  sort_blocked?: boolean;
   has_pending_review?: boolean;
   /** False when Anril can't run a vector search over this file -- it falls back
    *  to reading the whole file on every reply instead. */
@@ -725,6 +727,17 @@ export default function KnowledgePage() {
       );
     }
     if (status === "unsorted" || status === "sort_failed" || status === "failed") {
+      if (doc.sort_blocked) {
+        // Trying again cannot help, and the red line under the file already says why.
+        return (
+          <span
+            title="Anril's team is looking at this file"
+            className="inline-flex items-center px-2 py-1 mr-1 rounded-lg bg-surface-low text-on-surface-muted text-[11px] font-medium border border-surface-mid whitespace-nowrap"
+          >
+            Team notified
+          </span>
+        );
+      }
       const label = status === "unsorted" ? "Sort this file" : "Sort again";
       return (
         <button
