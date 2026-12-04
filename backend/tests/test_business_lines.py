@@ -130,3 +130,25 @@ def test_set_lead_line_rejects_other_tenant(enabled):
 
 def test_limits():
     assert (bl.MAX_LINES, bl.MAX_ASKS) == (10, 2)
+
+
+def test_match_by_text_tamil_marks_are_word_characters():
+    lines = [{"id": "k", "name": "கட"}, {"id": "x", "name": "Other"}]
+    assert bl.match_by_text(lines, "கடை வேண்டும்") is None
+    assert bl.match_by_text(lines, "கட வேண்டும்")["id"] == "k"
+
+
+def test_match_by_text_longest_nested_name_wins():
+    lines = [{"id": "a", "name": "Astro"}, {"id": "b", "name": "Astro books"}]
+    assert bl.match_by_text(lines, "astro books price")["id"] == "b"
+    assert bl.match_by_text(lines, "astro price")["id"] == "a"
+    # unrelated hits stay ambiguous even when a nested pair is also present
+    lines.append({"id": "c", "name": "Consultation"})
+    assert bl.match_by_text(lines, "astro books or consultation") is None
+
+
+def test_match_by_text_any_whitespace_between_words():
+    lines = [{"id": "b", "name": "Astro books"}, {"id": "c", "name": "Consultation"}]
+    assert bl.match_by_text(lines, "astro  books?")["id"] == "b"
+    assert bl.match_by_text(lines, "astro\nbooks")["id"] == "b"
+    assert bl.match_by_text(lines, "astro\t books")["id"] == "b"

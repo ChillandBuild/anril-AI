@@ -7,6 +7,7 @@ A row (knowledge, package, teach item...) with business_line_id None is Shared: 
 sees it. A lead who has not picked a business yet sees Shared rows only.
 """
 import re
+import unicodedata
 from typing import NamedTuple, Optional
 
 from app import config_dynamic
@@ -60,13 +61,37 @@ def filter_packages(packages: list[dict], scope: LineScope) -> list[dict]:
     return [p for p in packages if allows(scope, p.get("business_line_id"))]
 
 
+def _is_word_char(ch: str) -> bool:
+    """Letters, combining marks (Tamil vowel signs are Mn/Mc, which \\w misses) and digits."""
+    return unicodedata.category(ch)[0] in "LMN"
+
+
+def _name_in_text(name: str, text: str) -> bool:
+    """True when `name` appears in `text` as whole words: case-insensitive, any run of
+    whitespace between its words, and not glued to a letter, mark or digit on either side."""
+    pattern = r"\s+".join(re.escape(word) for word in name.split())
+    for m in re.finditer(pattern, text, re.I):
+        before = text[m.start() - 1] if m.start() > 0 else ""
+        after = text[m.end()] if m.end() < len(text) else ""
+        if not (before and _is_word_char(before)) and not (after and _is_word_char(after)):
+            return True
+    return False
+
+
 def match_by_text(lines: list[dict], text: str) -> Optional[dict]:
     """The one business whose name appears in `text` as whole words, case-insensitive.
-    None when no name appears or when more than one does (ambiguous)."""
+    None when no name appears or when the hits are ambiguous. Nested names are not ambiguous:
+    "Astro" and "Astro books" both hit "astro books price" and the longer one wins, but only
+    when its name contains every other hit's name."""
     hits = [ln for ln in lines
-            if (ln.get("name") or "").strip()
-            and re.search(rf"(?<!\w){re.escape(ln['name'].strip())}(?!\w)", text or "", re.I)]
-    return hits[0] if len(hits) == 1 else None
+            if (ln.get("name") or "").strip() and _name_in_text(ln["name"].strip(), text or "")]
+    if len(hits) <= 1:
+        return hits[0] if hits else None
+    norm = {id(h): " ".join(h["name"].lower().split()) for h in hits}
+    for h in hits:
+        if all(norm[id(o)] in norm[id(h)] for o in hits if o is not h):
+            return h
+    return None
 
 
 def set_lead_line(db, tenant_id: str, lead_id: str, line_id: Optional[str]) -> None:
