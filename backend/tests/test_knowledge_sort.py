@@ -547,3 +547,40 @@ async def test_split_survives_a_half_whose_sections_is_not_a_list(monkeypatch):
 def test_label_batches_hold_six_thousand_chars():
     batches = list(ks._batches(_sections(13, chars=980), ks._LABEL_BATCH_CHARS, size=lambda s: len(s.text)))
     assert [len(b) for b in batches] == [6, 6, 1]
+
+
+# ─── Naming the cause of an unreadable answer (the sort gate counts failures by kind) ───
+
+@pytest.mark.parametrize("raw, cut", [
+    ('{"sections": [{"id": "s1", "label": "FACT", "facts": ["Price is 29', True),
+    ('```json\n{"sections": [{"id": "s1"', True),
+    ('{"sections": []}', False),
+    ("Sorry, I can't help with that.", False),
+    ("", False),
+    (None, False),
+])
+def test_looks_cut_off(raw, cut):
+    assert ks._looks_cut_off(raw) is cut
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer, cut", [('{"sections": [{"id": "s1", "facts": ["Price', True), ("No.", False)])
+async def test_unreadable_answer_says_whether_it_was_cut_off(monkeypatch, answer, cut):
+    from app.services import ai_reply
+
+    async def model(messages, **kw):
+        return answer
+
+    monkeypatch.setattr(ai_reply, "_llm_chat", model)
+    with pytest.raises(ks.UnreadableResultError) as e:
+        await ks._llm_json("sys", "user", tenant_id=T, max_tokens=100)
+    assert e.value.cut_off is cut
+    assert str(e.value) == ks.UnreadableResultError.message
+
+
+def test_fail_kind():
+    assert ks._fail_kind(ks.UnreadableResultError(cut_off=True)) == "answer_cut_off"
+    assert ks._fail_kind(ks.UnreadableResultError()) == "answer_unreadable"
+    assert ks._fail_kind(ks.SortError(ks.NO_MODEL_MESSAGE)) is None
+    assert ks._fail_kind(ks.NotFoundError()) is None
+    assert ks._fail_kind(ValueError("x")) == "internal:ValueError"

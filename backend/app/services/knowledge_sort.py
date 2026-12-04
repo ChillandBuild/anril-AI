@@ -64,8 +64,23 @@ class SortError(KnowledgeError):
 
 
 class UnreadableResultError(SortError):
-    """Neither model answer was a readable JSON object."""
+    """Neither model answer was a readable JSON object. cut_off: the last answer stopped
+    mid-object, i.e. it ran out of answer room rather than being nonsense."""
     message = "Anril couldn't read the sorting result. Try Re-sort."
+
+    def __init__(self, message: str | None = None, *, cut_off: bool = False):
+        super().__init__(message)
+        self.cut_off = cut_off
+
+
+def _fail_kind(exc: BaseException) -> str | None:
+    """The sort gate's name for a failure (knowledge_sort_gate.py counts repeats by it).
+    None: not counted, because the message is one the client can act on themselves."""
+    if isinstance(exc, UnreadableResultError):
+        return "answer_cut_off" if exc.cut_off else "answer_unreadable"
+    if isinstance(exc, KnowledgeError):
+        return None
+    return f"internal:{type(exc).__name__}"
 
 
 class NotFoundError(KnowledgeError):
@@ -98,9 +113,18 @@ class ProfileTooLongError(KnowledgeError):
 
 # ─── Model calls ──────────────────────────────────────────────────────────────
 
+def _unfenced(raw: str | None) -> str:
+    return re.sub(r"^```(?:json)?\s*|\s*```$", "", (raw or "").strip(), flags=re.IGNORECASE)
+
+
+def _looks_cut_off(raw: str | None) -> bool:
+    """An object was started and never closed: the answer hit its token cap."""
+    text = _unfenced(raw)
+    return "{" in text and not text.endswith("}")
+
+
 def _parse_json(raw: str | None) -> dict:
-    text = (raw or "").strip()
-    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.IGNORECASE)
+    text = _unfenced(raw)
     start, end = text.find("{"), text.rfind("}")
     if start == -1 or end <= start:
         raise ValueError("no JSON object in model output")
@@ -117,6 +141,7 @@ async def _llm_json(system: str, user: str, *, tenant_id: str, max_tokens: int) 
     from app.services.ai_reply import _llm_chat
 
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    raw = None
     for attempt in range(2):
         try:
             raw = await _llm_chat(
@@ -129,12 +154,15 @@ async def _llm_json(system: str, user: str, *, tenant_id: str, max_tokens: int) 
         try:
             return _parse_json(raw)
         except (ValueError, json.JSONDecodeError) as e:
-            logger.warning(f"knowledge_sort: unparseable model output (attempt {attempt + 1}) for tenant {tenant_id}: {e}")
+            logger.warning(
+                f"knowledge_sort: unparseable model output (attempt {attempt + 1}, {len(raw or '')} chars, "
+                f"cap {max_tokens} tokens) for tenant {tenant_id}: {e}"
+            )
             messages = messages + [
                 {"role": "assistant", "content": raw or ""},
                 {"role": "user", "content": "That was not valid JSON. Reply again with only the JSON object."},
             ]
-    raise UnreadableResultError()
+    raise UnreadableResultError(cut_off=_looks_cut_off(raw))
 
 
 _LABEL_SYSTEM = """You sort a business's uploaded document for its WhatsApp sales assistant.
