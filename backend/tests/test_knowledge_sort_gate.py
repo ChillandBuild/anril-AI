@@ -435,3 +435,19 @@ async def test_documents_list_skips_the_gate_when_nothing_failed(sorting, listin
     add_doc(sorting.db, name="live.txt", status="indexed")
     rows = (await listing.list_documents(tenant_id=T))["data"]
     assert [r["sort_blocked"] for r in rows] == [False]
+
+
+# ─── The alert is for the operator, not the client ──────────────────────────────
+
+@pytest.mark.asyncio
+async def test_the_client_incident_feed_never_shows_the_operator_alert(monkeypatch):
+    """GET /api/v1/incidents feeds the client's Numbers page. The gate's alert names an exception
+    class and talks about deploys: operator words."""
+    from app.routes import incidents as feed
+
+    db = FakeSupabase()
+    monkeypatch.setattr(feed, "get_supabase", lambda: db)
+    g.alert_operator(db, T, KEY, document_name=NAME, kind="internal:KeyError", count=2)
+    db.add("incidents", tenant_id=T, type="quality_red", detail={"message": "Quality dropped"})
+    rows = (await feed.list_incidents(limit=50, offset=0, ctx={"tenant_id": T}))["data"]
+    assert [r["type"] for r in rows] == ["quality_red"]

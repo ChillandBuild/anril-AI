@@ -635,3 +635,27 @@ async def test_a_full_batch_echoed_in_full_fits_the_answer_cap(monkeypatch):
     batches = list(ks._batches(sections, ks._LABEL_BATCH_CHARS, size=lambda s: len(s.text)))
     await ks.label_sections(T, sections)
     assert calls == [len(b) for b in batches]  # one call per batch: nothing was cut off, nothing was split
+
+
+# ─── Review fixes: the kind of a failure must be steady, and must not blame us for the client's AI account ───
+
+@pytest.mark.parametrize("raw, cut", [
+    ('{"sections": [{"id": "s1", "facts": []}', True),          # stops right after an inner object closes
+    ('{"sections": [{"id": "s1", "note": "ends with a brace }', True),  # the brace is inside a string
+    ('{"note": "say \\"hi\\" {ok}"}', False),
+    ('{"sections": []}\nHope that helps!', False),
+])
+def test_looks_cut_off_goes_by_whether_the_object_was_closed(raw, cut):
+    assert ks._looks_cut_off(raw) is cut
+
+
+@pytest.mark.parametrize("status, kind", [
+    (401, None), (402, None), (403, None), (404, None), (429, None),  # the client's own key, credits, model or rate limit
+    (500, "internal:HTTPStatusError"), (503, "internal:HTTPStatusError"),
+])
+def test_fail_kind_does_not_count_the_clients_own_ai_account_problems(status, kind):
+    import httpx
+
+    request = httpx.Request("POST", "https://ai.invalid/v1")
+    exc = httpx.HTTPStatusError("refused", request=request, response=httpx.Response(status, request=request))
+    assert ks._fail_kind(exc) == kind

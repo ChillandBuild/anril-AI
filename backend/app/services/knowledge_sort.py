@@ -15,6 +15,8 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+import httpx
+
 from app.db.supabase import get_supabase
 from app.services import knowledge_sort_gate as gate
 from app.services import knowledge_versions as versions
@@ -74,12 +76,20 @@ class UnreadableResultError(SortError):
         self.cut_off = cut_off
 
 
+# The AI provider refusing the client's own key: wrong or switched off (401/403), out of credits
+# (402), model not offered to it (404), rate limited (429). Theirs to fix, so the gate must not
+# lock the file or page the operator. A 5xx is the provider's outage and does count.
+_CLIENT_AI_ACCOUNT_STATUSES = frozenset({401, 402, 403, 404, 429})
+
+
 def _fail_kind(exc: BaseException) -> str | None:
     """The sort gate's name for a failure (knowledge_sort_gate.py counts repeats by it).
     None: not counted, because the message is one the client can act on themselves."""
     if isinstance(exc, UnreadableResultError):
         return "answer_cut_off" if exc.cut_off else "answer_unreadable"
     if isinstance(exc, KnowledgeError):
+        return None
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in _CLIENT_AI_ACCOUNT_STATUSES:
         return None
     return f"internal:{type(exc).__name__}"
 
@@ -119,9 +129,27 @@ def _unfenced(raw: str | None) -> str:
 
 
 def _looks_cut_off(raw: str | None) -> bool:
-    """An object was started and never closed: the answer hit its token cap."""
+    """An object was started and never closed: the answer hit its token cap. Decided by walking
+    the braces (ignoring those inside strings), not by the last character: an answer cut right
+    after an inner "}" must still count, or the failure kind would flip from try to try and the
+    sort gate would never see the same failure twice."""
     text = _unfenced(raw)
-    return "{" in text and not text.endswith("}")
+    depth, in_string, escaped, opened = 0, False, False, False
+    for ch in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = opened  # quotes only matter once an object has started
+        elif ch == "{":
+            depth, opened = depth + 1, True
+        elif ch == "}" and depth:
+            depth -= 1
+    return opened and (depth > 0 or in_string)
 
 
 def _parse_json(raw: str | None) -> dict:
