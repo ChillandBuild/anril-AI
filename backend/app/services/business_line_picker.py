@@ -28,7 +28,7 @@ def picker_menu(lines: list[dict]) -> dict | None:
 
 async def send_picker(db, tenant_id: str, lead_id: str, phone: str, phone_number_id: str | None) -> bool:
     """Sends the picker and logs it in the chat. False when there is nothing to send or the send failed."""
-    from app.services.deal_turn import send_menu
+    from app.services.deal_turn import menu_record, send_menu
 
     lines = business_lines.active_lines(db, tenant_id)
     menu = picker_menu(lines)
@@ -38,12 +38,12 @@ async def send_picker(db, tenant_id: str, lead_id: str, phone: str, phone_number
     mid, tappable = await send_menu(phone, body, menu, tenant_id=tenant_id, phone_number_id=phone_number_id or None)
     if not mid:
         return False
-    labels = "  ".join(f"[{o}]" for o in menu["options"])
+    business_lines.mark_asked(db, tenant_id, lead_id)
     try:
         db.table("messages").insert({
             "lead_id": lead_id, "tenant_id": tenant_id, "direction": "outbound",
-            "channel": "whatsapp", "content": f"{body}\n\n{labels}", "is_ai_generated": True,
-            "meta_message_id": mid, "reply_source": "business_picker",
+            "channel": "whatsapp", "content": menu_record(body, menu, tappable=tappable), "is_ai_generated": True,
+            "meta_message_id": mid, "reply_source": business_lines.PICKER_SOURCE,
         }).execute()
     except Exception:
         logger.exception("business picker sent but logging it failed for lead %s -- audit gap only", lead_id)

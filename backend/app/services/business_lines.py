@@ -105,6 +105,19 @@ def set_lead_line(db, tenant_id: str, lead_id: str, line_id: Optional[str]) -> N
 
 
 PICK_PREFIX = "svc:"   # the id on each picker button / list row: "svc:<business line id>"
+PICKER_SOURCE = "business_picker"   # messages.reply_source of a sent picker
+
+# A message made only of these (or of no words at all, e.g. an emoji) is a hello, not a question.
+_HELLO_WORDS = frozenset({
+    "hi", "hii", "hiii", "hello", "helo", "hlo", "hey", "hai", "haai", "vanakkam", "வணக்கம்",
+    "namaskaram", "namaste", "good", "morning", "evening", "afternoon", "sir", "madam", "anna",
+    "bro", "akka", "ji",
+})
+
+
+def feature_on(tenant_id: str) -> bool:
+    """The setting alone (cached, no table read): the cheap first check on every inbound message."""
+    return _enabled(tenant_id)
 
 
 class Route(NamedTuple):
@@ -116,10 +129,15 @@ class Route(NamedTuple):
 _NONE = Route("none", None, None)
 
 
+def _only_hello(text: str) -> bool:
+    tokens = set(re.findall(r"[\w\u0B80-\u0BFF]+", (text or "").lower()))
+    return tokens <= _HELLO_WORDS
+
+
 def _campaign_line(db, tenant_id: str, lead_id: str, lines: list[dict]) -> Optional[dict]:
-    """The business of the campaign the lead most recently came from, if that campaign has one."""
-    rows = (db.table("lead_tag_interest").select("tag_id").eq("lead_id", lead_id)
-            .order("created_at", desc=True).limit(1).execute().data or [])
+    """The business of the campaign the lead most recently engaged with, if that campaign has one."""
+    rows = (db.table("lead_tag_interest").select("tag_id").eq("tenant_id", tenant_id).eq("lead_id", lead_id)
+            .order("last_seen", desc=True).limit(1).execute().data or [])
     if not rows or not rows[0].get("tag_id"):
         return None
     tag = (db.table("broadcast_tags").select("business_line_id")
@@ -128,26 +146,46 @@ def _campaign_line(db, tenant_id: str, lead_id: str, lines: list[dict]) -> Optio
     return next((ln for ln in lines if wanted and ln.get("id") == wanted), None)
 
 
+def _last_outbound(db, tenant_id: str, lead_id: str) -> dict:
+    rows = (db.table("messages").select("reply_source,created_at")
+            .eq("tenant_id", tenant_id).eq("lead_id", lead_id).eq("direction", "outbound")
+            .order("created_at", desc=True).limit(1).execute().data or [])
+    return rows[0] if rows else {}
+
+
 def _earlier_question(db, tenant_id: str, lead_id: str) -> Optional[str]:
-    """The lead's latest typed message that is not a tap and not a bare hello: what they asked
-    before the picker interrupted them. None when they only said hi."""
-    from app.services.intake import classify_non_answer
-    rows = (db.table("messages").select("content,interactive_id")
-            .eq("tenant_id", tenant_id).eq("lead_id", lead_id).eq("direction", "inbound")
-            .order("created_at", desc=True).limit(10).execute().data or [])
-    for row in rows:
-        if row.get("interactive_id"):
+    """What the lead asked just before the picker interrupted them: their latest typed message sent
+    before the latest picker (not a tap, not a photo, not a bare hello). None when they only said hi."""
+    picker = (db.table("messages").select("created_at")
+              .eq("tenant_id", tenant_id).eq("lead_id", lead_id).eq("reply_source", PICKER_SOURCE)
+              .order("created_at", desc=True).limit(1).execute().data or [])
+    q = (db.table("messages").select("content,interactive_id,media_type")
+         .eq("tenant_id", tenant_id).eq("lead_id", lead_id).eq("direction", "inbound"))
+    if picker and picker[0].get("created_at"):
+        q = q.lt("created_at", picker[0]["created_at"])
+    for row in q.order("created_at", desc=True).limit(10).execute().data or []:
+        if row.get("interactive_id") or row.get("media_type"):
             continue
         text = (row.get("content") or "").strip()
         if text:
-            return None if classify_non_answer(text) == "greeting" else text
+            return None if _only_hello(text) else text
     return None
+
+
+def mark_asked(db, tenant_id: str, lead_id: str) -> None:
+    """Counts one sent picker against MAX_ASKS (called only after a successful send)."""
+    lead = (db.table("leads").select("business_line_asks").eq("tenant_id", tenant_id).eq("id", lead_id)
+            .limit(1).execute().data or [None])[0] or {}
+    db.table("leads").update({"business_line_asks": int(lead.get("business_line_asks") or 0) + 1}) \
+        .eq("tenant_id", tenant_id).eq("id", lead_id).execute()
 
 
 def route_inbound(db, tenant_id: str, lead_id: str, text: str, interactive_id: Optional[str]) -> Route:
     """What the inbound message means for the lead's business, in this order:
-    a picker tap saves the pick; a lead who already has a business, came from a campaign of one,
-    or named one in words goes straight to the AI; otherwise the picker, at most MAX_ASKS times."""
+    a picker tap on an active business saves the pick; a lead who already has a business, came from
+    a campaign of one, or named one in words goes straight to the AI; otherwise the picker, at most
+    MAX_ASKS times and never twice in a row (a quick "Hi" then a question gets one picker, and the
+    question goes to the AI on Shared knowledge while the picker is still on screen)."""
     lines = active_lines(db, tenant_id) if _enabled(tenant_id) else []
     if len(lines) < 2:
         return _NONE
@@ -165,8 +203,8 @@ def route_inbound(db, tenant_id: str, lead_id: str, text: str, interactive_id: O
     if line:
         set_lead_line(db, tenant_id, lead_id, line["id"])
         return _NONE
-    asks = int(lead.get("business_line_asks") or 0)
-    if asks < MAX_ASKS:
-        db.table("leads").update({"business_line_asks": asks + 1}).eq("tenant_id", tenant_id).eq("id", lead_id).execute()
-        return Route("send_picker", None, None)
-    return _NONE
+    if int(lead.get("business_line_asks") or 0) >= MAX_ASKS:
+        return _NONE
+    if _last_outbound(db, tenant_id, lead_id).get("reply_source") == PICKER_SOURCE:
+        return _NONE
+    return Route("send_picker", None, None)

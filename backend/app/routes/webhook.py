@@ -407,25 +407,25 @@ async def _handle_business_line_message(db, tenant_id: str, lead_id: str, phone:
     answer `text` (the lead's earlier question, else the business's name); ("pass", None) = untouched.
     Only typed text and taps: a voice note or photo is never swallowed by the picker. Never raises."""
     try:
-        if msg_type not in ("text", "button", "interactive"):
-            return "pass", None
         from app.services import business_lines
-        is_tap = (interactive_id or "").startswith(business_lines.PICK_PREFIX)
-        if not is_tap:
-            # The picker is an automatic reply: same rules as the AI (Auto-Reply off, staff took over).
-            from app.services.automation_guards import ai_replies_allowed_for_lead
-            if not ai_replies_allowed_for_lead(db, tenant_id, "whatsapp", lead_id):
-                return "pass", None
-            rows = (db.table("leads").select("ai_enabled").eq("id", lead_id).eq("tenant_id", tenant_id)
-                    .limit(1).execute().data or [])
-            if rows and rows[0].get("ai_enabled") is False:
-                return "pass", None
-        route = business_lines.route_inbound(db, tenant_id, lead_id, body, interactive_id or None)
-        if route.action == "send_picker":
-            from app.services.business_line_picker import send_picker
-            return ("stop", None) if await send_picker(db, tenant_id, lead_id, phone, phone_number_id) else ("pass", None)
+        if not business_lines.feature_on(tenant_id):
+            return "pass", None
+        is_tap = msg_type in ("button", "interactive") and (interactive_id or "").startswith(business_lines.PICK_PREFIX)
+        # Only typed text and our own picker taps. Every other tap (Accept quote, PO Confirm, a menu
+        # choice, the shop buttons) and every form, photo or voice note goes on to its own handler.
+        if msg_type != "text" and not is_tap:
+            return "pass", None
+        route = business_lines.route_inbound(db, tenant_id, lead_id, body, interactive_id if is_tap else None)
         if route.action == "picked":
             return "reply", route.replay_text or route.line["name"]
+        if route.action == "send_picker":
+            # The picker is an automatic reply: same rules as the shop welcome (Auto-Reply off,
+            # staff took over the chat, and the business's own suppliers get nothing automatic).
+            from app.services.shop_chat import _automatic_allowed
+            if not _automatic_allowed(db, tenant_id, lead_id, phone):
+                return "pass", None
+            from app.services.business_line_picker import send_picker
+            return ("stop", None) if await send_picker(db, tenant_id, lead_id, phone, phone_number_id) else ("pass", None)
     except Exception as e:
         logger.error(f"business line handling failed tenant={tenant_id}: {type(e).__name__}: {e}")
     return "pass", None
