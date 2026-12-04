@@ -160,3 +160,47 @@ def test_stop_pressed_while_adding_stands(env, monkeypatch):
     assert res.status_code == 409 and "stopped while adding" in res.json()["detail"]
     new = [c for c in _rows(env, camp["id"]) if c["phone"] == "916383269437"][0]
     assert new["status"] == "cancelled" and env.db.tables[CAMPAIGNS][0]["status"] == "stopped"
+
+
+# ── results: batches and the "Added" filter ───────────────────────────────────
+
+def _two_batches(env):
+    camp = _campaign(status="done", total_count=3)
+    cid = camp["id"]
+    env.db.tables[CAMPAIGNS] = [camp]
+    env.db.tables[BATCHES] = [
+        {"id": "b-first", "campaign_id": cid, "tenant_id": camp["tenant_id"], "source_kind": "first",
+         "source_name": None, "added_count": 2, "created_at": "2026-12-02T10:00:00+00:00"},
+        {"id": "b-csv", "campaign_id": cid, "tenant_id": camp["tenant_id"], "source_kind": "csv",
+         "source_name": "chennai-dec.csv", "added_count": 1, "created_at": "2026-12-04T10:00:00+00:00"},
+    ]
+    env.db.tables[CALLS] = [_call(cid, "919840671232", "done", "interested", batch_id="b-first"),
+                            _call(cid, "919360855863", "done", "no_answer", batch_id="b-first"),
+                            _call(cid, "916383269437", "done", "interested", batch_id="b-csv", cost_inr=1.2)]
+    return cid
+
+
+def test_get_returns_batches_oldest_first(env):
+    cid = _two_batches(env)
+    env.db.tables[BATCHES].reverse()   # stored newest first: the route must still sort
+    body = env.client.get(f"/vc/{cid}").json()
+    first, csv = body["batches"]
+    assert (first["id"], first["source_kind"], first["counts"]["interested"], first["counts"]["no_answer"]) == (
+        "b-first", "first", 1, 1)
+    assert (csv["source_name"], csv["added_count"], csv["counts"]["interested"], csv["cost_inr"]) == (
+        "chennai-dec.csv", 1, 1, 1.2)
+
+
+def test_get_filters_calls_by_batch(env):
+    cid = _two_batches(env)
+    body = env.client.get(f"/vc/{cid}?batch=b-csv").json()
+    assert body["total_calls"] == 1 and body["calls"][0]["batch_id"] == "b-csv"
+    assert env.client.get(f"/vc/{cid}?batch=someone-elses").status_code == 400
+
+
+def test_batches_survive_rpc_failure(env):
+    cid = _two_batches(env)
+    env.db.fail_rpc = {"voice_campaign_batch_counts"}
+    res = env.client.get(f"/vc/{cid}")
+    assert res.status_code == 200
+    assert [b["counts"]["interested"] for b in res.json()["batches"]] == [0, 0]

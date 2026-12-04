@@ -739,7 +739,7 @@ def create_campaign(body: CampaignIn, ctx: dict = Depends(require_manage)):
 _SUMMARY_COLUMNS = ("id,name,status,stop_reason,total_count,audio_seconds,caller_id,created_at,started_at,finished_at,"
                     "on_interested,interested_assign,scheduled_for,recording_id,key_actions,mode,ai_settings")
 _CALL_COLUMNS = ("id,name,phone,status,result,ended_at,connect_status,live_status,digits,contact_values,"
-                 "call_kind,ai_reason,ai_note,ai_handover")
+                 "call_kind,ai_reason,ai_note,ai_handover,batch_id")
 _COUNT_KEYS = (QUEUED, DIALING, INTERESTED, NOT_INTERESTED, NO_ANSWER, CANCELLED, "talked_live", "connect_missed")
 
 
@@ -928,18 +928,51 @@ def interested_count(ctx: dict = Depends(require_any_permission("bulk_calls.view
     return {"waiting": interested_pool.waiting_count(get_supabase(), ctx["tenant_id"])}
 
 
+_BATCH_COUNT_KEYS = (INTERESTED, NOT_INTERESTED, NO_ANSWER, QUEUED, DIALING, CANCELLED)
+
+
+def _batches(db, tenant_id: str, campaign_id: str) -> list[dict]:
+    """The lists of people in one campaign, oldest first, each with its own counts and rupees. Example:
+    "New year offer" -> [2 Dec first list: 10 interested, 4 Dec chennai-dec.csv: 40 interested, Rs 360].
+    A failed count read shows zeros: the results page must still load."""
+    rows = (db.table(BATCHES).select("id,created_at,source_kind,source_name,added_count")
+            .eq("tenant_id", tenant_id).eq("campaign_id", campaign_id).order("created_at").execute().data or [])
+    out = {r["id"]: {**r, "counts": dict.fromkeys(_BATCH_COUNT_KEYS, 0), "cost_inr": 0.0} for r in rows}
+    try:
+        counted = db.rpc("voice_campaign_batch_counts",
+                         {"p_tenant_id": tenant_id, "p_campaign_id": campaign_id}).execute().data
+    except Exception:
+        logger.warning("bulk calls: batch counts failed for campaign %s, showing zeros", campaign_id, exc_info=True)
+        counted = []
+    for r in counted or []:
+        batch = out.get(r.get("batch_id"))
+        if batch is None:
+            continue
+        people = int(r.get("people") or 0)
+        for key in (r.get("status"), r.get("result")):
+            if key in batch["counts"]:
+                batch["counts"][key] += people
+        batch["cost_inr"] = round(batch["cost_inr"] + float(r.get("rupees") or 0), 2)
+    return list(out.values())
+
+
 @router.get("/{campaign_id}")
 def get_campaign(campaign_id: str, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
-                 result: str | None = None, ctx: dict = Depends(require_view)):
+                 result: str | None = None, batch: str | None = None, ctx: dict = Depends(require_view)):
     tenant_id = ctx["tenant_id"]
     if result is not None and result not in RESULTS:
         raise _bad("result must be one of: interested, not_interested, no_answer.")
     db = get_supabase()
     row = _get_campaign(db, tenant_id, campaign_id)
+    batches = _batches(db, tenant_id, row["id"])
+    if batch is not None and batch not in {b["id"] for b in batches}:
+        raise _bad("That list is not part of this campaign.")
     query = (db.table(CALLS).select(_CALL_COLUMNS + ",connect_caller_id", count="exact")
              .eq("campaign_id", row["id"]).eq("tenant_id", tenant_id))
     if result:
         query = query.eq("result", result)
+    if batch:
+        query = query.eq("batch_id", batch)
     page = query.order("created_at").order("id").range(offset, offset + limit - 1).execute()
     rows = page.data or []
     names = _telecaller_names(db, tenant_id, {c["connect_caller_id"] for c in rows if c.get("connect_caller_id")})
@@ -951,7 +984,7 @@ def get_campaign(campaign_id: str, limit: int = Query(50, ge=1, le=200), offset:
     summary = _with_waiting(db, [_summary(row, counts, cost)])[0]
     ai_meter = (campaign_meter(db, tenant_id, row["id"])
                 if _uses_ai(summary["mode"], summary["on_interested"]) else None)
-    return {"campaign": summary, "calls": calls, "total_calls": total, "ai_meter": ai_meter}
+    return {"campaign": summary, "calls": calls, "total_calls": total, "ai_meter": ai_meter, "batches": batches}
 
 
 @router.get("/{campaign_id}/calls/{call_id}/ai")

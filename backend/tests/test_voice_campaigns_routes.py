@@ -149,9 +149,19 @@ class FakeDB:
     def rpc(self, fn, params):
         """voice_campaign_counts (migration 357): people per (campaign, status, result) for ONE tenant."""
         assert fn in ("voice_campaign_counts", "voice_campaign_connect_counts", "voice_campaign_month_usage",
-                      "voice_campaign_costs")
+                      "voice_campaign_costs", "voice_campaign_batch_counts")
         if fn in self.fail_rpc:
             raise RuntimeError("rpc down")
+        if fn == "voice_campaign_batch_counts":  # migration 370: people + rupees per (batch, status, result)
+            groups: dict[tuple, list] = {}
+            for r in self.tables.get(CALLS, []):
+                if r["tenant_id"] == params["p_tenant_id"] and r["campaign_id"] == params["p_campaign_id"]:
+                    g = groups.setdefault((r.get("batch_id"), r["status"], r.get("result")), [0, 0.0])
+                    g[0] += 1
+                    g[1] += (r.get("cost_inr") or 0) + (r.get("connect_cost_inr") or 0)
+            rows = [{"batch_id": b, "status": st, "result": res, "people": n, "rupees": rp}
+                    for (b, st, res), (n, rp) in groups.items()]
+            return type("_Rpc", (), {"execute": lambda _self: _Result(rows)})()
         if fn == "voice_campaign_month_usage":  # migration 361: answered calls + rupees since p_since
             self.usage_calls.append(params)
             return type("_Rpc", (), {"execute": lambda _self: _Result([dict(self.usage)])})()
@@ -455,7 +465,7 @@ def test_counts_in_list_and_detail(env):
     assert set(detail["calls"][0]) == {"id", "name", "phone", "status", "result", "ended_at",
                                        "connect_status", "connect_caller_name",
                                        "live_status", "digits", "contact_values",
-                                       "call_kind", "ai_reason", "ai_note", "ai_handover"}
+                                       "call_kind", "ai_reason", "ai_note", "ai_handover", "batch_id"}
     assert set(detail["campaign"]) == {"id", "name", "status", "stop_reason", "total_count", "audio_seconds",
                                        "caller_id", "created_at", "started_at", "finished_at", "on_interested", "interested_assign",
                                        "counts", "scheduled_for", "recording_id", "key_actions", "cost_inr",
