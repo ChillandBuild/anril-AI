@@ -11,6 +11,7 @@ import {
   Repeat,
   ShieldCheck,
   Sparkles,
+  Store,
   Target,
   Type,
   UserCircle,
@@ -61,6 +62,7 @@ export const SETTINGS_ITEMS: SettingsNavItem[] = [
   { href: "/dashboard/settings/your-account", icon: UserCircle, label: "Your account", group: "My business", permissionAny: [], openToAll: true, needsSubscription: true },
   settingsPage("/dashboard/settings/account", Building2, "Business details", "My business"),
   settingsPage("/dashboard/settings/business-hours", Clock, "Open hours", "My business"),
+  settingsPage("/dashboard/settings/businesses", Store, "Businesses on this number", "My business"),
   settingsPage("/dashboard/settings/payments", Wallet, "Payments & advance", "My business"),
   settingsPage("/dashboard/settings/target", Target, "Target & profit", "My business"),
   // Every person picks their own text size, telecallers included, so this row has no permission gate.
@@ -91,7 +93,7 @@ export const SETTINGS_GROUP_ORDER: SettingsGroup[] = ["My business", "Connection
 
 /** One plain line per group, shown on its Settings home card. */
 export const SETTINGS_GROUP_INFO: Record<SettingsGroup, { description: string }> = {
-  "My business": { description: "Business details, open hours, payments, your target and text size." },
+  "My business": { description: "Business details, open hours, businesses on this number, payments, your target and text size." },
   Connections: { description: "Connect your messaging channels and set how calling works." },
   "Team & roles": { description: "Add your team and choose what each person can see." },
   "Alerts & automations": { description: "Choose which alerts reach you and when, how the AI replies, and see every automatic message." },
