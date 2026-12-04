@@ -717,9 +717,8 @@ export function ChatThread({
             shown={biz.shown}
             canEdit={canDeleteLead}
             onChanged={(id) => {
-              const updated = { ...current, business_line_id: id };
-              setCurrent(updated);
-              onLeadUpdate?.(updated);
+              setCurrent((prev) => ({ ...prev, business_line_id: id }));
+              onLeadUpdate?.({ ...current, business_line_id: id });
             }}
           />
           </div>
