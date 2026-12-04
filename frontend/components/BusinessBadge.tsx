@@ -2,7 +2,7 @@ import { businessLineLabel } from "@/components/BusinessLineSelect";
 import type { BusinessLine } from "@/lib/businessLinesApi";
 
 /** The save body with the business label added, but only when the select is on screen.
- *  Single-business clients (and a backend without migration 368) never see the key at all. */
+ *  Single-business clients (and a backend without migration 369) never see the key at all. */
 export function withBusinessLine<T extends object>(
   body: T,
   shown: boolean,

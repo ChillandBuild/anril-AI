@@ -62,7 +62,7 @@ class OfferPatch(BaseModel):
 
 def _line_field(body: BaseModel, tenant_id: str) -> Optional[dict]:
     """{"business_line_id": validated id or None} when the caller sent the label, else None, so a
-    save that never mentions it does not touch the column (migration 368 may not be applied yet)."""
+    save that never mentions it does not touch the column (migration 369 may not be applied yet)."""
     if "business_line_id" not in body.model_fields_set:
         return None
     return {"business_line_id": active_line_id_or_400(get_supabase(), tenant_id, body.business_line_id)}

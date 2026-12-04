@@ -58,7 +58,7 @@ async def _index_chunks(
 ) -> int:
     """Chunk → embed → replace this document's chunks. Returns chunk count.
     business_line_id (the document's business, None = Shared) is sent only when set, so the RPC
-    call is unchanged on a database where migration 368 is not applied yet."""
+    call is unchanged on a database where migration 369 is not applied yet."""
     from app.services.embeddings import embed_texts, to_pgvector
 
     chunks = _chunk_text(text)
@@ -183,7 +183,7 @@ async def process_document(
 
 def _line_args(line_scope: LineScope | None) -> dict:
     """The business filter for the search RPCs. Empty (no new keys) unless the feature is active,
-    so the call is identical to the pre-368 one for a one-business tenant or an unmigrated database."""
+    so the call is identical to the pre-369 one for a one-business tenant or an unmigrated database."""
     if line_scope is None or not line_scope.active:
         return {}
     if line_scope.line_id:
@@ -384,7 +384,7 @@ async def reindex_tenant(tenant_id: str) -> dict:
     try:
         res = _fetch("id,full_text,campaign_tag_id,business_line_id")
     except Exception as e:
-        if not column_missing(e):   # only "migration 368 not applied yet" may fall back to Shared
+        if not column_missing(e):   # only "migration 369 not applied yet" may fall back to Shared
             raise
         res = _fetch("id,full_text,campaign_tag_id")
     docs = res.data or []

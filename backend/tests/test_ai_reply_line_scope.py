@@ -1,6 +1,6 @@
 """Businesses on one number: the reply prompt, offers, catalogue and packages menu carry only
 Shared plus the lead's business. Deploy safety: with the feature off (scope None or inactive) the
-prompt and every query are what they were before migration 368."""
+prompt and every query are what they were before migration 369."""
 import asyncio
 from datetime import datetime, timezone
 from unittest.mock import patch

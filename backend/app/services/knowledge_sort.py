@@ -1164,7 +1164,7 @@ def discard_review(db, tenant_id: str, document_id: str) -> None:
 
 def _doc_line_id(db, tenant_id: str, document_id: str) -> str | None:
     """The business the document belongs to (None = Shared). Read separately so a database
-    without migration 368 (no such column) just answers Shared instead of failing the index.
+    without migration 369 (no such column) just answers Shared instead of failing the index.
     Any other error is re-raised: guessing "Shared" on a timeout would expose a business's file."""
     try:
         rows = (db.table("knowledge_documents").select("business_line_id")

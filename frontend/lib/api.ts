@@ -167,7 +167,7 @@ export interface Lead {
   opted_out: boolean;
   converted_at?: string | null;
   assigned_to?: string | null;
-  /** Business this chat is about (null = none yet). Absent until migration 368 is live. */
+  /** Business this chat is about (null = none yet). Absent until migration 369 is live. */
   business_line_id?: string | null;
   needs_human_intervention?: boolean;
   tg_username?: string | null;
@@ -259,7 +259,7 @@ export interface CatalogItem {
   cost_price_paise?: number | null;
   hsn_code?: string | null;
   low_stock_at?: number | null;
-  /** Business this item belongs to (null = Shared). Absent until migration 368 is live. */
+  /** Business this item belongs to (null = Shared). Absent until migration 369 is live. */
   business_line_id?: string | null;
   /** Batches & expiry switched on for this item. */
   tracks_batches?: boolean;
@@ -2696,7 +2696,7 @@ export interface TeachItem {
   reply: string;
   source: "manual" | "chat" | "couldnt_answer";
   times_taught: number;
-  /** Business this answer belongs to (null = Shared). Absent until migration 368 is live. */
+  /** Business this answer belongs to (null = Shared). Absent until migration 369 is live. */
   business_line_id?: string | null;
   /** The chat message this was saved from (kind "liked" saved with the 👍 in Chats). */
   message_id?: string | null;
@@ -2724,7 +2724,7 @@ export interface TeachOffer {
   ends_on: string;
   source: "manual" | "reach";
   status: "live" | "upcoming" | "ended";
-  /** Business this offer belongs to (null = Shared). Absent until migration 368 is live. */
+  /** Business this offer belongs to (null = Shared). Absent until migration 369 is live. */
   business_line_id?: string | null;
 }
 export interface TeachOfferInput {
@@ -3605,7 +3605,7 @@ export const api = {
         sorted_at?: string | null;
         sort_state?: "sorting" | "review" | "failed" | null;
         has_pending_review?: boolean;
-        /** Businesses on one number: null / missing = Shared. Absent until migration 368 is live. */
+        /** Businesses on one number: null / missing = Shared. Absent until migration 369 is live. */
         business_line_id?: string | null;
         /** False when Aira can't run a vector search over this file. */
         searchable?: boolean;

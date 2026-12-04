@@ -1,4 +1,4 @@
--- Undo 368_business_lines.sql. Loses: every business line, each lead's picked business and ask
+-- Undo 369_business_lines.sql. Loses: every business line, each lead's picked business and ask
 -- count, and the Business label on knowledge, teach items, offers, catalogue and campaigns
 -- (all of those fall back to Shared). Picker chat rows are relabelled 'expert_handoff'.
 -- The three knowledge RPCs go back to their 091 signatures; the backend must be on a commit

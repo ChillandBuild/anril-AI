@@ -26,7 +26,7 @@ _DOC_LIST_COLUMNS = (
     "id,tenant_id,name,file_type,size_bytes,status,error_message,created_at,"
     "campaign_tag_id,storage_path,sorted_at,sort_state"
 )
-# business_line_id arrives with migration 368: asked for first, dropped if the column isn't there yet.
+# business_line_id arrives with migration 369: asked for first, dropped if the column isn't there yet.
 _DOC_LIST_COLUMNS_WITH_LINE = _DOC_LIST_COLUMNS + ",business_line_id"
 
 router = APIRouter(dependencies=[Depends(require_knowledge_read)])
@@ -108,7 +108,7 @@ async def list_documents(tenant_id: str = Depends(get_tenant_id)):
     except Exception as exc:
         if not column_missing(exc):
             raise
-        res = _read(_DOC_LIST_COLUMNS)   # migration 368 not applied yet
+        res = _read(_DOC_LIST_COLUMNS)   # migration 369 not applied yet
     docs = res.data or []
     pending = (
         db.table("knowledge_reviews")
@@ -218,7 +218,7 @@ async def upload_document(
         "campaign_tag_id": campaign_tag_id,
         "storage_path": storage_path,
     }
-    if business_line_id:   # only when set: a database without migration 368 has no such column
+    if business_line_id:   # only when set: a database without migration 369 has no such column
         doc_data["business_line_id"] = business_line_id
     res = db.table("knowledge_documents").insert(doc_data).execute()
     if not res.data:

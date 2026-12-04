@@ -223,7 +223,7 @@ async def create_item(
     if stock_quantity is not None and stock_quantity < 0:
         raise HTTPException(status_code=400, detail="stock_quantity must not be negative")
     _validate_gst_rate(payload.get("gst_rate"))
-    # Business label: written only when the caller sent one (column needs migration 368).
+    # Business label: written only when the caller sent one (column needs migration 369).
     line = ({"business_line_id": active_line_id_or_400(db, tenant_id, payload.get("business_line_id"))}
             if "business_line_id" in payload else {})
     res = db.table("catalog_items").insert({

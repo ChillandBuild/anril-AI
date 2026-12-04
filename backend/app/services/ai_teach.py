@@ -154,7 +154,7 @@ def save_media_rule(db, tenant_id: str, rule: str) -> str:
 
 def _taught_text(db, tenant_id: str, today: date, line_scope=None) -> str:
     # Businesses on one number: only when the scope is active do the reads carry business_line_id
-    # (a database without migration 368 never sees the column), and rows of another business drop out.
+    # (a database without migration 369 never sees the column), and rows of another business drop out.
     scoped = bool(line_scope is not None and line_scope.active)
     if scoped:
         from app.services import business_lines as _bl
@@ -269,7 +269,7 @@ def save_item(db, tenant_id: str, kind: str, prompt: str, reply: str, *, source:
               user_id: str | None = None, message_id: str | None = None, line: dict | None = None) -> dict:
     """Adds an item. The same question (match_key) again updates that row's reply, bumps times_taught
     and updated_at: one row, counted once per teaching.
-    line: {"business_line_id": id-or-None}, only when the caller sent a label (migration 368 may not be
+    line: {"business_line_id": id-or-None}, only when the caller sent a label (migration 369 may not be
     applied yet, so the column is never written otherwise)."""
     prompt, reply, key = _clean_item(kind, prompt, reply)
     if source not in SOURCES:
@@ -485,7 +485,7 @@ def update_offer(db, tenant_id: str, offer_id: str, changes: dict, now: datetime
         changes.get("title", row["title"]), changes.get("details", row.get("details")),
         changes.get("starts_on", row["starts_on"]), new_end, today, check_end_today=ends_changed)
     patch = {**fields, "updated_at": _now_iso()}
-    if "business_line_id" in changes:   # only when the caller sent a label (column needs migration 368)
+    if "business_line_id" in changes:   # only when the caller sent a label (column needs migration 369)
         patch["business_line_id"] = changes["business_line_id"]
     res = _run(lambda: db.table("ai_offers").update(patch).eq("id", offer_id).eq("tenant_id", tenant_id).execute())
     clear_cache(tenant_id)

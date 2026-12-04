@@ -1,6 +1,6 @@
 """Businesses on one number: knowledge search, upload and re-tagging respect the lead's business.
 Deploy safety: with the feature off (or a scope of None) the RPC args are exactly what they were
-before migration 368, so this code runs against a database that has not been migrated yet."""
+before migration 369, so this code runs against a database that has not been migrated yet."""
 import asyncio
 
 import pytest
@@ -75,7 +75,7 @@ def test_unpicked_passes_shared_only(db):
 def test_inactive_passes_neither(db, scope):
     asyncio.run(ks_svc._semantic_search(db, T, "price?", None, line_scope=scope))
     ks_svc._keyword_search(db, T, "price?", None, line_scope=scope)
-    assert _rpc_args(db, "match_knowledge_chunks") == [BASE_ARGS]   # byte-for-byte pre-368
+    assert _rpc_args(db, "match_knowledge_chunks") == [BASE_ARGS]   # byte-for-byte pre-369
     assert _rpc_args(db, "keyword_match_chunks") == [
         {"p_query": "price?", "p_tenant_id": T, "match_count": 5, "p_campaign_tag_id": None}]
 
@@ -121,7 +121,7 @@ def test_chunks_carry_the_line_only_when_the_document_has_one(db):
     asyncio.run(ks_svc._index_chunks(DOC, T, "some facts", db))
     asyncio.run(ks_svc._index_chunks(DOC, T, "some facts", db, business_line_id=LINE_A))
     first, second = _rpc_args(db, "insert_knowledge_chunk")
-    assert "p_line_id" not in first            # byte-for-byte pre-368
+    assert "p_line_id" not in first            # byte-for-byte pre-369
     assert second["p_line_id"] == LINE_A
 
 

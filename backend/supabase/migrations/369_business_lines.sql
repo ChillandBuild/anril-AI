@@ -1,10 +1,10 @@
--- 368_business_lines.sql
+-- 369_business_lines.sql
 -- Businesses on one number. A tenant may run 2-10 business lines on one WhatsApp number.
 -- A lead, knowledge file/chunk, teach item, offer, catalogue item and campaign may carry a
 -- business_line_id; NULL means Shared (all businesses).
 --
 -- SUPERSET SAFETY: the three knowledge RPCs gain p_line_id and p_shared_only, both defaulting
--- to "no filter", so every existing caller gets exactly the pre-368 rows. The feature is off
+-- to "no filter", so every existing caller gets exactly the pre-369 rows. The feature is off
 -- in code unless business_lines_enabled = 'true' AND >= 2 active lines.
 
 create table if not exists public.business_lines (
@@ -62,7 +62,7 @@ end;
 $$;
 
 -- match_knowledge_chunks: campaign- and business-aware cosine match.
--- p_line_id set → that line + Shared. p_shared_only → Shared only. Neither → all (pre-368).
+-- p_line_id set → that line + Shared. p_shared_only → Shared only. Neither → all (pre-369).
 drop function if exists public.match_knowledge_chunks(text, uuid, int, uuid);
 create or replace function public.match_knowledge_chunks(
     query_embedding   text,

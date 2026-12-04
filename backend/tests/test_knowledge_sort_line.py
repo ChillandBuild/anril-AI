@@ -1,6 +1,6 @@
 """Businesses on one number: auto-sort rule lines from a business's own file go to that
 business's About, never the shared Business Description. Shared files (or a database
-without migration 368) keep today's path."""
+without migration 369) keep today's path."""
 import asyncio
 import logging
 
@@ -68,7 +68,7 @@ def test_shared_doc_rules_go_to_description(env):
 
 
 def test_doc_without_the_column_takes_todays_path(env):
-    """A database without migration 368: the row has no business_line_id key at all."""
+    """A database without migration 369: the row has no business_line_id key at all."""
     env.set_description(BASE)
     doc = add_doc(env.db)
     review = _review(env, doc, proposed=BASE + "\n" + RULE)
