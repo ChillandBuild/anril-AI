@@ -260,3 +260,20 @@ def test_get_route_needs_only_a_signed_in_team_member():
     from app.dependencies.tenant import get_tenant_and_role
     [route] = [x for x in r.router.routes if x.path == "/" and "GET" in x.methods]
     assert [d.call for d in route.dependant.dependencies] == [get_tenant_and_role]
+
+
+def test_switching_on_stamps_the_time_once(db, settings):
+    r.put_settings(r.SettingsIn(enabled=True, welcome="Hi"), CTX)
+    first = settings[(T, "business_lines_enabled_at")]
+    assert first
+    r.put_settings(r.SettingsIn(enabled=True, welcome="Hello"), CTX)   # still on: keep the stamp
+    assert settings[(T, "business_lines_enabled_at")] == first
+
+
+def test_switching_off_then_on_restamps(db, settings):
+    settings[(T, "business_lines_enabled")] = "true"
+    settings[(T, "business_lines_enabled_at")] = "2026-01-01T00:00:00+00:00"
+    r.put_settings(r.SettingsIn(enabled=False, welcome="Hi"), CTX)
+    assert settings[(T, "business_lines_enabled_at")] == "2026-01-01T00:00:00+00:00"   # off: untouched
+    r.put_settings(r.SettingsIn(enabled=True, welcome="Hi"), CTX)
+    assert settings[(T, "business_lines_enabled_at")] > "2026-01-01T00:00:00+00:00"

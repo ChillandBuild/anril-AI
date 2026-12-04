@@ -211,3 +211,35 @@ def test_build_menu_custom_ids_and_descriptions():
     assert choices.build_menu(["A", "B"])["buttons"][0]["id"] == "choice:1"
     with pytest.raises(ValueError):
         choices.build_menu(["A", "B"], ids=["x"])
+
+
+# ── Only new leads get the picker (Prem, 2026-12-04): a lead who was already talking when the
+# feature was switched on is never interrupted by it. Names and campaigns still sort them silently.
+SWITCHED_ON = "2026-12-04T10:00:00+00:00"
+
+
+def test_lead_from_before_switch_on_gets_no_picker(env):
+    env["settings"]["business_lines_enabled_at"] = SWITCHED_ON
+    _lead(env)["created_at"] = "2026-11-20T08:00:00+00:00"
+    assert _run(env, "hi") == ("pass", None)
+    assert env["sent"] == [] and _lead(env)["business_line_asks"] == 0
+
+
+def test_lead_created_after_switch_on_gets_the_picker(env):
+    env["settings"]["business_lines_enabled_at"] = SWITCHED_ON
+    _lead(env)["created_at"] = "2026-12-04T10:05:00+00:00"
+    assert _run(env, "hi") == ("stop", None)
+    assert len(env["sent"]) == 1
+
+
+def test_lead_from_before_switch_on_is_still_sorted_by_name(env):
+    env["settings"]["business_lines_enabled_at"] = SWITCHED_ON
+    _lead(env)["created_at"] = "2026-11-20T08:00:00+00:00"
+    assert _run(env, "astro books price?") == ("pass", None)
+    assert _lead(env)["business_line_id"] == env["books"]["id"] and env["sent"] == []
+
+
+def test_switch_on_dates_in_any_iso_shape_compare_safely():
+    assert bl._when("2026-12-04T10:00:00.123456+00:00") < bl._when("2026-12-04T10:00:01Z")
+    assert bl._when("2026-12-04T10:00:00") == bl._when("2026-12-04T10:00:00+00:00")   # naive = UTC
+    assert bl._when("not a date") is None and bl._when(None) is None

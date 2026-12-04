@@ -8,6 +8,7 @@ sees it. A lead who has not picked a business yet sees Shared rows only.
 """
 import re
 import unicodedata
+from datetime import datetime, timezone
 from typing import Callable, NamedTuple, Optional
 from uuid import UUID
 
@@ -188,6 +189,26 @@ def claim_by_text(db, tenant_id: str, lead_id: str, scope: LineScope, text: str)
 
 PICK_PREFIX = "svc:"   # the id on each picker button / list row: "svc:<business line id>"
 PICKER_SOURCE = "business_picker"   # messages.reply_source of a sent picker
+ENABLED_AT_KEY = "business_lines_enabled_at"   # when the owner last switched the feature on (ISO, UTC)
+
+
+def _when(value) -> Optional[datetime]:
+    try:
+        when = datetime.fromisoformat(str(value).replace("Z", "+00:00")) if value else None
+    except ValueError:
+        return None
+    return when.replace(tzinfo=timezone.utc) if when and when.tzinfo is None else when   # naive = UTC
+
+
+def _joined_after_switch_on(tenant_id: str, lead: dict) -> bool:
+    """Only leads created after the feature was switched on get the picker: a lead already mid-chat
+    is never interrupted by it (Prem, 2026-12-04). No stamp (switched on before stamps existed) or an
+    unreadable date: allowed, so the picker never silently stops working."""
+    switched_on = _when(config_dynamic.get_setting(ENABLED_AT_KEY, tenant_id=tenant_id))
+    created = _when(lead.get("created_at"))
+    if switched_on is None or created is None:
+        return True
+    return created >= switched_on
 
 # A message made only of these (or of no words at all, e.g. an emoji) is a hello, not a question.
 _HELLO_WORDS = frozenset({
@@ -277,7 +298,7 @@ def route_inbound(db, tenant_id: str, lead_id: str, text: str, interactive_id: O
         if line:   # an archived or unknown business is treated as no tap
             set_lead_line(db, tenant_id, lead_id, line["id"])
             return Route("picked", line, _earlier_question(db, tenant_id, lead_id))
-    lead = (db.table("leads").select("business_line_id,business_line_asks")
+    lead = (db.table("leads").select("business_line_id,business_line_asks,created_at")
             .eq("tenant_id", tenant_id).eq("id", lead_id).limit(1).execute().data or [None])[0] or {}
     if any(ln.get("id") == lead.get("business_line_id") for ln in lines):
         return _NONE
@@ -286,6 +307,8 @@ def route_inbound(db, tenant_id: str, lead_id: str, text: str, interactive_id: O
         set_lead_line(db, tenant_id, lead_id, line["id"])
         return _NONE
     if int(lead.get("business_line_asks") or 0) >= MAX_ASKS:
+        return _NONE
+    if not _joined_after_switch_on(tenant_id, lead):
         return _NONE
     if _last_outbound(db, tenant_id, lead_id).get("reply_source") == PICKER_SOURCE:
         return _NONE

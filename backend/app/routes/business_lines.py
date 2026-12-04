@@ -1,7 +1,8 @@
 """Businesses on one number: the Settings page API and the lead's business picker.
 Read = any signed-in team member (the chat chip and badges need the names; About and the welcome
-line only go to settings.view), edit = settings.manage, edit = settings.manage; putting a lead on a business = leads.manage (as lead_tags).
+line only go to settings.view), edit = settings.manage; putting a lead on a business = leads.manage (as lead_tags).
 A business is never hard-deleted: its private knowledge would turn Shared (FK ON DELETE SET NULL). DELETE archives."""
+from datetime import datetime, timezone
 from typing import Optional
 from uuid import UUID
 
@@ -103,6 +104,9 @@ def get_business_lines(ctx: dict = Depends(get_tenant_and_role)):
 @router.put("/settings")
 def put_settings(body: SettingsIn, ctx: dict = Depends(require_settings_manage)):
     tid = ctx["tenant_id"]
+    was_on = (config_dynamic.get_setting("business_lines_enabled", tenant_id=tid) or "").strip().lower() == "true"
+    if body.enabled and not was_on:   # only leads that arrive after this moment get the picker
+        config_dynamic.save_setting(bl.ENABLED_AT_KEY, datetime.now(timezone.utc).isoformat(), tenant_id=tid)
     config_dynamic.save_setting("business_lines_enabled", "true" if body.enabled else "false", tenant_id=tid)
     config_dynamic.save_setting("business_lines_welcome", body.welcome, tenant_id=tid)
     return {"enabled": body.enabled, "welcome": body.welcome}
