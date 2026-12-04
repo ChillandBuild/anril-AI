@@ -33,7 +33,7 @@ from app.services import interested_pool, reach_audience
 from app.services.voice_ai_meter import campaign_meter
 from app.services.voice_campaign_connect import count_ready_telecallers
 from app.services.voice_campaign_common import (
-    AI_CALLS, AUDIO_BUCKET, CALLS, CALLING_HOURS_END, CALLING_HOURS_START, CAMPAIGNS, CANCELLED, CONNECT_ANSWERED,
+    AI_CALLS, AUDIO_BUCKET, BATCHES, CALLS, CALLING_HOURS_END, CALLING_HOURS_START, CAMPAIGNS, CANCELLED, CONNECT_ANSWERED,
     CONNECT_MISSED, CONNECT_NONE_FREE, DIALING, DONE, DRAFT, HEALTH, IST, INTERESTED, KEY_CALLBACK,
     KEY_CONNECT, NO_ANSWER, NOT_INTERESTED, ON_CALLBACK, ON_CONNECT, QUEUED, RECORDINGS, RUNNING, SCHEDULED,
     STOPPED, clean_contact_values, clean_key_actions, estimate_minutes, get_bulk_calls_config, is_blocked,
@@ -79,6 +79,10 @@ class Contact(BaseModel):
 class AudienceIn(BaseModel):
     group_id: str | None = None
     contacts: list[Contact] | None = Field(default=None, max_length=50000)
+    # Where the list came from, for the results page's "Added" filter (migration 370). A label only, never
+    # used in a query. Example: source "csv", source_name "chennai-dec.csv". Ignored for a group: kind "group".
+    source: Literal["csv", "paste"] | None = None
+    source_name: str | None = Field(default=None, max_length=120)
 
 
 class CampaignIn(AudienceIn):
@@ -602,9 +606,33 @@ def preview_audience(body: AudienceIn, ctx: dict = Depends(require_view)):
     return _stats(_build_audience(get_supabase(), ctx, body))
 
 
-def _insert_calls(db, tenant_id: str, campaign_id: str, people: list[dict]) -> None:
+def _source_of(body: AudienceIn) -> tuple[str, str | None]:
+    """(kind, label) of one list. Example: a group -> ("group", "Chennai leads"); a file -> ("csv",
+    "chennai-dec.csv"); pasted numbers, or contacts with no source -> ("paste", None)."""
+    name = (body.source_name or "").strip() or None
+    if body.group_id:
+        return "group", name
+    if body.source == "csv":
+        return "csv", name
+    return "paste", None
+
+
+def _new_batch(db, ctx: dict, campaign_id: str, kind: str, name: str | None, audience: "_Audience",
+               skipped_already: int = 0) -> str:
+    """One batch row for one list of people entering a campaign. Returns its id."""
+    row = {"campaign_id": campaign_id, "tenant_id": ctx["tenant_id"], "source_kind": kind,
+           "source_name": name[:120] if name else None, "added_count": len(audience.people),
+           "skipped_already": skipped_already, "skipped_do_not_call": audience.skipped_do_not_call,
+           "skipped_invalid": audience.skipped_invalid}
+    if ctx.get("user_id"):
+        row["created_by"] = ctx["user_id"]
+    return db.table(BATCHES).insert(row).execute().data[0]["id"]
+
+
+def _insert_calls(db, tenant_id: str, campaign_id: str, people: list[dict], batch_id: str) -> None:
     rows = [{"campaign_id": campaign_id, "tenant_id": tenant_id, "lead_id": p["lead_id"], "phone": p["phone"],
-             "name": p["name"], "status": QUEUED, **({"contact_values": p["values"]} if p.get("values") else {})}
+             "name": p["name"], "status": QUEUED, "batch_id": batch_id,
+             **({"contact_values": p["values"]} if p.get("values") else {})}
             for p in people]
     for i in range(0, len(rows), INSERT_CHUNK):
         db.table(CALLS).insert(rows[i:i + INSERT_CHUNK]).execute()
@@ -635,7 +663,8 @@ def _create_draft(db, ctx: dict, name: str, audio_url: str, audio_seconds: int |
                   audience: _Audience, caller_id: str, on_interested: str = ON_CALLBACK,
                   recording_id: str | None = None, key_actions: dict | None = None,
                   mode: str = MODE_RECORDING, ai_settings: dict | None = None,
-                  interested_assign: str = "shared") -> dict:
+                  interested_assign: str = "shared", source_kind: str = "first",
+                  source_name: str | None = None) -> dict:
     """One 'draft' campaign plus one 'queued' call row per person. Zero people = 400."""
     if not audience.people:
         raise _bad("Nobody is left to call. Everyone was skipped (do-not-call or not a real phone number).")
@@ -657,7 +686,8 @@ def _create_draft(db, ctx: dict, name: str, audio_url: str, audio_seconds: int |
         row["created_by"] = ctx["user_id"]
     campaign_id = db.table(CAMPAIGNS).insert(row).execute().data[0]["id"]
     try:
-        _insert_calls(db, tenant_id, campaign_id, audience.people)
+        batch_id = _new_batch(db, ctx, campaign_id, source_kind, source_name, audience)
+        _insert_calls(db, tenant_id, campaign_id, audience.people, batch_id)
     except Exception:
         logger.exception("voice campaign %s: saving the people failed, removing the empty draft", campaign_id)
         db.table(CAMPAIGNS).delete().eq("id", campaign_id).eq("tenant_id", tenant_id).execute()
@@ -692,8 +722,10 @@ def create_campaign(body: CampaignIn, ctx: dict = Depends(require_manage)):
         audio_url, audio_seconds = body.audio_url, body.audio_seconds
     audience = _build_audience(db, ctx, body)
     _require_telecaller_for_connect(db, tenant_id, body.on_interested, key_actions)
+    kind, source_name = _source_of(body)
     return _create_draft(db, ctx, name, audio_url, audio_seconds, audience, config.caller_id,
-                         body.on_interested, recording_id, key_actions, body.mode, ai_settings, body.interested_assign)
+                         body.on_interested, recording_id, key_actions, body.mode, ai_settings, body.interested_assign,
+                         kind, source_name)
 
 
 # ── one campaign: read, start, stop, call again ───────────────────────────────
@@ -960,4 +992,4 @@ def call_no_answers_again(campaign_id: str, ctx: dict = Depends(require_manage))
     name = f"{old['name'][:112]} (again)"
     return _create_draft(db, ctx, name, old.get("audio_url"), old.get("audio_seconds"), audience, config.caller_id,
                          on_interested, old.get("recording_id"), key_actions, mode, old.get("ai_settings"),
-                         old.get("interested_assign") or "shared")
+                         old.get("interested_assign") or "shared", "again", old["name"])

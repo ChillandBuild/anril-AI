@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.routes import voice_campaigns as vc  # noqa: E402
 from app.services import reach_audience  # noqa: E402
-from app.services.voice_campaign_common import BulkCallsConfig, CALLS, CAMPAIGNS  # noqa: E402
+from app.services.voice_campaign_common import BATCHES, BulkCallsConfig, CALLS, CAMPAIGNS  # noqa: E402
 
 TENANT = "aaaaaaaa-0000-0000-0000-000000000001"
 OTHER = "bbbbbbbb-0000-0000-0000-000000000002"
@@ -213,7 +213,7 @@ def env(monkeypatch):
     """A tiny app with the router mounted; the signed-in client is whoever env.tenant says."""
     state = type("Env", (), {})()
     state.tenant = TENANT
-    state.db = FakeDB(**{"leads": [], CAMPAIGNS: [], CALLS: []})
+    state.db = FakeDB(**{"leads": [], CAMPAIGNS: [], CALLS: [], BATCHES: []})
     state.config = BulkCallsConfig(enabled=True, caller_id="917948568665", monthly_answered_cap=2000)
     state.dispatched = []
     app = FastAPI()
@@ -1260,3 +1260,40 @@ def test_a_running_campaign_with_nobody_left_is_not_held(env, reason_reads):
     env.db.tables[CALLS] = [_call(done["id"], "919800000001", "done", "interested")]
     assert env.client.get(f"/vc/{done['id']}").json()["campaign"]["waiting"] is None
     assert reason_reads == []
+
+
+# ── batches (migration 370): every list of people that enters a campaign ─────
+
+def test_create_writes_one_first_batch(env):
+    res = _create(env, [{"phone": "9840671232"}, {"phone": "9360855863"}], source="csv", source_name="chennai-dec.csv")
+    assert res.status_code == 200
+    batches = env.db.tables[BATCHES]
+    assert len(batches) == 1
+    b = batches[0]
+    assert (b["source_kind"], b["source_name"], b["added_count"]) == ("csv", "chennai-dec.csv", 2)
+    assert b["campaign_id"] == res.json()["id"]
+    assert [c["batch_id"] for c in env.db.tables[CALLS]] == [b["id"], b["id"]]
+
+
+def test_pasted_contacts_without_source_count_as_paste(env):
+    _create(env, [{"phone": "9840671232"}])
+    assert env.db.tables[BATCHES][0]["source_kind"] == "paste"
+
+
+def test_group_campaign_batch_kind_is_group(env, monkeypatch):
+    people = [{"lead_id": None, "phone": "+919789044556", "name": "Karthik"}]
+    monkeypatch.setattr(vc.reach_audience, "resolve_group", lambda db, ctx, gid, **k: {"people": people, "stopped": 0})
+    body = {"name": "New year offer", "audio_url": GOOD_AUDIO, "group_id": str(uuid.uuid4()),
+            "source": "csv", "source_name": "Chennai leads"}
+    assert env.client.post("/vc/", json=body).status_code == 200
+    b = env.db.tables[BATCHES][0]
+    assert (b["source_kind"], b["source_name"]) == ("group", "Chennai leads")
+
+
+def test_again_campaign_batch_kind_is_again(env):
+    camp = _campaign(status="done", name="New year offer")
+    env.db.tables[CAMPAIGNS] = [camp]
+    env.db.tables[CALLS] = [_call(camp["id"], "919840011223", "done", "no_answer")]
+    body = env.client.post(f"/vc/{camp['id']}/call-no-answers-again").json()
+    b = [x for x in env.db.tables[BATCHES] if x["campaign_id"] == body["id"]][0]
+    assert (b["source_kind"], b["source_name"], b["added_count"]) == ("again", "New year offer", 1)
