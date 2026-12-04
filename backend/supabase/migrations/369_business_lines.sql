@@ -6,6 +6,8 @@
 -- SUPERSET SAFETY: the three knowledge RPCs gain p_line_id and p_shared_only, both defaulting
 -- to "no filter", so every existing caller gets exactly the pre-369 rows. The feature is off
 -- in code unless business_lines_enabled = 'true' AND >= 2 active lines.
+-- Undo: undo/369_business_lines_undo.sql
+SET LOCAL lock_timeout = '5s';   -- never queue behind a long transaction holding leads/messages
 
 create table if not exists public.business_lines (
     id         uuid primary key default gen_random_uuid(),
@@ -140,12 +142,12 @@ as $$
     limit match_count;
 $$;
 
--- The picker's chat row is logged with its own reply_source. NOT VALID + VALIDATE keeps the
--- full-table check from blocking writes to messages while it scans.
+-- The picker's chat row is logged with its own reply_source. NOT VALID and no VALIDATE: new and
+-- updated rows are checked at once, and every existing row already passes (the old list is a
+-- subset of this one), so a full scan of messages under an exclusive lock buys nothing.
 alter table public.messages drop constraint if exists messages_reply_source_check;
 alter table public.messages add constraint messages_reply_source_check
   check (reply_source in (
     'knowledge','ai','automation','reengagement','expert_handoff',
     'silence_nudge','quick_reply_block','business_picker'
   )) not valid;
-alter table public.messages validate constraint messages_reply_source_check;
