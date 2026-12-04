@@ -239,3 +239,120 @@ def test_delete_shared_doc_still_trims_the_description(env, monkeypatch):
     assert RULE not in env.description()
     assert RULE in _about(env)
     assert result["description_changed"] is True
+
+
+# ── moving a sorted file to another business moves its rules too ─────────────
+
+LINE_B = "22222222-2222-2222-2222-222222222222"
+RULE2 = "- Never share phone numbers."
+
+
+def _add_named_line(db, line_id, about):
+    return db.add("business_lines", id=line_id, tenant_id=T, name=line_id[:4], blurb="", about=about,
+                  position=1, active=True)
+
+
+def _doc_row(env):
+    return env.db.rows("knowledge_documents")[0]
+
+
+def test_relabel_a_to_b_moves_the_rules_between_abouts(env):
+    env.set_description(BASE)
+    _add_line(env.db, about="We sell books.\n" + RULE + "\n" + RULE2)
+    _add_named_line(env.db, LINE_B, "One-to-one calls.")
+    doc = add_doc(env.db, business_line_id=LINE_A, rule_lines=[RULE, RULE2])
+
+    ks.relabel_document(env.db, T, doc["id"], LINE_B, user_id="u1", is_owner=True)
+
+    assert _about(env, LINE_A) == "We sell books."
+    assert _about(env, LINE_B) == "One-to-one calls.\n" + RULE + "\n" + RULE2
+    assert env.description() == BASE
+    assert _doc_row(env)["business_line_id"] == LINE_B
+    assert _doc_row(env)["rule_lines"] == [RULE, RULE2]
+
+
+def test_relabel_shared_to_a_moves_the_rules_out_of_the_description(env):
+    env.set_description(BASE + "\n" + RULE)
+    _add_line(env.db, about="We sell books.")
+    doc = add_doc(env.db, business_line_id=None, rule_lines=[RULE])
+
+    ks.relabel_document(env.db, T, doc["id"], LINE_A, user_id="u1", is_owner=True)
+
+    assert RULE not in env.description() and env.description() == BASE
+    assert _about(env) == "We sell books.\n" + RULE
+    assert _doc_row(env)["rule_lines"] == [RULE]
+    assert kv.current_description_version(env.db, T)["reason"] == "edit"
+
+
+def test_relabel_a_to_shared_moves_the_rules_into_the_description(env):
+    env.set_description(BASE)
+    _add_line(env.db, about="We sell books.\n" + RULE)
+    doc = add_doc(env.db, business_line_id=LINE_A, rule_lines=[RULE])
+
+    ks.relabel_document(env.db, T, doc["id"], None, user_id="u1", is_owner=True)
+
+    assert _about(env) == "We sell books."
+    assert env.description() == BASE + "\n" + RULE
+    assert _doc_row(env)["business_line_id"] is None and _doc_row(env)["rule_lines"] == [RULE]
+
+
+def test_relabel_keeps_lines_another_file_also_claims(env):
+    env.set_description(BASE + "\n" + RULE + "\n" + RULE2)
+    _add_line(env.db, about="We sell books.")
+    doc = add_doc(env.db, business_line_id=None, rule_lines=[RULE, RULE2])
+    add_doc(env.db, business_line_id=None, rule_lines=[RULE2])
+
+    ks.relabel_document(env.db, T, doc["id"], LINE_A, user_id="u1", is_owner=True)
+
+    assert RULE not in env.description() and RULE2 in env.description()
+    assert _about(env) == "We sell books.\n" + RULE + "\n" + RULE2
+
+
+def test_relabel_only_moves_lines_still_in_the_old_place(env):
+    """A rule the owner already deleted from the About is not brought back elsewhere."""
+    env.set_description(BASE)
+    _add_line(env.db, about="We sell books.\n" + RULE)
+    _add_named_line(env.db, LINE_B, "Calls.")
+    doc = add_doc(env.db, business_line_id=LINE_A, rule_lines=[RULE, RULE2])
+
+    ks.relabel_document(env.db, T, doc["id"], LINE_B, user_id="u1", is_owner=True)
+
+    assert _about(env, LINE_B) == "Calls.\n" + RULE
+    assert _doc_row(env)["rule_lines"] == [RULE]
+
+
+def test_relabel_by_a_non_owner_is_refused_when_text_changes(env):
+    env.set_description(BASE)
+    _add_line(env.db, about="We sell books.\n" + RULE)
+    _add_named_line(env.db, LINE_B, "Calls.")
+    doc = add_doc(env.db, business_line_id=LINE_A, rule_lines=[RULE])
+
+    with pytest.raises(ks.OwnerRequiredError):
+        ks.relabel_document(env.db, T, doc["id"], LINE_B, user_id="u1", is_owner=False)
+
+    assert _about(env, LINE_A) == "We sell books.\n" + RULE and _about(env, LINE_B) == "Calls."
+    assert _doc_row(env)["business_line_id"] == LINE_A
+
+
+def test_relabel_by_a_non_owner_is_fine_when_no_text_changes(env):
+    env.set_description(BASE)
+    _add_line(env.db)
+    _add_named_line(env.db, LINE_B, "Calls.")
+    doc = add_doc(env.db, business_line_id=LINE_A, rule_lines=[])
+
+    ks.relabel_document(env.db, T, doc["id"], LINE_B, user_id="u1", is_owner=False)
+
+    assert _doc_row(env)["business_line_id"] == LINE_B
+
+
+def test_delete_after_relabel_trims_the_new_place(env, monkeypatch):
+    monkeypatch.setattr(ks, "delete_document_row", lambda db, t, d: env.db.table("knowledge_documents").delete().eq("id", d).execute())
+    env.set_description(BASE + "\n" + RULE)
+    _add_line(env.db, about="We sell books.")
+    doc = add_doc(env.db, business_line_id=None, rule_lines=[RULE], full_text="x")
+
+    ks.relabel_document(env.db, T, doc["id"], LINE_A, user_id="u1", is_owner=True)
+    ks.delete_document(env.db, T, doc["id"], base_version_id=None, remove_edited=[], user_id="u1", is_owner=True)
+
+    assert _about(env) == "We sell books."
+    assert env.description() == BASE

@@ -183,6 +183,13 @@ def test_lead_patch_other_tenant_line_400(db):
     assert db.rows("leads")[0]["business_line_id"] is None
 
 
+def test_lead_patch_archived_line_400(db):
+    old = _line(db, "Old", active=False)
+    lead = db.add("leads", tenant_id=T, business_line_id=None)
+    assert _code(r.patch_lead_line, lead["id"], r.LeadLineIn(business_line_id=old["id"]), CTX) == 400
+    assert db.rows("leads")[0]["business_line_id"] is None
+
+
 def test_lead_patch_other_tenant_lead_404(db):
     ln = _line(db, "Saree")
     lead = db.add("leads", tenant_id=OTHER, business_line_id=None)

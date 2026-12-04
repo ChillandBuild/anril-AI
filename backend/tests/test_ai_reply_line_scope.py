@@ -362,3 +362,77 @@ def test_what_anril_saw_survives_a_failed_scope_read(db, monkeypatch):
         out = asyncio.run(lead_context.build_what_aira_saw(db, T, LEAD))
     assert out["system_prompt"] == "PROMPT"
     assert seen["scope"] == bl.LineScope(True, None, None)
+
+
+def _run_reply_capturing_scope(db, *, message, channel):
+    seen = {}
+
+    class Stop(BaseException):
+        pass
+
+    async def fake_knowledge(tenant_id, query=None, campaign_tag_id=None, line_scope=None):
+        seen["knowledge"] = line_scope
+        return ""
+
+    async def fake_catalog(db_, tenant_id, message, line_scope=None):
+        return "", [], {}, 0
+
+    def fake_prompt(*a, line_scope=None, **k):
+        seen["prompt"] = line_scope
+        raise Stop
+
+    with patch.object(ai_reply, "get_supabase", return_value=db), \
+         patch.object(ai_reply, "check_quota", return_value=True), \
+         patch.object(ai_reply, "get_inbox_config", return_value={}), \
+         patch.object(ai_reply, "get_knowledge_context", fake_knowledge), \
+         patch.object(ai_reply, "_build_catalog_context", fake_catalog), \
+         patch.object(ai_reply, "build_reply_system_prompt", fake_prompt), \
+         patch.object(intake, "note_lead_message", return_value=None):
+        try:
+            asyncio.run(ai_reply.generate_reply(lead_id=LEAD, message=message, channel=channel,
+                                                ig_user_id="ig-1"))
+        except Stop:
+            pass
+    return seen
+
+
+def test_instagram_lead_naming_a_business_gets_it_in_the_same_reply(db, monkeypatch):
+    """Non-WhatsApp channels have no picker: naming a business in words puts the lead on it, and
+    this very reply already uses that business's scope."""
+    monkeypatch.setattr(bl.config_dynamic, "get_setting",
+                        lambda key, fallback=None, tenant_id=None: "true" if key == "business_lines_enabled" else fallback)
+    db.add("leads", id=LEAD, tenant_id=T, business_line_id=None, ai_enabled=True, segment="C", score=5,
+           source="instagram")
+    seen = _run_reply_capturing_scope(db, message="price of Astro books?", channel="instagram")
+    assert db.rows("leads")[0]["business_line_id"] == "line-books"
+    assert seen["prompt"] == ACTIVE_BOOKS._replace(line=seen["prompt"].line)
+    assert seen["prompt"].line["about"] == BOOKS_ABOUT
+    assert seen["knowledge"] is seen["prompt"]
+    assert "YOU ARE ANSWERING FOR: Astro books" in bl.prompt_block(db, T, seen["prompt"])
+
+
+def test_no_name_in_the_message_keeps_the_lead_unpicked(db, monkeypatch):
+    monkeypatch.setattr(bl.config_dynamic, "get_setting",
+                        lambda key, fallback=None, tenant_id=None: "true" if key == "business_lines_enabled" else fallback)
+    db.add("leads", id=LEAD, tenant_id=T, business_line_id=None, ai_enabled=True, segment="C", score=5)
+    seen = _run_reply_capturing_scope(db, message="what do you sell?", channel="instagram")
+    assert db.rows("leads")[0]["business_line_id"] is None
+    assert seen["prompt"] == ACTIVE_NONE
+
+
+def test_claim_by_text_feature_off_makes_no_query():
+    """Off (or a lead who already has a business): the very same scope back, no database touched."""
+    class NoDb:
+        def table(self, *a, **k):
+            raise AssertionError("no query expected")
+    assert bl.claim_by_text(NoDb(), T, LEAD, INACTIVE, "Astro books") is INACTIVE
+    assert bl.claim_by_text(NoDb(), T, LEAD, ACTIVE_BOOKS, "Consultation") is ACTIVE_BOOKS
+
+
+def test_failed_name_match_falls_back_to_the_current_scope(db, monkeypatch):
+    monkeypatch.setattr(bl.config_dynamic, "get_setting",
+                        lambda key, fallback=None, tenant_id=None: "true" if key == "business_lines_enabled" else fallback)
+    db.add("leads", id=LEAD, tenant_id=T, business_line_id=None, ai_enabled=True, segment="C", score=5)
+    monkeypatch.setattr(bl, "set_lead_line", lambda *a: (_ for _ in ()).throw(RuntimeError("db down")))
+    seen = _run_reply_capturing_scope(db, message="Astro books please", channel="instagram")
+    assert seen["prompt"] == ACTIVE_NONE

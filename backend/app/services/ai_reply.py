@@ -2238,6 +2238,12 @@ async def generate_reply(
         # Fail closed: Shared details only, never another business's, and the reply still goes out.
         logger.exception("Business scope read failed for lead %s -- answering from Shared details only", lead_id)
         line_scope = _business_lines.LineScope(True, None, None)
+    # A lead with no business who names one ("Astro books price?") is put on it for this reply too.
+    # This is the only way in for Instagram, Facebook and Telegram leads (no picker there).
+    try:
+        line_scope = _business_lines.claim_by_text(db, tenant_id, lead_id, line_scope, message)
+    except Exception:
+        logger.exception("Business name match failed for lead %s -- keeping the current scope", lead_id)
 
     # RAG: retrieve the most relevant knowledge-base chunks for THIS message
     try:

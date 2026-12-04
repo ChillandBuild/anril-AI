@@ -128,6 +128,15 @@ def test_set_lead_line_rejects_other_tenant(enabled):
     assert db.rows("leads")[0]["business_line_id"] is None
 
 
+def test_set_lead_line_rejects_archived_line(enabled):
+    db = FakeSupabase()
+    old = _line(db, "Old", active=False)
+    lead = db.add("leads", tenant_id=T, business_line_id=None)
+    with pytest.raises(ValueError):
+        bl.set_lead_line(db, T, lead["id"], old["id"])
+    assert db.rows("leads")[0]["business_line_id"] is None
+
+
 def test_limits():
     assert (bl.MAX_LINES, bl.MAX_ASKS) == (10, 2)
 

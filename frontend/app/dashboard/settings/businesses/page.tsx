@@ -12,6 +12,7 @@ import {
 } from "@/lib/businessLinesApi";
 import { useSettingsForm } from "../SettingsFormContext";
 import { Card, ErrorBox, InShort, PageHeader } from "../payments/MyBusinessUi";
+import { switchNote } from "./switchNote";
 import { BusinessPreview } from "./BusinessPreview";
 import { BusinessRow } from "./BusinessRow";
 
@@ -120,6 +121,7 @@ export default function BusinessesPage() {
   }
 
   const welcomeDirty = !!data && welcome !== data.welcome;
+  const note = data ? switchNote(data.enabled, active.length) : null;
   const newNameError = adding ? lineError(adding.name, namesExcept(null)) : null;
 
   return (
@@ -129,10 +131,7 @@ export default function BusinessesPage() {
       {state === "error" ? <ErrorBox message="Couldn't load this page." onRetry={() => void load()} /> : null}
       {state === "ready" && data ? (
         <>
-          {active.length < 2 ? <InShort>Add at least 2 businesses to turn this on.</InShort> : null}
-          {data.enabled ? (
-            <InShort>Your Description goes to every customer. Move anything about only one business into that business&apos;s About.</InShort>
-          ) : null}
+          {note ? <InShort>{note}</InShort> : null}
           <Card id="businesses-switch" title="More than one business">
             <div className="flex items-center justify-between gap-3">
               <span className="text-sm font-semibold text-ink">I run more than one business on this number</span>

@@ -254,18 +254,21 @@ async def set_document_business_line(
     tenant_id: str = Depends(get_tenant_id),
     _ctx: dict = Depends(require_knowledge_manage),
 ):
-    """Moves a file (and every searchable chunk of it) to one business, or back to Shared (null)."""
+    """Moves a file (and every searchable chunk of it) to one business, or back to Shared (null).
+    A sorted file's rule lines move with it (Description <-> a business's About); owner-only when
+    that changes either text. A file already under an archived business may keep that label."""
     db = get_supabase()
     owned = (db.table("knowledge_documents").select("id")
              .eq("id", str(doc_id)).eq("tenant_id", tenant_id).limit(1).execute().data)
     if not owned:
         raise HTTPException(status_code=404, detail="Document not found")
-    line_id = active_line_id_or_400(db, tenant_id, body.business_line_id)
-    db.table("knowledge_documents").update({"business_line_id": line_id}) \
-        .eq("id", str(doc_id)).eq("tenant_id", tenant_id).execute()
-    db.table("knowledge_chunks").update({"business_line_id": line_id}) \
-        .eq("document_id", str(doc_id)).eq("tenant_id", tenant_id).execute()
-    return {"id": str(doc_id), "business_line_id": line_id}
+    line_id = active_line_id_or_400(db, tenant_id, body.business_line_id,
+                                    stored=lambda: ks._doc_line_id(db, tenant_id, str(doc_id)))
+    try:
+        return ks.relabel_document(db, tenant_id, str(doc_id), line_id,
+                                   user_id=_ctx.get("user_id"), is_owner=_is_owner(_ctx))
+    except ks.KnowledgeError as e:
+        raise _http(e)
 
 
 @router.post("/reindex")

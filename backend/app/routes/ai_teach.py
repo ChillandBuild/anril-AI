@@ -60,12 +60,23 @@ class OfferPatch(BaseModel):
     business_line_id: Optional[str] = None   # sent = move it (null = Shared); not sent = unchanged
 
 
-def _line_field(body: BaseModel, tenant_id: str) -> Optional[dict]:
+def _line_field(body: BaseModel, tenant_id: str, table: str | None = None, **match) -> Optional[dict]:
     """{"business_line_id": validated id or None} when the caller sent the label, else None, so a
-    save that never mentions it does not touch the column (migration 369 may not be applied yet)."""
+    save that never mentions it does not touch the column (migration 369 may not be applied yet).
+    table + match point at the row being saved: its archived label is kept on an unchanged save."""
     if "business_line_id" not in body.model_fields_set:
         return None
-    return {"business_line_id": active_line_id_or_400(get_supabase(), tenant_id, body.business_line_id)}
+    db = get_supabase()
+
+    def stored() -> Optional[str]:
+        q = db.table(table).select("business_line_id").eq("tenant_id", tenant_id)
+        for col, val in match.items():
+            q = q.eq(col, val)
+        rows = q.limit(1).execute().data or []
+        return rows[0].get("business_line_id") if rows else None
+
+    return {"business_line_id": active_line_id_or_400(db, tenant_id, body.business_line_id,
+                                                      stored=stored if table else None)}
 
 
 @router.get("/items")
@@ -77,7 +88,8 @@ def list_items(kind: Optional[str] = None, ctx: dict = Depends(require_view)):
 
 @router.post("/items")
 def add_item(body: ItemIn, ctx: dict = Depends(require_edit)):
-    line = _line_field(body, ctx["tenant_id"])
+    line = _line_field(body, ctx["tenant_id"], "ai_teach_items", kind=body.kind,
+                       match_key=ai_teach.match_key(body.prompt or ""))
     return _write(lambda: ai_teach.save_item(
         get_supabase(), ctx["tenant_id"], body.kind, body.prompt, body.reply,
         source="couldnt_answer" if body.source == "couldnt_answer" else "manual", user_id=ctx.get("user_id"),
@@ -86,7 +98,7 @@ def add_item(body: ItemIn, ctx: dict = Depends(require_edit)):
 
 @router.patch("/items/{item_id}")
 def edit_item(item_id: str, body: ItemPatch, ctx: dict = Depends(require_edit)):
-    line = _line_field(body, ctx["tenant_id"])
+    line = _line_field(body, ctx["tenant_id"], "ai_teach_items", id=item_id)
     return _write(lambda: ai_teach.update_item(get_supabase(), ctx["tenant_id"], item_id, body.prompt, body.reply,
                                                line=line))
 
@@ -113,7 +125,7 @@ def add_offer(body: OfferIn, ctx: dict = Depends(require_edit)):
 @router.patch("/offers/{offer_id}")
 def edit_offer(offer_id: str, body: OfferPatch, ctx: dict = Depends(require_edit)):
     changes = body.model_dump(exclude_unset=True)
-    line = _line_field(body, ctx["tenant_id"])
+    line = _line_field(body, ctx["tenant_id"], "ai_offers", id=offer_id)
     if line is not None:
         changes["business_line_id"] = line["business_line_id"]
     return _write(lambda: ai_teach.update_offer(get_supabase(), ctx["tenant_id"], offer_id, changes))

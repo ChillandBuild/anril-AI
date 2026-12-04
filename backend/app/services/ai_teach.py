@@ -265,6 +265,20 @@ def list_items(db, tenant_id: str, kind: str | None = None) -> list[dict]:
         return []
 
 
+def _line_name(db, tenant_id: str, row: dict) -> str:
+    """The business a teach row is labelled with, for messages: its name, or "Shared"."""
+    line_id = row.get("business_line_id")
+    if not line_id:
+        return "Shared"
+    try:
+        found = (db.table("business_lines").select("name").eq("tenant_id", tenant_id).eq("id", line_id)
+                 .limit(1).execute().data or [])
+    except Exception:
+        found = []
+    return (found[0].get("name") or "").strip() if found and (found[0].get("name") or "").strip() \
+        else "another business"
+
+
 def save_item(db, tenant_id: str, kind: str, prompt: str, reply: str, *, source: str = "manual",
               user_id: str | None = None, message_id: str | None = None, line: dict | None = None) -> dict:
     """Adds an item. The same question (match_key) again updates that row's reply, bumps times_taught
@@ -280,6 +294,9 @@ def save_item(db, tenant_id: str, kind: str, prompt: str, reply: str, *, source:
         existing = _rows(found)
         if existing:
             row = existing[0]
+            if line is not None and row.get("business_line_id") != line.get("business_line_id"):
+                raise TeachError(f"This question is already taught for {_line_name(db, tenant_id, row)}. "
+                                 "Edit that answer or change its business.", 409)
             patch = {"reply": reply, "prompt": prompt, "times_taught": int(row.get("times_taught") or 1) + 1,
                      "updated_at": _now_iso()}
             if message_id:

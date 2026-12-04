@@ -8,7 +8,7 @@ sees it. A lead who has not picked a business yet sees Shared rows only.
 """
 import re
 import unicodedata
-from typing import NamedTuple, Optional
+from typing import Callable, NamedTuple, Optional
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -26,9 +26,13 @@ def column_missing(error: Exception) -> bool:
     return "business_line_id" in str(error)
 
 
-def active_line_id_or_400(db, tenant_id: str, value) -> Optional[str]:
+def active_line_id_or_400(db, tenant_id: str, value, stored: Optional[Callable[[], Optional[str]]] = None
+                          ) -> Optional[str]:
     """The save routes' check for a business label: None for Shared (missing or empty); else the id
-    of an active business of this tenant, or HTTP 400."""
+    of an active business of this tenant, or HTTP 400.
+    stored: reads the row's current label. An archived business of this tenant is accepted only when
+    it equals that value (an unchanged save), so a row hidden under an archived business is never
+    silently moved to Shared, yet nobody can newly pick an archived business. Read only when needed."""
     if not value:
         return None
     bad = HTTPException(status_code=400, detail="That business wasn't found. Pick one of your active businesses.")
@@ -38,9 +42,18 @@ def active_line_id_or_400(db, tenant_id: str, value) -> Optional[str]:
         raise bad
     found = (db.table("business_lines").select("id").eq("tenant_id", tenant_id)
              .eq("id", line_id).eq("active", True).limit(1).execute().data)
-    if not found:
-        raise bad
-    return line_id
+    if found:
+        return line_id
+    if stored is not None:
+        try:
+            current = stored()
+        except Exception:
+            current = None
+        if current and str(current) == line_id and (
+                db.table("business_lines").select("id").eq("tenant_id", tenant_id)
+                .eq("id", line_id).limit(1).execute().data):
+            return line_id
+    raise bad
 
 
 class LineScope(NamedTuple):
@@ -148,13 +161,29 @@ def match_by_text(lines: list[dict], text: str) -> Optional[dict]:
 
 
 def set_lead_line(db, tenant_id: str, lead_id: str, line_id: Optional[str]) -> None:
-    """Puts a lead on a business (None clears it). The business must belong to the tenant."""
+    """Puts a lead on a business (None clears it). The business must be an active one of the tenant."""
     if line_id is not None:
         owned = (db.table("business_lines").select("id")
-                 .eq("tenant_id", tenant_id).eq("id", line_id).limit(1).execute().data)
+                 .eq("tenant_id", tenant_id).eq("id", line_id).eq("active", True).limit(1).execute().data)
         if not owned:
-            raise ValueError("business line not found for this tenant")
+            raise ValueError("That business wasn't found. Pick one of your active businesses.")
     db.table("leads").update({"business_line_id": line_id}).eq("tenant_id", tenant_id).eq("id", lead_id).execute()
+
+
+def claim_by_text(db, tenant_id: str, lead_id: str, scope: LineScope, text: str) -> LineScope:
+    """A lead with no business who names one in words is put on it, and the scope for THIS reply
+    becomes that business. Channels without a picker (Instagram, Facebook, Telegram) rely on this.
+    Feature off or a business already picked: the very same scope back, no query."""
+    if not scope.active or scope.line_id is not None:
+        return scope
+    lines = active_lines(db, tenant_id) if _enabled(tenant_id) else []
+    if len(lines) < 2:
+        return scope
+    line = match_by_text(lines, text or "")
+    if not line:
+        return scope
+    set_lead_line(db, tenant_id, lead_id, line["id"])
+    return LineScope(True, line["id"], line)
 
 
 PICK_PREFIX = "svc:"   # the id on each picker button / list row: "svc:<business line id>"

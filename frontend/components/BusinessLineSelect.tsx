@@ -8,12 +8,33 @@ import { cachedRead, resetBusinessLines, storeRead } from "@/lib/businessLinesCa
 /** The label every surface shows for "no business picked". */
 export const SHARED_LABEL = "Shared";
 
-/** Name of the business with this id. null, unknown and archived ids all read "Shared":
- *  the AI treats a label it cannot resolve as Shared too. `lines` should be the ACTIVE businesses. */
+/** What a row labelled with an archived (or unknown) business shows. The AI hides such a row from
+ *  every customer, so calling it "Shared" would be wrong, and saving it as Shared would expose it. */
+export const ARCHIVED_LABEL = "Archived business (hidden)";
+
+/** Name of the business with this id. null reads "Shared"; an id that is not one of the ACTIVE
+ *  businesses (archived or unknown) reads "Archived business (hidden)". `lines` should be the ACTIVE businesses. */
 export function businessLineLabel(id: string | null | undefined, lines: BusinessLine[]): string {
   if (!id) return SHARED_LABEL;
   const line = lines.find((l) => l.id === id && l.active !== false);
-  return line ? line.name : SHARED_LABEL;
+  return line ? line.name : ARCHIVED_LABEL;
+}
+
+/** The select's value and options. A current archived value stays selected as its own option, so the
+ *  owner sees where the row really is and an untouched save keeps it (never silently Shared). */
+export function businessLineOptions(
+  value: string | null,
+  lines: BusinessLine[],
+): { value: string; options: { value: string; label: string }[] } {
+  const archived = !!value && !lines.some((l) => l.id === value);
+  return {
+    value: value ?? "",
+    options: [
+      { value: "", label: "Shared (all businesses)" },
+      ...(archived && value ? [{ value, label: ARCHIVED_LABEL }] : []),
+      ...lines.map((l) => ({ value: l.id, label: l.name })),
+    ],
+  };
 }
 
 type LinesState = { lines: BusinessLine[]; enabled: boolean; loaded: boolean };
@@ -71,19 +92,16 @@ export function BusinessLineSelect({
   "aria-label"?: string;
 }) {
   if (!enabled || lines.length < 2) return null;
-  const known = value && lines.some((l) => l.id === value) ? value : "";
+  const { value: current, options } = businessLineOptions(value, lines);
   return (
     <Select
       size={size}
       aria-label={ariaLabel}
       className={className ?? "w-auto"}
-      value={known}
+      value={current}
       onChange={(v) => onChange(v === "" ? null : v)}
       disabled={disabled}
-      options={[
-        { value: "", label: "Shared (all businesses)" },
-        ...lines.map((l) => ({ value: l.id, label: l.name })),
-      ]}
+      options={options}
     />
   );
 }

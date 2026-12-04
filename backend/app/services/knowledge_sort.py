@@ -1148,6 +1148,103 @@ def apply_review(db, tenant_id: str, document_id: str, choices: ApplyChoices, *,
     }
 
 
+def _tenant_line(db, tenant_id: str, line_id: str) -> dict | None:
+    """The tenant's business with this id, active or archived (an archived About still holds the
+    rules a file put there while it was active)."""
+    rows = (db.table("business_lines").select("id,about")
+            .eq("id", str(line_id)).eq("tenant_id", tenant_id).limit(1).execute().data or [])
+    return rows[0] if rows else None
+
+
+def _append_to_description(text: str, new_lines: list[str]) -> tuple[str, list[str]]:
+    """(the Description with the rule lines it does not already have appended, the lines added)."""
+    present = {normalize(line).lower() for line in lines_of(text)}
+    added: list[str] = []
+    for line in new_lines:
+        key = normalize(line).lower()
+        if key and key not in present:
+            present.add(key)
+            added.append(normalize(line))
+    if not added:
+        return text, []
+    return ((text.rstrip() + "\n") if text.strip() else "") + "\n".join(added), added
+
+
+def relabel_document(db, tenant_id: str, document_id: str, new_line_id: str | None, *,
+                     user_id: str | None, is_owner: bool) -> dict:
+    """Moves a sorted file to another business (None = Shared) AND moves the rule lines it put in
+    the Description or a business's About: out of the old place, into the new one. Lines another
+    file also claims stay in the old place too; lines the owner already removed are not brought
+    back. Owner-only when either text actually changes (same rule as apply_review)."""
+    doc = _get_doc(db, tenant_id, document_id, "id,rule_lines")
+    if not doc:
+        raise NotFoundError("Document not found.")
+    old_line_id = _doc_line_id(db, tenant_id, document_id)
+    if (old_line_id or None) == (new_line_id or None):
+        return {"id": str(document_id), "business_line_id": new_line_id}
+
+    own = [normalize(line) for line in (doc.get("rule_lines") or []) if normalize(line)]
+    old_text = new_text = None
+    old_line = new_line = None
+    if own:
+        if old_line_id:
+            old_line = _tenant_line(db, tenant_id, old_line_id)
+            old_text = (old_line or {}).get("about") or ""
+        else:
+            old_text = versions.current_description(tenant_id) or ""
+    present = {normalize(line) for line in lines_of(old_text or "")}
+    moving = list(dict.fromkeys(line for line in own if line in present))
+    # Lines another document also claims stay where they are (the same rule a delete uses).
+    removable = set(moving) - machine_lines(db, tenant_id, exclude={str(document_id)})
+    trimmed_old = remove_lines(old_text, removable) if removable else old_text
+    old_changed = bool(removable) and (old_line is not None or not old_line_id) and \
+        normalize_text(trimmed_old) != normalize_text(old_text)
+
+    added: list[str] = []
+    new_changed = False
+    if moving:
+        if new_line_id:
+            new_line = _active_line(db, tenant_id, new_line_id)
+            if new_line:
+                about = new_line.get("about") or ""
+                new_text, added = _merge_about(tenant_id, new_line_id, about, moving)
+                new_changed = normalize_text(new_text) != normalize_text(about)
+        else:
+            base = versions.current_description(tenant_id) or ""
+            new_text, added = _append_to_description(base, moving)
+            new_changed = bool(added)
+            if new_changed:
+                _check_profile_word_limit(new_text)
+
+    if new_line_id and moving and new_line is None:   # archived or gone: never drop the rules on the floor
+        raise NotFoundError("That business wasn't found. Pick one of your active businesses.")
+    if (old_changed or new_changed) and not is_owner:
+        where = "the Description" if (not old_line_id or not new_line_id) else "a business's About text"
+        raise OwnerRequiredError(f"Moving this file would change {where}, and only an account owner can do that.")
+
+    if old_changed:
+        if old_line_id:
+            db.table("business_lines").update({"about": trimmed_old}) \
+                .eq("id", str(old_line_id)).eq("tenant_id", tenant_id).execute()
+        else:
+            versions.save_description(db, tenant_id, trimmed_old, "edit", user_id)
+    if new_changed:
+        if new_line_id:
+            db.table("business_lines").update({"about": new_text}) \
+                .eq("id", str(new_line_id)).eq("tenant_id", tenant_id).execute()
+        else:
+            versions.save_description(db, tenant_id, new_text, "edit", user_id)
+
+    # This file now claims only the lines it actually wrote to the new place.
+    changes = {"business_line_id": new_line_id}
+    if own:
+        changes["rule_lines"] = added
+    db.table("knowledge_documents").update(changes).eq("id", str(document_id)).eq("tenant_id", tenant_id).execute()
+    db.table("knowledge_chunks").update({"business_line_id": new_line_id}) \
+        .eq("document_id", str(document_id)).eq("tenant_id", tenant_id).execute()
+    return {"id": str(document_id), "business_line_id": new_line_id}
+
+
 def discard_review(db, tenant_id: str, document_id: str) -> None:
     """A new upload that was never applied is deleted outright; a live document just
     drops the proposal and keeps working as before."""

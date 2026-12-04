@@ -196,6 +196,119 @@ def test_packages_accept_own_line_on_top_level_only(client, db, monkeypatch):
     assert "business_line_id" not in top[1]                 # no label = Shared
 
 
+# ---------------------------------------------------------------- same question taught for another business
+
+def test_same_question_for_another_business_is_409_and_changes_nothing(client, db):
+    _item(db, business_line_id=MINE)
+    r = client.post("/api/v1/ai-teach/items", json={"prompt": "Hours?", "reply": "24x7", "business_line_id": None})
+    assert r.status_code == 409
+    assert r.json()["detail"] == ("This question is already taught for Astro. "
+                                  "Edit that answer or change its business.")
+    row = db.rows("ai_teach_items")[0]
+    assert row["reply"] == "9 to 5" and row["business_line_id"] == MINE and row["times_taught"] == 1
+
+
+def test_same_question_taught_for_shared_names_shared(client, db):
+    _item(db, business_line_id=None)
+    r = client.post("/api/v1/ai-teach/items", json={"prompt": "hours?", "reply": "24x7", "business_line_id": MINE})
+    assert r.status_code == 409
+    assert r.json()["detail"] == ("This question is already taught for Shared. "
+                                  "Edit that answer or change its business.")
+    assert db.rows("ai_teach_items")[0]["business_line_id"] is None
+
+
+def test_same_question_same_business_still_updates(client, db):
+    _item(db, business_line_id=MINE)
+    r = client.post("/api/v1/ai-teach/items", json={"prompt": "hours?", "reply": "24x7", "business_line_id": MINE})
+    assert r.status_code == 200
+    row = db.rows("ai_teach_items")[0]
+    assert row["reply"] == "24x7" and row["times_taught"] == 2
+
+
+def test_same_question_without_a_label_keeps_todays_behaviour(client, db):
+    _item(db, business_line_id=MINE)
+    r = client.post("/api/v1/ai-teach/items", json={"prompt": "hours?", "reply": "24x7"})
+    assert r.status_code == 200
+    row = db.rows("ai_teach_items")[0]
+    assert row["reply"] == "24x7" and row["business_line_id"] == MINE
+
+
+# ---------------------------------------------------------------- archived label kept on an unchanged save
+
+def test_edit_item_keeps_its_archived_label_on_an_unchanged_save(client, db):
+    row = _item(db, business_line_id=ARCHIVED)
+    r = client.patch(f"/api/v1/ai-teach/items/{row['id']}", json={"reply": "10 to 6", "business_line_id": ARCHIVED})
+    assert r.status_code == 200
+    assert db.rows("ai_teach_items")[0]["business_line_id"] == ARCHIVED
+
+
+def test_edit_item_cannot_newly_pick_an_archived_label(client, db):
+    row = _item(db, business_line_id=MINE)
+    r = client.patch(f"/api/v1/ai-teach/items/{row['id']}", json={"business_line_id": ARCHIVED})
+    assert r.status_code == 400 and r.json()["detail"] == WRONG
+    assert db.rows("ai_teach_items")[0]["business_line_id"] == MINE
+
+
+def test_add_item_same_question_keeps_its_archived_label(client, db):
+    _item(db, business_line_id=ARCHIVED)
+    r = client.post("/api/v1/ai-teach/items", json={"prompt": "hours?", "reply": "8 to 4", "business_line_id": ARCHIVED})
+    assert r.status_code == 200
+    assert db.rows("ai_teach_items")[0]["business_line_id"] == ARCHIVED
+    assert db.rows("ai_teach_items")[0]["reply"] == "8 to 4"
+
+
+def test_edit_offer_keeps_its_archived_label_but_cannot_pick_one(client, db):
+    kept = _offer(db, business_line_id=ARCHIVED)
+    r = client.patch(f"/api/v1/ai-teach/offers/{kept['id']}", json={"title": "Pongal", "business_line_id": ARCHIVED})
+    assert r.status_code == 200 and db.rows("ai_offers")[0]["business_line_id"] == ARCHIVED
+    moved = _offer(db, business_line_id=MINE)
+    r = client.patch(f"/api/v1/ai-teach/offers/{moved['id']}", json={"business_line_id": ARCHIVED})
+    assert r.status_code == 400 and db.rows("ai_offers")[1]["business_line_id"] == MINE
+
+
+def test_update_catalog_item_keeps_its_archived_label_but_cannot_pick_one(client, db):
+    kept = db.add("catalog_items", tenant_id=T, name="Saree", item_type="product", status="draft",
+                  business_line_id=ARCHIVED)
+    r = client.patch(f"/api/v1/catalog/items/{kept['id']}", json={"name": "Silk saree", "business_line_id": ARCHIVED})
+    assert r.status_code == 200 and db.rows("catalog_items")[0]["business_line_id"] == ARCHIVED
+    moved = db.add("catalog_items", tenant_id=T, name="Shirt", item_type="product", status="draft",
+                   business_line_id=MINE)
+    r = client.patch(f"/api/v1/catalog/items/{moved['id']}", json={"business_line_id": ARCHIVED})
+    assert r.status_code == 400 and db.rows("catalog_items")[1]["business_line_id"] == MINE
+
+
+def test_other_tenant_label_is_refused_even_when_stored(client, db):
+    row = _item(db, business_line_id=OTHER)
+    r = client.patch(f"/api/v1/ai-teach/items/{row['id']}", json={"business_line_id": OTHER})
+    assert r.status_code == 400
+
+
+def _patch_packages_over(client, db, stored, packages, monkeypatch):
+    from app.routes import app_settings
+    monkeypatch.setattr(app_settings, "get_supabase", lambda: db)
+    saved = {}
+    with patch("app.routes.app_settings.get_intake_config", return_value={"packages": stored, "amount_paise": 0}), \
+         patch("app.routes.app_settings.save_intake_config", side_effect=lambda t, c: saved.update(c)):
+        r = client.patch("/api/v1/settings/intake-config", json={"packages": packages})
+    return r, saved
+
+
+def test_packages_keep_an_archived_label_on_the_same_package(client, db, monkeypatch):
+    stored = [_pkg("books", business_line_id=ARCHIVED), _pkg("call", business_line_id=MINE)]
+    sent = [_pkg("books", business_line_id=ARCHIVED, amount_paise=2000), _pkg("call", business_line_id=MINE)]
+    r, saved = _patch_packages_over(client, db, stored, sent, monkeypatch)
+    assert r.status_code == 200
+    assert saved["packages"][0]["business_line_id"] == ARCHIVED
+
+
+def test_packages_cannot_move_an_archived_label_to_another_package(client, db, monkeypatch):
+    stored = [_pkg("books", business_line_id=ARCHIVED), _pkg("call", business_line_id=MINE)]
+    sent = [_pkg("books", business_line_id=ARCHIVED), _pkg("call", business_line_id=ARCHIVED)]
+    r, saved = _patch_packages_over(client, db, stored, sent, monkeypatch)
+    assert r.status_code == 400 and r.json()["detail"] == WRONG
+    assert saved == {}
+
+
 # ---------------------------------------------------------------- knowledge file list (deploy safety)
 
 def test_document_list_falls_back_when_the_column_is_missing(db, monkeypatch):

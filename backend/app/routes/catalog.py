@@ -272,7 +272,11 @@ async def update_item(
     costs = sees_costs(_ctx)
     updates.update(_clean_stock_fields(payload, costs))
     if "business_line_id" in payload:
-        updates["business_line_id"] = active_line_id_or_400(db, tenant_id, payload.get("business_line_id"))
+        updates["business_line_id"] = active_line_id_or_400(
+            db, tenant_id, payload.get("business_line_id"),
+            stored=lambda: ((db.table("catalog_items").select("business_line_id").eq("id", str(item_id))
+                             .eq("tenant_id", tenant_id).limit(1).execute().data or [{}])[0]
+                            .get("business_line_id")))
     if "status" in updates and updates["status"] not in _VALID_STATUSES:
         raise HTTPException(status_code=400, detail=f"status must be one of {_VALID_STATUSES}")
     if updates.get("price_paise") is not None and updates["price_paise"] < 0:
