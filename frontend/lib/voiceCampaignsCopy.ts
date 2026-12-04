@@ -94,3 +94,21 @@ export function copyNote(c: CampaignSummary, s: CopiedSettings, recordings: Voic
   }
   return `Copied from ${c.name}: ${parts.join(", ")}. You can change any of these in the next steps. Its results stay with ${c.name}.`;
 }
+
+const KIND_SHORT: Record<VoiceBatch["source_kind"], string> = { ...KIND_TEXT, paste: "Pasted" };
+
+/** The call list's "Added" column. Example: "4 Dec · CSV". */
+export function batchShort(b: VoiceBatch): string {
+  return `${batchDay(b.created_at)} · ${KIND_SHORT[b.source_kind]}`;
+}
+
+/** The line under the "Added" filter. Example: "Added on 4 Dec from chennai-dec.csv. 303 people." */
+export function batchLine(b: VoiceBatch): string {
+  const from = b.source_kind === "group" ? `the group ${b.source_name ?? ""}`.trim()
+    : b.source_kind === "csv" ? (b.source_name ?? "a CSV file")
+    : b.source_kind === "paste" ? "pasted numbers"
+    : b.source_kind === "again" ? "calling the no-answers again"
+    : "the first list";
+  const n = b.added_count;
+  return `Added on ${batchDay(b.created_at)} from ${from}. ${n.toLocaleString("en-IN")} ${n === 1 ? "person" : "people"}.`;
+}

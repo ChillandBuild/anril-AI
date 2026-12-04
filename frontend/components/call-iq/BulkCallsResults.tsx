@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CalendarClock, Copy, Layers, Loader2, PhoneCall, Plus, RotateCcw, Square, X } from "lucide-react";
+import { Select } from "@/components/ui/Select";
 import { cn } from "@/lib/utils";
 import {
   indiaTimeText,
@@ -14,6 +15,7 @@ import {
   type VoiceResult,
 } from "@/lib/voiceCampaigns";
 import { AI_PAUSED_TEXT, stopReasonNote } from "@/lib/voiceCampaignsAi";
+import { batchLabel, batchLine, batchShort } from "@/lib/voiceCampaignsCopy";
 import { AiCallDetails, AiMeterTiles, AiPausedBanner } from "./BulkCallsAiResults";
 
 const POLL_MS = 5000;
@@ -98,8 +100,10 @@ const FILTERS: { value: VoiceResult | "all"; label: string }[] = [
   { value: "no_answer", label: "No answer" },
 ];
 
-export function BulkCallsResults({ campaignId, onNewCampaign, onAllCampaigns, onCallAgain, onAddNumbers, onCopy }: {
+export function BulkCallsResults({ campaignId, initialBatch, onNewCampaign, onAllCampaigns, onCallAgain, onAddNumbers, onCopy }: {
   campaignId: string;
+  /** The list to show first: the one just added with "+ Add numbers". */
+  initialBatch?: string | null;
   onNewCampaign: () => void;
   onAllCampaigns: () => void;
   /** "+ Add numbers": more people for this campaign, in this same results list. */
@@ -113,6 +117,7 @@ export function BulkCallsResults({ campaignId, onNewCampaign, onAllCampaigns, on
   const [error, setError] = useState<string | null>(null);
   const [limit, setLimit] = useState(PAGE);
   const [filter, setFilter] = useState<VoiceResult | "all">("all");
+  const [batch, setBatch] = useState<string>(initialBatch ?? "all");
   const [busy, setBusy] = useState<"stop" | "again" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const status = detail?.campaign.status;
@@ -121,7 +126,11 @@ export function BulkCallsResults({ campaignId, onNewCampaign, onAllCampaigns, on
   const load = useCallback(async () => {
     const my = ++seq.current;
     try {
-      const d = await voiceCampaigns.get(campaignId, { limit, result: filter === "all" ? undefined : filter });
+      const d = await voiceCampaigns.get(campaignId, {
+        limit,
+        result: filter === "all" ? undefined : filter,
+        batch: batch === "all" ? undefined : batch,
+      });
       if (my !== seq.current) return;
       setDetail(d);
       setError(null);
@@ -129,7 +138,7 @@ export function BulkCallsResults({ campaignId, onNewCampaign, onAllCampaigns, on
       if (my !== seq.current) return;
       setError(errText(err));
     }
-  }, [campaignId, limit, filter]);
+  }, [campaignId, limit, filter, batch]);
 
   useEffect(() => {
     void load();
@@ -190,12 +199,18 @@ export function BulkCallsResults({ campaignId, onNewCampaign, onAllCampaigns, on
   const scheduled = c.status === "scheduled";
   const finished = c.status === "done";
   const connect = c.on_interested === "connect";
+  const batches = detail.batches ?? [];
+  const batchById = new Map(batches.map((b) => [b.id, b]));
+  const picked = batch === "all" ? null : batchById.get(batch) ?? null;
+  // One list picked: its own counts and cost. "Talked live" is only counted for the whole campaign.
+  const shown = picked ? { ...picked.counts, cost_inr: picked.cost_inr } : { ...c.counts, cost_inr: c.cost_inr };
+  const talkedTile = connect && !picked;
   const tiles: (readonly [string, string, string])[] = [
-    ["Interested", String(c.counts.interested), "text-green-700"],
-    ...(connect ? [["Talked live", String(Math.min(c.counts.talked_live ?? 0, c.counts.interested)), "text-green-700"] as const] : []),
-    ["Not interested", String(c.counts.not_interested), "text-on-surface"],
-    ["No answer", String(c.counts.no_answer), "text-amber-700"],
-    ["Cost", rupeesText(c.cost_inr), "text-on-surface"],
+    ["Interested", String(shown.interested), "text-green-700"],
+    ...(talkedTile ? [["Talked live", String(Math.min(c.counts.talked_live ?? 0, c.counts.interested)), "text-green-700"] as const] : []),
+    ["Not interested", String(shown.not_interested), "text-on-surface"],
+    ["No answer", String(shown.no_answer), "text-amber-700"],
+    ["Cost", rupeesText(shown.cost_inr), "text-on-surface"],
   ];
 
   return (
@@ -231,7 +246,27 @@ export function BulkCallsResults({ campaignId, onNewCampaign, onAllCampaigns, on
         </p>
       )}
 
-      <div className={cn("mt-5 grid gap-3 grid-cols-2", connect ? "sm:grid-cols-5" : "sm:grid-cols-4")}>
+      {batches.length >= 2 && (
+        <div className="mt-5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-label text-sm font-semibold text-on-surface">Added</span>
+            <div className="min-w-0 flex-1 sm:max-w-md">
+              <Select
+                aria-label="Added"
+                value={batch}
+                onChange={(v) => { setBatch(v); setLimit(PAGE); }}
+                options={[
+                  { value: "all", label: `All batches (${c.total_count.toLocaleString("en-IN")} people)` },
+                  ...batches.map((b) => ({ value: b.id, label: `${batchLabel(b)} · ${b.added_count.toLocaleString("en-IN")} people` })),
+                ]}
+              />
+            </div>
+          </div>
+          {picked && <p className="mt-2 font-body text-sm text-gray-600">{batchLine(picked)}</p>}
+        </div>
+      )}
+
+      <div className={cn("mt-5 grid gap-3 grid-cols-2", talkedTile ? "sm:grid-cols-5" : "sm:grid-cols-4")}>
         {tiles.map(([label, n, tone]) => (
           <div key={label} className="rounded-xl bg-surface-low px-4 py-3">
             <p className={cn("font-headline text-2xl font-bold", tone)}>{n}</p>
@@ -330,6 +365,9 @@ export function BulkCallsResults({ campaignId, onNewCampaign, onAllCampaigns, on
                   <AiCallDetails call={call} campaignId={c.id} />
                 </div>
                 <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                  {batches.length >= 2 && call.batch_id && batchById.has(call.batch_id) && (
+                    <span className="hidden font-body text-xs text-gray-400 sm:inline">{batchShort(batchById.get(call.batch_id)!)}</span>
+                  )}
                   {live && <Pill label={live} cls={LIVE_CLS} />}
                   <Pill label={b.label} cls={b.cls} />
                 </div>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { batchLabel, copyNote, wizardFromCampaign } from "./voiceCampaignsCopy";
+import { batchLabel, batchLine, batchShort, copyNote, wizardFromCampaign } from "./voiceCampaignsCopy";
 import type { CampaignSummary, VoiceBatch, VoiceRecording } from "./voiceCampaigns";
 
 const summary = (over: Partial<CampaignSummary> = {}): CampaignSummary => ({
@@ -107,5 +107,27 @@ describe("batchLabel", () => {
   });
   it("a late-evening UTC time is the next day in India", () => {
     expect(batchLabel(b({ created_at: "2026-12-01T20:00:00Z", source_kind: "paste" }))).toBe("2 Dec · Pasted numbers");
+  });
+});
+
+describe("batchShort and batchLine", () => {
+  const b = (over: Partial<VoiceBatch>): VoiceBatch => ({
+    id: "b", created_at: "2026-12-04T05:00:00Z", source_kind: "first", source_name: null, added_count: 1200,
+    counts: { interested: 0, not_interested: 0, no_answer: 0, queued: 0, dialing: 0, cancelled: 0 }, cost_inr: 0,
+    ...over,
+  });
+  it("the call list's Added column", () => {
+    expect(batchShort(b({ source_kind: "paste" }))).toBe("4 Dec · Pasted");
+    expect(batchShort(b({ source_kind: "csv", source_name: "chennai-dec.csv" }))).toBe("4 Dec · CSV");
+    expect(batchShort(b({}))).toBe("4 Dec · First list");
+  });
+  it("the line under the Added filter", () => {
+    expect(batchLine(b({ source_kind: "csv", source_name: "chennai-dec.csv", added_count: 303 })))
+      .toBe("Added on 4 Dec from chennai-dec.csv. 303 people.");
+    expect(batchLine(b({ source_kind: "group", source_name: "Chennai leads", added_count: 1 })))
+      .toBe("Added on 4 Dec from the group Chennai leads. 1 person.");
+    expect(batchLine(b({ source_kind: "paste", added_count: 12 }))).toBe("Added on 4 Dec from pasted numbers. 12 people.");
+    expect(batchLine(b({}))).toBe("Added on 4 Dec from the first list. 1,200 people.");
+    expect(batchLine(b({ source_kind: "again", added_count: 610 }))).toBe("Added on 4 Dec from calling the no-answers again. 610 people.");
   });
 });

@@ -51,6 +51,8 @@ export function BulkCallsTab() {
   const [step, setStep] = useState<0 | 1 | 2 | 3 | 4 | 5>(0);
   // "+ Add numbers": the campaign getting more people, and the screen Back returns to (home or its results).
   const [addTo, setAddTo] = useState<{ campaign: CampaignSummary; back: 0 | 4 } | null>(null);
+  // The list just added, so its results open filtered to it.
+  const [pickedBatch, setPickedBatch] = useState<string | null>(null);
   // "Copy settings": the old campaign the wizard was filled from, and the campaigns step 1 offers to copy.
   const [copied, setCopied] = useState<{ fromId: string; recordingId: string | null; recordingGone: boolean; note: string } | null>(null);
   const [oldCampaigns, setOldCampaigns] = useState<CampaignSummary[] | null>(null);
@@ -146,6 +148,7 @@ export function BulkCallsTab() {
         setDraft(current);
       }
       await voiceCampaigns.start(current.id, at ?? undefined);
+      setPickedBatch(null);
       setCampaignId(current.id);
       setStep(4);
     } catch (err) {
@@ -182,6 +185,7 @@ export function BulkCallsTab() {
     setScheduleAt(defaultScheduleValue());
     setAgainRings(false);
     setCampaignId(null);
+    setPickedBatch(null);
   }
 
   /** Fill the wizard from an old campaign; its name and people are not copied. From step 1's "Start from" the
@@ -240,6 +244,7 @@ export function BulkCallsTab() {
 
   function openCampaign(id: string) {
     setCampaignId(id);
+    setPickedBatch(null);
     setStep(4);
   }
 
@@ -377,8 +382,9 @@ export function BulkCallsTab() {
       )}
       {step === 4 && campaignId && (
         <BulkCallsResults
-          key={campaignId}
+          key={`${campaignId}:${pickedBatch ?? ""}`}
           campaignId={campaignId}
+          initialBatch={pickedBatch}
           onNewCampaign={reset}
           onAllCampaigns={goHome}
           onAddNumbers={(c) => addNumbers(c, 4)}
@@ -398,9 +404,10 @@ export function BulkCallsTab() {
           key={addTo.campaign.id}
           campaign={addTo.campaign}
           config={config}
-          onDone={(id) => {
+          onDone={(id, batchId) => {
             setAddTo(null);
             setCampaignId(id);
+            setPickedBatch(batchId);
             setStep(4);
           }}
           onBack={() => {
