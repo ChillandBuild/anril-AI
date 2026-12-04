@@ -118,6 +118,11 @@ class OwnerRequiredError(KnowledgeError):
     message = "Only an account owner can change the Description."
 
 
+class AboutTooLongError(KnowledgeError):
+    status = 400
+    message = "That business's About would go over 4,000 characters. Shorten it first, then move this file."
+
+
 class ProfileTooLongError(KnowledgeError):
     status = 422
     message = "This would make your profile too long."
@@ -1025,13 +1030,14 @@ ABOUT_MAX = 4000   # business_lines.about check constraint
 
 def _active_line(db, tenant_id: str, line_id: str) -> dict | None:
     """The tenant's ACTIVE business with this id, or None (archived, deleted, another tenant's)."""
-    rows = (db.table("business_lines").select("id,about")
+    rows = (db.table("business_lines").select("id,name,about")
             .eq("id", str(line_id)).eq("tenant_id", tenant_id).eq("active", True)
             .limit(1).execute().data or [])
     return rows[0] if rows else None
 
 
-def _merge_about(tenant_id: str, line_id: str, about: str, new_lines: list[str]) -> tuple[str, list[str]]:
+def _merge_about(tenant_id: str, line_id: str, about: str, new_lines: list[str], *,
+                 trim: bool = True) -> tuple[str, list[str]]:
     """(the About with the genuinely new rule lines appended, the lines actually added).
     Lines already there (case-insensitive) are skipped; with nothing to add the owner's text is
     returned untouched. Only when the result passes 4,000 chars are the OLDEST lines dropped from the
@@ -1048,7 +1054,7 @@ def _merge_about(tenant_id: str, line_id: str, about: str, new_lines: list[str])
     merged = (about if not about.strip() or about.endswith("\n") else about + "\n") + "\n".join(added)
     if not about.strip():
         merged = "\n".join(added)
-    if len(merged) > ABOUT_MAX:
+    if len(merged) > ABOUT_MAX and trim:   # trim=False: the caller refuses instead of dropping lines
         lines = [line for line in lines_of(merged) if line.strip()]
         while len(lines) > 1 and len("\n".join(lines)) > ABOUT_MAX:
             lines.pop(0)
@@ -1207,7 +1213,11 @@ def relabel_document(db, tenant_id: str, document_id: str, new_line_id: str | No
             new_line = _active_line(db, tenant_id, new_line_id)
             if new_line:
                 about = new_line.get("about") or ""
-                new_text, added = _merge_about(tenant_id, new_line_id, about, moving)
+                new_text, added = _merge_about(tenant_id, new_line_id, about, moving, trim=False)
+                if len(new_text) > ABOUT_MAX:   # a move never silently drops the owner's oldest About lines
+                    name = (new_line.get("name") or "").strip() or "That business's"
+                    raise AboutTooLongError(f"{name} About would go over 4,000 characters. "
+                                            "Shorten it first, then move this file.")
                 new_changed = normalize_text(new_text) != normalize_text(about)
         else:
             base = versions.current_description(tenant_id) or ""
@@ -1222,12 +1232,9 @@ def relabel_document(db, tenant_id: str, document_id: str, new_line_id: str | No
         where = "the Description" if (not old_line_id or not new_line_id) else "a business's About text"
         raise OwnerRequiredError(f"Moving this file would change {where}, and only an account owner can do that.")
 
-    if old_changed:
-        if old_line_id:
-            db.table("business_lines").update({"about": trimmed_old}) \
-                .eq("id", str(old_line_id)).eq("tenant_id", tenant_id).execute()
-        else:
-            versions.save_description(db, tenant_id, trimmed_old, "edit", user_id)
+    # Write order: new place, then the file and its chunks, then trim the old place. A failure part-way
+    # leaves at worst a harmless duplicate in the old place, never rules gone from both (an About has
+    # no version history to recover them from).
     if new_changed:
         if new_line_id:
             db.table("business_lines").update({"about": new_text}) \
@@ -1242,6 +1249,13 @@ def relabel_document(db, tenant_id: str, document_id: str, new_line_id: str | No
     db.table("knowledge_documents").update(changes).eq("id", str(document_id)).eq("tenant_id", tenant_id).execute()
     db.table("knowledge_chunks").update({"business_line_id": new_line_id}) \
         .eq("document_id", str(document_id)).eq("tenant_id", tenant_id).execute()
+
+    if old_changed:
+        if old_line_id:
+            db.table("business_lines").update({"about": trimmed_old}) \
+                .eq("id", str(old_line_id)).eq("tenant_id", tenant_id).execute()
+        else:
+            versions.save_description(db, tenant_id, trimmed_old, "edit", user_id)
     return {"id": str(document_id), "business_line_id": new_line_id}
 
 

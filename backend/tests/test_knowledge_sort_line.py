@@ -356,3 +356,66 @@ def test_delete_after_relabel_trims_the_new_place(env, monkeypatch):
 
     assert _about(env) == "We sell books."
     assert env.description() == BASE
+
+
+def _break_about_write(env, monkeypatch, when):
+    """business_lines updates whose new About text matches `when` raise, like a dropped connection."""
+    real_table = env.db.table
+
+    def table(name):
+        q = real_table(name)
+        if name == "business_lines":
+            real_update = q.update
+
+            def update(payload):
+                if "about" in payload and when(payload["about"]):
+                    raise RuntimeError("connection dropped")
+                return real_update(payload)
+            q.update = update
+        return q
+    monkeypatch.setattr(env.db, "table", table)
+
+
+def test_relabel_old_place_trim_failing_loses_nothing(env, monkeypatch):
+    env.set_description(BASE)
+    _add_line(env.db, about="We sell books.\n" + RULE)
+    _add_named_line(env.db, LINE_B, "One-to-one calls.")
+    doc = add_doc(env.db, business_line_id=LINE_A, rule_lines=[RULE])
+    _break_about_write(env, monkeypatch, lambda about: about == "We sell books.")
+
+    with pytest.raises(RuntimeError):
+        ks.relabel_document(env.db, T, doc["id"], LINE_B, user_id="u1", is_owner=True)
+
+    assert _about(env, LINE_B) == "One-to-one calls.\n" + RULE   # the rules reached the new place
+    assert _doc_row(env)["business_line_id"] == LINE_B and _doc_row(env)["rule_lines"] == [RULE]
+    assert RULE in _about(env, LINE_A)                            # a harmless duplicate, nothing lost
+
+
+def test_relabel_first_write_failing_changes_nothing(env, monkeypatch):
+    env.set_description(BASE)
+    _add_line(env.db, about="We sell books.\n" + RULE)
+    _add_named_line(env.db, LINE_B, "One-to-one calls.")
+    doc = add_doc(env.db, business_line_id=LINE_A, rule_lines=[RULE])
+    _break_about_write(env, monkeypatch, lambda about: about.startswith("One-to-one calls."))
+
+    with pytest.raises(RuntimeError):
+        ks.relabel_document(env.db, T, doc["id"], LINE_B, user_id="u1", is_owner=True)
+
+    assert _about(env, LINE_A) == "We sell books.\n" + RULE and _about(env, LINE_B) == "One-to-one calls."
+    assert _doc_row(env)["business_line_id"] == LINE_A and _doc_row(env)["rule_lines"] == [RULE]
+
+
+def test_relabel_never_trims_the_new_about_to_fit(env):
+    env.set_description(BASE)
+    _add_line(env.db, about="We sell books.\n" + RULE)
+    full = "x" * (ks.ABOUT_MAX - 5)
+    env.db.add("business_lines", id=LINE_B, tenant_id=T, name="Calls", blurb="", about=full, position=1, active=True)
+    doc = add_doc(env.db, business_line_id=LINE_A, rule_lines=[RULE])
+
+    with pytest.raises(ks.KnowledgeError) as e:
+        ks.relabel_document(env.db, T, doc["id"], LINE_B, user_id="u1", is_owner=True)
+
+    assert e.value.status == 400
+    assert str(e.value) == "Calls About would go over 4,000 characters. Shorten it first, then move this file."
+    assert _about(env, LINE_B) == full and _about(env, LINE_A) == "We sell books.\n" + RULE
+    assert _doc_row(env)["business_line_id"] == LINE_A
