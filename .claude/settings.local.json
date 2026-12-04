@@ -11,7 +11,6 @@
       "Bash(git branch*)",
       "Bash(git stash*)",
       "Bash(git pull*)",
-      "Bash(git push*)",
       "Bash(git fetch*)",
       "Bash(find * -type f*)",
       "Bash(ls*)",
@@ -24,7 +23,6 @@
       "Bash(cd frontend && npx tsc*)",
       "Bash(cd backend && python -m pytest*)",
       "Bash(cd backend && python -c*)",
-      "Bash(uvicorn app.main:app*)",
       "Bash(curl -s http://127.0.0.1:8000/api/v1/*)",
       "mcp__render__list_services"
     ]

@@ -52,6 +52,12 @@
   backend, typecheck + lint for frontend), without asking. Do NOT repeat a check that already passed on the same
   code: if no code or test file changed since the last passing run, or the change is docs/config only, skip it and
   just commit. Commit to `main`, no branch.
+- Commit scope by default: only the files this session changed, staged by path (never `git add -A`, never stash);
+  name any excluded files in one line. Other sessions and keerthi-sarav work in the same tree.
+- "No need of X" from Prem (tests, UI check, spec, checkpoints) skips X for that task only: don't ask again
+  within the task, and the rule above stays the default for the next one.
+- Cost first: before any paid API call, eval or bulk run, state the estimated cost in rupees or dollars and
+  the number of calls. Cost informs the run; it never decides a design.
 - Before finishing → `git fetch`, check `HEAD..origin/main` for teammate commits on the
   same files; if any, rebase and re-run the tests.
 - Weekly → a short retro: what shipped, what broke.
@@ -70,9 +76,13 @@ Read ONLY the file your task's scope points to:
 6. [.agents/context/security-checklist.md](.agents/context/security-checklist.md) — auth, webhooks, payments (Razorpay), file uploads, RLS, any route reading `tenant_id`. New auth/webhook/payment code or RLS changes → run `/security-review` on the diff.
 7. [docs/whatsapp-master-prompt.md](docs/whatsapp-master-prompt.md) — `_build_base_prompt()` / `ai_reply.py` prompt assembly, or the `ai_prompts` `master` row. Canonical text; explains why the per-channel rows (`whatsapp_reply` etc.) are dead weight.
 8. Reference docs, read only when the task touches them: [docs/otp-api.md](docs/otp-api.md) (client OTP API), [docs/private-send.md](docs/private-send.md) (Private Send setup for client IT), [docs/meta-leads-app-review.md](docs/meta-leads-app-review.md) (Meta app review for Instant form leads), [docs/bulk9-api-review.md](docs/bulk9-api-review.md) (Bulk9 SMS provider review).
+9. Writing a WhatsApp broadcast or template for a client → that business's guide: [.agents/context/broadcast-guide-astro-tamil-org.md](.agents/context/broadcast-guide-astro-tamil-org.md) or [.agents/context/broadcast-guide-kelirsm.md](.agents/context/broadcast-guide-kelirsm.md). Both are thin on data (built 2026-12-05); refresh them once more broadcasts have results.
 
 ## Project conventions
 - Customer-facing copy says "Anril", never "Aira" (the repo and code still say Aira).
+- Anril is a generic SaaS for many businesses: no design, default or UI judgment may assume one tenant
+  (AstroTamil included). Test with a second business in mind.
+- When these notes (CLAUDE.md, .agents/) and the existing code disagree, the code wins. Say so, so the stale note gets fixed.
 
 ## Agent skills
 - Issues: GitHub Issues for `ChillandBuild/anril-AI` via the `gh` CLI. See `docs/agents/issue-tracker.md`.
