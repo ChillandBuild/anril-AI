@@ -1,0 +1,79 @@
+"""Businesses on one number: which business a lead belongs to and what that lets the AI see.
+
+A tenant may run 2-10 business lines on one WhatsApp number. The feature is on only when
+business_lines_enabled = "true" AND the tenant has >= 2 active lines; otherwise every rule here
+lets everything through, so a one-business tenant behaves exactly as before.
+A row (knowledge, package, teach item...) with business_line_id None is Shared: every business
+sees it. A lead who has not picked a business yet sees Shared rows only.
+"""
+import re
+from typing import NamedTuple, Optional
+
+from app import config_dynamic
+
+MAX_LINES = 10
+MAX_ASKS = 2   # how many times the AI asks "which business?" before it stops asking
+
+
+class LineScope(NamedTuple):
+    active: bool                  # feature on AND >= 2 active lines
+    line_id: Optional[str]        # the lead's business, None = not picked
+    line: Optional[dict]          # the business_lines row (name, about)
+
+
+def active_lines(db, tenant_id: str) -> list[dict]:
+    """The tenant's active businesses, in display order."""
+    rows = (db.table("business_lines").select("*")
+            .eq("tenant_id", tenant_id).eq("active", True)
+            .order("position").order("name").execute().data or [])
+    return rows
+
+
+def _enabled(tenant_id: str) -> bool:
+    return (config_dynamic.get_setting("business_lines_enabled", tenant_id=tenant_id) or "").strip().lower() == "true"
+
+
+def is_active(db, tenant_id: str) -> bool:
+    return _enabled(tenant_id) and len(active_lines(db, tenant_id)) >= 2
+
+
+def scope_for_lead(db, tenant_id: str, lead_id: str) -> LineScope:
+    lines = active_lines(db, tenant_id) if _enabled(tenant_id) else []
+    if len(lines) < 2:
+        return LineScope(False, None, None)
+    lead = (db.table("leads").select("business_line_id")
+            .eq("tenant_id", tenant_id).eq("id", lead_id).limit(1).execute().data or [None])[0]
+    wanted = (lead or {}).get("business_line_id")
+    # A line that was archived (or belongs to another tenant) counts as not picked.
+    line = next((r for r in lines if wanted and r.get("id") == wanted), None)
+    return LineScope(True, line["id"] if line else None, line)
+
+
+def allows(scope: LineScope, row_line_id: Optional[str]) -> bool:
+    if not scope.active or row_line_id is None:
+        return True
+    return row_line_id == scope.line_id
+
+
+def filter_packages(packages: list[dict], scope: LineScope) -> list[dict]:
+    """Keeps the top-level package nodes this lead may see (no business_line_id = Shared)."""
+    return [p for p in packages if allows(scope, p.get("business_line_id"))]
+
+
+def match_by_text(lines: list[dict], text: str) -> Optional[dict]:
+    """The one business whose name appears in `text` as whole words, case-insensitive.
+    None when no name appears or when more than one does (ambiguous)."""
+    hits = [ln for ln in lines
+            if (ln.get("name") or "").strip()
+            and re.search(rf"(?<!\w){re.escape(ln['name'].strip())}(?!\w)", text or "", re.I)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def set_lead_line(db, tenant_id: str, lead_id: str, line_id: Optional[str]) -> None:
+    """Puts a lead on a business (None clears it). The business must belong to the tenant."""
+    if line_id is not None:
+        owned = (db.table("business_lines").select("id")
+                 .eq("tenant_id", tenant_id).eq("id", line_id).limit(1).execute().data)
+        if not owned:
+            raise ValueError("business line not found for this tenant")
+    db.table("leads").update({"business_line_id": line_id}).eq("tenant_id", tenant_id).eq("id", lead_id).execute()
