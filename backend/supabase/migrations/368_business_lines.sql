@@ -140,10 +140,12 @@ as $$
     limit match_count;
 $$;
 
--- The picker's chat row is logged with its own reply_source.
+-- The picker's chat row is logged with its own reply_source. NOT VALID + VALIDATE keeps the
+-- full-table check from blocking writes to messages while it scans.
 alter table public.messages drop constraint if exists messages_reply_source_check;
 alter table public.messages add constraint messages_reply_source_check
   check (reply_source in (
     'knowledge','ai','automation','reengagement','expert_handoff',
     'silence_nudge','quick_reply_block','business_picker'
-  ));
+  )) not valid;
+alter table public.messages validate constraint messages_reply_source_check;
