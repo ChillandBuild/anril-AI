@@ -2686,3 +2686,12 @@ Moved by the second-brain audit so the active backlog lists only open work. Text
 - **Also changed**: own-reading answers no longer get the astrologer button by code (the sheet: astrologer only for personal matters, pooja, or when asked). Reverses the 23 Nov "own reading → handoff button" rule; one test file, easy to revert.
 - **Migration 366** amended before it was ever applied: `remedy text` (nullable, 1-200).
 - **Notes**: subsystem-notes "Jothidar rule ownership, remedy slot, cooler predictions, the client suite".
+
+## 2026-12-04 — Bulk Calls: add numbers to a campaign, copy settings, batches (migration 370)
+- **Problem (Prem)**: clients had to make a new campaign for every new list; results split across campaigns.
+- **Decision (Prem)**: both. "+ Add numbers" on an existing campaign (one results list) AND "Copy settings into a new campaign". Anyone already in it is skipped (no-answers too). Running → joins the queue; scheduled → called at its time; done → start now or later; stopped → same as done with an amber warning, only the new people are called, Stop's cancellations stand. Results get an "Added" batch filter (Claude's pick, Prem said "decide for me").
+- **Migration 370**: `voice_campaign_batches` (source_kind first/group/csv/paste/again, source_name, added_count, skipped counts), `voice_campaign_calls.batch_id`, RPC `voice_campaign_batch_counts`. Backfill gave every existing campaign one "first" batch (9 batches, 0 calls without one). Applied on Supabase 2026-12-04.
+- **Review fixes before push**: scheduled→running during an add no longer cancels the new people; the dispatcher reopens a campaign it closed while numbers were being added; adding to an AI-minutes-capped campaign is refused like the call-limit one.
+- **After deploy**: campaigns created by the old backend between applying 370 and the deploy have no batch; re-run the 370 backfill (safe to repeat).
+- **Notes**: subsystem-notes "Bulk Calls: add numbers, copy settings, batches".
+

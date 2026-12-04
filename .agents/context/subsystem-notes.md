@@ -1505,6 +1505,19 @@ Plan: `docs/superpowers/plans/2026-12-01-bulk-calls-ai-agent.md`. The AI program
 - **Calling:** Call is a link to the Dialer (`?lead_id=&callback_job_id=`). The Dialer pins that job (`pickCallbackJobId`), because tagged rows aren't in `/callbacks/today`, and the wrap-up closes it. Any retry the wrap-up creates is an ordinary untagged call-back, so Interested only holds people not yet called. The Scheduled calls page has no wrap-up of its own: a known gap, with a separate task card.
 - **Access:** `GET /voice-campaigns/interested` and `/interested/count` take `bulk_calls.view` OR `telecalling.dialer`, so every telecaller can open it with no role change. Phones are masked unless the row is mine or the viewer is owner or `bulk_calls.manage`, and always masked under `hide_numbers_for_callers`.
 
+### Bulk Calls: add numbers, copy settings, batches (2026-12-04, migration 370)
+Why: `decisions/log.md` § "Bulk Calls: add numbers to a campaign". Traps the code cannot show:
+- **A batch = one list of people entering a campaign** (`voice_campaign_batches`; `voice_campaign_calls.batch_id`). The first list, every "+ Add numbers" and a "Call the N again" draft each make one. Results shows the "Added" filter only with 2+ batches; per-batch counts come from RPC `voice_campaign_batch_counts` (service_role only).
+- **Skipping is the UNIQUE (campaign_id, phone) index plus `_new_people`.** Anyone already in the campaign, in any status (cancelled and no-answer included), is skipped and never called twice. So a person cancelled by Stop can never be re-added to that campaign: that is why adding is refused while a cap (`monthly_cap`, `ai_monthly_cap`) is still reached, or the dispatcher would stop it again, cancel the new people and lock them out.
+- **The 5,000 limit is per add, not per campaign** (`ADD_TOO_MANY`). A campaign can keep growing.
+- **Three races, each pinned by a test:**
+  - The dispatcher marks a campaign done after the add re-read it: `_review_one` recounts queued rows after its done update and reopens it.
+  - The dispatcher closed it before the re-read: the add reopens done → running.
+  - Stop pressed during the add: the new batch's queued rows are cancelled and the route says 409. A scheduled campaign that the dispatcher STARTS during the add is not a stop; the new people are called with the rest.
+- **Re-opening a stopped campaign calls only the new people.** People cancelled by Stop stay cancelled. The UI warns in amber with the stop date.
+- **Copy settings never copies the name or the people.** A deleted (or never-saved) recording is left unpicked, with an amber line. An AI campaign copied while the AI is off becomes a recording campaign (the backend would 403 mode=ai).
+- **Local QA on the live DB:** a local add or Start writes real rows, and the production dispatcher on Render will call them even though the local backend is dry-run. Check screens and previews only; to see the batch filter, fake a second batch in the browser's fetch.
+
 ## WhatsApp shop (step 1, 2026-12)
 Spec `docs/superpowers/specs/2026-12-02-whatsapp-shop-step1-design.md`, plan `docs/superpowers/plans/2026-12-03-whatsapp-shop-step1.md`. Our own shop page, not Meta's catalogue (no catalogue approval; the `meta_catalog` sync stays unwired).
 - **Token is the only credential.** `shop_links` (migration 364): one random token per customer, 30 days, re-issuing pushes expiry. Every `/api/v1/public/shop/{token}/…` route resolves tenant + lead from it (`shop_public._open`) — never from a body/query. Shop off → 410, unknown/expired → 404 "This link has expired".
