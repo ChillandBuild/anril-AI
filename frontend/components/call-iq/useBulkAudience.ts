@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import {
+  MAX_PEOPLE,
+  errText,
   keptColumns,
   parsePastedContacts,
   readContactsCsv,
@@ -12,10 +14,6 @@ import {
   type VoicePreview,
 } from "@/lib/voiceCampaigns";
 import type { AudienceSource } from "./BulkCallsSteps";
-
-function errText(err: unknown): string {
-  return err instanceof Error ? err.message : "Something went wrong. Please try again.";
-}
 
 /** "Who should get this call?": a saved group, a CSV file or pasted numbers, counted by `check` as the client
  * picks. Shared by the New campaign wizard (check = preview) and "+ Add numbers" (check = addNumbersPreview).
@@ -90,7 +88,7 @@ export function useBulkAudience<P extends VoicePreview>(enabled: boolean, check:
     if (!text.trim()) return;
     const rows = parsePastedContacts(text);
     if (rows.length === 0) { setPasteError("We could not find a phone number here. Put one number on each line."); return; }
-    if (rows.length > 5000) { setPasteError(`This list has ${rows.length.toLocaleString()} people. The most we can call at once is 5,000.`); return; }
+    if (rows.length > MAX_PEOPLE) { setPasteError(`This list has ${rows.length.toLocaleString()} people. The most we can call at once is ${MAX_PEOPLE.toLocaleString()}.`); return; }
     if (sourceRef.current === "paste") void runPreview({ contacts: rows });
   }
 
@@ -117,8 +115,8 @@ export function useBulkAudience<P extends VoicePreview>(enabled: boolean, check:
     try {
       const rows = await readContactsCsv(f);
       if (seq !== fileSeq.current) return;   // a newer file was picked while this one was being read
-      if (rows.length > 5000) {
-        setFileError(`This file has ${rows.length.toLocaleString()} people. The most we can call at once is 5,000.`);
+      if (rows.length > MAX_PEOPLE) {
+        setFileError(`This file has ${rows.length.toLocaleString()} people. The most we can call at once is ${MAX_PEOPLE.toLocaleString()}.`);
         return;
       }
       setContacts(rows);
@@ -138,7 +136,7 @@ export function useBulkAudience<P extends VoicePreview>(enabled: boolean, check:
   }
 
   function reset() {
-    previewSeq.current++;
+    clearCount();
     fileSeq.current++;
     sourceRef.current = "group";
     setSource("group");
@@ -150,9 +148,6 @@ export function useBulkAudience<P extends VoicePreview>(enabled: boolean, check:
     pasteTimer.current = null;
     setPasteText("");
     setPasteError(null);
-    setPreview(null);
-    setPreviewError(null);
-    setPreviewLoading(false);
   }
 
   /** The props StepAudience / AudiencePicker take. */

@@ -9,6 +9,7 @@ import {
   ringsTelecaller,
   scheduleIso,
   scheduleProblem,
+  errText,
   voiceCampaigns,
   telecallersOf,
   type CampaignSummary,
@@ -39,9 +40,6 @@ import { StepRecording } from "./BulkCallsRecordingStep";
 import { StartFrom, StepAudience, StepConfirm } from "./BulkCallsSteps";
 import { useBulkAudience } from "./useBulkAudience";
 
-function errText(err: unknown): string {
-  return err instanceof Error ? err.message : "Something went wrong. Please try again.";
-}
 
 /** Call IQ > Bulk Calls: pick people, upload a recording, start, watch the results. */
 export function BulkCallsTab() {
@@ -73,7 +71,6 @@ export function BulkCallsTab() {
   const [isAgain, setIsAgain] = useState(false);
   const [starting, setStarting] = useState(false);
   const startingRef = useRef(false);
-  const touchedRef = useRef(false);
   const [startError, setStartError] = useState<string | null>(null);
   const [onInterested, setOnInterested] = useState<OnInterested>("callback");
   const [interestedAssign, setInterestedAssign] = useState<InterestedAssign>("shared");
@@ -174,7 +171,6 @@ export function BulkCallsTab() {
   }
 
   function reset() {
-    touchedRef.current = true;
     who.reset();
     setStep(1);
     clearSettings();
@@ -223,16 +219,17 @@ export function BulkCallsTab() {
 
   // Step 1 offers the newest 50 campaigns that ran (or were set to run) to copy from.
   useEffect(() => {
-    if (step !== 1) return;
+    if (step !== 1 || oldCampaigns) return;   // read once per visit (goHome clears it)
     let cancelled = false;
     voiceCampaigns.list()
       .then((r) => { if (!cancelled) setOldCampaigns(r.campaigns.filter((c) => c.status !== "draft").slice(0, 50)); })
       .catch(() => { if (!cancelled) setOldCampaigns([]); });
     return () => { cancelled = true; };
-  }, [step]);
+  }, [step, oldCampaigns]);
 
   function goHome() {
     reset();
+    setOldCampaigns(null);
     setStep(0);
     voiceCampaigns.config().then(setConfig).catch(() => {});
   }
@@ -317,7 +314,7 @@ export function BulkCallsTab() {
       {step === 2 && (
         <StepRecording
           selectedId={recordingId}
-          onSelect={(id) => { touchedRef.current = true; setRecordingId(id); }}
+          onSelect={setRecordingId}
           preselectedRecording={preselectedRecording}
           name={name}
           onName={setName}

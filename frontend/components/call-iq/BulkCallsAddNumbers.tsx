@@ -2,12 +2,16 @@
 import { useEffect, useState } from "react";
 import { Copy, Loader2, Play } from "lucide-react";
 import {
+  MAX_PEOPLE,
+  clockText,
   defaultScheduleValue,
+  errText,
   indiaTimeText,
   scheduleIso,
   scheduleProblem,
   voiceCampaigns,
   type CampaignSummary,
+  type OnInterested,
   type VoiceAudience,
   type VoiceConfig,
   type VoiceRecording,
@@ -20,11 +24,7 @@ import { useBulkAudience } from "./useBulkAudience";
 
 const CARD = "rounded-2xl border border-gray-100 bg-white p-4 shadow-sm md:p-6";
 
-function errText(err: unknown): string {
-  return err instanceof Error ? err.message : "Something went wrong. Please try again.";
-}
-
-const PRESS_ONE: Record<string, string> = {
+const PRESS_ONE: Record<OnInterested, string> = {
   callback: "Put them on the call-back list",
   connect: "Ring a free telecaller",
   ai: "Hand them to the AI agent",
@@ -66,9 +66,10 @@ export function BulkCallsAddNumbers({ campaign: c, config, onDone, onBack, onCop
   const live = c.status === "running" || c.status === "scheduled";
   const n = who.preview?.total ?? 0;
   const rec = recordings?.find((r) => r.id === c.recording_id);
-  const recText = recordings === null ? "…" : rec ? `${rec.name}${rec.audio_seconds ? ` · ${Math.floor(rec.audio_seconds / 60)}:${String(rec.audio_seconds % 60).padStart(2, "0")}` : ""}` : "Uploaded recording";
+  const recText = recordings === null ? "…" : rec ? [rec.name, clockText(rec.audio_seconds)].filter(Boolean).join(" · ") : "Uploaded recording";
   const onInterested = c.on_interested ?? "callback";
   const owner = onInterested === "ai" ? "The AI agent" : c.interested_assign === "auto" ? "Given to a free telecaller" : "Shared list";
+  const ready = n > 0 && !who.pickerProps.previewLoading;
   const button = live ? `Add ${n} ${n === 1 ? "number" : "numbers"}` : when === "now" ? `Add ${n} and start calling` : `Add ${n} and schedule`;
 
   async function add() {
@@ -98,7 +99,7 @@ export function BulkCallsAddNumbers({ campaign: c, config, onDone, onBack, onCop
         <p className="mt-1 font-body text-sm text-gray-600">They get the same call as everyone else in this campaign.</p>
         <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Fact label="Recording" value={c.mode === "ai" ? "The AI agent starts the call" : recText} />
-          <Fact label="When they press 1" value={PRESS_ONE[onInterested] ?? PRESS_ONE.callback} />
+          <Fact label="When they press 1" value={PRESS_ONE[onInterested]} />
           <Fact label="Pressed-1 people go to" value={owner} />
           <Fact label="Already in this campaign" value={`${c.total_count.toLocaleString("en-IN")} ${c.total_count === 1 ? "person" : "people"}`} />
         </div>
@@ -113,10 +114,10 @@ export function BulkCallsAddNumbers({ campaign: c, config, onDone, onBack, onCop
       <div className={CARD}>
         <h3 className="font-headline text-base font-bold text-on-surface">Who should get this call?</h3>
         <div className="mt-4"><AudiencePicker {...who.pickerProps} adding /></div>
-        <p className="mt-2 font-body text-xs text-gray-500">Up to 5,000 numbers each time you add. A campaign can keep growing.</p>
+        <p className="mt-2 font-body text-xs text-gray-500">Up to {MAX_PEOPLE.toLocaleString("en-IN")} numbers each time you add. A campaign can keep growing.</p>
       </div>
 
-      {n > 0 && !who.pickerProps.previewLoading && (
+      {ready && (
         <div className={CARD}>
           <h3 className="font-headline text-base font-bold text-on-surface">{live ? "When they get called" : "Start calling"}</h3>
           {c.status === "running" && (
@@ -150,7 +151,7 @@ export function BulkCallsAddNumbers({ campaign: c, config, onDone, onBack, onCop
           </div>
         </div>
       )}
-      {!(n > 0 && !who.pickerProps.previewLoading) && (
+      {!ready && (
         <div className="flex justify-start"><button type="button" onClick={onBack} className={backBtn}>Back</button></div>
       )}
     </div>

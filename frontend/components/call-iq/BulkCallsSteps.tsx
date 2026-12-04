@@ -10,6 +10,7 @@ import { CopiedTag, OtherKeys, WhenToStart } from "./BulkCallsKeys";
 import type { ConfirmAi } from "./BulkCallsAiFields";
 
 export const primaryBtn = "inline-flex items-center gap-2 rounded-xl bg-primary px-6 py-2.5 font-label text-sm font-semibold text-white shadow-sm transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50";
+export const secondaryBtn = "inline-flex items-center gap-2 rounded-xl border border-gray-200 px-5 py-2.5 font-label text-sm font-semibold text-on-surface hover:bg-surface-low disabled:opacity-50";
 export const backBtn = "rounded-xl px-4 py-2.5 font-label text-sm text-on-surface-muted transition-colors hover:bg-surface-low";
 
 export function StepCard({ step, title, children }: { step: number; title: string; children: ReactNode }) {

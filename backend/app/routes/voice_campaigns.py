@@ -934,10 +934,13 @@ _BATCH_COUNT_KEYS = (INTERESTED, NOT_INTERESTED, NO_ANSWER, QUEUED, DIALING, CAN
 def _batches(db, tenant_id: str, campaign_id: str) -> list[dict]:
     """The lists of people in one campaign, oldest first, each with its own counts and rupees. Example:
     "New year offer" -> [2 Dec first list: 10 interested, 4 Dec chennai-dec.csv: 40 interested, Rs 360].
-    A failed count read shows zeros: the results page must still load."""
+    A failed count read shows zeros: the results page must still load. With one list the page shows no filter,
+    so its counts are not read (the results poll runs every 5 seconds)."""
     rows = (db.table(BATCHES).select("id,created_at,source_kind,source_name,added_count")
             .eq("tenant_id", tenant_id).eq("campaign_id", campaign_id).order("created_at").execute().data or [])
     out = {r["id"]: {**r, "counts": dict.fromkeys(_BATCH_COUNT_KEYS, 0), "cost_inr": 0.0} for r in rows}
+    if len(out) < 2:
+        return list(out.values())
     try:
         counted = db.rpc("voice_campaign_batch_counts",
                          {"p_tenant_id": tenant_id, "p_campaign_id": campaign_id}).execute().data

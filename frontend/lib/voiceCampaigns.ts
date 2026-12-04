@@ -523,6 +523,14 @@ const pad2 = (n: number) => String(n).padStart(2, "0");
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 export const INDIA_TIME_ZONE = "Asia/Kolkata";
 
+/** The most people one list can bring in (a new campaign, or one "+ Add numbers"). Same as the backend's MAX_PEOPLE. */
+export const MAX_PEOPLE = 5000;
+
+/** The sentence to show for a failed request. */
+export function errText(err: unknown): string {
+  return err instanceof Error ? err.message : "Something went wrong. Please try again.";
+}
+
 /** An instant as the India wall clock, in the form a datetime-local input wants ("2026-12-02T10:00"). */
 function indiaClock(d: Date): string {
   return new Date(d.getTime() + IST_OFFSET_MS).toISOString().slice(0, 16);

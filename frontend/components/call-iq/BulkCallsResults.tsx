@@ -17,6 +17,7 @@ import {
 import { AI_PAUSED_TEXT, stopReasonNote } from "@/lib/voiceCampaignsAi";
 import { batchLabel, batchLine, batchShort } from "@/lib/voiceCampaignsCopy";
 import { AiCallDetails, AiMeterTiles, AiPausedBanner } from "./BulkCallsAiResults";
+import { secondaryBtn } from "./BulkCallsSteps";
 
 const POLL_MS = 5000;
 const PAGE = 50;
@@ -308,21 +309,21 @@ export function BulkCallsResults({ campaignId, initialBatch, onNewCampaign, onAl
             <PhoneCall size={14} /> New campaign
           </button>
         )}
-        <button type="button" onClick={onAllCampaigns} disabled={busy !== null} className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-5 py-2.5 font-label text-sm font-semibold text-on-surface hover:bg-surface-low disabled:opacity-50">
+        <button type="button" onClick={onAllCampaigns} disabled={busy !== null} className={secondaryBtn}>
           <Layers size={14} /> All campaigns
         </button>
         {c.status !== "draft" && (
-          <button type="button" onClick={() => onAddNumbers(c)} disabled={busy !== null} className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-5 py-2.5 font-label text-sm font-semibold text-on-surface hover:bg-surface-low disabled:opacity-50">
+          <button type="button" onClick={() => onAddNumbers(c)} disabled={busy !== null} className={secondaryBtn}>
             <Plus size={14} /> Add numbers
           </button>
         )}
         {c.status !== "draft" && (
-          <button type="button" onClick={() => onCopy(c)} disabled={busy !== null} className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-5 py-2.5 font-label text-sm font-semibold text-on-surface hover:bg-surface-low disabled:opacity-50">
+          <button type="button" onClick={() => onCopy(c)} disabled={busy !== null} className={secondaryBtn}>
             <Copy size={14} /> Copy settings into a new campaign
           </button>
         )}
         {finished && c.counts.no_answer > 0 && (
-          <button type="button" onClick={() => void callAgain()} disabled={busy !== null} className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-5 py-2.5 font-label text-sm font-semibold text-on-surface hover:bg-surface-low disabled:opacity-50">
+          <button type="button" onClick={() => void callAgain()} disabled={busy !== null} className={secondaryBtn}>
             {busy === "again" ? <Loader2 size={14} className="animate-spin" /> : <RotateCcw size={14} />}
             Call the {c.counts.no_answer} again
           </button>
