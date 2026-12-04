@@ -36,6 +36,9 @@ import { Select } from "@/components/ui/Select";
 import ReadinessLine from "./ReadinessLine";
 import KnowledgeGapAnswerForm from "./KnowledgeGapAnswerForm";
 import AddWebsiteCard from "./AddWebsiteCard";
+import DocBusiness from "./DocBusiness";
+import AboutEachBusiness from "./AboutEachBusiness";
+import { BusinessLineSelect, businessLineLabel, useBusinessLines } from "@/components/BusinessLineSelect";
 
 // ─── Interfaces & Types ───────────────────────────────────────────────────────
 
@@ -49,6 +52,8 @@ interface KnowledgeDoc {
   chunk_count?: number;
   error_message?: string | null;
   campaign_tag_id?: string | null;
+  /** Businesses on one number: null / missing = Shared (every business). */
+  business_line_id?: string | null;
   /** null = uploaded before auto-sort; Anril still reads the whole file. */
   sorted_at?: string | null;
   sort_state?: "sorting" | "review" | "failed" | null;
@@ -321,6 +326,11 @@ export default function KnowledgePage() {
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [campaignFilter, setCampaignFilter] = useState<string>("all");
+  // Businesses on one number: "all" | "shared" | a business id. Everything about it hides when the feature is off.
+  const [businessFilter, setBusinessFilter] = useState<string>("all");
+  const [uploadBusinessId, setUploadBusinessId] = useState<string | null>(null);
+  const [lineBusyDoc, setLineBusyDoc] = useState<string | null>(null);
+  const biz = useBusinessLines();
   const [viewMode, setViewMode] = useState<"table" | "grid">("table");
 
   const router = useRouter();
@@ -501,6 +511,12 @@ export default function KnowledgePage() {
         return false;
       }
 
+      // Business filter (only when "Businesses on this number" is on)
+      if (biz.shown && businessFilter !== "all") {
+        const own = doc.business_line_id && biz.lines.some((l) => l.id === doc.business_line_id) ? doc.business_line_id : null;
+        if (businessFilter === "shared" ? own !== null : own !== businessFilter) return false;
+      }
+
       // Category filter
       if (categoryFilter !== "all") {
         const meta = getFileTypeMeta(doc.file_type, doc.name);
@@ -509,8 +525,8 @@ export default function KnowledgePage() {
 
       return true;
     });
-  }, [documents, search, statusFilter, campaignFilter, categoryFilter, tagMap]);
-  const docPages = usePagedList(filteredDocs, `${search}|${categoryFilter}|${statusFilter}|${campaignFilter}`);
+  }, [documents, search, statusFilter, campaignFilter, businessFilter, biz.shown, biz.lines, categoryFilter, tagMap]);
+  const docPages = usePagedList(filteredDocs, `${search}|${categoryFilter}|${statusFilter}|${campaignFilter}|${businessFilter}`);
 
   if (roleLoading) {
     return (
@@ -551,6 +567,37 @@ export default function KnowledgePage() {
       const docData = await api.knowledge.listDocuments();
       setDocuments(docData);
     } catch {}
+  }
+
+  /** Moves one file to a business (or back to Shared). Shows the change at once and puts it back if the save fails. */
+  async function changeDocBusiness(docId: string, lineId: string | null) {
+    const before = documents.find((d) => d.id === docId)?.business_line_id ?? null;
+    if (before === lineId) return;
+    setLineBusyDoc(docId);
+    setDocuments((prev) => prev.map((d) => (d.id === docId ? { ...d, business_line_id: lineId } : d)));
+    try {
+      await api.knowledge.setDocumentBusinessLine(docId, lineId);
+      toast.success(`Moved to ${businessLineLabel(lineId, biz.lines)}.`);
+    } catch (e) {
+      setDocuments((prev) => prev.map((d) => (d.id === docId ? { ...d, business_line_id: before } : d)));
+      toast.error(e instanceof Error && e.message ? e.message : "Could not change the business. Try again.");
+    } finally {
+      setLineBusyDoc(null);
+    }
+  }
+
+  function docBusiness(doc: KnowledgeDoc, className?: string) {
+    return (
+      <DocBusiness
+        businessLineId={doc.business_line_id}
+        lines={biz.lines}
+        shown={biz.shown}
+        canEdit={canManageKnowledge}
+        busy={lineBusyDoc === doc.id}
+        onChange={(id) => void changeDocBusiness(doc.id, id)}
+        className={className}
+      />
+    );
   }
 
   async function loadDescription() {
@@ -605,7 +652,7 @@ export default function KnowledgePage() {
     setUploading(true);
     setUploadError(null);
     try {
-      await api.knowledge.uploadDocument(file, selectedCampaignTag || null, target);
+      await api.knowledge.uploadDocument(file, selectedCampaignTag || null, target, biz.shown ? uploadBusinessId : null);
       toast.success(`"${file.name}" uploaded. Anril is sorting it — you'll review the result before anything changes.`);
       setReplaceTarget("");
       await loadDocuments();
@@ -816,6 +863,7 @@ export default function KnowledgePage() {
               🌐 Shared
             </span>
           )}
+          {docBusiness(doc)}
         </div>
 
         <div className="flex items-center gap-1 pt-1">
@@ -1064,6 +1112,19 @@ export default function KnowledgePage() {
                   </button>
                 </div>
               )}
+              {biz.shown && (
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="font-label text-xs font-semibold text-on-surface-muted">Business:</span>
+                  <BusinessLineSelect
+                    value={uploadBusinessId}
+                    onChange={setUploadBusinessId}
+                    lines={biz.lines}
+                    enabled={biz.enabled}
+                    disabled={uploading}
+                    aria-label="Business for the next upload"
+                  />
+                </div>
+              )}
               {campaignTags.length > 0 && (
                 <div className="flex items-center gap-2 shrink-0">
                   <span className="font-label text-xs font-semibold text-on-surface-muted">
@@ -1296,6 +1357,22 @@ export default function KnowledgePage() {
                   />
                 )}
 
+                {/* Business Filter (only when "Businesses on this number" is on) */}
+                {biz.shown && (
+                  <Select
+                    size="sm"
+                    aria-label="Business"
+                    className="w-auto"
+                    value={businessFilter}
+                    onChange={setBusinessFilter}
+                    options={[
+                      { value: "all", label: "All businesses" },
+                      { value: "shared", label: "Shared only" },
+                      ...biz.lines.map((l) => ({ value: l.id, label: l.name })),
+                    ]}
+                  />
+                )}
+
                 {/* View Mode Switcher */}
                 <div className="flex items-center rounded-xl bg-surface-low border border-surface-mid p-0.5">
                   <button
@@ -1327,7 +1404,7 @@ export default function KnowledgePage() {
             </div>
 
             {/* Active filters pill list */}
-            {(search || categoryFilter !== "all" || statusFilter !== "all" || campaignFilter !== "all") && (
+            {(search || categoryFilter !== "all" || statusFilter !== "all" || campaignFilter !== "all" || (biz.shown && businessFilter !== "all")) && (
               <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-surface-mid/50 text-xs">
                 <span className="font-label text-on-surface-muted font-bold text-[10px] uppercase">
                   Active Filters:
@@ -1356,6 +1433,14 @@ export default function KnowledgePage() {
                     </button>
                   </span>
                 )}
+                {biz.shown && businessFilter !== "all" && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-surface-mid text-on-surface font-medium text-xs">
+                    Business: {businessFilter === "shared" ? "Shared only" : businessLineLabel(businessFilter, biz.lines)}
+                    <button onClick={() => setBusinessFilter("all")} className="hover:text-red-500">
+                      <X size={12} />
+                    </button>
+                  </span>
+                )}
                 {campaignFilter !== "all" && (
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-surface-mid text-on-surface font-medium text-xs">
                     Scope: {campaignFilter === "global" ? "Global" : tagMap.get(campaignFilter)?.name}
@@ -1370,6 +1455,7 @@ export default function KnowledgePage() {
                     setCategoryFilter("all");
                     setStatusFilter("all");
                     setCampaignFilter("all");
+                    setBusinessFilter("all");
                   }}
                   className="font-label text-xs font-bold text-primary hover:underline ml-1"
                 >
@@ -1417,6 +1503,7 @@ export default function KnowledgePage() {
                         setCategoryFilter("all");
                         setStatusFilter("all");
                         setCampaignFilter("all");
+                        setBusinessFilter("all");
                       }}
                       className="mt-4 px-4 py-2 bg-surface-low hover:bg-surface-mid rounded-xl font-label text-xs font-bold text-on-surface border border-surface-mid transition-colors"
                     >
@@ -1493,6 +1580,7 @@ export default function KnowledgePage() {
                             </span>
                           )}
                         </div>
+                        {docBusiness(doc, "mt-2")}
 
                         {/* Error message if failed */}
                         {(doc.status === "failed" || doc.sort_state === "failed") && (
@@ -1634,6 +1722,7 @@ export default function KnowledgePage() {
                                 🌐 Shared
                               </span>
                             )}
+                            {docBusiness(doc, "mt-1.5")}
                           </td>
 
                           {/* Status */}
@@ -1705,6 +1794,9 @@ export default function KnowledgePage() {
               loadDescription();
             }}
           />
+
+          {/* One box per business: facts the AI uses only when talking about that business */}
+          <AboutEachBusiness canEdit={isOwner} />
 
           {/* Scoring Rubric */}
           <div className="bg-surface rounded-2xl p-6 md:p-8 border border-surface-mid shadow-sm space-y-4">

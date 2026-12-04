@@ -9,6 +9,9 @@ sees it. A lead who has not picked a business yet sees Shared rows only.
 import re
 import unicodedata
 from typing import NamedTuple, Optional
+from uuid import UUID
+
+from fastapi import HTTPException
 
 from app import config_dynamic
 
@@ -21,6 +24,23 @@ def column_missing(error: Exception) -> bool:
     (migration 368 not applied). Anything else (a timeout, a dropped connection) is NOT that:
     treating it as "no business" would turn a business's private file into a Shared one."""
     return "business_line_id" in str(error)
+
+
+def active_line_id_or_400(db, tenant_id: str, value) -> Optional[str]:
+    """The save routes' check for a business label: None for Shared (missing or empty); else the id
+    of an active business of this tenant, or HTTP 400."""
+    if not value:
+        return None
+    bad = HTTPException(status_code=400, detail="That business wasn't found. Pick one of your active businesses.")
+    try:
+        line_id = str(UUID(str(value)))
+    except ValueError:
+        raise bad
+    found = (db.table("business_lines").select("id").eq("tenant_id", tenant_id)
+             .eq("id", line_id).eq("active", True).limit(1).execute().data)
+    if not found:
+        raise bad
+    return line_id
 
 
 class LineScope(NamedTuple):

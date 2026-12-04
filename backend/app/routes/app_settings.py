@@ -157,6 +157,8 @@ class IntakePackageUpdate(BaseModel):
     button_label: str | None = None
     options: list["IntakePackageUpdate"] | None = None
     addons: list[IntakeAddonUpdate] | None = None
+    # Businesses on one number: only top-level packages carry a label (None / missing = Shared).
+    business_line_id: str | None = None
 
 
 IntakePackageUpdate.model_rebuild()
@@ -2167,6 +2169,27 @@ def _validate_packages(packages: list[dict]) -> None:
         raise HTTPException(status_code=400, detail="Duplicate package or addon keys")
 
 
+def _check_package_lines(db, tenant_id: str, packages: list[dict]) -> None:
+    """The business label lives on top-level packages only (business_lines.filter_packages reads
+    it there): each must be an active business of this tenant (else 400); a label on a nested
+    option is dropped. No label = Shared."""
+    from app.services.business_lines import active_line_id_or_400
+
+    def drop_nested(nodes: list[dict]) -> None:
+        for n in nodes:
+            for child in n.get("options") or []:
+                child.pop("business_line_id", None)
+            drop_nested(n.get("options") or [])
+
+    drop_nested(packages)
+    for node in packages:
+        line_id = active_line_id_or_400(db, tenant_id, node.get("business_line_id"))
+        if line_id:
+            node["business_line_id"] = line_id
+        else:
+            node.pop("business_line_id", None)
+
+
 def _has_active_package(packages: list[dict]) -> bool:
     """At least one leaf package the AI could actually offer and sell -- an
     enabled tenant with every package switched off would show WhatsApp buttons
@@ -2233,6 +2256,7 @@ async def patch_intake_config(
             raise HTTPException(status_code=400, detail="Duplicate field keys")
     if "packages" in patch:
         _validate_packages(patch["packages"])
+        _check_package_lines(get_supabase(), tenant_id, patch["packages"])
     if patch.get("enabled"):
         # Trigger description / offer message are dead fields (only the bypassed
         # legacy route_intake ever read them) -- enabling only ever needs a real,

@@ -9,6 +9,7 @@ from app.dependencies.tenant import get_tenant_id, require_permission
 from app.services import knowledge_sort as ks
 from app.services import knowledge_sort_gate as sort_gate
 from app.services import knowledge_versions as kv
+from app.services.business_lines import active_line_id_or_400, column_missing
 from app.services.business_profile import get_handover_line
 from app.services.knowledge_kit import readiness
 from app.services.knowledge_service import DOCS_BUCKET, process_document, reindex_tenant
@@ -25,6 +26,8 @@ _DOC_LIST_COLUMNS = (
     "id,tenant_id,name,file_type,size_bytes,status,error_message,created_at,"
     "campaign_tag_id,storage_path,sorted_at,sort_state"
 )
+# business_line_id arrives with migration 368: asked for first, dropped if the column isn't there yet.
+_DOC_LIST_COLUMNS_WITH_LINE = _DOC_LIST_COLUMNS + ",business_line_id"
 
 router = APIRouter(dependencies=[Depends(require_knowledge_read)])
 
@@ -33,22 +36,6 @@ def _http(e: ks.KnowledgeError) -> HTTPException:
     """Auto-sort errors carry their own status; detail is always a plain string because
     the frontend's apiFetch surfaces it with new Error(detail)."""
     return HTTPException(status_code=e.status, detail=str(e))
-
-
-def _active_line_id_or_400(db, tenant_id: str, line_id: Optional[str]) -> Optional[str]:
-    """None for Shared (missing or empty); else the id of an active business of this tenant, or 400."""
-    if not line_id:
-        return None
-    bad = HTTPException(status_code=400, detail="That business wasn't found. Pick one of your active businesses.")
-    try:
-        line_id = str(UUID(line_id))
-    except ValueError:
-        raise bad
-    found = (db.table("business_lines").select("id").eq("tenant_id", tenant_id)
-             .eq("id", line_id).eq("active", True).limit(1).execute().data)
-    if not found:
-        raise bad
-    return line_id
 
 
 def _is_owner(ctx: dict) -> bool:
@@ -114,7 +101,14 @@ def _search_issue(doc: dict, *, has_chunks: bool, has_jina_key: bool) -> str | N
 @router.get("/documents")
 async def list_documents(tenant_id: str = Depends(get_tenant_id)):
     db = get_supabase()
-    res = db.table("knowledge_documents").select(_DOC_LIST_COLUMNS).eq("tenant_id", tenant_id).order("created_at", desc=True).execute()
+    def _read(columns: str):
+        return db.table("knowledge_documents").select(columns).eq("tenant_id", tenant_id).order("created_at", desc=True).execute()
+    try:
+        res = _read(_DOC_LIST_COLUMNS_WITH_LINE)
+    except Exception as exc:
+        if not column_missing(exc):
+            raise
+        res = _read(_DOC_LIST_COLUMNS)   # migration 368 not applied yet
     docs = res.data or []
     pending = (
         db.table("knowledge_reviews")
@@ -177,7 +171,7 @@ async def upload_document(
 
     # Empty / missing means Shared (every business). Otherwise it must be one of this
     # tenant's active businesses.
-    business_line_id = _active_line_id_or_400(db, tenant_id, business_line_id)
+    business_line_id = active_line_id_or_400(db, tenant_id, business_line_id)
 
     # Empty-string from a multipart form means "All campaigns" → store as NULL.
     campaign_tag_id = campaign_tag_id or None
@@ -266,7 +260,7 @@ async def set_document_business_line(
              .eq("id", str(doc_id)).eq("tenant_id", tenant_id).limit(1).execute().data)
     if not owned:
         raise HTTPException(status_code=404, detail="Document not found")
-    line_id = _active_line_id_or_400(db, tenant_id, body.business_line_id)
+    line_id = active_line_id_or_400(db, tenant_id, body.business_line_id)
     db.table("knowledge_documents").update({"business_line_id": line_id}) \
         .eq("id", str(doc_id)).eq("tenant_id", tenant_id).execute()
     db.table("knowledge_chunks").update({"business_line_id": line_id}) \

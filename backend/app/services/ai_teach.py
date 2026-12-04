@@ -266,9 +266,11 @@ def list_items(db, tenant_id: str, kind: str | None = None) -> list[dict]:
 
 
 def save_item(db, tenant_id: str, kind: str, prompt: str, reply: str, *, source: str = "manual",
-              user_id: str | None = None, message_id: str | None = None) -> dict:
+              user_id: str | None = None, message_id: str | None = None, line: dict | None = None) -> dict:
     """Adds an item. The same question (match_key) again updates that row's reply, bumps times_taught
-    and updated_at: one row, counted once per teaching."""
+    and updated_at: one row, counted once per teaching.
+    line: {"business_line_id": id-or-None}, only when the caller sent a label (migration 368 may not be
+    applied yet, so the column is never written otherwise)."""
     prompt, reply, key = _clean_item(kind, prompt, reply)
     if source not in SOURCES:
         source = "manual"
@@ -282,6 +284,7 @@ def save_item(db, tenant_id: str, kind: str, prompt: str, reply: str, *, source:
                      "updated_at": _now_iso()}
             if message_id:
                 patch["message_id"] = message_id
+            patch.update(line or {})
             res = _run(lambda: db.table("ai_teach_items").update(patch)
                        .eq("id", row["id"]).eq("tenant_id", tenant_id).execute())
             clear_cache(tenant_id)
@@ -292,7 +295,7 @@ def save_item(db, tenant_id: str, kind: str, prompt: str, reply: str, *, source:
             res = _run(lambda: db.table("ai_teach_items").insert({
                 "tenant_id": tenant_id, "kind": kind, "prompt": prompt, "reply": reply, "match_key": key,
                 "source": source, "created_by": user_id,
-                **({"message_id": message_id} if message_id else {})}).execute())
+                **({"message_id": message_id} if message_id else {}), **(line or {})}).execute())
             clear_cache(tenant_id)
             return _rows(res)[0]
         except TableMissing:
@@ -303,7 +306,8 @@ def save_item(db, tenant_id: str, kind: str, prompt: str, reply: str, *, source:
     raise TeachError("Could not save that. Try again.", 409)
 
 
-def update_item(db, tenant_id: str, item_id: str, prompt: str | None, reply: str | None) -> dict:
+def update_item(db, tenant_id: str, item_id: str, prompt: str | None, reply: str | None,
+                line: dict | None = None) -> dict:
     found = _rows(_run(lambda: db.table("ai_teach_items").select("*").eq("id", item_id)
                        .eq("tenant_id", tenant_id).limit(1).execute()))
     if not found:
@@ -316,7 +320,7 @@ def update_item(db, tenant_id: str, item_id: str, prompt: str | None, reply: str
                            .eq("kind", row["kind"]).eq("match_key", key).limit(1).execute()))
         if clash and clash[0]["id"] != item_id:
             raise TeachError("You already have this one. Edit that entry instead.")
-    patch = {"prompt": new_prompt, "reply": new_reply, "match_key": key, "updated_at": _now_iso()}
+    patch = {"prompt": new_prompt, "reply": new_reply, "match_key": key, "updated_at": _now_iso(), **(line or {})}
     res = _run(lambda: db.table("ai_teach_items").update(patch).eq("id", item_id).eq("tenant_id", tenant_id).execute())
     clear_cache(tenant_id)
     return {**row, **patch, **(_rows(res)[0] if _rows(res) else {})}
@@ -455,11 +459,11 @@ def list_offers(db, tenant_id: str, now: datetime | None = None) -> list[dict]:
 
 def create_offer(db, tenant_id: str, title: str, details: str | None, starts_on, ends_on, *,
                  source: str = "manual", broadcast_ref: str | None = None, user_id: str | None = None,
-                 now: datetime | None = None) -> dict:
+                 now: datetime | None = None, line: dict | None = None) -> dict:
     fields = _check_offer(title, details, starts_on, ends_on, today_ist(now), check_end_today=True)
     res = _run(lambda: db.table("ai_offers").insert({
         "tenant_id": tenant_id, **fields, "source": source if source in ("manual", "reach") else "manual",
-        "broadcast_ref": broadcast_ref, "created_by": user_id}).execute())
+        "broadcast_ref": broadcast_ref, "created_by": user_id, **(line or {})}).execute())
     clear_cache(tenant_id)
     return _rows(res)[0]
 
@@ -481,6 +485,8 @@ def update_offer(db, tenant_id: str, offer_id: str, changes: dict, now: datetime
         changes.get("title", row["title"]), changes.get("details", row.get("details")),
         changes.get("starts_on", row["starts_on"]), new_end, today, check_end_today=ends_changed)
     patch = {**fields, "updated_at": _now_iso()}
+    if "business_line_id" in changes:   # only when the caller sent a label (column needs migration 368)
+        patch["business_line_id"] = changes["business_line_id"]
     res = _run(lambda: db.table("ai_offers").update(patch).eq("id", offer_id).eq("tenant_id", tenant_id).execute())
     clear_cache(tenant_id)
     return {**row, **patch, **(_rows(res)[0] if _rows(res) else {})}

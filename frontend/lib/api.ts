@@ -3596,6 +3596,8 @@ export const api = {
         sorted_at?: string | null;
         sort_state?: "sorting" | "review" | "failed" | null;
         has_pending_review?: boolean;
+        /** Businesses on one number: null / missing = Shared. Absent until migration 368 is live. */
+        business_line_id?: string | null;
         /** False when Aira can't run a vector search over this file. */
         searchable?: boolean;
         search_issue?: null | "no_jina_key" | "not_indexed";
@@ -3606,12 +3608,14 @@ export const api = {
       file: File,
       campaignTagId?: string | null,
       replacesDocumentId?: string | null,
+      businessLineId?: string | null,
     ) => {
       const authHeaders = await getAuthHeaders();
       const fd = new FormData();
       fd.append("file", file);
       if (campaignTagId) fd.append("campaign_tag_id", campaignTagId);
       if (replacesDocumentId) fd.append("replaces_document_id", replacesDocumentId);
+      if (businessLineId) fd.append("business_line_id", businessLineId);
       const res = await fetch(`${API_URL}/api/v1/knowledge/upload-document`, {
         method: "POST",
         body: fd,
@@ -3623,6 +3627,12 @@ export const api = {
       }
       return res.json();
     },
+    /** Moves a file (and its searchable chunks) to one business, or back to Shared (null). */
+    setDocumentBusinessLine: (docId: string, businessLineId: string | null) =>
+      apiFetch<{ id: string; business_line_id: string | null }>(`/api/v1/knowledge/documents/${docId}/business-line`, {
+        method: "PATCH",
+        body: JSON.stringify({ business_line_id: businessLineId }),
+      }),
     /** With a body, lines the client edited are only removed when listed in remove_edited,
      *  and a Description that changed since the preview is refused (409). */
     deleteDocument: (id: string, body?: { base_version_id: string; remove_edited: string[] }) =>
