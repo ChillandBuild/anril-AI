@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 CAMPAIGNS = "voice_campaigns"
 CALLS = "voice_campaign_calls"
+BATCHES = "voice_campaign_batches"   # each list of people that entered a campaign (migration 370)
 AUDIO_BUCKET = "voice-campaign-audio"
 SETTINGS_KEY = "bulk_calls"
 
