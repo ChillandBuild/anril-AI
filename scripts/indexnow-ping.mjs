@@ -2,10 +2,15 @@
 // Tells Bing, Yandex and other IndexNow search engines that public pages changed.
 // Run after a marketing-site deploy:  node scripts/indexnow-ping.mjs            (every URL in the live sitemap)
 //                                     node scripts/indexnow-ping.mjs /pricing /blog/new-post   (just these)
-// The key file lives at frontend/public/<key>.txt and must stay deployed, or the ping is ignored.
+// The key is the name of the 32-character .txt file in frontend/public (it must stay deployed, or the ping is ignored).
+import { readdirSync } from "node:fs";
+
 const HOST = "www.anrilaitech.com";
-const KEY = "4f4fc248690665cf549458cd7168b02e";
 const SITE = `https://${HOST}`;
+const publicDir = new URL("../frontend/public/", import.meta.url);
+const keyFile = readdirSync(publicDir).find((f) => /^[0-9a-f]{32}\.txt$/.test(f));
+if (!keyFile) throw new Error("No IndexNow key file in frontend/public");
+const KEY = keyFile.slice(0, -4);
 
 async function sitemapUrls() {
   const xml = await (await fetch(`${SITE}/sitemap.xml`)).text();
