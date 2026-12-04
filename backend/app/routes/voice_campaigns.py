@@ -1096,6 +1096,11 @@ def add_numbers(campaign_id: str, body: AddNumbersIn, background_tasks: Backgrou
         # The dispatcher would stop it again within a minute and cancel the new people.
         raise _bad("This month's call limit is reached, so we can't start calling again. "
                    "You can add numbers next month.", 409)
+    if (status == STOPPED and row.get("stop_reason") == "ai_monthly_cap"
+            and _ai_usage(db, tenant_id, config.ai_monthly_minutes_cap)["minutes"] >= config.ai_monthly_minutes_cap):
+        # Same as the call limit: the dispatcher would stop it again and the new people would be locked out.
+        raise _bad("This month's AI minutes are used up, so we can't start calling again. "
+                   "You can add numbers next month.", 409)
     reopening = status in (DONE, STOPPED)
     when = _check_start_time(body.scheduled_for) if reopening and body.scheduled_for else None
     audience = _build_audience(db, ctx, body, ADD_TOO_MANY)
@@ -1127,10 +1132,12 @@ def add_numbers(campaign_id: str, body: AddNumbersIn, background_tasks: Backgrou
         db.table(CAMPAIGNS).update({"status": RUNNING, "finished_at": None}).eq("id", cid).eq(
             "tenant_id", tenant_id).eq("status", DONE).execute()
         current = _get_campaign(db, tenant_id, cid, "id,status")["status"]
-    if current != target:   # Stop was pressed at the same moment: it stands, the new people are not called
+    if current == STOPPED:   # Stop was pressed at the same moment: it stands, the new people are not called
         db.table(CALLS).update({"status": CANCELLED}).eq("tenant_id", tenant_id).eq("batch_id", batch_id).eq(
             "status", QUEUED).execute()
         raise _bad("This campaign was stopped while adding. The new numbers were not called.", 409)
+    # Anything else stands: a scheduled one the dispatcher started meanwhile calls the new people with the rest.
+    target = current
     if target == RUNNING:
         background_tasks.add_task(_kick_dispatcher)
     logger.info("voice campaign %s: %d people added (batch %s), %s", cid, len(fresh), batch_id, target)

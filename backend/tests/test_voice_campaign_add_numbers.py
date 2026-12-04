@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.routes import voice_campaigns as vc
 from app.services.voice_campaign_common import BATCHES, CALLS, CAMPAIGNS
+from tests.test_voice_campaign_ai_routes import ai  # noqa: F401  (a fixture: env with the AI switched on)
 from tests.test_voice_campaigns_routes import OTHER, _call, _campaign, env  # noqa: F401  (env is a fixture)
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -204,3 +205,36 @@ def test_batches_survive_rpc_failure(env):
     res = env.client.get(f"/vc/{cid}")
     assert res.status_code == 200
     assert [b["counts"]["interested"] for b in res.json()["batches"]] == [0, 0]
+
+
+# ── review fixes ──────────────────────────────────────────────────────────────
+
+def test_scheduled_campaign_starting_mid_add_keeps_the_new_people(env, monkeypatch):
+    """"Pongal offer" is due at 10:00; numbers added at 09:59:58 land as the dispatcher starts it: they are
+    called with everyone else, not cancelled as if Stop had been pressed."""
+    camp = _seed(env, status="scheduled", scheduled_for=_at_ist(0, 10))
+    real = vc._insert_calls
+
+    def insert_then_dispatcher_starts(db, tenant_id, campaign_id, people, batch_id):
+        real(db, tenant_id, campaign_id, people, batch_id)
+        env.db.tables[CAMPAIGNS][0].update({"status": "running"})
+
+    monkeypatch.setattr(vc, "_insert_calls", insert_then_dispatcher_starts)
+    res = _add(env, camp["id"], ["6383269437"])
+    assert res.status_code == 200 and res.json()["status"] == "running"
+    new = [c for c in _rows(env, camp["id"]) if c["phone"] == "916383269437"][0]
+    assert new["status"] == "queued"
+    assert len(env.dispatched) == 1
+
+
+def test_stopped_by_ai_minutes_cap_refused_while_minutes_used_up(ai):
+    """An AI campaign stopped because this month's AI minutes ran out would be stopped again within a minute and
+    its new people cancelled (and then locked out as 'already in it'): refuse while the minutes are used up."""
+    env = ai
+    camp = _seed(env, status="stopped", stop_reason="ai_monthly_cap", mode="ai")
+    env.ai_usage = {"calls": 90, "seconds": 600 * 60, "provider_inr": 0, "line_inr": 0}   # cap is 600 minutes
+    res = _add(env, camp["id"], ["6383269437"])
+    assert res.status_code == 409 and "AI minutes" in res.json()["detail"]
+    assert len(_rows(env, camp["id"])) == 2
+    env.ai_usage = {"calls": 9, "seconds": 60 * 60, "provider_inr": 0, "line_inr": 0}
+    assert _add(env, camp["id"], ["6383269437"]).status_code == 200
