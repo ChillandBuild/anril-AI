@@ -1098,6 +1098,17 @@ def discard_review(db, tenant_id: str, document_id: str) -> None:
         db.table("knowledge_documents").update({"sort_state": None}).eq("id", str(document_id)).eq("tenant_id", tenant_id).execute()
 
 
+def _doc_line_id(db, tenant_id: str, document_id: str) -> str | None:
+    """The business the document belongs to (None = Shared). Read separately so a database
+    without migration 368 (no such column) just answers Shared instead of failing the index."""
+    try:
+        rows = (db.table("knowledge_documents").select("business_line_id")
+                .eq("id", str(document_id)).eq("tenant_id", tenant_id).limit(1).execute().data or [])
+    except Exception:
+        return None
+    return (rows[0] or {}).get("business_line_id") if rows else None
+
+
 async def index_facts(tenant_id: str, document_id: str, facts: str, campaign_tag_id: str | None) -> None:
     """Chunk and embed a document's facts. Best-effort: on failure the full-text
     fallback still serves full_text, exactly as process_document always behaved."""
@@ -1105,8 +1116,10 @@ async def index_facts(tenant_id: str, document_id: str, facts: str, campaign_tag
 
     if not (facts or "").strip():
         return
+    db = get_supabase()
     try:
-        await _index_chunks(document_id, tenant_id, facts, get_supabase(), campaign_tag_id=campaign_tag_id)
+        await _index_chunks(document_id, tenant_id, facts, db, campaign_tag_id=campaign_tag_id,
+                            business_line_id=_doc_line_id(db, tenant_id, document_id))
     except Exception as e:
         logger.error(f"knowledge_sort: embedding failed for {document_id}: {e}. Full-text fallback active.")
 

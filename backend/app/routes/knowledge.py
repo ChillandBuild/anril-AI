@@ -35,6 +35,22 @@ def _http(e: ks.KnowledgeError) -> HTTPException:
     return HTTPException(status_code=e.status, detail=str(e))
 
 
+def _active_line_id_or_400(db, tenant_id: str, line_id: Optional[str]) -> Optional[str]:
+    """None for Shared (missing or empty); else the id of an active business of this tenant, or 400."""
+    if not line_id:
+        return None
+    bad = HTTPException(status_code=400, detail="That business wasn't found. Pick one of your active businesses.")
+    try:
+        line_id = str(UUID(line_id))
+    except ValueError:
+        raise bad
+    found = (db.table("business_lines").select("id").eq("tenant_id", tenant_id)
+             .eq("id", line_id).eq("active", True).limit(1).execute().data)
+    if not found:
+        raise bad
+    return line_id
+
+
 def _is_owner(ctx: dict) -> bool:
     return ctx.get("role") == "owner"
 
@@ -151,12 +167,17 @@ async def upload_document(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     campaign_tag_id: Optional[str] = Form(None),
+    business_line_id: Optional[str] = Form(None),
     replaces_document_id: Optional[str] = Form(None),
     tenant_id: str = Depends(get_tenant_id),
     _ctx: dict = Depends(require_knowledge_manage),
 ):
     content = await file.read()
     db = get_supabase()
+
+    # Empty / missing means Shared (every business). Otherwise it must be one of this
+    # tenant's active businesses.
+    business_line_id = _active_line_id_or_400(db, tenant_id, business_line_id)
 
     # Empty-string from a multipart form means "All campaigns" → store as NULL.
     campaign_tag_id = campaign_tag_id or None
@@ -203,6 +224,8 @@ async def upload_document(
         "campaign_tag_id": campaign_tag_id,
         "storage_path": storage_path,
     }
+    if business_line_id:   # only when set: a database without migration 368 has no such column
+        doc_data["business_line_id"] = business_line_id
     res = db.table("knowledge_documents").insert(doc_data).execute()
     if not res.data:
         raise HTTPException(status_code=500, detail="Failed to create document record")
@@ -224,6 +247,31 @@ async def upload_document(
 
     return res.data[0]
 
+
+
+class DocumentLineBody(BaseModel):
+    business_line_id: Optional[str] = Field(default=None, max_length=64)
+
+
+@router.patch("/documents/{doc_id}/business-line")
+async def set_document_business_line(
+    doc_id: UUID,
+    body: DocumentLineBody,
+    tenant_id: str = Depends(get_tenant_id),
+    _ctx: dict = Depends(require_knowledge_manage),
+):
+    """Moves a file (and every searchable chunk of it) to one business, or back to Shared (null)."""
+    db = get_supabase()
+    owned = (db.table("knowledge_documents").select("id")
+             .eq("id", str(doc_id)).eq("tenant_id", tenant_id).limit(1).execute().data)
+    if not owned:
+        raise HTTPException(status_code=404, detail="Document not found")
+    line_id = _active_line_id_or_400(db, tenant_id, body.business_line_id)
+    db.table("knowledge_documents").update({"business_line_id": line_id}) \
+        .eq("id", str(doc_id)).eq("tenant_id", tenant_id).execute()
+    db.table("knowledge_chunks").update({"business_line_id": line_id}) \
+        .eq("document_id", str(doc_id)).eq("tenant_id", tenant_id).execute()
+    return {"id": str(doc_id), "business_line_id": line_id}
 
 
 @router.post("/reindex")
