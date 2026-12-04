@@ -1,4 +1,5 @@
 import json
+import re
 
 import pytest
 
@@ -584,3 +585,53 @@ def test_fail_kind():
     assert ks._fail_kind(ks.SortError(ks.NO_MODEL_MESSAGE)) is None
     assert ks._fail_kind(ks.NotFoundError()) is None
     assert ks._fail_kind(ValueError("x")) == "internal:ValueError"
+
+
+# ─── The big fact-heavy file (kelirsm, 3 Dec 2026) ───────────────────────────────────
+# A capped model: it echoes every sentence back as a fact, and its answer stops dead at the token
+# cap. That is what made a 32,286-char file unsortable when a batch held 12,000 chars.
+
+def _fact_heavy_sections(n=50, chars=980):
+    line = "The Rahu Ketu peyarchi report costs 499 rupees and is delivered in 2 days. "
+    return [Section(id=f"s{i}", text=(f"Price list {i}. " + line * 20)[:chars].rstrip()) for i in range(1, n + 1)]
+
+
+def _capped_model(monkeypatch, chars_per_token):
+    from app.services import ai_reply
+
+    calls: list[int] = []
+
+    async def model(messages, *, max_tokens, **kw):
+        user = messages[1]["content"]
+        calls.append(len(section_ids(user)))
+        entries = [
+            {"id": sid, "label": "MIXED", "facts": [f.strip() for f in text.split(". ") if f.strip()], "note": "prices"}
+            for sid, text in re.findall(r"<<(s\d+)>>\n(.*?)(?=\n\n<<s\d+>>|\Z)", user, flags=re.S)
+        ]
+        return json.dumps({"sections": entries})[: int(max_tokens * chars_per_token)]
+
+    monkeypatch.setattr(ai_reply, "_llm_chat", model)
+    return calls
+
+
+@pytest.mark.asyncio
+# 3.6 chars per token: measured on the kelirsm file (answer cut at 9,148 chars with a 2,500-token cap).
+# 1.2: a script that costs three times the tokens per character.
+@pytest.mark.parametrize("chars_per_token", [3.6, 1.2])
+async def test_a_big_fact_heavy_file_always_sorts(monkeypatch, chars_per_token):
+    _capped_model(monkeypatch, chars_per_token)
+    sections = _fact_heavy_sections()
+    assert sum(len(s.text) for s in sections) >= 48_000  # just under the 50,000-char upload cap
+    labels = await ks.label_sections(T, sections)
+    assert len(labels) == 50
+    assert all(label.label == "MIXED" and label.facts for label in labels.values())
+
+
+@pytest.mark.asyncio
+async def test_a_full_batch_echoed_in_full_fits_the_answer_cap(monkeypatch):
+    """Raising _LABEL_BATCH_CHARS, or lowering the labelling max_tokens, without the other fails here."""
+    calls = _capped_model(monkeypatch, 3.6)
+    sections = _fact_heavy_sections()
+    batches = list(ks._batches(sections, ks._LABEL_BATCH_CHARS, size=lambda s: len(s.text)))
+    await ks.label_sections(T, sections)
+    assert calls == [len(b) for b in batches]  # one call per batch: nothing was cut off, nothing was split
