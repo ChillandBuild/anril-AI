@@ -102,3 +102,71 @@ def set_lead_line(db, tenant_id: str, lead_id: str, line_id: Optional[str]) -> N
         if not owned:
             raise ValueError("business line not found for this tenant")
     db.table("leads").update({"business_line_id": line_id}).eq("tenant_id", tenant_id).eq("id", lead_id).execute()
+
+
+PICK_PREFIX = "svc:"   # the id on each picker button / list row: "svc:<business line id>"
+
+
+class Route(NamedTuple):
+    action: str                   # "none" | "send_picker" | "picked"
+    line: Optional[dict]          # the business picked or matched
+    replay_text: Optional[str]    # after a tap: the earlier question the AI should now answer
+
+
+_NONE = Route("none", None, None)
+
+
+def _campaign_line(db, tenant_id: str, lead_id: str, lines: list[dict]) -> Optional[dict]:
+    """The business of the campaign the lead most recently came from, if that campaign has one."""
+    rows = (db.table("lead_tag_interest").select("tag_id").eq("lead_id", lead_id)
+            .order("created_at", desc=True).limit(1).execute().data or [])
+    if not rows or not rows[0].get("tag_id"):
+        return None
+    tag = (db.table("broadcast_tags").select("business_line_id")
+           .eq("tenant_id", tenant_id).eq("id", rows[0]["tag_id"]).limit(1).execute().data or [None])[0]
+    wanted = (tag or {}).get("business_line_id")
+    return next((ln for ln in lines if wanted and ln.get("id") == wanted), None)
+
+
+def _earlier_question(db, tenant_id: str, lead_id: str) -> Optional[str]:
+    """The lead's latest typed message that is not a tap and not a bare hello: what they asked
+    before the picker interrupted them. None when they only said hi."""
+    from app.services.intake import classify_non_answer
+    rows = (db.table("messages").select("content,interactive_id")
+            .eq("tenant_id", tenant_id).eq("lead_id", lead_id).eq("direction", "inbound")
+            .order("created_at", desc=True).limit(10).execute().data or [])
+    for row in rows:
+        if row.get("interactive_id"):
+            continue
+        text = (row.get("content") or "").strip()
+        if text:
+            return None if classify_non_answer(text) == "greeting" else text
+    return None
+
+
+def route_inbound(db, tenant_id: str, lead_id: str, text: str, interactive_id: Optional[str]) -> Route:
+    """What the inbound message means for the lead's business, in this order:
+    a picker tap saves the pick; a lead who already has a business, came from a campaign of one,
+    or named one in words goes straight to the AI; otherwise the picker, at most MAX_ASKS times."""
+    lines = active_lines(db, tenant_id) if _enabled(tenant_id) else []
+    if len(lines) < 2:
+        return _NONE
+    if interactive_id and interactive_id.startswith(PICK_PREFIX):
+        wanted = interactive_id[len(PICK_PREFIX):]
+        line = next((ln for ln in lines if ln.get("id") == wanted), None)
+        if line:   # an archived or unknown business is treated as no tap
+            set_lead_line(db, tenant_id, lead_id, line["id"])
+            return Route("picked", line, _earlier_question(db, tenant_id, lead_id))
+    lead = (db.table("leads").select("business_line_id,business_line_asks")
+            .eq("tenant_id", tenant_id).eq("id", lead_id).limit(1).execute().data or [None])[0] or {}
+    if any(ln.get("id") == lead.get("business_line_id") for ln in lines):
+        return _NONE
+    line = _campaign_line(db, tenant_id, lead_id, lines) or match_by_text(lines, text or "")
+    if line:
+        set_lead_line(db, tenant_id, lead_id, line["id"])
+        return _NONE
+    asks = int(lead.get("business_line_asks") or 0)
+    if asks < MAX_ASKS:
+        db.table("leads").update({"business_line_asks": asks + 1}).eq("tenant_id", tenant_id).eq("id", lead_id).execute()
+        return Route("send_picker", None, None)
+    return _NONE
