@@ -45,6 +45,10 @@ INTERACTIVE_BODY_MAX = 1024
 LINK_URL_MAX = 2000
 
 _MARKER_RE = re.compile(r"^[ \t>*_`]*CHOICES?[ \t*_`]*[:：][ \t]*(.*?)[ \t*_`]*$", re.IGNORECASE | re.MULTILINE)
+# "[User] [Host]" typed by the model on a line of its own: it copies the button labels that
+# the saved chat (menu_log_text) shows under its past messages. They are its options.
+_TAG_LINE_RE = re.compile(r"^[ \t]*(?:\[[^\[\]\n]{1,72}\][ \t]*){2,10}$", re.MULTILINE)
+_TAG_RE = re.compile(r"\[([^\[\]\n]+)\]")
 _LIST_ITEM_RE = re.compile(
     r"^[ \t]*(?:[-•*▪►‣◦]|\d{1,2}[.)]|\d️⃣|[a-hA-H][.)])[ \t]+(.+?)[ \t]*$"
 )
@@ -81,6 +85,15 @@ def _from_marker(text: str) -> tuple[str, list[str]] | None:
     body = _MARKER_RE.sub("", text)
     body = re.sub(r"\n{3,}", "\n\n", body).strip()
     return body, _unique([o for o in options if o])
+
+
+def _from_tag_line(text: str) -> tuple[str, list[str]] | None:
+    lines = _TAG_LINE_RE.findall(text)
+    if not lines:
+        return None
+    options = _unique([_clean_option(tag) for tag in _TAG_RE.findall(lines[-1])])
+    body = re.sub(r"\n{3,}", "\n\n", _TAG_LINE_RE.sub("", text)).strip()
+    return body, options
 
 
 def _asks(line: str) -> bool:
@@ -131,6 +144,10 @@ _LEAD_IN_RE = re.compile(
     r"which (?:one|works)|prefer|is it)\s+",
     re.IGNORECASE,
 )
+# "Are you looking to join as a User, Host, or Expert": the first option is the end of the
+# sentence, after "as a" / "the" / "for"; the words before it are not part of the option.
+_OPTION_TAIL_RE = re.compile(r"^.*\b(?:as|an?|the|either|between|like|for)\s+(?=\S)", re.IGNORECASE)
+_ARTICLE_RE = re.compile(r"^(?:an?|the)\s+", re.IGNORECASE)
 
 
 def inline_options(text: str) -> list[str]:
@@ -159,6 +176,9 @@ def _options_in(segment: str) -> list[str]:
     parts = [_clean_option(p) for p in _INLINE_SPLIT_RE.split(segment)]
     if parts and _QUESTION_WORD_RE.match(parts[-1]):
         parts = parts[:-1]  # "Morning or evening, which works?"
+    if parts and len(parts[0].split()) > INLINE_OPTION_MAX_WORDS:
+        parts[0] = _OPTION_TAIL_RE.sub("", parts[0])
+    parts = [_ARTICLE_RE.sub("", p) for p in parts]  # "a User, a Host, or an Expert"
     if not 2 <= len(parts) <= INLINE_OPTION_MAX or any(not p for p in parts):
         return []
     if any(len(p.split()) > INLINE_OPTION_MAX_WORDS or len(p) > LIST_ROW_TITLE_MAX for p in parts):
@@ -174,6 +194,9 @@ def extract(text: str) -> tuple[str, list[str]]:
     if marked is not None:
         body, options = marked
         return body, options if 2 <= len(options) else []
+    tagged = _from_tag_line(text)
+    if tagged is not None:
+        return tagged
     listed = _from_list(text)
     if listed is not None:
         return listed
@@ -432,6 +455,8 @@ _YES_NO_END_RE = re.compile(
     re.IGNORECASE,
 )
 _TAMIL_RE = re.compile(r"[\u0B80-\u0BFF]")
+_OPEN_PART_RE = re.compile(r"\b(?:and|also)\s+(?:what|which|where|when|how|who|why)\b", re.IGNORECASE)
+_ALTERNATIVES_RE = re.compile(r"\b(?:or|allathu)\b(?!\s+(?:not|no)\b)|\u0B85\u0BB2\u0BCD\u0BB2\u0BA4\u0BC1", re.IGNORECASE)
 
 
 def is_vague(message: str) -> bool:
@@ -448,6 +473,8 @@ def yes_no_options(text: str) -> list[str]:
         return []
     if not (_YES_NO_START_RE.search(question) or _YES_NO_END_RE.search(question)):
         return []
+    if _ALTERNATIVES_RE.search(question) or _OPEN_PART_RE.search(question):
+        return []  # "...a User, Host, or Expert?" / "..., and what is your area?" is not yes or no
     return ["ஆம்", "வேண்டாம்"] if _TAMIL_RE.search(question) else ["Yes", "No"]
 
 

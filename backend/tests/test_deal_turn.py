@@ -560,6 +560,17 @@ class TestChoiceBackstops:
         assert outcome.menu["options"] == ["Morning", "Afternoon", "Evening"]
         assert text.endswith("Morning, Afternoon, or Evening?")
 
+    def test_are_you_choice_question_gets_its_options_not_yes_no(self, monkeypatch):
+        # 4 Dec 2026: this went out with [Yes] [No] three times in a row.
+        _t, _c, outcome = self._run(monkeypatch, self._ctx(), "Hi! How can I help you today? Are you looking to join as a User, Host, or Expert?")
+        assert outcome.menu["options"] == ["User", "Host", "Expert"]
+
+    def test_labels_the_model_typed_become_the_buttons(self, monkeypatch):
+        # 4 Dec 2026, Vivek: "[User] [Host]" went out as text with [Yes] [No] buttons, five turns running.
+        text, _c, outcome = self._run(monkeypatch, self._ctx(), "I see. Are you interested in joining as a User or a Host?\n\n[User] [Host]")
+        assert outcome.menu["options"] == ["User", "Host"]
+        assert "[" not in text
+
     def test_question_about_a_choice_detail_gets_its_options(self, monkeypatch):
         config = {"enabled": True, "packages": [{"key": "cut", "name": "Haircut", "amount_paise": 30000}],
                   "fields": [{"key": "slot", "label": "Preferred time", "type": "choice", "options": ["Morning", "Evening"]}]}

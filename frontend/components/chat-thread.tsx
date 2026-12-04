@@ -72,6 +72,13 @@ function DeliveryTicks({ msg, onDark }: { msg: Message; onDark: boolean }) {
 }
 
 const TEMPLATE_MARKER = /^\[Template(?: Broadcast)?: (.+)\]$/;
+// The saved text ends with "[Yes]  [No]" (the AI and older messages rely on it); where the
+// real buttons or list are drawn under the bubble, that line would only repeat them.
+const BUTTON_LABELS_LINE = /\n+(?:\[[^[\]\n]+\][ \t]*)+$/;
+const bubbleText = (msg: Message) =>
+  msg.card && (msg.card.kind === "buttons" || msg.card.kind === "list")
+    ? (msg.content || "").replace(BUTTON_LABELS_LINE, "")
+    : msg.content;
 
 const MessageBubble = memo(function MessageBubble({ msg, myUserId }: { msg: Message; myUserId: string | null }) {
   const isOutbound = msg.direction === "outbound";
@@ -129,7 +136,7 @@ const MessageBubble = memo(function MessageBubble({ msg, myUserId }: { msg: Mess
           </>
         ) : msg.content && !(msg.media_type && msg.content.startsWith("[")) && msg.media_type !== "audio" && (
           <p className={cn("whitespace-pre-wrap", msg.media_type && "mt-1.5 text-xs opacity-80")}>
-            {msg.content}
+            {bubbleText(msg)}
           </p>
         )}
         {msg.card && <SentCardButtons card={msg.card} onDark={isOutbound && !isAi} />}

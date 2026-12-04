@@ -187,3 +187,53 @@ def test_field_options_need_the_question_to_be_about_that_detail():
 
 def test_options_before_a_dash_question():
     assert choices.inline_options("நாளைக்கு எப்போ? காலை, மதியம் அல்லது மாலை - இதில் எது உங்களுக்கு வசதி?") == ["காலை", "மதியம்", "மாலை"]
+
+
+class TestChoiceQuestionIsNotYesNo:
+    """4 Dec 2026: "Are you looking to join as a User, Host, or Expert?" went out with Yes / No
+    buttons three times; the lead tapped Yes and the AI had to ask again."""
+
+    @pytest.mark.parametrize("text", [
+        "Hi! How can I help you today? Are you looking to join as a User, Host, or Expert?",
+        "Got it! Are you joining as a User, Host, or Expert?",
+        "Could you please let me know if you're interested in joining as a User, a Host, or an Expert?",
+    ])
+    def test_three_way_question_gets_its_options(self, text):
+        assert choices.inline_options(text) == ["User", "Host", "Expert"]
+
+    def test_two_way_question_after_a_lead_in(self):
+        assert choices.inline_options("Are you looking for the basic plan or premium?") == ["Basic plan", "Premium"]
+
+    def test_a_question_with_or_is_never_yes_no(self):
+        assert choices.yes_no_options("Are you joining as a User, Host, or Expert?") == []
+        assert choices.yes_no_options("Would you like me to check with the team or send the link now?") == []
+
+    def test_or_not_is_still_yes_no(self):
+        assert choices.yes_no_options("Shall I book it or not?") == ["Yes", "No"]
+
+    def test_plain_yes_no_question_keeps_yes_no(self):
+        assert choices.yes_no_options("Are you currently a college student?") == ["Yes", "No"]
+
+
+class TestTypedButtonLabels:
+    """4 Dec 2026, Vivek's chat: the AI typed "[User] [Host]" into its reply (copying the button
+    labels it sees in its own past messages) and code added real [Yes] [No] buttons under it."""
+
+    def test_typed_labels_become_the_buttons(self):
+        text = "Since you aren't a qualified professional, you can still join!\n\nAre you interested in joining as a User or a Host?\n\n[User] [Host]"
+        body, options = choices.extract(text)
+        assert options == ["User", "Host"]
+        assert body == "Since you aren't a qualified professional, you can still join!\n\nAre you interested in joining as a User or a Host?"
+
+    def test_typed_yes_no_is_not_doubled(self):
+        assert choices.extract("Great! Are you currently a college student?\n\n[Yes] [No]") == (
+            "Great! Are you currently a college student?", ["Yes", "No"])
+
+    def test_one_bracket_is_not_options(self):
+        assert choices.extract("Here is the plan.\n[Note]") == ("Here is the plan.\n[Note]", [])
+
+
+def test_yes_no_with_an_open_question_attached_gets_no_buttons():
+    # Vivek, 10:14: [Yes] [No] could not answer "what is your area of expertise".
+    text = "Are you a qualified professional, and what is your area of expertise?"
+    assert choices.yes_no_options(text) == []
