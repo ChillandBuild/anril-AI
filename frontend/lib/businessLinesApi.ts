@@ -1,4 +1,5 @@
 import { apiFetch } from "@/lib/api";
+import { resetBusinessLines } from "@/lib/businessLinesCache";
 
 /** Businesses on one WhatsApp number (backend routes/business_lines.py). */
 export type BusinessLine = { id: string; name: string; blurb: string; about: string; position: number; active: boolean };
@@ -13,8 +14,12 @@ export const WELCOME_MAX = 300;
 export const DEFAULT_WELCOME = "Welcome! What are you here for?";
 
 const BASE = "/api/v1/business-lines";
+// Every successful change forgets the shared read (lib/businessLinesCache.ts), so the next screen shows it.
 const send = <T>(path: string, method: string, body?: unknown) =>
-  apiFetch<T>(`${BASE}${path}`, body === undefined ? { method } : { method, body: JSON.stringify(body) });
+  apiFetch<T>(`${BASE}${path}`, body === undefined ? { method } : { method, body: JSON.stringify(body) }).then((r) => {
+    resetBusinessLines();
+    return r;
+  });
 
 export const businessLinesApi = {
   get: () => apiFetch<BusinessLinesState>(`${BASE}/`),

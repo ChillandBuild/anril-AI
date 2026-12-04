@@ -4,6 +4,7 @@ const apiFetchMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/api", () => ({ apiFetch: apiFetchMock }));
 
 import { businessLinesApi, lineError } from "./businessLinesApi";
+import { cachedRead, resetBusinessLines, storeRead } from "./businessLinesCache";
 
 describe("lineError", () => {
   it("asks for a name when empty or blank", () => {
@@ -50,5 +51,30 @@ describe("businessLinesApi", () => {
       method: "PATCH",
       body: JSON.stringify({ business_line_id: null }),
     });
+  });
+});
+
+describe("shared read is forgotten after a change", () => {
+  beforeEach(() => apiFetchMock.mockReset().mockResolvedValue({}));
+
+  it.each([
+    ["saveSettings", () => businessLinesApi.saveSettings({ enabled: true, welcome: "Hi" })],
+    ["add", () => businessLinesApi.add({ name: "A", blurb: "", about: "" })],
+    ["update", () => businessLinesApi.update("x", { about: "t" })],
+    ["archive", () => businessLinesApi.archive("x")],
+  ])("%s resets the cache", async (_n, call) => {
+    storeRead(Promise.resolve(1));
+    await call();
+    expect(cachedRead()).toBeNull();
+  });
+
+  it("a failed change keeps it, and a plain read does not reset it", async () => {
+    storeRead(Promise.resolve(1));
+    apiFetchMock.mockRejectedValueOnce(new Error("nope"));
+    await expect(businessLinesApi.archive("x")).rejects.toThrow();
+    expect(cachedRead()).not.toBeNull();
+    await businessLinesApi.get();
+    expect(cachedRead()).not.toBeNull();
+    resetBusinessLines();
   });
 });

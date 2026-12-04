@@ -45,6 +45,7 @@ export default function DocBusiness({
           value={businessLineId ?? null}
           onChange={onChange}
           lines={lines}
+          enabled={shown}
           disabled={busy}
           aria-label="Business for this file"
         />

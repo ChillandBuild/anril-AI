@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Select } from "@/components/ui/Select";
 import { businessLinesApi, type BusinessLine } from "@/lib/businessLinesApi";
+import { cachedRead, resetBusinessLines, storeRead } from "@/lib/businessLinesCache";
 
 /** The label every surface shows for "no business picked". */
 export const SHARED_LABEL = "Shared";
@@ -18,25 +19,18 @@ export function businessLineLabel(id: string | null | undefined, lines: Business
 type LinesState = { lines: BusinessLine[]; enabled: boolean; loaded: boolean };
 const OFF: LinesState = { lines: [], enabled: false, loaded: false };
 
-// One read per page load, shared by every select and badge on the screen.
-let cached: Promise<LinesState> | null = null;
-
 function loadLines(): Promise<LinesState> {
-  if (!cached) {
-    cached = businessLinesApi
+  const fresh = cachedRead<LinesState>();
+  if (fresh) return fresh;
+  return storeRead(
+    businessLinesApi
       .get()
       .then((s) => ({ lines: (s.lines || []).filter((l) => l.active), enabled: !!s.enabled, loaded: true }))
       .catch(() => {
-        cached = null; // try again next time; meanwhile the feature simply stays hidden
+        resetBusinessLines(); // try again next time; meanwhile the feature simply stays hidden
         return { ...OFF, loaded: true };
-      });
-  }
-  return cached;
-}
-
-/** Forget the cached read (call after the owner adds, renames or archives a business). */
-export function resetBusinessLines(): void {
-  cached = null;
+      }),
+  );
 }
 
 /** The tenant's ACTIVE businesses and whether "Businesses on this number" is switched on.
@@ -61,7 +55,7 @@ export function BusinessLineSelect({
   onChange,
   lines,
   disabled,
-  enabled = true,
+  enabled,
   size = "sm",
   className,
   "aria-label": ariaLabel = "Business",
@@ -70,8 +64,8 @@ export function BusinessLineSelect({
   onChange: (id: string | null) => void;
   lines: BusinessLine[];
   disabled?: boolean;
-  /** Pass the hook's `enabled`; false renders nothing. */
-  enabled?: boolean;
+  /** The hook's `shown` (or `enabled`). Required, so no caller can forget the feature switch; false renders nothing. */
+  enabled: boolean;
   size?: "sm" | "md";
   className?: string;
   "aria-label"?: string;

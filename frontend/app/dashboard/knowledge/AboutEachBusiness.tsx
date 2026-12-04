@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
-import { useBusinessLines, resetBusinessLines } from "@/components/BusinessLineSelect";
+import { useBusinessLines } from "@/components/BusinessLineSelect";
 import { ABOUT_MAX, businessLinesApi, type BusinessLine } from "@/lib/businessLinesApi";
 
 /** Description tab: what the AI should know about each business, one box per business.
@@ -44,7 +44,6 @@ function AboutBox({ line, canEdit }: { line: BusinessLine; canEdit: boolean }) {
     try {
       const row = await businessLinesApi.update(line.id, { about: text });
       setSaved(row.about ?? text);
-      resetBusinessLines();
       toast.success(`Saved what Anril knows about ${line.name}.`);
     } catch (e) {
       toast.error(e instanceof Error && e.message ? e.message : "Could not save. Try again.");
