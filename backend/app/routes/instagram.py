@@ -269,7 +269,8 @@ async def instagram_webhook(tenant_id: str, request: Request, background_tasks: 
                     message=text,
                     channel="instagram",
                     context_block=context_block,
-                    ig_user_id=sender_id
+                    ig_user_id=sender_id,
+                    meta_message_id=str(message_id) if message_id else None,
                 )
             except Exception as reply_err:
                 logger.error(f"Failed to queue generate_reply task for Instagram lead {lead_id}: {reply_err}")

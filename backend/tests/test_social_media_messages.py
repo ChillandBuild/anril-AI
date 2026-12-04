@@ -113,7 +113,7 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(self.db.tables["messages"][0]["content"], "Is it in stock?")
         meter.assert_called_once_with(self.db, T, "ai_speech_to_text")
         reply.assert_awaited_once_with(lead_id=LEAD, message="Is it in stock?", channel="instagram",
-                                       context_block="ctx", ig_user_id="IGU")
+                                       context_block="ctx", meta_message_id="MID", ig_user_id="IGU")
 
     def run_files(self, channel, atts, text=""):
         rows = self.inbound(channel, atts)
@@ -128,7 +128,8 @@ class FlowTests(unittest.TestCase):
         rows, reply = self.run_files("instagram", social.parse_attachments({"attachments": [photo()]}),
                                      text="do you have it in red?")
         reply.assert_awaited_once_with(lead_id=LEAD, message="do you have it in red?\n[Photo: A blue kurti]",
-                                       channel="instagram", context_block="ctx", ig_user_id="IGU")
+                                       channel="instagram", context_block="ctx", meta_message_id="MID",
+                                       ig_user_id="IGU")
         kw = self.handle.await_args.kwargs
         self.assertEqual((kw["channel"], kw["message_id"], kw["media_type"], kw["mime"], kw["data"], kw["caption"]),
                          ("instagram", "MID", "image", "image/jpeg", b"\xff\xd8", "do you have it in red?"))

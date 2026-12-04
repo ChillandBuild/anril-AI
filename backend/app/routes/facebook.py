@@ -246,6 +246,7 @@ async def facebook_webhook(tenant_id: str, request: Request, background_tasks: B
                     channel="facebook",
                     context_block=context_block,
                     fb_user_id=sender_id,
+                    meta_message_id=str(message_id) if message_id else None,
                 )
             except Exception as reply_err:
                 logger.error(f"Failed to queue generate_reply for Facebook lead {lead_id}: {reply_err}")

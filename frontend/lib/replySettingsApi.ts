@@ -21,7 +21,7 @@ export const mediaRuleApi = {
 export const MEDIA_RULE_PRESETS: { label: string; text: string }[] = [
   { label: "Ask what they want to know", text: "Ask what they would like to know about it, then answer from the Knowledge Base." },
   { label: "Hand to a person", text: "Tell them a person from the team will look at it and reply, and hand the chat to the team." },
-  { label: "Ask them to type it", text: "Politely ask them to type their question, because you cannot open photos or voice notes yet." },
+  { label: "Ask them to describe it", text: "If you are not sure what the photo shows, ask them to say in words what they need, then answer from the Knowledge Base." },
 ];
 
 /** The reason the owner can't save the after-hours message yet, or null. Matches the server's checks. */

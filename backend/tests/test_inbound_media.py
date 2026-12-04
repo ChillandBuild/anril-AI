@@ -156,6 +156,45 @@ class HandleTests(unittest.TestCase):
         self.assertEqual([a is not None for a in answers], [False, False, True])
         self.assertEqual(self.reader.await_count, 3)  # every photo still gets its note
 
+    def test_a_text_after_a_photo_does_not_silence_the_photo(self):
+        # The text is answered on its own; the photo still gets its answer (tagged to it by generate_reply).
+        self.inbound("m1")
+        self.db.add("messages", lead_id=LEAD, tenant_id=T, direction="inbound", channel="whatsapp",
+                    meta_message_id="t1", content="price?")
+        self.assertEqual(self.go(mid="m1"), "[Photo: A blue kurti with a size M tag]")
+
+    def test_the_set_answer_waits_until_every_photo_is_read(self):
+        self.inbound("m1")
+        self.inbound("m2")
+        first_read_done = asyncio.Event()
+        notes_seen_when_answering = []
+
+        async def slow_first(db, tenant_id, data, mime, caption, business):
+            if self.reader.await_count == 1:
+                await asyncio.sleep(0.3)
+                first_read_done.set()
+            return self.read_result
+
+        self.reader.side_effect = slow_first
+
+        async def both():
+            async def answer_last():
+                line = await inbound_media.handle(
+                    self.db, tenant_id=T, lead_id=LEAD, channel="whatsapp", message_id="m2", media_type="image",
+                    mime="image/jpeg", data=JPEG, caption="", send_text=self.send_text)
+                notes_seen_when_answering.append(first_read_done.is_set())
+                return line
+            first = inbound_media.handle(
+                self.db, tenant_id=T, lead_id=LEAD, channel="whatsapp", message_id="m1", media_type="image",
+                mime="image/jpeg", data=JPEG, caption="", send_text=self.send_text)
+            return await asyncio.gather(first, answer_last())
+
+        with patch.object(inbound_media, "_WAIT_STEP_SECONDS", 0.02):
+            answers = asyncio.run(both())
+        self.assertEqual([a is not None for a in answers], [False, True])  # one answer for the set
+        self.assertEqual(notes_seen_when_answering, [True])  # it waited for the first photo's note
+        self.assertEqual(inbound_media._reading, {})
+
     def test_a_sticker_after_a_question_photo_does_not_swallow_the_answer(self):
         self.inbound("m1")
         self.inbound("s1", media_type="sticker")  # stickers get no reply, so the photo must answer

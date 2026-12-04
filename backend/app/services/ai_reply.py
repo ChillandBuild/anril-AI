@@ -892,7 +892,38 @@ async def send_whatsapp(
                 logger.warning(f"Failed to notify owner of API failure: {notify_err}")
         return None
 
-async def send_instagram(ig_user_id: str, message: str, tenant_id: str | None = None) -> str | None:
+def _tag_target(db, lead_id: str, tenant_id: str | None, field: str, message_id: str | None) -> str | None:
+    """The customer's message to tag (quote) this reply to: set only when a newer message from them
+    landed while the reply was being written (or a photo was being read), so it is clear which one
+    it answers. The 2nd, 3rd file of one Instagram / Facebook message ("<mid>#1") is that message.
+    Never raises."""
+    if not message_id:
+        return None
+    base = str(message_id).split("#", 1)[0]
+    try:
+        latest = (db.table("messages").select(field).eq("lead_id", lead_id).eq("tenant_id", tenant_id)
+                  .eq("direction", "inbound").order("created_at", desc=True).limit(1).execute()).data or [{}]
+    except Exception as e:
+        logger.warning(f"Reply tag check failed for lead {lead_id}: {e}")
+        return None
+    latest_id = str(latest[0].get(field) or "").split("#", 1)[0]
+    return base if latest_id and latest_id != base else None
+
+
+async def _post_dm(client, url: str, access_token: str, body: dict, reply_to: str | None):
+    """An Instagram / Messenger send, tagged to the customer's message `reply_to` when given. Meta
+    refuses a tag to a message that is gone (400): then it goes out untagged, the answer matters more."""
+    params = {"access_token": access_token}
+    if reply_to:
+        resp = await client.post(url, params=params, json={**body, "reply_to": {"mid": reply_to}}, timeout=15.0)
+        if resp.status_code != 400:
+            return resp
+        logger.warning("Reply tag refused for %s, sending it untagged: %s", reply_to, resp.text[:200])
+    return await client.post(url, params=params, json=body, timeout=15.0)
+
+
+async def send_instagram(ig_user_id: str, message: str, tenant_id: str | None = None,
+                         reply_to: str | None = None) -> str | None:
     """Send an Instagram DM via Facebook Graph API (Messenger Platform for Instagram).
     Uses Page Access Token — requires pages_messaging + instagram_manage_messages scope.
     """
@@ -906,15 +937,8 @@ async def send_instagram(ig_user_id: str, message: str, tenant_id: str | None = 
     try:
         url = "https://graph.facebook.com/v21.0/me/messages"
         async with httpx.AsyncClient() as client:
-            resp = await client.post(
-                url,
-                params={"access_token": access_token},
-                json={
-                    "recipient": {"id": ig_user_id},
-                    "message": {"text": message},
-                },
-                timeout=15.0,
-            )
+            resp = await _post_dm(client, url, access_token,
+                                  {"recipient": {"id": ig_user_id}, "message": {"text": message}}, reply_to)
             resp.raise_for_status()
             data = resp.json()
             mid = data.get("message_id")
@@ -928,8 +952,10 @@ async def send_instagram(ig_user_id: str, message: str, tenant_id: str | None = 
         return None
 
 
-async def send_telegram(tg_user_id: str, message: str, tenant_id: str | None = None) -> str | None:
-    """Send a Telegram message via Bot API. Returns message ID (as string) or None on failure."""
+async def send_telegram(tg_user_id: str, message: str, tenant_id: str | None = None,
+                        reply_to: str | None = None) -> str | None:
+    """Send a Telegram message via Bot API. Returns message ID (as string) or None on failure.
+    reply_to quotes that message; Telegram still sends when it no longer exists."""
     from app.config_dynamic import get_setting
     if await _blocked_recipient(tenant_id, tg_user_id, "telegram"):
         return None
@@ -945,6 +971,8 @@ async def send_telegram(tg_user_id: str, message: str, tenant_id: str | None = N
                 json={
                     "chat_id": tg_user_id,
                     "text": message,
+                    **({"reply_parameters": {"message_id": int(reply_to), "allow_sending_without_reply": True}}
+                       if reply_to and reply_to.isdigit() else {}),
                 },
                 timeout=15.0,
             )
@@ -975,7 +1003,8 @@ async def send_telegram(tg_user_id: str, message: str, tenant_id: str | None = N
         return None
 
 
-async def send_facebook(fb_user_id: str, message: str, tenant_id: str | None = None) -> str | None:
+async def send_facebook(fb_user_id: str, message: str, tenant_id: str | None = None,
+                        reply_to: str | None = None) -> str | None:
     """Send a Facebook Messenger message via Graph API. Returns message id or None on failure."""
     from app.config_dynamic import get_setting
     if await _blocked_recipient(tenant_id, fb_user_id, "facebook"):
@@ -987,15 +1016,8 @@ async def send_facebook(fb_user_id: str, message: str, tenant_id: str | None = N
     try:
         url = "https://graph.facebook.com/v21.0/me/messages"
         async with httpx.AsyncClient() as client:
-            resp = await client.post(
-                url,
-                params={"access_token": access_token},
-                json={
-                    "recipient": {"id": fb_user_id},
-                    "message": {"text": message},
-                },
-                timeout=15.0,
-            )
+            resp = await _post_dm(client, url, access_token,
+                                  {"recipient": {"id": fb_user_id}, "message": {"text": message}}, reply_to)
             resp.raise_for_status()
             data = resp.json()
             mid = data.get("message_id")
@@ -2099,6 +2121,7 @@ async def generate_reply(
     phone_number_id: str | None = None,
     inbound_media_type: str | None = None,
     meta_message_id: str | None = None,
+    tg_message_id: str | None = None,
     interactive_id: str | None = None,
 ) -> None:
     """
@@ -2482,11 +2505,17 @@ async def generate_reply(
     outbound_media_type: str | None = None
     outbound_media_mime_type: str | None = None
     if channel == "instagram":
-        sid = await send_instagram(ig_user_id, reply_text, tenant_id=lead_data.get("tenant_id")) if ig_user_id else None
+        tag = _tag_target(db, lead_id, tenant_id, "meta_message_id", meta_message_id)
+        sid = await send_instagram(ig_user_id, reply_text, tenant_id=lead_data.get("tenant_id"),
+                                   reply_to=tag) if ig_user_id else None
     elif channel == "telegram":
-        sid = await send_telegram(tg_user_id, reply_text, tenant_id=lead_data.get("tenant_id")) if tg_user_id else None
+        tag = _tag_target(db, lead_id, tenant_id, "tg_message_id", tg_message_id)
+        sid = await send_telegram(tg_user_id, reply_text, tenant_id=lead_data.get("tenant_id"),
+                                  reply_to=tag) if tg_user_id else None
     elif channel == "facebook":
-        sid = await send_facebook(fb_user_id, reply_text, tenant_id=lead_data.get("tenant_id")) if fb_user_id else None
+        tag = _tag_target(db, lead_id, tenant_id, "fb_message_id", meta_message_id)
+        sid = await send_facebook(fb_user_id, reply_text, tenant_id=lead_data.get("tenant_id"),
+                                  reply_to=tag) if fb_user_id else None
     else:
         _wa_phone = phone or lead_data.get("phone")
         sid = None
@@ -2514,27 +2543,7 @@ async def generate_reply(
                         tenant_id=lead_data.get("tenant_id"), phone_number_id=phone_number_id,
                     )
         if _wa_phone and not sid:
-            reply_to_message_id = None
-            if meta_message_id:
-                try:
-                    latest_inbound = (
-                        db.table("messages")
-                        .select("meta_message_id")
-                        .eq("lead_id", lead_id)
-                        .eq("tenant_id", tenant_id)
-                        .eq("direction", "inbound")
-                        .order("created_at", desc=True)
-                        .limit(1)
-                        .execute()
-                    )
-                    latest_id = (latest_inbound.data or [{}])[0].get("meta_message_id")
-                    # A newer inbound message already landed while this reply was being
-                    # generated -- quote the one we're actually answering so it's clear
-                    # which question this reply is for.
-                    if latest_id and latest_id != meta_message_id:
-                        reply_to_message_id = meta_message_id
-                except Exception as burst_err:
-                    logger.warning(f"Burst check failed for lead {lead_id}: {burst_err}")
+            reply_to_message_id = _tag_target(db, lead_id, tenant_id, "meta_message_id", meta_message_id)
             if deal_outcome and deal_outcome.menu:
                 from app.services import deal_turn
                 sid, tappable = await deal_turn.send_menu(

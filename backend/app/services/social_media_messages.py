@@ -124,8 +124,10 @@ async def handle_inbound_attachments(db, tenant_id: str, channel: str, lead_id: 
     from app.services.context_builder import build_scorer_context
 
     async def reply(message: str) -> None:
+        # The message id lets the reply be tagged to it when the customer has written since.
         await ai_reply.generate_reply(lead_id=lead_id, message=message, channel=channel,
                                       context_block=build_scorer_context(lead_id, db),
+                                      meta_message_id=rows[0][ID_FIELD[channel]],
                                       **{USER_FIELD[channel]: sender_id})
 
     async def send_text(line: str) -> str | None:

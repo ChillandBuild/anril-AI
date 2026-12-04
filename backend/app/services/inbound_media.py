@@ -7,10 +7,14 @@ is a question the AI can answer, else None after doing what the file needs:
 - anything the AI won't read (media_reader.decide), or a file it read as "for the team": the fixed
   handover line and a person. The photo-handover setting (trigger I) sends every photo to a person
   unread.
-Burst rule: several files in a row get one reply, from the newest one; every file still gets its note.
+Set rule: several photos / PDFs in a row get one reply, from the newest one, sent once every file of
+the set still being read has its note (the reply engine sees all the notes). A text, voice note, video
+or sticker after a file does not silence it: the text is answered on its own and the file's answer
+follows, tagged to the file (generate_reply quotes a message that is no longer the latest).
 The fixed lines go out at most once per lead per 6 hours. Auto-Reply off = nothing is sent and nothing
 is read; only the photo-handover setting still raises a handover.
 """
+import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Awaitable, Callable
@@ -27,6 +31,11 @@ logger = logging.getLogger(__name__)
 LINE_DEDUPE_HOURS = 6
 ID_FIELD = {"whatsapp": "meta_message_id", **SOCIAL_ID_FIELD}
 _LABEL = {"image": "Photo", "document": "PDF"}
+# Files being read right now, per lead (one process: render.yaml runs a single uvicorn). The file that
+# answers for a set waits up to READ_WAIT_SECONDS for the others, so its reply knows what they show.
+_reading: dict[str, int] = {}
+READ_WAIT_SECONDS = 30
+_WAIT_STEP_SECONDS = 0.5
 
 
 def file_handover_allowed(cfg: dict, channel: str) -> bool:
@@ -62,20 +71,28 @@ async def handle(db, *, tenant_id: str, lead_id: str, channel: str, message_id: 
         await _send_line(db, tenant_id, lead_id, channel, media_reader.HANDOVER_TEXT, send_text)
         return None
 
-    seen = await media_reader.read(db, tenant_id, data, mime, caption, _business_name(db, tenant_id))
-    row = _row(db, tenant_id, channel, message_id)
-    if seen.note and row:
-        try:
-            db.table("messages").update({"media_note": seen.note}).eq("id", row["id"]).eq("tenant_id", tenant_id).execute()
-        except Exception:
-            logger.warning("Note not saved on message %s", row["id"])
+    _reading[lead_id] = _reading.get(lead_id, 0) + 1
+    try:
+        seen = await media_reader.read(db, tenant_id, data, mime, caption, _business_name(db, tenant_id))
+        row = _row(db, tenant_id, channel, message_id)
+        if seen.note and row:
+            try:
+                db.table("messages").update({"media_note": seen.note}).eq("id", row["id"]) \
+                    .eq("tenant_id", tenant_id).execute()
+            except Exception:
+                logger.warning("Note not saved on message %s", row["id"])
+    finally:
+        _reading[lead_id] -= 1
+        if not _reading[lead_id]:
+            del _reading[lead_id]
     if seen.kind == "for_team":
         if file_handover_allowed(cfg, channel):
             _hand_over(db, tenant_id, lead_id, cfg, "J")
         await _send_line(db, tenant_id, lead_id, channel, media_reader.HANDOVER_TEXT, send_text)
         return None
-    if row and _newer_inbound(db, tenant_id, lead_id, row):
-        return None  # the newest message in the burst answers
+    if row and _newer_file(db, tenant_id, lead_id, row):
+        return None  # the newest photo / PDF of the set answers
+    await _wait_for_other_reads(lead_id)
     return f"[{_LABEL.get(media_type, 'File')}: {seen.note or 'a file'}]"
 
 
@@ -90,14 +107,21 @@ def _row(db, tenant_id: str, channel: str, message_id: str) -> dict | None:
     return rows[0] if rows else None
 
 
-def _newer_inbound(db, tenant_id: str, lead_id: str, row: dict) -> bool:
-    """A later customer message will answer for this one. Stickers don't count: they get no reply."""
+def _newer_file(db, tenant_id: str, lead_id: str, row: dict) -> bool:
+    """A later photo / PDF from the customer will answer for this one, as one reply for the set."""
     try:
         newer = (db.table("messages").select("media_type").eq("lead_id", lead_id).eq("tenant_id", tenant_id)
                  .eq("direction", "inbound").gt("created_at", row["created_at"]).limit(20).execute()).data or []
     except Exception:
         return False
-    return any(r.get("media_type") != "sticker" for r in newer)
+    return any(r.get("media_type") in _LABEL for r in newer)
+
+
+async def _wait_for_other_reads(lead_id: str) -> None:
+    waited = 0.0
+    while _reading.get(lead_id) and waited < READ_WAIT_SECONDS:
+        await asyncio.sleep(_WAIT_STEP_SECONDS)
+        waited += _WAIT_STEP_SECONDS
 
 
 def _business_name(db, tenant_id: str) -> str:
