@@ -55,6 +55,22 @@ _ELSEWHERE_RE = re.compile(
     r"\b(app|support option|support team|helpdesk|help desk|website|email|e-mail|call us|call)\b|\d{7,}",
     re.IGNORECASE,
 )
+# Signing up is not buying: a free app's HOW CUSTOMERS BUY step can be "register on our website"
+# (kelirsm, 2026-12-04), which the model once rewrote around a stray ₹100 catalogue item.
+_SIGN_UP_RE = re.compile(
+    r"\b(regist\w*|sign(?:ing|s|ed)?[ -]?up|log(?:ging|s|ged)?[ -]?in|download\w*|install\w*|create (?:an|your) account)\b",
+    re.IGNORECASE,
+)
+# Buying or paying, in English, Tanglish and Tamil script (Tamil words have no \b: vowel signs
+# are not \w in Python, so a word boundary would split them).
+_BUY_RE = re.compile(
+    r"₹|பணம்|கட்டண|செலுத்த|வாங்க|ரூபா|\b(?:rs|inr)\.?\s*\d|"
+    r"\b(buy\w*|bought|purchas\w*|pay\w*|order\w*|book\w*|price\w*|cost\w*|fees?|checkout|subscri\w*|"
+    r"rs|inr|rupees?|panam|kaasu|kattu\w*|vang\w*|vaang\w*|rubai|roobai)\b",
+    re.IGNORECASE,
+)
+# Reaching a person somewhere else is a contradiction even on a sign-up line.
+_CONTACT_RE = re.compile(r"\b(talk\w*|chat\w*|speak\w*|contact\w*|reach\w*|call\w*|messag\w*|whatsapp)\b", re.IGNORECASE)
 _FIELD_SYNONYMS = (
     ("date of birth", "dob", "birth date", "birthday"),
     ("time of birth", "tob", "birth time"),
@@ -244,7 +260,7 @@ _SYSTEM = """You check a business's WhatsApp assistant setup for contradictions 
 
 The SERVICES PAGE is the truth: what is sold and paid for right in this chat, the prices, the details collected before payment, and that a person on the team replies in this chat when the assistant brings one in.
 
-Find lines in the DESCRIPTION (including its section "WHAT ANRIL SAYS WHEN IT BRINGS IN YOUR TEAM", the wording Anril uses to bring a person in) and the KNOWLEDGE files that contradict it, for example: a different price, telling customers to buy or pay somewhere else for something sold in this chat, saying not to ask for a detail the Services page collects, sending customers elsewhere to reach a person. Report only real contradictions, not missing information. Also report every FLAGGED line you are given.
+Find lines in the DESCRIPTION (including its section "WHAT ANRIL SAYS WHEN IT BRINGS IN YOUR TEAM", the wording Anril uses to bring a person in) and the KNOWLEDGE files that contradict it, for example: a different price, telling customers to buy or pay somewhere else for something sold in this chat, saying not to ask for a detail the Services page collects, sending customers elsewhere to reach a person. Report only real contradictions, not missing information. Signing up, registering, logging in or downloading an app is not buying, so a line about it is never a contradiction. Also report every FLAGGED line you are given.
 
 For each, copy the contradicting line EXACTLY as written into "quote", and write "proposed": that same line rewritten to agree with the Services page, keeping its language, tone and everything else it says; "" when the whole line should simply be removed. Never add a price, number or link that is not on the Services page or in the line itself.
 
@@ -287,9 +303,37 @@ def _line_in(text: str, quote: str) -> str | None:
     return None
 
 
-def validate_model_issues(items, src: dict) -> list[dict]:
-    """Keep only issues whose quote really is in the named source, and drop a proposed fix
-    that brings in a number or link found in neither the line nor the Services page."""
+def _sold_stems(src: dict) -> set[str]:
+    """The first 5 letters of each 4+ letter word in every product and package name, so
+    "ask your question" names Detailed Question, and "reports" or "jathagathai" name
+    Report or Jathagam. Split on spaces and punctuation, not \\w, which breaks Tamil script."""
+    names = [item.get("name") or "" for item in src["catalog"]]
+    if src["selling"]:
+        from app.services import intake
+        names += [leaf.get("name") or "" for leaf in deal_engine._leaves(intake.normalize_packages(src["config"]))]
+    words = (w for name in names for w in re.split(r"[\s\-_,.;:/()&+]+", name.lower()))
+    return {w[:5] for w in words if len(w) >= 4}
+
+
+def only_about_signing_up(line: str, src: dict) -> bool:
+    """True for "register on our website" and the like: a sign-up step that names nothing
+    on the Services page and says nothing about buying, paying or reaching a person."""
+    if not _SIGN_UP_RE.search(line) or _BUY_RE.search(line) or _CONTACT_RE.search(line):
+        return False
+    lowered = line.lower()
+    return not any(stem in lowered for stem in _sold_stems(src))
+
+
+def _is_flagged(line: str, flagged: list[dict]) -> bool:
+    target = normalize(line)
+    return any(normalize(f["quote"]) in target or target in normalize(f["quote"]) for f in flagged)
+
+
+def validate_model_issues(items, src: dict, flagged: list[dict] | None = None) -> list[dict]:
+    """Keep only issues whose quote really is in the named source and is not just a sign-up
+    step, and drop a proposed fix that brings in a number or link found in neither the line
+    nor the Services page. A FLAGGED line is always kept: the code already found it, and the
+    model's answer is only its wording."""
     truth = services_summary(src)
     out = []
     for item in items or []:
@@ -301,7 +345,7 @@ def validate_model_issues(items, src: dict) -> list[dict]:
         name = item.get("document_name") if where == "knowledge" else None
         text, doc = _source_text(src, where, name)
         line = _line_in(text or "", str(item.get("quote") or ""))
-        if not line:
+        if not line or (only_about_signing_up(line, src) and not _is_flagged(line, flagged or [])):
             continue
         proposed: str | None = str(item.get("proposed") or "").strip()
         if normalize(proposed) == normalize(line) or unverified_tokens(proposed, line, truth):
@@ -331,7 +375,7 @@ async def _model_issues(src: dict, flagged: list[dict], tenant_id: str) -> tuple
     except Exception:
         logger.exception("consistency: model pass failed for tenant %s", tenant_id)
         return [], False
-    return validate_model_issues(data.get("issues"), src), True
+    return validate_model_issues(data.get("issues"), src, flagged), True
 
 
 # ─── Description sections ─────────────────────────────────────────────────────
