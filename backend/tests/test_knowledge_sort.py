@@ -1,8 +1,10 @@
+import json
+
 import pytest
 
 from app.services import knowledge_sort as ks
 from app.services.knowledge_sections import Section
-from knowledge_sort_helpers import T, add_doc, env, fake_model  # noqa: F401  (env is a fixture)
+from knowledge_sort_helpers import T, add_doc, env, fake_model, section_ids  # noqa: F401  (env is a fixture)
 
 RULES = "Greeting Rules\nAlways say vanakkam first.\nNever send voice notes."
 FACTS = "Pricing\nConsultations start from 29 rupees. Link: https://astrotamil.co.in/app/consultation/"
@@ -463,3 +465,85 @@ def test_handover_sentence_found_for_share_and_give_number_phrasings():
              "give them Meena's number directly, 98407 65432, she handles all after-sales issues personally.")
     assert "94430 11223" in verified_handover("", neet)
     assert "98407 65432" in verified_handover("", saree)
+
+
+# ─── A labelling answer that runs out of room (kelirsm, 2026-12-03); see _LABEL_BATCH_CHARS ───
+
+def _sections(n, chars=900):
+    return [Section(id=f"s{i}", text=f"Section {i}. " + "x" * chars) for i in range(1, n + 1)]
+
+
+@pytest.mark.asyncio
+async def test_unreadable_label_answer_splits_the_batch(monkeypatch):
+    calls = []
+
+    async def cramped(system, user, *, tenant_id, max_tokens):
+        ids = section_ids(user)
+        calls.append(ids)
+        if len(ids) > 3:  # the model runs out of room on more than 3 sections
+            raise ks.UnreadableResultError()
+        return {"sections": [{"id": i, "label": "FACT", "facts": []} for i in ids]}
+
+    monkeypatch.setattr(ks, "_llm_json", cramped)
+    labels = await ks.label_sections(T, _sections(6))
+    assert sorted(labels) == ["s1", "s2", "s3", "s4", "s5", "s6"]
+    assert calls == [["s1", "s2", "s3", "s4", "s5", "s6"], ["s1", "s2", "s3"], ["s4", "s5", "s6"]]
+
+
+@pytest.mark.asyncio
+async def test_one_unreadable_section_still_fails_plainly(monkeypatch):
+    async def garbage(system, user, *, tenant_id, max_tokens):
+        raise ks.UnreadableResultError()
+
+    monkeypatch.setattr(ks, "_llm_json", garbage)
+    with pytest.raises(ks.SortError, match="couldn't read the sorting result"):
+        await ks.label_sections(T, _sections(1))
+
+
+@pytest.mark.asyncio
+async def test_missing_model_never_splits(monkeypatch):
+    calls = []
+
+    async def no_model(system, user, *, tenant_id, max_tokens):
+        calls.append(1)
+        raise ks.SortError(ks.NO_MODEL_MESSAGE)
+
+    monkeypatch.setattr(ks, "_llm_json", no_model)
+    with pytest.raises(ks.SortError, match="no AI model is set up"):
+        await ks.label_sections(T, _sections(6))
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_cut_off_model_answer_is_recovered_by_splitting(monkeypatch):
+    """End to end through the real _llm_json and parser: only the model is faked."""
+    from app.services import ai_reply
+
+    async def runs_out_of_room(messages, **kw):
+        ids = section_ids(messages[1]["content"])
+        full = json.dumps({"sections": [{"id": i, "label": "FACT", "facts": [], "note": "prices"} for i in ids]})
+        return full if len(ids) <= 3 else full[:-40]  # stops mid-entry, like a token cap
+
+    monkeypatch.setattr(ai_reply, "_llm_chat", runs_out_of_room)
+    labels = await ks.label_sections(T, _sections(5))
+    assert sorted(labels) == ["s1", "s2", "s3", "s4", "s5"]
+
+
+@pytest.mark.asyncio
+async def test_split_survives_a_half_whose_sections_is_not_a_list(monkeypatch):
+    async def odd(system, user, *, tenant_id, max_tokens):
+        ids = section_ids(user)
+        if len(ids) > 2:
+            raise ks.UnreadableResultError()
+        if "s1" in ids:
+            return {"sections": {"id": "s1", "label": "FACT"}}  # an object where a list belongs
+        return {"sections": [{"id": i, "label": "RULE", "facts": []} for i in ids]}
+
+    monkeypatch.setattr(ks, "_llm_json", odd)
+    labels = await ks.label_sections(T, _sections(4))
+    assert sorted(labels) == ["s3", "s4"]
+
+
+def test_label_batches_hold_six_thousand_chars():
+    batches = list(ks._batches(_sections(13, chars=980), ks._LABEL_BATCH_CHARS, size=lambda s: len(s.text)))
+    assert [len(b) for b in batches] == [6, 6, 1]

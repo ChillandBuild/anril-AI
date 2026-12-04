@@ -36,7 +36,10 @@ logger = logging.getLogger(__name__)
 
 SOFT_WORD_LIMIT = 700
 _PURPOSE = "knowledge_sort"
-_LABEL_BATCH_CHARS = 12_000
+# The labelling answer copies fact sentences back word for word, so it can be as long as
+# the batch itself. 6,000 chars echoed in full is ~1,900 tokens, inside the 2,500-token
+# answer cap; at 12,000 a fact-heavy batch came back cut off (kelirsm, 2026-12-03).
+_LABEL_BATCH_CHARS = 6_000
 _COMPILE_BATCH_CHARS = 16_000
 _OTHER_FACTS_BUDGET_CHARS = 20_000
 _PREVIEW_CHARS = 600
@@ -58,6 +61,11 @@ class KnowledgeError(Exception):
 
 class SortError(KnowledgeError):
     message = "Anril couldn't sort this file. Try Re-sort."
+
+
+class UnreadableResultError(SortError):
+    """Neither model answer was a readable JSON object."""
+    message = "Anril couldn't read the sorting result. Try Re-sort."
 
 
 class NotFoundError(KnowledgeError):
@@ -126,7 +134,7 @@ async def _llm_json(system: str, user: str, *, tenant_id: str, max_tokens: int) 
                 {"role": "assistant", "content": raw or ""},
                 {"role": "user", "content": "That was not valid JSON. Reply again with only the JSON object."},
             ]
-    raise SortError("Anril couldn't read the sorting result. Try Re-sort.")
+    raise UnreadableResultError()
 
 
 _LABEL_SYSTEM = """You sort a business's uploaded document for its WhatsApp sales assistant.
@@ -210,13 +218,26 @@ def _batches(texts: list, limit: int, size=len):
         yield batch
 
 
+async def _label_batch(tenant_id: str, batch: list[Section]) -> list:
+    """The model's raw label entries for one batch of sections."""
+    user = "\n\n".join(f"<<{s.id}>>\n{s.text}" for s in batch)
+    try:
+        data = await _llm_json(_LABEL_SYSTEM, user, tenant_id=tenant_id, max_tokens=2_500)
+    except UnreadableResultError:
+        # Most likely cut off (see _LABEL_BATCH_CHARS): halve the batch. One section always fits.
+        if len(batch) == 1:
+            raise
+        mid = len(batch) // 2
+        return await _label_batch(tenant_id, batch[:mid]) + await _label_batch(tenant_id, batch[mid:])
+    entries = data.get("sections")
+    return entries if isinstance(entries, list) else []
+
+
 async def label_sections(tenant_id: str, sections: list[Section]) -> dict[str, Label]:
     labels: dict[str, Label] = {}
     for batch in _batches(sections, _LABEL_BATCH_CHARS, size=lambda s: len(s.text)):
-        user = "\n\n".join(f"<<{s.id}>>\n{s.text}" for s in batch)
-        data = await _llm_json(_LABEL_SYSTEM, user, tenant_id=tenant_id, max_tokens=2_500)
         ids = {s.id for s in batch}
-        for item in data.get("sections") or []:
+        for item in await _label_batch(tenant_id, batch):
             if not isinstance(item, dict):
                 continue
             sid = str(item.get("id") or "").strip()
