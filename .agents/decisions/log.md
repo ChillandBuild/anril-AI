@@ -418,6 +418,7 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **362** | follow-up clocks + forms + reasons: `clock`/`target_form_ids` on both follow-up tables, `waiting`/`skipped` statuses + `reason_code`/`updated_at` on both sends tables; old campaign follow-ups → `our_last` and off; live Lead Reply → `last_reply` (Keerthi); applied live 2026-12-02 |
 | **363** | drop `campaign_followups.target_sources` / `target_form_ids` (campaign follow-ups have no source or form filter, Keerthi 2026-12-03); APPLY ONLY AFTER the 2026-12-03 backend is live |
 | **364** | WhatsApp shop step 1: tables `shop_links` (personal 30-day shop link), `shop_carts`, `customer_addresses` (RLS on, no policies); `deals.ship_to`, `shop_payment`, `cod_confirm_by`, `cod_confirmed_at` + partial index `deals_cod_waiting`. Undo file. Applied 2026-12-03. |
+| **367** | `knowledge_sort_gate`: table `knowledge_sort_failures` (client + SHA-256 of the file text, fail kind, code version, count; RLS on, service key only), column `knowledge_documents.source_hash`, and incident kind `knowledge_sort_blocked` added to `incidents_type_check`. The sort gate: 2 same failures in a row stop the AI calls and alert the operator (kelirsm, 3 Dec 2026). Safe to apply before or after the backend. |
 
 ---
 
