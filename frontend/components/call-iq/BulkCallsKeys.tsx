@@ -7,7 +7,13 @@ import { MAX_KEY_ROWS, OTHER_KEYS, nextCallingStartText, scheduleBounds, type Ke
 const addBtn = "inline-flex items-center gap-1.5 font-label text-sm font-semibold text-primary hover:underline disabled:cursor-not-allowed disabled:opacity-50";
 
 /** "Other keys (optional)": up to 3 rows of a key and what a press of it does. */
+/** The small teal tag on a setting that came from an old campaign ("Copy settings"). */
+export function CopiedTag() {
+  return <span className="shrink-0 rounded-full bg-primary-50 px-2 py-0.5 font-label text-[11px] font-bold text-primary-700">Copied</span>;
+}
+
 export function OtherKeys(p: {
+  copied?: boolean;
   rows: KeyRow[];
   onChange: (rows: KeyRow[]) => void;
   /** Whether "Ring a free telecaller" can be offered (a telecaller has a mobile number). */
@@ -24,7 +30,7 @@ export function OtherKeys(p: {
 
   return (
     <fieldset className="mt-5" disabled={p.disabled}>
-      <legend className="font-label text-sm font-semibold text-on-surface">Other keys (optional)</legend>
+      <legend className="flex items-center gap-2 font-label text-sm font-semibold text-on-surface">Other keys (optional){p.copied && <CopiedTag />}</legend>
       {p.rows.length > 0 && (
         <div className="mt-2 space-y-2">
           {p.rows.map((r, i) => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { batchLabel, wizardFromCampaign } from "./voiceCampaignsCopy";
+import { batchLabel, copyNote, wizardFromCampaign } from "./voiceCampaignsCopy";
 import type { CampaignSummary, VoiceBatch, VoiceRecording } from "./voiceCampaigns";
 
 const summary = (over: Partial<CampaignSummary> = {}): CampaignSummary => ({
@@ -63,6 +63,31 @@ describe("wizardFromCampaign", () => {
     expect(c.interestedAssign).toBe("shared");
     expect(c.ai.mode).toBe("recording");
     expect(c.keyRows).toEqual([]);
+  });
+});
+
+describe("copyNote", () => {
+  it("says what was copied, in plain words", () => {
+    const c = summary({ recording_id: "r1", key_actions: { "9": "stop", "2": "callback" }, on_interested: "callback", interested_assign: "auto" });
+    expect(copyNote(c, wizardFromCampaign(c, [rec("r1")]), [rec("r1")])).toBe(
+      "Copied from New year offer: recording anril, pressing 1 → call-back list, keys 2 = call back, 9 = stop, "
+      + "pressed-1 people → Given to a free telecaller. You can change any of these in the next steps. "
+      + "Its results stay with New year offer.",
+    );
+  });
+  it("a deleted recording and no keys", () => {
+    const c = summary({ recording_id: "r9", on_interested: "connect" });
+    expect(copyNote(c, wizardFromCampaign(c, []), [])).toBe(
+      "Copied from New year offer: recording deleted (pick a new one), pressing 1 → ring a free telecaller, keys none, "
+      + "pressed-1 people → Shared list. You can change any of these in the next steps. Its results stay with New year offer.",
+    );
+  });
+  it("an AI campaign has no recording or keys to copy", () => {
+    const c = summary({ mode: "ai", on_interested: "callback" });
+    expect(copyNote(c, wizardFromCampaign(c, []), [])).toBe(
+      "Copied from New year offer: the AI agent starts the call, pressing 1 → call-back list, "
+      + "pressed-1 people → Shared list. You can change any of these in the next steps. Its results stay with New year offer.",
+    );
   });
 });
 

@@ -30,12 +30,13 @@ import {
   type AiChoices,
   type AiContext,
 } from "@/lib/voiceCampaignsAi";
+import { copyNote, wizardFromCampaign } from "@/lib/voiceCampaignsCopy";
 import { buildConfirmAi, buildStartStep } from "./BulkCallsAiFields";
 import { BulkCallsAddNumbers } from "./BulkCallsAddNumbers";
 import { BulkCallsHome } from "./BulkCallsHome";
 import { BulkCallsResults } from "./BulkCallsResults";
 import { StepRecording } from "./BulkCallsRecordingStep";
-import { StepAudience, StepConfirm } from "./BulkCallsSteps";
+import { StartFrom, StepAudience, StepConfirm } from "./BulkCallsSteps";
 import { useBulkAudience } from "./useBulkAudience";
 
 function errText(err: unknown): string {
@@ -50,6 +51,11 @@ export function BulkCallsTab() {
   const [step, setStep] = useState<0 | 1 | 2 | 3 | 4 | 5>(0);
   // "+ Add numbers": the campaign getting more people, and the screen Back returns to (home or its results).
   const [addTo, setAddTo] = useState<{ campaign: CampaignSummary; back: 0 | 4 } | null>(null);
+  // "Copy settings": the old campaign the wizard was filled from, and the campaigns step 1 offers to copy.
+  const [copied, setCopied] = useState<{ fromId: string; recordingId: string | null; recordingGone: boolean; note: string } | null>(null);
+  const [oldCampaigns, setOldCampaigns] = useState<CampaignSummary[] | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const copySeq = useRef(0);   // a newer pick wins over a slower earlier one
 
 
   // Step 1: who (a group, a file or pasted numbers, counted as they pick)
@@ -150,25 +156,76 @@ export function BulkCallsTab() {
     }
   }
 
+  /** The recording, name, press-1 and keys choices back to blank. The people picked in step 1 stay. */
+  function clearSettings() {
+    copySeq.current++;
+    setCopied(null);
+    setCopyError(null);
+    setRecordingId("");
+    setName("");
+    setOnInterested("callback");
+    setInterestedAssign("shared");
+    setKeyRows([]);
+    setAi(defaultAiChoices());
+    setPreselectedRecording(null);
+  }
+
   function reset() {
     touchedRef.current = true;
     who.reset();
     setStep(1);
-    setRecordingId("");
-    setName("");
+    clearSettings();
     setDraft(null);
     setIsAgain(false);
     setStartError(null);
-    setOnInterested("callback");
-    setInterestedAssign("shared");
-    setKeyRows([]);
     setWhen("now");
     setScheduleAt(defaultScheduleValue());
     setAgainRings(false);
-    setAi(defaultAiChoices());
     setCampaignId(null);
-    setPreselectedRecording(null);
   }
+
+  /** Fill the wizard from an old campaign; its name and people are not copied. From step 1's "Start from" the
+   * people already picked stay; from Home or Results the wizard starts fresh.
+   * Example: "New year offer" -> recording anril picked, 2 = call back, 9 = stop, press 1 -> call-back list. */
+  async function startCopy(c: CampaignSummary, keepAudience: boolean) {
+    if (keepAudience) clearSettings(); else reset();
+    const seq = copySeq.current;
+    let recordings: VoiceRecording[];
+    try {
+      recordings = await voiceCampaigns.recordings();
+    } catch (err) {
+      if (seq === copySeq.current) setCopyError(errText(err));
+      return;
+    }
+    if (seq !== copySeq.current) return;
+    const got = wizardFromCampaign(c, recordings);
+    // The AI agent switched off since: copy it as a recording campaign, as a new one would be.
+    if (!config?.ai?.enabled && got.ai.mode === "ai") {
+      got.ai = { ...got.ai, mode: "recording" };
+      if (got.onInterested === "ai") got.onInterested = "callback";
+    }
+    setRecordingId(got.recordingId ?? "");
+    setOnInterested(got.onInterested);
+    setInterestedAssign(got.interestedAssign);
+    setKeyRows(got.keyRows);
+    setAi(got.ai);
+    setCopied({
+      fromId: c.id,
+      recordingId: got.recordingId,
+      recordingGone: got.recordingGone && got.ai.mode !== "ai",
+      note: copyNote(c, got, recordings),
+    });
+  }
+
+  // Step 1 offers the newest 50 campaigns that ran (or were set to run) to copy from.
+  useEffect(() => {
+    if (step !== 1) return;
+    let cancelled = false;
+    voiceCampaigns.list()
+      .then((r) => { if (!cancelled) setOldCampaigns(r.campaigns.filter((c) => c.status !== "draft").slice(0, 50)); })
+      .catch(() => { if (!cancelled) setOldCampaigns([]); });
+    return () => { cancelled = true; };
+  }, [step]);
 
   function goHome() {
     reset();
@@ -232,11 +289,22 @@ export function BulkCallsTab() {
           onUseRecording={useRecording}
           onOpenCampaign={openCampaign}
           onAddNumbers={(c) => addNumbers(c, 0)}
+          onCopy={(c) => void startCopy(c, false)}
         />
       )}
       {step === 1 && (
         <StepAudience
           {...who.pickerProps}
+          top={oldCampaigns && oldCampaigns.length > 0 ? (
+            <StartFrom
+              campaigns={oldCampaigns}
+              fromId={copied?.fromId ?? null}
+              note={copied?.note ?? null}
+              error={copyError}
+              onBlank={clearSettings}
+              onCopy={(id) => { const c = oldCampaigns.find((o) => o.id === id); if (c) void startCopy(c, true); }}
+            />
+          ) : undefined}
           onNext={() => setStep(2)}
           onCancel={goHome}
         />
@@ -261,6 +329,7 @@ export function BulkCallsTab() {
             ctx: aiCtx,
             onInterested,
           }) : undefined}
+          copied={copied ? { recordingId: copied.recordingId, recordingGone: copied.recordingGone } : undefined}
           onBack={() => setStep(1)}
           onNext={() => setStep(3)}
         />
@@ -301,6 +370,7 @@ export function BulkCallsTab() {
             draft?.total_count ?? preview?.total ?? 0,
             isAgain ? againRings : ringsTelecaller(onInterested, keyRows),
           )}
+          copied={copied !== null && !isAgain}
           onBack={backFromConfirm}
           onStart={() => void startCalling()}
         />
@@ -312,6 +382,7 @@ export function BulkCallsTab() {
           onNewCampaign={reset}
           onAllCampaigns={goHome}
           onAddNumbers={(c) => addNumbers(c, 4)}
+          onCopy={(c) => void startCopy(c, false)}
           onCallAgain={(d, old) => {
             setDraft(d);
             setIsAgain(true);
@@ -337,7 +408,7 @@ export function BulkCallsTab() {
             setAddTo(null);
             if (back === 4) setStep(4); else goHome();
           }}
-          onCopy={() => {}}
+          onCopy={(c) => { setAddTo(null); void startCopy(c, false); }}
         />
       )}
     </div>

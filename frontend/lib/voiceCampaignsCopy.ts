@@ -66,3 +66,31 @@ export function batchLabel(b: VoiceBatch): string {
   const named = (b.source_kind === "group" || b.source_kind === "csv") && b.source_name;
   return named ? `${batchDay(b.created_at)} · ${kind} · ${b.source_name}` : `${batchDay(b.created_at)} · ${kind}`;
 }
+
+const PRESS_ONE_TEXT: Record<OnInterested, string> = {
+  callback: "call-back list",
+  connect: "ring a free telecaller",
+  ai: "the AI agent",
+};
+const KEY_TEXT: Record<string, string> = { callback: "call back", connect: "ring a telecaller", stop: "stop" };
+
+/** The teal line under "Copy an old campaign". Example: "Copied from New year offer: recording anril,
+ * pressing 1 → call-back list, keys 2 = call back, 9 = stop, pressed-1 people → Shared list. …" */
+export function copyNote(c: CampaignSummary, s: CopiedSettings, recordings: VoiceRecording[]): string {
+  const parts: string[] = [];
+  if (s.ai.mode === "ai") {
+    parts.push("the AI agent starts the call");
+  } else {
+    const rec = recordings.find((r) => r.id === s.recordingId);
+    parts.push(rec ? `recording ${rec.name}` : "recording deleted (pick a new one)");
+  }
+  parts.push(`pressing 1 → ${PRESS_ONE_TEXT[s.onInterested]}`);
+  if (s.ai.mode !== "ai") {
+    const keys = s.keyRows.map((k) => `${k.key} = ${KEY_TEXT[k.action] ?? k.action}`).join(", ");
+    parts.push(`keys ${keys || "none"}`);
+  }
+  if (s.onInterested !== "ai") {
+    parts.push(`pressed-1 people → ${s.interestedAssign === "auto" ? "Given to a free telecaller" : "Shared list"}`);
+  }
+  return `Copied from ${c.name}: ${parts.join(", ")}. You can change any of these in the next steps. Its results stay with ${c.name}.`;
+}
