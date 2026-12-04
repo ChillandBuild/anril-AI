@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Loader2, Pause, Play, Upload } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { clockText, voiceCampaigns, type VoiceRecording } from "@/lib/voiceCampaigns";
+import { CopiedTag } from "./BulkCallsKeys";
 import { StepCard, backBtn, primaryBtn } from "./BulkCallsSteps";
 import type { StartStepAi } from "./BulkCallsAiFields";
 
@@ -61,6 +62,8 @@ export function StepRecording(p: {
   callerId: string | null;
   /** Set when the AI agent is switched on: adds the "How does the call start?" choice and may hide the recording list. */
   start?: StartStepAi;
+  /** Copying an old campaign: its recording gets a "Copied" tag, or (gone) an amber line asks for a new one. */
+  copied?: { recordingId: string | null; recordingGone: boolean };
   onBack: () => void;
   onNext: () => void;
 }) {
@@ -148,7 +151,10 @@ export function StepRecording(p: {
               className="h-4 w-4 shrink-0 accent-primary"
             />
             <span className="min-w-0">
-              <span className="block truncate font-label text-sm font-semibold text-on-surface">{r.name}</span>
+              <span className="flex items-center gap-2">
+                <span className="truncate font-label text-sm font-semibold text-on-surface">{r.name}</span>
+                {p.copied?.recordingId === r.id && <CopiedTag />}
+              </span>
               <span className="block font-body text-xs text-gray-500">{detail}</span>
             </span>
           </label>
@@ -163,6 +169,11 @@ export function StepRecording(p: {
       {p.start?.before}
       {!p.start?.hideRecording && (<>
       {p.start && <p className="mt-5 font-label text-sm font-semibold text-on-surface">{p.start.recordingLabel}</p>}
+      {p.copied?.recordingGone && (
+        <p role="status" className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 font-body text-sm text-amber-800">
+          The old recording was deleted. Pick one below or upload a new one.
+        </p>
+      )}
       {loadError ? (
         <p className="font-body text-sm text-red-600">{loadError}</p>
       ) : !list ? (
@@ -209,6 +220,7 @@ export function StepRecording(p: {
         placeholder="New year offer"
         className="mt-1.5 w-full rounded-xl border-0 bg-surface-low px-4 py-3 font-body text-sm text-on-surface outline-none focus:ring-2 focus:ring-primary"
       />
+      {p.copied && <p className="mt-1.5 font-body text-xs text-gray-500">Give it a new name: this is a separate campaign with its own results.</p>}
 
       {checkError && <p role="alert" className="mt-3 font-body text-sm text-red-600">{checkError}</p>}
       <div className="mt-5 flex justify-between">

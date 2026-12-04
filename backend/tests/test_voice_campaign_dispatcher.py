@@ -854,3 +854,17 @@ def test_an_unreadable_line_count_is_not_shown_as_busy(monkeypatch):
     w = World(monkeypatch, [_campaign()], [_call("q1")])
     monkeypatch.setattr(disp, "_in_flight", lambda _db: (_ for _ in ()).throw(RuntimeError("db down")))
     assert disp.waiting_reason(w.db, False, INSIDE) is None
+
+
+def test_numbers_added_while_finishing_reopen_the_campaign(monkeypatch):
+    """"+ Add numbers" inserts a queued row after this pass counted 0 left but before it marks the campaign
+    done: the new person must still be called, so the campaign goes back to running."""
+    w = World(monkeypatch, [_campaign()], [_call("x0", status="done", n=0, result="no_answer")])
+
+    def client_adds():
+        w.db.tables[CALLS].append(_call("new1", n=1))
+
+    _meanwhile(monkeypatch, w, lambda q: q.table == CAMPAIGNS and q.op == "update", client_adds)
+    w.run()
+    camp = w.db.get(CAMPAIGNS, CAMP_A)
+    assert (camp["status"], camp["finished_at"]) == ("running", None)

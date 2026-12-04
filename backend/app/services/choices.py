@@ -198,22 +198,41 @@ def _distinct_titles(rows: list[dict]) -> None:
         seen.add(title.casefold())
 
 
-def build_menu(options: list[str], list_label: str = "") -> dict | None:
+def build_menu(options: list[str], list_label: str = "", ids: list[str] | None = None,
+               descriptions: list[str] | None = None) -> dict | None:
     """A menu in the shape deal_turn.send_menu sends, or None for fewer than 2 options.
     Two options are reply buttons, three to ten a list. More than 10 options keep the first
     10: WhatsApp cannot show more in one list. list_label is the text on the bar that opens
-    the list, already in the customer's language (see list_label_for)."""
-    options = _unique([o.strip() for o in options if o and o.strip()])[:LIST_ROW_COUNT_MAX]
-    if len(options) < 2:
+    the list, already in the customer's language (see list_label_for).
+    ids, when given (one per option), replace the default "choice:<n>" ids so a tap can name
+    what it picked (the business picker sends "svc:<line id>"). descriptions, when given, are
+    the list rows' second line."""
+    if ids is not None and len(ids) != len(options):
+        raise ValueError("build_menu: ids must match options one to one")
+    if descriptions is not None and len(descriptions) != len(options):
+        raise ValueError("build_menu: descriptions must match options one to one")
+    entries, seen = [], set()
+    for n, raw in enumerate(options):
+        option = (raw or "").strip()
+        if not option or option.lower() in seen:
+            continue
+        seen.add(option.lower())
+        entries.append((option, ids[n] if ids is not None else None,
+                        (descriptions[n] or "").strip() if descriptions is not None else ""))
+    entries = entries[:LIST_ROW_COUNT_MAX]
+    if len(entries) < 2:
         return None
-    ids = [f"{ID_PREFIX}{i + 1}" for i in range(len(options))]
+    options = [e[0] for e in entries]
+    ids = [e[1] or f"{ID_PREFIX}{n + 1}" for n, e in enumerate(entries)]
     if len(options) == REPLY_BUTTON_COUNT and all(len(o) <= BUTTON_TITLE_MAX for o in options):
         buttons = [{"id": i, "title": o} for i, o in zip(ids, options)]
         return {"kind": "buttons", "options": options, "buttons": buttons}
     rows = []
-    for i, option in zip(ids, options):
+    for i, (option, _, description) in zip(ids, entries):
         row = {"id": i, "title": _row_title(option)}
-        if row["title"] != option:
+        if description:
+            row["description"] = description[:LIST_ROW_DESCRIPTION_MAX]
+        elif row["title"] != option:
             row["description"] = option[:LIST_ROW_DESCRIPTION_MAX]
         rows.append(row)
     _distinct_titles(rows)

@@ -1,7 +1,7 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Loader2, PhoneCall, Square } from "lucide-react";
+import { Copy, Loader2, MoreHorizontal, PhoneCall, Plus, Square } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { indiaTimeText, rupeesText, usageOf, voiceCampaigns, type CampaignSummary, type VoiceConfig, type VoiceRecording } from "@/lib/voiceCampaigns";
 import { campaignBadge } from "./BulkCallsResults";
@@ -98,11 +98,41 @@ function HowItWorks() {
   );
 }
 
-function CampaignRow({ c, busy, onOpen, onStop }: {
+/** The row's ⋯ button: a one-item menu, "Copy settings into a new campaign". Closes on a click outside or Escape. */
+function MoreMenu({ name, onCopy }: { name: string; onCopy: () => void }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const escape = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", outside);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("mousedown", outside); document.removeEventListener("keydown", escape); };
+  }, [open]);
+  return (
+    <div ref={box} className="relative">
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-label={`More for ${name}`} aria-haspopup="menu" aria-expanded={open} className={cn(SMALL_BTN, "px-2")}>
+        <MoreHorizontal size={14} />
+      </button>
+      {open && (
+        <div role="menu" className="absolute right-0 z-20 mt-1 w-64 rounded-xl border border-gray-100 bg-white py-1 shadow-lg">
+          <button type="button" role="menuitem" onClick={() => { setOpen(false); onCopy(); }} className="flex w-full items-center gap-2 px-4 py-2.5 text-left font-label text-sm text-on-surface hover:bg-surface-low">
+            <Copy size={14} /> Copy settings into a new campaign
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CampaignRow({ c, busy, onOpen, onStop, onAdd, onCopy }: {
   c: CampaignSummary;
   busy: boolean;
   onOpen: () => void;
   onStop: () => void;
+  onAdd: () => void;
+  onCopy: () => void;
 }) {
   const b = badgeFor(c);
   const called = c.counts.interested + c.counts.not_interested + c.counts.no_answer;
@@ -136,15 +166,21 @@ function CampaignRow({ c, busy, onOpen, onStop }: {
             {busy ? <Loader2 size={12} className="animate-spin" /> : <Square size={11} />} {c.status === "scheduled" ? "Cancel" : "Stop"}
           </button>
         )}
+        {c.status !== "draft" && (
+          <button type="button" onClick={onAdd} aria-label={`Add numbers to ${c.name}`} className={cn(SMALL_BTN, "inline-flex items-center gap-1")}><Plus size={12} /> Add numbers</button>
+        )}
         <button type="button" onClick={onOpen} aria-label={`View results of ${c.name}`} className={SMALL_BTN}>View results</button>
+        {c.status !== "draft" && <MoreMenu name={c.name} onCopy={onCopy} />}
       </div>
     </li>
   );
 }
 
-function CampaignsCard({ onNew, onOpen, onCount }: {
+function CampaignsCard({ onNew, onOpen, onCount, onAdd, onCopy }: {
   onNew: () => void;
   onOpen: (id: string) => void;
+  onAdd: (c: CampaignSummary) => void;
+  onCopy: (c: CampaignSummary) => void;
   onCount: (count: number) => void;
 }) {
   const [rows, setRows] = useState<CampaignSummary[] | null>(null);
@@ -206,7 +242,7 @@ function CampaignsCard({ onNew, onOpen, onCount }: {
       ) : (
         <ul className="mt-3 divide-y divide-gray-100 border-t border-gray-100">
           {rows.map((c) => (
-            <CampaignRow key={c.id} c={c} busy={stopping === c.id} onOpen={() => onOpen(c.id)} onStop={() => void stop(c.id)} />
+            <CampaignRow key={c.id} c={c} busy={stopping === c.id} onOpen={() => onOpen(c.id)} onStop={() => void stop(c.id)} onAdd={() => onAdd(c)} onCopy={() => onCopy(c)} />
           ))}
         </ul>
       )}
@@ -216,11 +252,13 @@ function CampaignsCard({ onNew, onOpen, onCount }: {
 }
 
 /** Bulk Calls home: this month's numbers, your campaigns, your saved recordings. */
-export function BulkCallsHome({ config, onNewCampaign, onUseRecording, onOpenCampaign }: {
+export function BulkCallsHome({ config, onNewCampaign, onUseRecording, onOpenCampaign, onAddNumbers, onCopy }: {
   config: VoiceConfig;
   onNewCampaign: () => void;
   onUseRecording: (recording: VoiceRecording) => void;
   onOpenCampaign: (id: string) => void;
+  onAddNumbers: (c: CampaignSummary) => void;
+  onCopy: (c: CampaignSummary) => void;
 }) {
   const [campaignCount, setCampaignCount] = useState<number | null>(null);
   const [recordingCount, setRecordingCount] = useState<number | null>(null);
@@ -243,7 +281,7 @@ export function BulkCallsHome({ config, onNewCampaign, onUseRecording, onOpenCam
       </Link>
       <Tiles config={config} />
       {firstVisit && <HowItWorks />}
-      <CampaignsCard onNew={onNewCampaign} onOpen={onOpenCampaign} onCount={setCampaignCount} />
+      <CampaignsCard onNew={onNewCampaign} onOpen={onOpenCampaign} onCount={setCampaignCount} onAdd={onAddNumbers} onCopy={onCopy} />
       <BulkCallsCallAi config={config} />
       <BulkCallsRecordings onUse={onUseRecording} onCount={setRecordingCount} />
     </div>

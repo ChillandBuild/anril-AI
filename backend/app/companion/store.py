@@ -601,6 +601,10 @@ async def forget_end_user(tenant_id: str, end_user_id: str) -> None:
             db.table("companion_chips").delete().eq("tenant_id", tenant_id).eq("end_user_id", end_user_id).execute()
         except Exception as exc:
             logger.warning("companion forget: chips not deleted (%s)", type(exc).__name__)
+        try:   # their saved verdicts (migration 366, maybe not applied yet): must not stop the forget
+            db.table("companion_verdicts").delete().eq("tenant_id", tenant_id).eq("end_user_id", end_user_id).execute()
+        except Exception as exc:
+            logger.warning("companion forget: verdicts not deleted (%s)", type(exc).__name__)
         (db.table("companion_conversations").delete()
          .eq("tenant_id", tenant_id).eq("end_user_id", end_user_id).execute())
         (db.table("companion_end_users").update({"display_name": None, "profile_name": None, "forgotten_at": _now()})
@@ -763,6 +767,41 @@ async def seed_chips(tenant_id: str, companion_id: str, language: str) -> list[s
 async def save_chips(rows: list[dict]) -> None:
     def _q():
         get_supabase().table("companion_chips").insert(rows).execute()
+    await asyncio.to_thread(_q)
+
+
+async def earlier_verdict(tenant_id: str, companion_id: str, end_user_id: str, topic: str, kind: str,
+                          period: str, after: str | None = None) -> dict | None:
+    """The lines this character already gave this person for this topic, kind and dasa-bhukti (verdicts.py,
+    migration 366): {"line": "இப்போ தெளிவான அறிகுறி இல்ல; next: சனி தசை - புதன் புத்தி, டிசம்பர் 2029",
+    "remedy": "சனிக்கிழமை சனி பகவான் வழிபாடு" or None}; None = first time.
+    `after` (companion_end_users.chat_read_after): a verdict saved at or before an owner delete is not returned."""
+    def _q():
+        q = (get_supabase().table("companion_verdicts").select("line,remedy")
+             .eq("tenant_id", tenant_id).eq("companion_id", companion_id).eq("end_user_id", end_user_id)
+             .eq("topic", topic).eq("kind", kind).eq("period", period))
+        if after:
+            q = q.gt("created_at", after)
+        return q.limit(1).execute().data
+    rows = await asyncio.to_thread(_q) or []
+    return rows[0] if rows and rows[0].get("line") else None
+
+
+async def save_verdict(row: dict) -> None:
+    """Keeps the FIRST line per person, topic, kind and period: a second save of the same key changes nothing."""
+    def _q():
+        (get_supabase().table("companion_verdicts")
+         .upsert(row, on_conflict="companion_id,end_user_id,topic,kind,period", ignore_duplicates=True).execute())
+    await asyncio.to_thread(_q)
+
+
+async def set_verdict_remedy(companion_id: str, end_user_id: str, topic: str, kind: str, period: str,
+                             remedy: str) -> None:
+    """Fills the remedy of a saved verdict that has none (verdicts.remember); one that has a remedy is not changed."""
+    def _q():
+        (get_supabase().table("companion_verdicts").update({"remedy": remedy})
+         .eq("companion_id", companion_id).eq("end_user_id", end_user_id).eq("topic", topic).eq("kind", kind)
+         .eq("period", period).is_("remedy", "null").execute())
     await asyncio.to_thread(_q)
 
 

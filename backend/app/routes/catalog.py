@@ -9,6 +9,7 @@ from app.config_dynamic import get_setting
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import _has_permission, get_tenant_and_role, get_tenant_id, require_permission
 from app.services.audit_log import record_audit_event
+from app.services.business_lines import active_line_id_or_400
 from app.services.catalog_retrieval import embed_and_store_catalog_item, reindex_catalog_items
 from app.services.cost_privacy import costs_locked
 
@@ -222,6 +223,9 @@ async def create_item(
     if stock_quantity is not None and stock_quantity < 0:
         raise HTTPException(status_code=400, detail="stock_quantity must not be negative")
     _validate_gst_rate(payload.get("gst_rate"))
+    # Business label: written only when the caller sent one (column needs migration 369).
+    line = ({"business_line_id": active_line_id_or_400(db, tenant_id, payload.get("business_line_id"))}
+            if "business_line_id" in payload else {})
     res = db.table("catalog_items").insert({
         "tenant_id": tenant_id,
         "name": payload.get("name"),
@@ -235,6 +239,7 @@ async def create_item(
         "stock_quantity": 0 if stock_quantity is not None else None,  # opening stock goes in below
         "gst_rate": payload.get("gst_rate"),
         **_clean_stock_fields(payload, costs),
+        **line,
     }).execute()
     if not res.data:
         raise HTTPException(status_code=500, detail="Failed to create catalog item")
@@ -266,6 +271,12 @@ async def update_item(
     }
     costs = sees_costs(_ctx)
     updates.update(_clean_stock_fields(payload, costs))
+    if "business_line_id" in payload:
+        updates["business_line_id"] = active_line_id_or_400(
+            db, tenant_id, payload.get("business_line_id"),
+            stored=lambda: ((db.table("catalog_items").select("business_line_id").eq("id", str(item_id))
+                             .eq("tenant_id", tenant_id).limit(1).execute().data or [{}])[0]
+                            .get("business_line_id")))
     if "status" in updates and updates["status"] not in _VALID_STATUSES:
         raise HTTPException(status_code=400, detail=f"status must be one of {_VALID_STATUSES}")
     if updates.get("price_paise") is not None and updates["price_paise"] < 0:

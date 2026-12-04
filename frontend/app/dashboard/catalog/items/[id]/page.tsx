@@ -8,6 +8,8 @@ import { toast } from "sonner";
 import { api, CatalogItemDetail, CatalogVariantGroup, StockWhy, type AdvanceRule } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Select } from "@/components/ui/Select";
+import { BusinessLineSelect, useBusinessLines } from "@/components/BusinessLineSelect";
+import { withBusinessLine } from "@/components/BusinessBadge";
 import { useAuthRole } from "../../../contexts/AuthRoleContext";
 import { ChipInput, SIZE_PRESETS, cellKey } from "../../VariantChips";
 import { StockHistoryDrawer } from "../../StockHistoryDrawer";
@@ -92,6 +94,8 @@ export default function CatalogueItemPage() {
   const [lowAt, setLowAt] = useState("");
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState("");
+  const [lineId, setLineId] = useState<string | null>(null);
+  const biz = useBusinessLines();
   const [categoryChoices, setCategoryChoices] = useState<string[]>([]);
   const [ready, setReady] = useState(true);
   const [batches, setBatches] = useState(false);
@@ -136,9 +140,9 @@ export default function CatalogueItemPage() {
   const isProduct = itemType === "product";
 
   const formState = useCallback(() => JSON.stringify({
-    name, itemType, groupId, price, priceNote, gst, hsn, cost, lowAt, description, category, ready, batches, ean, advMode, advKind, advValue, sharePrice,
+    name, itemType, groupId, price, priceNote, gst, hsn, cost, lowAt, description, category, lineId, ready, batches, ean, advMode, advKind, advValue, sharePrice,
     aiDiscount, openingStock, sizes, colours, rowPrice, newStock,
-  }), [name, itemType, groupId, price, priceNote, gst, hsn, cost, lowAt, description, category, ready, batches, ean, advMode, advKind, advValue,
+  }), [name, itemType, groupId, price, priceNote, gst, hsn, cost, lowAt, description, category, lineId, ready, batches, ean, advMode, advKind, advValue,
     sharePrice, aiDiscount, openingStock, sizes, colours, rowPrice, newStock]);
 
   const fill = useCallback((d: CatalogItemDetail) => {
@@ -154,6 +158,7 @@ export default function CatalogueItemPage() {
     setLowAt(d.low_stock_at != null ? String(d.low_stock_at) : "");
     setDescription(d.description ?? "");
     setCategory(d.attributes?.category ?? "");
+    setLineId(d.business_line_id ?? null);
     setReady(d.status === "ready");
     setBatches(d.tracks_batches === true);
     const rule = d.advance_rule;
@@ -240,7 +245,7 @@ export default function CatalogueItemPage() {
         setGroupId(created.id);
         setNewGroup(null);
       }
-      const payload = {
+      const payload = withBusinessLine({
         name: name.trim(),
         item_type: itemType,
         description: description.trim() || null,
@@ -258,7 +263,7 @@ export default function CatalogueItemPage() {
         ai_max_discount_pct: Math.max(0, Math.min(50, Math.round(Number(aiDiscount) || 0))),
         status: (ready ? "ready" : "draft") as "ready" | "draft",
         ...(isNew && isProduct && !useGrid && openingStock.trim() !== "" ? { stock_quantity: Math.round(Number(openingStock)) } : {}),
-      };
+      }, biz.shown, lineId);
       const item = isNew ? await api.catalog.createItem(payload) : await api.catalog.updateItem(id, payload);
       if (isNew && payload.status === "ready") await api.catalog.updateItem(item.id, { status: "ready" });
       if (useGrid || hadGrid) {
@@ -484,6 +489,11 @@ export default function CatalogueItemPage() {
                 {categoryChoices.map((c) => <option key={c} value={c} />)}
               </datalist>
             </Field>
+            {biz.shown && (
+              <Field label="Business" className="mt-3" hint="Which business this item belongs to. Shared means every business can offer it.">
+                <BusinessLineSelect value={lineId} onChange={setLineId} lines={biz.lines} enabled={biz.shown} disabled={ro} className="w-full" />
+              </Field>
+            )}
             <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-xl bg-surface-low px-3 py-2.5">
               <input type="checkbox" checked={ready} disabled={ro} onChange={(e) => setReady(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[var(--primary)]" />
               <span className="text-sm">

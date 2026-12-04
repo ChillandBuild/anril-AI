@@ -1,14 +1,16 @@
 "use client";
-import { useRef, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { CalendarClock, ClipboardList, Clock, FileSpreadsheet, Loader2, Phone, Users } from "lucide-react";
 import { Select } from "@/components/ui/Select";
 import { cn } from "@/lib/utils";
-import { nextCallingStartText, type InterestedAssign, type KeyRow, type OnInterested, type VoiceGroup, type VoicePreview, type VoiceTelecallers } from "@/lib/voiceCampaigns";
-import { OtherKeys, WhenToStart } from "./BulkCallsKeys";
+import { batchDay } from "@/lib/voiceCampaignsCopy";
+import { nextCallingStartText, type CampaignSummary, type InterestedAssign, type KeyRow, type OnInterested, type VoiceGroup, type VoicePreview, type VoiceTelecallers } from "@/lib/voiceCampaigns";
+import { CopiedTag, OtherKeys, WhenToStart } from "./BulkCallsKeys";
 import type { ConfirmAi } from "./BulkCallsAiFields";
 
 export const primaryBtn = "inline-flex items-center gap-2 rounded-xl bg-primary px-6 py-2.5 font-label text-sm font-semibold text-white shadow-sm transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50";
+export const secondaryBtn = "inline-flex items-center gap-2 rounded-xl border border-gray-200 px-5 py-2.5 font-label text-sm font-semibold text-on-surface hover:bg-surface-low disabled:opacity-50";
 export const backBtn = "rounded-xl px-4 py-2.5 font-label text-sm text-on-surface-muted transition-colors hover:bg-surface-low";
 
 export function StepCard({ step, title, children }: { step: number; title: string; children: ReactNode }) {
@@ -37,7 +39,7 @@ function MakeGroupHint() {
 
 export type AudienceSource = "group" | "file" | "paste";
 
-export function StepAudience(p: {
+export type AudiencePickerProps = {
   groups: VoiceGroup[] | null;
   groupsError: string | null;
   source: AudienceSource;
@@ -52,12 +54,16 @@ export function StepAudience(p: {
   pasteError: string | null;
   /** Extra CSV columns kept for each person (up to 5), shown as "Also keeping: ...". */
   keptColumns: string[];
-  preview: VoicePreview | null;
+  /** skipped_already is set by "+ Add numbers": people already in the campaign. */
+  preview: (VoicePreview & { skipped_already?: number }) | null;
   previewLoading: boolean;
   previewError: string | null;
-  onNext: () => void;
-  onCancel: () => void;
-}) {
+  /** "+ Add numbers": "will be added" instead of "will be called". */
+  adding?: boolean;
+};
+
+/** Group / file / paste and the live count under it. Used by step 1 and by "+ Add numbers". */
+export function AudiencePicker(p: AudiencePickerProps) {
   const fileRef = useRef<HTMLInputElement>(null);
   const choices: { value: AudienceSource; label: string; icon: ReactNode }[] = [
     { value: "group", label: "Saved group", icon: <Users size={16} /> },
@@ -65,10 +71,9 @@ export function StepAudience(p: {
     { value: "paste", label: "Paste numbers", icon: <ClipboardList size={16} /> },
   ];
   const pv = p.preview;
-  const ready = !!pv && pv.total > 0 && !p.previewLoading;
 
   return (
-    <StepCard step={1} title="Who should get this call?">
+    <>
       <div className="grid gap-3 sm:grid-cols-3">
         {choices.map((c) => (
           <button
@@ -150,18 +155,76 @@ export function StepAudience(p: {
         {p.previewError && <p className="text-red-600">{p.previewError}</p>}
         {pv && !p.previewLoading && (
           <>
-            <p className="font-medium text-on-surface">{pv.total} {plural(pv.total, "person", "people")} will be called.</p>
+            <p className="font-medium text-on-surface">{pv.total} {plural(pv.total, "person", "people")} will be {p.adding ? "added" : "called"}.</p>
+            {!!pv.skipped_already && (
+              <p>{pv.skipped_already} {plural(pv.skipped_already, "person is", "people are")} already in this campaign and will be skipped.</p>
+            )}
             {pv.skipped_do_not_call > 0 && (
               <p>{pv.skipped_do_not_call} {plural(pv.skipped_do_not_call, "person who asked", "people who asked")} not to be called {plural(pv.skipped_do_not_call, "is", "are")} skipped automatically.</p>
             )}
             {pv.skipped_invalid > 0 && (
               <p>{pv.skipped_invalid} {plural(pv.skipped_invalid, "number is", "numbers are")} not valid and will be skipped.</p>
             )}
-            {pv.total === 0 && <p className="text-amber-700">No one in this list can be called.</p>}
+            {pv.total === 0 && <p className="text-amber-700">{p.adding ? "No one new in this list can be added." : "No one in this list can be called."}</p>}
           </>
         )}
       </div>
 
+    </>
+  );
+}
+
+/** Step 1's "Start from": a blank campaign, or an old campaign's recording, keys and press-1 choice.
+ * Example: pick "New year offer" -> the note says what was copied; the people picked below stay as they are. */
+export function StartFrom(p: {
+  campaigns: CampaignSummary[];
+  fromId: string | null;
+  note: string | null;
+  error: string | null;
+  onBlank: () => void;
+  onCopy: (id: string) => void;
+}) {
+  const [picked, setPicked] = useState(false);
+  const copying = picked || p.fromId !== null;   // fromId can arrive after mount (copied from Home)
+  const radio = (on: boolean, label: string, pick: () => void) => (
+    <label className={cn(
+      "flex cursor-pointer items-center gap-2.5 rounded-xl border px-4 py-2.5 font-label text-sm font-semibold text-on-surface",
+      on ? "border-primary bg-primary-50" : "border-gray-200 hover:bg-surface-low",
+    )}>
+      <input type="radio" name="bulk-calls-start-from" checked={on} onChange={pick} className="h-4 w-4 accent-primary" />
+      {label}
+    </label>
+  );
+  return (
+    <fieldset className="mb-5 rounded-xl border border-gray-100 p-4">
+      <legend className="px-1 font-label text-sm font-semibold text-on-surface">Start from</legend>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {radio(!copying, "Blank", () => { setPicked(false); p.onBlank(); })}
+        {radio(copying, "Copy an old campaign", () => setPicked(true))}
+      </div>
+      {copying && (
+        <div className="mt-3">
+          <Select
+            aria-label="Campaign to copy"
+            value={p.fromId ?? ""}
+            onChange={p.onCopy}
+            placeholder="Pick a campaign"
+            options={p.campaigns.map((c) => ({ value: c.id, label: `${c.name} · ${batchDay(c.created_at)}`, text: c.name }))}
+          />
+        </div>
+      )}
+      {copying && p.note && <p className="mt-3 rounded-xl bg-primary-50 px-4 py-3 font-body text-sm text-primary-700">{p.note}</p>}
+      {p.error && <p role="alert" className="mt-3 font-body text-sm text-red-600">{p.error}</p>}
+    </fieldset>
+  );
+}
+
+export function StepAudience(p: AudiencePickerProps & { onNext: () => void; onCancel: () => void; top?: ReactNode }) {
+  const ready = !!p.preview && p.preview.total > 0 && !p.previewLoading;
+  return (
+    <StepCard step={1} title="Who should get this call?">
+      {p.top}
+      <AudiencePicker {...p} />
       <div className="mt-5 flex justify-between">
         <button type="button" onClick={p.onCancel} className={backBtn}>Cancel</button>
         <button type="button" onClick={p.onNext} disabled={!ready} className={primaryBtn}>Next</button>
@@ -194,6 +257,7 @@ function OnInterestedChoice(p: {
   telecallers: VoiceTelecallers;
   disabled: boolean;
   ai?: ConfirmAi;
+  copied?: boolean;
 }) {
   const noMobile = p.telecallers.with_mobile === 0;
   const options: { value: OnInterested; label: string; help: string; off: boolean }[] = [
@@ -218,7 +282,7 @@ function OnInterestedChoice(p: {
   const autoHint = p.value === "callback" && p.assign === "auto" ? freeNowHint(p.telecallers) : null;
   return (
     <fieldset className="mt-5" disabled={p.disabled}>
-      <legend className="font-label text-sm font-semibold text-on-surface">{p.ai?.legend ?? "When someone presses 1"}</legend>
+      <legend className="flex items-center gap-2 font-label text-sm font-semibold text-on-surface">{p.ai?.legend ?? "When someone presses 1"}{p.copied && <CopiedTag />}</legend>
       <div className="mt-2 space-y-2">
         {options.map((o) => {
           const checked = p.value === o.value;
@@ -302,6 +366,8 @@ export function StepConfirm(p: {
   onScheduleAt: (v: string) => void;
   /** The most this campaign can cost, whole rupees. */
   costInr: number;
+  /** Copying an old campaign: its press-1 and keys choices get a "Copied" tag (still editable). */
+  copied?: boolean;
   onBack: () => void;
   onStart: () => void;
 }) {
@@ -334,6 +400,7 @@ export function StepConfirm(p: {
             telecallers={p.telecallers}
             disabled={p.busy || p.choiceLocked}
             ai={p.ai}
+            copied={p.copied}
           />
           {p.ai?.fields}
           {p.ai?.mode !== "ai" && (
@@ -342,6 +409,7 @@ export function StepConfirm(p: {
             onChange={p.onKeyRows}
             canConnect={p.telecallers.with_mobile > 0}
             disabled={p.busy || p.choiceLocked}
+            copied={p.copied}
           />
           )}
         </>

@@ -5,24 +5,19 @@ import {
   buildKeyActions,
   defaultScheduleValue,
   estimateCostInr,
-  keptColumns,
   keyRowsProblem,
-  parsePastedContacts,
-  readContactsCsv,
   ringsTelecaller,
   scheduleIso,
   scheduleProblem,
+  errText,
   voiceCampaigns,
   telecallersOf,
+  type CampaignSummary,
   type KeyRow,
   type InterestedAssign,
   type OnInterested,
-  type VoiceAudience,
   type VoiceConfig,
-  type VoiceContact,
   type VoiceDraft,
-  type VoiceGroup,
-  type VoicePreview,
   type VoiceRecording,
 } from "@/lib/voiceCampaigns";
 import {
@@ -36,40 +31,36 @@ import {
   type AiChoices,
   type AiContext,
 } from "@/lib/voiceCampaignsAi";
+import { copyNote, wizardFromCampaign } from "@/lib/voiceCampaignsCopy";
 import { buildConfirmAi, buildStartStep } from "./BulkCallsAiFields";
+import { BulkCallsAddNumbers } from "./BulkCallsAddNumbers";
 import { BulkCallsHome } from "./BulkCallsHome";
 import { BulkCallsResults } from "./BulkCallsResults";
 import { StepRecording } from "./BulkCallsRecordingStep";
-import { StepAudience, StepConfirm, type AudienceSource } from "./BulkCallsSteps";
+import { StartFrom, StepAudience, StepConfirm } from "./BulkCallsSteps";
+import { useBulkAudience } from "./useBulkAudience";
 
-function errText(err: unknown): string {
-  return err instanceof Error ? err.message : "Something went wrong. Please try again.";
-}
 
 /** Call IQ > Bulk Calls: pick people, upload a recording, start, watch the results. */
 export function BulkCallsTab() {
   const [config, setConfig] = useState<VoiceConfig | null>(null);
   const [configError, setConfigError] = useState<string | null>(null);
-  // 0 = home (campaigns and recordings), 1-3 = the new-campaign steps, 4 = results
-  const [step, setStep] = useState<0 | 1 | 2 | 3 | 4>(0);
+  // 0 = home (campaigns and recordings), 1-3 = the new-campaign steps, 4 = results, 5 = add numbers
+  const [step, setStep] = useState<0 | 1 | 2 | 3 | 4 | 5>(0);
+  // "+ Add numbers": the campaign getting more people, and the screen Back returns to (home or its results).
+  const [addTo, setAddTo] = useState<{ campaign: CampaignSummary; back: 0 | 4 } | null>(null);
+  // The list just added, so its results open filtered to it.
+  const [pickedBatch, setPickedBatch] = useState<string | null>(null);
+  // "Copy settings": the old campaign the wizard was filled from, and the campaigns step 1 offers to copy.
+  const [copied, setCopied] = useState<{ fromId: string; recordingId: string | null; recordingGone: boolean; note: string } | null>(null);
+  const [oldCampaigns, setOldCampaigns] = useState<CampaignSummary[] | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const copySeq = useRef(0);   // a newer pick wins over a slower earlier one
 
-  // Step 1: who
-  const [source, setSource] = useState<AudienceSource>("group");
-  const [groups, setGroups] = useState<VoiceGroup[] | null>(null);
-  const [groupsError, setGroupsError] = useState<string | null>(null);
-  const [groupId, setGroupId] = useState("");
-  const [contacts, setContacts] = useState<VoiceContact[] | null>(null);
-  const [fileName, setFileName] = useState<string | null>(null);
-  const [fileError, setFileError] = useState<string | null>(null);
-  const [preview, setPreview] = useState<VoicePreview | null>(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [previewError, setPreviewError] = useState<string | null>(null);
-  const previewSeq = useRef(0);
-  const sourceRef = useRef<AudienceSource>("group");   // the choice right now, for code that runs after an await
-  const fileSeq = useRef(0);
-  const [pasteText, setPasteText] = useState("");
-  const [pasteError, setPasteError] = useState<string | null>(null);
-  const pasteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Step 1: who (a group, a file or pasted numbers, counted as they pick)
+  const who = useBulkAudience(!!config?.enabled, voiceCampaigns.preview);
+  const preview = who.preview;
 
   // Step 2: a saved recording and the campaign name
   const [recordingId, setRecordingId] = useState("");
@@ -80,7 +71,6 @@ export function BulkCallsTab() {
   const [isAgain, setIsAgain] = useState(false);
   const [starting, setStarting] = useState(false);
   const startingRef = useRef(false);
-  const touchedRef = useRef(false);
   const [startError, setStartError] = useState<string | null>(null);
   const [onInterested, setOnInterested] = useState<OnInterested>("callback");
   const [interestedAssign, setInterestedAssign] = useState<InterestedAssign>("shared");
@@ -124,106 +114,6 @@ export function BulkCallsTab() {
     return () => { cancelled = true; clearInterval(timer); };
   }, [enabled, step]);
 
-  useEffect(() => {
-    if (!config?.enabled) return;
-    let cancelled = false;
-    voiceCampaigns.groups()
-      .then((rows) => { if (!cancelled) setGroups(rows); })
-      .catch(() => { if (!cancelled) { setGroups([]); setGroupsError("We could not load your groups. Refresh the page to try again."); } });
-    return () => { cancelled = true; };
-  }, [config?.enabled]);
-
-  useEffect(() => () => { if (pasteTimer.current) clearTimeout(pasteTimer.current); }, []);
-
-  async function runPreview(audience: VoiceAudience) {
-    const seq = ++previewSeq.current;
-    setPreview(null);
-    setPreviewError(null);
-    setPreviewLoading(true);
-    try {
-      const p = await voiceCampaigns.preview(audience);
-      if (seq === previewSeq.current) setPreview(p);
-    } catch (err) {
-      if (seq === previewSeq.current) setPreviewError(errText(err));
-    } finally {
-      if (seq === previewSeq.current) setPreviewLoading(false);
-    }
-  }
-
-  function chooseSource(s: AudienceSource) {
-    sourceRef.current = s;
-    setSource(s);
-    previewSeq.current++;
-    setPreview(null);
-    setPreviewError(null);
-    setPreviewLoading(false);
-    if (s === "group" && groupId) void runPreview({ group_id: groupId });
-    if (s === "file" && contacts) void runPreview({ contacts });
-    if (s === "paste") checkPaste(pasteText);
-  }
-
-  /** Count the pasted people. Runs once typing stops (onPaste) or when "Paste numbers" is picked again. */
-  function checkPaste(text: string) {
-    if (pasteTimer.current) clearTimeout(pasteTimer.current);
-    pasteTimer.current = null;
-    setPasteError(null);
-    if (!text.trim()) return;
-    const rows = parsePastedContacts(text);
-    if (rows.length === 0) { setPasteError("We could not find a phone number here. Put one number on each line."); return; }
-    if (rows.length > 5000) { setPasteError(`This list has ${rows.length.toLocaleString()} people. The most we can call at once is 5,000.`); return; }
-    if (sourceRef.current === "paste") void runPreview({ contacts: rows });
-  }
-
-  /** Every keypress clears the old count; the new one runs 600 ms after the last keypress, not on each one. */
-  function changePaste(text: string) {
-    touchedRef.current = true;
-    setPasteText(text);
-    setPasteError(null);
-    previewSeq.current++;
-    setPreview(null);
-    setPreviewError(null);
-    setPreviewLoading(false);
-    if (pasteTimer.current) clearTimeout(pasteTimer.current);
-    pasteTimer.current = setTimeout(() => checkPaste(text), 600);
-  }
-
-  function chooseGroup(id: string) {
-    touchedRef.current = true;
-    setGroupId(id);
-    if (id) void runPreview({ group_id: id });
-  }
-
-  async function chooseFile(f: File) {
-    touchedRef.current = true;
-    const seq = ++fileSeq.current;
-    setFileName(f.name);
-    setFileError(null);
-    setContacts(null);
-    previewSeq.current++;
-    setPreview(null);
-    setPreviewError(null);
-    try {
-      const rows = await readContactsCsv(f);
-      if (seq !== fileSeq.current) return;   // a newer file was picked while this one was being read
-      if (rows.length > 5000) {
-        setFileError(`This file has ${rows.length.toLocaleString()} people. The most we can call at once is 5,000.`);
-        return;
-      }
-      setContacts(rows);
-      // Only count the file when "Upload a file" is still the choice: switching to a group meanwhile must not
-      // show the file's numbers under the group. Switching back runs the count then (chooseSource).
-      if (sourceRef.current === "file") void runPreview({ contacts: rows });
-    } catch (err) {
-      if (seq === fileSeq.current) setFileError(errText(err));
-    }
-  }
-
-  function audience(): VoiceAudience {
-    if (source === "group") return { group_id: groupId };
-    if (source === "paste") return { contacts: parsePastedContacts(pasteText) };
-    return { contacts: contacts ?? [] };
-  }
-
   async function startCalling() {
     if (startingRef.current) return;
     startingRef.current = true;
@@ -250,11 +140,12 @@ export function BulkCallsTab() {
           interested_assign: interestedAssign,
           ...(keyActions ? { key_actions: keyActions } : {}),
           ...aiCreateFields(ai, onInterested),
-          ...audience(),
+          ...who.audience(),
         });
         setDraft(current);
       }
       await voiceCampaigns.start(current.id, at ?? undefined);
+      setPickedBatch(null);
       setCampaignId(current.id);
       setStep(4);
     } catch (err) {
@@ -265,42 +156,80 @@ export function BulkCallsTab() {
     }
   }
 
-  function reset() {
-    touchedRef.current = true;
-    previewSeq.current++;
-    fileSeq.current++;
-    sourceRef.current = "group";
-    setStep(1);
-    setSource("group");
-    setGroupId("");
-    setContacts(null);
-    setFileName(null);
-    setFileError(null);
-    if (pasteTimer.current) clearTimeout(pasteTimer.current);
-    pasteTimer.current = null;
-    setPasteText("");
-    setPasteError(null);
-    setPreview(null);
-    setPreviewError(null);
-    setPreviewLoading(false);
+  /** The recording, name, press-1 and keys choices back to blank. The people picked in step 1 stay. */
+  function clearSettings() {
+    copySeq.current++;
+    setCopied(null);
+    setCopyError(null);
     setRecordingId("");
     setName("");
-    setDraft(null);
-    setIsAgain(false);
-    setStartError(null);
     setOnInterested("callback");
     setInterestedAssign("shared");
     setKeyRows([]);
-    setWhen("now");
-    setScheduleAt(defaultScheduleValue());
-    setAgainRings(false);
     setAi(defaultAiChoices());
-    setCampaignId(null);
     setPreselectedRecording(null);
   }
 
+  function reset() {
+    who.reset();
+    setStep(1);
+    clearSettings();
+    setDraft(null);
+    setIsAgain(false);
+    setStartError(null);
+    setWhen("now");
+    setScheduleAt(defaultScheduleValue());
+    setAgainRings(false);
+    setCampaignId(null);
+    setPickedBatch(null);
+  }
+
+  /** Fill the wizard from an old campaign; its name and people are not copied. From step 1's "Start from" the
+   * people already picked stay; from Home or Results the wizard starts fresh.
+   * Example: "New year offer" -> recording anril picked, 2 = call back, 9 = stop, press 1 -> call-back list. */
+  async function startCopy(c: CampaignSummary, keepAudience: boolean) {
+    if (keepAudience) clearSettings(); else reset();
+    const seq = copySeq.current;
+    let recordings: VoiceRecording[];
+    try {
+      recordings = await voiceCampaigns.recordings();
+    } catch (err) {
+      if (seq === copySeq.current) setCopyError(errText(err));
+      return;
+    }
+    if (seq !== copySeq.current) return;
+    const got = wizardFromCampaign(c, recordings);
+    // The AI agent switched off since: copy it as a recording campaign, as a new one would be.
+    if (!config?.ai?.enabled && got.ai.mode === "ai") {
+      got.ai = { ...got.ai, mode: "recording" };
+      if (got.onInterested === "ai") got.onInterested = "callback";
+    }
+    setRecordingId(got.recordingId ?? "");
+    setOnInterested(got.onInterested);
+    setInterestedAssign(got.interestedAssign);
+    setKeyRows(got.keyRows);
+    setAi(got.ai);
+    setCopied({
+      fromId: c.id,
+      recordingId: got.recordingId,
+      recordingGone: got.recordingGone && got.ai.mode !== "ai",
+      note: copyNote(c, got, recordings),
+    });
+  }
+
+  // Step 1 offers the newest 50 campaigns that ran (or were set to run) to copy from.
+  useEffect(() => {
+    if (step !== 1 || oldCampaigns) return;   // read once per visit (goHome clears it)
+    let cancelled = false;
+    voiceCampaigns.list()
+      .then((r) => { if (!cancelled) setOldCampaigns(r.campaigns.filter((c) => c.status !== "draft").slice(0, 50)); })
+      .catch(() => { if (!cancelled) setOldCampaigns([]); });
+    return () => { cancelled = true; };
+  }, [step, oldCampaigns]);
+
   function goHome() {
     reset();
+    setOldCampaigns(null);
     setStep(0);
     voiceCampaigns.config().then(setConfig).catch(() => {});
   }
@@ -312,7 +241,13 @@ export function BulkCallsTab() {
 
   function openCampaign(id: string) {
     setCampaignId(id);
+    setPickedBatch(null);
     setStep(4);
+  }
+
+  function addNumbers(c: CampaignSummary, back: 0 | 4) {
+    setAddTo({ campaign: c, back });
+    setStep(5);
   }
 
   function backFromConfirm() {
@@ -355,26 +290,23 @@ export function BulkCallsTab() {
           onNewCampaign={() => { reset(); setStep(1); }}
           onUseRecording={useRecording}
           onOpenCampaign={openCampaign}
+          onAddNumbers={(c) => addNumbers(c, 0)}
+          onCopy={(c) => void startCopy(c, false)}
         />
       )}
       {step === 1 && (
         <StepAudience
-          groups={groups}
-          groupsError={groupsError}
-          source={source}
-          onSource={chooseSource}
-          groupId={groupId}
-          onGroup={chooseGroup}
-          fileName={fileName}
-          onFile={(f) => void chooseFile(f)}
-          fileError={fileError}
-          pasteText={pasteText}
-          onPaste={changePaste}
-          pasteError={pasteError}
-          keptColumns={source === "file" ? keptColumns(contacts) : []}
-          preview={preview}
-          previewLoading={previewLoading}
-          previewError={previewError}
+          {...who.pickerProps}
+          top={oldCampaigns && oldCampaigns.length > 0 ? (
+            <StartFrom
+              campaigns={oldCampaigns}
+              fromId={copied?.fromId ?? null}
+              note={copied?.note ?? null}
+              error={copyError}
+              onBlank={clearSettings}
+              onCopy={(id) => { const c = oldCampaigns.find((o) => o.id === id); if (c) void startCopy(c, true); }}
+            />
+          ) : undefined}
           onNext={() => setStep(2)}
           onCancel={goHome}
         />
@@ -382,7 +314,7 @@ export function BulkCallsTab() {
       {step === 2 && (
         <StepRecording
           selectedId={recordingId}
-          onSelect={(id) => { touchedRef.current = true; setRecordingId(id); }}
+          onSelect={setRecordingId}
           preselectedRecording={preselectedRecording}
           name={name}
           onName={setName}
@@ -399,6 +331,7 @@ export function BulkCallsTab() {
             ctx: aiCtx,
             onInterested,
           }) : undefined}
+          copied={copied ? { recordingId: copied.recordingId, recordingGone: copied.recordingGone } : undefined}
           onBack={() => setStep(1)}
           onNext={() => setStep(3)}
         />
@@ -439,16 +372,20 @@ export function BulkCallsTab() {
             draft?.total_count ?? preview?.total ?? 0,
             isAgain ? againRings : ringsTelecaller(onInterested, keyRows),
           )}
+          copied={copied !== null && !isAgain}
           onBack={backFromConfirm}
           onStart={() => void startCalling()}
         />
       )}
       {step === 4 && campaignId && (
         <BulkCallsResults
-          key={campaignId}
+          key={`${campaignId}:${pickedBatch ?? ""}`}
           campaignId={campaignId}
+          initialBatch={pickedBatch}
           onNewCampaign={reset}
           onAllCampaigns={goHome}
+          onAddNumbers={(c) => addNumbers(c, 4)}
+          onCopy={(c) => void startCopy(c, false)}
           onCallAgain={(d, old) => {
             setDraft(d);
             setIsAgain(true);
@@ -459,7 +396,25 @@ export function BulkCallsTab() {
           }}
         />
       )}
-
+      {step === 5 && addTo && (
+        <BulkCallsAddNumbers
+          key={addTo.campaign.id}
+          campaign={addTo.campaign}
+          config={config}
+          onDone={(id, batchId) => {
+            setAddTo(null);
+            setCampaignId(id);
+            setPickedBatch(batchId);
+            setStep(4);
+          }}
+          onBack={() => {
+            const back = addTo.back;
+            setAddTo(null);
+            if (back === 4) setStep(4); else goHome();
+          }}
+          onCopy={(c) => { setAddTo(null); void startCopy(c, false); }}
+        />
+      )}
     </div>
   );
 }

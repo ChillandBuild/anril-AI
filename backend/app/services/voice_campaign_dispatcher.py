@@ -315,6 +315,13 @@ def _review_one(db, campaign: dict, now: datetime) -> bool:
     if left == 0:
         db.table(CAMPAIGNS).update({"status": DONE, "finished_at": now.isoformat()}
                                    ).eq("id", cid).eq("tenant_id", tenant).eq("status", RUNNING).execute()
+        # "+ Add numbers" may have queued people between the count and the update: open it again for them
+        # (the next pass dials them; a Stop pressed meanwhile stands, as the update only reopens a done one).
+        late = _count(db.table(CALLS).select("id", count="exact").eq("campaign_id", cid)
+                      .eq("tenant_id", tenant).eq("status", QUEUED))
+        if late:
+            db.table(CAMPAIGNS).update({"status": RUNNING, "finished_at": None}
+                                       ).eq("id", cid).eq("tenant_id", tenant).eq("status", DONE).execute()
         return False
     return True
 

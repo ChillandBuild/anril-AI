@@ -515,6 +515,8 @@ app.include_router(setup_help_routes.router, prefix="/api/v1/setup-help", tags=[
 app.include_router(setup_help_routes.operator_router, prefix="/api/v1/operator", tags=["operator"])
 app.include_router(knowledge_extras.router, prefix="/api/v1/knowledge", tags=["knowledge"], dependencies=_auth)
 app.include_router(reply_settings.router, prefix="/api/v1/reply-settings", tags=["reply-settings"], dependencies=_auth)
+from app.routes import business_lines as business_lines_routes
+app.include_router(business_lines_routes.router, prefix="/api/v1/business-lines", tags=["business-lines"], dependencies=_auth)
 app.include_router(connection_status.router, prefix="/api/v1/connection-status", tags=["connection-status"], dependencies=_auth)
 app.include_router(client_errors.router, prefix="/api/v1/client-errors", tags=["client-errors"], dependencies=_auth)
 app.include_router(properties_routes.router, prefix="/api/v1/properties", tags=["properties"], dependencies=_auth)

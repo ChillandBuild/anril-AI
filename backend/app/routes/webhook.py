@@ -392,6 +392,37 @@ async def _handle_feedback_message(db, tenant_id: str, lead_id: str, phone: str,
     return False
 
 
+async def _handle_business_line_message(db, tenant_id: str, lead_id: str, phone: str, msg_type: str, body: str,
+                                        interactive_id: str, phone_number_id: str) -> tuple[str, str | None]:
+    """Businesses on one number: ("stop", None) = the "which business?" picker went out (saved in the chat,
+    NOT passed to the AI or the shop welcome); ("reply", text) = a picker tap was saved and the AI should now
+    answer `text` (the lead's earlier question, else the business's name); ("pass", None) = untouched.
+    Only typed text and taps: a voice note or photo is never swallowed by the picker. Never raises."""
+    try:
+        from app.services import business_lines
+        if not business_lines.feature_on(tenant_id):
+            return "pass", None
+        is_tap = msg_type in ("button", "interactive") and (interactive_id or "").startswith(business_lines.PICK_PREFIX)
+        # Only typed text and our own picker taps. Every other tap (Accept quote, PO Confirm, a menu
+        # choice, the shop buttons) and every form, photo or voice note goes on to its own handler.
+        if msg_type != "text" and not is_tap:
+            return "pass", None
+        route = business_lines.route_inbound(db, tenant_id, lead_id, body, interactive_id if is_tap else None)
+        if route.action == "picked":
+            return "reply", route.replay_text or route.line["name"]
+        if route.action == "send_picker":
+            # The picker is an automatic reply: same rules as the shop welcome (Auto-Reply off,
+            # staff took over the chat, and the business's own suppliers get nothing automatic).
+            from app.services.shop_chat import _automatic_allowed
+            if not _automatic_allowed(db, tenant_id, lead_id, phone):
+                return "pass", None
+            from app.services.business_line_picker import send_picker
+            return ("stop", None) if await send_picker(db, tenant_id, lead_id, phone, phone_number_id) else ("pass", None)
+    except Exception as e:
+        logger.error(f"business line handling failed tenant={tenant_id}: {type(e).__name__}: {e}")
+    return "pass", None
+
+
 async def _handle_shop_message(db, tenant_id: str, lead_id: str, phone: str, msg_type: str, msg: dict, body: str,
                                new_customer: bool) -> bool:
     """WhatsApp shop: the welcome on a brand-new customer's first message, the shop / My orders / Talk to us
@@ -1452,12 +1483,23 @@ async def whatsapp_webhook(
                         continue
                     if lead_id and await _handle_feedback_message(db, tenant_id, lead_id, phone, msg_type, msg, body):
                         continue
-                    # The welcome is for a customer the shop never had: a new lead writing first, not one
-                    # who got a broadcast or form message before, and not an ad click (its own form/AI answer).
-                    shop_new_customer = is_first_message and not existing.data and not ad_attributed
-                    if lead_id and await _handle_shop_message(db, tenant_id, lead_id, phone, msg_type, msg, body,
-                                                              shop_new_customer):
+                    # Businesses on one number: the "which business?" picker goes before the shop welcome.
+                    line_action, line_text = ("pass", None)
+                    if lead_id:
+                        line_action, line_text = await _handle_business_line_message(
+                            db, tenant_id, lead_id, phone, msg_type, body, interactive_id, meta_phone_number_id)
+                    if line_action == "stop":
                         continue
+                    if line_action == "reply":
+                        # The tap is saved; the AI now answers what the lead asked before the picker.
+                        body, msg_type, interactive_id = line_text, "text", ""
+                    else:
+                        # The welcome is for a customer the shop never had: a new lead writing first, not one
+                        # who got a broadcast or form message before, and not an ad click (its own form/AI answer).
+                        shop_new_customer = is_first_message and not existing.data and not ad_attributed
+                        if lead_id and await _handle_shop_message(db, tenant_id, lead_id, phone, msg_type, msg, body,
+                                                                  shop_new_customer):
+                            continue
 
                     # Delegate state tracking, compaction, and reply to background task to avoid Meta timeout
                     background_tasks.add_task(

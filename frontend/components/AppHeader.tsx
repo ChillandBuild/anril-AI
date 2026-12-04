@@ -32,6 +32,7 @@ const SETTINGS_ROUTE_DESCRIPTIONS: Record<string, string> = {
   notifications: "Choose which alerts you receive.",
   claude: "Ask about your business, update leads and message customers from your own Claude app.",
   payments: "How customers pay you, and how much they pay first.",
+  businesses: "Run more than one business on this number? Customers pick one when they first write.",
   target: "Set your monthly target once. Home shows how close you are.",
   display: "Make Anril easy to read on this screen.",
   "meta-charges": "What Meta charged this month, the AI replies you used, and how many broadcasts one person can get each week.",
@@ -44,6 +45,7 @@ const SETTINGS_ROUTE_DESCRIPTIONS: Record<string, string> = {
 const SETTINGS_ROUTE_LABELS: Record<string, string> = {
   account: "Business details",
   "business-hours": "Open hours",
+  businesses: "Businesses on this number",
   "connect-channels": "Channels",
   "auto-reply": "Auto-Reply",
   "follow-ups": "Follow-Ups",

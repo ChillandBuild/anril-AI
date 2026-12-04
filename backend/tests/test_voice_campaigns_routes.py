@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.routes import voice_campaigns as vc  # noqa: E402
 from app.services import reach_audience  # noqa: E402
-from app.services.voice_campaign_common import BulkCallsConfig, CALLS, CAMPAIGNS  # noqa: E402
+from app.services.voice_campaign_common import BATCHES, BulkCallsConfig, CALLS, CAMPAIGNS  # noqa: E402
 
 TENANT = "aaaaaaaa-0000-0000-0000-000000000001"
 OTHER = "bbbbbbbb-0000-0000-0000-000000000002"
@@ -149,9 +149,19 @@ class FakeDB:
     def rpc(self, fn, params):
         """voice_campaign_counts (migration 357): people per (campaign, status, result) for ONE tenant."""
         assert fn in ("voice_campaign_counts", "voice_campaign_connect_counts", "voice_campaign_month_usage",
-                      "voice_campaign_costs")
+                      "voice_campaign_costs", "voice_campaign_batch_counts")
         if fn in self.fail_rpc:
             raise RuntimeError("rpc down")
+        if fn == "voice_campaign_batch_counts":  # migration 370: people + rupees per (batch, status, result)
+            groups: dict[tuple, list] = {}
+            for r in self.tables.get(CALLS, []):
+                if r["tenant_id"] == params["p_tenant_id"] and r["campaign_id"] == params["p_campaign_id"]:
+                    g = groups.setdefault((r.get("batch_id"), r["status"], r.get("result")), [0, 0.0])
+                    g[0] += 1
+                    g[1] += (r.get("cost_inr") or 0) + (r.get("connect_cost_inr") or 0)
+            rows = [{"batch_id": b, "status": st, "result": res, "people": n, "rupees": rp}
+                    for (b, st, res), (n, rp) in groups.items()]
+            return type("_Rpc", (), {"execute": lambda _self: _Result(rows)})()
         if fn == "voice_campaign_month_usage":  # migration 361: answered calls + rupees since p_since
             self.usage_calls.append(params)
             return type("_Rpc", (), {"execute": lambda _self: _Result([dict(self.usage)])})()
@@ -213,7 +223,7 @@ def env(monkeypatch):
     """A tiny app with the router mounted; the signed-in client is whoever env.tenant says."""
     state = type("Env", (), {})()
     state.tenant = TENANT
-    state.db = FakeDB(**{"leads": [], CAMPAIGNS: [], CALLS: []})
+    state.db = FakeDB(**{"leads": [], CAMPAIGNS: [], CALLS: [], BATCHES: []})
     state.config = BulkCallsConfig(enabled=True, caller_id="917948568665", monthly_answered_cap=2000)
     state.dispatched = []
     app = FastAPI()
@@ -455,7 +465,7 @@ def test_counts_in_list_and_detail(env):
     assert set(detail["calls"][0]) == {"id", "name", "phone", "status", "result", "ended_at",
                                        "connect_status", "connect_caller_name",
                                        "live_status", "digits", "contact_values",
-                                       "call_kind", "ai_reason", "ai_note", "ai_handover"}
+                                       "call_kind", "ai_reason", "ai_note", "ai_handover", "batch_id"}
     assert set(detail["campaign"]) == {"id", "name", "status", "stop_reason", "total_count", "audio_seconds",
                                        "caller_id", "created_at", "started_at", "finished_at", "on_interested", "interested_assign",
                                        "counts", "scheduled_for", "recording_id", "key_actions", "cost_inr",
@@ -1260,3 +1270,40 @@ def test_a_running_campaign_with_nobody_left_is_not_held(env, reason_reads):
     env.db.tables[CALLS] = [_call(done["id"], "919800000001", "done", "interested")]
     assert env.client.get(f"/vc/{done['id']}").json()["campaign"]["waiting"] is None
     assert reason_reads == []
+
+
+# ── batches (migration 370): every list of people that enters a campaign ─────
+
+def test_create_writes_one_first_batch(env):
+    res = _create(env, [{"phone": "9840671232"}, {"phone": "9360855863"}], source="csv", source_name="chennai-dec.csv")
+    assert res.status_code == 200
+    batches = env.db.tables[BATCHES]
+    assert len(batches) == 1
+    b = batches[0]
+    assert (b["source_kind"], b["source_name"], b["added_count"]) == ("csv", "chennai-dec.csv", 2)
+    assert b["campaign_id"] == res.json()["id"]
+    assert [c["batch_id"] for c in env.db.tables[CALLS]] == [b["id"], b["id"]]
+
+
+def test_pasted_contacts_without_source_count_as_paste(env):
+    _create(env, [{"phone": "9840671232"}])
+    assert env.db.tables[BATCHES][0]["source_kind"] == "paste"
+
+
+def test_group_campaign_batch_kind_is_group(env, monkeypatch):
+    people = [{"lead_id": None, "phone": "+919789044556", "name": "Karthik"}]
+    monkeypatch.setattr(vc.reach_audience, "resolve_group", lambda db, ctx, gid, **k: {"people": people, "stopped": 0})
+    body = {"name": "New year offer", "audio_url": GOOD_AUDIO, "group_id": str(uuid.uuid4()),
+            "source": "csv", "source_name": "Chennai leads"}
+    assert env.client.post("/vc/", json=body).status_code == 200
+    b = env.db.tables[BATCHES][0]
+    assert (b["source_kind"], b["source_name"]) == ("group", "Chennai leads")
+
+
+def test_again_campaign_batch_kind_is_again(env):
+    camp = _campaign(status="done", name="New year offer")
+    env.db.tables[CAMPAIGNS] = [camp]
+    env.db.tables[CALLS] = [_call(camp["id"], "919840011223", "done", "no_answer")]
+    body = env.client.post(f"/vc/{camp['id']}/call-no-answers-again").json()
+    b = [x for x in env.db.tables[BATCHES] if x["campaign_id"] == body["id"]][0]
+    assert (b["source_kind"], b["source_name"], b["added_count"]) == ("again", "New year offer", 1)

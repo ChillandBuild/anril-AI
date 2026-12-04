@@ -11,38 +11,11 @@ import { SaveButton, SaveStatus, SectionLoadGate } from "../settings/SettingsSec
 import { AiraLoader } from "@/components/AiraLoader";
 import { slugify } from "../settings/slugify";
 import { PackageEditor, type IntakePackage } from "./PackageEditor";
+import { toSellConfig, type CollectWith, type IntakeField, type SellConfig } from "./sellConfig";
 import { chargePaise, gstPaise, GST_MAX, GST_MIN, parseGstPercent } from "./gst";
 import type { WaFormLanguage } from "@/lib/api";
 import { useWhatsappFormsSetup } from "@/hooks/useApi";
 import { FormTextsEditor, SERVICES_TEXT_KEYS } from "../forms/shared";
-
-type FieldType = "text" | "date" | "choice";
-
-interface IntakeField {
-  key: string;
-  label: string;
-  type: FieldType;
-  options?: string[];
-}
-
-// Everything Aira sells and collects in WhatsApp, in one config: this used to be
-// split across a "Packages" page and a separate "Paid Intake" panel, which could
-// save independently of each other and drift out of sync. `trigger_description`
-// and `offer_message` are deliberately absent here -- they're dead fields (only
-// the bypassed legacy route_intake ever read them); the backend still accepts
-// them on PATCH for backward compatibility, we just never send them.
-interface SellConfig {
-  enabled: boolean;
-  packages: IntakePackage[];
-  fields: IntakeField[];
-  service_noun: string;
-  gst_percent: number;
-  collect_with: CollectWith;
-  /** The WhatsApp Form's language and every word it shows (only edits are stored). */
-  form_texts: { language: WaFormLanguage; texts: Record<string, string> };
-}
-
-type CollectWith = "chat" | "form";
 
 // GET /settings/intake-config/form-status (backend services/whatsapp_forms.py intake_status).
 interface FormStatus {
@@ -62,24 +35,6 @@ const DEFAULT: SellConfig = {
   collect_with: "chat",
   form_texts: { language: "en", texts: {} },
 };
-
-function toFormTexts(raw: unknown): SellConfig["form_texts"] {
-  const value = (raw ?? {}) as { language?: string; texts?: Record<string, string> };
-  const language = value.language === "ta" || value.language === "tanglish" ? value.language : "en";
-  return { language, texts: { ...(value.texts ?? {}) } };
-}
-
-function toSellConfig(data: Record<string, unknown>): SellConfig {
-  return {
-    enabled: !!data.enabled,
-    packages: (data.packages as IntakePackage[] | undefined) ?? [],
-    fields: (data.fields as IntakeField[] | undefined) ?? [],
-    service_noun: (data.service_noun as string | undefined) ?? "consultation",
-    gst_percent: Number(data.gst_percent) || 0,
-    collect_with: data.collect_with === "form" ? "form" : "chat",
-    form_texts: toFormTexts(data.form_texts),
-  };
-}
 
 export default function ServicesPage() {
   const { role, permissions } = useAuthRole();

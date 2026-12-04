@@ -19,8 +19,8 @@ def test_the_window_becomes_the_first_line_of_the_first_bubble():
     text = (f"[tag: counted] [button: none]\nஉங்க 4ம் அதிபதி சூரியன் லக்னத்துல இருக்கார்.\n---\nமுயற்சி பண்ணலாம்.\n"
             f"[window: {WINDOW}]\n[chips: none]")
     shaped = read_format(place_window(text), ReplyFormat())
-    # window + reason = 120 characters, over BUBBLE_CHARS (item 3, 30 Nov): the window is a bubble of its own
-    assert shaped.bubbles == [WINDOW, "உங்க 4ம் அதிபதி சூரியன் லக்னத்துல இருக்கார்.", "முயற்சி பண்ணலாம்."]
+    # window + reason = 120 characters, under BUBBLE_CHARS (260 since 3 Dec): they share the first bubble
+    assert shaped.bubbles == [f"{WINDOW}\nஉங்க 4ம் அதிபதி சூரியன் லக்னத்துல இருக்கார்.", "முயற்சி பண்ணலாம்."]
     assert shaped.tag == "counted" and "[window" not in "".join(shaped.bubbles)
 
 
@@ -108,7 +108,16 @@ def test_the_seven_live_yes_no_questions_get_the_verdict_rule_not_the_window_rul
     for q in YES_NO:
         system = build_messages(card, "calm", None, "", [], q, app_data=APP_DATA)[0]["content"]
         assert VERDICT_RULE in system and WINDOW_RULE not in system, q
-    assert "[window:" in VERDICT_RULE and "வாய்ப்பு குறைவு" in VERDICT_RULE
+    assert "[window:" in VERDICT_RULE
+
+
+def test_the_verdict_rule_offers_exactly_astrotamils_four_verdicts():
+    # AstroTamil's answer rules (3 Dec): strong chance / good chance / wait and be careful / no clear sign right now.
+    # "வாய்ப்பு குறைவு" (low chance) is gone: the sheet bans words that frighten.
+    from app.companion.prompt import VERDICT_LABELS, VERDICT_RULE
+    assert VERDICT_LABELS == ("வாய்ப்பு அதிகம்", "நல்ல வாய்ப்பு இருக்கு", "கொஞ்சம் பொறுத்து, கவனமா இருங்க",
+                              "இப்போ தெளிவான அறிகுறி இல்ல")
+    assert "வாய்ப்பு குறைவு" not in VERDICT_RULE
 
 
 def test_when_beats_whether_and_open_questions_and_chart_lookups_get_no_verdict():
@@ -141,8 +150,8 @@ def test_the_window_line_is_a_numbered_step_of_the_reply_format():
 
     def system(q):
         return build_messages(card, "calm", None, "", [], q, app_data=APP_DATA, reply_format=ReplyFormat())[0]["content"]
-    assert "3. [window: ...] on a line of its own, exactly as [VERDICT] above says" in system("Business panlama")
-    assert "3. [window: ...] on a line of its own, exactly as [TIME WINDOW] above says" in system("Kalyanam eppo?")
+    assert "3. [window: ...] and [remedy: ...], each on a line of its own, exactly as [VERDICT] above says" in system("Business panlama")
+    assert "3. [window: ...] and [remedy: ...], each on a line of its own, exactly as [TIME WINDOW] above says" in system("Kalyanam eppo?")
     assert "[window:" not in system("Health epdi irkum").split("[REPLY FORMAT]")[1]
     assert VERDICT_RULE in system("Business panlama")
 

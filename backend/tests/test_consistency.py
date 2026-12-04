@@ -114,6 +114,78 @@ class TestModelValidation:
         assert consistency.validate_model_issues(items, _src())[0]["proposed"] == "Accurate guidance starts from ₹49."
 
 
+# kelirsm 2026-12-04: one test product (cake, ₹100) and a free app whose HOW CUSTOMERS BUY
+# step is registering on its website. The model called that 'buying elsewhere' and proposed
+# "Users, Hosts and Experts can purchase our cake for ₹100 right here in this chat."
+KELIR_REGISTER = "Users, Hosts and Experts can register via the official website: https://kelir.app/register."
+
+
+def _kelir_src(**over):
+    return _src(**{
+        "description": f"ABOUT US\nKelir is a friends app.\n\nHOW CUSTOMERS BUY\n{KELIR_REGISTER}",
+        "handover_line": "", "config": {"enabled": False}, "selling": False,
+        "catalog": [{"name": "cake", "price_paise": 10000}], "documents": [], **over,
+    })
+
+
+class TestSigningUpIsNotBuying:
+    def test_kelir_register_line_is_not_a_contradiction(self):
+        items = [{"where": "description", "quote": KELIR_REGISTER, "topic": "purchase location",
+                  "proposed": "Users, Hosts and Experts can purchase our cake for ₹100 right here in this chat."}]
+        assert consistency.validate_model_issues(items, _kelir_src()) == []
+
+    def test_buying_on_a_website_is_still_a_contradiction(self):
+        line = "Order the cake on https://kelir.app/shop."
+        src = _kelir_src(description=f"HOW CUSTOMERS BUY\n{line}")
+        items = [{"where": "description", "quote": line, "proposed": "Order the cake right here in this chat."}]
+        assert [i["quote"] for i in consistency.validate_model_issues(items, src)] == [line]
+
+    def test_sign_up_line_naming_something_sold_is_kept(self):
+        line = "Register in the app to get the Detailed Question reading."
+        src = _src(description=f"HOW CUSTOMERS BUY\n{line}")
+        items = [{"where": "description", "quote": line, "proposed": "Get the Detailed Question reading right here in chat."}]
+        assert len(consistency.validate_model_issues(items, src)) == 1
+
+    def test_sign_up_line_naming_part_of_a_package_is_kept(self):
+        line = "Download the app to ask your question."
+        src = _src(description=f"HOW CUSTOMERS BUY\n{line}")
+        items = [{"where": "description", "quote": line, "proposed": "Ask your question right here in chat."}]
+        assert len(consistency.validate_model_issues(items, src)) == 1
+
+    @pytest.mark.parametrize("line", [
+        "Download the app to talk to our expert.",                      # reaching a person elsewhere
+        "Log in to our website to chat with an astrologer.",
+        "Register on our website and vanga panam anga kattunga.",       # Tanglish: pay there
+        "இந்த ரிப்போர்ட்டை website-ல் download செய்து பணம் செலுத்துங்கள்.",  # Tamil: pay money
+        "Download from website for Rs500",                              # price notations
+        "Register on the site for INR500",
+        "Signup on our website, 100 rupees only",
+        "Register to get your reports.",                                # plural of a sold name
+        "Register for your jathagathai reading.",                       # Tanglish suffix of a sold name
+    ])
+    def test_review_cases_that_are_real_contradictions_are_kept(self, line):
+        src = _kelir_src(description=f"HOW CUSTOMERS BUY\n{line}",
+                         catalog=[{"name": "Report", "price_paise": 50000}, {"name": "Jathagam", "price_paise": 9900}])
+        items = [{"where": "description", "quote": line, "proposed": ""}]
+        assert len(consistency.validate_model_issues(items, src)) == 1
+
+    def test_where_buying_happens_without_sign_up_words_is_kept(self):
+        items = [{"where": "description", "quote": "Everything happens through the app.", "proposed": ""}]
+        assert len(consistency.validate_model_issues(items, _src())) == 1
+
+    def test_a_flagged_sign_up_line_keeps_its_suggestion(self):
+        line = "Download the app and contact support."
+        src = _src(description=f"{HANDOVER_HEADING}\n{line}", handover_line=line)
+        flagged = consistency.deterministic_issues(src)
+        assert [i["quote"] for i in flagged] == [line]
+        items = [{"where": "description", "quote": line, "proposed": "Our team will reply right here."}]
+        out = consistency.validate_model_issues(items, src, flagged)
+        assert [i["proposed"] for i in out] == ["Our team will reply right here."]
+
+    def test_model_is_told_that_signing_up_is_not_buying(self):
+        assert "registering" in consistency._SYSTEM
+
+
 class TestMerge:
     def test_one_issue_per_line_and_deterministic_topic_wins(self):
         det = consistency.price_issues(_src())

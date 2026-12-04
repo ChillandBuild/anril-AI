@@ -418,8 +418,10 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **362** | follow-up clocks + forms + reasons: `clock`/`target_form_ids` on both follow-up tables, `waiting`/`skipped` statuses + `reason_code`/`updated_at` on both sends tables; old campaign follow-ups → `our_last` and off; live Lead Reply → `last_reply` (Keerthi); applied live 2026-12-02 |
 | **363** | drop `campaign_followups.target_sources` / `target_form_ids` (campaign follow-ups have no source or form filter, Keerthi 2026-12-03); APPLY ONLY AFTER the 2026-12-03 backend is live |
 | **364** | WhatsApp shop step 1: tables `shop_links` (personal 30-day shop link), `shop_carts`, `customer_addresses` (RLS on, no policies); `deals.ship_to`, `shop_payment`, `cod_confirm_by`, `cod_confirmed_at` + partial index `deals_cod_waiting`. Undo file. Applied 2026-12-03. |
+| **366** | `companion_verdicts`: the first verdict / time window (+ its remedy, nullable) per person + topic + kind + running dasa-bhukti, so a repeat question gets the same lines (AstroTamil answer rules, 2026-12-03). RLS on, no policies. Apply BEFORE the backend deploy (without it, replies run as before and log a warning) |
 | **367** | `knowledge_sort_gate`: table `knowledge_sort_failures` (client + SHA-256 of the file text, fail kind, code version, count; RLS on, service key only), column `knowledge_documents.source_hash`, and incident kind `knowledge_sort_blocked` added to `incidents_type_check`. The sort gate: 2 same failures in a row stop the AI calls and alert the operator (kelirsm, 3 Dec 2026). Safe to apply before or after the backend. |
 | **368** | `chat_media_all_types` (2026-12-04): bucket `chat-media` widened to every chat file type (50 MB `file_size_limit`, wide MIME list, still no html/svg), columns `messages.media_note` (what the AI read in a file, Part 2) and `messages.media_size_bytes`, usage metric `ai_read_media` added to the usage check constraint, table `whatsapp_sent_cards` (wamid PK, tenant, card jsonb; RLS on, service key only). Undo in `migrations/undo/`. 366 was never used (two plans in flight). |
+| **370** | `bulk_calls_batches` (2026-12-04): table `voice_campaign_batches` (one row per list entering a campaign: first / group / csv / paste / again), `voice_campaign_calls.batch_id`, RPC `voice_campaign_batch_counts` (service_role only); backfill gave each existing campaign one "first" batch. See § "Bulk Calls: add numbers to a campaign". |
 
 ---
 
@@ -2671,3 +2673,25 @@ Moved by the second-brain audit so the active backlog lists only open work. Text
 - **Decision**: customers shop on our own page opened from WhatsApp (personal 30-day link), not Meta's catalogue — no per-product Meta review, live on save, room for filters, sizes, delivery charge and COD before paying. Online pay via the shop's Razorpay payment page (link with a return address), not the Checkout pop-up — reuses the proven link + webhook path. Welcome has three reply buttons (owner's choice); "View catalogue" then sends an "Open shop" link button (WhatsApp can't mix link and reply buttons).
 - **Rulings during build**: shop orders keep source `whatsapp` / channel `online` and are marked by `shop_payment`; COD stock is held (not deducted) until cash; "View product" link on WhatsApp replies only; "Buy now" keeps the rest of the cart; unpaid online shop orders are cancelled at link expiry only when nothing is paid.
 - **Notes**: subsystem-notes "WhatsApp shop (step 1, 2026-12)".
+
+## 2026-12-03 — AstroTamil answer rules sheet: longer answers, 4 verdicts, same verdict on repeats (migration 366)
+- **Finding**: AstroTamil sent a new spec; users said answers were too short and verdicts changed on repeat questions. Code held each bubble to 1 sentence / 110 chars; nothing kept a verdict across days (temperature 0.5, old answer not in the prompt on another day).
+- **Decision (Prem, 2026-12-03)**: apply the whole sheet; for repeats, way A (save the verdict per person + topic + kind + dasa-bhukti and reuse it) over B (compute the verdict in code) and C (prompt rule + temperature 0). Code ships first, then the 40 new persona rules go to live Jothidar.
+- **Migration 366** `366_companion_verdicts.sql`: new table `companion_verdicts` (tenant, companion, end_user, topic, kind, period, line; unique on companion+end_user+topic+kind+period), RLS on with no policies. Undo drops it.
+- **Notes**: subsystem-notes "AstroTamil answer rules sheet".
+
+## 2026-12-03 — Jothidar audit: setup, not model; one owner per rule, remedy slot, cooler predictions, client suite
+- **Finding (audit, Prem asked "is it the model or the setup")**: setup. gemini-3.8-flash 47/56 vs flash-lite 49/56 on the same rules (answer key 4/7 both); whole Rule Book on lite 48/56, key 3/7. Root cause of repeat client rounds: rules in 3-4 places that contradict, no standing test of the client's rules, a spec that moves (110 → 260 chars in 3 days). Score given: 5/10 (search 7, memory 7, safety 7, output control 5, prompt 3, testing 3, spec process 3).
+- **Decision (Prem, 2026-12-03)**: do A (client suite) + B (prompt diet, one owner per rule) + C (temperature 0.2 for predictions, remedy saved with the verdict) + D (measure whole Rule Book: no gain, left off). Form-style output (the model fills fields, code builds bubbles) is the next step, after A exists.
+- **Also changed**: own-reading answers no longer get the astrologer button by code (the sheet: astrologer only for personal matters, pooja, or when asked). Reverses the 23 Nov "own reading → handoff button" rule; one test file, easy to revert.
+- **Migration 366** amended before it was ever applied: `remedy text` (nullable, 1-200).
+- **Notes**: subsystem-notes "Jothidar rule ownership, remedy slot, cooler predictions, the client suite".
+
+## 2026-12-04 — Bulk Calls: add numbers to a campaign, copy settings, batches (migration 370)
+- **Problem (Prem)**: clients had to make a new campaign for every new list; results split across campaigns.
+- **Decision (Prem)**: both. "+ Add numbers" on an existing campaign (one results list) AND "Copy settings into a new campaign". Anyone already in it is skipped (no-answers too). Running → joins the queue; scheduled → called at its time; done → start now or later; stopped → same as done with an amber warning, only the new people are called, Stop's cancellations stand. Results get an "Added" batch filter (Claude's pick, Prem said "decide for me").
+- **Migration 370**: `voice_campaign_batches` (source_kind first/group/csv/paste/again, source_name, added_count, skipped counts), `voice_campaign_calls.batch_id`, RPC `voice_campaign_batch_counts`. Backfill gave every existing campaign one "first" batch (9 batches, 0 calls without one). Applied on Supabase 2026-12-04.
+- **Review fixes before push**: scheduled→running during an add no longer cancels the new people; the dispatcher reopens a campaign it closed while numbers were being added; adding to an AI-minutes-capped campaign is refused like the call-limit one.
+- **After deploy**: campaigns created by the old backend between applying 370 and the deploy have no batch; re-run the 370 backfill (safe to repeat).
+- **Notes**: subsystem-notes "Bulk Calls: add numbers, copy settings, batches".
+

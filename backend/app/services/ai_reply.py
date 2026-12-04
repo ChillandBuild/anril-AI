@@ -369,7 +369,7 @@ _CHANNEL_LABELS = {
 }
 
 
-def _build_base_prompt(channel: str, tenant_id: str | None) -> str:
+def _build_base_prompt(channel: str, tenant_id: str | None, line_block: str = "") -> str:
     """Assemble the developer-owned master prompt with the channel label and the
     client-owned business description.
 
@@ -389,6 +389,8 @@ def _build_base_prompt(channel: str, tenant_id: str | None) -> str:
     description = (get_setting("business_description", tenant_id=tenant_id) or "").strip()
     if description:
         prompt += "\n\nBUSINESS DESCRIPTION:\n" + description
+    # Businesses on one number: pins the AI to the lead's business (or lists them, until they pick).
+    prompt += line_block
 
     from app.services.brain_overview import goals_block
     prompt += goals_block(tenant_id)
@@ -1705,11 +1707,15 @@ def _attach_variants(db, tenant_id: str, items: list[dict]) -> list[dict]:
              "advance_text": _advance_text(row["id"])} for row in items]
 
 
-async def _build_catalog_context(db, tenant_id: str, message: str) -> tuple[str, list[dict], dict[str, dict], int]:
+async def _build_catalog_context(
+    db, tenant_id: str, message: str, line_scope=None,
+) -> tuple[str, list[dict], dict[str, dict], int]:
     """Fetch relevant catalog items for this message and build the prompt context + tool
     definitions, gating disambiguation when multiple variants of one item are in contention.
 
     Returns (catalog_text_block, tool_definitions, items_by_id, max_images_per_reply).
+    line_scope (business_lines.LineScope): when active, items of another business are dropped
+    (Shared items and the lead's own stay). None or inactive = today's queries, unchanged.
     catalog_text_block is empty when no items exist or can_recommend is disabled. On any
     retrieval failure, when nothing matches, or when the tenant's ready items aren't fully
     embedded yet, falls back to listing every ready item -- today's original behavior --
@@ -1745,6 +1751,15 @@ async def _build_catalog_context(db, tenant_id: str, message: str) -> tuple[str,
             candidates = await match_catalog_items(db, tenant_id, message)
         except Exception as e:
             logger.warning(f"Catalog retrieval failed for tenant {tenant_id}, falling back to full catalog: {e}")
+        if line_scope is not None and line_scope.active and candidates:
+            # The match RPC does not return business_line_id: read it for just these ids.
+            from app.services import business_lines as _bl
+            lines_by_id = {
+                r["id"]: r.get("business_line_id")
+                for r in (db.table("catalog_items").select("id,business_line_id").eq("tenant_id", tenant_id)
+                          .in_("id", [c["id"] for c in candidates]).execute().data or [])
+            }
+            candidates = [c for c in candidates if _bl.allows(line_scope, lines_by_id.get(c["id"]))]
 
     directive = ""
     if candidates:
@@ -1760,15 +1775,20 @@ async def _build_catalog_context(db, tenant_id: str, message: str) -> tuple[str,
             directive = broad_browse_directive(contention)
     else:
         try:
+            scoped = line_scope is not None and line_scope.active
             res = (
                 db.table("catalog_items")
-                .select("id,name,item_type,description,price_paise,price_note,stock_quantity")
+                .select("id,name,item_type,description,price_paise,price_note,stock_quantity"
+                        + (",business_line_id" if scoped else ""))
                 .eq("tenant_id", tenant_id)
                 .eq("status", "ready")
                 .order("name")
                 .execute()
             )
             items = res.data or []
+            if scoped:
+                from app.services import business_lines as _bl
+                items = [r for r in items if _bl.allows(line_scope, r.get("business_line_id"))]
         except Exception as e:
             logger.warning(f"Failed to load catalog items for tenant {tenant_id}: {e}")
             return "", [], {}, 0
@@ -1850,6 +1870,7 @@ def build_reply_system_prompt(
     tapped_option_key: str | None = None,
     persist: bool = True,
     last_seen_at: str | None = None,
+    line_scope=None,
 ) -> tuple[str, str, bool]:
     """Assemble the main-brain system prompt, and return the reply language mode it
     was built with (the caller needs that mode for the post-generation script-mismatch
@@ -1867,8 +1888,13 @@ def build_reply_system_prompt(
 
     persist=False makes the build read-only (it skips the tamil_locked write) so the
     operator "What Anril saw" reconstruction can never change a lead.
+
+    line_scope (business_lines.LineScope) is computed once by the caller. When active, the prompt
+    names the lead's business (or the businesses on this number), ai_teach shows only Shared plus
+    that business, and the selling packages are cut to it. None = unscoped, byte-identical to before.
     """
-    system_prompt = _build_base_prompt(channel, tenant_id)
+    from app.services import business_lines as _business_lines
+    system_prompt = _build_base_prompt(channel, tenant_id, _business_lines.prompt_block(db, tenant_id, line_scope))
     if campaign_name:
         system_prompt += (
             f'\n\nCAMPAIGN CONTEXT:\nThis lead came from the "{campaign_name}" campaign. '
@@ -1946,7 +1972,7 @@ def build_reply_system_prompt(
             # lead holding a live session row still being told "the expert will be in
             # touch" / "reply so the payment can continue" -- pointing at a flow that
             # no longer runs, with no way out short of editing the rows by hand.
-            intake_config = get_intake_config(tenant_id, db=db)
+            intake_config = _business_lines.scoped_config(get_intake_config(tenant_id, db=db), line_scope)
             from app.services import deal_engine
             if channel == "whatsapp" and deal_engine.is_enabled(intake_config):
                 # AI-native selling: the model sees the offerings, the required details and
@@ -2033,7 +2059,7 @@ def build_reply_system_prompt(
     # Today's date (always), offers on now, answers the owner taught, the shop's words.
     # services/ai_teach.py; never raises, adds only the date line if its tables can't be read.
     from app.services import ai_teach
-    system_prompt += ai_teach.prompt_block(db, tenant_id)
+    system_prompt += ai_teach.prompt_block(db, tenant_id, line_scope=line_scope)
     # Bookings set up (link on + a service): the booking link, the AI's one booking ability.
     # services/booking_ai.py; never raises, adds nothing when Bookings isn't set up.
     from app.services import booking_ai
@@ -2212,12 +2238,29 @@ async def generate_reply(
 
     campaign_tag_id, campaign_name = _resolve_campaign(db, lead_id)
 
+    # Businesses on one number: which business this lead is in, worked out ONCE and threaded through
+    # knowledge, catalogue, offers and packages. Feature off = no extra query, nothing changes.
+    from app.services import business_lines as _business_lines
+    try:
+        line_scope = _business_lines.scope_for_lead(db, tenant_id, lead_id)
+    except Exception:
+        # Fail closed: Shared details only, never another business's, and the reply still goes out.
+        logger.exception("Business scope read failed for lead %s -- answering from Shared details only", lead_id)
+        line_scope = _business_lines.LineScope(True, None, None)
+    # A lead with no business who names one ("Astro books price?") is put on it for this reply too.
+    # This is the only way in for Instagram, Facebook and Telegram leads (no picker there).
+    try:
+        line_scope = _business_lines.claim_by_text(db, tenant_id, lead_id, line_scope, message)
+    except Exception:
+        logger.exception("Business name match failed for lead %s -- keeping the current scope", lead_id)
+
     # RAG: retrieve the most relevant knowledge-base chunks for THIS message
     try:
         context_text = await get_knowledge_context(
             tenant_id,
             query=message,
             campaign_tag_id=campaign_tag_id,
+            line_scope=line_scope,
         )
     except Exception as e:
         logger.warning(f"Knowledge context fetch failed for lead {lead_id}: {e}")
@@ -2228,7 +2271,7 @@ async def generate_reply(
     catalog_max_images = 0
     try:
         catalog_context, catalog_tools, catalog_items_by_id, catalog_max_images = await _build_catalog_context(
-            db, tenant_id, message
+            db, tenant_id, message, line_scope=line_scope
         )
     except Exception:
         catalog_context = ""
@@ -2274,6 +2317,7 @@ async def generate_reply(
     deal_ctx = deal_turn.build_context(
         db, tenant_id, lead_id, phone or lead_data.get("phone"),
         channel=channel, catalog=catalog_items_by_id, max_images=catalog_max_images,
+        line_scope=line_scope,
     )
     # v9.2: what the customer says about themselves (budget, item, date...) goes on their About panel.
     # A small separate read that runs alongside the reply, never in its way (a tool here would cost a
@@ -2316,6 +2360,7 @@ async def generate_reply(
             # only a package/addon key is a tapped offering.
             tapped_option_key=None if _is_choice_tap(interactive_id) else interactive_id,
             last_seen_at=last_seen_at,
+            line_scope=line_scope,
         )
         # recent_thread already fetched at step 0 (reuse - no extra DB call)
         chat_messages: list[dict] = [{"role": "system", "content": system_prompt}]

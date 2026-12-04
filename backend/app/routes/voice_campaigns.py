@@ -33,7 +33,7 @@ from app.services import interested_pool, reach_audience
 from app.services.voice_ai_meter import campaign_meter
 from app.services.voice_campaign_connect import count_ready_telecallers
 from app.services.voice_campaign_common import (
-    AI_CALLS, AUDIO_BUCKET, CALLS, CALLING_HOURS_END, CALLING_HOURS_START, CAMPAIGNS, CANCELLED, CONNECT_ANSWERED,
+    AI_CALLS, AUDIO_BUCKET, BATCHES, CALLS, CALLING_HOURS_END, CALLING_HOURS_START, CAMPAIGNS, CANCELLED, CONNECT_ANSWERED,
     CONNECT_MISSED, CONNECT_NONE_FREE, DIALING, DONE, DRAFT, HEALTH, IST, INTERESTED, KEY_CALLBACK,
     KEY_CONNECT, NO_ANSWER, NOT_INTERESTED, ON_CALLBACK, ON_CONNECT, QUEUED, RECORDINGS, RUNNING, SCHEDULED,
     STOPPED, clean_contact_values, clean_key_actions, estimate_minutes, get_bulk_calls_config, is_blocked,
@@ -79,6 +79,10 @@ class Contact(BaseModel):
 class AudienceIn(BaseModel):
     group_id: str | None = None
     contacts: list[Contact] | None = Field(default=None, max_length=50000)
+    # Where the list came from, for the results page's "Added" filter (migration 370). A label only, never
+    # used in a query. Example: source "csv", source_name "chennai-dec.csv". Ignored for a group: kind "group".
+    source: Literal["csv", "paste"] | None = None
+    source_name: str | None = Field(default=None, max_length=120)
 
 
 class CampaignIn(AudienceIn):
@@ -271,7 +275,11 @@ def _group_people(db, ctx: dict, group_id: str) -> tuple[list[dict], int]:
     return people, int(res.get("stopped") or 0)
 
 
-def _filter_people(db, tenant_id: str, raw: list[dict], already_stopped: int = 0) -> _Audience:
+ADD_TOO_MANY = "That is {n:,} people. You can add at most {max:,} at a time. Please split it."
+
+
+def _filter_people(db, tenant_id: str, raw: list[dict], already_stopped: int = 0,
+                   too_many: str | None = None) -> _Audience:
     """Clean phones, drop repeats, match to leads, drop do-not-call. Each raw item: {phone, name?, lead_id?}."""
     unique: dict[str, dict] = {}
     invalid = 0
@@ -282,6 +290,8 @@ def _filter_people(db, tenant_id: str, raw: list[dict], already_stopped: int = 0
         elif key not in unique:
             unique[key] = item
     if len(unique) > MAX_PEOPLE:
+        if too_many:
+            raise _bad(too_many.format(n=len(unique), max=MAX_PEOPLE))
         raise _bad(f"That is {len(unique):,} people. One campaign can have at most {MAX_PEOPLE:,}. Please split it.")
     leads = _lookup_leads(db, tenant_id, list(unique))
     people: list[dict] = []
@@ -297,7 +307,7 @@ def _filter_people(db, tenant_id: str, raw: list[dict], already_stopped: int = 0
     return _Audience(people=people, skipped_do_not_call=blocked, skipped_invalid=invalid)
 
 
-def _build_audience(db, ctx: dict, body: AudienceIn) -> _Audience:
+def _build_audience(db, ctx: dict, body: AudienceIn, too_many: str | None = None) -> _Audience:
     """The shared builder behind preview and create: exactly one of group_id / contacts."""
     if bool(body.group_id) == (body.contacts is not None):
         raise _bad("Choose a saved group or add phone numbers, not both and not neither.")
@@ -305,7 +315,7 @@ def _build_audience(db, ctx: dict, body: AudienceIn) -> _Audience:
         raw, stopped = _group_people(db, ctx, body.group_id)
     else:
         raw, stopped = [c.model_dump() for c in body.contacts or []], 0
-    return _filter_people(db, ctx["tenant_id"], raw, stopped)
+    return _filter_people(db, ctx["tenant_id"], raw, stopped, too_many)
 
 
 def _stats(audience: _Audience) -> dict:
@@ -602,9 +612,33 @@ def preview_audience(body: AudienceIn, ctx: dict = Depends(require_view)):
     return _stats(_build_audience(get_supabase(), ctx, body))
 
 
-def _insert_calls(db, tenant_id: str, campaign_id: str, people: list[dict]) -> None:
+def _source_of(body: AudienceIn) -> tuple[str, str | None]:
+    """(kind, label) of one list. Example: a group -> ("group", "Chennai leads"); a file -> ("csv",
+    "chennai-dec.csv"); pasted numbers, or contacts with no source -> ("paste", None)."""
+    name = (body.source_name or "").strip() or None
+    if body.group_id:
+        return "group", name
+    if body.source == "csv":
+        return "csv", name
+    return "paste", None
+
+
+def _new_batch(db, ctx: dict, campaign_id: str, kind: str, name: str | None, audience: "_Audience",
+               skipped_already: int = 0) -> str:
+    """One batch row for one list of people entering a campaign. Returns its id."""
+    row = {"campaign_id": campaign_id, "tenant_id": ctx["tenant_id"], "source_kind": kind,
+           "source_name": name[:120] if name else None, "added_count": len(audience.people),
+           "skipped_already": skipped_already, "skipped_do_not_call": audience.skipped_do_not_call,
+           "skipped_invalid": audience.skipped_invalid}
+    if ctx.get("user_id"):
+        row["created_by"] = ctx["user_id"]
+    return db.table(BATCHES).insert(row).execute().data[0]["id"]
+
+
+def _insert_calls(db, tenant_id: str, campaign_id: str, people: list[dict], batch_id: str) -> None:
     rows = [{"campaign_id": campaign_id, "tenant_id": tenant_id, "lead_id": p["lead_id"], "phone": p["phone"],
-             "name": p["name"], "status": QUEUED, **({"contact_values": p["values"]} if p.get("values") else {})}
+             "name": p["name"], "status": QUEUED, "batch_id": batch_id,
+             **({"contact_values": p["values"]} if p.get("values") else {})}
             for p in people]
     for i in range(0, len(rows), INSERT_CHUNK):
         db.table(CALLS).insert(rows[i:i + INSERT_CHUNK]).execute()
@@ -635,7 +669,8 @@ def _create_draft(db, ctx: dict, name: str, audio_url: str, audio_seconds: int |
                   audience: _Audience, caller_id: str, on_interested: str = ON_CALLBACK,
                   recording_id: str | None = None, key_actions: dict | None = None,
                   mode: str = MODE_RECORDING, ai_settings: dict | None = None,
-                  interested_assign: str = "shared") -> dict:
+                  interested_assign: str = "shared", source_kind: str = "first",
+                  source_name: str | None = None) -> dict:
     """One 'draft' campaign plus one 'queued' call row per person. Zero people = 400."""
     if not audience.people:
         raise _bad("Nobody is left to call. Everyone was skipped (do-not-call or not a real phone number).")
@@ -657,7 +692,8 @@ def _create_draft(db, ctx: dict, name: str, audio_url: str, audio_seconds: int |
         row["created_by"] = ctx["user_id"]
     campaign_id = db.table(CAMPAIGNS).insert(row).execute().data[0]["id"]
     try:
-        _insert_calls(db, tenant_id, campaign_id, audience.people)
+        batch_id = _new_batch(db, ctx, campaign_id, source_kind, source_name, audience)
+        _insert_calls(db, tenant_id, campaign_id, audience.people, batch_id)
     except Exception:
         logger.exception("voice campaign %s: saving the people failed, removing the empty draft", campaign_id)
         db.table(CAMPAIGNS).delete().eq("id", campaign_id).eq("tenant_id", tenant_id).execute()
@@ -692,8 +728,10 @@ def create_campaign(body: CampaignIn, ctx: dict = Depends(require_manage)):
         audio_url, audio_seconds = body.audio_url, body.audio_seconds
     audience = _build_audience(db, ctx, body)
     _require_telecaller_for_connect(db, tenant_id, body.on_interested, key_actions)
+    kind, source_name = _source_of(body)
     return _create_draft(db, ctx, name, audio_url, audio_seconds, audience, config.caller_id,
-                         body.on_interested, recording_id, key_actions, body.mode, ai_settings, body.interested_assign)
+                         body.on_interested, recording_id, key_actions, body.mode, ai_settings, body.interested_assign,
+                         kind, source_name)
 
 
 # ── one campaign: read, start, stop, call again ───────────────────────────────
@@ -701,7 +739,7 @@ def create_campaign(body: CampaignIn, ctx: dict = Depends(require_manage)):
 _SUMMARY_COLUMNS = ("id,name,status,stop_reason,total_count,audio_seconds,caller_id,created_at,started_at,finished_at,"
                     "on_interested,interested_assign,scheduled_for,recording_id,key_actions,mode,ai_settings")
 _CALL_COLUMNS = ("id,name,phone,status,result,ended_at,connect_status,live_status,digits,contact_values,"
-                 "call_kind,ai_reason,ai_note,ai_handover")
+                 "call_kind,ai_reason,ai_note,ai_handover,batch_id")
 _COUNT_KEYS = (QUEUED, DIALING, INTERESTED, NOT_INTERESTED, NO_ANSWER, CANCELLED, "talked_live", "connect_missed")
 
 
@@ -890,18 +928,54 @@ def interested_count(ctx: dict = Depends(require_any_permission("bulk_calls.view
     return {"waiting": interested_pool.waiting_count(get_supabase(), ctx["tenant_id"])}
 
 
+_BATCH_COUNT_KEYS = (INTERESTED, NOT_INTERESTED, NO_ANSWER, QUEUED, DIALING, CANCELLED)
+
+
+def _batches(db, tenant_id: str, campaign_id: str) -> list[dict]:
+    """The lists of people in one campaign, oldest first, each with its own counts and rupees. Example:
+    "New year offer" -> [2 Dec first list: 10 interested, 4 Dec chennai-dec.csv: 40 interested, Rs 360].
+    A failed count read shows zeros: the results page must still load. With one list the page shows no filter,
+    so its counts are not read (the results poll runs every 5 seconds)."""
+    rows = (db.table(BATCHES).select("id,created_at,source_kind,source_name,added_count")
+            .eq("tenant_id", tenant_id).eq("campaign_id", campaign_id).order("created_at").execute().data or [])
+    out = {r["id"]: {**r, "counts": dict.fromkeys(_BATCH_COUNT_KEYS, 0), "cost_inr": 0.0} for r in rows}
+    if len(out) < 2:
+        return list(out.values())
+    try:
+        counted = db.rpc("voice_campaign_batch_counts",
+                         {"p_tenant_id": tenant_id, "p_campaign_id": campaign_id}).execute().data
+    except Exception:
+        logger.warning("bulk calls: batch counts failed for campaign %s, showing zeros", campaign_id, exc_info=True)
+        counted = []
+    for r in counted or []:
+        batch = out.get(r.get("batch_id"))
+        if batch is None:
+            continue
+        people = int(r.get("people") or 0)
+        for key in (r.get("status"), r.get("result")):
+            if key in batch["counts"]:
+                batch["counts"][key] += people
+        batch["cost_inr"] = round(batch["cost_inr"] + float(r.get("rupees") or 0), 2)
+    return list(out.values())
+
+
 @router.get("/{campaign_id}")
 def get_campaign(campaign_id: str, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
-                 result: str | None = None, ctx: dict = Depends(require_view)):
+                 result: str | None = None, batch: str | None = None, ctx: dict = Depends(require_view)):
     tenant_id = ctx["tenant_id"]
     if result is not None and result not in RESULTS:
         raise _bad("result must be one of: interested, not_interested, no_answer.")
     db = get_supabase()
     row = _get_campaign(db, tenant_id, campaign_id)
+    batches = _batches(db, tenant_id, row["id"])
+    if batch is not None and batch not in {b["id"] for b in batches}:
+        raise _bad("That list is not part of this campaign.")
     query = (db.table(CALLS).select(_CALL_COLUMNS + ",connect_caller_id", count="exact")
              .eq("campaign_id", row["id"]).eq("tenant_id", tenant_id))
     if result:
         query = query.eq("result", result)
+    if batch:
+        query = query.eq("batch_id", batch)
     page = query.order("created_at").order("id").range(offset, offset + limit - 1).execute()
     rows = page.data or []
     names = _telecaller_names(db, tenant_id, {c["connect_caller_id"] for c in rows if c.get("connect_caller_id")})
@@ -913,7 +987,7 @@ def get_campaign(campaign_id: str, limit: int = Query(50, ge=1, le=200), offset:
     summary = _with_waiting(db, [_summary(row, counts, cost)])[0]
     ai_meter = (campaign_meter(db, tenant_id, row["id"])
                 if _uses_ai(summary["mode"], summary["on_interested"]) else None)
-    return {"campaign": summary, "calls": calls, "total_calls": total, "ai_meter": ai_meter}
+    return {"campaign": summary, "calls": calls, "total_calls": total, "ai_meter": ai_meter, "batches": batches}
 
 
 @router.get("/{campaign_id}/calls/{call_id}/ai")
@@ -960,4 +1034,116 @@ def call_no_answers_again(campaign_id: str, ctx: dict = Depends(require_manage))
     name = f"{old['name'][:112]} (again)"
     return _create_draft(db, ctx, name, old.get("audio_url"), old.get("audio_seconds"), audience, config.caller_id,
                          on_interested, old.get("recording_id"), key_actions, mode, old.get("ai_settings"),
-                         old.get("interested_assign") or "shared")
+                         old.get("interested_assign") or "shared", "again", old["name"])
+
+
+# ── add numbers to a campaign that already exists (migration 370) ─────────────
+
+class AddNumbersIn(AudienceIn):
+    scheduled_for: datetime | None = None   # done/stopped campaigns only: None = start calling now
+
+
+_ADD_COLUMNS = "id,name,status,stop_reason,on_interested,mode,scheduled_for"
+_SAVE_FAILED = "We could not save the list of people. Nothing was added. Please try again."
+
+
+def _new_people(db, tenant_id: str, campaign_id: str, audience: _Audience) -> tuple[list[dict], int]:
+    """(people not yet in this campaign, how many already were). Phones are bare digits on both sides.
+    Example: the paste has 9840671232 and 6383269437; 919840671232 already has a row -> ([6383269437], 1)."""
+    keys = [p["phone"] for p in audience.people]
+    have: set[str] = set()
+    for i in range(0, len(keys), 100):
+        chunk = keys[i:i + 100]
+        rows = _paged(lambda chunk=chunk: db.table(CALLS).select("id,phone").eq("tenant_id", tenant_id)
+                      .eq("campaign_id", campaign_id).in_("phone", chunk))
+        have.update(r["phone"] for r in rows)
+    fresh = [p for p in audience.people if p["phone"] not in have]
+    return fresh, len(keys) - len(fresh)
+
+
+def _drop_batch(db, tenant_id: str, batch_id: str) -> None:
+    """Undo a half-saved add: its call rows, then the batch."""
+    db.table(CALLS).delete().eq("tenant_id", tenant_id).eq("batch_id", batch_id).execute()
+    db.table(BATCHES).delete().eq("tenant_id", tenant_id).eq("id", batch_id).execute()
+
+
+@router.post("/{campaign_id}/numbers/preview")
+def preview_add_numbers(campaign_id: str, body: AudienceIn, ctx: dict = Depends(require_view)):
+    """What "+ Add numbers" would do. Example: 320 in the paste -> total 303, skipped_already 12,
+    skipped_do_not_call 3, skipped_invalid 2."""
+    tenant_id = ctx["tenant_id"]
+    db = get_supabase()
+    cid = _get_campaign(db, tenant_id, campaign_id, "id")["id"]
+    audience = _build_audience(db, ctx, body, ADD_TOO_MANY)
+    fresh, already = _new_people(db, tenant_id, cid, audience)
+    return {**_stats(audience.model_copy(update={"people": fresh})), "skipped_already": already}
+
+
+@router.post("/{campaign_id}/numbers")
+def add_numbers(campaign_id: str, body: AddNumbersIn, background_tasks: BackgroundTasks,
+                ctx: dict = Depends(require_manage)):
+    """Add people to an existing campaign as a new batch. Anyone already in it is skipped, never called twice.
+    running -> they join the queue; scheduled -> called at its time; done/stopped -> it runs again now, or is
+    scheduled for body.scheduled_for. On a stopped campaign only the new people are called."""
+    tenant_id = ctx["tenant_id"]
+    db = get_supabase()
+    row = _get_campaign(db, tenant_id, campaign_id, _ADD_COLUMNS)
+    cid, status = row["id"], row["status"]
+    config = _require_enabled(tenant_id)
+    if status == DRAFT:
+        raise _bad("This campaign has not started yet.", 409)
+    if _uses_ai(row.get("mode") or MODE_RECORDING, row.get("on_interested") or ON_CALLBACK) and not config.ai_enabled:
+        raise _bad(AI_OFF, 403)
+    if (status == STOPPED and row.get("stop_reason") == "monthly_cap"
+            and _usage(db, tenant_id, config.monthly_answered_cap)["answered_this_month"] >= config.monthly_answered_cap):
+        # The dispatcher would stop it again within a minute and cancel the new people.
+        raise _bad("This month's call limit is reached, so we can't start calling again. "
+                   "You can add numbers next month.", 409)
+    if (status == STOPPED and row.get("stop_reason") == "ai_monthly_cap"
+            and _ai_usage(db, tenant_id, config.ai_monthly_minutes_cap)["minutes"] >= config.ai_monthly_minutes_cap):
+        # Same as the call limit: the dispatcher would stop it again and the new people would be locked out.
+        raise _bad("This month's AI minutes are used up, so we can't start calling again. "
+                   "You can add numbers next month.", 409)
+    reopening = status in (DONE, STOPPED)
+    when = _check_start_time(body.scheduled_for) if reopening and body.scheduled_for else None
+    audience = _build_audience(db, ctx, body, ADD_TOO_MANY)
+    fresh, already = _new_people(db, tenant_id, cid, audience)
+    if not fresh:
+        raise _bad("Everyone in this list is already in this campaign, or was skipped.")
+    added = audience.model_copy(update={"people": fresh})
+    kind, source_name = _source_of(body)
+    batch_id = _new_batch(db, ctx, cid, kind, source_name, added, already)
+    try:
+        _insert_calls(db, tenant_id, cid, fresh, batch_id)
+    except Exception as exc:
+        _drop_batch(db, tenant_id, batch_id)
+        if "23505" in str(exc) or "duplicate key" in str(exc):   # two adds raced on the same phone
+            raise _bad("Someone added numbers to this campaign at the same moment. Please try again.", 409)
+        logger.exception("voice campaign %s: adding people failed, batch removed", cid)
+        raise _bad(_SAVE_FAILED, 500)
+
+    total = db.table(CALLS).select("id", count="exact").eq("tenant_id", tenant_id).eq("campaign_id", cid).limit(1).execute()
+    db.table(CAMPAIGNS).update({"total_count": total.count or 0}).eq("id", cid).eq("tenant_id", tenant_id).execute()
+    target = (SCHEDULED if when else RUNNING) if reopening else status
+    if reopening:
+        change = {"status": target, "finished_at": None, "stop_reason": None,
+                  **({"scheduled_for": when} if when else {"started_at": _now()})}
+        db.table(CAMPAIGNS).update(change).eq("id", cid).eq("tenant_id", tenant_id).eq("status", status).execute()
+    current = _get_campaign(db, tenant_id, cid, "id,status")["status"]
+    if current == DONE and target == RUNNING:
+        # The dispatcher saw nobody waiting and closed it while we were saving: open it again.
+        db.table(CAMPAIGNS).update({"status": RUNNING, "finished_at": None}).eq("id", cid).eq(
+            "tenant_id", tenant_id).eq("status", DONE).execute()
+        current = _get_campaign(db, tenant_id, cid, "id,status")["status"]
+    if current == STOPPED:   # Stop was pressed at the same moment: it stands, the new people are not called
+        db.table(CALLS).update({"status": CANCELLED}).eq("tenant_id", tenant_id).eq("batch_id", batch_id).eq(
+            "status", QUEUED).execute()
+        raise _bad("This campaign was stopped while adding. The new numbers were not called.", 409)
+    # Anything else stands: a scheduled one the dispatcher started meanwhile calls the new people with the rest.
+    target = current
+    if target == RUNNING:
+        background_tasks.add_task(_kick_dispatcher)
+    logger.info("voice campaign %s: %d people added (batch %s), %s", cid, len(fresh), batch_id, target)
+    return {"id": cid, "status": target, "added": len(fresh), "skipped_already": already,
+            "skipped_do_not_call": added.skipped_do_not_call, "skipped_invalid": added.skipped_invalid,
+            "batch_id": batch_id, "scheduled_for": when or row.get("scheduled_for")}

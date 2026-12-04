@@ -1058,6 +1058,9 @@ async def route_intake(
         config = get_intake_config(tenant_id, db=db)
         if not config.get("enabled"):
             return False
+        # Businesses on one number: every menu this turn lists only this lead's business (and Shared).
+        from app.services import business_lines
+        config = business_lines.scoped_config(config, business_lines.scope_for_lead(db, tenant_id, lead_id))
 
         session = _get_active_session(lead_id, tenant_id, db)
 

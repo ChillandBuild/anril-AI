@@ -29,7 +29,7 @@ from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 
 from app.companion import (app_data_log, chart_check, chip_pair, chip_repeats, memory_card, memory_refresh,
-                           memory_search, name_once, playground, store, trace, tools as app_tools)
+                           memory_search, name_once, playground, store, trace, verdicts, tools as app_tools)
 from app.companion.birth_guard import strip_app_data, strip_birth_text
 from app.companion.memory import forget_providers, provider_for
 from app.companion.models import AppTool, CompanionReply, ToolResult
@@ -38,8 +38,8 @@ from app.companion.kb import rewrite as kb_rewrite
 from app.companion.kb import search as kb_search
 from app.companion.kb.types import KbResult
 from app.companion.prompt import (build_messages, hide_pasted_chart, label_reply, parse_mood, parse_used, said_talk,
-                                  split_working, who_block, with_reply_language)
-from app.companion.reply_format import (ASKED_DAYS, ASKED_MAX, ReplyFormat, finalize, place_window, read_format,
+                                  split_working, who_block, window_kind, with_reply_language)
+from app.companion.reply_format import (ASKED_DAYS, ASKED_MAX, ReplyFormat, finalize, place_lines, read_format,
                                         strip_tags)
 from app.services import ai_reply
 
@@ -55,12 +55,20 @@ LLM_MAX_TOKENS_WORKING = 3000
 def _max_tokens(companion: dict) -> int:
     return LLM_MAX_TOKENS_WORKING if (companion or {}).get("working_step") else LLM_MAX_TOKENS
 LLM_TEMPERATURE = 0.5
+# A when or yes/no question about the chart (prompt.window_kind): asked twice, it should read the chart the same way
+# (AstroTamil, 3 Dec 2026: "the verdict changes when I ask again"). Chat keeps 0.5 so it doesn't sound canned.
+PREDICTION_TEMPERATURE = 0.2
 LLM_PURPOSE = "companion_reply"
 SLOT_WAIT_SECONDS = 5.0
 ERROR_CHIPS_SECONDS = 2.5   # longest a 503 waits for its 2 chips (error_chips)
 # The person's names to take off the start of a line: set by _reply once the character has answered them today
 # (name_once.py, AstroTamil item 5); empty on every other path. Reset when reply() returns.
 _DROP_NAMES: ContextVar[tuple[str, ...]] = ContextVar("companion_drop_names", default=())
+# This reply's saved-verdict slot (verdicts.py): set by _reply for a when / yes-no question with a topic and a chart;
+# None on every other path. Reset when reply() returns.
+_VERDICT: ContextVar["verdicts.Slot | None"] = ContextVar("companion_verdict", default=None)
+# This reply's temperature: set by _steady once the prompt is built; LLM_TEMPERATURE on every other path.
+_TEMPERATURE: ContextVar[float] = ContextVar("companion_temperature", default=LLM_TEMPERATURE)
 MAX_ROUNDS = 3
 
 FALLBACK_LINES = {
@@ -157,6 +165,12 @@ def character_model(companion: dict | None) -> str:
     return ai_reply.reply_model_or_default((companion or {}).get("model"))
 
 
+def _steady(companion: dict, message: str, kb: KbResult | None) -> None:
+    """A when or yes/no question about the chart gets PREDICTION_TEMPERATURE for this reply (its redo too)."""
+    if window_kind(companion, message, is_small_talk(kb)):
+        _TEMPERATURE.set(PREDICTION_TEMPERATURE)
+
+
 def is_small_talk(kb: KbResult | None) -> bool:
     """True when the question step said no file is needed ("வணக்கம்", "thanks"). Unknown (no search ran) is
     not small talk, so a real question is never sent to the cheap model by mistake."""
@@ -197,7 +211,7 @@ async def _chat(companion: dict, tenant_id: str, prompt: list[dict], model: str 
     def call():
         task = asyncio.create_task(ai_reply._llm_chat(
             prompt, max_tokens=_max_tokens(companion), tenant_id=tenant_id, purpose=LLM_PURPOSE,
-            temperature=LLM_TEMPERATURE, **_model_kw(companion, model, kb)))
+            temperature=_TEMPERATURE.get(), **_model_kw(companion, model, kb)))
         task.add_done_callback(lambda t: t.cancelled() or t.exception())   # a dropped call's error is not logged as lost
         return task
 
@@ -285,7 +299,7 @@ async def reply(
     companion, provider = await _live_companion(tenant_id, companion_id, require_live, model)
     companion = with_reply_language(companion, reply_language)
     sem = await _take_slot(companion_id)
-    names_token = _DROP_NAMES.set(())
+    names_token, verdict_token, heat_token = _DROP_NAMES.set(()), _VERDICT.set(None), _TEMPERATURE.set(LLM_TEMPERATURE)
     try:
         if not use_memory:
             return await _reply_without_memory(companion, tenant_id, message, model, app_data,
@@ -294,6 +308,8 @@ async def reply(
                             model, timezone_name, app_data, profile_name, reply_format)
     finally:
         _DROP_NAMES.reset(names_token)
+        _VERDICT.reset(verdict_token)
+        _TEMPERATURE.reset(heat_token)
         sem.release()
 
 
@@ -387,6 +403,7 @@ async def _reply_without_memory(companion: dict, tenant_id: str, message: str,
     mood = companion.get("default_mood") or "calm"
     prompt = build_messages(companion, mood, kb, "", [], message, app_data=app_data, who=who,
                             reply_format=reply_format)
+    _steady(companion, message, kb)
     _prefetch_asked(tenant_id, reply_format, message)
     raw = None
     try:
@@ -434,9 +451,11 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
     with_kb = ov is None or (not agentic and ov.sources != "memories")
     rewrite = _shared_rewrite(tenant_id, companion, memory, message, history, with_kb)
     try:
-        kb, memory_context = await asyncio.gather(
+        kb, memory_context, slot = await asyncio.gather(
             _knowledge(tenant_id, companion, message, history, rewrite) if with_kb else _no_kb(),
             _memory(memory, tenant_id, companion, person, message, rewrite),
+            # read while the search runs; the agentic Playground path never uses it
+            _no_kb() if agentic else verdicts.find(tenant_id, companion, person, message, app_data),
         )
     finally:
         if rewrite is not None and not rewrite.done():   # memory gave up waiting and nobody else needs it
@@ -448,8 +467,13 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
     if agentic:
         return await _agentic(companion, provider, tenant_id, conversation, person, message, history,
                               memory_context, mood, tools, started, model, ov, app_data, who, reply_format)
+    if slot is not None and slot.kind == "verdict" and is_small_talk(kb):   # build_messages gives small talk no verdict
+        slot = None
+    _VERDICT.set(slot)
     prompt = build_messages(companion, mood, kb, memory_context, history, message, _person_today(companion, person),
-                            app_data=app_data, who=who, reply_format=reply_format)
+                            app_data=app_data, who=who, reply_format=reply_format,
+                            earlier=slot.earlier if slot else None, earlier_remedy=slot.remedy if slot else None)
+    _steady(companion, message, kb)
     prep_ms = int((time.monotonic() - started) * 1000)
     logger.info("companion %s: prompt ready (prep %dms)", companion_id, prep_ms)
     trace.note(prep_ms=prep_ms, passages=len(kb.passages) if kb else 0, kb_failed=bool(kb and kb.failed),
@@ -502,7 +526,7 @@ async def _shaped(tenant_id: str, text: str, raw: str | None, basis: str | None,
     """_shape, then the 2 chips the person sees (chip_pair.py): from the model's ideas, else down the fallback
     ladder; a failed call or a hand-off gets them too. Every reply_format reply passes here, so the final count
     check (exactly_two) is here: with a reply_format, no path returns anything but 2 chips."""
-    text, shape = _shape(text, raw, basis, kb, companion, fmt, question)
+    text, shape = _shape(text, raw, basis, kb, companion, fmt)
     if fmt is not None:
         asked = _asked_texts(fmt, question)
         language = chip_pair.chip_language(companion, question)
@@ -739,9 +763,10 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
 
 
 # A reply cut into pieces for _drop_wrong: a tag ([mood: calm], [chips: ...]) is one piece and always kept, except
-# [window: ...], which states a dasa-bhukti fact and is checked like a sentence; else a sentence, a line end, a char.
+# [window: ...] and [remedy: ...], which the person sees and which can state a chart fact: checked like a sentence;
+# else a sentence, a line end, a char.
 _PIECE = re.compile(r"\[\s*\w+\s*:[^\]]*\]|[^.!?।\n\[]+[.!?।]*|\n|.", re.S)
-_WINDOW_TAG = re.compile(r"^\[\s*window\s*:", re.I)
+_WINDOW_TAG = re.compile(r"^\[\s*(?:window|remedy)\s*:", re.I)
 
 
 def _drop_wrong(chart, raw: str | None) -> str | None:
@@ -764,7 +789,7 @@ def _drop_wrong(chart, raw: str | None) -> str | None:
 def _visible(raw: str | None) -> str:
     """The reply text the person would see: no working block, no [used]/[mood] or reply_format tags."""
     text, _ = parse_used(split_working(raw)[0] or "", 0)
-    return strip_tags(place_window(parse_mood(text, "calm")[0]) or "")   # the window line is checked too
+    return strip_tags(place_lines(parse_mood(text, "calm")[0]) or "")   # the window and remedy lines are checked too
 
 
 def _read_reply(raw: str | None, previous_mood: str, kb: KbResult | None, companion: dict,
@@ -786,7 +811,7 @@ def _read_reply(raw: str | None, previous_mood: str, kb: KbResult | None, compan
         ov.working = working
     text, used = parse_used(raw or "", len(kb.passages) if kb else 0)
     text, mood = parse_mood(text, previous_mood)
-    text = (place_window(text) or "").strip()   # a when answer's [window: ...] line goes first
+    text = (place_lines(text) or "").strip()   # a when answer's [window: ...] line goes first, [remedy: ...] last
     if not text:
         return fallback_line(line_language(companion)), previous_mood, None, []
     basis, sources = label_reply(kb, used)
@@ -816,12 +841,12 @@ def _has_text(raw: str | None, with_format: bool = False) -> bool:
     _read_reply answers with the fallback line. with_format: the [tag:] [button:] [chips:] tags of a
     reply_format count as tags too, so '[mood: calm] [tag: counted] [chips: none]' is nothing to show."""
     text, _ = parse_used(split_working(raw)[0] or "", 0)
-    text = place_window(parse_mood(text, "calm")[0]) or ""
+    text = place_lines(parse_mood(text, "calm")[0]) or ""
     return bool((strip_tags(text) if with_format else text).strip())
 
 
 def _shape(text: str, raw: str | None, basis: str | None, kb: KbResult | None, companion: dict,
-           fmt: ReplyFormat | None, question: str | None = None) -> tuple[str, dict]:
+           fmt: ReplyFormat | None) -> tuple[str, dict]:
     """(text for CompanionReply.text and the saved chat, the four reply_format fields). No format: text as is,
     all four None. With one: text = the bubbles joined by a blank line, never a tag, separator or chip.
     Example: '[tag: counted] Guru 7th la.\n---\nNalla time.\n[chips: Eppo? | Velai?]' ->
@@ -829,13 +854,11 @@ def _shape(text: str, raw: str | None, basis: str | None, kb: KbResult | None, c
     if fmt is None:
         return text, {"bubbles": None, "chips": None, "button": None, "tag": None}
     handed = _handed_off(basis, companion)
-    # the astrologer button comes with an own reading, not with a chart lookup ("What is my lagnam?")
-    reading = basis == "own" and not chart_check.is_chart_lookup(question)
     read = read_format(text, fmt)
     if handed:   # text is already the hand-off line: the model's chip ideas are only in its own reply
         read = read._replace(chips=read_format(raw or "", fmt).chips)
     shaped = finalize(read, fmt, small_talk=is_small_talk(kb), handed_off=handed,
-                      failed=not _has_text(raw, with_format=True), text=text, own=reading,
+                      failed=not _has_text(raw, with_format=True), text=text,
                       fallback_text=handoff_line(companion) if handed else fallback_line(line_language(companion)))
     return "\n\n".join(shaped.bubbles), shaped._asdict()
 
@@ -862,6 +885,8 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
                   app_data: str | None = None) -> CompanionReply:
     """app_data: what the app sent with this message; a live reply keeps it 7 days (app_data_log.py)."""
     companion_id = companion["id"]
+    slot = _VERDICT.get()
+    raw = verdicts.keep(raw, slot)   # a repeat question gets its saved verdict back, word for word
     text, mood, basis, sources = _read_reply(raw, _mood(conversation, companion), kb, companion,
                                              reply_format, chart_failed)
     text = name_once.drop_name(text, _DROP_NAMES.get())   # the name opens only the day's first reply
@@ -880,6 +905,8 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
                                      tool_calls=tool_log or None, basis=shown, sources=sources)
     if mood != conversation.get("mood"):
         await store.set_conversation_mood(tenant_id, conversation["id"], mood)
+    if not chart_failed and basis != "handoff":   # a window the chart guard rejected twice is not one to repeat
+        await verdicts.remember(slot, raw)   # only a first answer is saved, and keep() left that one as the model wrote it
     try:
         await _provider(companion).record_turn(
             tenant_id, companion_id, conversation["end_user_id"], user_message, text)

@@ -8,6 +8,7 @@ from pptx import Presentation
 import pandas as pd
 from app.db.supabase import get_supabase
 from app.config import settings
+from app.services.business_lines import LineScope, allows, column_missing
 
 logger = logging.getLogger(__name__)
 
@@ -52,9 +53,12 @@ def _chunk_text(text: str) -> list[str]:
 
 
 async def _index_chunks(
-    document_id: UUID, tenant_id: str, text: str, db, campaign_tag_id: str | None = None
+    document_id: UUID, tenant_id: str, text: str, db, campaign_tag_id: str | None = None,
+    business_line_id: str | None = None,
 ) -> int:
-    """Chunk → embed → replace this document's chunks. Returns chunk count."""
+    """Chunk → embed → replace this document's chunks. Returns chunk count.
+    business_line_id (the document's business, None = Shared) is sent only when set, so the RPC
+    call is unchanged on a database where migration 369 is not applied yet."""
     from app.services.embeddings import embed_texts, to_pgvector
 
     chunks = _chunk_text(text)
@@ -66,17 +70,17 @@ async def _index_chunks(
 
     db.table("knowledge_chunks").delete().eq("document_id", str(document_id)).eq("tenant_id", tenant_id).execute()
     for idx, (chunk, emb) in enumerate(zip(chunks, embeddings)):
-        db.rpc(
-            "insert_knowledge_chunk",
-            {
-                "p_tenant_id": tenant_id,
-                "p_document_id": str(document_id),
-                "p_chunk_index": idx,
-                "p_content": chunk,
-                "p_embedding": to_pgvector(emb),
-                "p_campaign_tag_id": campaign_tag_id,
-            },
-        ).execute()
+        params = {
+            "p_tenant_id": tenant_id,
+            "p_document_id": str(document_id),
+            "p_chunk_index": idx,
+            "p_content": chunk,
+            "p_embedding": to_pgvector(emb),
+            "p_campaign_tag_id": campaign_tag_id,
+        }
+        if business_line_id:
+            params["p_line_id"] = business_line_id
+        db.rpc("insert_knowledge_chunk", params).execute()
     return len(chunks)
 
 from app.services.gemini_client import gemini_extract_document_text
@@ -177,13 +181,27 @@ async def process_document(
     )
 
 
-def _full_text_context(tenant_id: str, db, campaign_tag_id: str | None = None) -> str:
+def _line_args(line_scope: LineScope | None) -> dict:
+    """The business filter for the search RPCs. Empty (no new keys) unless the feature is active,
+    so the call is identical to the pre-369 one for a one-business tenant or an unmigrated database."""
+    if line_scope is None or not line_scope.active:
+        return {}
+    if line_scope.line_id:
+        return {"p_line_id": line_scope.line_id}
+    return {"p_shared_only": True}
+
+
+def _full_text_context(
+    tenant_id: str, db, campaign_tag_id: str | None = None, line_scope: LineScope | None = None
+) -> str:
     """Legacy full-text injection — used as the embedding-failure fallback.
     Campaign-scoped to match RPC semantics: when campaign_tag_id is set, only that
-    campaign's docs + global (untagged) docs; when None, all docs (unchanged)."""
+    campaign's docs + global (untagged) docs; when None, all docs (unchanged).
+    When businesses are on (line_scope.active), also only this lead's business + Shared docs."""
+    scoped = line_scope is not None and line_scope.active
     q = (
         db.table("knowledge_documents")
-        .select("name,full_text")
+        .select("name,full_text,business_line_id" if scoped else "name,full_text")
         .eq("tenant_id", tenant_id)
         .eq("status", "indexed")
     )
@@ -193,7 +211,7 @@ def _full_text_context(tenant_id: str, db, campaign_tag_id: str | None = None) -
     parts = [
         f"=== {doc['name']} ===\n{doc['full_text']}"
         for doc in (res.data or [])
-        if doc.get("full_text")
+        if doc.get("full_text") and (not scoped or allows(line_scope, doc.get("business_line_id")))
     ]
     return _cap_fallback("\n\n".join(parts))
 
@@ -215,7 +233,8 @@ def _format_excerpts(rows: list[dict]) -> str:
 
 
 async def _semantic_search(
-    db, tenant_id: str, query: str, campaign_tag_id: str | None = None, match_count: int = _MATCH_COUNT
+    db, tenant_id: str, query: str, campaign_tag_id: str | None = None, match_count: int = _MATCH_COUNT,
+    line_scope: LineScope | None = None,
 ) -> list[dict]:
     """Vector similarity via Jina embeddings + match_knowledge_chunks RPC."""
     from app.services.embeddings import embed_query, to_pgvector
@@ -228,6 +247,7 @@ async def _semantic_search(
             "p_tenant_id": tenant_id,
             "match_count": match_count,
             "p_campaign_tag_id": campaign_tag_id,
+            **_line_args(line_scope),
         },
     ).execute()
     return res.data or []
@@ -259,7 +279,7 @@ async def search_chunks(
 
 
 def _keyword_search(
-    db, tenant_id: str, query: str, campaign_tag_id: str | None = None
+    db, tenant_id: str, query: str, campaign_tag_id: str | None = None, line_scope: LineScope | None = None
 ) -> list[dict]:
     """Postgres full-text + trigram match — no external API, language-agnostic tokens."""
     res = db.rpc(
@@ -269,6 +289,7 @@ def _keyword_search(
             "p_tenant_id": tenant_id,
             "match_count": _MATCH_COUNT,
             "p_campaign_tag_id": campaign_tag_id,
+            **_line_args(line_scope),
         },
     ).execute()
     return res.data or []
@@ -290,7 +311,8 @@ def _rrf_merge(lists: list[list[dict]], top_n: int, k: int = 60) -> list[dict]:
 
 
 async def get_knowledge_context(
-    tenant_id: str, query: str | None = None, campaign_tag_id: str | None = None
+    tenant_id: str, query: str | None = None, campaign_tag_id: str | None = None,
+    line_scope: LineScope | None = None,
 ) -> str:
     """
     Retrieve the most relevant knowledge-base excerpts for this tenant's message.
@@ -300,13 +322,16 @@ async def get_knowledge_context(
       - "keyword": Postgres full-text/trigram — exact tokens, no embedding API.
       - "hybrid": both, fused with Reciprocal Rank Fusion.
 
+    line_scope (businesses on one number): when active, only the lead's business + Shared files
+    are searched; None or inactive changes nothing.
+
     Always falls back to full-text injection when the query is empty, retrieval errors,
     or nothing matches — North Star: a provider hiccup must never blank the knowledge base.
     """
     db = get_supabase()
     if not query or not query.strip():
         try:
-            return _full_text_context(tenant_id, db, campaign_tag_id)
+            return _full_text_context(tenant_id, db, campaign_tag_id, line_scope)
         except Exception as e:
             logger.error(f"Knowledge full-text fetch failed: {e}")
             return ""
@@ -318,21 +343,21 @@ async def get_knowledge_context(
     rows: list[dict] = []
     try:
         if mode == "keyword":
-            rows = _keyword_search(db, tenant_id, query, campaign_tag_id)
+            rows = _keyword_search(db, tenant_id, query, campaign_tag_id, line_scope=line_scope)
         elif mode == "hybrid":
             sem: list[dict] = []
             kw: list[dict] = []
             try:
-                sem = await _semantic_search(db, tenant_id, query, campaign_tag_id)
+                sem = await _semantic_search(db, tenant_id, query, campaign_tag_id, line_scope=line_scope)
             except Exception as e:
                 logger.warning(f"Hybrid: semantic leg failed for tenant {tenant_id}: {e}")
             try:
-                kw = _keyword_search(db, tenant_id, query, campaign_tag_id)
+                kw = _keyword_search(db, tenant_id, query, campaign_tag_id, line_scope=line_scope)
             except Exception as e:
                 logger.warning(f"Hybrid: keyword leg failed for tenant {tenant_id}: {e}")
             rows = _rrf_merge([sem, kw], _MATCH_COUNT)
         else:
-            rows = await _semantic_search(db, tenant_id, query, campaign_tag_id)
+            rows = await _semantic_search(db, tenant_id, query, campaign_tag_id, line_scope=line_scope)
     except Exception as e:
         logger.warning(f"KB retrieval ({mode}) failed for tenant {tenant_id}: {e}. Falling back to full-text.")
 
@@ -341,7 +366,7 @@ async def get_knowledge_context(
     logger.info(f"No chunks matched ({mode}) for tenant {tenant_id} — falling back to full-text injection")
 
     try:
-        return _full_text_context(tenant_id, db, campaign_tag_id)
+        return _full_text_context(tenant_id, db, campaign_tag_id, line_scope)
     except Exception as e:
         logger.error(f"Knowledge full-text fallback failed: {e}")
         return ""
@@ -350,13 +375,18 @@ async def get_knowledge_context(
 async def reindex_tenant(tenant_id: str) -> dict:
     """Re-chunk + embed every indexed document for a tenant (backfill for pre-RAG docs)."""
     db = get_supabase()
-    res = (
-        db.table("knowledge_documents")
-        .select("id,full_text,campaign_tag_id")
-        .eq("tenant_id", tenant_id)
-        .eq("status", "indexed")
-        .execute()
-    )
+    def _fetch(columns: str):
+        return (
+            db.table("knowledge_documents").select(columns)
+            .eq("tenant_id", tenant_id).eq("status", "indexed").execute()
+        )
+
+    try:
+        res = _fetch("id,full_text,campaign_tag_id,business_line_id")
+    except Exception as e:
+        if not column_missing(e):   # only "migration 369 not applied yet" may fall back to Shared
+            raise
+        res = _fetch("id,full_text,campaign_tag_id")
     docs = res.data or []
     total_chunks = 0
     reindexed = 0
@@ -366,7 +396,8 @@ async def reindex_tenant(tenant_id: str) -> dict:
             continue
         try:
             total_chunks += await _index_chunks(
-                UUID(doc["id"]), tenant_id, text, db, campaign_tag_id=doc.get("campaign_tag_id")
+                UUID(doc["id"]), tenant_id, text, db, campaign_tag_id=doc.get("campaign_tag_id"),
+                business_line_id=doc.get("business_line_id"),
             )
             reindexed += 1
         except Exception as e:

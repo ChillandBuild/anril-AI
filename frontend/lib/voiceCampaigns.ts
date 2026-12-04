@@ -83,6 +83,33 @@ export type VoiceContact = { phone: string; name?: string; values?: VoiceContact
 
 export type VoiceAudience = { group_id?: string; contacts?: VoiceContact[] };
 
+/** Where a list came from, for the results page's "Added" filter. A label only. Ignored for a group. */
+export type VoiceAudienceSource = { source?: "csv" | "paste"; source_name?: string };
+
+/** One list of people that entered a campaign: the first list, or one "+ Add numbers" (migration 370). */
+export type VoiceBatch = {
+  id: string;
+  created_at: string;
+  source_kind: "first" | "group" | "csv" | "paste" | "again";
+  source_name: string | null;
+  added_count: number;
+  counts: Pick<VoiceCounts, "interested" | "not_interested" | "no_answer" | "queued" | "dialing" | "cancelled">;
+  cost_inr: number;
+};
+
+export type AddNumbersPreview = VoicePreview & { skipped_already: number };
+
+export type AddNumbersResult = {
+  id: string;
+  status: VoiceStatus;
+  added: number;
+  skipped_already: number;
+  skipped_do_not_call: number;
+  skipped_invalid: number;
+  batch_id: string;
+  scheduled_for: string | null;
+};
+
 export type VoicePreview = {
   total: number;
   skipped_do_not_call: number;
@@ -165,6 +192,8 @@ export type VoiceCall = {
   ai_reason?: string | null;
   ai_note?: string | null;
   ai_handover?: AiHandover | null;
+  /** The list this person came in with. Missing on an older backend. */
+  batch_id?: string | null;
 };
 
 export type CampaignDetail = {
@@ -173,6 +202,8 @@ export type CampaignDetail = {
   total_calls: number;
   /** The AI numbers of an AI campaign; null for a plain recording one. */
   ai_meter?: AiMeter | null;
+  /** The lists of people in this campaign, oldest first. Missing on an older backend: treat as []. */
+  batches?: VoiceBatch[];
 };
 
 /** Shown whenever the server gives no usable reason. */
@@ -292,7 +323,7 @@ export const voiceCampaigns = {
     key_actions?: VoiceKeyActions;
     mode?: "recording" | "ai";
     ai_settings?: AiSettings;
-  } & VoiceAudience) => call<VoiceDraft>("/", { method: "POST" }, body),
+  } & VoiceAudience & VoiceAudienceSource) => call<VoiceDraft>("/", { method: "POST" }, body),
 
   /** scheduled_for: an ISO time with an offset, 2 minutes to 30 days ahead, 9 am to 8:59 pm India time. */
   start: (id: string, scheduledFor?: string) =>
@@ -306,9 +337,10 @@ export const voiceCampaigns = {
 
   list: () => call<{ campaigns: CampaignSummary[] }>("/"),
 
-  get: (id: string, opts: { limit?: number; offset?: number; result?: VoiceResult } = {}) => {
+  get: (id: string, opts: { limit?: number; offset?: number; result?: VoiceResult; batch?: string } = {}) => {
     const q = new URLSearchParams({ limit: String(opts.limit ?? 50), offset: String(opts.offset ?? 0) });
     if (opts.result) q.set("result", opts.result);
+    if (opts.batch) q.set("batch", opts.batch);
     return call<CampaignDetail>(`/${id}?${q.toString()}`);
   },
 
@@ -319,6 +351,14 @@ export const voiceCampaigns = {
   interestedCount: () => call<{ waiting: number }>("/interested/count"),
 
   callNoAnswersAgain: (id: string) => call<VoiceDraft>(`/${id}/call-no-answers-again`, { method: "POST" }),
+
+  /** What "+ Add numbers" would do: who is new, who is already in the campaign, who is skipped. */
+  addNumbersPreview: (id: string, audience: VoiceAudience & VoiceAudienceSource) =>
+    call<AddNumbersPreview>(`/${id}/numbers/preview`, { method: "POST" }, audience),
+
+  /** Add people as a new batch. scheduled_for (done/stopped campaigns only) starts it later; left out = now. */
+  addNumbers: (id: string, body: VoiceAudience & VoiceAudienceSource & { scheduled_for?: string }) =>
+    call<AddNumbersResult>(`/${id}/numbers`, { method: "POST" }, body),
 };
 
 /* ---------- Minimal CSV read for "Upload a file" ---------- */
@@ -482,6 +522,14 @@ const pad2 = (n: number) => String(n).padStart(2, "0");
    so the picker, the checks and the labels all use that one clock, whatever zone the browser is in. */
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 export const INDIA_TIME_ZONE = "Asia/Kolkata";
+
+/** The most people one list can bring in (a new campaign, or one "+ Add numbers"). Same as the backend's MAX_PEOPLE. */
+export const MAX_PEOPLE = 5000;
+
+/** The sentence to show for a failed request. */
+export function errText(err: unknown): string {
+  return err instanceof Error ? err.message : "Something went wrong. Please try again.";
+}
 
 /** An instant as the India wall clock, in the form a datetime-local input wants ("2026-12-02T10:00"). */
 function indiaClock(d: Date): string {

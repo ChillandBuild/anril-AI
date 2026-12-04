@@ -9,6 +9,7 @@ from app.dependencies.tenant import get_tenant_id, require_permission
 from app.services import knowledge_sort as ks
 from app.services import knowledge_sort_gate as sort_gate
 from app.services import knowledge_versions as kv
+from app.services.business_lines import active_line_id_or_400, column_missing
 from app.services.business_profile import get_handover_line
 from app.services.knowledge_kit import readiness
 from app.services.knowledge_service import DOCS_BUCKET, process_document, reindex_tenant
@@ -25,6 +26,8 @@ _DOC_LIST_COLUMNS = (
     "id,tenant_id,name,file_type,size_bytes,status,error_message,created_at,"
     "campaign_tag_id,storage_path,sorted_at,sort_state"
 )
+# business_line_id arrives with migration 369: asked for first, dropped if the column isn't there yet.
+_DOC_LIST_COLUMNS_WITH_LINE = _DOC_LIST_COLUMNS + ",business_line_id"
 
 router = APIRouter(dependencies=[Depends(require_knowledge_read)])
 
@@ -98,7 +101,14 @@ def _search_issue(doc: dict, *, has_chunks: bool, has_jina_key: bool) -> str | N
 @router.get("/documents")
 async def list_documents(tenant_id: str = Depends(get_tenant_id)):
     db = get_supabase()
-    res = db.table("knowledge_documents").select(_DOC_LIST_COLUMNS).eq("tenant_id", tenant_id).order("created_at", desc=True).execute()
+    def _read(columns: str):
+        return db.table("knowledge_documents").select(columns).eq("tenant_id", tenant_id).order("created_at", desc=True).execute()
+    try:
+        res = _read(_DOC_LIST_COLUMNS_WITH_LINE)
+    except Exception as exc:
+        if not column_missing(exc):
+            raise
+        res = _read(_DOC_LIST_COLUMNS)   # migration 369 not applied yet
     docs = res.data or []
     pending = (
         db.table("knowledge_reviews")
@@ -151,12 +161,17 @@ async def upload_document(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     campaign_tag_id: Optional[str] = Form(None),
+    business_line_id: Optional[str] = Form(None),
     replaces_document_id: Optional[str] = Form(None),
     tenant_id: str = Depends(get_tenant_id),
     _ctx: dict = Depends(require_knowledge_manage),
 ):
     content = await file.read()
     db = get_supabase()
+
+    # Empty / missing means Shared (every business). Otherwise it must be one of this
+    # tenant's active businesses.
+    business_line_id = active_line_id_or_400(db, tenant_id, business_line_id)
 
     # Empty-string from a multipart form means "All campaigns" → store as NULL.
     campaign_tag_id = campaign_tag_id or None
@@ -203,6 +218,8 @@ async def upload_document(
         "campaign_tag_id": campaign_tag_id,
         "storage_path": storage_path,
     }
+    if business_line_id:   # only when set: a database without migration 369 has no such column
+        doc_data["business_line_id"] = business_line_id
     res = db.table("knowledge_documents").insert(doc_data).execute()
     if not res.data:
         raise HTTPException(status_code=500, detail="Failed to create document record")
@@ -224,6 +241,34 @@ async def upload_document(
 
     return res.data[0]
 
+
+
+class DocumentLineBody(BaseModel):
+    business_line_id: Optional[str] = Field(default=None, max_length=64)
+
+
+@router.patch("/documents/{doc_id}/business-line")
+async def set_document_business_line(
+    doc_id: UUID,
+    body: DocumentLineBody,
+    tenant_id: str = Depends(get_tenant_id),
+    _ctx: dict = Depends(require_knowledge_manage),
+):
+    """Moves a file (and every searchable chunk of it) to one business, or back to Shared (null).
+    A sorted file's rule lines move with it (Description <-> a business's About); owner-only when
+    that changes either text. A file already under an archived business may keep that label."""
+    db = get_supabase()
+    owned = (db.table("knowledge_documents").select("id")
+             .eq("id", str(doc_id)).eq("tenant_id", tenant_id).limit(1).execute().data)
+    if not owned:
+        raise HTTPException(status_code=404, detail="Document not found")
+    line_id = active_line_id_or_400(db, tenant_id, body.business_line_id,
+                                    stored=lambda: ks._doc_line_id(db, tenant_id, str(doc_id)))
+    try:
+        return ks.relabel_document(db, tenant_id, str(doc_id), line_id,
+                                   user_id=_ctx.get("user_id"), is_owner=_is_owner(_ctx))
+    except ks.KnowledgeError as e:
+        raise _http(e)
 
 
 @router.post("/reindex")

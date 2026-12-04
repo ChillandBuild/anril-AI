@@ -12,7 +12,11 @@ import logging
 import re
 import time
 from datetime import date, datetime, timedelta
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
+
+if TYPE_CHECKING:
+    from app.services.business_lines import LineScope
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +88,7 @@ def _run(fn):
 
 # ---------------------------------------------------------------- the prompt block
 
-_cache: dict[tuple[str, str], tuple[float, str]] = {}
+_cache: dict[tuple, tuple[float, str]] = {}
 
 
 def clear_cache(tenant_id: str | None = None) -> None:
@@ -148,16 +152,24 @@ def save_media_rule(db, tenant_id: str, rule: str) -> str:
     return text
 
 
-def _taught_text(db, tenant_id: str, today: date) -> str:
+def _taught_text(db, tenant_id: str, today: date, line_scope=None) -> str:
+    # Businesses on one number: only when the scope is active do the reads carry business_line_id
+    # (a database without migration 369 never sees the column), and rows of another business drop out.
+    scoped = bool(line_scope is not None and line_scope.active)
+    if scoped:
+        from app.services import business_lines as _bl
+        _keep = lambda rows: [r for r in rows if _bl.allows(line_scope, r.get("business_line_id"))]  # noqa: E731
+    else:
+        _keep = lambda rows: rows  # noqa: E731
     parts: list[str] = []
     media = read_media_rule(db, tenant_id)
     if media:
         parts.append(f"\n\nWHEN A CUSTOMER SENDS A PHOTO OR VOICE NOTE: {media}")
 
-    offers = _live_offers(_rows(
-        db.table("ai_offers").select("title,details,starts_on,ends_on")
+    offers = _live_offers(_keep(_rows(
+        db.table("ai_offers").select("title,details,starts_on,ends_on,business_line_id" if scoped else "title,details,starts_on,ends_on")
         .eq("tenant_id", tenant_id).is_("deleted_at", "null").gte("ends_on", today.isoformat())
-        .order("ends_on").limit(50).execute()), today)
+        .order("ends_on").limit(50).execute())), today)
     if offers:
         lines = []
         for o in offers:
@@ -176,9 +188,9 @@ def _taught_text(db, tenant_id: str, today: date) -> str:
          "their prices, offers or facts; those come only from the catalogue, knowledge and offers above):",
          "- Customer: {p}\n  Reply: {r}"),
     ):
-        items = _rows(
-            db.table("ai_teach_items").select("prompt,reply,updated_at")
-            .eq("tenant_id", tenant_id).eq("kind", kind).order("updated_at", desc=True).limit(cap_items).execute())
+        items = _keep(_rows(
+            db.table("ai_teach_items").select("prompt,reply,updated_at,business_line_id" if scoped else "prompt,reply,updated_at")
+            .eq("tenant_id", tenant_id).eq("kind", kind).order("updated_at", desc=True).limit(cap_items).execute()))
         lines, used = [], 0
         for it in items:
             line = template.format(p=_squash(it.get("prompt")), r=_squash(it.get("reply")))
@@ -191,19 +203,22 @@ def _taught_text(db, tenant_id: str, today: date) -> str:
     return "".join(parts)
 
 
-def prompt_block(db, tenant_id: str, now: datetime | None = None) -> str:
+def prompt_block(db, tenant_id: str, now: datetime | None = None, line_scope: "LineScope | None" = None) -> str:
     """TODAY line (always) + offers on now + taught answers + words. Cached per tenant for 60 s.
-    Any read problem logs one warning per cache window and adds only the TODAY line."""
+    Any read problem logs one warning per cache window and adds only the TODAY line.
+    line_scope (services/business_lines.LineScope): when active, only Shared rows and the lead's
+    business show, and the cache is kept per business so one business's offers never leak to another."""
     now = now or datetime.now(IST)
     today = today_ist(now)
     head = today_line(now)
-    key = (tenant_id, today.isoformat())
+    active = bool(line_scope is not None and line_scope.active)
+    key = (tenant_id, today.isoformat(), line_scope.line_id if active else "*", active)
     hit = _cache.get(key)
     mono = time.monotonic()
     if hit and mono - hit[0] < _CACHE_SECONDS:
         return head + hit[1]
     try:
-        extra = _taught_text(db, tenant_id, today)
+        extra = _taught_text(db, tenant_id, today, line_scope)
     except Exception as exc:
         logger.warning("Teach & offers prompt block skipped for tenant %s: %s", tenant_id, exc)
         extra = ""
@@ -250,10 +265,26 @@ def list_items(db, tenant_id: str, kind: str | None = None) -> list[dict]:
         return []
 
 
+def _line_name(db, tenant_id: str, row: dict) -> str:
+    """The business a teach row is labelled with, for messages: its name, or "Shared"."""
+    line_id = row.get("business_line_id")
+    if not line_id:
+        return "Shared"
+    try:
+        found = (db.table("business_lines").select("name").eq("tenant_id", tenant_id).eq("id", line_id)
+                 .limit(1).execute().data or [])
+    except Exception:
+        found = []
+    return (found[0].get("name") or "").strip() if found and (found[0].get("name") or "").strip() \
+        else "another business"
+
+
 def save_item(db, tenant_id: str, kind: str, prompt: str, reply: str, *, source: str = "manual",
-              user_id: str | None = None, message_id: str | None = None) -> dict:
+              user_id: str | None = None, message_id: str | None = None, line: dict | None = None) -> dict:
     """Adds an item. The same question (match_key) again updates that row's reply, bumps times_taught
-    and updated_at: one row, counted once per teaching."""
+    and updated_at: one row, counted once per teaching.
+    line: {"business_line_id": id-or-None}, only when the caller sent a label (migration 369 may not be
+    applied yet, so the column is never written otherwise)."""
     prompt, reply, key = _clean_item(kind, prompt, reply)
     if source not in SOURCES:
         source = "manual"
@@ -263,10 +294,14 @@ def save_item(db, tenant_id: str, kind: str, prompt: str, reply: str, *, source:
         existing = _rows(found)
         if existing:
             row = existing[0]
+            if line is not None and row.get("business_line_id") != line.get("business_line_id"):
+                raise TeachError(f"This question is already taught for {_line_name(db, tenant_id, row)}. "
+                                 "Edit that answer or change its business.", 409)
             patch = {"reply": reply, "prompt": prompt, "times_taught": int(row.get("times_taught") or 1) + 1,
                      "updated_at": _now_iso()}
             if message_id:
                 patch["message_id"] = message_id
+            patch.update(line or {})
             res = _run(lambda: db.table("ai_teach_items").update(patch)
                        .eq("id", row["id"]).eq("tenant_id", tenant_id).execute())
             clear_cache(tenant_id)
@@ -277,7 +312,7 @@ def save_item(db, tenant_id: str, kind: str, prompt: str, reply: str, *, source:
             res = _run(lambda: db.table("ai_teach_items").insert({
                 "tenant_id": tenant_id, "kind": kind, "prompt": prompt, "reply": reply, "match_key": key,
                 "source": source, "created_by": user_id,
-                **({"message_id": message_id} if message_id else {})}).execute())
+                **({"message_id": message_id} if message_id else {}), **(line or {})}).execute())
             clear_cache(tenant_id)
             return _rows(res)[0]
         except TableMissing:
@@ -288,7 +323,8 @@ def save_item(db, tenant_id: str, kind: str, prompt: str, reply: str, *, source:
     raise TeachError("Could not save that. Try again.", 409)
 
 
-def update_item(db, tenant_id: str, item_id: str, prompt: str | None, reply: str | None) -> dict:
+def update_item(db, tenant_id: str, item_id: str, prompt: str | None, reply: str | None,
+                line: dict | None = None) -> dict:
     found = _rows(_run(lambda: db.table("ai_teach_items").select("*").eq("id", item_id)
                        .eq("tenant_id", tenant_id).limit(1).execute()))
     if not found:
@@ -301,7 +337,7 @@ def update_item(db, tenant_id: str, item_id: str, prompt: str | None, reply: str
                            .eq("kind", row["kind"]).eq("match_key", key).limit(1).execute()))
         if clash and clash[0]["id"] != item_id:
             raise TeachError("You already have this one. Edit that entry instead.")
-    patch = {"prompt": new_prompt, "reply": new_reply, "match_key": key, "updated_at": _now_iso()}
+    patch = {"prompt": new_prompt, "reply": new_reply, "match_key": key, "updated_at": _now_iso(), **(line or {})}
     res = _run(lambda: db.table("ai_teach_items").update(patch).eq("id", item_id).eq("tenant_id", tenant_id).execute())
     clear_cache(tenant_id)
     return {**row, **patch, **(_rows(res)[0] if _rows(res) else {})}
@@ -440,11 +476,11 @@ def list_offers(db, tenant_id: str, now: datetime | None = None) -> list[dict]:
 
 def create_offer(db, tenant_id: str, title: str, details: str | None, starts_on, ends_on, *,
                  source: str = "manual", broadcast_ref: str | None = None, user_id: str | None = None,
-                 now: datetime | None = None) -> dict:
+                 now: datetime | None = None, line: dict | None = None) -> dict:
     fields = _check_offer(title, details, starts_on, ends_on, today_ist(now), check_end_today=True)
     res = _run(lambda: db.table("ai_offers").insert({
         "tenant_id": tenant_id, **fields, "source": source if source in ("manual", "reach") else "manual",
-        "broadcast_ref": broadcast_ref, "created_by": user_id}).execute())
+        "broadcast_ref": broadcast_ref, "created_by": user_id, **(line or {})}).execute())
     clear_cache(tenant_id)
     return _rows(res)[0]
 
@@ -466,6 +502,8 @@ def update_offer(db, tenant_id: str, offer_id: str, changes: dict, now: datetime
         changes.get("title", row["title"]), changes.get("details", row.get("details")),
         changes.get("starts_on", row["starts_on"]), new_end, today, check_end_today=ends_changed)
     patch = {**fields, "updated_at": _now_iso()}
+    if "business_line_id" in changes:   # only when the caller sent a label (column needs migration 369)
+        patch["business_line_id"] = changes["business_line_id"]
     res = _run(lambda: db.table("ai_offers").update(patch).eq("id", offer_id).eq("tenant_id", tenant_id).execute())
     clear_cache(tenant_id)
     return {**row, **patch, **(_rows(res)[0] if _rows(res) else {})}
