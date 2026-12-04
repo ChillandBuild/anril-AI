@@ -8,7 +8,7 @@ from pptx import Presentation
 import pandas as pd
 from app.db.supabase import get_supabase
 from app.config import settings
-from app.services.business_lines import LineScope, allows
+from app.services.business_lines import LineScope, allows, column_missing
 
 logger = logging.getLogger(__name__)
 
@@ -383,7 +383,9 @@ async def reindex_tenant(tenant_id: str) -> dict:
 
     try:
         res = _fetch("id,full_text,campaign_tag_id,business_line_id")
-    except Exception:   # migration 368 not applied yet: no such column
+    except Exception as e:
+        if not column_missing(e):   # only "migration 368 not applied yet" may fall back to Shared
+            raise
         res = _fetch("id,full_text,campaign_tag_id")
     docs = res.data or []
     total_chunks = 0

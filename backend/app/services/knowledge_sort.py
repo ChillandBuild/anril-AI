@@ -19,6 +19,7 @@ import httpx
 
 from app.db.supabase import get_supabase
 from app.services import knowledge_sort_gate as gate
+from app.services.business_lines import column_missing
 from app.services import knowledge_versions as versions
 from app.services.knowledge_kit import scrub_placeholders, split_kit, strip_example
 from app.services.description_diff import (
@@ -1019,6 +1020,37 @@ def _check_profile_word_limit(text: str) -> None:
         )
 
 
+ABOUT_MAX = 4000   # business_lines.about check constraint
+
+
+def _active_line(db, tenant_id: str, line_id: str) -> dict | None:
+    """The tenant's ACTIVE business with this id, or None (archived, deleted, another tenant's)."""
+    rows = (db.table("business_lines").select("id,about")
+            .eq("id", str(line_id)).eq("tenant_id", tenant_id).eq("active", True)
+            .limit(1).execute().data or [])
+    return rows[0] if rows else None
+
+
+def _merge_about(tenant_id: str, line_id: str, about: str, new_lines: list[str]) -> str:
+    """The business's About plus the new rule lines (one per line, skipping lines already there,
+    case-insensitive). Over 4,000 chars the OLDEST lines go from the top; one warning is logged."""
+    lines = [line for line in lines_of(about) if line.strip()]
+    present = {normalize(line).lower() for line in lines}
+    for line in new_lines:
+        key = normalize(line).lower()
+        if key and key not in present:
+            present.add(key)
+            lines.append(normalize(line))
+    merged = "\n".join(lines)
+    if len(merged) > ABOUT_MAX:
+        while len(lines) > 1 and len("\n".join(lines)) > ABOUT_MAX:
+            lines.pop(0)
+        merged = "\n".join(lines)[-ABOUT_MAX:]   # a single line longer than the cap keeps its tail
+        logger.warning(f"knowledge_sort: tenant {tenant_id} business line {line_id}: About passed "
+                       f"{ABOUT_MAX} characters, the oldest lines were dropped to keep the newest rules.")
+    return merged
+
+
 def apply_review(db, tenant_id: str, document_id: str, choices: ApplyChoices, *, user_id: str | None, is_owner: bool) -> dict:
     """Commit an approved review. Database writes only -- the caller schedules
     index_facts() so chunking/embedding never holds up the response; until the chunks
@@ -1030,27 +1062,48 @@ def apply_review(db, tenant_id: str, document_id: str, choices: ApplyChoices, *,
 
     base_text = latest.get("content") or ""
     final, new_lines = compute_final_description(review, base_text, machine_lines(db, tenant_id), choices)
-    _check_profile_word_limit(final)
+    # A file that belongs to one business sends its rules to that business's About, never the
+    # shared Description (the other business's leads would read them). None = Shared: today's path.
+    line_id = _doc_line_id(db, tenant_id, document_id)
+    if not line_id:
+        _check_profile_word_limit(final)
     # An empty result is allowed (2026-09-20): a file that is all look-up facts gets
     # indexed even when nothing in it describes the business. The review screen warns
     # that Anril has no identity yet; it no longer refuses. An empty Description is
     # degraded, not broken -- _build_base_prompt() just omits the BUSINESS DESCRIPTION
     # block, so the developer-owned master prompt still governs the reply.
-    changed = normalize_text(final) != normalize_text(base_text)
-    if changed and not is_owner:
-        raise OwnerRequiredError(
-            "Only an account owner can apply changes to the Description. Ask an owner to review this file."
-        )
+    line = _active_line(db, tenant_id, line_id) if line_id else None
+    new_about = None
+    if line_id:
+        changed = False   # the shared Description is not touched by this file
+        about = line.get("about") or "" if line else ""
+        new_about = _merge_about(tenant_id, line_id, about, new_lines) if line else None
+        if line and new_about != about and not is_owner:
+            raise OwnerRequiredError(
+                "Only an account owner can apply changes to a business's About text. Ask an owner to review this file."
+            )
+        if not line:
+            logger.warning(f"knowledge_sort: tenant {tenant_id} document {document_id}: its business line "
+                           f"{line_id} is archived or gone, so its rules were not written anywhere.")
+        scope_lines = {normalize(x) for x in lines_of(new_about if new_about is not None else "")}
+    else:
+        changed = normalize_text(final) != normalize_text(base_text)
+        if changed and not is_owner:
+            raise OwnerRequiredError(
+                "Only an account owner can apply changes to the Description. Ask an owner to review this file."
+            )
+        scope_lines = {normalize(line) for line in lines_of(final)}
 
     replaces = review.get("replaces_document_id")
     if replaces:
-        final_norm = {normalize(line) for line in lines_of(final)}
-        new_lines += [line for line in _doc_rule_lines(db, tenant_id, replaces) if line in final_norm]
+        new_lines += [line for line in _doc_rule_lines(db, tenant_id, replaces) if line in scope_lines]
     rule_lines = list(dict.fromkeys(new_lines))
 
     reason = "resort" if review.get("origin") == "resort" else "upload"
     if changed:
         versions.save_description(db, tenant_id, final, reason, user_id)
+    elif line and new_about != (line.get("about") or ""):
+        db.table("business_lines").update({"about": new_about}).eq("id", str(line_id)).eq("tenant_id", tenant_id).execute()
 
     facts = review.get("proposed_facts") or ""
     doc = _get_doc(db, tenant_id, document_id, "id,campaign_tag_id") or {}
@@ -1100,11 +1153,14 @@ def discard_review(db, tenant_id: str, document_id: str) -> None:
 
 def _doc_line_id(db, tenant_id: str, document_id: str) -> str | None:
     """The business the document belongs to (None = Shared). Read separately so a database
-    without migration 368 (no such column) just answers Shared instead of failing the index."""
+    without migration 368 (no such column) just answers Shared instead of failing the index.
+    Any other error is re-raised: guessing "Shared" on a timeout would expose a business's file."""
     try:
         rows = (db.table("knowledge_documents").select("business_line_id")
                 .eq("id", str(document_id)).eq("tenant_id", tenant_id).limit(1).execute().data or [])
-    except Exception:
+    except Exception as e:
+        if not column_missing(e):
+            raise
         return None
     return (rows[0] or {}).get("business_line_id") if rows else None
 
@@ -1169,7 +1225,14 @@ def build_delete_preview(db, tenant_id: str, document_id: str) -> dict:
     if not doc:
         raise NotFoundError("Document not found.")
     latest = versions.current_description_version(db, tenant_id)
-    text = latest.get("content") or ""
+    # A file that belongs to a business put its rules in that business's About, so that is the
+    # text a delete trims. An archived business: nothing to trim, and the Description is never touched.
+    line_id = _doc_line_id(db, tenant_id, document_id)
+    if line_id:
+        line = _active_line(db, tenant_id, line_id)
+        text = (line or {}).get("about") or ""
+    else:
+        text = latest.get("content") or ""
     lines = lines_of(text)
 
     own = {normalize(line) for line in (doc.get("rule_lines") or []) if normalize(line)}
@@ -1197,7 +1260,7 @@ def build_delete_preview(db, tenant_id: str, document_id: str) -> dict:
         "has_facts": bool((doc.get("full_text") or "").strip()),
         "remove_lines": remove,
         "edited_lines": edited,
-        "description_will_change": bool(remove),
+        "description_will_change": bool(remove) and not line_id,   # a business's file trims its About instead
     }
 
 
@@ -1212,7 +1275,8 @@ def delete_document(
     is_owner: bool,
 ) -> dict:
     preview = build_delete_preview(db, tenant_id, document_id)
-    if base_version_id is not None and base_version_id != preview["base_version_id"]:
+    line_id = _doc_line_id(db, tenant_id, document_id)
+    if not line_id and base_version_id is not None and base_version_id != preview["base_version_id"]:
         raise StaleError("Your Description changed since this was prepared. Close this and try again.")
 
     drop = {normalize(line) for line in preview["remove_lines"]}
@@ -1221,7 +1285,18 @@ def delete_document(
 
     changed = False
     final = versions.current_description(tenant_id)
-    if drop:
+    if line_id:
+        # The preview listed lines from the business's About: trim those there, leave the Description alone.
+        line = _active_line(db, tenant_id, line_id)
+        about = (line or {}).get("about") or ""
+        trimmed = remove_lines(about, drop) if drop else about
+        if line and normalize_text(trimmed) != normalize_text(about):
+            if not is_owner:
+                raise OwnerRequiredError(
+                    "Deleting this file would change a business's About text, and only an account owner can do that."
+                )
+            db.table("business_lines").update({"about": trimmed}).eq("id", str(line_id)).eq("tenant_id", tenant_id).execute()
+    elif drop:
         trimmed = remove_lines(final, drop)
         if normalize_text(trimmed) != normalize_text(final):
             if not is_owner:

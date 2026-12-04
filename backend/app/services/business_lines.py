@@ -16,6 +16,13 @@ MAX_LINES = 10
 MAX_ASKS = 2   # how many times the AI asks "which business?" before it stops asking
 
 
+def column_missing(error: Exception) -> bool:
+    """True when a database error is PostgREST saying business_line_id does not exist yet
+    (migration 368 not applied). Anything else (a timeout, a dropped connection) is NOT that:
+    treating it as "no business" would turn a business's private file into a Shared one."""
+    return "business_line_id" in str(error)
+
+
 class LineScope(NamedTuple):
     active: bool                  # feature on AND >= 2 active lines
     line_id: Optional[str]        # the lead's business, None = not picked
