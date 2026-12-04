@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from app.db.supabase import get_supabase
+from app.services import knowledge_sort_gate as gate
 from app.services import knowledge_versions as versions
 from app.services.knowledge_kit import scrub_placeholders, split_kit, strip_example
 from app.services.description_diff import (
@@ -798,6 +799,35 @@ async def run_sort(
     }).execute().data[0]
 
 
+def _gated(call, default=None):
+    """Run one sort-gate step. The gate must never break a sort, so any error from it is
+    logged and ignored (e.g. its table does not exist until migration 367 is applied)."""
+    try:
+        return call()
+    except Exception as exc:
+        logger.warning(f"knowledge_sort: sort gate step failed ({type(exc).__name__}: {exc})")
+        return default
+
+
+def _gate_closed(db, tenant_id: str, key: str | None) -> bool:
+    return bool(_gated(lambda: gate.is_closed(gate.load(db, tenant_id, key)), False))
+
+
+def _count_failure(db, tenant_id: str, key: str | None, document_name: str, exc: Exception) -> bool:
+    """Tell the sort gate about a failed sort. True when this failure closed the gate, in which
+    case the operator has been alerted."""
+    kind = _fail_kind(exc)
+    if not kind or not key:
+        return False
+    count = gate.record_failure(
+        db, tenant_id, key, kind=kind, document_name=document_name, gate=gate.load(db, tenant_id, key)
+    )
+    if count < gate.GATE_AFTER:
+        return False
+    gate.alert_operator(db, tenant_id, key, document_name=document_name, kind=kind, count=count)
+    return True
+
+
 async def sort_document(*, tenant_id: str, document_id: str, user_id: str | None, replaces_document_id: str | None = None) -> None:
     """Background entry point for uploads and re-sorts. Never raises: a failure is
     written to the document as a plain-language message the client can act on.
@@ -807,7 +837,7 @@ async def sort_document(*, tenant_id: str, document_id: str, user_id: str | None
     from app.services.knowledge_service import _MAX_TEXT_CHARS
 
     db = get_supabase()
-    doc = _get_doc(db, tenant_id, document_id, "id,status,source_text,campaign_tag_id")
+    doc = _get_doc(db, tenant_id, document_id, "id,name,status,source_text,campaign_tag_id")
     if not doc:
         return
     was_indexed = doc.get("status") == "indexed"
@@ -815,7 +845,12 @@ async def sort_document(*, tenant_id: str, document_id: str, user_id: str | None
         # A re-sort of a not-yet-applied upload keeps the file it was replacing.
         replaces_document_id = (_latest_review(db, tenant_id, document_id) or {}).get("replaces_document_id")
     source = doc.get("source_text") or ""
+    key = gate.source_hash(source)
+    blocked = _gate_closed(db, tenant_id, key)
     try:
+        if blocked:
+            # This exact text already failed the same way twice on this code: no AI call.
+            raise SortError(gate.BLOCKED_MESSAGE)
         await run_sort(
             db,
             tenant_id=tenant_id,
@@ -830,16 +865,23 @@ async def sort_document(*, tenant_id: str, document_id: str, user_id: str | None
         updates = {"sort_state": "review", "error_message": None}
         if not was_indexed:
             updates["status"] = "review_pending"
+        _gated(lambda: gate.clear(db, tenant_id, key))
     except Exception as e:
         if isinstance(e, SortError):
             message = str(e)
         else:
             logger.exception(f"knowledge_sort: sorting failed for document {document_id}")
             message = SortError.message
+        if not blocked and _gated(lambda: _count_failure(db, tenant_id, key, doc.get("name") or "", e), False):
+            message = gate.BLOCKED_MESSAGE
         updates = {"sort_state": "failed", "error_message": message}
         if not was_indexed:
             updates["status"] = "failed"
     db.table("knowledge_documents").update(updates).eq("id", document_id).eq("tenant_id", tenant_id).execute()
+    if key:
+        # Its own write: before migration 367 the column is missing, and that must not lose the result above.
+        _gated(lambda: db.table("knowledge_documents").update({"source_hash": key})
+               .eq("id", document_id).eq("tenant_id", tenant_id).execute())
 
 
 def prepare_resort(db, tenant_id: str, document_id: str) -> None:
@@ -853,6 +895,8 @@ def prepare_resort(db, tenant_id: str, document_id: str) -> None:
     source = doc.get("source_text") or ("" if doc.get("sorted_at") else (doc.get("full_text") or ""))
     if not source.strip():
         raise SortError("There's no text to sort in this file. Upload it again.")
+    if _gate_closed(db, tenant_id, gate.source_hash(source)):
+        raise SortError(gate.BLOCKED_MESSAGE)
     updates = {"sort_state": "sorting", "error_message": None}
     if not doc.get("source_text"):
         updates["source_text"] = source

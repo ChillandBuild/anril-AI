@@ -140,3 +140,260 @@ def test_a_broken_database_gives_empty_answers():
     assert g.blocked_document_ids(db, T) == set()
     g.clear(db, T, KEY)
     g.alert_operator(db, T, KEY, document_name=NAME, kind="answer_cut_off", count=2)
+
+
+# ─── In front of the sort ───────────────────────────────────────────────────────
+
+SRC = "Consultations start from 29 rupees."  # KEY is its hash
+
+
+@pytest.fixture
+def sorting(env, monkeypatch):
+    monkeypatch.setattr(ks, "get_supabase", lambda: env.db)
+    monkeypatch.setenv("RENDER_GIT_COMMIT", "aaaaaaaaaaaa")
+    return env
+
+
+def _failing_model(monkeypatch, make_error):
+    calls: list[int] = []
+
+    async def _fake(*a, **k):
+        calls.append(1)
+        raise make_error()
+
+    monkeypatch.setattr(ks, "_llm_json", _fake)
+    return calls
+
+
+def _cut_off(monkeypatch):
+    return _failing_model(monkeypatch, lambda: ks.UnreadableResultError(cut_off=True))
+
+
+async def _sort(doc):
+    await ks.sort_document(tenant_id=T, document_id=doc["id"], user_id=None)
+
+
+def _saved(db, doc) -> dict:
+    return next(r for r in db.rows("knowledge_documents") if r["id"] == doc["id"])
+
+
+def _state(db, doc) -> tuple:
+    row = _saved(db, doc)
+    return row["status"], row["sort_state"], row["error_message"]
+
+
+@pytest.mark.asyncio
+async def test_second_same_failure_closes_the_gate_and_tells_the_operator(sorting, monkeypatch):
+    db = sorting.db
+    _cut_off(monkeypatch)
+    doc = add_doc(db, name=NAME, source_text=SRC)
+    await _sort(doc)
+    assert _state(db, doc) == ("failed", "failed", ks.UnreadableResultError.message)
+    assert db.rows("incidents") == []
+    await _sort(doc)
+    assert _state(db, doc) == ("failed", "failed", g.BLOCKED_MESSAGE)
+    assert _saved(db, doc)["source_hash"] == KEY
+    assert db.rows(g.TABLE)[0]["fail_count"] == 2
+    (incident,) = db.rows("incidents")
+    assert incident["type"] == "knowledge_sort_blocked"
+    assert NAME in incident["detail"]["message"] and "cut off" in incident["detail"]["message"]
+
+
+@pytest.mark.asyncio
+async def test_a_blocked_file_makes_no_model_call(sorting, monkeypatch):
+    calls = _cut_off(monkeypatch)
+    doc = add_doc(sorting.db, name=NAME, source_text=SRC)
+    for _ in range(3):
+        await _sort(doc)
+    assert len(calls) == 2
+    assert _state(sorting.db, doc) == ("failed", "failed", g.BLOCKED_MESSAGE)
+
+
+@pytest.mark.asyncio
+async def test_a_reupload_of_a_blocked_file_makes_no_model_call(sorting, monkeypatch):
+    db = sorting.db
+    calls = _cut_off(monkeypatch)
+    doc = add_doc(db, name=NAME, source_text=SRC)
+    await _sort(doc)
+    await _sort(doc)
+    db.table("knowledge_documents").delete().eq("id", doc["id"]).execute()
+    again = add_doc(db, name=NAME, source_text=SRC)
+    await _sort(again)
+    assert len(calls) == 2
+    assert _state(db, again) == ("failed", "failed", g.BLOCKED_MESSAGE)
+    assert len(db.rows("incidents")) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_changed_file_gets_fresh_tries(sorting, monkeypatch):
+    calls = _cut_off(monkeypatch)
+    doc = add_doc(sorting.db, name=NAME, source_text=SRC)
+    await _sort(doc)
+    await _sort(doc)
+    edited = add_doc(sorting.db, name=NAME, source_text=SRC + " Open 9 to 5.")
+    await _sort(edited)
+    assert len(calls) == 3
+    assert _state(sorting.db, edited) == ("failed", "failed", ks.UnreadableResultError.message)
+
+
+@pytest.mark.asyncio
+async def test_a_new_code_version_reopens_the_gate(sorting, monkeypatch):
+    calls = _cut_off(monkeypatch)
+    doc = add_doc(sorting.db, name=NAME, source_text=SRC)
+    await _sort(doc)
+    await _sort(doc)
+    monkeypatch.setenv("RENDER_GIT_COMMIT", "bbbbbbbbbbbb")
+    await _sort(doc)
+    assert len(calls) == 3
+    assert sorting.db.rows(g.TABLE)[0]["fail_count"] == 1
+    assert _state(sorting.db, doc) == ("failed", "failed", ks.UnreadableResultError.message)
+
+
+@pytest.mark.asyncio
+async def test_the_gate_reopens_after_an_hour(sorting, monkeypatch):
+    db = sorting.db
+    calls = _cut_off(monkeypatch)
+    doc = add_doc(db, name=NAME, source_text=SRC)
+    await _sort(doc)
+    await _sort(doc)
+    db.rows(g.TABLE)[0]["last_failed_at"] = (datetime.now(timezone.utc) - timedelta(minutes=61)).isoformat()
+    await _sort(doc)
+    assert len(calls) == 3
+    assert db.rows(g.TABLE)[0]["fail_count"] == 3  # one more failure closes it again
+    assert _state(db, doc) == ("failed", "failed", g.BLOCKED_MESSAGE)
+    assert len(db.rows("incidents")) == 1  # still one alert that day
+    await _sort(doc)
+    assert len(calls) == 3
+
+
+@pytest.mark.asyncio
+async def test_success_forgets_earlier_failures(sorting, monkeypatch):
+    _cut_off(monkeypatch)
+    doc = add_doc(sorting.db, name=NAME, source_text=SRC)
+    await _sort(doc)
+    assert len(sorting.db.rows(g.TABLE)) == 1
+    fake_model(monkeypatch, labels=lambda sid, text: ("FACT", []))
+    await _sort(doc)
+    assert _state(sorting.db, doc) == ("review_pending", "review", None)
+    assert sorting.db.rows(g.TABLE) == []
+
+
+@pytest.mark.asyncio
+async def test_a_client_fixable_failure_is_never_counted(sorting, monkeypatch):
+    calls = _failing_model(monkeypatch, lambda: ks.SortError(ks.NO_MODEL_MESSAGE))
+    doc = add_doc(sorting.db, name=NAME, source_text=SRC)
+    for _ in range(3):
+        await _sort(doc)
+    assert len(calls) == 3
+    assert _state(sorting.db, doc) == ("failed", "failed", ks.NO_MODEL_MESSAGE)
+    assert sorting.db.rows(g.TABLE) == [] and sorting.db.rows("incidents") == []
+
+
+@pytest.mark.asyncio
+async def test_an_unexpected_error_is_counted_by_its_class(sorting, monkeypatch):
+    _failing_model(monkeypatch, lambda: ValueError("boom"))
+    doc = add_doc(sorting.db, name=NAME, source_text=SRC)
+    await _sort(doc)
+    assert _state(sorting.db, doc) == ("failed", "failed", ks.SortError.message)
+    await _sort(doc)
+    assert _state(sorting.db, doc) == ("failed", "failed", g.BLOCKED_MESSAGE)
+    assert "an internal error (ValueError)" in sorting.db.rows("incidents")[0]["detail"]["message"]
+
+
+@pytest.mark.asyncio
+async def test_a_different_failure_starts_the_count_again(sorting, monkeypatch):
+    doc = add_doc(sorting.db, name=NAME, source_text=SRC)
+    _cut_off(monkeypatch)
+    await _sort(doc)
+    _failing_model(monkeypatch, lambda: ValueError("boom"))
+    await _sort(doc)
+    assert sorting.db.rows(g.TABLE)[0]["fail_count"] == 1
+    assert _state(sorting.db, doc) == ("failed", "failed", ks.SortError.message)
+
+
+@pytest.mark.asyncio
+async def test_a_blocked_live_file_stays_live(sorting, monkeypatch):
+    _cut_off(monkeypatch)
+    doc = add_doc(sorting.db, name=NAME, status="indexed", source_text=SRC)
+    for _ in range(3):
+        await _sort(doc)
+    assert _state(sorting.db, doc) == ("indexed", "failed", g.BLOCKED_MESSAGE)
+
+
+@pytest.mark.asyncio
+async def test_empty_text_is_never_gated(sorting, monkeypatch):
+    _failing_model(monkeypatch, lambda: ValueError("boom"))
+    monkeypatch.setattr(ks, "run_sort", ks._llm_json)  # whatever an empty file does, it fails every time
+    doc = add_doc(sorting.db, name=NAME, source_text="")
+    for _ in range(3):
+        await _sort(doc)
+    assert sorting.db.rows(g.TABLE) == [] and sorting.db.rows("incidents") == []
+    assert _state(sorting.db, doc) == ("failed", "failed", ks.SortError.message)
+    assert _saved(sorting.db, doc).get("source_hash") is None
+
+
+@pytest.mark.asyncio
+async def test_a_broken_gate_never_breaks_a_sort(sorting, monkeypatch):
+    def broken(*a, **k):
+        raise RuntimeError("gate is down")
+
+    for name in ("load", "record_failure", "clear", "alert_operator", "is_closed"):
+        monkeypatch.setattr(g, name, broken)
+    _cut_off(monkeypatch)
+    doc = add_doc(sorting.db, name=NAME, source_text=SRC)
+    await _sort(doc)
+    await _sort(doc)
+    assert _state(sorting.db, doc) == ("failed", "failed", ks.UnreadableResultError.message)
+    fake_model(monkeypatch, labels=lambda sid, text: ("FACT", []))
+    await _sort(doc)
+    assert _state(sorting.db, doc) == ("review_pending", "review", None)
+
+
+@pytest.mark.asyncio
+async def test_prepare_resort_refuses_a_blocked_file(sorting, monkeypatch):
+    _cut_off(monkeypatch)
+    doc = add_doc(sorting.db, name=NAME, source_text=SRC)
+    await _sort(doc)
+    ks.prepare_resort(sorting.db, T, doc["id"])  # one failure: a re-sort is still allowed
+    await _sort(doc)
+    with pytest.raises(ks.SortError) as e:
+        ks.prepare_resort(sorting.db, T, doc["id"])
+    assert str(e.value) == g.BLOCKED_MESSAGE
+    assert _state(sorting.db, doc) == ("failed", "failed", g.BLOCKED_MESSAGE)
+
+
+class _NoHashColumn:
+    """The database before migration 367: knowledge_documents has no source_hash column."""
+
+    def __init__(self, db):
+        self._db = db
+
+    def table(self, name):
+        if name == g.TABLE:
+            raise RuntimeError('relation "knowledge_sort_failures" does not exist')
+        query = self._db.table(name)
+        real_update = query.update
+
+        def update(payload):
+            if "source_hash" in payload:
+                raise RuntimeError('column "source_hash" does not exist')
+            return real_update(payload)
+
+        query.update = update
+        return query
+
+    def __getattr__(self, name):
+        return getattr(self._db, name)
+
+
+@pytest.mark.asyncio
+async def test_sorting_works_before_the_migration_is_applied(env, monkeypatch):
+    monkeypatch.setattr(ks, "get_supabase", lambda: _NoHashColumn(env.db))
+    _cut_off(monkeypatch)
+    doc = add_doc(env.db, name=NAME, source_text=SRC)
+    await _sort(doc)
+    await _sort(doc)
+    assert _state(env.db, doc) == ("failed", "failed", ks.UnreadableResultError.message)
+    fake_model(monkeypatch, labels=lambda sid, text: ("FACT", []))
+    await _sort(doc)
+    assert _state(env.db, doc) == ("review_pending", "review", None)
