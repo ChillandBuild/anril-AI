@@ -33,14 +33,6 @@ _STOP_WORDS = frozenset({
     "வேண்டாம்", "நிறுத்து", "நிறுத்துங்கள்", "ஆர்வமில்லை", "venam", "vendam", "niruthu",
 })
 
-# Sent for an image/document/video/sticker with no caption -- there is nothing
-# to read (unlike audio, which is transcribed) and total silence was the prior
-# behaviour. Deduped per lead so a burst of uncaptioned photos gets one reply.
-_MEDIA_ACK_TEXT = (
-    "We can't read files or photos on this chat — please type your reply as a message.\n"
-    "இந்த சாட்டில் படங்கள்/கோப்புகளை படிக்க முடியாது — தயவுசெய்து உங்கள் பதிலை தட்டச்சு செய்யவும்."
-)
-_MEDIA_ACK_DEDUPE_HOURS = 6
 # What the business sends from the WhatsApp Business phone app (coexistence) that the chat shows.
 # media_placeholder (history media older than 14 days) has no file left to show and stays skipped.
 _ECHO_TYPES = ("text", "image", "video", "audio", "document", "sticker")
@@ -492,7 +484,7 @@ async def _process_inbound_message_background(
 
         # Update conversation state counters
         from app.services.conversation_state import get_or_create_state
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timezone
         conv_state = get_or_create_state(lead_id, tenant_id, db)
         new_count = (conv_state.get("message_count") or 0) + 1
 
@@ -509,13 +501,37 @@ async def _process_inbound_message_background(
             except Exception as compact_err:
                 logger.error(f"Compaction failed for lead {lead_id}: {compact_err}")
 
-        # Route text-like inbound content, including transcribed audio, a
-        # captioned image/document/video (caption as body), and a location pin
-        # (synthesized to text in the webhook loop above) into the reply engine.
-        # Uncaptioned media and every sticker fall through to the ack branch below
-        # instead -- `body` is empty for those, so this condition already excludes them.
-        # Settings > Auto-Reply off = nothing automatic reaches the customer: no
-        # typing indicator, no media ack (generate_reply checks it for the reply itself).
+        # A photo / video / document / sticker, captioned or not (services/inbound_media.py): read
+        # and answered, handed to the team, or the video line. Only a file the AI read as a question
+        # goes on to the reply engine below, as its caption plus "[Photo: what the AI saw]".
+        if msg_type in ("image", "video", "document", "sticker"):
+            from app.services import purchases as purchases_service
+            try:
+                supplier = purchases_service.supplier_by_phone(db, tenant_id, phone)
+            except Exception:
+                supplier = None
+            if supplier:  # the business's own supplier: never read, never answered
+                purchases_service.note_supplier_message(db, tenant_id, lead_id, supplier)
+                return
+            from app.services import inbound_media
+            from app.services.ai_reply import send_whatsapp
+
+            async def send_text(text: str) -> str | None:
+                return await send_whatsapp(phone, text, tenant_id=tenant_id, phone_number_id=meta_phone_number_id or None)
+
+            data, mime = kept or (None, None)
+            note_line = await inbound_media.handle(
+                db, tenant_id=tenant_id, lead_id=lead_id, channel="whatsapp", message_id=meta_message_id,
+                media_type=msg_type, mime=mime, data=data, caption=body, send_text=send_text,
+            )
+            if not note_line:
+                return
+            body = f"{body}\n{note_line}" if body else note_line
+
+        # Route text-like inbound content, including transcribed audio, a photo / PDF the AI read
+        # (above), and a location pin (synthesized to text in the webhook loop above) into the
+        # reply engine. Settings > Auto-Reply off = nothing automatic reaches the customer: no
+        # typing indicator (generate_reply checks it for the reply itself).
         from app.services.automation_guards import ai_replies_allowed_for_lead
         auto_reply_on = ai_replies_allowed_for_lead(db, tenant_id, "whatsapp", lead_id)
         if msg_type in ("text", "button", "interactive", "audio", "image", "document", "video", "location") and body:
@@ -630,42 +646,6 @@ async def _process_inbound_message_background(
                     )
                 except Exception:
                     logger.exception("Form after reply failed for lead %s", lead_id)
-        elif msg_type in ("image", "document", "video", "sticker"):
-            # No caption to route as text and no transcript to produce (unlike
-            # audio) -- we genuinely cannot read this. One canned line beats the
-            # total silence this used to be. Deduped to once per lead per window
-            # so a lead sending ten photos in a row gets one reply, not ten.
-            # Still a lead message: it restarts their open deal's idle clock (D3). Text-like
-            # messages do the same inside generate_reply.
-            from app.services.intake import note_lead_message
-            note_lead_message(db, tenant_id, lead_id)
-            if msg_type == "image":
-                _photo_handover(db, tenant_id, lead_id)
-            if not auto_reply_on:
-                logger.info(f"Media ack skipped for lead {lead_id}: AI auto-reply is off")
-                return
-            try:
-                cutoff = (datetime.now(timezone.utc) - timedelta(hours=_MEDIA_ACK_DEDUPE_HOURS)).isoformat()
-                recent = (
-                    db.table("messages")
-                    .select("id")
-                    .eq("lead_id", lead_id)
-                    .eq("direction", "outbound")
-                    .eq("content", _MEDIA_ACK_TEXT)
-                    .gte("created_at", cutoff)
-                    .limit(1)
-                    .execute()
-                )
-                if not (recent and recent.data):
-                    from app.services.ai_reply import send_whatsapp
-                    mid = await send_whatsapp(phone, _MEDIA_ACK_TEXT, tenant_id=tenant_id, phone_number_id=meta_phone_number_id or None)
-                    db.table("messages").insert({
-                        "lead_id": lead_id, "tenant_id": tenant_id, "direction": "outbound",
-                        "channel": "whatsapp", "content": _MEDIA_ACK_TEXT, "is_ai_generated": False,
-                        "meta_message_id": mid, "reply_source": "automation",
-                    }).execute()
-            except Exception as e:
-                logger.error(f"Media ack failed for lead {lead_id}: {e}")
     except Exception as err:
         logger.error(f"Background inbound message processing failed for lead {lead_id}: {err}")
 
@@ -677,28 +657,11 @@ async def _keep_whatsapp_media(db, tenant_id: str, media_id: str, media_type: st
     kept = await media_store.keep_from_meta(db, tenant_id, media_id, media_type)
     if kept and message_id:
         try:
-            db.table("messages").update({"media_size_bytes": len(kept[0])}).eq("meta_message_id", message_id)                 .eq("tenant_id", tenant_id).execute()
+            db.table("messages").update({"media_size_bytes": len(kept[0])}).eq("meta_message_id", message_id) \
+                .eq("tenant_id", tenant_id).execute()
         except Exception:
             logger.warning("File size not noted for message %s", message_id)
     return kept
-
-
-def _photo_handover(db, tenant_id: str, lead_id: str) -> None:
-    """Replies & handover tick "Customer sends a photo": the AI can't read images, so a person gets
-    the chat (its teammate, else the named person). Never raises."""
-    try:
-        from app.services.assignment import get_inbox_config, should_escalate_to_inbox
-        cfg = get_inbox_config(tenant_id)
-        if not should_escalate_to_inbox(cfg, "I", "whatsapp"):
-            return
-        from app.services.ai_reply import _trigger_chat_escalation
-        from app.services.handover_triggers import REASONS, first_owner
-        lead = (db.table("leads").select("assigned_to").eq("id", lead_id).eq("tenant_id", tenant_id)
-                .limit(1).execute().data) or [{}]
-        _trigger_chat_escalation(lead_id=lead_id, reason=REASONS["I"], tenant_id=tenant_id,
-                                 assigned_to=first_owner(cfg, lead[0].get("assigned_to")), db=db)
-    except Exception:
-        logger.exception("Photo handover failed for lead %s", lead_id)
 
 
 def _pause_or_resume_automations(tenant_id: str | None, value: dict) -> None:
@@ -1110,10 +1073,9 @@ async def whatsapp_webhook(
                         except Exception as e:
                             logger.error(f"otp not-requested handling failed tenant={tenant_id}: {type(e).__name__}")
                         continue
-                    # image/document/video/sticker: persisted and, if captioned,
-                    # routed through the normal text pipeline using the caption;
-                    # uncaptioned (every sticker included) gets one canned ack
-                    # instead of silence (see the media-ack block below).
+                    # image/document/video/sticker: persisted, kept, and handled by
+                    # services/inbound_media.py (read and answered, or handed to the
+                    # team) in the background, captioned or not.
                     # location: converted to text on the spot, same shape as a
                     # transcribed voice note, so it flows through unchanged --
                     # including mid-intake, where it can answer a field like

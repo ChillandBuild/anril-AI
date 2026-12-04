@@ -646,8 +646,7 @@ export const INDUSTRY_PAGES: readonly IndustryPage[] = [
     faqs: [
       { q: "Can customers pay inside the chat?", a: "Yes. The AI sends a Razorpay payment link, and you see whether it is paid, pending or failed." },
       { q: "Does stock update by itself?", a: "Yes. Stock updates after each order, and you get low-stock alerts." },
-      // The doc said "the chat goes to your team"; the backend instead asks the customer to type (webhook.py _MEDIA_ACK_TEXT).
-      { q: "Can it understand photos customers send?", a: "Not yet. If a customer sends a photo, Anril asks them to type their question, and the photo stays in the chat for your team to see." },
+      { q: "Can it understand photos customers send?", a: "Yes. Anril looks at photos and PDFs of up to 3 pages. It answers questions about them, like \"do you have this in red?\", and passes ID proof, forms and payment screenshots to your team. Videos and longer files go straight to your team." },
       { q: "Does it work with Shopify or my website?", a: "Our team will check this for your setup in the demo." },
       COST_FAQ,
     ],
@@ -858,7 +857,7 @@ export const INDUSTRY_PAGES: readonly IndustryPage[] = [
     faqs: [
       { q: "Can customers pay inside the chat?", a: "Yes. The AI sends a Razorpay payment link, and you see whether it is paid, pending or failed." },
       { q: "Does stock update by itself?", a: "Yes. Stock updates after each order, and you get low-stock alerts." },
-      { q: "Can it understand photos customers send?", a: "Not yet. If a customer sends a photo, Anril asks them to type their question, and the photo stays in the chat for your team to see." },
+      { q: "Can it understand photos customers send?", a: "Yes. Anril looks at photos and PDFs of up to 3 pages. It answers questions about them, like \"do you have this in red?\", and passes ID proof, forms and payment screenshots to your team. Videos and longer files go straight to your team." },
       { q: "Can we send new arrivals to old customers?", a: "Yes. Anril Reach sends bulk WhatsApp messages to customers who agreed to hear from you." },
       COST_FAQ,
     ],

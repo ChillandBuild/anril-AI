@@ -41,7 +41,7 @@ export const PRODUCT_PAGES: readonly Landing[] = [
         h: "What can Anril's AI agent answer?",
         p: [
           "It answers from the information you give it about your business: your services, prices, timings, locations, policies and the questions your customers ask most. You keep that information in a knowledge base, and the AI agent uses it for every reply.",
-          "The AI agent can also send photos and price lists in the chat. It cannot read images that customers send to it.",
+          "The AI agent can also send photos and price lists in the chat, and it reads the photos and short PDFs customers send.",
           "Because it answers every enquiry as soon as it arrives, customers who message at night, on a Sunday or on a holiday get a reply in seconds instead of waiting for the morning.",
         ],
       },
@@ -73,7 +73,7 @@ export const PRODUCT_PAGES: readonly Landing[] = [
     ],
     faqs: [
       { q: "Does the AI agent work at night and on holidays?", a: "Yes. It replies to every enquiry as soon as it arrives." },
-      { q: "Can it send photos and price lists?", a: "Yes, it can send photos and price lists. It can't read images that customers send." },
+      { q: "Can it send photos and price lists?", a: "Yes, it can send photos and price lists. It also reads photos and PDFs of up to 3 pages that customers send, and passes anything meant for your team to them." },
       { q: "Will customers know it's an AI?", a: "If a customer asks, it says it's an AI assistant." },
       { q: "Can I change what it says?", a: "Yes. You edit your knowledge base anytime, and the change works instantly." },
       { q: "How much does it cost?", a: "Plans start from ₹999 a month (plus GST). Only AI replies are counted, not customer messages." },

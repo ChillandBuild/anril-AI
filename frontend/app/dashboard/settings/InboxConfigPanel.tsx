@@ -32,7 +32,7 @@ const TRIGGER_LABELS: Record<string, { label: string; always?: boolean }> = {
   C: { label: "Customer asked for a person", always: true },
   G: { label: "Customer is angry or complains" },
   H: { label: "Big order, or a bulk order" },
-  I: { label: "Customer sends a photo (the AI can't read images)" },
+  I: { label: "Customer sends a photo (every photo goes to the team, unread)" },
 };
 
 const CHANNEL_LABELS: Record<string, string> = {

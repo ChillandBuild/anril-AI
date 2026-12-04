@@ -234,7 +234,7 @@ async def facebook_webhook(tenant_id: str, request: Request, background_tasks: B
             # Step 5: Queue AI Auto-Reply
             if attachments:
                 background_tasks.add_task(social.handle_inbound_attachments, db, tenant_id, "facebook",
-                                          lead_id, sender_id, media_rows, attachments)
+                                          lead_id, sender_id, media_rows, attachments, text=text)
                 continue
             try:
                 from app.services.context_builder import build_scorer_context

@@ -2,7 +2,7 @@
 
 Settings > Auto-Reply has two master switches and a per-source table (owner, 2026-11-12):
   - AI Replies (`ai_auto_reply_enabled`): every AI-written message: replies and their
-    fallbacks, the media ack, the typing indicator, re-engagement, silence nudges.
+    fallbacks, the fixed file lines (inbound_media), the typing indicator, re-engagement, silence nudges.
   - Instant Templates (`instant_templates_enabled`): the template a connector sends the
     moment a new lead arrives (Instant forms, IndiaMART, JustDial, website/API
     Auto-Messages) and the partner app's sends.

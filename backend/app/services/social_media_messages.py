@@ -111,32 +111,59 @@ async def record_echo(db, tenant_id: str, channel: str, recipient_id: str, messa
 
 
 async def handle_inbound_attachments(db, tenant_id: str, channel: str, lead_id: str, sender_id: str,
-                                     rows: list[dict], attachments: list[dict]) -> None:
-    """Keep the customer's files. A voice note is turned into text and answered like a typed message
-    (as on WhatsApp); other files get no reply yet."""
+                                     rows: list[dict], attachments: list[dict], text: str = "") -> None:
+    """Keep the customer's files, then answer as on WhatsApp: a voice note is turned into text and
+    answered; a photo / PDF / video goes through services/inbound_media.py. The files of one message
+    get one reply: its text plus a "[Photo: ...]" line for each file the AI read as a question."""
     try:
         kept = await keep_rows(db, tenant_id, channel, rows, attachments)
     except Exception:
         logger.exception("%s files not kept for lead %s", channel, lead_id)
         return
+    from app.services import ai_reply, inbound_media
+    from app.services.context_builder import build_scorer_context
+
+    async def reply(message: str) -> None:
+        await ai_reply.generate_reply(lead_id=lead_id, message=message, channel=channel,
+                                      context_block=build_scorer_context(lead_id, db),
+                                      **{USER_FIELD[channel]: sender_id})
+
+    async def send_text(line: str) -> str | None:
+        return await getattr(ai_reply, f"send_{channel}")(sender_id, line, tenant_id=tenant_id)
+
+    lines = []
     for row, data, mime in kept:
-        if row["media_type"] != "audio" or not data:
+        if row["media_type"] == "audio":
+            transcript = await _transcribe(db, tenant_id, channel, lead_id, row, data, mime)
+            if transcript:
+                await reply(transcript)
             continue
-        try:
-            from app.services.entitlements import meter
-            from app.services.gemini_client import gemini_speech_to_text
-            transcript = (await gemini_speech_to_text(audio_bytes=data, mime_type=mime or "audio/mp4",
-                                                      tenant_id=tenant_id) or "").strip()
-            meter(db, tenant_id, "ai_speech_to_text")
-        except Exception:
-            logger.exception("%s voice note not transcribed for lead %s", channel, lead_id)
-            continue
-        if not transcript:
-            continue
+        line = await inbound_media.handle(
+            db, tenant_id=tenant_id, lead_id=lead_id, channel=channel, message_id=row[ID_FIELD[channel]],
+            media_type=row["media_type"], mime=mime or None, data=data, caption=text, send_text=send_text,
+        )
+        if line:
+            lines.append(line)
+    # A sticker gets nothing of its own, but the words sent with it still get their answer.
+    if lines or (text and all(r["media_type"] == "sticker" for r in rows)):
+        await reply("\n".join(([text] if text else []) + lines))
+
+
+async def _transcribe(db, tenant_id: str, channel: str, lead_id: str, row: dict, data: bytes | None,
+                      mime: str) -> str:
+    """A voice note's words, saved as the message content. "" when it couldn't be heard."""
+    if not data:
+        return ""
+    try:
+        from app.services.entitlements import meter
+        from app.services.gemini_client import gemini_speech_to_text
+        transcript = (await gemini_speech_to_text(audio_bytes=data, mime_type=mime or "audio/mp4",
+                                                  tenant_id=tenant_id) or "").strip()
+        meter(db, tenant_id, "ai_speech_to_text")
+    except Exception:
+        logger.exception("%s voice note not transcribed for lead %s", channel, lead_id)
+        return ""
+    if transcript:
         field = ID_FIELD[channel]
         db.table("messages").update({"content": transcript}).eq(field, row[field]).eq("tenant_id", tenant_id).execute()
-        from app.services.ai_reply import generate_reply
-        from app.services.context_builder import build_scorer_context
-        await generate_reply(lead_id=lead_id, message=transcript, channel=channel,
-                             context_block=build_scorer_context(lead_id, db),
-                             **{USER_FIELD[channel]: sender_id})
+    return transcript

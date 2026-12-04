@@ -16,6 +16,8 @@ REASONS = {
     "G": "Customer is angry or complaining",
     "H": "Big or bulk order",
     "I": "Customer sent a photo",
+    # Not a setting tick: a file the AI won't read or read as for the team (services/inbound_media.py).
+    "J": "Customer sent a file for the team",
 }
 
 _ANGRY_RE = re.compile(

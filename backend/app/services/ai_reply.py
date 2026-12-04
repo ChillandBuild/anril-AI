@@ -454,7 +454,8 @@ def _handover_rule_block(tenant_id: str | None) -> str:
 
 def _recent_thread(db, lead_id: str, limit: int = 6, *, tenant_id: str | None = None) -> list[dict]:
     # Fetch extra rows so we can filter out [Template] messages without falling short of the requested limit
-    query = db.table("messages").select("direction,content,created_at,interactive_id").eq("lead_id", str(lead_id))
+    query = (db.table("messages").select("direction,content,created_at,interactive_id,media_type,media_note")
+             .eq("lead_id", str(lead_id)))
     if tenant_id:
         query = query.eq("tenant_id", tenant_id)
     raw = query.order("created_at", desc=True).limit(limit + 10).execute().data or []
@@ -462,6 +463,14 @@ def _recent_thread(db, lead_id: str, limit: int = 6, *, tenant_id: str | None = 
         r for r in raw
         if not (r.get("content") or "").strip().startswith("[Template")
     ]
+    # What the AI saw in a photo / PDF the customer sent (services/inbound_media.py) rides on the message,
+    # in place of the "[image]" placeholder, so it reads exactly like the message inbound_media hands on.
+    for r in filtered:
+        if r.get("media_note"):
+            label = "PDF" if r.get("media_type") == "document" else "Photo"
+            words = r.get("content") or ""
+            words = "" if words == f"[{r.get('media_type')}]" else words
+            r["content"] = f"{words}\n[{label}: {r['media_note']}]".strip()
     return filtered[:limit]
 
 _FALLBACK_BY_LANG = {

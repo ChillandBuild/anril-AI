@@ -60,6 +60,10 @@ class FlowTests(unittest.TestCase):
         self.db.storage = FakeStorage()
         self.db.add("leads", id=LEAD, tenant_id=T, ig_user_id="IGU", fb_user_id="FBU")
         self.downloads = []
+        self.handle = AsyncMock(return_value=None)  # services/inbound_media.py has its own tests
+        p = patch("app.services.inbound_media.handle", self.handle)
+        p.start()
+        self.addCleanup(p.stop)
 
     async def fake_keep(self, db, tenant_id, url, key, media_type):
         self.downloads.append(url)
@@ -110,6 +114,50 @@ class FlowTests(unittest.TestCase):
         meter.assert_called_once_with(self.db, T, "ai_speech_to_text")
         reply.assert_awaited_once_with(lead_id=LEAD, message="Is it in stock?", channel="instagram",
                                        context_block="ctx", ig_user_id="IGU")
+
+    def run_files(self, channel, atts, text=""):
+        rows = self.inbound(channel, atts)
+        user = {"instagram": "IGU", "facebook": "FBU"}[channel]
+        with patch("app.services.context_builder.build_scorer_context", return_value="ctx"), \
+             patch("app.services.ai_reply.generate_reply", new=AsyncMock()) as reply:
+            self.go(social.handle_inbound_attachments(self.db, T, channel, LEAD, user, rows, atts, text=text))
+        return rows, reply
+
+    def test_ig_photo_question_answered(self):
+        self.handle.return_value = "[Photo: A blue kurti]"
+        rows, reply = self.run_files("instagram", social.parse_attachments({"attachments": [photo()]}),
+                                     text="do you have it in red?")
+        reply.assert_awaited_once_with(lead_id=LEAD, message="do you have it in red?\n[Photo: A blue kurti]",
+                                       channel="instagram", context_block="ctx", ig_user_id="IGU")
+        kw = self.handle.await_args.kwargs
+        self.assertEqual((kw["channel"], kw["message_id"], kw["media_type"], kw["mime"], kw["data"], kw["caption"]),
+                         ("instagram", "MID", "image", "image/jpeg", b"\xff\xd8", "do you have it in red?"))
+
+    def test_fb_long_pdf_handed_over(self):
+        atts = social.parse_attachments({"attachments": [{"type": "file", "payload": {"url": "https://f", "name": "a.pdf"}}]})
+        _, reply = self.run_files("facebook", atts)
+        reply.assert_not_awaited()
+        kw = self.handle.await_args.kwargs
+        self.assertEqual((kw["channel"], kw["media_type"], kw["mime"]), ("facebook", "document", "application/pdf"))
+
+    def test_fixed_lines_go_out_on_the_same_channel(self):
+        with patch("app.services.ai_reply.send_facebook", new=AsyncMock(return_value="mid.1")) as send:
+            self.run_files("facebook", social.parse_attachments({"attachments": [photo()]}))
+            asyncio.run(self.handle.await_args.kwargs["send_text"]("hello"))
+        send.assert_awaited_once_with("FBU", "hello", tenant_id=T)
+
+    def test_two_photos_in_one_message_get_one_reply(self):
+        self.handle.side_effect = ["[Photo: front]", "[Photo: back]"]
+        _, reply = self.run_files("instagram", social.parse_attachments({"attachments": [photo(), photo()]}))
+        self.assertEqual(self.handle.await_count, 2)
+        reply.assert_awaited_once()
+        self.assertEqual(reply.await_args.kwargs["message"], "[Photo: front]\n[Photo: back]")
+        self.assertEqual(self.handle.await_args_list[1].kwargs["message_id"], "MID#1")
+
+    def test_sticker_with_text_still_answers_the_text(self):
+        _, reply = self.run_files("instagram", social.parse_attachments({"attachments": [photo(sticker_id=1)]}),
+                                  text="thanks!")
+        self.assertEqual(reply.await_args.kwargs["message"], "thanks!")
 
     def test_expired_cdn_url_still_leaves_the_message(self):
         atts = social.parse_attachments({"attachments": [photo(url="https://cdn.example/expired.jpg")]})
