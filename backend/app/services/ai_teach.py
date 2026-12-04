@@ -12,7 +12,11 @@ import logging
 import re
 import time
 from datetime import date, datetime, timedelta
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
+
+if TYPE_CHECKING:
+    from app.services.business_lines import LineScope
 
 logger = logging.getLogger(__name__)
 
@@ -199,7 +203,7 @@ def _taught_text(db, tenant_id: str, today: date, line_scope=None) -> str:
     return "".join(parts)
 
 
-def prompt_block(db, tenant_id: str, now: datetime | None = None, line_scope=None) -> str:
+def prompt_block(db, tenant_id: str, now: datetime | None = None, line_scope: "LineScope | None" = None) -> str:
     """TODAY line (always) + offers on now + taught answers + words. Cached per tenant for 60 s.
     Any read problem logs one warning per cache window and adds only the TODAY line.
     line_scope (services/business_lines.LineScope): when active, only Shared rows and the lead's

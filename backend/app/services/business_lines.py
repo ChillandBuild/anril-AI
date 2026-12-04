@@ -86,7 +86,10 @@ def prompt_block(db, tenant_id: str, scope: Optional[LineScope]) -> str:
         return (f"\n\nYOU ARE ANSWERING FOR: {name}\n{about}\n"
                 f"Only talk about {name}. If the customer asks about another of our businesses, "
                 "tell them we also offer it and that you can help with it.")
-    names = ", ".join(ln["name"] for ln in active_lines(db, tenant_id))
+    try:
+        names = ", ".join(ln["name"] for ln in active_lines(db, tenant_id))
+    except Exception:
+        return ""   # a failed read costs the "which one?" line, never the reply
     return (f"\n\nTHIS NUMBER SERVES: {names}. The customer has not picked one yet: answer only from "
             "the shared details above and ask which one they need.")
 

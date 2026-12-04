@@ -180,7 +180,12 @@ async def build_what_aira_saw(db, tenant_id: str, lead_id: str, *, retrieval: bo
     campaign_tag_id, campaign_name = ai_reply._resolve_campaign(db, lead_id)
 
     # Same business scope the reply gets, so this view shows what the lead really receives.
-    line_scope = business_lines.scope_for_lead(db, tenant_id, lead_id)
+    try:
+        line_scope = business_lines.scope_for_lead(db, tenant_id, lead_id)
+    except Exception:
+        # Same fail-closed fallback as generate_reply: Shared details only, and the view still loads.
+        logger.exception("Business scope read failed for lead %s -- showing Shared details only", lead_id)
+        line_scope = business_lines.LineScope(True, None, None)
     context_text = ""
     if retrieval:
         context_text = await get_knowledge_context(

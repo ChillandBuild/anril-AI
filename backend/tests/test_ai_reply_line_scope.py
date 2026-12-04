@@ -296,3 +296,69 @@ def test_generate_reply_computes_the_scope_once_and_threads_it(db, monkeypatch):
     assert "prompt" in seen, "generate_reply never reached the prompt build"
     assert seen["knowledge"] is seen["catalog"] is seen["prompt"]
     assert seen["prompt"].active and seen["prompt"].line_id == "line-books"
+
+
+def test_prompt_is_still_built_when_the_business_reads_fail(db, monkeypatch):
+    """scope_for_lead raising falls back to Shared-only; a second failed business_lines read
+    (the names for the "which one?" line) must not stop the prompt either."""
+    def boom(*a, **k):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(bl, "active_lines", boom)
+    prompt = _build(db, ACTIVE_NONE)
+    assert "MASTER" in prompt and "LEAD CONTEXT" in prompt
+    assert "THIS NUMBER SERVES" not in prompt
+
+
+def test_generate_reply_falls_back_to_shared_only_when_scope_read_fails(db, monkeypatch):
+    seen = {}
+
+    class Stop(BaseException):
+        pass
+
+    def fake_prompt(*a, line_scope=None, **k):
+        seen["prompt"] = line_scope
+        raise Stop
+
+    async def fake_knowledge(tenant_id, query=None, campaign_tag_id=None, line_scope=None):
+        return ""
+
+    async def fake_catalog(db_, tenant_id, message, line_scope=None):
+        return "", [], {}, 0
+
+    db.add("leads", id=LEAD, tenant_id=T, ai_enabled=True, segment="C", phone="+910000000000", score=5)
+    with patch.object(ai_reply, "get_supabase", return_value=db), \
+         patch.object(ai_reply, "check_quota", return_value=True), \
+         patch.object(ai_reply, "get_inbox_config", return_value={}), \
+         patch.object(ai_reply, "get_knowledge_context", fake_knowledge), \
+         patch.object(ai_reply, "_build_catalog_context", fake_catalog), \
+         patch.object(ai_reply, "build_reply_system_prompt", fake_prompt), \
+         patch.object(bl, "scope_for_lead", side_effect=RuntimeError("db down")), \
+         patch.object(intake, "note_lead_message", return_value=None):
+        try:
+            asyncio.run(ai_reply.generate_reply(lead_id=LEAD, message="price?"))
+        except Stop:
+            pass
+    assert seen["prompt"] == bl.LineScope(True, None, None)
+
+
+def test_what_anril_saw_survives_a_failed_scope_read(db, monkeypatch):
+    from app.services.brain import lead_context
+    db.add("leads", id=LEAD, tenant_id=T, name="Vivek", segment="C", score=5)
+    monkeypatch.setattr(bl, "scope_for_lead", lambda *a: (_ for _ in ()).throw(RuntimeError("db down")))
+    seen = {}
+
+    def fake_prompt(*a, line_scope=None, **k):
+        seen["scope"] = line_scope
+        return "PROMPT", "english", False
+
+    with patch.object(ai_reply, "build_reply_system_prompt", fake_prompt), \
+         patch.object(ai_reply, "_resolve_campaign", return_value=(None, None)), \
+         patch.object(ai_reply, "_fetch_conversation_summary", return_value=""), \
+         patch.object(ai_reply, "_fetch_call_context", return_value=[]), \
+         patch.object(lead_context, "build_gates", return_value=[]), \
+         patch.object(lead_context, "_deal_state", return_value={}), \
+         patch.object(lead_context, "_orders", return_value=[]):
+        out = asyncio.run(lead_context.build_what_aira_saw(db, T, LEAD))
+    assert out["system_prompt"] == "PROMPT"
+    assert seen["scope"] == bl.LineScope(True, None, None)
