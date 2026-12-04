@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CalendarClock, Layers, Loader2, PhoneCall, RotateCcw, Square, X } from "lucide-react";
+import { CalendarClock, Layers, Loader2, PhoneCall, Plus, RotateCcw, Square, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   indiaTimeText,
@@ -98,10 +98,12 @@ const FILTERS: { value: VoiceResult | "all"; label: string }[] = [
   { value: "no_answer", label: "No answer" },
 ];
 
-export function BulkCallsResults({ campaignId, onNewCampaign, onAllCampaigns, onCallAgain }: {
+export function BulkCallsResults({ campaignId, onNewCampaign, onAllCampaigns, onCallAgain, onAddNumbers }: {
   campaignId: string;
   onNewCampaign: () => void;
   onAllCampaigns: () => void;
+  /** "+ Add numbers": more people for this campaign, in this same results list. */
+  onAddNumbers: (c: CampaignSummary) => void;
   /** Gets the new draft and the campaign it was made from. */
   onCallAgain: (draft: VoiceDraft, from: CampaignSummary) => void;
 }) {
@@ -272,6 +274,11 @@ export function BulkCallsResults({ campaignId, onNewCampaign, onAllCampaigns, on
         <button type="button" onClick={onAllCampaigns} disabled={busy !== null} className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-5 py-2.5 font-label text-sm font-semibold text-on-surface hover:bg-surface-low disabled:opacity-50">
           <Layers size={14} /> All campaigns
         </button>
+        {c.status !== "draft" && (
+          <button type="button" onClick={() => onAddNumbers(c)} disabled={busy !== null} className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-5 py-2.5 font-label text-sm font-semibold text-on-surface hover:bg-surface-low disabled:opacity-50">
+            <Plus size={14} /> Add numbers
+          </button>
+        )}
         {finished && c.counts.no_answer > 0 && (
           <button type="button" onClick={() => void callAgain()} disabled={busy !== null} className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-5 py-2.5 font-label text-sm font-semibold text-on-surface hover:bg-surface-low disabled:opacity-50">
             {busy === "again" ? <Loader2 size={14} className="animate-spin" /> : <RotateCcw size={14} />}

@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Loader2, PhoneCall, Square } from "lucide-react";
+import { Loader2, PhoneCall, Plus, Square } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { indiaTimeText, rupeesText, usageOf, voiceCampaigns, type CampaignSummary, type VoiceConfig, type VoiceRecording } from "@/lib/voiceCampaigns";
 import { campaignBadge } from "./BulkCallsResults";
@@ -98,11 +98,12 @@ function HowItWorks() {
   );
 }
 
-function CampaignRow({ c, busy, onOpen, onStop }: {
+function CampaignRow({ c, busy, onOpen, onStop, onAdd }: {
   c: CampaignSummary;
   busy: boolean;
   onOpen: () => void;
   onStop: () => void;
+  onAdd: () => void;
 }) {
   const b = badgeFor(c);
   const called = c.counts.interested + c.counts.not_interested + c.counts.no_answer;
@@ -136,15 +137,19 @@ function CampaignRow({ c, busy, onOpen, onStop }: {
             {busy ? <Loader2 size={12} className="animate-spin" /> : <Square size={11} />} {c.status === "scheduled" ? "Cancel" : "Stop"}
           </button>
         )}
+        {c.status !== "draft" && (
+          <button type="button" onClick={onAdd} aria-label={`Add numbers to ${c.name}`} className={cn(SMALL_BTN, "inline-flex items-center gap-1")}><Plus size={12} /> Add numbers</button>
+        )}
         <button type="button" onClick={onOpen} aria-label={`View results of ${c.name}`} className={SMALL_BTN}>View results</button>
       </div>
     </li>
   );
 }
 
-function CampaignsCard({ onNew, onOpen, onCount }: {
+function CampaignsCard({ onNew, onOpen, onCount, onAdd }: {
   onNew: () => void;
   onOpen: (id: string) => void;
+  onAdd: (c: CampaignSummary) => void;
   onCount: (count: number) => void;
 }) {
   const [rows, setRows] = useState<CampaignSummary[] | null>(null);
@@ -206,7 +211,7 @@ function CampaignsCard({ onNew, onOpen, onCount }: {
       ) : (
         <ul className="mt-3 divide-y divide-gray-100 border-t border-gray-100">
           {rows.map((c) => (
-            <CampaignRow key={c.id} c={c} busy={stopping === c.id} onOpen={() => onOpen(c.id)} onStop={() => void stop(c.id)} />
+            <CampaignRow key={c.id} c={c} busy={stopping === c.id} onOpen={() => onOpen(c.id)} onStop={() => void stop(c.id)} onAdd={() => onAdd(c)} />
           ))}
         </ul>
       )}
@@ -216,11 +221,12 @@ function CampaignsCard({ onNew, onOpen, onCount }: {
 }
 
 /** Bulk Calls home: this month's numbers, your campaigns, your saved recordings. */
-export function BulkCallsHome({ config, onNewCampaign, onUseRecording, onOpenCampaign }: {
+export function BulkCallsHome({ config, onNewCampaign, onUseRecording, onOpenCampaign, onAddNumbers }: {
   config: VoiceConfig;
   onNewCampaign: () => void;
   onUseRecording: (recording: VoiceRecording) => void;
   onOpenCampaign: (id: string) => void;
+  onAddNumbers: (c: CampaignSummary) => void;
 }) {
   const [campaignCount, setCampaignCount] = useState<number | null>(null);
   const [recordingCount, setRecordingCount] = useState<number | null>(null);
@@ -243,7 +249,7 @@ export function BulkCallsHome({ config, onNewCampaign, onUseRecording, onOpenCam
       </Link>
       <Tiles config={config} />
       {firstVisit && <HowItWorks />}
-      <CampaignsCard onNew={onNewCampaign} onOpen={onOpenCampaign} onCount={setCampaignCount} />
+      <CampaignsCard onNew={onNewCampaign} onOpen={onOpenCampaign} onCount={setCampaignCount} onAdd={onAddNumbers} />
       <BulkCallsCallAi config={config} />
       <BulkCallsRecordings onUse={onUseRecording} onCount={setRecordingCount} />
     </div>

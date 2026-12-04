@@ -37,7 +37,7 @@ function MakeGroupHint() {
 
 export type AudienceSource = "group" | "file" | "paste";
 
-export function StepAudience(p: {
+export type AudiencePickerProps = {
   groups: VoiceGroup[] | null;
   groupsError: string | null;
   source: AudienceSource;
@@ -52,12 +52,16 @@ export function StepAudience(p: {
   pasteError: string | null;
   /** Extra CSV columns kept for each person (up to 5), shown as "Also keeping: ...". */
   keptColumns: string[];
-  preview: VoicePreview | null;
+  /** skipped_already is set by "+ Add numbers": people already in the campaign. */
+  preview: (VoicePreview & { skipped_already?: number }) | null;
   previewLoading: boolean;
   previewError: string | null;
-  onNext: () => void;
-  onCancel: () => void;
-}) {
+  /** "+ Add numbers": "will be added" instead of "will be called". */
+  adding?: boolean;
+};
+
+/** Group / file / paste and the live count under it. Used by step 1 and by "+ Add numbers". */
+export function AudiencePicker(p: AudiencePickerProps) {
   const fileRef = useRef<HTMLInputElement>(null);
   const choices: { value: AudienceSource; label: string; icon: ReactNode }[] = [
     { value: "group", label: "Saved group", icon: <Users size={16} /> },
@@ -65,10 +69,9 @@ export function StepAudience(p: {
     { value: "paste", label: "Paste numbers", icon: <ClipboardList size={16} /> },
   ];
   const pv = p.preview;
-  const ready = !!pv && pv.total > 0 && !p.previewLoading;
 
   return (
-    <StepCard step={1} title="Who should get this call?">
+    <>
       <div className="grid gap-3 sm:grid-cols-3">
         {choices.map((c) => (
           <button
@@ -150,18 +153,31 @@ export function StepAudience(p: {
         {p.previewError && <p className="text-red-600">{p.previewError}</p>}
         {pv && !p.previewLoading && (
           <>
-            <p className="font-medium text-on-surface">{pv.total} {plural(pv.total, "person", "people")} will be called.</p>
+            <p className="font-medium text-on-surface">{pv.total} {plural(pv.total, "person", "people")} will be {p.adding ? "added" : "called"}.</p>
+            {!!pv.skipped_already && (
+              <p>{pv.skipped_already} {plural(pv.skipped_already, "person is", "people are")} already in this campaign and will be skipped.</p>
+            )}
             {pv.skipped_do_not_call > 0 && (
               <p>{pv.skipped_do_not_call} {plural(pv.skipped_do_not_call, "person who asked", "people who asked")} not to be called {plural(pv.skipped_do_not_call, "is", "are")} skipped automatically.</p>
             )}
             {pv.skipped_invalid > 0 && (
               <p>{pv.skipped_invalid} {plural(pv.skipped_invalid, "number is", "numbers are")} not valid and will be skipped.</p>
             )}
-            {pv.total === 0 && <p className="text-amber-700">No one in this list can be called.</p>}
+            {pv.total === 0 && <p className="text-amber-700">{p.adding ? "No one new in this list can be added." : "No one in this list can be called."}</p>}
           </>
         )}
       </div>
 
+    </>
+  );
+}
+
+export function StepAudience(p: AudiencePickerProps & { onNext: () => void; onCancel: () => void; top?: ReactNode }) {
+  const ready = !!p.preview && p.preview.total > 0 && !p.previewLoading;
+  return (
+    <StepCard step={1} title="Who should get this call?">
+      {p.top}
+      <AudiencePicker {...p} />
       <div className="mt-5 flex justify-between">
         <button type="button" onClick={p.onCancel} className={backBtn}>Cancel</button>
         <button type="button" onClick={p.onNext} disabled={!ready} className={primaryBtn}>Next</button>

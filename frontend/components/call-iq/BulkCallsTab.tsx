@@ -5,24 +5,18 @@ import {
   buildKeyActions,
   defaultScheduleValue,
   estimateCostInr,
-  keptColumns,
   keyRowsProblem,
-  parsePastedContacts,
-  readContactsCsv,
   ringsTelecaller,
   scheduleIso,
   scheduleProblem,
   voiceCampaigns,
   telecallersOf,
+  type CampaignSummary,
   type KeyRow,
   type InterestedAssign,
   type OnInterested,
-  type VoiceAudience,
   type VoiceConfig,
-  type VoiceContact,
   type VoiceDraft,
-  type VoiceGroup,
-  type VoicePreview,
   type VoiceRecording,
 } from "@/lib/voiceCampaigns";
 import {
@@ -37,10 +31,12 @@ import {
   type AiContext,
 } from "@/lib/voiceCampaignsAi";
 import { buildConfirmAi, buildStartStep } from "./BulkCallsAiFields";
+import { BulkCallsAddNumbers } from "./BulkCallsAddNumbers";
 import { BulkCallsHome } from "./BulkCallsHome";
 import { BulkCallsResults } from "./BulkCallsResults";
 import { StepRecording } from "./BulkCallsRecordingStep";
-import { StepAudience, StepConfirm, type AudienceSource } from "./BulkCallsSteps";
+import { StepAudience, StepConfirm } from "./BulkCallsSteps";
+import { useBulkAudience } from "./useBulkAudience";
 
 function errText(err: unknown): string {
   return err instanceof Error ? err.message : "Something went wrong. Please try again.";
@@ -50,26 +46,15 @@ function errText(err: unknown): string {
 export function BulkCallsTab() {
   const [config, setConfig] = useState<VoiceConfig | null>(null);
   const [configError, setConfigError] = useState<string | null>(null);
-  // 0 = home (campaigns and recordings), 1-3 = the new-campaign steps, 4 = results
-  const [step, setStep] = useState<0 | 1 | 2 | 3 | 4>(0);
+  // 0 = home (campaigns and recordings), 1-3 = the new-campaign steps, 4 = results, 5 = add numbers
+  const [step, setStep] = useState<0 | 1 | 2 | 3 | 4 | 5>(0);
+  // "+ Add numbers": the campaign getting more people, and the screen Back returns to (home or its results).
+  const [addTo, setAddTo] = useState<{ campaign: CampaignSummary; back: 0 | 4 } | null>(null);
 
-  // Step 1: who
-  const [source, setSource] = useState<AudienceSource>("group");
-  const [groups, setGroups] = useState<VoiceGroup[] | null>(null);
-  const [groupsError, setGroupsError] = useState<string | null>(null);
-  const [groupId, setGroupId] = useState("");
-  const [contacts, setContacts] = useState<VoiceContact[] | null>(null);
-  const [fileName, setFileName] = useState<string | null>(null);
-  const [fileError, setFileError] = useState<string | null>(null);
-  const [preview, setPreview] = useState<VoicePreview | null>(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [previewError, setPreviewError] = useState<string | null>(null);
-  const previewSeq = useRef(0);
-  const sourceRef = useRef<AudienceSource>("group");   // the choice right now, for code that runs after an await
-  const fileSeq = useRef(0);
-  const [pasteText, setPasteText] = useState("");
-  const [pasteError, setPasteError] = useState<string | null>(null);
-  const pasteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Step 1: who (a group, a file or pasted numbers, counted as they pick)
+  const who = useBulkAudience(!!config?.enabled, voiceCampaigns.preview);
+  const preview = who.preview;
 
   // Step 2: a saved recording and the campaign name
   const [recordingId, setRecordingId] = useState("");
@@ -124,106 +109,6 @@ export function BulkCallsTab() {
     return () => { cancelled = true; clearInterval(timer); };
   }, [enabled, step]);
 
-  useEffect(() => {
-    if (!config?.enabled) return;
-    let cancelled = false;
-    voiceCampaigns.groups()
-      .then((rows) => { if (!cancelled) setGroups(rows); })
-      .catch(() => { if (!cancelled) { setGroups([]); setGroupsError("We could not load your groups. Refresh the page to try again."); } });
-    return () => { cancelled = true; };
-  }, [config?.enabled]);
-
-  useEffect(() => () => { if (pasteTimer.current) clearTimeout(pasteTimer.current); }, []);
-
-  async function runPreview(audience: VoiceAudience) {
-    const seq = ++previewSeq.current;
-    setPreview(null);
-    setPreviewError(null);
-    setPreviewLoading(true);
-    try {
-      const p = await voiceCampaigns.preview(audience);
-      if (seq === previewSeq.current) setPreview(p);
-    } catch (err) {
-      if (seq === previewSeq.current) setPreviewError(errText(err));
-    } finally {
-      if (seq === previewSeq.current) setPreviewLoading(false);
-    }
-  }
-
-  function chooseSource(s: AudienceSource) {
-    sourceRef.current = s;
-    setSource(s);
-    previewSeq.current++;
-    setPreview(null);
-    setPreviewError(null);
-    setPreviewLoading(false);
-    if (s === "group" && groupId) void runPreview({ group_id: groupId });
-    if (s === "file" && contacts) void runPreview({ contacts });
-    if (s === "paste") checkPaste(pasteText);
-  }
-
-  /** Count the pasted people. Runs once typing stops (onPaste) or when "Paste numbers" is picked again. */
-  function checkPaste(text: string) {
-    if (pasteTimer.current) clearTimeout(pasteTimer.current);
-    pasteTimer.current = null;
-    setPasteError(null);
-    if (!text.trim()) return;
-    const rows = parsePastedContacts(text);
-    if (rows.length === 0) { setPasteError("We could not find a phone number here. Put one number on each line."); return; }
-    if (rows.length > 5000) { setPasteError(`This list has ${rows.length.toLocaleString()} people. The most we can call at once is 5,000.`); return; }
-    if (sourceRef.current === "paste") void runPreview({ contacts: rows });
-  }
-
-  /** Every keypress clears the old count; the new one runs 600 ms after the last keypress, not on each one. */
-  function changePaste(text: string) {
-    touchedRef.current = true;
-    setPasteText(text);
-    setPasteError(null);
-    previewSeq.current++;
-    setPreview(null);
-    setPreviewError(null);
-    setPreviewLoading(false);
-    if (pasteTimer.current) clearTimeout(pasteTimer.current);
-    pasteTimer.current = setTimeout(() => checkPaste(text), 600);
-  }
-
-  function chooseGroup(id: string) {
-    touchedRef.current = true;
-    setGroupId(id);
-    if (id) void runPreview({ group_id: id });
-  }
-
-  async function chooseFile(f: File) {
-    touchedRef.current = true;
-    const seq = ++fileSeq.current;
-    setFileName(f.name);
-    setFileError(null);
-    setContacts(null);
-    previewSeq.current++;
-    setPreview(null);
-    setPreviewError(null);
-    try {
-      const rows = await readContactsCsv(f);
-      if (seq !== fileSeq.current) return;   // a newer file was picked while this one was being read
-      if (rows.length > 5000) {
-        setFileError(`This file has ${rows.length.toLocaleString()} people. The most we can call at once is 5,000.`);
-        return;
-      }
-      setContacts(rows);
-      // Only count the file when "Upload a file" is still the choice: switching to a group meanwhile must not
-      // show the file's numbers under the group. Switching back runs the count then (chooseSource).
-      if (sourceRef.current === "file") void runPreview({ contacts: rows });
-    } catch (err) {
-      if (seq === fileSeq.current) setFileError(errText(err));
-    }
-  }
-
-  function audience(): VoiceAudience {
-    if (source === "group") return { group_id: groupId };
-    if (source === "paste") return { contacts: parsePastedContacts(pasteText) };
-    return { contacts: contacts ?? [] };
-  }
-
   async function startCalling() {
     if (startingRef.current) return;
     startingRef.current = true;
@@ -250,7 +135,7 @@ export function BulkCallsTab() {
           interested_assign: interestedAssign,
           ...(keyActions ? { key_actions: keyActions } : {}),
           ...aiCreateFields(ai, onInterested),
-          ...audience(),
+          ...who.audience(),
         });
         setDraft(current);
       }
@@ -267,22 +152,8 @@ export function BulkCallsTab() {
 
   function reset() {
     touchedRef.current = true;
-    previewSeq.current++;
-    fileSeq.current++;
-    sourceRef.current = "group";
+    who.reset();
     setStep(1);
-    setSource("group");
-    setGroupId("");
-    setContacts(null);
-    setFileName(null);
-    setFileError(null);
-    if (pasteTimer.current) clearTimeout(pasteTimer.current);
-    pasteTimer.current = null;
-    setPasteText("");
-    setPasteError(null);
-    setPreview(null);
-    setPreviewError(null);
-    setPreviewLoading(false);
     setRecordingId("");
     setName("");
     setDraft(null);
@@ -313,6 +184,11 @@ export function BulkCallsTab() {
   function openCampaign(id: string) {
     setCampaignId(id);
     setStep(4);
+  }
+
+  function addNumbers(c: CampaignSummary, back: 0 | 4) {
+    setAddTo({ campaign: c, back });
+    setStep(5);
   }
 
   function backFromConfirm() {
@@ -355,26 +231,12 @@ export function BulkCallsTab() {
           onNewCampaign={() => { reset(); setStep(1); }}
           onUseRecording={useRecording}
           onOpenCampaign={openCampaign}
+          onAddNumbers={(c) => addNumbers(c, 0)}
         />
       )}
       {step === 1 && (
         <StepAudience
-          groups={groups}
-          groupsError={groupsError}
-          source={source}
-          onSource={chooseSource}
-          groupId={groupId}
-          onGroup={chooseGroup}
-          fileName={fileName}
-          onFile={(f) => void chooseFile(f)}
-          fileError={fileError}
-          pasteText={pasteText}
-          onPaste={changePaste}
-          pasteError={pasteError}
-          keptColumns={source === "file" ? keptColumns(contacts) : []}
-          preview={preview}
-          previewLoading={previewLoading}
-          previewError={previewError}
+          {...who.pickerProps}
           onNext={() => setStep(2)}
           onCancel={goHome}
         />
@@ -449,6 +311,7 @@ export function BulkCallsTab() {
           campaignId={campaignId}
           onNewCampaign={reset}
           onAllCampaigns={goHome}
+          onAddNumbers={(c) => addNumbers(c, 4)}
           onCallAgain={(d, old) => {
             setDraft(d);
             setIsAgain(true);
@@ -459,7 +322,24 @@ export function BulkCallsTab() {
           }}
         />
       )}
-
+      {step === 5 && addTo && (
+        <BulkCallsAddNumbers
+          key={addTo.campaign.id}
+          campaign={addTo.campaign}
+          config={config}
+          onDone={(id) => {
+            setAddTo(null);
+            setCampaignId(id);
+            setStep(4);
+          }}
+          onBack={() => {
+            const back = addTo.back;
+            setAddTo(null);
+            if (back === 4) setStep(4); else goHome();
+          }}
+          onCopy={() => {}}
+        />
+      )}
     </div>
   );
 }
