@@ -436,3 +436,21 @@ def test_failed_name_match_falls_back_to_the_current_scope(db, monkeypatch):
     monkeypatch.setattr(bl, "set_lead_line", lambda *a: (_ for _ in ()).throw(RuntimeError("db down")))
     seen = _run_reply_capturing_scope(db, message="Astro books please", channel="instagram")
     assert seen["prompt"] == ACTIVE_NONE
+
+
+# ── Old leads are never asked "which business?" (Prem, 2026-12-04): a lead from before the switch-on
+# gets the names (so the AI can help if they name one) but no instruction to ask.
+def test_old_unpicked_lead_is_not_asked_which_business(db):
+    prompt = _build(db, bl.LineScope(True, None, None, ask=False))
+    assert "THIS NUMBER SERVES: Consultation, Astro books." in prompt
+    assert "ask which one" not in prompt and "Do not ask the customer which one they need" in prompt
+
+
+def test_scope_for_lead_marks_old_leads_not_to_ask(db, monkeypatch):
+    settings = {"business_lines_enabled": "true", "business_lines_enabled_at": "2026-12-04T10:00:00+00:00"}
+    monkeypatch.setattr(bl.config_dynamic, "get_setting",
+                        lambda key, fallback=None, tenant_id=None: settings.get(key, fallback))
+    db.add("leads", id="old", tenant_id=T, business_line_id=None, created_at="2026-11-20T08:00:00+00:00")
+    db.add("leads", id="new", tenant_id=T, business_line_id=None, created_at="2026-12-04T10:05:00+00:00")
+    assert bl.scope_for_lead(db, T, "old") == bl.LineScope(True, None, None, ask=False)
+    assert bl.scope_for_lead(db, T, "new") == bl.LineScope(True, None, None, ask=True)

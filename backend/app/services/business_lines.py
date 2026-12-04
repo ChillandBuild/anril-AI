@@ -61,6 +61,7 @@ class LineScope(NamedTuple):
     active: bool                  # feature on AND >= 2 active lines
     line_id: Optional[str]        # the lead's business, None = not picked
     line: Optional[dict]          # the business_lines row (name, about)
+    ask: bool = True              # unpicked: may the AI ask "which one?" (False for leads from before the switch-on)
 
 
 def active_lines(db, tenant_id: str) -> list[dict]:
@@ -83,12 +84,14 @@ def scope_for_lead(db, tenant_id: str, lead_id: str) -> LineScope:
     lines = active_lines(db, tenant_id) if _enabled(tenant_id) else []
     if len(lines) < 2:
         return LineScope(False, None, None)
-    lead = (db.table("leads").select("business_line_id")
-            .eq("tenant_id", tenant_id).eq("id", lead_id).limit(1).execute().data or [None])[0]
-    wanted = (lead or {}).get("business_line_id")
+    lead = (db.table("leads").select("business_line_id,created_at")
+            .eq("tenant_id", tenant_id).eq("id", lead_id).limit(1).execute().data or [None])[0] or {}
+    wanted = lead.get("business_line_id")
     # A line that was archived (or belongs to another tenant) counts as not picked.
     line = next((r for r in lines if wanted and r.get("id") == wanted), None)
-    return LineScope(True, line["id"] if line else None, line)
+    if line:
+        return LineScope(True, line["id"], line)
+    return LineScope(True, None, None, ask=_joined_after_switch_on(tenant_id, lead))
 
 
 def allows(scope: LineScope, row_line_id: Optional[str]) -> bool:
@@ -124,6 +127,9 @@ def prompt_block(db, tenant_id: str, scope: Optional[LineScope]) -> str:
         names = ", ".join(ln["name"] for ln in active_lines(db, tenant_id))
     except Exception:
         return ""   # a failed read costs the "which one?" line, never the reply
+    if not scope.ask:   # a lead from before the switch-on: never interrupted with "which one?"
+        return (f"\n\nTHIS NUMBER SERVES: {names}. Answer only from the shared details above. Do not ask "
+                "the customer which one they need; if they name one, help with it.")
     return (f"\n\nTHIS NUMBER SERVES: {names}. The customer has not picked one yet: answer only from "
             "the shared details above and ask which one they need.")
 
