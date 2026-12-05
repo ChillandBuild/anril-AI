@@ -104,7 +104,7 @@ const ALL_POSTS: readonly Post[] = [
     body: [
       { type: "p", text: "To choose a WhatsApp business tool, decide what you need it to do beyond sending messages, then ask each provider the same seven questions and compare the total monthly cost for your team. A tool that looks cheap on its price page can cost more once users, add-ons and message charges are included." },
       { type: "h2", text: "1. What is the total monthly cost?" },
-      { type: "p", text: "Ask for the plan price, the cost of extra users, any add-ons you would need, and how billing works: monthly, quarterly or yearly, with or without taxes. On every provider, Meta also charges for the WhatsApp messages you send, and that is billed separately from the plan. Anril plans start from ₹999 a month (plus GST), or ₹799 a month on a yearly plan." },
+      { type: "p", text: "Ask for the plan price, the cost of extra users, any add-ons you would need, and how billing works: monthly, quarterly or yearly, with or without taxes. On every provider, Meta also charges for the WhatsApp messages you send, and that is billed separately from the plan. Anril plans start from ₹999 a month (plus GST)." },
       { type: "h2", text: "2. Does it use the official WhatsApp Business API?" },
       { type: "p", text: "The official API is what keeps your number safe when you send campaigns. Ask the provider how it connects to WhatsApp. Anril connects through Meta's official WhatsApp Business API." },
       { type: "h2", text: "3. How good are the AI replies, and how are they counted?" },
