@@ -128,7 +128,7 @@ function WebsiteFormRow({
         {title}
         <div className="flex flex-wrap items-center gap-2">
           <label htmlFor="form-event" className="font-body text-xs text-ink-secondary">
-            Fires:
+            When filled, send:
           </label>
           <Select
             size="sm"
@@ -138,8 +138,8 @@ function WebsiteFormRow({
             className="w-auto min-w-[140px]"
             options={
               options.length === 0
-                ? [{ value: "interested", label: "Interested" }]
-                : options.map((o) => ({ value: o.key, label: o.label }))
+                ? [{ value: "interested", label: "Interested messages" }]
+                : options.map((o) => ({ value: o.key, label: `${o.label} messages` }))
             }
           />
           <CopyCode text={formSnippet(setup.form_script_url, eventKey)} eventLabel={chosen?.label ?? "Interested"} />
@@ -233,7 +233,7 @@ export function SourcesSection({
       <li className={ROW}>
         <div className="min-w-0">
           <h3 className="font-display text-sm font-bold text-ink">Your app or server</h3>
-          <p className="mt-0.5 font-body text-xs text-ink-secondary">Your app sends a template ID or an event (your choice) — set up on the Developer page</p>
+          <p className="mt-0.5 font-body text-xs text-ink-secondary">Your app tells Anril what happened (e.g. “paid”), and Anril sends the matching messages. Set up on the Developer page</p>
         </div>
         <Link href="/dashboard/developer" className={ghostBtn}>
           Developer page →

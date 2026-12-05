@@ -499,7 +499,7 @@ function UploadTab() {
   }
 
   function downloadSampleCSV() {
-    const csvContent = "data:text/csv;charset=utf-8,phone,name,course,city\n919876543210,John Doe,Full Stack Development,Chennai\n919988776655,Jane Smith,Data Science,Bangalore\n";
+    const csvContent = "data:text/csv;charset=utf-8,phone,name,city,interest\n919876543210,Priya Kumar,Chennai,Silk sarees\n919988776655,Arjun Rao,Bangalore,Gold earrings\n";
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement("a");
     link.setAttribute("href", encodedUri);
@@ -520,7 +520,7 @@ function UploadTab() {
           <div className="lg:col-span-7 space-y-6 flex flex-col justify-between h-full">
             <div>
               <h2 className="font-display text-lg md:text-2xl font-bold text-on-surface mb-1">Upload your contacts</h2>
-              <p className="font-body text-sm text-on-surface-muted">Select a CSV or Excel file with contact data, or a photo/PDF scan of a notebook page — we will detect column mappings automatically.</p>
+              <p className="font-body text-sm text-on-surface-muted">Select a CSV or Excel file with contact data, or a photo/PDF scan of a notebook page. We find the name and phone columns for you.</p>
             </div>
 
             {(uploadError || parseError) && (
@@ -566,8 +566,8 @@ function UploadTab() {
               {!file && !parseLoading && (
                 <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[10px] text-on-surface-muted font-label border-t border-dashed border-primary/20 w-full justify-center pt-4 mt-1">
                   <span className="flex items-center gap-1"><Check size={10} className="text-primary" /> Auto-detects columns</span>
-                  <span className="flex items-center gap-1"><Check size={10} className="text-primary" /> Deduplicates leads</span>
-                  <span className="flex items-center gap-1"><Check size={10} className="text-primary" /> OCRs handwritten scans</span>
+                  <span className="flex items-center gap-1"><Check size={10} className="text-primary" /> Removes repeats</span>
+                  <span className="flex items-center gap-1"><Check size={10} className="text-primary" /> Reads photos of handwritten notebooks</span>
                 </div>
               )}
               <input ref={fileRef} type="file" accept=".csv,.xlsx,.xls,.jpg,.jpeg,.png,.pdf" className="hidden" onChange={handleFileSelect} disabled={parseLoading} />
@@ -612,9 +612,12 @@ function UploadTab() {
                   <span className="font-mono text-on-surface font-semibold">name</span>
                   <span className="text-on-surface-muted bg-surface-low px-1.5 py-0.5 rounded text-[9px]">Optional</span>
                 </div>
-                <div className="py-2 flex justify-between text-xs font-body">
-                  <span className="font-mono text-on-surface font-semibold">course / other</span>
-                  <span className="text-on-surface-muted bg-surface-low px-1.5 py-0.5 rounded text-[9px]">Optional</span>
+                <div className="py-2 text-xs font-body">
+                  <div className="flex justify-between">
+                    <span className="text-on-surface font-semibold">any other detail</span>
+                    <span className="text-on-surface-muted bg-surface-low px-1.5 py-0.5 rounded text-[9px]">Optional</span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-on-surface-muted">Optional, e.g. city or what they asked about. You can use it in your message.</p>
                 </div>
               </div>
 

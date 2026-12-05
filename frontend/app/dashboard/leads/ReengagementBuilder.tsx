@@ -245,7 +245,7 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
       return;
     }
     if (messageType === "freeform" && fallbackTemplate && (varCountByName[fallbackTemplate] ?? 0) >= 2) {
-      toast.error("Multi-variable backup templates aren't supported yet");
+      toast.error("Approved messages with 2 or more blanks aren't supported here yet");
       return;
     }
     const payload = {
@@ -380,7 +380,7 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
                     {s.message_type === "template" ? (
                       <>Template: <span className="font-mono">{s.template_name}</span> · {isDayStep(s.delay_hours) ? "sends 10 AM–8 PM, Mon–Sat" : "always delivers"}</>
                     ) : (
-                      <>Freeform{s.fallback_template_name ? <> → backup template <span className="font-mono">{s.fallback_template_name}</span></> : <> · skipped if window closed</>}</>
+                      <>Your own words{s.fallback_template_name ? <> → approved message if it&apos;s too late: <span className="font-mono">{s.fallback_template_name}</span></> : <> · skipped if it&apos;s too late</>}</>
                     )}
                   </div>
                   {s.message_type === "freeform" && s.message_content && (
@@ -497,6 +497,12 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
             />
           </label>
 
+          {delayHours !== null && (
+            <p className="text-xs text-on-surface-muted">
+              Send a message {delayHours} {delayHours === 1 ? "hour" : "hours"} after the customer&apos;s last reply. After 24 hours only an approved message can go.
+            </p>
+          )}
+
           <div className="flex gap-2">
             <button
               type="button"
@@ -532,14 +538,14 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
               />
               <label className="block">
                 <span className="font-label text-xs uppercase tracking-widest text-on-surface-muted">
-                  Backup template (sent if the lead&apos;s window is closed)
+                  Approved message to send if it&apos;s too late
                 </span>
                 <Select
                   value={fallbackTemplate}
                   onChange={setFallbackTemplate}
                   className="mt-1"
                   options={[
-                    { value: "", label: "No backup — skip lead if window closed" },
+                    { value: "", label: "None. Skip the customer if it's too late" },
                     ...templates.map((t) => {
                       const c = varCountByName[t.name] ?? 0;
                       return {

@@ -79,7 +79,7 @@ function AutoLabel({ job, main }: { job: PickJob; main: JobNumber | undefined })
       </span>
       <span className="font-semibold text-ink">Automatic</span>
       <span className="truncate text-[12.5px] text-ink-muted">
-        {job === "reach" ? "Main, Standby as backup" : main ? `Main ··${last5(main)}` : "Main"}
+        {job === "reach" ? "Main, Backup number as backup" : main ? `Main ··${last5(main)}` : "Main"}
       </span>
     </span>
   );
@@ -111,7 +111,7 @@ function PickNote({ job, state }: { job: PickJob; state: PickState }) {
   const who = `${state.picked.display_name} ··${last5(state.picked)}`;
   const text = state.inUse
     ? `${who} has used today's cap. The rest waits until it has room again.`
-    : `${who} can't send now (${state.why}), so ${job === "reach" ? "Main, then Standby" : "Main"} sends instead.`;
+    : `${who} can't send now (${state.why}), so ${job === "reach" ? "Main, then Backup number" : "Main"} sends instead.`;
   return <p className="mt-2 rounded-lg bg-amber-50 px-2.5 py-1.5 font-body text-xs leading-snug text-amber-800">{text}</p>;
 }
 
@@ -175,7 +175,7 @@ export function NumberJobsPanel({
       </ul>
       <p className="mt-4 font-body text-xs leading-relaxed text-on-surface-muted">
         Everything else follows the usual rule: a reply goes from the number the customer wrote to, the rest from your Main
-        number. Greyed-out numbers can&apos;t be picked right now. If Meta rates Main red, a connected Standby number becomes
+        number. Greyed-out numbers can&apos;t be picked right now. If Meta rates Main red, a connected Backup number becomes
         Main by itself.
       </p>
     </aside>

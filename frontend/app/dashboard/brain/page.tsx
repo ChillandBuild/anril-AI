@@ -55,7 +55,7 @@ export default function AiraBrainPage() {
   const canManage = role === "owner" || permissions.includes("knowledge.manage");
   const isOwner = role === "owner";
 
-  const { data, error, isLoading, isRetrying, panelKey, refreshedAt, refreshError, retry } = useBrainData(canView);
+  const { data, error, isLoading, isRetrying, panelKey, refreshError, retry } = useBrainData(canView);
   const [reviewingDocumentId, setReviewingDocumentId] = useState<string | null>(null);
 
   const [activeSection, setActiveSection] = useState("overview");
@@ -153,11 +153,7 @@ export default function AiraBrainPage() {
         {!isLoading && error && data === null && <ErrorState message={error} isRetrying={isRetrying} onRetry={retry} />}
         {data && (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="hidden font-body text-xs text-ink-secondary md:block">
-                {refreshedAt ? <>Status loaded at <time dateTime={refreshedAt}>{new Date(refreshedAt).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" })} IST</time></> : "Loading current status…"}
-                {" · Conflict check time is shown under Needs attention."}
-              </p>
+            <div className="flex flex-wrap items-center justify-end gap-3">
               <div className="flex flex-wrap items-center gap-3">
                 <BrainHeaderControls
                   aiOn={data.status.auto_reply === "on"}

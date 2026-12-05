@@ -12,7 +12,7 @@ describe("maskSupplier", () => {
 describe("featureLabel", () => {
   it("never shows a raw feature key", () => {
     expect(featureLabel("ai_speech_to_text", "ai_speech_to_text")).toBe("Voice notes understood");
-    expect(featureLabel("ai_text_to_speech")).toBe("AI voice replies");
+    expect(featureLabel("ai_text_to_speech")).toBe("Voice replies");
     expect(featureLabel("some_new_key")).toBe("Some new key");
   });
 });

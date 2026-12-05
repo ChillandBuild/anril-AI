@@ -84,7 +84,6 @@ export default function AdminView({ fallbackData, readOnly = false }: { fallback
 
 
 
-  const selectedCallerName = callers.find((c) => c.id === selectedCallerId)?.name ?? "Admin (me)";
   const pickedCallerName = selectedCallerId ? callers.find((c) => c.id === selectedCallerId)?.name ?? null : null;
   const todayBy = pickedCallerName ? `by ${pickedCallerName}` : "by your team";
 
@@ -262,10 +261,7 @@ export default function AdminView({ fallbackData, readOnly = false }: { fallback
                     <Sparkles size={38} className="text-primary" />
                   </div>
                 </div>
-                <h3 className="font-display text-xl font-extrabold text-[#0A1528] tracking-tight">Lead Profile Workspace</h3>
-                <p className="font-body text-sm text-[#475569] max-w-md mt-2 leading-relaxed">
-                  Pick a lead from the queue on the left to review attribution, call history, and log feedback — then dial as {selectedCallerName}.
-                </p>
+                <p className="font-display text-xl font-extrabold text-[#0A1528] tracking-tight">Pick someone on the left to call.</p>
               </div>
             ) : !isPhone ? (
               <LeadDetailPanel {...cockpit.leadDetailProps} setHistoryLead={setHistoryLead} readOnly={readOnly} />

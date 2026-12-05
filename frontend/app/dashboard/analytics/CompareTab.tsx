@@ -42,7 +42,7 @@ const TABLE_ROWS: { key: string; label: string }[] = [
   { key: "ai_replies", label: "— sent by AI" },
   { key: "human_replies", label: "— sent by a human" },
   { key: "converted", label: "Conversions" },
-  { key: "engagement_rate", label: "Engagement rate (% of leads replied to)" },
+  { key: "engagement_rate", label: "Customers you replied to" },
 ];
 
 // Past a few hundred percent a percentage stops communicating: "+13700%" is
@@ -133,13 +133,10 @@ function FunnelSteps({ steps }: { steps: FunnelStep[] }) {
   const firstCount = steps[0]?.count ?? 0;
   return (
     <div className="space-y-3">
-      {steps.map((step, i) => {
-        const prevCount = i === 0 ? step.count : steps[i - 1].count;
-        const retentionPct =
-          i === 0 || prevCount === 0
-            ? null
-            : Math.round((step.count / prevCount) * 100);
-        const dropPct = retentionPct !== null ? 100 - retentionPct : null;
+      <p className="font-label text-xs text-on-surface-muted">
+        {steps.map((step) => `${step.count.toLocaleString("en-IN")} ${step.label.charAt(0).toLowerCase()}${step.label.slice(1)}`).join(" → ")}
+      </p>
+      {steps.map((step) => {
         const widthPct = firstCount === 0
           ? 0
           : Math.min(Math.round((step.count / firstCount) * 100), 100);
@@ -158,11 +155,6 @@ function FunnelSteps({ steps }: { steps: FunnelStep[] }) {
             <span className="font-display text-sm font-bold text-on-surface w-10 shrink-0">
               {step.count}
             </span>
-            {dropPct !== null && (
-              <span className="font-label text-xs text-on-surface-muted w-14 shrink-0">
-                {dropPct}% drop
-              </span>
-            )}
           </div>
         );
       })}
@@ -634,15 +626,15 @@ export function CompareTab({
                 value={seconds(data.current.response.p50_seconds)}
                 delta={hasComparison ? data.response_metrics.p50_seconds?.delta_pct : undefined}
                 sense="lower"
-                sub="median"
+                sub="usual"
                 tone="border-t-sky-400"
               />
               <StatCard
-                label="Slowest replies"
+                label="Slowest replies (1 in 10)"
                 value={seconds(data.current.response.p90_seconds)}
                 delta={hasComparison ? data.response_metrics.p90_seconds?.delta_pct : undefined}
                 sense="lower"
-                sub="slowest 1 in 10"
+                sub="1 in 10 is slower"
                 tone="border-t-amber-400"
               />
               <StatCard

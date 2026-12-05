@@ -86,17 +86,8 @@ const QUALITY_BG: Record<QualityRating, string> = {
 // The backend stores Meta's TIER_UNLIMITED as 1,000,000.
 const UNLIMITED_TIER = 1_000_000;
 
-const TIER_LABELS: Record<number, string> = {
-  250: "250 / day",
-  1000: "1,000 / day",
-  2000: "2,000 / day",
-  10000: "10,000 / day",
-  100000: "100,000 / day",
-  [UNLIMITED_TIER]: "Unlimited",
-};
-
 function getTierLabel(tier: number): string {
-  return `Daily limit: ${TIER_LABELS[tier] ?? `${tier.toLocaleString()} / day`}`;
+  return tier >= UNLIMITED_TIER ? "No daily limit" : `Can send ${tier.toLocaleString()} a day`;
 }
 
 function formatLimit(tier: number): string {
@@ -169,10 +160,10 @@ function TierGuide({
 
   const tiers = [
     { limit: "250 / day", label: "Starter", color: "bg-red-50 text-red-700 border-red-200", trigger: "Where every new portfolio starts" },
-    { limit: "2,000 / day", label: "Tier 1", color: "bg-amber-50 text-amber-700 border-amber-200", trigger: "Verify your business, or send 2,000 good-quality template messages in 30 days. Meta then reviews." },
-    { limit: "10,000 / day", label: "Tier 2", color: "bg-blue-50 text-blue-700 border-blue-200", trigger: "Automatic: use half your limit in 7 days with high-quality messages" },
-    { limit: "100,000 / day", label: "Tier 3", color: "bg-primary-50 text-primary-700 border-primary-200", trigger: "Automatic: same rule" },
-    { limit: "Unlimited", label: "Tier 4", color: "bg-emerald-50 text-emerald-700 border-emerald-200", trigger: "Automatic: same rule" },
+    { limit: "2,000 / day", label: "Level 1", color: "bg-amber-50 text-amber-700 border-amber-200", trigger: "Verify your business, or send 2,000 good-quality template messages in 30 days. Meta then reviews." },
+    { limit: "10,000 / day", label: "Level 2", color: "bg-blue-50 text-blue-700 border-blue-200", trigger: "Automatic: use half your limit in 7 days with high-quality messages" },
+    { limit: "100,000 / day", label: "Level 3", color: "bg-primary-50 text-primary-700 border-primary-200", trigger: "Automatic: same rule" },
+    { limit: "Unlimited", label: "Level 4", color: "bg-emerald-50 text-emerald-700 border-emerald-200", trigger: "Automatic: same rule" },
   ];
 
   return (
@@ -856,10 +847,9 @@ function NumbersPageContent() {
           <div className="hidden md:grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {/* KPI 1: Pool Utilization */}
             <KpiCard
-              label="Active Pool Capacity"
-              value={totalPoolUsed}
+              label="Your WhatsApp numbers"
+              value={`${totalPoolUsed} of ${totalPoolLimit}`}
               loading={loading}
-              suffix={`/ ${totalPoolLimit} Used`}
               edge="bg-primary"
               stacked
               badge={
@@ -906,10 +896,10 @@ function NumbersPageContent() {
 
             {/* KPI 3: Portfolio Health */}
             <KpiCard
-              label="Portfolio Health Status"
-              value={healthyCount}
+              label="Number health"
+              value={healthyCount >= visible.length ? "All numbers healthy" : `${visible.length - healthyCount} number${visible.length - healthyCount === 1 ? " needs" : "s need"} attention`}
+              valueClassName="!text-xl min-w-0 !shrink"
               loading={loading}
-              suffix="Healthy"
               edge="bg-emerald-500"
               stacked
               badge={
@@ -946,7 +936,7 @@ function NumbersPageContent() {
               valueClassName="!text-xl min-w-0 !shrink truncate"
               badge={
                 <span className="font-label text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100/70 text-amber-800">
-                  Main routing
+                  Main number
                 </span>
               }
             >
@@ -1244,9 +1234,12 @@ function NumbersPageContent() {
                               </span>
 
                               {num.meta_phone_number_id && (
-                                <span className="whitespace-nowrap font-mono text-[10px] text-on-surface-muted/80 bg-surface-low px-1.5 py-0.5 rounded border border-border/60">
-                                  ID {num.meta_phone_number_id}
-                                </span>
+                                <details className="font-label text-[11px] text-on-surface-muted">
+                                  <summary className="cursor-pointer select-none">Details</summary>
+                                  <span className="mt-1 block whitespace-nowrap font-mono text-[10px] text-on-surface-muted/80 bg-surface-low px-1.5 py-0.5 rounded border border-border/60">
+                                    ID {num.meta_phone_number_id}
+                                  </span>
+                                </details>
                               )}
                             </div>
                           </div>

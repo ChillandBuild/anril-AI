@@ -21,7 +21,7 @@ function doors(sendFromServerOn: boolean): Door[] {
   return [
     {
       name: "Anril sends for you",
-      how: "Your app calls one signed address with a template ID or an event (like \"Priya purchased\"), whichever this account is set to. Anril sends the message and customer replies land in Anril's inbox. Easiest to set up.",
+      how: "Your app tells Anril what happened (like \"Priya purchased\"), and Anril sends the matching message and customer replies land in Anril's inbox. Easiest to set up.",
       seesNumbers: true,
       href: "#send-template",
       linkLabel: "Send a template or event",

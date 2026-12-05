@@ -21,7 +21,7 @@ function ReplyBlock({ who, t }: { who: string; t: ReplyTimes | null | undefined 
         <>
           <p className="mt-1 font-display text-2xl font-extrabold text-on-surface">{formatSeconds(t.p50_seconds)}</p>
           <p className="font-label text-xs text-[#556274]">
-            typical reply · slowest 10%: {formatSeconds(t.p90_seconds)} · {(t.answered ?? 0).toLocaleString("en-IN")} answered
+            usual reply · slowest replies (1 in 10): {formatSeconds(t.p90_seconds)} · {(t.answered ?? 0).toLocaleString("en-IN")} answered
           </p>
         </>
       ) : (

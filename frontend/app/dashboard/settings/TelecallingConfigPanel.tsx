@@ -168,9 +168,9 @@ export function TelecallingConfigPanel({ canManage = true }: { canManage?: boole
       id="telecalling-assignment"
       icon={Phone}
       accent="amber"
-      title="Telecalling Assignment"
+      title="Give leads to callers automatically"
       description="Decide how leads from each channel reach your telecallers."
-      status={loadState === "ready" ? { label: draft.enabled ? "Enabled" : "Disabled", tone: draft.enabled ? "on" : "off" } : undefined}
+      status={loadState === "ready" ? { label: draft.enabled ? "On" : "Off", tone: draft.enabled ? "on" : "off" } : undefined}
       dirty={isDirty}
       headerAction={
         loadState === "ready" ? (
@@ -224,7 +224,7 @@ export function TelecallingConfigPanel({ canManage = true }: { canManage?: boole
                 className="hidden sm:flex items-center gap-x-6 rounded-t-2xl bg-surface-subtle/60 px-5 py-2.5 font-label text-[11px] font-semibold uppercase tracking-wider text-ink-muted"
               >
                 <span className="shrink-0 sm:w-60">Channel</span>
-                <span className="sm:w-[320px] xl:w-[440px] shrink-0">Assign by</span>
+                <span className="sm:w-[320px] xl:w-[440px] shrink-0">Give by</span>
                 <span className="flex-1">Segments</span>
                 <span className="w-9 shrink-0 text-right">On</span>
               </li>
@@ -259,7 +259,7 @@ export function TelecallingConfigPanel({ canManage = true }: { canManage?: boole
                         {/* Assign by */}
                         <div
                           role="radiogroup"
-                          aria-label={`${row.label} assign by`}
+                          aria-label={`${row.label} give by`}
                           className="order-3 sm:order-2 flex flex-wrap items-center gap-x-5 gap-y-2 sm:w-[320px] xl:w-[440px] xl:flex-nowrap shrink-0"
                         >
                           {MODES.map((m) => {

@@ -847,7 +847,7 @@ export default function KnowledgePage() {
             </span>
           ) : (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-surface-low text-on-surface-muted text-[11px] font-medium border border-surface-mid">
-              🌐 Shared
+              For every chat
             </span>
           )}
           {docBusiness(doc)}
@@ -971,16 +971,16 @@ export default function KnowledgePage() {
           </p>
           <div className="max-md:hidden grid grid-cols-2 lg:grid-cols-4 gap-4">
             <KpiCard
-              label="Total Documents"
+              label="Files"
               value={stats.total.toLocaleString()}
               loading={loading}
-              hint="Across all formats"
+              hint="PDF, Word, photos and more"
               edge="bg-blue-600"
               stacked
             />
 
             <KpiCard
-              label="Active & Indexed"
+              label="Files the AI agent uses"
               value={stats.indexed.toLocaleString()}
               loading={loading}
               edge="bg-emerald-500"
@@ -1004,25 +1004,25 @@ export default function KnowledgePage() {
                     ? "—"
                     : stats.notSearchable > 0
                     ? `${stats.notSearchable} not searchable`
-                    : "Ready for Anril"}
+                    : "All ready"}
                 </span>
               }
             />
 
             <KpiCard
-              label="Storage Footprint"
+              label="Size"
               value={formatBytes(stats.totalBytes)}
               loading={loading}
-              hint="Ready for Anril"
+              hint="All files together"
               edge="bg-amber-400"
               stacked
             />
 
             <KpiCard
-              label="Campaign Scopes"
-              value={stats.scopedCount > 0 ? `${stats.scopedCount} Scoped` : "All Shared"}
+              label="Campaign-only files"
+              value={stats.scopedCount.toLocaleString()}
               loading={loading}
-              hint={`${loading ? "—" : campaignTags.length} campaigns available`}
+              hint={stats.scopedCount === 0 ? "All files are used for every chat" : `${loading ? "—" : campaignTags.length} campaigns available`}
               edge="bg-violet-500"
               stacked
             />
@@ -1706,7 +1706,7 @@ export default function KnowledgePage() {
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-surface-low text-on-surface-muted text-xs font-medium border border-surface-mid">
-                                🌐 Shared
+                                For every chat
                               </span>
                             )}
                             {docBusiness(doc, "mt-1.5")}

@@ -364,10 +364,7 @@ export default function CallerView({ callerId, readOnly = false }: { callerId: s
                     <Sparkles size={38} className="text-primary" />
                   </div>
                 </div>
-                <h3 className="font-display text-xl font-extrabold text-[#0A1528] tracking-tight">Lead Profile Workspace</h3>
-                <p className="font-body text-sm text-[#475569] max-w-md mt-2 leading-relaxed">
-                  Choose a lead from your active queue on the left to review campaign source attribution details, previous calls history, and log feedback notes.
-                </p>
+                <p className="font-display text-xl font-extrabold text-[#0A1528] tracking-tight">Pick someone on the left to call.</p>
                 <div className="grid grid-cols-2 gap-4 mt-8 w-full max-w-xs">
                   <KpiCard stacked label="Total Queue" value={myLeads.length} loading={queueLoading} edge="bg-blue-600" />
                   <KpiCard stacked label="Today Callbacks" value={cockpit.todayCallbacks.length} edge="bg-amber-400" />

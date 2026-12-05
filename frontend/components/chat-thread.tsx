@@ -1003,7 +1003,26 @@ export function ChatThread({
           <div className="mb-2 hidden items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800 md:flex">
             <AlertTriangle size={13} className="mt-0.5 shrink-0" />
             <p className="font-label text-[11px] leading-snug">
-              Outside 24-hour window{lastInbound ? ` (last inbound ${Math.round(hoursSinceInbound)}h ago)` : ""}. Only approved templates go through reliably.
+              {lastInbound
+                ? `Customer last wrote ${
+                    hoursSinceInbound < 48
+                      ? `${Math.round(hoursSinceInbound)} hours`
+                      : `${Math.floor(hoursSinceInbound / 24)} days`
+                  } ago. `
+                : ""}
+              WhatsApp only allows an approved message now.
+              {canReplyToConversations && (
+                <>
+                  {" "}
+                  <button
+                    type="button"
+                    onClick={() => setTemplateModalOpen(true)}
+                    className="font-semibold underline underline-offset-2 hover:text-amber-900"
+                  >
+                    Send one ›
+                  </button>
+                </>
+              )}
             </p>
           </div>
         )}

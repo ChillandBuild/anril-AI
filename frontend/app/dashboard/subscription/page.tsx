@@ -21,14 +21,20 @@ interface MeResponse {
 }
 
 const METRIC_LABELS: Record<string, string> = {
-  message_sent: "Outbound Messages", ai_reply: "AI Replies", call_minute: "Call Minutes",
+  message_sent: "Outbound Messages", ai_reply: "AI replies to customers", call_minute: "Call Minutes",
   team_seat_active: "Telecaller Seats", phone_number: "Phone Numbers",
   storage_gb: "Storage (GB)", ai_call_summary: "AI Call Summaries", ai_call_scoring: "AI Call Scoring",
-  agent_reply: "Agent Replies",
+  agent_reply: "AI agent replies", ai_speech_to_text: "Voice notes understood", ai_text_to_speech: "Voice replies",
+};
+
+const METRIC_HINTS: Record<string, string> = {
+  ai_reply: "Answers Anril sends on WhatsApp, Instagram and other chats",
+  agent_reply: "Answers from your AI agents (chat characters)",
 };
 
 function UsageMeterRow({ item }: { item: UsageMetric }) {
   const label = METRIC_LABELS[item.metric] ?? item.metric;
+  const hint = METRIC_HINTS[item.metric];
   const unlimited = item.included <= 0;
   const pct = unlimited ? 0 : (item.used / item.included) * 100;
   const clamped = Math.min(100, Math.max(0, pct));
@@ -40,7 +46,10 @@ function UsageMeterRow({ item }: { item: UsageMetric }) {
     <div className="py-3.5 first:pt-0 last:pb-0">
       <div className="mb-2 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="text-sm font-medium text-ink truncate">{label}</span>
+          <div className="min-w-0">
+            <span className="block text-sm font-medium text-ink truncate">{label}</span>
+            {hint && <span className="block text-[11px] text-ink-muted">{hint}</span>}
+          </div>
           {nearCap && (
             <span className="inline-flex items-center gap-1 rounded-full bg-warning/10 px-2 py-0.5 text-[11px] font-medium text-warning">
               <AlertTriangle size={11} /> Near cap

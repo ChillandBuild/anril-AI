@@ -9,6 +9,14 @@ export interface BrainNextStep {
   href?: string;
 }
 
+const INPUT_STEPS: Record<string, { title: string; detail?: string; label: string }> = {
+  services: { title: "Add your services", detail: "So the AI agent can answer customers about them.", label: "Add services" },
+  knowledge_files: { title: "Add a file about your business", detail: "A price list, FAQ or brochure the AI agent can read.", label: "Add a file" },
+  products: { title: "Add products to your catalogue", detail: "So the AI agent can share prices and photos.", label: "Add products" },
+  business_details: { title: "Fill in your business details", detail: "Address, hours and contact the AI agent can give out.", label: "Fill in details" },
+  description: { title: "Finish “About your business”", label: "Finish it" },
+};
+
 export function nextBrainStep(brain: BrainResponse): BrainNextStep {
   const { status, waiting } = brain;
   if (status.auto_reply === "off") return {
@@ -34,11 +42,15 @@ export function nextBrainStep(brain: BrainResponse): BrainNextStep {
     label: "Review pending items", section: "approvals", needsAttention: true,
   };
   const input = brain.inputs.find((item) => item.state === "missing" || item.state === "attention");
-  if (input) return {
-    title: `${input.label} needs attention`,
-    detail: `${input.detail} Check this input so Anril has the information it needs to answer accurately.`,
-    label: "Check Anril’s information", section: "knowledge", needsAttention: true,
-  };
+  if (input) {
+    const copy = INPUT_STEPS[input.key];
+    return {
+      title: copy?.title ?? `Check ${input.label}`,
+      detail: copy?.detail ?? input.detail,
+      label: copy?.label ?? "Open",
+      section: "knowledge", needsAttention: true, href: input.edit_href,
+    };
+  }
   if (brain.handovers.some((handover) => handover.kind === "knowledge_gap")) return {
     title: "Turn an unanswered question into knowledge",
     detail: "A recent conversation exposed a gap in what Anril knows. Add the correct answer, review it, then test the question again.",

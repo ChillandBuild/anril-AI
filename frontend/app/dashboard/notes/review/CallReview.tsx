@@ -113,7 +113,7 @@ function StatusPill({ call }: { call: Pick<CallLog, "score" | "score_status" | "
     return <span className={cn(base, "font-mono", scoreColor(call.score))}>{call.score.toFixed(1)}</span>;
   }
   const muted = cn(base, "bg-[#f8fafc] text-[#94a3b8] border-[#e2e8f0]");
-  if (call.score_status === "early_exit") return <span className={muted}>Early exit</span>;
+  if (call.score_status === "early_exit") return <span className={muted}>Ended before a real talk</span>;
   if (call.score_status === "not_connected") return <span className={muted}>Not connected</span>;
   if (call.score_status === "very_short") return <span className={muted}>Under 30s</span>;
   return null;
@@ -413,7 +413,7 @@ export default function CallReview() {
             { label: "Connected", value: kpi.connected, sub: kpi.connectRate == null ? "—" : `${kpi.connectRate}% of calls` },
             { label: "Talk time", value: formatTalk(kpi.talk), sub: "connected calls" },
             { label: "Avg score", value: kpi.avg, sub: `${kpi.scored} scored call${kpi.scored === 1 ? "" : "s"}` },
-            { label: "Early exits", value: kpi.earlyExits, sub: "not scored" },
+            { label: "Ended before a real talk", value: kpi.earlyExits, sub: "not scored" },
             {
               label: "Notes saved",
               value: kpi.notes,

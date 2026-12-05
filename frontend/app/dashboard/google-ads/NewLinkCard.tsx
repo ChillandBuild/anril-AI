@@ -46,7 +46,7 @@ export function NewLinkCard({ onCreated }: { onCreated: () => void }) {
     <section className="card rounded-2xl p-4" aria-labelledby="new-link-title">
       <h2 id="new-link-title" className="font-display text-base font-bold text-on-surface">New tracked link</h2>
       <p className="mt-1 text-sm text-on-surface-muted">
-        Use this link as the &quot;Final URL&quot; of your Google ad. Every chat that starts from it is counted for this campaign.
+        Paste this link in your Google ad&apos;s <strong>Final URL</strong> box (the web address people go to when they tap your ad). Every chat that starts from it is counted for this campaign.
       </p>
       <div className="mt-3 flex flex-col gap-2 sm:flex-row">
         <label className="sr-only" htmlFor="gads-campaign-name">Campaign name</label>

@@ -68,10 +68,10 @@ const PHONE_MENU_TABS: ReadonlySet<string> = new Set(["archived"]);
 
 const CHANNEL_CHIPS: { value: InboxChannel; label: string; dot?: string }[] = [
   { value: "all", label: "All" },
-  { value: "whatsapp", label: "WA", dot: "bg-primary" },
-  { value: "instagram", label: "IG", dot: "bg-[#E1306C]" },
-  { value: "facebook", label: "FB", dot: "bg-[#1877F2]" },
-  { value: "telegram", label: "TG", dot: "bg-[#229ED9]" },
+  { value: "whatsapp", label: "WhatsApp", dot: "bg-primary" },
+  { value: "instagram", label: "Instagram", dot: "bg-[#E1306C]" },
+  { value: "facebook", label: "Facebook", dot: "bg-[#1877F2]" },
+  { value: "telegram", label: "Telegram", dot: "bg-[#229ED9]" },
 ];
 
 /** Tab badges stay one short pill so the tab row never has to scroll. */

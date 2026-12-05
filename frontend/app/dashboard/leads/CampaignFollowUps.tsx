@@ -84,7 +84,7 @@ export default function CampaignFollowUps({
         onChange={patchSettings}
         onSave={saveSettings}
         howItRuns="Each follow-up picks a broadcast. Step 1 waits from the clock you pick (their last reply, our last message, or whichever came last); each next step waits from the one before."
-        windowText="AI or your text reach only people who wrote in the last 24 h; the rest get the backup template. After 24 h: template only."
+        windowText="AI or your text reach only people who wrote in the last 24 h; the rest get an approved message. After 24 h: approved message only."
         capNote="a day, shared with Lead Reply follow-ups"
         quietTitle="Quiet hours (IST) · shared"
       />

@@ -969,6 +969,7 @@ export function AdPerformanceTab() {
           </Link>
         </div>
       )}
+      {(isLoading || allRows.length > 0) && (
       <div
         role="group"
         aria-label="Filter ads by delivery"
@@ -988,7 +989,7 @@ export function AdPerformanceTab() {
             caption="messages sent"
             stats={[
               { label: "Clicks", value: isLoading ? "—" : count(card.totals.inline_link_clicks) },
-              { label: "Rate", value: isLoading ? "—" : percent(card.totals.conversation_rate) },
+              { label: "Chats per click", value: isLoading ? "—" : percent(card.totals.conversation_rate) },
               { label: "Spent", value: isLoading ? "—" : money(card.totals.spend) },
             ]}
           />
@@ -1006,10 +1007,11 @@ export function AdPerformanceTab() {
           stats={[
             { label: "Booked", value: isLoading ? "—" : count(totals.booked) },
             { label: "Paid", value: isLoading ? "—" : count(totals.paid) },
-            { label: "Per ₹1", value: isLoading ? "—" : perRupee(totals.roas) },
+            { label: "₹ earned per ₹1 spent", value: isLoading ? "—" : perRupee(totals.roas) },
           ]}
         />
       </div>
+      )}
 
       <section aria-label="Messaging ads" className="rounded-2xl border border-[#e2e8f0] bg-white shadow-sm">
         <div className="flex flex-wrap items-center gap-2 border-b border-[#eef2f6] p-3.5 xl:flex-nowrap">
@@ -1174,8 +1176,11 @@ export function AdPerformanceTab() {
               </div>
               <h3 className="mb-1 text-base font-bold text-[#1e293b]">No messaging ad data for this account</h3>
               <p className="max-w-md text-sm leading-relaxed text-[#94a3b8]">
-                Validate the Meta Ads card in Settings, then run Sync now. Ads from previously connected accounts stay hidden.
+                Your ad numbers will show here once your Meta ad account is connected.
               </p>
+              <Link href="/dashboard/settings/connect-channels" className="btn-primary mt-4 justify-center">
+                Connect your Meta ad account ›
+              </Link>
             </div>
           ) : tableRows.length === 0 ? (
             <div className="flex flex-col items-center justify-center px-4 py-16 text-center">
@@ -1203,7 +1208,7 @@ export function AdPerformanceTab() {
                       <MobileRecordField label="Spent" value={metricValue("spend", row)} />
                       <MobileRecordField label="Messages" value={metricValue("messages", row)} />
                       <MobileRecordField label="Clicks" value={metricValue("inline_link_clicks", row)} />
-                      <MobileRecordField label="Rate" value={metricValue("conversation_rate", row)} />
+                      <MobileRecordField label="Chats per click" value={metricValue("conversation_rate", row)} />
                     </MobileRecordGrid>
                   </MobileRecordCard>
                 );
@@ -1217,7 +1222,7 @@ export function AdPerformanceTab() {
                   <MobileRecordField label="Spent" value={metricValue("spend", totals)} />
                   <MobileRecordField label="Messages" value={metricValue("messages", totals)} />
                   <MobileRecordField label="Clicks" value={metricValue("inline_link_clicks", totals)} />
-                  <MobileRecordField label="Rate" value={metricValue("conversation_rate", totals)} />
+                  <MobileRecordField label="Chats per click" value={metricValue("conversation_rate", totals)} />
                 </MobileRecordGrid>
               </div>
             </div>

@@ -285,7 +285,7 @@ function EditStepCard({
               <span className="text-xs text-ink-secondary">{origin.backupLabel}</span>
               <Select
                 size="sm"
-                aria-label={`Step ${n} backup template`}
+                aria-label={`Step ${n} approved message if too late`}
                 value={step.backup}
                 onChange={(v) => onChange({ backup: v })}
                 className="w-auto min-w-[180px]"

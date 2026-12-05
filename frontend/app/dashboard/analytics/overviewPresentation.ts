@@ -74,9 +74,9 @@ export function buildPerformanceCard({
 export function buildFunnel(summary: Summary): FunnelStep[] {
   const newLeads = count(summary, "new_leads");
   return [
-    { label: "New leads", count: newLeads },
-    { label: "Hot", count: count(summary, "hot") },
-    { label: "Converted", count: count(summary, "converted") },
+    { label: "New", count: newLeads },
+    { label: "Became Hot", count: count(summary, "hot") },
+    { label: "Became customers", count: count(summary, "converted") },
   ];
 }
 
@@ -124,7 +124,7 @@ export function buildOverviewCards({
       }),
     },
     {
-      label: "Median reply time",
+      label: "Usual reply time",
       value: formatSeconds(replyTime),
       lowerIsBetter: true,
       tone: "border-t-purple-400",

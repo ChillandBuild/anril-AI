@@ -14,9 +14,9 @@ describe("overview presentation — buildFunnel", () => {
     });
 
     expect(funnel).toEqual([
-      { label: "New leads", count: 10 },
-      { label: "Hot", count: 3 },
-      { label: "Converted", count: 2 },
+      { label: "New", count: 10 },
+      { label: "Became Hot", count: 3 },
+      { label: "Became customers", count: 2 },
     ]);
   });
 
@@ -24,9 +24,9 @@ describe("overview presentation — buildFunnel", () => {
     const funnel = buildFunnel({});
 
     expect(funnel).toEqual([
-      { label: "New leads", count: 0 },
-      { label: "Hot", count: 0 },
-      { label: "Converted", count: 0 },
+      { label: "New", count: 0 },
+      { label: "Became Hot", count: 0 },
+      { label: "Became customers", count: 0 },
     ]);
   });
 
@@ -34,9 +34,9 @@ describe("overview presentation — buildFunnel", () => {
     const funnel = buildFunnel({ new_leads: 5 });
 
     expect(funnel).toEqual([
-      { label: "New leads", count: 5 },
-      { label: "Hot", count: 0 },
-      { label: "Converted", count: 0 },
+      { label: "New", count: 5 },
+      { label: "Became Hot", count: 0 },
+      { label: "Became customers", count: 0 },
     ]);
   });
 });
@@ -56,7 +56,7 @@ describe("overview presentation — buildOverviewCards", () => {
       { label: "New leads", value: "10", delta: null },
       { label: "Conversions", value: "2", delta: null },
       { label: "Cost per lead", value: "—", delta: null },
-      { label: "Median reply time", value: "—", delta: null },
+      { label: "Usual reply time", value: "—", delta: null },
     ]);
   });
 

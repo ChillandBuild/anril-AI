@@ -91,7 +91,7 @@ export function originFor(clock: FollowUpClock, afterDone: CampaignAfterDone, st
     top: CLOCK_TOP[clock],
     after: CLOCK_AFTER[clock],
     pillAfter: CAMPAIGN_PILL[clock],
-    backupLabel: "Backup template for everyone else",
+    backupLabel: "Approved message for everyone else",
     reachNote:
       clock === "our_last"
         ? "These people haven't replied, so WhatsApp only allows a template: they get the backup, or nothing if there is none."

@@ -25,6 +25,15 @@ describe("nextBrainStep", () => {
   it("does not treat optional off inputs as a setup problem", () => {
     expect(nextBrainStep({ ...brain, inputs: [{ key: "catalog", label: "Products", state: "off", detail: "Not needed", edit_href: "/dashboard/catalog", can_edit: true, reason: null }] }).section).toBe("test");
   });
+  it("names the job and opens that input's page when an input needs attention", () => {
+    const step = nextBrainStep({ ...brain, inputs: [{ key: "services", label: "Services", state: "missing", detail: "None yet", edit_href: "/dashboard/services", can_edit: true, reason: null }] });
+    expect(step.title).toBe("Add your services");
+    expect(step.label).toBe("Add services");
+    expect(step.href).toBe("/dashboard/services");
+    const other = nextBrainStep({ ...brain, inputs: [{ key: "zzz", label: "Hours", state: "attention", detail: "Old", edit_href: "/x", can_edit: true, reason: null }] });
+    expect(other.title).toBe("Check Hours");
+    expect(other.label).toBe("Open");
+  });
   it("does not claim readiness when connection visibility is unavailable", () => {
     const step = nextBrainStep({ ...brain, status: { auto_reply: "on", quota: null } });
     expect(step.title).toBe("Check an answer before customers do");

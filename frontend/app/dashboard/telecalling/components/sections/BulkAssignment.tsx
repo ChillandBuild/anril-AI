@@ -92,9 +92,9 @@ export default function BulkAssignment({ callers }: BulkAssignmentProps) {
   return (
     <div className="bg-surface rounded-card p-6 shadow-card ring-1 ring-[#c4c7c7]/15 flex flex-col">
       <h2 className="font-display text-base font-bold text-primary mb-1 flex items-center gap-2">
-        <Users size={16} className="text-sky-600" /> Lead Bulk Assignment
+        <Users size={16} className="text-sky-600" /> Give many leads to one caller
       </h2>
-      <p className="font-label text-xs text-on-surface-muted mb-4">Select multiple leads to dispatch or hand off to another agent queue.</p>
+      <p className="font-label text-xs text-on-surface-muted mb-4">Tick the leads, then choose who gets them.</p>
 
       <div className="flex items-center gap-2 bg-[#f8fafc] border border-[#e2e8f0] p-2 rounded-xl mb-4 text-xs">
         <Search size={14} className="text-[#94a3b8] shrink-0 ml-1" />
@@ -223,11 +223,11 @@ export default function BulkAssignment({ callers }: BulkAssignmentProps) {
 
       <div className="flex items-center gap-3 bg-[#f8fafc] p-4 rounded-2xl border border-[#e2e8f0] mt-auto">
         <div className="flex-1">
-          <span className="font-label text-[10px] text-[#94a3b8] uppercase font-extrabold block">Reassign To:</span>
+          <span className="font-label text-[10px] text-[#94a3b8] uppercase font-extrabold block">Give to:</span>
           <Select
             size="sm"
             className="mt-1"
-            aria-label="Reassign to"
+            aria-label="Give to"
             value={bulkAssigneeId}
             onChange={setBulkAssigneeId}
             placeholder="Select Caller..."

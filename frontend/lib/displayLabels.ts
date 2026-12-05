@@ -2,7 +2,7 @@
 
 const FEATURE_LABELS: Record<string, string> = {
   ai_speech_to_text: "Voice notes understood",
-  ai_text_to_speech: "AI voice replies",
+  ai_text_to_speech: "Voice replies",
 };
 
 /** Readable name for a plan feature: server display name first, then our map, then humanised key. */
