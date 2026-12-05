@@ -1,4 +1,5 @@
 "use client";
+import { formatDate } from "@/lib/utils";
 import { useEffect, useState } from "react";
 import { Cpu } from "lucide-react";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts";
@@ -243,12 +244,12 @@ export function TokenUsageCard({ tenantId }: { tenantId: string }) {
                       <XAxis
                         dataKey="date"
                         tick={{ fontSize: 10, fill: "#94a3b8" }}
-                        tickFormatter={(d: string) => new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
+                        tickFormatter={(d: string) => formatDate(new Date(d), { short: true })}
                       />
                       <YAxis tick={{ fontSize: 10, fill: "#94a3b8" }} tickFormatter={fmt} allowDecimals={false} />
                       <Tooltip
                         contentStyle={{ fontSize: 12, borderRadius: 8, border: "1px solid #e2e8f0" }}
-                        labelFormatter={(d) => new Date(String(d)).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                        labelFormatter={(d) => formatDate(new Date(String(d)))}
                         formatter={(value, name) => [fmt(Number(value) || 0), name === "input_tokens" ? "Input" : "Output"]}
                       />
                       <Bar dataKey="input_tokens" stackId="tokens" fill="var(--primary-800)" radius={[0, 0, 0, 0]} name="input_tokens" />

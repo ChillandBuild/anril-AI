@@ -8,7 +8,7 @@ import { api, DealSummary, Lead } from "@/lib/api";
 import { bookingsApi } from "@/lib/bookingsApi";
 import { NewBookingDialog } from "@/app/dashboard/bookings/NewBookingDialog";
 import { istOf } from "@/app/dashboard/bookings/bookingsTime";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { formatRupees } from "@/components/deals/money";
 import { RecordPaymentDialog } from "./RecordPaymentDialog";
@@ -31,7 +31,7 @@ function fmtDateTime(iso: string): string {
 }
 
 function fmtDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
+  return formatDate(new Date(iso), { short: true });
 }
 
 /** ISO -> datetime-local value in IST wall time ("2026-11-16T16:00"). */
@@ -246,7 +246,7 @@ export function CustomerActions({
           type="button"
           onClick={() => setPayOpen(true)}
           disabled={!canManageDeals}
-          title={canManageDeals ? undefined : "You need permission to manage deals"}
+          title={canManageDeals ? undefined : "You need permission to manage orders"}
           className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-white text-[12.5px] font-bold text-[#0A1528] hover:bg-[#f8fafc] disabled:cursor-not-allowed disabled:opacity-45"
         >
           <Receipt size={14} className="text-[#64748b]" /> Record payment
@@ -256,7 +256,7 @@ export function CustomerActions({
           <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
             <X size={15} className="shrink-0 text-slate-500" />
             <p className="min-w-0 flex-1 truncate text-[12.5px] text-slate-700">
-              <span className="font-bold">Not buying</span>{lead.lost_reason ? ` · ${lead.lost_reason}` : ""}
+              <span className="font-bold">Not interested</span>{lead.lost_reason ? ` · ${lead.lost_reason}` : ""}
             </p>
             {canReply && (
               <button
@@ -276,7 +276,7 @@ export function CustomerActions({
             disabled={!canReply || busy !== null}
             className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-[#e2e8f0] bg-white text-[12.5px] font-bold text-[#0A1528] hover:bg-[#f8fafc] disabled:cursor-not-allowed disabled:opacity-45"
           >
-            <X size={14} className="text-[#64748b]" /> Not buying
+            <X size={14} className="text-[#64748b]" /> Not interested
           </button>
         )}
       </div>

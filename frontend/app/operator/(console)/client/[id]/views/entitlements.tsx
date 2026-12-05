@@ -1,4 +1,5 @@
 "use client";
+import { formatDate } from "@/lib/utils";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CreditCard, Check, ExternalLink, Activity, AlertTriangle } from "lucide-react";
@@ -160,7 +161,7 @@ export function EntitlementsView({ tenantId }: { tenantId: string }) {
             </p>
             {periodEnd && (
               <p className="mb-3 text-xs text-ink-muted">
-                Current cycle renews {new Date(periodEnd).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                Current cycle renews {formatDate(new Date(periodEnd))}
               </p>
             )}
             <div className="grid gap-1.5 md:grid-cols-2">

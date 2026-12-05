@@ -15,7 +15,7 @@ import {
   AlertTriangle
 } from "lucide-react";
 import { api, API_URL, getAuthHeaders, KnowledgeDocContent } from "@/lib/api";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { KpiCard } from "@/components/kpi-card";
 import { AiraLoader } from "@/components/AiraLoader";
 import { SectionLoadGate } from "../settings/SettingsSection";
@@ -289,19 +289,6 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function formatDate(dateStr: string): string {
-  if (!dateStr) return "—";
-  try {
-    const d = new Date(dateStr);
-    return d.toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    });
-  } catch {
-    return dateStr;
-  }
-}
 
 // Values of the status filter that ?status= may preset.
 const PRESETTABLE_STATUSES = ["all", "live", "unsorted", "review", "sorting", "failed"];

@@ -1,5 +1,6 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
+import { parsePhoneNumberFromString } from "libphonenumber-js/min";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -7,7 +8,47 @@ export function cn(...inputs: ClassValue[]) {
 
 export function formatPhone(phone: string | null | undefined) {
   if (!phone) return "—";
-  return phone.replace(/(\+\d{2})(\d{5})(\d{5})/, "$1 $2 $3");
+  const raw = String(phone).trim();
+  let candidate = raw;
+  if (!raw.startsWith("+")) {
+    const digits = raw.replace(/\D/g, "");
+    if (digits.length >= 11) candidate = `+${digits}`;
+    else if (digits.length === 10) {
+      const parsed = parsePhoneNumberFromString(digits, "IN");
+      return parsed && parsed.isValid() ? parsed.formatInternational() : raw;
+    }
+  }
+  const parsed = parsePhoneNumberFromString(candidate);
+  return parsed && parsed.isValid() ? parsed.formatInternational() : raw;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+const IST_PARTS = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Kolkata", day: "numeric", month: "numeric", year: "numeric",
+});
+
+/** Day, month (0-11) and year of a moment as the calendar reads in India, wherever this runs
+ *  (server pages run in UTC, which is still yesterday until 05:30 IST). */
+function istDay(d: Date): { day: number; month: number; year: number } {
+  const parts = Object.fromEntries(IST_PARTS.formatToParts(d).map((p) => [p.type, p.value]));
+  return { day: Number(parts.day), month: Number(parts.month) - 1, year: Number(parts.year) };
+}
+
+/** "25 Nov 2026" (India's calendar day); with short:true the year is dropped when it is this year.
+ *  A bare "2026-11-25" is that day, not midnight UTC. */
+export function formatDate(
+  value: string | Date | null | undefined,
+  opts?: { short?: boolean },
+): string {
+  if (!value) return "—";
+  const bare = typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const d = value instanceof Date ? value : new Date(bare ? `${value}T12:00:00+05:30` : value);
+  if (Number.isNaN(d.getTime())) return "—";
+  const { day, month, year } = istDay(d);
+  const base = `${day} ${MONTHS[month]}`;
+  if (opts?.short && year === istDay(new Date()).year) return base;
+  return `${base} ${year}`;
 }
 
 export function timeAgo(dateStr: string) {
@@ -22,7 +63,7 @@ export function timeAgo(dateStr: string) {
 
 export function formatDateTime(dateStr: string): string {
   const d = new Date(dateStr);
-  const datePart = d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+  const datePart = formatDate(d);
   const timePart = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
   return `${datePart}, ${timePart}`;
 }

@@ -603,7 +603,7 @@ def lead_orders(db, tenant_id: str, lead_id: str) -> list[dict]:
     try:
         deals = (
             db.table("deals")
-            .select("id,deal_number,stage,total_paise")
+            .select("id,deal_number,order_code,stage,total_paise")
             .eq("tenant_id", tenant_id)
             .eq("lead_id", lead_id)
             .is_("intake_session_id", "null")

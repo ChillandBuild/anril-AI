@@ -13,6 +13,7 @@ import io
 import logging
 from datetime import date, datetime, time, timedelta
 
+from app.services.csv_dates import csv_date
 from app.services.orders import IST, METHOD_LABELS, OrderError, _now, _rupees
 
 logger = logging.getLogger(__name__)
@@ -218,7 +219,7 @@ def export_csv(db, tenant_id: str, day: date, hide_expense_amounts: bool = False
     s = summary(db, tenant_id, day)
     out = io.StringIO()
     w = csv.writer(out)
-    w.writerow(["Day closing", s["day"]])
+    w.writerow(["Day closing", csv_date(s["day"])])
     w.writerow([])
     w.writerow(["Paid by", "Bills", "Amount (Rs)"])
     for m in s["methods"]:

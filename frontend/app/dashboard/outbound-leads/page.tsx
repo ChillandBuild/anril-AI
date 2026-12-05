@@ -10,7 +10,7 @@ import { convertScanToCsv } from "@/lib/scanUpload";
 import { timeLeftText } from "./reachSchedule";
 import { checkRow, parseScanCsv, rowsToCsv, type ScanRow } from "@/lib/scanReview";
 import { supabase } from "@/lib/supabase";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { usePolling } from "@/hooks/usePolling";
 import { useAuthRole } from "../contexts/AuthRoleContext";
 import { Loader2 } from "lucide-react";
@@ -155,7 +155,7 @@ const STOP_HOW: Record<string, string> = {
 const istDateTime = (iso: string) =>
   new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true });
 const istDate = (iso: string) =>
-  new Date(iso).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short" });
+  formatDate(iso, { short: true });
 
 type TagStats = {
   tag_id: string;
@@ -3189,7 +3189,7 @@ export default function OutboundLeadsPage() {
                 </div>
                 <div>
                   <h2 className="font-display text-xl font-bold text-green-950">Campaign sent successfully!</h2>
-                  <p className="font-body text-xs text-green-700 mt-0.5">Leads queued — replies will appear in Conversations.</p>
+                  <p className="font-body text-xs text-green-700 mt-0.5">Leads queued — replies will appear in Chats.</p>
                 </div>
               </div>
 
@@ -3232,7 +3232,7 @@ export default function OutboundLeadsPage() {
                   className="flex-1 flex items-center justify-center gap-2 px-5 py-3 bg-primary text-white rounded-xl font-label text-sm font-semibold hover:bg-primary/90 transition-colors shadow-sm"
                 >
                   <MessageSquare size={16} />
-                  View Conversations
+                  View Chats
                 </Link>
                 <button
                   onClick={resetAll}

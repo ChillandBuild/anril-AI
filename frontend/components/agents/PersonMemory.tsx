@@ -164,11 +164,7 @@ function FactList({ facts, onDelete }: { facts: CompanionMemoryFact[]; onDelete:
 function dayLabel(day: string | null): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(day ?? "");
   if (!m) return "—";
-  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString(undefined, {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
+  return formatDate(new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
 }
 
 // The diary job clears the note within an hour of the person's midnight; until then it is yesterday's.

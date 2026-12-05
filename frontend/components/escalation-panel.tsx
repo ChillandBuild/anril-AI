@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AlertTriangle, CheckCircle2, Download, Loader2, MessageSquare, Search, UserCog, X } from "lucide-react";
 import { toast } from "sonner";
-import { cn, formatDuration, secondsSince } from "@/lib/utils";
+import { cn, formatDuration, secondsSince, formatDate } from "@/lib/utils";
 import { phoneCell } from "@/lib/csvPhone";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { usePolling } from "@/hooks/usePolling";
@@ -608,7 +608,7 @@ export function EscalationPanel({
                               <DurationCell
                                 text={formatDuration(waited)}
                                 severity={severity}
-                                sub={new Date(h.opened_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}
+                                sub={formatDate(new Date(h.opened_at), { short: true })}
                               />
                             </td>
                             <td className="px-4 py-3 text-left align-middle">
@@ -719,7 +719,7 @@ export function EscalationPanel({
                                 <DurationCell
                                   text={formatDuration(waited)}
                                   severity={severity}
-                                  sub={new Date(h.opened_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}
+                                  sub={formatDate(new Date(h.opened_at), { short: true })}
                                 />
                               }
                             />

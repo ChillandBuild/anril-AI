@@ -144,7 +144,7 @@ def _call_summaries(db, tenant_id: str, lead_id: str) -> list[dict]:
 
 def _orders(db, tenant_id: str, lead_id: str) -> list[dict]:
     return [
-        {"deal_number": d.get("deal_number"), "stage": d.get("stage"),
+        {"deal_number": d.get("deal_number"), "order_code": d.get("order_code"), "stage": d.get("stage"),
          "total_paise": d.get("total_paise"), "items": d.get("items") or []}
         for d in deal_actions.lead_orders(db, tenant_id, lead_id)
     ]

@@ -15,7 +15,7 @@ from app.db.supabase import get_supabase
 from app.dependencies.tenant import require_permission
 from app.services import deals as deals_service
 from app.services import deals_reports
-from app.services.deals import DealError, format_deal_number
+from app.services.deals import DealError, order_code
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -24,6 +24,7 @@ require_deals_manage = require_permission("deals.manage")
 
 DEAL_SELECT = "*, leads(id, name, phone), deal_items(id, catalog_item_id, name, qty, unit_price_paise, gst_rate, line_total_paise), intake_sessions(last_activity_at, refund_needed)"
 DEAL_NUMBER_RE = re.compile(r"^(?:d-?)?0*(\d+)$", re.IGNORECASE)
+ORDER_CODE_RE = re.compile(r"^[A-Za-z0-9/-]*\d[A-Za-z0-9/-]*$")
 
 
 def _csv(value: str | None, allowed: list[str] | None, label: str) -> list[str]:
@@ -73,6 +74,8 @@ def _filtered(db, tenant_id: str, *, source=None, q=None, created_from=None, cre
         number_match = DEAL_NUMBER_RE.match(q.strip())
         if number_match:
             query = query.eq("deal_number", int(number_match.group(1)))
+        elif ORDER_CODE_RE.match(q.strip()):  # the client's own format, as on the bill: AST-0011
+            query = query.ilike("order_code", q.strip())
         else:
             lead_ids = _lead_ids_matching(db, tenant_id, q.strip())
             if not lead_ids:
@@ -177,7 +180,7 @@ def _summary(row: dict) -> dict:
     return {
         "id": row["id"],
         "deal_number": row["deal_number"],
-        "deal_label": format_deal_number(row["deal_number"]),
+        "deal_label": order_code(row),
         "stage": row["stage"],
         "source": row["source"],
         "total_paise": row["total_paise"],
@@ -450,7 +453,8 @@ def record_payment_options(lead_id: str, ctx: dict = Depends(require_deals_manag
 def _next_order_label(db, tenant_id: str) -> str | None:
     try:
         row = (db.table("deal_counters").select("last_number").eq("tenant_id", tenant_id).limit(1).execute()).data or []
-        return deals_service.format_deal_number(int((row[0].get("last_number") if row else 0) or 0) + 1)
+        return deals_service.format_deal_number(int((row[0].get("last_number") if row else 0) or 0) + 1,
+                                                deals_service.order_prefix(tenant_id))
     except Exception:
         return None
 

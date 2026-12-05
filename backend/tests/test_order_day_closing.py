@@ -122,9 +122,35 @@ def test_delivered_message_thanks_and_asks_for_a_review_when_the_link_is_set(db)
 def test_settings_keep_the_review_link_https_only(db):
     with pytest.raises(orders.OrderError):
         orders.save_order_settings(db, T, {"working_label": "Stitching", "google_review_link": "javascript:alert(1)"})
-    with patch("app.config_dynamic.invalidate_cache"):
+    with patch("app.config_dynamic.invalidate_cache"), patch("app.config_dynamic.get_setting", return_value=None):
         saved = orders.save_order_settings(db, T, {"working_label": "  Stitching ", "google_review_link": "https://g.page/r/x"})
-    assert saved == {"working_label": "Stitching", "google_review_link": "https://g.page/r/x"}
+    assert saved == {"working_label": "Stitching", "google_review_link": "https://g.page/r/x", "order_number_prefix": "D-"}
+
+
+def _prefix_rows(db):
+    return [r for r in db.rows("app_settings") if r.get("key") == "order_number_prefix"]
+
+
+def test_order_number_prefix_is_cleaned_saved_and_kept(db):
+    with patch("app.config_dynamic.invalidate_cache"), patch("app.config_dynamic.get_setting", return_value="AST-"):
+        saved = orders.save_order_settings(db, T, {"working_label": "Stitching", "order_number_prefix": " ast- "})
+        assert saved["order_number_prefix"] == "AST-"
+        # A save from a screen that doesn't send the field keeps the saved prefix and writes no new one.
+        before = len(_prefix_rows(db))
+        kept = orders.save_order_settings(db, T, {"working_label": "Stitching"})
+        assert kept["order_number_prefix"] == "AST-" and len(_prefix_rows(db)) == before
+    for bad in ("A B", "-AST", "TOOLONGPREFIX", "AST#"):
+        with pytest.raises(orders.OrderError):
+            orders.save_order_settings(db, T, {"working_label": "x", "order_number_prefix": bad})
+
+
+def test_order_code_uses_the_saved_number_else_the_old_format():
+    from app.services import deals
+    assert deals.order_code({"deal_number": 11, "order_code": "AST-0011"}) == "AST-0011"
+    assert deals.order_code({"deal_number": 7}) == "D-0007"
+    assert deals.order_code({"deal_number": 7, "order_code": "  "}) == "D-0007"
+    assert deals.format_deal_number(12, "INV/") == "INV/0012"
+    assert deals.clean_order_prefix("") == "D-"
 
 
 def test_goes_out_next_lists_the_step_messages_then_reminders():

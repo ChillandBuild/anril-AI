@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Pause, Play, Upload } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { clockText, voiceCampaigns, type VoiceRecording } from "@/lib/voiceCampaigns";
 import { CopiedTag } from "./BulkCallsKeys";
 import { StepCard, backBtn, primaryBtn } from "./BulkCallsSteps";
@@ -123,7 +123,7 @@ export function StepRecording(p: {
   function row(r: VoiceRecording) {
     const checked = p.selectedId === r.id;
     const playing = player.playingId === r.id;
-    const date = new Date(r.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+    const date = formatDate(new Date(r.created_at), { short: true });
     const detail = [clockText(r.audio_seconds), `uploaded ${date}`].filter(Boolean).join(" · ");
     return (
       <li key={r.id}>

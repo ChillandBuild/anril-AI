@@ -508,7 +508,7 @@ export function AppHeader({ onOpenCalendar }: { onOpenCalendar: () => void }) {
   const meta = getRouteMetadata(pathname || "", searchParams);
   const { role, permissions } = useAuthRole();
   // Owners and managers get Call reviews on this route; telecallers keep the notes page and its switchers.
-  const isCallReview = pathname === "/dashboard/notes" && (role === "owner" || permissions.includes("team.manage"));
+  const isCallReview = pathname === "/dashboard/call-reviews" && (role === "owner" || permissions.includes("team.manage"));
   const tab = searchParams.get("tab") || "";
   const headerTabs = HEADER_TABS[pathname || ""];
   const phoneTabs = phoneHeaderTabs(pathname || "");
@@ -526,7 +526,7 @@ export function AppHeader({ onOpenCalendar }: { onOpenCalendar: () => void }) {
   // state), so it can't sit in HEADER_TABS; name the mode in the title here.
   const { title, description } = isCallReview
     ? { title: "Call reviews", description: "Every telecaller's calls, scores and notes, lead by lead." }
-    : pathname === "/dashboard/notes"
+    : pathname === "/dashboard/call-reviews"
     ? { ...meta, title: `${meta.title} / ${notesPageMode === "by_lead" ? "By Lead" : "All Notes"}` }
     : meta;
 
@@ -732,7 +732,7 @@ export function AppHeader({ onOpenCalendar }: { onOpenCalendar: () => void }) {
           </div>
         )}
 
-        {pathname === "/dashboard/notes" && !isCallReview && (
+        {pathname === "/dashboard/call-reviews" && !isCallReview && (
           <>
             <div className="hidden gap-1 rounded-2xl bg-[#e2e8f0]/60 p-1 md:flex">
               <button

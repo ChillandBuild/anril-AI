@@ -11,7 +11,7 @@ import logging
 import re
 
 from app.services import meta_cloud, shop_cod, shop_links
-from app.services.deals import _rupees, format_deal_number
+from app.services.deals import _rupees, order_code
 from app.services.shop_settings import get_shop_settings
 
 logger = logging.getLogger(__name__)
@@ -125,7 +125,7 @@ def _status_word(deal: dict) -> str:
 
 async def _my_orders(db, tenant_id: str, lead_id: str, phone: str) -> bool:
     from app.services.orders import bill_url
-    deals = (db.table("deals").select("id, deal_number, stage, total_paise, delivery_status, shop_payment, "
+    deals = (db.table("deals").select("id, deal_number, order_code, stage, total_paise, delivery_status, shop_payment, "
                                       "cod_confirmed_at, bill_token")
              .eq("tenant_id", tenant_id).eq("lead_id", lead_id).order("created_at", desc=True).limit(3)
              .execute().data or [])
@@ -138,7 +138,7 @@ async def _my_orders(db, tenant_id: str, lead_id: str, phone: str) -> bool:
         names = ", ".join(i["name"] if int(i.get("qty") or 1) == 1 else f"{i['name']} ×{i['qty']}"
                           for i in items if i.get("name") not in _CHARGE_LINES) or "Order"
         names = names if len(names) <= 60 else names[:57].rstrip(", ") + "…"
-        lines.append(f"{format_deal_number(int(d.get('deal_number') or 0))} · {names} · {_status_word(d)} · "
+        lines.append(f"{order_code(d)} · {names} · {_status_word(d)} · "
                      f"{_rupees(int(d.get('total_paise') or 0))}")
     body = ("Your orders:\n" + "\n".join(lines))[:ORDERS_MAX_CHARS]
     url = bill_url(deals[0].get("bill_token"))

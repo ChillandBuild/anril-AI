@@ -147,7 +147,7 @@ export function ConversationList(props: Props) {
 
   const tabs: { id: InboxView; label: string; count?: number; urgent?: boolean }[] = [
     // No number on Inbox: the "All" channel chip right under it already shows it.
-    { id: "inbox", label: "Inbox" },
+    { id: "inbox", label: "Chats" },
     { id: "ai_handling", label: "AI handling", count: counts.ai_handling },
     { id: "needs_you", label: "Needs you", count: escalationCount, urgent: true },
     { id: "archived", label: "Archived & blocked" },
@@ -615,7 +615,7 @@ export function ConversationList(props: Props) {
                       {lead.converted_at || lead.wants?.stage === "won" ? (
                         <span className="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold bg-emerald-50 text-emerald-700">Came / Paid</span>
                       ) : lead.lost_at ? (
-                        <span className="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 text-slate-600">Not buying</span>
+                        <span className="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 text-slate-600">Not interested</span>
                       ) : lead.booked_at ? (
                         <span className="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold bg-sky-50 text-sky-700">Booked</span>
                       ) : null}

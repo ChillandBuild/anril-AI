@@ -6,7 +6,7 @@ import { Camera, Download, Loader2, Paperclip, Plus, Repeat, Trash2, X } from "l
 import { toast } from "sonner";
 import { API_URL, api, getAuthHeaders } from "@/lib/api";
 import type { ExpenseCategory, ExpenseMethod, ExpenseRepeat, ExpensesMonth } from "@/lib/api";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { Select } from "@/components/ui/Select";
 import { MobileRecordCard, MobileRecordHeader } from "@/components/MobileRecord";
 import { Pagination, usePagedList } from "@/components/ui/Pagination";
@@ -41,7 +41,7 @@ function toPaise(text: string) {
   return Number.isFinite(n) ? Math.round(n * 100) : 0;
 }
 function shortDay(iso: string) {
-  return new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  return formatDate(new Date(`${iso}T00:00:00`), { short: true });
 }
 function thisMonth() {
   const d = new Date();
@@ -104,7 +104,7 @@ export default function ExpensesPage() {
             {canAdd && data.is_current && <QuickAdd onAdded={() => mutate()} />}
             <ExpenseTable data={data} canAdd={canAdd} onChanged={() => mutate()} onEditRepeat={canManage ? (r) => setRepeat(r) : undefined} />
             <p className="text-sm text-ink-muted">
-              Purchases come from Stock in, Meta ad money from your ad account, the Anril plan from Plan &amp; bills, and stock loss from
+              Purchases come from Stock in, Meta ad money from your ad account, the Anril plan from Plans &amp; subscription, and stock loss from
               stock counts. You only type the rest. Rent and salary set under <b>Every month</b> are added by themselves on their day.
             </p>
           </div>

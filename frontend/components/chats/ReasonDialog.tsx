@@ -7,7 +7,7 @@ export type ReasonKind = "archive" | "block";
 const COPY: Record<ReasonKind, { title: string; sub: string; chips: string[]; button: string; placeholder: string }> = {
   archive: {
     title: "Archive this chat",
-    sub: "It comes back to the Inbox by itself when they write again.",
+    sub: "It comes back to Chats by itself when they write again.",
     chips: ["Not now", "Done", "Order delivered", "Bought elsewhere", "Just asking"],
     button: "Archive",
     placeholder: "Or type why (optional)",

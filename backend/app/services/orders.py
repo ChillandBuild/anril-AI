@@ -21,7 +21,7 @@ from urllib.parse import quote
 from app.db.supabase import get_supabase
 from app.services import deals as deals_service
 from app.services.bill_number_format import format_bill_number
-from app.services.deals import DealError, balance_paise, format_deal_number, _rupees
+from app.services.deals import DealError, balance_paise, order_code, _rupees
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +105,7 @@ def order_settings(tenant_id: str) -> dict:
         value = (saved or {}).get(key)
         if isinstance(value, str) and value.strip():
             out[key] = value.strip()
+    out["order_number_prefix"] = deals_service.order_prefix(tenant_id)
     return out
 
 
@@ -115,13 +116,25 @@ def save_order_settings(db, tenant_id: str, data: dict) -> dict:
     link = str(data.get("google_review_link") or "").strip()[:300]
     if link and not re.match(r"^https://[^\s]+$", link):
         raise OrderError("The review link must start with https://")
+    keep_prefix = data.get("order_number_prefix") is None
+    try:
+        prefix = (deals_service.order_prefix(tenant_id) if keep_prefix
+                  else deals_service.clean_order_prefix(data.get("order_number_prefix")))
+    except DealError as e:
+        raise OrderError(str(e))
     clean = {"working_label": label, "google_review_link": link}
     db.table("app_settings").upsert({
         "tenant_id": tenant_id, "key": SETTINGS_KEY, "value": json.dumps(clean), "is_secret": False,
         "updated_at": "now()",
     }, on_conflict="tenant_id,key").execute()
+    if not keep_prefix:  # its own plain key: the database stamps each new order's number from it (migration 371)
+        db.table("app_settings").upsert({
+            "tenant_id": tenant_id, "key": deals_service.ORDER_PREFIX_KEY, "value": prefix, "is_secret": False,
+            "updated_at": "now()",
+        }, on_conflict="tenant_id,key").execute()
     invalidate_cache(SETTINGS_KEY)
-    return clean
+    invalidate_cache(deals_service.ORDER_PREFIX_KEY)
+    return {**clean, "order_number_prefix": prefix}
 
 
 REMINDERS_KEY = "balance_reminders"  # app_settings: "off" = no automatic balance reminders; unset = on (as always)
@@ -173,7 +186,7 @@ def fiscal_year(at: datetime) -> str:
 
 
 def order_label(deal: dict) -> str:
-    return format_deal_number(int(deal.get("deal_number") or 0))
+    return order_code(deal)
 
 
 def bill_url(token: str | None) -> str | None:

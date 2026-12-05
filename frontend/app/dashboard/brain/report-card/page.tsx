@@ -1,4 +1,5 @@
 "use client";
+import { formatDate } from "@/lib/utils";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { PeriodPicker } from "@/components/ai-setup/PeriodPicker";
@@ -167,7 +168,7 @@ export default function ReportCardPage() {
               <div className="mt-3 grid gap-3 md:grid-cols-3">
                 {card.look_at.map((c) => (
                   <div key={`${c.kind}-${c.lead_id}`} className={`rounded-xl px-4 py-3 ${LOOK_TONE[c.kind] ?? "bg-slate-50"}`}>
-                    <p className="font-body text-sm font-bold text-ink">{c.name || "A customer"}{c.at ? ` · ${new Date(c.at).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" })}` : ""}</p>
+                    <p className="font-body text-sm font-bold text-ink">{c.name || "A customer"}{c.at ? ` · ${formatDate(new Date(c.at), { short: true })}` : ""}</p>
                     <p className="mt-0.5 font-body text-sm text-ink-secondary">{c.text}</p>
                     <Link href={`/dashboard/conversations?lead=${c.lead_id}`} className="mt-1 inline-block font-body text-sm font-bold text-primary hover:underline">Open chat ›</Link>
                   </div>

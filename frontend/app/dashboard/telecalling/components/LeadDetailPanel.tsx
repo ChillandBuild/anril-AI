@@ -3,7 +3,7 @@ import React, { useState, useEffect } from "react";
 import { Sparkles, Phone, StickyNote, Tag, Inbox, User, RefreshCw, MessageSquare, CalendarClock, FileText, ChevronRight, Mic } from "lucide-react";
 import { Lead, Message, CallLog, API_URL, getAuthHeaders } from "@/lib/api";
 import type { NotesResponse, ActiveCallCtx } from "../types";
-import { formatPhone, timeAgo } from "@/lib/utils";
+import { formatPhone, timeAgo, formatDate } from "@/lib/utils";
 import LeadAttribution from "./LeadAttribution";
 import { getMessageDisplayMeta } from "../lib/message-display";
 import { TickMark } from "@/components/ui/controls";
@@ -507,7 +507,7 @@ export default function LeadDetailPanel({
                 </p>
                 <p className="font-label text-[10px] text-[#94a3b8] mt-1">
                   {assignedAt
-                    ? `assigned ${assignedAt.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`
+                    ? `assigned ${formatDate(assignedAt, { short: true })}`
                     : "no assignment date"}
                 </p>
               </div>

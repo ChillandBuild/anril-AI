@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Plus } from "lucide-react";
 import type { PurchaseOptionItem, PurchaseOrderStatus } from "@/lib/api";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { Select } from "@/components/ui/Select";
 import { COSTS_HIDDEN_NOTE, amountOrDash } from "@/lib/costPrivacy";
 
@@ -38,7 +38,7 @@ export function toPaise(text: string): number {
 
 export function shortDate(iso: string | null | undefined): string {
   if (!iso) return "—";
-  return new Date(`${iso.slice(0, 10)}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  return formatDate(new Date(`${iso.slice(0, 10)}T00:00:00`), { short: true });
 }
 
 export function todayIso(): string {

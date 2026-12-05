@@ -108,21 +108,21 @@ export const TELECALLING_ITEMS: readonly TelecallingPage[] = [
   { href: "/dashboard/telecalling/upload", icon: Upload, label: "Upload" },
   { href: "/dashboard/telecalling", icon: Phone, label: "Dialer" },
   { href: "/dashboard/telecalling/scheduled", icon: Calendar, label: "Scheduled Calls" },
-  { href: "/dashboard/notes", icon: StickyNote, label: "Call Review" },
+  { href: "/dashboard/call-reviews", icon: StickyNote, label: "Call Review" },
 ];
 
 export const TC_FEATURE_MAP: Record<string, string> = {
   "/dashboard/telecalling/upload": "telecalling.upload",
   "/dashboard/telecalling": "telecalling.dialer",
   "/dashboard/telecalling/scheduled": "telecalling.scheduled",
-  "/dashboard/notes": "telecalling.notes",
+  "/dashboard/call-reviews": "telecalling.notes",
 };
 
 export const TC_PERMISSION_MAP: Record<string, string[]> = {
   "/dashboard/telecalling/upload": ["telecalling.upload.view", "telecalling.upload"],
   "/dashboard/telecalling": ["telecalling.dialer.view", "telecalling.dialer"],
   "/dashboard/telecalling/scheduled": ["telecalling.scheduled.view", "telecalling.scheduled"],
-  "/dashboard/notes": ["telecalling.notes.view", "telecalling.notes"],
+  "/dashboard/call-reviews": ["telecalling.notes.view", "telecalling.notes"],
 };
 
 /** A row that stands for several pages: visible if any page is, active on any page. `href` is the first page's. */
@@ -383,7 +383,7 @@ const EXPENSES: NavLeaf = {
 const TC_QUEUE = "/dashboard/telecalling";
 const TC_UPLOAD = "/dashboard/telecalling/upload";
 const TC_SCHEDULED = "/dashboard/telecalling/scheduled";
-const NOTES = "/dashboard/notes";
+const NOTES = "/dashboard/call-reviews";
 const TEAM = "/dashboard/team";
 
 /** A Telecalling page's own gate: bought, subscribed, and that page allowed by feature flag and permission (tcGroupItems). */
@@ -689,7 +689,7 @@ export function sectionContainsPage(section: NavSection, pathname: string, tab =
 
 /** Wide pages that fold the desktop sidebar to its icon strip when opened. Telecalling (queue, dial, upload, scheduled) and Call reviews fold, as before; Team does not. */
 const FOLDS_SIDEBAR: readonly NavEntry[] = [CONVERSATIONS, SEGMENTS, INBOUND_LEADS, OUTBOUND_LEADS, DEALS];
-const FOLDING_PREFIXES = ["/dashboard/telecalling", "/dashboard/notes"] as const;
+const FOLDING_PREFIXES = ["/dashboard/telecalling", "/dashboard/call-reviews"] as const;
 
 export function sidebarFoldsOn(pathname: string): boolean {
   return FOLDS_SIDEBAR.some((entry) => entry.isActive(pathname)) || startsWithAny(pathname, FOLDING_PREFIXES);

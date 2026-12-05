@@ -1,4 +1,5 @@
 "use client";
+import { formatDate } from "@/lib/utils";
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Pause, Play, Upload } from "lucide-react";
 import { voiceCampaigns, type VoiceRecording } from "@/lib/voiceCampaigns";
@@ -138,7 +139,7 @@ export function BulkCallsRecordings({ onUse, onCount }: {
     const playing = playingId === r.id;
     const busy = busyId === r.id;
     const len = mmss(r.audio_seconds);
-    const date = new Date(r.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+    const date = formatDate(new Date(r.created_at), { short: true });
     return (
       <li key={r.id} className="py-3">
         <div className="flex flex-wrap items-center gap-3">

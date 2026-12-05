@@ -18,7 +18,7 @@ import { CostsHiddenNote, Field, GST_RATES, ItemPicker, inputCls, lastCostText, 
 import { ScanBox } from "../../catalog/ScanBox";
 import { expiryTone, type ExpiryTone } from "./expiry";
 
-/* Stock in: what came from a supplier. Opened with ?po=<id> it is "Goods came" for that purchase
+/* Stock in: what came from a supplier. Opened with ?po=<id> it is "Stock in" for that purchase
  * order: the lines are the order's, so staff only tick what arrived. */
 
 interface Line {
@@ -232,7 +232,7 @@ export default function StockInPage() {
           <ArrowLeft size={14} /> {poId ? "Purchase orders" : "Stock in"}
         </Link>
         <div className="flex items-center gap-2">
-          {po && <span className="text-sm font-semibold text-ink">Goods came · {po.po_number} from {po.supplier.name}</span>}
+          {po && <span className="text-sm font-semibold text-ink">Stock in · {po.po_number} from {po.supplier.name}</span>}
           <input ref={photo} type="file" hidden accept="image/jpeg,image/png,application/pdf" onChange={(e) => readBill(e.target.files?.[0])} />
           <button type="button" onClick={() => photo.current?.click()} disabled={reading}
             className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-white px-3 text-sm font-semibold text-ink hover:bg-surface-low disabled:opacity-60">

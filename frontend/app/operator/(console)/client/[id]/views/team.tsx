@@ -1,4 +1,5 @@
 "use client";
+import { formatDate } from "@/lib/utils";
 import { useEffect, useState, useCallback } from "react";
 import { Users, Crown, UserCheck, Mail, User, Clock, Trash2 } from "lucide-react";
 import { API_URL, getAuthHeaders } from "@/lib/api";
@@ -126,7 +127,7 @@ export function TeamView({ tenantId }: { tenantId: string }) {
             <div className="flex items-center gap-2 text-sm">
               <Clock size={14} className="text-ink-muted" />
               <span className="text-ink-secondary">Since:</span>
-              <span className="text-ink">{new Date(data.owner.created_at).toLocaleDateString("en-IN")}</span>
+              <span className="text-ink">{formatDate(new Date(data.owner.created_at))}</span>
             </div>
           )}
           {!data.owner.email && !data.owner.user_id && (

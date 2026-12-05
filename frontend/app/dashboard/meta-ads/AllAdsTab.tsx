@@ -25,7 +25,7 @@ import { useAllAdsTotalReach, useAllMetaAds, useMetaFieldCatalog, useReachByLeve
 import { api } from "@/lib/api";
 import type { AllAdsParams, AllAdsRow, MetaField } from "@/lib/api";
 import { Pagination, usePagedList } from "@/components/ui/Pagination";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { buildAllAdsCsv, computeTotals, fieldsToFetch, totalExplanation } from "./allAdsReport";
 import { HoverTip } from "./HoverTip";
 import { MobileRecordCard, MobileRecordField, MobileRecordGrid, MobileRecordHeader } from "@/components/MobileRecord";
@@ -101,7 +101,7 @@ function formatIsoDate(iso: string) {
   const parsed = new Date(`${iso.slice(0, 10)}T00:00:00`);
   return Number.isNaN(parsed.getTime())
     ? iso
-    : parsed.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+    : formatDate(parsed);
 }
 
 function typeOf(row: AllAdsRow) {

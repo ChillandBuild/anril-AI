@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { api, type OrderDetail } from "@/lib/api";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { DeliveryBadge, PaymentBadge, ShopChip, Ticks, dateTime, istTime, reportSend, rupees } from "../orderUi";
 import { RefundDialog } from "../RefundDialog";
 import { stepsFor } from "../orderSteps";
@@ -28,7 +28,7 @@ const UPCOMING_TITLE: Record<string, string> = {
 
 function dayOnly(iso: string | null | undefined): string {
   if (!iso) return "";
-  return new Date(`${String(iso).slice(0, 10)}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  return formatDate(new Date(`${String(iso).slice(0, 10)}T00:00:00`), { short: true });
 }
 
 function MoneyCard({ label, value, sub, tone }: { label: string; value: string; sub?: string | null; tone: string }) {

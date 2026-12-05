@@ -242,6 +242,7 @@ def get_order_settings(ctx: dict = Depends(require_deals_view)):
 class OrderSettingsIn(BaseModel):
     working_label: str = Field("Working on it", max_length=30)
     google_review_link: str = Field("", max_length=300)
+    order_number_prefix: str | None = Field(None, max_length=8)  # None: keep the saved one
 
 
 @router.put("/settings")

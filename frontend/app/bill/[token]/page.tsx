@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDate } from "@/lib/utils";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { Check, Download, Loader2 } from "lucide-react";
@@ -17,7 +18,7 @@ function rupees(paise: number): string {
 }
 
 function dateText(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+  return formatDate(new Date(iso));
 }
 
 export default function BillPage() {

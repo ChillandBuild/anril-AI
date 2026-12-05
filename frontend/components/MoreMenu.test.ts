@@ -58,7 +58,7 @@ describe("pages that moved or merged are each reachable from exactly one row", (
     ["/dashboard/telecalling/upload?tab=history", "Leads to call"],
     ["/dashboard/telecalling/scheduled", "Leads to call"],
     ["/dashboard/team?tab=log", "Leads to call"],
-    ["/dashboard/notes", "Call reviews"],
+    ["/dashboard/call-reviews", "Call reviews"],
     ["/dashboard/team", "Team"],
   ])("%s -> %s", (href, label) => {
     expect(rowsFor(href).map((r) => r.label)).toEqual([label]);
@@ -150,7 +150,7 @@ describe("Call IQ in the drawer: Leads to call, Call reviews, Team", () => {
   });
 
   it("Call reviews and Team keep the gates Call Review and Team Performance had", () => {
-    expect(hrefOf("Call reviews", ["telecalling.notes"])).toBe("/dashboard/notes");
+    expect(hrefOf("Call reviews", ["telecalling.notes"])).toBe("/dashboard/call-reviews");
     expect(hrefOf("Call reviews", ["telecalling.notes"], ["outbound_messaging"])).toBeUndefined();
     expect(hrefOf("Call reviews", ["team.view"])).toBeUndefined();
     expect(hrefOf("Team", ["team.view"])).toBe("/dashboard/team");
@@ -168,7 +168,7 @@ describe("Call IQ in the drawer: Leads to call, Call reviews, Team", () => {
     ["Team", "/dashboard/team", "", true],
     ["Team", "/dashboard/team", "performance", true],
     ["Team", "/dashboard/team", "log", false],
-    ["Call reviews", "/dashboard/notes", "", true],
+    ["Call reviews", "/dashboard/call-reviews", "", true],
     ["Call reviews", "/dashboard/telecalling/scheduled", "", false],
   ])("%s active on %s ?tab=%s: %s", (label, path, tab, expected) => {
     expect(isItemActive(row(label), path, tab)).toBe(expected);
@@ -182,7 +182,7 @@ describe("Call IQ in the drawer: Leads to call, Call reviews, Team", () => {
       ["/dashboard/telecalling/scheduled", "", "Leads to call"],
       ["/dashboard/team", "log", "Leads to call"],
       ["/dashboard/team", "", "Team"],
-      ["/dashboard/notes", "", "Call reviews"],
+      ["/dashboard/call-reviews", "", "Call reviews"],
       ["/dashboard/call-iq/bulk-calls", "", "Bulk Calls"],
     ]) {
       expect(callIq.filter((r) => isItemActive(r, path, tab)).map((r) => r.label), `${path}?${tab}`).toEqual([expected]);

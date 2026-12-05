@@ -175,7 +175,7 @@ export default function CallerView({ callerId, readOnly = false }: { callerId: s
           <div className="flex flex-1 flex-col rounded-3xl border border-[#e2e8f0] bg-[#f8fafc] p-4 shadow-sm xl:min-h-0 xl:p-5">
             <div className="flex items-center justify-between mb-4 shrink-0">
               <div>
-                <h2 className="font-display text-xl font-extrabold text-[#0A1528] tracking-tight">Lead Queue</h2>
+                <h2 className="font-display text-xl font-extrabold text-[#0A1528] tracking-tight">Calling</h2>
                 <p className="font-body text-xs text-[#475569] mt-0.5">{queueLoading ? "—" : myLeads.length} leads assigned</p>
               </div>
               <div className="flex items-center gap-2">

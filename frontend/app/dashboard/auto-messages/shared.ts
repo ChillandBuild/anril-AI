@@ -1,3 +1,4 @@
+import { formatDate } from "@/lib/utils";
 import type { AutoMessageEvent, AutoMessageSend, AutoMessageVarSource, AutoMessageVariable } from "@/lib/api";
 
 export const EVENTS: {
@@ -163,7 +164,7 @@ export function formatWhen(iso: string): string {
   const d = new Date(iso);
   const sameDay = d.toDateString() === new Date().toDateString();
   const time = d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
-  return sameDay ? time : `${d.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}, ${time}`;
+  return sameDay ? time : `${formatDate(d, { short: true })}, ${time}`;
 }
 
 /** Visible keyboard focus on every interactive element. */

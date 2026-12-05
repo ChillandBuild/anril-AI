@@ -16,7 +16,7 @@ from app.dependencies.tenant import require_permission
 from app.services import astro_bridge, order_refunds, partner_send_mode, razorpay_events, razorpay_oauth
 from app.services.audit_log import record_audit_event
 from app.services.ai_reply import send_whatsapp
-from app.services.deals import format_deal_number
+from app.services.deals import order_code
 from app.services.intake import (
     alert_bridge_auth_failure,
     change_session_package,
@@ -128,10 +128,10 @@ def _with_deal_labels(db, tenant_id: str, rows: list[dict]) -> list[dict]:
     if not rows:
         return rows
     deals = (
-        db.table("deals").select("intake_session_id, deal_number").eq("tenant_id", tenant_id)
+        db.table("deals").select("intake_session_id, deal_number, order_code").eq("tenant_id", tenant_id)
         .in_("intake_session_id", [r["id"] for r in rows]).execute()
     ).data or []
-    labels = {d["intake_session_id"]: format_deal_number(d["deal_number"]) for d in deals}
+    labels = {d["intake_session_id"]: order_code(d) for d in deals}
     for row in rows:
         row["deal_label"] = labels.get(row["id"])
     return rows
@@ -823,7 +823,7 @@ def _shop_deal(tenant_id: str, deal_id: str) -> dict | None:
     Never raises: a failed read leaves the deal on the normal path."""
     try:
         row = (
-            get_supabase().table("deals").select("shop_payment, deal_number, bill_token, paid_paise, lead_id")
+            get_supabase().table("deals").select("shop_payment, deal_number, order_code, bill_token, paid_paise, lead_id")
             .eq("id", deal_id).eq("tenant_id", tenant_id).maybe_single().execute()
         )
         data = (row.data if row else None) or {}
@@ -837,11 +837,11 @@ def _alert_shop_short_stock(tenant_id: str, deal_id: str, shop: dict, warnings: 
     """A shop order was paid but its stock couldn't be taken (the last piece sold meanwhile):
     tell the money viewers at once so they restock or refund. Never raises."""
     from app.services import alert_events
-    from app.services.deals import format_deal_number
+    from app.services.deals import order_code
     names = ", ".join(dict.fromkeys(w.get("name") or "an item" for w in warnings))
     alert_events.shop_order_alert(
         get_supabase(), tenant_id, deal_id=deal_id, title="Paid order is short of stock",
-        text=f"{format_deal_number(int(shop.get('deal_number') or 0))} was paid but {names} is out of stock. Restock or refund it.",
+        text=f"{order_code(shop)} was paid but {names} is out of stock. Restock or refund it.",
     )
 
 

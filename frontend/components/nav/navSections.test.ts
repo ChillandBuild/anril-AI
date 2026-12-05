@@ -86,7 +86,7 @@ const OLD_TABS: Array<{ label: string; href: string }> = [
   { label: "Scripts", href: "/dashboard/telecalling/upload?tab=scripts" },
   { label: "Dialer", href: "/dashboard/telecalling" },
   { label: "Scheduled Calls", href: "/dashboard/telecalling/scheduled" },
-  { label: "Call Review", href: "/dashboard/notes" },
+  { label: "Call Review", href: "/dashboard/call-reviews" },
   { label: "Assignment Log", href: "/dashboard/team?tab=log" },
   { label: "Anril Brain", href: "/dashboard/brain" },
   { label: "Knowledge Base", href: "/dashboard/knowledge" },
@@ -103,7 +103,7 @@ const TELECALLING_HREFS = [
   "/dashboard/telecalling/upload",
   "/dashboard/telecalling",
   "/dashboard/telecalling/scheduled",
-  "/dashboard/notes",
+  "/dashboard/call-reviews",
 ];
 
 function allEntries(): NavEntry[] {
@@ -477,7 +477,7 @@ describe("sidebarFoldsOn", () => {
     "/dashboard/telecalling",
     "/dashboard/telecalling/upload",
     "/dashboard/telecalling/scheduled",
-    "/dashboard/notes",
+    "/dashboard/call-reviews",
   ])("folds the sidebar on the wide page %s", (path) => {
     expect(sidebarFoldsOn(path)).toBe(true);
   });
@@ -596,7 +596,7 @@ describe("Call IQ reorganised: Calling, Leads to call, Call reviews, Team", () =
     ["/dashboard/team", "log", "leads-to-call"],
     ["/dashboard/team", "", "team"],
     ["/dashboard/team", "performance", "team"],
-    ["/dashboard/notes", "", "call-reviews"],
+    ["/dashboard/call-reviews", "", "call-reviews"],
     ["/dashboard/call-iq/bulk-calls", "", "bulk-calls"],
   ];
 
@@ -650,7 +650,7 @@ describe("Call IQ reorganised: Calling, Leads to call, Call reviews, Team", () =
   });
 
   it("Call reviews and Team have no chips", () => {
-    expect(chipSetFor("/dashboard/notes", "")).toBeNull();
+    expect(chipSetFor("/dashboard/call-reviews", "")).toBeNull();
     expect(chipSetFor("/dashboard/team", "")).toBeNull();
     expect(chipSetFor("/dashboard/team", "performance")).toBeNull();
   });
@@ -720,7 +720,7 @@ describe("Call IQ titles", () => {
     ["/dashboard/telecalling/scheduled", "", "Leads to call / Scheduled calls"],
     ["/dashboard/team", "log", "Leads to call / Who got which lead"],
     ["/dashboard/team", "", "Team"],
-    ["/dashboard/notes", "", "Call reviews"],
+    ["/dashboard/call-reviews", "", "Call reviews"],
   ])("%s ?tab=%s is titled %s", (path, tab, title) => {
     expect(callIqRouteMeta(path, tab)?.title).toBe(title);
     expect(callIqRouteMeta(path, tab)?.description).toBeTruthy();

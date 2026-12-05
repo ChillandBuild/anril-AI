@@ -1,4 +1,5 @@
 "use client";
+import { formatDate } from "@/lib/utils";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Cpu, TrendingUp, TrendingDown } from "lucide-react";
@@ -260,12 +261,12 @@ export default function AiSpendPage() {
                           <XAxis
                             dataKey="date"
                             tick={{ fontSize: 10, fill: "#94a3b8" }}
-                            tickFormatter={(d) => new Date(String(d)).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
+                            tickFormatter={(d) => formatDate(new Date(String(d)), { short: true })}
                           />
                           <YAxis tick={{ fontSize: 10, fill: "#94a3b8" }} tickFormatter={fmt} allowDecimals={false} />
                           <Tooltip
                             contentStyle={{ fontSize: 12, borderRadius: 8, border: "1px solid #e2e8f0" }}
-                            labelFormatter={(d) => new Date(String(d)).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                            labelFormatter={(d) => formatDate(new Date(String(d)))}
                             formatter={(value, name) => [fmt(Number(value) || 0), PROVIDER_LABELS[String(name)] || String(name)]}
                           />
                           {providersPresent.map(p => (

@@ -1,4 +1,5 @@
 "use client";
+import { formatDate } from "@/lib/utils";
 import { useEffect, useState } from "react";
 import { AlertTriangle, CreditCard, Activity, ArrowRight } from "lucide-react";
 import { API_URL, getAuthHeaders } from "@/lib/api";
@@ -17,10 +18,6 @@ interface MeResponse {
   items: (SubscriptionItem & { unit_price_snapshot: number })[];
   usage: UsageMetric[];
   latest_request: { status: string; total_amount: number; submitted_at: string; rejection_reason: string | null } | null;
-}
-
-function formatDate(iso: string) {
-  return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 }
 
 const METRIC_LABELS: Record<string, string> = {

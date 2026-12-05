@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import get_tenant_and_role, get_tenant_id, require_owner, require_permission
 from app.services.download_gate import log_download, require_download
+from app.services.csv_dates import csv_date
 from app.services.reports_common import phone_cell
 from app.services.inbound_leads_logic import INBOUND_SOURCES, lead_result
 from app.services.google_ads_attribution import build_tracked_wa_link, slugify_campaign
@@ -1197,8 +1198,8 @@ def _budget_label(row: dict) -> str:
 
 def _schedule_label(row: dict) -> str:
     """The table's Schedule cell, as dates: '2026-11-01 – Ongoing', '2026-11-01 – 2026-11-30'."""
-    start = (row.get("schedule_start") or "")[:10] or "—"
-    end = (row.get("schedule_end") or "")[:10] or "Ongoing"
+    start = csv_date(row.get("schedule_start")) or "—"
+    end = csv_date(row.get("schedule_end")) or "Ongoing"
     return f"{start} – {end}"
 
 
@@ -1246,7 +1247,7 @@ async def ad_performance_export(
             "meta_ad_id": excel_text(r.get("meta_ad_id")),
             "delivery_status": delivery_label(r.get("delivery_status")),
             "schedule": _schedule_label(r),
-            "last_significant_edit": (r.get("last_significant_edit") or "")[:10],
+            "last_significant_edit": csv_date(r.get("last_significant_edit")),
         }
         writer.writerow([
             _budget_label(r) if key == "budget"

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, Lead, Caller, CustomerGroup, GroupRule, BroadcastHistoryItem, WabaTemplate, getAuthHeaders, API_URL } from "@/lib/api";
 import { ArrowUp, Check, ChevronDown, Phone, Download, Pencil, X, RefreshCw, MessageSquare, UserPlus, ArrowLeftRight, Search, Info, FolderPlus, BellOff, Bookmark, Tag, PhoneForwarded, Megaphone, Users, Upload, QrCode, SlidersHorizontal, User } from "lucide-react";
 import Link from "next/link";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { Pagination } from "@/components/ui/Pagination";
 import { timeAgo, formatPhone } from "@/lib/utils";
 import { useAuthRole } from "../contexts/AuthRoleContext";
@@ -625,7 +625,7 @@ export function LeadsClient() {
     callers: callers.map((c) => ({ id: c.id, name: c.name })),
     campaigns: campaigns.map((c) => ({ id: c.id, label: campaignLabel(c) })),
     broadcasts: broadcastHistory.flatMap((h) =>
-      h.broadcast_id ? [{ id: h.broadcast_id, label: `${h.template_name} · ${new Date(h.timestamp).toLocaleDateString()}` }] : [],
+      h.broadcast_id ? [{ id: h.broadcast_id, label: `${h.template_name} · ${formatDate(new Date(h.timestamp))}` }] : [],
     ),
     tags: tagCounts.map((t) => t.tag),
   };
@@ -1159,7 +1159,7 @@ export function LeadsClient() {
                     { value: "", label: "All broadcasts" },
                     ...broadcastHistory.flatMap((h) =>
                       h.broadcast_id
-                        ? [{ value: h.broadcast_id, label: `${h.template_name} · ${new Date(h.timestamp).toLocaleDateString()}` }]
+                        ? [{ value: h.broadcast_id, label: `${h.template_name} · ${formatDate(new Date(h.timestamp))}` }]
                         : [],
                     ),
                   ]}

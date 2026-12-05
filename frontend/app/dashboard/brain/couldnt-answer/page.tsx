@@ -1,4 +1,5 @@
 "use client";
+import { formatDate } from "@/lib/utils";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -14,7 +15,7 @@ const FIELD =
 
 function when(iso: string) {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  return Number.isNaN(d.getTime()) ? "" : formatDate(d, { short: true });
 }
 
 function Stat({ value, label, accent }: { value: number; label: string; accent?: boolean }) {

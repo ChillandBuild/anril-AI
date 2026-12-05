@@ -1,3 +1,4 @@
+import { formatDate } from "@/lib/utils";
 import type { Batch, FeePart, PartBody, ReminderState } from "@/lib/coursesApi";
 
 /** 500000 -> "₹5,000"; 500050 -> "₹5,000.50". */
@@ -94,7 +95,7 @@ export function waitlistNote(w: { source?: string; told_at?: string | null; told
   if (w.source === "ai") bits.push("Added by the AI agent");
   if (w.told_at) {
     const d = new Date(w.told_at);
-    const day = Number.isNaN(d.getTime()) ? "" : ` on ${d.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}`;
+    const day = Number.isNaN(d.getTime()) ? "" : ` on ${formatDate(d, { short: true })}`;
     bits.push(w.told_via === "staff" ? `Seat free${day}: please call them` : `Told a seat is free${day}, held 2 days`);
   }
   return bits.join(" · ");

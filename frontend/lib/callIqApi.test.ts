@@ -85,8 +85,8 @@ describe("evaluation", () => {
   });
 
   it("links a low call to the call review page", () => {
-    expect(callReviewHref("abc-123")).toBe("/dashboard/notes?call=abc-123");
-    expect(callReviewHref("a b")).toBe("/dashboard/notes?call=a%20b");
+    expect(callReviewHref("abc-123")).toBe("/dashboard/call-reviews?call=abc-123");
+    expect(callReviewHref("a b")).toBe("/dashboard/call-reviews?call=a%20b");
   });
 });
 

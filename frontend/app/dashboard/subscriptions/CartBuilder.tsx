@@ -503,7 +503,7 @@ export function CartBuilder({
         <div>
           <SectionHeading>Messaging</SectionHeading>
           <p className="mb-3 -mt-2 text-xs text-ink-muted">
-            Conversations, Segments, Numbers Pool, Knowledge Base &amp; Analytics come free with either channel below.
+            Chats, Segments, Numbers Pool, Knowledge Base &amp; Analytics come free with either channel below.
           </p>
           <div className="grid gap-3 sm:grid-cols-2">
             {inbound && itemInAddonMode(inbound) && (

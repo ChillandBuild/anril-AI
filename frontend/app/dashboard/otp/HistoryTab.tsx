@@ -6,7 +6,7 @@ import useSWR from "swr";
 import { ChevronRight, RotateCw, Search } from "lucide-react";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { api, type OtpHistoryFilters, type OtpHistoryItem, type OtpStats } from "@/lib/api";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { MobileRecordCard, MobileRecordHeader } from "@/components/MobileRecord";
 import { formatCount, formatIst, type Tone } from "../sms/helpers";
 import { Btn, LoadError, Notice, Skeleton, TableWrap, inputCls, tdCls, thCls } from "../sms/ui";
@@ -552,7 +552,7 @@ function DailyBars({ days }: { days: OtpStats["daily"] }) {
 }
 
 function dayLabel(day: string): string {
-  return new Date(`${day}T00:00:00Z`).toLocaleDateString("en-IN", { timeZone: "UTC", day: "numeric", month: "short" });
+  return formatDate(`${day}T00:00:00`, { short: true });
 }
 
 function dayNumber(day: string): string {

@@ -96,7 +96,7 @@ export default function AdminView({ fallbackData, readOnly = false }: { fallback
           <div className="flex flex-1 flex-col rounded-3xl border border-[#e2e8f0] bg-[#f8fafc] p-4 shadow-sm xl:min-h-0 xl:p-5">
             {/* Header: title, and who the calls go out as, on one line */}
             <div className="mb-3 flex shrink-0 items-center justify-between gap-3">
-              <h2 className="shrink-0 font-display text-xl font-extrabold tracking-tight text-[#0A1528]">Lead Queue</h2>
+              <h2 className="shrink-0 font-display text-xl font-extrabold tracking-tight text-[#0A1528]">Calling</h2>
               <div className="flex min-w-0 items-center gap-2">
                 <span className="shrink-0 font-label text-[11px] font-semibold text-[#475569]">Calling as</span>
                 <Select

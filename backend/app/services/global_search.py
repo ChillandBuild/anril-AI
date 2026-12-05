@@ -21,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
 
 from app.dependencies.tenant import _has_permission
-from app.services.deals import format_deal_number
+from app.services.deals import order_code
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +43,8 @@ _VALUE_PUNCT = _OR_PUNCT | set("/.")  # single-column filters only: bill numbers
 _KEEP_CATEGORIES = {"L", "N", "M"}
 # The same regex Orders uses for "D-0012" / "12", plus a leading "#".
 _ORDER_NO_RE = re.compile(r"^(?:d-?)?0*(\d+)$", re.IGNORECASE | re.ASCII)
+# The client's own order format, as on the bill: AST-0011, INV/0007 (one digit at least).
+_ORDER_CODE_RE = re.compile(r"^[A-Za-z0-9/-]*\d[A-Za-z0-9/-]*$", re.ASCII)
 _PHONE_LIKE_RE = re.compile(r"^[\d\s+\-]+$", re.ASCII)
 # "BK-0012", "bk12", "#12" or "12" -> a booking number.
 _BOOKING_NO_RE = re.compile(r"^(?:bk-?)?0*(\d+)$", re.IGNORECASE | re.ASCII)
@@ -181,7 +183,7 @@ def _order_detail(row: dict) -> str:
 
 def _orders(db, ctx: dict, q: str, term: str, value: str, digits: str | None) -> list[dict]:
     tenant_id = ctx["tenant_id"]
-    cols = "id, deal_number, invoice_number, lead_id, total_paise, stage, created_at"
+    cols = "id, deal_number, order_code, invoice_number, lead_id, total_paise, stage, created_at"
 
     def base():
         return db.table("deals").select(cols).eq("tenant_id", tenant_id)
@@ -190,6 +192,10 @@ def _orders(db, ctx: dict, q: str, term: str, value: str, digits: str | None) ->
     number = order_number(q)
     if number is not None:
         for row in base().eq("deal_number", number).order("created_at", desc=True).limit(GROUP_LIMIT).execute().data or []:
+            found.append((row, "number"))
+    code = q.strip().lstrip("#").strip()
+    if number is None and _ORDER_CODE_RE.match(code):  # the client's own format: AST-0011
+        for row in base().ilike("order_code", code).order("created_at", desc=True).limit(GROUP_LIMIT).execute().data or []:
             found.append((row, "number"))
     if value:
         for row in (base().ilike("invoice_number", f"%{value}%").order("created_at", desc=True)
@@ -229,7 +235,7 @@ def _orders(db, ctx: dict, q: str, term: str, value: str, digits: str | None) ->
         if why == "bill" and row.get("invoice_number"):
             label = f"Bill {row['invoice_number']}"
         else:
-            label = format_deal_number(int(row["deal_number"])) if row.get("deal_number") is not None else "Order"
+            label = order_code(row) if row.get("deal_number") is not None else "Order"
         out.append({
             "id": row["id"], "label": f"{label} · {who}" if who else label,
             "detail": _order_detail(row), "href": f"/dashboard/deals/orders/{row['id']}",

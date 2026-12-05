@@ -71,7 +71,7 @@ export function ClientLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const isMetaAds = pathname?.startsWith("/dashboard/meta-ads") ?? false;
   // Call Review fills the whole pane (its filter bar and KPIs lock to the top); NotesGate pads the telecaller view itself.
-  const isCallReviewPage = pathname === "/dashboard/notes";
+  const isCallReviewPage = pathname === "/dashboard/call-reviews";
   // The conversations route renders its own thin inbox rail (Bulkwise-style) and
   // fills the viewport, so we suppress the labeled sidebar + app header there.
   const isInbox = pathname?.startsWith("/dashboard/conversations") ?? false;

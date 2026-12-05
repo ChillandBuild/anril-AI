@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDate } from "@/lib/utils";
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -669,11 +670,7 @@ export default function TemplateDetailsPage() {
                     <p className="font-body text-xs text-ink-muted">Submitted Date</p>
                     <p className="font-body text-xs font-semibold text-ink mt-0.5">
                       {template.submitted_at
-                        ? new Date(template.submitted_at).toLocaleDateString("en-IN", {
-                            day: "numeric",
-                            month: "long",
-                            year: "numeric",
-                          })
+                        ? formatDate(template.submitted_at)
                         : "N/A"}
                     </p>
                   </div>
@@ -681,11 +678,7 @@ export default function TemplateDetailsPage() {
                     <p className="font-body text-xs text-ink-muted">Approved Date</p>
                     <p className="font-body text-xs font-semibold text-ink mt-0.5">
                       {template.approved_at
-                        ? new Date(template.approved_at).toLocaleDateString("en-IN", {
-                            day: "numeric",
-                            month: "long",
-                            year: "numeric",
-                          })
+                        ? formatDate(template.approved_at)
                         : "Not Approved Yet"}
                     </p>
                   </div>

@@ -1,4 +1,5 @@
 "use client";
+import { formatDate } from "@/lib/utils";
 import { useEffect, useRef } from "react";
 import { Select } from "@/components/ui/Select";
 import { IntakeSession } from "@/lib/api";
@@ -162,7 +163,7 @@ export function IntakeTable({
                   )}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3 font-body text-sm text-ink-muted">
-                  {new Date(row.created_at).toLocaleDateString()}
+                  {formatDate(new Date(row.created_at))}
                 </td>
                 {shown.map((col) => (
                   <td key={col.key} className="whitespace-nowrap px-4 py-3 font-body text-sm text-ink">

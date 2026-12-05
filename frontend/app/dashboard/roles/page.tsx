@@ -31,7 +31,7 @@ import {
 import { api, API_URL, AuditLogEntry, ClientRole, PermissionDef, RbacUser } from "@/lib/api";
 import { activityDetail, activitySentence, isHighlighted, ownerAlerted, quickFilters, typeOptions } from "@/lib/activityLog";
 import { useAuthRole } from "../contexts/AuthRoleContext";
-import { cn, istTodayIso } from "@/lib/utils";
+import { cn, istTodayIso, formatDate } from "@/lib/utils";
 import { formatRupees } from "@/lib/reportsApi";
 import { KpiCard } from "@/components/kpi-card";
 import { ConfirmModal } from "@/components/ConfirmModal";
@@ -66,7 +66,7 @@ type AccessModule = {
 
 const ACCESS_MODULES: AccessModule[] = [
   { id: "dashboard", title: "Dashboard", description: "View executive metrics and workspace status.", group: "Overview", readKeys: ["dashboard.view"], writeKeys: [] },
-  { id: "conversations", title: "Conversations", description: "Open inbox threads and reply to customers.", group: "Messaging", readKeys: ["conversations.view"], writeKeys: ["conversations.reply"] },
+  { id: "conversations", title: "Chats", description: "Open chats and reply to customers.", group: "Messaging", readKeys: ["conversations.view"], writeKeys: ["conversations.reply"] },
   { id: "segments", title: "Segments", description: "View and update lead segments.", group: "Leads", readKeys: ["leads.view"], writeKeys: ["leads.manage"] },
   { id: "inbound", title: "Inbound Leads", description: "Review inbound enquiries and handoffs.", group: "Leads", readKeys: ["inbound_leads.view"], writeKeys: ["inbound_leads.manage"] },
   { id: "deals", title: "Orders & payments", description: "Orders, bills, quotes and payments. Write access makes bills and takes payments.", group: "Leads", readKeys: ["deals.view"], writeKeys: ["deals.manage"] },
@@ -166,7 +166,7 @@ function ownerCallingReady(user: RbacUser, provider: CallingProvider) {
 /** "2026-11-25" -> "25 Nov". */
 function formatLeaveDay(day: string): string {
   const d = new Date(`${day}T00:00:00`);
-  return Number.isNaN(d.getTime()) ? day : d.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  return Number.isNaN(d.getTime()) ? day : formatDate(d, { short: true });
 }
 
 function initials(name: string) {

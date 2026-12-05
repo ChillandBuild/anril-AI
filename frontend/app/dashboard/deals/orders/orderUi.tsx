@@ -3,7 +3,7 @@
 import { toast } from "sonner";
 import { Check, CheckCheck, Clock3, Hourglass, PackageCheck, ShoppingBag, Store, Truck, X } from "lucide-react";
 import { api, type OrderDeliveryState, type OrderMessageKind, type OrderMessageResult, type OrderPaymentState, type OrderShop } from "@/lib/api";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 
 /** ₹1,86,400 (Indian grouping); paise only when there are some. */
 export function rupees(paise: number | null | undefined): string {
@@ -21,7 +21,7 @@ export function whenShort(iso: string | null | undefined): string {
   const diff = Math.round((day(now) - day(at)) / 86400000);
   if (diff === 0) return `Today, ${at.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}`;
   if (diff === 1) return "Yesterday";
-  return at.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  return formatDate(at, { short: true });
 }
 
 export function dateTime(iso: string | null | undefined): string {

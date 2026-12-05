@@ -1,3 +1,4 @@
+import { formatDate } from "@/lib/utils";
 import type { AgentUsage } from "@/lib/api";
 
 /** The meter: share of the included replies used, capped at 100 for the bar.
@@ -42,5 +43,5 @@ export function rupees(amount: number): string {
 
 /** "5 Nov" from "2026-11-05". */
 export function shortDate(iso: string): string {
-  return new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
+  return formatDate(`${iso}T00:00:00`, { short: true });
 }

@@ -7,12 +7,11 @@ import { api, type Lead, type SaidStopList, type SaidStopPerson } from "@/lib/ap
 import { useAuthRole } from "../contexts/AuthRoleContext";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { MobileRecordCard, MobileRecordHeader, MobileRecordGrid } from "@/components/MobileRecord";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { FilterMenu, type FilterMenuOption } from "./FilterMenu";
 import { DONT_CALL_LABEL, isDontCallRow, looksLikePhone, saidStopApi } from "@/lib/customersApi";
 import { Pagination, usePagedList } from "@/components/ui/Pagination";
 
-const TZ = "Asia/Kolkata";
 
 const HOW_OPTIONS: FilterMenuOption[] = [
   { value: "all", label: "All" },
@@ -67,15 +66,7 @@ function labelFor(name: string | null, phone: string | null, fallback: string): 
 
 function formatWhen(iso: string | null): string {
   if (!iso) return "—";
-  const date = new Date(iso);
-  const yearOf = (d: Date) => new Intl.DateTimeFormat("en-IN", { year: "numeric", timeZone: TZ }).format(d);
-  const sameYear = yearOf(date) === yearOf(new Date());
-  return date.toLocaleDateString("en-IN", {
-    day: "numeric",
-    month: "short",
-    ...(sameYear ? {} : { year: "numeric" }),
-    timeZone: TZ,
-  });
+  return formatDate(iso, { short: true });
 }
 
 function truncate(text: string, max = 60): string {

@@ -1,6 +1,6 @@
 import { CircleAlert, IndianRupee, Reply, Send, Users, type LucideIcon } from "lucide-react";
 import type { InstantFormStats, InstantFormTemplateStatus } from "@/lib/api";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 
 /** Today or a number of days back, as a local YYYY-MM-DD. */
 export function localDate(daysBack = 0): string {
@@ -40,7 +40,7 @@ export function dateText(iso: string | null | undefined): string {
   if (!iso) return "—";
   const date = new Date(`${iso.slice(0, 10)}T00:00:00`);
   if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  return formatDate(date);
 }
 
 export const TEMPLATE_STATUS: Record<InstantFormTemplateStatus, { label: string; className: string }> = {

@@ -44,7 +44,7 @@ export const RESULT_OPTIONS: Option[] = [
   { value: "none", label: "No result yet" },
   { value: "booked", label: "Booked" },
   { value: "paid", label: "Came / Paid" },
-  { value: "lost", label: "Not buying" },
+  { value: "lost", label: "Not interested" },
 ];
 
 export const CAME_FROM_OPTIONS: Option[] = [

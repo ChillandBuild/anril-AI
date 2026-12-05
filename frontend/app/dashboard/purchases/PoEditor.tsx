@@ -15,7 +15,7 @@ import { useAuthRole } from "../contexts/AuthRoleContext";
 import { OWNER_ONLY_TEXT, costTextOf, costsWereHidden, downloadErrorText, isAmount } from "@/lib/costPrivacy";
 import { CostsHiddenNote, Field, GST_RATES, ItemPicker, PoStatusChip, inputCls, lastCostText, openShare, rupees, shortDate, toPaise, variantLabel } from "./shared";
 
-/* New purchase order (draft → Send on WhatsApp) and an existing one (status, Goods came, Remind). */
+/* New purchase order (draft → Send on WhatsApp) and an existing one (status, Stock in, Remind). */
 
 interface Line {
   key: string;
@@ -217,7 +217,7 @@ export function PoEditor({ po, suggestions }: { po?: PurchaseOrder; suggestions?
               <button type="button" onClick={remind} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-white px-3 text-sm font-semibold text-ink hover:bg-surface-low">
                 <MessageCircle size={14} /> Remind
               </button>
-              <Link href={`/dashboard/purchases/stock-in?po=${po!.id}`} className="btn-primary inline-flex h-9 items-center !py-0">📥 Goods came</Link>
+              <Link href={`/dashboard/purchases/stock-in?po=${po!.id}`} className="btn-primary inline-flex h-9 items-center !py-0">📥 Stock in</Link>
             </>
           )}
           {canManage && po && ["draft", "sent", "confirmed"].includes(po.status) && (

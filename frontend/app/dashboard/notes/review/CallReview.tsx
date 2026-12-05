@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { Loader2, Phone, Pin, Search, StickyNote, Users, X } from "lucide-react";
 import { api, type Caller, type CallLog, type ReviewLead, type ReviewRange } from "@/lib/api";
-import { cn, formatPhone, timeAgo } from "@/lib/utils";
+import { cn, formatPhone, timeAgo, formatDate } from "@/lib/utils";
 import { useCallers, useNotes } from "@/hooks/useApi";
 import { SegmentBadge } from "@/components/segment-badge";
 import { CallAiDetail, anyProcessing, scoreColor } from "@/components/CallAi";
@@ -68,7 +68,7 @@ function rangeFor(preset: Preset, from: string, to: string): { start: string; en
     const [ty, tm, td] = to.split("-").map(Number);
     const s = new Date(fy, fm - 1, fd);
     const e = addDays(new Date(ty, tm - 1, td), 1);
-    const fmt = (d: Date) => d.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+    const fmt = (d: Date) => formatDate(d, { short: true });
     return { start: localIso(s), end: localIso(e), label: `${fmt(s)} – ${fmt(new Date(ty, tm - 1, td))}` };
   }
   const days = preset === "today" ? 1 : preset === "30" ? 30 : 7;
@@ -91,14 +91,14 @@ function formatDuration(seconds: number | null): string {
 }
 function callWhen(iso: string): string {
   const d = new Date(iso);
-  const dateStr = d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+  const dateStr = formatDate(d);
   const timeStr = d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true }).toLowerCase();
   return `${dateStr}, ${timeStr}`;
 }
 /** "25 Sep 26, 14:30" — date plus 24-hour time. */
 function noteWhen(iso: string): string {
   const d = new Date(iso);
-  const date = d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "2-digit" });
+  const date = formatDate(d);
   const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
   return `${date}, ${time}`;
 }

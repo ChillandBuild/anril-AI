@@ -275,7 +275,7 @@ export function scoreText(score: number | null | undefined): string {
 
 /** The call review page for one call. */
 export function callReviewHref(callLogId: string): string {
-  return `/dashboard/notes?call=${encodeURIComponent(callLogId)}`;
+  return `/dashboard/call-reviews?call=${encodeURIComponent(callLogId)}`;
 }
 
 // ─── Results ──────────────────────────────────────────────────────────────────

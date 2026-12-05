@@ -99,7 +99,7 @@ describe("chipRowFor: Calling and Leads to call (query-aware)", () => {
 
   it("Team (performance) and Call reviews have no chips", () => {
     expect(chipRowFor("/dashboard/team", telecalling, "")).toBeNull();
-    expect(chipRowFor("/dashboard/notes", telecalling, "")).toBeNull();
+    expect(chipRowFor("/dashboard/call-reviews", telecalling, "")).toBeNull();
   });
 
   it("a telecaller with only the dialer has no Calling row (one chip: the queue)", () => {

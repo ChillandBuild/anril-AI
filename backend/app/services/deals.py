@@ -13,6 +13,7 @@ stock, so the rules live in one spot:
     the ledger says, so callers get stock_warnings instead of an error.
 """
 import logging
+import re
 from datetime import datetime, timezone
 
 from app.db.supabase import get_supabase
@@ -42,8 +43,38 @@ def _next_deal_number(db, tenant_id: str) -> int:
     return int(data)
 
 
-def format_deal_number(n: int) -> str:
-    return f"D-{n:04d}"
+def format_deal_number(n: int, prefix: str = "D-") -> str:
+    return f"{prefix}{n:04d}"
+
+
+def order_code(deal: dict) -> str:
+    """The number an order was made with (deals.order_code, stamped by the database from the client's
+    prefix, migration 371), e.g. AST-0011. A row read without the column, or made before it, reads D-0011."""
+    code = str(deal.get("order_code") or "").strip()
+    return code or format_deal_number(int(deal.get("deal_number") or 0))
+
+
+# Orders settings: the client's own order number format ("AST-" makes AST-0011). Read by the database
+# trigger that stamps deals.order_code, so it is its own plain-text key.
+ORDER_PREFIX_KEY = "order_number_prefix"
+DEFAULT_ORDER_PREFIX = "D-"
+_ORDER_PREFIX_RE = re.compile(r"^[A-Z0-9][A-Z0-9/-]{0,7}$")
+
+
+def clean_order_prefix(raw: str | None) -> str:
+    """'ast-' -> 'AST-'. Letters, digits, '-' and '/', at most 8, starting with a letter or digit.
+    Raises DealError with a plain message otherwise; empty means the default D-."""
+    prefix = str(raw or "").strip().upper()
+    if not prefix:
+        return DEFAULT_ORDER_PREFIX
+    if not _ORDER_PREFIX_RE.match(prefix):
+        raise DealError("Order number start: up to 8 letters or digits, and - or /, like AST- or INV/")
+    return prefix
+
+
+def order_prefix(tenant_id: str) -> str:
+    from app.config_dynamic import get_setting
+    return (get_setting(ORDER_PREFIX_KEY, tenant_id=tenant_id) or "").strip() or DEFAULT_ORDER_PREFIX
 
 
 def _rupees(amount_paise: int) -> str:

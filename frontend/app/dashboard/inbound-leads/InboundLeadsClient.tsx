@@ -9,7 +9,7 @@ import {
   Download, X, RefreshCw, Link2, Copy, Check, Search, MessageSquare, Clock, CheckCircle2,
   CalendarCheck, ChevronLeft, ChevronRight, Bot, UserRound, AlertCircle, Inbox, Receipt, Pencil, Undo2, Repeat,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { PAGE_SIZE } from "@/lib/pagination";
 import { Pagination } from "@/components/ui/Pagination";
 import { toast } from "sonner";
@@ -97,10 +97,7 @@ function istDate(daysBack: number): string {
 }
 
 function shortDate(iso: string): string {
-  const d = new Date(iso);
-  const sameYear = new Intl.DateTimeFormat("en-IN", { year: "numeric", timeZone: TZ }).format(d)
-    === new Intl.DateTimeFormat("en-IN", { year: "numeric", timeZone: TZ }).format(new Date());
-  return d.toLocaleDateString("en-IN", { day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }), timeZone: TZ });
+  return formatDate(iso, { short: true });
 }
 
 function dateTime(iso: string): string {
@@ -417,7 +414,7 @@ function LeadDrawer({ leadId, row, team, onClose, onChanged }: {
               className="m-3 inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-bold text-primary hover:bg-primary/5">
               <ChevronLeft size={14} /> Back to the chat
             </button>
-            {/* The Chats customer panel: Book a visit, Record payment, Not buying, orders, score. */}
+            {/* The Chats customer panel: Book a visit, Record payment, Not interested, orders, score. */}
             <div className="[&>div]:h-auto [&>div]:w-full [&>div]:overflow-visible [&>div]:border-l-0 [&>div>div:first-child]:hidden">
               <LeadDetailsPanel
                 lead={lead}

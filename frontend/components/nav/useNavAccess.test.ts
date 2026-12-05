@@ -41,13 +41,13 @@ describe("buildNavAccess", () => {
     const features = ["telecalling_sim", "telecalling.upload", "telecalling.dialer", "telecalling.scheduled", "telecalling.notes"];
     const owner = buildNavAccess({ ...base, role: "owner", enabledFeatures: features }).access;
     expect(owner.telecallingPages).toEqual([
-      "/dashboard/telecalling/upload", "/dashboard/telecalling", "/dashboard/telecalling/scheduled", "/dashboard/notes",
+      "/dashboard/telecalling/upload", "/dashboard/telecalling", "/dashboard/telecalling/scheduled", "/dashboard/call-reviews",
     ]);
     // A page the tenant did not buy drops out even with its permission.
     const partial = buildNavAccess({ ...base, enabledFeatures: ["telecalling_sim", "telecalling.dialer"], permissions: ["telecalling.dialer", "telecalling.upload"] }).access;
     expect(partial.telecallingPages).toEqual(["/dashboard/telecalling"]);
     // No bundle sub-features at all: every page is on, narrowed only by permissions.
     const legacy = buildNavAccess({ ...base, enabledFeatures: ["telecalling_sim"], permissions: ["telecalling.notes"] }).access;
-    expect(legacy.telecallingPages).toEqual(["/dashboard/notes"]);
+    expect(legacy.telecallingPages).toEqual(["/dashboard/call-reviews"]);
   });
 });

@@ -212,7 +212,7 @@ export function SendDetailsView({
           </button>
         </div>
       )}
-      <p className="font-label text-[10px] text-[#94a3b8]">Sends from your business number and shows in Conversations.</p>
+      <p className="font-label text-[10px] text-[#94a3b8]">Sends from your business number and shows in Chats.</p>
     </div>
   );
 }
@@ -284,7 +284,7 @@ export default function SendDetailsCard({
     setSending(true);
     try {
       await api.leads.sendDetails(leadId, body);
-      toast.success("Sent on WhatsApp. It's in Conversations.");
+      toast.success("Sent on WhatsApp. It's in Chats.");
       load(true);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "WhatsApp didn't send it");

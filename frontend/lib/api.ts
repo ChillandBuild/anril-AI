@@ -6332,6 +6332,8 @@ export interface OrderShop {
 export interface OrderSettings {
   working_label: string;
   google_review_link: string;
+  /** The start of each new order number, e.g. "AST-" gives AST-0011. Old orders keep theirs. */
+  order_number_prefix: string;
 }
 
 export interface DayClosing {

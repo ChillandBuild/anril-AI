@@ -41,7 +41,7 @@ import {
 } from "@/lib/customersApi";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { InterestedIn } from "@/components/chats/InterestedIn";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { useAuthRole } from "../../contexts/AuthRoleContext";
 
 /** The profile as the backend now sends it: new event kinds, extra totals and tags (all optional on an older backend). */
@@ -149,7 +149,6 @@ function PhoneAction({
   );
 }
 
-const YEAR_OPTS: Intl.DateTimeFormatOptions = { year: "numeric", timeZone: "Asia/Kolkata" };
 
 function sourceLabel(source: string | null | undefined): string {
   if (!source) return "";
@@ -168,12 +167,7 @@ function rupees(paise: number): string {
 }
 
 function dateLabel(iso: string): string {
-  const d = new Date(iso);
-  const opts: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", timeZone: "Asia/Kolkata" };
-  if (d.toLocaleDateString("en-IN", YEAR_OPTS) !== new Date().toLocaleDateString("en-IN", YEAR_OPTS)) {
-    opts.year = "numeric";
-  }
-  return d.toLocaleDateString("en-IN", opts);
+  return formatDate(iso, { short: true });
 }
 
 function monthYear(iso: string): string {

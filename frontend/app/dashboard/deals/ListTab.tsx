@@ -9,7 +9,7 @@ import { StageBadge } from "@/components/deals/StageBadge";
 import { SourceBadge } from "@/components/deals/SourceBadge";
 import { CheckTick } from "@/components/ui/controls";
 import { MobileRecordCard, MobileRecordField, MobileRecordGrid, MobileRecordHeader } from "@/components/MobileRecord";
-import { cn, timeAgo, formatPhone } from "@/lib/utils";
+import { cn, timeAgo, formatPhone, formatDate } from "@/lib/utils";
 import { getDealTags } from "@/lib/deal-tags";
 import { shortRupees, PAYMENT_LABEL } from "@/lib/deal-filters";
 import { PAGE_SIZE } from "@/lib/pagination";
@@ -67,7 +67,7 @@ export function downloadDealsCsv(deals: DealSummary[], filename: string) {
         deal.source,
         Math.round(deal.total_paise / 100),
         csvCell(paymentText(deal)),
-        new Date(deal.created_at).toLocaleDateString("en-IN"),
+        formatDate(new Date(deal.created_at)),
       ].join(",")
     ),
   ].join("\n");

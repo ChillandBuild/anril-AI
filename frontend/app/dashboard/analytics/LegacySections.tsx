@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDate } from "@/lib/utils";
 import { useEffect, useMemo, useState } from "react";
 import {
   BarChart,
@@ -449,7 +450,7 @@ export function TemplatesSection({ range }: { range: RangeValue }) {
                 <MobileRecordCard key={r.template_name} className="p-3">
                   <MobileRecordHeader
                     title={r.template_name}
-                    subtitle={`Last sent ${r.last_sent ? new Date(r.last_sent).toLocaleDateString() : "—"}`}
+                    subtitle={`Last sent ${r.last_sent ? formatDate(new Date(r.last_sent)) : "—"}`}
                   />
                   <MobileRecordGrid className="mt-3">
                     <MobileRecordField label="Broadcasts" value={r.broadcasts} />
@@ -486,7 +487,7 @@ export function TemplatesSection({ range }: { range: RangeValue }) {
                       </td>
                       <td className="py-3 pr-4 font-label text-sm font-bold text-emerald-600">{r.hot_leads.toLocaleString()}</td>
                       <td className="py-3 font-label text-sm text-on-surface-muted">
-                        {r.last_sent ? new Date(r.last_sent).toLocaleDateString() : "—"}
+                        {r.last_sent ? formatDate(new Date(r.last_sent)) : "—"}
                       </td>
                     </tr>
                   ))}

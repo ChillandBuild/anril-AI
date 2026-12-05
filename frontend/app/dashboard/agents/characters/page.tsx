@@ -1,4 +1,5 @@
 "use client";
+import { formatDate } from "@/lib/utils";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -147,7 +148,7 @@ function Characters() {
                         subtitle={c.role || undefined}
                         aside={
                           archivedView ? (
-                            <span className="text-xs text-ink-secondary">{c.archived_at ? new Date(c.archived_at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—"}</span>
+                            <span className="text-xs text-ink-secondary">{c.archived_at ? formatDate(new Date(c.archived_at)) : "—"}</span>
                           ) : (
                             <StatusPill status={c.status} />
                           )
@@ -199,7 +200,7 @@ function Characters() {
                           </td>
                           <td className="px-3 py-3">
                             {archivedView ? (
-                              <span className="text-ink-secondary">{c.archived_at ? new Date(c.archived_at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—"}</span>
+                              <span className="text-ink-secondary">{c.archived_at ? formatDate(new Date(c.archived_at)) : "—"}</span>
                             ) : (
                               <StatusPill status={c.status} />
                             )}

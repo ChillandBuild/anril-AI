@@ -7,7 +7,7 @@ import { Check, Loader2, Plus, Tag, Trash2, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import type { BatchBucket, StockBatch } from "@/lib/api";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { Select } from "@/components/ui/Select";
 import { Pagination, usePagedList } from "@/components/ui/Pagination";
 import { useBatches } from "@/hooks/useApi";
@@ -29,7 +29,7 @@ const CHIP: Record<BatchBucket, string> = {
 
 function expiry(iso: string | null) {
   if (!iso) return "No expiry";
-  return new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+  return formatDate(new Date(`${iso}T00:00:00`));
 }
 
 export function BatchesTab({ canManage, toolbarSlot }: { canManage: boolean; toolbarSlot: HTMLElement | null }) {

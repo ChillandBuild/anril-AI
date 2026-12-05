@@ -199,7 +199,7 @@ export const MORE_ITEMS: MoreMenuItem[] = [
       { href: "/dashboard/team?tab=log", ...TEAM_GATE, activeWhen: (tab) => tab === "log" },
     ],
   },
-  { key: "call-reviews", icon: StickyNote, label: "Call reviews", section: "callIq", pages: [{ href: "/dashboard/notes", permissionAny: ["telecalling.notes.view", "telecalling.notes"], feature: "telecalling.notes" }] },
+  { key: "call-reviews", icon: StickyNote, label: "Call reviews", section: "callIq", pages: [{ href: "/dashboard/call-reviews", permissionAny: ["telecalling.notes.view", "telecalling.notes"], feature: "telecalling.notes" }] },
   { key: "team", icon: Grid3X3, label: "Team", section: "callIq", pages: [{ href: "/dashboard/team", ...TEAM_GATE, activeWhen: (tab) => tab !== "log" }] },
   { key: "call-iq-live", icon: RadioTower, label: "Live", section: "callIq", pages: [{ href: "/dashboard/call-iq/live", permissionAny: ["team.view", "telecalling.view"] }] },
   { key: "call-iq-evaluation", icon: ListChecks, label: "Evaluation", section: "callIq", pages: [{ href: "/dashboard/call-iq/evaluation", permissionAny: ["team.view"] }] },

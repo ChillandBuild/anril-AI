@@ -8,7 +8,7 @@ import { useAuthRole } from "../contexts/AuthRoleContext";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { SwitchPill } from "@/components/ui/controls";
 import { Select } from "@/components/ui/Select";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { Pagination, usePagedList } from "@/components/ui/Pagination";
 import { PAGE_SIZE } from "@/lib/pagination";
 import { feedbackRowTarget, HIGHLIGHT_MS, recentRowId, unhappyRowId } from "./feedbackHighlight";
@@ -44,11 +44,10 @@ const STATUS_TONE = {
 // Soft amber, not green, so it reads as "look here" and not as "good".
 const HIGHLIGHT = "bg-[#fff4d6] ring-2 ring-inset ring-[#f0b429]";
 
-const TZ = "Asia/Kolkata";
 
 function whenText(iso: string | null | undefined): string {
   if (!iso) return "";
-  return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: TZ });
+  return formatDate(iso, { short: true });
 }
 
 function personName(r: FeedbackRow): string {

@@ -39,7 +39,7 @@ import {
   useSyncStart,
   useTrackedAds,
 } from "@/hooks/useApi";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { TickMark } from "@/components/ui/controls";
 import { ChannelMarks, deliveryLabel } from "./metaFields";
@@ -183,7 +183,7 @@ function localDate(daysBack = 0) {
 
 /** "2026-08-24" -> "24 Aug 2026". */
 function formatDay(iso: string) {
-  return new Date(`${iso.slice(0, 10)}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  return formatDate(new Date(`${iso.slice(0, 10)}T00:00:00`));
 }
 
 function money(value: number | null | undefined) {
@@ -363,7 +363,7 @@ function groupRows(rows: AdPerformanceRow[], level: ReportLevel, reachById: Reco
 /** Days between an ISO date and today in India. */
 /** "14 Aug 2026" in IST: the day the campaign was created in Ads Manager. */
 function createdOn(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
+  return formatDate(new Date(iso));
 }
 
 function daysSinceIst(isoDate: string): number {
@@ -379,7 +379,7 @@ function idleSince(status: string, lastDelivery: string | null | undefined): str
   if (status !== "ACTIVE") return null;
   if (!lastDelivery) return "not delivered yet";
   if (daysSinceIst(lastDelivery) < 2) return null;
-  const day = new Date(`${lastDelivery.slice(0, 10)}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  const day = formatDate(new Date(`${lastDelivery.slice(0, 10)}T00:00:00`), { short: true });
   return `no delivery since ${day}`;
 }
 

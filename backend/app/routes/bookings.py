@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import _has_permission, require_permission
 from app.routes.auto_messages import _client_ip, _SlidingWindow
+from app.services.csv_dates import csv_date
 from app.services.download_gate import log_download, require_download
 from app.services.reports_common import phone_cell
 from app.services import booking_setup as bsetup
@@ -356,7 +357,7 @@ def export_bookings(
     for b in shaped:
         local = bk.parse_ts(b["start_at"]).astimezone(bk.IST)
         row = {
-            "date": local.date().isoformat(), "time": local.strftime("%H:%M"), "code": b["code"],
+            "date": csv_date(local), "time": local.strftime("%H:%M"), "code": b["code"],
             "customer": _csv_cell(b.get("customer_name")), "phone": phone_cell(b.get("phone")),
             "service": _csv_cell(b.get("service_name")), "staff_or_chair": _csv_cell(names.get(b.get("resource_id"))),
             "status": _STATUS_WORDS.get(b["status"], b["status"]), "source": b.get("source") or "",

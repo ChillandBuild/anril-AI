@@ -7,7 +7,7 @@ import { Check, ChevronDown, Loader2, Pause, Play, Plus, Search, X } from "lucid
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import type { CountLine, CountReason, StockCountFull, StockCountsView } from "@/lib/api";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { Select } from "@/components/ui/Select";
 import { useStockCounts } from "@/hooks/useApi";
 import { MobileRecordCard, MobileRecordHeader } from "@/components/MobileRecord";
@@ -128,7 +128,7 @@ function StartCount({ data, canCount, onStarted }: { data: StockCountsView; canC
           <ul className="mt-2 divide-y divide-border-subtle">
             {data.finished.map((c) => (
               <li key={c.id} className="flex items-center justify-between gap-2 py-2.5 text-sm">
-                <span className="text-ink"><b>{c.place}</b> · {c.finished_at ? new Date(c.finished_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : ""}
+                <span className="text-ink"><b>{c.place}</b> · {c.finished_at ? formatDate(new Date(c.finished_at), { short: true }) : ""}
                   {c.finished_by_name ? ` · ${c.finished_by_name}` : ""}</span>
                 <span className={cn("font-semibold tabular-nums", (c.loss_paise ?? 0) > (c.gain_paise ?? 0) ? "text-rose-700" : "text-emerald-700")}>
                   {c.loss_paise === undefined && c.gain_paise === undefined ? "finished" : (c.loss_paise ?? 0) || (c.gain_paise ?? 0) ? `${(c.loss_paise ?? 0) ? `−${formatPaise(c.loss_paise ?? 0)}` : ""}${(c.gain_paise ?? 0) ? ` +${formatPaise(c.gain_paise ?? 0)}` : ""}` : "all matched"}

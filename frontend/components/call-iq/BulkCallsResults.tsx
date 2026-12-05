@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CalendarClock, Copy, Layers, Loader2, PhoneCall, Plus, RotateCcw, Square, X } from "lucide-react";
 import { Select } from "@/components/ui/Select";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import {
   indiaTimeText,
   rupeesText,
@@ -412,7 +412,7 @@ export function BulkCallsPast({ onOpen }: { onOpen: (id: string) => void }) {
               <div className="min-w-0">
                 <p className="truncate font-body text-sm font-medium text-on-surface">{r.name}</p>
                 <p className="font-body text-xs text-gray-500">
-                  {new Date(r.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                  {formatDate(new Date(r.created_at))}
                   {" · "}{r.counts.interested} interested of {r.total_count}
                 </p>
               </div>

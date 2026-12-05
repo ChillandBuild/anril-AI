@@ -13,6 +13,8 @@ link is refused until every required detail is saved or skipped.
 import re
 from datetime import datetime, timedelta, timezone
 
+from app.services.deals import order_code
+
 PAID_STATUS = "paid"
 AWAITING_PAYMENT_STATUS = "awaiting_payment"
 COLLECTING_STATUS = "collecting"
@@ -218,7 +220,7 @@ def orders_block(deals: list[dict]) -> str:
     for deal in deals:
         items = ", ".join(f"{i['name']} × {i.get('qty', 1)}" for i in deal.get("items") or []) or "items"
         state = _ORDER_STAGE_TEXT.get(deal.get("stage"), deal.get("stage") or "")
-        number = f"D-{int(deal.get('deal_number') or 0):04d}"  # same format as deals.format_deal_number
+        number = order_code(deal)
         lines.append(f"- {number}: {items} — {_rupees(deal.get('total_paise') or 0)} — {state}")
     return (
         "\n\nORDERS (this customer's recent product orders, from the system; trust these over the chat):\n"

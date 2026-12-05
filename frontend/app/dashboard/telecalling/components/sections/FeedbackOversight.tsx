@@ -123,7 +123,7 @@ export default function FeedbackOversight() {
                     <li key={log.id} className="flex items-center justify-between gap-3 rounded-xl bg-[#f8fafc] px-3 py-2">
                       <div className="min-w-0">
                         <p className="truncate font-body text-xs font-bold text-[#13284A]">
-                          {log.leads?.name || "Unnamed lead"} ({formatPhone(log.leads?.phone || "")})
+                          {log.leads?.name ? `${log.leads.name} (${formatPhone(log.leads?.phone || "")})` : (log.leads?.phone ? formatPhone(log.leads.phone) : "No name yet")}
                         </p>
                         <p className="font-label text-[11px] text-[#475569]">
                           {pendingCallLabel(log)} · {new Date(log.created_at).toLocaleString()}

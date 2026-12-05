@@ -1,4 +1,5 @@
 /** The two optional "Stop when they…" ticks on the Start a follow-up sheet, and how they travel to the Follow-ups builder. */
+import { formatDate } from "@/lib/utils";
 
 export interface StopTicks {
   booked: boolean;
@@ -28,6 +29,6 @@ export function stopFlagsFromParam(param: string | null | undefined): StopFlags 
 
 /** "Picked people · 28 Nov" (India date). */
 export function defaultFollowUpName(at: Date = new Date()): string {
-  const day = at.toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
+  const day = formatDate(at, { short: true });
   return `Picked people · ${day}`;
 }

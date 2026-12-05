@@ -8,7 +8,7 @@ import { api, CustomerGroup, GroupRule, Lead } from "@/lib/api";
 import { useAuthRole } from "../contexts/AuthRoleContext";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { Select } from "@/components/ui/Select";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { Pagination, usePagedList } from "@/components/ui/Pagination";
 import {
   ADD_CALLER_HREF,
@@ -258,10 +258,6 @@ function RuleEditor({ rule, onChange, choices, disabled, canSeeMoney }: {
   );
 }
 
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
-}
-
 function KindPill({ kind }: { kind: CustomerGroup["kind"] }) {
   return kind === "rule" ? (
     <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-[#eef4ff] px-2.5 py-0.5 text-xs font-semibold text-[#3538cd]">
@@ -504,7 +500,7 @@ export function GroupsPanel({ choices }: { choices: RuleChoices }) {
             </div>
           )}
           <p className="mt-1 text-xs text-[#64748b]">
-            {selected.made_by ? `Made by ${selected.made_by} · ` : ""}{formatDate(selected.created_at)}
+            {selected.made_by ? `Made by ${selected.made_by} · ` : ""}{formatDate(selected.created_at, { short: true })}
           </p>
           <p className="mt-0.5 text-xs font-semibold text-[#64748b]">{usedByLabel(selected.used_by)}</p>
 
@@ -677,7 +673,7 @@ export function GroupsPanel({ choices }: { choices: RuleChoices }) {
                       <span className="hidden md:block"><KindPill kind={g.kind} /></span>
                       <span className="text-sm font-semibold text-[#0A1528]">{g.count_unknown ? "?" : g.member_count.toLocaleString("en-IN")}</span>
                       <span className="hidden truncate text-xs text-[#64748b] md:block">
-                        {g.made_by ?? "—"} · {formatDate(g.created_at)}
+                        {g.made_by ?? "—"} · {formatDate(g.created_at, { short: true })}
                       </span>
                     </button>
                   </li>

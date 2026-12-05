@@ -1,4 +1,5 @@
 "use client";
+import { formatDate } from "@/lib/utils";
 import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, RefreshCw, PowerOff, Power, List, LayoutGrid, Copy, Check, Eye, EyeOff, X, AlertTriangle } from "lucide-react";
@@ -443,7 +444,7 @@ export default function OperatorPage() {
                   {client.status}
                 </span>
               </div>
-              <p className="text-xs text-ink-muted mb-1">Created {new Date(client.created_at).toLocaleDateString("en-IN")}</p>
+              <p className="text-xs text-ink-muted mb-1">Created {formatDate(new Date(client.created_at))}</p>
               <p className="text-xs text-ink-muted mb-3">Waiting approvals: {waitingText(client.id)}</p>
               <div className="border-t border-border-subtle pt-3">
                 <ActionButtons client={client} />
@@ -513,7 +514,7 @@ export default function OperatorPage() {
                   </td>
                   <td className="px-5 py-4 text-xs text-ink-muted">{waitingText(client.id)}</td>
                   <td className="px-5 py-4 text-xs text-ink-muted">
-                    {new Date(client.created_at).toLocaleDateString("en-IN")}
+                    {formatDate(new Date(client.created_at))}
                   </td>
                   <td className="px-5 py-4">
                     <ActionButtons client={client} />

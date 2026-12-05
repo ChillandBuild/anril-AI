@@ -14,17 +14,20 @@ from app.services.meta_webhook_verify import (
 )
 from app.services.segmentation import new_lead_score_and_segment
 from app.services import social_media_messages as social
+from app.services import instagram_profile
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def _get_or_create_instagram_lead(db, tenant_id: str, sender_id: str) -> str | None:
+def _get_or_create_instagram_lead(db, tenant_id: str, sender_id: str,
+                                  background_tasks: BackgroundTasks | None = None) -> str | None:
     """The tenant's lead for this Instagram user, created (and auto-assigned) on first
-    contact; a soft-deleted lead is restored. None only if the insert failed."""
+    contact; a soft-deleted lead is restored. None only if the insert failed. A lead still
+    without a real name gets their @username looked up after Meta has its 200."""
     existing = (
         db.table("leads")
-        .select("id,score,segment,deleted_at,ai_enabled")
+        .select("id,name,score,segment,deleted_at,ai_enabled")
         .eq("ig_user_id", sender_id)
         .eq("tenant_id", tenant_id)
         .limit(1)
@@ -39,9 +42,11 @@ def _get_or_create_instagram_lead(db, tenant_id: str, sender_id: str) -> str | N
                 "needs_human_intervention": False,
             }).eq("id", lead_id).execute()
             logger.info(f"Restored soft-deleted Instagram lead {lead_id}")
+        if background_tasks and instagram_profile.needs_lookup(existing.data[0].get("name")):
+            background_tasks.add_task(instagram_profile.fill_name, lead_id, sender_id, tenant_id)
         return lead_id
 
-    name = f"Instagram User {sender_id[:6]}"
+    name = instagram_profile.fallback_name(sender_id)
     initial_score, initial_segment = new_lead_score_and_segment(tenant_id)
     new_lead = db.table("leads").insert({
         "name": name,
@@ -70,6 +75,8 @@ def _get_or_create_instagram_lead(db, tenant_id: str, sender_id: str) -> str | N
         maybe_assign_lead(lead_id, tenant_id, initial_segment, "instagram", reason="created")
     except Exception as e:
         logger.warning(f"Auto-assign failed for Instagram lead {lead_id}: {e}")
+    if background_tasks:
+        background_tasks.add_task(instagram_profile.fill_name, lead_id, sender_id, tenant_id)
     return lead_id
 
 
@@ -168,7 +175,7 @@ async def instagram_webhook(tenant_id: str, request: Request, background_tasks: 
             if not message:
                 if ad_id and sender_id:
                     # Standalone referral event carrying an ad id: credit the ad.
-                    lead_id = _get_or_create_instagram_lead(db, tenant_id, sender_id)
+                    lead_id = _get_or_create_instagram_lead(db, tenant_id, sender_id, background_tasks)
                     if lead_id:
                         attribute_chat_to_ad(
                             db, tenant_id=tenant_id, lead_id=lead_id, referral=referral,
@@ -190,7 +197,7 @@ async def instagram_webhook(tenant_id: str, request: Request, background_tasks: 
                 # Meta's documented ad-click message can carry only the referral,
                 # no text. Still credit the ad; there is nothing to store or reply to.
                 if ad_id and sender_id:
-                    lead_id = _get_or_create_instagram_lead(db, tenant_id, sender_id)
+                    lead_id = _get_or_create_instagram_lead(db, tenant_id, sender_id, background_tasks)
                     if lead_id:
                         attribute_chat_to_ad(
                             db, tenant_id=tenant_id, lead_id=lead_id, referral=referral,
@@ -205,7 +212,7 @@ async def instagram_webhook(tenant_id: str, request: Request, background_tasks: 
                 continue
 
             # Step 1: Look up or create the lead by ig_user_id
-            lead_id = _get_or_create_instagram_lead(db, tenant_id, sender_id)
+            lead_id = _get_or_create_instagram_lead(db, tenant_id, sender_id, background_tasks)
             if not lead_id:
                 continue
 

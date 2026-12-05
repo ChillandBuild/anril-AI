@@ -13,7 +13,7 @@ import {
 import { API_URL, getAuthHeaders } from "@/lib/api";
 import { AiraLoader } from "@/components/AiraLoader";
 import { usePolling } from "@/hooks/usePolling";
-import { cn, formatPhone } from "@/lib/utils";
+import { cn, formatPhone, formatDate } from "@/lib/utils";
 import { KpiCard } from "@/components/kpi-card";
 import { useAuthRole } from "../contexts/AuthRoleContext";
 import { Loader2 } from "lucide-react";
@@ -306,7 +306,7 @@ function QualityNextSteps({ num, hasStandby }: { num: PhoneNumber; hasStandby: b
     "Pause cold or bulk Marketing broadcasts. Message only people who opted in or chatted with you recently.",
     "Keep templates relevant and add a “Stop” quick reply, so people opt out instead of blocking.",
     ...(isLow && !hasStandby
-      ? ["Add a standby number. When Meta flags a number Low, Anril moves sending to the standby."]
+      ? ["Add a backup number. When Meta flags a number Low, Anril moves sending to the backup number."]
       : []),
     isLow
       ? "Quality recovers as blocks stop. If it stays Low, Meta can lower your messaging limit."
@@ -409,10 +409,10 @@ type Incident = {
 const TYPE_LABELS: Record<string, string> = {
   quality_yellow: "Quality dropped to Medium — warning only, sending continues",
   quality_red: "Quality dropped to Low — number resting for 7 days, broadcasts stopped on it",
-  failover: "Standby promoted to primary sender",
+  failover: "Backup number promoted to main number",
   migration_sent: "Channel migration notice sent to recent leads",
   appeal_filed: "Meta policy appeal filed",
-  standby_promoted: "Standby number promoted to primary line",
+  standby_promoted: "Backup number promoted to main number",
   warm_up_complete: "Number warm-up completed — now fully active",
   number_recovered: "Number recovered — rested 7 days and Meta shows it Green",
   quality_snapshot: "Quality rating & tier synced from Meta",
@@ -436,7 +436,7 @@ const INCIDENTS_PAGE_SIZE = 50;
 
 function formatTimestamp(iso: string): string {
   const d = new Date(iso);
-  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" }) +
+  return formatDate(d, { short: true }) +
     ", " +
     d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true });
 }
@@ -739,7 +739,7 @@ function NumbersPageContent() {
     try {
       await numbersApi.update(id, { role: "primary" });
       await reload();
-      toast.success("Set as primary number");
+      toast.success("Set as main number");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Update failed");
     }
@@ -849,7 +849,7 @@ function NumbersPageContent() {
                 <span className="shrink-0 text-on-surface-muted">·</span>
                 <span className="shrink-0"><strong>{healthyCount}</strong> healthy</span>
                 <span className="shrink-0 text-on-surface-muted">·</span>
-                <span className="shrink-0">Primary: <strong>{primaryNumber ? primaryNumber.display_name : "None set"}</strong></span>
+                <span className="shrink-0">Main number: <strong>{primaryNumber ? primaryNumber.display_name : "None set"}</strong></span>
               </>
             )}
           </div>
@@ -937,21 +937,21 @@ function NumbersPageContent() {
 
             {/* KPI 4: Primary Sender */}
             <KpiCard
-              label="Primary Sender"
+              label="Main number"
               value={primaryNumber ? primaryNumber.display_name : "None Set"}
-              hint={primaryNumber ? primaryNumber.number : "No primary selected"}
+              hint={primaryNumber ? primaryNumber.number : "No main number selected"}
               loading={loading}
               edge="bg-amber-400"
               stacked
               valueClassName="!text-xl min-w-0 !shrink truncate"
               badge={
                 <span className="font-label text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100/70 text-amber-800">
-                  Primary Routing
+                  Main routing
                 </span>
               }
             >
               <div className="flex items-center justify-between text-[11px] font-body text-on-surface-muted">
-                <span>{loading ? "—" : `${standbyCount} standby failover${standbyCount === 1 ? "" : "s"}`}</span>
+                <span>{loading ? "—" : `${standbyCount} backup number${standbyCount === 1 ? "" : "s"}`}</span>
                 {loading ? null : broadcastsPaused ? (
                   <span className="text-amber-700 font-semibold">Broadcasts paused</span>
                 ) : (
@@ -1025,7 +1025,7 @@ function NumbersPageContent() {
                 {[
                   { key: "all", label: "All" },
                   { key: "primary", label: "Primary" },
-                  { key: "standby", label: "Standby" },
+                  { key: "standby", label: "Backup number" },
                   { key: "paused", label: "Paused" },
                 ].map((tab) => (
                   <button
@@ -1107,7 +1107,7 @@ function NumbersPageContent() {
                   <div className="min-w-0">
                     <p className="font-display text-sm font-bold text-amber-900">Broadcasts paused</p>
                     <p className="font-body text-xs text-amber-900/80 leading-relaxed mt-0.5">
-                      Your primary number is Red and resting. It still replies to chats. Add a standby number so broadcasts can continue from it.
+                      Your main number is Red and resting. It still replies to chats. Add a backup number so broadcasts can continue from it.
                     </p>
                   </div>
                 </div>
@@ -1160,7 +1160,7 @@ function NumbersPageContent() {
                               {num.role === "primary" ? (
                                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-label text-[11px] font-bold bg-gradient-to-r from-primary-100 via-primary-50 to-primary-100 text-[var(--primary-800)] border border-primary-200/80 shadow-2xs">
                                   <Star size={11} className="fill-[var(--primary-800)] text-[var(--primary-800)]" />
-                                  Primary Sender
+                                  Main number
                                 </span>
                               ) : (
                                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-label text-[11px] font-semibold bg-surface-mid/80 text-on-surface-muted border border-border">
@@ -1302,11 +1302,11 @@ function NumbersPageContent() {
                                 title={
                                   num.health?.state === "meta_pending"
                                     ? "Meta hasn't verified this number yet"
-                                    : "Set this line as the active primary sender"
+                                    : "Set this line as the main number"
                                 }
                               >
                                 <Star size={12} className="fill-primary-600/30" />
-                                <span>Set Primary</span>
+                                <span>Make main</span>
                               </button>
                             )}
 
@@ -1380,7 +1380,7 @@ function NumbersPageContent() {
                         <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50/60 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                           <div className="flex items-start gap-2 font-body text-xs text-rose-900 min-w-0">
                             <ShieldAlert size={13} className="text-rose-700 shrink-0 mt-0.5" />
-                            <span>Meta hasn&apos;t verified this number yet, so it can&apos;t send or take over as primary. Finish verification in WhatsApp Manager, then press Sync.</span>
+                            <span>Meta hasn&apos;t verified this number yet, so it can&apos;t send or take over as the main number. Finish verification in WhatsApp Manager, then press Sync.</span>
                           </div>
                           <a
                             href={WHATSAPP_MANAGER_URL}
@@ -1398,7 +1398,7 @@ function NumbersPageContent() {
                         <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 flex items-start gap-2 font-body text-xs text-amber-900">
                           <Hourglass size={13} className="text-amber-700 shrink-0 mt-0.5" />
                           <span>
-                            Resting after a Red rating: still replying to chats, but no broadcasts. After {num.health.rest_days} days, once Meta shows it Green, it becomes a standby again.
+                            Resting after a Red rating: still replying to chats, but no broadcasts. After {num.health.rest_days} days, once Meta shows it Green, it becomes a backup number again.
                           </span>
                         </div>
                       )}
@@ -1420,7 +1420,7 @@ function NumbersPageContent() {
                         <div className="mt-4 pt-3.5 border-t border-amber-200/80 flex flex-wrap items-center justify-between gap-3 bg-amber-50/80 -mx-5 -mb-5 px-5 py-3 rounded-b-2xl">
                           <div className="flex items-center gap-2 font-body text-xs text-amber-900">
                             <Lock size={13} className="text-amber-700 shrink-0" />
-                            <span>This number exceeds your current pool quota. Set it as primary to activate it, or upgrade your plan for additional slots.</span>
+                            <span>This number exceeds your current pool quota. Make it the main number to activate it, or upgrade your plan for additional slots.</span>
                           </div>
                           <a
                             href="/dashboard/subscriptions"
@@ -1466,7 +1466,7 @@ function NumbersPageContent() {
             <div>
               <h2 className="font-display text-xl font-bold text-on-surface">Pool Activity & Incidents</h2>
               <p className="font-body text-xs text-on-surface-muted mt-0.5">
-                Audit trail of Meta quality adjustments, standby failovers, and tier changes.
+                Audit trail of Meta quality adjustments, backup number switches, and tier changes.
               </p>
             </div>
 

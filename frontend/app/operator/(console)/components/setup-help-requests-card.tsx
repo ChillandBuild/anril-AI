@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDate } from "@/lib/utils";
 import { useState } from "react";
 import Link from "next/link";
 import useSWR from "swr";
@@ -43,7 +44,7 @@ export function SetupHelpRequestsCard() {
           <tbody>{items.map((request) => <tr key={request.id} className="border-t border-border align-top">
             <td className="py-2 pr-3 text-ink">{request.tenant_name ? <Link href={`/operator/client/${request.tenant_id}`} className="font-semibold text-primary underline">{request.tenant_name}</Link> : <Link href={`/operator/client/${request.tenant_id}`} className="text-ink-muted underline">Unnamed client</Link>}</td>
             <td className="py-2 pr-3 text-ink">{KIND_LABEL[request.kind] ?? request.kind}</td>
-            <td className="whitespace-nowrap py-2 pr-3 text-ink-muted">{new Date(request.created_at).toLocaleDateString("en-IN")}</td>
+            <td className="whitespace-nowrap py-2 pr-3 text-ink-muted">{formatDate(new Date(request.created_at))}</td>
             <td className="py-2"><div className="flex gap-2">
               <button className={`${buttonClass} border-primary bg-primary text-white hover:bg-primary/90`} disabled={!!busyId} onClick={() => void finish(request, "done")}>{busyId === request.id ? "Saving…" : "Done"}</button>
               <button className={buttonClass} disabled={!!busyId} onClick={() => void finish(request, "cancelled")}>Cancel</button>

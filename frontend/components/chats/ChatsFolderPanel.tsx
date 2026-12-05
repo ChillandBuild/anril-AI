@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Archive, Ban, Download, Info, Loader2, Search, Undo2, X } from "lucide-react";
 import { toast } from "sonner";
 import { API_URL, getAuthHeaders, Lead, api } from "@/lib/api";
-import { cn, formatConvoTime, formatPhone, stripMarkdown } from "@/lib/utils";
+import { cn, formatConvoTime, formatPhone, stripMarkdown, formatDate } from "@/lib/utils";
 import { phoneCell } from "@/lib/csvPhone";
 import { CheckTick } from "@/components/ui/controls";
 import { Select } from "@/components/ui/Select";
@@ -36,7 +36,7 @@ async function fetchView(
 }
 
 function shortDate(iso: string | null | undefined): string {
-  return iso ? new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" }) : "";
+  return iso ? formatDate(new Date(iso), { short: true }) : "";
 }
 
 /** The Why chip: the automatic codes in words, else what the teammate typed. */
@@ -108,7 +108,7 @@ const COLUMNS: CsvColumn<Lead>[] = [
 ];
 
 const EMPTY_TITLE = "Nothing archived";
-const EMPTY_TEXT = "Archive a chat from its ⋯ menu in the Inbox to tidy it away.";
+const EMPTY_TEXT = "Archive a chat from its ⋯ menu in Chats to tidy it away.";
 
 /**
  * Chats > Archived & blocked: the archived chat table (search, filters, ticks, Export, Move back)
@@ -179,7 +179,7 @@ export function ChatsFolderPanel({
     }
   }
 
-  // Archive is a toggle on the lead, so calling it again puts the chat back in the Inbox.
+  // Archive is a toggle on the lead, so calling it again puts the chat back in Chats.
   async function putBack(lead: Lead) {
     setBusyId(lead.id);
     try {
@@ -187,7 +187,7 @@ export function ChatsFolderPanel({
       setRows((prev) => prev.filter((l) => l.id !== lead.id));
       setTotal((t) => Math.max(0, t - 1));
       setPicked((prev) => { const next = new Set(prev); next.delete(lead.id); return next; });
-      toast.success(`${displayName(lead)} is back in the Inbox`);
+      toast.success(`${displayName(lead)} is back in Chats`);
     } catch {
       toast.error("Couldn't move it back");
     } finally {
@@ -355,7 +355,7 @@ export function ChatsFolderPanel({
                               type="button"
                               onClick={() => void putBack(l)}
                               disabled={!canReply || busyId === l.id}
-                              title={readOnly ?? "Put this chat back in the Inbox"}
+                              title={readOnly ?? "Put this chat back in Chats"}
                               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 font-label text-[13px] font-bold text-ink hover:border-ink-muted disabled:cursor-not-allowed disabled:opacity-45"
                             >
                               <Undo2 size={13} /> Move back
@@ -417,7 +417,7 @@ export function ChatsFolderPanel({
                         type="button"
                         onClick={() => void putBack(l)}
                         disabled={!canReply || busyId === l.id}
-                        title={readOnly ?? "Put this chat back in the Inbox"}
+                        title={readOnly ?? "Put this chat back in Chats"}
                         className="mt-3 inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-surface px-3 font-label text-[13px] font-bold text-ink hover:border-ink-muted disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         <Undo2 size={13} /> Move back
@@ -444,7 +444,7 @@ export function ChatsFolderPanel({
             <Info size={14} className="mt-0.5 shrink-0 text-primary" />
             <p className="text-[13px] leading-relaxed text-ink-secondary">
               Chats move here by themselves after an order is delivered or 30 days with no reply, and go back to the
-              Inbox as soon as the customer writes again. They are never deleted: search still finds them, and the
+              Chats as soon as the customer writes again. They are never deleted: search still finds them, and the
               customer page keeps the full history.
             </p>
           </div>

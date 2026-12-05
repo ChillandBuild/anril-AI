@@ -23,7 +23,7 @@ def _lead(db, tenant_id: str, lead_id: str | None) -> dict:
 
 
 def _number(deal: dict) -> str:
-    return deals.format_deal_number(int(deal.get("deal_number") or 0))
+    return deals.order_code(deal)
 
 
 def _log(db, tenant_id: str, lead_id: str | None, content: str, sid: str | None) -> None:

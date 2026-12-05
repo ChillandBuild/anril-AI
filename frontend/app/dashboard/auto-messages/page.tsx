@@ -57,7 +57,7 @@ export default function AutoMessagesPage() {
       </section>
 
       <p className="px-1 font-body text-xs text-ink-secondary">
-        Approved templates only · sent instantly · replies come to your Inbox
+        Approved templates only · sent instantly · replies come to your Chats
       </p>
     </div>
   );

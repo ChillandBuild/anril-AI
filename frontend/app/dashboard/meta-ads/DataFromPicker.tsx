@@ -6,7 +6,7 @@ import { CalendarDays, History, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useSyncStart } from "@/hooks/useApi";
 import { api } from "@/lib/api";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 
 function isoLocal(date: Date) {
   const year = date.getFullYear();
@@ -32,7 +32,7 @@ function monthsBack(months: number) {
 
 /** "2026-08-24" -> "24 Aug 2026". */
 function formatDay(iso: string) {
-  return new Date(`${iso.slice(0, 10)}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  return formatDate(new Date(`${iso.slice(0, 10)}T00:00:00`));
 }
 
 type SyncOption = { value: string; label: string; date?: string };

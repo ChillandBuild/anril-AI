@@ -160,7 +160,7 @@ function OrdersTab({ canManage, canTemplates }: { canManage: boolean; canTemplat
                       <MessageCircle size={14} /> Remind
                     </button>
                   ) : canManage && open ? (
-                    <Link href={`/dashboard/purchases/stock-in?po=${po.id}`} className="btn-primary inline-flex min-h-9 w-full items-center justify-center !py-0 text-[13px]">📥 Goods came</Link>
+                    <Link href={`/dashboard/purchases/stock-in?po=${po.id}`} className="btn-primary inline-flex min-h-9 w-full items-center justify-center !py-0 text-[13px]">📥 Stock in</Link>
                   ) : (
                     <Link href={`/dashboard/purchases/orders/${po.id}`} className="inline-flex min-h-9 w-full items-center justify-center rounded-xl border border-border text-[13px] font-semibold text-primary">Open ›</Link>
                   )}
@@ -209,7 +209,7 @@ function OrdersTab({ canManage, canTemplates }: { canManage: boolean; canTemplat
                         <MessageCircle size={14} /> Remind
                       </button>
                     ) : canManage && open ? (
-                      <Link href={`/dashboard/purchases/stock-in?po=${po.id}`} className="btn-primary inline-flex h-9 items-center !py-0">📥 Goods came</Link>
+                      <Link href={`/dashboard/purchases/stock-in?po=${po.id}`} className="btn-primary inline-flex h-9 items-center !py-0">📥 Stock in</Link>
                     ) : (
                       <Link href={`/dashboard/purchases/orders/${po.id}`} className="font-semibold text-primary hover:underline">Open ›</Link>
                     )}
@@ -222,7 +222,7 @@ function OrdersTab({ canManage, canTemplates }: { canManage: boolean; canTemplat
         <Pagination page={paged.page} total={paged.total} onPageChange={paged.setPage} noun="orders" />
       </div>
       <p className="rounded-card border border-primary/20 bg-primary-50/60 px-4 py-3 text-sm text-ink">
-        🔗 &ldquo;Goods came&rdquo; opens the order with what you asked for, so you only tick what arrived. Stock, cost price and
+        🔗 &ldquo;Stock in&rdquo; opens the order with what you asked for, so you only tick what arrived. Stock, cost price and
         what you owe the supplier update from there.
       </p>
     </>

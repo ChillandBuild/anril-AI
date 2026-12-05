@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { BarChart3, Hand, IndianRupee, Loader2, Send, ShoppingBag, Sparkles, User, X, type LucideIcon } from "lucide-react";
 import { API_URL, getAuthHeaders } from "@/lib/api";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 
 // From GET /upload/broadcast/{id}/results. The rupee fields are missing without the deals.view permission.
 export type CampaignResults = {
@@ -171,7 +171,7 @@ export function CampaignResultsDrawer({ broadcastId, title, onClose }: { broadca
                             <p className="truncate font-body text-sm font-semibold text-gray-900">{who}</p>
                             <p className="font-body text-xs text-gray-500">
                               {p.name && p.phone ? `${p.phone} · ` : ""}
-                              {new Date(p.paid_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
+                              {formatDate(new Date(p.paid_at), { short: true })}
                             </p>
                           </div>
                           {p.paid_inr !== undefined && <span className="shrink-0 font-display text-sm font-bold tabular-nums text-gray-900">{rupees(p.paid_inr)}</span>}

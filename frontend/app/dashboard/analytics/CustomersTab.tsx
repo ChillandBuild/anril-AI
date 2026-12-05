@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDate } from "@/lib/utils";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -63,7 +64,7 @@ function GoneQuiet({ count, query, tools }: { count: number; query: string; tool
     try {
       const people = await getPeople("gone_quiet", query);
       if (people.length === 0) { toast.error("Nobody to send an offer to right now."); return; }
-      const name = `Gone quiet · ${new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short" })}`;
+      const name = `Gone quiet · ${formatDate(new Date(), { short: true })}`;
       const group = await savePickedPeopleAsGroup(people.map((p) => p.lead_id), new Date(), name);
       toast.success(`Saved ${people.length >= 500 ? "the first 500" : people.length} people as ${group.name}`);
       router.push(campaignHrefForGroup(group.id));
