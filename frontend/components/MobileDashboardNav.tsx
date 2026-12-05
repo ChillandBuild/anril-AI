@@ -66,14 +66,14 @@ export function MobileDashboardNav() {
 
   const tabs: NavTab[] = isSubscribed
     ? [
-        { href: getHomeHref(role), icon: Home, label: "Home" },
+        { href: getHomeHref(role), icon: Home, label: "Today" },
         ...(chatsOn ? [{ href: "/dashboard/conversations", icon: MessageSquare, label: "Chats", badge: handovers }] : []),
         ...(callsOn ? [{ href: "/dashboard/telecalling", icon: Phone, label: "Calls" }] : []),
         ...(customersOn ? [{ href: "/dashboard/leads", icon: Users, label: "Customers" }] : []),
         { href: MORE_HREF, icon: LayoutGrid, label: "More" },
       ]
     : [
-        { href: getHomeHref(role), icon: Home, label: "Home" },
+        { href: getHomeHref(role), icon: Home, label: "Today" },
         { href: "/dashboard/subscription", icon: CreditCard, label: "Subscription" },
       ];
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { api, BroadcastHistoryItem, WabaTemplate } from "@/lib/api";
 import { Select } from "@/components/ui/Select";
 import LeadReplyFollowUps from "@/app/dashboard/leads/LeadReplyFollowUps";
@@ -10,9 +11,11 @@ import ReengagementBuilder from "@/app/dashboard/leads/ReengagementBuilder";
 // Radix Select cannot hold an empty item value, so "any campaign" travels as this word.
 const ANY_CAMPAIGN = "any";
 
-/** The same follow-up steps as Leads > Follow-ups (same data, same builder), for the Engage page.
- *  Viewing needs leads.view (the page's caller checks it); editing needs leads.manage. */
+/** Follow-up steps, on Auto-Messages › Follow-ups (they were the Customers › Follow-ups tab until v9.2).
+ *  Viewing needs leads.view (the page's caller checks it); editing needs leads.manage.
+ *  ?group= and ?stops= (from a group's "Start a follow-up") open a new Lead Reply follow-up for that group. */
 export default function FollowUpStepsSection({ canManage }: { canManage: boolean }) {
+  const searchParams = useSearchParams();
   const [trigger, setTrigger] = useState<"inbound" | "broadcast" | "campaign_reply">("inbound");
   const [templates, setTemplates] = useState<WabaTemplate[]>([]);
   const [broadcasts, setBroadcasts] = useState<BroadcastHistoryItem[]>([]);
@@ -65,7 +68,12 @@ export default function FollowUpStepsSection({ canManage }: { canManage: boolean
       )}
 
       {trigger === "inbound" ? (
-        <LeadReplyFollowUps templates={templates} canManage={canManage} />
+        <LeadReplyFollowUps
+          templates={templates}
+          canManage={canManage}
+          initialGroupId={searchParams.get("group") || undefined}
+          initialStops={searchParams.get("stops")}
+        />
       ) : trigger === "broadcast" ? (
         <CampaignFollowUps templates={templates} canManage={canManage} />
       ) : (

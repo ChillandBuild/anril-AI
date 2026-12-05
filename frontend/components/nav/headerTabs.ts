@@ -82,15 +82,14 @@ export const HEADER_TABS: Record<string, HeaderTabSet> = {
       { value: "audit", label: "Activity log", icon: ScrollText },
     ],
   },
-  // Customers. Old links say tab=leads (All people) or tab=reengagement (Follow-ups).
+  // Customers. Old links say tab=leads (All people). Follow-ups moved to Auto-Messages (v9.2, 5 Dec 2026).
   "/dashboard/leads": {
-    aliases: { reengagement: "follow-ups", leads: "people" },
+    aliases: { leads: "people" },
     tabs: [
       { value: "people", label: "All people" },
       { value: "groups", label: "Groups" },
       { value: "said-stop", label: "Said stop" },
       { value: "feedback", label: "Feedback" },
-      { value: "follow-ups", label: "Follow-ups" },
     ],
   },
 };

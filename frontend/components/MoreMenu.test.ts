@@ -33,7 +33,7 @@ describe("More drawer layout", () => {
       [null, ["Reach"]],
       ["Anril OTP", ["Send & check", "History", "Setup"]],
       ["Anril SMS", ["Dashboard", "DLT Setup", "Send SMS", "Address Book", "Delivery Reports", "Transactions", "Dev API"]],
-      ["Commerce", ["Orders & payments", "Catalogue", "Purchases", "Expenses"]],
+      ["Commerce", ["Orders & payments", "Catalogue & stock", "Purchases & suppliers", "Expenses"]],
       ["Call IQ", ["Leads to call", "Call reviews", "Team", "Live", "Evaluation", "Results"]],
       [null, ["Reports"]],
       [null, []],
@@ -119,7 +119,7 @@ describe("combined rows keep every page's gate", () => {
   });
 
   it("Catalogue still shows for a services-only user", () => {
-    expect(member(["services.view"]).some((r) => r.label === "Catalogue")).toBe(true);
+    expect(member(["services.view"]).some((r) => r.label === "Catalogue & stock")).toBe(true);
   });
 });
 
@@ -202,7 +202,7 @@ describe("Settings box in the drawer", () => {
   it("has the 4 groups then Plans & subscription for an owner", () => {
     expect(box("owner", [])).toEqual({
       groups: [
-        ["My business", ["Your account", "Business details", "Open hours", "Businesses on this number", "Payments & advance", "Target & profit", "Text size"]],
+        ["My business", ["Your account", "Business details & bills", "Open hours", "Businesses on this number", "Payments & advance", "Target & profit", "Text size"]],
         ["Connections", ["Channels", "Calling", "Calling rules", "Limits & Meta charges"]],
         ["Team & roles", ["Team & roles"]],
         ["Alerts & automations", ["Alerts", "Push & lead claims", "Automations"]],

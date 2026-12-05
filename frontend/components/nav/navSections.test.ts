@@ -78,7 +78,7 @@ const OLD_TABS: Array<{ label: string; href: string }> = [
   { label: "Settings", href: "/dashboard/otp/settings" },
   { label: "API & docs", href: "/dashboard/otp/api" },
   { label: "Orders & payments", href: "/dashboard/deals" },
-  { label: "Catalogue", href: "/dashboard/catalog" },
+  { label: "Catalogue & stock", href: "/dashboard/catalog" },
   { label: "Team Performance", href: "/dashboard/team" },
   // Call IQ: the old Telecalling group and the tabs of its Upload and Team pages.
   { label: "Telecalling Upload", href: "/dashboard/telecalling/upload" },

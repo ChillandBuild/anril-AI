@@ -101,7 +101,7 @@ export function ProfileClient({
       { href: "/dashboard/telecalling", icon: Phone, label: "Telecalling", desc: "Dialer & lead queue", color: "from-amber-500 to-orange-500" },
       { href: "/dashboard/team", icon: Users, label: "Team", desc: "Manage telecallers", color: "from-blue-500 to-cyan-500" },
       { href: "/dashboard/settings", icon: Settings, label: "Settings", desc: "Config & channels", color: "from-[#475569] to-[#475569]" },
-      { href: "/dashboard/analytics", icon: TrendingUp, label: "Analytics", desc: "Performance reports", color: "from-rose-500 to-pink-500" },
+      { href: "/dashboard/analytics", icon: TrendingUp, label: "Reports", desc: "Performance reports", color: "from-rose-500 to-pink-500" },
     ];
 
     return (

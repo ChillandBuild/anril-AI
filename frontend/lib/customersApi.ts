@@ -229,9 +229,9 @@ export function campaignHrefForGroup(groupId: string): string {
   return `/dashboard/outbound-leads?group=${encodeURIComponent(groupId)}`;
 }
 
-/** Follow-ups tab with a group already picked in the builder. */
+/** Auto-Messages › Follow-ups, with a group already picked in the builder. */
 export function followUpHrefForGroup(groupId: string): string {
-  return `/dashboard/leads?tab=follow-ups&group=${encodeURIComponent(groupId)}`;
+  return `/dashboard/settings/follow-ups?group=${encodeURIComponent(groupId)}`;
 }
 
 /* ------------------------------------------------------------------ *

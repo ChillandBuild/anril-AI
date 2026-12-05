@@ -60,7 +60,7 @@ const settingsPage = (
 export const SETTINGS_ITEMS: SettingsNavItem[] = [
   // Every signed-in person manages their own password and passkeys, so this row has no permission gate.
   { href: "/dashboard/settings/your-account", icon: UserCircle, label: "Your account", group: "My business", permissionAny: [], openToAll: true, needsSubscription: true },
-  settingsPage("/dashboard/settings/account", Building2, "Business details", "My business"),
+  settingsPage("/dashboard/settings/account", Building2, "Business details & bills", "My business"),
   settingsPage("/dashboard/settings/business-hours", Clock, "Open hours", "My business"),
   settingsPage("/dashboard/settings/businesses", Store, "Businesses on this number", "My business"),
   settingsPage("/dashboard/settings/payments", Wallet, "Payments & advance", "My business"),

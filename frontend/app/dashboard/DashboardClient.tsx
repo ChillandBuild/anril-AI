@@ -131,7 +131,7 @@ export function DashboardClient({ fallbackOverview }: { fallbackOverview: Analyt
     const status = (overviewError as { status?: number }).status;
     const message =
       status === 403
-        ? "This role can open the dashboard, but the analytics overview is not allowed yet. Ask an admin to add Dashboard access or Analytics access."
+        ? "This role can open the dashboard, but the analytics overview is not allowed yet. Ask an admin to add Dashboard access or Reports access."
         : overviewError instanceof Error
           ? overviewError.message
           : "Dashboard analytics could not be loaded.";

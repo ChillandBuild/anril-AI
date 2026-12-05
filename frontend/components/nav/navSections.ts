@@ -350,7 +350,7 @@ const CATALOGUE: NavLeaf = {
   kind: "link",
   key: "catalogue",
   href: "/dashboard/catalog",
-  label: "Catalogue",
+  label: "Catalogue & stock",
   icon: ShoppingBag,
   visible: (a) =>
     a.isSubscribed && a.messagingOn &&
@@ -363,7 +363,7 @@ const PURCHASES: NavLeaf = {
   kind: "link",
   key: "purchases",
   href: "/dashboard/purchases",
-  label: "Purchases",
+  label: "Purchases & suppliers",
   icon: Truck,
   visible: (a) => a.isSubscribed && a.canAny(["purchases.view", "purchases.manage"]),
   isActive: (p) => p.startsWith("/dashboard/purchases"),

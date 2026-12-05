@@ -58,7 +58,7 @@ const inboundFeatures = [
 const outboundFeatures = [
   "WhatsApp Business Cloud API",
   "Bulk Outbound Broadcast Campaigns",
-  "Broadcast History & Analytics",
+  "Broadcast History & Reports",
   "Audience Segmentation",
   "Interactive WhatsApp Templates",
   "Automated Sequence Rules",
@@ -503,7 +503,7 @@ export function CartBuilder({
         <div>
           <SectionHeading>Messaging</SectionHeading>
           <p className="mb-3 -mt-2 text-xs text-ink-muted">
-            Chats, Segments, Numbers Pool, Knowledge Base &amp; Analytics come free with either channel below.
+            Chats, Segments, Numbers Pool, Knowledge Base &amp; Reports come free with either channel below.
           </p>
           <div className="grid gap-3 sm:grid-cols-2">
             {inbound && itemInAddonMode(inbound) && (

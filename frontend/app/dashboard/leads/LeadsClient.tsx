@@ -1,7 +1,7 @@
 "use client";
 import { toast } from "sonner";
 import { useEffect, useRef, useState } from "react";
-import { api, Lead, Caller, CustomerGroup, GroupRule, BroadcastHistoryItem, WabaTemplate, getAuthHeaders, API_URL } from "@/lib/api";
+import { api, Lead, Caller, CustomerGroup, GroupRule, BroadcastHistoryItem } from "@/lib/api";
 import { ArrowUp, Check, ChevronDown, Phone, Download, Pencil, X, RefreshCw, MessageSquare, UserPlus, ArrowLeftRight, Search, Info, FolderPlus, BellOff, Bookmark, Tag, PhoneForwarded, Megaphone, Users, Upload, QrCode, SlidersHorizontal, User } from "lucide-react";
 import Link from "next/link";
 import { cn, formatDate } from "@/lib/utils";
@@ -9,8 +9,6 @@ import { Pagination } from "@/components/ui/Pagination";
 import { timeAgo, formatPhone } from "@/lib/utils";
 import { useAuthRole } from "../contexts/AuthRoleContext";
 import { AssignButton } from "./AssignButton";
-import LeadReplyFollowUps from "./LeadReplyFollowUps";
-import CampaignFollowUps from "./CampaignFollowUps";
 import {
   CAME_FROM_OPTIONS,
   ADD_CALLER_HREF,
@@ -392,15 +390,24 @@ export function LeadsClient() {
   const [campaignBusy, setCampaignBusy] = useState(false);
 
   // Re-engagement states
-  const [wabaTemplates, setWabaTemplates] = useState<WabaTemplate[]>([]);
   const router = useRouter();
   const searchParams = useSearchParams();
   const rawTab = searchParams.get("tab");
   const headerView: HeaderView =
     rawTab === "groups" || rawTab === "said-stop" || rawTab === "feedback" ? rawTab : "people";
-  // Follow-ups is a header tab (old links say tab=reengagement).
-  const pageView: "leads" | "reengagement" = rawTab === "follow-ups" || rawTab === "reengagement" ? "reengagement" : "leads";
-  const listEnabled = headerView === "people" && pageView === "leads";
+  // Follow-ups moved to Auto-Messages › Follow-ups (v9.2); old links (tab=follow-ups / reengagement) land there.
+  const oldFollowUpsLink = rawTab === "follow-ups" || rawTab === "reengagement";
+  const listEnabled = headerView === "people" && !oldFollowUpsLink;
+  useEffect(() => {
+    if (!oldFollowUpsLink) return;
+    const keep = new URLSearchParams();
+    for (const k of ["group", "stops"]) {
+      const v = searchParams.get(k);
+      if (v) keep.set(k, v);
+    }
+    const query = keep.toString();
+    router.replace(`/dashboard/settings/follow-ups${query ? `?${query}` : ""}`);
+  }, [oldFollowUpsLink, searchParams, router]);
   const dateFrom = searchParams.get("date_from") ?? undefined;
   const dateTo = searchParams.get("date_to") ?? undefined;
   const groupId = searchParams.get("group_id") || undefined;
@@ -430,7 +437,6 @@ export function LeadsClient() {
       ? "BUYERS"
       : "ALL";
   const segmentFilter = status === "ALL" || status === "BUYERS" ? undefined : status;
-  const [reengageTrigger, setReengageTrigger] = useState<"broadcast" | "inbound">("inbound");
 
   // Read tips dismiss state from localStorage
   useEffect(() => {
@@ -553,15 +559,6 @@ export function LeadsClient() {
     api.customerGroups.list().then(setGroups).catch(() => {});
     tagsApi.list().then(setTagCounts).catch(() => {});
 
-    // Fetch WABA templates
-    getAuthHeaders().then(auth => {
-      fetch(`${API_URL}/api/v1/templates`, { headers: auth })
-        .then(r => r.json())
-        .then((res: { data: WabaTemplate[] }) => {
-          setWabaTemplates((res.data || []).filter((t: WabaTemplate) => t.status === "APPROVED"));
-        })
-        .catch(() => {});
-    });
   }, []);
 
   // Close the add-to-group popover on an outside click.
@@ -954,37 +951,7 @@ export function LeadsClient() {
 
       {headerView === "feedback" && <FeedbackPanel />}
 
-      {headerView === "people" && pageView === "reengagement" && (
-        <div className="space-y-6">
-          <div className="flex gap-2">
-            <button
-              onClick={() => setReengageTrigger("inbound")}
-              className={`rounded-xl px-4 py-2 text-sm ${reengageTrigger === "inbound" ? "bg-on-surface text-surface" : "bg-on-surface/10 text-on-surface"}`}
-            >
-              Lead Reply Follow-up
-            </button>
-            <button
-              onClick={() => setReengageTrigger("broadcast")}
-              className={`rounded-xl px-4 py-2 text-sm ${reengageTrigger === "broadcast" ? "bg-on-surface text-surface" : "bg-on-surface/10 text-on-surface"}`}
-            >
-              Campaign Follow-up
-            </button>
-          </div>
-
-          {reengageTrigger === "inbound" ? (
-            <LeadReplyFollowUps
-              templates={wabaTemplates}
-              canManage={canManageLeads}
-              initialGroupId={searchParams.get("group") || undefined}
-              initialStops={searchParams.get("stops")}
-            />
-          ) : (
-            <CampaignFollowUps templates={wabaTemplates} canManage={canManageLeads} />
-          )}
-        </div>
-      )}
-
-      {headerView === "people" && pageView === "leads" && (
+      {headerView === "people" && !oldFollowUpsLink && (
         <div className="space-y-4">
           {/* Customer summary cards: they follow the same filters as the table below. */}
           <div className="grid grid-cols-2 gap-2 max-sm:flex max-sm:overflow-x-auto max-sm:[scrollbar-width:none] max-sm:[&::-webkit-scrollbar]:hidden sm:gap-3 lg:grid-cols-5">

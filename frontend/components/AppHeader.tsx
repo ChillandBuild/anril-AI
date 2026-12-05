@@ -43,7 +43,7 @@ const SETTINGS_ROUTE_DESCRIPTIONS: Record<string, string> = {
 };
 
 const SETTINGS_ROUTE_LABELS: Record<string, string> = {
-  account: "Business details",
+  account: "Business details & bills",
   "business-hours": "Open hours",
   businesses: "Businesses on this number",
   "connect-channels": "Channels",
@@ -61,7 +61,7 @@ const SETTINGS_ROUTE_LABELS: Record<string, string> = {
   "quick-replies": "Quick replies",
   "intake-config": "Intake form",
   telecalling: "Calling",
-  business: "Business details",
+  business: "Business details & bills",
   general: "General",
   claude: "Anril AI for Claude",
   payments: "Payments & advance",
@@ -184,7 +184,7 @@ function getBaseRouteMetadata(pathname: string, searchParams: URLSearchParams) {
 
   if (pathname === "/dashboard") {
     return {
-      title: "Home",
+      title: "Home · Today",
       description: "Today at a glance.",
     };
   }
@@ -258,20 +258,20 @@ function getBaseRouteMetadata(pathname: string, searchParams: URLSearchParams) {
   // Products | Services is a route-based header switch (CatalogueHeaderSwitch),
   // so each route names its own tab.
   if (pathname === "/dashboard/purchases") {
-    return { title: "Purchases", description: "What you ask suppliers for, what came, and what you owe them." };
+    return { title: "Purchases & suppliers", description: "What you ask suppliers for, what came, and what you owe them." };
   }
   if (pathname === "/dashboard/purchases/orders/new") {
-    return { title: "Purchases / New purchase order", description: "Pick what to order. Suggested amounts come from what sold." };
+    return { title: "Purchases & suppliers / New purchase order", description: "Pick what to order. Suggested amounts come from what sold." };
   }
   if (pathname.startsWith("/dashboard/purchases/orders/")) {
-    return { title: "Purchases / Purchase order", description: "Send it to the supplier, then tick what came." };
+    return { title: "Purchases & suppliers / Purchase order", description: "Send it to the supplier, then tick what came." };
   }
   if (pathname === "/dashboard/purchases/stock-in") {
-    return { title: "Purchases / Stock in", description: "Add what you bought. Stock and cost price update by themselves." };
+    return { title: "Purchases & suppliers / Stock in", description: "Add what you bought. Stock and cost price update by themselves." };
   }
   if (pathname === "/dashboard/catalog") {
     return {
-      title: "Catalogue / Products",
+      title: "Catalogue & stock / Products",
       description: "Your products, prices and stock — what Anril can recommend and sell.",
     };
   }
@@ -279,26 +279,26 @@ function getBaseRouteMetadata(pathname: string, searchParams: URLSearchParams) {
     return { title: "Expenses", description: "What you spend, so profit is real." };
   }
   if (pathname === "/dashboard/catalog/labels") {
-    return { title: "Catalogue / Barcode labels", description: "Print price tags, then scan to bill and scan to stock in." };
+    return { title: "Catalogue & stock / Barcode labels", description: "Print price tags, then scan to bill and scan to stock in." };
   }
   if (pathname === "/dashboard/catalog/price-list") {
-    return { title: "Catalogue / Upload price list", description: "Add or update many items at once. Nothing changes until you save." };
+    return { title: "Catalogue & stock / Upload price list", description: "Add or update many items at once. Nothing changes until you save." };
   }
   if (pathname === "/dashboard/catalog/items/new") {
-    return { title: "Catalogue / New item", description: "Name, price, sizes and colours, and the stock you have now." };
+    return { title: "Catalogue & stock / New item", description: "Name, price, sizes and colours, and the stock you have now." };
   }
   if (pathname.startsWith("/dashboard/catalog/items/")) {
-    return { title: "Catalogue / Item", description: "One item, its sizes and colours, and the stock of each." };
+    return { title: "Catalogue & stock / Item", description: "One item, its sizes and colours, and the stock of each." };
   }
   if (pathname === "/dashboard/services") {
     return {
-      title: "Catalogue / Services",
+      title: "Catalogue & stock / Services",
       description: "What you sell in chat: packages, prices, and the details Anril collects before sending the payment link.",
     };
   }
   if (pathname === "/dashboard/forms" || pathname?.startsWith("/dashboard/forms/")) {
     return {
-      title: "Catalogue / Forms",
+      title: "Catalogue & stock / Forms",
       description: pathname === "/dashboard/forms"
         ? "WhatsApp Forms that open inside the chat: your Services form and your own forms, in English, Tamil or Tanglish."
         : "Build the form, check it on the phone preview, then publish it to WhatsApp.",
@@ -468,19 +468,19 @@ function getBaseRouteMetadata(pathname: string, searchParams: URLSearchParams) {
     return { title: "Settings / Choose your plan", description: "Pick the features you need. Your account unlocks once an admin approves your request." };
   }
   if (pathname === "/dashboard/catalog/courses") {
-    return { title: "Catalogue / Courses", description: "Your courses and their batches. Parents see the next batch with seats left." };
+    return { title: "Catalogue & stock / Courses", description: "Your courses and their batches. Parents see the next batch with seats left." };
   }
   if (pathname.startsWith("/dashboard/catalog/courses/receipt/")) {
-    return { title: "Catalogue / Fee receipt", description: "The receipt for a fee payment." };
+    return { title: "Catalogue & stock / Fee receipt", description: "The receipt for a fee payment." };
   }
   if (pathname === "/dashboard/catalog/properties") {
-    return { title: "Catalogue / Properties", description: "The flats, villas and plots you sell, and what Anril AI tells customers about them." };
+    return { title: "Catalogue & stock / Properties", description: "The flats, villas and plots you sell, and what Anril AI tells customers about them." };
   }
   if (pathname === "/dashboard/catalog/properties/new") {
-    return { title: "Catalogue / New property", description: "Add a flat, villa or plot. Photos and a brochure come next." };
+    return { title: "Catalogue & stock / New property", description: "Add a flat, villa or plot. Photos and a brochure come next." };
   }
   if (pathname.startsWith("/dashboard/catalog/properties/")) {
-    return { title: "Catalogue / Property", description: "One property, its photos and brochure." };
+    return { title: "Catalogue & stock / Property", description: "One property, its photos and brochure." };
   }
 
   // fallback/prefix matches

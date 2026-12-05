@@ -85,7 +85,7 @@ function formatTime12h(timeStr: string): string {
 export default function FollowUpsSettingsPage() {
   const { settingFor, drafts, setDrafts, saveStates, canManageSettings, handleSave } =
     useSettingsForm();
-  // Follow-up steps are the same data as Leads > Follow-ups, so they use the Leads rights.
+  // Follow-up steps were a Customers tab until v9.2 (5 Dec 2026), so they keep the Leads rights.
   const { role, permissions } = useAuthRole();
   const canManageLeads = role === "owner" || permissions.includes("leads.manage");
   const canViewLeads = canManageLeads || permissions.includes("leads.view");
@@ -568,7 +568,7 @@ export default function FollowUpsSettingsPage() {
           icon={CalendarDays}
           accent="emerald"
           title="Follow-up steps (hours or days)"
-          description="Follow up with people after a few hours or a few days. After 24 hours WhatsApp only allows an approved template. These are the same steps as Leads › Follow-ups."
+          description="Follow up with people after a few hours or a few days. After 24 hours WhatsApp only allows an approved template."
         >
           <FollowUpStepsSection canManage={canManageLeads} />
         </SettingsSection>

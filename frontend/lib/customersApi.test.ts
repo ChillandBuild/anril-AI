@@ -102,7 +102,7 @@ describe("send to calling", () => {
 describe("links to other screens", () => {
   it("opens Reach and the follow-up builder with the group picked", () => {
     expect(campaignHrefForGroup("g 1")).toBe("/dashboard/outbound-leads?group=g%201");
-    expect(followUpHrefForGroup("abc")).toBe("/dashboard/leads?tab=follow-ups&group=abc");
+    expect(followUpHrefForGroup("abc")).toBe("/dashboard/settings/follow-ups?group=abc");
   });
 });
 

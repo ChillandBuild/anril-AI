@@ -85,7 +85,7 @@ const ACCESS_MODULES: AccessModule[] = [
   // One key covers all of Anril Agents (characters, keys, memories), so it sits in the Read column with no separate write.
   { id: "companions", title: "Anril Agents", description: "Create AI characters, manage their secret keys and see what they learned. Turning this on gives full access.", group: "AI", readKeys: ["companions.manage"], writeKeys: [] },
   { id: "services", title: "Services", description: "Review or edit service packages and pricing.", group: "AI", readKeys: ["services.view"], writeKeys: ["services.manage"] },
-  { id: "analytics", title: "Analytics", description: "View campaign, funnel, and performance reports.", group: "Reports", readKeys: ["analytics.view"], writeKeys: [] },
+  { id: "analytics", title: "Reports", description: "View campaign, funnel, and performance reports.", group: "Reports", readKeys: ["analytics.view"], writeKeys: [] },
   { id: "subscription", title: "Subscription", description: "Review and update subscription controls.", group: "Admin", readKeys: ["subscription.view"], writeKeys: ["subscription.manage"] },
   { id: "team", title: "Team", description: "View performance and manage caller operations.", group: "Team", readKeys: ["team.view"], writeKeys: ["team.manage"] },
   { id: "roles", title: "Roles", description: "Review roles or manage user access.", group: "Admin", readKeys: ["roles.view"], writeKeys: ["roles.manage"] },

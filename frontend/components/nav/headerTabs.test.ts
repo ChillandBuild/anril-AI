@@ -4,7 +4,7 @@ import { HEADER_TABS, activeHeaderTab, phoneHeaderTabs } from "./headerTabs";
 describe("phoneHeaderTabs", () => {
   it("gives phones the Customers tabs", () => {
     const set = phoneHeaderTabs("/dashboard/leads");
-    expect(set?.tabs).toHaveLength(5);
+    expect(set?.tabs).toHaveLength(4);
     expect(set?.tabs[0].value).toBe("people");
   });
 
@@ -28,7 +28,7 @@ describe("phoneHeaderTabs", () => {
 
 describe("activeHeaderTab", () => {
   it("follows old ?tab= names", () => {
-    expect(activeHeaderTab(HEADER_TABS["/dashboard/leads"], "reengagement").value).toBe("follow-ups");
+    expect(activeHeaderTab(HEADER_TABS["/dashboard/leads"], "leads").value).toBe("people");
   });
 
   it("falls back to the first tab", () => {

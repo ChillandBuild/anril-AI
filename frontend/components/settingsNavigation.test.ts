@@ -39,8 +39,8 @@ describe("getVisibleSettingsItems", () => {
     const noEntitlements = getVisibleSettingsItems([]).map((item) => item.label);
     const simOnly = getVisibleSettingsItems(["telecalling_sim"]).map((item) => item.label);
 
-    expect(noEntitlements).toContain("Business details");
-    expect(simOnly).toContain("Business details");
+    expect(noEntitlements).toContain("Business details & bills");
+    expect(simOnly).toContain("Business details & bills");
   });
 });
 
@@ -96,7 +96,7 @@ describe("the Settings list", () => {
     expect(SETTINGS_GROUP_ORDER).toEqual(["My business", "Connections", "Team & roles", "Alerts & automations"]);
     expect(SETTINGS_ITEMS.map((item) => [item.group, item.label, item.href])).toEqual([
       ["My business", "Your account", "/dashboard/settings/your-account"],
-      ["My business", "Business details", "/dashboard/settings/account"],
+      ["My business", "Business details & bills", "/dashboard/settings/account"],
       ["My business", "Open hours", "/dashboard/settings/business-hours"],
       ["My business", "Businesses on this number", "/dashboard/settings/businesses"],
       ["My business", "Payments & advance", "/dashboard/settings/payments"],
@@ -118,7 +118,7 @@ describe("the Settings list", () => {
   it("groups the items for rendering, with Plans & subscription left loose", () => {
     const { groups, loose } = groupSettingsItems(getVisibleSettingsItems([], false));
     expect(groups.map((g) => [g.group, g.items.map((i) => i.label)])).toEqual([
-      ["My business", ["Your account", "Business details", "Open hours", "Businesses on this number", "Payments & advance", "Target & profit", "Text size"]],
+      ["My business", ["Your account", "Business details & bills", "Open hours", "Businesses on this number", "Payments & advance", "Target & profit", "Text size"]],
       ["Connections", ["Channels", "Calling", "Calling rules", "Limits & Meta charges"]],
       ["Team & roles", ["Team & roles"]],
       ["Alerts & automations", ["Alerts", "Push & lead claims", "Automations"]],
@@ -141,7 +141,7 @@ describe("per-item gates (desktop)", () => {
 
   it("an active owner sees everything (with Claude switched on)", () => {
     expect(labels(access("owner", []))).toEqual([
-      "Your account", "Business details", "Open hours", "Businesses on this number", "Payments & advance", "Target & profit", "Text size",
+      "Your account", "Business details & bills", "Open hours", "Businesses on this number", "Payments & advance", "Target & profit", "Text size",
       "Channels", "Calling", "Calling rules", "Limits & Meta charges", "Anril AI for Claude", "Team & roles", "Alerts", "Push & lead claims", "Automations", "Plans & subscription",
     ]);
   });
@@ -153,7 +153,7 @@ describe("per-item gates (desktop)", () => {
 
   it("a settings-only member sees the settings pages but not Team & roles or Plans", () => {
     expect(labels(access("caller", ["settings.view"]))).toEqual([
-      "Your account", "Business details", "Open hours", "Businesses on this number", "Payments & advance", "Target & profit", "Text size",
+      "Your account", "Business details & bills", "Open hours", "Businesses on this number", "Payments & advance", "Target & profit", "Text size",
       "Channels", "Calling", "Calling rules", "Limits & Meta charges", "Anril AI for Claude", "Alerts", "Push & lead claims", "Automations",
     ]);
   });
@@ -203,14 +203,14 @@ describe("per-item gates (phone drawer: permissions only, no subscription check,
 
   it("owner sees every row", () => {
     expect(labels("owner", [])).toEqual([
-      "Your account", "Business details", "Open hours", "Businesses on this number", "Payments & advance", "Target & profit", "Text size",
+      "Your account", "Business details & bills", "Open hours", "Businesses on this number", "Payments & advance", "Target & profit", "Text size",
       "Channels", "Calling", "Calling rules", "Limits & Meta charges", "Team & roles", "Alerts", "Push & lead claims", "Automations", "Plans & subscription",
     ]);
   });
 
   it("each row keeps its own permission", () => {
     expect(labels("agent", ["settings.manage"])).toEqual([
-      "Your account", "Business details", "Open hours", "Businesses on this number", "Payments & advance", "Target & profit", "Text size", "Channels", "Calling", "Calling rules", "Limits & Meta charges", "Alerts", "Push & lead claims", "Automations",
+      "Your account", "Business details & bills", "Open hours", "Businesses on this number", "Payments & advance", "Target & profit", "Text size", "Channels", "Calling", "Calling rules", "Limits & Meta charges", "Alerts", "Push & lead claims", "Automations",
     ]);
     expect(labels("agent", ["roles.view"])).toEqual(["Your account", "Text size", "Team & roles"]);
     expect(labels("agent", ["subscription.manage"])).toEqual(["Your account", "Text size", "Plans & subscription"]);
