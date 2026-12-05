@@ -71,7 +71,7 @@ GRID_ROWS = [
     {"key": "refund", "label": "Refund / cancel", "perms": ["deals.refund"]},
     {"key": "price", "label": "Change price", "perms": ["catalog.manage"]},
     {"key": "download", "label": "Download customers", "perms": ["leads.download"]},
-    {"key": "ai", "label": "Change Anril AI", "perms": ["companions.manage"]},
+    {"key": "ai", "label": "Change AI agent", "perms": ["companions.manage"]},
 ]
 
 # "Works in": the areas a person's role touches, in the order shown. Any one key is enough.

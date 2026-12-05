@@ -107,10 +107,8 @@ export function formatConvoTime(dateStr: string): string {
   if (isYesterday) {
     return "Yesterday";
   }
-  if (nowIST.getFullYear() === dateIST.getFullYear()) {
-    return dateIST.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-  }
-  return dateIST.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  // Same "24 Sep" / "24 Sep 2025" as everywhere else (en-GB writes "Sept" on some browsers).
+  return formatDate(date, { short: true });
 }
 
 export function isActive(pathname: string, href: string): boolean {

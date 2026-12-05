@@ -842,7 +842,7 @@
   "status": 200
  },
  "reports team.csv": {
-  "body": "In short,The AI agent handled 4 of 4 new chats alone.\r\n\r\nNumber,These days,Days before\r\nChats,4,1\r\nHandled by ai alone,4,1\r\nPassed to person,0,0\r\nAi reply p50 (seconds),,\r\nStaff reply p50 (seconds),,\r\nOrders,2,1\r\nAverage stars,,\r\nStars given,0,0\r\nCalls,0,0\r\nConnected calls,0,0\r\n\r\nSales by person\r\nName,Count,Sales (rupees)\r\nAI agent,1,1000.0\r\nNot recorded,1,500.0\r\n",
+  "body": "In short,Anril AI handled 4 of 4 new chats alone.\r\n\r\nNumber,These days,Days before\r\nChats,4,1\r\nHandled by ai alone,4,1\r\nPassed to person,0,0\r\nAi reply p50 (seconds),,\r\nStaff reply p50 (seconds),,\r\nOrders,2,1\r\nAverage stars,,\r\nStars given,0,0\r\nCalls,0,0\r\nConnected calls,0,0\r\n\r\nSales by person\r\nName,Count,Sales (rupees)\r\nAnril AI,1,1000.0\r\nNot recorded,1,500.0\r\n",
   "status": 200
  },
  "stock counts": {

@@ -167,8 +167,7 @@ export function ConversationList(props: Props) {
       )}>
         <div className="flex w-full items-center justify-between">
           <h2 className="font-display text-[19px] font-bold text-[#0A1528]">
-            <span className="md:hidden">Chats</span>
-            <span className="hidden md:inline">Conversations</span>
+            Chats
           </h2>
           <div className="flex items-center gap-1">
             {/* Chats has no top bar, so search and alerts live here (the top bar has them on every other page). */}
@@ -424,7 +423,7 @@ export function ConversationList(props: Props) {
               : "";
             const line2 = aiHandling
               ? customerWaiting ? "🤖 Anril AI is replying" : `🤖 ${preview}`
-              : `${isBot ? "AI: " : ""}${preview}`;
+              : `${isBot ? "Anril AI: " : ""}${preview}`;
             return (
               <Fragment key={lead.id}>
                 {/* Phone row: 46px avatar, name + time, one preview line, chips. Hidden from md up. */}
