@@ -8,6 +8,7 @@ export function JsonLd({ data }: { data: object }) {
 }
 
 export const ORG_ID = `${SITE_URL}/#org`;
+export const SOFTWARE_ID = `${SITE_URL}/#software`;
 
 export const ORGANIZATION = {
   "@context": "https://schema.org",
@@ -66,6 +67,7 @@ export const ORGANIZATION = {
 export const SOFTWARE = {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
+  "@id": SOFTWARE_ID,
   name: "Anril AI",
   applicationCategory: "BusinessApplication",
   operatingSystem: "Web browser",
@@ -103,7 +105,8 @@ export function productSchema(page: { label: string; description: string; path: 
     url: `${SITE_URL}${page.path}`,
     description: page.description,
     publisher: { "@id": ORG_ID },
-    isPartOf: { "@type": "SoftwareApplication", name: "Anril AI", url: `${SITE_URL}/` },
+    // A bare @id reference: a typed stub here was read by Google as a second, invalid SoftwareApplication.
+    isPartOf: { "@id": SOFTWARE_ID },
     offers: SOFTWARE.offers,
   };
 }
