@@ -45,7 +45,7 @@ const ALL_POSTS: readonly Post[] = [
         "Want a well-known tool with a team inbox and bot builder: Wati.",
         "Selling products and want a WhatsApp catalogue: Interakt.",
         "Want a free plan to try WhatsApp Business API: AiSensy. Bulk broadcasts need a paid plan.",
-        "Want AI replies in Tamil or Tanglish, lead scoring, payments and call tracking in one place, from ₹999/month: Anril.",
+        "Want AI replies in Tamil or Tanglish, lead scoring, payments and call tracking in one place: Anril (plans from ₹999/month).",
       ] },
       { type: "h2", text: "Comparison table" },
       { type: "table", head: ["", "Wati", "Interakt", "AiSensy", "Anril"], rows: [
@@ -79,9 +79,12 @@ const ALL_POSTS: readonly Post[] = [
         "Do you have telecallers whose calls you want to track?",
       ] },
       { type: "a", href: "/blog/how-to-choose-a-whatsapp-business-tool", label: "See our 7 questions to ask" },
+      { type: "a", href: "/wati-alternative", label: "Anril as a Wati alternative" },
+      { type: "a", href: "/interakt-alternative", label: "Anril as an Interakt alternative" },
+      { type: "a", href: "/aisensy-alternative", label: "Anril as an AiSensy alternative" },
     ],
     faqs: [
-      { q: "Which is the cheapest WhatsApp tool in India?", a: "AiSensy has a free plan, but bulk broadcasts need a paid plan (Basic from ₹1,500/month). Among paid plans with AI replies included, Anril starts from ₹999/month. Meta's message charges may apply separately on all tools." },
+      { q: "Which is the cheapest WhatsApp tool in India?", a: "AiSensy has a free plan, but bulk broadcasts need a paid plan (Basic from ₹1,500/month). Anril plans start from ₹999/month, with AI replies in the Engage plan. Meta's message charges may apply separately on all tools." },
       { q: "Which WhatsApp tool replies in Tamil?", a: "Anril replies in the customer's own language, including Tamil and Tanglish." },
       { q: "Is Anril an alternative to Wati?", a: "Yes. Anril covers bulk campaigns and AI replies like Wati, and also adds lead scoring, payments and telecaller call tracking in the same system." },
     ],

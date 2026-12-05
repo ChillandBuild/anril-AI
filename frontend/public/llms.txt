@@ -66,6 +66,9 @@
 - [Financial services](https://www.anrilaitech.com/industries/financial-services)
 - [CA, law and consultants](https://www.anrilaitech.com/industries/professional-services)
 - [Manufacturing](https://www.anrilaitech.com/industries/manufacturing)
+- [Wati alternative](https://www.anrilaitech.com/wati-alternative)
+- [Interakt alternative](https://www.anrilaitech.com/interakt-alternative)
+- [AiSensy alternative](https://www.anrilaitech.com/aisensy-alternative)
 - [Blog](https://www.anrilaitech.com/blog)
 - [About](https://www.anrilaitech.com/about): company and office
 - [Contact](https://www.anrilaitech.com/contact)

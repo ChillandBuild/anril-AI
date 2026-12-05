@@ -1,3 +1,4 @@
+import { ALTERNATIVE_PAGES } from "./alternative-pages";
 import type { FaqEntry } from "./schema";
 
 // Copy for the product pages (/whatsapp-chatbot ...). The industry pages live in industry-pages.ts.
@@ -311,10 +312,13 @@ export const READ_MORE: Record<string, readonly string[]> = {
   "telecaller-software": ["how-to-track-telecaller-performance"],
   "whatsapp-payments": ["whatsapp-business-api-pricing-india"],
   "social-media-ads": ["instagram-auto-dm-reply-automatically"],
+  "wati-alternative": ["wati-vs-interakt-vs-aisensy-vs-anril", "how-to-choose-a-whatsapp-business-tool"],
+  "interakt-alternative": ["wati-vs-interakt-vs-aisensy-vs-anril", "how-to-choose-a-whatsapp-business-tool"],
+  "aisensy-alternative": ["wati-vs-interakt-vs-aisensy-vs-anril", "how-to-choose-a-whatsapp-business-tool"],
 };
 
-/** Product pages. The industry pages have their own layout and data (industry-pages.ts). */
-export const ALL_LANDINGS: readonly Landing[] = PRODUCT_PAGES;
+/** Product and "[competitor] alternative" pages. The industry pages have their own layout and data (industry-pages.ts). */
+export const ALL_LANDINGS: readonly Landing[] = [...PRODUCT_PAGES, ...ALTERNATIVE_PAGES];
 
 export function findLanding(list: readonly Landing[], slug: string): Landing | undefined {
   return list.find((l) => l.slug === slug);
