@@ -136,7 +136,7 @@ export function IndustryList() {
 // Short descriptions of what each module does, plus the done-for-you service that feeds leads into it.
 const HOME_MODULES = [
   { name: "Reach", text: "Bulk WhatsApp campaigns with approved templates, contact segments, scheduling and reports." },
-  { name: "Engage", text: "AI replies in Tanglish or any language, Hot/Warm/Cold lead scoring, follow-ups and human handover." },
+  { name: "Engage", text: "AI replies in each customer's own language, Hot/Warm/Cold lead scoring, follow-ups and human handover." },
   { name: "Commerce", text: "Razorpay payment links, orders from chats, catalogue, stock alerts and dispatch status." },
   { name: "CallIQ", text: "Understands calls in Tamil, English or any language, records them and shows how each telecaller is performing." },
   { name: "Anril Attract", text: "A service: we run your Instagram and Facebook posts and Meta and Google ads, and the leads flow into Anril." },

@@ -43,6 +43,23 @@ export const ORGANIZATION = {
     },
   ],
   areaServed: ["IN", "Worldwide"],
+  knowsAbout: [
+    "WhatsApp AI chatbot",
+    "WhatsApp Business API",
+    "WhatsApp CRM",
+    "Bulk WhatsApp messaging",
+    "Lead management",
+    "Lead scoring",
+    "Telecalling software",
+    "Instagram auto reply",
+  ],
+  contactPoint: {
+    "@type": "ContactPoint",
+    contactType: "sales",
+    telephone: "+91-9047370380",
+    email: CONTACT_EMAIL,
+    availableLanguage: ["English", "Tamil"],
+  },
   sameAs: SOCIAL.map((l) => l.href),
 };
 
@@ -52,9 +69,19 @@ export const SOFTWARE = {
   name: "Anril AI",
   applicationCategory: "BusinessApplication",
   operatingSystem: "Web browser",
+  url: `${SITE_URL}/`,
   publisher: { "@id": ORG_ID },
   description:
     "WhatsApp campaigns (Reach), AI replies and lead scoring (Engage), payments, orders and inventory (Commerce), and Tamil call intelligence (CallIQ) in one connected platform.",
+  // Live features only (see llms.txt); nothing that is designed but not shipped.
+  featureList: [
+    "AI replies on WhatsApp, Instagram, Facebook Messenger and Telegram",
+    "Hot, Warm and Cold lead scoring",
+    "Shared inbox and WhatsApp CRM with human handover",
+    "Bulk WhatsApp campaigns on the official WhatsApp Business API",
+    "Razorpay payment links, orders, GST invoices and stock",
+    "Telecaller call recording and AI call scoring, including Tamil calls",
+  ],
   // No aggregateRating until there are real public reviews.
   offers: {
     "@type": "Offer",
@@ -64,6 +91,22 @@ export const SOFTWARE = {
     url: `${SITE_URL}/pricing`,
   },
 };
+
+/** SoftwareApplication block for one product page, e.g. /whatsapp-chatbot. Same starting offer as SOFTWARE. */
+export function productSchema(page: { label: string; description: string; path: string }) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    name: `Anril AI ${page.label}`,
+    applicationCategory: "BusinessApplication",
+    operatingSystem: "Web browser",
+    url: `${SITE_URL}${page.path}`,
+    description: page.description,
+    publisher: { "@id": ORG_ID },
+    isPartOf: { "@type": "SoftwareApplication", name: "Anril AI", url: `${SITE_URL}/` },
+    offers: SOFTWARE.offers,
+  };
+}
 
 export type FaqEntry = { q: string; a: string };
 

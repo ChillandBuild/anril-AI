@@ -4,18 +4,29 @@
 
 ## Modules
 - Reach: bulk WhatsApp campaigns on the official WhatsApp API, with approved templates, contact lists and segments, scheduling, delivery and engagement reports.
-- Engage: AI agent replies on WhatsApp, Instagram DMs, Facebook Messenger and Telegram, from the business's own knowledge base. Replies in Tanglish by default, any language possible, understands voice notes. Scores leads Hot, Warm or Cold, follows up, and hands over to a human.
+- Engage: AI agent replies on WhatsApp, Instagram DMs, Facebook Messenger and Telegram, from the business's own knowledge base. Replies in each customer's own language (Tamil, English, Tanglish and others) and understands voice notes. Scores leads Hot, Warm or Cold, follows up, and hands over to a human.
 - Commerce: payment links (Razorpay) with status, orders from enquiries, GST invoices, catalogue, stock and low-stock alerts, dispatch status.
 - Telecaller software: records and scores sales calls in Tamil, English or any language, with telecaller performance measures.
 - Anril Attract: a done-for-you social media and Meta/Google ads service whose leads flow into Anril's AI agent.
 - Website development: static, dynamic and AI-powered websites, which can be connected to Anril.
 
 ## Key facts
+- Last updated: 4 December 2026. Only the features listed on this page are live.
 - Pricing: from ₹999/month plus GST. WhatsApp message charges from Meta are separate. Overseas plans are priced in US dollars.
 - Free, unlimited demos online or at the Coimbatore office. No free trial.
 - Upgrade, downgrade or cancel anytime. GST invoices.
+- Setup fee only on monthly plans; quarterly and yearly plans have none.
 - Proof: a customer-facing business in Anril's own group has used it for 6 to 7 months and answers 1,800+ enquiries a month with it.
 - Built for: schools and colleges, coaching and training institutes, study-abroad consultancies, real estate, hospitals and clinics, retail shops and boutiques, D2C brands, salons and beauty, jewellery shops, travel and tours, events and weddings, interiors and construction, gyms, hotels, car and bike dealers, restaurants, home services, loans and insurance, CA and law firms, manufacturers and B2B suppliers, and any business whose customers ask before they buy.
+
+## Common questions
+- What is Anril AI? A WhatsApp AI agent and growth platform: AI replies, CRM with Hot/Warm/Cold lead scoring, bulk WhatsApp campaigns, payments and orders, and telecaller call tracking in one place.
+- Is Anril a WhatsApp chatbot? Yes, and more: the AI agent sits inside a CRM, campaign tool, payments and telecalling, so one platform covers the enquiry from first message to sale.
+- Does it use the official WhatsApp Business API? Yes. Bulk campaigns use Meta-approved templates on the official API.
+- Which languages? Tamil, English, Tanglish and other languages; it understands voice notes.
+- How much does it cost? From ₹999 per month plus GST in India; WhatsApp message charges from Meta are separate. Overseas plans are priced in US dollars.
+- Is there a free trial? No. Demos are free, Monday to Saturday, 10 AM to 6 PM IST.
+- How is Anril different from Wati, Interakt or AiSensy? See the comparison article below; Anril combines AI replies, lead scoring, campaigns, payments and telecaller call tracking in one platform.
 
 ## Contact
 - Address: 2, Sree Narayana Guru Road, Mission Road, Saibaba Koil, Coimbatore, Tamil Nadu 641011, India
@@ -55,6 +66,9 @@
 - [Financial services](https://www.anrilaitech.com/industries/financial-services)
 - [CA, law and consultants](https://www.anrilaitech.com/industries/professional-services)
 - [Manufacturing](https://www.anrilaitech.com/industries/manufacturing)
+- [Wati alternative](https://www.anrilaitech.com/wati-alternative)
+- [Interakt alternative](https://www.anrilaitech.com/interakt-alternative)
+- [AiSensy alternative](https://www.anrilaitech.com/aisensy-alternative)
 - [Blog](https://www.anrilaitech.com/blog)
 - [About](https://www.anrilaitech.com/about): company and office
 - [Contact](https://www.anrilaitech.com/contact)
