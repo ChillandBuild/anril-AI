@@ -88,7 +88,7 @@ export async function downloadLeadsCsv(params: LeadFiltersX = {}): Promise<void>
   const url = window.URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `leads_${params.segment || "all"}.csv`;
+  a.download = `leads_${{ A: "hot", B: "warm", C: "cold", D: "not_interested" }[params.segment ?? ""] ?? "all"}.csv`;
   document.body.appendChild(a);
   a.click();
   a.remove();

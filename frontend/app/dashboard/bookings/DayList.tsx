@@ -191,7 +191,7 @@ export function DayList({
                   <span className={cn("rounded-full border px-2 py-0.5 text-xs font-bold", STATUS_CLASS[b.status])}>{STATUS_LABEL[b.status]}</span>
                   {b.source === "ai" && open && (
                     <span className="inline-flex items-center gap-1 rounded-full bg-[#eef4ff] px-2 py-0.5 text-xs font-bold text-[#3538cd]">
-                      <Bot size={12} aria-hidden /> Booked by AI agent
+                      <Bot size={12} aria-hidden /> Booked by Anril AI
                     </span>
                   )}
                   {bookingFlags(b).map((f) => (

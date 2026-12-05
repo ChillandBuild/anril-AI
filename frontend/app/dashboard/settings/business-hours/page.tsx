@@ -12,7 +12,7 @@ export default function OpenHoursPage() {
     <div className="w-full space-y-4 animate-slide-up">
       <PageHeader icon={Clock} title="Open hours" subtitle="When your shop is open. One place: everything else reads it." />
       <InShort>
-        The AI agent tells customers when you&apos;re closed and when you open next, the booking link only offers
+        Anril AI tells customers when you&apos;re closed and when you open next, the booking link only offers
         times inside these hours, and the after-hours message follows them.
       </InShort>
       <Card id="open-hours-card" title="When is your shop open?" hint="India time. Switch a day off if you are closed that day.">

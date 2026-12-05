@@ -123,7 +123,7 @@ export function ChatFilterPopover({
 
   const set = (patch: Partial<InboxFilters>) => onChange({ ...value, ...patch });
   const on = activeFilterCount(value);
-  const handledOptions: Option[] = [{ value: "ai", label: "AI agent" }, ...team, { value: "nobody", label: "Nobody yet" }];
+  const handledOptions: Option[] = [{ value: "ai", label: "Anril AI" }, ...team, { value: "nobody", label: "Nobody yet" }];
 
   const groups: { key: GroupKey; label: string; picked: number }[] = [
     { key: "segments", label: "Interest", picked: value.segments.length },

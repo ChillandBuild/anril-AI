@@ -4,6 +4,7 @@ import { Fragment, memo, useCallback, useEffect, useRef, useState, type ReactNod
 import { api, Lead, Message } from "@/lib/api";
 import { supabase } from "@/lib/supabase";
 import { cn, formatPhone } from "@/lib/utils";
+import { handoverReasonLabel } from "@/lib/handoverReason";
 import { usePolling } from "@/hooks/usePolling";
 import { useScheduledTemplates } from "@/hooks/useScheduledTemplates";
 import { ScheduledBubbles } from "@/components/schedule/scheduled-messages";
@@ -264,7 +265,7 @@ export function ChatThread({
   const [assigning, setAssigning] = useState(false);
   const [claiming, setClaiming] = useState(false);
   const [myUserId, setMyUserId] = useState<string | null>(null);
-  // "Teach the Anril AI": offered to the owner after they answer a chat the AI handed over.
+  // "Teach Anril AI": offered to the owner after they answer a chat the AI handed over.
   const [teach, setTeach] = useState<{ when: string; say: string } | null>(null);
   const [teachSaving, setTeachSaving] = useState(false);
   const pendingHandover = handovers.find((h) => h.lead_id === current.id);
@@ -473,7 +474,7 @@ export function ChatThread({
     setTeachSaving(true);
     try {
       await api.chats.teach(teach.when, teach.say.trim());
-      toast.success("Saved. The Anril AI will answer this itself next time.");
+      toast.success("Saved. Anril AI will answer this itself next time.");
       setTeach(null);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Couldn't save the answer");
@@ -759,13 +760,13 @@ export function ChatThread({
             {assignSelect}
           </div>
 
-          {/* AI agent switch */}
+          {/* Anril AI switch */}
           <label
             className={cn("hidden items-center gap-2 rounded-xl px-2 py-1.5 md:flex", !masterAiEnabled && "opacity-50")}
-            title={masterAiEnabled ? (aiEnabled ? "Anril replies in this chat" : "Anril is off for this chat") : "AI is off for your whole account — turn it on in Settings → Auto-Reply"}
+            title={masterAiEnabled ? (aiEnabled ? "Anril AI replies in this chat" : "Anril AI is off for this chat") : "AI is off for your whole account — turn it on in Settings → Auto-Reply"}
           >
             <span className="hidden text-[12.5px] font-semibold text-[#334155] 2xl:inline">Anril</span>
-            <SwitchPill on={masterAiEnabled && aiEnabled} disabled={!masterAiEnabled} onChange={() => toggleAI()} size="sm" aria-label="Anril replies in this chat" />
+            <SwitchPill on={masterAiEnabled && aiEnabled} disabled={!masterAiEnabled} onChange={() => toggleAI()} size="sm" aria-label="Anril AI replies in this chat" />
           </label>
 
           {/* Customer panel toggle (wide screens, where the panel fits) */}
@@ -868,7 +869,7 @@ export function ChatThread({
           {!masterAiEnabled ? (
             <>AI is off for your whole account. Turn it on in Settings → Auto-Reply.</>
           ) : aiEnabled ? (
-            <span className="font-bold text-primary-900">Anril is replying</span>
+            <span className="font-bold text-primary-900">Anril AI is replying</span>
           ) : (
             <><span className="font-bold">You are replying</span> · Anril is paused for this chat</>
           )}
@@ -926,7 +927,9 @@ export function ChatThread({
           <p className="min-w-0 flex-1 truncate text-[12.5px] leading-snug text-amber-900 md:whitespace-normal">
             <span className="mr-1">🙋</span>
             <span className="font-bold">Anril needs you:</span>{" "}
-            {pendingHandover?.reason || current.escalation_reason || "the customer is waiting for a person."}
+            <span title={pendingHandover?.reason || current.escalation_reason || undefined}>
+              {handoverReasonLabel(pendingHandover?.reason || current.escalation_reason)}
+            </span>
           </p>
           {canReplyToConversations && (
             callerId && pendingHandover && pendingHandover.assigned_to !== callerId ? (
@@ -953,21 +956,21 @@ export function ChatThread({
         </div>
       )}
 
-      {/* Teach the Anril AI: turn the reply just sent into an answer it can give next time. */}
+      {/* Teach Anril AI: turn the reply just sent into an answer it can give next time. */}
       {teach && (
         <div className="shrink-0 border-t border-sky-200 bg-sky-50 px-3 py-3 md:px-5">
           <div className="flex items-start gap-3">
             <div className="min-w-0 flex-1">
               <p className="text-[12.5px] leading-snug text-[#0c4a6e]">
                 <span className="mr-1">🤖</span>
-                <span className="font-bold">Teach the Anril AI?</span> Next time {teach.when}, it will say:
+                <span className="font-bold">Teach Anril AI?</span> Next time {teach.when}, it will say:
               </p>
               <input
                 value={teach.say}
                 onChange={(e) => setTeach({ ...teach, say: e.target.value })}
                 onKeyDown={(e) => { if (e.key === "Enter") void saveTeach(); }}
                 maxLength={400}
-                aria-label="What the Anril AI will say"
+                aria-label="What Anril AI will say"
                 className="mt-2 h-10 w-full rounded-xl border border-sky-200 bg-white px-3 text-[13px] text-[#0A1528] focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/15"
               />
             </div>

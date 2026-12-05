@@ -14,7 +14,7 @@ const COPY: Record<ReasonKind, { title: string; sub: string; chips: string[]; bu
   },
   block: {
     title: "Block this contact",
-    sub: "Nothing goes in or out, and the AI agent stays quiet. You can unblock any time.",
+    sub: "Nothing goes in or out, and Anril AI stays quiet. You can unblock any time.",
     chips: ["Spam links", "Abuse", "Sales calls", "Wrong number"],
     button: "Block",
     placeholder: "Or type why (optional)",

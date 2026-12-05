@@ -102,11 +102,11 @@ export const SOURCE_LABEL: Record<AutoMessageSend["source"], string> = {
   website: "Website form",
   api: "App / API",
   store: "Shop counter",
-  partner: "Partner API",
+  partner: "Your other app",
 };
 
 /** What the Event column says when an app sent a template ID directly and no event was involved. */
-export const SENT_BY_APP = "Sent by your app";
+export const SENT_BY_APP = "Sent for your app (Partner)";
 
 /** Plain words for the codes the backend writes to auto_message_sends.reason. */
 const REASON_TEXT: Record<string, string> = {

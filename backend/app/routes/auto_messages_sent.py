@@ -95,7 +95,7 @@ def _read_auto_sends(db, tenant_id: str, since: str) -> list[dict]:
         out.append({
             "source": "auto_message", "id": r["id"], "lead_id": r.get("lead_id"),
             "name": r.get("name"), "phone": r.get("phone"),
-            "label": event_labels.get(event, (event or "").replace("_", " ").capitalize()) if event else "Sent by your app",
+            "label": event_labels.get(event, (event or "").replace("_", " ").capitalize()) if event else "Sent for your app (Partner)",
             "at": r.get("sent_at") or r.get("send_at") or r.get("created_at"),
             "sent_at": r.get("sent_at"), "status": status, "raw_reason": r.get("reason"),
             "match": {"content": f"[Auto-message: {tname}]" if tname else None, "reply_source": "automation"},

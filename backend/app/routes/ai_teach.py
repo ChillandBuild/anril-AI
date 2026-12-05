@@ -166,7 +166,7 @@ class LikeIn(BaseModel):
 
 @router.post("/liked")
 def like_reply(body: LikeIn, ctx: dict = Depends(require_edit)):
-    """Saves an AI agent reply (and the customer's message before it) as a reply you like."""
+    """Saves an Anril AI reply (and the customer's message before it) as a reply you like."""
     caller = (ctx.get("caller_id") or "") if ctx.get("role") == "caller" else None
     return _write(lambda: ai_teach.like_message(get_supabase(), ctx["tenant_id"], body.message_id, ctx.get("user_id"),
                                                 caller_id=caller))

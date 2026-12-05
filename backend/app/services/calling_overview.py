@@ -88,8 +88,8 @@ def person_status(caller: dict, provider: str, now: datetime | None = None) -> d
             parts.append(f"last seen {seen}")
         return {"name": name, "ready": True, "detail": " · ".join(parts)}
     if (caller.get("telecmi_agent_id") or "").strip():
-        return {"name": name, "ready": True, "detail": "Cloud login set"}
-    return {"name": name, "ready": False, "detail": "Cloud login not set"}
+        return {"name": name, "ready": True, "detail": "Office calling set up"}
+    return {"name": name, "ready": False, "detail": f"Office calling not set up for {name}"}
 
 
 def overview(db, tenant_id: str, now: datetime | None = None) -> dict:

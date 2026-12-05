@@ -1,7 +1,7 @@
 "use client";
 
 // v9.2 #59 / #92: the one place the shop's open hours are set. Used by setup step 3 and Settings › Open hours.
-// The AI agent answers "are you open?" from it, customer booking times stay inside it, and the after-hours
+// Anril AI answers "are you open?" from it, customer booking times stay inside it, and the after-hours
 // message follows it.
 import { useCallback, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";

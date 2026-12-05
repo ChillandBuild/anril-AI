@@ -24,7 +24,7 @@ export function requestPasswordHelp(body: { identifier: string; business_name: s
   return apiFetch<{ message: string }>("/api/v1/password-help/request", { method: "POST", body: JSON.stringify(body) });
 }
 
-/** The AI agent's master switch: the same setting Settings > Auto-reply changes. */
+/** Anril AI's master switch: the same setting Settings > Auto-reply changes. */
 export function setAiAgentOn(on: boolean) {
   return apiFetch<unknown>("/api/v1/settings/", {
     method: "PATCH",

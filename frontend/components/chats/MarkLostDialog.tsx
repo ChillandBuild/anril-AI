@@ -26,7 +26,7 @@ export function lostReasonText(chip: string, note: string): string {
 }
 
 /**
- * Mark Lost: why didn't they go ahead? Reason chips for this business, the AI agent's guess from the
+ * Mark Lost: why didn't they go ahead? Reason chips for this business, Anril AI's guess from the
  * chat, an optional note, and "Try again later": an approved template scheduled N days from now.
  */
 export function MarkLostDialog({
@@ -126,7 +126,7 @@ export function MarkLostDialog({
             <h2 id="mark-lost-title" className="truncate font-display text-[17px] font-bold text-[#0A1528]">
               Mark {lead.name || "this customer"} as Lost
             </h2>
-            <p className="mt-0.5 text-[12px] text-[#64748b]">Why didn&apos;t {name} go ahead? It helps the AI agent and your reports.</p>
+            <p className="mt-0.5 text-[12px] text-[#64748b]">Why didn&apos;t {name} go ahead? It helps Anril AI and your reports.</p>
           </div>
           <button onClick={onClose} disabled={saving} aria-label="Close" className="rounded-lg p-1.5 text-[#64748b] hover:bg-slate-100">
             <X size={18} />
@@ -136,12 +136,12 @@ export function MarkLostDialog({
         <div className="flex-1 space-y-4 overflow-y-auto px-6 pb-5">
           {guess === null ? (
             <div className="flex items-center gap-2 rounded-xl border border-primary/15 bg-primary-light/40 px-4 py-3 text-[12.5px] text-[#475467]">
-              <Loader2 size={14} className="animate-spin text-primary" /> The AI agent is reading the chat…
+              <Loader2 size={14} className="animate-spin text-primary" /> Anril AI is reading the chat…
             </div>
           ) : guess.reason ? (
             <div className="rounded-xl border border-primary/20 bg-primary-light/50 px-4 py-3 text-[13px] leading-relaxed text-[#0f4c47]">
               <Sparkles size={13} className="mr-1 inline -translate-y-px text-primary" aria-hidden="true" />
-              <span className="font-bold">AI agent&apos;s guess: {guess.reason}.</span>
+              <span className="font-bold">Anril AI&apos;s guess: {guess.reason}.</span>
               {guess.quote && <> They said: <span className="italic">&ldquo;{guess.quote}&rdquo;</span></>}
             </div>
           ) : null}

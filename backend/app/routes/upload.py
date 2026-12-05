@@ -328,7 +328,7 @@ class BulkLeadItem(BaseModel):
 
 
 class ReachOffer(BaseModel):
-    """Reach confirm step: "This is an offer -- tell the AI agent about it until [date]"."""
+    """Reach confirm step: "This is an offer -- tell Anril AI about it until [date]"."""
     title: str
     ends_on: str
     details: Optional[str] = None
@@ -352,7 +352,7 @@ class BulkSendRequest(BaseModel):
     # never trusted from the browser. With `leads` too (v9.2: one campaign from a group + an uploaded list)
     # both are sent, each with its own consent: the group's from Customers, the list's from step 2.
     group_id: Optional[str] = None
-    # Unset = exactly the old flow. Set = after a successful send/schedule the AI agent is told about
+    # Unset = exactly the old flow. Set = after a successful send/schedule Anril AI is told about
     # this offer until its end date (Teach & offers, ai_offers source 'reach').
     offer: Optional[ReachOffer] = None
     # People picked on Confirm to send to although they are over the weekly limit (any phone spelling).
@@ -423,7 +423,7 @@ def _check_reach_offer_or_http(ctx: dict, body: "BulkSendRequest", starts_on: st
     if not body.offer:
         return
     if not _has_permission(ctx, "knowledge.manage"):
-        raise HTTPException(status_code=403, detail="Only people who can teach the AI agent can mark this as an offer.")
+        raise HTTPException(status_code=403, detail="Only people who can teach Anril AI can mark this as an offer.")
     from app.services import ai_teach
     try:
         ai_teach.check_reach_offer(body.offer.title, body.offer.ends_on, body.offer.details, starts_on)
@@ -433,7 +433,7 @@ def _check_reach_offer_or_http(ctx: dict, body: "BulkSendRequest", starts_on: st
 
 def _record_reach_offer(db, tenant_id: str, body: "BulkSendRequest", broadcast_ref: str | None, user_id,
                         starts_on: str | None = None) -> None:
-    """The campaign is queued or scheduled: tell the AI agent about the offer. Never raises."""
+    """The campaign is queued or scheduled: tell Anril AI about the offer. Never raises."""
     if not body.offer:
         return
     from app.services import ai_teach

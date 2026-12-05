@@ -980,7 +980,7 @@ export default function KnowledgePage() {
             />
 
             <KpiCard
-              label="Files the AI agent uses"
+              label="Files Anril AI uses"
               value={stats.indexed.toLocaleString()}
               loading={loading}
               edge="bg-emerald-500"

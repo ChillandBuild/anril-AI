@@ -1163,7 +1163,7 @@ async def export_leads(
     writer.writeheader()
     writer.writerows(rows)
 
-    filename = f"leads_{f.segment or 'all'}.csv"
+    filename = "leads_" + {"A": "hot", "B": "warm", "C": "cold", "D": "not_interested"}.get(f.segment or "", "all") + ".csv"
     return StreamingResponse(
         io.BytesIO(output.getvalue().encode()),
         media_type="text/csv",
@@ -1246,12 +1246,12 @@ async def export_assigned_leads(
             "channel": channel,
             "tag": tag_name,
             "score": l.get("score", 5),
-            "segment": l.get("segment", "C"),
+            "interest": INTEREST_LABELS.get(l.get("segment") or "C", ""),
             "assigned_at": l.get("assigned_at") or ""
         })
         
     output = io.StringIO()
-    writer = csv.DictWriter(output, fieldnames=["name", "phone", "type", "broadcast_id", "template_name", "ad_campaign", "channel", "tag", "score", "segment", "assigned_at"])
+    writer = csv.DictWriter(output, fieldnames=["name", "phone", "type", "broadcast_id", "template_name", "ad_campaign", "channel", "tag", "score", "interest", "assigned_at"])
     writer.writeheader()
     writer.writerows(rows)
     

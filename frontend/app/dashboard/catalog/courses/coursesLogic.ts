@@ -92,7 +92,7 @@ export function dropNotice(r: { order_cancelled: boolean; paid_paise: number }):
 /** v9.2 #216: the small line under a waiting-list person. */
 export function waitlistNote(w: { source?: string; told_at?: string | null; told_via?: string | null }): string {
   const bits: string[] = [];
-  if (w.source === "ai") bits.push("Added by the AI agent");
+  if (w.source === "ai") bits.push("Added by Anril AI");
   if (w.told_at) {
     const d = new Date(w.told_at);
     const day = Number.isNaN(d.getTime()) ? "" : ` on ${formatDate(d, { short: true })}`;

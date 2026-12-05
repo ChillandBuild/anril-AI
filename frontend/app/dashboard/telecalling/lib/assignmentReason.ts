@@ -1,6 +1,6 @@
 const REASON_LABEL: Record<string, string> = {
   created: "On entry", scored: "Scored up", manual: "Manual edit",
-  sweep: "Sweep", bot_flow: "Bot flow", ai_agent: "AI agent",
+  sweep: "Sweep", bot_flow: "Bot flow", ai_agent: "Anril AI",
   autopilot: "Autopilot", call_callback: "Call → callback", call_converted: "Call → won",
   caller_unavailable: "Caller away", backlog_claim: "Claimed on login", pool_claim: "Claimed from the pool",
   escalation: "Escalation", round_robin: "Round-robin",

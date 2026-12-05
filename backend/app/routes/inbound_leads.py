@@ -313,13 +313,13 @@ def _from_collected(collected, keys: tuple[str, ...]) -> str | None:
 
 
 def _handled_by(lead: dict, callers: dict[str, str]) -> dict:
-    """Who has the chat: a team member, the AI agent, or nobody (AI off and nobody assigned)."""
+    """Who has the chat: a team member, Anril AI, or nobody (AI off and nobody assigned)."""
     needs_you = bool(lead.get("needs_human_attention") or lead.get("needs_human_intervention"))
     if lead.get("assigned_to"):
         return {"kind": "person", "name": callers.get(str(lead["assigned_to"])) or "A team member",
                 "needs_you": needs_you}
     if lead.get("ai_enabled") is not False and not needs_you:
-        return {"kind": "ai", "name": "AI agent", "needs_you": False}
+        return {"kind": "ai", "name": "Anril AI", "needs_you": False}
     return {"kind": "nobody", "name": None, "needs_you": needs_you}
 
 
@@ -357,7 +357,7 @@ def _enrich(
             "keyword": keyword_map.get(lead.get("id", ""), "—") or "—",
             "business": _from_collected(lead.get("collected_data"), _BUSINESS_KEYS),
             "city": _from_collected(lead.get("collected_data"), _CITY_KEYS),
-            # What they want: saved by the AI agent from the chat (lead details), or a form answer.
+            # What they want: saved by Anril AI from the chat (lead details), or a form answer.
             "wants": _from_collected(lead.get("collected_data"), _WANTS_KEYS),
             "last_message": last,
             "waiting_since": lead.get("waiting_since"),

@@ -1,7 +1,7 @@
-"""What a person told us on a Meta Instant form, as a block for the AI agent's prompt.
+"""What a person told us on a Meta Instant form, as a block for Anril AI's prompt.
 
 The form answers are saved on the lead (leads.collected_data["instant_forms"], newest last).
-The AI agent must not ask again for anything listed here, so ai_reply.py appends this block to its
+Anril AI must not ask again for anything listed here, so ai_reply.py appends this block to its
 prompt. Answers are typed by a stranger, so each one is cut short and flattened to one line.
 
 prompt_block never raises: any problem gives "" (the AI simply answers without the block).

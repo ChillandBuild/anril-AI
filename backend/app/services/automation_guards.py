@@ -62,9 +62,9 @@ SOURCES: tuple[Source, ...] = (
            hint="Facebook & Instagram lead ads", lead_sources=("meta_form",)),
     Source("indiamart", "IndiaMART", "lead", template=True, ai=True, lead_sources=("indiamart",)),
     Source("justdial", "JustDial", "lead", template=True, ai=True, lead_sources=("justdial",)),
-    Source("website", "Website form / API", "lead", template=True, ai=True,
+    Source("website", "Website form", "lead", template=True, ai=True,
            hint="Auto-Messages", lead_sources=("website", "api", "store")),
-    Source("partner", "Partner API", "lead", template=True, ai=False,
+    Source("partner", "Your other app", "lead", template=True, ai=False,
            hint="Templates and texts your partner app asks us to send"),
 )
 _BY_KEY = {s.key: s for s in SOURCES}

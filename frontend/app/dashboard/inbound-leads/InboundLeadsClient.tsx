@@ -137,7 +137,7 @@ function SegmentPill({ segment }: { segment: string }) {
   return <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", s.className)}>{s.label}</span>;
 }
 
-/** What they want (saved by the AI agent from the chat, or a form answer), in place of the latest message. */
+/** What they want (saved by Anril AI from the chat, or a form answer), in place of the latest message. */
 function WantsCell({ lead }: { lead: InboundLead }) {
   if (!lead.wants) return <span className="text-xs text-[#94a3b8]">Not said yet</span>;
   return <p className="line-clamp-2 text-[13px] font-medium leading-snug text-[#334155]" title={lead.wants}>{lead.wants}</p>;
@@ -207,7 +207,7 @@ function ResultCell({ lead, labels, onOpen, onUndo }: {
 function HandledBy({ lead }: { lead: InboundLead }) {
   const h = lead.handled_by;
   if (h.kind === "ai") {
-    return <span className="inline-flex items-center gap-1 text-xs text-[#475467]"><Bot size={13} aria-hidden /> AI agent</span>;
+    return <span className="inline-flex items-center gap-1 text-xs text-[#475467]"><Bot size={13} aria-hidden /> Anril AI</span>;
   }
   if (h.kind === "person") {
     return <span className="inline-flex items-center gap-1 text-xs text-[#475467]"><UserRound size={13} aria-hidden /> {h.name}</span>;
@@ -316,7 +316,7 @@ function RenameSteps({ labels, onSaved }: { labels: InboundResultLabels; onSaved
 
 // ─── Drawer: one lead, with the same actions as Chats ────────────────────────
 
-/** "AI agent is replying · I'll take over": turns the AI off for this chat so you reply yourself. */
+/** "Anril AI is replying · I'll take over": turns the AI off for this chat so you reply yourself. */
 function TakeOverBar({ lead, onChange }: { lead: Lead; onChange: (updated: Lead) => void }) {
   const [busy, setBusy] = useState(false);
   const aiOn = lead.ai_enabled !== false;
@@ -325,7 +325,7 @@ function TakeOverBar({ lead, onChange }: { lead: Lead; onChange: (updated: Lead)
     try {
       const updated = await api.leads.toggleAI(lead.id, !aiOn);
       onChange({ ...lead, ...updated, ai_enabled: !aiOn });
-      toast.success(aiOn ? "You're replying now. The AI agent is off for this chat." : "The AI agent is replying again");
+      toast.success(aiOn ? "You're replying now. Anril AI is off for this chat." : "Anril AI is replying again");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Couldn't change that");
     } finally {
@@ -337,8 +337,8 @@ function TakeOverBar({ lead, onChange }: { lead: Lead; onChange: (updated: Lead)
       aiOn ? "border-primary/15 bg-primary-light/50" : "border-[#fedf89] bg-[#fffaeb]")}>
       <p className="min-w-0 flex-1 text-[12.5px] text-[#334155]">
         {aiOn
-          ? <><span className="font-bold text-primary">✦ AI agent is replying</span> · turn it off to reply yourself</>
-          : <><span className="font-bold text-[#b54708]">You&apos;re replying</span> · the AI agent is off for this chat</>}
+          ? <><span className="font-bold text-primary">✦ Anril AI is replying</span> · turn it off to reply yourself</>
+          : <><span className="font-bold text-[#b54708]">You&apos;re replying</span> · Anril AI is off for this chat</>}
       </p>
       <button type="button" onClick={() => void flip()} disabled={busy}
         className={cn("shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold disabled:opacity-50",
@@ -859,7 +859,7 @@ export function InboundLeadsClient({ fallbackInboundLeads, initialResult }: Inbo
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-primary"><Inbox size={22} /></div>
             <h3 className="mt-4 font-display text-lg font-bold text-[#0A1528]">No leads in the last 30 days</h3>
             <p className="mx-auto mt-1 max-w-lg text-sm text-[#64748b]">
-              When someone messages you on WhatsApp, Instagram or Facebook, or fills an Instant form, they show here and the AI agent replies straight away. Nobody has to add them by hand.
+              When someone messages you on WhatsApp, Instagram or Facebook, or fills an Instant form, they show here and Anril AI replies straight away. Nobody has to add them by hand.
             </p>
             <div className="mt-5 flex flex-wrap justify-center gap-2">
               <button type="button" onClick={() => setAdded("any")} className="rounded-xl border border-[#e2e8f0] bg-white px-3.5 py-2 text-xs font-bold text-[#0A1528] hover:bg-slate-50">

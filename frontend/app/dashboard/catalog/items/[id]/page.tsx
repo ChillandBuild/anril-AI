@@ -101,7 +101,7 @@ export default function CatalogueItemPage() {
   const [batches, setBatches] = useState(false);
   // Barcodes: the maker's barcode (EAN) is typed here; Anril's own code is made when labels are printed.
   const [ean, setEan] = useState("");
-  // Advance payment and what the AI agent can tell customers (migration 315)
+  // Advance payment and what Anril AI can tell customers (migration 315)
   const [advMode, setAdvMode] = useState<"shop" | "own" | "none">("shop");
   const [advKind, setAdvKind] = useState<"percent" | "fixed">("fixed");
   const [advValue, setAdvValue] = useState("");
@@ -718,7 +718,7 @@ export default function CatalogueItemPage() {
                   </label>
                 ))}
               </div>
-              <p className="mt-2 text-xs text-ink-muted">Bills, quotes and the AI agent&apos;s payment link ask for this. Staff can still change it on one order.</p>
+              <p className="mt-2 text-xs text-ink-muted">Bills, quotes and Anril AI&apos;s payment link ask for this. Staff can still change it on one order.</p>
             </Card>
           )}
 
@@ -783,7 +783,7 @@ function WhatsAppCard({ detail }: { detail: CatalogItemDetail }) {
 }
 
 
-/* What the AI agent can tell customers (migration 315): the two switches and an example reply built
+/* What Anril AI can tell customers (migration 315): the two switches and an example reply built
  * from this item. The AI writes its own words, in the customer's language; this shows what it may say. */
 function AiCard({ name, price, sizes, colours, stock, sharePrice, setSharePrice, discount, setDiscount, advance, ro }: {
   name: string; price: string; sizes: string[]; colours: string[]; stock: number | null; sharePrice: boolean;
@@ -799,7 +799,7 @@ function AiCard({ name, price, sizes, colours, stock, sharePrice, setSharePrice,
     ? `${title} ${price.trim() ? `₹${Number(price).toLocaleString("en-IN")} ` : ""}🙏${bits ? ` ${bits}.` : ""}${stock != null && stock > 0 && stock <= 3 ? ` Only ${stock} left!` : ""}${advance ? ` ${advance} advance-la book pannalam.` : ""} Photos anuppava?`
     : `${title} irukku 🙏${bits ? ` ${bits}.` : ""} Price-a namma team ungalukku message pannuvanga.`;
   return (
-    <Card title="What the AI agent can tell customers">
+    <Card title="What Anril AI can tell customers">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-ink">
           <input type="checkbox" checked={sharePrice} disabled={ro} onChange={(e) => setSharePrice(e.target.checked)} className="h-4 w-4 accent-[var(--primary)]" />

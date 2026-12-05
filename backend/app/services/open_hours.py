@@ -6,7 +6,7 @@ Stored in app_settings (key open_hours, JSON):
 A day left out is a closed day. Nothing saved = "not set": nothing below changes behaviour.
 
 Who reads it:
-- the AI agent's prompt (prompt_block): open now or not, today's hours, when it next opens, so a
+- Anril AI's prompt (prompt_block): open now or not, today's hours, when it next opens, so a
   "are you open on Sunday?" or "can I come now?" is answered from fact;
 - bookings (limit_hours / closed_on): customers and the AI are only offered times inside these hours;
 - the after-hours message (after_hours.py): the team is "out" whenever the shop is closed.

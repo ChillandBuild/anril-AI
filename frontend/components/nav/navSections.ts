@@ -563,7 +563,7 @@ const KNOWLEDGE_BASE: NavLeaf = {
   isActive: (p) => p.startsWith("/dashboard/knowledge"),
 };
 
-/** Teach & offers: same gate as Knowledge Base (it teaches the same AI agent). */
+/** Teach & offers: same gate as Knowledge Base (it teaches the same Anril AI). */
 const TEACH_AND_OFFERS: NavLeaf = {
   kind: "link",
   key: "teach-offers",

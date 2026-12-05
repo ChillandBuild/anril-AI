@@ -232,7 +232,7 @@ export function ShopGodownTab({ canManage, toolbarSlot }: { canManage: boolean; 
           <p className="rounded-card border border-primary/20 bg-primary-50/60 px-4 py-3 text-sm leading-relaxed text-ink">
             <span aria-hidden>🧾</span> Counter bills take stock from <b>{bill?.name}</b> first. Online and AI orders are packed from{" "}
             <b>{online?.name}</b> first. If that place runs out, the rest comes from your other places. When an item is only in
-            another place, the AI agent tells customers it is available, &ldquo;{places.find((p) => !p.online_from)?.ready_note || DEFAULT_READY}&rdquo;.
+            another place, Anril AI tells customers it is available, &ldquo;{places.find((p) => !p.online_from)?.ready_note || DEFAULT_READY}&rdquo;.
             Change this in <button type="button" onClick={() => setEditingPlaces(true)} disabled={!canManage} className="font-semibold underline disabled:no-underline">Places</button>.
           </p>
         </>
@@ -547,7 +547,7 @@ function PlacesDialog({ places, onClose, onSaved }: { places: StockPlaceCard[]; 
             </div>
             {!r.online_from && (
               <label className="mt-2 block text-xs font-semibold text-ink-muted">
-                When an item is only here, the AI agent tells customers it is available,
+                When an item is only here, Anril AI tells customers it is available,
                 <input value={r.ready_note ?? ""} maxLength={80} onChange={(e) => set(r.tempKey, { ready_note: e.target.value })} placeholder={DEFAULT_READY}
                   className="mt-1 h-10 w-full rounded-xl border border-border px-3 text-sm font-normal text-ink outline-none focus:border-primary" />
                 <span className="mt-1 block font-normal">It says this in the customer&apos;s own language (English, Tamil or Tanglish).</span>

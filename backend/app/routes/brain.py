@@ -25,7 +25,7 @@ def get_count(ctx: dict = Depends(require_read)):
 
 @router.get("/overview")
 def get_overview(ctx: dict = Depends(require_read)):
-    """The top of Anril Brain: knows-%, who the AI agent is, goals, Never do, recent changes."""
+    """The top of Anril Brain: knows-%, who Anril AI is, goals, Never do, recent changes."""
     from app.services import brain_overview
     return brain_overview.overview(get_supabase(), ctx["tenant_id"])
 
@@ -36,7 +36,7 @@ class GoalsIn(BaseModel):
 
 @router.put("/goals")
 def put_goals(body: GoalsIn, ctx: dict = Depends(require_settings)):
-    """Goal of every chat: one or two, in order. The AI agent reads it from the next message."""
+    """Goal of every chat: one or two, in order. Anril AI reads it from the next message."""
     from app.services import brain_overview
     try:
         return {"goals": brain_overview.save_goals(ctx["tenant_id"], body.goals)}

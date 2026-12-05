@@ -186,7 +186,7 @@ export function CustomerActions({
             />
             {found?.at && found.quote && (
               <p className="rounded-lg bg-[#eef4ff] px-2.5 py-1.5 text-[11.5px] leading-snug text-[#3538cd]">
-                ✦ AI agent found this in the chat: <span className="font-semibold">&ldquo;{found.quote}&rdquo;</span>
+                ✦ Anril AI found this in the chat: <span className="font-semibold">&ldquo;{found.quote}&rdquo;</span>
               </p>
             )}
             <input

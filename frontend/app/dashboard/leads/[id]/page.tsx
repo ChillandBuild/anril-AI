@@ -293,8 +293,8 @@ function describeEvent(e: AnyEvent): DescribedEvent {
     case "chat": {
       const team = e.team;
       let detail: string;
-      if (e.ai_replies > 0 && team.length > 0) detail = `AI agent and ${team.join(", ")} replied`;
-      else if (e.ai_replies > 0) detail = "AI agent replied";
+      if (e.ai_replies > 0 && team.length > 0) detail = `Anril AI and ${team.join(", ")} replied`;
+      else if (e.ai_replies > 0) detail = "Anril AI replied";
       else if (team.length > 0) detail = `${team.join(", ")} replied`;
       else if (e.outbound === 0) detail = "No reply yet";
       else detail = "Replied";
@@ -976,7 +976,7 @@ export default function CustomerPage() {
             onClose={() => setStopDialog(null)}
             onConfirm={() => void changeSaidStop("add")}
             title={`Add ${displayName} to Said stop?`}
-            description="Offers, follow-ups, auto-messages and telecaller calls stop for them. The AI agent still answers if they message you, and payment messages still go."
+            description="Offers, follow-ups, auto-messages and telecaller calls stop for them. Anril AI still answers if they message you, and payment messages still go."
             tone="danger"
             confirmLabel="Add to said stop"
             loading={stopBusy}

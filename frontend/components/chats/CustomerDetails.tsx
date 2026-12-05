@@ -24,7 +24,7 @@ function SourceMark({ field }: { field: LeadDetailField }) {
 }
 
 /**
- * The customer details on the About panel: what the AI agent picked up in the chat, what staff typed, and what a form
+ * The customer details on the About panel: what Anril AI picked up in the chat, what staff typed, and what a form
  * asked. Staff can change or add one; a change stops the AI from writing over it.
  */
 export function CustomerDetails({ leadId, canEdit, version }: { leadId: string; canEdit: boolean; version?: string }) {
@@ -58,7 +58,7 @@ export function CustomerDetails({ leadId, canEdit, version }: { leadId: string; 
     return () => { alive = false; };
   }, [leadId, retry]);
 
-  // The AI agent saves details while the chat is open: when the customer's saved details change, refresh quietly
+  // Anril AI saves details while the chat is open: when the customer's saved details change, refresh quietly
   // (no loading bar, and not while someone is typing a change).
   useEffect(() => {
     if (version === firstVersion.current || editingKey || adding) return;
@@ -163,7 +163,7 @@ export function CustomerDetails({ leadId, canEdit, version }: { leadId: string; 
   if (fields.length === 0) {
     return (
       <div>
-        <p className="mt-2 text-[11.5px] text-[#94a3b8]">Details the AI agent picks up in the chat show here.</p>
+        <p className="mt-2 text-[11.5px] text-[#94a3b8]">Details Anril AI picks up in the chat show here.</p>
         {addBlock}
       </div>
     );
@@ -217,7 +217,7 @@ export function CustomerDetails({ leadId, canEdit, version }: { leadId: string; 
       </dl>
       {fields.some((f) => f.by === "ai") && (
         <p className="mt-2 text-[11.5px] text-[#64748b]">
-          The AI agent filled these from the chat. Change one and the AI won&apos;t write over it.
+          Anril AI filled these from the chat. Change one and the AI won&apos;t write over it.
         </p>
       )}
       {addBlock}

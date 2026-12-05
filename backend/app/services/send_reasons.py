@@ -86,7 +86,7 @@ REASON_TEXT: dict[str, str] = {
     "no phone": "This person has no phone number",
     "lead blocked": "This person is blocked, so nothing is sent",
     "lead converted": "They already bought, so no nudge was sent",
-    "ai disabled for lead": "The AI agent is switched off for this person",
+    "ai disabled for lead": "Anril AI is switched off for this person",
     "escalated to human": "A person on your team is handling this chat",
     "open handover": "A person on your team is handling this chat",
     "active intake session": "They are in the middle of an order, so no nudge was sent",

@@ -159,7 +159,7 @@ def describe(rule: dict, names: dict | None = None, show_money: bool = True) -> 
     if rule.get("reply_window"):
         parts.append(f"reply window {rule['reply_window']}")
     if rule.get("assigned_to"):
-        parts.append({"unassigned": "nobody handling", "ai_agent": "AI agent handling"}.get(
+        parts.append({"unassigned": "nobody handling", "ai_agent": "Anril AI handling"}.get(
             rule["assigned_to"], f"handled by {names['caller']}" if names.get("caller") else "one team member"))
     if rule.get("tag"):
         parts.append(f"tagged {rule['tag']}")

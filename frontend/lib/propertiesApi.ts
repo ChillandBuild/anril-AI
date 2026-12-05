@@ -16,7 +16,7 @@ export interface Property {
   id: string;
   name: string;
   description: string | null;
-  /** False = hidden from the AI agent. */
+  /** False = hidden from Anril AI. */
   ai_on: boolean;
   project: string | null;
   kind: PropertyKind;

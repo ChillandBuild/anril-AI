@@ -467,7 +467,7 @@ function BlockedVsStop() {
       <dl className="mt-2 space-y-2 text-[13px] leading-relaxed text-ink-secondary">
         <div>
           <dt className="inline font-bold text-ink">Blocked:</dt>{" "}
-          <dd className="inline">spam or abuse. Nothing goes in or out, and the AI agent stays quiet. Unblock brings them back.</dd>
+          <dd className="inline">spam or abuse. Nothing goes in or out, and Anril AI stays quiet. Unblock brings them back.</dd>
         </div>
         <div>
           <dt className="inline font-bold text-ink">Said stop:</dt>{" "}
@@ -550,7 +550,7 @@ function BlockedSide({ canReply, canExport }: { canReply: boolean; canExport: bo
         <Ban size={14} className="mt-1 shrink-0 text-red-500" />
         <div className="min-w-0 flex-1">
           <h3 className="font-display text-[15px] font-bold text-ink">Blocked · {total.toLocaleString("en-IN")}</h3>
-          <p className="text-[12px] text-ink-muted">no messages in or out, the AI agent stays quiet</p>
+          <p className="text-[12px] text-ink-muted">no messages in or out, Anril AI stays quiet</p>
         </div>
         {canExport && total > 0 && (
           <button

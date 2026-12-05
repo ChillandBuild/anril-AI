@@ -93,7 +93,15 @@ export function CallingOverviewCard() {
               )}
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-ink">{p.name}</p>
-                <p className="text-sm text-ink-secondary">{p.detail}</p>
+                <p className="text-sm text-ink-secondary">
+                  {p.detail}
+                  {!p.ready && data.provider === "cloud" ? (
+                    <>
+                      {" · "}
+                      <Link href={TEAM_LINK} className="font-semibold text-primary hover:underline">Set up</Link>
+                    </>
+                  ) : null}
+                </p>
               </div>
             </li>
           ))}

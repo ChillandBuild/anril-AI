@@ -44,7 +44,7 @@ const STOPS_FOR = [
 ];
 
 const STILL_GOES = [
-  "The AI agent's reply when they message you first",
+  "Anril AI's reply when they message you first",
   "Payment links and payment messages",
   "A message a team member types in their chat",
 ];
@@ -126,7 +126,7 @@ function wherePill(p: SaidStopPerson): Pill | null {
     case "stop_reply":
       return { label: p.detail ? `Broadcast · ${p.detail}` : "WhatsApp", className: "bg-slate-100 text-slate-700" };
     case "chat_ai":
-      return { label: "Chat · AI agent noticed", className: "bg-[#eef4ff] text-[#3538cd]" };
+      return { label: "Chat · Anril AI noticed", className: "bg-[#eef4ff] text-[#3538cd]" };
     case "call":
       return { label: p.detail ? `Call IQ · ${p.detail}` : "Call IQ", className: "bg-[#fef6ee] text-[#b93815]" };
     case "staff":
@@ -568,9 +568,9 @@ export function SaidStopPanel() {
 
         <div className="rounded-2xl border border-[#c5ebe5] bg-[#effaf8] p-4 text-xs leading-relaxed text-[#0f3f3a]">
           How people get here: replying <strong>STOP</strong>, <strong>unsubscribe</strong> or{" "}
-          <strong lang="ta">ஆர்வம் இல்லை</strong>, a clear no in chat (the AI agent notices), &quot;stop messages&quot; on a
+          <strong lang="ta">ஆர்வம் இல்லை</strong>, a clear no in chat (Anril AI notices), &quot;stop messages&quot; on a
           call, or a team member adding them. Only a team member can <strong>Remove</strong>, and only when the customer
-          asks. The AI agent never removes anyone.
+          asks. Anril AI never removes anyone.
         </div>
       </aside>
 

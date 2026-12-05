@@ -139,7 +139,7 @@ LOCKED_ADVANCE = "The owner set one advance rule for every order. Ask the owner 
 
 def advance_options(tenant_id: str) -> dict:
     """staff_can_change: staff may type a different advance for one order (the owner always may).
-    ai_pay_full: the AI agent sends a full-amount link when a customer asks to pay it all now."""
+    ai_pay_full: Anril AI sends a full-amount link when a customer asks to pay it all now."""
     from app.config_dynamic import get_setting
     raw = get_setting(ADVANCE_OPTIONS_KEY, fallback=None, tenant_id=tenant_id)
     try:

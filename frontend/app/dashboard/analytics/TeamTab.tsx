@@ -42,14 +42,14 @@ export function TeamTab({ query, telecallingOn }: { query: string | null; teleca
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-6">
               <SectionCard title="How fast we reply">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <ReplyBlock who="AI agent" t={data.reply_times?.ai} />
+                  <ReplyBlock who="Anril AI" t={data.reply_times?.ai} />
                   <ReplyBlock who="Your team" t={data.reply_times?.staff} />
                 </div>
               </SectionCard>
               <SectionCard title="Who handled the chats">
                 {handled && total > 0 ? (
                   <p className="font-body text-sm text-on-surface">
-                    <span className="font-bold">{handled.by_ai_alone.toLocaleString("en-IN")}</span> chats were handled by the AI agent alone.{" "}
+                    <span className="font-bold">{handled.by_ai_alone.toLocaleString("en-IN")}</span> chats were handled by Anril AI alone.{" "}
                     <span className="font-bold">{handled.passed_to_person.toLocaleString("en-IN")}</span> were passed to a person.
                   </p>
                 ) : (

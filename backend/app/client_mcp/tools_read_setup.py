@@ -268,7 +268,7 @@ def _instant_forms(db, tenant: str) -> dict:
     }
 
 
-@client_tool(title="Connect your website")
+@client_tool(title="Website, forms & QR codes")
 def connect_website() -> dict:
     """How customers reach you from outside WhatsApp: your QR codes and links (with scans, chats
     and new customers), the WhatsApp form / intake setup, and your Meta lead forms."""

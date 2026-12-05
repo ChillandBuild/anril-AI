@@ -156,7 +156,7 @@ export default function PropertyPage({ params }: { params: Promise<{ id: string 
           )}
         </div>
         <input ref={photoInput} type="file" accept="image/jpeg,image/png" multiple hidden onChange={(e) => addPhotos(e.target.files)} />
-        <p className="text-xs text-ink-muted">The AI agent sends these when a customer asks to see the property.</p>
+        <p className="text-xs text-ink-muted">Anril AI sends these when a customer asks to see the property.</p>
       </section>
 
       <section className="space-y-2 rounded-card border border-border bg-white p-4 shadow-sm">

@@ -653,7 +653,7 @@ export default function NewBillPage() {
             <div className="mt-3">
               <p className="mb-1.5 font-label text-xs font-bold text-[#0A1528]">Handled by</p>
               <div className="flex flex-wrap gap-1.5">
-                {[...options.team.map((t) => ({ id: t.id, label: t.name })), { id: "ai", label: "AI agent" }].map((t) => (
+                {[...options.team.map((t) => ({ id: t.id, label: t.name })), { id: "ai", label: "Anril AI" }].map((t) => (
                   <button key={t.id} type="button" onClick={() => { soldByTouched.current = true; setSoldBy(soldBy === t.id ? "" : t.id); }} aria-pressed={soldBy === t.id}
                     className={cn("inline-flex items-center gap-1 rounded-full border px-3 py-1 font-label text-xs font-bold",
                       soldBy === t.id ? "border-primary bg-primary-50 text-primary-800" : "border-[#e2e8f0] text-[#334155]")}>

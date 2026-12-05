@@ -267,6 +267,8 @@ class LeadsCustomerFieldsTests(unittest.TestCase):
         res = self.client.get("/api/v1/leads/export", params={"buyer": "true"})
         self.assertEqual(res.status_code, 200, res.text)
         self.assertEqual(res.headers["content-disposition"], "attachment; filename=leads_all.csv")
+        hot = self.client.get("/api/v1/leads/export", params={"segment": "A"})
+        self.assertEqual(hot.headers["content-disposition"], "attachment; filename=leads_hot.csv")
         rows = list(csv.DictReader(io.StringIO(res.text)))
         self.assertEqual(list(rows[0].keys()), ["Name", "Phone", "Status", "Interest", "Came from", "Ad",
                                                 "Assigned to", "Spent", "Groups", "Added", "Last message", "Said stop"])

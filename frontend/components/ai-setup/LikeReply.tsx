@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { likedMarks } from "@/components/ai-setup/likedMarks";
 
-/** A 👍 on one AI reply: saves it as a style example for the AI agent. Only owners and Knowledge Base editors see it. */
+/** A 👍 on one AI reply: saves it as a style example for Anril AI. Only owners and Knowledge Base editors see it. */
 export function LikeReply({ messageId }: { messageId: string }) {
   const { role, permissions } = useAuthRole();
   const canLike = role === "owner" || permissions.includes("knowledge.manage");
@@ -29,7 +29,7 @@ export function LikeReply({ messageId }: { messageId: string }) {
       await api.aiTeach.like(messageId);
       likedMarks.set(messageId, true);
       setLiked(true);
-      toast.success("Saved. The AI agent will copy this style.");
+      toast.success("Saved. Anril AI will copy this style.");
     } catch (err) {
       toast.error(err instanceof Error && err.message ? err.message : "Could not save that. Please try again.");
     } finally {
@@ -56,7 +56,7 @@ export function LikeReply({ messageId }: { messageId: string }) {
   if (liked) {
     return (
       <p className="mt-1 font-body text-xs font-semibold text-primary">
-        {"👍 Liked · saved for the AI agent"}{" "}
+        {"👍 Liked · saved for Anril AI"}{" "}
         <button type="button" onClick={undo} disabled={busy} className="font-semibold text-primary underline">Undo</button>
       </p>
     );

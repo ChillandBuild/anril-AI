@@ -1,16 +1,19 @@
 import Link from "next/link";
 import { timeAgo } from "@/lib/utils";
+import { FALLBACK_HANDOVER_LABEL, handoverReasonDetails, handoverReasonLabel } from "@/lib/handoverReason";
 import { handoverAction, type HandoverAction } from "./brainLogic";
 import { SectionCard } from "./SectionCard";
 import { ROW_BUTTON_CLASS, ROW_LINK_CLASS } from "./WaitingRow";
-import type { BrainHandover, HandoverKind } from "./types";
+import type { BrainHandover } from "./types";
 
-const KIND_LABEL: Record<HandoverKind, string> = {
-  asked_for_human: "Asked for a person",
-  knowledge_gap: "Gap in what Anril knows",
-  payment: "Payment problem",
-  other: "Other",
-};
+/** The reason's own label wins; the server's kind only fills in when the text is unrecognised. */
+function labelFor(h: BrainHandover): string {
+  const label = handoverReasonLabel(h.reason);
+  if (label !== FALLBACK_HANDOVER_LABEL) return label;
+  if (h.kind === "knowledge_gap") return "Asked something not in your info";
+  if (h.kind === "asked_for_human") return "Wants a person";
+  return label;
+}
 
 function addAnswerHref(question: string | null): string {
   const params = new URLSearchParams({ tab: "documents" });
@@ -49,11 +52,16 @@ function HandoverRow({ handover, readOnly, canManageKnowledge }: { handover: Bra
     <li className="min-w-0 rounded-xl border border-border-subtle bg-surface-low px-3 py-2.5">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <span className="rounded-full bg-primary-50 px-2 py-0.5 font-label text-[10px] font-bold text-primary">
-          {KIND_LABEL[handover.kind] ?? KIND_LABEL.other}
+          {labelFor(handover)}
         </span>
         <span className="font-body text-[11px] text-ink-muted">{timeAgo(handover.opened_at)}</span>
       </div>
-      <p className="mt-1 break-words font-body text-sm text-ink">{handover.reason}</p>
+      {handoverReasonDetails(handover.reason) && (
+        <details className="mt-1 font-body text-xs text-ink-secondary">
+          <summary className="cursor-pointer text-ink-muted">Details</summary>
+          <p className="mt-1 break-words">{handover.reason}</p>
+        </details>
+      )}
       <p className="mt-1 break-words font-body text-xs text-ink-secondary">
         <span className="font-bold">Likely message: </span>
         {handover.likely_question ? (

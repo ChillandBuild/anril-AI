@@ -148,7 +148,7 @@ def test_sources_group_by_key_and_origin(db):
     assert [x["sent"] for x in s] == [4, 2, 1]
     assert s[0]["label"] == "Website or app, key anr_otp_live_ab12…" and s[0]["used_pct"] == 75
     assert [x["key"] for x in s] == [f"key:{KEY_A}", "origin:dashboard", "origin:bot"]
-    assert s[1] == {"key": "origin:dashboard", "label": "Test codes from the dashboard", "sent": 2, "used_pct": 50}
+    assert s[1] == {"key": "origin:dashboard", "label": "Test codes (sent by you)", "sent": 2, "used_pct": 50}
     assert s[2]["label"] == "The WhatsApp bot" and s[2]["used_pct"] == 0
 
 
@@ -312,12 +312,16 @@ def test_unused_codes_health(db):
 
 def test_in_short_sentence(db):
     assert run(db)["in_short"] == "No codes were sent this month yet."
-    month = {"sent": 2704, "used_pct": 93, "by_sms": 212}
-    assert svc.in_short(month) == "This month 2,704 codes were sent and 93% were used. 212 went by SMS."
-    assert svc.in_short({"sent": 1, "used_pct": None, "by_sms": 0}) == "This month 1 code was sent."
+    month = {"sent": 2704, "used_pct": 93, "by_sms": 212, "by_whatsapp": 2500}
+    assert svc.in_short(month) == "2,704 codes were sent this month: 2,500 on WhatsApp, 212 by SMS. 93% were used."
+    assert svc.in_short({"sent": 1, "used_pct": None, "by_sms": 0}) == "1 code was sent this month."
+    assert svc.in_short({"sent": 2, "used_pct": None, "by_sms": 1, "by_whatsapp": 2, "backups": 1}) == (
+        "2 codes were sent this month: all on WhatsApp, 1 also as SMS backup.")
+    assert svc.in_short({"sent": 2, "used_pct": None, "by_sms": 2, "by_whatsapp": 0}) == "2 codes were sent this month: all by SMS."
+    assert svc.in_short({"sent": 2, "used_pct": None, "by_sms": 0, "by_whatsapp": 2}) == "2 codes were sent this month: all on WhatsApp."
     assert "aren't available" in svc.in_short(month, available=False)
     code(db, status="verified", sms_status="delivered")
-    assert run(db)["in_short"] == "This month 1 code was sent and 100% were used. 1 went by SMS."
+    assert run(db)["in_short"] == "1 code was sent this month: all by SMS. 100% were used."
 
 
 def test_indian_grouping():

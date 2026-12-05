@@ -1,4 +1,5 @@
 "use client";
+import { friendlyTemplateName } from "@/lib/templateName";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type AutoMessageEvents, type AutoMessageSend, type PrivateSendStatus } from "@/lib/api";
 import { Select } from "@/components/ui/Select";
@@ -88,6 +89,7 @@ export function ActivitySection({ privateSend }: { privateSend: PrivateSendStatu
   const labelFor = (key: string) =>
     eventOptions.find((e) => e.key === key)?.label ?? EVENT_LABEL[key] ?? key.replace(/_/g, " ");
   /** An app that sent a template ID directly has no event, so say who sent it instead. */
+  const tplName = (s: AutoMessageSend) => friendlyTemplateName(s.template_name, s.template_category, s.template_language);
   const eventText = (s: AutoMessageSend) => (s.event ? labelFor(s.event) : SENT_BY_APP);
   const filtered = event !== "" || status !== "";
 
@@ -155,7 +157,7 @@ export function ActivitySection({ privateSend }: { privateSend: PrivateSendStatu
                   <div className="mt-0.5 space-y-0.5 text-[11px] text-ink-secondary sm:hidden">
                     <p className="truncate">{eventText(s)} · {formatWhen(s.created_at)}</p>
                     {s.template_name && (
-                      <p className="truncate whitespace-nowrap font-mono" title={s.template_name}>{s.template_name}</p>
+                      <p className="truncate whitespace-nowrap" title={s.template_name}>{tplName(s)}</p>
                     )}
                   </div>
                 </td>
@@ -165,7 +167,7 @@ export function ActivitySection({ privateSend }: { privateSend: PrivateSendStatu
                     <span className="block text-[11px] text-ink-secondary">{SOURCE_LABEL.partner}</span>
                   )}
                 </td>
-                <td className="hidden px-4 py-3 font-mono text-[12px] text-ink-secondary sm:table-cell">{s.template_name ?? "—"}</td>
+                <td className="hidden px-4 py-3 text-[12px] text-ink-secondary sm:table-cell" title={s.template_name ?? undefined}>{tplName(s)}</td>
                 <td className="px-3 py-3 sm:px-4">
                   <StatusCell send={s} />
                 </td>

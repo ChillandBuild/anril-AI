@@ -137,7 +137,7 @@ export function filterPills(
   tags: Option[]
 ): { id: string; label: string; without: InboxFilters }[] {
   const name = (opts: Option[], v: string) => opts.find((o) => o.value === v)?.label ?? v;
-  const handled: Option[] = [{ value: "ai", label: "AI agent" }, ...team, { value: "nobody", label: "Nobody yet" }];
+  const handled: Option[] = [{ value: "ai", label: "Anril AI" }, ...team, { value: "nobody", label: "Nobody yet" }];
   const lists: { key: "segments" | "results" | "waiting" | "handledBy" | "cameFrom"; opts: Option[] }[] = [
     { key: "segments", opts: INTEREST_OPTIONS },
     { key: "results", opts: RESULT_OPTIONS },

@@ -167,7 +167,7 @@ def test_sales_by_person_names_the_ai_agent_and_callers():
     db = seed_team(seed(FakeSupabase()))
     from app.services.reports_data import won_deals
     rows = reports_team.sales_by_person(db, T1, won_deals(db, T1, PERIOD))
-    assert {r["name"]: (r["count"], r["sales_paise"]) for r in rows} == {"AI agent": (1, 100_000), "Meena": (1, 50_000)}
+    assert {r["name"]: (r["count"], r["sales_paise"]) for r in rows} == {"Anril AI": (1, 100_000), "Meena": (1, 50_000)}
 
 
 def test_sales_by_person_falls_back_to_user_then_not_recorded():
@@ -208,7 +208,7 @@ def test_team_report_survives_missing_migration_320():
 def test_team_in_short():
     text = reports_team.in_short({"chats": 4, "handled_by_ai_alone": 3, "ai_reply_p50_seconds": 12,
                                   "staff_reply_p50_seconds": 300, "calls": 5}, None)
-    assert text == "The AI agent handled 3 of 4 new chats alone; it usually answers in 12s; your team in 5m 0s; 5 calls made."
+    assert text == "Anril AI handled 3 of 4 new chats alone; it usually answers in 12s; your team in 5m 0s; 5 calls made."
     assert reports_team._secs(59) == "59s" and reports_team._secs(125) == "2m 5s"
     assert reports_team.in_short({}, None) == "No chats or calls in these days."
 

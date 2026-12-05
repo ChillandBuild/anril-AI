@@ -17,13 +17,13 @@ import {
   resolveHandover,
   severityForWait,
   EMPTY_HISTORY_STATS,
-  TRIGGERS,
   type Caller,
   type Handover,
   type HistoryStats,
   type ResolvedHandover,
   type Severity,
 } from "@/lib/escalations";
+import { handoverReasonLabel } from "@/lib/handoverReason";
 import { CheckTick } from "@/components/ui/controls";
 import { channelLabel, downloadCsv, istDateTime, segmentLabel, today, type CsvColumn } from "@/components/chats/exportCsv";
 import { Select } from "@/components/ui/Select";
@@ -226,7 +226,7 @@ export function EscalationPanel({
       },
       {
         label: "Most common trigger",
-        value: historyStats.top_reason ? (TRIGGERS[historyStats.top_reason]?.label ?? historyStats.top_reason) : "—",
+        value: historyStats.top_reason ? (handoverReasonLabel(historyStats.top_reason)) : "—",
         detail: historyStats.top_reason ? "Why the AI hands over most often" : "No triggers recorded yet",
       },
     ],
@@ -481,7 +481,7 @@ export function EscalationPanel({
                   className="w-auto"
                   value={historyReason}
                   onChange={setHistoryReason}
-                  options={[{ value: "", label: "Any reason" }, ...historyStats.reasons.map((r) => ({ value: r, label: TRIGGERS[r]?.label ?? r }))]}
+                  options={[{ value: "", label: "Any reason" }, ...historyStats.reasons.map((r) => ({ value: r, label: handoverReasonLabel(r) }))]}
                 />
               </>
             )}

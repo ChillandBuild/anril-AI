@@ -10,10 +10,10 @@ export interface BrainNextStep {
 }
 
 const INPUT_STEPS: Record<string, { title: string; detail?: string; label: string }> = {
-  services: { title: "Add your services", detail: "So the AI agent can answer customers about them.", label: "Add services" },
-  knowledge_files: { title: "Add a file about your business", detail: "A price list, FAQ or brochure the AI agent can read.", label: "Add a file" },
-  products: { title: "Add products to your catalogue", detail: "So the AI agent can share prices and photos.", label: "Add products" },
-  business_details: { title: "Fill in your business details", detail: "Address, hours and contact the AI agent can give out.", label: "Fill in details" },
+  services: { title: "Add your services", detail: "So Anril AI can answer customers about them.", label: "Add services" },
+  knowledge_files: { title: "Add a file about your business", detail: "A price list, FAQ or brochure Anril AI can read.", label: "Add a file" },
+  products: { title: "Add products to your catalogue", detail: "So Anril AI can share prices and photos.", label: "Add products" },
+  business_details: { title: "Fill in your business details", detail: "Address, hours and contact Anril AI can give out.", label: "Fill in details" },
   description: { title: "Finish “About your business”", label: "Finish it" },
 };
 

@@ -542,7 +542,7 @@ function SendingProgress({ names, index, total }: { names: string[]; index: numb
       <div>
         <h2 className="font-display text-lg md:text-2xl font-bold text-on-surface mb-1">Your offer is going out</h2>
         <p className="font-body text-sm text-on-surface-muted">
-          You can close this page: it keeps sending. Replies come to Chats and the AI agent answers them. Tomorrow at
+          You can close this page: it keeps sending. Replies come to Chats and Anril AI answers them. Tomorrow at
           9 AM you get a summary in your Anril alerts: sent, read and replied.
         </p>
       </div>
@@ -860,7 +860,7 @@ export default function OutboundLeadsPage() {
   const { role, permissions, loading: roleLoading } = useAuthRole();
   const canViewOutbound = role === "owner" || permissions.includes("outbound_leads.view") || permissions.includes("outbound_leads.manage");
   const canManageOutbound = role === "owner" || permissions.includes("outbound_leads.manage");
-  // Marking a campaign as an offer teaches the AI agent, so it needs the Knowledge Base edit right.
+  // Marking a campaign as an offer teaches Anril AI, so it needs the Knowledge Base edit right.
   const canTeachAi = role === "owner" || permissions.includes("knowledge.manage");
   const [currentStep, setCurrentStep] = useState(1);
 

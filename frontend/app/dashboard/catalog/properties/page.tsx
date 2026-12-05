@@ -79,7 +79,7 @@ export default function PropertiesPage() {
       <CatalogueTabs />
       <Tiles />
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="max-w-prose text-sm text-ink-muted">The flats, villas and plots you sell. The AI agent asks budget, BHK, area and loan need, then offers a site visit.</p>
+        <p className="max-w-prose text-sm text-ink-muted">The flats, villas and plots you sell. Anril AI asks budget, BHK, area and loan need, then offers a site visit.</p>
         {canManage && (
           <Link href="/dashboard/catalog/properties/new" className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white">
             <Plus className="h-4 w-4" aria-hidden /> Add property
@@ -102,7 +102,7 @@ export default function PropertiesPage() {
       {isLoading && <div className="h-32 animate-pulse rounded-card bg-surface-low" />}
       {data && data.length === 0 && !error && (
         <div className="rounded-card border border-dashed border-border bg-white p-8 text-center text-sm text-ink-muted">
-          {query ? "No property matches that search." : "No properties yet. Add your first one and the AI agent can start talking about it."}
+          {query ? "No property matches that search." : "No properties yet. Add your first one and Anril AI can start talking about it."}
         </div>
       )}
       {data && data.length > 0 && (
@@ -112,7 +112,7 @@ export default function PropertiesPage() {
       )}
 
       <p className="text-xs text-ink-muted">
-        Coming later: when someone liked a property but is still thinking, the AI agent follows up with loan help after 2 days.
+        Coming later: when someone liked a property but is still thinking, Anril AI follows up with loan help after 2 days.
       </p>
     </div>
   );

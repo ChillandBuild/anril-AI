@@ -131,7 +131,7 @@ function RuleEditor({ rule, onChange, choices, disabled, canSeeMoney }: {
   const [adding, setAdding] = useState(false);
   const handledChoices = [
     { value: "unassigned", label: "Nobody (unassigned)" },
-    { value: "ai_agent", label: "AI agent" },
+    { value: "ai_agent", label: "Anril AI" },
     ...choices.callers.map((c) => ({ value: c.id, label: c.name })),
   ];
 

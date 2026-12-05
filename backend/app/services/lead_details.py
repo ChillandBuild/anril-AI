@@ -1,4 +1,4 @@
-"""v9.2: details about a customer, saved by the AI agent from the chat or typed by the team.
+"""v9.2: details about a customer, saved by Anril AI from the chat or typed by the team.
 
 Values live in leads.collected_data (shared with form answers: Instant forms, WhatsApp forms,
 IndiaMART, JustDial). leads.detail_sources (migration 340) records who set each one:

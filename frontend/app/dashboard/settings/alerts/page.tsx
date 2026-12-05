@@ -15,7 +15,7 @@ import {
 } from "@/lib/automationsApi";
 import { changedAlerts, quietChanged, type AlertEdit, type QuietEdit } from "./alertsDraft";
 
-/** The server marks alerts that can never be switched off (money, the AI agent needs a person, number disconnected). */
+/** The server marks alerts that can never be switched off (money, Anril AI needs a person, number disconnected). */
 type AlertRowView = AlertRow & { locked?: boolean; who_fixed?: boolean };
 
 const HOW_WORDS: Record<string, string> = { bell: "Bell", push: "Phone pop-up", whatsapp: "WhatsApp" };

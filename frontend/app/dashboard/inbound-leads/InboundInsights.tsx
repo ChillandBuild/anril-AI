@@ -64,7 +64,7 @@ export function InsightsList({ tab, filters, onPick }: { tab: "wants" | "lost"; 
       ) : rows.length === 0 ? (
         <p className="px-5 py-8 text-center text-sm text-[#64748b]">
           {tab === "wants"
-            ? "Nothing yet. The AI agent saves what each person wants as they chat."
+            ? "Nothing yet. Anril AI saves what each person wants as they chat."
             : "Nobody marked Lost in this view."}
         </p>
       ) : (

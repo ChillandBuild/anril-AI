@@ -23,7 +23,7 @@ const TITLES: Record<FirstSetupStep, string> = {
   hours: "When is your shop open?",
   alerts: "Who gets alerts?",
   connect: "Connect your accounts",
-  ai: "Switch on your AI agent",
+  ai: "Switch on Anril AI",
 };
 
 const card = "card rounded-3xl p-8";
@@ -204,7 +204,7 @@ const SUMMARY: Record<Exclude<FirstSetupStep, "ai">, string> = {
 };
 
 /**
- * Step 6 (screen 85): try the AI agent in a test chat first, then switch it on. The switch unlocks after
+ * Step 6 (screen 85): try Anril AI in a test chat first, then switch it on. The switch unlocks after
  * the owner has opened the test chat (or when the agent is already on), so nobody turns it on blind.
  */
 function AiStep({ done, onNext }: { done: FirstSetupStep[]; onNext: () => void }) {
@@ -242,11 +242,11 @@ function AiStep({ done, onNext }: { done: FirstSetupStep[]; onNext: () => void }
             💬 Try it in a test chat
           </Link>
           {on ? (
-            <p className="rounded-xl bg-emerald-50 p-3 font-body text-sm text-emerald-800">Your AI agent is on. You can take over any chat any time.</p>
+            <p className="rounded-xl bg-emerald-50 p-3 font-body text-sm text-emerald-800">Anril AI is on. You can take over any chat any time.</p>
           ) : (
             <>
               <button type="button" onClick={turnOn} disabled={busy || !canSwitch} className={`${outline} disabled:cursor-not-allowed disabled:opacity-50`}>
-                {busy ? "Switching on…" : "Switch on the AI agent"}
+                {busy ? "Switching on…" : "Switch on Anril AI"}
               </button>
               {!canSwitch && <p className="font-body text-xs text-ink-secondary">Try the test chat first, then switch it on here.</p>}
             </>
@@ -326,7 +326,7 @@ export function FirstSetupWizard({ onFinish }: { onFinish: () => void }) {
         // v9.2 #59: the real open-hours setting, the same one Settings › Open hours edits.
         <div className={card}>
           <h1 className={heading}>When is your shop open?</h1>
-          <p className={sub}>The AI agent only books inside these hours, and tells customers when you&apos;re closed.</p>
+          <p className={sub}>Anril AI only books inside these hours, and tells customers when you&apos;re closed.</p>
           <OpenHoursEditor saveLabel="Save, next: who gets alerts" footerNote="You can change this later in Settings" onSaved={() => move(true)} />
           <button type="button" onClick={() => move(false)} className="mt-3 w-full text-center font-body text-xs font-semibold text-ink-muted underline">
             Skip for now

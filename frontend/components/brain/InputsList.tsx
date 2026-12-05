@@ -27,7 +27,7 @@ function SectionDots({ sections }: { sections: InputSection[] }) {
   const filledCount = sections.filter((s) => s.filled).length;
   return (
     <div className="mt-1.5">
-      <ul className="flex flex-wrap gap-x-3 gap-y-1" aria-label={`${filledCount} of ${sections.length} sections filled`}>
+      <ul className="flex flex-wrap gap-x-3 gap-y-1" aria-label={`${filledCount} of ${sections.length} parts filled`}>
         {sections.map((section) => (
           <li key={section.key} className="flex items-center gap-1 font-body text-[11px] text-ink-secondary">
             <span
@@ -46,11 +46,14 @@ function SectionDots({ sections }: { sections: InputSection[] }) {
   );
 }
 
+const ADD_LABEL: Record<string, string> = { products: "Add items", services: "Add services" };
+
 function EditControl({ input, reasonId }: { input: BrainInput; reasonId: string }) {
+  const text = input.state === "missing" ? ADD_LABEL[input.key] ?? "Edit" : "Edit";
   if (input.can_edit) {
     return (
       <Link href={input.edit_href} className={ROW_LINK_CLASS}>
-        Edit
+        {text}
       </Link>
     );
   }
@@ -61,7 +64,7 @@ function EditControl({ input, reasonId }: { input: BrainInput; reasonId: string 
       aria-describedby={reasonId}
       className="font-label text-xs font-bold text-ink-muted"
     >
-      Edit
+      {text}
     </span>
   );
 }

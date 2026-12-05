@@ -18,7 +18,7 @@ export interface LeadFilters {
   group_id?: string;
   /** The clickable KPI cards: "repeat" = bought 2+ times, "quiet" = bought before, not in 90 days. */
   bought?: "repeat" | "quiet";
-  /** A caller id, "unassigned", or "ai_agent" (nobody assigned; the AI agent handles it). */
+  /** A caller id, "unassigned", or "ai_agent" (nobody assigned; Anril AI handles it). */
   assigned_to?: string;
   source_filter?: string;
   broadcast_id?: string;
@@ -218,7 +218,7 @@ export interface Lead {
   broadcast_score?: { broadcast_id: string; broadcast_name: string | null; segment: string } | null;
   blocked_by_name?: string | null;
   blocked_reason?: string | null;
-  /** Chats list only: 0 = needs you, 1 = AI agent is handling, 2 = handled by the team. */
+  /** Chats list only: 0 = needs you, 1 = Anril AI is handling, 2 = handled by the team. */
   inbox_group?: 0 | 1 | 2 | null;
   /** Chats list only: when the customer's unanswered message arrived. */
   waiting_since?: string | null;
@@ -1028,6 +1028,9 @@ export interface AutoMessageSend {
   event: AutoMessageEvent | null;
   source: "website" | "api" | "store" | "partner";
   template_name: string | null;
+  /** Meta category and language of that template, for a friendly name (lib/templateName.ts). */
+  template_category?: string | null;
+  template_language?: string | null;
   status: "queued" | "sending" | "sent" | "failed" | "skipped";
   reason: string | null;
   send_at: string;
@@ -2742,7 +2745,7 @@ export interface TemplateTranslateParts {
   buttons: { type: string | null; text: string; value: string | null }[];
 }
 
-// Operator Console: a client's Bulk Calls switch, this month's usage and the AI agent meter.
+// Operator Console: a client's Bulk Calls switch, this month's usage and Anril AI meter.
 export interface OperatorBulkCallsSettings {
   enabled: boolean;
   caller_id: string | null;
@@ -3242,7 +3245,7 @@ export const api = {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `leads_${params.segment || "all"}.csv`;
+      a.download = `leads_${{ A: "hot", B: "warm", C: "cold", D: "not_interested" }[params.segment ?? ""] ?? "all"}.csv`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -4971,7 +4974,7 @@ export interface InboundLead {
   /** From a form (Instant form, IndiaMART, JustDial) only; chat leads have none yet. */
   business: string | null;
   city: string | null;
-  /** What they want: saved by the AI agent from the chat, or a form answer. */
+  /** What they want: saved by Anril AI from the chat, or a form answer. */
   wants?: string | null;
   /** They said stop: offers and campaign templates skip them. */
   opted_out?: boolean;

@@ -941,7 +941,7 @@ export function LeadsClient() {
         onClose={() => setConfirmSaidStop(false)}
         onConfirm={addSelectedToSaidStop}
         title={`Add ${selectedIds.size} to Said stop?`}
-        description="Offers, follow-ups, auto-messages and telecaller calls stop for them. The AI agent still answers if they message you, and payment messages still go. Only do this when they asked."
+        description="Offers, follow-ups, auto-messages and telecaller calls stop for them. Anril AI still answers if they message you, and payment messages still go. Only do this when they asked."
         tone="danger"
         confirmLabel="Add to said stop"
         loading={saidStopBusy}
@@ -1206,7 +1206,7 @@ export function LeadsClient() {
                   options={[
                     { value: "all", label: "All" },
                     { value: "unassigned", label: "Unassigned" },
-                    { value: "ai_agent", label: "AI agent" },
+                    { value: "ai_agent", label: "Anril AI" },
                     ...callers.map((c) => ({ value: c.id, label: c.name })),
                   ]}
                   value={assigned}

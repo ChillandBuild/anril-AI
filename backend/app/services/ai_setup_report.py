@@ -198,7 +198,7 @@ def answer_question(db, tenant_id: str, question: str, answer: str, user_id: str
     """Saves the answer to the shared Teach list and marks the matching handovers answered."""
     question, answer = (question or "").strip(), (answer or "").strip()
     if not question or not answer:
-        raise SetupError("Type the answer the AI agent should give.")
+        raise SetupError("Type the answer Anril AI should give.")
     try:
         item = ai_teach.save_item(db, tenant_id, "answer", question, answer, source="couldnt_answer", user_id=user_id)
     except ai_teach.TableMissing:
@@ -239,7 +239,7 @@ def save_feedback(db, ctx: dict, message_id: str, reason: str, note: str | None)
         raise SetupError("That message was not found.", 404)
     message = found[0]
     if message.get("direction") != "outbound" or not message.get("is_ai_generated"):
-        raise SetupError("Only replies sent by the AI agent can get a thumbs-down.")
+        raise SetupError("Only replies sent by Anril AI can get a thumbs-down.")
     if ctx.get("role") == "caller":
         lead = db.table("leads").select("assigned_to").eq("id", message["lead_id"]).eq("tenant_id", tenant_id) \
             .limit(1).execute().data or []
@@ -366,7 +366,7 @@ def fix_these(top_questions: list[dict], feedback_counts: dict[str, int], gap_ch
         top = top_questions[0]
         more = len(top_questions) - 1
         times = "once" if top["count"] == 1 else f"{top['count']} times"
-        text = f"The AI agent could not answer \"{_preview(top['question'])}\" ({times})."
+        text = f"Anril AI could not answer \"{_preview(top['question'])}\" ({times})."
         if more:
             text += f" {more} more question{'s' if more != 1 else ''} also waiting."
         fixes.append({"kind": "couldnt_answer", "text": text,
@@ -386,7 +386,7 @@ def fix_these(top_questions: list[dict], feedback_counts: dict[str, int], gap_ch
     if tone:
         fixes.append({"kind": "tone", "href": "/dashboard/brain",
                       "text": f"{tone} {'reply was' if tone == 1 else 'replies were'} marked rude or too long. "
-                              "Change how the AI agent talks."})
+                              "Change how Anril AI talks."})
     return fixes[:FIX_CAP]
 
 
@@ -486,7 +486,7 @@ def chat_result(lead: dict, handed_over: set[str], now: datetime) -> str:
 
 
 def _results(db, tenant_id: str, period: Period, handed_over_count: int) -> dict:
-    """What happened to the chats the AI agent replied to in these days."""
+    """What happened to the chats Anril AI replied to in these days."""
     out = {"paid": 0, "booked": 0, "lost": 0, "passed": 0, "talking": 0, "quiet": 0}
     try:
         msgs = fetch_bounded(
@@ -596,7 +596,7 @@ def scoring_view(tenant_id: str) -> dict:
         "read_only": True,
         "note": "Editing comes later.",
         "questions": [],
-        "questions_note": "The AI agent asks what it needs from your instructions and Knowledge Base. "
+        "questions_note": "Anril AI asks what it needs from your instructions and Knowledge Base. "
                           "A fixed list of questions to ask every customer comes later.",
         "levels": [{"key": key, "label": label, "points": points, "meaning": meaning,
                     "your_examples": own.get(key, [])} for key, label, points, meaning in LEVELS],

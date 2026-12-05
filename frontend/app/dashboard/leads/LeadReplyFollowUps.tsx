@@ -58,7 +58,7 @@ export default function LeadReplyFollowUps({
     api.leadReplyFollowUps
       .forms()
       .then((res) => setForms(res.data))
-      .catch(() => {});
+      .catch(() => toast.error("Could not load your Instant forms. Reload the page to try again."));
   }, []);
 
   // "Start a follow-up" from Inbound leads: open a new draft at the top with that group picked, once.

@@ -26,7 +26,7 @@ export function FinishSetupCard() {
     return (
       <div className="rounded-2xl border border-primary/30 bg-white px-4 py-4 shadow-sm">
         <p className="font-label text-sm font-bold text-[#13284A]">🔌 You skipped one step: connect your accounts</p>
-        <p className="mt-0.5 font-label text-xs text-[#556274]">Your AI agent starts replying to customers once Meta is connected. It takes about 5 minutes.</p>
+        <p className="mt-0.5 font-label text-xs text-[#556274]">Anril AI starts replying to customers once Meta is connected. It takes about 5 minutes.</p>
         <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-[#e2e8f0] pt-3">
           <Link2 size={18} className="shrink-0 text-primary" aria-hidden="true" />
           <span className="min-w-0 flex-1 font-label text-xs text-[#556274]">

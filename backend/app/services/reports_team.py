@@ -1,15 +1,15 @@
-"""Reports > Service & team: how fast the AI agent and your people answer, who sold, stars, calls.
+"""Reports > Service & team: how fast Anril AI and your people answer, who sold, stars, calls.
 
 Reply times come from the database function analytics_response_times_split (first answer to a customer
 message, split by who gave it). If that function is not there yet the answer is None, not an error.
-"Handled by the AI agent alone" = new chats of the days minus the people a chat was passed to
+"Handled by Anril AI alone" = new chats of the days minus the people a chat was passed to
 (chat_handovers opened in the days). Calls follow the Calls page: calls by the team, owner's own
 calls left out, "connected" = the caller marked it connected.
 """
 from app.services.reports_common import Flags, Period, chunks, paged, plural, safe, sentence
 from app.services.reports_data import call_numbers, new_chats, won_deals
 
-AI_NAME = "AI agent"
+AI_NAME = "Anril AI"
 
 
 def reply_times(db, tenant_id: str, period: Period) -> dict | None:
@@ -110,7 +110,7 @@ def _secs(s) -> str:
 def in_short(numbers: dict, before: dict | None) -> str:
     parts = []
     if numbers.get("chats"):
-        parts.append(f"The AI agent handled {numbers.get('handled_by_ai_alone', 0)} of {plural(numbers['chats'], 'new chat')} alone")
+        parts.append(f"Anril AI handled {numbers.get('handled_by_ai_alone', 0)} of {plural(numbers['chats'], 'new chat')} alone")
     if numbers.get("ai_reply_p50_seconds") is not None:
         parts.append(f"it usually answers in {_secs(numbers['ai_reply_p50_seconds'])}")
     if numbers.get("staff_reply_p50_seconds") is not None:

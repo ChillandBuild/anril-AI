@@ -126,7 +126,7 @@ export function ConnectStep({ onNext }: { onNext: () => void }) {
     <div className="card rounded-3xl p-8">
       <h1 className="font-display text-xl font-bold text-ink mb-1">Connect your WhatsApp and Instagram</h1>
       <p className="font-body text-sm text-ink-muted mb-6">
-        One Facebook login connects WhatsApp, Instagram, Facebook and Meta Ads. Your AI agent can only reply after this.
+        One Facebook login connects WhatsApp, Instagram, Facebook and Meta Ads. Anril AI can only reply after this.
       </p>
 
       <fieldset>
@@ -163,7 +163,7 @@ export function ConnectStep({ onNext }: { onNext: () => void }) {
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border p-4">
         <p className="font-body text-sm text-ink">
           <span className="font-semibold">Connect Razorpay</span> <span className="text-ink-secondary">· optional</span>
-          <span className="block text-ink-secondary">So the AI agent can send payment links. You can do this later.</span>
+          <span className="block text-ink-secondary">So Anril AI can send payment links. You can do this later.</span>
         </p>
         <Link href="/dashboard/settings/connect-channels" target="_blank" rel="noopener" className="btn-secondary">
           Connect

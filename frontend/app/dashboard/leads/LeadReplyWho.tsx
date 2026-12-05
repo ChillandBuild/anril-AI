@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
 import { createPortal } from "react-dom";
 import { ChevronDown } from "lucide-react";
 import { Select } from "@/components/ui/Select";
@@ -21,7 +22,7 @@ const LABEL = "font-label text-[11px] font-extrabold uppercase tracking-wider te
 function Row({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-3">
-      <span className="text-ink-muted">{label}</span>
+      <span className="shrink-0 text-ink-muted">{label}</span>
       <span className="text-right font-bold">{value}</span>
     </div>
   );
@@ -124,14 +125,14 @@ export function ReadWho({
       {!extraRows && <Row label="Clock starts" value={CLOCK_LABEL[draft.clock]} />}
       <Row label="Lead type" value={segmentSummary(draft.segments)} />
       {showSources && <Row label="Sources" value={sourceSummary(draft.sources)} />}
-      {showSources && draft.sources.includes("instant_forms") && <Row label="Forms" value={formsSummary(draft, forms)} />}
+      {showSources && draft.sources.includes("instant_forms") && <Row label="Instant forms" value={formsSummary(draft, forms)} />}
       <Row label="Group" value={draft.groupId ? groupName ?? "A group" : "Any"} />
       <Row label="Skips" value={stopSummary(draft.stopBooked, draft.stopLost)} />
     </div>
   );
 }
 
-type PickRow = { key: string; label: string; hint: string; on: boolean; pick: () => void; child?: boolean };
+type PickRow = { key: string; label: string; hint: string; on: boolean; pick: () => void };
 
 /** A button showing the summary that opens a list of ticks. Closes on an outside click, Escape or Done. */
 function MultiPick({ title, summary, rows }: { title: string; summary: string; rows: PickRow[] }) {
@@ -216,7 +217,6 @@ function MultiPick({ title, summary, rows }: { title: string; summary: string; r
                   className={cn(
                     // shrink-0: a long name wraps onto a second line and the row grows, never overlaps
                     "flex min-h-[38px] shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] font-semibold leading-snug text-ink",
-                    r.child && "ml-6 min-h-[34px]",
                     r.on ? "bg-primary-50" : "hover:bg-surface-mid",
                   )}
                 >
@@ -292,27 +292,19 @@ export function EditWho({
         onChange(patch);
       },
     });
-    if (s.key === "instant_forms" && on) {
-      srcRows.push({
-        key: "all-forms",
-        label: "All forms",
-        hint: "",
-        on: draft.formIds.length === 0,
-        child: true,
-        pick: () => onChange({ formIds: [] }),
-      });
-      for (const f of forms) {
-        srcRows.push({
-          key: `form-${f.form_id}`,
-          label: f.name,
-          hint: f.status && f.status !== "ACTIVE" ? f.status.toLowerCase() : "",
-          on: draft.formIds.includes(f.form_id),
-          child: true,
-          pick: () => onChange({ formIds: toggle(draft.formIds, f.form_id) }),
-        });
-      }
-    }
   }
+  // Instant forms get their own field under Lead sources, shown once Instant forms is ticked.
+  const showForms = showSources && draft.sources.includes("instant_forms");
+  const formRows: PickRow[] = [
+    { key: "all-forms", label: "All forms", hint: "", on: draft.formIds.length === 0, pick: () => onChange({ formIds: [] }) },
+    ...forms.map((f) => ({
+      key: `form-${f.form_id}`,
+      label: f.name,
+      hint: f.status && f.status !== "ACTIVE" ? f.status.toLowerCase() : "",
+      on: draft.formIds.includes(f.form_id),
+      pick: () => onChange({ formIds: toggle(draft.formIds, f.form_id) }),
+    })),
+  ];
   const stops = [
     { key: "booked", label: "Booked or Came / Paid", on: draft.stopBooked, pick: () => onChange({ stopBooked: !draft.stopBooked }) },
     { key: "lost", label: "Lost", on: draft.stopLost, pick: () => onChange({ stopLost: !draft.stopLost }) },
@@ -334,6 +326,20 @@ export function EditWho({
 
       <MultiPick title="Lead type" summary={segmentSummary(draft.segments)} rows={segRows} />
       {showSources && <MultiPick title="Lead sources" summary={sourceSummary(draft.sources)} rows={srcRows} />}
+      {showForms &&
+        (forms.length > 0 ? (
+          <MultiPick title="Instant forms" summary={formsSummary(draft, forms)} rows={formRows} />
+        ) : (
+          <div className="flex flex-col gap-1">
+            <span className={LABEL}>Instant forms</span>
+            <p className="rounded-[10px] border border-dashed border-border bg-surface-mid px-2.5 py-2 text-xs leading-relaxed text-ink-secondary">
+              No forms yet. Turn on Instant form leads in Meta Ads and your forms show here.{" "}
+              <Link href="/dashboard/meta-ads/instant-forms" className="font-bold text-primary hover:underline">
+                Open Instant forms
+              </Link>
+            </p>
+          </div>
+        ))}
 
       <label className="flex flex-col gap-1">
         <span className={LABEL}>Only people in group</span>

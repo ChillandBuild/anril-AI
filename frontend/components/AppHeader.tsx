@@ -446,7 +446,7 @@ function getBaseRouteMetadata(pathname: string, searchParams: URLSearchParams) {
     return { title: "Anril Setup / Questions & scoring", description: "How the AI decides if a customer is Hot, Warm, Cold or Not interested." };
   }
   if (pathname === "/dashboard/brain/report-card") {
-    return { title: "Anril Setup / AI report card", description: "How the AI agent did with your customers." };
+    return { title: "Anril Setup / AI report card", description: "How Anril AI did with your customers." };
   }
   if (pathname === "/dashboard/conversations") {
     return { title: "Chats", description: "Messages from all your channels, in one inbox." };
@@ -474,7 +474,7 @@ function getBaseRouteMetadata(pathname: string, searchParams: URLSearchParams) {
     return { title: "Catalogue / Fee receipt", description: "The receipt for a fee payment." };
   }
   if (pathname === "/dashboard/catalog/properties") {
-    return { title: "Catalogue / Properties", description: "The flats, villas and plots you sell, and what the AI agent tells customers about them." };
+    return { title: "Catalogue / Properties", description: "The flats, villas and plots you sell, and what Anril AI tells customers about them." };
   }
   if (pathname === "/dashboard/catalog/properties/new") {
     return { title: "Catalogue / New property", description: "Add a flat, villa or plot. Photos and a brochure come next." };

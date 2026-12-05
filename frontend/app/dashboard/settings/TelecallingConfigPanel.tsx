@@ -61,14 +61,14 @@ const ROWS: { key: RowKey; label: string; hint?: string; badge: string; tone: st
 const MODES: { value: AssignMode; label: string; short: string; note: string }[] = [
   {
     value: "auto",
-    label: "Auto assign",
+    label: "Give leads to callers by themselves",
     short: "Auto",
     note: "Telecallers take turns, one after another (round robin).",
   },
   {
     value: "pull",
-    label: "Pull",
-    short: "Pull",
+    label: "Callers pick leads",
+    short: "Pick",
     note: "Leads wait in a shared list. Telecallers press “Call next”.",
   },
   {

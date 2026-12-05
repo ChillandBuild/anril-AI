@@ -45,7 +45,7 @@ function Ring({ pct }: { pct: number }) {
 }
 
 /**
- * Top of Anril Brain: how much the AI agent knows, who it is, the goal of every chat (a real
+ * Top of Anril Brain: how much Anril AI knows, who it is, the goal of every chat (a real
  * setting the AI reads), Never do, recent changes, and this week's numbers.
  */
 export function BrainOverview({ canManage, canSeeMoney }: { canManage: boolean; canSeeMoney: boolean }) {
@@ -71,7 +71,7 @@ export function BrainOverview({ canManage, canSeeMoney }: { canManage: boolean; 
     try {
       const res = await apiFetch<{ goals: string[] }>("/api/v1/brain/goals", { method: "PUT", body: JSON.stringify({ goals }) });
       setData((d) => (d ? { ...d, goals: res.goals } : d));
-      toast.success("Saved. The AI agent works towards it from the next message.");
+      toast.success("Saved. Anril AI works towards it from the next message.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Couldn't save the goals");
     } finally {
@@ -86,7 +86,7 @@ export function BrainOverview({ canManage, canSeeMoney }: { canManage: boolean; 
         <div className={cn(card, "flex flex-wrap items-center gap-4 border-primary/20 bg-primary-light/40")}>
           <Ring pct={data.knows_pct} />
           <div className="min-w-0 flex-1">
-            <p className="font-display text-[15px] font-bold text-ink">Your AI agent knows {data.knows_pct}% of what it needs</p>
+            <p className="font-display text-[15px] font-bold text-ink">Anril AI knows {data.knows_pct}% of what it needs</p>
             <p className="text-[13px] text-ink-secondary">
               {data.missing.length ? <>Add these to reach 100%: <span className="font-semibold text-primary">{data.missing.join(" · ")}</span></> : "It has everything on the list. Keep it up to date."}
             </p>
@@ -98,7 +98,7 @@ export function BrainOverview({ canManage, canSeeMoney }: { canManage: boolean; 
 
         <div className={card}>
           <div className="flex items-center justify-between gap-2">
-            <h3 className="flex items-center gap-2 font-display text-[15px] font-bold text-ink"><UserRound size={15} className="text-primary" /> Who your AI agent is</h3>
+            <h3 className="flex items-center gap-2 font-display text-[15px] font-bold text-ink"><UserRound size={15} className="text-primary" /> Who Anril AI is</h3>
             {canManage && <Link href={DESCRIPTION_HREF} className="inline-flex min-h-8 items-center px-2 text-xs font-bold text-primary hover:underline">Edit ›</Link>}
           </div>
           <div className="mt-3 grid gap-2 sm:grid-cols-3">
@@ -136,14 +136,14 @@ export function BrainOverview({ canManage, canSeeMoney }: { canManage: boolean; 
               </button>
             )}
           </div>
-          {goals.length === 0 && <p className="mt-2 text-xs text-ink-muted">No goal picked: the AI agent answers questions and hands over when needed.</p>}
+          {goals.length === 0 && <p className="mt-2 text-xs text-ink-muted">No goal picked: Anril AI answers questions and hands over when needed.</p>}
         </div>
 
         <div className={cn(card, "flex items-start gap-3")}>
           <Ban size={15} className="mt-0.5 shrink-0 text-red-500" />
           <div className="min-w-0 flex-1">
             <p className="font-display text-[15px] font-bold text-ink">Never do <span className="font-body text-xs font-normal text-ink-muted">· {data.never.count} {data.never.count === 1 ? "rule" : "rules"}</span></p>
-            <p className="truncate text-[13px] text-ink-secondary">{data.never.first.length ? data.never.first.join(" · ") : "Nothing written yet. Add what your AI agent must never say or promise."}</p>
+            <p className="truncate text-[13px] text-ink-secondary">{data.never.first.length ? data.never.first.join(" · ") : "Nothing written yet. Add what Anril AI must never say or promise."}</p>
           </div>
           {canManage && <Link href={DESCRIPTION_HREF} className="inline-flex min-h-8 shrink-0 items-center px-2 text-xs font-bold text-primary hover:underline">Edit ›</Link>}
         </div>

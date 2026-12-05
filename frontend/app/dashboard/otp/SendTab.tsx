@@ -1,5 +1,6 @@
 "use client";
 
+import { friendlyTemplateName } from "@/lib/templateName";
 import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
@@ -152,7 +153,7 @@ function SendContent({ overview, canManage }: { overview: OtpOverview; canManage
           name="WhatsApp"
           ready={whatsapp.ready}
           problem={whatsapp.problem}
-          readyLine={`Template ${overview.settings.wa_template_name ?? "—"} (${overview.settings.wa_template_language ?? "—"})`}
+          readyLine={`Template: ${friendlyTemplateName(overview.settings.wa_template_name, "AUTHENTICATION", overview.settings.wa_template_language)}`}
           onOpenSettings={() => router.push(settingsHref)}
         />
         <div className="rounded-2xl border border-[#e2e8f0] bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">

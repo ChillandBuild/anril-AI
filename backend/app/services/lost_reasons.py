@@ -1,4 +1,4 @@
-"""v9.2 Mark Lost: the reason chips for this kind of business, and the AI agent's guess from the chat.
+"""v9.2 Mark Lost: the reason chips for this kind of business, and Anril AI's guess from the chat.
 
 The guess is one small model call over the last chat lines, asked to pick ONE chip and quote the
 customer's own words. It is only a suggestion: the teammate taps the chip they want.

@@ -159,3 +159,10 @@ deploy.
 
 Exact batching of the T_out reads (bounded by each follow-up's horizon/`since` window), the reason-code →
 words table location (reuse `send_reasons` where it fits), test layout, component split.
+
+## Change on 2026-12-05
+
+The forms moved out of the Lead sources dropdown into their own **Instant forms** field right under it,
+shown only while "Instant forms" is ticked ("All forms" plus one row per form). A business with no synced
+forms sees a short note linking to Meta Ads › Instant forms instead of an empty list, and a failed forms
+request now shows an error instead of failing silently. Item 1 above is superseded on placement only.

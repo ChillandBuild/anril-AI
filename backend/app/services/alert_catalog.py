@@ -31,7 +31,7 @@ WHO_LABELS = {"owner": "Owner", "team": "Whole team", "assigned": "The person it
 # key = the alert type the app raises (app_notifications.type). how: bell always; push = phone/computer pop-up;
 # whatsapp = a WhatsApp message to the owner's alert numbers (Settings > Alerts, WhatsApp section).
 _CATALOG: tuple[dict, ...] = (
-    {"key": "handover_new", "label": "The AI agent needs a person", "area": "Chats", "who": ["team"], "how": ["bell", "push", "whatsapp"]},
+    {"key": "handover_new", "label": "Anril AI needs a person", "area": "Chats", "who": ["team"], "how": ["bell", "push", "whatsapp"]},
     {"key": "handover_unanswered", "label": "Nobody replied 15 minutes after a handover", "area": "Chats", "who": ["owner"], "how": ["bell", "push"]},
     {"key": "lead_replied", "label": "A customer wrote back", "area": "Chats", "who": ["assigned"], "how": ["bell", "push"]},
     {"key": "hot_lead_waiting", "label": "A hot customer has waited 30 minutes for a reply", "area": "Chats", "who": ["owner", "assigned"], "how": ["bell", "push"]},

@@ -1,5 +1,6 @@
 "use client";
 
+import { friendlyTemplateName } from "@/lib/templateName";
 import { useState, type FormEvent } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { toast } from "sonner";
@@ -11,6 +12,13 @@ import { usePerm } from "../sms/usePerm";
 import { Btn, Field, LoadError, Modal, Notice, Skeleton, inputCls } from "../sms/ui";
 import { OTP_OVERVIEW_KEY, otpError } from "./otpShared";
 import { CopyButton, ModeCards, SectionCard, SettingsRow, StatusPill } from "./otpUi";
+
+/** "Login code, Tamil"; the Meta code name is added only when two templates would read the same. */
+function waOptionName(t: { name: string; language: string }, all: { name: string; language: string }[]): string {
+  const friendly = friendlyTemplateName(t.name, "AUTHENTICATION", t.language);
+  const clash = all.some((o) => o.name !== t.name && friendlyTemplateName(o.name, "AUTHENTICATION", o.language) === friendly);
+  return clash ? `${friendly} (${t.name})` : friendly;
+}
 
 const SMS_TEMPLATES_KEY = "otp:sms-templates";
 const WA_TEMPLATES_KEY = "otp:wa-templates";
@@ -566,8 +574,8 @@ function WhatsappTemplateRow({
                   const key = `${t.name}|${t.language}`;
                   const approved = t.status === "APPROVED";
                   return (
-                    <option key={key} value={key} disabled={!approved}>
-                      {approved ? `${t.name} (${t.language})` : `${t.name} (${t.language}) · ${waStatusLabel(t.status)}`}
+                    <option key={key} value={key} disabled={!approved} title={t.name}>
+                      {approved ? waOptionName(t, templates) : `${waOptionName(t, templates)} · ${waStatusLabel(t.status)}`}
                     </option>
                   );
                 })}

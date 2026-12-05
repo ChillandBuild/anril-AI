@@ -423,7 +423,7 @@ export function ConversationList(props: Props) {
               ? [lead.wants.items, lead.wants.total_paise ? formatRupees(lead.wants.total_paise) : ""].filter(Boolean).join(" · ")
               : "";
             const line2 = aiHandling
-              ? customerWaiting ? "🤖 Anril is replying" : `🤖 ${preview}`
+              ? customerWaiting ? "🤖 Anril AI is replying" : `🤖 ${preview}`
               : `${isBot ? "AI: " : ""}${preview}`;
             return (
               <Fragment key={lead.id}>

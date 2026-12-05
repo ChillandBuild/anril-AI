@@ -2614,7 +2614,7 @@ async def _partner_switched_off(tenant_id: str) -> tuple[int, dict] | None:
     from app.services.automation_guards import instant_template_allowed
     if await asyncio.to_thread(instant_template_allowed, tenant_id, "partner"):
         return None
-    return _partner_error(409, "auto_reply_off", "Partner API sends are switched off in Settings > Auto-Reply")
+    return _partner_error(409, "auto_reply_off", "Your other app's sends are switched off in Settings > Auto-Reply")
 
 
 def _partner_reference(payload: dict) -> str:

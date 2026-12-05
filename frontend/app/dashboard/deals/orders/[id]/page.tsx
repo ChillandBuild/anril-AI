@@ -222,7 +222,7 @@ export default function OrderPage() {
               <div className="text-right">
                 <p className="text-[11px] text-on-surface-muted">Sold by</p>
                 <p className="inline-flex items-center gap-1 font-label text-xs font-bold text-[#0A1528]">
-                  {o.sold_by.ai ? <><Bot size={13} /> AI agent</> : o.sold_by.name ? <><User size={13} /> {o.sold_by.name}</> : "—"}
+                  {o.sold_by.ai ? <><Bot size={13} /> Anril AI</> : o.sold_by.name ? <><User size={13} /> {o.sold_by.name}</> : "—"}
                 </p>
               </div>
             </div>

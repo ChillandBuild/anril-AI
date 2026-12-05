@@ -1,4 +1,4 @@
-"""v9.2 Anril Brain, the top of the page: how much the AI agent knows, who it is, the goal of every
+"""v9.2 Anril Brain, the top of the page: how much Anril AI knows, who it is, the goal of every
 chat, Never do, recent changes and this week's numbers.
 
 Everything here is read from what already drives replies (the Description sections, the language

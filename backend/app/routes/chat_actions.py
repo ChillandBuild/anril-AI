@@ -121,7 +121,7 @@ def mark_not_buying(lead_id: UUID, payload: NotBuyingIn, ctx: dict = Depends(req
 
 @router.get("/{lead_id}/lost-guess")
 async def lost_guess(lead_id: UUID, ctx: dict = Depends(require_conversations_reply)):
-    """Mark Lost: the reason chips for this business and the AI agent's guess from the chat
+    """Mark Lost: the reason chips for this business and Anril AI's guess from the chat
     ({choices, reason, quote}). A telecaller only for their own customers."""
     from app.services import lost_reasons
     db = get_supabase()

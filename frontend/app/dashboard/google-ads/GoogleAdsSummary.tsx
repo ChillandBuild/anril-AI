@@ -38,7 +38,7 @@ export function GoogleAdsSummary({ report, showMoney }: { report: GoogleAdsRepor
     ...(showMoney ? [{ label: "Spent", value: t.spent_paise != null ? formatRupees(t.spent_paise) : "—", hint: t.spent_paise != null ? "this month" : "add the spend below" }] : []),
     { label: "Clicks", value: t.clicks != null ? t.clicks.toLocaleString("en-IN") : "—", hint: perClick ? `${perClick} per click` : "from the spend report" },
     { label: "Chats + calls", value: (t.chats + t.calls).toLocaleString("en-IN"), hint: `${t.chats} WhatsApp · ${t.calls} calls` },
-    { label: "Hot", value: t.hot.toLocaleString("en-IN"), hint: "scored by the AI agent", tone: "text-[#b42318]" },
+    { label: "Hot", value: t.hot.toLocaleString("en-IN"), hint: "scored by Anril AI", tone: "text-[#b42318]" },
     {
       label: "Paid",
       value: showMoney && t.paid_paise != null ? `${t.paid_orders} · ${formatRupees(t.paid_paise)}` : String(t.paid_orders),

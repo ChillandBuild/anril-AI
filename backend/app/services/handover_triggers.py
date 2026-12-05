@@ -53,7 +53,7 @@ def order_above(cfg: dict) -> int:
 
 def big_order(db, tenant_id: str, lead_id: str, message: str, cfg: dict, now: datetime | None = None) -> bool:
     """A bulk order in the message, or an open order for this customer (made in the last 15 minutes,
-    e.g. by the AI agent in this reply) at or above the owner's amount."""
+    e.g. by Anril AI in this reply) at or above the owner's amount."""
     if bulk(message):
         return True
     since = ((now or datetime.now(timezone.utc)) - timedelta(minutes=15)).isoformat()

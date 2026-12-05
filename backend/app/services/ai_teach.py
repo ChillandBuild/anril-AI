@@ -1,4 +1,4 @@
-"""Teach & offers: what the owner taught the AI agent, and the offers that are on now.
+"""Teach & offers: what the owner taught Anril AI, and the offers that are on now.
 
 Two tables (migration 311, tenant-scoped, backend service key only):
   ai_teach_items  kind 'answer' (a doubt + how to answer it), kind 'word' (a word the shop uses) and
@@ -361,7 +361,7 @@ def _liked_count(db, tenant_id: str) -> int:
 
 def like_message(db, tenant_id: str, message_id: str, user_id: str | None = None, *,
                  caller_id: str | None = None) -> dict:
-    """👍 on an AI agent reply in Chats: saves it with the customer's message(s) just before it.
+    """👍 on an Anril AI reply in Chats: saves it with the customer's message(s) just before it.
     caller_id (a telecaller): only replies on their own customers, like the thumbs-down."""
     try:
         found = _rows(db.table("messages").select("id, lead_id, direction, is_ai_generated, content, created_at")
@@ -372,7 +372,7 @@ def like_message(db, tenant_id: str, message_id: str, user_id: str | None = None
         raise TeachError("That message was not found.", 404)
     msg = found[0]
     if msg.get("direction") != "outbound" or not msg.get("is_ai_generated"):
-        raise TeachError("Only replies the AI agent sent can be liked.")
+        raise TeachError("Only replies Anril AI sent can be liked.")
     if caller_id is not None:
         lead = _rows(db.table("leads").select("assigned_to").eq("id", msg["lead_id"]).eq("tenant_id", tenant_id)
                      .limit(1).execute())
