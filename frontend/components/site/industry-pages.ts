@@ -146,7 +146,7 @@ export const INDUSTRY_PAGES: readonly IndustryPage[] = [
       ],
     },
     faqs: [
-      { q: "Does it reply in Tamil?", a: "Yes. Tanglish by default, and Tamil, English or any other language, based on how the student or parent writes. It understands voice notes too." },
+      { q: "Does it reply in Tamil?", a: "Yes. It replies in Tamil, English, Tanglish or any other language, based on how the student or parent writes. It understands voice notes too." },
       { q: "Can it send our brochure and fee details?", a: "Yes. It sends your brochure, fee details and photos right in the chat." },
       { q: "What if a parent asks something the AI doesn't know?", a: "It does not guess. It passes the chat to your team with the full history." },
       { q: "Can we send admission updates to all past enquiries?", a: "Yes. Anril Reach sends bulk WhatsApp messages through the official WhatsApp API, to people who agreed to hear from you." },
@@ -715,7 +715,7 @@ export const INDUSTRY_PAGES: readonly IndustryPage[] = [
       ],
     },
     faqs: [
-      { q: "Does it reply in Tamil?", a: "Yes. Tanglish by default, and Tamil, English or any other language, based on how the student writes. It understands voice notes too." },
+      { q: "Does it reply in Tamil?", a: "Yes. It replies in Tamil, English, Tanglish or any other language, based on how the student writes. It understands voice notes too." },
       { q: "Can it share our batch timings and fees?", a: "Yes. It answers from the course list, batches and fees you give us, and sends your brochure in the chat." },
       { q: "Can we tell all past enquiries about a new batch?", a: "Yes. Anril Reach sends bulk WhatsApp messages through the official WhatsApp API, to people who agreed to hear from you." },
       { q: "Can we check our counsellors' calls?", a: "Yes. The telecaller software records and scores each counsellor's calls, so you know who converts." },
@@ -1067,7 +1067,7 @@ export const INDUSTRY_PAGES: readonly IndustryPage[] = [
     faqs: [
       { q: "Can members pay online?", a: "Yes. The AI can send a Razorpay payment link, and you see whether it is paid." },
       { q: "Can it remind members to renew?", a: "Yes. Anril Reach sends WhatsApp messages to members who agreed to hear from you." },
-      { q: "Does it reply in Tamil?", a: "Yes. Tanglish by default, and Tamil, English or any other language, including voice notes." },
+      { q: "Does it reply in Tamil?", a: "Yes. It replies in Tamil, English, Tanglish or any other language the customer uses, including voice notes." },
       { q: "Can our trainers take over a chat?", a: "Yes, any time. The full chat stays on screen." },
       COST_FAQ,
     ],

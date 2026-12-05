@@ -32,10 +32,10 @@ export const PRODUCT_PAGES: readonly Landing[] = [
     label: "WhatsApp AI agent",
     title: "WhatsApp AI Chatbot for Business (Tamil & English) | Anril AI",
     description:
-      "Anril's WhatsApp AI agent replies to every enquiry in seconds, day and night, in Tanglish or any language, and scores leads Hot, Warm or Cold. From ₹999.",
+      "Anril's WhatsApp AI agent replies to every enquiry in seconds, day and night, in each customer's own language, and scores leads Hot, Warm or Cold. From ₹999.",
     h1: "WhatsApp AI agent that replies to every enquiry",
     opening:
-      "Anril's WhatsApp AI agent answers customer enquiries on WhatsApp, Instagram and Facebook in seconds, using your own business information. It replies in Tanglish by default, understands voice notes, scores each lead Hot, Warm or Cold, and hands over to your team when needed.",
+      "Anril's WhatsApp AI agent answers customer enquiries on WhatsApp, Instagram and Facebook in seconds, using your own business information. It replies in each customer's own language, understands voice notes, scores each lead Hot, Warm or Cold, and hands over to your team when needed.",
     sections: [
       {
         h: "What can Anril's AI agent answer?",
@@ -48,7 +48,7 @@ export const PRODUCT_PAGES: readonly Landing[] = [
       {
         h: "Does it reply in Tamil and Tanglish?",
         p: [
-          "Yes. Anril replies in Tanglish, Tamil written in English letters, by default, because that is how many customers in Tamil Nadu type on WhatsApp. It can also reply in any other language your customers use. It understands voice notes too, so a customer who records a message instead of typing still gets an answer.",
+          "Yes. Anril replies in the language each customer writes in: Tamil, English, or Tanglish (Tamil written in English letters, as many customers in Tamil Nadu type on WhatsApp). It can also reply in any other language your customers use. It understands voice notes too, so a customer who records a message instead of typing still gets an answer.",
         ],
       },
       {
@@ -281,7 +281,7 @@ export const PRODUCT_PAGES: readonly Landing[] = [
       {
         h: "What happens to the leads?",
         p: [
-          "Every enquiry that comes from your posts and ads lands in Anril's AI chat. It replies in seconds, in Tanglish or any language, scores the lead Hot, Warm or Cold, and passes hot leads to your team. You see which enquiries are ready to buy instead of a long list of unanswered messages.",
+          "Every enquiry that comes from your posts and ads lands in Anril's AI chat. It replies in seconds, in the customer's own language, scores the lead Hot, Warm or Cold, and passes hot leads to your team. You see which enquiries are ready to buy instead of a long list of unanswered messages.",
         ],
       },
       {

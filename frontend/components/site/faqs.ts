@@ -18,7 +18,7 @@ export const HOME_FAQ: readonly FaqEntry[] = [
   },
   {
     q: "Does the AI reply in Tamil?",
-    a: "Yes. It replies in Tanglish by default and can reply in any language. It also understands voice notes.",
+    a: "Yes. It replies in each customer's own language: Tamil, English, Tanglish or any other language. It also understands voice notes.",
   },
   {
     q: "Can I keep my existing WhatsApp number?",

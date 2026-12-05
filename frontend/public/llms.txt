@@ -4,7 +4,7 @@
 
 ## Modules
 - Reach: bulk WhatsApp campaigns on the official WhatsApp API, with approved templates, contact lists and segments, scheduling, delivery and engagement reports.
-- Engage: AI agent replies on WhatsApp, Instagram DMs, Facebook Messenger and Telegram, from the business's own knowledge base. Replies in Tanglish by default, any language possible, understands voice notes. Scores leads Hot, Warm or Cold, follows up, and hands over to a human.
+- Engage: AI agent replies on WhatsApp, Instagram DMs, Facebook Messenger and Telegram, from the business's own knowledge base. Replies in each customer's own language (Tamil, English, Tanglish and others) and understands voice notes. Scores leads Hot, Warm or Cold, follows up, and hands over to a human.
 - Commerce: payment links (Razorpay) with status, orders from enquiries, GST invoices, catalogue, stock and low-stock alerts, dispatch status.
 - Telecaller software: records and scores sales calls in Tamil, English or any language, with telecaller performance measures.
 - Anril Attract: a done-for-you social media and Meta/Google ads service whose leads flow into Anril's AI agent.
