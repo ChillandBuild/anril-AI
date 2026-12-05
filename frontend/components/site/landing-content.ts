@@ -146,7 +146,7 @@ export const PRODUCT_PAGES: readonly Landing[] = [
       "Every WhatsApp, Instagram and Facebook enquiry in one list, scored Hot, Warm or Cold, with follow-ups and handover. Know who to call first. From ₹999.",
     h1: "WhatsApp CRM that tells you who to call first",
     opening:
-      "Anril puts every enquiry from WhatsApp, Instagram and Facebook into one lead list. The AI scores each lead Hot, Warm or Cold based on the conversation, follows up automatically, and passes hot leads to the right person on your team.",
+      "Anril is WhatsApp enquiry management software: it puts every enquiry from WhatsApp, Instagram and Facebook into one lead list. The AI scores each lead Hot, Warm or Cold based on the conversation, follows up automatically, and passes hot leads to the right person on your team.",
     sections: [
       {
         h: "What is a WhatsApp CRM?",
@@ -175,6 +175,7 @@ export const PRODUCT_PAGES: readonly Landing[] = [
       },
     ],
     faqs: [
+      { q: "What is WhatsApp enquiry management?", a: "WhatsApp enquiry management means every enquiry that arrives on WhatsApp is recorded as a lead, answered, scored and followed up, so none is missed. Anril does this for WhatsApp, Instagram and Facebook enquiries in one list." },
       { q: "Do I need a separate CRM?", a: "No. Leads, conversations, payments and orders are kept together in Anril." },
       { q: "Can I see my team's performance?", a: "Yes. Anril shows conversation and team reports." },
       { q: "Does it work on mobile?", a: "It runs in the browser. A mobile app is also available with limited features." },

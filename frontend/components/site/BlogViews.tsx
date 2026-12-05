@@ -89,6 +89,12 @@ export function BlogArticle({ post }: { post: Post }) {
                   </tbody>
                 </table>
               </div>
+            ) : b.type === "ol" ? (
+              <ol key={i}>
+                {b.items.map((it) => (
+                  <li key={it}>{it}</li>
+                ))}
+              </ol>
             ) : (
               <ul key={i}>
                 {b.items.map((it) => (
