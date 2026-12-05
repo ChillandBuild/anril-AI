@@ -88,10 +88,10 @@ export const HANDOVER_OPTIONS: { value: Handover; label: string; help: string }[
 ];
 
 export const AI_DOWN_OPTIONS: { value: AiDown; label: string; help: string }[] = [
-  { value: "pause", label: "Pause and try again", help: "Calls wait and retry every minute until the AI agent is back." },
+  { value: "pause", label: "Pause and try again", help: "Calls wait and retry every minute until Anril AI is back." },
   { value: "recording", label: "Play the recording", help: "People hear a recording instead, and press 1 as in a normal campaign." },
   { value: "telecaller", label: "Ring a telecaller", help: "A free telecaller talks to the person instead of the AI." },
-  { value: "second_agent", label: "Use the second AI agent", help: "A backup AI agent in another place takes the call." },
+  { value: "second_agent", label: "Use the backup Anril AI", help: "A backup copy of Anril AI takes the call." },
 ];
 
 /* ---------- The campaign choices on the steps ---------- */
@@ -152,20 +152,20 @@ export type AiContext = {
  *  The server checks the same rules again and its sentence is shown as it is. */
 export function aiProblem(c: AiChoices, onInterested: string, ctx: AiContext): string | null {
   if (!usesAi(c, onInterested)) return null;
-  if (!ctx.hasGeminiKey) return "The AI agent talks using your own Gemini key. Ask the Anril team to add it first.";
+  if (!ctx.hasGeminiKey) return "Anril AI talks using your own Gemini key. Ask the Anril team to add it first.";
   if (!c.goal.trim() || !c.interestedRule.trim()) {
-    return "Please write the AI agent's goal for this campaign and what counts as interested.";
+    return "Please write Anril AI's goal for this campaign and what counts as interested.";
   }
   if (c.goal.trim().length > GOAL_MAX) return `The goal can be at most ${GOAL_MAX} letters.`;
   if (c.interestedRule.trim().length > RULE_MAX) return `"Who counts as interested" can be at most ${RULE_MAX} letters.`;
   if (parseMinutes(c.minutes) === null) return `Pick a call length from ${MINUTES_MIN} to ${MINUTES_MAX} minutes.`;
   if (c.mode === "ai") {
-    if (c.onAiDown === "recording" && !ctx.recordingId) return "Pick a recording to play when the AI agent cannot take a call.";
+    if (c.onAiDown === "recording" && !ctx.recordingId) return "Pick a recording to play when Anril AI cannot take a call.";
     if (c.onAiDown === "telecaller" && ctx.telecallersWithMobile === 0) {
-      return "Add a mobile number for at least one telecaller to ring them when the AI agent is down.";
+      return "Add a mobile number for at least one telecaller to ring them when Anril AI is down.";
     }
     if (c.onAiDown === "second_agent" && !ctx.secondAgent) {
-      return "A second AI agent is not set up yet. Please pick another choice for when the AI is down.";
+      return "The backup Anril AI is not set up yet. Please pick another choice for when the AI is down.";
     }
   }
   return null;
@@ -205,13 +205,13 @@ export function stopReasonNote(reason: string | null | undefined): string | null
   switch (reason) {
     case "monthly_cap": return "Stopped: this month's call limit was reached";
     case "switched_off": return "Stopped: Bulk Calls was switched off";
-    case "ai_switched_off": return "Stopped: the AI agent was switched off for your account";
+    case "ai_switched_off": return "Stopped: Anril AI was switched off for your account";
     case "ai_monthly_cap": return "Stopped: this month's AI minutes were used up";
     default: return null;
   }
 }
 
-export const AI_PAUSED_TEXT = "AI calls are paused: the AI agent is not answering. Calls wait and retry each minute.";
+export const AI_PAUSED_TEXT = "AI calls are paused: Anril AI is not answering. Calls wait and retry each minute.";
 
 /** What happened at the handover, or null when there was none to show. */
 export function handoverText(h: AiHandover | null | undefined): string | null {

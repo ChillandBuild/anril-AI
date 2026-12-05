@@ -153,7 +153,7 @@ function CallAiForm() {
 }
 
 /** The Call AI card on Bulk Calls home: what the AI knows about the business, and this month's AI use.
- *  Shown only when the AI agent is switched on for the account. */
+ *  Shown only when Anril AI is switched on for the account. */
 export function BulkCallsCallAi({ config }: { config: VoiceConfig }) {
   const [open, setOpen] = useState(false);
   const ai = config.ai;
@@ -164,7 +164,7 @@ export function BulkCallsCallAi({ config }: { config: VoiceConfig }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h3 className="flex items-center gap-2 font-headline text-base font-bold text-on-surface"><Bot size={16} /> Call AI</h3>
-          <p className="font-body text-sm text-on-surface-muted">What the AI agent knows about your business. It uses this on every AI call.</p>
+          <p className="font-body text-sm text-on-surface-muted">What Anril AI knows about your business. It uses this on every AI call.</p>
           {u && (
             <p className="mt-1 font-body text-xs text-on-surface-muted">
               This month: {u.calls.toLocaleString("en-IN")} AI {u.calls === 1 ? "call" : "calls"} · {u.minutes.toLocaleString("en-IN")}

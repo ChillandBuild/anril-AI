@@ -26,7 +26,7 @@ export function GeminiWarning({ show }: { show: boolean }) {
   if (!show) return null;
   return (
     <p role="alert" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 font-body text-sm text-amber-800">
-      The AI agent talks using your own Gemini key, and none is saved yet. Ask the Anril team to add it for you.
+      Anril AI talks using your own Gemini key, and none is saved yet. Ask the Anril team to add it for you.
     </p>
   );
 }
@@ -53,7 +53,7 @@ export function AiCampaignFields(p: {
     <div className="mt-4 space-y-1">
       <CountedField
         id="bulk-ai-goal"
-        label="What should the AI agent do on this call?"
+        label="What should Anril AI do on this call?"
         help='One line. Example: "Tell them about the Pongal offer: 20% off reports till 15 Jan."'
         value={c.goal}
         onChange={(v) => set({ goal: v })}
@@ -83,7 +83,7 @@ export function AiCampaignFields(p: {
       {p.includeDown && (
         <RadioList
           name="bulk-ai-down"
-          legend="If the AI agent is down"
+          legend="If Anril AI is down"
           value={c.onAiDown}
           onChange={(v) => set({ onAiDown: v })}
           options={down}
@@ -132,7 +132,7 @@ export function buildStartStep(a: {
   const { choices: c } = a;
   const modes: RadioOption<StartMode>[] = [
     { value: "recording", label: "Recording", help: "People hear your recording and press 1 if interested." },
-    { value: "ai", label: "AI agent", help: "An AI agent talks to each person from the first second and works out who is interested." },
+    { value: "ai", label: "Anril AI", help: "Anril AI talks to each person from the first second and works out who is interested." },
   ];
   const before = (
     <div>
@@ -162,7 +162,7 @@ export function buildStartStep(a: {
     title: "How does the call start?",
     before,
     hideRecording: !needsRecording(c),
-    recordingLabel: c.mode === "ai" ? "Recording to play when the AI agent cannot take a call" : "Which recording should they hear?",
+    recordingLabel: c.mode === "ai" ? "Recording to play when Anril AI cannot take a call" : "Which recording should they hear?",
     problem: c.mode === "ai" ? aiProblem(c, a.onInterested, a.ctx) : null,
   };
 }
@@ -171,7 +171,7 @@ export function buildStartStep(a: {
 export type ConfirmAi = {
   /** The AI starts the call: there are no keys to press, so the "other keys" part is not shown. */
   mode: StartMode;
-  /** The "AI agent" choice next to telecaller and call-back list, or null when it is not offered (AI starts the call). */
+  /** The "Anril AI" choice next to telecaller and call-back list, or null when it is not offered (AI starts the call). */
   option: { off: boolean; help: string } | null;
   /** The goal / rule / handover / length boxes, when a press of 1 goes to the AI. */
   fields: ReactNode;
@@ -198,11 +198,11 @@ export function buildConfirmAi(a: {
   const off = !a.ai.enabled || !a.ai.has_gemini_key;
   const help = !a.ai.has_gemini_key
     ? "Needs your Gemini key: ask the Anril team to add it."
-    : "An AI agent talks to the person who pressed 1, then hands them to a telecaller if they want to buy.";
+    : "Anril AI talks to the person who pressed 1, then hands them to a telecaller if they want to buy.";
   return {
     mode: c.mode,
     option: c.mode === "ai" ? null : { off, help },
-    legend: c.mode === "ai" ? "When the AI agent finds someone interested" : "When someone presses 1",
+    legend: c.mode === "ai" ? "When Anril AI finds someone interested" : "When someone presses 1",
     costInr: c.mode === "ai" ? a.lineCostInr : undefined,
     minutesText: c.mode === "ai"
       ? `Up to ${estimateAiMinutes(a.people, parseMinutes(c.minutes) ?? MINUTES_DEFAULT, a.atATime)} min`

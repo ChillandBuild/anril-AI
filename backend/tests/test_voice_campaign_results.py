@@ -1095,7 +1095,7 @@ def test_a_row_id_with_a_line_break_is_not_a_row_id(client, db, monkeypatch, cap
     assert res.status_code == 200 and seen == [] and ROW not in caplog.text
 
 
-# ---- the AI agent's verdict (migration 362) ----
+# ---- Anril AI's verdict (migration 362) ----
 
 @pytest.mark.parametrize("status,digits,verdict,campaign,expected", [
     ("answered", "1", NOT_INTERESTED, None, NOT_INTERESTED),           # pressed 1, then told the AI "no"

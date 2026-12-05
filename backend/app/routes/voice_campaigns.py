@@ -162,7 +162,7 @@ def _require_enabled(tenant_id: str):
     return config
 
 
-AI_OFF = "The AI agent is not switched on for your account yet. Please ask the Anril team to turn it on."
+AI_OFF = "Anril AI is not switched on for your account yet. Please ask the Anril team to turn it on."
 
 
 def _has_gemini_key(tenant_id: str) -> bool:
@@ -190,28 +190,28 @@ def _checked_ai_settings(db, tenant_id: str, config, mode: str, on_interested: s
                          has_recording: bool) -> dict | None:
     """The campaign's AI choices, or None when the AI is not used. Each choice is refused here, in a plain
     sentence, when what it needs is missing. Example: on_ai_down "recording" with no recording picked -> 400
-    "Pick a recording to play when the AI agent cannot take a call."; Kelir with the AI off -> 403."""
+    "Pick a recording to play when Anril AI cannot take a call."; Kelir with the AI off -> 403."""
     if not _uses_ai(mode, on_interested):
         return None
     if mode == MODE_AI and on_interested == ON_AI:
-        raise _bad("When the AI agent starts the call, a press of 1 cannot go to the AI again. Pick a telecaller or the call-back list.")
+        raise _bad("When Anril AI starts the call, a press of 1 cannot go to the AI again. Pick a telecaller or the call-back list.")
     if not config.ai_enabled:
         raise _bad(AI_OFF, 403)
     if not _has_gemini_key(tenant_id):
-        raise _bad("The AI agent talks using your own Gemini key. Please add it in Settings first.")
+        raise _bad("Anril AI talks using your own Gemini key. Please add it in Settings first.")
     goal, rule = (raw.goal.strip(), raw.interested_rule.strip()) if raw else ("", "")
     if not goal or not rule:
-        raise _bad("Please write the AI agent's goal for this campaign and what counts as interested.")
+        raise _bad("Please write Anril AI's goal for this campaign and what counts as interested.")
     ai = raw.model_dump()
     ai.update(goal=goal, interested_rule=rule)
     if mode == MODE_AI:
         down = ai["on_ai_down"]
         if down == AI_DOWN_RECORDING and not has_recording:
-            raise _bad("Pick a recording to play when the AI agent cannot take a call.")
+            raise _bad("Pick a recording to play when Anril AI cannot take a call.")
         if down == AI_DOWN_TELECALLER and not count_ready_telecallers(db, tenant_id).get("with_mobile"):
-            raise _bad("Add a mobile number for at least one telecaller to ring them when the AI agent is down.")
+            raise _bad("Add a mobile number for at least one telecaller to ring them when Anril AI is down.")
         if down == AI_DOWN_SECOND and not settings.piopiy_ai_second_agent_id:
-            raise _bad("A second AI agent is not set up yet. Please pick another choice for when the AI is down.")
+            raise _bad("The backup Anril AI is not set up yet. Please pick another choice for when the AI is down.")
     return ai
 
 

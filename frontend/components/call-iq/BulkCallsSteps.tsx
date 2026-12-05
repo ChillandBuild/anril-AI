@@ -271,7 +271,7 @@ function OnInterestedChoice(p: {
       off: noMobile,
     },
   ];
-  if (p.ai?.option) options.push({ value: "ai", label: "AI agent", help: p.ai.option.help, off: p.ai.option.off });
+  if (p.ai?.option) options.push({ value: "ai", label: "Anril AI", help: p.ai.option.help, off: p.ai.option.off });
   const hint = p.value === "connect" && !noMobile ? connectHint(p.telecallers) : null;
   // Connect falls back to the call-back list when nobody is free, so both choices need to say who gets those people.
   const showAssign = p.value === "callback" || p.value === "connect";

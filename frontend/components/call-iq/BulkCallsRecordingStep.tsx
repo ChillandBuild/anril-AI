@@ -60,7 +60,7 @@ export function StepRecording(p: {
   name: string;
   onName: (v: string) => void;
   callerId: string | null;
-  /** Set when the AI agent is switched on: adds the "How does the call start?" choice and may hide the recording list. */
+  /** Set when Anril AI is switched on: adds the "How does the call start?" choice and may hide the recording list. */
   start?: StartStepAi;
   /** Copying an old campaign: its recording gets a "Copied" tag, or (gone) an amber line asks for a new one. */
   copied?: { recordingId: string | null; recordingGone: boolean };

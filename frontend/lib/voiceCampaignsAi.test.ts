@@ -82,7 +82,7 @@ describe("aiProblem", () => {
     expect(aiProblem(filled({ onAiDown: "recording" }), "callback", ctx)).toMatch(/Pick a recording/);
     expect(aiProblem(filled({ onAiDown: "recording" }), "callback", { ...ctx, recordingId: "r1" })).toBeNull();
     expect(aiProblem(filled({ onAiDown: "telecaller" }), "callback", { ...ctx, telecallersWithMobile: 0 })).toMatch(/mobile number/);
-    expect(aiProblem(filled({ onAiDown: "second_agent" }), "callback", ctx)).toMatch(/second AI agent/);
+    expect(aiProblem(filled({ onAiDown: "second_agent" }), "callback", ctx)).toMatch(/backup Anril AI/);
     expect(aiProblem(filled({ onAiDown: "second_agent" }), "callback", { ...ctx, secondAgent: true })).toBeNull();
   });
   it("a press of 1 that goes to the AI needs the fields but not the AI-down choice", () => {
@@ -121,7 +121,7 @@ describe("estimateAiLineInr", () => {
 describe("words for results", () => {
   it("names every stop reason and says nothing for the others", () => {
     expect(stopReasonNote("ai_monthly_cap")).toMatch(/AI minutes/);
-    expect(stopReasonNote("ai_switched_off")).toMatch(/AI agent was switched off/);
+    expect(stopReasonNote("ai_switched_off")).toMatch(/Anril AI was switched off/);
     expect(stopReasonNote("monthly_cap")).toMatch(/call limit/);
     expect(stopReasonNote("client")).toBeNull();
     expect(stopReasonNote(null)).toBeNull();

@@ -79,7 +79,7 @@ export function BulkCallsTab() {
   const [scheduleAt, setScheduleAt] = useState(defaultScheduleValue);
   // A "call the no-answers again" draft copies its keys from the old campaign: true when one of them rings a telecaller.
   const [againRings, setAgainRings] = useState(false);
-  // The AI agent: how the call starts and its choices (only used when the account has the AI switched on).
+  // Anril AI: how the call starts and its choices (only used when the account has the AI switched on).
   const [ai, setAi] = useState<AiChoices>(defaultAiChoices);
   const aiCtx: AiContext = {
     hasGeminiKey: config?.ai?.has_gemini_key ?? false,
@@ -199,7 +199,7 @@ export function BulkCallsTab() {
     }
     if (seq !== copySeq.current) return;
     const got = wizardFromCampaign(c, recordings);
-    // The AI agent switched off since: copy it as a recording campaign, as a new one would be.
+    // Anril AI switched off since: copy it as a recording campaign, as a new one would be.
     if (!config?.ai?.enabled && got.ai.mode === "ai") {
       got.ai = { ...got.ai, mode: "recording" };
       if (got.onInterested === "ai") got.onInterested = "callback";

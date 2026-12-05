@@ -82,7 +82,7 @@ def test_ai_settings_are_trimmed_and_choices_kept(ai):
 def test_ai_refused_when_the_ai_is_not_switched_on(ai):
     ai.config = BulkCallsConfig(enabled=True, caller_id="917948568665", monthly_answered_cap=2000)
     res = _ai_create(ai)
-    assert res.status_code == 403 and "AI agent is not switched on" in res.json()["detail"]
+    assert res.status_code == 403 and "Anril AI is not switched on" in res.json()["detail"]
     assert ai.db.tables[CAMPAIGNS] == []
 
 
@@ -116,7 +116,7 @@ def test_ai_down_ring_a_telecaller_needs_a_telecaller_mobile(ai):
 def test_ai_down_second_agent_needs_one_set_up(ai, monkeypatch):
     monkeypatch.setattr(vc.settings, "piopiy_ai_second_agent_id", None)
     res = _ai_create(ai, ai_settings={**GOAL, "on_ai_down": "second_agent"})
-    assert res.status_code == 400 and "second AI agent" in res.json()["detail"]
+    assert res.status_code == 400 and "backup Anril AI" in res.json()["detail"]
     monkeypatch.setattr(vc.settings, "piopiy_ai_second_agent_id", "11111111-2222-3333-4444-555555555555")
     assert _ai_create(ai, ai_settings={**GOAL, "on_ai_down": "second_agent"}).status_code == 200
 

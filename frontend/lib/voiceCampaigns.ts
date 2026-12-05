@@ -17,7 +17,7 @@ export type VoiceConfig = {
   /** True when calls are held back on Anril's side. Missing on an older backend. */
   paused?: boolean;
   paused_reason?: string | null;
-  /** The AI agent: switched on by the Anril team, the client's Gemini key, this month's use. Missing on an older backend. */
+  /** Anril AI: switched on by the Anril team, the client's Gemini key, this month's use. Missing on an older backend. */
   ai?: VoiceAiConfig;
 };
 
@@ -161,7 +161,7 @@ export type CampaignSummary = {
   key_actions?: VoiceKeyActions | null;
   /** Rupees spent on this campaign so far. */
   cost_inr?: number;
-  /** "ai" when the AI agent starts the call. Missing on an older backend: treat as "recording". */
+  /** "ai" when Anril AI starts the call. Missing on an older backend: treat as "recording". */
   mode?: "recording" | "ai";
   ai_settings?: AiSettings | null;
   /** Why a running campaign is not dialing anyone right now, or null. Missing on an older backend. */
@@ -187,7 +187,7 @@ export type VoiceCall = {
   /** The key the person pressed, as the server sends it. */
   digits?: string | null;
   contact_values?: VoiceContactValues | null;
-  /** "ai" when the AI agent talked to this person. */
+  /** "ai" when Anril AI talked to this person. */
   call_kind?: string | null;
   ai_reason?: string | null;
   ai_note?: string | null;

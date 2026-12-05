@@ -30,7 +30,7 @@ export function AiMeterTiles({ meter }: { meter: AiMeter }) {
   const tiles = meterTiles(meter, rupeesText);
   return (
     <div className="mt-5">
-      <h3 className="flex items-center gap-2 font-headline text-base font-bold text-on-surface"><Bot size={16} /> AI agent</h3>
+      <h3 className="flex items-center gap-2 font-headline text-base font-bold text-on-surface"><Bot size={16} /> Anril AI</h3>
       <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
         {tiles.map(([label, value]) => (
           <div key={label} className="rounded-xl bg-surface-low px-4 py-3">

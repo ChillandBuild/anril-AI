@@ -85,7 +85,7 @@ describe("copyNote", () => {
   it("an AI campaign has no recording or keys to copy", () => {
     const c = summary({ mode: "ai", on_interested: "callback" });
     expect(copyNote(c, wizardFromCampaign(c, []), [])).toBe(
-      "Copied from New year offer: the AI agent starts the call, pressing 1 → call-back list, "
+      "Copied from New year offer: Anril AI starts the call, pressing 1 → call-back list, "
       + "pressed-1 people → Shared list. You can change any of these in the next steps. Its results stay with New year offer.",
     );
   });

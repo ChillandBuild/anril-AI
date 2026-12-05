@@ -70,7 +70,7 @@ export function batchLabel(b: VoiceBatch): string {
 const PRESS_ONE_TEXT: Record<OnInterested, string> = {
   callback: "call-back list",
   connect: "ring a free telecaller",
-  ai: "the AI agent",
+  ai: "Anril AI",
 };
 const KEY_TEXT: Record<string, string> = { callback: "call back", connect: "ring a telecaller", stop: "stop" };
 
@@ -79,7 +79,7 @@ const KEY_TEXT: Record<string, string> = { callback: "call back", connect: "ring
 export function copyNote(c: CampaignSummary, s: CopiedSettings, recordings: VoiceRecording[]): string {
   const parts: string[] = [];
   if (s.ai.mode === "ai") {
-    parts.push("the AI agent starts the call");
+    parts.push("Anril AI starts the call");
   } else {
     const rec = recordings.find((r) => r.id === s.recordingId);
     parts.push(rec ? `recording ${rec.name}` : "recording deleted (pick a new one)");
