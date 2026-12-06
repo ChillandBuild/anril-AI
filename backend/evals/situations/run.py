@@ -11,9 +11,10 @@ the way production does it (services/situations.py):
   combined  semantic, and keyword when semantic finds nothing (what select_cards does).
 Each message is matched only against its own business's cards. The key tenant supplies the Jina key.
 
-Per row: hit = the expected card is among those chosen; wrong = cards chosen, none of them the
-expected one; miss = nothing chosen; false = a card chosen for a message that expects none.
-"False hits" = wrong + false. A cut-off is chosen with zero false hits and the most hits.
+Per row: hit = the expected card is among those chosen; miss = it is not; wrong = any OTHER card
+was chosen too (production sends every chosen card, so a wrong extra card counts even next to the
+right one: a row can be hit + wrong); false = a card chosen for a message that expects none.
+"False hits" = wrong + false rows. A cut-off is chosen with zero false hits and the most hits.
 
 Nothing is written to the database. --cache keeps the embeddings (no client text) so a re-run is free.
 """
@@ -67,20 +68,23 @@ def top(scored: list[tuple[float, int]], cutoff: float) -> list[int]:
     return [i for _, i in best[:situations.TOP_N]]
 
 
-def outcome(chosen: list[int], expected: int | None) -> str:
+def outcome(chosen: list[int], expected: int | None) -> list[str]:
+    """Labels for one row: hit or miss (plus wrong if any other card was chosen), or false / none_ok."""
     if expected is None:
-        return "false" if chosen else "none_ok"
-    if expected in chosen:
-        return "hit"
-    return "wrong" if chosen else "miss"
+        return ["false" if chosen else "none_ok"]
+    labels = ["hit" if expected in chosen else "miss"]
+    if any(i != expected for i in chosen):
+        labels.append("wrong")
+    return labels
 
 
-def tally(outcomes: list[tuple[str, str]]) -> dict:
-    """{lang: {hit, wrong, miss, false, none_ok}} plus "all"."""
+def tally(outcomes: list[tuple[str, list[str]]]) -> dict:
+    """{lang: {hit, wrong, miss, false, none_ok}} plus "all" (row counts per label)."""
     out = {lang: dict.fromkeys(("hit", "wrong", "miss", "false", "none_ok"), 0) for lang in (*LANGS, "all")}
-    for lang, result in outcomes:
-        out[lang][result] += 1
-        out["all"][result] += 1
+    for lang, labels in outcomes:
+        for label in labels:
+            out[lang][label] += 1
+            out["all"][label] += 1
     return out
 
 
@@ -99,7 +103,7 @@ def choose(sweep: dict) -> tuple[float, bool]:
 
 
 def print_sweep(name: str, sweep: dict) -> None:
-    print(f"\n{name}: hits / false hits (wrong card + card for a no-card message) / misses, per language")
+    print(f"\n{name}: hits / false hits (rows with a wrong card + cards for a no-card message) / misses")
     print("  cut   " + "".join(f"{lang:>16s}" for lang in (*LANGS, "all")))
     for c in CUTOFFS:
         cells = "".join(f"{t['hit']:>6d} /{t['wrong'] + t['false']:>3d} /{t['miss']:>3d}"

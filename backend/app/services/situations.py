@@ -168,7 +168,10 @@ def _is_tamil(word: str) -> bool:
 def _same_word(a: str, b: str) -> bool:
     """Equal, or (Tamil only) one is the other plus a case or verb ending: விலை / விலையை,
     தமிழ் / தமிழில். The shorter word, less a final pulli, must be at least _TAMIL_STEM_MIN code
-    points and start the longer one, so பொருத்தம் / பொருள் and ஆப் / ஆப்பிள் stay apart."""
+    points and start the longer one, so பொருத்தம் / பொருள் and ஆப் / ஆப்பிள் stay apart.
+    Known limits (pinned in tests): a stem that is also a different word's start still matches
+    (வேலை "work" / வேலைக்காரி "servant"), and a stem that changes before its ending is missed
+    (ஜாதகம் / ஜாதகத்தை: -ம் becomes -த்த)."""
     if a == b:
         return True
     if not (_is_tamil(a) and _is_tamil(b)):
@@ -265,9 +268,10 @@ def _match_mode(tenant_id: str) -> str:
     """"semantic" only for a tenant whose situations_match_mode setting says so and whose knowledge
     search is not keyword-only (kb_retrieval_mode=keyword, e.g. no Jina key); otherwise MATCH_MODE."""
     try:
-        mode = (get_setting("situations_match_mode", fallback=MATCH_MODE, tenant_id=tenant_id) or MATCH_MODE).lower()
-        if mode == "semantic" and (get_setting("kb_retrieval_mode", fallback="semantic", tenant_id=tenant_id)
-                                   or "semantic").lower() == "keyword":
+        mode = str(get_setting("situations_match_mode", fallback=MATCH_MODE, tenant_id=tenant_id)
+                   or MATCH_MODE).strip().lower()
+        if mode == "semantic" and str(get_setting("kb_retrieval_mode", fallback="semantic", tenant_id=tenant_id)
+                                      or "semantic").strip().lower() == "keyword":
             return "keyword"
         return mode
     except Exception as e:
