@@ -723,18 +723,18 @@ async def _run_rounds(companion: dict, provider: str, tenant_id: str, conversati
 async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw: str | None,
                        app_data: str | None, kb: KbResult | None, mood: str, model: str | None,
                        reply_format: ReplyFormat | None) -> tuple[str | None, bool]:
-    """Chart guard, part 2: (raw reply to use, handed off?). Only for chart_guard characters with a chart
-    in app_data; small talk and an already handed-off reply are not checked.
+    """Chart guard, part 2: (raw reply to use, handed off?). Checks every reply for chart_guard characters
+    with a chart in app_data, except the fallback and handoff lines (neither holds a chart fact).
     Example: draft "Guru is in your 7th house" (chart: Guru in Simmam, house 8; today house 1 from rasi)
     -> one redo with that fact listed -> "Guru is in Simmam, your 8th house..." -> sent. A redo that is
     still wrong (or fails) -> (draft, True): the person gets the handoff line, not the wrong fact."""
-    if not companion.get("chart_guard") or not app_data or is_small_talk(kb) or not _has_text(raw):
+    if not companion.get("chart_guard") or not app_data or not _has_text(raw):
         return raw, False
     chart = chart_check.parse_app_data(app_data)
     if chart.empty():
         return raw, False
     basis = _read_reply(raw, mood, kb, companion, reply_format)[2]
-    if basis in (None, "chat") or _handed_off(basis, companion):   # a question back, or already the handoff line
+    if basis is None or _handed_off(basis, companion):   # fallback "sorry" line, or already the handoff line
         return raw, False
     wrong = chart_check.find_wrong(chart, _visible(raw))
     if not wrong:

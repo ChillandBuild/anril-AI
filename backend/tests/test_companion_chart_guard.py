@@ -8,6 +8,7 @@ import json
 import pytest
 
 from app.companion import engine
+from app.companion.kb.types import KbResult
 from tests.test_chart_check import CHART
 from tests.test_companion_engine import env, reply  # noqa: F401  (env is a fixture)
 
@@ -77,7 +78,7 @@ def test_guard_off_sends_the_draft_with_no_extra_call(env):
 
 def test_a_right_reply_and_a_question_back_are_not_redone(env):
     _guard(env)
-    env.state["replies"] = [RIGHT, "[mood: warm] [used: talk] Guru 7th house pathi ketkureengala?"]
+    env.state["replies"] = [RIGHT, "[mood: warm] [used: talk] Guru pathi enna ketkureengala?"]
     reply(env.jothidar["id"], "Kalyanam eppo?", app_data=APP_DATA)
     reply(env.jothidar["id"], "Guru?", app_data=APP_DATA)
     assert len(env.state["llm"]) == 2
@@ -244,3 +245,32 @@ def test_a_cut_that_leaves_only_a_bubble_break_hands_off(env):
     env.state["replies"] = [both_wrong, both_wrong]
     r = reply(env.jothidar["id"], "Kalyanam eppo?", app_data=APP_DATA, reply_format=FMT)
     assert r.text == HANDOFF and "---" not in "".join(r.bubbles)
+
+
+def test_chat_basis_reply_is_checked(env):
+    _guard(env)
+    env.state["replies"] = ["[mood: calm] [used: talk] Guru is in your 7th house, so marriage comes soon.", RIGHT]
+    r = reply(env.jothidar["id"], "Kalyanam eppo?", app_data=APP_DATA)
+    assert r.text == "Guru is in Simmam, your 8th house. Marriage needs patience."
+    assert len(env.state["llm"]) == 2
+
+
+def test_small_talk_reply_is_checked(env):
+    _guard(env)
+    env.state["kb_result"] = KbResult(needs_docs=False)
+    env.state["replies"] = [WRONG, RIGHT]
+    r = reply(env.jothidar["id"], "Vanakkam", app_data=APP_DATA)
+    assert r.text == "Guru is in Simmam, your 8th house. Marriage needs patience."
+    assert len(env.state["llm"]) == 2
+
+
+def test_handoff_and_fallback_not_checked(env):
+    _guard(env)
+    env.state["replies"] = [""]
+    r_empty = reply(env.jothidar["id"], "Kalyanam eppo?", app_data=APP_DATA)
+    assert r_empty.basis is None and len(env.state["llm"]) == 1
+
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["own_reasoning"] = False
+    env.state["replies"] = [WRONG]
+    r_strict = reply(env.jothidar["id"], "Kalyanam eppo?", app_data=APP_DATA)
+    assert r_strict.text == HANDOFF and len(env.state["llm"]) == 2
