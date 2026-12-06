@@ -302,22 +302,41 @@ def check_do(do) -> str:
     return do
 
 
-def split_version_content(content: str) -> tuple[str, str]:
-    """Back from "WHEN: ...\nDO: ..." to (when, do)."""
+_LINE_TAIL = re.compile(r"\nLINE: ([0-9a-fA-F-]{36})$")
+
+
+def parse_version_content(content: str) -> tuple[str, str, str | None]:
+    """Back from "WHEN: ...\nDO: ...[\nLINE: <id>]" to (when, do, business_line_id or None).
+    Versions saved before the LINE line existed have none: they restore as before."""
     text = str(content or "")
+    line_id = None
+    m = _LINE_TAIL.search(text)
+    if m:
+        line_id, text = m.group(1), text[:m.start()]
     head, _, tail = text.partition("\nDO: ")
-    return (head[len("WHEN: "):] if head.startswith("WHEN: ") else head), tail
+    return (head[len("WHEN: "):] if head.startswith("WHEN: ") else head), tail, line_id
 
 
-def record_version(db, tenant_id: str, item: dict, reason: str, user_id: str | None) -> None:
-    """Saves the card's WHEN/DO as a history row. Best-effort: the card is already saved, and a
-    history problem (the table not migrated yet, say) must not turn a good save into an error."""
+def split_version_content(content: str) -> tuple[str, str]:
+    """(when, do) of a version."""
+    when, do, _ = parse_version_content(content)
+    return when, do
+
+
+def record_version(db, tenant_id: str, item: dict, reason: str, user_id: str | None, *, strict: bool = False) -> None:
+    """Saves the card's WHEN/DO (and its business) as a history row.
+
+    Create and edit are best-effort (strict=False): the card is already saved, and a history problem
+    (the table not migrated yet, say) must never block or fail a save. A delete is strict: it is the
+    only copy of the card, so if the history cannot be written the delete is refused (503)."""
     try:
         knowledge_versions.save_situation_version(
             db, tenant_id, item["id"], _squash(item.get("prompt")), str(item.get("reply") or "").strip(),
-            reason, user_id)
+            reason, user_id, line_id=item.get("business_line_id"))
     except Exception as e:
         logger.warning("Could not save a version of situation %s for tenant %s: %s", item.get("id"), tenant_id, e)
+        if strict:
+            raise ai_teach.TeachError("Could not save the history for this delete. Try again.", 503) from None
 
 
 def get_card_row(db, tenant_id: str, item_id: str) -> dict:
@@ -403,7 +422,10 @@ def edit_card(db, tenant_id: str, item_id: str, when, do, *, user_id: str | None
     new_do = None if do is None else check_do(do)
     if not _has_version(db, tenant_id, item_id):
         record_version(db, tenant_id, old, "baseline", user_id)     # the text before the first recorded edit
-    item = ai_teach.update_item(db, tenant_id, item_id, new_when, new_do, line=line)
+    # A changed WHEN must not keep matching by its old meaning: clear the stored embedding in the same
+    # update, so even a failed re-embed (a background task) cannot leave the old vector in force.
+    stale = {"when_embedding": None} if new_when is not None and new_when != _squash(old.get("prompt")) else None
+    item = ai_teach.update_item(db, tenant_id, item_id, new_when, new_do, line=line, extra=stale)
     record_version(db, tenant_id, item, reason, user_id)
     return item
 
@@ -420,7 +442,7 @@ def remove_card(db, tenant_id: str, item_id: str, *, user_id: str | None) -> dic
     old = get_card_row(db, tenant_id, item_id)
     if not _has_version(db, tenant_id, item_id):
         record_version(db, tenant_id, old, "baseline", user_id)
-    record_version(db, tenant_id, old, "delete", user_id)
+    record_version(db, tenant_id, old, "delete", user_id, strict=True)   # no history, no delete
     ai_teach.delete_item(db, tenant_id, item_id)
     return old
 
@@ -430,11 +452,12 @@ def restore_card(db, tenant_id: str, version_id: str, *, user_id: str | None) ->
     version = knowledge_versions.get_situation_version(db, tenant_id, version_id)
     if not version:
         raise ai_teach.TeachError("Not found.", 404)
-    when, do = split_version_content(version.get("content"))
+    when, do, line_id = parse_version_content(version.get("content"))
+    line = {"business_line_id": line_id} if line_id else None    # kept even if that business is archived now
     try:
         get_card_row(db, tenant_id, version["teach_item_id"])
     except ai_teach.TeachError as exc:
         if exc.status != 404:
             raise
-        return create_card(db, tenant_id, when, do, user_id=user_id, reason="restore")
-    return edit_card(db, tenant_id, version["teach_item_id"], when, do, user_id=user_id, reason="restore")
+        return create_card(db, tenant_id, when, do, user_id=user_id, line=line, reason="restore")
+    return edit_card(db, tenant_id, version["teach_item_id"], when, do, user_id=user_id, line=line, reason="restore")

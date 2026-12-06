@@ -60,15 +60,16 @@ def save_facts_version(db, tenant_id: str, document_id: str, text: str, reason: 
 
 
 def save_situation_version(db, tenant_id: str, item_id: str, when: str, do: str, reason: str,
-                           user_id: str | None) -> dict:
+                           user_id: str | None, line_id: str | None = None) -> dict:
     """One row per change to a Situations card. teach_item_id has no foreign key, so the history
-    of a deleted card is still here and can be restored."""
+    of a deleted card is still here and can be restored. A card of one business also stores a third
+    line, "LINE: <business id>", so a restore puts it back in that business, not in Shared."""
     row = {
         "tenant_id": tenant_id,
         "kind": "situation",
         "document_id": None,
         "teach_item_id": item_id,
-        "content": f"WHEN: {when}\nDO: {do}",
+        "content": f"WHEN: {when}\nDO: {do}" + (f"\nLINE: {line_id}" if line_id else ""),
         "reason": reason,
         "created_by": user_id,
     }

@@ -355,3 +355,85 @@ def test_teach_route_rejects_editing_or_deleting_an_answer_but_lists_it(env):
     word = ai_teach.save_item(env.db, T, "word", "pattu", "silk")
     assert env.client.patch(f"/api/v1/ai-teach/items/{word['id']}", json={"reply": "silk saree"}).status_code == 200
     assert env.client.delete(f"/api/v1/ai-teach/items/{word['id']}").status_code == 200
+
+
+# ---------- review fixes ----------
+
+L1 = "11111111-1111-1111-1111-111111111111"
+
+
+def test_restore_of_a_deleted_card_keeps_its_business_line(env):
+    env.db.add("business_lines", tenant_id=T, id=L1, name="Silks", active=True)
+    res = env.client.post("/api/v1/situations/", json={"when": "Customer asks the price", "do": "Share on a call.",
+                                                       "business_line_id": L1})
+    assert res.status_code == 200, res.text
+    card = res.json()
+    assert card["business_line_id"] == L1
+    assert env.client.delete(f"/api/v1/situations/{card['id']}").status_code == 200
+    deleted = next(v for v in env.client.get(f"/api/v1/situations/versions?item_id={card['id']}").json()
+                   if v["reason"] == "delete")
+    assert deleted["content"].endswith(f"\nLINE: {L1}")
+    assert (deleted["when"], deleted["do"]) == ("Customer asks the price", "Share on a call.")   # LINE not part of DO
+    env.db.rows("business_lines")[0]["active"] = False        # archived since: the id is still kept
+    back = env.client.post(f"/api/v1/situations/versions/{deleted['id']}/restore")
+    assert back.status_code == 200, back.text
+    assert cards(env.db)[0]["business_line_id"] == L1
+    assert back.json()["business_line_id"] == L1 and back.json()["do"] == "Share on a call."
+
+
+def test_restore_of_an_old_version_without_a_line_line_still_works(env):
+    v = env.db.add("knowledge_versions", tenant_id=T, kind="situation", teach_item_id="gone-id", reason="delete",
+                   content="WHEN: Customer says hi\nDO: Say hello.")
+    back = env.client.post(f"/api/v1/situations/versions/{v['id']}/restore")
+    assert back.status_code == 200 and back.json()["business_line_id"] is None
+
+
+def test_delete_is_refused_when_its_history_cannot_be_saved(env):
+    card = make(env)
+    real = sit.knowledge_versions.save_situation_version
+
+    def fail_on_delete(db, tenant_id, item_id, when, do, reason, user_id, line_id=None):
+        if reason == "delete":
+            raise RuntimeError("history table unavailable")
+        return real(db, tenant_id, item_id, when, do, reason, user_id, line_id=line_id)
+
+    with patch.object(sit.knowledge_versions, "save_situation_version", fail_on_delete):
+        res = env.client.delete(f"/api/v1/situations/{card['id']}")
+    assert res.status_code == 503
+    assert res.json()["detail"] == "Could not save the history for this delete. Try again."
+    assert len(cards(env.db)) == 1                              # not deleted
+    assert env.spy.checks == [T]                                # only the create's check; the failed delete scheduled none
+
+
+def test_create_and_edit_still_save_when_history_fails(env):
+    with patch.object(sit.knowledge_versions, "save_situation_version", side_effect=RuntimeError("down")):
+        card = make(env)
+        res = env.client.patch(f"/api/v1/situations/{card['id']}", json={"do": "New answer."})
+    assert res.status_code == 200 and cards(env.db)[0]["reply"] == "New answer."
+
+
+def test_editing_the_when_clears_the_embedding_in_the_same_update(env):
+    card = make(env)
+    cards(env.db)[0]["when_embedding"] = "[0.1, 0.2]"
+    env.spy.embeds.clear()
+    patches = []
+    real_update = ai_teach.update_item
+
+    def spy_update(*a, **kw):
+        patches.append(kw.get("extra"))
+        return real_update(*a, **kw)
+
+    with patch.object(ai_teach, "update_item", spy_update):
+        res = env.client.patch(f"/api/v1/situations/{card['id']}", json={"when": "Customer asks what it costs"})
+    assert res.status_code == 200
+    assert patches == [{"when_embedding": None}]
+    assert cards(env.db)[0]["when_embedding"] is None
+    assert env.spy.embeds == [(T, card["id"], "Customer asks what it costs")]
+    assert res.json()["has_embedding"] is False
+
+
+def test_editing_only_the_do_keeps_the_embedding(env):
+    card = make(env)
+    cards(env.db)[0]["when_embedding"] = "[0.1, 0.2]"
+    assert env.client.patch(f"/api/v1/situations/{card['id']}", json={"do": "Another answer."}).status_code == 200
+    assert cards(env.db)[0]["when_embedding"] == "[0.1, 0.2]"

@@ -324,7 +324,8 @@ def save_item(db, tenant_id: str, kind: str, prompt: str, reply: str, *, source:
 
 
 def update_item(db, tenant_id: str, item_id: str, prompt: str | None, reply: str | None,
-                line: dict | None = None) -> dict:
+                line: dict | None = None, extra: dict | None = None) -> dict:
+    """extra: more columns written in the same update (Situations sets when_embedding to None here)."""
     found = _rows(_run(lambda: db.table("ai_teach_items").select("*").eq("id", item_id)
                        .eq("tenant_id", tenant_id).limit(1).execute()))
     if not found:
@@ -337,7 +338,8 @@ def update_item(db, tenant_id: str, item_id: str, prompt: str | None, reply: str
                            .eq("kind", row["kind"]).eq("match_key", key).limit(1).execute()))
         if clash and clash[0]["id"] != item_id:
             raise TeachError("You already have this one. Edit that entry instead.")
-    patch = {"prompt": new_prompt, "reply": new_reply, "match_key": key, "updated_at": _now_iso(), **(line or {})}
+    patch = {"prompt": new_prompt, "reply": new_reply, "match_key": key, "updated_at": _now_iso(), **(line or {}),
+             **(extra or {})}
     res = _run(lambda: db.table("ai_teach_items").update(patch).eq("id", item_id).eq("tenant_id", tenant_id).execute())
     clear_cache(tenant_id)
     return {**row, **patch, **(_rows(res)[0] if _rows(res) else {})}
