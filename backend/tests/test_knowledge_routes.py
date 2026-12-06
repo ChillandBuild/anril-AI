@@ -137,3 +137,52 @@ def test_readiness_falls_back_to_the_legacy_setting_when_the_description_has_no_
 def test_readiness_an_emptied_eighth_section_is_not_ready_even_with_a_legacy_setting(env, monkeypatch):
     settings = {"business_description": READINESS_DESCRIPTION + HANDOVER_SECTION, "handover_line": "Call 90000 12345."}
     assert _readiness_items(env, monkeypatch, settings)["handover"] is False
+
+
+# ---------- cross-tenant, version kind, upload size ----------
+
+OTHER = "tenant-2"
+
+
+def test_relabel_and_delete_of_another_tenants_file_are_404_and_change_nothing(env, monkeypatch):
+    client = _client(env, monkeypatch)                      # signed in as tenant-1
+    theirs = env.db.add("knowledge_documents", tenant_id=OTHER, name="theirs.pdf", business_line_id=None)
+    env.db.add("knowledge_chunks", tenant_id=OTHER, document_id=theirs["id"], content="c", business_line_id=None)
+    before_docs = [dict(r) for r in env.db.rows("knowledge_documents")]
+    before_chunks = [dict(r) for r in env.db.rows("knowledge_chunks")]
+    line = env.db.add("business_lines", tenant_id=T, id="11111111-1111-1111-1111-111111111111", name="Silks", active=True)
+
+    relabel = client.patch(f"/api/v1/knowledge/documents/{theirs['id']}/business-line", json={"business_line_id": line["id"]})
+    gone = client.delete(f"/api/v1/knowledge/documents/{theirs['id']}")
+
+    assert relabel.status_code == 404 and gone.status_code == 404
+    assert env.db.rows("knowledge_documents") == before_docs
+    assert env.db.rows("knowledge_chunks") == before_chunks
+
+
+def test_a_situation_version_id_sent_to_the_knowledge_restore_is_404(env, monkeypatch):
+    client = _client(env, monkeypatch)
+    doc = add_doc(env.db, full_text="Original facts.")
+    v = env.db.add("knowledge_versions", tenant_id=T, kind="situation", teach_item_id="card-1", reason="edit",
+                   document_id=doc["id"], content="WHEN: a b c\nDO: x")
+    res = client.post(f"/api/v1/knowledge/versions/{v['id']}/restore")
+    assert res.status_code == 404
+    assert env.db.rows("knowledge_documents")[0]["full_text"] == "Original facts."      # nothing was overwritten
+
+
+def test_an_oversize_upload_is_refused_from_its_declared_size_without_reading_it(env, monkeypatch):
+    client = _client(env, monkeypatch)
+    monkeypatch.setattr(knowledge, "MAX_UPLOAD_BYTES", 10)
+
+    async def no_read(self, size=-1):
+        raise AssertionError("the file was read before the size check")
+
+    from starlette.datastructures import UploadFile as StarletteUploadFile   # the class the request really builds
+    monkeypatch.setattr(StarletteUploadFile, "read", no_read)
+    res = client.post("/api/v1/knowledge/upload-document", files={"file": ("big.txt", b"x" * 50)})
+    assert res.status_code == 413 and "25 MB" in res.json()["detail"]
+
+
+def test_llm_json_messages_no_longer_talk_about_sorting_files():
+    for text in (llm_json.NO_MODEL_MESSAGE, llm_json.SortError.message, llm_json.UnreadableResultError.message):
+        assert "sort" not in text.lower()

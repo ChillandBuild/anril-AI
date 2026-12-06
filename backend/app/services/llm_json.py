@@ -8,17 +8,18 @@ from app.services.knowledge_docs import KnowledgeError
 logger = logging.getLogger(__name__)
 
 _PURPOSE = "knowledge_sort"  # usage-metering label; kept so existing usage rows stay comparable
-NO_MODEL_MESSAGE = "Anril couldn't sort this file because no AI model is set up for your account."
+NO_MODEL_MESSAGE = "Anril couldn't run this check because no AI model is set up for your account."
 
 
 class SortError(KnowledgeError):
-    message = "Anril couldn't sort this file. Try Re-sort."
+    """Name kept from the old file sorter; its only caller now is the consistency check."""
+    message = "Anril couldn't finish this check. Try again."
 
 
 class UnreadableResultError(SortError):
     """Neither model answer was a readable JSON object. cut_off: the last answer stopped
     mid-object, i.e. it ran out of answer room rather than being nonsense."""
-    message = "Anril couldn't read the sorting result. Try Re-sort."
+    message = "Anril couldn't read the AI's answer. Try again."
 
     def __init__(self, message: str | None = None, *, cut_off: bool = False):
         super().__init__(message)

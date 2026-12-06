@@ -12,7 +12,7 @@ Steps (each prints a count; safe to re-run, a second run changes nothing):
      "Upload again" on it.
   2. Every indexed file without a notice gets the no-AI instruction check written.
   3. Every Situation (ai_teach_items kind 'answer') with no WHEN embedding gets one.
-  4. The consistency check runs once per business (about 8 AI calls each).
+  4. The consistency check runs once per business (about 2 AI calls each).
 """
 import argparse
 import asyncio
@@ -26,8 +26,10 @@ from app.services import instruction_check  # noqa: E402
 
 NOTICE = "We changed how uploads work. Upload this file again to use it."
 STUCK_STATES = ["sorting", "review", "failed"]
-# Rough price of one business's check at today's model prices (about 8 AI passes), in rupees.
-RUPEES_PER_TENANT = 8
+# One business's check is 1-2 model calls (llm_json retries once on an unreadable answer); the rough
+# price of those calls at today's model prices, in rupees.
+CALLS_PER_TENANT = 2
+RUPEES_PER_TENANT = 2
 
 
 def _rows(res) -> list[dict]:
@@ -133,10 +135,14 @@ async def step_consistency(db, dry_run: bool, check: Callable[..., Awaitable], s
         print("Step 4: skipped (--skip-consistency).")
         return {"tenants_checked": 0, "tenants_failed": 0, "consistency_skipped": True}
     tenants = _tenants_with_knowledge(db)
-    print(
-        f"Step 4: consistency check for {len(tenants)} business(es): about {len(tenants) * 8} AI calls, "
-        f"about Rs {len(tenants) * RUPEES_PER_TENANT}."
+    cost = (
+        f"about {CALLS_PER_TENANT} AI calls each ({len(tenants) * CALLS_PER_TENANT} in all), "
+        f"about Rs {len(tenants) * RUPEES_PER_TENANT}"
     )
+    if dry_run:
+        print(f"Step 4 (dry run): would check {len(tenants)} business(es), {cost}.")
+    else:
+        print(f"Step 4: consistency check for {len(tenants)} business(es), {cost}.")
     if dry_run:
         return {"tenants_checked": len(tenants), "tenants_failed": 0}
     ok = failed = 0
@@ -165,13 +171,21 @@ async def run(
     print(f"Three drawers release: {label}")
     counts: dict = {}
     counts.update(step_notices(db, dry_run))
-    print(f"Step 1: {counts['notices']} file(s) get the notice, {counts['reviews_discarded']} pending review(s) discarded.")
+    if dry_run:
+        print(f"Step 1: {counts['notices']} file(s) would get the notice, "
+              f"{counts['reviews_discarded']} pending review(s) would be discarded.")
+    else:
+        print(f"Step 1: {counts['notices']} file(s) get the notice, {counts['reviews_discarded']} pending review(s) discarded.")
     counts.update(step_score(db, dry_run))
-    print(f"Step 2: {counts['scored']} of {counts['documents_seen']} indexed file(s) get a new instruction check.")
+    verb = "would get" if dry_run else "get"
+    print(f"Step 2: {counts['scored']} of {counts['documents_seen']} indexed file(s) {verb} a new instruction check.")
     counts.update(await step_embed(db, dry_run, embed))
-    print(f"Step 3: {counts['embedded']} Situation(s) embedded, {counts['embed_failed']} failed.")
+    if dry_run:
+        print(f"Step 3: {counts['embedded']} Situation(s) would be embedded.")
+    else:
+        print(f"Step 3: {counts['embedded']} Situation(s) embedded, {counts['embed_failed']} failed.")
     counts.update(await step_consistency(db, dry_run, check, skip_consistency))
-    if not skip_consistency:
+    if not skip_consistency and not dry_run:
         print(f"Step 4 done: {counts['tenants_checked']} checked, {counts['tenants_failed']} failed.")
     return counts
 

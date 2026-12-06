@@ -174,9 +174,14 @@ async def upload_document(
     tenant_id: str = Depends(get_tenant_id),
     _ctx: dict = Depends(require_knowledge_manage),
 ):
+    too_big = HTTPException(status_code=413, detail="This file is over 25 MB. Split it or compress it, then upload again.")
+    # The declared size first: an oversize file is refused without being read into memory. The check
+    # on the bytes below stays as the backup for a size the client did not declare.
+    if file.size is not None and file.size > MAX_UPLOAD_BYTES:
+        raise too_big
     content = await file.read()
     if len(content) > MAX_UPLOAD_BYTES:   # before the business check and any storage call
-        raise HTTPException(status_code=413, detail="This file is over 25 MB. Split it or compress it, then upload again.")
+        raise too_big
     db = get_supabase()
 
     # Empty / missing means Shared (every business). Otherwise it must be one of this

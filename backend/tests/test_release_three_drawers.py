@@ -247,3 +247,28 @@ def test_skip_consistency_does_not_run_the_paid_step(capsys):
     assert "skipped" in capsys.readouterr().out
     # The free steps still ran.
     assert counts["notices"] == 2 and counts["embedded"] == 1
+
+
+def test_dry_run_says_would_and_never_claims_it_did_something(capsys):
+    db = make_db()
+    run(db, dry_run=True)
+    out = capsys.readouterr().out
+    assert "Step 1: 2 file(s) would get the notice, 2 pending review(s) would be discarded." in out
+    assert "Step 2: 1 of " in out and "would get a new instruction check." in out
+    assert "Step 3: 1 Situation(s) would be embedded." in out
+    assert "Step 4 (dry run): would check 3 business(es)" in out
+    assert "about 2 AI calls each" in out
+    assert "Step 4 done" not in out and "embedded, 0 failed" not in out
+
+
+def test_live_run_still_reports_what_it_did(capsys):
+    db = make_db()
+    run(db)
+    out = capsys.readouterr().out
+    assert "Step 3: 1 Situation(s) embedded, 0 failed." in out
+    assert "Step 4 done: 3 checked, 0 failed." in out
+    assert "about 2 AI calls each" in out
+
+
+def test_the_cost_estimate_is_two_calls_per_business():
+    assert rel.RUPEES_PER_TENANT == 2 and rel.CALLS_PER_TENANT == 2

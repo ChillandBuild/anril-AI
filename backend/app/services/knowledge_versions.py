@@ -96,6 +96,7 @@ def get_version(db, tenant_id: str, version_id: str) -> dict | None:
         .select(_COLUMNS)
         .eq("id", version_id)
         .eq("tenant_id", tenant_id)
+        .in_("kind", ["description", "facts"])      # a Situation version belongs to /situations, not here
         .limit(1)
         .execute()
     )
