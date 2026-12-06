@@ -662,9 +662,13 @@ class TestHoursRewriteNeedsAnOpeningWord:
         issues = consistency.hours_issues(_src(description=line))
         assert len(issues) == 1 and issues[0]["proposed"] == expected
 
-    def test_available_and_working_count_as_hours_words_without_breaking_working_days(self):
-        assert len(consistency.hours_issues(_src(description="Available 9 to 5."))) == 1
-        assert len(consistency.hours_issues(_src(description="Working 9 to 5."))) == 1
+    def test_working_hours_and_available_with_a_time_count_but_the_words_alone_do_not(self):
+        # Round 3: "working" only inside working hours/time(s); "available" only beside an explicit time.
+        assert len(consistency.hours_issues(_src(description="Working hours 10am-7pm"))) == 1
+        assert len(consistency.hours_issues(_src(description="Working times 9 to 5."))) == 1
+        assert len(consistency.hours_issues(_src(description="Available 9am to 9pm"))) == 1
+        assert consistency.hours_issues(_src(description="Available 9 to 5.")) == []      # bare range: not hours
+        assert consistency.hours_issues(_src(description="Working 9 to 5.")) == []
         assert consistency.hours_issues(_src(description="We reply in 5-7 working days.")) == []
 
     def test_the_gate_is_per_sentence_not_per_paragraph(self):
@@ -696,3 +700,39 @@ class TestHoursStrayFullStop:
         issue = consistency.hours_issues(_src(description=description))[0]
         assert consistency._replace_line(description, issue["quote"], issue["proposed"]) == \
             "We are open 10 AM–6 PM daily and closed on holidays."
+
+
+class TestPeopleAndWorkingWords:
+    @pytest.mark.parametrize("line", [
+        "We are working with 2 to 3 people.", "Available for 2 to 3 guests.", "Batches of 10 to 12 students.",
+        "Open to 2 to 3 members only.", "Seats for 2 to 3 persons, 4 to 5 kids, 6 to 8 children, 10 to 12 pax.",
+        "We are working 9am to 6pm.",                      # "working" alone is not an hours word: no flag
+    ])
+    def test_a_people_count_or_a_lone_working_is_not_hours(self, line):
+        assert consistency.hours_issues(_src(description=line)) == []
+
+    def test_working_hours_and_available_with_a_time_flag_and_propose(self):
+        working = consistency.hours_issues(_src(description="Working hours 10am-7pm"))[0]
+        assert working["proposed"] == "Working hours 10 AM–6 PM"
+        available = consistency.hours_issues(_src(description="Available 9am to 9pm"))[0]
+        assert available["proposed"] == "Available 10 AM–6 PM"
+
+
+class TestMergedQuoteKeepsSourceSpacing:
+    def test_the_merged_quote_is_the_original_slice(self):
+        text = "Hello. Open 9am-5 p.m.  daily. Call us."
+        issue = consistency.hours_issues(_src(description=text))[0]
+        assert issue["quote"] == "Open 9am-5 p.m.  daily." and issue["quote"] in text
+
+    def test_the_fix_applies_when_the_source_has_a_double_space(self, monkeypatch):
+        text = "Hello. Open 9am-5 p.m.  daily. Call us."
+        issue = {**consistency.hours_issues(_src(description=text))[0], "id": "h1"}
+        saved, writes = {}, []
+        monkeypatch.setattr(consistency, "load_report", lambda t: {"issues": [issue], "dismissed": []})
+        monkeypatch.setattr(consistency, "_save_report", lambda t, r: saved.update(r))
+        monkeypatch.setattr(consistency, "gather", lambda d, t: _src(description=text))
+        monkeypatch.setattr(kv, "current_description", lambda t: text)
+        monkeypatch.setattr(kv, "save_description", lambda db, t, new, reason, user: writes.append(new))
+        consistency.apply_fix(object(), T, "h1", user_id="u1", is_owner=True)
+        assert writes == ["Hello. Open 10 AM–6 PM daily. Call us."]     # _replace_line squeezes double spaces; the fix applies
+        assert saved["issues"] == []

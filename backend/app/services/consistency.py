@@ -397,35 +397,51 @@ def phone_issues(src: dict) -> list[dict]:
 _CLOCK = r"(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)?"
 _HOURS_RE = re.compile(
     rf"(?<![\d:/.-]){_CLOCK}\s*(?:-|–|—|to|till|until)\s*{_CLOCK}"
-    r"(?![\d:]|[-/.]\d|\s*(?:(?:working|business)\s+)?(?:days?|weeks?|months?|years?|hours?|hrs?|mins?|minutes?|%|km|kg))",
+    r"(?![\d:]|[-/.]\d|\s*(?:(?:working|business)\s+)?(?:days?|weeks?|months?|years?|hours?|hrs?|mins?|minutes?|%|km|kg"
+    r"|people|persons?|members?|pax|guests?|kids?|children|students?|seats?))",
     re.IGNORECASE,
 )
 # "5 to 7 days" is not opening hours: a range written with no am/pm and no minutes needs a word that
 # says the sentence is about opening times (an explicit "7am-8am" alone is a class or a pickup).
-_OPENING_WORDS = r"open|opens|opening|opened|close|closes|closed|closing|hours?|timings?|available|working"
+# "working" alone is not here ("We are working with 2 to 3 people"): only "working hours" (via hours) and
+# "working time(s)". "available" is a word for the rewrite and, beside an explicit time, for the flag.
+_OPENING_WORDS = r"open|opens|opening|opened|close|closes|closed|closing|hours?|timings?|working times?|available"
 # A word that only says the sentence is about times: enough to flag a wrong range, never enough to rewrite it.
 _HOURS_WORD_RE = re.compile(
-    rf"\b(?:{_OPENING_WORDS}|daily|everyday|every day|"
+    rf"\b(?:{_OPENING_WORDS.replace('|available', '')}|daily|everyday|every day|"
     r"weekdays?|weekends?|"
     r"mon(?:day)?s?|tue(?:s|sday)?s?|wed(?:nesday)?s?|thu(?:r|rs|rsday)?s?|fri(?:day)?s?|sat(?:urday)?s?|sun(?:day)?s?)\b",
     re.IGNORECASE,
 )
 
 
+_AVAILABLE_RE = re.compile(r"\bavailable\b", re.IGNORECASE)
 _OPENING_WORD_RE = re.compile(rf"\b(?:{_OPENING_WORDS})\b", re.IGNORECASE)
 _MERIDIEM_END_RE = re.compile(r"\b[ap]\.m\.$", re.IGNORECASE)
 
 
 def _hours_sentences(text: str):
     """_sentences, but "5 p.m. daily" stays one sentence: a "p.m." full stop followed by a lowercase
-    word is not the end of a sentence."""
-    pieces: list[str] = []
-    for sentence in _sentences(text):
-        if pieces and _MERIDIEM_END_RE.search(pieces[-1]) and sentence[:1].islower():
-            pieces[-1] = f"{pieces[-1]} {sentence}"
-        else:
-            pieces.append(sentence)
-    return pieces
+    word is not the end of a sentence. A merged sentence is the original slice of the source line, with
+    its own spacing, so the quote can still be found and replaced in the text."""
+    out: list[str] = []
+    for line in lines_of(text):
+        stripped = line.strip()
+        spans, start = [], 0
+        for sep in _SENTENCE_SPLIT_RE.finditer(stripped):
+            spans.append((start, sep.start()))
+            start = sep.end()
+        spans.append((start, len(stripped)))
+        merged: list[tuple[int, int]] = []
+        for begin, end in spans:
+            if begin == end:
+                continue
+            if merged and _MERIDIEM_END_RE.search(stripped[merged[-1][0]:merged[-1][1]]) and stripped[begin].islower():
+                merged[-1] = (merged[-1][0], end)
+            else:
+                merged.append((begin, end))
+        out.extend(stripped[begin:end] for begin, end in merged)
+    return out
 
 
 def _minutes(hour: str, minute: str | None, meridiem: str | None) -> int | None:
@@ -474,10 +490,13 @@ def hours_issues(src: dict) -> list[dict]:
     truth = open_hours.summary(cfg)
     out = []
     for line in _hours_sentences(src["description"]):
-        if not _HOURS_WORD_RE.search(line):
+        about_hours = bool(_HOURS_WORD_RE.search(line))
+        beside_available = bool(_AVAILABLE_RE.search(line))
+        if not (about_hours or beside_available):
             continue  # "Yoga class 7am-8am" is not about opening times, however clear the time
         ranges = [(m, _range_minutes(m)) for m in _HOURS_RE.finditer(line)]
-        ranges = [(m, r) for m, r in ranges if r]
+        # "Available for 2 to 3 guests" is not hours: "available" counts only beside an explicit time.
+        ranges = [(m, r) for m, r in ranges if r and (about_hours or _explicit_time(m))]
         wrong = [m for m, r in ranges if r not in blocks]
         if not wrong:
             continue
