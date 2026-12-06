@@ -92,10 +92,16 @@ def test_limit_hours_cuts_a_column_to_shop_hours():
     assert open_hours.limit_hours(col, cfg) == {"0": [["10:00", "13:00"], ["16:00", "20:00"]]}
 
 
+async def _no_check(tenant_id):
+    return None
+
+
 # ── routes ──────────────────────────────────────────────────────────────────
 
 def _client(db, monkeypatch, permissions=(), role="owner"):
     monkeypatch.setattr(reply_settings, "get_supabase", lambda: db)
+    # Saving the hours schedules a consistency check; it must not run against a real database here.
+    monkeypatch.setattr(reply_settings.consistency, "run_check_safely", _no_check)
     app = FastAPI()
     app.include_router(reply_settings.router, prefix="/x")
     ctx = {"tenant_id": T, "role": role, "user_id": "u1", "caller_id": None, "permissions": list(permissions)}

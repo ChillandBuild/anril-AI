@@ -131,8 +131,8 @@ class TestApplyFixes:
         result = fix(["p", "f", "n"], owner=False)
         assert result["applied"] == ["f"]
         assert [(s["id"], s["reason"], s["code"]) for s in result["skipped"]] == [
-            ("p", "Only an account owner can change the Description.", "owner_only"),
-            ("n", "Only an account owner can change the Description.", "owner_only")]
+            ("p", "Only an owner can change the Profile", "owner_only"),
+            ("n", "Only an owner can change the Profile", "owner_only")]
         assert world.description_saves == [] and len(world.fact_saves) == 1
 
     def test_stale_checked_at_raises_409_and_changes_nothing(self, world):
@@ -154,10 +154,12 @@ class TestApplyFixes:
         assert world.fact_saves == [("d1", "Fees: Rs 49 per question.\nRefunds: Rs 49 back.")]
         assert result["index_jobs"] == [{"document_id": "d1", "facts": world.file_text, "campaign_tag_id": None}]
 
-    def test_a_file_that_is_not_sorted_is_skipped(self, world):
-        world.report["issues"] = [_issue("k", "x", "", where="knowledge", document_id="d1", editable=False)]
+    def test_a_report_saved_when_unsorted_files_were_read_only_is_still_fixable(self, world):
+        # Every indexed file is editable now; an old report's editable=False no longer blocks the fix.
+        world.report["issues"] = [_issue("k", "We are open daily.", "", where="knowledge", document_id="d1", editable=False)]
         result = fix(["k"])
-        assert [(s["id"], s["code"]) for s in result["skipped"]] == [("k", "not_editable")]
+        assert result["applied"] == ["k"] and not result["skipped"]
+        assert world.file_text == "Fees: Rs 99 per question."
 
     def test_a_missing_file_fails_and_a_stale_handover_line_never_writes(self, world):
         world.report["issues"] = [

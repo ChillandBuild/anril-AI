@@ -1,6 +1,6 @@
 """Where Anril's sources disagree with the Services page, and one-click fixes
 (services/consistency.py)."""
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field, StringConstraints
@@ -20,6 +20,8 @@ IssueId = Annotated[str, StringConstraints(strict=True, min_length=1, max_length
 
 class FixBody(BaseModel):
     text: str | None = Field(default=None, max_length=2_000)
+    # Which line to keep when two lines disagree (a "pick" issue); ignored for any other issue.
+    keep: Literal["a", "b"] | None = None
 
 
 class RestoreBody(BaseModel):
@@ -55,6 +57,7 @@ async def fix_issue(
         result = consistency.apply_fix(
             get_supabase(), tenant_id, issue_id[:32],
             user_id=ctx.get("user_id"), is_owner=ctx.get("role") == "owner", text=body.text,
+            keep=body.keep,
         )
     except consistency.FixError as e:
         raise HTTPException(status_code=e.status, detail=str(e))
@@ -64,6 +67,8 @@ async def fix_issue(
         background_tasks.add_task(
             knowledge_docs.index_facts, tenant_id, result["document_id"], result["facts"], result.get("campaign_tag_id"),
         )
+    if result.get("pick"):  # the line that changed may have been in other disagreements too
+        background_tasks.add_task(consistency.run_check_safely, tenant_id)
     return {"success": True}
 
 

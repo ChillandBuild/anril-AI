@@ -17,12 +17,20 @@ Two layers:
 
 The Services page is always the side that wins; a fix edits the other source. Nothing is
 changed until the client accepts a fix (apply_fix).
+
+Also the guard for everything else Anril reads (Task 10 of the knowledge rework): the business
+phone, the open hours and rupee figures inside Situations get plain-rule checks, and the one model
+pass also compares Profile vs file, file vs file and Situation vs a Profile never-rule. Those
+"pair" issues have no winning side, so the client picks the line to keep (apply_fix keep="a"/"b")
+and the other line is rewritten to match. Informational only: nothing here changes a reply or
+blocks a save, and a failed check never raises out of a save.
 """
 import hashlib
 import json
 import logging
 import re
 from datetime import datetime, timezone
+from typing import Literal
 
 from app.config_dynamic import get_setting, invalidate_cache, save_setting
 from app.services import deal_engine
@@ -30,6 +38,7 @@ from app.services import business_profile
 from app.services.business_profile import get_handover_line
 from app.services.description_diff import lines_of, normalize
 from app.services import knowledge_docs
+from app.services import open_hours
 from app.services.llm_json import llm_json
 
 logger = logging.getLogger(__name__)
@@ -108,14 +117,18 @@ _FIELD_SYNONYMS = (
 
 # ─── Sources ──────────────────────────────────────────────────────────────────
 
+_SITUATION_CAP = 300
+
+
 def gather(db, tenant_id: str) -> dict:
-    """Everything Anril reads about what this business sells."""
+    """Everything Anril reads about what this business sells, says and promises."""
     from app.services import intake
 
     config = intake.get_intake_config(tenant_id, db=db)
     catalog = (
         db.table("catalog_items").select("name,price_paise").eq("tenant_id", tenant_id).eq("status", "ready").execute()
     ).data or []
+    hours_cfg = _read_hours(db, tenant_id)
     return {
         "description": (get_setting("business_description", tenant_id=tenant_id) or "").strip(),
         "handover_line": get_handover_line(tenant_id),
@@ -123,22 +136,61 @@ def gather(db, tenant_id: str) -> dict:
         "selling": deal_engine.is_enabled(config),
         "catalog": catalog,
         "documents": _documents(db, tenant_id),
+        "situations": _situations(db, tenant_id),
+        "phone": _business_phone(db, tenant_id),
+        "hours_cfg": hours_cfg,
+        "hours": open_hours.summary(hours_cfg) if hours_cfg else "",
     }
 
 
+def _situations(db, tenant_id: str) -> list[dict]:
+    """The tenant's Situations (ai_teach_items of kind "answer": prompt = WHEN, reply = DO)."""
+    try:
+        rows = (
+            db.table("ai_teach_items").select("id,prompt,reply").eq("tenant_id", tenant_id).eq("kind", "answer")
+            .order("id").limit(_SITUATION_CAP).execute()
+        ).data
+    except Exception:
+        logger.warning("consistency: could not read situations for tenant %s", tenant_id, exc_info=True)
+        return []
+    out = []
+    for row in rows if isinstance(rows, list) else []:
+        when, do = str(row.get("prompt") or "").strip(), str(row.get("reply") or "").strip()
+        if row.get("id") and when and do:
+            out.append({"id": str(row["id"]), "when": when, "do": do})
+    return out
+
+
+def _business_phone(db, tenant_id: str) -> str | None:
+    from app.services import business_details
+
+    try:
+        phone = (business_details.get_business_details(tenant_id, db) or {}).get("phone")
+    except Exception:
+        logger.warning("consistency: could not read the business phone for tenant %s", tenant_id, exc_info=True)
+        return None
+    return str(phone).strip() or None if isinstance(phone, (str, int)) else None
+
+
+def _read_hours(db, tenant_id: str) -> dict | None:
+    cfg = open_hours.read(db, tenant_id)  # never raises: an unreadable setting is "not set"
+    return cfg if isinstance(cfg, dict) and cfg.get("set") else None
+
+
 def _documents(db, tenant_id: str) -> list[dict]:
-    """name, id, text Anril looks up, and whether it is sorted (only sorted facts are editable)."""
+    """name, id and the text Anril looks up for every indexed file. Every file is editable: the
+    text is full_text, or the chunks for a file uploaded before full_text was kept."""
     rows = (
-        db.table("knowledge_documents").select("id,name,full_text,sorted_at,status")
+        db.table("knowledge_documents").select("id,name,full_text,status")
         .eq("tenant_id", tenant_id).eq("status", "indexed").execute()
     ).data or []
     docs, budget = [], _DOC_TEXT_BUDGET
     for row in rows:
-        text = (row.get("full_text") or "").strip() if row.get("sorted_at") else _chunk_text(db, tenant_id, row["id"])
+        text = (row.get("full_text") or "").strip() or _chunk_text(db, tenant_id, row["id"])
         if not text or len(text) > budget:
             continue
         budget -= len(text)
-        docs.append({"id": row["id"], "name": row["name"], "text": text, "editable": bool(row.get("sorted_at"))})
+        docs.append({"id": row["id"], "name": row["name"], "text": text, "editable": True})
     return docs
 
 
@@ -154,7 +206,9 @@ def _chunk_text(db, tenant_id: str, document_id: str) -> str:
 def fingerprint(src: dict) -> str:
     payload = json.dumps(
         [src["description"], src["handover_line"], src["config"], src["catalog"],
-         [(d["id"], d["text"]) for d in src["documents"]]],
+         [(d["id"], d["text"]) for d in src["documents"]],
+         [(c["id"], c["when"], c["do"]) for c in src.get("situations") or []],
+         src.get("phone"), src.get("hours_cfg")],
         sort_keys=True, default=str, ensure_ascii=False,
     )
     return hashlib.sha256(payload.encode()).hexdigest()
@@ -188,10 +242,13 @@ def services_summary(src: dict) -> str:
 # ─── Deterministic checks ─────────────────────────────────────────────────────
 
 def _sources(src: dict):
-    """(where, document id, document name, editable, text) for every text Anril reads."""
+    """(where, document id, document name, editable, text) for every text Anril reads. For a
+    Situation the id is the card's and the name is its WHEN line."""
     yield "description", None, None, True, src["description"]
     for doc in src["documents"]:
         yield "knowledge", doc["id"], doc["name"], doc["editable"], doc["text"]
+    for card in src.get("situations") or []:
+        yield "situation", card["id"], card["when"], True, card["do"]
 
 
 def _sentences(text: str):
@@ -278,22 +335,156 @@ def handover_issues(src: dict) -> list[dict]:
     return out
 
 
+# An Indian mobile: 10 digits starting 6-9, any single space or dash inside, optional +91 / 91 / 0
+# in front. Landline: a 0, an STD code, then the number, 10 digits once the 0 is dropped.
+_MOBILE_RE = re.compile(r"(?<![\d.,₹])(?:\+?91[\s-]?|0[\s-]?)?[6-9]\d(?:[\s-]?\d){8}(?!\d)")
+_LANDLINE_RE = re.compile(r"(?<![\d.,₹])0\d{2,4}[\s-]?\d{3,4}[\s-]?\d{3,4}(?!\d)")
+_FOREIGN_CODE_RE = re.compile(r"\+(?!91)\d{1,3}[\s-]?$")
+
+
+def normalize_phone(text: str | None) -> str:
+    """Digits only, with a leading +91 / 91 or 0 dropped: every way of writing one number compares equal."""
+    digits = re.sub(r"\D", "", str(text or ""))
+    if len(digits) == 12 and digits.startswith("91"):
+        return digits[2:]
+    if len(digits) == 11 and digits.startswith("0"):
+        return digits[1:]
+    return digits
+
+
+def _phones_in(line: str) -> list[tuple[str, str]]:
+    """(text as written, normalised) for each Indian number in the line."""
+    found: list[tuple[int, str]] = []
+    for pattern in (_MOBILE_RE, _LANDLINE_RE):
+        for m in pattern.finditer(line):
+            if _FOREIGN_CODE_RE.search(line[max(0, m.start() - 6):m.start()]):
+                continue  # "+44 7911 123456" belongs to another country
+            found.append((m.start(), m.group().strip()))
+    out, seen_end = [], -1
+    for start, text in sorted(found):
+        if start >= seen_end:
+            norm = normalize_phone(text)
+            if len(norm) == 10:
+                out.append((text, norm))
+            seen_end = start + len(text)
+    return out
+
+
+def phone_issues(src: dict) -> list[dict]:
+    """A phone number in the Profile, a Situation or a file that is not the Business details
+    phone. Nothing to compare while no phone is set."""
+    phone = (src.get("phone") or "").strip()
+    wanted = normalize_phone(phone)
+    if len(wanted) < 10:
+        return []
+    out = []
+    for where, doc_id, name, editable, text in _sources(src):
+        for line in _sentences(text):
+            wrong = [written for written, norm in _phones_in(line) if norm != wanted]
+            if not wrong:
+                continue
+            issue = _issue("phone", where, doc_id, name, editable, line, "Phone number", f"Business details phone: {phone}")
+            proposed = line
+            for written in wrong:
+                proposed = proposed.replace(written, phone)
+            issue["proposed"] = proposed
+            out.append(issue)
+    return out
+
+
+# A day-time range: "10 AM-6 PM", "10am to 6pm", "9:30 am to 7 pm", "9 to 5". A am/pm on one side only
+# ("10-6pm") is read the usual way: the closing time is the afternoon.
+_CLOCK = r"(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)?"
+_HOURS_RE = re.compile(
+    rf"(?<![\d:/.-]){_CLOCK}\s*(?:-|–|—|to|till|until)\s*{_CLOCK}"
+    r"(?![\d:]|[-/.]\d|\s*(?:days?|weeks?|months?|years?|hours?|hrs?|mins?|minutes?|%|km|kg))",
+    re.IGNORECASE,
+)
+# "5 to 7 days" is not opening hours: a range written with no am/pm and no minutes needs a word that
+# says the line is about opening times.
+_HOURS_WORD_RE = re.compile(
+    r"\b(open\w*|clos\w*|hours?|timings?|daily|everyday|mon\w*|tue\w*|wed\w*|thu\w*|fri\w*|sat\w*|sun\w*)\b",
+    re.IGNORECASE,
+)
+
+
+def _minutes(hour: str, minute: str | None, meridiem: str | None) -> int | None:
+    h, m = int(hour), int(minute or 0)
+    if m > 59 or h > 24 or (meridiem and not 1 <= h <= 12):
+        return None
+    if meridiem:
+        h = h % 12 + (12 if meridiem.lower().startswith("p") else 0)
+    return h * 60 + m
+
+
+def _range_minutes(m: re.Match) -> tuple[int, int] | None:
+    h1, mi1, ap1, h2, mi2, ap2 = m.groups()
+    # "9 to 5pm" / "10-6": the side with no am/pm follows the other, or the day order (open before close).
+    open_ap = ap1 or (ap2 if ap2 and int(h1) <= int(h2) else None)
+    start, end = _minutes(h1, mi1, open_ap), _minutes(h2, mi2, ap2)
+    if start is None or end is None:
+        return None
+    if not ap2 and end <= start and end < 12 * 60:
+        end += 12 * 60  # "10 to 6": closing is the evening
+    return (start, end) if end > start else None
+
+
+def hours_issues(src: dict) -> list[dict]:
+    """A day-time range in the Profile that is not one of the Open hours blocks. Only the Profile
+    (the setting is the truth for hours) and only when the hours are set."""
+    cfg = src.get("hours_cfg")
+    if not cfg or not cfg.get("set"):
+        return []
+    from app.services import booking_setup as bsetup
+
+    blocks = {b for day in bsetup.hours_minutes(cfg.get("hours")).values() for b in day}
+    if not blocks:
+        return []
+    truth = open_hours.summary(cfg)
+    out = []
+    for line in _sentences(src["description"]):
+        about_hours = bool(_HOURS_WORD_RE.search(line))
+        ranges = [(m, _range_minutes(m)) for m in _HOURS_RE.finditer(line)]
+        ranges = [(m, r) for m, r in ranges if r and (about_hours or any(m.group(i) for i in (2, 3, 5, 6)))]
+        wrong = [m for m, r in ranges if r not in blocks]
+        if not wrong:
+            continue
+        issue = _issue("hours", "description", None, None, True, line,
+                       "Opening hours are different from your Open hours setting", f"Your Open hours setting: {truth}")
+        if len(blocks) == 1:
+            start, end = next(iter(blocks))
+            proposed = line
+            for m in reversed(wrong):
+                proposed = proposed[:m.start()] + f"{open_hours._clock(start)}–{open_hours._clock(end)}" + proposed[m.end():]
+            issue["proposed"] = proposed
+        out.append(issue)
+    return out
+
+
 def deterministic_issues(src: dict) -> list[dict]:
-    return price_issues(src) + never_ask_issues(src) + handover_issues(src)
+    return (price_issues(src) + never_ask_issues(src) + handover_issues(src)
+            + phone_issues(src) + hours_issues(src))
 
 
 # ─── Model pass ───────────────────────────────────────────────────────────────
 
-_SYSTEM = """You check a business's WhatsApp assistant setup for contradictions with its SERVICES PAGE.
+_SYSTEM = """You check a business's WhatsApp assistant setup for contradictions. It reads four places before every reply: the DESCRIPTION (its Profile), the KNOWLEDGE files, the SITUATIONS (WHEN a customer is in some situation, DO this), and the SERVICES PAGE.
 
-The SERVICES PAGE is the truth: what is sold and paid for right in this chat, the prices, the details collected before payment, and that a person on the team replies in this chat when the assistant brings one in.
+Part 1, issues. The SERVICES PAGE is the truth: what is sold and paid for right in this chat, the prices, the details collected before payment, and that a person on the team replies in this chat when the assistant brings one in.
 
-Find lines in the DESCRIPTION (including its section "WHAT ANRIL SAYS WHEN IT BRINGS IN YOUR TEAM", the wording Anril uses to bring a person in) and the KNOWLEDGE files that contradict it, for example: a different price, telling customers to buy or pay somewhere else for something sold in this chat, saying not to ask for a detail the Services page collects, sending customers elsewhere to reach a person. Report only real contradictions, not missing information. Signing up, registering, logging in or downloading an app is not buying, so a line about it is never a contradiction. Also report every FLAGGED line you are given.
+Find lines in the DESCRIPTION (including its section "WHAT ANRIL SAYS WHEN IT BRINGS IN YOUR TEAM", the wording Anril uses to bring a person in), the KNOWLEDGE files and the SITUATIONS that contradict it, for example: a different price, telling customers to buy or pay somewhere else for something sold in this chat, saying not to ask for a detail the Services page collects, sending customers elsewhere to reach a person. Report only real contradictions, not missing information. Signing up, registering, logging in or downloading an app is not buying, so a line about it is never a contradiction. Also report every FLAGGED line you are given.
 
-For each, copy the contradicting line EXACTLY as written into "quote", and write "proposed": that same line rewritten to agree with the Services page, keeping its language, tone and everything else it says; "" when the whole line should simply be removed. Never add a price, number or link that is not on the Services page or in the line itself.
+For each, copy the contradicting line EXACTLY as written into "quote" (for a situation, the line from its DO), and write "proposed": that same line rewritten to agree with the Services page, keeping its language, tone and everything else it says; "" when the whole line should simply be removed. Never add a price, number or link that is not on the Services page or in the line itself.
+
+Part 2, pairs. Also find two lines from two different places that contradict EACH OTHER, whichever one is right. Look only for: (a) a DESCRIPTION line against a KNOWLEDGE line (for example delivery in 3 days against 5 to 7 days); (b) a KNOWLEDGE line against a line in another KNOWLEDGE file (for example a refund in 7 days against 3 days); (c) a SITUATION's DO that breaks a never-rule in the DESCRIPTION (for example "never promise a refund" against a DO that promises one). Report only real contradictions of fact or rule, not different wording and not missing information. Do not pair a line with the SERVICES PAGE here; that goes in part 1. Copy each of the two lines EXACTLY as written. Do not propose a rewrite: the owner picks which line to keep.
+
+In "where", write "description", "knowledge" or "situation". "document_name" is the file name, or the WHEN line of a situation, or null for the description.
 
 Reply with only JSON:
-{"issues": [{"where": "description" | "knowledge", "document_name": "file name or null", "quote": "exact line", "topic": "short, plain words", "proposed": "rewritten line or \\"\\""}]}"""
+{"issues": [{"where": "description" | "knowledge" | "situation", "document_name": "file name, WHEN line or null", "quote": "exact line", "topic": "short, plain words", "proposed": "rewritten line or \\"\\""}],
+"pairs": [{"topic": "short, plain words", "a": {"where": "description" | "knowledge" | "situation", "document_name": "file name, WHEN line or null", "quote": "exact line"}, "b": {"where": "description" | "knowledge" | "situation", "document_name": "file name, WHEN line or null", "quote": "exact line"}}]}"""
+
+_SITUATION_PROMPT_BUDGET = 12_000
 
 
 def _user_prompt(src: dict, flagged: list[dict]) -> str:
@@ -301,6 +492,15 @@ def _user_prompt(src: dict, flagged: list[dict]) -> str:
     parts.append(f"DESCRIPTION:\n{src['description'] or '(empty)'}")
     for doc in src["documents"]:
         parts.append(f"KNOWLEDGE <<{doc['name']}>>:\n{doc['text']}")
+    budget, cards = _SITUATION_PROMPT_BUDGET, []
+    for card in src.get("situations") or []:
+        entry = f"<<{card['when']}>>\nWHEN: {card['when']}\nDO: {card['do']}"
+        if len(entry) > budget:
+            break
+        budget -= len(entry)
+        cards.append(entry)
+    if cards:
+        parts.append("SITUATIONS (WHEN -> DO):\n" + "\n\n".join(cards))
     if flagged:
         parts.append("FLAGGED (must be in your answer, with a proposed fix):\n" + "\n".join(
             f"- [{i['where']}{' ' + i['document_name'] if i['document_name'] else ''}] {i['quote']}" for i in flagged
@@ -308,13 +508,25 @@ def _user_prompt(src: dict, flagged: list[dict]) -> str:
     return "\n\n".join(parts)
 
 
-def _source_text(src: dict, where: str, document_name: str | None) -> tuple[str | None, dict | None]:
+def _known_text(src: dict) -> str:
+    """What a proposed wording may quote numbers from: the Services page, the business phone and
+    the open hours (each is a fact the client set up somewhere else)."""
+    return "\n".join(part for part in (services_summary(src), src.get("phone") or "", src.get("hours") or "") if part)
+
+
+def _candidates(src: dict, where: str, name: str | None):
+    """(text, id, name) of each source a model answer may mean. Two files or two Situations can
+    share a name, so every one is tried."""
     if where == "description":
-        return src["description"], None
-    for doc in src["documents"]:
-        if doc["name"] == document_name:
-            return doc["text"], doc
-    return None, None
+        yield src["description"], None, None
+    elif where == "knowledge":
+        for doc in src["documents"]:
+            if doc["name"] == name:
+                yield doc["text"], doc["id"], doc["name"]
+    elif where == "situation":
+        for card in src.get("situations") or []:
+            if card["when"] == name:
+                yield card["do"], card["id"], card["when"]
 
 
 def _line_in(text: str, quote: str) -> str | None:
@@ -360,26 +572,28 @@ def _is_flagged(line: str, flagged: list[dict]) -> bool:
 def validate_model_issues(items, src: dict, flagged: list[dict] | None = None) -> list[dict]:
     """Keep only issues whose quote really is in the named source and is not just a sign-up
     step, and drop a proposed fix that brings in a number or link found in neither the line
-    nor the Services page. A FLAGGED line is always kept: the code already found it, and the
-    model's answer is only its wording."""
-    truth = services_summary(src)
+    nor what the client set up elsewhere (Services page, business phone, open hours). A FLAGGED
+    line is always kept: the code already found it, and the model's answer is only its wording."""
+    known = _known_text(src)
     out = []
     for item in items or []:
         if not isinstance(item, dict):
             continue
         where = str(item.get("where") or "").strip().lower()
-        if where not in ("description", "knowledge"):
+        if where not in ("description", "knowledge", "situation"):
             continue
-        name = item.get("document_name") if where == "knowledge" else None
-        text, doc = _source_text(src, where, name)
-        line = _line_in(text or "", str(item.get("quote") or ""))
-        if not line or (only_about_signing_up(line, src) and not _is_flagged(line, flagged or [])):
+        name = item.get("document_name") if where != "description" else None
+        found = _find_line(src, where, name, str(item.get("quote") or ""))
+        if not found:
+            continue
+        line, doc_id, doc_name = found
+        if only_about_signing_up(line, src) and not _is_flagged(line, flagged or []):
             continue
         proposed: str | None = str(item.get("proposed") or "").strip()
-        if normalize(proposed) == normalize(line) or _unverified_tokens(proposed, line, truth):
+        if normalize(proposed) == normalize(line) or _unverified_tokens(proposed, line, known):
             proposed = None  # no real change, or it brings in a figure from nowhere
         issue = _issue(
-            "other", where, doc["id"] if doc else None, name, doc["editable"] if doc else True,
+            "other", where, doc_id, doc_name, True,
             line, str(item.get("topic") or "Disagrees with your Services page").strip()[:160],
             "What your Services page says wins",
         )
@@ -388,20 +602,87 @@ def validate_model_issues(items, src: dict, flagged: list[dict] | None = None) -
     return out
 
 
+def _find_line(src: dict, where: str, name: str | None, quote: str) -> tuple[str, str | None, str | None] | None:
+    """(line as it stands, source id, source name) when the quote is really in the named source."""
+    for text, doc_id, doc_name in _candidates(src, where, name):
+        line = _line_in(text or "", quote)
+        if line:
+            return line, doc_id, doc_name
+    return None
+
+
+_PAIR_SIDES = (
+    frozenset({"description", "knowledge"}),    # Profile vs file
+    frozenset({"knowledge"}),                   # file vs file
+    frozenset({"description", "situation"}),    # Situation vs a Profile never-rule
+)
+
+
+def _side(raw, src: dict) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
+    where = str(raw.get("where") or "").strip().lower()
+    if where not in ("description", "knowledge", "situation"):
+        return None
+    name = raw.get("document_name") if where != "description" else None
+    found = _find_line(src, where, name, str(raw.get("quote") or ""))
+    if not found:
+        return None
+    line, doc_id, doc_name = found
+    return {"where": where, "document_id": doc_id, "document_name": doc_name, "quote": line[:_LINE_MAX]}
+
+
+def validate_pairs(items, src: dict) -> list[dict]:
+    """Pair issues (two lines that disagree with each other) from the model's "pairs". Kept only
+    when both quotes really are in the sources they name, the two are different lines, and the
+    two places are one of the three comparisons we ask for. The client picks the line to keep."""
+    out = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        a, b = _side(item.get("a"), src), _side(item.get("b"), src)
+        if not a or not b or frozenset({a["where"], b["where"]}) not in _PAIR_SIDES:
+            continue
+        if (a["where"], a["document_id"], normalize(a["quote"])) == (b["where"], b["document_id"], normalize(b["quote"])):
+            continue
+        out.append({
+            "kind": "pair", "where": "pair", "pick": True, "a": a, "b": b, "document_id": None, "document_name": None,
+            "editable": True, "topic": str(item.get("topic") or "These two lines disagree").strip()[:160],
+            "truth": "Neither line is on your Services page: choose the one to keep", "proposed": None,
+        })
+    return out
+
+
+def _enough_to_compare(src: dict) -> bool:
+    """The model pass needs something to compare: the Services page against the other places, or at
+    least two of the Profile, a file and a Situation against each other."""
+    if src["selling"] or src["catalog"]:
+        return True
+    texts = bool(src["description"]) + len(src["documents"]) + bool(src.get("situations"))
+    return texts >= 2
+
+
 async def _model_issues(src: dict, flagged: list[dict], tenant_id: str) -> tuple[list[dict], bool]:
-    """(issues, ran). ran is False when the model could not be reached: the code findings still
-    stand, and the missing wording is written on the next check (see current_report)."""
-    if not (src["selling"] or src["catalog"]):
+    """(issues and pairs, ran). ran is False when the model could not be reached: the code findings
+    still stand, and the missing wording is written on the next check (see current_report). One
+    model call covers both the Services page check and the comparisons."""
+    if not _enough_to_compare(src):
         return [], True
     try:
-        data = await llm_json(_SYSTEM, _user_prompt(src, flagged), tenant_id=tenant_id, max_tokens=2_500)
+        data = await llm_json(_SYSTEM, _user_prompt(src, flagged), tenant_id=tenant_id, max_tokens=3_500)
     except knowledge_docs.KnowledgeError as e:
         logger.warning("consistency: model pass skipped for tenant %s: %s", tenant_id, e)
         return [], False
     except Exception:
         logger.exception("consistency: model pass failed for tenant %s", tenant_id)
         return [], False
-    return validate_model_issues(data.get("issues"), src, flagged), True
+    data = data if isinstance(data, dict) else {}
+    issues = validate_model_issues(data.get("issues"), src, flagged)
+    if not (src["selling"] or src["catalog"]):
+        # No Services page to contradict: a model "issue" here is a guess. Keep only the lines the code
+        # already flagged (phone, hours), which the model is there to reword.
+        issues = [i for i in issues if _is_flagged(i["quote"], flagged)]
+    return issues + validate_pairs(data.get("pairs"), src), True
 
 
 # ─── Description sections ─────────────────────────────────────────────────────
@@ -438,8 +719,15 @@ def _fill_missing_sections(issues: list[dict], description: str) -> list[dict]:
 
 # ─── Report ───────────────────────────────────────────────────────────────────
 
+def _side_key(side: dict) -> str:
+    return f"{side['where']}|{side.get('document_id') or ''}|{normalize(side['quote'])}"
+
+
 def issue_key(issue: dict) -> str:
-    raw = f"{issue['where']}|{issue.get('document_id') or ''}|{normalize(issue['quote'])}"
+    if issue.get("pick"):  # a pair: the same two lines are the same issue whichever is called a
+        raw = "pair|" + "||".join(sorted((_side_key(issue["a"]), _side_key(issue["b"]))))
+    else:
+        raw = f"{issue['where']}|{issue.get('document_id') or ''}|{normalize(issue['quote'])}"
     return hashlib.sha1(raw.encode()).hexdigest()[:16]
 
 
@@ -463,6 +751,9 @@ def merge(deterministic: list[dict], model: list[dict]) -> list[dict]:
         by_key.setdefault(issue_key(issue), dict(issue))
     for issue in model:
         key = issue_key(issue)
+        if issue.get("pick"):
+            by_key.setdefault(key, dict(issue))
+            continue
         if key in by_key:
             if by_key[key].get("proposed") is None and issue.get("proposed") is not None:
                 by_key[key]["proposed"] = issue["proposed"]
@@ -474,6 +765,11 @@ def merge(deterministic: list[dict], model: list[dict]) -> list[dict]:
         else:
             by_key[key] = dict(issue)
     return [{**issue, "id": key} for key, issue in by_key.items()]
+
+
+def _needs_wording(issue: dict) -> bool:
+    """An issue the client can fix with Anril's wording. A pair has none: the client picks a line."""
+    return issue.get("editable", True) and not issue.get("pick")
 
 
 def load_report(tenant_id: str) -> dict:
@@ -508,9 +804,7 @@ async def run_check(db, tenant_id: str) -> dict:
         "issues": issues,
         # Every finding should come with Anril's wording. If the model was unreachable or skipped
         # one, the next page open checks again instead of leaving the client to type the fix.
-        "suggestions_complete": ran and all(
-            i.get("proposed") is not None for i in issues if i.get("editable", True)
-        ),
+        "suggestions_complete": ran and all(i.get("proposed") is not None for i in issues if _needs_wording(i)),
         "dismissed": [k for k in previous.get("dismissed") or [] if any(i["id"] == k for i in issues)],
         "fingerprint": fingerprint(src),
         "checked_at": datetime.now(timezone.utc).isoformat(),
@@ -535,7 +829,7 @@ def dismissed_issues(report: dict) -> list[dict]:
     return [
         {"id": i["id"], "topic": i.get("topic"), "quote": i.get("quote"), "where": i.get("where"),
          "document_name": i.get("document_name"), "section": i.get("section"),
-         "section_label": i.get("section_label")}
+         "section_label": i.get("section_label"), **({"a": i.get("a"), "b": i.get("b")} if i.get("pick") else {})}
         for i in report.get("issues") or [] if i["id"] in dismissed
     ]
 
@@ -547,7 +841,7 @@ def current_report(db, tenant_id: str) -> dict:
         return {"issues": [], "checked_at": None, "stale": True, "dismissed_issues": []}
     complete = report.get("suggestions_complete")
     if complete is None:  # a report saved before this flag existed
-        complete = all(i.get("proposed") is not None for i in report["issues"] if i.get("editable", True))
+        complete = all(i.get("proposed") is not None for i in report["issues"] if _needs_wording(i))
     src = gather(db, tenant_id)
     stale = report["fingerprint"] != fingerprint(src) or not complete
     description = src.get("description") or ""
@@ -593,41 +887,87 @@ def _replace_line(text: str, quote: str, proposed: str) -> str:
     raise FixError("That text has changed since Anril checked. Check again to see the latest.", 409)
 
 
-def apply_fix(db, tenant_id: str, issue_id: str, *, user_id: str | None, is_owner: bool, text: str | None = None) -> dict:
-    """Apply the proposed (or the client's own edited) wording for one issue. The Services
-    page is never changed here; the other source is."""
+OWNER_ONLY_MESSAGE = "Only an owner can change the Profile"
+PICK_MESSAGE = "Choose which line to keep."
+SITUATION_GONE_MESSAGE = "That Situation is gone. Check again."
+
+
+def _situation_row(db, tenant_id: str, card_id) -> dict:
+    """This business's Situation, or FixError(404). Another business's card is never found."""
+    from app.services import ai_teach, situations
+
+    try:
+        return situations.get_card_row(db, tenant_id, str(card_id or ""))
+    except (ai_teach.TeachError, ai_teach.TableMissing) as e:
+        raise FixError(SITUATION_GONE_MESSAGE, 404) from e
+
+
+def _save_situation_do(db, tenant_id: str, card_id: str, do: str, user_id: str | None) -> None:
+    """Change one Situation's DO line the way the Situations page does: a version is saved and the
+    WHEN (so its stored meaning) is left alone."""
+    from app.services import ai_teach, situations
+
+    try:
+        situations.edit_card(db, tenant_id, card_id, None, do, user_id=user_id)
+    except (ai_teach.TeachError, ai_teach.TableMissing) as e:
+        raise FixError(str(e) or "Could not save the change.", getattr(e, "status", 400)) from e
+
+
+def _write_line(db, tenant_id: str, target: dict, proposed: str, *, user_id: str | None, is_owner: bool) -> dict:
+    """Replace target's quoted line with proposed, in the Profile, a Situation or a file, and say
+    what was written. The Profile is owner-only."""
     from app.services import knowledge_versions as kv
 
+    if target["where"] == "description":
+        if not is_owner:
+            raise FixError(OWNER_ONLY_MESSAGE, 403)
+        current = kv.current_description(tenant_id)
+        new_text = _replace_line(current, target["quote"], proposed)
+        kv.save_description(db, tenant_id, new_text, "edit", user_id)  # knowledge_versions_reason_check allows only its fixed reasons
+        return {"where": "description", "description": new_text}
+    if target["where"] == "situation":
+        row = _situation_row(db, tenant_id, target.get("document_id"))
+        _save_situation_do(db, tenant_id, row["id"], _replace_line(str(row.get("reply") or "").strip(), target["quote"], proposed), user_id)
+        return {"where": "situation", "item_id": row["id"]}
+    doc = next((d for d in _documents(db, tenant_id) if d["id"] == target.get("document_id")), None)
+    if not doc:
+        raise FixError("That file is gone. Check again.", 404)
+    facts = knowledge_docs.update_facts(db, tenant_id, doc["id"], _replace_line(doc["text"], target["quote"], proposed), user_id)
+    return {"where": "knowledge", "document_id": doc["id"], **facts}
+
+
+def apply_fix(
+    db, tenant_id: str, issue_id: str, *, user_id: str | None, is_owner: bool, text: str | None = None,
+    keep: Literal["a", "b"] | None = None,
+) -> dict:
+    """Apply the proposed (or the client's own edited) wording for one issue. The Services
+    page is never changed here; the other source is.
+
+    A pair issue (pick) has no winner: keep says which of its two lines stays, and the other line
+    is rewritten to match it. Only the Profile is owner-only; a file or a Situation is not."""
     report = load_report(tenant_id)
     issue = next((i for i in report.get("issues") or [] if i["id"] == issue_id), None)
     if not issue:
         raise FixError("Anril no longer sees this problem. Check again.", 404)
-    proposed = (text if text is not None else issue.get("proposed"))
-    if proposed is None:
-        raise FixError("There is no suggested wording for this one. Type your own, or edit the source.")
-    proposed = proposed.strip()
-    if proposed and _unverified_tokens(proposed, issue["quote"], services_summary(gather(db, tenant_id))):
-        raise FixError("The new wording has a price, number or link that isn't on your Services page.")
-
-    if issue["where"] == "description":
-        if not is_owner:
-            raise FixError("Only an account owner can change the Description.", 403)
-        current = kv.current_description(tenant_id)
-        new_text = _replace_line(current, issue["quote"], proposed)
-        kv.save_description(db, tenant_id, new_text, "edit", user_id)  # knowledge_versions_reason_check allows only its fixed reasons
-        result = {"where": "description", "description": new_text}
+    if issue.get("pick"):
+        if keep not in ("a", "b"):
+            raise FixError(PICK_MESSAGE, 400)
+        kept, other = (issue["a"], issue["b"]) if keep == "a" else (issue["b"], issue["a"])
+        if not _find_line(gather(db, tenant_id), kept["where"], kept.get("document_name"), kept["quote"]):
+            raise FixError("That text has changed since Anril checked. Check again to see the latest.", 409)
+        # The kept line is the client's own text, so the new-number check does not apply to it.
+        result = {**_write_line(db, tenant_id, other, kept["quote"], user_id=user_id, is_owner=is_owner), "pick": True}
     else:
-        if not issue.get("editable"):
-            raise FixError("Anril can't edit this file's wording from here. Fix it on the Knowledge page.")
-        doc = next((d for d in _documents(db, tenant_id) if d["id"] == issue["document_id"]), None)
-        if not doc:
-            raise FixError("That file is gone. Check again.", 404)
-        facts = knowledge_docs.update_facts(db, tenant_id, doc["id"], _replace_line(doc["text"], issue["quote"], proposed), user_id)
-        result = {"where": "knowledge", "document_id": doc["id"], **facts}
+        proposed = (text if text is not None else issue.get("proposed"))
+        if proposed is None:
+            raise FixError("There is no suggested wording for this one. Type your own, or edit the source.")
+        proposed = proposed.strip()
+        if proposed and _unverified_tokens(proposed, issue["quote"], _known_text(gather(db, tenant_id))):
+            raise FixError("The new wording has a price, number or link that isn't on your Services page.")
+        result = _write_line(db, tenant_id, issue, proposed, user_id=user_id, is_owner=is_owner)
     remaining = [i for i in report.get("issues") or [] if i["id"] != issue_id]
     _save_report(tenant_id, {**report, "issues": remaining})
     return {"applied": issue_id, **result}
-
 
 
 # ─── Bulk actions ─────────────────────────────────────────────────────────────
@@ -667,12 +1007,14 @@ class _FixBatch:
         self.description_ids: list[str] = []
         self.file_texts: dict[str, str] = {}
         self.file_ids: dict[str, list[str]] = {}
+        self.situation_texts: dict[str, str] = {}
+        self.situation_ids: dict[str, list[str]] = {}
         self._truth: str | None = None
         self._docs: dict[str, dict] | None = None
 
     def truth(self) -> str:
         if self._truth is None:
-            self._truth = services_summary(gather(self.db, self.tenant_id))
+            self._truth = _known_text(gather(self.db, self.tenant_id))
         return self._truth
 
     def docs(self) -> dict[str, dict]:
@@ -682,6 +1024,8 @@ class _FixBatch:
 
     def plan(self, issue: dict) -> None:
         """Chain this issue's edit in memory, or raise _Outcome saying why not."""
+        if issue.get("pick"):  # two lines disagree and nobody has said which to keep: never guess
+            raise _Outcome("skipped", "needs_choice", PICK_MESSAGE)
         proposed = issue.get("proposed")
         if proposed is None:
             raise _Outcome("skipped", "no_proposal",
@@ -692,6 +1036,8 @@ class _FixBatch:
                            "The new wording has a price, number or link that isn't on your Services page.")
         if issue["where"] == "description":
             self._plan_description(issue, proposed)
+        elif issue["where"] == "situation":
+            self._plan_situation(issue, proposed)
         else:
             self._plan_file(issue, proposed)
 
@@ -699,21 +1045,29 @@ class _FixBatch:
         from app.services import knowledge_versions as kv
 
         if not self.is_owner:
-            raise _Outcome("skipped", "owner_only", "Only an account owner can change the Description.")
+            raise _Outcome("skipped", "owner_only", OWNER_ONLY_MESSAGE)
         current = self.description if self.description is not None else kv.current_description(self.tenant_id)
         self.description = _chained_replace(current, issue["quote"], proposed)
         self.description_ids.append(issue["id"])
 
     def _plan_file(self, issue: dict, proposed: str) -> None:
-        if not issue.get("editable"):
-            raise _Outcome("skipped", "not_editable",
-                           "Anril can't edit this file's wording from here. Fix it on the Knowledge page.")
         doc = self.docs().get(issue.get("document_id"))
         if not doc:
             raise _Outcome("failed", "file_gone", "That file is gone. Check again.")
         current = self.file_texts.get(doc["id"], doc["text"])
         self.file_texts[doc["id"]] = _chained_replace(current, issue["quote"], proposed)
         self.file_ids.setdefault(doc["id"], []).append(issue["id"])
+
+    def _plan_situation(self, issue: dict, proposed: str) -> None:
+        card_id = str(issue.get("document_id") or "")
+        if card_id not in self.situation_texts:
+            try:
+                row = _situation_row(self.db, self.tenant_id, card_id)
+            except FixError as e:
+                raise _Outcome("failed", "situation_gone", str(e)) from e
+            self.situation_texts[card_id] = str(row.get("reply") or "").strip()
+        self.situation_texts[card_id] = _chained_replace(self.situation_texts[card_id], issue["quote"], proposed)
+        self.situation_ids.setdefault(card_id, []).append(issue["id"])
 
     def commit(self, user_id: str | None) -> tuple[list[dict], list[dict]]:
         """Save once per target. Returns (index jobs for the files written, failed entries
@@ -733,6 +1087,9 @@ class _FixBatch:
             else:
                 jobs.append({"document_id": doc_id, "facts": holder["facts"],
                              "campaign_tag_id": holder.get("campaign_tag_id")})
+        for card_id, do in self.situation_texts.items():
+            error = _try_save(lambda: _save_situation_do(self.db, self.tenant_id, card_id, do, user_id))
+            failed += [_entry(i, "save_failed", error) for i in self.situation_ids[card_id] if error]
         return jobs, failed
 
 
