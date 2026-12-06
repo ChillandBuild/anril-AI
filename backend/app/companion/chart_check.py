@@ -974,9 +974,13 @@ def _undated_periods(c: Chart, text: str, earlier: str | None) -> list[str]:
                 continue
             matches = [x for x in _period_pool(c, kind) if x.planet == p]
             if not matches:
-                out.append(f"{p} {label} is not in this person's period list")
-            elif not any(x.start.year - 1 <= y <= (x.end.year if x.end else 9999) + 1
-                         for x in matches for y in years_for.get((kind, p), set())):
+                # Only reject an unlisted planet when the chart actually supplied more than the running period.
+                has_list = len(c.bhuktis) > 1 if kind == "b" else (bool(c.dasas) or c.next_dasa is not None)
+                if has_list:
+                    out.append(f"{p} {label} is not in this person's period list")
+                continue
+            if not any(x.start.year - 1 <= y <= (x.end.year if x.end else 9999) + 1
+                       for x in matches for y in years_for.get((kind, p), set())):
                 out.append(f"{p} {label} is named without its dates")
     return out
 

@@ -80,9 +80,9 @@ def test_only_a_chart_guard_character_asked_a_when_question_gets_the_window_rule
 def test_a_when_answer_starts_with_its_window(env):  # noqa: F811
     _guard(env)
     env.state["replies"] = ["[mood: calm] [used: none] Guru is in Simmam, your 8th house. Patience.\n"
-                            "[window: சுக்கிர தசை - புதன் புத்தி, 2028: marriage chance]"]
+                            "[window: ராகு தசை - ராகு புத்தி, 2028: marriage chance]"]
     r = reply(env.jothidar["id"], "Kalyanam eppo?", app_data=APP_DATA)
-    assert r.text == "சுக்கிர தசை - புதன் புத்தி, 2028: marriage chance\nGuru is in Simmam, your 8th house. Patience."
+    assert r.text == "ராகு தசை - ராகு புத்தி, 2028: marriage chance\nGuru is in Simmam, your 8th house. Patience."
     assert WINDOW_RULE in env.state["llm"][0]["messages"][0]["content"]
     assert env.db.rows("companion_messages")[-1]["content"] == r.text
 

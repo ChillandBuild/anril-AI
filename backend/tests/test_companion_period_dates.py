@@ -45,6 +45,16 @@ def test_unknown_planet():
     assert len(wrong) == 1 and "not in this person's period list" in wrong[0]
 
 
+def test_partial_chart_unlisted_bhukti_not_flagged():
+    partial = Chart(
+        lagna="மகரம்",
+        rasi="சிம்மம்",
+        dasa=Period("ராகு", date(2026, 6, 23), date(2044, 6, 1)),
+        bhuktis=[Period("ராகு", date(2026, 6, 1), date(2029, 3, 1))],
+    )
+    assert find_wrong(partial, "next: ராகு தசை - குரு புத்தி, மார்ச் 2029") == []
+
+
 def test_back_reference():
     assert find_wrong(
         _chart(),
