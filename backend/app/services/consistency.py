@@ -397,17 +397,35 @@ def phone_issues(src: dict) -> list[dict]:
 _CLOCK = r"(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)?"
 _HOURS_RE = re.compile(
     rf"(?<![\d:/.-]){_CLOCK}\s*(?:-|–|—|to|till|until)\s*{_CLOCK}"
-    r"(?![\d:]|[-/.]\d|\s*(?:days?|weeks?|months?|years?|hours?|hrs?|mins?|minutes?|%|km|kg))",
+    r"(?![\d:]|[-/.]\d|\s*(?:(?:working|business)\s+)?(?:days?|weeks?|months?|years?|hours?|hrs?|mins?|minutes?|%|km|kg))",
     re.IGNORECASE,
 )
 # "5 to 7 days" is not opening hours: a range written with no am/pm and no minutes needs a word that
-# says the line is about opening times.
+# says the sentence is about opening times (an explicit "7am-8am" alone is a class or a pickup).
+_OPENING_WORDS = r"open|opens|opening|opened|close|closes|closed|closing|hours?|timings?|available|working"
+# A word that only says the sentence is about times: enough to flag a wrong range, never enough to rewrite it.
 _HOURS_WORD_RE = re.compile(
-    r"\b(?:open|opens|opening|opened|close|closes|closed|closing|hours?|timings?|daily|everyday|every day|"
+    rf"\b(?:{_OPENING_WORDS}|daily|everyday|every day|"
     r"weekdays?|weekends?|"
     r"mon(?:day)?s?|tue(?:s|sday)?s?|wed(?:nesday)?s?|thu(?:r|rs|rsday)?s?|fri(?:day)?s?|sat(?:urday)?s?|sun(?:day)?s?)\b",
     re.IGNORECASE,
 )
+
+
+_OPENING_WORD_RE = re.compile(rf"\b(?:{_OPENING_WORDS})\b", re.IGNORECASE)
+_MERIDIEM_END_RE = re.compile(r"\b[ap]\.m\.$", re.IGNORECASE)
+
+
+def _hours_sentences(text: str):
+    """_sentences, but "5 p.m. daily" stays one sentence: a "p.m." full stop followed by a lowercase
+    word is not the end of a sentence."""
+    pieces: list[str] = []
+    for sentence in _sentences(text):
+        if pieces and _MERIDIEM_END_RE.search(pieces[-1]) and sentence[:1].islower():
+            pieces[-1] = f"{pieces[-1]} {sentence}"
+        else:
+            pieces.append(sentence)
+    return pieces
 
 
 def _minutes(hour: str, minute: str | None, meridiem: str | None) -> int | None:
@@ -436,6 +454,12 @@ def _range_minutes(m: re.Match) -> tuple[int, int] | None:
     return (start, end) if end > start else None
 
 
+def _ends_sentence(rest: str) -> bool:
+    """The matched "p.m." full stop ends the sentence: nothing follows, or a capital letter does."""
+    rest = rest.lstrip()
+    return not rest or rest[0].isupper()
+
+
 def hours_issues(src: dict) -> list[dict]:
     """A day-time range in the Profile that is not one of the Open hours blocks. Only the Profile
     (the setting is the truth for hours) and only when the hours are set."""
@@ -449,22 +473,24 @@ def hours_issues(src: dict) -> list[dict]:
         return []
     truth = open_hours.summary(cfg)
     out = []
-    for line in _sentences(src["description"]):
-        about_hours = bool(_HOURS_WORD_RE.search(line))
+    for line in _hours_sentences(src["description"]):
+        if not _HOURS_WORD_RE.search(line):
+            continue  # "Yoga class 7am-8am" is not about opening times, however clear the time
         ranges = [(m, _range_minutes(m)) for m in _HOURS_RE.finditer(line)]
-        ranges = [(m, r) for m, r in ranges if r and (about_hours or _explicit_time(m))]
+        ranges = [(m, r) for m, r in ranges if r]
         wrong = [m for m, r in ranges if r not in blocks]
         if not wrong:
             continue
         issue = _issue("hours", "description", None, None, True, line,
                        "Opening hours are different from your Open hours setting", f"Your Open hours setting: {truth}")
-        # Write a replacement only when every flagged span is plainly a time ("9am-5pm", "9:30 to 7"):
-        # a bare "9 to 5" may be something else, so the client edits that one.
-        if len(blocks) == 1 and all(_explicit_time(m) for m in wrong):
+        # Write a replacement only when it is surely the opening times: one block, every flagged span
+        # plainly a time ("9am-5pm", "9:30 to 7") and an opening word in the sentence (not just a day name,
+        # "daily" or "every day": "Yoga every Monday 7am-8am"). Otherwise the client edits it.
+        if len(blocks) == 1 and all(_explicit_time(m) for m in wrong) and _OPENING_WORD_RE.search(line):
             start, end = next(iter(blocks))
             proposed = line
             for m in reversed(wrong):
-                tail = "." if m.group().endswith(".") else ""  # "5pm." : the matched "pm." held the sentence's full stop
+                tail = "." if m.group().endswith(".") and _ends_sentence(line[m.end():]) else ""
                 proposed = proposed[:m.start()] + f"{open_hours._clock(start)}–{open_hours._clock(end)}{tail}" + proposed[m.end():]
             issue["proposed"] = proposed
         out.append(issue)

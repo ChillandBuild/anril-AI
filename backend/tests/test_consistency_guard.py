@@ -638,3 +638,61 @@ class TestDismissalsOutliveTheModel:
         state["report"]["issues"][0]["proposed"] = None
         again = asyncio.run(consistency.run_check(object(), T))
         assert again["suggestions_complete"] is True
+
+
+class TestHoursRewriteNeedsAnOpeningWord:
+    """Round 2: only a line about opening times is flagged, and only a line with an opening word
+    (not just a day name) gets a rewrite. A class time or a pickup time is never touched."""
+
+    @pytest.mark.parametrize("line", ["Yoga class 7am-8am.", "Pickup at 10:30am to 11am", "Appointments 11:30 to 12:30."])
+    def test_an_explicit_time_without_an_hours_word_is_not_flagged(self, line):
+        assert consistency.hours_issues(_src(description=line)) == []
+
+    @pytest.mark.parametrize("line", ["Yoga class every Monday 7am-8am.", "Daily 9am to 6pm sessions"])
+    def test_a_day_word_flags_but_proposes_nothing(self, line):
+        issues = consistency.hours_issues(_src(description=line))
+        assert len(issues) == 1 and issues[0]["proposed"] is None
+
+    @pytest.mark.parametrize("line,expected", [
+        ("We are open 9am to 6pm.", "We are open 10 AM–6 PM."),
+        ("Working hours: 10am-7pm", "Working hours: 10 AM–6 PM"),
+        ("Available 9am-5pm.", "Available 10 AM–6 PM."),
+    ])
+    def test_an_opening_word_flags_and_proposes(self, line, expected):
+        issues = consistency.hours_issues(_src(description=line))
+        assert len(issues) == 1 and issues[0]["proposed"] == expected
+
+    def test_available_and_working_count_as_hours_words_without_breaking_working_days(self):
+        assert len(consistency.hours_issues(_src(description="Available 9 to 5."))) == 1
+        assert len(consistency.hours_issues(_src(description="Working 9 to 5."))) == 1
+        assert consistency.hours_issues(_src(description="We reply in 5-7 working days.")) == []
+
+    def test_the_gate_is_per_sentence_not_per_paragraph(self):
+        text = "Yoga class 7am-8am. We are open daily."
+        assert consistency.hours_issues(_src(description=text)) == []
+
+
+class TestHoursStrayFullStop:
+    def _proposed(self, description):
+        issues = consistency.hours_issues(_src(description=description))
+        assert len(issues) == 1
+        return issues[0]["proposed"]
+
+    def test_a_full_stop_inside_the_sentence_is_not_kept(self):
+        proposed = self._proposed("Open 9am-5 p.m. daily")
+        assert proposed == "Open 10 AM–6 PM daily"
+
+    def test_a_full_stop_that_ends_the_text_is_kept(self):
+        assert self._proposed("Open 9am-5 p.m.") == "Open 10 AM–6 PM."
+
+    def test_a_full_stop_before_a_new_sentence_is_kept(self):
+        description = "Open 9am-5 p.m. Closed Sundays."
+        issue = consistency.hours_issues(_src(description=description))[0]
+        assert issue["quote"] == "Open 9am-5 p.m."
+        assert consistency._replace_line(description, issue["quote"], issue["proposed"]) == "Open 10 AM–6 PM. Closed Sundays."
+
+    def test_the_inside_the_sentence_case_survives_being_applied(self):
+        description = "We are open 9am-5 p.m. daily and closed on holidays."
+        issue = consistency.hours_issues(_src(description=description))[0]
+        assert consistency._replace_line(description, issue["quote"], issue["proposed"]) == \
+            "We are open 10 AM–6 PM daily and closed on holidays."
