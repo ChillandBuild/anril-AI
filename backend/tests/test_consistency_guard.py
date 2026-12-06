@@ -766,6 +766,7 @@ class TestRangeKeepsItsMeridiem:
         "Open 9:30am-5:30pm guests welcome.", "Open 9 a.m. to 5 p.m. members only.", "Open 9am-5 pm kids welcome.",
         "Open 9 to 11 amazing deals daily", "Open 2 to 3 amenities daily", "Open 9 to 5 pmt daily",
         "Open 9am-5pm daily", "Open 9 a.m. to 5 p.m. daily", "Open 9am-5pm.",
+        "Open 9am-5pmx daily", "Open 9am-5pmish", "Open 9am-5pmIST daily", "Open 9am-5pmsharp.",
     ]
 
     @pytest.mark.parametrize("line", _HOURS_LINES)
@@ -800,3 +801,24 @@ class TestMeridiemEndsTheWord:
     def test_a_range_glued_to_another_number_is_left_alone(self, line):
         # A missed line is acceptable; a corrupt rewrite is not.
         assert consistency.hours_issues(_src(description=line)) == []
+
+
+class TestNoRewriteGluesOntoTheNextWord:
+    """Round 6: the invariant is enforced on the output. "5pmx" is not a meridiem, so the span ends at "5"
+    and a rewrite would read "6 PMpmx": the line is still flagged, but no rewrite is proposed."""
+
+    @pytest.mark.parametrize("line", ["Open 9am-5pmx daily", "Open 9am-5pmish", "Open 9am-5pmIST daily", "Open 9am-5pmsharp."])
+    def test_a_span_glued_to_a_word_is_flagged_without_a_rewrite(self, line):
+        issues = consistency.hours_issues(_src(description=line))
+        assert len(issues) == 1 and issues[0]["proposed"] is None
+
+    @pytest.mark.parametrize("line,expected", [
+        ("Open 9am-5pm daily", "Open 10 AM–6 PM daily"),
+        ("Open 9 a.m. to 5 p.m. daily", "Open 10 AM–6 PM daily"),
+        ("Open 9am-5pm.", "Open 10 AM–6 PM."),
+        ("Open 9am-5pm guests welcome.", "Open 10 AM–6 PM guests welcome."),
+        ("Working hours 10am-7pm", "Working hours 10 AM–6 PM"),
+    ])
+    def test_a_clean_span_keeps_its_rewrite(self, line, expected):
+        issues = consistency.hours_issues(_src(description=line))
+        assert len(issues) == 1 and issues[0]["proposed"] == expected

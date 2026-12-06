@@ -428,6 +428,8 @@ _HOURS_WORD_RE = re.compile(
 _AVAILABLE_RE = re.compile(r"\bavailable\b", re.IGNORECASE)
 _OPENING_WORD_RE = re.compile(rf"\b(?:{_OPENING_WORDS})\b", re.IGNORECASE)
 _MERIDIEM_END_RE = re.compile(r"\b[ap]\.m\.$", re.IGNORECASE)
+# An AM/PM we wrote with a letter straight after it ("6 PMpmx"): case-sensitive, it is our own capitals.
+_GLUED_MERIDIEM_RE = re.compile(r"[AP]M[A-Za-z]")
 
 
 def _hours_sentences(text: str):
@@ -515,13 +517,19 @@ def hours_issues(src: dict) -> list[dict]:
         # Write a replacement only when it is surely the opening times: one block, every flagged span
         # plainly a time ("9am-5pm", "9:30 to 7") and an opening word in the sentence (not just a day name,
         # "daily" or "every day": "Yoga every Monday 7am-8am"). Otherwise the client edits it.
-        if len(blocks) == 1 and all(_explicit_time(m) for m in wrong) and _OPENING_WORD_RE.search(line):
+        # A span glued to the next word ("5pmx", "5pmIST": not a meridiem, so the span ends at "5") would
+        # read "6 PMpmx" once rewritten: keep the flag, propose nothing. Checked on the output too, so no
+        # regex gap can ever put an inserted AM/PM against a letter.
+        glued = any(line[m.end():m.end() + 1].isalnum() for m in wrong)
+        if (len(blocks) == 1 and not glued and all(_explicit_time(m) for m in wrong)
+                and _OPENING_WORD_RE.search(line)):
             start, end = next(iter(blocks))
             proposed = line
             for m in reversed(wrong):
                 tail = "." if m.group().endswith(".") and _ends_sentence(line[m.end():]) else ""
                 proposed = proposed[:m.start()] + f"{open_hours._clock(start)}–{open_hours._clock(end)}{tail}" + proposed[m.end():]
-            issue["proposed"] = proposed
+            if not _GLUED_MERIDIEM_RE.search(proposed):
+                issue["proposed"] = proposed
         out.append(issue)
     return out
 
