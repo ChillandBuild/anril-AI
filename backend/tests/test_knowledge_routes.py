@@ -15,6 +15,7 @@ from knowledge_sort_helpers import T, add_doc, env  # noqa: F401  (env is a fixt
 def _client(env, monkeypatch, role="owner", permissions=None):
     monkeypatch.setattr(knowledge, "get_supabase", lambda: env.db)
     monkeypatch.setattr(ks, "get_supabase", lambda: env.db)
+    monkeypatch.setattr(knowledge_docs, "get_supabase", lambda: env.db)   # index_facts (background task) lives here now
     app = FastAPI()
     app.include_router(knowledge.router, prefix="/api/v1/knowledge")
     ctx = {"tenant_id": T, "role": role, "user_id": "u1", "permissions": permissions or []}

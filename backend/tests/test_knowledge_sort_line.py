@@ -6,6 +6,7 @@ import logging
 
 import pytest
 
+from app.services import knowledge_docs
 from app.services import knowledge_service as ks_svc
 from app.services import knowledge_sort as ks
 from app.services import knowledge_versions as kv
@@ -195,11 +196,13 @@ def test_index_facts_still_falls_back_when_the_lookup_fails(monkeypatch, caplog)
     async def never(*a, **k):
         raise AssertionError("must not index a file whose business is unknown")
 
-    monkeypatch.setattr(ks, "get_supabase", lambda: _Boom("connection reset by peer"))
+    monkeypatch.setattr(knowledge_docs, "get_supabase", lambda: _Boom("connection reset by peer"))
     monkeypatch.setattr(ks_svc, "_index_chunks", never)
     with caplog.at_level(logging.ERROR):
         asyncio.run(ks.index_facts(T, "d1", "some facts", None))   # no exception escapes
-    assert any("embedding failed" in r.getMessage() for r in caplog.records)
+    # the failure must be the faked connection reset, not some other error on the way
+    assert any("embedding failed" in r.getMessage() and "connection reset by peer" in r.getMessage()
+               for r in caplog.records)
 
 
 def test_reindex_does_not_treat_a_transient_error_as_a_missing_column(monkeypatch):
