@@ -6,7 +6,7 @@ import json
 
 from app.companion.chip_repeats import kinds
 from app.companion.prompt import WINDOW_RULE, build_messages, wants_window
-from app.companion.reply_format import ReplyFormat, place_window, read_format
+from app.companion.reply_format import ReplyFormat, drop_window, place_window, read_format
 from tests.test_companion_chart_guard import APP_DATA, _guard
 from tests.test_companion_engine import env, reply  # noqa: F401  (env is a fixture)
 
@@ -45,6 +45,17 @@ def test_only_the_first_window_is_used_and_it_is_cut_to_a_line():
 def test_a_window_repeated_word_for_word_in_the_reply_is_shown_once():
     text = f"[window: {WINDOW}]\n{WINDOW}.\nஉங்க 4ம் அதிபதி சூரியன்."
     assert place_window(text) == f"{WINDOW}\nஉங்க 4ம் அதிபதி சூரியன்."
+
+
+def test_drop_window_keeps_remedy():
+    text = f"[window: {WINDOW}]\nஉங்க குணம்...\n[remedy: வியாழன் குரு வழிபாடு]"
+    assert drop_window(text) == "உங்க குணம்...\n[remedy: வியாழன் குரு வழிபாடு]"
+
+
+def test_drop_window_no_tag_unchanged():
+    text = "உங்க குணம்...\n[remedy: வியாழன் குரு வழிபாடு]"
+    assert drop_window(text) == text
+    assert drop_window("") == "" and drop_window(None) is None
 
 
 # --- when the prompt asks for it ---------------------------------------------------------------

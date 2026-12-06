@@ -39,8 +39,8 @@ from app.companion.kb import search as kb_search
 from app.companion.kb.types import KbResult
 from app.companion.prompt import (build_messages, hide_pasted_chart, label_reply, parse_mood, parse_used, said_talk,
                                   split_working, who_block, window_kind, with_reply_language)
-from app.companion.reply_format import (ASKED_DAYS, ASKED_MAX, ReplyFormat, finalize, place_lines, read_format,
-                                        strip_tags)
+from app.companion.reply_format import (ASKED_DAYS, ASKED_MAX, ReplyFormat, drop_window, finalize, place_lines,
+                                        read_format, strip_tags)
 from app.services import ai_reply
 
 logger = logging.getLogger(__name__)
@@ -889,6 +889,8 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
     companion_id = companion["id"]
     slot = _VERDICT.get()
     raw = verdicts.keep(raw, slot)   # a repeat question gets its saved verdict back, word for word
+    if slot is None and window_kind(companion, user_message, is_small_talk(kb)) is None:
+        raw = drop_window(raw)   # non-prediction answers must not carry a stray verdict/window line
     text, mood, basis, sources = _read_reply(raw, _mood(conversation, companion), kb, companion,
                                              reply_format, chart_failed)
     text = name_once.drop_name(text, _DROP_NAMES.get())   # the name opens only the day's first reply

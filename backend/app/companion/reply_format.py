@@ -197,6 +197,15 @@ def place_window(text: str | None) -> str | None:
     return "\n".join(lines[:first] + [line] + lines[first:]) if line else "\n".join(lines)
 
 
+def drop_window(text: str | None) -> str | None:
+    """Remove every [window: ...] tag when the question is not a when/yes-no prediction, leaving
+    everything else (including [remedy: ...]).
+    Example: '[window: சனி தசை - புதன் புத்தி, டிசம்பர் 2029: வாய்ப்பு அதிகம்]\\nஉங்க குணம்...' -> 'உங்க குணம்...'."""
+    if not text or not _WINDOW.search(text):
+        return text
+    return "\n".join(_without(text, _WINDOW))
+
+
 def place_remedy(text: str | None) -> str | None:
     """The [remedy: ...] slot becomes the last line the person sees (end of the last bubble), wherever the model
     wrote it; a line copying it word for word is dropped. 'Guru 8th la.\n[remedy: வியாழன் குரு வழிபாடு]\n[chips: a | b]'

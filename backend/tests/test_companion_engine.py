@@ -706,3 +706,18 @@ def test_a_chart_pasted_in_an_older_message_is_never_embedded(env, monkeypatch):
     env.state["replies"] = [VEEDU_AGAIN]
     reply(env.jothidar["id"], "Velai kidaikuma?", reply_format=FMT)
     assert embedded and not any("Mesham" in t or "Hastham" in t for t in embedded)
+
+
+def test_window_line_dropped_on_non_prediction_and_kept_on_when_question(env):
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["chart_guard"] = True
+    window = "சனி தசை - சனி புத்தி, டிசம்பர் 2029: வாய்ப்பு அதிகம்"
+    env.state["replies"] = [
+        f"[mood: calm] [used: none] [window: {window}]\nஉங்க குணம் அமைதியா இருக்கும்.",
+        f"[mood: calm] [used: none] உங்க ஜாதகத்துல 7ம் இடம் நல்லா இருக்கு.\n[window: {window}]",
+    ]
+    r_non_pred = reply(env.jothidar["id"], "என் குணம் எப்படி?")
+    assert "வாய்ப்பு அதிகம்" not in env.db.rows("companion_messages")[-1]["content"]
+    assert "வாய்ப்பு அதிகம்" not in r_non_pred.text
+
+    r_when = reply(env.jothidar["id"], "கல்யாணம் எப்போ?")
+    assert r_when.text.startswith(window)
