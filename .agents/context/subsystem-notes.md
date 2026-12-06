@@ -156,7 +156,10 @@
 ### Traps
 - **Tamil tokenizing:** Python `\w`/`\b` miss Tamil vowel signs (combining marks), so keyword matching in `situations.py` splits on whitespace/punctuation instead. Tamil suffix variants (விலை / விலையை) still score 0 in the keyword matcher.
 - **The all-in rule:** all Situation cards go into the prompt while their total is <= 2,500 chars (`ALL_IN_CHARS`); above that only the top 3 (`TOP_N`) that clear the cut-off go in.
-- Situation cut-offs: MIN_SIMILARITY / KEYWORD_CUTOFF — values and the eval that set them: see Task 13 (to be filled).
+- **Situation matching (Task 13 eval, commit 785f4e41):** default `MATCH_MODE` = keyword (spec 6.2): by-meaning matching missed 9/12 Tamil and 11/13 Tanglish test messages at its zero-false cut-off. Semantic is opt-in per business via setting `situations_match_mode = semantic`; `kb_retrieval_mode = keyword` still forces keyword.
+  - `KEYWORD_CUTOFF` 0.50: 12/37 hits, 0 wrong picks on the 49-message EN/TA/Tanglish fixture (old scorer: 4 hits). WHEN framing words (customer, says, asks, or, plus Tanglish/Tamil equivalents) are not counted; Tamil words match their suffixed forms (shorter word minus final pulli >= 4 code points, prefix of the longer). `MIN_SIMILARITY` 0.55 (semantic): first cut with 0 wrong picks, 7/37 hits.
+  - **Keyword cannot cross scripts:** an English WHEN never matches a Tamil-script message, so owners should write WHENs in their customers' language.
+  - Eval: `backend/evals/situations/run.py` (`fixture.jsonl`, `cards.jsonl`); reply eval `run_eval.py --situations-file`.
 - **Query-embedding cache:** `embeddings.embed_query` caches 60 s per (tenant, text), failures never cached. Tests clear it through a conftest autouse fixture; a new test that counts Jina calls without it will see stale hits.
 - **Storage keys must be ASCII:** use `routes/knowledge.py storage_key()` (a non-ASCII filename is not a safe Storage key). `routes/catalog.py` (~L403) still builds the key from the raw filename: same bug, follow-up.
 - **Apply migration 372 BEFORE the code deploys.** Without it `GET /knowledge/documents` 500s (selects the new flag columns) and uploads fail.
