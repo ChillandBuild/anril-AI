@@ -162,6 +162,17 @@ async def find_or_create_end_user(tenant_id: str, external_user_id: str, display
     return (await asyncio.to_thread(_q))[0]
 
 
+async def set_crisis_until(tenant_id: str, end_user_id: str, until: str) -> None:
+    """Lock this person's companion_end_users row until `until` (ISO timestamp) after distress words.
+    Example: set_crisis_until('t1', 'u1', '2026-12-07T12:00:00+00:00') updates crisis_until for that row."""
+    def _q():
+        (
+            get_supabase().table("companion_end_users").update({"crisis_until": until})
+            .eq("tenant_id", tenant_id).eq("id", end_user_id).execute()
+        )
+    await asyncio.to_thread(_q)
+
+
 async def open_conversation(tenant_id: str, companion_id: str, end_user_id: str, default_mood: str) -> dict:
     """The live conversation for this (character, person), or a new one after 24 h of silence.
     A new one starts in the previous conversation's mood."""

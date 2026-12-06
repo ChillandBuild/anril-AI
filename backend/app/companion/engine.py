@@ -28,7 +28,7 @@ import weakref
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 
-from app.companion import (app_data_log, chart_check, chip_pair, chip_repeats, memory_card, memory_refresh,
+from app.companion import (app_data_log, chart_check, chip_pair, chip_repeats, crisis, memory_card, memory_refresh,
                            memory_search, name_once, playground, store, trace, verdicts, tools as app_tools)
 from app.companion.birth_guard import strip_app_data, strip_birth_text
 from app.companion.memory import forget_providers, provider_for
@@ -345,6 +345,7 @@ async def continue_reply(turn_id: str, tenant_id: str, results: list[ToolResult]
             reply_format=(ReplyFormat(**state["reply_format"]).with_asked(state.get("asked") or [])
                           if state.get("reply_format") else None),
             app_data=state.get("app_data"),
+            distress=bool(state.get("distress")),
         )
     finally:
         sem.release()
@@ -464,9 +465,23 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
     # turn leaves no "sorry" line in the history for the next prompt or the memory step to read.
 
     mood = _mood(conversation, companion)
+    distress = crisis.is_distress(message)
+    now = datetime.now(timezone.utc)
+    if distress:
+        if playground.current() is None:
+            await store.set_crisis_until(tenant_id, person["id"], crisis.lock_until(now))
+    elif crisis.is_locked(person, now) and not is_small_talk(kb):
+        _VERDICT.set(None)
+        return await _finish(
+            companion, tenant_id, conversation, message,
+            f"[mood: {mood}] [used: talk] {crisis.hold_line(line_language(companion))}",
+            [], started, 0, kb, reply_format,
+            code_note="crisis hold: distress words earlier in this chat; no prediction until the lock ends",
+        )
     if agentic:
         return await _agentic(companion, provider, tenant_id, conversation, person, message, history,
-                              memory_context, mood, tools, started, model, ov, app_data, who, reply_format)
+                              memory_context, mood, tools, started, model, ov, app_data, who, reply_format,
+                              distress=distress)
     if slot is not None and slot.kind == "verdict" and is_small_talk(kb):   # build_messages gives small talk no verdict
         slot = None
     _VERDICT.set(slot)
@@ -479,7 +494,7 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
     trace.note(prep_ms=prep_ms, passages=len(kb.passages) if kb else 0, kb_failed=bool(kb and kb.failed),
                kb_small_talk=is_small_talk(kb), shortcut_hit=bool(kb and kb.shortcut_hit))
     return await _run_rounds(companion, provider, tenant_id, conversation, message, prompt, tools, 1, [], started,
-                             model=model, kb=kb, reply_format=reply_format, app_data=app_data)
+                             model=model, kb=kb, reply_format=reply_format, app_data=app_data, distress=distress)
 
 
 def _asked_since() -> str:
@@ -588,7 +603,7 @@ async def _agentic(companion: dict, provider: str, tenant_id: str, conversation:
                    message: str, history: list[dict], memory_context: str, mood: str, tools: list[AppTool],
                    started: float, model: str | None, ov: "playground.Overrides",
                    app_data: str | None = None, who: str | None = None,
-                   reply_format: ReplyFormat | None = None) -> CompanionReply:
+                   reply_format: ReplyFormat | None = None, distress: bool = False) -> CompanionReply:
     offered = [t for t in (SEARCH_MEMORY, SEARCH_KNOWLEDGE)
                if ov.sources == "all" or (ov.sources == "memories") == (t is SEARCH_MEMORY)]
     if not companion.get("knowledge_collection_id"):
@@ -598,7 +613,7 @@ async def _agentic(companion: dict, provider: str, tenant_id: str, conversation:
         prompt = build_messages(companion, mood, None, memory_context, history, message, _person_today(companion, person),
                                 app_data=app_data, who=who, reply_format=reply_format)
         return await _run_rounds(companion, provider, tenant_id, conversation, message, prompt, tools, 1, [],
-                                 started, model=model, reply_format=reply_format)
+                                 started, model=model, reply_format=reply_format, distress=distress)
     search_names = {t.name for t in offered}
     # The app's own tools are offered too (search tool names win a clash). An app-tool call here is not
     # run in round 1: round 2 offers the app tools again, after any searches, through the normal pause path.
@@ -621,7 +636,7 @@ async def _agentic(companion: dict, provider: str, tenant_id: str, conversation:
     if not calls and not wants_app:
         ov.note(f"Round 1: answered without searching ({llm_ms} ms)")
         return await _finish(companion, tenant_id, conversation, message, raw, [], started, llm_ms, None,
-                             reply_format)
+                             reply_format, distress=distress)
     if wants_app:
         ov.note("Round 1: asked for an app tool; it is offered again in round 2")
 
@@ -642,7 +657,7 @@ async def _agentic(companion: dict, provider: str, tenant_id: str, conversation:
     prompt = build_messages(companion, mood, kb, context, history, message, _person_today(companion, person),
                             app_data=app_data, who=who, reply_format=reply_format)
     reply = await _run_rounds(companion, provider, tenant_id, conversation, message, prompt, tools, 2, log, started,
-                              model=model, kb=kb, reply_format=reply_format)
+                              model=model, kb=kb, reply_format=reply_format, distress=distress)
     total = int((time.monotonic() - started) * 1000)
     ov.note(f"Round 2: reply written ({total} ms total)" if reply.status == "done"
             else f"Round 2: paused for app tools ({total} ms so far)")
@@ -660,7 +675,8 @@ def _mood(conversation: dict, companion: dict) -> str:
 async def _run_rounds(companion: dict, provider: str, tenant_id: str, conversation: dict, user_message: str,
                       prompt: list[dict], tools: list[AppTool], round_no: int, tool_log: list[dict],
                       started: float, *, model: str | None = None, kb: KbResult | None = None,
-                      reply_format: ReplyFormat | None = None, app_data: str | None = None) -> CompanionReply:
+                      reply_format: ReplyFormat | None = None, app_data: str | None = None,
+                      distress: bool = False) -> CompanionReply:
     """One LLM round. Either pauses for app tools (status tool_call) or finishes the reply.
     kb: the passages in the prompt. It rides along (and into a paused turn's state) so the finished
     reply can be checked against what was really supplied. reply_format rides along the same way, and
@@ -691,7 +707,7 @@ async def _run_rounds(companion: dict, provider: str, tenant_id: str, conversati
         extra, log = app_tools.round_messages(provider, raw or "", calls, [], known)
         return await _run_rounds(companion, provider, tenant_id, conversation, user_message,
                                  prompt + extra, tools, round_no + 1, tool_log + log, started, model=model, kb=kb,
-                                 reply_format=reply_format, app_data=app_data)
+                                 reply_format=reply_format, app_data=app_data, distress=distress)
     if calls:
         state = {"prompt": prompt, "calls": calls, "assistant_text": raw or "",
                  "user_message": user_message, "tool_log": tool_log}
@@ -706,6 +722,8 @@ async def _run_rounds(companion: dict, provider: str, tenant_id: str, conversati
             state["app_data"] = strip_app_data(app_data)
         if companion.get("reply_language"):   # the sorry and handoff lines after the tools speak it too
             state["reply_language"] = companion["reply_language"]
+        if distress:
+            state["distress"] = True
         turn_id = await store.create_pending_turn(
             tenant_id, companion_id, conversation["id"], state, [t.model_dump() for t in tools], round_no)
         logger.info("companion %s: paused for %d tool call(s) on round %d (llm %dms)",
@@ -717,7 +735,7 @@ async def _run_rounds(companion: dict, provider: str, tenant_id: str, conversati
     raw, chart_failed = await _chart_guard(companion, tenant_id, prompt, raw, app_data, kb,
                                            _mood(conversation, companion), model, reply_format)
     return await _finish(companion, tenant_id, conversation, user_message, raw, tool_log, started, llm_ms, kb,
-                         reply_format, chart_failed, app_data=app_data)
+                         reply_format, chart_failed, app_data=app_data, distress=distress)
 
 
 async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw: str | None,
@@ -884,9 +902,11 @@ def _shown_basis(basis: str | None, companion: dict) -> str | None:
 async def _finish(companion: dict, tenant_id: str, conversation: dict, user_message: str, raw: str | None,
                   tool_log: list[dict], started: float, llm_ms: int, kb: KbResult | None = None,
                   reply_format: ReplyFormat | None = None, chart_failed: bool = False,
-                  app_data: str | None = None, code_note: str | None = None) -> CompanionReply:
+                  app_data: str | None = None, code_note: str | None = None,
+                  distress: bool = False) -> CompanionReply:
     """app_data: what the app sent with this message; a live reply keeps it 7 days (app_data_log.py).
-    code_note: why code wrote or modified the assistant reply (saved on companion_messages.code_note)."""
+    code_note: why code wrote or modified the assistant reply (saved on companion_messages.code_note).
+    distress: True when the user message matched crisis.DISTRESS, guaranteeing 14416 in the reply."""
     companion_id = companion["id"]
     slot = _VERDICT.get()
     raw = verdicts.keep(raw, slot)   # a repeat question gets its saved verdict back, word for word
@@ -898,6 +918,10 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
         code_note = ("handoff line: the chart facts in the draft were wrong twice" if basis == "handoff"
                      else "handoff line: no book passage answered this and own reasoning is off")
     text = name_once.drop_name(text, _DROP_NAMES.get())   # the name opens only the day's first reply
+    if distress:
+        text, added = crisis.with_helpline(text, line_language(companion))
+        if added and code_note is None:
+            code_note = "helpline line added by code: distress words in this message"
     text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, user_message,
                                 conversation["end_user_id"])
     if not _has_text(raw, with_format=reply_format is not None):
