@@ -83,3 +83,19 @@ def test_few_instruction_lines_in_a_long_fact_file_not_flagged():
 def test_mixed_file_with_enough_rules_flags():
     text = "\n".join([f"Course {i} fee ₹{1000 + i}" for i in range(30)] + [f"Never discuss topic {i}" for i in range(6)])
     assert score(text).looks_like_instructions is True
+
+
+def test_threshold_boundary_is_pinned():
+    from app.services.instruction_check import MIN_LINES, MIN_RATIO
+
+    total = round(MIN_LINES / MIN_RATIO)  # exactly MIN_LINES flagged at exactly MIN_RATIO
+    assert MIN_LINES / total == MIN_RATIO
+    facts = [f"Fee ₹{i}" for i in range(total - MIN_LINES)]
+    rules = [f"Never say {i}" for i in range(MIN_LINES)]
+    at_edge = score("\n".join(facts + rules))
+    assert (at_edge.lines_flagged, at_edge.lines_total) == (MIN_LINES, total)
+    assert at_edge.looks_like_instructions is True
+    # one line fewer flagged (same total): below both MIN_LINES and MIN_RATIO
+    below = score("\n".join(facts + ["Fee ₹0"] + rules[1:]))
+    assert (below.lines_flagged, below.lines_total) == (MIN_LINES - 1, total)
+    assert below.looks_like_instructions is False

@@ -5,9 +5,16 @@ No AI, no network, no database. Measures `app/services/instruction_check.py`.
     cd backend && .venv/bin/python -m evals.instruction_check.run [CORPUS_DIR]
 
 `CORPUS_DIR` defaults to `fixtures/` (5 synthetic files copied from the old knowledge_sort
-eval). A folder holding an `index.json` (`[{file, name, kind}]`) is also understood:
-`source_text` = the raw upload, `full_text` = the AI-sorted facts-only text. Real client
-files stay outside the repo; only numbers are recorded here.
+eval). To reproduce the real-corpus table below, two steps (client data: the export folder
+must be OUTSIDE the repo, `export_corpus.py` refuses a folder inside it):
+
+    cd backend
+    .venv/bin/python -m evals.instruction_check.export_corpus /tmp/instr_corpus   # read-only select of knowledge_documents
+    .venv/bin/python -m evals.instruction_check.run /tmp/instr_corpus
+
+A folder holding an `index.json` (`[{file, name, kind, chars}]`, written by the export) is
+understood by `run.py`: `source_text` = the raw upload, `full_text` = the AI-sorted facts-only
+text. Real client files stay outside the repo; only numbers are recorded here.
 
 ## Rule
 
