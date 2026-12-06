@@ -12,6 +12,7 @@ import {
   type WhatAiraSaw,
 } from "@/components/brain/whatAiraSaw";
 import { operatorFetch, relTime } from "@/lib/operator";
+import { situationsModeLabel } from "@/components/brain/testAiraLogic";
 
 interface DrawerProps {
   tenantId: string;
@@ -138,6 +139,26 @@ function Knowledge({ saw, loading, onLoad }: { saw: WhatAiraSaw; loading: boolea
   );
 }
 
+function Situations({ saw }: { saw: WhatAiraSaw }) {
+  const sit = saw.situations;
+  if (!sit) return <Muted>Not reported by this server.</Muted>;
+  if (sit.cards === null) return <Muted>{sit.note ?? "Shown when retrieval is run."}</Muted>;
+  if (sit.cards.length === 0) return <Muted>No situation cards went into this reply.</Muted>;
+  return (
+    <div className="space-y-2">
+      <p className="text-xs text-ink-secondary">{situationsModeLabel(sit.mode ?? "")}</p>
+      <ul className="space-y-2">
+        {sit.cards.map((c, i) => (
+          <li key={i}>
+            <p className="font-semibold">WHEN: {c.when}</p>
+            <p className="whitespace-pre-wrap break-words text-ink-secondary">DO: {c.do}</p>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function Body({ saw, loading, onLoadKnowledge }: { saw: WhatAiraSaw; loading: boolean; onLoadKnowledge: () => void }) {
   return (
     <div className="space-y-3">
@@ -152,6 +173,7 @@ function Body({ saw, loading, onLoadKnowledge }: { saw: WhatAiraSaw; loading: bo
       <Section title="Deal state"><Deal saw={saw} /></Section>
       <Section title={`Orders (${saw.orders.length})`}><Orders saw={saw} /></Section>
       <Section title={`Call summaries (${saw.call_summaries.length})`}><Calls saw={saw} /></Section>
+      <Section title="Situations used"><Situations saw={saw} /></Section>
       <Section title="Retrieved knowledge"><Knowledge saw={saw} loading={loading} onLoad={onLoadKnowledge} /></Section>
       <Section title={`System prompt${saw.reply_language_mode ? ` (language mode: ${saw.reply_language_mode})` : ""}`}>
         {saw.system_prompt

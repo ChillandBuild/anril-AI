@@ -12,13 +12,14 @@ import {
   parseSandboxReply,
   resetState,
   toRequestMessages,
+  situationsModeLabel,
   withReply,
   withUserTurn,
   withoutFailedTurn,
   type SandboxTurn,
 } from "./testAiraLogic";
 
-const REPLY = { reply: "We open at 9.", knowledgeUsed: true };
+const REPLY = { reply: "We open at 9.", knowledgeUsed: true, situations: [], situationsMode: "" as const };
 
 function turns(count: number): SandboxTurn[] {
   return Array.from({ length: count }, (_, i) => ({ role: i % 2 === 0 ? "user" : "assistant", content: `m${i}` }));
@@ -72,8 +73,28 @@ describe("parseSandboxReply", () => {
     expect(parseSandboxReply({ reply: "Hello", knowledge_used: true, model: "m", note: "n" })).toEqual({
       reply: "Hello",
       knowledgeUsed: true,
+      situations: [],
+      situationsMode: "",
     });
     expect(parseSandboxReply({ reply: "Hello" })?.knowledgeUsed).toBe(false);
+  });
+
+  it("reads the situation cards used and how they were chosen", () => {
+    const parsed = parseSandboxReply({
+      reply: "Hello",
+      situations: [{ when: "Asks for a discount", do: "Say prices are fixed." }, { when: 5 }, null],
+      situations_mode: "semantic",
+    });
+    expect(parsed?.situations).toEqual([{ when: "Asks for a discount", do: "Say prices are fixed." }]);
+    expect(parsed?.situationsMode).toBe("semantic");
+    expect(parseSandboxReply({ reply: "Hello", situations_mode: "bogus" })?.situationsMode).toBe("");
+  });
+
+  it("labels the mode in plain words", () => {
+    expect(situationsModeLabel("all")).toBe("all cards");
+    expect(situationsModeLabel("semantic")).toBe("best matches");
+    expect(situationsModeLabel("keyword")).toBe("best matches");
+    expect(situationsModeLabel("")).toBe("");
   });
 
   it("rejects anything without a reply", () => {

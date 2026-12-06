@@ -14,6 +14,7 @@ import {
   messageForStatus,
   parseSandboxReply,
   resetState,
+  situationsModeLabel,
   submitAction,
   toRequestMessages,
   withReply,
@@ -212,6 +213,23 @@ export function TestAira({
                       Improve this answer
                     </button>
                   )}
+                </div>
+              )}
+              {turn.role === "assistant" && turn.situations && turn.situations.length > 0 && (
+                <div className="max-w-full rounded-lg border border-border bg-white px-3 py-2">
+                  <p className="font-label text-[10px] font-bold uppercase tracking-wide text-ink-muted">
+                    Situations used
+                    {turn.situationsMode ? ` (${situationsModeLabel(turn.situationsMode)})` : ""}
+                  </p>
+                  <ul className="mt-1 space-y-1">
+                    {turn.situations.map((card, cardIndex) => (
+                      <li key={cardIndex} className="break-words font-body text-xs text-ink">
+                        <span className="font-semibold">{card.when}</span>
+                        <span className="text-ink-muted"> → </span>
+                        <span className="text-ink-secondary">{card.do}</span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
             </div>

@@ -6,8 +6,7 @@ import { toast } from "sonner";
 import { knowledgeWebApi, tidyWebsite } from "@/lib/knowledgeWebApi";
 
 /**
- * v9.2 #168: paste a website link and Anril reads that one page like an uploaded file (it is sorted and
- * goes to review before anything changes). The server only reads public pages.
+ * v9.2 #168: paste a website link and Anril reads that one page like an uploaded file (it is added to your files). The server only reads public pages.
  */
 export default function AddWebsiteCard({ onAdded }: { onAdded: () => Promise<void> | void }) {
   const [url, setUrl] = useState("");
