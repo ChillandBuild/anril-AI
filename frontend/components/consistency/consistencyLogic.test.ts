@@ -43,12 +43,12 @@ function issue(patch: Partial<Issue> = {}): Issue {
 }
 
 describe("sourceLabel", () => {
-  it("names the Description section", () => {
-    expect(sourceLabel(issue())).toBe("Description > How customers buy");
+  it("names the Profile section", () => {
+    expect(sourceLabel(issue())).toBe("Profile > How customers buy");
   });
-  it("says plain Description when no section was found", () => {
-    expect(sourceLabel(issue({ section: null, section_label: null }))).toBe("Description");
-    expect(sourceLabel(issue({ section_label: undefined }))).toBe("Description");
+  it("says plain Profile when no section was found", () => {
+    expect(sourceLabel(issue({ section: null, section_label: null }))).toBe("Profile");
+    expect(sourceLabel(issue({ section_label: undefined }))).toBe("Profile");
   });
   it("names the knowledge file", () => {
     expect(sourceLabel(issue({ where: "knowledge", document_name: "Diwali price list.pdf", section_label: null }))).toBe(
@@ -64,7 +64,7 @@ describe("dismissedSourceLabel", () => {
   it("uses the same wording as a live row", () => {
     expect(
       dismissedSourceLabel({ where: "description", document_name: null, section_label: "How customers buy" }),
-    ).toBe("Description > How customers buy");
+    ).toBe("Profile > How customers buy");
   });
 });
 

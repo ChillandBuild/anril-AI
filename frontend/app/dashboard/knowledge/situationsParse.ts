@@ -150,3 +150,16 @@ export function clipWhen(text: string): string {
 }
 
 export const WHEN_CLIPPED_NOTE = "Only the first 160 characters are saved as the WHEN.";
+
+/** The all-in total after saving these cards: what is saved already, plus WHEN + DO + framing for each new card (same sum as the server). */
+export function pasteTotalChars(savedTotal: number, cards: readonly ParsedCard[]): number {
+  return savedTotal + cards.reduce((sum, c) => sum + c.when.length + c.do.length + CARD_OVERHEAD, 0);
+}
+
+/** Shown under the paste box when saving would push the total past the all-in limit; null otherwise. */
+export function pasteWarning(savedTotal: number, cards: readonly ParsedCard[]): string | null {
+  if (cards.length === 0) return null;
+  const total = pasteTotalChars(savedTotal, cards);
+  if (total <= ALL_IN_CHARS) return null;
+  return `These cards bring your total to ${total.toLocaleString("en-US")} characters. Above ${ALL_IN_CHARS.toLocaleString("en-US")}, each reply gets only the 3 cards that best match the customer's message.`;
+}

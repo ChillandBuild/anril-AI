@@ -38,7 +38,9 @@ export const SITUATIONS_PROMPT = `I'm setting up Anril, an AI assistant that rep
 
 A Situation has two lines:
 WHEN: the customer's situation or question, up to 160 characters.
-DO: what Anril should say or do, up to 800 characters.
+DO: what Anril should say or do, in about 1 to 2 sentences (never more than 800 characters).
+
+Write at most 10 Situations: pick the 10 that matter most. If I have more rules than that, tell me in a separate message after the blocks.
 
 Write each Situation as one block, and leave ONE blank line between blocks. Example:
 

@@ -155,6 +155,7 @@ export default function SituationsTab({ canManage, gapQuestion }: { canManage: b
           showLines={biz.shown}
           lines={biz.lines}
           linesEnabled={biz.shown}
+          savedChars={data?.total_chars ?? 0}
           onClose={() => setPasting(false)}
           onSaved={() => void load()}
         />

@@ -25,10 +25,10 @@ export const MAX_BATCH_IDS = 100;
 // ─── Source label and role rules ─────────────────────────────────────────────
 
 function descriptionLabel(sectionLabel: string | null | undefined): string {
-  return sectionLabel ? `Description > ${sectionLabel}` : "Description";
+  return sectionLabel ? `Profile > ${sectionLabel}` : "Profile";
 }
 
-/** "Description > <section>", plain "Description" without a section, "Knowledge > <file>" or "Situations > <WHEN>". */
+/** "Profile > <section>", plain "Profile" without a section, "Knowledge > <file>" or "Situations > <WHEN>". */
 export function sourceLabel(issue: Pick<Issue, "where" | "document_name" | "section_label">): string {
   if (issue.where === "pair") return "Two lines disagree";
   if (issue.where === "knowledge") return `Knowledge > ${issue.document_name ?? "a document"}`;

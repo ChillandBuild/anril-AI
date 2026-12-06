@@ -527,13 +527,25 @@ def remove_card(db, tenant_id: str, item_id: str, *, user_id: str | None) -> dic
     return old
 
 
+def _line_exists(db, tenant_id: str, line_id: str) -> bool:
+    try:
+        found = (db.table("business_lines").select("id").eq("tenant_id", tenant_id).eq("id", line_id)
+                 .limit(1).execute().data or [])
+    except Exception:
+        return False
+    return bool(found)
+
+
 def restore_card(db, tenant_id: str, version_id: str, *, user_id: str | None) -> dict:
     """Puts a version's WHEN/DO back: updates the card if it still exists, recreates it if it was deleted."""
     version = knowledge_versions.get_situation_version(db, tenant_id, version_id)
     if not version:
         raise ai_teach.TeachError("Not found.", 404)
     when, do, line_id = parse_version_content(version.get("content"))
-    line = {"business_line_id": line_id} if line_id else None    # kept even if that business is archived now
+    # An archived business keeps its cards; a deleted one is gone, so the card goes back to Shared.
+    # A version with no LINE row was Shared: None is passed on explicitly, because line=None means
+    # "unchanged" to edit_card.
+    line = {"business_line_id": line_id if line_id and _line_exists(db, tenant_id, line_id) else None}
     try:
         get_card_row(db, tenant_id, version["teach_item_id"])
     except ai_teach.TeachError as exc:

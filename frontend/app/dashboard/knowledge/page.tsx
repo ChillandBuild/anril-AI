@@ -305,6 +305,8 @@ export default function KnowledgePage() {
 
   const [documents, setDocuments] = useState<KnowledgeDoc[]>([]);
   const [loading, setLoading] = useState(true);
+  // The first file-list load failed: show an error with Try again, never an empty library.
+  const [loadFailed, setLoadFailed] = useState(false);
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -518,11 +520,12 @@ export default function KnowledgePage() {
 
   async function loadData() {
     setLoading(true);
+    setLoadFailed(false);
     try {
       const docData = await api.knowledge.listDocuments();
       setDocuments(docData);
     } catch {
-      // silent fail open
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -532,6 +535,7 @@ export default function KnowledgePage() {
     try {
       const docData = await api.knowledge.listDocuments();
       setDocuments(docData);
+      setLoadFailed(false);
     } catch {}
   }
 
@@ -904,12 +908,12 @@ export default function KnowledgePage() {
         <div className="space-y-6">
           {/* ── Top Overview Stats ────────────────────────────────────────── */}
           <p className="md:hidden font-body text-sm font-semibold text-ink">
-            {loading ? "Loading documents…" : `${stats.total.toLocaleString()} ${stats.total === 1 ? "document" : "documents"}${stats.failed > 0 ? ` · ${stats.failed} failed` : ""}`}
+            {loading ? "Loading documents…" : loadFailed ? "Could not load your files." : `${stats.total.toLocaleString()} ${stats.total === 1 ? "document" : "documents"}${stats.failed > 0 ? ` · ${stats.failed} failed` : ""}`}
           </p>
           <div className="max-md:hidden grid grid-cols-2 lg:grid-cols-4 gap-4">
             <KpiCard
               label="Files"
-              value={stats.total.toLocaleString()}
+              value={loadFailed ? "—" : stats.total.toLocaleString()}
               loading={loading}
               hint="PDF, Word, photos and more"
               edge="bg-blue-600"
@@ -918,7 +922,7 @@ export default function KnowledgePage() {
 
             <KpiCard
               label="Files Anril AI uses"
-              value={stats.indexed.toLocaleString()}
+              value={loadFailed ? "—" : stats.indexed.toLocaleString()}
               loading={loading}
               edge="bg-emerald-500"
               stacked
@@ -990,7 +994,7 @@ export default function KnowledgePage() {
                   Add Knowledge Document
                 </h2>
                 <p className="font-body text-xs text-on-surface-muted mt-0.5">
-                  Upload anything you have — rulebooks, price lists, FAQs. Anril reads each file and looks things up from it when customers ask. Rules belong in Situations or the Profile.
+                  Upload anything you have — price lists, FAQs, policies. Anril reads each file and looks things up from it when customers ask. Rules belong in Situations or the Profile.
                 </p>
               </div>
 
@@ -1388,6 +1392,17 @@ export default function KnowledgePage() {
           <div className="bg-surface rounded-2xl border border-surface-mid shadow-sm overflow-hidden">
             {loading ? (
               <AiraLoader inline className="min-h-[200px]" />
+            ) : loadFailed && documents.length === 0 ? (
+              <div role="alert" className="py-16 px-4 text-center">
+                <h3 className="font-display text-base font-bold text-on-surface">Could not load your files.</h3>
+                <button
+                  type="button"
+                  onClick={() => void loadData()}
+                  className="btn-secondary mt-3 inline-flex min-h-9 items-center gap-1.5"
+                >
+                  <RefreshCw size={13} aria-hidden /> Try again
+                </button>
+              </div>
             ) : filteredDocs.length === 0 ? (
               <div className="py-16 px-4 text-center">
                 <div className="w-14 h-14 rounded-2xl bg-surface-low border border-surface-mid flex items-center justify-center mx-auto mb-3 text-on-surface-muted">
@@ -1403,7 +1418,7 @@ export default function KnowledgePage() {
                         on the same empty screen read as two different upload routes.
                         The copy points up at it instead. */}
                     <p className="font-body text-xs text-on-surface-muted mt-1 max-w-sm mx-auto">
-                      Upload rulebooks, FAQs, price lists or brochures using the box above. Anril reads each one and looks things up from it when customers ask.
+                      Upload price lists, FAQs, policies or brochures using the box above. Anril reads each one and looks things up from it when customers ask.
                     </p>
                   </>
                 ) : (

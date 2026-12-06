@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_DO, MAX_WHEN, clipWhen, parsePaste, previewLine, remainingText, usageText } from "./situationsParse";
+import { ALL_IN_CHARS, CARD_OVERHEAD, MAX_DO, MAX_WHEN, clipWhen, pasteTotalChars, pasteWarning, parsePaste, previewLine, remainingText, usageText } from "./situationsParse";
 
 describe("parsePaste", () => {
   it("reads two blocks", () => {
@@ -100,5 +100,34 @@ describe("clipWhen", () => {
     const out = clipWhen(q);
     expect(out.length).toBeLessThanOrEqual(MAX_WHEN);
     expect(out.endsWith("delivery")).toBe(true);
+  });
+});
+
+describe("pasteTotalChars", () => {
+  it("counts saved chars plus WHEN + DO + 12 per new card, as the server does", () => {
+    const cards = [{ when: "abc", do: "defgh" }, { when: "x", do: "y" }];
+    expect(pasteTotalChars(1000, cards)).toBe(1000 + (3 + 5 + CARD_OVERHEAD) + (1 + 1 + CARD_OVERHEAD));
+  });
+
+  it("is just the saved total with nothing pasted", () => {
+    expect(pasteTotalChars(740, [])).toBe(740);
+  });
+});
+
+describe("pasteWarning", () => {
+  const card = { when: "w".repeat(100), do: "d".repeat(88) }; // 100 + 88 + 12 = 200 chars
+
+  it("is silent when the total lands exactly on 2,500", () => {
+    expect(pasteWarning(ALL_IN_CHARS - 200, [card])).toBeNull();
+  });
+
+  it("warns with the exact words one character over", () => {
+    expect(pasteWarning(ALL_IN_CHARS - 199, [card])).toBe(
+      "These cards bring your total to 2,501 characters. Above 2,500, each reply gets only the 3 cards that best match the customer's message.",
+    );
+  });
+
+  it("is silent while nothing has been pasted", () => {
+    expect(pasteWarning(3000, [])).toBeNull();
   });
 });

@@ -388,6 +388,37 @@ def test_restore_of_an_old_version_without_a_line_line_still_works(env):
     assert back.status_code == 200 and back.json()["business_line_id"] is None
 
 
+def test_restore_of_a_shared_version_puts_a_labelled_card_back_in_shared(env):
+    env.db.add("business_lines", tenant_id=T, id=L1, name="Silks", active=True)
+    card = make(env, "Customer asks the price", "Version one.")           # Shared
+    env.client.patch(f"/api/v1/situations/{card['id']}", json={"do": "Version two.", "business_line_id": L1})
+    assert cards(env.db)[0]["business_line_id"] == L1
+    versions = env.client.get(f"/api/v1/situations/versions?item_id={card['id']}").json()
+    first = next(v for v in versions if v["content"].endswith("Version one."))
+    back = env.client.post(f"/api/v1/situations/versions/{first['id']}/restore")
+    assert back.status_code == 200, back.text
+    assert cards(env.db)[0]["business_line_id"] is None and cards(env.db)[0]["reply"] == "Version one."
+
+
+def test_restore_whose_business_was_deleted_lands_in_shared_not_a_500(env):
+    env.db.add("business_lines", tenant_id=T, id=L1, name="Silks", active=True)
+    card = env.client.post("/api/v1/situations/", json={"when": "Customer asks the price", "do": "Share on a call.",
+                                                        "business_line_id": L1}).json()
+    env.client.patch(f"/api/v1/situations/{card['id']}", json={"do": "Changed."})
+    versions = env.client.get(f"/api/v1/situations/versions?item_id={card['id']}").json()
+    old = next(v for v in versions if v["content"].endswith(f"Share on a call.\nLINE: {L1}"))
+    env.db.rows("business_lines").clear()                    # the business is deleted now
+    back = env.client.post(f"/api/v1/situations/versions/{old['id']}/restore")      # card still exists
+    assert back.status_code == 200, back.text
+    assert cards(env.db)[0]["business_line_id"] is None and cards(env.db)[0]["reply"] == "Share on a call."
+    assert env.client.delete(f"/api/v1/situations/{card['id']}").status_code == 200
+    dead = env.db.add("knowledge_versions", tenant_id=T, kind="situation", teach_item_id=card["id"], reason="delete",
+                      content=f"WHEN: Customer asks the price\nDO: Share on a call.\nLINE: {L1}")
+    again = env.client.post(f"/api/v1/situations/versions/{dead['id']}/restore")    # card gone: recreate
+    assert again.status_code == 200, again.text
+    assert again.json()["business_line_id"] is None
+
+
 def test_delete_is_refused_when_its_history_cannot_be_saved(env):
     card = make(env)
     real = sit.knowledge_versions.save_situation_version

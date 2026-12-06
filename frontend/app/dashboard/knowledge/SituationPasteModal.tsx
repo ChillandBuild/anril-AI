@@ -6,7 +6,7 @@ import { AlertTriangle, Loader2, X } from "lucide-react";
 import { api, type SituationProblem } from "@/lib/api";
 import { BusinessLineSelect } from "@/components/BusinessLineSelect";
 import type { BusinessLine } from "@/lib/businessLinesApi";
-import { parsePaste, previewLine, remainingText } from "./situationsParse";
+import { parsePaste, pasteWarning, previewLine, remainingText } from "./situationsParse";
 
 /**
  * Paste many WHEN:/DO: blocks. The count updates as you type (a browser copy of the parser);
@@ -16,12 +16,15 @@ export default function SituationPasteModal({
   showLines,
   lines,
   linesEnabled,
+  savedChars,
   onClose,
   onSaved,
 }: {
   showLines: boolean;
   lines: BusinessLine[];
   linesEnabled: boolean;
+  /** total_chars of the cards already saved (the Situations list response). */
+  savedChars: number;
   onClose: () => void;
   /** Called after a save; the modal stays open when some blocks had problems. */
   onSaved: () => void;
@@ -34,6 +37,7 @@ export default function SituationPasteModal({
 
   const preview = useMemo(() => parsePaste(text), [text]);
   const summary = previewLine(preview);
+  const overLimit = pasteWarning(savedChars, preview.cards);
   // After a save, show the server's verdict; before it, the live preview's problems.
   const problems = serverProblems ?? preview.problems;
 
@@ -93,6 +97,11 @@ export default function SituationPasteModal({
             className="w-full resize-y rounded-xl border border-surface-mid bg-white px-3 py-2 font-mono text-xs leading-relaxed text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20"
           />
           <p aria-live="polite" className="font-label text-xs font-bold text-on-surface">{summary || "Paste your situations above."}</p>
+          {overLimit && (
+            <p role="status" className="flex items-start gap-1.5 rounded-xl border border-amber-200 bg-amber-50 p-3 font-body text-xs text-amber-900">
+              <AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden /> {overLimit}
+            </p>
+          )}
           {problems.length > 0 && (
             <ul className="space-y-2">
               {problems.map((p, i) => (
