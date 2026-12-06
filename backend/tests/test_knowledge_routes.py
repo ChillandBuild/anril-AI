@@ -24,15 +24,10 @@ def _client(env, monkeypatch, role="owner", permissions=None):
     return TestClient(app)
 
 
-def test_every_auto_sort_path_is_registered():
+def test_every_knowledge_path_is_registered():
     paths = {(tuple(sorted(r.methods)), r.path) for r in knowledge.router.routes}
     for method, path in [
-        ("GET", "/documents/{doc_id}/review"),
-        ("POST", "/documents/{doc_id}/review/apply"),
-        ("POST", "/documents/{doc_id}/review/discard"),
-        ("POST", "/documents/{doc_id}/resort"),
         ("PUT", "/documents/{doc_id}/facts"),
-        ("GET", "/documents/{doc_id}/delete-preview"),
         ("DELETE", "/documents/{doc_id}"),
         ("GET", "/versions"),
         ("POST", "/versions/{version_id}/restore"),
@@ -111,58 +106,6 @@ def test_description_history_includes_the_current_text(env, monkeypatch):
 def test_facts_history_needs_a_document(env, monkeypatch):
     client = _client(env, monkeypatch)
     assert client.get("/api/v1/knowledge/versions", params={"kind": "facts"}).status_code == 400
-
-
-def test_a_manager_applying_a_description_change_gets_a_403_string(env, monkeypatch):
-    env.set_description("ABOUT US\nWe are AstroTamil.")
-    doc = add_doc(env.db, status="review_pending")
-    base = kv.current_description_version(env.db, T)
-    env.db.add("knowledge_reviews", tenant_id=T, document_id=doc["id"], base_version_id=base["id"],
-               proposed_description="ABOUT US\nWe are AstroTamil.\nNew rule.", proposed_facts="")
-    client = _client(env, monkeypatch, role="member", permissions=["knowledge.manage"])
-
-    review = client.get(f"/api/v1/knowledge/documents/{doc['id']}/review").json()
-    res = client.post(
-        f"/api/v1/knowledge/documents/{doc['id']}/review/apply",
-        json={"base_version_id": review["base_version_id"], "accepted_hunk_ids": [h["id"] for h in review["hunks"]]},
-    )
-    assert res.status_code == 403
-    assert "owner" in res.json()["detail"]
-
-
-def test_an_owner_apply_succeeds_and_schedules_indexing(env, monkeypatch):
-    env.set_description("ABOUT US\nWe are AstroTamil.")
-    doc = add_doc(env.db, status="review_pending")
-    base = kv.current_description_version(env.db, T)
-    env.db.add("knowledge_reviews", tenant_id=T, document_id=doc["id"], base_version_id=base["id"],
-               proposed_description="ABOUT US\nWe are AstroTamil.\nNew rule.", proposed_facts="Price 29.")
-    indexed = []
-
-    async def fake_index(*args):
-        indexed.append(args)
-
-    monkeypatch.setattr(knowledge_docs, "index_facts", fake_index)
-    monkeypatch.setattr(knowledge, "_queue_rubric", lambda tenant_id, result: False)
-    client = _client(env, monkeypatch)
-
-    review = client.get(f"/api/v1/knowledge/documents/{doc['id']}/review").json()
-    res = client.post(
-        f"/api/v1/knowledge/documents/{doc['id']}/review/apply",
-        json={"base_version_id": review["base_version_id"], "accepted_hunk_ids": [h["id"] for h in review["hunks"]]},
-    )
-    assert res.status_code == 200, res.text
-    assert res.json()["description_changed"] is True
-    assert indexed == [(T, doc["id"], "Price 29.", None)]
-    assert env.description().endswith("New rule.")
-
-
-def test_apply_rejects_an_unknown_conflict_choice(env, monkeypatch):
-    client = _client(env, monkeypatch)
-    res = client.post(
-        "/api/v1/knowledge/documents/00000000-0000-0000-0000-000000000001/review/apply",
-        json={"base_version_id": "x", "conflict_choices": {"c1": "maybe"}},
-    )
-    assert res.status_code == 422
 
 
 def test_delete_without_a_body_still_works(env, monkeypatch):

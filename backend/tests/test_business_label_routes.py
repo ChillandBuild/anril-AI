@@ -335,7 +335,8 @@ def test_document_list_falls_back_when_the_column_is_missing(db, monkeypatch):
     db.table = spy
     r = TestClient(app).get("/api/v1/knowledge/documents")
     assert r.status_code == 200 and len(r.json()["data"]) == 1
-    assert "business_line_id" in asked[0] and "business_line_id" not in asked[1]
+    # newest columns first, then without migration 372's, then without 369's
+    assert "business_line_id" in asked[0] and "business_line_id" not in asked[-1]
 
 
 def test_document_list_includes_the_label_when_the_column_exists(db, monkeypatch):

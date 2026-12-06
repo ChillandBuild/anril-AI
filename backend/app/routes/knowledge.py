@@ -3,7 +3,7 @@ import re
 import unicodedata
 from typing import Literal, Optional
 from uuid import UUID, uuid4
-from fastapi import APIRouter, Body, Depends, HTTPException, UploadFile, File, Form, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, BackgroundTasks
 from pydantic import BaseModel, Field
 from app.config_dynamic import get_setting
 from app.db.supabase import get_supabase
@@ -22,6 +22,8 @@ require_knowledge_read = require_permission("knowledge.view")
 require_knowledge_manage = require_permission("knowledge.manage")
 
 _DOCS_BUCKET = DOCS_BUCKET
+
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 
 _UNSAFE_KEY_RUN = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -49,6 +51,8 @@ _DOC_LIST_COLUMNS = (
     "id,tenant_id,name,file_type,size_bytes,status,error_message,created_at,"
     "campaign_tag_id,storage_path,sorted_at,sort_state"
 )
+# Migration 372 columns: asked for first, dropped if the database doesn't have them yet.
+_FLAG_COLUMNS = ",looks_like_instructions,instruction_lines,text_truncated,notice"
 # business_line_id arrives with migration 369: asked for first, dropped if the column isn't there yet.
 _DOC_LIST_COLUMNS_WITH_LINE = _DOC_LIST_COLUMNS + ",business_line_id"
 
@@ -82,20 +86,8 @@ def _queue_rubric(tenant_id: str, result: dict) -> bool:
     )
 
 
-class ApplyReviewBody(BaseModel):
-    base_version_id: str = Field(max_length=64)
-    accepted_hunk_ids: list[str] = Field(default_factory=list, max_length=2_000)
-    conflict_choices: dict[str, Literal["a", "b", "none"]] = Field(default_factory=dict, max_length=500)
-    accepted_update_ids: list[str] = Field(default_factory=list, max_length=500)
-
-
 class FactsBody(BaseModel):
     text: str = Field(max_length=100_000)
-
-
-class DeleteDocumentBody(BaseModel):
-    base_version_id: Optional[str] = Field(default=None, max_length=64)
-    remove_edited: list[str] = Field(default_factory=list, max_length=2_000)
 
 
 def _doc_signed_url(db, path: str, expires_in: int = 300) -> str | None:
@@ -127,11 +119,16 @@ async def list_documents(tenant_id: str = Depends(get_tenant_id)):
     def _read(columns: str):
         return db.table("knowledge_documents").select(columns).eq("tenant_id", tenant_id).order("created_at", desc=True).execute()
     try:
-        res = _read(_DOC_LIST_COLUMNS_WITH_LINE)
+        res = _read(_DOC_LIST_COLUMNS_WITH_LINE + _FLAG_COLUMNS)
     except Exception as exc:
         if not column_missing(exc):
             raise
-        res = _read(_DOC_LIST_COLUMNS)   # migration 369 not applied yet
+        try:
+            res = _read(_DOC_LIST_COLUMNS_WITH_LINE)   # migration 372 not applied yet
+        except Exception as exc2:
+            if not column_missing(exc2):
+                raise
+            res = _read(_DOC_LIST_COLUMNS)   # migration 369 not applied yet
     docs = res.data or []
     pending = (
         db.table("knowledge_reviews")
@@ -190,6 +187,8 @@ async def upload_document(
     _ctx: dict = Depends(require_knowledge_manage),
 ):
     content = await file.read()
+    if len(content) > MAX_UPLOAD_BYTES:   # before the business check and any storage call
+        raise HTTPException(status_code=413, detail="This file is over 25 MB. Split it or compress it, then upload again.")
     db = get_supabase()
 
     # Empty / missing means Shared (every business). Otherwise it must be one of this
@@ -199,8 +198,7 @@ async def upload_document(
     # Empty-string from a multipart form means "All campaigns" → store as NULL.
     campaign_tag_id = campaign_tag_id or None
 
-    # "Does this replace an existing file?" (auto-sort spec §6.4). The old file is only
-    # removed when the new one's review is applied.
+    # "Does this replace an existing file?" The old file is removed once the new one is indexed.
     replaces_document_id = replaces_document_id or None
     if replaces_document_id:
         try:
@@ -262,7 +260,8 @@ async def upload_document(
         user_id=_ctx.get("user_id"),
     )
 
-    return res.data[0]
+    # null until process_document has checked the text; the UI polls the documents list for the answer.
+    return {**res.data[0], "looks_like_instructions": None}
 
 
 
@@ -278,8 +277,7 @@ async def set_document_business_line(
     _ctx: dict = Depends(require_knowledge_manage),
 ):
     """Moves a file (and every searchable chunk of it) to one business, or back to Shared (null).
-    A sorted file's rule lines move with it (Description <-> a business's About); owner-only when
-    that changes either text. A file already under an archived business may keep that label."""
+    A file already under an archived business may keep that label."""
     db = get_supabase()
     owned = (db.table("knowledge_documents").select("id")
              .eq("id", str(doc_id)).eq("tenant_id", tenant_id).limit(1).execute().data)
@@ -288,8 +286,7 @@ async def set_document_business_line(
     line_id = active_line_id_or_400(db, tenant_id, body.business_line_id,
                                     stored=lambda: knowledge_docs.doc_line_id(db, tenant_id, str(doc_id)))
     try:
-        return ks.relabel_document(db, tenant_id, str(doc_id), line_id,
-                                   user_id=_ctx.get("user_id"), is_owner=_is_owner(_ctx))
+        return knowledge_docs.relabel_document(db, tenant_id, str(doc_id), line_id)
     except knowledge_docs.KnowledgeError as e:
         raise _http(e)
 
@@ -378,109 +375,22 @@ async def document_download(
     return {"url": url, "name": res.data[0].get("name")}
 
 
-@router.get("/documents/{doc_id}/delete-preview")
-async def delete_preview(doc_id: UUID, tenant_id: str = Depends(get_tenant_id)):
-    """What deleting this file removes: its facts, and the Description lines only it
-    added. Lines the client has since edited are listed separately (spec §6.3)."""
-    try:
-        return ks.build_delete_preview(get_supabase(), tenant_id, str(doc_id))
-    except knowledge_docs.KnowledgeError as e:
-        raise _http(e)
-
-
 @router.delete("/documents/{doc_id}")
 async def delete_document(
     doc_id: UUID,
     background_tasks: BackgroundTasks,
-    body: Optional[DeleteDocumentBody] = Body(default=None),
-    tenant_id: str = Depends(get_tenant_id),
-    ctx: dict = Depends(require_knowledge_manage),
-):
-    """Delete a file, its stored original and its chunks, and take the Description
-    lines only it added out of the Description. With no body, edited lines are kept and
-    the staleness check is skipped."""
-    body = body or DeleteDocumentBody()
-    try:
-        result = ks.delete_document(
-            get_supabase(),
-            tenant_id,
-            str(doc_id),
-            base_version_id=body.base_version_id,
-            remove_edited=body.remove_edited,
-            user_id=ctx.get("user_id"),
-            is_owner=_is_owner(ctx),
-        )
-    except knowledge_docs.KnowledgeError as e:
-        raise _http(e)
-    _queue_rubric(tenant_id, result)
-    _recheck(background_tasks, tenant_id)
-    return {"success": True, "description_changed": result["description_changed"]}
-
-
-# ─── Knowledge Auto-Sort: review, re-sort, facts, history ─────────────────────
-
-@router.get("/documents/{doc_id}/review")
-async def get_review(doc_id: UUID, tenant_id: str = Depends(get_tenant_id)):
-    try:
-        return ks.build_review_payload(get_supabase(), tenant_id, str(doc_id))
-    except knowledge_docs.KnowledgeError as e:
-        raise _http(e)
-
-
-@router.post("/documents/{doc_id}/review/apply")
-async def apply_review(
-    doc_id: UUID,
-    body: ApplyReviewBody,
-    background_tasks: BackgroundTasks,
-    tenant_id: str = Depends(get_tenant_id),
-    ctx: dict = Depends(require_knowledge_manage),
-):
-    try:
-        result = ks.apply_review(
-            get_supabase(),
-            tenant_id,
-            str(doc_id),
-            ks.ApplyChoices(**body.model_dump()),
-            user_id=ctx.get("user_id"),
-            is_owner=_is_owner(ctx),
-        )
-    except knowledge_docs.KnowledgeError as e:
-        raise _http(e)
-    # Embedding runs after the response; the full-text fallback serves the facts meanwhile.
-    background_tasks.add_task(knowledge_docs.index_facts, tenant_id, str(doc_id), result["facts"], result["campaign_tag_id"])
-    rubric_queued = _queue_rubric(tenant_id, result)
-    _recheck(background_tasks, tenant_id)
-    return {"success": True, "description_changed": result["description_changed"], "rubric_queued": rubric_queued}
-
-
-@router.post("/documents/{doc_id}/review/discard")
-async def discard_review(
-    doc_id: UUID,
     tenant_id: str = Depends(get_tenant_id),
     _ctx: dict = Depends(require_knowledge_manage),
 ):
+    """Delete a file, its stored original and its chunks. A file no longer writes into the
+    Description, so nothing else changes. description_changed stays in the answer (always
+    false) until the frontend stops reading it."""
     try:
-        ks.discard_review(get_supabase(), tenant_id, str(doc_id))
+        knowledge_docs.delete_document_row(get_supabase(), tenant_id, str(doc_id))
     except knowledge_docs.KnowledgeError as e:
         raise _http(e)
-    return {"success": True}
-
-
-@router.post("/documents/{doc_id}/resort")
-async def resort_document(
-    doc_id: UUID,
-    background_tasks: BackgroundTasks,
-    tenant_id: str = Depends(get_tenant_id),
-    ctx: dict = Depends(require_knowledge_manage),
-):
-    """Sort a legacy file for the first time, retry a failed sort, or rebuild a review
-    that went stale. The file keeps serving replies while it's sorted."""
-    try:
-        ks.prepare_resort(get_supabase(), tenant_id, str(doc_id))
-    except knowledge_docs.KnowledgeError as e:
-        raise _http(e)
-    background_tasks.add_task(ks.sort_document, tenant_id=tenant_id, document_id=str(doc_id), user_id=ctx.get("user_id"))
-    return {"success": True}
+    _recheck(background_tasks, tenant_id)
+    return {"success": True, "description_changed": False}
 
 
 @router.put("/documents/{doc_id}/facts")

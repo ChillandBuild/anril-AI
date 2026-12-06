@@ -81,6 +81,18 @@ def delete_document_row(db, tenant_id: str, document_id: str) -> None:
     db.table("knowledge_documents").delete().eq("id", str(document_id)).eq("tenant_id", tenant_id).execute()
 
 
+def relabel_document(db, tenant_id: str, document_id: str, new_line_id: str | None) -> dict:
+    """Moves a file and every chunk of it to another business (None = Shared). A file no longer
+    writes rules into the Description or a business's About, so there is nothing else to move."""
+    if not get_doc(db, tenant_id, document_id, "id"):
+        raise NotFoundError("Document not found.")
+    db.table("knowledge_documents").update({"business_line_id": new_line_id}) \
+        .eq("id", str(document_id)).eq("tenant_id", tenant_id).execute()
+    db.table("knowledge_chunks").update({"business_line_id": new_line_id}) \
+        .eq("document_id", str(document_id)).eq("tenant_id", tenant_id).execute()
+    return {"id": str(document_id), "business_line_id": new_line_id}
+
+
 def write_facts(db, tenant_id: str, document_id: str, text: str, reason: str, user_id: str | None) -> None:
     db.table("knowledge_documents").update({"full_text": text}).eq("id", str(document_id)).eq("tenant_id", tenant_id).execute()
     versions.save_facts_version(db, tenant_id, str(document_id), text, reason, user_id)
