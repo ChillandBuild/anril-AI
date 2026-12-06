@@ -25,7 +25,10 @@ from tests.test_companion_engine import env, reply  # noqa: F401  (env is a fixt
     "எனக்கு சாகணும் போல இருக்கு",
     "நான் சாகப் போறேன்",
     "நான் சாக போறேன்",
-    "உயிரை விட தோணுது",
+    "உயிரை விடப் போறேன்",
+    "உயிரை விட போறேன்",
+    "உயிரை விடணும்",
+    "உயிரை விடலாம்",
     "வாழ விருப்பம் இல்ல",
     "எனக்கு வாழ பிடிக்கல",
     "செத்துடலாம் போல இருக்கு",
@@ -40,7 +43,9 @@ from tests.test_companion_engine import env, reply  # noqa: F401  (env is a fixt
     "sethu poganum",
     "vaazha pidikala",
     "vazha pidikala",
-    "uyira vida thonudhu",
+    "uyira vida poren",
+    "uyira vidanum",
+    "uyira vidalam",
 ])
 def test_distress_phrases(phrase):
     assert crisis.is_distress(phrase) is True
@@ -53,6 +58,8 @@ def test_distress_phrases(phrase):
     "சனி தசை எப்போ முடியும்",
     "sethu bridge pathi sollunga",
     "saaga movie paatheengala",
+    "என் உயிரை விட என் குழந்தை முக்கியம்",
+    "uyira vida mukkiyam en paiyan",
     "",
     None,
 ])

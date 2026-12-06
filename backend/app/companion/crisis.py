@@ -15,9 +15,10 @@ DISTRESS = re.compile(
     r"kill(?:ing)?\s+myself|end\s+my\s+life|want(?:ing)?\s+to\s+die|wanna\s+die|"
     r"suicide|suicidal|self[\s-]+harm|no\s+reason\s+to\s+live|better\s+off\s+dead|"
     r"tharkolai|tharkola|sa?aganum|sa?aga\s+poren|sethudalam|sethu\s+poganum|"
-    r"va?azha\s+pidikk?ala(?:i)?|uyira\s+vida(?:num)?"
+    r"va?azha\s+pidikk?ala(?:i)?|uyirai?\s+(?:vida\s+poren|vidanum|vidalam)"
     r")\b|"
-    r"தற்கொலை|சாகணும்|சாக(?:ப்)?\s*போறேன்|சாக(?:ப்)?\s*போகிறேன்|உயிர(?:ை)?\s*விட|"
+    r"தற்கொலை|சாகணும்|சாக(?:ப்)?\s*போறேன்|சாக(?:ப்)?\s*போகிறேன்|"
+    r"உயிர(?:ை)?\s*விட(?:(?:ப்)?\s*போறேன்|(?:ப்)?\s*போகிறேன்|ணும்|லாம்)|"
     r"வாழ\s+விருப்பம்\s+இல்ல(?:ை)?|வாழ(?:ப்)?\s*பிடிக்கல(?:ை)?|செத்துடலாம்|செத்து(?:ப்)?\s*போகணும்",
     re.IGNORECASE,
 )
