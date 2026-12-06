@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_DO, MAX_WHEN, parsePaste, previewLine, usageText } from "./situationsParse";
+import { MAX_DO, MAX_WHEN, parsePaste, previewLine, remainingText, usageText } from "./situationsParse";
 
 describe("parsePaste", () => {
   it("reads two blocks", () => {
@@ -69,5 +69,23 @@ describe("usageText", () => {
 
   it("explains the cut-off once the cards pass the limit", () => {
     expect(usageText(3920, false)).toBe("3,920 characters — the 3 best-matching cards go into each reply");
+  });
+});
+
+describe("remainingText", () => {
+  const text = "WHEN: a\nDO: b\n\nWHEN: only a when\n\nWHEN: c\nDO: d";
+
+  it("keeps only the blocks the server could not save", () => {
+    const problems = [{ block: 2, text: "WHEN: only a when", error: "This block has no DO: line." }];
+    expect(remainingText(text, problems)).toBe("WHEN: only a when");
+  });
+
+  it("finds a block by its WHEN line when the problem has no block number", () => {
+    const problems = [{ block: null, text: "WHEN: c\nDO: d", error: "This question is already taught for another business." }];
+    expect(remainingText(text, problems)).toBe("WHEN: c\nDO: d");
+  });
+
+  it("is empty when nothing failed", () => {
+    expect(remainingText(text, [])).toBe("");
   });
 });

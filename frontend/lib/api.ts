@@ -4667,9 +4667,9 @@ export const api = {
   },
   /** Anril Setup > Teach & offers (backend routes/ai_teach.py). */
   situations: {
-    list: () => apiFetch<SituationList>(`/api/v1/situations`),
+    list: () => apiFetch<SituationList>(`/api/v1/situations/`),
     create: (body: { when: string; do: string; business_line_id?: string | null }) =>
-      apiFetch<SituationCard>(`/api/v1/situations`, { method: "POST", body: JSON.stringify(body) }),
+      apiFetch<SituationCard>(`/api/v1/situations/`, { method: "POST", body: JSON.stringify(body) }),
     /** Reads pasted WHEN:/DO: blocks and says what would be saved. Saves nothing. */
     parse: (text: string) =>
       apiFetch<{ cards: { when: string; do: string }[]; problems: SituationProblem[] }>(`/api/v1/situations/parse`, {

@@ -6,6 +6,9 @@ import { ArrowRight, BookOpen, Loader2 } from "lucide-react";
 import { aiSetupApi } from "@/lib/aiSetupApi";
 import { MAX_DO } from "./situationsParse";
 
+/** The most the server accepts for a question (ai_teach MAX_PROMPT). A longer question is cut, as the old form did. */
+const QUESTION_MAX = 300;
+
 interface KnowledgeGapAnswerFormProps {
   question: string;
   canManage: boolean;
@@ -36,7 +39,7 @@ export default function KnowledgeGapAnswerForm({ question, canManage, onSaved }:
     setSaving(true);
     setError(null);
     try {
-      await aiSetupApi.answer(question.trim(), clean);
+      await aiSetupApi.answer(question.trim().slice(0, QUESTION_MAX), clean);
       setSaved(true);
       try {
         await onSaved();

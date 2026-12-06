@@ -117,3 +117,25 @@ export function usageText(totalChars: number, allIn: boolean): string {
     ? `${n} / ${ALL_IN_CHARS.toLocaleString("en-US")} characters — all cards go into every reply`
     : `${n} characters — the 3 best-matching cards go into each reply`;
 }
+
+/**
+ * After a partial save: the pasted text cut down to the blocks that were not saved, so pressing Save
+ * again never re-sends (and re-versions) the good ones. A problem the server found by block number
+ * keeps that block as pasted; one without a number (a save error) is matched by its WHEN line.
+ */
+export function remainingText(text: string, problems: readonly ParseProblem[]): string {
+  const blocks = splitBlocks((text || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n")).map((lines) => lines.join("\n"));
+  const keep = new Set<number>();
+  const extra: string[] = [];
+  for (const p of problems) {
+    if (p.block !== null && p.block >= 1 && p.block <= blocks.length) {
+      keep.add(p.block - 1);
+      continue;
+    }
+    const firstLine = squash(p.text.split("\n")[0]).toLowerCase();
+    const at = firstLine ? blocks.findIndex((b) => squash(b).toLowerCase().includes(firstLine)) : -1;
+    if (at >= 0) keep.add(at);
+    else extra.push(p.text);
+  }
+  return [...blocks.filter((_, i) => keep.has(i)), ...extra].join("\n\n");
+}

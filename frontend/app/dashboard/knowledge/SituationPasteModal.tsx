@@ -6,7 +6,7 @@ import { AlertTriangle, Loader2, X } from "lucide-react";
 import { api, type SituationProblem } from "@/lib/api";
 import { BusinessLineSelect } from "@/components/BusinessLineSelect";
 import type { BusinessLine } from "@/lib/businessLinesApi";
-import { parsePaste, previewLine } from "./situationsParse";
+import { parsePaste, previewLine, remainingText } from "./situationsParse";
 
 /**
  * Paste many WHEN:/DO: blocks. The count updates as you type (a browser copy of the parser);
@@ -49,7 +49,9 @@ export default function SituationPasteModal({
         onClose();
         return;
       }
-      toast.success(`${res.saved} saved. ${res.problems.length === 1 ? "One block was" : `${res.problems.length} blocks were`} not saved: fix ${res.problems.length === 1 ? "it" : "them"} below.`);
+      toast.success(`${res.saved} saved. ${res.problems.length === 1 ? "One block was" : `${res.problems.length} blocks were`} not saved. ${res.problems.length === 1 ? "It is" : "They are"} still in the box: fix ${res.problems.length === 1 ? "it" : "them"}, then Save again.`);
+      // Keep only the blocks that were not saved, so Save again never re-sends the good ones.
+      setText(remainingText(text, res.problems));
       setServerProblems(res.problems);
     } catch (e) {
       setError(e instanceof Error && e.message ? e.message : "Could not save. Please try again.");

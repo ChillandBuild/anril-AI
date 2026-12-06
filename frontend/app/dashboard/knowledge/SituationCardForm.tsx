@@ -25,9 +25,9 @@ interface Props {
   onCancel: () => void;
 }
 
-function Counter({ value, max }: { value: number; max: number }) {
+function Counter({ value, max, over }: { value: number; max: number; over: boolean }) {
   return (
-    <span className={cn("font-body text-[11px]", value > max ? "font-semibold text-danger" : "text-on-surface-muted")}>
+    <span className={cn("font-body text-[11px]", over ? "font-semibold text-danger" : "text-on-surface-muted")}>
       {value} / {max}
     </span>
   );
@@ -43,7 +43,10 @@ export default function SituationCardForm({ initial, submitLabel, showLines, lin
 
   const whenLen = when.trim().length;
   const doLen = doText.trim().length;
-  const invalid = whenLen === 0 || doLen === 0 || whenLen > MAX_WHEN || doLen > MAX_DO;
+  // An older card may already be over a limit: only a field the person changed is held to it (the server does the same).
+  const whenOver = whenLen > MAX_WHEN && when.trim() !== initial.when;
+  const doOver = doLen > MAX_DO && doText.trim() !== initial.do;
+  const invalid = whenLen === 0 || doLen === 0 || whenOver || doOver;
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -66,7 +69,7 @@ export default function SituationCardForm({ initial, submitLabel, showLines, lin
       <div>
         <div className="flex items-baseline justify-between gap-2">
           <label htmlFor="situation-when" className="font-label text-xs font-bold text-on-surface">WHEN (the customer&rsquo;s situation)</label>
-          <Counter value={whenLen} max={MAX_WHEN} />
+          <Counter value={whenLen} max={MAX_WHEN} over={whenOver} />
         </div>
         <textarea
           id="situation-when"
@@ -81,7 +84,7 @@ export default function SituationCardForm({ initial, submitLabel, showLines, lin
       <div>
         <div className="flex items-baseline justify-between gap-2">
           <label htmlFor="situation-do" className="font-label text-xs font-bold text-on-surface">DO (what Anril says or does)</label>
-          <Counter value={doLen} max={MAX_DO} />
+          <Counter value={doLen} max={MAX_DO} over={doOver} />
         </div>
         <textarea
           id="situation-do"

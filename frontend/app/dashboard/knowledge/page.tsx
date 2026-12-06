@@ -372,6 +372,8 @@ export default function KnowledgePage() {
   const [deletingDoc, setDeletingDoc] = useState<KnowledgeDoc | null>(null);
   // Files whose "reads like instructions" warning the client chose to keep as knowledge (this page visit only).
   const [keptAsKnowledge, setKeptAsKnowledge] = useState<Set<string>>(new Set());
+  // Files uploaded during this visit: only these get the warning banner (the badge on the card stays for every flagged file).
+  const [uploadedThisVisit, setUploadedThisVisit] = useState<Set<string>>(new Set());
   const [historyTarget, setHistoryTarget] = useState<{
     kind: "description" | "facts";
     documentId?: string;
@@ -616,7 +618,11 @@ export default function KnowledgePage() {
     setUploading(true);
     setUploadError(null);
     try {
-      await api.knowledge.uploadDocument(file, selectedCampaignTag || null, target, biz.shown ? uploadBusinessId : null);
+      const created = await api.knowledge.uploadDocument(file, selectedCampaignTag || null, target, biz.shown ? uploadBusinessId : null);
+      if (created && typeof created.id === "string") {
+        const newId: string = created.id;
+        setUploadedThisVisit((prev) => new Set(prev).add(newId));
+      }
       toast.success(`"${file.name}" uploaded. Anril is reading it now.`);
       setReplaceTarget("");
       await loadDocuments();
@@ -969,7 +975,7 @@ export default function KnowledgePage() {
           )}
 
           <InstructionsWarnings
-            docs={documents}
+            docs={documents.filter((d) => uploadedThisVisit.has(d.id))}
             hiddenIds={keptAsKnowledge}
             onKeep={(id) => setKeptAsKnowledge((prev) => new Set(prev).add(id))}
           />
