@@ -1229,79 +1229,6 @@ export interface KnowledgeDocContent {
   full_text: string;
   /** False for documents uploaded before the original file was kept — text only. */
   downloadable: boolean;
-  /** False for legacy files that were never sorted (Aira still reads all of them). */
-  sorted: boolean;
-  sort_state: "sorting" | "review" | "failed" | null;
-}
-
-// ─── Knowledge Auto-Sort ─────────────────────────────────────────────────────
-
-export interface KnowledgeHunk {
-  id: string;
-  kind: "add" | "change" | "remove";
-  /** Index into splitLines(base_description) where old_lines begin. */
-  start: number;
-  old_lines: string[];
-  new_lines: string[];
-  /** The hunk edits a line the client wrote — unticked by default. */
-  touches_client_lines: boolean;
-}
-
-export interface KnowledgeConflict {
-  id: string;
-  topic: string;
-  heading: string;
-  option_a: string;
-  source_a: string;
-  option_b: string;
-  source_b: string;
-}
-
-export interface KnowledgeFactDisagreement {
-  id: string;
-  where: "description" | "file";
-  topic: string;
-  new_value: string;
-  existing_value: string;
-  document_name: string | null;
-  existing_line: string | null;
-  proposed_line: string | null;
-  client_line: boolean;
-}
-
-export interface KnowledgeReview {
-  review_id: string;
-  document_id: string;
-  document_name: string;
-  origin: "upload" | "resort";
-  stale: boolean;
-  base_version_id: string;
-  base_description: string;
-  proposed_description: string;
-  hunks: KnowledgeHunk[];
-  conflicts: KnowledgeConflict[];
-  fact_disagreements: KnowledgeFactDisagreement[];
-  facts: string;
-  unverified: string[];
-  left_out: { text: string; note: string }[];
-  left_out_rules: string[];
-  truncated: boolean;
-  replaces_document: { id: string; name: string } | null;
-  word_count: number;
-  soft_word_limit: number;
-  /** A sentence the upload contained telling customers how to reach a person
-   *  (e.g. "Call Priya at 98765 43210"). "" when none was found. Never saved
-   *  automatically -- the client chooses to use it as their handover line. */
-  suggested_handover: string;
-}
-
-export type KnowledgeConflictChoice = "a" | "b" | "none";
-
-export interface KnowledgeApplyChoices {
-  base_version_id: string;
-  accepted_hunk_ids: string[];
-  conflict_choices: Record<string, KnowledgeConflictChoice>;
-  accepted_update_ids: string[];
 }
 
 export type KnowledgeVersionReason =
@@ -1309,7 +1236,6 @@ export type KnowledgeVersionReason =
   | "edit"
   | "upload"
   | "delete_document"
-  | "resort"
   | "restore";
 
 export interface KnowledgeVersion {
@@ -1320,16 +1246,6 @@ export interface KnowledgeVersion {
   reason: KnowledgeVersionReason;
   created_by: string | null;
   created_at: string;
-}
-
-export interface KnowledgeDeletePreview {
-  base_version_id: string;
-  document_name: string;
-  chunk_count: number;
-  has_facts: boolean;
-  remove_lines: string[];
-  edited_lines: { original: string; current: string }[];
-  description_will_change: boolean;
 }
 
 export interface SystemStatus {
@@ -3606,14 +3522,18 @@ export const api = {
         chunk_count?: number;
         error_message?: string | null;
         campaign_tag_id?: string | null;
-        sorted_at?: string | null;
-        sort_state?: "sorting" | "review" | "failed" | null;
-        has_pending_review?: boolean;
         /** Businesses on one number: null / missing = Shared. Absent until migration 369 is live. */
         business_line_id?: string | null;
         /** False when Aira can't run a vector search over this file. */
         searchable?: boolean;
         search_issue?: null | "no_jina_key" | "not_indexed";
+        /** The file reads like rules (checked after upload, no AI). null until the check has run. */
+        looks_like_instructions?: boolean | null;
+        instruction_lines?: number | null;
+        /** True when only the first 50,000 characters were read. */
+        text_truncated?: boolean | null;
+        /** A plain-words note about this file, e.g. "Upload this file again to use it." */
+        notice?: string | null;
       }> }>(`/api/v1/knowledge/documents`);
       return res.data || [];
     },
@@ -3646,33 +3566,11 @@ export const api = {
         method: "PATCH",
         body: JSON.stringify({ business_line_id: businessLineId }),
       }),
-    /** With a body, lines the client edited are only removed when listed in remove_edited,
-     *  and a Description that changed since the preview is refused (409). */
-    deleteDocument: (id: string, body?: { base_version_id: string; remove_edited: string[] }) =>
-      apiFetch<{ success: boolean; description_changed: boolean }>(`/api/v1/knowledge/documents/${id}`, {
-        method: "DELETE",
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      }),
-    deletePreview: (id: string) =>
-      apiFetch<KnowledgeDeletePreview>(`/api/v1/knowledge/documents/${id}/delete-preview`),
+    deleteDocument: (id: string) =>
+      apiFetch<{ success: boolean }>(`/api/v1/knowledge/documents/${id}`, { method: "DELETE" }),
     /** Which of the 8 Business Kit headings Aira already has (no AI call). */
     readiness: () =>
       apiFetch<{ data: KnowledgeReadinessItem[] }>(`/api/v1/knowledge/readiness`),
-    getReview: (id: string) =>
-      apiFetch<KnowledgeReview>(`/api/v1/knowledge/documents/${id}/review`),
-    applyReview: (id: string, choices: KnowledgeApplyChoices) =>
-      apiFetch<{ success: boolean; description_changed: boolean; rubric_queued: boolean }>(
-        `/api/v1/knowledge/documents/${id}/review/apply`,
-        { method: "POST", body: JSON.stringify(choices) },
-      ),
-    discardReview: (id: string) =>
-      apiFetch<{ success: boolean }>(`/api/v1/knowledge/documents/${id}/review/discard`, {
-        method: "POST",
-      }),
-    resort: (id: string) =>
-      apiFetch<{ success: boolean }>(`/api/v1/knowledge/documents/${id}/resort`, {
-        method: "POST",
-      }),
     updateFacts: (id: string, text: string) =>
       apiFetch<{ success: boolean; full_text: string }>(`/api/v1/knowledge/documents/${id}/facts`, {
         method: "PUT",

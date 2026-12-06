@@ -1,7 +1,7 @@
-// Window event that says "something Aira was waiting on was just approved,
-// discarded, fixed or re-sorted". The badge store refreshes its count on it and
-// the hub reloads (then re-checks again a few seconds later). The Knowledge page
-// dispatches it from its modal handlers, resort and delete (blueprint step 5).
+// Window event that says "something Anril was waiting on was just fixed, dismissed
+// or deleted". The badge store refreshes its count on it and the hub reloads (then
+// re-checks again a few seconds later). The Knowledge page dispatches it after a
+// file is deleted or added.
 
 export const APPROVALS_CHANGED_EVENT = "approvals:changed";
 

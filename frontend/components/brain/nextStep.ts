@@ -36,9 +36,7 @@ export function nextBrainStep(brain: BrainResponse): BrainNextStep {
   };
   if (waiting.count > 0) return {
     title: "Finish the items waiting on you",
-    detail: waiting.sort_reviews.length > 0
-      ? "Approve the sorted files before Anril can use their new answers. Other pending fixes are listed alongside them."
-      : "Conflicts, failed files, or rejected templates need a decision. Open each item to see what needs fixing.",
+    detail: "Things that disagree, files Anril could not read, or rejected templates need a decision. Open each item to see what needs fixing.",
     label: "Review pending items", section: "approvals", needsAttention: true,
   };
   const input = brain.inputs.find((item) => item.state === "missing" || item.state === "attention");
