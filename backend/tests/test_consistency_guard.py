@@ -42,7 +42,7 @@ class TestPhone:
         assert len(issues) == 1
         assert issues[0]["where"] == "description" and issues[0]["topic"] == "Phone number"
         assert "90000 00000" in issues[0]["quote"] and PHONE in issues[0]["truth"]
-        assert PHONE in issues[0]["proposed"] and "90000" not in issues[0]["proposed"]
+        assert issues[0]["proposed"] is None
 
     def test_same_phone_formats_not_flagged(self):
         src = _src(description="Call 90473 70380 now.", documents=[_doc("d1", "kb.docx", "WhatsApp +919047370380.")],
@@ -54,6 +54,17 @@ class TestPhone:
                    situations=[_card("s1", "asks for the number", "Tell them to call 9876543210.")])
         got = {(i["where"], i["document_id"]) for i in consistency.phone_issues(src)}
         assert got == {("knowledge", "d1"), ("situation", "s1")}
+
+    @pytest.mark.parametrize("line", [
+        "Pay via UPI 9876543210@ybl.",
+        "Order id 7012345678 ships today.",
+        "Our Anna Nagar branch: 9444012345.",
+        "Call us on 9876543210",
+    ])
+    def test_phone_issues_are_flag_only_never_a_rewrite(self, line):
+        """A UPI id, an order id or a branch number is not the business phone: never offer to rewrite it."""
+        issues = consistency.phone_issues(_src(description=line))
+        assert all(i["proposed"] is None for i in issues)
 
     def test_no_business_phone_means_nothing_to_compare(self):
         assert consistency.phone_issues(_src(phone=None, description="Call 9876543210.")) == []
@@ -822,3 +833,15 @@ class TestNoRewriteGluesOntoTheNextWord:
     def test_a_clean_span_keeps_its_rewrite(self, line, expected):
         issues = consistency.hours_issues(_src(description=line))
         assert len(issues) == 1 and issues[0]["proposed"] == expected
+
+
+class TestPhoneFlagOnlyThroughTheReport:
+    def test_model_rewrite_is_never_attached_to_a_phone_issue(self):
+        phone = consistency.phone_issues(_src(description="Pay via UPI 9876543210@ybl."))
+        model = [{**phone[0], "proposed": "Pay via UPI 90473 70380@ybl."}]
+        merged = consistency.merge(phone, model)
+        assert len(merged) == 1 and merged[0]["proposed"] is None
+
+    def test_a_phone_issue_does_not_make_the_report_incomplete(self):
+        phone = consistency.phone_issues(_src(description="Call us on 9876543210"))[0]
+        assert consistency._needs_wording(phone) is False

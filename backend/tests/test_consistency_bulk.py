@@ -376,3 +376,17 @@ class TestRoutes:
 
     def test_restore_needs_no_checked_at_but_ids(self, env):
         assert env.client.post("/api/v1/consistency/restore", json={"issue_ids": []}).status_code == 422
+
+
+class TestPhoneIssuesAreNeverBulkApplied:
+    def test_fix_all_skips_a_phone_issue_and_leaves_the_text_alone(self, world):
+        upi = "Pay via UPI 9876543210@ybl."
+        world.description = f"ABOUT US\n{upi}"
+        src = {"description": world.description, "handover_line": "", "config": CONFIG, "selling": False,
+               "catalog": [], "documents": [], "situations": [], "phone": "+91 98400 11111", "hours_cfg": {}}
+        phone = consistency.phone_issues(src)
+        assert phone and all(i["proposed"] is None for i in phone)
+        world.report["issues"] = [{**phone[0], "id": "ph"}]
+        result = fix(["ph"])
+        assert [(s["id"], s["code"]) for s in result["skipped"]] == [("ph", "no_proposal")]
+        assert result["applied"] == [] and world.description_saves == []

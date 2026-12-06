@@ -380,15 +380,11 @@ def phone_issues(src: dict) -> list[dict]:
     out = []
     for where, doc_id, name, editable, text in _sources(src):
         for line in _sentences(text):
-            wrong = [written for written, norm in _phones_in(line) if norm != wanted]
-            if not wrong:
+            if not any(norm != wanted for _, norm in _phones_in(line)):
                 continue
-            issue = _issue("phone", where, doc_id, name, editable, line, "Phone number", f"Business details phone: {phone}")
-            proposed = line
-            for written in wrong:
-                proposed = proposed.replace(written, phone)
-            issue["proposed"] = proposed
-            out.append(issue)
+            # Flag only: a 10-digit number may be a UPI id, an order id or a branch line, so there is
+            # no safe rewrite. The client edits the line themselves.
+            out.append(_issue("phone", where, doc_id, name, editable, line, "Phone number", f"Business details phone: {phone}"))
     return out
 
 
@@ -828,7 +824,9 @@ def merge(deterministic: list[dict], model: list[dict]) -> list[dict]:
             by_key.setdefault(key, dict(issue))
             continue
         if key in by_key:
-            if by_key[key].get("proposed") is None and issue.get("proposed") is not None:
+            # A phone line is flag-only: the model's rewrite is never attached to it.
+            if (by_key[key].get("kind") != "phone" and by_key[key].get("proposed") is None
+                    and issue.get("proposed") is not None):
                 by_key[key]["proposed"] = issue["proposed"]
             continue
         narrower = [by_key.pop(k) for k in _narrower_keys(issue, by_key)]
@@ -842,8 +840,9 @@ def merge(deterministic: list[dict], model: list[dict]) -> list[dict]:
 
 def _needs_wording(issue: dict) -> bool:
     """An issue the client can fix with Anril's wording. A pair has none (the client picks a line) and an
-    hours issue may have none (the client edits the hours: Anril writes a replacement only when sure)."""
-    return issue.get("editable", True) and not issue.get("pick") and issue.get("kind") != "hours"
+    hours issue may have none (the client edits the hours: Anril writes a replacement only when sure). A phone
+    issue never has one: it is flag-only."""
+    return issue.get("editable", True) and not issue.get("pick") and issue.get("kind") not in ("hours", "phone")
 
 
 def load_report(tenant_id: str) -> dict:
