@@ -268,15 +268,26 @@ def format_block(cards: list[dict], mode: str) -> str:
     return heading + "\n".join(f"- WHEN: {_squash(c['when'])} → DO: {_squash(c['do'])}" for c in cards)
 
 
-async def situations_block(db, tenant_id, message, line_scope) -> tuple[str, list[dict]]:
-    """The prompt text and the cards shown (for the sandbox and "What Anril saw"). Never raises:
-    a Situations problem must not stop a reply."""
+async def situations_for(db, tenant_id, message, line_scope) -> dict:
+    """{"text", "cards": [{"when","do"}], "mode"} for this message: the prompt text plus what the sandbox
+    and "What Anril saw" show, from ONE matching pass. Never raises: a Situations problem must not
+    stop a reply (it comes back as empty text, no cards, mode "all")."""
     try:
         cards, mode = await select_cards(db, tenant_id, message, line_scope)
-        return format_block(cards, mode), cards
+        return {
+            "text": format_block(cards, mode),
+            "cards": [{"when": c["when"], "do": c["do"]} for c in cards],
+            "mode": mode,
+        }
     except Exception as e:
         logger.warning("Situations block failed for tenant %s: %s", tenant_id, e)
-        return "", []
+        return {"text": "", "cards": [], "mode": "all"}
+
+
+async def situations_block(db, tenant_id, message, line_scope) -> tuple[str, list[dict]]:
+    """The prompt text and the cards shown. Never raises (see situations_for)."""
+    out = await situations_for(db, tenant_id, message, line_scope)
+    return out["text"], out["cards"]
 
 
 # ---------- the cards themselves: limits, saving, history ----------

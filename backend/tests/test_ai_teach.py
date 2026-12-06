@@ -145,38 +145,43 @@ class PromptBlockTests(_Base):
         late = datetime(2026, 11, 23, 0, 30, tzinfo=IST)
         self.assertNotIn("Ends today", self.block(late))
 
-    def test_answers_and_words_present_only_when_rows_exist(self):
+    def test_taught_answers_are_not_in_the_teach_block_but_words_are(self):
         ai_teach.save_item(self.db, T, "answer", "Do you deliver?", "Yes, all India")
         ai_teach.save_item(self.db, T, "word", "pattu", "silk saree")
         text = self.block()
-        self.assertIn("ANSWERS THE OWNER TAUGHT YOU (use these exact facts when a customer asks something similar):\n"
-                      "- Do you deliver? -> Yes, all India", text)
+        self.assertNotIn("ANSWERS THE OWNER TAUGHT YOU", text)   # taught answers are Situations now
+        self.assertNotIn("Do you deliver?", text)
         self.assertIn("WORDS THIS SHOP USES:\n- pattu = silk saree", text)
         self.assertNotIn("OFFERS ON NOW", text)
 
+    def test_teach_block_has_no_answers(self):
+        ai_teach.save_item(self.db, T, "answer", "Is it pure silk?", "Yes, silk mark certified")
+        self.assertNotIn("ANSWERS THE OWNER TAUGHT YOU", self.block())
+        self.assertEqual(self.block(), "\n\nTODAY: Sunday 22 November 2026 (India time).")
+
     def test_other_tenant_rows_never_appear(self):
-        ai_teach.save_item(self.db, "t2", "answer", "secret q", "secret a")
+        ai_teach.save_item(self.db, "t2", "word", "secret q", "secret a")
         self.assertNotIn("secret", self.block())
 
     def test_caps(self):
-        for i in range(70):
-            self.db.add("ai_teach_items", tenant_id=T, kind="answer", prompt=f"q{i}", reply="a", match_key=f"q{i}",
-                        updated_at=f"2026-01-01T00:00:{i:02d}")
-        self.assertEqual(self.block().count("\n- q"), 60)
+        for i in range(100):
+            self.db.add("ai_teach_items", tenant_id=T, kind="word", prompt=f"w{i}", reply="a", match_key=f"w{i}",
+                        updated_at=f"2026-01-01T00:{i // 60:02d}:{i % 60:02d}")
+        self.assertEqual(self.block().count("\n- w"), 80)
         ai_teach.clear_cache()
         self.db.tables["ai_teach_items"] = []
         for i in range(10):
-            self.db.add("ai_teach_items", tenant_id=T, kind="answer", prompt=f"q{i}", reply="x" * 900, match_key=f"q{i}",
+            self.db.add("ai_teach_items", tenant_id=T, kind="word", prompt=f"w{i}", reply="x" * 900, match_key=f"w{i}",
                         updated_at=f"2026-01-01T00:00:{i:02d}")
         text = self.block()
-        self.assertLessEqual(len(text.split("ANSWERS THE OWNER TAUGHT YOU")[1]), 2700)
-        self.assertEqual(text.count("\n- q"), 2)
+        self.assertLessEqual(len(text.split("WORDS THIS SHOP USES")[1]), 1700)
+        self.assertEqual(text.count("\n- w"), 1)
 
-    def test_newest_answer_comes_first(self):
-        self.db.add("ai_teach_items", tenant_id=T, kind="answer", prompt="old", reply="a", match_key="old", updated_at="2026-01-01")
-        self.db.add("ai_teach_items", tenant_id=T, kind="answer", prompt="new", reply="b", match_key="new", updated_at="2026-02-01")
+    def test_newest_word_comes_first(self):
+        self.db.add("ai_teach_items", tenant_id=T, kind="word", prompt="old", reply="a", match_key="old", updated_at="2026-01-01")
+        self.db.add("ai_teach_items", tenant_id=T, kind="word", prompt="new", reply="b", match_key="new", updated_at="2026-02-01")
         text = self.block()
-        self.assertLess(text.index("- new ->"), text.index("- old ->"))
+        self.assertLess(text.index("- new ="), text.index("- old ="))
 
     def test_read_error_adds_only_today(self):
         with patch.object(self.db, "table", side_effect=RuntimeError("boom")):

@@ -114,9 +114,9 @@ def _teach(db):
     for line, title in (("line-books", "Books offer 20 percent"), ("line-consult", "Consult offer free first call"), (None, "Shared Diwali offer")):
         db.add("ai_offers", tenant_id=T, title=title, details="", starts_on="2020-01-01", ends_on="2999-01-01",
                deleted_at=None, business_line_id=line)
-    db.add("ai_teach_items", tenant_id=T, kind="answer", prompt="delivery time", reply="Books: 5 days.",
+    db.add("ai_teach_items", tenant_id=T, kind="word", prompt="delivery time", reply="Books: 5 days.",
            business_line_id="line-books", updated_at="2026-01-01", match_key="delivery time")
-    db.add("ai_teach_items", tenant_id=T, kind="answer", prompt="call length", reply="Consult: 30 minutes.",
+    db.add("ai_teach_items", tenant_id=T, kind="word", prompt="call length", reply="Consult: 30 minutes.",
            business_line_id="line-consult", updated_at="2026-01-02", match_key="call length")
 
 

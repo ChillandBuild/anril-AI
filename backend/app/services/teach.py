@@ -1,16 +1,12 @@
 """Teach the Anril AI: after a teammate answers a chat the AI handed over, turn that
 reply into one general line the AI can reuse. Saving (owner only) goes to Teach & offers
-(services/ai_teach.py); description_with_rule is only the fallback while migration 311 is not applied."""
+(services/ai_teach.py), where the line is a Situations card (services/situations.py)."""
 import json
 import logging
 import re
 
-from app.config_dynamic import get_setting
-from app.services.business_profile import parse, render, validate
-
 logger = logging.getLogger(__name__)
 
-JOB_KEY = "job"
 _MAX_WHEN = 160
 _MAX_SAY = 400
 
@@ -73,14 +69,3 @@ def rule_line(when: str, say: str) -> str:
     say = re.sub(r"\s+", " ", say).strip()
     return f"- When {when}, say: {say}"
 
-
-def description_with_rule(tenant_id: str, line: str) -> tuple[str, list[str]]:
-    """The full Description with the line added under YOUR JOB IN EVERY CONVERSATION,
-    plus any validation errors (the 700-word cap)."""
-    parsed = parse(get_setting("business_description", tenant_id=tenant_id) or "")
-    sections = dict(parsed.sections)
-    current = sections.get(JOB_KEY, "").strip()
-    if line in current.split("\n"):
-        return render(sections, parsed.other), []
-    sections[JOB_KEY] = f"{current}\n{line}" if current else line
-    return render(sections, parsed.other), validate(sections, parsed.other)

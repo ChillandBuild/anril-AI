@@ -6,7 +6,8 @@ Guarantees, each pinned by tests/test_operator_what_aira_saw.py:
   quota gate reads the counter without check_quota(), whose get_billing_period() can roll the
   billing period forward and write.
 - No model call, ever.
-- Knowledge retrieval (one embedding call in semantic mode) runs only when retrieval=True."""
+- Knowledge retrieval and Situations matching (they share one embedding call in semantic mode) run
+  only when retrieval=True."""
 import logging
 from datetime import datetime, timezone
 
@@ -14,6 +15,7 @@ from app.config_dynamic import get_setting
 from app.services import ai_reply, business_lines, deal_actions, deal_engine, intake
 from app.services.entitlements import compute_period_key
 from app.services.knowledge_service import get_knowledge_context
+from app.services.situations import situations_for
 
 logger = logging.getLogger(__name__)
 
@@ -156,12 +158,21 @@ def _knowledge(context_text: str, retrieval: bool) -> dict:
     return {"text": context_text, "note": None if context_text else "Retrieval ran and found nothing."}
 
 
+def _situations(matched: dict | None) -> dict:
+    """The matched WHEN -> DO cards (None = retrieval was not run)."""
+    if matched is None:
+        return {"cards": None, "mode": None, "note": RETRIEVAL_OFF_NOTE}
+    return {"cards": matched["cards"], "mode": matched["mode"], "note": None}
+
+
 def _build_prompt(db, tenant_id: str, lead_id: str, lead: dict, message: str, channel: str,
-                  campaign_name: str | None, context_text: str, line_scope=None) -> dict:
+                  campaign_name: str | None, context_text: str, line_scope=None,
+                  situations_text: str = "") -> dict:
     try:
         prompt, mode, intake_active = ai_reply.build_reply_system_prompt(
             db, lead_id, tenant_id, lead, message, channel,
-            campaign_name=campaign_name, context_text=context_text, persist=False,
+            campaign_name=campaign_name, context_text=context_text, situations_text=situations_text,
+            persist=False,
             line_scope=line_scope,
         )
     except Exception:
@@ -187,9 +198,11 @@ async def build_what_aira_saw(db, tenant_id: str, lead_id: str, *, retrieval: bo
         logger.exception("Business scope read failed for lead %s -- showing Shared details only", lead_id)
         line_scope = business_lines.LineScope(True, None, None)
     context_text = ""
+    matched = None
     if retrieval:
         context_text = await get_knowledge_context(
             tenant_id, query=message, campaign_tag_id=campaign_tag_id, line_scope=line_scope)
+        matched = await situations_for(db, tenant_id, message, line_scope)  # same message: embedding reused
 
     gates = build_gates(db, tenant_id, lead, channel)
     return {
@@ -207,5 +220,7 @@ async def build_what_aira_saw(db, tenant_id: str, lead_id: str, *, retrieval: bo
         "gates": gates,
         "would_reply": not any(g["active"] and g["blocks_reply"] for g in gates),
         "knowledge": _knowledge(context_text, retrieval),
-        **_build_prompt(db, tenant_id, lead_id, lead, message, channel, campaign_name, context_text, line_scope),
+        "situations": _situations(matched),
+        **_build_prompt(db, tenant_id, lead_id, lead, message, channel, campaign_name, context_text, line_scope,
+                        matched["text"] if matched else ""),
     }

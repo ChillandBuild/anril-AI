@@ -128,8 +128,8 @@ def test_answers_from_typed_messages_without_any_write_or_tool(guard_db, model, 
 
     assert res.status_code == 200, res.text
     assert res.json() == {
-        "reply": "We open 9 to 6.", "knowledge_used": True, "model": "test-model",
-        "note": brain_sandbox.NOTE,
+        "reply": "We open 9 to 6.", "knowledge_used": True, "situations": [], "situations_mode": "all",
+        "model": "test-model", "note": brain_sandbox.NOTE,
     }
     assert guard_db.writes == []
     assert set(guard_db.rpcs) <= ALLOWED_RPCS
