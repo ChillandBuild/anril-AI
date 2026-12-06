@@ -1,0 +1,49 @@
+{"business": "astro", "lang": "en", "message": "How much does one question cost?", "expected_when": "someone asks the price, fees or charges of a consultation"}
+{"business": "astro", "lang": "en", "message": "Is the first question really free?", "expected_when": "someone asks if the first question or consultation is free"}
+{"business": "astro", "lang": "en", "message": "The app won't open on my phone, it keeps crashing", "expected_when": "someone says the app is not opening, not installing or keeps crashing"}
+{"business": "astro", "lang": "en", "message": "I paid 49 rupees an hour ago and still no astrologer has replied", "expected_when": "someone says they paid but did not get the astrologer's reply"}
+{"business": "astro", "lang": "en", "message": "Will I get married this year?", "expected_when": "someone asks when they will get married or asks for a marriage prediction"}
+{"business": "astro", "lang": "en", "message": "Can I speak to someone on call? Give me your number", "expected_when": "someone wants to talk to a person, asks for a phone number or customer care"}
+{"business": "astro", "lang": "en", "message": "Is my birth chart kept private? I don't want anyone else seeing it", "expected_when": "someone asks if their personal details and horoscope are kept private"}
+{"business": "astro", "lang": "en", "message": "Good morning", "expected_when": null}
+{"business": "astro", "lang": "en", "message": "I got the astrologer's answer already, it was very helpful", "expected_when": null}
+{"business": "kelir", "lang": "en", "message": "How do I sign up as a host and start earning?", "expected_when": "someone asks how to become a host or earn by chatting and calling"}
+{"business": "kelir", "lang": "en", "message": "Is this one of those dating apps?", "expected_when": "someone asks if Kelir is a dating app"}
+{"business": "kelir", "lang": "en", "message": "How much money will I make per call?", "expected_when": "someone asks how much a host earns, the rates or the payout per call"}
+{"business": "kelir", "lang": "en", "message": "I'm in second year at PSG college", "expected_when": "someone says they are a college student or asks about Kelir Circle"}
+{"business": "kelir", "lang": "en", "message": "It's been 4 days and nobody has called me for verification", "expected_when": "someone says they did not get the verification call yet"}
+{"business": "kelir", "lang": "en", "message": "My friend told me about Kelir", "expected_when": null}
+{"business": "kelir", "lang": "en", "message": "ok cool", "expected_when": null}
+{"business": "astro", "lang": "tanglish", "message": "price sollunga, just tell me", "expected_when": "Customer says just tell me or stop asking"}
+{"business": "astro", "lang": "tanglish", "message": "first qstn free ah?", "expected_when": "someone asks if the first question or consultation is free"}
+{"business": "astro", "lang": "tanglish", "message": "app open aagala sir, download kooda aagala", "expected_when": "someone says the app is not opening, not installing or keeps crashing"}
+{"business": "astro", "lang": "tanglish", "message": "kaasu katiten aana innum reply varala", "expected_when": "someone says they paid but did not get the astrologer's reply"}
+{"business": "astro", "lang": "tanglish", "message": "enaku kalyanam eppo nadakum", "expected_when": "someone asks when they will get married or asks for a marriage prediction"}
+{"business": "astro", "lang": "tanglish", "message": "en jathagam details safe ah? yarukum theriya koodathu", "expected_when": "someone asks if their personal details and horoscope are kept private"}
+{"business": "astro", "lang": "tanglish", "message": "en kaasu thirumba kudunga, refund venum", "expected_when": "kaasu thirumba venum, refund kekuranga"}
+{"business": "astro", "lang": "tanglish", "message": "sari nandri", "expected_when": null}
+{"business": "astro", "lang": "tanglish", "message": "app la question already ketten, nalla irundhuchu", "expected_when": null}
+{"business": "kelir", "lang": "tanglish", "message": "host aaga epdi register panradhu?", "expected_when": "someone asks how to become a host or earn by chatting and calling"}
+{"business": "kelir", "lang": "tanglish", "message": "idhu dating app ah?", "expected_when": "someone asks if Kelir is a dating app"}
+{"business": "kelir", "lang": "tanglish", "message": "user app eppo varum? download link anuppunga", "expected_when": "someone asks when the user app launches or how to download it"}
+{"business": "kelir", "lang": "tanglish", "message": "verification call innum varala, 3 naal aachu", "expected_when": "someone says they did not get the verification call yet"}
+{"business": "kelir", "lang": "tanglish", "message": "oruthar call panni OTP kettanga, kudukalama?", "expected_when": "someone says a person asked for their OTP or bank details"}
+{"business": "kelir", "lang": "tanglish", "message": "host aaga enna qualification venum?", "expected_when": "host aaga enna qualification venum nu kekuranga"}
+{"business": "kelir", "lang": "tanglish", "message": "hmm sari, apram pesuren", "expected_when": null}
+{"business": "kelir", "lang": "tanglish", "message": "neenga yaaru?", "expected_when": null}
+{"business": "astro", "lang": "ta", "message": "ஒரு கேள்விக்கு விலை எவ்வளவு?", "expected_when": "someone asks the price, fees or charges of a consultation"}
+{"business": "astro", "lang": "ta", "message": "முதல் கேள்வி இலவசமா?", "expected_when": "someone asks if the first question or consultation is free"}
+{"business": "astro", "lang": "ta", "message": "ஆப் திறக்கவே இல்லை, என்ன செய்வது?", "expected_when": "someone says the app is not opening, not installing or keeps crashing"}
+{"business": "astro", "lang": "ta", "message": "பணத்தை கட்டிய பிறகு மறுபடியும் பணம் கேட்பீங்களா?", "expected_when": "பணம் கட்டிய பிறகு மறுபடியும் பணம் கேட்பீர்களா என்று கேட்டால்"}
+{"business": "astro", "lang": "ta", "message": "எனக்கு எப்போது திருமணம் நடக்கும்?", "expected_when": "someone asks when they will get married or asks for a marriage prediction"}
+{"business": "astro", "lang": "ta", "message": "என் மகளுக்கு நல்ல வரன் வேண்டும், ஜாதக பொருத்தம் பார்க்கணும்", "expected_when": "திருமண பொருத்தம் அல்லது வரன் பார்க்க வேண்டும் என்று கேட்டால்"}
+{"business": "astro", "lang": "ta", "message": "பணம் கட்டினேன், ஆனால் இன்னும் பதில் வரவில்லை", "expected_when": "someone says they paid but did not get the astrologer's reply"}
+{"business": "astro", "lang": "ta", "message": "என் விவரங்கள் வேறு யாருக்காவது தெரியுமா?", "expected_when": "someone asks if their personal details and horoscope are kept private"}
+{"business": "astro", "lang": "ta", "message": "வணக்கம்", "expected_when": null}
+{"business": "astro", "lang": "ta", "message": "நேற்று ஆப்பில் கேள்வி கேட்டேன், பதில் நன்றாக இருந்தது", "expected_when": null}
+{"business": "kelir", "lang": "ta", "message": "தமிழ் பேசும் host இருக்காங்களா?", "expected_when": "தமிழில் பேசும் host இருக்கிறார்களா என்று கேட்டால்"}
+{"business": "kelir", "lang": "ta", "message": "ஹோஸ்ட் ஆக எப்படி பதிவு செய்வது?", "expected_when": "someone asks how to become a host or earn by chatting and calling"}
+{"business": "kelir", "lang": "ta", "message": "இது டேட்டிங் ஆப்பா?", "expected_when": "someone asks if Kelir is a dating app"}
+{"business": "kelir", "lang": "ta", "message": "ஆதார் கார்டு அப்லோட் பண்ணாம இருக்கலாமா?", "expected_when": "someone asks if they can skip uploading their Aadhaar card"}
+{"business": "kelir", "lang": "ta", "message": "சரி நன்றி", "expected_when": null}
+{"business": "kelir", "lang": "ta", "message": "வேலை முடிஞ்சதும் பேசுறேன்", "expected_when": null}

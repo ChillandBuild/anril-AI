@@ -117,6 +117,23 @@ def test_keyword_score_partial_and_empty():
     assert sit.keyword_score("a b", "anything") == 0.0   # one-character tokens are dropped
 
 
+def test_keyword_score_ignores_when_framing_words():
+    # The spec's own example: "Customer", "says" and "or" frame the WHEN and are not counted.
+    score = sit.keyword_score("Customer says just tell me or stop asking", "price sollunga, just tell me")
+    assert score == pytest.approx(3 / 5)
+    assert score >= sit.KEYWORD_CUTOFF
+    # A WHEN made only of framing words still scores on them rather than on nothing.
+    assert sit.keyword_score("someone asks", "someone asks") == 1.0
+
+
+def test_keyword_score_tamil_suffix_variants():
+    assert sit.keyword_score("விலை", "விலையை சொல்லுங்க") == 1.0            # stem + case ending
+    assert sit.keyword_score("தமிழில் பேசும்", "தமிழ் பேசும் ஆள்") == 1.0    # pulli before the ending
+    assert sit.keyword_score("பொருத்தம்", "பொருள் வேண்டும்") == 0.0        # shares 4 letters, different word
+    assert sit.keyword_score("ஆப்", "ஆப்பிள்") == 0.0                      # stem too short to trust
+    assert sit.keyword_score("app", "apply now") == 0.0                    # Latin words match whole only
+
+
 # ---------- select_cards ----------
 
 @pytest.fixture
@@ -125,7 +142,9 @@ def db(monkeypatch):
     db.calls = []
     db.rpc_rows = []
     monkeypatch.setattr(sit, "get_supabase", lambda: db)
-    monkeypatch.setattr(sit, "get_setting", lambda key, fallback=None, tenant_id=None: fallback)
+    # These tests cover a tenant that opted in to matching by meaning; the default is keyword (MATCH_MODE).
+    monkeypatch.setattr(sit, "get_setting", lambda key, fallback=None, tenant_id=None:
+                        "semantic" if key == "situations_match_mode" else fallback)
 
     def match(params):
         db.calls.append(("match_situations", dict(params)))
@@ -238,12 +257,30 @@ def test_rpc_failure_falls_back_to_keyword(db):
 def test_keyword_mode_tenant(db, monkeypatch):
     _big(db)
     add_card(db, "just tell me", "Say sorry once.")
-    monkeypatch.setattr(sit, "get_setting",
-                        lambda key, fallback=None, tenant_id=None: "keyword" if key == "kb_retrieval_mode" else fallback)
+    settings = {"situations_match_mode": "semantic", "kb_retrieval_mode": "keyword"}   # keyword search wins
+    monkeypatch.setattr(sit, "get_setting", lambda key, fallback=None, tenant_id=None: settings.get(key, fallback))
     db.rpc_rows = [{"id": "x", "prompt": "should not", "reply": "be used", "similarity": 0.99}]
     cards, mode = run(sit.select_cards(db, T, "just tell me", None))
     assert mode == "keyword" and [c["when"] for c in cards] == ["just tell me"]
     assert not calls(db, "match_situations") and not calls(db, "embed_query")
+
+
+def test_default_mode_is_keyword_without_any_embedding_call(db, monkeypatch):
+    _big(db)
+    add_card(db, "just tell me", "Say sorry once.")
+    monkeypatch.setattr(sit, "get_setting", lambda key, fallback=None, tenant_id=None: fallback)
+    db.rpc_rows = [{"id": "x", "prompt": "should not", "reply": "be used", "similarity": 0.99}]
+    assert sit.MATCH_MODE == "keyword"
+    cards, mode = run(sit.select_cards(db, T, "price sollunga, just tell me", None))
+    assert mode == "keyword" and [c["when"] for c in cards] == ["just tell me"]
+    assert not calls(db, "match_situations") and not calls(db, "embed_query")
+
+
+def test_match_mode_setting_failure_uses_default(db, monkeypatch):
+    def broken(*a, **k):
+        raise RuntimeError("settings down")
+    monkeypatch.setattr(sit, "get_setting", broken)
+    assert sit._match_mode(T) == sit.MATCH_MODE
 
 
 def test_keyword_top_three_in_order(db, monkeypatch):

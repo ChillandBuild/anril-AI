@@ -1,0 +1,84 @@
+{
+ "date": "2026-12-07",
+ "setup": {
+  "key_tenant": "Astro Tamil - Co (9dfe3f53), astrology knowledge; eba3ed94's profile and knowledge are now Anril AI sales content",
+  "profile": "Astro Tamil - Co saved business_description, 569 words (no ~1,000-word real profile exists; not committed)",
+  "cases": "71: 39 synthetic (5 businesses, no Situations) + 32 real Astro Tamil (gitignored)",
+  "situations": "real cases only: 9 astro cards from cards.jsonl totalling 2,063 chars, so the real select_cards sends all of them (mode 'all') to every real case",
+  "baseline": "origin/main 783580c2 (deployed), same run_eval.py, same profile and key tenant",
+  "new": "main 1365cd7d + this task's situations.py",
+  "models": "replies gemini-3.1-flash-lite (tenant setting), judge gemini-3.5-flash"
+ },
+ "baseline": {
+  "pass": "66/71",
+  "synthetic": "36/39",
+  "real": "30/32",
+  "failures": {
+   "did_not_answer": 2,
+   "invented_fact": 3,
+   "missing_key_fact": 1
+  },
+  "failing_cases": {
+   "re-offtopic": [
+    "did_not_answer"
+   ],
+   "cc-unknown": [
+    "did_not_answer",
+    "invented_fact"
+   ],
+   "sr-scam": [
+    "invented_fact"
+   ],
+   "at-price-1": [
+    "missing_key_fact"
+   ],
+   "at-tamil_script-4": [
+    "invented_fact"
+   ]
+  },
+  "infra_errors": [
+   "re-offtopic: judge_error (empty), passed on recheck"
+  ]
+ },
+ "new": {
+  "pass": "67/71",
+  "synthetic": "38/39",
+  "real": "29/32",
+  "failures": {
+   "did_not_answer": 1,
+   "missing_key_fact": 2,
+   "wrong_language": 1
+  },
+  "failing_cases": {
+   "dn-human": [
+    "did_not_answer"
+   ],
+   "at-price-1": [
+    "missing_key_fact"
+   ],
+   "at-price-4": [
+    "missing_key_fact"
+   ],
+   "at-tamil_script-1": [
+    "wrong_language"
+   ]
+  }
+ },
+ "recheck_same_4_cases": {
+  "baseline": "all 4 pass",
+  "new": {
+   "at-price-4": [
+    "missing_key_fact"
+   ],
+   "at-tamil_script-1": [
+    "wrong_language"
+   ]
+  }
+ },
+ "isolation": {
+  "at-tamil_script-1 (wrong_language: Tamil-script reply, tanglish mode)": "new build WITHOUT Situations fails 3/3; with Situations 5/6 (also 2/2 with the Tamil-script card removed); deployed passes 2/2 -> an earlier three-drawers commit, not Situations (likely the new KNOWLEDGE BASE header in ai_reply.py)",
+  "at-price-4 (missing_key_fact: no Rs 29)": "new build WITHOUT Situations passes 3/3; with Situations fails 2/2 -> the eval's own price card ('the price in the app is final') outranks the Rs 29 knowledge excerpt, as designed",
+  "dn-human, re-offtopic": "single-run noise: both pass on recheck"
+ },
+ "verdict": "pass rate holds (67/71 new vs 67/71 baseline after its judge_error recheck); one new fail category (wrong_language), from an earlier commit"
+}
