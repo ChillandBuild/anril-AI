@@ -244,3 +244,14 @@ def test_without_the_chart_guard_there_are_no_chart_rules():
     import json as _json
     s = system(build_messages(JOTHIDAR, "calm", None, "", [], "hi", app_data=_json.dumps(CHART)))
     assert "[CHART RULES]" not in s
+
+
+def test_history_shows_code_note():
+    hist = [
+        {"role": "user", "content": "Why did you say that?", "code_note": "ignored"},
+        {"role": "assistant", "content": "Handoff line.",
+         "code_note": "handoff line: the chart facts in the draft were wrong twice"},
+    ]
+    msgs = build_messages(JOTHIDAR, "calm", None, "", hist, "Explain please")
+    assert msgs[1]["content"] == "Why did you say that?"
+    assert msgs[2]["content"].endswith("[code note: handoff line: the chart facts in the draft were wrong twice]")

@@ -721,3 +721,15 @@ def test_window_line_dropped_on_non_prediction_and_kept_on_when_question(env):
 
     r_when = reply(env.jothidar["id"], "கல்யாணம் எப்போ?")
     assert r_when.text.startswith(window)
+
+
+def test_handoff_saves_code_note(env):
+    import json
+    from tests.test_chart_check import CHART
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["chart_guard"] = True
+    wrong = "[mood: calm] [used: none] Guru is in your 7th house, so marriage comes soon."
+    env.state["replies"] = [wrong, wrong]
+    reply(env.jothidar["id"], "Kalyanam eppo?", app_data=json.dumps(CHART))
+    msgs = env.db.rows("companion_messages")
+    assert "code_note" not in msgs[-2]
+    assert msgs[-1]["code_note"] == "handoff line: the chart facts in the draft were wrong twice"

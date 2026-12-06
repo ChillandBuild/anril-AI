@@ -144,3 +144,15 @@ def test_tag_check_is_tenant_scoped(db):
     tag = db.add("broadcast_tags", tenant_id="t1", name="astrology books")
     assert run(store.tag_belongs_to_tenant("t1", tag["id"])) is True
     assert run(store.tag_belongs_to_tenant("t2", tag["id"])) is False
+
+
+def test_save_message_code_note_only_when_given(db):
+    c = run(store.create_companion("t1", CompanionSettings(**JOTHIDAR)))
+    person = run(store.find_or_create_end_user("t1", "u1"))
+    conv = run(store.open_conversation("t1", c["id"], person["id"], "calm"))
+    plain = run(store.save_message("t1", conv, "assistant", "Vanakkam"))
+    noted = run(store.save_message("t1", conv, "assistant", "Handoff", code_note="x" * 350))
+    assert "code_note" not in plain
+    assert noted["code_note"] == "x" * 300
+    msgs = run(store.recent_messages("t1", c["id"], person["id"]))
+    assert msgs[-1]["code_note"] == "x" * 300

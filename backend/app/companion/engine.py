@@ -39,8 +39,8 @@ from app.companion.kb import search as kb_search
 from app.companion.kb.types import KbResult
 from app.companion.prompt import (build_messages, hide_pasted_chart, label_reply, parse_mood, parse_used, said_talk,
                                   split_working, who_block, window_kind, with_reply_language)
-from app.companion.reply_format import (ASKED_DAYS, ASKED_MAX, ReplyFormat, drop_window, finalize, place_lines,
-                                        read_format, strip_tags)
+from app.companion.reply_format import (ASKED_DAYS, ASKED_MAX, ReplyFormat, drop_code_notes, drop_window, finalize,
+                                        place_lines, read_format, strip_tags)
 from app.services import ai_reply
 
 logger = logging.getLogger(__name__)
@@ -813,7 +813,7 @@ def _read_reply(raw: str | None, previous_mood: str, kb: KbResult | None, compan
         ov.working = working
     text, used = parse_used(raw or "", len(kb.passages) if kb else 0)
     text, mood = parse_mood(text, previous_mood)
-    text = (place_lines(text) or "").strip()   # a when answer's [window: ...] line goes first, [remedy: ...] last
+    text = (drop_code_notes(place_lines(text) or "") or "").strip()   # a when answer's [window: ...] line goes first, [remedy: ...] last
     if not text:
         return fallback_line(line_language(companion)), previous_mood, None, []
     basis, sources = label_reply(kb, used)
@@ -843,7 +843,7 @@ def _has_text(raw: str | None, with_format: bool = False) -> bool:
     _read_reply answers with the fallback line. with_format: the [tag:] [button:] [chips:] tags of a
     reply_format count as tags too, so '[mood: calm] [tag: counted] [chips: none]' is nothing to show."""
     text, _ = parse_used(split_working(raw)[0] or "", 0)
-    text = place_lines(parse_mood(text, "calm")[0]) or ""
+    text = drop_code_notes(place_lines(parse_mood(text, "calm")[0]) or "") or ""
     return bool((strip_tags(text) if with_format else text).strip())
 
 
@@ -884,8 +884,9 @@ def _shown_basis(basis: str | None, companion: dict) -> str | None:
 async def _finish(companion: dict, tenant_id: str, conversation: dict, user_message: str, raw: str | None,
                   tool_log: list[dict], started: float, llm_ms: int, kb: KbResult | None = None,
                   reply_format: ReplyFormat | None = None, chart_failed: bool = False,
-                  app_data: str | None = None) -> CompanionReply:
-    """app_data: what the app sent with this message; a live reply keeps it 7 days (app_data_log.py)."""
+                  app_data: str | None = None, code_note: str | None = None) -> CompanionReply:
+    """app_data: what the app sent with this message; a live reply keeps it 7 days (app_data_log.py).
+    code_note: why code wrote or modified the assistant reply (saved on companion_messages.code_note)."""
     companion_id = companion["id"]
     slot = _VERDICT.get()
     raw = verdicts.keep(raw, slot)   # a repeat question gets its saved verdict back, word for word
@@ -893,6 +894,9 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
         raw = drop_window(raw)   # non-prediction answers must not carry a stray verdict/window line
     text, mood, basis, sources = _read_reply(raw, _mood(conversation, companion), kb, companion,
                                              reply_format, chart_failed)
+    if code_note is None and _handed_off(basis, companion):
+        code_note = ("handoff line: the chart facts in the draft were wrong twice" if basis == "handoff"
+                     else "handoff line: no book passage answered this and own reasoning is off")
     text = name_once.drop_name(text, _DROP_NAMES.get())   # the name opens only the day's first reply
     text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, user_message,
                                 conversation["end_user_id"])
@@ -906,7 +910,7 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
     await store.save_message(tenant_id, conversation, "user", memory_card.mask_secrets(user_message))
     shown = _shown_basis(basis, companion)
     saved = await store.save_message(tenant_id, conversation, "assistant", memory_card.mask_secrets(text), mood=mood,
-                                     tool_calls=tool_log or None, basis=shown, sources=sources)
+                                     tool_calls=tool_log or None, basis=shown, sources=sources, code_note=code_note)
     if mood != conversation.get("mood"):
         await store.set_conversation_mood(tenant_id, conversation["id"], mood)
     if not chart_failed and basis != "handoff":   # a window the chart guard rejected twice is not one to repeat

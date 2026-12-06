@@ -264,3 +264,8 @@ def test_small_talk_gets_one_bubble_and_no_astrologer_button():
     assert out.button is None and len(out.bubbles) == 1
     assert out.bubbles[0].startswith("சரிங்க")
     assert _fin(shaped._replace(button="helpline"), small_talk=True).button == "helpline"   # never drop a helpline
+
+
+def test_model_written_code_note_is_hidden():
+    from app.companion.reply_format import strip_tags
+    assert strip_tags("சரிங்க. [code note: test]") == "சரிங்க."

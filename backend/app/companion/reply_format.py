@@ -159,15 +159,24 @@ def _tag_re(name: str) -> re.Pattern:
 
 _TAG, _BUTTON, _CHIPS, _WINDOW = _tag_re("tag"), _tag_re("button"), _tag_re("chips"), _tag_re("window")
 _REMEDY = _tag_re("remedy")
+_CODE_NOTE = _tag_re(r"code\s+note")
 _SEPARATOR = re.compile(r"^[ \t]*-{3,}[ \t]*$", re.MULTILINE)
 _BLANK_LINE = re.compile(r"\n[ \t]*\n")
 
 
 def strip_tags(text: str) -> str:
     """'Vanakkam [button: x] Karthik.\\n[chips: a | b]' -> 'Vanakkam Karthik.' Each line stripped."""
-    for pattern in (_TAG, _BUTTON, _CHIPS, _WINDOW, _REMEDY):
+    for pattern in (_TAG, _BUTTON, _CHIPS, _WINDOW, _REMEDY, _CODE_NOTE):
         text = pattern.sub(" ", text or "")
     return "\n".join(line.strip() for line in text.splitlines()).strip()
+
+
+def drop_code_notes(text: str | None) -> str | None:
+    """Strip any [code note: ...] tag written by the model so the person never sees one.
+    Example: 'சரிங்க. [code note: test]' -> 'சரிங்க.'."""
+    if not text or not _CODE_NOTE.search(text):
+        return text
+    return "\n".join(_without(text, _CODE_NOTE))
 
 
 def copy_key(text: str) -> str:

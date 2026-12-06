@@ -408,8 +408,12 @@ def build_messages(settings: Mapping, mood: str, kb: KbResult | None, memory_con
     if settings.get("reply_language"):
         sections.append(reply_language_block(settings["reply_language"]))
 
+    def _history_content(m: dict) -> str:
+        note = fence(m.get("code_note") or "") if m.get("role") == "assistant" else ""
+        return m["content"] + "\n[code note: " + note + "]" if note else m["content"]
+
     messages = [{"role": "system", "content": "\n\n".join(sections)}]
-    messages += [{"role": m["role"], "content": m["content"]} for m in history
+    messages += [{"role": m["role"], "content": _history_content(m)} for m in history
                  if m.get("role") in ("user", "assistant") and m.get("content")]
     messages.append({"role": "user", "content": user_message})
     return messages

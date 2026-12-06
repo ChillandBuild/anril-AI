@@ -190,8 +190,10 @@ async def open_conversation(tenant_id: str, companion_id: str, end_user_id: str,
 
 async def save_message(tenant_id: str, conversation: dict, role: str, content: str,
                        *, mood: str | None = None, tool_calls: list[dict] | None = None,
-                       basis: str | None = None, sources: list[dict] | None = None) -> dict:
+                       basis: str | None = None, sources: list[dict] | None = None,
+                       code_note: str | None = None) -> dict:
     """basis / sources: where an assistant reply came from ("book", [{"document": "Book 7", ...}]).
+    code_note: short reason why code wrote or changed an assistant reply (left out when None).
     Left out of the row when empty, so a character with no collection writes the same row as before."""
     row = {
         "tenant_id": tenant_id, "companion_id": conversation["companion_id"],
@@ -201,6 +203,8 @@ async def save_message(tenant_id: str, conversation: dict, role: str, content: s
     if basis:
         row["basis"] = basis
         row["sources"] = sources or []
+    if code_note:
+        row["code_note"] = code_note[:300]
     count = conversation["message_count"] + 1  # read-modify-write: fine for v1, not atomic
     now = _now()
 
@@ -233,7 +237,7 @@ async def recent_messages(tenant_id: str, companion_id: str, end_user_id: str, l
     `after` (companion_end_users.chat_read_after): nothing sent at or before it is returned, so the
     character never re-reads the chat from before an owner deleted a memory."""
     def _q():
-        q = (get_supabase().table("companion_messages").select("role, content, mood, created_at")
+        q = (get_supabase().table("companion_messages").select("role, content, mood, created_at, code_note")
              .eq("tenant_id", tenant_id).eq("companion_id", companion_id).eq("end_user_id", end_user_id))
         if after:
             q = q.gt("created_at", after)
