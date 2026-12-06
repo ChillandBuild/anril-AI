@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.dependencies.tenant import get_tenant_and_role, get_tenant_id
 from app.routes import knowledge
+from app.services import knowledge_docs
 from app.services import knowledge_sort as ks
 from app.services import knowledge_versions as kv
 from knowledge_sort_helpers import T, add_doc, env  # noqa: F401  (env is a fixture)
@@ -139,7 +140,7 @@ def test_an_owner_apply_succeeds_and_schedules_indexing(env, monkeypatch):
     async def fake_index(*args):
         indexed.append(args)
 
-    monkeypatch.setattr(ks, "index_facts", fake_index)
+    monkeypatch.setattr(knowledge_docs, "index_facts", fake_index)
     monkeypatch.setattr(knowledge, "_queue_rubric", lambda tenant_id, result: False)
     client = _client(env, monkeypatch)
 

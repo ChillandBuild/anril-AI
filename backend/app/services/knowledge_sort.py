@@ -9,7 +9,6 @@ approves it through apply_review().
 Why full_text must become facts-only: when retrieval matches nothing,
 knowledge_service._full_text_context injects every indexed document's full_text. A raw
 rulebook left there would come back into the prompt, labelled as facts, on every miss."""
-import json
 import logging
 import re
 from dataclasses import dataclass, field
@@ -19,7 +18,24 @@ import httpx
 
 from app.db.supabase import get_supabase
 from app.services import knowledge_sort_gate as gate
-from app.services.business_lines import column_missing
+from app.services.knowledge_docs import (  # noqa: F401  (re-exported: routes and tests still reach these through ks)
+    KnowledgeError,
+    NotFoundError,
+    delete_document_row,
+    doc_line_id as _doc_line_id,
+    get_doc as _get_doc,
+    index_facts,
+    update_facts,
+    write_facts as _write_facts,
+)
+from app.services.llm_json import (  # noqa: F401  (re-exported, same reason)
+    NO_MODEL_MESSAGE,
+    SortError,
+    UnreadableResultError,
+    _looks_cut_off,
+    _parse_json,
+    llm_json as _llm_json,
+)
 from app.services import knowledge_versions as versions
 from app.services.knowledge_kit import scrub_placeholders, split_kit, strip_example
 from app.services.description_diff import (
@@ -39,7 +55,6 @@ from app.services.knowledge_sections import Section, critical_tokens, split_sect
 logger = logging.getLogger(__name__)
 
 SOFT_WORD_LIMIT = 700
-_PURPOSE = "knowledge_sort"
 # The labelling answer copies fact sentences back word for word, so it can be as long as
 # the batch itself. 6,000 chars echoed in full is ~1,900 tokens, inside the 2,500-token
 # answer cap; at 12,000 a fact-heavy batch came back cut off (kelirsm, 2026-12-03).
@@ -49,33 +64,10 @@ _OTHER_FACTS_BUDGET_CHARS = 20_000
 _PREVIEW_CHARS = 600
 _LABELS = {"RULE", "FACT", "MIXED", "JUNK"}
 
-NO_MODEL_MESSAGE = "Anril couldn't sort this file because no AI model is set up for your account."
 BLANK_NOTE = "You left this blank in your file. Fill it in, then upload the file again."
 
 
 # ─── Errors (routes map .status to the HTTP status; str(e) is the plain-language detail) ──
-
-class KnowledgeError(Exception):
-    status = 400
-    message = "Something went wrong."
-
-    def __init__(self, message: str | None = None):
-        super().__init__(message or self.message)
-
-
-class SortError(KnowledgeError):
-    message = "Anril couldn't sort this file. Try Re-sort."
-
-
-class UnreadableResultError(SortError):
-    """Neither model answer was a readable JSON object. cut_off: the last answer stopped
-    mid-object, i.e. it ran out of answer room rather than being nonsense."""
-    message = "Anril couldn't read the sorting result. Try Re-sort."
-
-    def __init__(self, message: str | None = None, *, cut_off: bool = False):
-        super().__init__(message)
-        self.cut_off = cut_off
-
 
 # The AI provider refusing the client's own key: wrong or switched off (401/403), out of credits
 # (402), model not offered to it (404), rate limited (429). Theirs to fix, so the gate must not
@@ -93,11 +85,6 @@ def _fail_kind(exc: BaseException) -> str | None:
     if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in _CLIENT_AI_ACCOUNT_STATUSES:
         return None
     return f"internal:{type(exc).__name__}"
-
-
-class NotFoundError(KnowledgeError):
-    status = 404
-    message = "Not found."
 
 
 class StaleError(KnowledgeError):
@@ -129,76 +116,6 @@ class ProfileTooLongError(KnowledgeError):
 
 
 # ─── Model calls ──────────────────────────────────────────────────────────────
-
-def _unfenced(raw: str | None) -> str:
-    return re.sub(r"^```(?:json)?\s*|\s*```$", "", (raw or "").strip(), flags=re.IGNORECASE)
-
-
-def _looks_cut_off(raw: str | None) -> bool:
-    """An object was started and never closed: the answer hit its token cap. Decided by walking
-    the braces (ignoring those inside strings), not by the last character: an answer cut right
-    after an inner "}" must still count, or the failure kind would flip from try to try and the
-    sort gate would never see the same failure twice."""
-    text = _unfenced(raw)
-    depth, in_string, escaped, opened = 0, False, False, False
-    for ch in text:
-        if in_string:
-            if escaped:
-                escaped = False
-            elif ch == "\\":
-                escaped = True
-            elif ch == '"':
-                in_string = False
-        elif ch == '"':
-            in_string = opened  # quotes only matter once an object has started
-        elif ch == "{":
-            depth, opened = depth + 1, True
-        elif ch == "}" and depth:
-            depth -= 1
-    return opened and (depth > 0 or in_string)
-
-
-def _parse_json(raw: str | None) -> dict:
-    text = _unfenced(raw)
-    start, end = text.find("{"), text.rfind("}")
-    if start == -1 or end <= start:
-        raise ValueError("no JSON object in model output")
-    data = json.loads(text[start:end + 1])
-    if not isinstance(data, dict):
-        raise ValueError("model output is not a JSON object")
-    return data
-
-
-async def _llm_json(system: str, user: str, *, tenant_id: str, max_tokens: int) -> dict:
-    """Call the tenant's own reply model and parse a JSON object, retrying once on a
-    parse failure. Every provider is reached through _llm_chat so its per-provider
-    quirks (Gemini thinking level, GPT-5 reasoning params) are already handled."""
-    from app.services.ai_reply import _llm_chat
-
-    messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
-    raw = None
-    for attempt in range(2):
-        try:
-            raw = await _llm_chat(
-                messages, max_tokens=max_tokens, tenant_id=tenant_id, purpose=_PURPOSE, temperature=0.1
-            )
-        except RuntimeError as e:
-            if "not configured" in str(e):
-                raise SortError(NO_MODEL_MESSAGE) from e
-            raise
-        try:
-            return _parse_json(raw)
-        except (ValueError, json.JSONDecodeError) as e:
-            logger.warning(
-                f"knowledge_sort: unparseable model output (attempt {attempt + 1}, {len(raw or '')} chars, "
-                f"cap {max_tokens} tokens) for tenant {tenant_id}: {e}"
-            )
-            messages = messages + [
-                {"role": "assistant", "content": raw or ""},
-                {"role": "user", "content": "That was not valid JSON. Reply again with only the JSON object."},
-            ]
-    raise UnreadableResultError(cut_off=_looks_cut_off(raw))
-
 
 _LABEL_SYSTEM = """You sort a business's uploaded document for its WhatsApp sales assistant.
 
@@ -640,18 +557,6 @@ def _disagree_user(new_facts: str, description: str, others: dict[str, str]) -> 
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def _get_doc(db, tenant_id: str, document_id: str, columns: str = "*") -> dict | None:
-    res = (
-        db.table("knowledge_documents")
-        .select(columns)
-        .eq("id", str(document_id))
-        .eq("tenant_id", tenant_id)
-        .limit(1)
-        .execute()
-    )
-    return (res.data or [None])[0]
 
 
 def machine_lines(db, tenant_id: str, exclude: frozenset | set = frozenset()) -> set[str]:
@@ -1273,72 +1178,7 @@ def discard_review(db, tenant_id: str, document_id: str) -> None:
         db.table("knowledge_documents").update({"sort_state": None}).eq("id", str(document_id)).eq("tenant_id", tenant_id).execute()
 
 
-def _doc_line_id(db, tenant_id: str, document_id: str) -> str | None:
-    """The business the document belongs to (None = Shared). Read separately so a database
-    without migration 369 (no such column) just answers Shared instead of failing the index.
-    Any other error is re-raised: guessing "Shared" on a timeout would expose a business's file."""
-    try:
-        rows = (db.table("knowledge_documents").select("business_line_id")
-                .eq("id", str(document_id)).eq("tenant_id", tenant_id).limit(1).execute().data or [])
-    except Exception as e:
-        if not column_missing(e):
-            raise
-        return None
-    return (rows[0] or {}).get("business_line_id") if rows else None
-
-
-async def index_facts(tenant_id: str, document_id: str, facts: str, campaign_tag_id: str | None) -> None:
-    """Chunk and embed a document's facts. Best-effort: on failure the full-text
-    fallback still serves full_text, exactly as process_document always behaved."""
-    from app.services.knowledge_service import _index_chunks
-
-    if not (facts or "").strip():
-        return
-    db = get_supabase()
-    try:
-        await _index_chunks(document_id, tenant_id, facts, db, campaign_tag_id=campaign_tag_id,
-                            business_line_id=_doc_line_id(db, tenant_id, document_id))
-    except Exception as e:
-        logger.error(f"knowledge_sort: embedding failed for {document_id}: {e}. Full-text fallback active.")
-
-
-def delete_document_row(db, tenant_id: str, document_id: str) -> None:
-    """Delete a document and its stored original. Chunks, reviews and facts versions go
-    with it via ON DELETE CASCADE."""
-    from app.services.knowledge_service import DOCS_BUCKET
-
-    row = _get_doc(db, tenant_id, document_id, "id,storage_path")
-    if not row:
-        raise NotFoundError("Document not found.")
-    if row.get("storage_path"):
-        try:
-            db.storage.from_(DOCS_BUCKET).remove([row["storage_path"]])
-        except Exception as e:
-            logger.warning(f"Knowledge document storage delete failed for {row['storage_path']}: {e}")
-    db.table("knowledge_documents").delete().eq("id", str(document_id)).eq("tenant_id", tenant_id).execute()
-
-
 # ─── Managing sorted documents (spec §6.2, §6.3, §7) ──────────────────────────
-
-def _write_facts(db, tenant_id: str, document_id: str, text: str, reason: str, user_id: str | None) -> None:
-    db.table("knowledge_documents").update({"full_text": text}).eq("id", str(document_id)).eq("tenant_id", tenant_id).execute()
-    versions.save_facts_version(db, tenant_id, str(document_id), text, reason, user_id)
-    # Stale chunks must stop serving; the caller re-indexes in the background.
-    db.table("knowledge_chunks").delete().eq("document_id", str(document_id)).eq("tenant_id", tenant_id).execute()
-
-
-def update_facts(db, tenant_id: str, document_id: str, text: str, user_id: str | None) -> dict:
-    """Client edits or deletes facts in the lookup preview. A later re-upload of the
-    same file brings deleted facts back -- nothing remembers the deletion."""
-    doc = _get_doc(db, tenant_id, document_id, "id,sorted_at,campaign_tag_id")
-    if not doc:
-        raise NotFoundError("Document not found.")
-    if not doc.get("sorted_at"):
-        raise SortError("Sort this file before editing what Anril looks up from it.")
-    text = (text or "").strip()
-    _write_facts(db, tenant_id, document_id, text, "edit", user_id)
-    return {"facts": text, "campaign_tag_id": doc.get("campaign_tag_id")}
-
 
 def build_delete_preview(db, tenant_id: str, document_id: str) -> dict:
     """What deleting this document would remove. Lines another document also claims

@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from app.config_dynamic import get_setting
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import get_tenant_id, require_permission
+from app.services import knowledge_docs
 from app.services import knowledge_sort as ks
 from app.services import knowledge_sort_gate as sort_gate
 from app.services import knowledge_versions as kv
@@ -54,7 +55,7 @@ _DOC_LIST_COLUMNS_WITH_LINE = _DOC_LIST_COLUMNS + ",business_line_id"
 router = APIRouter(dependencies=[Depends(require_knowledge_read)])
 
 
-def _http(e: ks.KnowledgeError) -> HTTPException:
+def _http(e: knowledge_docs.KnowledgeError) -> HTTPException:
     """Auto-sort errors carry their own status; detail is always a plain string because
     the frontend's apiFetch surfaces it with new Error(detail)."""
     return HTTPException(status_code=e.status, detail=str(e))
@@ -285,11 +286,11 @@ async def set_document_business_line(
     if not owned:
         raise HTTPException(status_code=404, detail="Document not found")
     line_id = active_line_id_or_400(db, tenant_id, body.business_line_id,
-                                    stored=lambda: ks._doc_line_id(db, tenant_id, str(doc_id)))
+                                    stored=lambda: knowledge_docs.doc_line_id(db, tenant_id, str(doc_id)))
     try:
         return ks.relabel_document(db, tenant_id, str(doc_id), line_id,
                                    user_id=_ctx.get("user_id"), is_owner=_is_owner(_ctx))
-    except ks.KnowledgeError as e:
+    except knowledge_docs.KnowledgeError as e:
         raise _http(e)
 
 
@@ -383,7 +384,7 @@ async def delete_preview(doc_id: UUID, tenant_id: str = Depends(get_tenant_id)):
     added. Lines the client has since edited are listed separately (spec §6.3)."""
     try:
         return ks.build_delete_preview(get_supabase(), tenant_id, str(doc_id))
-    except ks.KnowledgeError as e:
+    except knowledge_docs.KnowledgeError as e:
         raise _http(e)
 
 
@@ -409,7 +410,7 @@ async def delete_document(
             user_id=ctx.get("user_id"),
             is_owner=_is_owner(ctx),
         )
-    except ks.KnowledgeError as e:
+    except knowledge_docs.KnowledgeError as e:
         raise _http(e)
     _queue_rubric(tenant_id, result)
     _recheck(background_tasks, tenant_id)
@@ -422,7 +423,7 @@ async def delete_document(
 async def get_review(doc_id: UUID, tenant_id: str = Depends(get_tenant_id)):
     try:
         return ks.build_review_payload(get_supabase(), tenant_id, str(doc_id))
-    except ks.KnowledgeError as e:
+    except knowledge_docs.KnowledgeError as e:
         raise _http(e)
 
 
@@ -443,10 +444,10 @@ async def apply_review(
             user_id=ctx.get("user_id"),
             is_owner=_is_owner(ctx),
         )
-    except ks.KnowledgeError as e:
+    except knowledge_docs.KnowledgeError as e:
         raise _http(e)
     # Embedding runs after the response; the full-text fallback serves the facts meanwhile.
-    background_tasks.add_task(ks.index_facts, tenant_id, str(doc_id), result["facts"], result["campaign_tag_id"])
+    background_tasks.add_task(knowledge_docs.index_facts, tenant_id, str(doc_id), result["facts"], result["campaign_tag_id"])
     rubric_queued = _queue_rubric(tenant_id, result)
     _recheck(background_tasks, tenant_id)
     return {"success": True, "description_changed": result["description_changed"], "rubric_queued": rubric_queued}
@@ -460,7 +461,7 @@ async def discard_review(
 ):
     try:
         ks.discard_review(get_supabase(), tenant_id, str(doc_id))
-    except ks.KnowledgeError as e:
+    except knowledge_docs.KnowledgeError as e:
         raise _http(e)
     return {"success": True}
 
@@ -476,7 +477,7 @@ async def resort_document(
     that went stale. The file keeps serving replies while it's sorted."""
     try:
         ks.prepare_resort(get_supabase(), tenant_id, str(doc_id))
-    except ks.KnowledgeError as e:
+    except knowledge_docs.KnowledgeError as e:
         raise _http(e)
     background_tasks.add_task(ks.sort_document, tenant_id=tenant_id, document_id=str(doc_id), user_id=ctx.get("user_id"))
     return {"success": True}
@@ -491,10 +492,10 @@ async def update_facts(
     ctx: dict = Depends(require_knowledge_manage),
 ):
     try:
-        result = ks.update_facts(get_supabase(), tenant_id, str(doc_id), body.text, ctx.get("user_id"))
-    except ks.KnowledgeError as e:
+        result = knowledge_docs.update_facts(get_supabase(), tenant_id, str(doc_id), body.text, ctx.get("user_id"))
+    except knowledge_docs.KnowledgeError as e:
         raise _http(e)
-    background_tasks.add_task(ks.index_facts, tenant_id, str(doc_id), result["facts"], result["campaign_tag_id"])
+    background_tasks.add_task(knowledge_docs.index_facts, tenant_id, str(doc_id), result["facts"], result["campaign_tag_id"])
     _recheck(background_tasks, tenant_id)
     return {"success": True, "full_text": result["facts"]}
 
@@ -526,10 +527,10 @@ async def restore_version(
         result = ks.restore_version(
             get_supabase(), tenant_id, str(version_id), user_id=ctx.get("user_id"), is_owner=_is_owner(ctx)
         )
-    except ks.KnowledgeError as e:
+    except knowledge_docs.KnowledgeError as e:
         raise _http(e)
     if result["kind"] == "facts":
-        background_tasks.add_task(ks.index_facts, tenant_id, result["document_id"], result["facts"], result["campaign_tag_id"])
+        background_tasks.add_task(knowledge_docs.index_facts, tenant_id, result["document_id"], result["facts"], result["campaign_tag_id"])
     else:
         _queue_rubric(tenant_id, result)
     _recheck(background_tasks, tenant_id)

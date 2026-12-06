@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.routes import consistency as routes
 from app.services import consistency
-from app.services import knowledge_sort as ks
+from app.services import knowledge_docs
 from app.services import knowledge_versions as kv
 
 CHECKED = "2026-09-30T10:00:00+00:00"
@@ -84,7 +84,7 @@ class World:
             {"id": "d1", "name": "kb.docx", "text": self.file_text, "editable": True}])
         monkeypatch.setattr(kv, "current_description", lambda tenant_id: self.description)
         monkeypatch.setattr(kv, "save_description", save_description)
-        monkeypatch.setattr(ks, "update_facts", update_facts)
+        monkeypatch.setattr(knowledge_docs, "update_facts", update_facts)
         return self
 
 
@@ -314,7 +314,7 @@ class TestRoutes:
         async def fake_recheck(tenant_id):
             background["recheck"].append(tenant_id)
 
-        monkeypatch.setattr(ks, "index_facts", fake_index)
+        monkeypatch.setattr(knowledge_docs, "index_facts", fake_index)
         monkeypatch.setattr(consistency, "run_check_safely", fake_recheck)
         monkeypatch.setattr(routes, "get_supabase", lambda: object())
         app = FastAPI()

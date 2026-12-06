@@ -59,10 +59,10 @@ async def fix_issue(
     except consistency.FixError as e:
         raise HTTPException(status_code=e.status, detail=str(e))
     if result.get("where") == "knowledge":
-        from app.services import knowledge_sort as ks
+        from app.services import knowledge_docs
 
         background_tasks.add_task(
-            ks.index_facts, tenant_id, result["document_id"], result["facts"], result.get("campaign_tag_id"),
+            knowledge_docs.index_facts, tenant_id, result["document_id"], result["facts"], result.get("campaign_tag_id"),
         )
     return {"success": True}
 
@@ -83,10 +83,10 @@ async def fix_batch(body: BatchBody, background_tasks: BackgroundTasks, ctx: dic
         )
     except consistency.FixError as e:
         raise HTTPException(status_code=e.status, detail=str(e))
-    from app.services import knowledge_sort as ks
+    from app.services import knowledge_docs
 
     for job in result["index_jobs"]:
-        background_tasks.add_task(ks.index_facts, tenant_id, job["document_id"], job["facts"], job["campaign_tag_id"])
+        background_tasks.add_task(knowledge_docs.index_facts, tenant_id, job["document_id"], job["facts"], job["campaign_tag_id"])
     if result["recheck"]:
         background_tasks.add_task(consistency.run_check_safely, tenant_id)
     return {"success": True, "applied": result["applied"], "skipped": result["skipped"], "failed": result["failed"]}

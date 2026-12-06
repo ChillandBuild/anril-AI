@@ -29,7 +29,8 @@ from app.services import deal_engine
 from app.services import business_profile
 from app.services.business_profile import get_handover_line
 from app.services.description_diff import lines_of, normalize
-from app.services.knowledge_sections import unverified_tokens
+from app.services import knowledge_docs
+from app.services.llm_json import llm_json
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,33 @@ _PURPOSE = "consistency_check"
 _DOC_TEXT_BUDGET = 24_000
 _LINE_MAX = 1_000
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+
+# A price, link, email or number the model wrote that the source never had is the failure these
+# checks exist to catch. Plain regexes, no AI. (Moved here from the sort pipeline's helpers.)
+_URL_RE = re.compile(r"https?://[^\s)>\]\"']+", re.IGNORECASE)
+_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_NUMBER_RE = re.compile(r"\d+(?:[.,]\d+)*")
+
+
+def _critical_tokens(text: str | None) -> set[str]:
+    """Every URL, email and number in the text. Numbers cover prices ("₹29" -> "29"),
+    phone numbers and counts. Thousands separators are dropped so "1,10,000" and
+    "110000" compare equal; emails compare case-insensitively."""
+    text = text or ""
+    urls = {u.rstrip(".,;:!?") for u in _URL_RE.findall(text)}
+    rest = _URL_RE.sub(" ", text)
+    emails = {e.lower() for e in _EMAIL_RE.findall(rest)}
+    rest = _EMAIL_RE.sub(" ", rest)
+    numbers = {n.replace(",", "") for n in _NUMBER_RE.findall(rest)}
+    return urls | emails | numbers
+
+
+def _unverified_tokens(candidate: str | None, *sources: str | None) -> set[str]:
+    """Tokens in the candidate that appear in none of the sources."""
+    known: set[str] = set()
+    for source in sources:
+        known |= _critical_tokens(source)
+    return _critical_tokens(candidate) - known
 
 # "Do not ask for DOB outside a booking" already allows asking for it when they book.
 _BOOKING_EXCEPTION_RE = re.compile(
@@ -348,7 +376,7 @@ def validate_model_issues(items, src: dict, flagged: list[dict] | None = None) -
         if not line or (only_about_signing_up(line, src) and not _is_flagged(line, flagged or [])):
             continue
         proposed: str | None = str(item.get("proposed") or "").strip()
-        if normalize(proposed) == normalize(line) or unverified_tokens(proposed, line, truth):
+        if normalize(proposed) == normalize(line) or _unverified_tokens(proposed, line, truth):
             proposed = None  # no real change, or it brings in a figure from nowhere
         issue = _issue(
             "other", where, doc["id"] if doc else None, name, doc["editable"] if doc else True,
@@ -363,13 +391,11 @@ def validate_model_issues(items, src: dict, flagged: list[dict] | None = None) -
 async def _model_issues(src: dict, flagged: list[dict], tenant_id: str) -> tuple[list[dict], bool]:
     """(issues, ran). ran is False when the model could not be reached: the code findings still
     stand, and the missing wording is written on the next check (see current_report)."""
-    from app.services.knowledge_sort import KnowledgeError, _llm_json
-
     if not (src["selling"] or src["catalog"]):
         return [], True
     try:
-        data = await _llm_json(_SYSTEM, _user_prompt(src, flagged), tenant_id=tenant_id, max_tokens=2_500)
-    except KnowledgeError as e:
+        data = await llm_json(_SYSTEM, _user_prompt(src, flagged), tenant_id=tenant_id, max_tokens=2_500)
+    except knowledge_docs.KnowledgeError as e:
         logger.warning("consistency: model pass skipped for tenant %s: %s", tenant_id, e)
         return [], False
     except Exception:
@@ -570,7 +596,6 @@ def _replace_line(text: str, quote: str, proposed: str) -> str:
 def apply_fix(db, tenant_id: str, issue_id: str, *, user_id: str | None, is_owner: bool, text: str | None = None) -> dict:
     """Apply the proposed (or the client's own edited) wording for one issue. The Services
     page is never changed here; the other source is."""
-    from app.services import knowledge_sort as ks
     from app.services import knowledge_versions as kv
 
     report = load_report(tenant_id)
@@ -581,7 +606,7 @@ def apply_fix(db, tenant_id: str, issue_id: str, *, user_id: str | None, is_owne
     if proposed is None:
         raise FixError("There is no suggested wording for this one. Type your own, or edit the source.")
     proposed = proposed.strip()
-    if proposed and unverified_tokens(proposed, issue["quote"], services_summary(gather(db, tenant_id))):
+    if proposed and _unverified_tokens(proposed, issue["quote"], services_summary(gather(db, tenant_id))):
         raise FixError("The new wording has a price, number or link that isn't on your Services page.")
 
     if issue["where"] == "description":
@@ -593,11 +618,11 @@ def apply_fix(db, tenant_id: str, issue_id: str, *, user_id: str | None, is_owne
         result = {"where": "description", "description": new_text}
     else:
         if not issue.get("editable"):
-            raise FixError("This file was uploaded before auto-sort. Re-sort it on the Knowledge page, then fix it there.")
+            raise FixError("Anril can't edit this file's wording from here. Fix it on the Knowledge page.")
         doc = next((d for d in _documents(db, tenant_id) if d["id"] == issue["document_id"]), None)
         if not doc:
             raise FixError("That file is gone. Check again.", 404)
-        facts = ks.update_facts(db, tenant_id, doc["id"], _replace_line(doc["text"], issue["quote"], proposed), user_id)
+        facts = knowledge_docs.update_facts(db, tenant_id, doc["id"], _replace_line(doc["text"], issue["quote"], proposed), user_id)
         result = {"where": "knowledge", "document_id": doc["id"], **facts}
     remaining = [i for i in report.get("issues") or [] if i["id"] != issue_id]
     _save_report(tenant_id, {**report, "issues": remaining})
@@ -662,7 +687,7 @@ class _FixBatch:
             raise _Outcome("skipped", "no_proposal",
                            "There is no suggested wording for this one. Type your own, or edit the source.")
         proposed = proposed.strip()
-        if proposed and unverified_tokens(proposed, issue["quote"], self.truth()):
+        if proposed and _unverified_tokens(proposed, issue["quote"], self.truth()):
             raise _Outcome("failed", "unverified_tokens",
                            "The new wording has a price, number or link that isn't on your Services page.")
         if issue["where"] == "description":
@@ -682,7 +707,7 @@ class _FixBatch:
     def _plan_file(self, issue: dict, proposed: str) -> None:
         if not issue.get("editable"):
             raise _Outcome("skipped", "not_editable",
-                           "This file was uploaded before auto-sort. Re-sort it on the Knowledge page, then fix it there.")
+                           "Anril can't edit this file's wording from here. Fix it on the Knowledge page.")
         doc = self.docs().get(issue.get("document_id"))
         if not doc:
             raise _Outcome("failed", "file_gone", "That file is gone. Check again.")
@@ -693,7 +718,6 @@ class _FixBatch:
     def commit(self, user_id: str | None) -> tuple[list[dict], list[dict]]:
         """Save once per target. Returns (index jobs for the files written, failed entries
         for the issues whose save did not go through)."""
-        from app.services import knowledge_sort as ks
         from app.services import knowledge_versions as kv
 
         jobs: list[dict] = []
@@ -703,7 +727,7 @@ class _FixBatch:
             failed += [_entry(i, "save_failed", error) for i in self.description_ids if error]
         for doc_id, text in self.file_texts.items():
             holder: dict = {}
-            error = _try_save(lambda: holder.update(ks.update_facts(self.db, self.tenant_id, doc_id, text, user_id)))
+            error = _try_save(lambda: holder.update(knowledge_docs.update_facts(self.db, self.tenant_id, doc_id, text, user_id)))
             if error:
                 failed += [_entry(i, "save_failed", error) for i in self.file_ids[doc_id]]
             else:

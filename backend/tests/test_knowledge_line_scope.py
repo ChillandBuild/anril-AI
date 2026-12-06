@@ -252,7 +252,7 @@ def test_patch_by_a_non_owner_is_refused_when_it_would_move_rules(db):
 
 
 def test_index_facts_gives_the_chunks_the_documents_line(db, monkeypatch):
-    from app.services import knowledge_sort as ks
+    from app.services import knowledge_docs as ks
     monkeypatch.setattr(ks, "get_supabase", lambda: db)
     db.add("knowledge_documents", id=DOC, tenant_id=T, name="a.txt", business_line_id=LINE_A)
     asyncio.run(ks.index_facts(T, DOC, "facts", None))

@@ -315,7 +315,7 @@ class TestApplyFix:
         self._report(monkeypatch, issue)
         with pytest.raises(consistency.FixError) as e:
             consistency.apply_fix(object(), "t", "k", user_id="u", is_owner=True)
-        assert "Re-sort" in str(e.value)
+        assert "Knowledge page" in str(e.value) and "Re-sort" not in str(e.value)
 
 
 class TestGatherAndModelPrompt:

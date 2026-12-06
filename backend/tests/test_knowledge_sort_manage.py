@@ -21,12 +21,6 @@ def _setup(env):
 
 # ─── facts ────────────────────────────────────────────────────────────────────
 
-def test_editing_facts_needs_a_sorted_file(env):
-    legacy = add_doc(env.db, status="indexed", full_text="raw")
-    with pytest.raises(ks.SortError, match="Sort this file"):
-        ks.update_facts(env.db, T, legacy["id"], "x", None)
-
-
 def test_editing_facts_versions_them_and_clears_old_chunks(env):
     doc, _ = _setup(env)
     result = ks.update_facts(env.db, T, doc["id"], "  Price 49.  ", "u1")

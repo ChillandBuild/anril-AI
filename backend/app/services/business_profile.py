@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from app.config_dynamic import get_setting
-from app.services.knowledge_sort import _llm_json
+from app.services.llm_json import llm_json as _llm_json
 
 logger = logging.getLogger(__name__)
 

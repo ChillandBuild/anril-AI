@@ -123,7 +123,7 @@ def scrub_placeholders(text: str) -> tuple[str, list[str]]:
 
 def readiness(*, description: str, handover_line: str, facts: list[str]) -> list[dict]:
     """The 8 Kit headings, each with whether Anril already has it."""
-    # Imported here: business_profile imports knowledge_sort, which imports this module.
+    # Imported here so importing this module does not load business_profile (and its model client).
     from app.services import business_profile
 
     sections = business_profile.parse(description or "").sections
