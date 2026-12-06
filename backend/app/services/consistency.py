@@ -394,7 +394,9 @@ def phone_issues(src: dict) -> list[dict]:
 
 # A day-time range: "10 AM-6 PM", "10am to 6pm", "9:30 am to 7 pm", "9 to 5". A am/pm on one side only
 # ("10-6pm") is read the usual way: the closing time is the afternoon.
-_CLOCK = r"(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)?"
+# am/pm only counts when the letters end the word: "11 amazing", "3 amenities", "5 pmt" are not times.
+_MERIDIEM = r"[ap]\.?m(?![a-z])"
+_CLOCK = rf"(\d{{1,2}})(?::(\d{{2}}))?\s*({_MERIDIEM}\.?)?"
 _RANGE_UNITS = (
     r"(?:(?:working|business)\s+)?(?:days?|weeks?|months?|years?|hours?|hrs?|mins?|minutes?|%|km|kg"
     r"|people|persons?|members?|pax|guests?|kids?|children|students?|seats?)"
@@ -406,7 +408,7 @@ _RANGE_UNITS = (
 # mid-clock. Minutes cannot be given back either: "5" before ":30" fails the first check.
 _HOURS_RE = re.compile(
     rf"(?<![\d:/.-]){_CLOCK}\s*(?:-|–|—|to|till|until)\s*{_CLOCK}"
-    rf"(?![\d:]|[-/.]\d)(?(6)|(?!\s*[ap]\.?m|\s*{_RANGE_UNITS}))",
+    rf"(?![\d:]|[-/.]\d)(?(6)|(?!\s*{_MERIDIEM}|\s*{_RANGE_UNITS}))",
     re.IGNORECASE,
 )
 # "5 to 7 days" is not opening hours: a range written with no am/pm and no minutes needs a word that

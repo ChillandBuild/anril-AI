@@ -2,6 +2,7 @@
 hours and rupee figures in Situations, one AI pass that also compares Profile vs file, file vs file and
 Situation vs Profile, and a "pick which line to keep" fix. Fakes only: no network, no live database."""
 import asyncio
+import re
 
 import pytest
 from fastapi import FastAPI
@@ -763,6 +764,8 @@ class TestRangeKeepsItsMeridiem:
         "We are open 9am-5 p.m. daily and closed on holidays.", "Hello. Open 9am-5 p.m.  daily. Call us.",
         "Open 9am-5pm guests welcome.", "Open 9am to 5pm students only.", "Open 9am-5pm days a week",
         "Open 9:30am-5:30pm guests welcome.", "Open 9 a.m. to 5 p.m. members only.", "Open 9am-5 pm kids welcome.",
+        "Open 9 to 11 amazing deals daily", "Open 2 to 3 amenities daily", "Open 9 to 5 pmt daily",
+        "Open 9am-5pm daily", "Open 9 a.m. to 5 p.m. daily", "Open 9am-5pm.",
     ]
 
     @pytest.mark.parametrize("line", _HOURS_LINES)
@@ -770,3 +773,30 @@ class TestRangeKeepsItsMeridiem:
         for issue in consistency.hours_issues(_src(description=line)):
             low = (issue["proposed"] or "").lower()
             assert not any(bad in low for bad in ("pmpm", "amam", "pmam", "ampm")), (line, issue["proposed"])
+            # Round 5: a new AM/PM is never glued onto the rest of a word ("PMazing", "PMenities").
+            assert not re.search(r"[AP]M[A-Za-z]", issue["proposed"] or ""), (line, issue["proposed"])
+
+
+class TestMeridiemEndsTheWord:
+    """Round 5: am/pm (a.m./p.m.) counts only when the letters end the word: "11 amazing", "3 amenities",
+    "5 pmt" are not times of day."""
+
+    @pytest.mark.parametrize("line", ["Open 9 to 11 amazing deals daily", "Open 2 to 3 amenities daily"])
+    def test_a_word_starting_with_am_or_pm_is_not_a_meridiem(self, line):
+        for issue in consistency.hours_issues(_src(description=line)):
+            proposed = issue["proposed"] or ""
+            assert not re.search(r"[AP]M[A-Za-z]", proposed), proposed
+
+    @pytest.mark.parametrize("line,expected", [
+        ("Open 9am-5pm daily", "Open 10 AM–6 PM daily"),
+        ("Open 9 a.m. to 5 p.m. daily", "Open 10 AM–6 PM daily"),
+        ("Open 9am-5pm.", "Open 10 AM–6 PM."),
+    ])
+    def test_a_real_meridiem_still_flags_with_a_clean_proposal(self, line, expected):
+        issues = consistency.hours_issues(_src(description=line))
+        assert len(issues) == 1 and issues[0]["proposed"] == expected
+
+    @pytest.mark.parametrize("line", ["Open 9am-6pm/10am-2pm Sunday", "Open 9am-5pm-7pm"])
+    def test_a_range_glued_to_another_number_is_left_alone(self, line):
+        # A missed line is acceptable; a corrupt rewrite is not.
+        assert consistency.hours_issues(_src(description=line)) == []
