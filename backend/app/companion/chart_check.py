@@ -931,9 +931,62 @@ def is_chart_lookup(question: str | None) -> bool:
     return bool(_CHART_WORD.search(q)) and not _LIFE_TOPIC.search(q)
 
 
-def find_wrong(c: Chart, text: str) -> list[str]:
-    """Reasons for every claim in the reply that the chart contradicts (unique, in order)."""
-    return list(dict.fromkeys(r for status, r in find_claims(c, text) if status == "wrong"))
+_YEAR = re.compile(r"(?<!\d)((?:19|20|21)\d{2})(?!\d)")
+
+
+def _period_pool(c: Chart, kind: str) -> list[Period]:
+    """The chart's listed dasas (for 'd') or bhuktis (for 'b')."""
+    if kind == "d":
+        return c.dasas or [x for x in (c.dasa, c.next_dasa) if x]
+    return c.bhuktis
+
+
+def _undated_periods(c: Chart, text: str, earlier: str | None) -> list[str]:
+    """Every non-running dasa/bhukti mention without a valid year in text or earlier -> [reason].
+    The running period may be named freely; any other period must belong to the chart's period list
+    and sit alongside a year in its start–end range (±1) in text or earlier.
+    Example: chart running குரு bhukti, 'சனி புத்தி காலம் நல்லது.' -> ['சனி புத்தி is named without its dates']."""
+    if c.empty() or not text:
+        return []
+    clauses = _CLAUSE_SPLIT.split(text)
+    all_clauses = clauses + (_CLAUSE_SPLIT.split(earlier) if earlier else [])
+    years_for: dict[tuple[str, str], set[int]] = {}
+    for clause in all_clauses:
+        ys = [int(y) for y in _YEAR.findall(clause)]
+        if not ys:
+            continue
+        for kind, p, _ in _mentions(clause):
+            if kind in ("d", "b"):
+                years_for.setdefault((kind, p), set()).update(ys)
+
+    out = []
+    for clause in clauses:
+        for kind, p, _ in _mentions(clause):
+            if kind == "b":
+                if not c.bhuktis or p == c.bhuktis[0].planet:
+                    continue
+                label = "புத்தி"
+            elif kind == "d":
+                if not c.dasa or p == c.dasa.planet:
+                    continue
+                label = "தசை"
+            else:
+                continue
+            matches = [x for x in _period_pool(c, kind) if x.planet == p]
+            if not matches:
+                out.append(f"{p} {label} is not in this person's period list")
+            elif not any(x.start.year - 1 <= y <= (x.end.year if x.end else 9999) + 1
+                         for x in matches for y in years_for.get((kind, p), set())):
+                out.append(f"{p} {label} is named without its dates")
+    return out
+
+
+def find_wrong(c: Chart, text: str, earlier: str | None = None) -> list[str]:
+    """Reasons for every claim in the reply that the chart contradicts (unique, in order).
+    Example: 'சனி புத்தி காலம் நல்லது' when குரு bhukti is running -> ['சனி புத்தி is named without its dates']."""
+    reasons = [r for status, r in find_claims(c, text) if status == "wrong"]
+    reasons += _undated_periods(c, text, earlier)
+    return list(dict.fromkeys(reasons))
 
 
 def redo_note(wrong: list[str]) -> str:

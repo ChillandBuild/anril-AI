@@ -736,7 +736,8 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
     basis = _read_reply(raw, mood, kb, companion, reply_format)[2]
     if basis is None or _handed_off(basis, companion):   # fallback "sorry" line, or already the handoff line
         return raw, False
-    wrong = chart_check.find_wrong(chart, _visible(raw))
+    earlier = next((m.get("content") for m in reversed(prompt) if m.get("role") == "assistant"), None)
+    wrong = chart_check.find_wrong(chart, _visible(raw), earlier=earlier)
     if not wrong:
         return raw, False
     ov = playground.current()
@@ -748,8 +749,8 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
             {"role": "assistant", "content": raw}, {"role": "user", "content": chart_check.redo_note(wrong)}], model, kb)
     except Exception as exc:
         logger.warning("companion %s: chart redo failed (%s)", companion["id"], type(exc).__name__)
-    still = chart_check.find_wrong(chart, _visible(redo)) if _has_text(redo) else wrong
-    trimmed = _drop_wrong(chart, redo if _has_text(redo) else raw) if still else None
+    still = chart_check.find_wrong(chart, _visible(redo), earlier=earlier) if _has_text(redo) else wrong
+    trimmed = _drop_wrong(chart, redo if _has_text(redo) else raw, earlier=earlier) if still else None
     outcome = "ok" if not still else "trimmed" if trimmed else "handoff"
     logger.info("companion %s: chart check wrong=%d redo=%s", companion["id"], len(wrong), outcome)
     trace.note(chart_wrong=len(wrong), chart_redo=outcome)
@@ -769,16 +770,17 @@ _PIECE = re.compile(r"\[\s*\w+\s*:[^\]]*\]|[^.!?।\n\[]+[.!?।]*|\n|.", re.S)
 _WINDOW_TAG = re.compile(r"^\[\s*(?:window|remedy)\s*:", re.I)
 
 
-def _drop_wrong(chart, raw: str | None) -> str | None:
+def _drop_wrong(chart, raw: str | None, earlier: str | None = None) -> str | None:
     """The reply without the sentences the chart check flags, or None when no answer is left (-> the handoff line).
     Example (Guru in Simmam): "Guru is in Simmam, your 8th house. Guru is in your 7th house too. Patience."
     -> "Guru is in Simmam, your 8th house. Patience." Each sentence is checked together with the ones kept
-    before it, so "your" and the navamsa carry from sentence to sentence as in find_claims."""
+    before it, so "your" and the navamsa carry from sentence to sentence as in find_claims.
+    earlier: the previous assistant reply, carried so back-references to a dated period stay valid."""
     kept = ""
     for piece in _PIECE.findall(split_working(raw)[0] or ""):
         if piece.startswith("[") and not _WINDOW_TAG.match(piece) or not piece.strip():
             kept += piece
-        elif not chart_check.find_wrong(chart, _visible(kept + piece)):
+        elif not chart_check.find_wrong(chart, _visible(kept + piece), earlier=earlier):
             kept += piece
     kept = re.sub(r"[ \t]{2,}", " ", kept)
     # a bubble break with nothing around it is no answer (review 30 Nov: the person saw a bubble reading "---")
