@@ -3,10 +3,12 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from app.config_dynamic import get_setting, save_setting
+from app.config_dynamic import get_setting
 from app.db.supabase import get_supabase
 from app.dependencies.auth import get_current_user
-from app.dependencies.tenant import get_tenant_id
+from app.dependencies.tenant import get_tenant_id, require_owner
+from app.services.business_profile import HARD_WORD_LIMIT, word_count
+from app.services.knowledge_versions import save_description
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -155,12 +157,26 @@ def _check_not_customised(db, tenant_id: str, force: bool) -> None:
         )
 
 
-def _apply_description(db, tenant_id: str, business_description: str) -> None:
-    save_setting("business_description", business_description, tenant_id=tenant_id)
+def _apply_description(db, tenant_id: str, business_description: str, user_id: str | None) -> None:
+    """Onboarding writes the Profile, so it keeps the Profile's rules (three-drawers final
+    review, 2026-12-07): the 1,000-word cap and a version row, so the change can be undone.
+    Owner-only is enforced by the routes' require_owner dependency."""
+    words = word_count(business_description)
+    if words > HARD_WORD_LIMIT:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Your Profile is {words} words; the most is {HARD_WORD_LIMIT:,}. Shorten it, then save.",
+        )
+    save_description(db, tenant_id, business_description, "edit", user_id)
 
 
 @router.post("/apply-starter")
-def apply_starter(payload: ApplyStarterPayload, user: dict = Depends(get_current_user), tenant_id: str = Depends(get_tenant_id)):
+def apply_starter(
+    payload: ApplyStarterPayload,
+    user: dict = Depends(get_current_user),
+    tenant_id: str = Depends(get_tenant_id),
+    ctx: dict = Depends(require_owner),
+):
     db = get_supabase()
 
     starter = (
@@ -175,7 +191,7 @@ def apply_starter(payload: ApplyStarterPayload, user: dict = Depends(get_current
         raise HTTPException(status_code=404, detail="Unknown starter")
 
     _check_not_customised(db, tenant_id, payload.force)
-    _apply_description(db, tenant_id, starter.data["business_description"])
+    _apply_description(db, tenant_id, starter.data["business_description"], ctx.get("user_id"))
 
     return {"applied": starter.data["key"]}
 
@@ -270,7 +286,11 @@ class ApplyDraftPayload(BaseModel):
 
 
 @router.post("/interview/apply")
-def interview_apply(payload: ApplyDraftPayload, tenant_id: str = Depends(get_tenant_id)):
+def interview_apply(
+    payload: ApplyDraftPayload,
+    tenant_id: str = Depends(get_tenant_id),
+    ctx: dict = Depends(require_owner),
+):
     """Applies a draft the client has already seen and (possibly edited) --
     the interview never writes anything before this explicit step."""
     business_description = payload.business_description.strip()
@@ -279,6 +299,6 @@ def interview_apply(payload: ApplyDraftPayload, tenant_id: str = Depends(get_ten
 
     db = get_supabase()
     _check_not_customised(db, tenant_id, payload.force)
-    _apply_description(db, tenant_id, business_description)
+    _apply_description(db, tenant_id, business_description, ctx.get("user_id"))
 
     return {"applied": True}

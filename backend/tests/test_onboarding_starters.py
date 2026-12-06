@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fastapi.testclient import TestClient
 from app.main import app
 from app.dependencies.auth import get_current_user
-from app.dependencies.tenant import get_tenant_id
+from app.dependencies.tenant import get_tenant_and_role, get_tenant_id
 
 STARTER_ROW = {
     "key": "coaching",
@@ -49,12 +49,13 @@ class ApplyStarterRouteTests(unittest.TestCase):
         self.client = TestClient(app)
         app.dependency_overrides[get_current_user] = lambda: {"user_id": "user-1"}
         app.dependency_overrides[get_tenant_id] = lambda: "tenant-1"
+        app.dependency_overrides[get_tenant_and_role] = lambda: {"tenant_id": "tenant-1", "user_id": "user-1", "role": "owner"}
 
     def tearDown(self):
         app.dependency_overrides.clear()
 
     @patch("app.routes.onboarding.get_setting", return_value=None)
-    @patch("app.routes.onboarding.save_setting")
+    @patch("app.routes.onboarding.save_description")
     @patch("app.routes.onboarding.get_supabase")
     def test_applies_cleanly_to_a_fresh_tenant(self, mock_get_db, mock_save, mock_get_setting):
         mock_get_db.return_value = _table_mock()
@@ -63,10 +64,10 @@ class ApplyStarterRouteTests(unittest.TestCase):
 
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json(), {"applied": "coaching"})
-        mock_save.assert_called_once_with("business_description", "Starter business description.", tenant_id="tenant-1")
+        self.assertEqual(mock_save.call_args.args[1:4], ("tenant-1", "Starter business description.", "edit"))
 
     @patch("app.routes.onboarding.get_setting", return_value=None)
-    @patch("app.routes.onboarding.save_setting")
+    @patch("app.routes.onboarding.save_description")
     @patch("app.routes.onboarding.get_supabase")
     def test_never_writes_a_per_tenant_master_prompt(self, mock_get_db, mock_save, mock_get_setting):
         """The master prompt is platform-wide -- a starter must not create a tenant copy."""
@@ -80,7 +81,7 @@ class ApplyStarterRouteTests(unittest.TestCase):
         self.assertNotIn("ai_prompts", touched)
 
     @patch("app.routes.onboarding.get_setting", return_value="This tenant's own description.")
-    @patch("app.routes.onboarding.save_setting")
+    @patch("app.routes.onboarding.save_description")
     @patch("app.routes.onboarding.get_supabase")
     def test_refuses_to_clobber_a_customised_description_without_force(self, mock_get_db, mock_save, mock_get_setting):
         mock_get_db.return_value = _table_mock()
@@ -92,7 +93,7 @@ class ApplyStarterRouteTests(unittest.TestCase):
         mock_save.assert_not_called()
 
     @patch("app.routes.onboarding.get_setting", return_value="This tenant's own description.")
-    @patch("app.routes.onboarding.save_setting")
+    @patch("app.routes.onboarding.save_description")
     @patch("app.routes.onboarding.get_supabase")
     def test_force_overwrites_a_customised_description(self, mock_get_db, mock_save, mock_get_setting):
         mock_get_db.return_value = _table_mock()
@@ -103,7 +104,7 @@ class ApplyStarterRouteTests(unittest.TestCase):
         mock_save.assert_called_once()
 
     @patch("app.routes.onboarding.get_setting", return_value="  ")
-    @patch("app.routes.onboarding.save_setting")
+    @patch("app.routes.onboarding.save_description")
     @patch("app.routes.onboarding.get_supabase")
     def test_whitespace_only_description_does_not_count_as_customised(self, mock_get_db, mock_save, mock_get_setting):
         mock_get_db.return_value = _table_mock()
