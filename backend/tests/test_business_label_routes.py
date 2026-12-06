@@ -54,7 +54,7 @@ def _offer(db, **kw):
 
 
 def _item(db, **kw):
-    return db.add("ai_teach_items", tenant_id=T, kind="answer", prompt="hours?", reply="9 to 5",
+    return db.add("ai_teach_items", tenant_id=T, kind="word", prompt="hours?", reply="9 to 5",
                   match_key="hours", source="manual", times_taught=1, **kw)
 
 
@@ -62,20 +62,20 @@ def _item(db, **kw):
 
 def test_add_item_rejects_other_tenant_line(client, db):
     for bad in (OTHER, ARCHIVED, "not-a-uuid"):
-        r = client.post("/api/v1/ai-teach/items", json={"prompt": "hours?", "reply": "9 to 5", "business_line_id": bad})
+        r = client.post("/api/v1/ai-teach/items", json={"kind": "word", "prompt": "hours?", "reply": "9 to 5", "business_line_id": bad})
         assert r.status_code == 400 and r.json()["detail"] == WRONG
     assert db.rows("ai_teach_items") == []
 
 
 def test_add_item_accepts_own_line_and_shared(client, db):
-    r = client.post("/api/v1/ai-teach/items", json={"prompt": "hours?", "reply": "9 to 5", "business_line_id": MINE})
+    r = client.post("/api/v1/ai-teach/items", json={"kind": "word", "prompt": "hours?", "reply": "9 to 5", "business_line_id": MINE})
     assert r.status_code == 200 and db.rows("ai_teach_items")[0]["business_line_id"] == MINE
-    r = client.post("/api/v1/ai-teach/items", json={"prompt": "price?", "reply": "100", "business_line_id": None})
+    r = client.post("/api/v1/ai-teach/items", json={"kind": "word", "prompt": "price?", "reply": "100", "business_line_id": None})
     assert r.status_code == 200 and db.rows("ai_teach_items")[1]["business_line_id"] is None
 
 
 def test_add_item_without_label_never_writes_the_column(client, db):
-    r = client.post("/api/v1/ai-teach/items", json={"prompt": "hours?", "reply": "9 to 5"})
+    r = client.post("/api/v1/ai-teach/items", json={"kind": "word", "prompt": "hours?", "reply": "9 to 5"})
     assert r.status_code == 200 and "business_line_id" not in db.rows("ai_teach_items")[0]
 
 
@@ -200,7 +200,7 @@ def test_packages_accept_own_line_on_top_level_only(client, db, monkeypatch):
 
 def test_same_question_for_another_business_is_409_and_changes_nothing(client, db):
     _item(db, business_line_id=MINE)
-    r = client.post("/api/v1/ai-teach/items", json={"prompt": "Hours?", "reply": "24x7", "business_line_id": None})
+    r = client.post("/api/v1/ai-teach/items", json={"kind": "word", "prompt": "Hours?", "reply": "24x7", "business_line_id": None})
     assert r.status_code == 409
     assert r.json()["detail"] == ("This question is already taught for Astro. "
                                   "Edit that answer or change its business.")
@@ -210,7 +210,7 @@ def test_same_question_for_another_business_is_409_and_changes_nothing(client, d
 
 def test_same_question_taught_for_shared_names_shared(client, db):
     _item(db, business_line_id=None)
-    r = client.post("/api/v1/ai-teach/items", json={"prompt": "hours?", "reply": "24x7", "business_line_id": MINE})
+    r = client.post("/api/v1/ai-teach/items", json={"kind": "word", "prompt": "hours?", "reply": "24x7", "business_line_id": MINE})
     assert r.status_code == 409
     assert r.json()["detail"] == ("This question is already taught for Shared. "
                                   "Edit that answer or change its business.")
@@ -219,7 +219,7 @@ def test_same_question_taught_for_shared_names_shared(client, db):
 
 def test_same_question_same_business_still_updates(client, db):
     _item(db, business_line_id=MINE)
-    r = client.post("/api/v1/ai-teach/items", json={"prompt": "hours?", "reply": "24x7", "business_line_id": MINE})
+    r = client.post("/api/v1/ai-teach/items", json={"kind": "word", "prompt": "hours?", "reply": "24x7", "business_line_id": MINE})
     assert r.status_code == 200
     row = db.rows("ai_teach_items")[0]
     assert row["reply"] == "24x7" and row["times_taught"] == 2
@@ -227,7 +227,7 @@ def test_same_question_same_business_still_updates(client, db):
 
 def test_same_question_without_a_label_keeps_todays_behaviour(client, db):
     _item(db, business_line_id=MINE)
-    r = client.post("/api/v1/ai-teach/items", json={"prompt": "hours?", "reply": "24x7"})
+    r = client.post("/api/v1/ai-teach/items", json={"kind": "word", "prompt": "hours?", "reply": "24x7"})
     assert r.status_code == 200
     row = db.rows("ai_teach_items")[0]
     assert row["reply"] == "24x7" and row["business_line_id"] == MINE
@@ -251,7 +251,7 @@ def test_edit_item_cannot_newly_pick_an_archived_label(client, db):
 
 def test_add_item_same_question_keeps_its_archived_label(client, db):
     _item(db, business_line_id=ARCHIVED)
-    r = client.post("/api/v1/ai-teach/items", json={"prompt": "hours?", "reply": "8 to 4", "business_line_id": ARCHIVED})
+    r = client.post("/api/v1/ai-teach/items", json={"kind": "word", "prompt": "hours?", "reply": "8 to 4", "business_line_id": ARCHIVED})
     assert r.status_code == 200
     assert db.rows("ai_teach_items")[0]["business_line_id"] == ARCHIVED
     assert db.rows("ai_teach_items")[0]["reply"] == "8 to 4"
@@ -335,7 +335,8 @@ def test_document_list_falls_back_when_the_column_is_missing(db, monkeypatch):
     db.table = spy
     r = TestClient(app).get("/api/v1/knowledge/documents")
     assert r.status_code == 200 and len(r.json()["data"]) == 1
-    assert "business_line_id" in asked[0] and "business_line_id" not in asked[1]
+    # newest columns first, then without migration 372's, then without 369's
+    assert "business_line_id" in asked[0] and "business_line_id" not in asked[-1]
 
 
 def test_document_list_includes_the_label_when_the_column_exists(db, monkeypatch):

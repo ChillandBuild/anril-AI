@@ -24,7 +24,6 @@ const REASON_LABEL: Record<KnowledgeVersionReason, string> = {
   edit: "Edited by hand",
   upload: "From an uploaded file",
   delete_document: "A file was deleted",
-  resort: "From re-sorting a file",
   restore: "Restored an older version",
 };
 
@@ -133,7 +132,7 @@ export default function KnowledgeHistoryModal({ kind, documentId, title, canRest
                     )}
                   >
                     <span className="flex items-center gap-1.5 font-label text-xs font-semibold text-on-surface">
-                      {REASON_LABEL[v.reason] ?? v.reason}
+                      {REASON_LABEL[v.reason] ?? "An earlier change"}
                       {i === 0 && (
                         <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold uppercase text-emerald-700">
                           Now

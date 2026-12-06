@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/client";
+import type { ProfileResponse } from "@/app/dashboard/knowledge/profileSections";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "https://aira-ai-5tfr.onrender.com";
 const MAX_LEADS_LIST_LIMIT = 200;
@@ -1210,6 +1211,41 @@ export interface ReengagementLog {
   leads?: { name: string | null; phone: string; segment: string | null } | null;
 }
 
+export interface SituationCard {
+  id: string;
+  when: string;
+  do: string;
+  source: string | null;
+  business_line_id: string | null;
+  /** "Shared" or the business name. */
+  line_name: string;
+  updated_at: string | null;
+  has_embedding: boolean;
+}
+
+export interface SituationList {
+  cards: SituationCard[];
+  total_chars: number;
+  /** True while every card still goes into every reply (total under 2,500 characters). */
+  all_in: boolean;
+}
+
+export interface SituationProblem {
+  block: number | null;
+  text: string;
+  error: string;
+}
+
+export interface SituationVersion {
+  id: string;
+  item_id: string | null;
+  when: string;
+  do: string;
+  reason: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
 export interface KnowledgeReadinessItem {
   key: "about" | "how_to_buy" | "prices" | "handover" | "who" | "never" | "questions" | "voice";
   label: string;
@@ -1228,79 +1264,6 @@ export interface KnowledgeDocContent {
   full_text: string;
   /** False for documents uploaded before the original file was kept — text only. */
   downloadable: boolean;
-  /** False for legacy files that were never sorted (Aira still reads all of them). */
-  sorted: boolean;
-  sort_state: "sorting" | "review" | "failed" | null;
-}
-
-// ─── Knowledge Auto-Sort ─────────────────────────────────────────────────────
-
-export interface KnowledgeHunk {
-  id: string;
-  kind: "add" | "change" | "remove";
-  /** Index into splitLines(base_description) where old_lines begin. */
-  start: number;
-  old_lines: string[];
-  new_lines: string[];
-  /** The hunk edits a line the client wrote — unticked by default. */
-  touches_client_lines: boolean;
-}
-
-export interface KnowledgeConflict {
-  id: string;
-  topic: string;
-  heading: string;
-  option_a: string;
-  source_a: string;
-  option_b: string;
-  source_b: string;
-}
-
-export interface KnowledgeFactDisagreement {
-  id: string;
-  where: "description" | "file";
-  topic: string;
-  new_value: string;
-  existing_value: string;
-  document_name: string | null;
-  existing_line: string | null;
-  proposed_line: string | null;
-  client_line: boolean;
-}
-
-export interface KnowledgeReview {
-  review_id: string;
-  document_id: string;
-  document_name: string;
-  origin: "upload" | "resort";
-  stale: boolean;
-  base_version_id: string;
-  base_description: string;
-  proposed_description: string;
-  hunks: KnowledgeHunk[];
-  conflicts: KnowledgeConflict[];
-  fact_disagreements: KnowledgeFactDisagreement[];
-  facts: string;
-  unverified: string[];
-  left_out: { text: string; note: string }[];
-  left_out_rules: string[];
-  truncated: boolean;
-  replaces_document: { id: string; name: string } | null;
-  word_count: number;
-  soft_word_limit: number;
-  /** A sentence the upload contained telling customers how to reach a person
-   *  (e.g. "Call Priya at 98765 43210"). "" when none was found. Never saved
-   *  automatically -- the client chooses to use it as their handover line. */
-  suggested_handover: string;
-}
-
-export type KnowledgeConflictChoice = "a" | "b" | "none";
-
-export interface KnowledgeApplyChoices {
-  base_version_id: string;
-  accepted_hunk_ids: string[];
-  conflict_choices: Record<string, KnowledgeConflictChoice>;
-  accepted_update_ids: string[];
 }
 
 export type KnowledgeVersionReason =
@@ -1308,7 +1271,6 @@ export type KnowledgeVersionReason =
   | "edit"
   | "upload"
   | "delete_document"
-  | "resort"
   | "restore";
 
 export interface KnowledgeVersion {
@@ -1319,16 +1281,6 @@ export interface KnowledgeVersion {
   reason: KnowledgeVersionReason;
   created_by: string | null;
   created_at: string;
-}
-
-export interface KnowledgeDeletePreview {
-  base_version_id: string;
-  document_name: string;
-  chunk_count: number;
-  has_facts: boolean;
-  remove_lines: string[];
-  edited_lines: { original: string; current: string }[];
-  description_will_change: boolean;
 }
 
 export interface SystemStatus {
@@ -3605,14 +3557,18 @@ export const api = {
         chunk_count?: number;
         error_message?: string | null;
         campaign_tag_id?: string | null;
-        sorted_at?: string | null;
-        sort_state?: "sorting" | "review" | "failed" | null;
-        has_pending_review?: boolean;
         /** Businesses on one number: null / missing = Shared. Absent until migration 369 is live. */
         business_line_id?: string | null;
         /** False when Aira can't run a vector search over this file. */
         searchable?: boolean;
         search_issue?: null | "no_jina_key" | "not_indexed";
+        /** The file reads like rules (checked after upload, no AI). null until the check has run. */
+        looks_like_instructions?: boolean | null;
+        instruction_lines?: number | null;
+        /** True when only the first 50,000 characters were read. */
+        text_truncated?: boolean | null;
+        /** A plain-words note about this file, e.g. "Upload this file again to use it." */
+        notice?: string | null;
       }> }>(`/api/v1/knowledge/documents`);
       return res.data || [];
     },
@@ -3645,33 +3601,11 @@ export const api = {
         method: "PATCH",
         body: JSON.stringify({ business_line_id: businessLineId }),
       }),
-    /** With a body, lines the client edited are only removed when listed in remove_edited,
-     *  and a Description that changed since the preview is refused (409). */
-    deleteDocument: (id: string, body?: { base_version_id: string; remove_edited: string[] }) =>
-      apiFetch<{ success: boolean; description_changed: boolean }>(`/api/v1/knowledge/documents/${id}`, {
-        method: "DELETE",
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      }),
-    deletePreview: (id: string) =>
-      apiFetch<KnowledgeDeletePreview>(`/api/v1/knowledge/documents/${id}/delete-preview`),
+    deleteDocument: (id: string) =>
+      apiFetch<{ success: boolean }>(`/api/v1/knowledge/documents/${id}`, { method: "DELETE" }),
     /** Which of the 8 Business Kit headings Aira already has (no AI call). */
     readiness: () =>
       apiFetch<{ data: KnowledgeReadinessItem[] }>(`/api/v1/knowledge/readiness`),
-    getReview: (id: string) =>
-      apiFetch<KnowledgeReview>(`/api/v1/knowledge/documents/${id}/review`),
-    applyReview: (id: string, choices: KnowledgeApplyChoices) =>
-      apiFetch<{ success: boolean; description_changed: boolean; rubric_queued: boolean }>(
-        `/api/v1/knowledge/documents/${id}/review/apply`,
-        { method: "POST", body: JSON.stringify(choices) },
-      ),
-    discardReview: (id: string) =>
-      apiFetch<{ success: boolean }>(`/api/v1/knowledge/documents/${id}/review/discard`, {
-        method: "POST",
-      }),
-    resort: (id: string) =>
-      apiFetch<{ success: boolean }>(`/api/v1/knowledge/documents/${id}/resort`, {
-        method: "POST",
-      }),
     updateFacts: (id: string, text: string) =>
       apiFetch<{ success: boolean; full_text: string }>(`/api/v1/knowledge/documents/${id}/facts`, {
         method: "PUT",
@@ -3922,6 +3856,8 @@ export const api = {
       const res = await apiFetch<{ description: string }>(`/api/v1/ai-tune/description`);
       return res.description || "";
     },
+    // Headings, section targets, missing-heading labels and the blank starter text.
+    profile: () => apiFetch<ProfileResponse>(`/api/v1/ai-tune/profile`),
     updateDescription: (description: string) =>
       apiFetch<{ description: string }>(`/api/v1/ai-tune/description`, {
         method: "PUT",
@@ -4730,6 +4666,30 @@ export const api = {
       }),
   },
   /** Anril Setup > Teach & offers (backend routes/ai_teach.py). */
+  situations: {
+    list: () => apiFetch<SituationList>(`/api/v1/situations/`),
+    create: (body: { when: string; do: string; business_line_id?: string | null }) =>
+      apiFetch<SituationCard>(`/api/v1/situations/`, { method: "POST", body: JSON.stringify(body) }),
+    /** Reads pasted WHEN:/DO: blocks and says what would be saved. Saves nothing. */
+    parse: (text: string) =>
+      apiFetch<{ cards: { when: string; do: string }[]; problems: SituationProblem[] }>(`/api/v1/situations/parse`, {
+        method: "POST",
+        body: JSON.stringify({ text }),
+      }),
+    bulk: (text: string, businessLineId?: string | null) =>
+      apiFetch<{ saved: number; problems: SituationProblem[] }>(`/api/v1/situations/bulk`, {
+        method: "POST",
+        body: JSON.stringify({ text, business_line_id: businessLineId ?? null }),
+      }),
+    /** Send only the fields that change; business_line_id (null = Shared) moves the card. */
+    update: (id: string, body: { when?: string; do?: string; business_line_id?: string | null }) =>
+      apiFetch<SituationCard>(`/api/v1/situations/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+    remove: (id: string) => apiFetch<{ deleted: boolean }>(`/api/v1/situations/${id}`, { method: "DELETE" }),
+    versions: (itemId: string) =>
+      apiFetch<SituationVersion[]>(`/api/v1/situations/versions?item_id=${encodeURIComponent(itemId)}`),
+    restore: (versionId: string) =>
+      apiFetch<SituationCard>(`/api/v1/situations/versions/${versionId}/restore`, { method: "POST" }),
+  },
   aiTeach: {
     items: (kind?: TeachKind) =>
       apiFetch<TeachItem[]>(`/api/v1/ai-teach/items${kind ? `?kind=${kind}` : ""}`),

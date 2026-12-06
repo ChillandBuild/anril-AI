@@ -11,7 +11,7 @@ import {
   LayoutGrid, List,
   FileSpreadsheet, FileCode, Image as ImageIcon,
   Tag, Shield, ArrowRight, Lightbulb,
-  ClipboardCheck, History, RefreshCw, Pencil,
+  History, RefreshCw, Pencil,
   AlertTriangle
 } from "lucide-react";
 import { api, API_URL, getAuthHeaders, KnowledgeDocContent } from "@/lib/api";
@@ -23,18 +23,18 @@ import { usePolling } from "@/hooks/usePolling";
 import { useAuthRole } from "../contexts/AuthRoleContext";
 import { useRouter, useSearchParams } from "next/navigation";
 import { SwitchPill } from "@/components/ui/controls";
-import { ConflictsLink } from "@/components/brain/ConflictsLink";
 import { announceApprovalsChanged } from "@/components/brain/approvalsEvent";
-import KnowledgeReviewModal from "./KnowledgeReviewModal";
 import KnowledgeHistoryModal from "./KnowledgeHistoryModal";
-import DeleteDocumentModal from "./DeleteDocumentModal";
-import ProfileSectionsEditor from "./ProfileSectionsEditor";
+import DeleteDocumentConfirm from "./DeleteDocumentConfirm";
+import { DocNotes, InstructionsBadge, InstructionsWarnings } from "./DocFlags";
+import ProfileEditor from "./ProfileEditor";
 import { OpenHoursLine } from "./OpenHoursLine";
 import { AutoGrowTextarea } from "./useAutoGrow";
 import KitStarter from "./KitStarter";
 import { Select } from "@/components/ui/Select";
 import ReadinessLine from "./ReadinessLine";
-import KnowledgeGapAnswerForm from "./KnowledgeGapAnswerForm";
+import SituationsTab from "./SituationsTab";
+import ThingsThatDisagree from "./ThingsThatDisagree";
 import AddWebsiteCard from "./AddWebsiteCard";
 import DocBusiness from "./DocBusiness";
 import AboutEachBusiness from "./AboutEachBusiness";
@@ -54,12 +54,13 @@ interface KnowledgeDoc {
   campaign_tag_id?: string | null;
   /** Businesses on one number: null / missing = Shared (every business). */
   business_line_id?: string | null;
-  /** null = uploaded before auto-sort; Anril still reads the whole file. */
-  sorted_at?: string | null;
-  sort_state?: "sorting" | "review" | "failed" | null;
-  /** The sort failed the same way twice: "Sort again" is paused and Anril's team has been alerted. */
-  sort_blocked?: boolean;
-  has_pending_review?: boolean;
+  /** The file reads like rules (checked after upload, no AI). null until the check has run. */
+  looks_like_instructions?: boolean | null;
+  instruction_lines?: number | null;
+  /** True when only the first 50,000 characters were read. */
+  text_truncated?: boolean | null;
+  /** A plain-words note about this file (e.g. "Upload this file again to use it."). */
+  notice?: string | null;
   /** False when Anril can't run a vector search over this file -- it falls back
    *  to reading the whole file on every reply instead. */
   searchable?: boolean;
@@ -72,31 +73,28 @@ interface CampaignTag {
   color?: string;
 }
 
-// ─── Document status (Knowledge Auto-Sort) ────────────────────────────────────
-// A file is "live" once its sort was applied; "not sorted" files predate auto-sort
-// and keep working, but Anril reads all of their text, rules included.
+// ─── Document status ──────────────────────────────────────────────────────────
+// "processing" while the file is being read, "live" once Anril uses it, "failed" when
+// the text could not be read, "reupload" for a file held over from the old review flow.
 
-type DocStatus = "sorting" | "review" | "live" | "unsorted" | "sort_failed" | "failed";
+type DocStatus = "processing" | "live" | "failed" | "reupload";
 
 function docStatus(doc: KnowledgeDoc): DocStatus {
-  if (doc.status === "processing" || doc.sort_state === "sorting") return "sorting";
-  if (doc.status === "review_pending" || doc.has_pending_review) return "review";
+  if (doc.status === "processing") return "processing";
   if (doc.status === "failed") return "failed";
-  if (doc.sort_state === "failed") return "sort_failed";
-  return doc.sorted_at ? "live" : "unsorted";
+  if (doc.status === "review_pending") return "reupload";
+  return "live";
 }
 
 const DOC_STATUS_STYLE: Record<DocStatus, { label: string; className: string; title?: string }> = {
-  sorting: { label: "Sorting", className: "bg-amber-50 text-amber-700 border-amber-200" },
-  review: { label: "Review ready", className: "bg-primary-50 text-primary-700 border-primary-200" },
+  processing: { label: "Reading", className: "bg-amber-50 text-amber-700 border-amber-200" },
   live: { label: "Live", className: "bg-emerald-50 text-emerald-700 border-emerald-200" },
-  unsorted: {
-    label: "Not sorted",
-    className: "bg-slate-50 text-slate-600 border-slate-200",
-    title: "Uploaded before auto-sort. Anril reads the whole file, rules included. Sort it to split out the rules.",
-  },
-  sort_failed: { label: "Sort failed", className: "bg-red-50 text-red-700 border-red-200" },
   failed: { label: "Failed", className: "bg-red-50 text-red-700 border-red-200" },
+  reupload: {
+    label: "Upload again",
+    className: "bg-slate-50 text-slate-600 border-slate-200",
+    title: "We changed how uploads work. Upload this file again to use it.",
+  },
 };
 
 // A "live" (indexed) file that Anril still can't vector-search -- either this
@@ -106,7 +104,7 @@ const DOC_STATUS_STYLE: Record<DocStatus, { label: string; className: string; ti
 const NOT_SEARCHABLE_TITLE: Record<"no_jina_key" | "not_indexed", string> = {
   no_jina_key:
     "Anril can't search this file because no Jina key is set for this account. Ask your Anril operator to add one. Until then, Anril reads the whole file on every reply, which stops working well once your files get long.",
-  not_indexed: "This file hasn't been prepared for search yet. Try Re-sort.",
+  not_indexed: "This file hasn't been prepared for search yet. Upload it again.",
 };
 
 function DocStatusBadge({ doc, className }: { doc: KnowledgeDoc; className?: string }) {
@@ -130,11 +128,9 @@ function DocStatusBadge({ doc, className }: { doc: KnowledgeDoc; className?: str
     >
       {notSearchable ? (
         <AlertTriangle size={11} />
-      ) : status === "sorting" ? (
+      ) : status === "processing" ? (
         <Loader2 size={11} className="animate-spin" />
-      ) : status === "review" ? (
-        <ClipboardCheck size={11} />
-      ) : status === "failed" || status === "sort_failed" ? (
+      ) : status === "failed" ? (
         <XCircle size={11} />
       ) : (
         <span
@@ -291,7 +287,7 @@ function formatBytes(bytes: number): string {
 
 
 // Values of the status filter that ?status= may preset.
-const PRESETTABLE_STATUSES = ["all", "live", "unsorted", "review", "sorting", "failed"];
+const PRESETTABLE_STATUSES = ["all", "live", "processing", "failed"];
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
@@ -323,22 +319,17 @@ export default function KnowledgePage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const rawTab = searchParams.get("tab");
-  // Documents (RAG) is the default (2026-09-20): uploading is the job clients come
-  // here for, and since the description gate was removed nothing has to happen
-  // first. The Description is one click on, at `?tab=description`; `?tab=ai-tune`
-  // is an old link that still lands there, and `?tab=documents` still works.
-  // Flipping this back means changing four places: here, the pill array order in
-  // AppHeader, its `isActive` derivation, and `getPageMeta()`'s tabLabel default.
-  const tab = (rawTab === "description" || rawTab === "ai-tune"
-    ? "description"
-    : "documents") as "documents" | "description";
+  // Three tabs (2026-12): Profile, Situations, Knowledge (keys "description", "situations",
+  // "documents"). Profile is the default; `?tab=ai-tune` is an old link that still lands there.
+  // The tab pills live in components/nav/headerTabs.ts: the first entry there is the default.
+  const tab = (rawTab === "documents" || rawTab === "situations" ? rawTab : "description") as
+    | "documents"
+    | "situations"
+    | "description";
 
-  // The hub links here with ?status=review to land on the files waiting for review.
+  // The hub links here with ?status=failed to land on the files that could not be read.
   const presetStatus = searchParams.get("status");
   const gapQuestion = searchParams.get("question")?.trim().slice(0, 2000) ?? "";
-  const requestedReviewId = searchParams.get("review");
-  const openedReviewLink = useRef<string | null>(null);
-  const uploadedDocumentId = searchParams.get("uploaded");
   useEffect(() => {
     if (presetStatus && PRESETTABLE_STATUSES.includes(presetStatus)) setStatusFilter(presetStatus);
   }, [presetStatus]);
@@ -355,6 +346,7 @@ export default function KnowledgePage() {
 
   // Product Description & AI Tuning (savedDescription is used in Documents tab status row)
   const [savedDescription, setSavedDescription] = useState<string>("");
+  const [profileKey, setProfileKey] = useState(0);
 
 
   const [scoringRubric, setScoringRubric] = useState<string>("");
@@ -376,11 +368,12 @@ export default function KnowledgePage() {
   const [viewerSearch, setViewerSearch] = useState("");
   const [copiedText, setCopiedText] = useState(false);
 
-  // Delete (with a preview of what leaves the Description)
+  // Delete (a plain confirm)
   const [deletingDoc, setDeletingDoc] = useState<KnowledgeDoc | null>(null);
-
-  // Knowledge Auto-Sort
-  const [reviewingDocId, setReviewingDocId] = useState<string | null>(null);
+  // Files whose "reads like instructions" warning the client chose to keep as knowledge (this page visit only).
+  const [keptAsKnowledge, setKeptAsKnowledge] = useState<Set<string>>(new Set());
+  // Files uploaded during this visit: only these get the warning banner (the badge on the card stays for every flagged file).
+  const [uploadedThisVisit, setUploadedThisVisit] = useState<Set<string>>(new Set());
   const [historyTarget, setHistoryTarget] = useState<{
     kind: "description" | "facts";
     documentId?: string;
@@ -435,19 +428,10 @@ export default function KnowledgePage() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const hasProcessing = useMemo(
-    () => documents.some((d) => docStatus(d) === "sorting"),
+    () => documents.some((d) => docStatus(d) === "processing"),
     [documents]
   );
   usePolling(loadDocuments, 5000, hasProcessing);
-
-  useEffect(() => {
-    if (!requestedReviewId || openedReviewLink.current === requestedReviewId) return;
-    const requested = documents.find((document) => document.id === requestedReviewId);
-    if (requested && docStatus(requested) === "review") {
-      openedReviewLink.current = requestedReviewId;
-      setReviewingDocId(requested.id);
-    }
-  }, [documents, requestedReviewId]);
 
   // Map campaign tags for fast lookup
   const tagMap = useMemo(() => {
@@ -464,12 +448,11 @@ export default function KnowledgePage() {
     // docs as searchable so older accounts don't suddenly show a false warning.
     const indexed = indexedDocs.filter((d) => d.searchable !== false).length;
     const notSearchable = indexedDocs.filter((d) => d.searchable === false).length;
-    const processing = documents.filter((d) => docStatus(d) === "sorting").length;
-    const review = documents.filter((d) => docStatus(d) === "review").length;
-    const failed = documents.filter((d) => ["failed", "sort_failed"].includes(docStatus(d))).length;
+    const processing = documents.filter((d) => docStatus(d) === "processing").length;
+    const failed = documents.filter((d) => docStatus(d) === "failed").length;
     const totalBytes = documents.reduce((sum, d) => sum + (d.size_bytes || 0), 0);
     const scopedCount = documents.filter((d) => Boolean(d.campaign_tag_id)).length;
-    return { total, indexed, notSearchable, processing, review, failed, totalBytes, scopedCount };
+    return { total, indexed, notSearchable, processing, failed, totalBytes, scopedCount };
   }, [documents]);
 
   // Filtered documents
@@ -483,12 +466,8 @@ export default function KnowledgePage() {
         if (!matchesName && !tag?.includes(q)) return false;
       }
 
-      // Status filter ("failed" covers both a failed upload and a failed sort)
-      if (statusFilter !== "all") {
-        const status = docStatus(doc);
-        const matches = statusFilter === "failed" ? status === "failed" || status === "sort_failed" : status === statusFilter;
-        if (!matches) return false;
-      }
+      // Status filter
+      if (statusFilter !== "all" && docStatus(doc) !== statusFilter) return false;
 
       // Campaign filter
       if (campaignFilter === "global" && doc.campaign_tag_id) {
@@ -639,8 +618,12 @@ export default function KnowledgePage() {
     setUploading(true);
     setUploadError(null);
     try {
-      await api.knowledge.uploadDocument(file, selectedCampaignTag || null, target, biz.shown ? uploadBusinessId : null);
-      toast.success(`"${file.name}" uploaded. Anril is sorting it — you'll review the result before anything changes.`);
+      const created = await api.knowledge.uploadDocument(file, selectedCampaignTag || null, target, biz.shown ? uploadBusinessId : null);
+      if (created && typeof created.id === "string") {
+        const newId: string = created.id;
+        setUploadedThisVisit((prev) => new Set(prev).add(newId));
+      }
+      toast.success(`"${file.name}" uploaded. Anril is reading it now.`);
       setReplaceTarget("");
       await loadDocuments();
     } catch (e) {
@@ -705,18 +688,8 @@ export default function KnowledgePage() {
   // reload it, and the rubric a moment later in case it was regenerated.
   function refreshAfterDescriptionChange() {
     loadDescription();
+    setProfileKey((k) => k + 1); // remount the Profile box so it shows the new text
     setTimeout(loadAiTuneSettings, 4000);
-  }
-
-  async function resortDocument(docId: string) {
-    try {
-      await api.knowledge.resort(docId);
-      toast.success("Sorting this file. It'll be ready to review in a minute.");
-      announceApprovalsChanged();
-      await loadDocuments();
-    } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : "Could not start sorting this file.");
-    }
   }
 
   // ─── Viewer & Downloader ───────────────────────────────────────────────────
@@ -745,45 +718,6 @@ export default function KnowledgePage() {
     } finally {
       setDownloading(false);
     }
-  }
-
-  function renderSortAction(doc: KnowledgeDoc) {
-    if (!canManageKnowledge) return null;
-    const status = docStatus(doc);
-    if (status === "review") {
-      return (
-        <button
-          onClick={() => setReviewingDocId(doc.id)}
-          className="flex min-h-9 items-center gap-1 px-2.5 py-1 mr-1 rounded-lg bg-primary text-white font-label text-xs font-bold hover:bg-primary/90 transition-colors shadow-sm"
-        >
-          <ClipboardCheck size={12} /> Review
-        </button>
-      );
-    }
-    if (status === "unsorted" || status === "sort_failed" || status === "failed") {
-      if (doc.sort_blocked) {
-        // Trying again cannot help, and the red line under the file already says why.
-        return (
-          <span
-            title="Anril's team is looking at this file"
-            className="inline-flex items-center px-2 py-1 mr-1 rounded-lg bg-surface-low text-on-surface-muted text-[11px] font-medium border border-surface-mid whitespace-nowrap"
-          >
-            Team notified
-          </span>
-        );
-      }
-      const label = status === "unsorted" ? "Sort this file" : "Sort again";
-      return (
-        <button
-          onClick={() => resortDocument(doc.id)}
-          title={label}
-          className="flex items-center gap-1 px-2 py-1 mr-1 rounded-lg border border-surface-mid bg-white text-on-surface font-label text-[11px] font-semibold hover:bg-surface-low transition-colors"
-        >
-          <RefreshCw size={12} /> {label}
-        </button>
-      );
-    }
-    return null;
   }
 
   // Stacked card row for the Documents table on phone widths (below md), where a
@@ -821,16 +755,18 @@ export default function KnowledgePage() {
             <p className="font-mono text-[11px] text-on-surface-muted mt-0.5">
               {formatBytes(doc.size_bytes)} · {formatDate(doc.created_at)}
             </p>
-            {(doc.status === "failed" || doc.sort_state === "failed") && (
+            {doc.status === "failed" && (
               <p className="text-[11px] text-red-600 mt-1" title={doc.error_message || undefined}>
                 {doc.error_message || "Extraction error — delete & re-upload"}
               </p>
             )}
+            <DocNotes doc={doc} className="mt-1" />
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
           <DocStatusBadge doc={doc} />
+          <InstructionsBadge doc={doc} />
           <span
             className={cn(
               "inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider border",
@@ -854,8 +790,7 @@ export default function KnowledgePage() {
         </div>
 
         <div className="flex items-center gap-1 pt-1">
-          {renderSortAction(doc)}
-          <button
+                    <button
             onClick={() => openDocument(doc.id)}
             title="What Anril looks up from this file" aria-label="What Anril looks up from this file"
             className="p-2 text-on-surface-muted hover:text-primary hover:bg-primary/5 rounded-lg transition-colors"
@@ -961,13 +896,15 @@ export default function KnowledgePage() {
     // the top of the screen with the app header showing through it. Verified in Chrome:
     // the overlay's rect was y=24 h=776 in an 800px viewport.
     <div className="max-w-7xl mx-auto">
-      <ConflictsLink className="mb-6" />
+      <ThingsThatDisagree canView={canViewKnowledge} canManage={canManageKnowledge} isOwner={isOwner} className="mb-6" />
 
-      {tab === "documents" ? (
+      {tab === "situations" ? (
+        <SituationsTab canManage={canManageKnowledge} gapQuestion={gapQuestion} />
+      ) : tab === "documents" ? (
         <div className="space-y-6">
           {/* ── Top Overview Stats ────────────────────────────────────────── */}
           <p className="md:hidden font-body text-sm font-semibold text-ink">
-            {loading ? "Loading documents…" : `${stats.total.toLocaleString()} ${stats.total === 1 ? "document" : "documents"}${stats.review > 0 ? ` · ${stats.review} to review` : ""}`}
+            {loading ? "Loading documents…" : `${stats.total.toLocaleString()} ${stats.total === 1 ? "document" : "documents"}${stats.failed > 0 ? ` · ${stats.failed} failed` : ""}`}
           </p>
           <div className="max-md:hidden grid grid-cols-2 lg:grid-cols-4 gap-4">
             <KpiCard
@@ -989,7 +926,7 @@ export default function KnowledgePage() {
                 !loading && stats.processing > 0 ? (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
                     <Loader2 size={10} className="animate-spin" />
-                    {stats.processing} sorting
+                    {stats.processing} reading
                   </span>
                 ) : undefined
               }
@@ -1028,19 +965,6 @@ export default function KnowledgePage() {
             />
           </div>
 
-          {gapQuestion && (
-            <KnowledgeGapAnswerForm
-              key={`${gapQuestion}:${uploadedDocumentId ?? ""}`}
-              question={gapQuestion}
-              uploadedDocumentId={uploadedDocumentId}
-              canManage={canManageKnowledge}
-              onUploaded={async () => {
-                announceApprovalsChanged();
-                await loadDocuments();
-              }}
-            />
-          )}
-
           {canManageKnowledge && (
             <AddWebsiteCard
               onAdded={async () => {
@@ -1049,6 +973,12 @@ export default function KnowledgePage() {
               }}
             />
           )}
+
+          <InstructionsWarnings
+            docs={documents.filter((d) => uploadedThisVisit.has(d.id))}
+            hiddenIds={keptAsKnowledge}
+            onKeep={(id) => setKeptAsKnowledge((prev) => new Set(prev).add(id))}
+          />
 
           {/* ── Modern Upload Zone Card ───────────────────────────────────── */}
           <div className="bg-surface rounded-2xl border border-surface-mid shadow-sm overflow-hidden">
@@ -1060,7 +990,7 @@ export default function KnowledgePage() {
                   Add Knowledge Document
                 </h2>
                 <p className="font-body text-xs text-on-surface-muted mt-0.5">
-                  Upload anything you have — rulebooks, price lists, FAQs. Anril sorts each file into rules for your Description and facts to look up, and you review it before anything changes.
+                  Upload anything you have — rulebooks, price lists, FAQs. Anril reads each file and looks things up from it when customers ask. Rules belong in Situations or the Profile.
                 </p>
               </div>
 
@@ -1070,7 +1000,7 @@ export default function KnowledgePage() {
                   <span className="font-label text-xs font-semibold text-on-surface-muted">
                     Replaces:
                   </span>
-                  <span title="Does this upload replace an existing file? The old file is removed only when you apply the new one.">
+                  <span title="Does this upload replace an existing file? The old file is removed once the new one is ready.">
                     <Select
                       size="sm"
                       aria-label="Replaces"
@@ -1081,7 +1011,7 @@ export default function KnowledgePage() {
                       options={[
                         { value: "", label: "Nothing — it's a new file" },
                         ...documents
-                          .filter((d) => docStatus(d) !== "review" && docStatus(d) !== "sorting")
+                          .filter((d) => docStatus(d) !== "processing")
                           .map((d) => ({ value: d.id, label: d.name })),
                       ]}
                     />
@@ -1208,7 +1138,10 @@ export default function KnowledgePage() {
                 </p>
 
                 <p className="max-sm:hidden font-body text-xs text-on-surface-muted mt-1 max-w-md">
-                  Supports PDF, DOCX, PPTX, XLSX, CSV, TXT, MD, and Images up to 25 MB.
+                  Supports PDF, DOCX, PPTX, XLSX, CSV, TXT, MD, and Images.
+                </p>
+                <p className="font-body text-xs text-on-surface-muted mt-1 max-w-md">
+                  Each file up to 25 MB. Anril reads the first 50,000 characters of each file (about 25 pages). No limit on the number of files.
                 </p>
 
                 {/* Scope pill reminder */}
@@ -1321,9 +1254,7 @@ export default function KnowledgePage() {
                   options={[
                     { value: "all", label: "All Statuses" },
                     { value: "live", label: "Live" },
-                    { value: "unsorted", label: "Not sorted" },
-                    { value: "review", label: `Review ready (${stats.review})` },
-                    { value: "sorting", label: `Sorting (${stats.processing})` },
+                    { value: "processing", label: `Reading (${stats.processing})` },
                     { value: "failed", label: `Failed (${stats.failed})` },
                   ]}
                 />
@@ -1472,7 +1403,7 @@ export default function KnowledgePage() {
                         on the same empty screen read as two different upload routes.
                         The copy points up at it instead. */}
                     <p className="font-body text-xs text-on-surface-muted mt-1 max-w-sm mx-auto">
-                      Upload rulebooks, FAQs, price lists or brochures using the box above. Anril sorts each one and shows you the result before anything changes.
+                      Upload rulebooks, FAQs, price lists or brochures using the box above. Anril reads each one and looks things up from it when customers ask.
                     </p>
                   </>
                 ) : (
@@ -1544,7 +1475,10 @@ export default function KnowledgePage() {
                           </div>
 
                           {/* Status Badge */}
-                          <DocStatusBadge doc={doc} className="shrink-0" />
+                          <div className="flex flex-col items-end gap-1 shrink-0">
+                            <DocStatusBadge doc={doc} />
+                            <InstructionsBadge doc={doc} />
+                          </div>
                         </div>
 
                         {/* Title */}
@@ -1570,11 +1504,12 @@ export default function KnowledgePage() {
                         {docBusiness(doc, "mt-2")}
 
                         {/* Error message if failed */}
-                        {(doc.status === "failed" || doc.sort_state === "failed") && (
+                        {doc.status === "failed" && (
                           <p className="text-xs text-red-600 mt-2 bg-red-50 p-2 rounded-lg border border-red-100">
                             {doc.error_message || "Extraction failed. Try re-uploading file."}
                           </p>
                         )}
+                        <DocNotes doc={doc} className="mt-2" />
                       </div>
 
                       {/* Footer: Date & Actions */}
@@ -1584,8 +1519,7 @@ export default function KnowledgePage() {
                         </span>
 
                         <div className="flex items-center gap-1">
-                          {renderSortAction(doc)}
-                          <button
+                                                    <button
                             onClick={() => openDocument(doc.id)}
                             title="What Anril looks up from this file" aria-label="What Anril looks up from this file"
                             className="p-1.5 text-on-surface-muted hover:text-primary hover:bg-primary/5 rounded-lg transition-colors"
@@ -1675,11 +1609,12 @@ export default function KnowledgePage() {
                                 <p className="font-mono text-[11px] text-on-surface-muted mt-0.5">
                                   {formatBytes(doc.size_bytes)}
                                 </p>
-                                {(doc.status === "failed" || doc.sort_state === "failed") && (
+                                {doc.status === "failed" && (
                                   <p className="text-[11px] text-red-600 truncate mt-0.5 max-w-xs" title={doc.error_message || undefined}>
                                     {doc.error_message || "Extraction error — delete & re-upload"}
                                   </p>
                                 )}
+                                <DocNotes doc={doc} className="mt-0.5 max-w-xs" />
                               </div>
                             </div>
                           </td>
@@ -1715,6 +1650,7 @@ export default function KnowledgePage() {
                           {/* Status */}
                           <td className="px-4 py-3.5 whitespace-nowrap">
                             <DocStatusBadge doc={doc} />
+                            <InstructionsBadge doc={doc} className="mt-1.5" />
                           </td>
 
                           {/* Created Date */}
@@ -1725,8 +1661,7 @@ export default function KnowledgePage() {
                           {/* Actions */}
                           <td className="px-5 py-3.5 text-right whitespace-nowrap">
                             <div className="flex items-center justify-end gap-1">
-                              {renderSortAction(doc)}
-                              <button
+                                                            <button
                                 onClick={() => openDocument(doc.id)}
                                 title="What Anril looks up from this file" aria-label="What Anril looks up from this file"
                                 className="p-2 text-on-surface-muted hover:text-primary hover:bg-primary/5 rounded-lg transition-colors"
@@ -1771,7 +1706,8 @@ export default function KnowledgePage() {
         <div className="space-y-6">
           <OpenHoursLine />
           {/* Business Profile Editor */}
-          <ProfileSectionsEditor
+          <ProfileEditor
+            key={profileKey}
             canEdit={isOwner}
             onOpenHistory={() => setHistoryTarget({ kind: "description", title: "Description" })}
             onSaved={() => {
@@ -1892,7 +1828,7 @@ export default function KnowledgePage() {
                   </h3>
                 </div>
                 <p className="mt-1 font-label text-[11px] font-bold uppercase tracking-wider text-primary">
-                  {viewingDoc.sorted ? "What Anril looks up from this file" : "Not sorted yet — Anril reads all of this file"}
+                  What Anril looks up from this file
                 </p>
                 <p className="mt-0.5 font-body text-xs text-on-surface-muted">
                   {formatBytes(viewingDoc.size_bytes)} ·{" "}
@@ -1932,26 +1868,6 @@ export default function KnowledgePage() {
 
             {/* Content Body */}
             <div className="flex-1 overflow-y-auto px-6 py-4 bg-surface-low/30">
-              {!viewingDoc.sorted && (
-                <div className="mb-3 flex flex-col sm:flex-row sm:items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
-                  <p className="flex-1 font-body text-xs leading-relaxed text-amber-900">
-                    This file was uploaded before auto-sort, so Anril treats all of it as facts, rules included.
-                    Sort it to move the rules into your Description and keep only the facts here.
-                  </p>
-                  {canManageKnowledge && viewingDoc.sort_state !== "sorting" && (
-                    <button
-                      onClick={() => {
-                        const id = viewingDoc.id;
-                        setViewingDoc(null);
-                        resortDocument(id);
-                      }}
-                      className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 text-white font-label text-xs font-semibold hover:bg-amber-700 transition-colors"
-                    >
-                      <RefreshCw size={12} /> Sort this file
-                    </button>
-                  )}
-                </div>
-              )}
               {factsEditing ? (
                 <div className="space-y-2">
                   <p className="font-body text-xs text-on-surface-muted">
@@ -1983,9 +1899,7 @@ export default function KnowledgePage() {
               ) : (
                 <div className="py-12 text-center font-body text-xs text-on-surface-muted">
                   <FileText size={24} className="mx-auto mb-2 opacity-40" />
-                  {viewingDoc.sorted
-                    ? "Nothing to look up — this file only contained rules, which went into your Description."
-                    : "No text content was extracted from this file."}
+                  No text content was extracted from this file.
                 </div>
               )}
             </div>
@@ -1993,7 +1907,7 @@ export default function KnowledgePage() {
             {/* Modal Footer */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-surface-mid px-6 py-3.5 bg-surface-low/50">
               <div className="flex flex-wrap items-center gap-2">
-              {viewingDoc.sorted && canManageKnowledge && !factsEditing && (
+              {canManageKnowledge && !factsEditing && (
                 <button
                   onClick={() => {
                     setFactsDraft(viewingDoc.full_text || "");
@@ -2022,7 +1936,7 @@ export default function KnowledgePage() {
                   </button>
                 </>
               )}
-              {viewingDoc.sorted && !factsEditing && (
+              {!factsEditing && (
                 <button
                   onClick={() =>
                     setHistoryTarget({ kind: "facts", documentId: viewingDoc.id, title: viewingDoc.name })
@@ -2076,36 +1990,13 @@ export default function KnowledgePage() {
         </div>
       )}
 
-      {/* ── Delete (previews what leaves the Description) ─────────────────── */}
+      {/* ── Delete (a plain confirm) ───────────────────────────────────────── */}
       {deletingDoc && (
-        <DeleteDocumentModal
+        <DeleteDocumentConfirm
           doc={deletingDoc}
-          isOwner={isOwner}
           onClose={() => setDeletingDoc(null)}
-          onDeleted={(descriptionChanged) => {
+          onDeleted={() => {
             setDeletingDoc(null);
-            loadDocuments();
-            announceApprovalsChanged();
-            if (descriptionChanged) refreshAfterDescriptionChange();
-          }}
-        />
-      )}
-
-      {/* ── Review a sorted file ───────────────────────────────────────────── */}
-      {reviewingDocId && (
-        <KnowledgeReviewModal
-          documentId={reviewingDocId}
-          canManage={canManageKnowledge}
-          isOwner={isOwner}
-          onClose={() => setReviewingDocId(null)}
-          onFinished={({ descriptionChanged }) => {
-            setReviewingDocId(null);
-            loadDocuments();
-            announceApprovalsChanged();
-            if (descriptionChanged) refreshAfterDescriptionChange();
-          }}
-          onResorted={() => {
-            setReviewingDocId(null);
             loadDocuments();
             announceApprovalsChanged();
           }}
@@ -2151,7 +2042,7 @@ export default function KnowledgePage() {
               <h3 className="font-display font-bold text-lg text-on-surface">A file with this name already exists</h3>
               <p className="font-body text-xs text-on-surface-muted mt-1 leading-relaxed break-words">
                 <strong className="text-on-surface">{sameNamePrompt.existing.name}</strong> is already uploaded. Is this
-                a newer version of it? Replacing removes the old file once you apply the new one. Keeping both means Anril
+                a newer version of it? Replacing removes the old file once the new one is ready. Keeping both means Anril
                 may quote either if they disagree.
               </p>
             </div>

@@ -15,6 +15,17 @@ def _clear_brain_headline_cache():
 
 
 @pytest.fixture(autouse=True)
+def _clear_embed_query_cache():
+    """embed_query caches per (tenant, text) for a minute in-process; tests reuse tenant ids and texts
+    with different fakes, so each test starts and ends with an empty cache."""
+    from app.services import embeddings
+
+    embeddings.clear_query_cache()
+    yield
+    embeddings.clear_query_cache()
+
+
+@pytest.fixture(autouse=True)
 def _clear_home_series_cache():
     """Home sparklines are cached per tenant and day in-process; tests reuse tenant ids."""
     from app.services import home_today

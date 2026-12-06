@@ -25,11 +25,10 @@ const CLEARING_STATUSES: ReadonlySet<number> = new Set([403, 404]);
 export function parseBrainCount(raw: unknown): BrainCount | null {
   if (typeof raw !== "object" || raw === null) return null;
   const body = raw as Record<string, unknown>;
-  const { count, sort_count, consistency_count } = body;
+  const { count, consistency_count } = body;
   if (typeof count !== "number" || !Number.isFinite(count) || count < 0) return null;
   return {
     count,
-    sort_count: typeof sort_count === "number" ? sort_count : 0,
     consistency_count: typeof consistency_count === "number" ? consistency_count : 0,
   };
 }
@@ -143,7 +142,6 @@ export function topLineText(waitingCount: number): string {
 // ─── Top line: the one main action ───────────────────────────────────────────
 
 export type MainAction =
-  | { kind: "review"; label: string; reviewId: string }
   | { kind: "anchor"; label: string; anchor: string }
   | { kind: "link"; label: string; href: string };
 
@@ -153,21 +151,16 @@ export const ANCHOR_TEMPLATES = "brain-templates";
 
 /** Picks what the top line's button does: the first thing waiting, in priority order. */
 export function pickMainAction(waiting: BrainWaiting): MainAction {
-  const firstReview = waiting.sort_reviews[0];
-  if (firstReview) {
-    const n = waiting.sort_reviews.length;
-    return { kind: "review", label: n === 1 ? "Review 1 sorted file" : `Review ${n} sorted files`, reviewId: firstReview.id };
-  }
   if (waiting.consistency_count > 0) {
     return { kind: "anchor", label: "See what disagrees", anchor: ANCHOR_CONFLICTS };
   }
   if (waiting.failed_files.length > 0) {
-    return { kind: "anchor", label: "Fix failed files", anchor: ANCHOR_FAILED };
+    return { kind: "anchor", label: "See files Anril could not read", anchor: ANCHOR_FAILED };
   }
   if (waiting.rejected_templates.length > 0) {
     return { kind: "link", label: "Open templates", href: "/dashboard/templates" };
   }
-  return { kind: "link", label: "Add to what Anril knows", href: "/dashboard/knowledge" };
+  return { kind: "link", label: "Add to what Anril knows", href: "/dashboard/knowledge?tab=documents" };
 }
 
 // ─── Handover feed: which action a row offers ────────────────────────────────

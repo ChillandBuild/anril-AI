@@ -6,7 +6,7 @@
 //
 // "Add": Description parts open the Description tab (owner-only editing). Prices and
 // customer questions take a short text that is uploaded as a .txt file through the
-// normal upload -> sort -> review path, so there is no second way to write facts.
+// normal upload path, so there is no second way to write facts.
 
 import { useEffect, useState } from "react";
 import { AlertTriangle, ArrowRight, Check, ChevronDown, Loader2 } from "lucide-react";

@@ -11,11 +11,6 @@ carry two kinds of text that must never reach replies:
   unfilled "[WRITE ...]" template hints (scrub_placeholders) -- otherwise a lead could be
   told "price: [OWNER TO CHECK]".
 
-split_kit() routes a file that carries the Kit headings by heading instead of by AI
-label. Without it the splitter packs short Kit sections together (a 180-char "About"
-glued to the title was labelled FACT and never reached the Description) -- measured
-with evals/knowledge_sort/run_kit_eval.py: 3/12 industry files sorted cleanly.
-
 readiness() is the no-AI check behind the readiness line on the Documents tab.
 
 No I/O here: everything is deterministic and unit-tested directly."""
@@ -36,39 +31,6 @@ _QUESTIONS_RE = re.compile(
     r"^\s*Q\s*[:.)]|\b(?:refund|cancel\w*|return|warranty|guarantee|delivery|shipping|payment|instal\w*|emi)\b",
     re.IGNORECASE | re.MULTILINE,
 )
-
-# Kit heading -> the auto-sort label it always gets. Rules feed the Description (the
-# compile step routes phone and hours lines to BUSINESS HOURS AND CONTACT and offers the
-# say-sentence for WHAT ANRIL SAYS WHEN IT BRINGS IN YOUR TEAM); facts go to lookup verbatim.
-KIT_HEADINGS = {
-    "ABOUT YOUR BUSINESS": "RULE",
-    "WHO YOUR CUSTOMERS ARE": "RULE",
-    "HOW A CUSTOMER BUYS FROM YOU": "RULE",
-    "HOW ANRIL SHOULD SOUND": "RULE",
-    "WHAT ANRIL MUST NEVER SAY OR PROMISE": "RULE",
-    "WHEN TO HAND OVER TO A PERSON": "RULE",
-    "PRODUCTS, SERVICES, PRICES": "FACT",
-    "CUSTOMER QUESTIONS AND POLICIES": "FACT",
-}
-_MIN_KIT_HEADINGS = 4
-# Kit files clients already filled in carry the old Aira headings and title: both still match.
-_LEGACY_KIT_HEADINGS = {
-    "HOW AIRA SHOULD SOUND": "HOW ANRIL SHOULD SOUND",
-    "WHAT AIRA MUST NEVER SAY OR PROMISE": "WHAT ANRIL MUST NEVER SAY OR PROMISE",
-}
-_TEMPLATE_TITLE_RE = re.compile(r"^\s*(?:(?:Anril|Aira) Business Kit|Template for:.*)\s*$", re.IGNORECASE)
-
-
-def _heading_key(line: str) -> str:
-    """ "## 1. Who your customers are:" -> "WHO YOUR CUSTOMERS ARE". Letters only, so
-    markdown, numbering and punctuation an AI or Word adds never hide a heading."""
-    return " ".join(re.sub(r"[^A-Z ]", " ", line.upper()).split())
-
-
-_KIT_BY_KEY = {
-    **{_heading_key(h): h for h in KIT_HEADINGS},
-    **{_heading_key(old): new for old, new in _LEGACY_KIT_HEADINGS.items()},
-}
 
 # (key, label, level) in display order: must-haves first.
 _ITEMS = [
@@ -123,7 +85,7 @@ def scrub_placeholders(text: str) -> tuple[str, list[str]]:
 
 def readiness(*, description: str, handover_line: str, facts: list[str]) -> list[dict]:
     """The 8 Kit headings, each with whether Anril already has it."""
-    # Imported here: business_profile imports knowledge_sort, which imports this module.
+    # Imported here so importing this module does not load business_profile (and its model client).
     from app.services import business_profile
 
     sections = business_profile.parse(description or "").sections
@@ -136,30 +98,3 @@ def readiness(*, description: str, handover_line: str, facts: list[str]) -> list
     # legacy setting for a Description with no 8th heading).
     found["handover"] = bool(sections.get(business_profile.HANDOVER_KEY, "").strip() or (handover_line or "").strip())
     return [{"key": key, "label": label, "level": level, "ok": found[key]} for key, label, level in _ITEMS]
-
-
-def split_kit(text: str) -> list[tuple[str | None, str]] | None:
-    """Cut a Kit file on its headings: [(label, "HEADING\\nbody"), ...]. Text outside
-    any Kit heading comes back with label None for the AI labeller; the template's own
-    title lines are dropped. None when the file has fewer than 4 Kit headings."""
-    parts: list[tuple[str | None, str]] = []
-    heading: str | None = None
-    body: list[str] = []
-    seen: set[str] = set()
-
-    def flush() -> None:
-        lines = body if heading else [line for line in body if not _TEMPLATE_TITLE_RE.match(line)]
-        content = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
-        if content:
-            parts.append((KIT_HEADINGS[heading], f"{heading}\n{content}") if heading else (None, content))
-
-    for line in (text or "").split("\n"):
-        canonical = _KIT_BY_KEY.get(_heading_key(line)) if len(line) <= 80 else None
-        if canonical:
-            flush()
-            heading, body = canonical, []
-            seen.add(canonical)
-        else:
-            body.append(line)
-    flush()
-    return parts if len(seen) >= _MIN_KIT_HEADINGS else None

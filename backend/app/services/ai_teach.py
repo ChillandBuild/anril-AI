@@ -7,7 +7,8 @@ Two tables (migration 311, tenant-scoped, backend service key only):
   ai_offers       an offer with a required end date; the AI mentions it only between starts_on and ends_on.
 
 prompt_block() is the text added to every AI reply prompt (ai_reply.build_reply_system_prompt):
-always the TODAY line, plus offers / taught answers / words only when there are any. It never raises."""
+always the TODAY line, plus offers / words / liked replies only when there are any. It never raises.
+Taught answers (kind 'answer') are the Situations cards: services/situations.py puts them in the prompt, not this block."""
 import logging
 import re
 import time
@@ -33,8 +34,6 @@ MEDIA_RULE_KEY = "ai_media_rule"          # app_settings: what to do when a cust
 MAX_MEDIA_RULE = 300
 ENDED_KEEP_DAYS = 60
 
-MAX_ANSWER_ITEMS = 60
-MAX_ANSWER_CHARS = 2500
 MAX_WORD_ITEMS = 80
 MAX_WORD_CHARS = 1500
 MAX_LIKED_SAVED = 50      # examples a business can keep
@@ -180,8 +179,6 @@ def _taught_text(db, tenant_id: str, today: date, line_scope=None) -> str:
         parts.append("\n\nOFFERS ON NOW (mention only these; never invent offers or dates):\n" + "\n".join(lines))
 
     for kind, cap_items, cap_chars, heading, template in (
-        ("answer", MAX_ANSWER_ITEMS, MAX_ANSWER_CHARS,
-         "ANSWERS THE OWNER TAUGHT YOU (use these exact facts when a customer asks something similar):", "- {p} -> {r}"),
         ("word", MAX_WORD_ITEMS, MAX_WORD_CHARS, "WORDS THIS SHOP USES:", "- {p} = {r}"),
         ("liked", MAX_LIKED_PROMPT, MAX_LIKED_CHARS,
          "REPLIES THE OWNER LIKED (copy their tone, length, language mix and emoji use. Style only: never copy "
@@ -204,7 +201,8 @@ def _taught_text(db, tenant_id: str, today: date, line_scope=None) -> str:
 
 
 def prompt_block(db, tenant_id: str, now: datetime | None = None, line_scope: "LineScope | None" = None) -> str:
-    """TODAY line (always) + offers on now + taught answers + words. Cached per tenant for 60 s.
+    """TODAY line (always) + offers on now + words + liked replies. Taught answers are Situations now
+    (services/situations.py) and no longer appear here. Cached per tenant for 60 s.
     Any read problem logs one warning per cache window and adds only the TODAY line.
     line_scope (services/business_lines.LineScope): when active, only Shared rows and the lead's
     business show, and the cache is kept per business so one business's offers never leak to another."""
@@ -324,7 +322,8 @@ def save_item(db, tenant_id: str, kind: str, prompt: str, reply: str, *, source:
 
 
 def update_item(db, tenant_id: str, item_id: str, prompt: str | None, reply: str | None,
-                line: dict | None = None) -> dict:
+                line: dict | None = None, extra: dict | None = None) -> dict:
+    """extra: more columns written in the same update (Situations sets when_embedding to None here)."""
     found = _rows(_run(lambda: db.table("ai_teach_items").select("*").eq("id", item_id)
                        .eq("tenant_id", tenant_id).limit(1).execute()))
     if not found:
@@ -337,7 +336,8 @@ def update_item(db, tenant_id: str, item_id: str, prompt: str | None, reply: str
                            .eq("kind", row["kind"]).eq("match_key", key).limit(1).execute()))
         if clash and clash[0]["id"] != item_id:
             raise TeachError("You already have this one. Edit that entry instead.")
-    patch = {"prompt": new_prompt, "reply": new_reply, "match_key": key, "updated_at": _now_iso(), **(line or {})}
+    patch = {"prompt": new_prompt, "reply": new_reply, "match_key": key, "updated_at": _now_iso(), **(line or {}),
+             **(extra or {})}
     res = _run(lambda: db.table("ai_teach_items").update(patch).eq("id", item_id).eq("tenant_id", tenant_id).execute())
     clear_cache(tenant_id)
     return {**row, **patch, **(_rows(res)[0] if _rows(res) else {})}

@@ -4,7 +4,7 @@ import type { BrainResponse } from "./types";
 
 const brain: BrainResponse = {
   headline: { chats: 0, handled_by_aira: 0, handed_over: 0, unanswered: 0, window_days: 7, asked_for_human: 0, knowledge_gaps: 0 },
-  waiting: { count: 0, sort_reviews: [], consistency_count: 0, failed_files: [], rejected_templates: [] },
+  waiting: { count: 0, consistency_count: 0, failed_files: [], rejected_templates: [] },
   inputs: [], handovers: [], status: { auto_reply: "on", connection: { state: "ok", channels: [] }, quota: null },
 };
 
@@ -17,10 +17,10 @@ describe("nextBrainStep", () => {
   it("surfaces connection problems even when nothing is waiting", () => {
     expect(nextBrainStep({ ...brain, status: { ...brain.status, connection: { state: "token_problem", channels: [] } } }).title).toBe("Check your channel connection");
   });
-  it("explains that sorted knowledge is not active before approval", () => {
-    const step = nextBrainStep({ ...brain, waiting: { ...brain.waiting, count: 1, sort_reviews: [{ id: "review", document_id: "doc", title: "FAQ", created_at: "2026-09-30" }] } });
+  it("points at the waiting items when something needs a decision", () => {
+    const step = nextBrainStep({ ...brain, waiting: { ...brain.waiting, count: 1, failed_files: [{ id: "f", name: "FAQ.pdf" }] } });
     expect(step.section).toBe("approvals");
-    expect(step.detail).toContain("before Anril can use");
+    expect(step.detail).toContain("could not read");
   });
   it("does not treat optional off inputs as a setup problem", () => {
     expect(nextBrainStep({ ...brain, inputs: [{ key: "catalog", label: "Products", state: "off", detail: "Not needed", edit_href: "/dashboard/catalog", can_edit: true, reason: null }] }).section).toBe("test");

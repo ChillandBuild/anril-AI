@@ -19,6 +19,9 @@ interface BulkSheetProps {
 }
 
 function BeforeAfter({ issue }: { issue: Issue }) {
+  if (issue.pick) {
+    return <p className="font-body text-xs text-ink-muted">Two lines disagree. Choose the one to keep on its own card.</p>;
+  }
   if (issue.proposed === null) {
     return <p className="font-body text-xs text-ink-muted">Anril has no suggested wording for this one.</p>;
   }
@@ -131,7 +134,9 @@ export function ConsistencyBulkSheet({ action, issues, access, isBusy, onCancel,
                     {isFix ? (
                       <BeforeAfter issue={issue} />
                     ) : (
-                      <p className="break-words font-body text-xs italic text-ink-muted">&ldquo;{issue.quote}&rdquo;</p>
+                      <p className="break-words font-body text-xs italic text-ink-muted">
+                        &ldquo;{issue.quote || [issue.a?.quote, issue.b?.quote].filter(Boolean).join("” / “")}&rdquo;
+                      </p>
                     )}
                     {skipNote && <p className="font-body text-[11px] font-semibold text-amber-800">{skipNote}</p>}
                   </div>

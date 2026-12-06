@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from "react";
 import { MessageCircle } from "lucide-react";
 import { api, type TeachItem, type TeachOffer } from "@/lib/api";
 import { useAuthRole } from "../contexts/AuthRoleContext";
-import { AnswersCard } from "./AnswersCard";
 import { OffersCard } from "./OffersCard";
 import { WordsCard } from "./WordsCard";
 import { LikedCard } from "./LikedCard";
@@ -44,7 +43,6 @@ export default function TeachPage() {
     );
   }
 
-  const answers = (items ?? []).filter((i) => i.kind === "answer");
   const words = (items ?? []).filter((i) => i.kind === "word");
   const liked = (items ?? []).filter((i) => i.kind === "liked");
 
@@ -74,7 +72,13 @@ export default function TeachPage() {
       ) : (
         <div className="grid gap-4 lg:grid-cols-[3fr_2fr] lg:items-start">
           <div className="space-y-4">
-            <AnswersCard items={answers} canEdit={canEdit} onChange={() => void load()} />
+            <p className="rounded-2xl border border-surface-mid bg-surface px-4 py-3 font-body text-sm text-ink-secondary">
+              Answers moved to{" "}
+              <Link href="/dashboard/knowledge?tab=situations" className="font-semibold text-primary underline">
+                Knowledge &rsaquo; Situations
+              </Link>
+              .
+            </p>
             <WordsCard items={words} canEdit={canEdit} onChange={() => void load()} />
             <MediaRuleCard canEdit={canEdit} />
             <LikedCard items={liked} canEdit={canEdit} onChange={() => void load()} />

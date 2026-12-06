@@ -234,25 +234,26 @@ def test_patch_keeps_an_archived_label_on_an_unchanged_save(db):
     assert db.rows("knowledge_documents")[0]["business_line_id"] == LINE_B
 
 
-def test_patch_by_a_non_owner_is_refused_when_it_would_move_rules(db):
+def test_patch_by_a_non_owner_moves_the_file_and_leaves_every_business_text_alone(db):
+    """A file can't change a business's About any more, so knowledge.manage is enough to move it."""
     _lines(db)
     line_c = "66666666-6666-6666-6666-666666666666"
     db.add("business_lines", id=line_c, tenant_id=T, name="Calls", active=True, about="Calls.")
     next(r for r in db.rows("business_lines") if r["id"] == LINE_A)["about"] = "Astro.\n- Never predict."
     db.add("knowledge_documents", id=DOC, tenant_id=T, name="a.txt", business_line_id=LINE_A,
            rule_lines=["- Never predict."])
+    db.add("knowledge_chunks", tenant_id=T, document_id=DOC, content="c1", business_line_id=LINE_A)
     member = _client(db, role="member", permissions=["knowledge.view", "knowledge.manage"])
     res = member.patch(f"/api/v1/knowledge/documents/{DOC}/business-line", json={"business_line_id": line_c})
-    assert res.status_code == 403
-    assert "only an account owner" in res.json()["detail"]
-    assert db.rows("knowledge_documents")[0]["business_line_id"] == LINE_A
-    res = _client(db).patch(f"/api/v1/knowledge/documents/{DOC}/business-line", json={"business_line_id": line_c})
     assert res.status_code == 200, res.text
-    assert next(r for r in db.rows("business_lines") if r["id"] == line_c)["about"] == "Calls.\n- Never predict."
+    assert db.rows("knowledge_documents")[0]["business_line_id"] == line_c
+    assert db.rows("knowledge_chunks")[0]["business_line_id"] == line_c
+    abouts = {r["id"]: r.get("about") for r in db.rows("business_lines")}
+    assert abouts[line_c] == "Calls." and abouts[LINE_A] == "Astro.\n- Never predict."
 
 
 def test_index_facts_gives_the_chunks_the_documents_line(db, monkeypatch):
-    from app.services import knowledge_sort as ks
+    from app.services import knowledge_docs as ks
     monkeypatch.setattr(ks, "get_supabase", lambda: db)
     db.add("knowledge_documents", id=DOC, tenant_id=T, name="a.txt", business_line_id=LINE_A)
     asyncio.run(ks.index_facts(T, DOC, "facts", None))

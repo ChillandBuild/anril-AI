@@ -310,13 +310,6 @@ class TestApplyFix:
         with pytest.raises(consistency.FixError):
             consistency.apply_fix(object(), "t", "p", user_id="u", is_owner=True, text="Only ₹19 today!")
 
-    def test_legacy_file_cannot_be_auto_fixed(self, monkeypatch):
-        issue = {"id": "k", "where": "knowledge", "quote": "x", "proposed": "", "editable": False, "document_id": "d1"}
-        self._report(monkeypatch, issue)
-        with pytest.raises(consistency.FixError) as e:
-            consistency.apply_fix(object(), "t", "k", user_id="u", is_owner=True)
-        assert "Re-sort" in str(e.value)
-
 
 class TestGatherAndModelPrompt:
     def test_gather_reads_the_handover_through_get_handover_line(self, monkeypatch):

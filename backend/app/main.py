@@ -51,6 +51,7 @@ from app.routes import auto_messages
 from app.routes import auto_messages_sent
 from app.routes import private_send, private_send_keys
 from app.routes import ai_teach as ai_teach_routes
+from app.routes import situations as situations_routes
 from app.routes import otp_overview, connections_overview, my_business
 from app.routes import global_search
 from app.routes import bookings as bookings_routes, qr_links, google_ads
@@ -572,6 +573,7 @@ app.include_router(todos.router, prefix="/api/v1/todos", tags=["todos"], depende
 app.include_router(conversations.router, prefix="/api/v1/conversations", tags=["conversations"], dependencies=_auth)
 app.include_router(chat_actions.router, prefix="/api/v1/chats", tags=["chats"], dependencies=_auth)
 app.include_router(ai_teach_routes.router, prefix="/api/v1/ai-teach", tags=["ai-teach"], dependencies=_auth)
+app.include_router(situations_routes.router, prefix="/api/v1/situations", tags=["situations"], dependencies=_auth)
 app.include_router(operator.router, prefix="/api/v1/operator", tags=["operator"])
 app.include_router(operator_brain.router, prefix="/api/v1/operator", tags=["operator"])
 app.include_router(operator_sms.router, prefix="/api/v1/operator", tags=["operator-sms"])

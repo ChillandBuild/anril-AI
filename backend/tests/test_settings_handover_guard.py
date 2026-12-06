@@ -107,7 +107,7 @@ def test_the_owner_description_write_is_versioned_and_queues_the_rubric(env, des
 
 
 def test_the_owner_description_over_the_word_cap_is_rejected_and_not_saved(env, description_writes):
-    res = env.client.patch("/api/v1/settings/", json={"updates": {"business_description": "word " * 701}})
+    res = env.client.patch("/api/v1/settings/", json={"updates": {"business_description": "word " * 1001}})
     assert res.status_code == 422
     assert description_writes.saves == [] and env.rechecks == []
 

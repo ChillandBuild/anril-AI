@@ -10,11 +10,14 @@ import type {
   DismissedIssue,
   FixBatchResult,
   Issue,
+  PairSide,
   RestoreBatchResult,
 } from "./types";
 
 export const NEEDS_MANAGE = "Needs manage access";
 export const OWNER_ONLY = "Owner only";
+/** Same words the server answers with (403) when a manager tries to change the Profile. */
+export const PROFILE_OWNER_ONLY = "Only an owner can change the Profile";
 
 /** The server accepts 1..100 ids per bulk request. */
 export const MAX_BATCH_IDS = 100;
@@ -25,10 +28,30 @@ function descriptionLabel(sectionLabel: string | null | undefined): string {
   return sectionLabel ? `Description > ${sectionLabel}` : "Description";
 }
 
-/** "Description > <section>", plain "Description" without a section, or "Knowledge > <file>". */
+/** "Description > <section>", plain "Description" without a section, "Knowledge > <file>" or "Situations > <WHEN>". */
 export function sourceLabel(issue: Pick<Issue, "where" | "document_name" | "section_label">): string {
+  if (issue.where === "pair") return "Two lines disagree";
   if (issue.where === "knowledge") return `Knowledge > ${issue.document_name ?? "a document"}`;
+  if (issue.where === "situation") return `Situations > ${issue.document_name ?? "a situation"}`;
   return descriptionLabel(issue.section_label);
+}
+
+/** Where one side of a pair issue lives: "Profile", "Knowledge > <file>" or "Situations > <WHEN>". */
+export function sideLabel(side: Pick<PairSide, "where" | "document_name">): string {
+  if (side.where === "description") return "Profile";
+  return sourceLabel({ where: side.where, document_name: side.document_name, section_label: null });
+}
+
+/**
+ * Why "Keep this one" on side `keep` is unavailable, or null. Keeping a side rewrites the OTHER
+ * side to match, so a manager is blocked when the other side is the Profile (the server answers
+ * 403 "Only an owner can change the Profile").
+ */
+export function keepBlockedReason(issue: Pick<Issue, "a" | "b">, keep: "a" | "b", access: Access): string | null {
+  if (!access.canManage) return NEEDS_MANAGE;
+  const other = keep === "a" ? issue.b : issue.a;
+  if (other?.where === "description" && !access.isOwner) return PROFILE_OWNER_ONLY;
+  return null;
 }
 
 export function dismissedSourceLabel(issue: Pick<DismissedIssue, "where" | "document_name" | "section_label">): string {
@@ -54,8 +77,9 @@ export function bulkBlockedReason(access: Access): string | null {
 /** For the confirm sheet: what the server will skip for this item, so the user is told up front. */
 export function predictedSkip(issue: Issue, action: BulkAction, access: Access): string | null {
   if (action === "dismiss") return null;
+  if (issue.pick) return "Needs you to pick a line, will be skipped";
   if (issue.where === "description" && !access.isOwner) return "Owner only, will be skipped";
-  if (issue.where === "knowledge" && !issue.editable) return "File not sorted yet, will be skipped";
+  if (issue.where !== "description" && !issue.editable) return "Can't be fixed here, will be skipped";
   if (issue.proposed === null) return "No suggested wording, will be skipped";
   return null;
 }
@@ -133,7 +157,8 @@ export function mergeDismissResults(a: DismissBatchResult, b: DismissBatchResult
 const SKIP_CODE_LABEL: Record<string, string> = {
   owner_only: "owner only",
   no_proposal: "no suggested wording",
-  not_editable: "file not sorted yet",
+  not_editable: "can't be fixed here",
+  needs_choice: "pick a line on the card",
   not_found: "no longer listed",
   not_dismissed: "not dismissed",
 };

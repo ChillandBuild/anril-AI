@@ -30,8 +30,8 @@ from app.services.deals import held_quantities
 MAX_PAGE = 50
 MAX_DOC_TEXT = 30_000
 _DOC_FIELDS = (
-    "id", "name", "file_type", "size_bytes", "status", "error_message", "created_at", "sorted_at",
-    "sort_state", "sort_blocked", "has_pending_review", "searchable", "search_issue",
+    "id", "name", "file_type", "size_bytes", "status", "error_message", "created_at",
+    "looks_like_instructions", "text_truncated", "searchable", "search_issue",
 )
 _ITEM_FIELDS = (
     "id", "name", "item_type", "description", "status", "attributes", "variant_group_id", "price_paise",
@@ -89,11 +89,10 @@ def knowledge_base() -> dict:
 
 @client_tool(title="One Knowledge Base document")
 def knowledge_document_text(document_id: str) -> dict:
-    """The text Anril looks up for one Knowledge Base file (its facts if it was sorted, else the whole
-    extracted text). document_id is the `id` from knowledge_base. Very long text is cut."""
+    """The text Anril looks up for one Knowledge Base file (the extracted text, as edited). document_id is the `id` from knowledge_base. Very long text is cut."""
     row = _run(knowledge_routes.document_content(doc_id=_uuid(document_id, "document_id"), tenant_id=tenant_id()))
     text = row.get("full_text") or ""
-    out = _pick(row, ("id", "name", "file_type", "size_bytes", "status", "created_at", "sorted", "sort_state"))
+    out = _pick(row, ("id", "name", "file_type", "size_bytes", "status", "created_at"))
     out["text"] = text[:MAX_DOC_TEXT]
     out["total_chars"] = len(text)
     if len(text) > MAX_DOC_TEXT:

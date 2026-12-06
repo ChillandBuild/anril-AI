@@ -257,6 +257,19 @@ class TestRetrieval:
         retrieval.assert_not_awaited()
         assert body["knowledge"]["text"] is None and body["knowledge"]["note"]
         assert "KNOWLEDGE BASE" not in body["system_prompt"]
+        assert body["situations"] == {"cards": None, "mode": None, "note": body["knowledge"]["note"]}
+        assert "SITUATIONS" not in body["system_prompt"]
+
+    def test_matched_situations_show_with_retrieval_and_join_the_prompt(self, db, client, retrieval):
+        db.seed("ai_teach_items", tenant_id=T1, kind="answer", prompt="customer asks about fees",
+                reply="say fees are Rs 500", business_line_id=None)
+        body = client.get(url(query="?retrieval=true")).json()
+        assert body["situations"] == {
+            "cards": [{"when": "customer asks about fees", "do": "say fees are Rs 500"}],
+            "mode": "all", "note": None}
+        prompt = body["system_prompt"]
+        assert "- WHEN: customer asks about fees → DO: say fees are Rs 500" in prompt
+        assert prompt.index("SITUATIONS") < prompt.index("KNOWLEDGE BASE")
 
     def test_retrieval_runs_once_when_asked_and_joins_the_prompt(self, db, client, retrieval):
         body = client.get(url(query="?retrieval=true")).json()

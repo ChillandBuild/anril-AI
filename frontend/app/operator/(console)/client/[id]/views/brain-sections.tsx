@@ -4,9 +4,6 @@ import Link from "next/link";
 import { SectionCard } from "@/components/brain/SectionCard";
 import { WaitingRow } from "@/components/brain/WaitingRow";
 import {
-  daysWaited,
-  isStuckApproval,
-  waitedLabel,
   type FallbackSignals,
   type OperatorHistory,
   type OperatorRow,
@@ -39,25 +36,13 @@ export function WaitingReadOnly({ waiting }: { waiting: BrainWaiting }) {
     <SectionCard title="Waiting on the client" subtitle="Read-only. The client acts on these from their own dashboard.">
       {waiting.count === 0 && <Empty>Nothing is waiting.</Empty>}
       <div className="flex flex-col gap-2">
-        {waiting.sort_reviews.map((review) => {
-          const stuck = isStuckApproval(review.created_at);
-          return (
-            <WaitingRow key={review.id} title={review.title} meta={`Sorted ${relTime(review.created_at)}`}>
-              <span
-                className={`rounded-full px-2 py-0.5 font-label text-[10px] font-bold ${stuck ? "bg-amber-50 text-warning" : "bg-surface-mid text-ink-secondary"}`}
-              >
-                Waiting {waitedLabel(daysWaited(review.created_at))}{stuck ? " (stuck)" : ""}
-              </span>
-            </WaitingRow>
-          );
-        })}
         {waiting.consistency_count > 0 && (
           <WaitingRow title={`${waiting.consistency_count} conflict${waiting.consistency_count === 1 ? "" : "s"} between the client's inputs`} meta="From the stored consistency report">
             <span />
           </WaitingRow>
         )}
         {waiting.failed_files.map((file) => (
-          <WaitingRow key={file.id} title={file.name || "A file"} meta="Failed to sort"><span /></WaitingRow>
+          <WaitingRow key={file.id} title={file.name || "A file"} meta="Anril couldn't read this file"><span /></WaitingRow>
         ))}
         {waiting.rejected_templates.map((template, index) => (
           <WaitingRow key={template.id ?? index} title={template.name ?? "A message template"} meta="Rejected by WhatsApp"><span /></WaitingRow>

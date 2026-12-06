@@ -69,7 +69,9 @@ class MatchKeyAndDedupeTests(_Base):
         self.assertEqual(len(self.db.rows("ai_teach_items")), 2)
 
     def test_chat_teach_writes_the_table_not_the_description(self):
-        with patch.object(chat_actions, "save_description") as save:
+        from app.services import consistency, situations
+        with patch("app.services.knowledge_versions.save_description") as save, \
+             patch.object(situations, "embed_item"), patch.object(consistency, "run_check_safely"):
             res = self.client.post("/api/v1/chats/teach", json={
                 "when": "someone asks for a discount on bridal sarees", "say": "5% discount irukku"})
         self.assertEqual(res.status_code, 200, res.text)
@@ -77,16 +79,6 @@ class MatchKeyAndDedupeTests(_Base):
         row = self.db.rows("ai_teach_items")[0]
         self.assertEqual((row["kind"], row["source"], row["tenant_id"]), ("answer", "chat", T))
         self.assertEqual(row["reply"], "5% discount irukku")
-
-    def test_chat_teach_falls_back_to_description_when_table_missing(self):
-        with patch.object(ai_teach, "save_item", side_effect=ai_teach.TableMissing()), \
-             patch.object(chat_actions.teach, "get_setting", return_value="YOUR JOB IN EVERY CONVERSATION\n- Be warm."), \
-             patch.object(chat_actions, "save_description") as save, \
-             patch("app.routes.ai_tune.queue_rubric_for_description"), \
-             patch("app.services.consistency.run_check_safely"):
-            res = self.client.post("/api/v1/chats/teach", json={"when": "someone asks a thing", "say": "answer here"})
-        self.assertEqual(res.status_code, 200, res.text)
-        save.assert_called_once()
 
 
 class OfferRuleTests(_Base):
@@ -153,38 +145,43 @@ class PromptBlockTests(_Base):
         late = datetime(2026, 11, 23, 0, 30, tzinfo=IST)
         self.assertNotIn("Ends today", self.block(late))
 
-    def test_answers_and_words_present_only_when_rows_exist(self):
+    def test_taught_answers_are_not_in_the_teach_block_but_words_are(self):
         ai_teach.save_item(self.db, T, "answer", "Do you deliver?", "Yes, all India")
         ai_teach.save_item(self.db, T, "word", "pattu", "silk saree")
         text = self.block()
-        self.assertIn("ANSWERS THE OWNER TAUGHT YOU (use these exact facts when a customer asks something similar):\n"
-                      "- Do you deliver? -> Yes, all India", text)
+        self.assertNotIn("ANSWERS THE OWNER TAUGHT YOU", text)   # taught answers are Situations now
+        self.assertNotIn("Do you deliver?", text)
         self.assertIn("WORDS THIS SHOP USES:\n- pattu = silk saree", text)
         self.assertNotIn("OFFERS ON NOW", text)
 
+    def test_teach_block_has_no_answers(self):
+        ai_teach.save_item(self.db, T, "answer", "Is it pure silk?", "Yes, silk mark certified")
+        self.assertNotIn("ANSWERS THE OWNER TAUGHT YOU", self.block())
+        self.assertEqual(self.block(), "\n\nTODAY: Sunday 22 November 2026 (India time).")
+
     def test_other_tenant_rows_never_appear(self):
-        ai_teach.save_item(self.db, "t2", "answer", "secret q", "secret a")
+        ai_teach.save_item(self.db, "t2", "word", "secret q", "secret a")
         self.assertNotIn("secret", self.block())
 
     def test_caps(self):
-        for i in range(70):
-            self.db.add("ai_teach_items", tenant_id=T, kind="answer", prompt=f"q{i}", reply="a", match_key=f"q{i}",
-                        updated_at=f"2026-01-01T00:00:{i:02d}")
-        self.assertEqual(self.block().count("\n- q"), 60)
+        for i in range(100):
+            self.db.add("ai_teach_items", tenant_id=T, kind="word", prompt=f"w{i}", reply="a", match_key=f"w{i}",
+                        updated_at=f"2026-01-01T00:{i // 60:02d}:{i % 60:02d}")
+        self.assertEqual(self.block().count("\n- w"), 80)
         ai_teach.clear_cache()
         self.db.tables["ai_teach_items"] = []
         for i in range(10):
-            self.db.add("ai_teach_items", tenant_id=T, kind="answer", prompt=f"q{i}", reply="x" * 900, match_key=f"q{i}",
+            self.db.add("ai_teach_items", tenant_id=T, kind="word", prompt=f"w{i}", reply="x" * 900, match_key=f"w{i}",
                         updated_at=f"2026-01-01T00:00:{i:02d}")
         text = self.block()
-        self.assertLessEqual(len(text.split("ANSWERS THE OWNER TAUGHT YOU")[1]), 2700)
-        self.assertEqual(text.count("\n- q"), 2)
+        self.assertLessEqual(len(text.split("WORDS THIS SHOP USES")[1]), 1700)
+        self.assertEqual(text.count("\n- w"), 1)
 
-    def test_newest_answer_comes_first(self):
-        self.db.add("ai_teach_items", tenant_id=T, kind="answer", prompt="old", reply="a", match_key="old", updated_at="2026-01-01")
-        self.db.add("ai_teach_items", tenant_id=T, kind="answer", prompt="new", reply="b", match_key="new", updated_at="2026-02-01")
+    def test_newest_word_comes_first(self):
+        self.db.add("ai_teach_items", tenant_id=T, kind="word", prompt="old", reply="a", match_key="old", updated_at="2026-01-01")
+        self.db.add("ai_teach_items", tenant_id=T, kind="word", prompt="new", reply="b", match_key="new", updated_at="2026-02-01")
         text = self.block()
-        self.assertLess(text.index("- new ->"), text.index("- old ->"))
+        self.assertLess(text.index("- new ="), text.index("- old ="))
 
     def test_read_error_adds_only_today(self):
         with patch.object(self.db, "table", side_effect=RuntimeError("boom")):
@@ -209,14 +206,14 @@ class ApiTests(_Base):
 
     def test_edit_needs_knowledge_manage(self):
         self.as_role("caller", ["knowledge.view", "brain.view"])
-        self.assertEqual(self.client.post("/api/v1/ai-teach/items", json={"prompt": "a", "reply": "b"}).status_code, 403)
+        self.assertEqual(self.client.post("/api/v1/ai-teach/items", json={"kind": "word", "prompt": "a", "reply": "b"}).status_code, 403)
         self.assertEqual(self.client.post("/api/v1/ai-teach/offers", json={"title": "a", "ends_on": real_day(2)}).status_code, 403)
         self.as_role("caller", ["knowledge.manage"])
-        self.assertEqual(self.client.post("/api/v1/ai-teach/items", json={"prompt": "a", "reply": "b"}).status_code, 200)
+        self.assertEqual(self.client.post("/api/v1/ai-teach/items", json={"kind": "word", "prompt": "a", "reply": "b"}).status_code, 200)
 
     def test_item_crud_and_tenant_scope(self):
-        made = self.client.post("/api/v1/ai-teach/items", json={"kind": "answer", "prompt": "Open Sunday?", "reply": "Yes 10-6"}).json()
-        got = self.client.get("/api/v1/ai-teach/items?kind=answer").json()
+        made = self.client.post("/api/v1/ai-teach/items", json={"kind": "word", "prompt": "Open Sunday?", "reply": "Yes 10-6"}).json()
+        got = self.client.get("/api/v1/ai-teach/items?kind=word").json()
         self.assertEqual([g["id"] for g in got], [made["id"]])
         self.assertEqual(self.client.patch(f"/api/v1/ai-teach/items/{made['id']}", json={"reply": "Yes 10-7"}).json()["reply"], "Yes 10-7")
         self.as_role("owner", tenant="t2")
@@ -227,15 +224,15 @@ class ApiTests(_Base):
         self.assertEqual(self.client.delete(f"/api/v1/ai-teach/items/{made['id']}").status_code, 200)
 
     def test_editing_into_an_existing_question_is_refused(self):
-        self.client.post("/api/v1/ai-teach/items", json={"prompt": "one", "reply": "a"})
-        two = self.client.post("/api/v1/ai-teach/items", json={"prompt": "two", "reply": "b"}).json()
+        self.client.post("/api/v1/ai-teach/items", json={"kind": "word", "prompt": "one", "reply": "a"})
+        two = self.client.post("/api/v1/ai-teach/items", json={"kind": "word", "prompt": "two", "reply": "b"}).json()
         res = self.client.patch(f"/api/v1/ai-teach/items/{two['id']}", json={"prompt": "One!"})
         self.assertEqual(res.status_code, 422)
         self.assertIn("already", res.json()["detail"])
 
     def test_validation_messages_are_plain_text(self):
-        res = self.client.post("/api/v1/ai-teach/items", json={"prompt": " ", "reply": "b"})
-        self.assertEqual((res.status_code, res.json()["detail"]), (422, "Write the question first."))
+        res = self.client.post("/api/v1/ai-teach/items", json={"kind": "word", "prompt": " ", "reply": "b"})
+        self.assertEqual((res.status_code, res.json()["detail"]), (422, "Write the word first."))
         res = self.client.post("/api/v1/ai-teach/offers", json={"title": "x"})
         self.assertEqual((res.status_code, res.json()["detail"]), (422, "Pick the date this offer ends."))
 
@@ -256,7 +253,7 @@ class ApiTests(_Base):
         with patch.object(self.db, "table", side_effect=boom):
             self.assertEqual(self.client.get("/api/v1/ai-teach/items").json(), [])
             self.assertEqual(self.client.get("/api/v1/ai-teach/offers").json(), [])
-            res = self.client.post("/api/v1/ai-teach/items", json={"prompt": "a", "reply": "b"})
+            res = self.client.post("/api/v1/ai-teach/items", json={"kind": "word", "prompt": "a", "reply": "b"})
             self.assertEqual((res.status_code, res.json()["detail"]), (503, "Teach & offers not ready"))
             res = self.client.post("/api/v1/ai-teach/offers", json={"title": "a", "ends_on": real_day(3)})
             self.assertEqual(res.status_code, 503)

@@ -17,13 +17,6 @@ export interface BrainHeadline {
   knowledge_gaps: number;
 }
 
-export interface SortReview {
-  id: string;
-  document_id: string;
-  title: string;
-  created_at: string;
-}
-
 export interface FailedFile {
   id: string;
   name: string;
@@ -36,7 +29,6 @@ export interface RejectedTemplate {
 
 export interface BrainWaiting {
   count: number;
-  sort_reviews: SortReview[];
   consistency_count: number;
   failed_files: FailedFile[];
   rejected_templates: RejectedTemplate[];
@@ -112,6 +104,5 @@ export interface BrainResponse {
 
 export interface BrainCount {
   count: number;
-  sort_count: number;
   consistency_count: number;
 }

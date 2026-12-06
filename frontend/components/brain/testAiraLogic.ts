@@ -6,16 +6,46 @@ export const NEEDS_MANAGE_REASON = "Needs manage access: ask the owner to let yo
 
 export type SandboxRole = "user" | "assistant";
 
+/** A situation card that went into the reply: WHEN the customer's situation, DO what Anril does. */
+export interface SituationUsed {
+  when: string;
+  do: string;
+}
+
+/** How the cards were chosen: all of them, or the best matches (by meaning, or by shared words). */
+export type SituationsMode = "all" | "semantic" | "keyword" | "";
+
 export interface SandboxTurn {
   role: SandboxRole;
   content: string;
   /** Only on assistant turns: whether Aira found matching knowledge for the question. */
   knowledgeUsed?: boolean;
+  /** Only on assistant turns: the situation cards used for this reply. */
+  situations?: SituationUsed[];
+  situationsMode?: SituationsMode;
 }
 
 export interface SandboxReply {
   reply: string;
   knowledgeUsed: boolean;
+  situations: SituationUsed[];
+  situationsMode: SituationsMode;
+}
+
+/** "all cards" or "best matches" (empty when no cards were used). */
+export function situationsModeLabel(mode: SituationsMode): string {
+  if (mode === "all") return "all cards";
+  if (mode === "semantic" || mode === "keyword") return "best matches";
+  return "";
+}
+
+function parseSituations(raw: unknown): SituationUsed[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((entry): SituationUsed[] => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const { when, do: doText } = entry as Record<string, unknown>;
+    return typeof when === "string" && typeof doText === "string" ? [{ when, do: doText }] : [];
+  });
 }
 
 const STATUS_MESSAGES: Record<number, string> = {
@@ -67,7 +97,13 @@ export function parseSandboxReply(body: unknown): SandboxReply | null {
   if (typeof body !== "object" || body === null) return null;
   const b = body as Record<string, unknown>;
   if (typeof b.reply !== "string" || b.reply.trim() === "") return null;
-  return { reply: b.reply, knowledgeUsed: b.knowledge_used === true };
+  const mode = b.situations_mode;
+  return {
+    reply: b.reply,
+    knowledgeUsed: b.knowledge_used === true,
+    situations: parseSituations(b.situations),
+    situationsMode: mode === "all" || mode === "semantic" || mode === "keyword" ? mode : "",
+  };
 }
 
 export interface SandboxState {
@@ -85,7 +121,19 @@ export function withUserTurn(state: SandboxState, text: string): SandboxState {
 /** Adds Aira's reply only if no newer send or reset happened since `requestId` was issued. */
 export function withReply(state: SandboxState, requestId: number, reply: SandboxReply): SandboxState {
   if (requestId !== state.requestId) return state;
-  return { ...state, turns: [...state.turns, { role: "assistant", content: reply.reply, knowledgeUsed: reply.knowledgeUsed }] };
+  return {
+    ...state,
+    turns: [
+      ...state.turns,
+      {
+        role: "assistant",
+        content: reply.reply,
+        knowledgeUsed: reply.knowledgeUsed,
+        situations: reply.situations,
+        situationsMode: reply.situationsMode,
+      },
+    ],
+  };
 }
 
 /** A failed send takes its user turn back off, so the person can edit and retry. */

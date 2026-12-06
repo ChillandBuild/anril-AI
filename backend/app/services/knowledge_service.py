@@ -149,20 +149,33 @@ async def process_document(
     mime_type: str,
     campaign_tag_id: str | None = None,
     replaces_document_id: str | None = None,
-    user_id: str | None = None,
+    user_id: str | None = None,   # kept for the callers that still pass it; nothing here needs it now
 ):
-    """Extract the text, then hand off to Knowledge Auto-Sort. Nothing is indexed here
-    any more: the document waits as 'review_pending' until the client approves the
-    sort, and only its FACTS are ever chunked (see knowledge_sort.py for why)."""
+    """Extract the text, flag it if it reads like instructions, chunk + embed it, and mark the
+    file indexed. No AI call: what the client uploads is what the assistant can search.
+    An embedding failure keeps the full-text fallback serving (index_facts swallows it)."""
+    from app.services import consistency, knowledge_docs
+    from app.services.instruction_check import score
+
     db = get_supabase()
     try:
         text = await asyncio.to_thread(extract_text_from_file, file_content, filename, mime_type, tenant_id)
         if not text:
             raise ValueError("No text could be extracted from the file.")
+        full_text = text[:_MAX_TEXT_CHARS]
+        flags = score(full_text)
         db.table("knowledge_documents").update({
-            "source_text": text[:_MAX_TEXT_CHARS],
-            "sort_state": "sorting",
+            "source_text": full_text,
+            "full_text": full_text,
+            "text_truncated": len(text) > _MAX_TEXT_CHARS,
+            "looks_like_instructions": flags.looks_like_instructions,
+            "instruction_lines": flags.lines_flagged,
         }).eq("id", str(document_id)).eq("tenant_id", tenant_id).execute()
+
+        await knowledge_docs.index_facts(tenant_id, str(document_id), full_text, campaign_tag_id)
+        db.table("knowledge_documents").update({"status": "indexed"}).eq("id", str(document_id)).eq(
+            "tenant_id", tenant_id
+        ).execute()
     except Exception as e:
         logger.error(f"Document processing failed for {document_id}: {e}")
         db.table("knowledge_documents").update({
@@ -171,14 +184,15 @@ async def process_document(
         }).eq("id", str(document_id)).eq("tenant_id", tenant_id).execute()
         return
 
-    from app.services.knowledge_sort import sort_document
-
-    await sort_document(
-        tenant_id=tenant_id,
-        document_id=str(document_id),
-        user_id=user_id,
-        replaces_document_id=replaces_document_id,
-    )
+    if replaces_document_id:
+        try:
+            knowledge_docs.delete_document_row(db, tenant_id, replaces_document_id)
+        except Exception as e:   # the new file is live; an old one that won't go is the client's to delete
+            logger.warning(f"Could not remove replaced document {replaces_document_id}: {e}")
+    try:
+        await consistency.run_check_safely(tenant_id)
+    except Exception:
+        logger.exception("consistency check after upload failed for tenant %s", tenant_id)
 
 
 def _line_args(line_scope: LineScope | None) -> dict:

@@ -1,4 +1,4 @@
-from app.services.knowledge_kit import readiness, scrub_placeholders, split_kit, strip_example
+from app.services.knowledge_kit import readiness, scrub_placeholders, strip_example
 
 PROFILE = """ABOUT US
 Vetri NEET Academy, Madurai. NEET coaching since 2016.
@@ -115,53 +115,6 @@ def test_a_hint_left_behind_a_bare_label_is_still_a_gap():
     assert gaps == ["A question customers ask", "One rule"]
 
 
-# ─── split_kit ────────────────────────────────────────────────────────────────
-
-KIT = """Aira Business Kit
-Template for: Coaching & education
-
-ABOUT YOUR BUSINESS
-Vetri NEET Academy, Madurai.
-
-## Who your customers are
-Parents of Class 12 students.
-
-**HOW A CUSTOMER BUYS FROM YOU:**
-Book a demo, then pay Rs 5,000.
-
-1. WHEN TO HAND OVER TO A PERSON
-Call 90000 12345.
-
-PRODUCTS, SERVICES, PRICES
-Long Term: Rs 85,000.
-
-CUSTOMER QUESTIONS AND POLICIES
-Q: Hostel?
-A: No."""
-
-
-def test_a_kit_file_is_cut_on_its_headings_whatever_the_formatting():
-    parts = split_kit(KIT)
-    assert [label for label, _ in parts] == ["RULE", "RULE", "RULE", "RULE", "FACT", "FACT"]
-    assert parts[0][1] == "ABOUT YOUR BUSINESS\nVetri NEET Academy, Madurai."
-    assert parts[4][1] == "PRODUCTS, SERVICES, PRICES\nLong Term: Rs 85,000."
-
-
-def test_text_before_the_first_heading_is_kept_unlabelled_without_the_template_title():
-    parts = split_kit("Some notes from the owner.\n\n" + KIT)
-    assert parts[0] == (None, "Some notes from the owner.")
-    assert split_kit(KIT)[0][0] == "RULE"
-
-
-def test_a_heading_with_nothing_under_it_is_dropped():
-    parts = split_kit(KIT.replace("Call 90000 12345.", ""))
-    assert all("HAND OVER" not in text for _, text in parts)
-
-
-def test_a_file_with_fewer_than_four_kit_headings_is_not_a_kit():
-    assert split_kit("ABOUT YOUR BUSINESS\nA shop.\n\nPRODUCTS, SERVICES, PRICES\nRs 5") is None
-
-
 def test_handover_is_ready_when_the_eighth_section_has_text():
     description = PROFILE + "\n\nWHAT AIRA SAYS WHEN IT BRINGS IN YOUR TEAM\nOur team will reply here shortly."
     items = _by_key(readiness(description=description, handover_line="", facts=[]))
@@ -174,61 +127,7 @@ def test_handover_is_not_ready_when_the_eighth_heading_is_empty():
     assert not items["handover"]["ok"]
 
 
-def test_kit_heading_for_handover_stays_a_kit_heading():
-    from app.services.knowledge_kit import KIT_HEADINGS
-    assert KIT_HEADINGS["WHEN TO HAND OVER TO A PERSON"] == "RULE"
-
-
-# ─── Aira -> Anril: new headings are issued, old ones in uploaded files still parse ───
-
-_NEW_TO_OLD = {
-    "HOW ANRIL SHOULD SOUND": "HOW AIRA SHOULD SOUND",
-    "WHAT ANRIL MUST NEVER SAY OR PROMISE": "WHAT AIRA MUST NEVER SAY OR PROMISE",
-}
-_KIT_BODY = """{title}
-Template for: Coaching & education
-
-ABOUT YOUR BUSINESS
-Vetri NEET Academy, Madurai.
-
-HOW ANRIL SHOULD SOUND
-Warm and short.
-
-WHAT ANRIL MUST NEVER SAY OR PROMISE
-Never promise ranks.
-
-PRODUCTS, SERVICES, PRICES
-Long Term: Rs 85,000."""
-
-
-def test_the_kit_issues_the_anril_headings():
-    from app.services.knowledge_kit import KIT_HEADINGS
-    assert KIT_HEADINGS["HOW ANRIL SHOULD SOUND"] == "RULE"
-    assert KIT_HEADINGS["WHAT ANRIL MUST NEVER SAY OR PROMISE"] == "RULE"
-    assert not any("AIRA" in heading for heading in KIT_HEADINGS)
-
-
-def _old_kit(text: str) -> str:
-    for new, old in _NEW_TO_OLD.items():
-        text = text.replace(new, old)
-    return text
-
-
-def test_a_kit_with_the_old_aira_headings_splits_exactly_like_one_with_the_new_ones():
-    new = split_kit(_KIT_BODY.format(title="Anril Business Kit"))
-    old = split_kit(_old_kit(_KIT_BODY.format(title="Aira Business Kit")))
-    assert [label for label, _ in new] == ["RULE", "RULE", "RULE", "FACT"]
-    assert [label for label, _ in old] == [label for label, _ in new]
-    # The body text is identical; only the heading line keeps its canonical (new) spelling.
-    assert [text for _, text in old] == [text for _, text in new]
-    assert new[1][1] == "HOW ANRIL SHOULD SOUND\nWarm and short."
-
-
-def test_both_template_titles_are_dropped_from_the_first_chunk():
-    for title in ("Anril Business Kit", "Aira Business Kit"):
-        parts = split_kit(f"Owner notes.\n\n{title}\n" + _KIT_BODY.format(title="").split("\n", 1)[1])
-        assert parts[0] == (None, "Owner notes.")
-
+# ─── Aira -> Anril: readiness labels ───
 
 def test_readiness_labels_use_anril_and_old_description_headings_still_count():
     from app.services.knowledge_kit import readiness

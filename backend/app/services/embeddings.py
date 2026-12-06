@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 
 import httpx
 
@@ -89,10 +90,34 @@ async def embed_texts(texts: list[str], input_type: str = "document", tenant_id:
     return out
 
 
+# One customer message is embedded by knowledge search and again by situation matching in the same
+# reply. A short cache, keyed per tenant (each tenant has its own Jina key), makes that one Jina call.
+_QUERY_CACHE_TTL = 60.0
+_QUERY_CACHE_MAX = 256
+_query_cache: dict[tuple[str | None, str], tuple[float, list[float]]] = {}
+
+
+def clear_query_cache() -> None:
+    _query_cache.clear()
+
+
 async def embed_query(text: str, tenant_id: str | None = None) -> list[float]:
-    """Embed a single search query (query task tunes for asymmetric retrieval)."""
-    vectors = await _call_jina([text.strip()], _TASK_QUERY, tenant_id)
-    return vectors[0]
+    """Embed a single search query (query task tunes for asymmetric retrieval).
+    Successful results are cached for 60 seconds per (tenant, text); failures are never cached."""
+    clean = text.strip()
+    key = (tenant_id, clean)
+    now = time.monotonic()
+    hit = _query_cache.get(key)
+    if hit and now - hit[0] < _QUERY_CACHE_TTL:
+        return list(hit[1])
+    vectors = await _call_jina([clean], _TASK_QUERY, tenant_id)
+    vector = vectors[0]
+    for k in [k for k, (at, _) in _query_cache.items() if now - at >= _QUERY_CACHE_TTL]:
+        del _query_cache[k]
+    while len(_query_cache) >= _QUERY_CACHE_MAX:
+        del _query_cache[next(iter(_query_cache))]   # dicts keep insertion order: oldest first
+    _query_cache[key] = (now, list(vector))
+    return vector
 
 
 def to_pgvector(embedding: list[float]) -> str:

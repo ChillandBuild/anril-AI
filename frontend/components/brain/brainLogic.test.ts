@@ -17,10 +17,10 @@ import {
 } from "./brainLogic";
 import type { BrainHeadline, BrainWaiting } from "./types";
 
-const COUNT_BODY = { count: 3, sort_count: 1, consistency_count: 2 };
+const COUNT_BODY = { count: 3, consistency_count: 2 };
 
 function withValue(seq: number): CountState {
-  return { appliedSeq: seq, value: { count: 3, sort_count: 1, consistency_count: 2 } };
+  return { appliedSeq: seq, value: { count: 3, consistency_count: 2 } };
 }
 
 describe("parseBrainCount", () => {
@@ -29,7 +29,7 @@ describe("parseBrainCount", () => {
   });
 
   it("defaults missing breakdown fields to 0", () => {
-    expect(parseBrainCount({ count: 4 })).toEqual({ count: 4, sort_count: 0, consistency_count: 0 });
+    expect(parseBrainCount({ count: 4 })).toEqual({ count: 4, consistency_count: 0 });
   });
 
   it.each([null, undefined, "3", 3, {}, { count: "3" }, { count: -1 }, { count: NaN }])(
@@ -232,24 +232,13 @@ describe("topLineText", () => {
 
 const EMPTY_WAITING: BrainWaiting = {
   count: 0,
-  sort_reviews: [],
   consistency_count: 0,
   failed_files: [],
   rejected_templates: [],
 };
 
 describe("pickMainAction", () => {
-  it("prefers a sorted-file review", () => {
-    const action = pickMainAction({
-      ...EMPTY_WAITING,
-      count: 3,
-      sort_reviews: [{ id: "r1", document_id: "d1", title: "Diwali.pdf", created_at: "2026-09-30T00:00:00Z" }],
-      consistency_count: 2,
-    });
-    expect(action).toEqual({ kind: "review", label: "Review 1 sorted file", reviewId: "r1" });
-  });
-
-  it("falls back to conflicts, then failed files, then templates", () => {
+  it("prefers what disagrees, then failed files, then templates", () => {
     expect(pickMainAction({ ...EMPTY_WAITING, count: 2, consistency_count: 2 })).toMatchObject({
       kind: "anchor",
       anchor: ANCHOR_CONFLICTS,
@@ -265,7 +254,7 @@ describe("pickMainAction", () => {
   });
 
   it("offers to add knowledge when nothing waits", () => {
-    expect(pickMainAction(EMPTY_WAITING)).toMatchObject({ kind: "link", href: "/dashboard/knowledge" });
+    expect(pickMainAction(EMPTY_WAITING)).toMatchObject({ kind: "link", href: "/dashboard/knowledge?tab=documents" });
   });
 });
 

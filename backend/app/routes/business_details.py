@@ -10,7 +10,7 @@ import asyncio
 import logging
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
 
 from app.db.supabase import get_supabase
@@ -83,7 +83,9 @@ def read_profile(ctx: dict = Depends(require_settings_view)):
 
 
 @router.put("")
-def update_profile(payload: BusinessProfileIn, ctx: dict = Depends(require_settings_manage)):
+def update_profile(
+    payload: BusinessProfileIn, ctx: dict = Depends(require_settings_manage), background_tasks: BackgroundTasks = None,
+):
     tenant_id = ctx["tenant_id"]
     db = get_supabase()
     try:
@@ -103,6 +105,10 @@ def update_profile(payload: BusinessProfileIn, ctx: dict = Depends(require_setti
             action="business_details.updated", target_type="business_details",
             metadata={"fields": changed},
         )
+        if "phone" in changed and background_tasks is not None:  # the phone is something the Profile and files must agree with
+            from app.services import consistency
+
+            background_tasks.add_task(consistency.run_check_safely, tenant_id)
     return _answer(saved, ctx, db)
 
 

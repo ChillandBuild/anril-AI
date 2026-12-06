@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { ConsistencyPanel } from "@/components/ConsistencyPanel";
-import { timeAgo } from "@/lib/utils";
 import { ANCHOR_CONFLICTS, ANCHOR_FAILED, ANCHOR_TEMPLATES } from "./brainLogic";
 import { FailedFileRow } from "./FailedFileRow";
 import { SectionCard } from "./SectionCard";
@@ -17,7 +16,6 @@ interface WaitingOnYouProps {
   panelKey: number;
   /** The conflicts panel changed something (fix, dismiss, restore): announce it so the count and the hub reload. */
   onConflictsChanged: () => void;
-  onOpenReview: (reviewId: string) => void;
   onTest?: () => void;
 }
 
@@ -29,30 +27,15 @@ function GroupLabel({ id, children }: { id?: string; children: string }) {
   );
 }
 
-export function WaitingOnYou({ waiting, canManage, isOwner, panelKey, onConflictsChanged, onOpenReview, onTest }: WaitingOnYouProps) {
+export function WaitingOnYou({ waiting, canManage, isOwner, panelKey, onConflictsChanged, onTest }: WaitingOnYouProps) {
   const rejected = waiting.rejected_templates;
   return (
-    <SectionCard title="Review and fix" subtitle="Sorted answers are only available to Anril after you approve them.">
+    <SectionCard title="Review and fix" subtitle="Things that disagree, files Anril could not read, and templates WhatsApp rejected.">
       <div className="flex flex-col gap-4">
         {waiting.count === 0 && (
           <div className="flex flex-col items-start gap-2">
             <p className="font-body text-sm text-ink-secondary">Nothing is waiting on you. After making a change, test a customer question to check the answer.</p>
             {onTest && <button type="button" onClick={onTest} className={ROW_BUTTON_CLASS}>Test an answer</button>}
-          </div>
-        )}
-
-        {waiting.sort_reviews.length > 0 && (
-          <div>
-            <GroupLabel>Sorted files to review</GroupLabel>
-            <ul className="flex flex-col gap-2">
-              {waiting.sort_reviews.map((review) => (
-                <WaitingRow key={review.id} title={review.title} meta={`Sorted ${timeAgo(review.created_at)}`}>
-                  <button type="button" className={ROW_BUTTON_CLASS} onClick={() => onOpenReview(review.id)}>
-                    Review
-                  </button>
-                </WaitingRow>
-              ))}
-            </ul>
           </div>
         )}
 
@@ -68,10 +51,10 @@ export function WaitingOnYou({ waiting, canManage, isOwner, panelKey, onConflict
 
         {waiting.failed_files.length > 0 && (
           <div>
-            <GroupLabel id={ANCHOR_FAILED}>Files that failed to sort</GroupLabel>
+            <GroupLabel id={ANCHOR_FAILED}>Files Anril could not read</GroupLabel>
             <ul className="flex flex-col gap-2">
               {waiting.failed_files.map((file) => (
-                <FailedFileRow key={file.id} file={file} canManage={canManage} />
+                <FailedFileRow key={file.id} file={file} />
               ))}
             </ul>
           </div>

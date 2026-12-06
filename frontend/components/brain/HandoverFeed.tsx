@@ -16,7 +16,7 @@ function labelFor(h: BrainHandover): string {
 }
 
 function addAnswerHref(question: string | null): string {
-  const params = new URLSearchParams({ tab: "documents" });
+  const params = new URLSearchParams({ tab: "situations" });
   if (question?.trim()) params.set("question", question.trim());
   return `/dashboard/knowledge?${params.toString()}`;
 }

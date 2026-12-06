@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.routes import consistency as routes
 from app.services import consistency
-from app.services import knowledge_sort as ks
+from app.services import knowledge_docs
 from app.services import knowledge_versions as kv
 
 CHECKED = "2026-09-30T10:00:00+00:00"
@@ -84,7 +84,7 @@ class World:
             {"id": "d1", "name": "kb.docx", "text": self.file_text, "editable": True}])
         monkeypatch.setattr(kv, "current_description", lambda tenant_id: self.description)
         monkeypatch.setattr(kv, "save_description", save_description)
-        monkeypatch.setattr(ks, "update_facts", update_facts)
+        monkeypatch.setattr(knowledge_docs, "update_facts", update_facts)
         return self
 
 
@@ -131,8 +131,8 @@ class TestApplyFixes:
         result = fix(["p", "f", "n"], owner=False)
         assert result["applied"] == ["f"]
         assert [(s["id"], s["reason"], s["code"]) for s in result["skipped"]] == [
-            ("p", "Only an account owner can change the Description.", "owner_only"),
-            ("n", "Only an account owner can change the Description.", "owner_only")]
+            ("p", "Only an owner can change the Profile", "owner_only"),
+            ("n", "Only an owner can change the Profile", "owner_only")]
         assert world.description_saves == [] and len(world.fact_saves) == 1
 
     def test_stale_checked_at_raises_409_and_changes_nothing(self, world):
@@ -154,10 +154,12 @@ class TestApplyFixes:
         assert world.fact_saves == [("d1", "Fees: Rs 49 per question.\nRefunds: Rs 49 back.")]
         assert result["index_jobs"] == [{"document_id": "d1", "facts": world.file_text, "campaign_tag_id": None}]
 
-    def test_a_file_that_is_not_sorted_is_skipped(self, world):
-        world.report["issues"] = [_issue("k", "x", "", where="knowledge", document_id="d1", editable=False)]
+    def test_a_report_saved_when_unsorted_files_were_read_only_is_still_fixable(self, world):
+        # Every indexed file is editable now; an old report's editable=False no longer blocks the fix.
+        world.report["issues"] = [_issue("k", "We are open daily.", "", where="knowledge", document_id="d1", editable=False)]
         result = fix(["k"])
-        assert [(s["id"], s["code"]) for s in result["skipped"]] == [("k", "not_editable")]
+        assert result["applied"] == ["k"] and not result["skipped"]
+        assert world.file_text == "Fees: Rs 99 per question."
 
     def test_a_missing_file_fails_and_a_stale_handover_line_never_writes(self, world):
         world.report["issues"] = [
@@ -314,7 +316,7 @@ class TestRoutes:
         async def fake_recheck(tenant_id):
             background["recheck"].append(tenant_id)
 
-        monkeypatch.setattr(ks, "index_facts", fake_index)
+        monkeypatch.setattr(knowledge_docs, "index_facts", fake_index)
         monkeypatch.setattr(consistency, "run_check_safely", fake_recheck)
         monkeypatch.setattr(routes, "get_supabase", lambda: object())
         app = FastAPI()

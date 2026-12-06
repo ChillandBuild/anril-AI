@@ -102,8 +102,8 @@ export function ConsistencyPanel({ canManage, isOwner, onChanged, embedded = fal
     onChanged?.();
   }
 
-  async function handleFix(id: string, text?: string) {
-    await fixIssue(id, text);
+  async function handleFix(id: string, text?: string, keep?: "a" | "b") {
+    await fixIssue(id, text, keep);
     await afterChange();
   }
 
@@ -237,10 +237,10 @@ export function ConsistencyPanel({ canManage, isOwner, onChanged, embedded = fal
           </span>
           <div className="min-w-0">
             <p className="font-display text-sm font-bold text-ink">
-              Anril found {issues.length} thing{issues.length === 1 ? "" : "s"} that disagree{issues.length === 1 ? "s" : ""} with your Services page
+              Anril found {issues.length} thing{issues.length === 1 ? "" : "s"} that disagree
             </p>
             <p className="mt-0.5 max-w-xl font-body text-xs leading-relaxed text-ink-secondary">
-              Anril always follows your Services page when they disagree, but fixing these keeps every answer consistent.
+              Anril always follows your Services page when something disagrees with it. Fixing these keeps every answer consistent.
               {checkedAt ? ` Last checked ${timeAgo(checkedAt)}.` : ""}
             </p>
           </div>

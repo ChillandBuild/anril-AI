@@ -6,21 +6,13 @@ import { topLineText, type MainAction } from "./brainLogic";
 interface HubTopLineProps {
   waitingCount: number;
   action: MainAction;
-  onOpenReview: (reviewId: string) => void;
   onOpenAnchor?: (anchor: string) => void;
 }
 
 const ACTION_CLASS =
   "inline-flex min-h-10 items-center justify-center rounded-xl bg-primary px-4 font-label text-sm font-bold text-white transition hover:bg-primary-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
-function ActionControl({ action, onOpenReview, onOpenAnchor }: { action: MainAction; onOpenReview: (id: string) => void; onOpenAnchor?: (anchor: string) => void }) {
-  if (action.kind === "review") {
-    return (
-      <button type="button" className={ACTION_CLASS} onClick={() => onOpenReview(action.reviewId)}>
-        {action.label}
-      </button>
-    );
-  }
+function ActionControl({ action, onOpenAnchor }: { action: MainAction; onOpenAnchor?: (anchor: string) => void }) {
   if (action.kind === "anchor") {
     if (onOpenAnchor) return <button type="button" className={ACTION_CLASS} onClick={() => onOpenAnchor(action.anchor)}>{action.label}</button>;
     return (
@@ -36,7 +28,7 @@ function ActionControl({ action, onOpenReview, onOpenAnchor }: { action: MainAct
   );
 }
 
-export function HubTopLine({ waitingCount, action, onOpenReview, onOpenAnchor }: HubTopLineProps) {
+export function HubTopLine({ waitingCount, action, onOpenAnchor }: HubTopLineProps) {
   const isReady = waitingCount <= 0;
   const Icon = isReady ? CheckCircle2 : AlertTriangle;
   return (
@@ -59,7 +51,7 @@ export function HubTopLine({ waitingCount, action, onOpenReview, onOpenAnchor }:
           {topLineText(waitingCount)}
         </p>
       </div>
-      <ActionControl action={action} onOpenReview={onOpenReview} onOpenAnchor={onOpenAnchor} />
+      <ActionControl action={action} onOpenAnchor={onOpenAnchor} />
     </div>
   );
 }
