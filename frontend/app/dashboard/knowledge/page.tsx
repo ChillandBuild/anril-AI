@@ -34,7 +34,7 @@ import { AutoGrowTextarea } from "./useAutoGrow";
 import KitStarter from "./KitStarter";
 import { Select } from "@/components/ui/Select";
 import ReadinessLine from "./ReadinessLine";
-import KnowledgeGapAnswerForm from "./KnowledgeGapAnswerForm";
+import SituationsTab from "./SituationsTab";
 import AddWebsiteCard from "./AddWebsiteCard";
 import DocBusiness from "./DocBusiness";
 import AboutEachBusiness from "./AboutEachBusiness";
@@ -319,20 +319,17 @@ export default function KnowledgePage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const rawTab = searchParams.get("tab");
-  // Documents (RAG) is the default (2026-09-20): uploading is the job clients come
-  // here for, and since the description gate was removed nothing has to happen
-  // first. The Description is one click on, at `?tab=description`; `?tab=ai-tune`
-  // is an old link that still lands there, and `?tab=documents` still works.
-  // Flipping this back means changing four places: here, the pill array order in
-  // AppHeader, its `isActive` derivation, and `getPageMeta()`'s tabLabel default.
-  const tab = (rawTab === "description" || rawTab === "ai-tune"
-    ? "description"
-    : "documents") as "documents" | "description";
+  // Three tabs (2026-12): Profile, Situations, Knowledge (keys "description", "situations",
+  // "documents"). Profile is the default; `?tab=ai-tune` is an old link that still lands there.
+  // The tab pills live in components/nav/headerTabs.ts: the first entry there is the default.
+  const tab = (rawTab === "documents" || rawTab === "situations" ? rawTab : "description") as
+    | "documents"
+    | "situations"
+    | "description";
 
   // The hub links here with ?status=failed to land on the files that could not be read.
   const presetStatus = searchParams.get("status");
   const gapQuestion = searchParams.get("question")?.trim().slice(0, 2000) ?? "";
-  const uploadedDocumentId = searchParams.get("uploaded");
   useEffect(() => {
     if (presetStatus && PRESETTABLE_STATUSES.includes(presetStatus)) setStatusFilter(presetStatus);
   }, [presetStatus]);
@@ -895,7 +892,9 @@ export default function KnowledgePage() {
     <div className="max-w-7xl mx-auto">
       <ConflictsLink className="mb-6" />
 
-      {tab === "documents" ? (
+      {tab === "situations" ? (
+        <SituationsTab canManage={canManageKnowledge} gapQuestion={gapQuestion} />
+      ) : tab === "documents" ? (
         <div className="space-y-6">
           {/* ── Top Overview Stats ────────────────────────────────────────── */}
           <p className="md:hidden font-body text-sm font-semibold text-ink">
@@ -959,19 +958,6 @@ export default function KnowledgePage() {
               stacked
             />
           </div>
-
-          {gapQuestion && (
-            <KnowledgeGapAnswerForm
-              key={`${gapQuestion}:${uploadedDocumentId ?? ""}`}
-              question={gapQuestion}
-              uploadedDocumentId={uploadedDocumentId}
-              canManage={canManageKnowledge}
-              onUploaded={async () => {
-                announceApprovalsChanged();
-                await loadDocuments();
-              }}
-            />
-          )}
 
           {canManageKnowledge && (
             <AddWebsiteCard

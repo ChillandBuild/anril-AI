@@ -75,3 +75,29 @@ Strict rules:
 - If I describe situations like "when the customer says X, do Y", do not put them under the headings. List them separately at the very end under the line FOR SITUATIONS, one per line.
 
 When done, show me the full Profile so I can copy it into Anril.`;
+
+// The Situations prompt: the owner pastes it into ChatGPT (or any assistant) together with their
+// rulebook, and pastes the WHEN/DO blocks it writes into Situations > Paste many. Draft copy; Task 12 polishes it.
+export const SITUATIONS_PROMPT = `I'm setting up Anril, an AI assistant that replies to my customers on WhatsApp. Below is my rulebook (rules, policies, "if the customer says X, do Y" instructions). Turn it into Situations.
+
+A Situation has two lines:
+WHEN: the customer's situation or question, up to 160 characters.
+DO: what Anril should say or do, up to 800 characters.
+
+Write each Situation as one block, and leave ONE blank line between blocks. Example:
+
+WHEN: The customer asks for a discount
+DO: Say prices are fixed. Offer to share this month's offer, then ask if they want to book.
+
+WHEN: The customer is angry or says they want a refund
+DO: Apologise once, say a team member will call within the hour, and hand the chat over to a person.
+
+Strict rules:
+- Keep my own wording. Do not polish, shorten or rewrite my phrases.
+- One situation per block. If a rule covers two situations, write two blocks.
+- Leave out prices, opening hours and phone numbers (they live in other places in Anril).
+- Leave out rules that apply to every message, such as tone or greetings. Those belong in the Profile.
+- Never invent anything. If a rule is unclear, skip it and list it at the end under "UNCLEAR".
+
+Here is my rulebook:
+`;

@@ -75,7 +75,7 @@ function AnswerPane({
           <label className="flex flex-col gap-1.5 font-label text-xs font-bold text-ink">
             Your answer
             <textarea value={text} onChange={(e) => setText(e.target.value)} maxLength={1000} rows={4}
-              className={`${FIELD} resize-y font-normal`} placeholder="Write it the way you would say it to a customer. It is saved to Teach & offers." />
+              className={`${FIELD} resize-y font-normal`} placeholder="Write it the way you would say it to a customer. It is saved as a situation." />
           </label>
           <div>
             <p className="font-label text-xs font-bold uppercase tracking-wide text-ink-secondary">Anril will say</p>

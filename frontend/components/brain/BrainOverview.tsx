@@ -92,7 +92,7 @@ export function BrainOverview({ canManage, canSeeMoney }: { canManage: boolean; 
             </p>
           </div>
           {data.missing.length > 0 && canManage && (
-            <Link href="/dashboard/knowledge" className="inline-flex h-10 items-center rounded-xl bg-primary px-4 text-sm font-bold text-white hover:bg-primary-dark">Add now</Link>
+            <Link href="/dashboard/knowledge?tab=documents" className="inline-flex h-10 items-center rounded-xl bg-primary px-4 text-sm font-bold text-white hover:bg-primary-dark">Add now</Link>
           )}
         </div>
 

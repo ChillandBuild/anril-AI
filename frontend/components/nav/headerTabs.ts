@@ -42,13 +42,15 @@ export const HEADER_TABS: Record<string, HeaderTabSet> = {
       { value: "activity", label: "Activity Log" },
     ],
   },
-  // Documents (RAG) is the default landing tab (2026-09-20). `?tab=ai-tune` is
-  // an old link that still opens the Description.
+  // Three drawers (2026-12): Profile (who the business is), Situations (WHEN -> DO cards) and
+  // Knowledge (reference files). Profile is the default landing tab. `?tab=ai-tune` is an old
+  // link that still opens the Profile; the keys stay "description" and "documents".
   "/dashboard/knowledge": {
     aliases: { "ai-tune": "description" },
     tabs: [
-      { value: "documents", label: "Documents" },
-      { value: "description", label: "Description" },
+      { value: "description", label: "Profile" },
+      { value: "situations", label: "Situations" },
+      { value: "documents", label: "Knowledge" },
     ],
   },
   "/dashboard/analytics": {

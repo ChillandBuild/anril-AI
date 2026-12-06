@@ -1211,6 +1211,41 @@ export interface ReengagementLog {
   leads?: { name: string | null; phone: string; segment: string | null } | null;
 }
 
+export interface SituationCard {
+  id: string;
+  when: string;
+  do: string;
+  source: string | null;
+  business_line_id: string | null;
+  /** "Shared" or the business name. */
+  line_name: string;
+  updated_at: string | null;
+  has_embedding: boolean;
+}
+
+export interface SituationList {
+  cards: SituationCard[];
+  total_chars: number;
+  /** True while every card still goes into every reply (total under 2,500 characters). */
+  all_in: boolean;
+}
+
+export interface SituationProblem {
+  block: number | null;
+  text: string;
+  error: string;
+}
+
+export interface SituationVersion {
+  id: string;
+  item_id: string | null;
+  when: string;
+  do: string;
+  reason: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
 export interface KnowledgeReadinessItem {
   key: "about" | "how_to_buy" | "prices" | "handover" | "who" | "never" | "questions" | "voice";
   label: string;
@@ -4631,6 +4666,30 @@ export const api = {
       }),
   },
   /** Anril Setup > Teach & offers (backend routes/ai_teach.py). */
+  situations: {
+    list: () => apiFetch<SituationList>(`/api/v1/situations`),
+    create: (body: { when: string; do: string; business_line_id?: string | null }) =>
+      apiFetch<SituationCard>(`/api/v1/situations`, { method: "POST", body: JSON.stringify(body) }),
+    /** Reads pasted WHEN:/DO: blocks and says what would be saved. Saves nothing. */
+    parse: (text: string) =>
+      apiFetch<{ cards: { when: string; do: string }[]; problems: SituationProblem[] }>(`/api/v1/situations/parse`, {
+        method: "POST",
+        body: JSON.stringify({ text }),
+      }),
+    bulk: (text: string, businessLineId?: string | null) =>
+      apiFetch<{ saved: number; problems: SituationProblem[] }>(`/api/v1/situations/bulk`, {
+        method: "POST",
+        body: JSON.stringify({ text, business_line_id: businessLineId ?? null }),
+      }),
+    /** Send only the fields that change; business_line_id (null = Shared) moves the card. */
+    update: (id: string, body: { when?: string; do?: string; business_line_id?: string | null }) =>
+      apiFetch<SituationCard>(`/api/v1/situations/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+    remove: (id: string) => apiFetch<{ deleted: boolean }>(`/api/v1/situations/${id}`, { method: "DELETE" }),
+    versions: (itemId: string) =>
+      apiFetch<SituationVersion[]>(`/api/v1/situations/versions?item_id=${encodeURIComponent(itemId)}`),
+    restore: (versionId: string) =>
+      apiFetch<SituationCard>(`/api/v1/situations/versions/${versionId}/restore`, { method: "POST" }),
+  },
   aiTeach: {
     items: (kind?: TeachKind) =>
       apiFetch<TeachItem[]>(`/api/v1/ai-teach/items${kind ? `?kind=${kind}` : ""}`),

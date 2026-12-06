@@ -246,7 +246,7 @@ function getBaseRouteMetadata(pathname: string, searchParams: URLSearchParams) {
   if (pathname === "/dashboard/knowledge") {
     return {
       title: "Knowledge Base",
-      description: "Upload documents and tune AI prompts to answer lead queries accurately.",
+      description: "The Profile, the Situations and the files Anril uses to answer your customers.",
     };
   }
   if (pathname === "/dashboard/brain") {

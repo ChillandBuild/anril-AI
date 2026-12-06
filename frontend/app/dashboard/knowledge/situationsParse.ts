@@ -1,0 +1,119 @@
+// A browser copy of the paste parser in backend/app/services/situations.py (parse_paste),
+// used only for the live "12 cards found, 1 problem" line while someone pastes. The server's
+// POST /situations/parse stays the authority; Save always goes through it.
+
+export const MAX_WHEN = 160;
+export const MAX_DO = 800;
+/** Total characters of all cards below which every card goes into every reply. */
+export const ALL_IN_CHARS = 2500;
+/** Per-card framing counted in the total, same as the server (_CARD_OVERHEAD). */
+export const CARD_OVERHEAD = 12;
+
+export interface ParsedCard {
+  when: string;
+  do: string;
+}
+
+export interface ParseProblem {
+  block: number | null;
+  text: string;
+  error: string;
+}
+
+export interface ParseResult {
+  cards: ParsedCard[];
+  problems: ParseProblem[];
+}
+
+const PROBLEM_TEXT_MAX = 300;
+const LABEL = /^\s*[-*•]?\s*\**\s*(when|do)\s*\**\s*[:：]\s*\**\s*(.*)$/i;
+
+function squash(text: string | null | undefined): string {
+  return (text ?? "").replace(/\s+/g, " ").trim();
+}
+
+function splitBlocks(text: string): string[][] {
+  const blocks: string[][] = [];
+  let current: string[] = [];
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (line) current.push(line);
+    else if (current.length) {
+      blocks.push(current);
+      current = [];
+    }
+  }
+  if (current.length) blocks.push(current);
+  return blocks;
+}
+
+type Fields = { when: string | null; do: string | null };
+
+function blockCards(lines: string[]): Fields[] {
+  const cards: Fields[] = [];
+  let current: Fields | null = null;
+  let field: "when" | "do" | null = null;
+  for (const line of lines) {
+    const m = LABEL.exec(line);
+    if (m) {
+      field = m[1].toLowerCase() as "when" | "do";
+      if (current === null || current[field] !== null) {
+        current = { when: null, do: null };
+        cards.push(current);
+      }
+      current[field] = m[2].trim();
+    } else if (current !== null && field !== null) {
+      current[field] = squash(`${current[field]} ${line}`);
+    } else if (current === null) {
+      current = { when: null, do: null };
+      cards.push(current);
+    }
+  }
+  return cards;
+}
+
+export function parsePaste(text: string): ParseResult {
+  const cards: ParsedCard[] = [];
+  const problems: ParseProblem[] = [];
+  const clean = (text || "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'");
+  splitBlocks(clean).forEach((lines, index) => {
+    const raw = lines.join("\n").slice(0, PROBLEM_TEXT_MAX);
+    for (const fields of blockCards(lines)) {
+      const when = squash(fields.when);
+      const doText = squash(fields.do);
+      const errors: string[] = [];
+      if (fields.when === null && fields.do === null) errors.push("This block has no WHEN: and DO: lines.");
+      else if (fields.do === null) errors.push("This block has no DO: line.");
+      else if (fields.when === null) errors.push("This block has no WHEN: line.");
+      else {
+        if (!when) errors.push("WHEN is empty.");
+        else if (when.length > MAX_WHEN) errors.push(`WHEN is ${when.length} characters; the most is ${MAX_WHEN}.`);
+        if (!doText) errors.push("DO is empty.");
+        else if (doText.length > MAX_DO) errors.push(`DO is ${doText.length} characters; the most is ${MAX_DO}.`);
+      }
+      if (errors.length) problems.push({ block: index + 1, text: raw, error: errors.join(" ") });
+      else cards.push({ when, do: doText });
+    }
+  });
+  return { cards, problems };
+}
+
+/** "12 cards found, 1 problem" (empty before anything is pasted). */
+export function previewLine(result: ParseResult): string {
+  if (!result.cards.length && !result.problems.length) return "";
+  const c = result.cards.length;
+  const p = result.problems.length;
+  return `${c} ${c === 1 ? "card" : "cards"} found, ${p} ${p === 1 ? "problem" : "problems"}`;
+}
+
+/** The usage meter's words: how the cards' total length decides what goes into a reply. */
+export function usageText(totalChars: number, allIn: boolean): string {
+  const n = totalChars.toLocaleString("en-US");
+  return allIn
+    ? `${n} / ${ALL_IN_CHARS.toLocaleString("en-US")} characters — all cards go into every reply`
+    : `${n} characters — the 3 best-matching cards go into each reply`;
+}

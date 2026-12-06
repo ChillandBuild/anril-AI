@@ -12,7 +12,7 @@ interface FailedFileRowProps {
 export function FailedFileRow({ file }: FailedFileRowProps) {
   return (
     <WaitingRow title={file.name} meta="Anril couldn't read this file">
-      <Link href="/dashboard/knowledge?status=failed" className={ROW_LINK_CLASS}>
+      <Link href="/dashboard/knowledge?tab=documents&status=failed" className={ROW_LINK_CLASS}>
         Open Knowledge
       </Link>
     </WaitingRow>

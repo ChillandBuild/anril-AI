@@ -1,0 +1,73 @@
+import { describe, expect, it } from "vitest";
+import { MAX_DO, MAX_WHEN, parsePaste, previewLine, usageText } from "./situationsParse";
+
+describe("parsePaste", () => {
+  it("reads two blocks", () => {
+    const r = parsePaste(
+      "WHEN: Customer asks for a discount\nDO: Offer 5% once, then hand over.\n\nWHEN: Customer asks for a callback\nDO: Ask for a time and hand over.",
+    );
+    expect(r.cards).toEqual([
+      { when: "Customer asks for a discount", do: "Offer 5% once, then hand over." },
+      { when: "Customer asks for a callback", do: "Ask for a time and hand over." },
+    ]);
+    expect(r.problems).toEqual([]);
+  });
+
+  it("copes with a messy paste: CRLF, lowercase, bullets, wrapped DO, curly quotes", () => {
+    const r = parsePaste(
+      "- WHEN: asks about “pooja”\r\n- DO: say it is booked\r\nin advance.\r\n\r\nwhen: angry customer\r\ndo: apologise and hand over\r\n\r\n* **WHEN:** wants a refund\r\n* **DO:** hand over",
+    );
+    expect(r.problems).toEqual([]);
+    expect(r.cards).toEqual([
+      { when: 'asks about "pooja"', do: "say it is booked in advance." },
+      { when: "angry customer", do: "apologise and hand over" },
+      { when: "wants a refund", do: "hand over" },
+    ]);
+  });
+
+  it("reports a block with no DO as a problem and saves no card for it", () => {
+    const r = parsePaste("WHEN: Customer asks for a discount");
+    expect(r.cards).toEqual([]);
+    expect(r.problems).toHaveLength(1);
+    expect(r.problems[0].error).toBe("This block has no DO: line.");
+    expect(r.problems[0].block).toBe(1);
+  });
+
+  it("reports a WHEN over the limit", () => {
+    const r = parsePaste(`WHEN: ${"a".repeat(MAX_WHEN + 1)}\nDO: ok`);
+    expect(r.problems[0].error).toBe(`WHEN is ${MAX_WHEN + 1} characters; the most is ${MAX_WHEN}.`);
+    const d = parsePaste(`WHEN: ok\nDO: ${"b".repeat(MAX_DO + 1)}`);
+    expect(d.problems[0].error).toBe(`DO is ${MAX_DO + 1} characters; the most is ${MAX_DO}.`);
+  });
+
+  it("starts a new card when a filled label repeats without a blank line", () => {
+    const r = parsePaste("WHEN: a\nDO: b\nWHEN: c\nDO: d");
+    expect(r.cards).toEqual([{ when: "a", do: "b" }, { when: "c", do: "d" }]);
+  });
+});
+
+describe("previewLine", () => {
+  it("says nothing before anything is pasted", () => {
+    expect(previewLine(parsePaste("  "))).toBe("");
+  });
+
+  it("counts cards and problems", () => {
+    const blocks = Array.from({ length: 12 }, (_, i) => `WHEN: w${i}\nDO: d${i}`);
+    blocks.push("WHEN: only a when");
+    expect(previewLine(parsePaste(blocks.join("\n\n")))).toBe("12 cards found, 1 problem");
+  });
+
+  it("uses singular and plural", () => {
+    expect(previewLine(parsePaste("WHEN: a\nDO: b"))).toBe("1 card found, 0 problems");
+  });
+});
+
+describe("usageText", () => {
+  it("shows the meter while every card still goes in", () => {
+    expect(usageText(1840, true)).toBe("1,840 / 2,500 characters — all cards go into every reply");
+  });
+
+  it("explains the cut-off once the cards pass the limit", () => {
+    expect(usageText(3920, false)).toBe("3,920 characters — the 3 best-matching cards go into each reply");
+  });
+});
