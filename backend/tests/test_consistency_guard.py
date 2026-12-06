@@ -736,3 +736,37 @@ class TestMergedQuoteKeepsSourceSpacing:
         consistency.apply_fix(object(), T, "h1", user_id="u1", is_owner=True)
         assert writes == ["Hello. Open 10 AM–6 PM daily. Call us."]     # _replace_line squeezes double spaces; the fix applies
         assert saved["issues"] == []
+
+
+class TestRangeKeepsItsMeridiem:
+    """Round 4: the units check after a range ("5 to 7 days", "2 to 3 guests") must never make the second
+    clock give back its am/pm (or minutes): the span would end mid-clock and the rewrite would read "PMpm"."""
+
+    @pytest.mark.parametrize("line,expected", [
+        ("Open 9am-5pm guests welcome.", "Open 10 AM–6 PM guests welcome."),
+        ("Open 9am to 5pm students only.", "Open 10 AM–6 PM students only."),
+    ])
+    def test_a_time_followed_by_a_people_word_is_rewritten_whole(self, line, expected):
+        issues = consistency.hours_issues(_src(description=line))
+        assert len(issues) == 1 and issues[0]["proposed"] == expected
+
+    def test_a_time_followed_by_an_older_unit_never_leaves_its_meridiem_behind(self):
+        for issue in consistency.hours_issues(_src(description="Open 9am-5pm days a week")):
+            assert "pmpm" not in (issue["proposed"] or "").lower()
+
+    # Every hours line the guard tests use: no proposal may glue a new meridiem onto a leftover one.
+    _HOURS_LINES = [
+        "We are open Mon-Sat 9 to 5.", "Open Mon-Sat, 9am-5pm.", "Hours: 9:30 am to 7 pm daily.", "Mon-Sat 9 to 5",
+        "We are open 9am-5pm.", "We are open 9am to 6pm.", "Working hours: 10am-7pm", "Available 9am-5pm.",
+        "Working hours 10am-7pm", "Available 9am to 9pm", "Working times 9 to 5.", "Yoga class every Monday 7am-8am.",
+        "Daily 9am to 6pm sessions", "Open 9am-5 p.m. daily", "Open 9am-5 p.m.", "Open 9am-5 p.m. Closed Sundays.",
+        "We are open 9am-5 p.m. daily and closed on holidays.", "Hello. Open 9am-5 p.m.  daily. Call us.",
+        "Open 9am-5pm guests welcome.", "Open 9am to 5pm students only.", "Open 9am-5pm days a week",
+        "Open 9:30am-5:30pm guests welcome.", "Open 9 a.m. to 5 p.m. members only.", "Open 9am-5 pm kids welcome.",
+    ]
+
+    @pytest.mark.parametrize("line", _HOURS_LINES)
+    def test_no_proposal_doubles_a_meridiem(self, line):
+        for issue in consistency.hours_issues(_src(description=line)):
+            low = (issue["proposed"] or "").lower()
+            assert not any(bad in low for bad in ("pmpm", "amam", "pmam", "ampm")), (line, issue["proposed"])

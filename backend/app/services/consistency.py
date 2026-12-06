@@ -395,10 +395,18 @@ def phone_issues(src: dict) -> list[dict]:
 # A day-time range: "10 AM-6 PM", "10am to 6pm", "9:30 am to 7 pm", "9 to 5". A am/pm on one side only
 # ("10-6pm") is read the usual way: the closing time is the afternoon.
 _CLOCK = r"(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)?"
+_RANGE_UNITS = (
+    r"(?:(?:working|business)\s+)?(?:days?|weeks?|months?|years?|hours?|hrs?|mins?|minutes?|%|km|kg"
+    r"|people|persons?|members?|pax|guests?|kids?|children|students?|seats?)"
+)
+# After the second clock: never the start of a longer number or date. The unit check ("5 to 7 days",
+# "2 to 3 guests") only applies when the second clock has no am/pm (group 6): "5pm guests" is a time.
+# Without that, the regex would backtrack, give back the am/pm ("9am-5" + "pm guests") and the rewrite
+# would read "6 PMpm". So with no am/pm, the next thing may not be an am/pm either: a span never ends
+# mid-clock. Minutes cannot be given back either: "5" before ":30" fails the first check.
 _HOURS_RE = re.compile(
     rf"(?<![\d:/.-]){_CLOCK}\s*(?:-|–|—|to|till|until)\s*{_CLOCK}"
-    r"(?![\d:]|[-/.]\d|\s*(?:(?:working|business)\s+)?(?:days?|weeks?|months?|years?|hours?|hrs?|mins?|minutes?|%|km|kg"
-    r"|people|persons?|members?|pax|guests?|kids?|children|students?|seats?))",
+    rf"(?![\d:]|[-/.]\d)(?(6)|(?!\s*[ap]\.?m|\s*{_RANGE_UNITS}))",
     re.IGNORECASE,
 )
 # "5 to 7 days" is not opening hours: a range written with no am/pm and no minutes needs a word that
