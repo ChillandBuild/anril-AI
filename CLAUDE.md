@@ -24,17 +24,21 @@
 
 ## How we work — the sprint (every task, no need to be told)
 
-- Skills below are the `superpowers` plugin (`superpowers:` prefix) plus Claude Code's built-in `/code-review`,
-  `/simplify` and `/security-review`. Never `/ship`: the built-in one commits and pushes.
-- Front door: new feature, idea or behavior change → `superpowers:brainstorming`, one question at a time,
+- No process plugin: the `superpowers` plugin is off (Prem, 2026-12-07); never invoke `superpowers:*` skills.
+  Run the steps below directly. Built-in skills still used: `/code-review`, `/simplify`, `/security-review`.
+  Never `/ship`: the built-in one commits and pushes.
+- Front door: new feature, idea or behavior change → ask one question at a time
   until ~95% sure what the user wants (glossary of Prem's terms: `.agents/context/prem-glossary.md`).
-  Bug → `superpowers:systematic-debugging` first. A fully specified one-liner skips the questions.
+  Bug → find where and why first (root cause, with evidence), then one recommended fix.
+  A fully specified one-liner skips the questions.
 - Plan time → last step before writing a multi-file plan: `git fetch`, then
   `git log origin/main --author=keerthi-sarav --oneline --name-only -20` against the plan's files; list the
   migrations folder on origin/main rather than hardcoding the next number (two plans collided on 2026-08-24).
-- Flow: `superpowers:writing-plans` (show the plan, wait for approval) → `superpowers:executing-plans`
-  (or `superpowers:subagent-driven-development` for workers) → `superpowers:test-driven-development` →
-  `/code-review` → `/simplify` → `superpowers:verification-before-completion`. Bug fix: a regression test first.
+- Flow: write the plan yourself as a file (exact files, signatures, test names and inputs), show it, wait for
+  approval → build task by task, each test written first and seen failing → `/code-review` → `/simplify` →
+  verify: run the tests and look at the result before saying done. Bug fix: a regression test first.
+- Another model builds (e.g. Gemini in Antigravity): the plan file sits in the project root, untracked, and must
+  stand on its own. Claude reviews every commit. Migrations, live DB changes and pushes stay with Claude and Prem.
 - Who does the work: the model running the session plans and allocates. Opus → Sonnet and Haiku
   workers; Sonnet → Haiku workers. Haiku: search, renames, running tests/lint, docs, boilerplate
   from an exact spec. Sonnet: logic changes. Never delegated down (the planner does it itself):
@@ -62,7 +66,7 @@
   same files; if any, rebase and re-run the tests.
 - Weekly → a short retro: what shipped, what broke.
 - A push to `main` auto-deploys the backend on Render. Push or deploy only when the user says so, every time;
-  `superpowers:verification-before-completion` is the go/no-go check, not permission to push.
+  the verify step is the go/no-go check, not permission to push.
   After a push, don't check or wait for the Render deploy to go live; only when the user asks.
 
 ## Agent Routing Instructions
