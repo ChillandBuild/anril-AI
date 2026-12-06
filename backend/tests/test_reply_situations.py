@@ -121,6 +121,8 @@ def test_one_jina_call_per_reply(db, monkeypatch):
     db.rpc_handlers["match_knowledge_chunks"] = lambda params: [{"content": "Fees are 500"}]
     jina = AsyncMock(return_value=[[0.1, 0.2]])
     monkeypatch.setattr(embeddings, "_call_jina", jina)
+    monkeypatch.setattr(sit, "get_setting", lambda key, fallback=None, tenant_id=None:
+                        "semantic" if key == "situations_match_mode" else fallback)   # opted in
 
     async def one_reply():
         excerpts = await knowledge_service._semantic_search(db, T, "what are the fees?")

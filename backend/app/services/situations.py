@@ -6,7 +6,8 @@ and the prompt block. Customers write English, Tamil script and Tanglish (Tamil 
 so nothing here uses \\w or \\b: both mishandle Tamil combining marks.
 
 Which cards go into a reply: all of them while they fit in ALL_IN_CHARS, otherwise the TOP_N that
-best match the customer's message (embeddings first, keywords if that finds nothing or fails)."""
+best match the customer's message: by shared words (MATCH_MODE), or for a tenant that opted in by
+meaning (embeddings first, keywords if that finds nothing or fails)."""
 import logging
 import re
 import unicodedata
@@ -23,8 +24,13 @@ MAX_WHEN = 160
 MAX_DO = 800
 ALL_IN_CHARS = 2500
 TOP_N = 3
-MIN_SIMILARITY = 0.5   # provisional: Task 13 measures it on Tamil and Tanglish
-KEYWORD_CUTOFF = 0.5   # provisional: Task 13
+# Measured 2026-12-07 on evals/situations (49 messages, EN / Tamil / Tanglish, 30 cards, two businesses):
+# the cut-offs with zero false hits and the most hits. Semantic at 0.55 still missed 9 of 12 Tamil and
+# 11 of 13 Tanglish messages (Jina scores Tanglish 0.04-0.30 even when the right card ranks first), so
+# matching by meaning is off by default (spec 6.2: keyword ships first, embeddings follow).
+MIN_SIMILARITY = 0.55
+KEYWORD_CUTOFF = 0.5
+MATCH_MODE = "keyword"  # default; a tenant opts in with the situations_match_mode setting = "semantic"
 
 _CARD_OVERHEAD = 12    # "- WHEN: " + " -> DO: " style framing, counted per card for the all-in budget
 _PROBLEM_TEXT_MAX = 300
@@ -140,12 +146,48 @@ def tokens(text: str) -> list[str]:
     return out
 
 
+# Words that frame a WHEN line ("Customer says ...", "someone asks if ...", "... என்று கேட்டால்")
+# without saying anything about the situation. They are not counted, so "Customer says just tell me
+# or stop asking" is scored on just / tell / me / stop / asking. Measured in Task 13 (evals/situations).
+_WHEN_FRAMING = frozenset({
+    "customer", "customers", "client", "user", "lead", "someone", "somebody", "anyone",
+    "says", "said", "asks", "asked", "ask", "wants", "writes", "mentions",
+    "if", "whether", "or", "and", "the", "an", "of", "to", "for", "about", "is", "are",
+    "they", "their", "them", "it", "that", "this", "with", "in", "on", "at", "by", "from", "like",
+    "nu", "kekuranga", "kekkuranga", "solranga", "sonna", "kettal", "kettaal",
+    "கேட்டால்", "என்று", "என்றால்", "அல்லது", "சொன்னால்", "வாடிக்கையாளர்",
+})
+_PULLI = "\u0bcd"   # the Tamil virama (pulli)
+_TAMIL_STEM_MIN = 4    # code points: விலை, தமிழ (தமிழ் without its pulli)
+
+
+def _is_tamil(word: str) -> bool:
+    return any("\u0b80" <= ch <= "\u0bff" for ch in word)
+
+
+def _same_word(a: str, b: str) -> bool:
+    """Equal, or (Tamil only) one is the other plus a case or verb ending: விலை / விலையை,
+    தமிழ் / தமிழில். The shorter word, less a final pulli, must be at least _TAMIL_STEM_MIN code
+    points and start the longer one, so பொருத்தம் / பொருள் and ஆப் / ஆப்பிள் stay apart."""
+    if a == b:
+        return True
+    if not (_is_tamil(a) and _is_tamil(b)):
+        return False
+    short, long_ = sorted((a, b), key=len)
+    stem = short[:-1] if short.endswith(_PULLI) else short
+    return len(stem) >= _TAMIL_STEM_MIN and long_.startswith(stem)
+
+
 def keyword_score(when: str, message: str) -> float:
-    """The share of the WHEN's words that appear in the message (0.0 when the WHEN has none)."""
+    """The share of the WHEN's words that appear in the message (0.0 when the WHEN has none).
+    Framing words are left out of the WHEN unless it has nothing else; Tamil words match their
+    suffixed forms (see _same_word)."""
     wanted = set(tokens(when))
+    wanted = (wanted - _WHEN_FRAMING) or wanted
     if not wanted:
         return 0.0
-    return len(wanted & set(tokens(message))) / len(wanted)
+    got = set(tokens(message))
+    return sum(1 for w in wanted if w in got or any(_same_word(w, g) for g in got)) / len(wanted)
 
 
 # ---------- embeddings ----------
@@ -219,6 +261,20 @@ async def _semantic_cards(db, tenant_id: str, message: str, line_scope, by_id: d
     return out
 
 
+def _match_mode(tenant_id: str) -> str:
+    """"semantic" only for a tenant whose situations_match_mode setting says so and whose knowledge
+    search is not keyword-only (kb_retrieval_mode=keyword, e.g. no Jina key); otherwise MATCH_MODE."""
+    try:
+        mode = (get_setting("situations_match_mode", fallback=MATCH_MODE, tenant_id=tenant_id) or MATCH_MODE).lower()
+        if mode == "semantic" and (get_setting("kb_retrieval_mode", fallback="semantic", tenant_id=tenant_id)
+                                   or "semantic").lower() == "keyword":
+            return "keyword"
+        return mode
+    except Exception as e:
+        logger.warning("Could not read the situation match mode for tenant %s: %s", tenant_id, e)
+        return MATCH_MODE
+
+
 def _keyword_cards(cards: list[dict], message: str) -> list[dict]:
     scored = [(keyword_score(c["when"], message), i, c) for i, c in enumerate(cards)]
     best = sorted((t for t in scored if t[0] > 0 and t[0] >= KEYWORD_CUTOFF), key=lambda t: (-t[0], t[1]))
@@ -230,22 +286,18 @@ async def select_cards(db, tenant_id: str, message: str, line_scope) -> tuple[li
 
     1. Read the tenant's cards (scoped to the lead's business).
     2. All of them fit in ALL_IN_CHARS: send them all (no embedding call).
-    3. Otherwise, unless the tenant is in keyword mode, match by meaning (embeddings, TOP_N cards).
-    4. If that found nothing or failed, score every card by shared words (this is also what reaches
-       a card whose embedding is not filled yet; a card with a missing embedding next to cards that
-       did match by meaning stays unreachable until the backfill runs)."""
+    3. Otherwise, for a tenant that opted in to matching by meaning (_match_mode), use embeddings
+       (TOP_N cards).
+    4. Everyone else, or if that found nothing or failed: score every card by shared words (this is
+       also what reaches a card whose embedding is not filled yet; a card with a missing embedding
+       next to cards that did match by meaning stays unreachable until the backfill runs)."""
     cards = _read_cards(db, tenant_id, line_scope)
     if not cards:
         return [], "all"
     if sum(len(c["when"]) + len(c["do"]) + _CARD_OVERHEAD for c in cards) <= ALL_IN_CHARS:
         return cards, "all"
 
-    try:
-        mode = (get_setting("kb_retrieval_mode", fallback="semantic", tenant_id=tenant_id) or "semantic").lower()
-    except Exception as e:
-        logger.warning("Could not read kb_retrieval_mode for tenant %s: %s", tenant_id, e)
-        mode = "semantic"
-    if mode != "keyword":
+    if _match_mode(tenant_id) == "semantic":
         try:
             found = await _semantic_cards(db, tenant_id, message, line_scope, {c["id"]: c for c in cards})
             if found:
