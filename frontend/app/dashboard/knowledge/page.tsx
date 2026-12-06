@@ -23,7 +23,6 @@ import { usePolling } from "@/hooks/usePolling";
 import { useAuthRole } from "../contexts/AuthRoleContext";
 import { useRouter, useSearchParams } from "next/navigation";
 import { SwitchPill } from "@/components/ui/controls";
-import { ConflictsLink } from "@/components/brain/ConflictsLink";
 import { announceApprovalsChanged } from "@/components/brain/approvalsEvent";
 import KnowledgeHistoryModal from "./KnowledgeHistoryModal";
 import DeleteDocumentConfirm from "./DeleteDocumentConfirm";
@@ -35,6 +34,7 @@ import KitStarter from "./KitStarter";
 import { Select } from "@/components/ui/Select";
 import ReadinessLine from "./ReadinessLine";
 import SituationsTab from "./SituationsTab";
+import ThingsThatDisagree from "./ThingsThatDisagree";
 import AddWebsiteCard from "./AddWebsiteCard";
 import DocBusiness from "./DocBusiness";
 import AboutEachBusiness from "./AboutEachBusiness";
@@ -890,7 +890,7 @@ export default function KnowledgePage() {
     // the top of the screen with the app header showing through it. Verified in Chrome:
     // the overlay's rect was y=24 h=776 in an 800px viewport.
     <div className="max-w-7xl mx-auto">
-      <ConflictsLink className="mb-6" />
+      <ThingsThatDisagree canView={canViewKnowledge} canManage={canManageKnowledge} isOwner={isOwner} className="mb-6" />
 
       {tab === "situations" ? (
         <SituationsTab canManage={canManageKnowledge} gapQuestion={gapQuestion} />

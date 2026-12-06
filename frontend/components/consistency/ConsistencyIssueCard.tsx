@@ -5,6 +5,7 @@ import { Check, Loader2, Pencil, X } from "lucide-react";
 import { fixBlockedReason, manageBlockedReason, sourceLabel } from "./consistencyLogic";
 import type { Access, Issue } from "./types";
 import { CheckTick } from "@/components/ui/controls";
+import { ConsistencyPairCard } from "./ConsistencyPairCard";
 
 const BUTTON_FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
@@ -16,11 +17,11 @@ interface IssueCardProps {
   /** Disables every action while a bulk request is running. */
   isLocked: boolean;
   onToggleSelected: (id: string) => void;
-  onFix: (id: string, text?: string) => Promise<void>;
+  onFix: (id: string, text?: string, keep?: "a" | "b") => Promise<void>;
   onDismiss: (id: string) => Promise<void>;
 }
 
-export function ConsistencyIssueCard({ issue, access, selected, isLocked, onToggleSelected, onFix, onDismiss }: IssueCardProps) {
+function PlainIssueCard({ issue, access, selected, isLocked, onToggleSelected, onFix, onDismiss }: IssueCardProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(issue.proposed ?? issue.quote);
   const [busy, setBusy] = useState<"fix" | "dismiss" | null>(null);
@@ -157,11 +158,17 @@ export function ConsistencyIssueCard({ issue, access, selected, isLocked, onTogg
 
       {!issue.editable && (
         <p className="font-body text-[11px] text-ink-muted">
-          This file was uploaded before auto-sort. Re-sort it on the Knowledge page to fix it here.
+          Anril can&rsquo;t change this one for you. Edit it where it lives.
         </p>
       )}
 
       {error && <p className="break-words font-body text-xs text-red-600">{error}</p>}
     </div>
   );
+}
+
+/** A pair issue (two lines that disagree) gets its own card; everything else is a plain issue. */
+export function ConsistencyIssueCard(props: IssueCardProps) {
+  if (props.issue.pick) return <ConsistencyPairCard {...props} />;
+  return <PlainIssueCard {...props} />;
 }

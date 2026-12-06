@@ -59,7 +59,14 @@ export function ConsistencyDismissedList({ items, blockedReason, isLocked, onRes
                     {dismissedSourceLabel(item)}
                   </p>
                   <p className="break-words font-label text-xs font-semibold text-ink">{item.topic}</p>
-                  <p className="break-words font-body text-xs italic text-ink-muted">&ldquo;{item.quote}&rdquo;</p>
+                  {item.a && item.b ? (
+                    <>
+                      <p className="break-words font-body text-xs italic text-ink-muted">&ldquo;{item.a.quote}&rdquo;</p>
+                      <p className="break-words font-body text-xs italic text-ink-muted">&ldquo;{item.b.quote}&rdquo;</p>
+                    </>
+                  ) : (
+                    <p className="break-words font-body text-xs italic text-ink-muted">&ldquo;{item.quote}&rdquo;</p>
+                  )}
                 </div>
                 <button
                   type="button"
