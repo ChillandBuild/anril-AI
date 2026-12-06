@@ -422,6 +422,7 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **367** | `knowledge_sort_gate`: table `knowledge_sort_failures` (client + SHA-256 of the file text, fail kind, code version, count; RLS on, service key only), column `knowledge_documents.source_hash`, and incident kind `knowledge_sort_blocked` added to `incidents_type_check`. The sort gate: 2 same failures in a row stop the AI calls and alert the operator (kelirsm, 3 Dec 2026). Safe to apply before or after the backend. |
 | **368** | `chat_media_all_types` (2026-12-04): bucket `chat-media` widened to every chat file type (50 MB `file_size_limit`, wide MIME list, still no html/svg), columns `messages.media_note` (what the AI read in a file, Part 2) and `messages.media_size_bytes`, usage metric `ai_read_media` added to the usage check constraint, table `whatsapp_sent_cards` (wamid PK, tenant, card jsonb; RLS on, service key only). Undo in `migrations/undo/`. 366 was never used (two plans in flight). |
 | **370** | `bulk_calls_batches` (2026-12-04): table `voice_campaign_batches` (one row per list entering a campaign: first / group / csv / paste / again), `voice_campaign_calls.batch_id`, RPC `voice_campaign_batch_counts` (service_role only); backfill gave each existing campaign one "first" batch. See § "Bulk Calls: add numbers to a campaign". |
+| **372** | `three_drawers` (2026-12-06): `ai_teach_items.when_embedding vector(512)` + RPCs `set_situation_embedding`, `match_situations` (service_role only); `knowledge_documents` columns `looks_like_instructions`, `instruction_lines`, `text_truncated`, `notice`; `knowledge_versions` gains `teach_item_id` and kind `situation` (kind/reason/kind_document checks widened, partial index `idx_knowledge_versions_situation`). Additive. Apply BEFORE the code deploy (else `GET /knowledge/documents` 500s). Not yet applied live as of 2026-12-07: waits for Prem's yes with the push. |
 
 ---
 
@@ -2695,3 +2696,11 @@ Moved by the second-brain audit so the active backlog lists only open work. Text
 - **After deploy**: campaigns created by the old backend between applying 370 and the deploy have no batch; re-run the 370 backfill (safe to repeat).
 - **Notes**: subsystem-notes "Bulk Calls: add numbers, copy settings, batches".
 
+## 2026-12-06 — Knowledge in three drawers (migration 372)
+- **Why**: AI Auto-Sort moved facts into the wrong place and failed on real files (kelirsm, 3 Dec). Decision (Prem): one home per kind of information, nothing sorts it for the client.
+- **The three drawers**: Profile (`business_description`, 8 headings, 1,000-word hard cap, owner-only), Situations (`ai_teach_items` kind `answer`, WHEN <= 160 / DO <= 800, matched per message by embedding), Knowledge (files, 25 MB, 50,000 chars read, no AI in the upload path, `instruction_check` badge for rulebook-shaped files). The consistency checker is the guard between them. Business Kit is now three prompts (`kitContent.ts`).
+- **Dropped**: Auto-Sort review / apply / resort, the sort gate (2026-12-04, migration 367 table left in place), the .docx kit and `backend/scripts/kit/`, ai-teach answer writes (410).
+- **Migration 372**: see the index (`when_embedding` + `match_situations`, document flag columns, `knowledge_versions` kind `situation`). Additive, undo file included.
+- **Release**: apply 372, then deploy, then `backend/scripts/release_three_drawers.py --dry-run` and the real run on Prem's yes (`--skip-consistency` available).
+- **Open follow-ups**: `routes/catalog.py` non-ASCII storage key; other `business_description` writers bypass the 1,000-word cap; managers have no Profile read view.
+- **Notes**: subsystem-notes "Three drawers (2026-12)" and "Traps". Specs 2026-09-18 and 2026-12-04 marked superseded.
