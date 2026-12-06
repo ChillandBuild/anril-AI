@@ -1,4 +1,6 @@
 import logging
+import re
+import unicodedata
 from typing import Literal, Optional
 from uuid import UUID, uuid4
 from fastapi import APIRouter, Body, Depends, HTTPException, UploadFile, File, Form, BackgroundTasks
@@ -19,6 +21,26 @@ require_knowledge_read = require_permission("knowledge.view")
 require_knowledge_manage = require_permission("knowledge.manage")
 
 _DOCS_BUCKET = DOCS_BUCKET
+
+_UNSAFE_KEY_RUN = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def storage_key(tenant_id: str, filename: str) -> str:
+    """Storage object key for an uploaded knowledge file. Supabase Storage rejects some
+    non-ASCII names (an en dash, Tamil letters), so the key carries an ASCII-only copy of
+    the name. The client's own name stays in knowledge_documents.name.
+
+    "Anril – AI chat v13.txt" -> "<tenant>/<uuid>_Anril_AI_chat_v13.txt"
+    "விலை.pdf"               -> "<tenant>/<uuid>_file.pdf"
+    """
+    ascii_name = unicodedata.normalize("NFKD", filename or "").encode("ascii", "ignore").decode("ascii")
+    stem, dot, ext = ascii_name.rpartition(".")
+    if not dot:
+        stem, ext = ascii_name, ""
+    stem = _UNSAFE_KEY_RUN.sub("_", stem).strip("_") or "file"
+    ext = _UNSAFE_KEY_RUN.sub("_", ext).strip("_")
+    safe_name = f"{stem}.{ext}" if ext else stem
+    return f"{tenant_id}/{uuid4()}_{safe_name}"
 
 # The list view never needs the large text columns (full_text / source_text can each
 # be ~50,000 characters per document).
@@ -200,7 +222,7 @@ async def upload_document(
     # original, it just can't be downloaded (same state as every pre-migration-144 doc).
     storage_path: str | None = None
     try:
-        candidate = f"{tenant_id}/{uuid4()}_{file.filename}"
+        candidate = storage_key(tenant_id, file.filename)
         db.storage.from_(_DOCS_BUCKET).upload(
             candidate, content, {"content-type": file.content_type or "application/octet-stream"}
         )
