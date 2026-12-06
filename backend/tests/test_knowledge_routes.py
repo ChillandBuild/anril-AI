@@ -1,5 +1,5 @@
-"""Route-level checks for Knowledge Auto-Sort: auth context wiring, status codes and
-string error details. The service logic itself is covered by test_knowledge_sort*."""
+"""Route-level checks for the Knowledge Base: auth context wiring, status codes and
+string error details. The service logic is covered by test_knowledge_docs."""
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -7,14 +7,12 @@ from fastapi.testclient import TestClient
 from app.dependencies.tenant import get_tenant_and_role, get_tenant_id
 from app.routes import knowledge
 from app.services import knowledge_docs
-from app.services import knowledge_sort as ks
-from app.services import knowledge_versions as kv
-from knowledge_sort_helpers import T, add_doc, env  # noqa: F401  (env is a fixture)
+from app.services import llm_json
+from knowledge_test_helpers import T, add_doc, env  # noqa: F401  (env is a fixture)
 
 
 def _client(env, monkeypatch, role="owner", permissions=None):
     monkeypatch.setattr(knowledge, "get_supabase", lambda: env.db)
-    monkeypatch.setattr(ks, "get_supabase", lambda: env.db)
     monkeypatch.setattr(knowledge_docs, "get_supabase", lambda: env.db)   # index_facts (background task) lives here now
     app = FastAPI()
     app.include_router(knowledge.router, prefix="/api/v1/knowledge")
@@ -37,23 +35,13 @@ def test_every_knowledge_path_is_registered():
 
 @pytest.mark.parametrize(
     "error, status",
-    [(ks.StaleError(), 409), (ks.EmptyDescriptionError(), 422), (ks.OwnerRequiredError(), 403),
-     (ks.NotFoundError(), 404), (ks.SortError(), 400), (ks.ProfileTooLongError("This would make your profile 900 words; the limit is 700."), 422)],
+    [(knowledge_docs.EmptyDescriptionError(), 422), (knowledge_docs.OwnerRequiredError(), 403),
+     (knowledge_docs.NotFoundError(), 404), (llm_json.SortError(), 400)],
 )
 def test_errors_map_to_status_with_a_plain_string_detail(error, status):
     http = knowledge._http(error)
     assert http.status_code == status
     assert isinstance(http.detail, str) and http.detail
-
-
-def test_list_marks_documents_with_a_pending_review(env, monkeypatch):
-    client = _client(env, monkeypatch)
-    waiting = add_doc(env.db, name="waiting.docx", status="review_pending")
-    add_doc(env.db, name="live.docx", status="indexed")
-    env.db.add("knowledge_reviews", tenant_id=T, document_id=waiting["id"], status="pending")
-
-    data = client.get("/api/v1/knowledge/documents").json()["data"]
-    assert {d["name"]: d["has_pending_review"] for d in data} == {"waiting.docx": True, "live.docx": False}
 
 
 def test_list_reports_search_status_without_an_n_plus_one(env, monkeypatch):

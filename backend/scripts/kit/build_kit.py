@@ -8,8 +8,8 @@ instructions out of a client's knowledge even if they upload the file untouched:
 - knowledge_kit.strip_example cuts everything from the marker line on, and
   scrub_placeholders drops every unfilled [WRITE ...] hint.
 
-Headings carry no numbers: knowledge_sections only treats a line as a heading when it
-starts with a capital letter.
+Headings carry no numbers: business_profile only treats a line as a heading when it is
+all capitals (its _HEADING_RE).
 
     cd backend && .venv/bin/python -m scripts.kit.build_kit
 """

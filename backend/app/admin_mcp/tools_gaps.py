@@ -246,7 +246,7 @@ def provider_rates() -> dict:
 
 @admin_tool(title="Clients waiting")
 def clients_waiting() -> dict:
-    """The Clients page's "Waiting approvals" list: clients with something waiting on them (sorted files to approve, knowledge conflicts, failed files, rejected templates), with how many and how long the oldest approval has waited, plus alerts for approvals stuck more than a week. Only clients with something waiting appear."""
+    """The Clients page's "Waiting approvals" list: clients with something waiting on them (knowledge conflicts, failed files, rejected templates), with how many. Only clients with something waiting appear."""
     waiting = operator_brain.brain_waiting(_admin=_ADMIN)
     names = {
         str(r["id"]): r.get("name") or ""
@@ -256,7 +256,6 @@ def clients_waiting() -> dict:
     result = {
         "data": [{**row, "client": names.get(str(row.get("tenant_id")))} for row in rows],
         "alerts": (waiting.get("alerts") or [])[:_LIST_LIMIT],
-        "stuck_after_days": waiting.get("stuck_after_days"),
         "clients_waiting": total,
     }
     note = _truncation_note(len(rows), total, "clients")

@@ -5,6 +5,7 @@ import logging
 from app.db.supabase import get_supabase
 from app.services import knowledge_versions as versions
 from app.services.business_lines import column_missing
+from app.services.description_diff import normalize_text
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +23,19 @@ class KnowledgeError(Exception):
 class NotFoundError(KnowledgeError):
     status = 404
     message = "Not found."
+
+
+class EmptyDescriptionError(KnowledgeError):
+    status = 422
+    message = (
+        "This would leave your Description empty, so Anril still wouldn't know who it is. "
+        "Write a short Description first, or upload a file that describes your business."
+    )
+
+
+class OwnerRequiredError(KnowledgeError):
+    status = 403
+    message = "Only an account owner can change the Description."
 
 
 def get_doc(db, tenant_id: str, document_id: str, columns: str = "*") -> dict | None:
@@ -109,3 +123,30 @@ def update_facts(db, tenant_id: str, document_id: str, text: str, user_id: str |
     text = (text or "").strip()
     write_facts(db, tenant_id, document_id, text, "edit", user_id)
     return {"facts": text, "campaign_tag_id": doc.get("campaign_tag_id")}
+
+
+def restore_version(db, tenant_id: str, version_id: str, *, user_id: str | None, is_owner: bool) -> dict:
+    """Save an older version as a new 'restore' version -- history is never rewritten,
+    so a restore can itself be undone."""
+    v = versions.get_version(db, tenant_id, version_id)
+    if not v:
+        raise NotFoundError("That version no longer exists.")
+    content = v.get("content") or ""
+
+    if v.get("kind") == "description":
+        if not content.strip():
+            raise EmptyDescriptionError("That version is empty. Restoring it would leave Anril without a Description.")
+        latest = versions.current_description_version(db, tenant_id)
+        base_text = latest.get("content") or ""
+        if normalize_text(content) == normalize_text(base_text):
+            return {"kind": "description", "description_changed": False, "final_description": base_text, "base_was_empty": False}
+        if not is_owner:
+            raise OwnerRequiredError()
+        versions.save_description(db, tenant_id, content, "restore", user_id)
+        return {"kind": "description", "description_changed": True, "final_description": content, "base_was_empty": not base_text.strip()}
+
+    doc = get_doc(db, tenant_id, v.get("document_id"), "id,campaign_tag_id")
+    if not doc:
+        raise NotFoundError("That file no longer exists.")
+    write_facts(db, tenant_id, doc["id"], content, "restore", user_id)
+    return {"kind": "facts", "document_id": doc["id"], "facts": content, "campaign_tag_id": doc.get("campaign_tag_id")}

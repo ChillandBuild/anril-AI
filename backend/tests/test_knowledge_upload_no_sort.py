@@ -12,8 +12,8 @@ from app.routes import knowledge
 from app.services import consistency
 from app.services import knowledge_docs
 from app.services import knowledge_service as svc
-from app.services import knowledge_sort as ks
-from knowledge_sort_helpers import T, add_doc, env  # noqa: F401  (env is a fixture)
+from app.services import llm_json
+from knowledge_test_helpers import T, add_doc, env  # noqa: F401  (env is a fixture)
 
 DOC = "00000000-0000-0000-0000-0000000000d1"
 
@@ -61,7 +61,7 @@ def pipeline(env, monkeypatch):
 
     monkeypatch.setattr(svc, "_index_chunks", fake_index)
     monkeypatch.setattr(consistency, "run_check_safely", fake_check)
-    monkeypatch.setattr(ks, "_llm_json", no_model)
+    monkeypatch.setattr(llm_json, "llm_json", no_model)
 
     def run(text, **kw):
         monkeypatch.setattr(svc, "extract_text_from_file", lambda *a, **k: text)
@@ -70,6 +70,12 @@ def pipeline(env, monkeypatch):
         return env.db.rows("knowledge_documents")[0]
 
     return run, calls
+
+
+def test_the_sort_pipeline_is_gone():
+    import importlib.util
+    for name in ("knowledge_sort", "knowledge_sort_gate", "knowledge_sections"):
+        assert importlib.util.find_spec(f"app.services.{name}") is None
 
 
 def test_upload_over_25mb_is_413_and_nothing_stored(env, monkeypatch):

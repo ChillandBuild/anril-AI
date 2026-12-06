@@ -9,7 +9,7 @@ from app.routes import knowledge_extras as ke
 from app.services import knowledge_versions as kv
 from app.services import web_fetch
 from app.routes.auto_messages import _SlidingWindow
-from knowledge_sort_helpers import T, add_doc, env  # noqa: F401  (env is a fixture)
+from knowledge_test_helpers import T, add_doc, env  # noqa: F401  (env is a fixture)
 
 
 def _client(env, monkeypatch, role="owner", permissions=None, tenant=T):

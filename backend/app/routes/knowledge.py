@@ -9,8 +9,6 @@ from app.config_dynamic import get_setting
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import get_tenant_id, require_permission
 from app.services import knowledge_docs
-from app.services import knowledge_sort as ks
-from app.services import knowledge_sort_gate as sort_gate
 from app.services import knowledge_versions as kv
 from app.services.business_lines import active_line_id_or_400, column_missing
 from app.services.business_profile import get_handover_line
@@ -49,7 +47,7 @@ def storage_key(tenant_id: str, filename: str) -> str:
 # be ~50,000 characters per document).
 _DOC_LIST_COLUMNS = (
     "id,tenant_id,name,file_type,size_bytes,status,error_message,created_at,"
-    "campaign_tag_id,storage_path,sorted_at,sort_state"
+    "campaign_tag_id,storage_path"
 )
 # Migration 372 columns: asked for first, dropped if the database doesn't have them yet.
 _FLAG_COLUMNS = ",looks_like_instructions,instruction_lines,text_truncated,notice"
@@ -130,26 +128,16 @@ async def list_documents(tenant_id: str = Depends(get_tenant_id)):
                 raise
             res = _read(_DOC_LIST_COLUMNS)   # migration 369 not applied yet
     docs = res.data or []
-    pending = (
-        db.table("knowledge_reviews")
-        .select("document_id")
-        .eq("tenant_id", tenant_id)
-        .eq("status", "pending")
-        .execute()
-    )
-    pending_ids = {r["document_id"] for r in (pending.data or [])}
-
     # One query for every document's chunk count instead of one per document (no N+1).
     chunk_rows = db.table("knowledge_chunks").select("document_id").eq("tenant_id", tenant_id).execute()
     chunked_ids = {r["document_id"] for r in (chunk_rows.data or [])}
     has_jina_key = bool(get_setting("jina_api_key", tenant_id=tenant_id))
-    # Files the sort gate has stopped ("Sort again" would be refused). Asked only when a file has failed.
-    any_failed = any(doc.get("sort_state") == "failed" for doc in docs)
-    blocked_ids = sort_gate.blocked_document_ids(db, tenant_id) if any_failed else set()
 
     for doc in docs:
-        doc["sort_blocked"] = doc["id"] in blocked_ids
-        doc["has_pending_review"] = doc["id"] in pending_ids
+        # Constant False: nothing is sorted or held for review any more. Task 11 removes the
+        # frontend reads of these two keys, then they go.
+        doc["sort_blocked"] = False
+        doc["has_pending_review"] = False
         has_chunks = doc["id"] in chunked_ids
         doc["searchable"] = doc.get("status") == "indexed" and has_chunks
         doc["search_issue"] = _search_issue(doc, has_chunks=has_chunks, has_jina_key=has_jina_key)
@@ -306,15 +294,14 @@ async def document_content(
     doc_id: UUID,
     tenant_id: str = Depends(get_tenant_id),
 ):
-    """The text the AI actually looks up for this document -- not the original file.
-    For a sorted document that is its FACTS only; for a legacy (never sorted) document
-    it is still the whole extracted text, and `sorted` is False so the UI can say so.
+    """The text the AI actually looks up for this document: the extracted text, or the
+    client's edited version of it. `sorted` is always True until Task 11 removes it.
     `downloadable` tells the UI whether to offer a download button: documents uploaded
     before migration 144 have no stored original."""
     db = get_supabase()
     res = (
         db.table("knowledge_documents")
-        .select("id,name,file_type,size_bytes,status,full_text,storage_path,created_at,sorted_at,sort_state")
+        .select("id,name,file_type,size_bytes,status,full_text,storage_path,created_at")
         .eq("id", str(doc_id))
         .eq("tenant_id", tenant_id)
         .limit(1)
@@ -333,8 +320,8 @@ async def document_content(
         "created_at": row["created_at"],
         "full_text": row.get("full_text") or "",
         "downloadable": bool(row.get("storage_path")),
-        "sorted": bool(row.get("sorted_at")),
-        "sort_state": row.get("sort_state"),
+        # Task 11 removes the frontend reads of `sorted`; True keeps the page showing indexed text as live.
+        "sorted": True,
     }
 
 
@@ -434,7 +421,7 @@ async def restore_version(
     ctx: dict = Depends(require_knowledge_manage),
 ):
     try:
-        result = ks.restore_version(
+        result = knowledge_docs.restore_version(
             get_supabase(), tenant_id, str(version_id), user_id=ctx.get("user_id"), is_owner=_is_owner(ctx)
         )
     except knowledge_docs.KnowledgeError as e:
