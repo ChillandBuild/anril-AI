@@ -2,6 +2,7 @@
 # Start an unattended R&D run.
 #
 #   scripts/rnd/run.sh night      quality scouts (errors, conversations, live UI, code health)
+#   scripts/rnd/run.sh watch      customer-harm watchman, Mon + Thu (anril-watchman task, .agents/rnd/watch.md)
 #   scripts/rnd/run.sh strategy   the weekly strategy run (.agents/rnd/charter.md)
 #   scripts/rnd/run.sh build      build the report items the founder ticked (- [x] Approve)
 #   scripts/rnd/run.sh auto       what the nightly Claude desktop task (anril-rnd-nightly, 01:30)
@@ -25,6 +26,7 @@ WT="$MAIN/.worktrees/rnd"
 OUT="${RND_OUT:-$HOME/Documents/anril-assets/rnd/reports}"
 KIND="${1:-auto}"
 NIGHT_BUDGET="${RND_NIGHT_BUDGET:-8}"
+WATCH_BUDGET="${RND_WATCH_BUDGET:-4}"
 STRATEGY_BUDGET="${RND_STRATEGY_BUDGET:-20}"
 BUILD_BUDGET="${RND_BUILD_BUDGET:-8}"      # per item
 BUILD_LIMIT="${RND_BUILD_LIMIT:-2}"        # items per night
@@ -103,7 +105,11 @@ run_one() {
   echo "[$(date)] $kind run finished (exit $rc)" >>"$log"
   # Success means a fresh report exists, not just a clean exit.
   if [ "$rc" -eq 0 ] && [ "$OUT/LATEST-$kind.md" -nt "$started" ]; then
-    notify "$kind report ready" "Open anril-assets/rnd/reports/LATEST-$kind.md"
+    if [ "$kind" = "watch" ] && [ -f "$OUT/LATEST-watch-summary.txt" ]; then
+      notify "Anril watchman" "$(head -c 180 "$OUT/LATEST-watch-summary.txt" | tr '\n"' '  ')"
+    else
+      notify "$kind report ready" "Open anril-assets/rnd/reports/LATEST-$kind.md"
+    fi
   else
     notify "$kind run needs a look" "Exit $rc, no fresh report. Log: ~/.aira-rnd/logs/$(basename "$log")"
   fi
@@ -205,13 +211,14 @@ main() {
   prepare_worktree
   case "$KIND" in
     night)    run_one night sonnet "$NIGHT_BUDGET" ;;
+    watch)    run_one watch sonnet "$WATCH_BUDGET" ;;
     strategy) run_one strategy opus "$STRATEGY_BUDGET" ;;
     build)    run_builds ;;
     auto)
       run_builds
       run_one night sonnet "$NIGHT_BUDGET"
       if [ "$(date +%u)" = "7" ]; then run_one strategy opus "$STRATEGY_BUDGET"; fi ;;
-    *) echo "usage: $0 night|strategy|build|auto" >&2; exit 2 ;;
+    *) echo "usage: $0 night|watch|strategy|build|auto" >&2; exit 2 ;;
   esac
 }
 
