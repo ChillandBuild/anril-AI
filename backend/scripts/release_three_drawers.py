@@ -4,6 +4,7 @@ Run ONCE after migration 372 is applied and the backend is deployed:
 
     cd backend && python scripts/release_three_drawers.py --dry-run   # counts only, writes nothing
     cd backend && python scripts/release_three_drawers.py             # does it
+    cd backend && python scripts/release_three_drawers.py --skip-consistency   # resume without the paid step 4
 
 Steps (each prints a count; safe to re-run, a second run changes nothing):
   1. Files stuck in the old sorter (sort_state sorting / review / failed) get a one-line notice, and
@@ -47,10 +48,12 @@ def step_notices(db, dry_run: bool) -> dict:
         discarded += len(pending)
         if dry_run:
             continue
-        db.table("knowledge_documents").update({"notice": NOTICE}).eq("id", doc["id"]).execute()
+        # Reviews first, notice last: the notice is what takes a file out of this step, so a
+        # failure between the two writes is repaired by simply running the script again.
         if pending:
             db.table("knowledge_reviews").update({"status": "discarded"}) \
                 .eq("document_id", doc["id"]).eq("status", "pending").execute()
+        db.table("knowledge_documents").update({"notice": NOTICE}).eq("id", doc["id"]).execute()
     return {"notices": len(docs), "reviews_discarded": discarded}
 
 
@@ -125,7 +128,10 @@ def _tenants_with_knowledge(db) -> list[str]:
     return sorted(ids)
 
 
-async def step_consistency(db, dry_run: bool, check: Callable[..., Awaitable]) -> dict:
+async def step_consistency(db, dry_run: bool, check: Callable[..., Awaitable], skip: bool = False) -> dict:
+    if skip:
+        print("Step 4: skipped (--skip-consistency).")
+        return {"tenants_checked": 0, "tenants_failed": 0, "consistency_skipped": True}
     tenants = _tenants_with_knowledge(db)
     print(
         f"Step 4: consistency check for {len(tenants)} business(es): about {len(tenants) * 8} AI calls, "
@@ -149,6 +155,7 @@ async def run(
     dry_run: bool = False,
     embed: Optional[Callable[..., Awaitable]] = None,
     check: Optional[Callable[..., Awaitable]] = None,
+    skip_consistency: bool = False,
 ) -> dict:
     if embed is None:
         from app.services.situations import embed_item as embed
@@ -163,18 +170,23 @@ async def run(
     print(f"Step 2: {counts['scored']} of {counts['documents_seen']} indexed file(s) get a new instruction check.")
     counts.update(await step_embed(db, dry_run, embed))
     print(f"Step 3: {counts['embedded']} Situation(s) embedded, {counts['embed_failed']} failed.")
-    counts.update(await step_consistency(db, dry_run, check))
-    print(f"Step 4 done: {counts['tenants_checked']} checked, {counts['tenants_failed']} failed.")
+    counts.update(await step_consistency(db, dry_run, check, skip_consistency))
+    if not skip_consistency:
+        print(f"Step 4 done: {counts['tenants_checked']} checked, {counts['tenants_failed']} failed.")
     return counts
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="One-off release step for the three drawers.")
     parser.add_argument("--dry-run", action="store_true", help="Print counts without writing anything.")
+    parser.add_argument(
+        "--skip-consistency", action="store_true",
+        help="Skip step 4 (the paid AI check), for a resumed run that already did it.",
+    )
     args = parser.parse_args()
     from app.db.supabase import get_supabase
 
-    asyncio.run(run(get_supabase(), dry_run=args.dry_run))
+    asyncio.run(run(get_supabase(), dry_run=args.dry_run, skip_consistency=args.skip_consistency))
 
 
 if __name__ == "__main__":

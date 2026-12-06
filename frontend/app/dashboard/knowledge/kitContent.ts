@@ -28,9 +28,9 @@ Strict rules:
 - Never invent anything. If I skip a question, leave that heading empty.
 - Do not write opening hours, phone numbers or prices. Opening hours and contact details live in Anril's Settings, and prices live on the Services page.
 - Keep the whole Profile under 1,000 words. Short lines, plain words, no tables.
-- If I describe situations like "when the customer says X, do Y", do not put them under the headings. List them separately at the very end under the line FOR SITUATIONS, one per line.
+- If I describe situations like "when the customer says X, do Y", do not put them under the headings and do not put them in the Profile.
 
-When done, show me the full Profile so I can copy it into Anril.`;
+When done, show me the full Profile, and nothing else, in one block so I can copy it into Anril. Then, in a separate message after it, list any "when the customer says X, do Y" rules I described under the line FOR SITUATIONS, one per line, and tell me: "Paste the FOR SITUATIONS list into Situations (Paste many), not into the Profile."`;
 
 // The Situations prompt: the owner pastes it into ChatGPT (or any assistant) together with their
 // rulebook, and pastes the WHEN/DO blocks it writes into Situations > Paste many.
@@ -66,10 +66,12 @@ export const KNOWLEDGE_PROMPT = `I'm setting up Anril, an AI assistant that repl
 Write it with short headings (for example DELIVERY, RETURNS, PAYMENT, PRODUCT DETAILS, FREQUENTLY ASKED QUESTIONS) and short lines under each. Use "Q:" and "A:" lines for questions and answers.
 
 Strict rules:
-- Facts only. Do not tell Anril what to do. Do not use "always", "never", "must" or "you should". If something I pasted is an instruction (for example "when a customer is angry, apologise"), leave it out and list it at the end under "INSTRUCTIONS LEFT OUT". It belongs in Situations or the Profile.
-- Keep my own words and my exact numbers, dates, addresses and links. Never invent anything. If a fact is unclear, skip it and list it at the end under "UNCLEAR".
+- Facts only. Do not tell Anril what to do. Do not use "always", "never", "must" or "you should". If something I pasted is an instruction (for example "when a customer is angry, apologise"), leave it out of the file. It belongs in Situations or the Profile.
+- Keep my own words and my exact numbers, dates, addresses and links. Never invent anything. If a fact is unclear, leave it out of the file.
 - Leave out prices that belong on the Services page. Leave out opening hours and phone numbers (they live in Anril's Settings).
 - Plain English, no tables, no marketing language.
+
+Only the facts go in the file you upload. Show me the facts as one block I can copy. Then, in a separate message after it, list what you left out under "INSTRUCTIONS LEFT OUT" and "UNCLEAR", so I can put the rules in Situations or the Profile and check the unclear facts myself.
 
 Here is my material:
 `;
