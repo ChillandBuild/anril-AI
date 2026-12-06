@@ -1,3 +1,5 @@
+> Superseded 2026-12-06 by 2026-12-06-knowledge-three-drawers-design.md — Auto-Sort was removed.
+
 # Knowledge Auto-Sort — one upload, split into Description and RAG
 
 Status: approved 2026-09-18 (Q1 → option A, Q2 → description-or-upload, three price gaps added). Implementing.

@@ -1,3 +1,5 @@
+> Superseded 2026-12-06 by 2026-12-06-knowledge-three-drawers-design.md — Auto-Sort was removed.
+
 # Knowledge sort gate: design
 
 Date: 2026-12-04. Asked by Prem after the kelirsm failure of 3 Dec ("this should not happen again keep an gate").
