@@ -6,6 +6,9 @@ import {
   SECTION_KEYS_ORDERED,
   SECTION_HELP_FALLBACK,
   HANDOVER_SECTION_KEY,
+  PROFILE_WORD_LIMIT,
+  missingLabels,
+  sectionWordCounts,
 } from "./profileSections";
 
 describe("profileSections", () => {
@@ -91,5 +94,39 @@ describe("profileSections", () => {
       expect(SECTION_HELP_FALLBACK.hours_contact).toBeTruthy();
       expect(SECTION_HELP_FALLBACK.handover).toBeTruthy();
     });
+  });
+});
+
+describe("one-box helpers", () => {
+  const sections = [
+    { key: "about", heading: "ABOUT US", label: "About us" },
+    { key: "voice", heading: "HOW TO SOUND", label: "How to sound" },
+    { key: "never", heading: "WHAT YOU MUST NEVER DO", label: "Never do" },
+  ];
+
+  it("keeps the 1,000-word limit in step with the server", () => {
+    expect(PROFILE_WORD_LIMIT).toBe(1000);
+  });
+
+  it("lists the labels of absent headings in section order", () => {
+    expect(missingLabels("ABOUT US\nWe sell sarees.", sections)).toEqual(["How to sound", "Never do"]);
+    expect(missingLabels("", sections)).toEqual(["About us", "How to sound", "Never do"]);
+  });
+
+  it("treats a heading with nothing under it, a trailing colon and lower case as present", () => {
+    expect(missingLabels("about us:\n\nHOW TO SOUND\n", sections)).toEqual(["Never do"]);
+  });
+
+  it("treats an old alias heading as the section it maps to", () => {
+    expect(missingLabels("GREETINGS AND CLOSINGS\nHi!", sections, { "GREETINGS AND CLOSINGS": "voice" })).toEqual([
+      "About us",
+      "Never do",
+    ]);
+  });
+
+  it("counts the words under each heading and stops at an unknown capitals heading", () => {
+    const text = "ABOUT US\none two three\nfour\n\nHAND OVER WHEN\nfive six\n\nHOW TO SOUND\nseven";
+    const { words } = sectionWordCounts(text, sections);
+    expect(words).toEqual({ about: 4, voice: 1 });
   });
 });

@@ -28,7 +28,7 @@ import { announceApprovalsChanged } from "@/components/brain/approvalsEvent";
 import KnowledgeReviewModal from "./KnowledgeReviewModal";
 import KnowledgeHistoryModal from "./KnowledgeHistoryModal";
 import DeleteDocumentModal from "./DeleteDocumentModal";
-import ProfileSectionsEditor from "./ProfileSectionsEditor";
+import ProfileEditor from "./ProfileEditor";
 import { OpenHoursLine } from "./OpenHoursLine";
 import { AutoGrowTextarea } from "./useAutoGrow";
 import KitStarter from "./KitStarter";
@@ -355,6 +355,7 @@ export default function KnowledgePage() {
 
   // Product Description & AI Tuning (savedDescription is used in Documents tab status row)
   const [savedDescription, setSavedDescription] = useState<string>("");
+  const [profileKey, setProfileKey] = useState(0);
 
 
   const [scoringRubric, setScoringRubric] = useState<string>("");
@@ -705,6 +706,7 @@ export default function KnowledgePage() {
   // reload it, and the rubric a moment later in case it was regenerated.
   function refreshAfterDescriptionChange() {
     loadDescription();
+    setProfileKey((k) => k + 1); // remount the Profile box so it shows the new text
     setTimeout(loadAiTuneSettings, 4000);
   }
 
@@ -1771,7 +1773,8 @@ export default function KnowledgePage() {
         <div className="space-y-6">
           <OpenHoursLine />
           {/* Business Profile Editor */}
-          <ProfileSectionsEditor
+          <ProfileEditor
+            key={profileKey}
             canEdit={isOwner}
             onOpenHistory={() => setHistoryTarget({ kind: "description", title: "Description" })}
             onSaved={() => {

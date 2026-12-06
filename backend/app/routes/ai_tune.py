@@ -10,7 +10,8 @@ from app.dependencies.tenant import get_tenant_id, require_owner
 from app.services.gemini_client import gemini_chat_completion
 from app.services.knowledge_versions import save_description
 from app.services.business_profile import (
-    SECTIONS, HARD_WORD_LIMIT, HANDOVER_KEY, parse, render, validate, word_count, propose_conversion
+    SECTIONS, HARD_WORD_LIMIT, HANDOVER_KEY, HEADING_ALIASES, blank_profile, missing_headings,
+    parse, render, validate, word_count,
 )
 
 logger = logging.getLogger(__name__)
@@ -28,10 +29,10 @@ class DescriptionUpdate(BaseModel):
     description: str
 
 
-# The profile is capped at 700 words (~4,500 chars, more in Tamil script). The prompt used
+# The profile is capped at 1,000 words (~6,500 chars, more in Tamil script). The prompt used
 # to read only the first 1,500 chars, so a full profile's later sections -- how customers
 # buy, the business rules, never-do's -- never reached the rubric. 12,000 leaves room
-# for a 700-word profile in any script and still bounds the request.
+# for a 1,000-word profile in most scripts and still bounds the request.
 _RUBRIC_INPUT_CHARS = 12_000
 
 
@@ -147,6 +148,12 @@ async def update_description(
     ctx: dict = Depends(require_owner),
 ):
     description = payload.description.strip()
+    words = word_count(description)
+    if words > HARD_WORD_LIMIT:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Your Profile is {words} words; the most is {HARD_WORD_LIMIT:,}. Shorten it, then save.",
+        )
     # Versioned write (knowledge auto-sort spec §7) -- every Description save can be undone.
     save_description(get_supabase(), tenant_id, description, "edit", ctx.get("user_id"))
     rubric_queued = queue_rubric_for_description(tenant_id, description)
@@ -172,6 +179,9 @@ class ProfileResponse(BaseModel):
     total_words: int
     hard_limit: int
     is_structured: bool
+    missing: list[str] = []
+    template: str = ""
+    aliases: dict[str, str] = {}
 
 
 class ProfileUpdatePayload(BaseModel):
@@ -216,6 +226,9 @@ async def get_profile(tenant_id: str = Depends(get_tenant_id)):
         total_words=total,
         hard_limit=HARD_WORD_LIMIT,
         is_structured=bool(parsed.sections) and not parsed.other.strip(),
+        missing=missing_headings(current),
+        template=blank_profile(),
+        aliases=dict(HEADING_ALIASES),
     )
 
 
@@ -276,21 +289,3 @@ async def update_profile(
         "is_structured": bool(parsed.sections) and not parsed.other.strip(),
         "rubric_queued": True,
     }
-
-
-@router.post("/profile/convert")
-async def convert_profile(
-    tenant_id: str = Depends(get_tenant_id),
-    ctx: dict = Depends(require_owner),
-):
-    """Convert free-text description to structured profile.
-    
-    Uses LLM to split current description into sections.
-    Does not save; returns proposed conversion with metadata.
-    """
-    current = get_setting("business_description", tenant_id=tenant_id) or ""
-    if not current.strip():
-        raise HTTPException(status_code=400, detail="Description is empty.")
-    
-    result = await propose_conversion(tenant_id, current)
-    return result

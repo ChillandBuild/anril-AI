@@ -49,3 +49,29 @@ Strict rules:
 - Keep it under 2 pages.
 
 When done, show me the full document so I can copy it into a Word file and upload it to Anril.`;
+
+// The Profile prompt: the owner pastes it into ChatGPT (or any assistant), answers a few
+// questions, and pastes the result into the one Profile box. Draft copy; Task 12 polishes it.
+export const PROFILE_PROMPT = `I'm setting up Anril, an AI assistant that replies to my customers on WhatsApp. Help me write the "Profile" of my business: one short text that tells Anril who it is speaking for and how to behave.
+
+First, use what you already know about my business from our past chats or files. If you don't have enough, interview me: ask ONE question at a time, in simple words, and wait for my answer.
+
+Write the Profile with EXACTLY these 8 headings, in capital letters, in this order, each on its own line:
+
+ABOUT US
+HOW CUSTOMERS BUY
+WHO WE TALK TO
+HOW TO SOUND
+YOUR JOB IN EVERY CONVERSATION
+WHAT YOU MUST NEVER DO
+BUSINESS HOURS AND CONTACT
+WHAT ANRIL SAYS WHEN IT BRINGS IN YOUR TEAM
+
+Strict rules:
+- Use my own words and my own wording for greetings and phrases. Do not polish or rewrite them.
+- Never invent anything. If I skip a question, leave that heading empty.
+- Do not write opening hours, phone numbers or prices. Opening hours and contact details live in Anril's Settings, and prices live on the Services page.
+- Keep the whole Profile under 1,000 words. Short lines, plain words, no tables.
+- If I describe situations like "when the customer says X, do Y", do not put them under the headings. List them separately at the very end under the line FOR SITUATIONS, one per line.
+
+When done, show me the full Profile so I can copy it into Anril.`;

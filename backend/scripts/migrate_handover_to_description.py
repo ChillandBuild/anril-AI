@@ -14,7 +14,7 @@ Rules (all covered by tests/test_migrate_handover_to_description.py):
   and the change can be undone from version history.
 - A tenant with a handover line and no Description gets a Description holding only the
   8th section.
-- If adding the section would push the Description over the 700-word cap, the tenant is
+- If adding the section would push the Description over the 1,000-word cap, the tenant is
   reported and left alone. Client text is never trimmed.
 - The old setting is blanked only after the new Description has been re-read and the
   8th section is confirmed to hold the line.

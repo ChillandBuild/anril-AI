@@ -1,24 +1,20 @@
-"""Business profile: fixed sections on top of free-text description.
+"""Business profile: one text box with eight headings inside.
 
 Each section (about, how_to_buy, who, voice, job, never, hours_contact, handover) has a
-heading, label, hint, and per-section word limit. The Description is stored in app_settings as plain text with
-all sections combined and optional free-form "other" text. parse() splits by headings,
-render() reconstructs, propose_conversion() uses LLM to migrate free-text descriptions
-into structured sections.
+heading, label, hint, and a soft per-section word target. The Description is stored in
+app_settings as plain text: the whole Profile may be at most HARD_WORD_LIMIT words (a hard
+cap), a section over its target is only a warning. parse() splits by headings, render()
+reconstructs, missing_headings() says which headings the text lacks, blank_profile() is the
+starter text. Anril never rewrites the owner's own text: there is no AI "convert" step.
 """
 
-import json
-import logging
 import re
 from dataclasses import dataclass
 from typing import Optional
 
 from app.config_dynamic import get_setting
-from app.services.llm_json import llm_json as _llm_json
 
-logger = logging.getLogger(__name__)
-
-HARD_WORD_LIMIT = 700
+HARD_WORD_LIMIT = 1000
 
 
 @dataclass(frozen=True)
@@ -32,21 +28,21 @@ class Section:
 
 SECTIONS = [
     Section("about", "ABOUT US", "About us",
-            "What you are and what you sell, in two or three lines.", 80),
+            "What you are and what you sell, in two or three lines.", 112),
     Section("how_to_buy", "HOW CUSTOMERS BUY", "How customers buy",
-            "The steps to buy or book, where, and a one-line price summary. Full price lists go in Documents.", 60),
+            "The steps to buy or book, where, and a one-line price summary. Prices live on the Services page.", 84),
     Section("who", "WHO WE TALK TO", "Who we talk to",
-            "Who messages you and why.", 60),
+            "Who messages you and why.", 84),
     Section("voice", "HOW TO SOUND", "How to sound",
-            "Tone, greeting and closing lines, words and spellings to use. Not which language: that is a setting.", 120),
+            "Tone, greeting and closing lines, words and spellings to use. Not which language: that is a setting.", 168),
     Section("job", "YOUR JOB IN EVERY CONVERSATION", "Your job in every conversation",
-            "Rules specific to your business. General good behaviour is already built in.", 120),
+            "Rules specific to your business. General good behaviour is already built in.", 168),
     Section("never", "WHAT YOU MUST NEVER DO", "Never do",
-            "Things specific to your business the assistant must never say or do.", 80),
+            "Things specific to your business the assistant must never say or do.", 112),
     Section("hours_contact", "BUSINESS HOURS AND CONTACT", "Business hours and contact",
-            "When you are open, and the phone number, email or address customers may be given.", 60),
+            "How customers can reach you. Your opening hours and phone number come from Settings (Open hours, Business details); don't repeat them here.", 84),
     Section("handover", "WHAT ANRIL SAYS WHEN IT BRINGS IN YOUR TEAM", "What Anril says when it brings in your team",
-            "The line Anril says when a person from your team takes over, in your own words.", 50),
+            "The line Anril says when a person from your team takes over, in your own words.", 70),
 ]
 
 HANDOVER_KEY = "handover"
@@ -220,6 +216,20 @@ def warnings(sections: dict[str, str]) -> list[dict]:
     return result
 
 
+def missing_headings(text: str) -> list[str]:
+    """Labels of the sections whose heading is absent from the text, in SECTIONS order.
+
+    A heading with nothing under it counts as present (the owner has started the section),
+    and an old alias heading counts as the section it maps to."""
+    present = heading_keys(text)
+    return [s.label for s in SECTIONS if s.key not in present]
+
+
+def blank_profile() -> str:
+    """The starter text: the eight headings, each on its own line with an empty line after."""
+    return "".join(f"{s.heading}\n\n" for s in SECTIONS)
+
+
 def get_handover_line(tenant_id: Optional[str]) -> str:
     """What Anril says when it brings in the team: the 8th Description section.
 
@@ -233,120 +243,3 @@ def get_handover_line(tenant_id: Optional[str]) -> str:
     if HANDOVER_KEY in heading_keys(description):
         return parse(description).sections.get(HANDOVER_KEY, "").strip()
     return (get_setting("handover_line", tenant_id=tenant_id) or "").strip()
-
-
-async def propose_conversion(tenant_id: str, text: str) -> dict:
-    """Convert free-text description into structured sections using LLM.
-    
-    Returns dict with:
-    - "sections": {key: text} - only known keys, stripped
-    - "removed": [{text, why}] - lines removed (in master or about language)
-    - "facts_to_move": [str] - concrete facts that belong in Documents
-    - "suggested_handover": str - always "" now; kept so an older frontend does not crash.
-      Handover wording goes into the "handover" section, phone and hours into "hours_contact".
-    - "total_words": int - total word count across sections
-    - "warnings": [...] - per-section word limit warnings
-    - "errors": [...] - validation errors
-    """
-    if not text or not text.strip():
-        return {
-            "sections": {},
-            "removed": [],
-            "facts_to_move": [],
-            "suggested_handover": "",
-            "total_words": 0,
-            "warnings": [],
-            "errors": ["Description is empty."],
-        }
-    
-    from app.services.ai_reply import get_master_prompt
-    
-    master_prompt = get_master_prompt()[:16000]  # Truncate to 16K
-    
-    system_prompt = """You convert a free-text business description into a structured profile.
-
-The profile has 8 sections with limits (total 700 words):
-- ABOUT US (80 words): What you are and what you sell.
-- HOW CUSTOMERS BUY (60 words): Steps to buy/book, where, one-line price summary.
-- WHO WE TALK TO (60 words): Who messages you and why.
-- HOW TO SOUND (120 words): Tone, greetings, closings, spellings, style.
-- YOUR JOB IN EVERY CONVERSATION (120 words): Business-specific rules.
-- WHAT YOU MUST NEVER DO (80 words): Business-specific prohibitions.
-- BUSINESS HOURS AND CONTACT (60 words): Opening hours, phone/WhatsApp number, email, address customers may be given.
-- WHAT ANRIL SAYS WHEN IT BRINGS IN YOUR TEAM (50 words): The one line said to the customer when a person from the team takes over, in the business's own words.
-
-Rules:
-1. Keep the business's own wording wherever possible; shorten only to fit limits.
-2. REMOVE lines that repeat the platform's master prompt (already built in). List them in "removed".
-3. REMOVE language/reply-language rules (e.g., "reply in Tamil") — that's a setting. Keep style/phrases/spellings.
-4. Route contact and handover text, never drop it: phone numbers, opening hours and contact details go to "hours_contact"; the sentence said to the customer when a person takes over ("hand over", "support team", "contact us") goes to "handover"; which situations need a person goes to "job".
-5. Move concrete facts (prices, offers, counts, policies, links) to "facts_to_move" — but keep a one-line price summary in HOW CUSTOMERS BUY.
-6. Drop example conversations unless an exact phrase must be used.
-7. NOTHING MAY DISAPPEAR SILENTLY. Every rule or fact in the description must end up in
-   exactly one place: a section, "removed" (with a short why), or "facts_to_move".
-   Before answering, go through the description line by line and check this.
-8. Only remove a rule as "already in the platform rules" when the master prompt clearly
-   says the same thing. Business-specific rules (about this business's products, offers,
-   phrases, or what it must never claim) are never duplicates: keep them, shortened.
-
-Output JSON (only these keys):
-{"sections": {"about": "...", "how_to_buy": "...", "who": "...", "voice": "...", "job": "...", "never": "...", "hours_contact": "...", "handover": "..."},
- "removed": [{"text": "...", "why": "..."}],
- "facts_to_move": ["..."]}"""
-    
-    user_message = (
-        f"Free-text description:\n{text}\n\n"
-        f"Platform master prompt (already in Anril):\n{master_prompt}"
-    )
-    
-    try:
-        data = await _llm_json(system_prompt, user_message, tenant_id=tenant_id, max_tokens=4000)
-    except Exception as e:
-        logger.warning(f"propose_conversion LLM failed for tenant {tenant_id}: {e}")
-        return {
-            "sections": {},
-            "removed": [],
-            "facts_to_move": [],
-            "suggested_handover": "",
-            "total_words": 0,
-            "warnings": [],
-            "errors": [str(e)],
-        }
-    
-    # Extract and clean up sections
-    sections: dict[str, str] = {}
-    raw_sections = data.get("sections") or {}
-    for key in _SECTION_BY_KEY.keys():
-        text = str(raw_sections.get(key, "") or "").strip()
-        if text:
-            sections[key] = text
-    
-    # Extract removed and facts_to_move
-    removed: list[dict] = []
-    for item in (data.get("removed") or []):
-        if isinstance(item, dict):
-            removed.append({
-                "text": str(item.get("text", "")).strip()[:500],
-                "why": str(item.get("why", "")).strip()[:200],
-            })
-    
-    facts_to_move: list[str] = []
-    for item in (data.get("facts_to_move") or []):
-        fact = str(item).strip()
-        if fact:
-            facts_to_move.append(fact[:500])
-    
-    # Compute totals and validate
-    total_words = sum(word_count(text) for text in sections.values())
-    errs = validate(sections, "")
-    warns = warnings(sections)
-    
-    return {
-        "sections": sections,
-        "removed": removed,
-        "facts_to_move": facts_to_move,
-        "suggested_handover": "",
-        "total_words": total_words,
-        "warnings": warns,
-        "errors": errs,
-    }

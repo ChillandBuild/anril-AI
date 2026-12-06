@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/client";
+import type { ProfileResponse } from "@/app/dashboard/knowledge/profileSections";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "https://aira-ai-5tfr.onrender.com";
 const MAX_LEADS_LIST_LIMIT = 200;
@@ -3922,6 +3923,8 @@ export const api = {
       const res = await apiFetch<{ description: string }>(`/api/v1/ai-tune/description`);
       return res.description || "";
     },
+    // Headings, section targets, missing-heading labels and the blank starter text.
+    profile: () => apiFetch<ProfileResponse>(`/api/v1/ai-tune/profile`),
     updateDescription: (description: string) =>
       apiFetch<{ description: string }>(`/api/v1/ai-tune/description`, {
         method: "PUT",
