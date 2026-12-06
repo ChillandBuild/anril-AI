@@ -719,6 +719,14 @@ _TANGLISH_STYLE_GUIDE = (
     "Keep common English words in English instead of forcing a Tamil translation."
 )
 
+# Tanglish mode only: the very last line of the reply prompt. With Situations cards in the prompt, a
+# Tamil-script chat got Tamil-script replies 8/8 despite LANGUAGE STYLE (eval at-tamil_script-1,
+# 2026-12-07); repeating the language as the final instruction held it 0/8 with and without cards.
+_TANGLISH_REPLY_REMINDER = (
+    "\n\nREPLY LANGUAGE: Write this reply in Tanglish (Tamil words in English letters), as the LANGUAGE "
+    "STYLE above says, even when earlier messages in this chat, yours included, are in Tamil script."
+)
+
 
 def _language_rule_block(mode: str, message: str) -> str:
     """System-prompt LANGUAGE instruction, branched on this tenant's reply_language_mode.
@@ -2113,6 +2121,8 @@ def build_reply_system_prompt(
     # Last, so it is the freshest instruction when the model decides how to ask a question.
     from app.services.choices import PROMPT_BLOCK as _CHOICES_BLOCK
     system_prompt += _CHOICES_BLOCK
+    if reply_language_mode == "tanglish":
+        system_prompt += _TANGLISH_REPLY_REMINDER
 
     return system_prompt, reply_language_mode, intake_active
 

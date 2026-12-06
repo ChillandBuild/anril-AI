@@ -46,13 +46,13 @@ def add_card(db, when, do):
     return db.add("ai_teach_items", tenant_id=T, kind="answer", prompt=when, reply=do, business_line_id=None)
 
 
-def build(db, **kwargs):
+def build(db, mode="english", **kwargs):
     """The whole reply prompt with only the unrelated outside reads stubbed."""
     with ExitStack() as stack:
         for target, value in (
             ("get_master_prompt", "MASTER"), ("get_setting", "We are Astro Tamil."),
             ("_handover_rule_block", ""), ("_fetch_conversation_summary", ""),
-            ("_fetch_call_context", None), ("_resolve_reply_language_mode", "english"),
+            ("_fetch_call_context", None), ("_resolve_reply_language_mode", mode),
         ):
             stack.enter_context(patch.object(ai_reply, target, return_value=value))
         for target, value in (
@@ -87,6 +87,31 @@ def test_situations_still_present_when_there_are_no_excerpts(db):
 def test_no_situations_text_changes_nothing(db):
     assert build(db) == build(db, situations_text="")
     assert "SITUATIONS" not in build(db)
+
+
+# Eval at-tamil_script-1 (2026-12-07): a Tanglish-mode business, a Tamil-script chat. With Situations in the
+# prompt the raw reply came back in Tamil script 8/8, even with the LANGUAGE STYLE block in place; a one-line
+# reminder as the very last instruction (after SITUATIONS, KNOWLEDGE BASE and TAPPABLE CHOICES) held it 0/8.
+REMINDER = "\n\nREPLY LANGUAGE: Write this reply in Tanglish"
+
+
+def test_tanglish_reminder_is_the_last_block_after_situations_and_knowledge(db):
+    prompt = build(db, mode="tanglish", situations_text="\n\nSITUATIONS (follow the one that fits):\n- WHEN: a → DO: b",
+                   context_text="=== excerpt 1 ===\nFees are 500")
+    at = prompt.index(REMINDER)
+    assert prompt.count(REMINDER) == 1
+    assert at > prompt.index("SITUATIONS (follow") and at > prompt.index("KNOWLEDGE BASE")
+    assert at > prompt.index("TAPPABLE CHOICES") and at > prompt.index("LANGUAGE STYLE")
+    assert prompt.endswith(ai_reply._TANGLISH_REPLY_REMINDER)
+    assert "yours included, are in Tamil script." in ai_reply._TANGLISH_REPLY_REMINDER
+
+
+@pytest.mark.parametrize("mode", ["mirror", "english", "tamil"])
+def test_no_reminder_outside_tanglish_mode(db, mode):
+    prompt = build(db, mode=mode, situations_text="\n\nSITUATIONS (follow the one that fits):\n- WHEN: a → DO: b")
+    assert "REPLY LANGUAGE:" not in prompt
+    from app.services.choices import PROMPT_BLOCK
+    assert prompt.endswith(PROMPT_BLOCK)
 
 
 def test_kb_header_text(db):
