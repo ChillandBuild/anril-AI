@@ -2118,9 +2118,10 @@ def build_reply_system_prompt(
     except Exception as e:  # the module is optional; a missing one must never stop a reply
         logger.info("form answers block skipped for lead %s: %s", lead_id, type(e).__name__)
 
-    # Last, so it is the freshest instruction when the model decides how to ask a question.
+    # Near the end, so it is a fresh instruction when the model decides how to ask a question.
     from app.services.choices import PROMPT_BLOCK as _CHOICES_BLOCK
     system_prompt += _CHOICES_BLOCK
+    # Tanglish mode only, the very last line: the reply language (see _TANGLISH_REPLY_REMINDER).
     if reply_language_mode == "tanglish":
         system_prompt += _TANGLISH_REPLY_REMINDER
 
