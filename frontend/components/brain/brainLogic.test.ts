@@ -254,7 +254,7 @@ describe("pickMainAction", () => {
   });
 
   it("offers to add knowledge when nothing waits", () => {
-    expect(pickMainAction(EMPTY_WAITING)).toMatchObject({ kind: "link", href: "/dashboard/knowledge" });
+    expect(pickMainAction(EMPTY_WAITING)).toMatchObject({ kind: "link", href: "/dashboard/knowledge?tab=documents" });
   });
 });
 

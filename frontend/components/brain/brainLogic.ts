@@ -160,7 +160,7 @@ export function pickMainAction(waiting: BrainWaiting): MainAction {
   if (waiting.rejected_templates.length > 0) {
     return { kind: "link", label: "Open templates", href: "/dashboard/templates" };
   }
-  return { kind: "link", label: "Add to what Anril knows", href: "/dashboard/knowledge" };
+  return { kind: "link", label: "Add to what Anril knows", href: "/dashboard/knowledge?tab=documents" };
 }
 
 // ─── Handover feed: which action a row offers ────────────────────────────────

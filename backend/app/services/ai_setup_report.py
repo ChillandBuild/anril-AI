@@ -200,7 +200,14 @@ def answer_question(db, tenant_id: str, question: str, answer: str, user_id: str
     if not question or not answer:
         raise SetupError("Type the answer Anril AI should give.")
     try:
-        item = ai_teach.save_item(db, tenant_id, "answer", question, answer, source="couldnt_answer", user_id=user_id)
+        answer = situations.check_do(answer)
+    except ai_teach.TeachError as exc:
+        raise SetupError(str(exc), exc.status) from None
+    # The question is a customer's own message, so the owner cannot shorten it: the card's WHEN is
+    # the first 160 characters, cut at a word. The full question still marks its handovers below.
+    try:
+        item = ai_teach.save_item(db, tenant_id, "answer", situations.clip_when(question), answer,
+                                  source="couldnt_answer", user_id=user_id)
     except ai_teach.TableMissing:
         raise SetupError(ai_teach.NOT_READY, 503) from None
     except ai_teach.TeachError as exc:
@@ -374,14 +381,14 @@ def fix_these(top_questions: list[dict], feedback_counts: dict[str, int], gap_ch
                       "href": "/dashboard/brain/couldnt-answer?question=" + _quote(top["question"])})
     if feedback_counts.get("wrong"):
         n = feedback_counts["wrong"]
-        fixes.append({"kind": "wrong_answers", "href": "/dashboard/teach",
+        fixes.append({"kind": "wrong_answers", "href": "/dashboard/knowledge?tab=situations",
                       "text": f"{n} {'reply was' if n == 1 else 'replies were'} marked wrong. Teach the right answer."})
     if gap_chats and not top_questions:
-        fixes.append({"kind": "knowledge", "href": "/dashboard/knowledge",
+        fixes.append({"kind": "knowledge", "href": "/dashboard/knowledge?tab=situations",
                       "text": f"{gap_chats} {'chat' if gap_chats == 1 else 'chats'} went to a person because the answer "
                               "was missing. Add it to your Knowledge Base."})
     elif feedback_counts.get("wrong") and top_questions:
-        fixes.append({"kind": "knowledge", "href": "/dashboard/knowledge",
+        fixes.append({"kind": "knowledge", "href": "/dashboard/knowledge?tab=documents",
                       "text": "Check your Knowledge Base for facts that are out of date."})
     tone = feedback_counts.get("rude", 0) + feedback_counts.get("too_long", 0)
     if tone:

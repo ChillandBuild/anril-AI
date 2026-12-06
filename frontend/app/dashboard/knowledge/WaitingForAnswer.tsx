@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
 import { aiSetupApi, sameQuestion, timesLabel, type CouldntAnswerRow } from "@/lib/aiSetupApi";
-import { MAX_DO } from "./situationsParse";
+import { Counter } from "./SituationCardForm";
+import { MAX_DO, MAX_WHEN, WHEN_CLIPPED_NOTE, clipWhen } from "./situationsParse";
 
 function Row({ row, canEdit, onSaved }: { row: CouldntAnswerRow; canEdit: boolean; onSaved: () => void }) {
   const [text, setText] = useState("");
@@ -29,7 +30,13 @@ function Row({ row, canEdit, onSaved }: { row: CouldntAnswerRow; canEdit: boolea
   return (
     <li className="rounded-xl border border-surface-mid bg-white p-3">
       <p className="break-words font-body text-sm font-semibold text-on-surface">{row.question}</p>
-      <p className="mt-0.5 font-body text-[11px] text-on-surface-muted">{timesLabel(row.count)}</p>
+      <p className="mt-0.5 flex flex-wrap items-baseline justify-between gap-2 font-body text-[11px] text-on-surface-muted">
+        <span>
+          {timesLabel(row.count)}
+          {clipWhen(row.question).length < row.question.trim().length ? ` · ${WHEN_CLIPPED_NOTE}` : ""}
+        </span>
+        <Counter value={clipWhen(row.question).length} max={MAX_WHEN} over={false} />
+      </p>
       {canEdit && (
         <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-start">
           <textarea

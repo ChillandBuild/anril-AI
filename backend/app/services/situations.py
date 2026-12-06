@@ -304,6 +304,19 @@ def check_when(when) -> str:
     return when
 
 
+def clip_when(text) -> str:
+    """A customer's own message as a WHEN line: squashed, and cut to MAX_WHEN at a word boundary.
+    Used where the text is not typed by the owner (a "couldn't answer" question), so there is
+    nothing for them to shorten; the owner's own WHEN is checked by check_when instead."""
+    text = _squash(text)
+    if len(text) <= MAX_WHEN:
+        return text
+    cut = text[:MAX_WHEN]
+    if text[MAX_WHEN] != " " and " " in cut:
+        cut = cut[:cut.rindex(" ")]
+    return cut.rstrip()
+
+
 def check_do(do) -> str:
     do = str(do or "").strip()
     if not do:

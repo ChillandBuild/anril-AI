@@ -18,7 +18,7 @@ export const SITUATIONS_LIMITS_LINE =
   "Each card: when up to 160 characters, do up to 800. All cards go into replies until they pass 2,500 characters; after that, the 3 that best match the customer's message.";
 
 export const SITUATIONS_EMPTY =
-  "No situations yet. Add one, paste many, or answer a question waiting below.";
+  "No situations yet. Add one, paste many, or answer a question waiting above.";
 
 export default function SituationsTab({ canManage, gapQuestion }: { canManage: boolean; gapQuestion: string }) {
   const biz = useBusinessLines();

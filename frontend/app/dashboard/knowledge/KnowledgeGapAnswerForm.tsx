@@ -4,10 +4,8 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, BookOpen, Loader2 } from "lucide-react";
 import { aiSetupApi } from "@/lib/aiSetupApi";
-import { MAX_DO } from "./situationsParse";
-
-/** The most the server accepts for a question (ai_teach MAX_PROMPT). A longer question is cut, as the old form did. */
-const QUESTION_MAX = 300;
+import { Counter } from "./SituationCardForm";
+import { MAX_DO, MAX_WHEN, WHEN_CLIPPED_NOTE, clipWhen } from "./situationsParse";
 
 interface KnowledgeGapAnswerFormProps {
   question: string;
@@ -39,7 +37,7 @@ export default function KnowledgeGapAnswerForm({ question, canManage, onSaved }:
     setSaving(true);
     setError(null);
     try {
-      await aiSetupApi.answer(question.trim().slice(0, QUESTION_MAX), clean);
+      await aiSetupApi.answer(question.trim(), clean);
       setSaved(true);
       try {
         await onSaved();
@@ -72,6 +70,10 @@ export default function KnowledgeGapAnswerForm({ question, canManage, onSaved }:
       <div className="mt-4 rounded-xl border border-surface-mid bg-white p-3">
         <p className="font-label text-[11px] font-bold uppercase tracking-wide text-on-surface-muted">Customer question</p>
         <p className="mt-1 break-words font-body text-sm text-on-surface">{question}</p>
+        <p className="mt-1 flex flex-wrap items-baseline justify-between gap-2 font-body text-[11px] text-on-surface-muted">
+          <span>{clipWhen(question).length < question.trim().length ? WHEN_CLIPPED_NOTE : ""}</span>
+          <Counter value={clipWhen(question).length} max={MAX_WHEN} over={false} />
+        </p>
       </div>
 
       {saved ? (

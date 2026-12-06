@@ -25,7 +25,7 @@ interface Props {
   onCancel: () => void;
 }
 
-function Counter({ value, max, over }: { value: number; max: number; over: boolean }) {
+export function Counter({ value, max, over }: { value: number; max: number; over: boolean }) {
   return (
     <span className={cn("font-body text-[11px]", over ? "font-semibold text-danger" : "text-on-surface-muted")}>
       {value} / {max}

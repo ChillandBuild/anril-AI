@@ -131,6 +131,23 @@ class AnswerTests(_Base):
         left = self.client.get("/api/v1/ai-setup/couldnt-answer?period=30d").json()["questions"]
         self.assertEqual([q["question"] for q in left], ["Open Sunday?"])
 
+    def test_long_customer_question_is_stored_as_a_when_of_160_at_a_word_boundary(self):
+        question = " ".join(["delivery"] * 25) + "?"   # 225 characters: over 160, under what a handover keeps
+        self.gap("h1", "l1", question, 5)
+        res = self.client.post("/api/v1/ai-setup/couldnt-answer/answer", json={"question": question, "answer": "Free."})
+        self.assertEqual(res.status_code, 200, res.text)
+        when = ai_teach.list_items(self.db, T, "answer")[0]["prompt"]
+        self.assertLessEqual(len(when), 160)
+        self.assertGreater(len(when), 100)
+        self.assertTrue(question.startswith(when))
+        self.assertTrue(question[len(when)] == " ")   # cut between words
+        self.assertEqual(res.json()["marked_answered"], 1)   # the full question still marks its handovers
+
+    def test_do_over_800_is_refused_in_plain_words(self):
+        res = self.client.post("/api/v1/ai-setup/couldnt-answer/answer", json={"question": "Price?", "answer": "x" * 801})
+        self.assertEqual(res.status_code, 422)
+        self.assertIn("800", res.json()["detail"])
+
     def test_answering_the_same_question_twice_is_one_teach_row(self):
         for text in ("First", "Second"):
             self.client.post("/api/v1/ai-setup/couldnt-answer/answer", json={"question": "Price?", "answer": text})

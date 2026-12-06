@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_DO, MAX_WHEN, parsePaste, previewLine, remainingText, usageText } from "./situationsParse";
+import { MAX_DO, MAX_WHEN, clipWhen, parsePaste, previewLine, remainingText, usageText } from "./situationsParse";
 
 describe("parsePaste", () => {
   it("reads two blocks", () => {
@@ -87,5 +87,18 @@ describe("remainingText", () => {
 
   it("is empty when nothing failed", () => {
     expect(remainingText(text, [])).toBe("");
+  });
+});
+
+describe("clipWhen", () => {
+  it("leaves a short question alone", () => {
+    expect(clipWhen("  Do you  deliver? ")).toBe("Do you deliver?");
+  });
+
+  it("cuts a long question to 160 characters at a word boundary", () => {
+    const q = `${"delivery ".repeat(40)}now?`;
+    const out = clipWhen(q);
+    expect(out.length).toBeLessThanOrEqual(MAX_WHEN);
+    expect(out.endsWith("delivery")).toBe(true);
   });
 });

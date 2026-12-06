@@ -139,3 +139,14 @@ export function remainingText(text: string, problems: readonly ParseProblem[]): 
   }
   return [...blocks.filter((_, i) => keep.has(i)), ...extra].join("\n\n");
 }
+
+/** A customer's own message as a WHEN: squashed and cut to MAX_WHEN at a word boundary (mirror of situations.clip_when). */
+export function clipWhen(text: string): string {
+  const t = squash(text);
+  if (t.length <= MAX_WHEN) return t;
+  let cut = t.slice(0, MAX_WHEN);
+  if (t[MAX_WHEN] !== " " && cut.includes(" ")) cut = cut.slice(0, cut.lastIndexOf(" "));
+  return cut.trimEnd();
+}
+
+export const WHEN_CLIPPED_NOTE = "Only the first 160 characters are saved as the WHEN.";
