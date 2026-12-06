@@ -403,7 +403,9 @@ _HOURS_RE = re.compile(
 # "5 to 7 days" is not opening hours: a range written with no am/pm and no minutes needs a word that
 # says the line is about opening times.
 _HOURS_WORD_RE = re.compile(
-    r"\b(open\w*|clos\w*|hours?|timings?|daily|everyday|mon\w*|tue\w*|wed\w*|thu\w*|fri\w*|sat\w*|sun\w*)\b",
+    r"\b(?:open|opens|opening|opened|close|closes|closed|closing|hours?|timings?|daily|everyday|every day|"
+    r"weekdays?|weekends?|"
+    r"mon(?:day)?s?|tue(?:s|sday)?s?|wed(?:nesday)?s?|thu(?:r|rs|rsday)?s?|fri(?:day)?s?|sat(?:urday)?s?|sun(?:day)?s?)\b",
     re.IGNORECASE,
 )
 
@@ -415,6 +417,11 @@ def _minutes(hour: str, minute: str | None, meridiem: str | None) -> int | None:
     if meridiem:
         h = h % 12 + (12 if meridiem.lower().startswith("p") else 0)
     return h * 60 + m
+
+
+def _explicit_time(m: re.Match) -> bool:
+    """True when the matched range carries minutes or am/pm on either side."""
+    return any(m.group(i) for i in (2, 3, 5, 6))
 
 
 def _range_minutes(m: re.Match) -> tuple[int, int] | None:
@@ -445,17 +452,20 @@ def hours_issues(src: dict) -> list[dict]:
     for line in _sentences(src["description"]):
         about_hours = bool(_HOURS_WORD_RE.search(line))
         ranges = [(m, _range_minutes(m)) for m in _HOURS_RE.finditer(line)]
-        ranges = [(m, r) for m, r in ranges if r and (about_hours or any(m.group(i) for i in (2, 3, 5, 6)))]
+        ranges = [(m, r) for m, r in ranges if r and (about_hours or _explicit_time(m))]
         wrong = [m for m, r in ranges if r not in blocks]
         if not wrong:
             continue
         issue = _issue("hours", "description", None, None, True, line,
                        "Opening hours are different from your Open hours setting", f"Your Open hours setting: {truth}")
-        if len(blocks) == 1:
+        # Write a replacement only when every flagged span is plainly a time ("9am-5pm", "9:30 to 7"):
+        # a bare "9 to 5" may be something else, so the client edits that one.
+        if len(blocks) == 1 and all(_explicit_time(m) for m in wrong):
             start, end = next(iter(blocks))
             proposed = line
             for m in reversed(wrong):
-                proposed = proposed[:m.start()] + f"{open_hours._clock(start)}–{open_hours._clock(end)}" + proposed[m.end():]
+                tail = "." if m.group().endswith(".") else ""  # "5pm." : the matched "pm." held the sentence's full stop
+                proposed = proposed[:m.start()] + f"{open_hours._clock(start)}–{open_hours._clock(end)}{tail}" + proposed[m.end():]
             issue["proposed"] = proposed
         out.append(issue)
     return out
@@ -768,8 +778,9 @@ def merge(deterministic: list[dict], model: list[dict]) -> list[dict]:
 
 
 def _needs_wording(issue: dict) -> bool:
-    """An issue the client can fix with Anril's wording. A pair has none: the client picks a line."""
-    return issue.get("editable", True) and not issue.get("pick")
+    """An issue the client can fix with Anril's wording. A pair has none (the client picks a line) and an
+    hours issue may have none (the client edits the hours: Anril writes a replacement only when sure)."""
+    return issue.get("editable", True) and not issue.get("pick") and issue.get("kind") != "hours"
 
 
 def load_report(tenant_id: str) -> dict:
@@ -792,6 +803,23 @@ def visible(report: dict) -> dict:
     return {**report, "issues": issues}
 
 
+def _kept_dismissed(previous: dict, issues: list[dict], src: dict) -> list[dict]:
+    """The dismissed issues this run did not find again (the model can leave one out, or fail). A
+    dismissal lasts until the client restores it or the text that held the quote is gone: the stored
+    issue is carried over, still hidden, while every quote in it is still in its source. If the text
+    changed, the dismissal is dropped, so a later real problem is not hidden by an old one."""
+    dismissed = set(previous.get("dismissed") or [])
+    have = {i["id"] for i in issues}
+    kept = []
+    for old in previous.get("issues") or []:
+        if not isinstance(old, dict) or old.get("id") not in dismissed or old["id"] in have:
+            continue
+        sides = [old.get("a"), old.get("b")] if old.get("pick") else [old]
+        if all(isinstance(s, dict) and _find_line(src, s.get("where") or "", s.get("document_name"), s.get("quote") or "") for s in sides):
+            kept.append(old)
+    return kept
+
+
 async def run_check(db, tenant_id: str) -> dict:
     """Recompute and store the report. Never raises for a model failure: the deterministic
     findings are still reported."""
@@ -800,11 +828,15 @@ async def run_check(db, tenant_id: str) -> dict:
     model, ran = await _model_issues(src, found, tenant_id)
     issues = with_sections(merge(found, model), src["description"])
     previous = load_report(tenant_id)
+    issues += _kept_dismissed(previous, issues, src)
+    dismissed_ids = set(previous.get("dismissed") or [])
     report = {
         "issues": issues,
         # Every finding should come with Anril's wording. If the model was unreachable or skipped
         # one, the next page open checks again instead of leaving the client to type the fix.
-        "suggestions_complete": ran and all(i.get("proposed") is not None for i in issues if _needs_wording(i)),
+        "suggestions_complete": ran and all(
+            i.get("proposed") is not None for i in issues if _needs_wording(i) and i["id"] not in dismissed_ids
+        ),
         "dismissed": [k for k in previous.get("dismissed") or [] if any(i["id"] == k for i in issues)],
         "fingerprint": fingerprint(src),
         "checked_at": datetime.now(timezone.utc).isoformat(),

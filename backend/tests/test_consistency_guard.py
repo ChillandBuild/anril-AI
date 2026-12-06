@@ -539,6 +539,102 @@ class TestHoursFalsePositives:
     @pytest.mark.parametrize("line", [
         "Delivery takes 5 to 7 days.", "We reply in 5-7 working days.", "Packages are 2 to 3 hours long.",
         "Founded 12-11-2026.", "Pay 10 to 20% extra.",
+        # Words that only start like a day name or hold one inside (reviewer 2026-12-07).
+        "Monthly plans for 2 to 3 members.",
+        "Wedding packages for 2 to 3 events.",
+        "Friendly staff, 2 to 3 on every shift.",
+        "100% satisfaction for 2 to 3 customers.",
+        "Groups of 2 to 3 people are welcome.",
+        "Sunrise batches of 2 to 3 people.",
     ])
     def test_a_number_range_that_is_not_opening_hours_is_not_flagged(self, line):
         assert consistency.hours_issues(_src(description=line)) == []
+
+    @pytest.mark.parametrize("line", [
+        "Mon 9 to 5.", "Tues 9 to 5.", "Wednesday 9 to 5.", "Thur 9 to 5.", "Fri 9 to 5.", "Sat 9 to 5.", "Sun 9 to 5.",
+        "Weekdays 9 to 5.", "Weekends 9 to 5.", "Daily 9 to 5.", "Open every day 9 to 5.", "Timings 9 to 5.", "Hours 9 to 5.",
+    ])
+    def test_whole_day_names_and_hours_words_still_count(self, line):
+        assert len(consistency.hours_issues(_src(description=line))) == 1
+
+    def test_a_proposal_is_written_only_for_an_explicit_time_range(self):
+        explicit = consistency.hours_issues(_src(description="We are open 9am-5pm."))[0]
+        assert explicit["proposed"] == "We are open 10 AM–6 PM."
+        bare = consistency.hours_issues(_src(description="We are open Mon-Sat 9 to 5."))[0]
+        assert bare["proposed"] is None                     # unsure it is a time range: the client edits
+
+    def test_an_hours_issue_never_holds_the_report_open_for_wording(self, monkeypatch):
+        state = TestRunCheck()._install(monkeypatch, _src(description="We are open Mon-Sat 9 to 5."))
+        report = asyncio.run(consistency.run_check(object(), T))
+        assert [i["kind"] for i in report["issues"]] == ["hours"] and report["suggestions_complete"] is True
+        assert state["calls"] == 0
+
+
+class TestDismissalsOutliveTheModel:
+    """A dismissal is its own stored set: a run where the model leaves a pair out must not drop it."""
+
+    def _runs(self, monkeypatch, src=None):
+        pair = {"a": _side("knowledge", "terms.docx", REFUND_A), "b": _side("knowledge", "faq.docx", REFUND_B), "topic": "t"}
+        answers = {"now": {"pairs": [pair]}}
+        state = TestRunCheck()._install(monkeypatch, src or _pair_src())
+
+        async def fake_llm(system, user, **kw):
+            return answers["now"]
+
+        monkeypatch.setattr(consistency, "llm_json", fake_llm)
+        return state, answers, pair
+
+    def test_dismissed_pair_stays_dismissed_when_the_model_omits_it_then_returns_it(self, monkeypatch):
+        state, answers, pair = self._runs(monkeypatch)
+        first = asyncio.run(consistency.run_check(object(), T))
+        pair_id = first["issues"][0]["id"]
+        consistency.dismiss(T, pair_id)
+        answers["now"] = {"pairs": []}                                   # the model misses it this time
+        second = asyncio.run(consistency.run_check(object(), T))
+        assert second["issues"] == [] and [d["id"] for d in second["dismissed_issues"]] == [pair_id]
+        assert state["report"]["dismissed"] == [pair_id]
+        assert second["dismissed_issues"][0]["a"]["quote"] == REFUND_A    # still listed under "Dismissed"
+        answers["now"] = {"pairs": [pair]}
+        third = asyncio.run(consistency.run_check(object(), T))
+        assert third["issues"] == [] and state["report"]["dismissed"] == [pair_id]
+        assert consistency.visible(state["report"])["issues"] == []
+
+    def test_a_failed_model_run_keeps_the_dismissal_too(self, monkeypatch):
+        state, answers, pair = self._runs(monkeypatch)
+        pair_id = asyncio.run(consistency.run_check(object(), T))["issues"][0]["id"]
+        consistency.dismiss(T, pair_id)
+
+        async def broken(*a, **k):
+            raise RuntimeError("model down")
+
+        monkeypatch.setattr(consistency, "llm_json", broken)
+        asyncio.run(consistency.run_check(object(), T))
+        assert state["report"]["dismissed"] == [pair_id]
+
+    def test_restore_after_an_omitted_run_brings_it_back(self, monkeypatch):
+        state, answers, pair = self._runs(monkeypatch)
+        pair_id = asyncio.run(consistency.run_check(object(), T))["issues"][0]["id"]
+        consistency.dismiss(T, pair_id)
+        answers["now"] = {"pairs": []}
+        asyncio.run(consistency.run_check(object(), T))
+        assert consistency.restore(T, [pair_id])["restored"] == [pair_id]
+        assert [i["id"] for i in consistency.visible(state["report"])["issues"]] == [pair_id]
+
+    def test_the_dismissal_is_dropped_once_the_text_that_held_the_quote_is_gone(self, monkeypatch):
+        state, answers, pair = self._runs(monkeypatch)
+        pair_id = asyncio.run(consistency.run_check(object(), T))["issues"][0]["id"]
+        consistency.dismiss(T, pair_id)
+        answers["now"] = {"pairs": []}
+        gone = _pair_src()
+        gone["documents"] = [_doc("d1", "terms.docx", "Delivery: 5 days."), gone["documents"][1]]
+        monkeypatch.setattr(consistency, "gather", lambda db, tenant_id: gone)
+        asyncio.run(consistency.run_check(object(), T))
+        assert state["report"]["dismissed"] == [] and state["report"]["issues"] == []
+
+    def test_a_dismissed_issue_without_wording_does_not_hold_the_report_open(self, monkeypatch):
+        state = TestRunCheck()._install(monkeypatch, _src(description="Call +91 90000 00000."))
+        first = asyncio.run(consistency.run_check(object(), T))
+        consistency.dismiss(T, first["issues"][0]["id"])
+        state["report"]["issues"][0]["proposed"] = None
+        again = asyncio.run(consistency.run_check(object(), T))
+        assert again["suggestions_complete"] is True
