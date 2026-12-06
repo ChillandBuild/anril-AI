@@ -125,32 +125,6 @@ class TeachTests(_Base):
             got = asyncio.run(teach.suggest("Discount?", "5% discount tharom", tenant_id="t1"))
         self.assertEqual(got, {"when": "someone asks for a discount", "say": "5% discount irukku"})
 
-    def test_saving_adds_one_line_under_your_job_until_migration_311_is_applied(self):
-        """Old path, kept as the fallback while ai_teach_items does not exist yet."""
-        saved = {}
-        desc = "ABOUT US\nWe sell sarees.\n\nYOUR JOB IN EVERY CONVERSATION\n- Be warm."
-        with patch.object(ai_teach, "save_item", side_effect=ai_teach.TableMissing()), \
-             patch.object(teach, "get_setting", return_value=desc), \
-             patch.object(chat_actions, "save_description", side_effect=lambda db, t, text, reason, uid: saved.update(text=text, reason=reason)), \
-             patch("app.routes.ai_tune.queue_rubric_for_description"), \
-             patch("app.services.consistency.run_check_safely"):
-            res = self.client.post("/api/v1/chats/teach", json={
-                "when": "someone asks for a discount on bridal sarees.", "say": "Bridal sarees-ku  5% discount irukku"})
-        self.assertEqual(res.status_code, 200, res.text)
-        self.assertEqual(saved["reason"], "edit")
-        self.assertIn("YOUR JOB IN EVERY CONVERSATION\n- Be warm.\n- When someone asks for a discount on bridal sarees, "
-                      "say: Bridal sarees-ku 5% discount irukku", saved["text"])
-        self.assertIn("ABOUT US\nWe sell sarees.", saved["text"])
-
-    def test_a_full_description_refuses_instead_of_overflowing(self):
-        full = "YOUR JOB IN EVERY CONVERSATION\n" + "word " * 699
-        with patch.object(ai_teach, "save_item", side_effect=ai_teach.TableMissing()), \
-             patch.object(teach, "get_setting", return_value=full), \
-             patch.object(chat_actions, "save_description") as save:
-            res = self.client.post("/api/v1/chats/teach", json={"when": "someone asks a thing", "say": "answer here"})
-        self.assertEqual(res.status_code, 422)
-        save.assert_not_called()
-
 
 class RecordPaymentLineTests(unittest.TestCase):
     def test_no_product_is_one_payment_line(self):

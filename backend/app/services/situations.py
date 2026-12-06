@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 from app.config_dynamic import get_setting
 from app.db.supabase import get_supabase
-from app.services import business_lines
+from app.services import ai_teach, business_lines, knowledge_versions
 from app.services.knowledge_service import _line_args
 
 logger = logging.getLogger(__name__)
@@ -277,3 +277,164 @@ async def situations_block(db, tenant_id, message, line_scope) -> tuple[str, lis
     except Exception as e:
         logger.warning("Situations block failed for tenant %s: %s", tenant_id, e)
         return "", []
+
+
+# ---------- the cards themselves: limits, saving, history ----------
+# Cards are ai_teach_items rows of kind "answer" (prompt = WHEN, reply = DO). Every route that
+# writes one goes through here, so the 160/800 limits and the version history live in one place.
+
+def check_when(when) -> str:
+    """The WHEN line, squashed, or a TeachError (422) in the owner's words."""
+    when = _squash(when)
+    if not when:
+        raise ai_teach.TeachError("Write the WHEN line first.")
+    if len(when) > MAX_WHEN:
+        raise ai_teach.TeachError(f"WHEN is {len(when)} characters; the most is {MAX_WHEN}.")
+    return when
+
+
+def check_do(do) -> str:
+    do = str(do or "").strip()
+    if not do:
+        raise ai_teach.TeachError("Write the DO line first.")
+    if len(do) > MAX_DO:
+        raise ai_teach.TeachError(f"DO is {len(do)} characters; the most is {MAX_DO}.")
+    return do
+
+
+def split_version_content(content: str) -> tuple[str, str]:
+    """Back from "WHEN: ...\nDO: ..." to (when, do)."""
+    text = str(content or "")
+    head, _, tail = text.partition("\nDO: ")
+    return (head[len("WHEN: "):] if head.startswith("WHEN: ") else head), tail
+
+
+def record_version(db, tenant_id: str, item: dict, reason: str, user_id: str | None) -> None:
+    """Saves the card's WHEN/DO as a history row. Best-effort: the card is already saved, and a
+    history problem (the table not migrated yet, say) must not turn a good save into an error."""
+    try:
+        knowledge_versions.save_situation_version(
+            db, tenant_id, item["id"], _squash(item.get("prompt")), str(item.get("reply") or "").strip(),
+            reason, user_id)
+    except Exception as e:
+        logger.warning("Could not save a version of situation %s for tenant %s: %s", item.get("id"), tenant_id, e)
+
+
+def get_card_row(db, tenant_id: str, item_id: str) -> dict:
+    """This business's card row, or a 404 TeachError (a word or another business's id is not a card)."""
+    try:
+        rows = ai_teach._rows(ai_teach._run(lambda: (
+            db.table("ai_teach_items").select("*").eq("id", item_id).eq("tenant_id", tenant_id)
+            .eq("kind", "answer").limit(1).execute())))
+    except ai_teach.TableMissing:
+        raise
+    except Exception:       # a malformed id is just "not found", never a 500
+        rows = []
+    if not rows:
+        raise ai_teach.TeachError("Not found.", 404)
+    return rows[0]
+
+
+def _card_view(row: dict, line_names: dict, embedded: set) -> dict:
+    line_id = row.get("business_line_id")
+    return {
+        "id": row["id"],
+        "when": _squash(row.get("prompt")),
+        "do": str(row.get("reply") or "").strip(),
+        "source": row.get("source"),
+        "business_line_id": line_id,
+        "line_name": line_names.get(line_id, "another business") if line_id else "Shared",
+        "updated_at": row.get("updated_at"),
+        "has_embedding": row["id"] in embedded,
+    }
+
+
+def card_view(db, tenant_id: str, row: dict) -> dict:
+    """One saved row in the shape the API returns."""
+    return _card_view(row, _line_names(db, tenant_id), _embedded_ids(db, tenant_id, [row["id"]]))
+
+
+def _line_names(db, tenant_id: str) -> dict:
+    try:
+        rows = db.table("business_lines").select("id,name").eq("tenant_id", tenant_id).execute().data or []
+    except Exception:
+        return {}
+    return {r["id"]: (r.get("name") or "").strip() or "another business" for r in rows if r.get("id")}
+
+
+def _embedded_ids(db, tenant_id: str, ids: list | None = None) -> set:
+    """Ids of cards whose WHEN has an embedding. A light query on purpose: the vector itself is
+    never selected. Column missing (migration 372 not applied): nobody has one, and never a 500."""
+    try:
+        q = (db.table("ai_teach_items").select("id").eq("tenant_id", tenant_id).eq("kind", "answer")
+             .not_.is_("when_embedding", "null"))
+        if ids is not None:
+            q = q.in_("id", ids)
+        return {r["id"] for r in q.execute().data or []}
+    except Exception as e:
+        logger.warning("Could not read which situations have an embedding for tenant %s: %s", tenant_id, e)
+        return set()
+
+
+def list_cards(db, tenant_id: str) -> dict:
+    """{"cards": newest first, "total_chars", "all_in"} for the Situations tab."""
+    rows = ai_teach.list_items(db, tenant_id, "answer")
+    names, embedded = _line_names(db, tenant_id), _embedded_ids(db, tenant_id)
+    view = [_card_view(r, names, embedded) for r in rows]
+    total = sum(len(c["when"]) + len(c["do"]) + _CARD_OVERHEAD for c in view)
+    return {"cards": view, "total_chars": total, "all_in": total <= ALL_IN_CHARS}
+
+
+def create_card(db, tenant_id: str, when, do, *, user_id: str | None, line: dict | None = None,
+                source: str = "manual", reason: str = "edit") -> dict:
+    """Saves one card (same WHEN again updates that card) and its history row. Returns the row."""
+    item = ai_teach.save_item(db, tenant_id, "answer", check_when(when), check_do(do),
+                              source=source, user_id=user_id, line=line)
+    record_version(db, tenant_id, item, reason, user_id)
+    return item
+
+
+def edit_card(db, tenant_id: str, item_id: str, when, do, *, user_id: str | None, line: dict | None = None,
+              reason: str = "edit") -> dict:
+    """Changes the fields sent (None = not sent), checking the limits for those fields only, so an
+    old card that is over the new limit can still have its other line edited."""
+    old = get_card_row(db, tenant_id, item_id)
+    new_when = None if when is None else check_when(when)
+    new_do = None if do is None else check_do(do)
+    if not _has_version(db, tenant_id, item_id):
+        record_version(db, tenant_id, old, "baseline", user_id)     # the text before the first recorded edit
+    item = ai_teach.update_item(db, tenant_id, item_id, new_when, new_do, line=line)
+    record_version(db, tenant_id, item, reason, user_id)
+    return item
+
+
+def _has_version(db, tenant_id: str, item_id: str) -> bool:
+    try:
+        return bool(knowledge_versions.list_situation_versions(db, tenant_id, item_id, limit=1))
+    except Exception:
+        return True      # no history table to write to either: do not try to write a baseline
+
+
+def remove_card(db, tenant_id: str, item_id: str, *, user_id: str | None) -> dict:
+    """Deletes a card. Its last WHEN/DO is kept as a "delete" version so it can be brought back."""
+    old = get_card_row(db, tenant_id, item_id)
+    if not _has_version(db, tenant_id, item_id):
+        record_version(db, tenant_id, old, "baseline", user_id)
+    record_version(db, tenant_id, old, "delete", user_id)
+    ai_teach.delete_item(db, tenant_id, item_id)
+    return old
+
+
+def restore_card(db, tenant_id: str, version_id: str, *, user_id: str | None) -> dict:
+    """Puts a version's WHEN/DO back: updates the card if it still exists, recreates it if it was deleted."""
+    version = knowledge_versions.get_situation_version(db, tenant_id, version_id)
+    if not version:
+        raise ai_teach.TeachError("Not found.", 404)
+    when, do = split_version_content(version.get("content"))
+    try:
+        get_card_row(db, tenant_id, version["teach_item_id"])
+    except ai_teach.TeachError as exc:
+        if exc.status != 404:
+            raise
+        return create_card(db, tenant_id, when, do, user_id=user_id, reason="restore")
+    return edit_card(db, tenant_id, version["teach_item_id"], when, do, user_id=user_id, reason="restore")

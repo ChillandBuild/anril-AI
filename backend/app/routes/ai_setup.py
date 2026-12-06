@@ -7,12 +7,14 @@ import asyncio
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import _has_permission, require_any_permission, require_permission
 from app.services import ai_setup_report as report
+from app.services import consistency
+from app.services import situations
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -64,10 +66,16 @@ async def couldnt_answer(period: str = Query("30d"), ctx: dict = Depends(require
 
 
 @router.post("/couldnt-answer/answer")
-async def answer(body: AnswerIn, ctx: dict = Depends(require_edit)):
-    return await asyncio.to_thread(
+async def answer(body: AnswerIn, background_tasks: BackgroundTasks, ctx: dict = Depends(require_edit)):
+    """The answer is saved as a Situations card; its WHEN line is embedded and the knowledge re-checked after."""
+    saved = await asyncio.to_thread(
         _run, lambda: report.answer_question(get_supabase(), ctx["tenant_id"], body.question, body.answer,
                                              ctx.get("user_id")))
+    item = saved.get("saved") or {}
+    if item.get("id"):
+        background_tasks.add_task(situations.embed_item, ctx["tenant_id"], item["id"], item.get("prompt") or body.question)
+    background_tasks.add_task(consistency.run_check_safely, ctx["tenant_id"])
+    return saved
 
 
 @router.get("/report-card")

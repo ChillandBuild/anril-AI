@@ -10,7 +10,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
-from app.services import ai_teach
+from app.services import ai_teach, situations
 from app.services.brain import handovers as handover_kinds
 from app.services.brain import headline
 from app.services.brain.paging import fetch_bounded
@@ -205,6 +205,7 @@ def answer_question(db, tenant_id: str, question: str, answer: str, user_id: str
         raise SetupError(ai_teach.NOT_READY, 503) from None
     except ai_teach.TeachError as exc:
         raise SetupError(str(exc), exc.status) from None
+    situations.record_version(db, tenant_id, item, "edit", user_id)   # the card is a Situation now
     key = ai_teach.match_key(question)
     marked = 0
     try:

@@ -9,8 +9,8 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import require_owner, require_permission
-from app.services import ai_teach, teach
-from app.services.knowledge_versions import save_description
+from app.services import ai_teach, consistency, teach
+from app.services import situations as sit
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -183,34 +183,22 @@ async def teach_suggestion(lead_id: UUID, ctx: dict = Depends(require_owner)):
 
 
 class TeachIn(BaseModel):
-    when: str = Field(..., min_length=3, max_length=160)
-    say: str = Field(..., min_length=1, max_length=400)
+    when: str = Field(..., min_length=3, max_length=sit.MAX_WHEN)
+    say: str = Field(..., min_length=1, max_length=sit.MAX_DO)
 
 
 @router.post("/teach")
 def save_taught_answer(payload: TeachIn, background_tasks: BackgroundTasks, ctx: dict = Depends(require_owner)):
-    """Saves the answer into Anril Setup > Teach & offers (ai_teach_items), where the owner can
-    change or delete it. The same question taught again updates that entry. Until migration 311 is
-    applied, falls back to the old way: one rule line in the Description."""
+    """Saves the answer as a Situations card (WHEN -> DO) in Knowledge, where the owner can change
+    or delete it. The same question taught again updates that card."""
     tenant_id = ctx["tenant_id"]
+    db = get_supabase()
     try:
-        item = ai_teach.save_item(get_supabase(), tenant_id, "answer", payload.when, payload.say,
-                                  source="chat", user_id=ctx.get("user_id"))
-        return {"saved": True, "line": teach.rule_line(payload.when, payload.say), "item_id": item.get("id")}
+        item = sit.create_card(db, tenant_id, payload.when, payload.say, user_id=ctx.get("user_id"), source="chat")
     except ai_teach.TeachError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc))
     except ai_teach.TableMissing:
-        logger.warning("ai_teach_items missing (migration 311 not applied): saving the taught answer in the Description")
-    line = teach.rule_line(payload.when, payload.say)
-    text, errors = teach.description_with_rule(tenant_id, line)
-    if errors:
-        raise HTTPException(
-            status_code=422,
-            detail="Your business description is full (700 words). Shorten it in Knowledge Base, then save this answer.",
-        )
-    save_description(get_supabase(), tenant_id, text, "edit", ctx.get("user_id"))
-    from app.routes.ai_tune import queue_rubric_for_description
-    from app.services.consistency import run_check_safely
-    queue_rubric_for_description(tenant_id, text)
-    background_tasks.add_task(run_check_safely, tenant_id)
-    return {"saved": True, "line": line}
+        raise HTTPException(status_code=503, detail=ai_teach.NOT_READY)
+    background_tasks.add_task(sit.embed_item, tenant_id, item["id"], item["prompt"])
+    background_tasks.add_task(consistency.run_check_safely, tenant_id)
+    return {"saved": True, "line": teach.rule_line(payload.when, payload.say), "item_id": item.get("id")}

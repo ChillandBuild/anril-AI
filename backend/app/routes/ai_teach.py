@@ -23,6 +23,23 @@ def _fail(exc: Exception) -> HTTPException:
     return HTTPException(status_code=getattr(exc, "status", 422), detail=str(exc))
 
 
+ANSWERS_MOVED = "Answers moved to Knowledge › Situations."
+
+
+def _answers_moved() -> HTTPException:
+    return HTTPException(status_code=410, detail=ANSWERS_MOVED)
+
+
+def _is_answer(item_id: str, tenant_id: str) -> bool:
+    """True when this id is one of the business's Situations cards (kind answer)."""
+    try:
+        rows = (get_supabase().table("ai_teach_items").select("kind").eq("id", item_id)
+                .eq("tenant_id", tenant_id).limit(1).execute().data or [])
+    except Exception:       # a malformed id or a missing table: let the normal path answer
+        return False
+    return bool(rows) and rows[0].get("kind") == "answer"
+
+
 def _write(fn):
     try:
         return fn()
@@ -88,6 +105,8 @@ def list_items(kind: Optional[str] = None, ctx: dict = Depends(require_view)):
 
 @router.post("/items")
 def add_item(body: ItemIn, ctx: dict = Depends(require_edit)):
+    if body.kind == "answer":
+        raise _answers_moved()
     line = _line_field(body, ctx["tenant_id"], "ai_teach_items", kind=body.kind,
                        match_key=ai_teach.match_key(body.prompt or ""))
     return _write(lambda: ai_teach.save_item(
@@ -98,6 +117,8 @@ def add_item(body: ItemIn, ctx: dict = Depends(require_edit)):
 
 @router.patch("/items/{item_id}")
 def edit_item(item_id: str, body: ItemPatch, ctx: dict = Depends(require_edit)):
+    if _is_answer(item_id, ctx["tenant_id"]):
+        raise _answers_moved()
     line = _line_field(body, ctx["tenant_id"], "ai_teach_items", id=item_id)
     return _write(lambda: ai_teach.update_item(get_supabase(), ctx["tenant_id"], item_id, body.prompt, body.reply,
                                                line=line))
@@ -105,6 +126,8 @@ def edit_item(item_id: str, body: ItemPatch, ctx: dict = Depends(require_edit)):
 
 @router.delete("/items/{item_id}")
 def remove_item(item_id: str, ctx: dict = Depends(require_edit)):
+    if _is_answer(item_id, ctx["tenant_id"]):
+        raise _answers_moved()
     _write(lambda: ai_teach.delete_item(get_supabase(), ctx["tenant_id"], item_id))
     return {"deleted": True}
 

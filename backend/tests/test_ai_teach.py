@@ -69,7 +69,9 @@ class MatchKeyAndDedupeTests(_Base):
         self.assertEqual(len(self.db.rows("ai_teach_items")), 2)
 
     def test_chat_teach_writes_the_table_not_the_description(self):
-        with patch.object(chat_actions, "save_description") as save:
+        from app.services import consistency, situations
+        with patch("app.services.knowledge_versions.save_description") as save, \
+             patch.object(situations, "embed_item"), patch.object(consistency, "run_check_safely"):
             res = self.client.post("/api/v1/chats/teach", json={
                 "when": "someone asks for a discount on bridal sarees", "say": "5% discount irukku"})
         self.assertEqual(res.status_code, 200, res.text)
@@ -77,16 +79,6 @@ class MatchKeyAndDedupeTests(_Base):
         row = self.db.rows("ai_teach_items")[0]
         self.assertEqual((row["kind"], row["source"], row["tenant_id"]), ("answer", "chat", T))
         self.assertEqual(row["reply"], "5% discount irukku")
-
-    def test_chat_teach_falls_back_to_description_when_table_missing(self):
-        with patch.object(ai_teach, "save_item", side_effect=ai_teach.TableMissing()), \
-             patch.object(chat_actions.teach, "get_setting", return_value="YOUR JOB IN EVERY CONVERSATION\n- Be warm."), \
-             patch.object(chat_actions, "save_description") as save, \
-             patch("app.routes.ai_tune.queue_rubric_for_description"), \
-             patch("app.services.consistency.run_check_safely"):
-            res = self.client.post("/api/v1/chats/teach", json={"when": "someone asks a thing", "say": "answer here"})
-        self.assertEqual(res.status_code, 200, res.text)
-        save.assert_called_once()
 
 
 class OfferRuleTests(_Base):
@@ -209,14 +201,14 @@ class ApiTests(_Base):
 
     def test_edit_needs_knowledge_manage(self):
         self.as_role("caller", ["knowledge.view", "brain.view"])
-        self.assertEqual(self.client.post("/api/v1/ai-teach/items", json={"prompt": "a", "reply": "b"}).status_code, 403)
+        self.assertEqual(self.client.post("/api/v1/ai-teach/items", json={"kind": "word", "prompt": "a", "reply": "b"}).status_code, 403)
         self.assertEqual(self.client.post("/api/v1/ai-teach/offers", json={"title": "a", "ends_on": real_day(2)}).status_code, 403)
         self.as_role("caller", ["knowledge.manage"])
-        self.assertEqual(self.client.post("/api/v1/ai-teach/items", json={"prompt": "a", "reply": "b"}).status_code, 200)
+        self.assertEqual(self.client.post("/api/v1/ai-teach/items", json={"kind": "word", "prompt": "a", "reply": "b"}).status_code, 200)
 
     def test_item_crud_and_tenant_scope(self):
-        made = self.client.post("/api/v1/ai-teach/items", json={"kind": "answer", "prompt": "Open Sunday?", "reply": "Yes 10-6"}).json()
-        got = self.client.get("/api/v1/ai-teach/items?kind=answer").json()
+        made = self.client.post("/api/v1/ai-teach/items", json={"kind": "word", "prompt": "Open Sunday?", "reply": "Yes 10-6"}).json()
+        got = self.client.get("/api/v1/ai-teach/items?kind=word").json()
         self.assertEqual([g["id"] for g in got], [made["id"]])
         self.assertEqual(self.client.patch(f"/api/v1/ai-teach/items/{made['id']}", json={"reply": "Yes 10-7"}).json()["reply"], "Yes 10-7")
         self.as_role("owner", tenant="t2")
@@ -227,15 +219,15 @@ class ApiTests(_Base):
         self.assertEqual(self.client.delete(f"/api/v1/ai-teach/items/{made['id']}").status_code, 200)
 
     def test_editing_into_an_existing_question_is_refused(self):
-        self.client.post("/api/v1/ai-teach/items", json={"prompt": "one", "reply": "a"})
-        two = self.client.post("/api/v1/ai-teach/items", json={"prompt": "two", "reply": "b"}).json()
+        self.client.post("/api/v1/ai-teach/items", json={"kind": "word", "prompt": "one", "reply": "a"})
+        two = self.client.post("/api/v1/ai-teach/items", json={"kind": "word", "prompt": "two", "reply": "b"}).json()
         res = self.client.patch(f"/api/v1/ai-teach/items/{two['id']}", json={"prompt": "One!"})
         self.assertEqual(res.status_code, 422)
         self.assertIn("already", res.json()["detail"])
 
     def test_validation_messages_are_plain_text(self):
-        res = self.client.post("/api/v1/ai-teach/items", json={"prompt": " ", "reply": "b"})
-        self.assertEqual((res.status_code, res.json()["detail"]), (422, "Write the question first."))
+        res = self.client.post("/api/v1/ai-teach/items", json={"kind": "word", "prompt": " ", "reply": "b"})
+        self.assertEqual((res.status_code, res.json()["detail"]), (422, "Write the word first."))
         res = self.client.post("/api/v1/ai-teach/offers", json={"title": "x"})
         self.assertEqual((res.status_code, res.json()["detail"]), (422, "Pick the date this offer ends."))
 
@@ -256,7 +248,7 @@ class ApiTests(_Base):
         with patch.object(self.db, "table", side_effect=boom):
             self.assertEqual(self.client.get("/api/v1/ai-teach/items").json(), [])
             self.assertEqual(self.client.get("/api/v1/ai-teach/offers").json(), [])
-            res = self.client.post("/api/v1/ai-teach/items", json={"prompt": "a", "reply": "b"})
+            res = self.client.post("/api/v1/ai-teach/items", json={"kind": "word", "prompt": "a", "reply": "b"})
             self.assertEqual((res.status_code, res.json()["detail"]), (503, "Teach & offers not ready"))
             res = self.client.post("/api/v1/ai-teach/offers", json={"title": "a", "ends_on": real_day(3)})
             self.assertEqual(res.status_code, 503)

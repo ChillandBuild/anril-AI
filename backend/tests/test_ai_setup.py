@@ -33,9 +33,12 @@ class _Base(unittest.TestCase):
         self.client = TestClient(app)
         app.dependency_overrides[get_current_user] = lambda: {"user_id": "u1"}
         self.as_role("owner")
-        p = patch.object(routes, "get_supabase", return_value=self.db)
-        p.start()
-        self.addCleanup(p.stop)
+        from app.services import consistency, situations
+        for p in (patch.object(routes, "get_supabase", return_value=self.db),
+                  patch.object(situations, "embed_item"),             # no embedding call from a test
+                  patch.object(consistency, "run_check_safely")):     # and no check against a real database
+            p.start()
+            self.addCleanup(p.stop)
 
     def tearDown(self):
         app.dependency_overrides.clear()
