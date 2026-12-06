@@ -14,14 +14,14 @@
    "0.30": {
     "en": {
      "hit": 10,
-     "wrong": 1,
-     "miss": 1,
+     "wrong": 3,
+     "miss": 2,
      "false": 2,
      "none_ok": 2
     },
     "ta": {
      "hit": 11,
-     "wrong": 0,
+     "wrong": 3,
      "miss": 1,
      "false": 0,
      "none_ok": 4
@@ -29,14 +29,14 @@
     "tanglish": {
      "hit": 3,
      "wrong": 2,
-     "miss": 8,
+     "miss": 10,
      "false": 0,
      "none_ok": 4
     },
     "all": {
      "hit": 24,
-     "wrong": 3,
-     "miss": 10,
+     "wrong": 8,
+     "miss": 13,
      "false": 2,
      "none_ok": 10
     }
@@ -45,14 +45,14 @@
     "en": {
      "hit": 9,
      "wrong": 1,
-     "miss": 2,
+     "miss": 3,
      "false": 2,
      "none_ok": 2
     },
     "ta": {
      "hit": 8,
-     "wrong": 1,
-     "miss": 3,
+     "wrong": 2,
+     "miss": 4,
      "false": 0,
      "none_ok": 4
     },
@@ -65,8 +65,8 @@
     },
     "all": {
      "hit": 20,
-     "wrong": 2,
-     "miss": 15,
+     "wrong": 3,
+     "miss": 17,
      "false": 2,
      "none_ok": 10
     }
@@ -75,14 +75,14 @@
     "en": {
      "hit": 7,
      "wrong": 1,
-     "miss": 4,
+     "miss": 5,
      "false": 1,
      "none_ok": 3
     },
     "ta": {
      "hit": 8,
      "wrong": 1,
-     "miss": 3,
+     "miss": 4,
      "false": 0,
      "none_ok": 4
     },
@@ -96,7 +96,7 @@
     "all": {
      "hit": 18,
      "wrong": 2,
-     "miss": 17,
+     "miss": 19,
      "false": 1,
      "none_ok": 11
     }
@@ -300,15 +300,15 @@
     },
     "tanglish": {
      "hit": 7,
-     "wrong": 1,
-     "miss": 5,
+     "wrong": 2,
+     "miss": 6,
      "false": 0,
      "none_ok": 4
     },
     "all": {
      "hit": 17,
-     "wrong": 1,
-     "miss": 19,
+     "wrong": 2,
+     "miss": 20,
      "false": 1,
      "none_ok": 11
     }
@@ -331,14 +331,14 @@
     "tanglish": {
      "hit": 6,
      "wrong": 1,
-     "miss": 6,
+     "miss": 7,
      "false": 0,
      "none_ok": 4
     },
     "all": {
      "hit": 14,
      "wrong": 1,
-     "miss": 22,
+     "miss": 23,
      "false": 0,
      "none_ok": 12
     }
@@ -361,14 +361,14 @@
     "tanglish": {
      "hit": 6,
      "wrong": 1,
-     "miss": 6,
+     "miss": 7,
      "false": 0,
      "none_ok": 4
     },
     "all": {
      "hit": 14,
      "wrong": 1,
-     "miss": 22,
+     "miss": 23,
      "false": 0,
      "none_ok": 12
     }

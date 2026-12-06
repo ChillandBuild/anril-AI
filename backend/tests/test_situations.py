@@ -134,6 +134,20 @@ def test_keyword_score_tamil_suffix_variants():
     assert sit.keyword_score("app", "apply now") == 0.0                    # Latin words match whole only
 
 
+def test_keyword_score_tamil_known_limits():
+    # Pins today's behaviour of the prefix rule (see _same_word); change these only on purpose.
+    assert sit.keyword_score("வேலை", "வேலைக்காரி வேண்டும்") == 1.0    # false match: work / servant
+    assert sit.keyword_score("ஜாதகம்", "ஜாதகத்தை பாருங்க") == 0.0      # miss: -ம் becomes -த்த
+
+
+def test_match_mode_value_is_trimmed(monkeypatch):
+    settings = {"situations_match_mode": "  Semantic \n", "kb_retrieval_mode": " semantic "}
+    monkeypatch.setattr(sit, "get_setting", lambda key, fallback=None, tenant_id=None: settings.get(key, fallback))
+    assert sit._match_mode(T) == "semantic"
+    settings["kb_retrieval_mode"] = " KEYWORD "
+    assert sit._match_mode(T) == "keyword"
+
+
 # ---------- select_cards ----------
 
 @pytest.fixture

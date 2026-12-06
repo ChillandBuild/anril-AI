@@ -285,7 +285,8 @@ async def run_case(case, businesses, key_tenant, sem) -> dict:
             _quota_hit = _quota_hit or _is_quota_error(str(e))
             return {**case, "reply": "", "fails": [f"generation_error: {e}"], "verdict": {}}
         verdict = await judge(case, reply, profile, facts, mode, key_tenant, handover_line)
-        _quota_hit = _quota_hit or _is_quota_error(str(verdict.get("why", "")))
+        why = str(verdict.get("why", ""))
+        _quota_hit = _quota_hit or (why.startswith("judge_error") and _is_quota_error(why))
     fails = fixed_checks(case, biz, reply) + judge_fails(verdict)
     return {**case, "reply": reply, "fails": fails, "verdict": verdict}
 
