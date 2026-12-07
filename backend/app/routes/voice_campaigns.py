@@ -530,7 +530,7 @@ def _used_counts(db, tenant_id: str, recording_ids: list[str]) -> dict[str, int]
     if not recording_ids:
         return out
     rows = _paged(lambda: db.table(CAMPAIGNS).select("id,recording_id").eq("tenant_id", tenant_id)
-                  .in_("recording_id", recording_ids))
+                  .in_("recording_id", recording_ids).is_("deleted_at", "null"))
     for r in rows:
         if r.get("recording_id") in out:
             out[r["recording_id"]] += 1
@@ -754,9 +754,14 @@ def _contains(text: str) -> str:
     return f"%{escaped}%"
 
 
-def _get_campaign(db, tenant_id: str, campaign_id: str, columns: str = _SUMMARY_COLUMNS) -> dict:
+def _get_campaign(db, tenant_id: str, campaign_id: str, columns: str = _SUMMARY_COLUMNS,
+                  include_deleted: bool = False) -> dict:
+    """This client's campaign. A deleted one is "not found", unless include_deleted."""
     cid = _uuid_or_404(campaign_id, "That campaign")
-    rows = (db.table(CAMPAIGNS).select(columns).eq("id", cid).eq("tenant_id", tenant_id).limit(1).execute().data or [])
+    query = db.table(CAMPAIGNS).select(columns).eq("id", cid).eq("tenant_id", tenant_id)
+    if not include_deleted:
+        query = query.is_("deleted_at", "null")
+    rows = query.limit(1).execute().data or []
     if not rows:
         raise _bad("That campaign was not found.", 404)
     return rows[0]
@@ -933,17 +938,40 @@ def list_campaigns(hidden: bool = False, q: str | None = Query(None, max_length=
     q: only those whose name contains it, so an older campaign can still be found."""
     tenant_id = ctx["tenant_id"]
     db = get_supabase()
-    query = db.table(CAMPAIGNS).select(_SUMMARY_COLUMNS).eq("tenant_id", tenant_id)
+    query = db.table(CAMPAIGNS).select(_SUMMARY_COLUMNS).eq("tenant_id", tenant_id).is_("deleted_at", "null")
     query = query.not_.is_("hidden_at", "null") if hidden else query.is_("hidden_at", "null")
     if term := (q or "").strip():
         query = query.ilike("name", _contains(term))
     rows = query.order("created_at", desc=True).limit(50).execute().data or []
     hidden_count = (db.table(CAMPAIGNS).select("id", count="exact").eq("tenant_id", tenant_id)
-                    .not_.is_("hidden_at", "null").limit(1).execute().count or 0)
+                    .is_("deleted_at", "null").not_.is_("hidden_at", "null").limit(1).execute().count or 0)
     ids = [r["id"] for r in rows]
     counts, costs = _counts(db, tenant_id, ids), _costs(db, tenant_id, ids)
     return {"campaigns": _with_waiting(db, tenant_id, [_summary(r, counts[r["id"]], costs.get(r["id"], 0)) for r in rows]),
             "hidden_count": hidden_count}
+
+
+class DeleteIn(BaseModel):
+    ids: list[uuid.UUID] = Field(min_length=1, max_length=50)   # the list shows 50
+
+
+@router.post("/delete")
+def delete_campaigns(body: DeleteIn, ctx: dict = Depends(require_manage)):
+    """Delete the ticked campaigns for good. Running and scheduled ones are skipped (stop them first).
+    The rows stay, only marked: their calls still count in this month's bill.
+    Example: "Pongal offer" (done) and "Diwali" (running) ticked -> {"deleted": [pongal], "skipped": 1}."""
+    tenant_id = ctx["tenant_id"]
+    db = get_supabase()
+    ids = list({str(i) for i in body.ids})
+    # One update: a campaign that started calling a moment ago no longer matches. A draft becomes 'stopped'
+    # here too, so a Start pressed at the same moment cannot win.
+    won = (db.table(CAMPAIGNS).update({"status": STOPPED, "deleted_at": _now()}).eq("tenant_id", tenant_id)
+           .in_("id", ids).in_("status", [DRAFT, DONE, STOPPED]).is_("deleted_at", "null").execute().data or [])
+    deleted = [r["id"] for r in won]
+    if deleted:
+        (db.table(CALLS).update({"status": CANCELLED}).eq("tenant_id", tenant_id)
+         .in_("campaign_id", deleted).eq("status", QUEUED).execute())
+    return {"deleted": deleted, "skipped": len(ids) - len(deleted)}
 
 
 class HideIn(BaseModel):
@@ -1201,13 +1229,15 @@ def _reopen(db, tenant_id: str, cid: str, status: str, when: str | None, batch_i
     if reopening:
         change = {"status": target, "finished_at": None, "stop_reason": None, "hidden_at": None,
                   **({"scheduled_for": when} if when else {"started_at": _now()})}
-        db.table(CAMPAIGNS).update(change).eq("id", cid).eq("tenant_id", tenant_id).eq("status", status).execute()
-    current = _get_campaign(db, tenant_id, cid, "id,status")["status"]
+        (db.table(CAMPAIGNS).update(change).eq("id", cid).eq("tenant_id", tenant_id).eq("status", status)
+         .is_("deleted_at", "null").execute())
+    # A delete that got in first reads as 'stopped' here, so the people just queued are cancelled below.
+    current = _get_campaign(db, tenant_id, cid, "id,status", include_deleted=True)["status"]
     if current == DONE and target == RUNNING:
         # The dispatcher saw nobody waiting and closed it while we were saving: open it again.
         db.table(CAMPAIGNS).update({"status": RUNNING, "finished_at": None}).eq("id", cid).eq(
             "tenant_id", tenant_id).eq("status", DONE).execute()
-        current = _get_campaign(db, tenant_id, cid, "id,status")["status"]
+        current = _get_campaign(db, tenant_id, cid, "id,status", include_deleted=True)["status"]
     if current == STOPPED:   # Stop was pressed at the same moment: it stands, these people are not called
         db.table(CALLS).update({"status": CANCELLED}).eq("tenant_id", tenant_id).eq("batch_id", batch_id).eq(
             "status", QUEUED).execute()

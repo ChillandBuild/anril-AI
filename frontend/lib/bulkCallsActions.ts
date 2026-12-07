@@ -64,3 +64,37 @@ export function testPhoneProblem(value: string): string | null {
 export function testCampaignName(name: string): string {
   return `Test: ${name.trim()}`.slice(0, 120);
 }
+
+/** Running and scheduled campaigns must be stopped before they can be deleted (the server refuses them too). */
+export function canDelete(c: { status: "draft" | "scheduled" | "running" | "done" | "stopped" }): boolean {
+  return c.status === "done" || c.status === "stopped" || c.status === "draft";
+}
+
+/** The ticks that still stand after the list changed. One that stops being deletable (Call again) or leaves the
+ * screen is forgotten for good. Returns the same set when nothing changed. */
+export function stillTicked(picked: ReadonlySet<string>, rows: ({ id: string } & Parameters<typeof canDelete>[0])[]): ReadonlySet<string> {
+  const kept = rows.filter((c) => picked.has(c.id) && canDelete(c)).map((c) => c.id);
+  return kept.length === picked.size ? picked : new Set(kept);
+}
+
+type ToDelete = { cost_inr?: number; counts: { interested: number; not_interested: number; no_answer: number } };
+
+/** The "are you sure?" box for the ticked campaigns. The charges line shows only if one of them rang somebody. */
+export function deleteQuestion(picked: ToDelete[]): ActionQuestion {
+  const one = picked.length === 1;
+  const rang = picked.some((c) => (c.cost_inr ?? 0) > 0 || c.counts.interested + c.counts.not_interested + c.counts.no_answer > 0);
+  return {
+    title: `Delete ${picked.length} ${one ? "campaign" : "campaigns"}?`,
+    description: `${one ? "It leaves" : "They leave"} your list for good.${rang ? " Charges for calls already made stay in your monthly total." : ""}`,
+    confirmLabel: "Delete",
+    tone: "danger",
+  };
+}
+
+/** What to say when the server left some alone, usually because a teammate started one meanwhile. */
+export function deleteSkippedText(skipped: number): string | null {
+  if (!skipped) return null;
+  return skipped === 1
+    ? "1 campaign was not deleted. If it is calling or scheduled, stop it first."
+    : `${skipped} campaigns were not deleted. If they are calling or scheduled, stop them first.`;
+}

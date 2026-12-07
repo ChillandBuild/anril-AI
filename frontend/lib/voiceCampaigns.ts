@@ -354,6 +354,9 @@ export const voiceCampaigns = {
   /** Take one person who has not been rung yet out of the queue. */
   removeCall: (id: string, callId: string) => call<{ id: string }>(`/${id}/calls/${callId}/remove`, { method: "POST" }),
 
+  /** Delete the ticked campaigns for good. `skipped` were calling or scheduled, so the server left them. */
+  deleteMany: (ids: string[]) => call<{ deleted: string[]; skipped: number }>("/delete", { method: "POST" }, { ids }),
+
   hide: (id: string, hidden: boolean) => call<{ id: string; hidden: boolean }>(`/${id}/hide`, { method: "POST" }, { hidden }),
 
   get: (id: string, opts: { limit?: number; offset?: number; result?: VoiceResult; batch?: string; search?: string } = {}) => {

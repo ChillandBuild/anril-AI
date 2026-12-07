@@ -9,9 +9,10 @@ import { BulkCallsRecordings } from "./BulkCallsRecordings";
 import { BulkCallsCallAi } from "./BulkCallsCallAi";
 import { useInterestedCount } from "./InterestedLeads";
 import { useCampaignAction } from "./useCampaignAction";
+import { useCampaignDelete } from "./useCampaignDelete";
 import { BulkCallsCallAgain } from "./BulkCallsCallAgain";
 import { useCanManageBulkCalls, useDebounced } from "./bulkCallsHooks";
-import type { CampaignAction } from "@/lib/bulkCallsActions";
+import { canDelete, type CampaignAction } from "@/lib/bulkCallsActions";
 
 const POLL_MS = 5000;
 
@@ -136,8 +137,10 @@ function MoreMenu({ name, onCopy, onHide, hidden }: { name: string; onCopy: () =
   );
 }
 
-function CampaignRow({ c, canManage, busy, hidden, callingHours, againOpen, onAgain, onOpen, onAction, onAdd, onCopy, onHide, onCalledAgain }: {
+function CampaignRow({ c, ticked, onTick, canManage, busy, hidden, callingHours, againOpen, onAgain, onOpen, onAction, onAdd, onCopy, onHide, onCalledAgain }: {
   c: CampaignSummary;
+  ticked: boolean;
+  onTick: () => void;
   /** False for view-only staff: only "View results" is left. */
   canManage: boolean;
   busy: boolean;
@@ -166,6 +169,9 @@ function CampaignRow({ c, canManage, busy, hidden, callingHours, againOpen, onAg
   ].filter(Boolean);
   return (
     <li className="flex flex-wrap items-center gap-3 py-3">
+      {canManage && (
+        <input type="checkbox" checked={ticked} onChange={onTick} disabled={!canDelete(c)} aria-label={`Select ${c.name}`} className="h-4 w-4 shrink-0 accent-primary disabled:opacity-40" />
+      )}
       <div className="min-w-0 flex-1 basis-56">
         <div className="flex flex-wrap items-center gap-2">
           <p className="truncate font-body text-sm font-semibold text-on-surface">{c.name}</p>
@@ -173,13 +179,14 @@ function CampaignRow({ c, canManage, busy, hidden, callingHours, againOpen, onAg
         </div>
         <p className="font-body text-xs text-on-surface-muted">{parts.join(" · ")}</p>
         {b.note && <p className="font-body text-xs text-amber-700">{b.note}</p>}
+        {canManage && !canDelete(c) && <p className="font-body text-xs text-on-surface-muted">{c.status === "scheduled" ? "Cancel" : "Stop"} it before deleting</p>}
         {c.status === "running" && (
           <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-gray-100">
             <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${pct}%` }} />
           </div>
         )}
       </div>
-      <div className="flex shrink-0 flex-wrap items-center gap-2">
+      <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
         {canManage && ended && c.total_count > 0 && (
           <button type="button" onClick={() => onAgain(!againOpen)} aria-expanded={againOpen} aria-label={`Call ${c.name} again`} className={cn(SMALL_BTN, "inline-flex items-center gap-1")}><RotateCcw size={12} /> Call again</button>
         )}
@@ -257,6 +264,7 @@ function CampaignsCard({ callingHours, onNew, onOpen, onCount, onAdd, onCopy }: 
   }, [live, load]);
 
   const action = useCampaignAction(load);
+  const removal = useCampaignDelete(rows ?? [], async () => { setAgainId(null); await load(); });
 
   async function hide(id: string) {
     setHideError(null);
@@ -277,7 +285,7 @@ function CampaignsCard({ callingHours, onNew, onOpen, onCount, onAdd, onCopy }: 
       {searchable && (
         <label className="mt-3 flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-2">
           <Search size={14} className="shrink-0 text-gray-400" />
-          <input type="search" aria-label="Search campaigns by name" placeholder="Search campaigns by name" value={search} maxLength={120} onChange={(e) => setSearch(e.target.value)} className="min-w-0 flex-1 bg-transparent font-body text-sm text-on-surface outline-none" />
+          <input type="search" aria-label="Search campaigns by name" placeholder="Search campaigns by name" value={search} maxLength={120} onChange={(e) => { removal.clear(); setSearch(e.target.value); }} className="min-w-0 flex-1 bg-transparent font-body text-sm text-on-surface outline-none" />
         </label>
       )}
       {error && rows && (
@@ -295,20 +303,24 @@ function CampaignsCard({ callingHours, onNew, onOpen, onCount, onAdd, onCopy }: 
           {canManage && <button type="button" onClick={onNew} className={cn(PRIMARY_BTN, "mt-3")}>Start your first campaign</button>}
         </div>
       ) : (
+        <>
+        {canManage && removal.bar}
         <ul className="mt-3 divide-y divide-gray-100 border-t border-gray-100">
           {rows.map((c) => (
-            <CampaignRow key={c.id} c={c} canManage={canManage} busy={action.busyId === c.id} hidden={showHidden} callingHours={callingHours} againOpen={againId === c.id} onAgain={(open) => setAgainId(open ? c.id : null)} onOpen={() => onOpen(c.id)} onAction={(a) => action.ask(a, c)} onAdd={() => onAdd(c)} onCopy={() => onCopy(c)} onHide={() => void hide(c.id)} onCalledAgain={() => void load()} />
+            <CampaignRow key={c.id} c={c} ticked={removal.isTicked(c.id)} onTick={() => removal.toggle(c.id)} canManage={canManage} busy={action.busyId === c.id} hidden={showHidden} callingHours={callingHours} againOpen={againId === c.id} onAgain={(open) => setAgainId(open ? c.id : null)} onOpen={() => onOpen(c.id)} onAction={(a) => action.ask(a, c)} onAdd={() => onAdd(c)} onCopy={() => onCopy(c)} onHide={() => void hide(c.id)} onCalledAgain={() => void load()} />
           ))}
         </ul>
+        </>
       )}
       {rows?.length === 50 && <p className="mt-3 font-body text-xs text-on-surface-muted">Showing the newest 50. Search by name to find older ones.</p>}
       {(showHidden || hiddenCount > 0) && (
-        <button type="button" onClick={() => { setRows(null); setShowHidden((v) => !v); }} className="mt-3 font-label text-sm font-semibold text-primary hover:underline">
+        <button type="button" onClick={() => { removal.clear(); setRows(null); setShowHidden((v) => !v); }} className="mt-3 font-label text-sm font-semibold text-primary hover:underline">
           {showHidden ? "Back to campaigns" : `Show hidden (${hiddenCount})`}
         </button>
       )}
-      {(action.error || hideError) && <p role="alert" className="mt-3 font-body text-sm text-red-600">{action.error ?? hideError}</p>}
+      {(action.error || hideError || removal.error) && <p role="alert" className="mt-3 font-body text-sm text-red-600">{action.error ?? hideError ?? removal.error}</p>}
       {action.modal}
+      {removal.modal}
     </div>
   );
 }

@@ -1536,7 +1536,8 @@ Why: `decisions/log.md` § "Bulk Calls: add numbers to a campaign". Traps the co
 - **Never delete or overwrite a call row**: the monthly answered count and rupees are summed from them. "Call again" marks the old row `replaced_at` and adds a queued row with `replaces_id` (RPC `voice_campaign_call_again`, one transaction).
 - **Which rows to read:** people counts and lists = current rows (`replaced_at IS NULL`); money, caps and per-batch counts = ALL rows. A new query on `voice_campaign_calls` must pick one.
 - **Cancelled before it rang** (Stop, cap, failed reopen): DB trigger `voice_campaign_restore_uncalled` makes the earlier row current again, so "not interested" never turns into "never called". The code does not show this.
-- **Campaigns are hidden (`hidden_at`), never deleted.** Discard is draft-only, so it cannot stop a campaign a teammate just started.
+- **Rows are never removed.** Hide = `hidden_at` (can be put back). Delete (2026-12-07, migration 383) = `deleted_at`, gone from every screen, no put back; calls stay for billing, phone numbers are not erased. Discard is draft-only, so it cannot stop a campaign a teammate just started.
+- **Deleted implies `status='stopped'`** (DB check). So only `_reopen` (stopped -> calling) needs the `deleted_at` guard. A new screen read of `voice_campaigns` must filter `deleted_at`; webhook, call-back list and AI-session reads must NOT, or late call reports are lost.
 - **Undo script refuses** once anyone was called again.
 
 ### Bulk Calls: remove, rename, search, test call, download (2026-12-07, no migration)

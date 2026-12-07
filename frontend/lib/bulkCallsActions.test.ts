@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionQuestion, pageInfo, pickedTotal, allPages, testCampaignName, testPhoneProblem } from "./bulkCallsActions";
+import { actionQuestion, canDelete, deleteQuestion, deleteSkippedText, stillTicked, pageInfo, pickedTotal, allPages, testCampaignName, testPhoneProblem } from "./bulkCallsActions";
 
 describe("pageInfo", () => {
   it("describes the first page of a long list", () => {
@@ -86,5 +86,51 @@ describe("test call", () => {
   it("names the test campaign after the real one, within the 120 letter limit", () => {
     expect(testCampaignName("  New year ")).toBe("Test: New year");
     expect(testCampaignName("x".repeat(130))).toHaveLength(120);
+  });
+});
+
+describe("deleting campaigns", () => {
+  const quiet = { cost_inr: 0, counts: { interested: 0, not_interested: 0, no_answer: 0 } };
+  const dialled = { cost_inr: 0, counts: { interested: 0, not_interested: 0, no_answer: 4 } };
+
+  it("only lets finished, stopped and draft ones be ticked", () => {
+    expect((["done", "stopped", "draft", "running", "scheduled"] as const).map((status) => canDelete({ status })))
+      .toEqual([true, true, true, false, false]);
+  });
+
+  it("asks about one campaign that never rang anyone, with no word about charges", () => {
+    expect(deleteQuestion([quiet])).toEqual({
+      title: "Delete 1 campaign?", description: "It leaves your list for good.", confirmLabel: "Delete", tone: "danger",
+    });
+  });
+
+  it("says charges stay when any ticked one has rung people", () => {
+    const q = deleteQuestion([quiet, dialled]);
+    expect(q.title).toBe("Delete 2 campaigns?");
+    expect(q.description).toBe("They leave your list for good. Charges for calls already made stay in your monthly total.");
+  });
+
+  it("says how many were left alone", () => {
+    expect(deleteSkippedText(0)).toBeNull();
+    expect(deleteSkippedText(1)).toBe("1 campaign was not deleted. If it is calling or scheduled, stop it first.");
+    expect(deleteSkippedText(3)).toBe("3 campaigns were not deleted. If they are calling or scheduled, stop them first.");
+  });
+});
+
+describe("stillTicked", () => {
+  const picked = new Set(["pongal", "diwali"]);
+
+  it("forgets a tick once that campaign is calling again, so it does not come back ticked later", () => {
+    const rows = [{ id: "pongal", status: "running" as const }, { id: "diwali", status: "done" as const }];
+    expect(Array.from(stillTicked(picked, rows))).toEqual(["diwali"]);
+  });
+
+  it("forgets a tick for a campaign that is no longer on screen", () => {
+    expect(Array.from(stillTicked(picked, [{ id: "diwali", status: "done" as const }]))).toEqual(["diwali"]);
+  });
+
+  it("hands back the same set when nothing changed", () => {
+    const rows = [{ id: "pongal", status: "done" as const }, { id: "diwali", status: "draft" as const }];
+    expect(stillTicked(picked, rows)).toBe(picked);
   });
 });

@@ -438,6 +438,7 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **380** | `message_hours` (2026-12-07, applied live as 373_message_hours): seeds `app_settings.message_hours` from lead_reply_quiet_* (0 rows live); default every day 09:00-21:00 IST |
 | **381** | `keeps_stock` (2026-12-07, applied live as 374_keeps_stock): seeds `app_settings.keeps_stock='true'` for businesses with stock activity (0 rows live) |
 | **382** | `bulk_calls_call_again` (2026-12-07, applied live): `voice_campaigns.hidden_at`; `voice_campaign_calls.replaced_at`/`replaces_id`; one CURRENT row per phone; RPC `voice_campaign_call_again`; restore trigger |
+| **383** | `bulk_calls_delete_campaigns` (2026-12-07, applied live): `voice_campaigns.deleted_at` (soft delete, calls kept for billing); check: a deleted campaign is always `stopped` |
 
 ---
 
