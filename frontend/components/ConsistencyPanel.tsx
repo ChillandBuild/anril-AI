@@ -163,7 +163,7 @@ export function ConsistencyPanel({ canManage, isOwner, onChanged, embedded = fal
     ? "flex flex-wrap items-center justify-between gap-2"
     : "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-surface-low px-3.5 py-2.5";
 
-  if (isLoading) return <div className="h-11 animate-pulse rounded-xl bg-border-subtle" aria-hidden />;
+  if (isLoading) return <div className="h-14 animate-pulse rounded-xl bg-border-subtle" aria-hidden />;
 
   const needsCheck = !checkedAt || report?.stale;
   const checkReason = manageReason;

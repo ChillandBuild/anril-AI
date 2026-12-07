@@ -106,3 +106,17 @@ export interface BrainCount {
   count: number;
   consistency_count: number;
 }
+
+export type MissingTab = "description" | "documents";
+
+/** What `GET /api/v1/brain/overview` returns. `missing_items` is absent on an older backend. */
+export type BrainOverviewData = {
+  knows_pct: number;
+  missing: string[];
+  missing_items?: { key: string; label: string; tab: MissingTab }[];
+  who: { talks_like: string | null; language: string; about: string | null };
+  goals: string[];
+  goal_choices: { key: string; label: string }[];
+  never: { count: number; first: string[] };
+  recent: { id: string; reason: string | null; at: string | null }[];
+};

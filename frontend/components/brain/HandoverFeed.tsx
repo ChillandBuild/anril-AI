@@ -1,9 +1,13 @@
+"use client";
+
+import { useState } from "react";
 import Link from "next/link";
 import { timeAgo } from "@/lib/utils";
 import { FALLBACK_HANDOVER_LABEL, handoverReasonDetails, handoverReasonLabel } from "@/lib/handoverReason";
 import { handoverAction, type HandoverAction } from "./brainLogic";
 import { SectionCard } from "./SectionCard";
 import { ROW_BUTTON_CLASS, ROW_LINK_CLASS } from "./WaitingRow";
+import { FILTER_LABELS, FILTER_ORDER, PAGE_SIZE, filterCounts, filterHandovers, visibleItems, type HandoverFilter } from "./handoverFilter";
 import type { BrainHandover } from "./types";
 
 /** The reason's own label wins; the server's kind only fills in when the text is unrecognised. */
@@ -75,31 +79,104 @@ function HandoverRow({ handover, readOnly, canManageKnowledge }: { handover: Bra
   );
 }
 
-/** readOnly (operator console): the client-dashboard action links are left out. */
+function HandoverList({
+  handovers,
+  readOnly,
+  canManageKnowledge,
+}: {
+  handovers: BrainHandover[];
+  readOnly: boolean;
+  canManageKnowledge: boolean;
+}) {
+  return (
+    <ul className="flex flex-col gap-2">
+      {handovers.map((handover) => (
+        <HandoverRow
+          key={handover.handover_id}
+          handover={handover}
+          readOnly={readOnly}
+          canManageKnowledge={canManageKnowledge}
+        />
+      ))}
+    </ul>
+  );
+}
+
+const EMPTY_TEXT = "No customers have needed a human recently.";
+
+function FilteredHandovers({ handovers, readOnly, canManageKnowledge }: { handovers: BrainHandover[]; readOnly: boolean; canManageKnowledge: boolean }) {
+  const [filter, setFilter] = useState<HandoverFilter>("all");
+  const [shown, setShown] = useState(PAGE_SIZE);
+  const counts = filterCounts(handovers);
+  const { rows, remaining } = visibleItems(filterHandovers(handovers, filter), shown);
+
+  function pick(next: HandoverFilter) {
+    setFilter(next);
+    setShown(PAGE_SIZE);
+  }
+
+  if (handovers.length === 0) {
+    return <p className="font-body text-sm text-ink-secondary">{EMPTY_TEXT}</p>;
+  }
+  return (
+    <section className="min-w-0">
+      <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="Filter handovers">
+        {FILTER_ORDER.map((f) => (
+          <button
+            key={f}
+            type="button"
+            aria-pressed={filter === f}
+            onClick={() => pick(f)}
+            className={`rounded-full border px-3 py-1 font-label text-xs font-bold ${
+              filter === f ? "border-primary bg-primary-50 text-primary" : "border-border bg-white text-ink-secondary"
+            }`}
+          >
+            {FILTER_LABELS[f]} ({counts[f]})
+          </button>
+        ))}
+      </div>
+      {rows.length === 0 ? (
+        <p className="font-body text-sm text-ink-secondary">Nothing in this group.</p>
+      ) : (
+        <HandoverList handovers={rows} readOnly={readOnly} canManageKnowledge={canManageKnowledge} />
+      )}
+      {remaining > 0 && (
+        <button
+          type="button"
+          onClick={() => setShown((n) => n + PAGE_SIZE)}
+          className="mt-3 rounded-full border border-border bg-white px-4 py-1.5 font-label text-xs font-bold text-primary"
+        >
+          Load more ({remaining} left)
+        </button>
+      )}
+    </section>
+  );
+}
+
+/**
+ * readOnly (operator console): the client-dashboard action links are left out.
+ * showFilters (new Brain page): chips + load-more, no card title (the tab is the title).
+ */
 export function HandoverFeed({
   handovers,
   readOnly = false,
   canManageKnowledge = false,
+  showFilters = false,
 }: {
   handovers: BrainHandover[];
   readOnly?: boolean;
   canManageKnowledge?: boolean;
+  showFilters?: boolean;
 }) {
+  if (showFilters) {
+    return <FilteredHandovers handovers={handovers} readOnly={readOnly} canManageKnowledge={canManageKnowledge} />;
+  }
   return (
     <SectionCard title="Why customers reached a human" subtitle="Recent chats Anril passed to your team.">
       {handovers.length === 0 ? (
-        <p className="font-body text-sm text-ink-secondary">No customers have needed a human recently.</p>
+        <p className="font-body text-sm text-ink-secondary">{EMPTY_TEXT}</p>
       ) : (
-        <ul className="flex flex-col gap-2">
-          {handovers.map((handover) => (
-            <HandoverRow
-              key={handover.handover_id}
-              handover={handover}
-              readOnly={readOnly}
-              canManageKnowledge={canManageKnowledge}
-            />
-          ))}
-        </ul>
+        <HandoverList handovers={handovers} readOnly={readOnly} canManageKnowledge={canManageKnowledge} />
       )}
     </SectionCard>
   );

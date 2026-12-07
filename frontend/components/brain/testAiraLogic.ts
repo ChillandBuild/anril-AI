@@ -39,6 +39,14 @@ export function situationsModeLabel(mode: SituationsMode): string {
   return "";
 }
 
+/** One line under each reply: did uploaded knowledge feed it? Empty for the customer's own turns. */
+export function usedLine(turn: SandboxTurn): string {
+  if (turn.role !== "assistant") return "";
+  return turn.knowledgeUsed
+    ? "Used: uploaded knowledge"
+    : "No uploaded knowledge matched. Business settings may still shape this answer.";
+}
+
 function parseSituations(raw: unknown): SituationUsed[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((entry): SituationUsed[] => {

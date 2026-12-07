@@ -134,9 +134,10 @@ export function ConsistencyPairCard({ issue, access, selected, isLocked, onToggl
           className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 py-1.5 font-label text-xs font-semibold text-ink-muted transition hover:text-ink disabled:opacity-50 ${BUTTON_FOCUS}`}
         >
           {busy === "dismiss" ? <Loader2 size={12} className="animate-spin" /> : <X size={12} />}
-          Keep as is
+          Dismiss
         </button>
-        {dismissReason && <span className="font-body text-[11px] text-ink-muted">{dismissReason}</span>}
+        <span className="font-body text-[11px] text-ink-muted">Hides this; Anril keeps following your Services page.</span>
+        {dismissReason &&<span className="font-body text-[11px] text-ink-muted">{dismissReason}</span>}
       </div>
 
       {error && <p className="break-words font-body text-xs text-red-600">{error}</p>}

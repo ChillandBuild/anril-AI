@@ -13,6 +13,7 @@ import {
   resetState,
   toRequestMessages,
   situationsModeLabel,
+  usedLine,
   withReply,
   withUserTurn,
   withoutFailedTurn,
@@ -156,5 +157,19 @@ describe("a message typed while Anril is replying", () => {
   it("puts a held message back in the box with the failed one, so neither is lost", () => {
     expect(heldAfterFailure("Price?", "In red")).toBe("Price?\nIn red");
     expect(heldAfterFailure("Price?", null)).toBe("Price?");
+  });
+});
+
+describe("usedLine", () => {
+  it("usedLine with knowledge", () => {
+    expect(usedLine({ role: "assistant", content: "x", knowledgeUsed: true })).toBe("Used: uploaded knowledge");
+  });
+  it("usedLine without knowledge", () => {
+    const expected = "No uploaded knowledge matched. Business settings may still shape this answer.";
+    expect(usedLine({ role: "assistant", content: "x", knowledgeUsed: false })).toBe(expected);
+    expect(usedLine({ role: "assistant", content: "x" })).toBe(expected);
+  });
+  it("usedLine on a user turn is empty", () => {
+    expect(usedLine({ role: "user", content: "Hi" })).toBe("");
   });
 });

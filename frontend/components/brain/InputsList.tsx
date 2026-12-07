@@ -96,19 +96,35 @@ function InputRow({ input, readOnly }: { input: BrainInput; readOnly: boolean })
   );
 }
 
-/** readOnly (operator console): no Edit control and no reason line, the rows only report state. */
-export function InputsList({ inputs, readOnly = false }: { inputs: BrainInput[]; readOnly?: boolean }) {
+/**
+ * readOnly (operator console): no Edit control and no reason line, the rows only report state.
+ * showTitle=false (Knowledge tab): the tab is the title, so the card heading is left out.
+ */
+export function InputsList({
+  inputs,
+  readOnly = false,
+  showTitle = true,
+}: {
+  inputs: BrainInput[];
+  readOnly?: boolean;
+  showTitle?: boolean;
+}) {
+  const body =
+    inputs.length === 0 ? (
+      <p className="font-body text-sm text-ink-secondary">Nothing to show yet.</p>
+    ) : (
+      <ul className="flex flex-col gap-2">
+        {inputs.map((input) => (
+          <InputRow key={input.key} input={input} readOnly={readOnly} />
+        ))}
+      </ul>
+    );
+  if (!showTitle) {
+    return <section className="min-w-0 rounded-2xl border border-border bg-white p-4 sm:p-5">{body}</section>;
+  }
   return (
     <SectionCard title="Information sources" subtitle="Check each source and open its editor to make a change. Updated knowledge files need approval before their new answers are used.">
-      {inputs.length === 0 ? (
-        <p className="font-body text-sm text-ink-secondary">Nothing to show yet.</p>
-      ) : (
-        <ul className="flex flex-col gap-2">
-          {inputs.map((input) => (
-            <InputRow key={input.key} input={input} readOnly={readOnly} />
-          ))}
-        </ul>
-      )}
+      {body}
     </SectionCard>
   );
 }
