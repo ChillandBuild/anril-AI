@@ -36,7 +36,7 @@ def test_release_check_stops_without_yes(tmp_path, monkeypatch, capsys):
 
 def test_release_check_compares_marks(tmp_path, capsys):
     # Test 1: 0-1 boolean marks (standard eval_companion output), where 'window' drops 1.0 -> 0.0 (drop 1.0 > 0.5)
-    # and 'names' drops 1.0 -> 0.5 (drop 0.5, not > 0.5).
+    # and 'names' drops 1.0 -> 0.5 (drop 0.5 > 0.1: a real drop, fails since the 7 Dec threshold fix).
     base_rows = [
         _eval_row({"names": True, "dates": True, "promise": True, "window": True,
                    "key": True, "facts": True, "complete": True, "style": True}, question="q1"),
@@ -61,11 +61,11 @@ def test_release_check_compares_marks(tmp_path, capsys):
 
     assert comparisons["names"]["baseline"] == 1.0
     assert comparisons["names"]["current"] == 0.5
-    assert comparisons["names"]["failed"] is False  # drop == 0.5, threshold is strictly > 0.5
+    assert comparisons["names"]["failed"] is True   # drop 0.5 > DROP_THRESHOLD 0.1
     assert comparisons["window"]["baseline"] == 1.0
     assert comparisons["window"]["current"] == 0.0
     assert comparisons["window"]["failed"] is True
-    assert failed_marks == ["window"]
+    assert failed_marks == ["names", "window"]
 
     # Test 2: 1-5 scale marks (as the file stores it), where 'key' drops 4.2 -> 3.5 (drop 0.7 > 0.5).
     base_1_5 = [{"config": "live", "question": "q1", "run": 1, "marks": {"names": 4.0, "key": 4.2}}]

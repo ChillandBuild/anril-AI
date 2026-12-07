@@ -432,3 +432,15 @@ def test_a_moves_list_under_another_name_is_read():
     data = dict(ISO_CHART, gocharam={"month_readings": {"readings": [
         {"planet": "Saturn", "moves": ["Meenam -> Mesham, Jun 2027"]}]}})
     assert parse_app_data(json.dumps(data)).moves["சனி"] == {"மீனம்", "மேஷம்"}
+
+
+def test_next_bhukti_inside_the_running_dasa_is_not_a_wrong_next_dasa():
+    """WINDOW_RULE's "next: X தசை - Y புத்தி" names the running தசை; it is not a claim about the next தசை."""
+    from app.companion.chart_check import Chart, Period, check_claim
+    from datetime import date
+    c = Chart(dasa=Period("செவ்வாய்", date(2022, 6, 10), date(2029, 6, 10)),
+              next_dasa=Period("ராகு", date(2029, 6, 10), date(2047, 6, 10)))
+    status, _ = check_claim(c, {"kind": "period", "level": "dasa", "planet": "செவ்வாய்", "when": "next"})
+    assert status != "wrong"
+    status, why = check_claim(c, {"kind": "period", "level": "dasa", "planet": "குரு", "when": "next"})
+    assert status == "wrong" and "ராகு" in why

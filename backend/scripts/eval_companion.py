@@ -468,6 +468,8 @@ async def _one(spec, companion, config_name, config, q, run_no, sem, today) -> d
         started = time.monotonic()
         fmt = _reply_format(spec)
         extra = {"reply_format": fmt} if fmt is not None else {}
+        if spec.get("today"):   # the saved chart's own day: its "Current Bhukti" must still be current
+            extra["today"] = date.fromisoformat(spec["today"])
         with playground.use(ov):
             reply = await engine._reply_without_memory(char, spec["tenant_id"], q["text"], None, spec["app_data"], who,
                                                        **extra)

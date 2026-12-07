@@ -9,7 +9,7 @@ Runs in order:
 
 Prints planned model calls and estimated cost first, and stops unless --yes is passed.
 Exits 1 if any gate replay fails, any chat expect fails in >= 2 of 3 runs, or any of the
-8 mark averages drops by more than 0.5 vs --baseline.
+8 mark averages drops by more than 0.1 vs --baseline.
 """
 import argparse
 import asyncio
@@ -31,7 +31,7 @@ TRAPS_SPEC = BACKEND_DIR / "scripts" / "evals" / "jothidar_chart_traps.json"
 CHATS_DIR = BACKEND_DIR / "evals" / "replays" / "chats"
 
 MARKS = eval_companion.MARKS
-DROP_THRESHOLD = 0.5
+DROP_THRESHOLD = 0.1   # marks are 0-1 averages: a 0.1 drop is 10 points (0.5 let a real drop pass, review 7 Dec)
 EVAL_RUNS = 2
 CHAT_RUNS = 3
 CHAT_FAIL_MIN_RUNS = 2
@@ -129,7 +129,8 @@ def compare_marks(
 ) -> tuple[dict[str, dict], list[str]]:
     """Compare the 8 mark averages of current_rows against baseline_rows.
 
-    Returns (per_mark_dict, failed_mark_names) where a mark fails if baseline - current > threshold.
+    Returns (per_mark_dict, failed_mark_names) where a mark fails if baseline - current > threshold x its range
+    (0.1 on a 0-1 mark, 0.4 on a 1-5 mark).
     """
     cur_avgs = average_marks(current_rows)
     base_avgs = average_marks(baseline_rows)
@@ -142,7 +143,9 @@ def compare_marks(
         if base_val is not None and cur_val is not None:
             delta = cur_val - base_val
             drop = base_val - cur_val
-            is_fail = round(drop, 9) > threshold
+            # threshold is a share of the mark's range: 0.1 on a 0-1 mark, 0.4 on a 1-5 mark
+            span = 4.0 if max(base_val, cur_val) > 1.0 else 1.0
+            is_fail = round(drop, 9) > threshold * span
         else:
             delta = None
             is_fail = False

@@ -210,6 +210,10 @@ def _check_period(c: Chart, cl: dict) -> tuple[str, str]:
             if planet != c.dasa.planet:
                 return "wrong", f"running dasa is {c.dasa.planet} தசை, not {planet} தசை"
             period = c.dasa
+        elif when == "next" and c.dasa and planet == c.dasa.planet:
+            # "next: செவ்வாய் தசை - சுக்கிரன் புத்தி" names the next புத்தி inside the running தசை (prompt.WINDOW_RULE's
+            # own format), not a next தசை (eval review 7 Dec 2026: two right answers were marked wrong).
+            period = c.dasa
         elif when == "next" and c.next_dasa and planet != c.next_dasa.planet:
             return "wrong", f"next dasa is {c.next_dasa.planet} தசை, not {planet} தசை"
         elif c.next_dasa and planet == c.next_dasa.planet:

@@ -27,7 +27,7 @@ import re
 import time
 import weakref
 from contextvars import ContextVar
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from app.companion import (app_data_log, chart_check, chat_facts, chip_pair, chip_repeats, crisis, memory_card,
                            memory_refresh, memory_search, name_once, playground, promise_check, rule_router, store,
@@ -404,14 +404,17 @@ async def _memory(provider, tenant_id: str, companion: dict, person: dict, messa
 
 async def _reply_without_memory(companion: dict, tenant_id: str, message: str,
                                 model: str | None, app_data: str | None = None,
-                                who: str | None = None, reply_format: ReplyFormat | None = None) -> CompanionReply:
+                                who: str | None = None, reply_format: ReplyFormat | None = None,
+                                today: date | None = None) -> CompanionReply:
     """One stateless reply: books only, no facts, no history, and no DB write at all (no person,
     no conversation), so it can run beside the normal reply without racing it. The app's data still
-    comes along: it is what the app sends, not what the character remembers."""
+    comes along: it is what the app sends, not what the character remembers.
+    today: a fixed date for an eval whose saved chart belongs to that day (its "Current Bhukti" ends on a
+    real date); None = the character's own today, as live."""
     started = time.monotonic()
     kb = await _knowledge(tenant_id, companion, message, [])
     mood = companion.get("default_mood") or "calm"
-    prompt = build_messages(companion, mood, kb, "", [], message, app_data=app_data, who=who,
+    prompt = build_messages(companion, mood, kb, "", [], message, today, app_data=app_data, who=who,
                             reply_format=reply_format, topics=chip_repeats.topics(message))
     _steady(companion, message, kb)
     _prefetch_asked(tenant_id, reply_format, message)
