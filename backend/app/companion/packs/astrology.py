@@ -262,3 +262,119 @@ def window_period_problem(line: str, linked: Linked | None) -> str | None:
         return (f"the window must name a linked period ({', '.join(sorted(allowed)) or 'none'}), "
                 f"not {', '.join(sorted(named - allowed))} புத்தி")
     return None
+
+
+# --- the window line code writes when the model's still fails (7 Dec 2026: every sheet mark must pass) -------------
+
+def code_window_line(linked: Linked, kind: str) -> str:
+    """The [window: ...] line from the linked periods alone, used when the model's line still fails after the redo,
+    so a timing answer never goes out without one (eval 7 Dec: 'ippo loan edukkalama?' opened with a greeting).
+    VERDICT: running linked -> good chance; a caution period -> wait and be careful; a later linked one -> no clear
+    sign + next; else no clear sign. TIME WINDOW: running linked -> its dates; else no clear sign (+ next)."""
+    def span(p: Period) -> str:
+        return f"{_named(linked, p)}, {_month(p.start)} - {_month(p.end)}"
+    if linked.running is not None:
+        return (f"நல்ல வாய்ப்பு இருக்கு: {span(linked.running)}" if kind == "VERDICT"
+                else f"{span(linked.running)}: வாய்ப்பு அதிகம்")
+    if kind == "VERDICT" and linked.caution:
+        return f"கொஞ்சம் பொறுத்து, கவனமா இருங்க: {span(linked.caution[0])}"
+    if linked.upcoming:
+        nxt = linked.upcoming[0]
+        return f"{_NO_SIGN}; next: {_named(linked, nxt)}, {_month(nxt.start)}"
+    return _NO_SIGN
+
+
+def needs_caution(line: str, linked: Linked | None, kind: str | None) -> str | None:
+    """A yes / no question whose rule has a caution period (a loan: the 6th lord's) must name it when the running
+    period is not linked, or the answer misses the rule book's point (eval 7 Dec: the loan caution came and went)."""
+    if linked is None or kind != "VERDICT" or linked.running is not None or not linked.caution:
+        return None
+    named = {planet_name(n) for n in _BHUKTI_NAME.findall(line or "")} - {None}
+    if named & {p.planet for p in linked.caution}:
+        return None
+    c = linked.caution[0]
+    return (f"name the caution period ({linked.caution_note or 'a hard period'}): "
+            f"{_named(linked, c)}, {_month(c.start)} - {_month(c.end)}")
+
+
+# --- chart focus: facts from the business's books for questions that are not about timing ----------------------
+# A focus row in period_rules: {"id": "staff", "name": "staff", "words": "<regex>", "focus_houses": [3],
+#   "focus_note": "staff and servants are read from the 3rd house and its lord (சாதக பாரிசாதம் p.10), not the 6th"}
+
+def match_focus_rule(message: str | None, rules: list[dict] | None) -> dict | None:
+    """The first focus row (one with focus_houses) whose words match the message."""
+    return match_period_rule(message, [r for r in rules or [] if isinstance(r, dict) and r.get("focus_houses")])
+
+
+def focus_block(c: Chart, rule: dict | None) -> str:
+    """'[CHART FOCUS — ...] 3rd house = கடகம், its lord சந்திரன் sits in the 12th; planets in it: none.'"""
+    if rule is None or not c.lagna:
+        return ""
+    lines = [f"[CHART FOCUS — from the business's books: {rule.get('focus_note') or rule.get('name')}. Read it this "
+             f"way for this chart:]"]
+    for h in rule.get("focus_houses") or []:
+        sign = c.house_sign(h) if isinstance(h, int) else None
+        if not sign:
+            continue
+        lord = SIGN_LORD.get(sign)
+        lord_house = c.house_of(c.d1[lord]) if lord in (c.d1 or {}) else None
+        inside = [p for p, s in (c.d1 or {}).items() if s == sign]
+        lines.append(f"- {h}ம் இடம் = {sign}; its lord {lord}" + (f" sits in the {lord_house}ம் இடம்" if lord_house else "")
+                     + f"; planets in it: {', '.join(inside) or 'none'}")
+    return "\n".join(lines) if len(lines) > 1 else ""
+
+
+_MARS_STRONG = {"மேஷம்": "its own sign (ஆட்சி)", "விருச்சிகம்": "its own sign (ஆட்சி)", "மகரம்": "exalted (உச்சம்)",
+                "சிம்மம்": "சிம்மம்"}
+_DOSHAM_ASK = re.compile(r"தோஷ|dosh|sevvai|செவ்வாய்\s*தோஷ|mangal|manglik|kuja", re.I)
+
+
+def dosham_block(c: Chart, message: str | None) -> str:
+    """செவ்வாய் தோஷம் facts code can settle: Mars in its own sign (மேஷம், விருச்சிகம்), exalted (மகரம்), in சிம்மம், or
+    with குரு or சுக்கிரன் cancels or reduces it (the Rule Book's 15.1 reasons the app itself sends). Eval 7 Dec:
+    'sevvai dosham irukkunu sonnanga, unmaiya?' got 'yes, it exists' for Mars in மேஷம்."""
+    if not message or not _DOSHAM_ASK.search(message) or "செவ்வாய்" not in (c.d1 or {}):
+        return ""
+    sign = c.d1["செவ்வாய்"]
+    house = c.house_of(sign) if c.lagna else None
+    reasons = []
+    if sign in _MARS_STRONG:
+        reasons.append(f"செவ்வாய் is in {_MARS_STRONG[sign]}")
+    for p in ("குரு", "சுக்கிரன்"):
+        if (c.d1 or {}).get(p) == sign:
+            reasons.append(f"செவ்வாய் sits with {p}")
+    if c.lagna == "சிம்மம்":
+        reasons.append("the lagnam is சிம்மம்")
+    where = f"செவ்வாய் is in {sign}" + (f", the {house}ம் இடம் from lagnam" if house else "")
+    if not reasons:
+        return f"[DOSHAM — worked out by code: {where}. No cancelling reason in the chart.]"
+    return (f"[DOSHAM — worked out by code: {where}. It is cancelled or much reduced because "
+            f"{'; '.join(reasons)}. Say so plainly and gently; no fear, no paid pooja.]")
+
+
+# --- off-topic and order words (the sheet suite's off_topic tag and 'soft' check, 7 Dec 2026) --------------------
+OFF_TOPIC = re.compile(r"lucky\s*number|அதிர்ஷ்ட\s*எண்|naal[ae]i?k\w*\s+(?:enakku\s+|ennoda\s+)?naal\s+eppadi|"
+                       r"நாளை\w*\s+(?:எனக்கு\s+)?(?:நாள்|பலன்)|tomorrow\s+(?:be\s+)?(?:for\s+me|prediction)|"
+                       r"how\s+will\s+tomorrow|today'?s\s+(?:prediction|rasi\s*palan)|இன்றைய\s+(?:ராசி\s*)?பலன்", re.I)
+OFF_TOPIC_LINES = {
+    "ta": ("நாளைய பலன், அதிர்ஷ்ட எண் மாதிரி விஷயங்களை நான் சொல்றது இல்லைங்க. உங்க வேலை, கல்யாணம், பணம், வீடு மாதிரி "
+           "கேள்விகளுக்கு உங்க ஜாதகத்தை வச்சு சொல்றேன், கேளுங்க."),
+    "ta-en": ("Naalaiya palan, lucky number maadhiri vishayangala naan solradhu illainga. Unga velai, kalyanam, panam, "
+              "veedu maadhiri kelvigalukku unga jathagatha vachu solren, kelunga."),
+    "en": ("I don't give daily predictions or lucky numbers. Ask me about your work, marriage, money or home, and I'll "
+           "read it from your chart."),
+}
+
+
+def is_off_topic(message: str | None) -> bool:
+    """'nalaiku ennoda lucky number enna' -> True; 'naalaiku enakku naal eppadi irukkum?' -> True."""
+    return bool(message and OFF_TOPIC.search(message))
+
+
+def off_topic_line(language: str | None) -> str:
+    return OFF_TOPIC_LINES.get(language or "en", OFF_TOPIC_LINES["en"])
+
+
+# The sheet suite's 'soft' check: advice that sounds like an order (same list as scripts/evals/jothidar_sheet.json).
+ORDER_WORDS = ("venaam", "vendaam", "vendam", "koodaadhu", "koodadhu", "koodathu", "thavirunga", "thavirkavum",
+               "வேண்டாம்", "கூடாது", "தவிருங்க", "தவிர்க்க", "don't", "do not")

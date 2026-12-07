@@ -59,3 +59,13 @@ def _negated(sentence: str, word: str) -> bool:
     if at < 0:
         return False
     return bool(_NEGATION_BEFORE.search(sentence[:at]) or _NEGATION_AFTER.search(sentence[at + len(word):]))
+
+
+
+def word_sentences(text: str | None, words: list[str] | tuple[str, ...]) -> list[str]:
+    """Sentences holding any of `words`, with no advice or negation exceptions (the sheet's order-word check).
+    Example: word_sentences('பெரிய ரிஸ்க் வேண்டாம். நல்ல காலம்.', ('வேண்டாம்',)) -> ['பெரிய ரிஸ்க் வேண்டாம்.']."""
+    if not text or not words:
+        return []
+    return [sent for chunk in _SENTENCE.findall(text)
+            if (sent := chunk.strip()) and first_promise_word(sent, words) is not None]

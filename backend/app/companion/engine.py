@@ -42,7 +42,8 @@ from app.companion.kb import search as kb_search
 from app.companion.kb.types import KbResult
 from app.companion.prompt import (build_messages, hide_pasted_chart, label_reply, parse_mood, parse_used, said_talk,
                                   split_working, who_block, window_kind, with_reply_language)
-from app.companion.reply_format import (ASKED_DAYS, ASKED_MAX, ReplyFormat, crisis_bubbles, drop_code_notes, drop_window,
+from app.companion.reply_format import (ASKED_DAYS, ASKED_MAX, ReplyFormat, crisis_bubbles, drop_code_notes, drop_sentences,
+                                        drop_window,
                                         finalize,
                                         place_lines, read_format, strip_tags, window_of)
 from app.services import ai_reply
@@ -417,19 +418,24 @@ async def _reply_without_memory(companion: dict, tenant_id: str, message: str,
     mood = companion.get("default_mood") or "calm"
     prompt = build_messages(companion, mood, kb, "", [], message, today, app_data=app_data, who=who,
                             reply_format=reply_format, topics=chip_repeats.topics(message),
-                            record=astrology.linked_block(_linked_for(companion, message, app_data)) or None)
+                            record=_rulebook_text(companion, message, app_data) or None)
     _steady(companion, message, kb)
     _prefetch_asked(tenant_id, reply_format, message)
-    raw = None
-    try:
-        raw = await _chat(companion, tenant_id, prompt, model, kb)
-    except Exception as exc:
-        logger.warning("companion %s: LLM call failed without memory (%s)", companion["id"], type(exc).__name__)
-        playground.problem(ai_reply.describe_llm_error(exc))
-    raw, chart_failed = await _chart_guard(companion, tenant_id, prompt, raw, app_data, kb, mood, model, reply_format,
-                                           user_message=message)
-    text, new_mood, basis, sources = _read_reply(raw, mood, kb, companion, reply_format, chart_failed)
     distress = crisis.is_distress(message)
+    raw, chart_failed = None, False
+    if _off_topic(companion, message, distress):   # code's line, no model call (as live)
+        raw = f"[mood: {mood}] [used: talk] [tag: off_topic] {astrology.off_topic_line(line_language(companion))}"
+    else:
+        try:
+            raw = await _chat(companion, tenant_id, prompt, model, kb)
+        except Exception as exc:
+            logger.warning("companion %s: LLM call failed without memory (%s)", companion["id"], type(exc).__name__)
+            playground.problem(ai_reply.describe_llm_error(exc))
+        raw, chart_failed = await _chart_guard(companion, tenant_id, prompt, raw, app_data, kb, mood, model,
+                                               reply_format, user_message=message)
+        raw = _window_rules(raw, companion, message, app_data, kb, None)   # the same window rules as a live reply
+    text, new_mood, basis, sources = _read_reply(raw, mood, kb, companion, reply_format, chart_failed)
+    text = _no_chart_talk(text, companion, kb, message, distress)
     if distress:   # the same helpline guarantee and crisis shape as a live reply, so the eval sees them
         text, _ = crisis.with_helpline(text, line_language(companion))
     text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, message)
@@ -563,6 +569,17 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
             code_note="porutham: no partner chart in APP DATA; no poruthams given",
         )
 
+    if _off_topic(companion, message, distress):
+        if facts_dirty and playground.current() is None and person is not None:
+            await store.set_chat_facts(tenant_id, person["id"], facts_record)
+        _VERDICT.set(None)
+        return await _finish(
+            companion, tenant_id, conversation, message,
+            f"[mood: {mood}] [used: talk] [tag: off_topic] {astrology.off_topic_line(line_language(companion))}",
+            [], started, 0, kb, reply_format,
+            code_note="off-topic: a daily prediction or lucky number; one polite line, no reading",
+        )
+
     if conflict and conflict.sensitive and not distress:
         if facts_dirty and playground.current() is None and person is not None:
             await store.set_chat_facts(tenant_id, person["id"], facts_record)
@@ -598,7 +615,7 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
     record = (strip_birth_text(chat_facts.record_block(facts_record, charts=charts, safety=safety, bot_said=bot_said,
                                                       code=code)) or None
               if companion.get("chart_guard") else None)   # phase 2: other characters are unchanged
-    linked_text = astrology.linked_block(_linked_for(companion, message, app_data))
+    linked_text = _rulebook_text(companion, message, app_data)
     record = "\n".join(x for x in (record, linked_text) if x) or None
     if facts_record.pop("assumed_note", None):
         facts_dirty = True
@@ -912,9 +929,13 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
     promise_words = astrology.PROMISE_WORDS if guard else ()
     earlier = next((m.get("content") for m in reversed(prompt) if m.get("role") == "assistant"), None)
     linked = _linked_for(companion, user_message, app_data) if kind else None
+    # the sheet's 'soft' check: advice, not orders; a crisis or a health answer may say "don't" (safety)
+    order_words = (astrology.ORDER_WORDS if guard and not crisis.is_distress(user_message)
+                   and "health" not in chip_repeats.topics(user_message or "") else ())
 
     def _window_problem(win: str) -> str | None:
-        return astrology.window_problem(win, kind) or astrology.window_period_problem(win, linked)
+        return (astrology.window_problem(win, kind) or astrology.window_period_problem(win, linked)
+                or astrology.needs_caution(win, linked, kind))
 
     def _problems(draft: str | None) -> list[str]:
         vis = _visible(draft)
@@ -922,9 +943,14 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
         if kind and (win := window_of(draft)):
             if prob := _window_problem(win):
                 found = [*found, f"[window: {win}]: {prob}"]
+        elif kind and linked is not None:
+            found = [*found, "[window: none]: a timing question needs its [window: ...] line"]
         for sent in promise_check.promise_sentences(vis, promise_words):
             word = promise_check.first_promise_word(sent, promise_words)
             found = [*found, f"no promise words: say it as a chance ({word})"]
+        for sent in promise_check.word_sentences(vis, order_words):
+            word = promise_check.first_promise_word(sent, order_words)
+            found = [*found, f"say it as gentle advice, not an order ({word}): e.g. கவனமா இருங்க, பொறுமையா செய்யலாம்"]
         return found
 
     wrong = _problems(raw)
@@ -945,10 +971,16 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
     if still:
         still_win = bool(kind and (win := window_of(candidate)) and _window_problem(win))
         base = drop_window(candidate) if still_win else candidate
+        if linked is not None and kind and not window_of(base):
+            # the model's line still fails (or is missing): code writes it from the linked periods (eval 7 Dec)
+            base = f"[window: {astrology.code_window_line(linked, kind)}]\n{base}"
         still_chart = chart is not None and bool(chart_check.find_wrong(chart, _visible(base), earlier=earlier))
         still_promise = bool(promise_check.promise_sentences(_visible(base), promise_words))
-        if still_chart or still_promise:
-            extra_check = (lambda vis_piece: bool(promise_check.promise_sentences(vis_piece, promise_words))) if still_promise else None
+        still_order = bool(promise_check.word_sentences(_visible(base), order_words))
+        if still_chart or still_promise or still_order:
+            def extra_check(vis_piece: str) -> bool:
+                return bool(promise_check.promise_sentences(vis_piece, promise_words)
+                            or promise_check.word_sentences(vis_piece, order_words))
             trimmed = _drop_wrong(chart, base, earlier=earlier, extra_check=extra_check)
         else:
             words = re.sub(r"(?m)^[ \t]*-{3,}[ \t]*$", "", _visible(base))
@@ -979,11 +1011,51 @@ def _linked_for(companion: dict, message: str | None, app_data: str | None) -> "
     rules = companion.get("period_rules") or []
     if not (companion.get("chart_guard") and rules and app_data and message and window_kind(companion, message)):
         return None
-    rule = astrology.match_period_rule(message, rules)
+    timing = [r for r in rules if isinstance(r, dict) and (r.get("lords") or r.get("karakas") or r.get("in_houses"))]
+    rule = astrology.match_period_rule(message, timing)
     if rule is None:
         return None
     chart = chart_check.parse_app_data(strip_app_data(app_data))
     return None if chart.empty() else astrology.linked_periods(chart, rule)
+
+
+def _rulebook_text(companion: dict, message: str | None, app_data: str | None) -> str:
+    """The facts code works out from the business's books for this question (astrology characters): the linked
+    periods of a timing question, a focus house (staff -> the 3rd house), and a செவ்வாய் தோஷம் cancellation."""
+    if not (companion.get("chart_guard") and app_data and message):
+        return ""
+    chart = chart_check.parse_app_data(strip_app_data(app_data))
+    if chart.empty():
+        return ""
+    focus = astrology.match_focus_rule(message, companion.get("period_rules") or [])
+    parts = (astrology.linked_block(_linked_for(companion, message, app_data)),
+             astrology.focus_block(chart, focus), astrology.dosham_block(chart, message))
+    return "\n".join(p for p in parts if p)
+
+
+def _off_topic(companion: dict, message: str | None, distress: bool) -> bool:
+    """A daily prediction or lucky number for an astrology character: code's one polite line (the sheet suite's
+    off_topic tag; eval 7 Dec: 'naalaiku enakku naal eppadi irukkum?' got a full reading)."""
+    return bool(companion.get("chart_guard") and not distress and astrology.is_off_topic(message))
+
+
+def _window_rules(raw: str | None, companion: dict, message: str | None, app_data: str | None,
+                  kb: KbResult | None, slot, no_window: bool = False) -> str | None:
+    """The window line's last rules, live and eval alike: none on a non-prediction (or when phase 2 says so), and
+    none on a no-verdict topic (gold, shares, investment: only the period, in the reply)."""
+    if no_window or (slot is None and window_kind(companion, message, is_small_talk(kb)) is None):
+        return drop_window(raw)
+    linked = _linked_for(companion, message, app_data)
+    return drop_window(raw) if linked is not None and linked.no_verdict else raw
+
+
+def _no_chart_talk(text: str, companion: dict, kb: KbResult | None, message: str | None, distress: bool) -> str:
+    """Small talk with no life topic ("hi", "naan romba sad-a feel panren") gets no chart reading from an astrology
+    character (the sheet: greetings get no chart talk; sad: the reading only if they asked for one)."""
+    if (distress or not companion.get("chart_guard") or not is_small_talk(kb)
+            or chip_repeats.topics(message or "")):
+        return text
+    return drop_sentences(text, astrology.is_chart_talk) or text
 
 
 def _crisis_shape(text: str, shape: dict, companion: dict) -> tuple[str, dict]:
@@ -1001,7 +1073,7 @@ def _redo_note(wrong: list[str]) -> str:
     """The one redo's note: chart facts get chart_check's note; window-shape and promise problems get their own
     lines, so a promise-only redo never says "chart facts not in APP DATA".
     Example: ["no promise words: say it as a chance (நிச்சயம்)"] -> "Your last draft broke these reply rules: ..."."""
-    rules = [w for w in wrong if w.startswith("[window:") or w.startswith("no promise words")]
+    rules = [w for w in wrong if w.startswith(("[window:", "no promise words", "say it as gentle advice"))]
     facts = [w for w in wrong if w not in rules]
     if not rules:
         return chart_check.redo_note(facts)
@@ -1138,10 +1210,7 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
     companion_id = companion["id"]
     slot = _VERDICT.get()
     raw = verdicts.keep(raw, slot)   # a repeat question gets its saved verdict back, word for word
-    if no_window or (slot is None and window_kind(companion, user_message, is_small_talk(kb)) is None):
-        raw = drop_window(raw)   # non-prediction answers (or open conflicts / married marriage-when) drop windows
-    elif (linked := _linked_for(companion, user_message, app_data)) is not None and linked.no_verdict:
-        raw = drop_window(raw)   # gold, shares, investment: no yes / no line, only the period in the reply
+    raw = _window_rules(raw, companion, user_message, app_data, kb, slot, no_window)
     text, mood, basis, sources = _read_reply(raw, _mood(conversation, companion), kb, companion,
                                              reply_format, chart_failed)
     if clarify is not None and not _handed_off(basis, companion) and "?" not in text and "\uff1f" not in text:
@@ -1153,6 +1222,7 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
         code_note = ("handoff line: the chart facts in the draft were wrong twice" if basis == "handoff"
                      else "handoff line: no book passage answered this and own reasoning is off")
     text = name_once.drop_name(text, _DROP_NAMES.get())   # the name opens only the day's first reply
+    text = _no_chart_talk(text, companion, kb, user_message, distress)
     if distress:
         text, added = crisis.with_helpline(text, line_language(companion))
         if added and code_note is None:

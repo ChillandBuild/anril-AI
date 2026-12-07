@@ -139,3 +139,100 @@ def test_gold_rule_with_no_verdict_says_so_in_the_block():
     linked = astrology.linked_periods(_chart(), rule)
     assert linked.no_verdict is True
     assert "no yes or no" in astrology.linked_block(linked)
+
+
+# --- 7 Dec: every sheet mark must pass ---------------------------------------------------------------------------
+
+def test_code_window_line_for_each_case():
+    c = _chart()
+    assert astrology.code_window_line(astrology.linked_periods(c, RULES[0]), "TIME WINDOW").startswith(
+        "செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2025 - டிசம்பர் 2026")
+    loan = astrology.code_window_line(astrology.linked_periods(c, RULES[1]), "VERDICT")
+    assert loan.startswith("கொஞ்சம் பொறுத்து, கவனமா இருங்க: செவ்வாய் தசை - சுக்கிரன் புத்தி, மே 2027")
+    marriage = astrology.code_window_line(astrology.linked_periods(c, RULES[2]), "TIME WINDOW")
+    assert marriage == "இப்போ தெளிவான அறிகுறி இல்ல; next: செவ்வாய் தசை - சுக்கிரன் புத்தி, மே 2027"
+
+
+def test_loan_verdict_must_name_the_caution_period():
+    linked = astrology.linked_periods(_chart(), RULES[1])
+    assert astrology.needs_caution("இப்போ தெளிவான அறிகுறி இல்ல", linked, "VERDICT")
+    assert astrology.needs_caution("கொஞ்சம் பொறுத்து, கவனமா இருங்க: செவ்வாய் தசை - சுக்கிரன் புத்தி, மே 2027 - ஜூலை 2028",
+                                   linked, "VERDICT") is None
+    assert astrology.needs_caution("இப்போ தெளிவான அறிகுறி இல்ல", linked, "TIME WINDOW") is None
+
+
+def test_staff_focus_names_the_third_house_and_its_lord():
+    rule = {"id": "staff", "name": "staff", "words": "velai paakravanga|staff", "focus_houses": [3],
+            "focus_note": "staff are read from the 3rd house and its lord, not the 6th"}
+    assert astrology.match_focus_rule("en kitta velai paakravanga nikka maatengraanga", [rule]) is rule
+    assert astrology.match_focus_rule("kalyanam eppo?", [rule]) is None
+    text = astrology.focus_block(_chart(), rule)
+    assert "3ம் இடம் = கடகம்" in text and "சந்திரன் sits in the 3ம் இடம்" in text   # சந்திரன் is in கடகம் here
+
+
+def test_dosham_own_sign_cancels():
+    c = _chart()
+    c.d1 = {**c.d1, "செவ்வாய்": "மேஷம்"}
+    text = astrology.dosham_block(c, "sevvai dosham irukkunu sonnanga, unmaiya?")
+    assert "own sign" in text and "cancelled or much reduced" in text and "12ம் இடம்" in text
+    assert astrology.dosham_block(c, "kalyanam eppo?") == ""
+
+
+def test_off_topic_questions():
+    assert astrology.is_off_topic("nalaiku ennoda lucky number enna")
+    assert astrology.is_off_topic("naalaiku enakku naal eppadi irukkum?")
+    assert not astrology.is_off_topic("naalaiku interview, epdi irukkum?")
+
+
+def test_engine_loan_gets_codes_caution_line_when_the_model_skips_it(env):
+    import json
+    from tests.test_companion_chart_guard import _guard
+    _guard(env)
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
+    comp["period_rules"] = RULES
+    app = json.dumps({
+        "overview": {"lagnam": "Rishabam (Taurus)", "rasi": "Kadagam (Cancer)"},
+        "planets": [{"planet": "Venus", "rasi": "Mithunam", "house_from_lagnam": 2}],
+        "dasa": {"now": {"dasa": "Mars", "from": "2022-06-10", "to": "2029-06-10", "bhukti": "Mercury",
+                         "bhukti_from": "2025-12-09", "bhukti_to": "2026-12-06"},
+                 "bhuktis_of_this_dasa": [["Mercury", "2025-12-09", "2026-12-06"], ["Ketu", "2026-12-06", "2027-05-03"],
+                                          ["Venus", "2027-05-03", "2028-07-03"]]},
+    })
+    skip = "[mood: calm] [used: none] கடன் பத்தி பார்க்கலாம்.\n[window: இப்போ தெளிவான அறிகுறி இல்ல]"
+    env.state["replies"] = [skip, skip]
+    r = reply(env.jothidar["id"], "ippo loan edukkalama?", app_data=app)
+    assert r.text.startswith("கொஞ்சம் பொறுத்து, கவனமா இருங்க: செவ்வாய் தசை - சுக்கிரன் புத்தி")
+
+
+def test_engine_off_topic_is_codes_line_without_a_model_call(env):
+    from tests.test_companion_chart_guard import _guard
+    _guard(env)
+    r = reply(env.jothidar["id"], "nalaiku ennoda lucky number enna")
+    assert env.state["llm"] == [] or all(c.get("purpose") != "companion_reply" for c in env.state["llm"])
+    assert "lucky number" in r.text.lower() or "அதிர்ஷ்ட" in r.text
+
+
+def test_engine_order_word_gets_a_redo(env):
+    from tests.test_companion_chart_guard import APP_DATA, _guard
+    _guard(env)
+    env.state["replies"] = ["[mood: calm] [used: none] பெரிய முதலீடு வேண்டாம். கவனமா இருங்க.",
+                            "[mood: calm] [used: none] பெரிய முதலீட்டை கொஞ்சம் பொறுத்து செய்யலாம். கவனமா இருங்க."]
+    r = reply(env.jothidar["id"], "business pannalama?", app_data=APP_DATA)
+    assert "வேண்டாம்" not in r.text
+    assert any("gentle advice" in m["content"] for m in env.state["llm"][-1]["messages"] if m["role"] == "user")
+
+
+def test_engine_sad_small_talk_gets_no_chart_reading(env, monkeypatch):
+    """'naan romba sad-a feel panren' counts as small talk with no life topic: care, no chart reading."""
+    from app.companion import engine
+    from app.companion.kb.types import KbResult
+    from tests.test_companion_chart_guard import _guard
+    _guard(env)
+
+    async def small_talk_kb(*a, **kw):
+        return KbResult(needs_docs=False)
+    monkeypatch.setattr(engine, "_knowledge", small_talk_kb)
+    env.state["replies"] = ["[mood: calm] [used: talk] மனசு கஷ்டமா இருக்கு, புரியுது. நான் இங்க இருக்கேன். "
+                            "உங்க ஜாதகத்துல சனி 6ம் இடத்துல இருக்கார்."]
+    r = reply(env.jothidar["id"], "naan romba sad-a feel panren, edhuvum pidikkala")
+    assert "மனசு கஷ்டமா இருக்கு" in r.text and "ஜாதக" not in r.text

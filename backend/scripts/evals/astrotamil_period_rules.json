@@ -196,5 +196,14 @@
   "in_houses": [
    7
   ]
+ },
+ {
+  "id": "staff",
+  "name": "staff / servants",
+  "words": "kitta velai paak|velai paakk?(?:u|ra|ura)vanga|வேலை பாக்க?(?:ு|ற|குற)வங்க|வேலை செய்ய(?:ற|ுற)வங்க|வேலையாள|பணியாளர்|\\bstaff\\b|servant|\\bemployees\\b",
+  "focus_houses": [
+   3
+  ],
+  "focus_note": "staff and servants (வேலையாள்) are read from the 3rd house and its lord (சாதக பாரிசாதம் p.10), not the 6th"
  }
 ]

@@ -355,6 +355,13 @@ def _capped(text: str) -> list[str]:
     return _balanced(_join(sentences))
 
 
+def drop_sentences(text: str, drop) -> str:
+    """text without the sentences `drop` flags, line breaks kept; '' when nothing is left.
+    Example: drop_sentences('சரிங்க. உங்க ஜாதகத்துல சனி 6ல்.', is_chart_talk) -> 'சரிங்க.'."""
+    kept = [(s, gap) for s, gap in _sentences(text or "") if not drop(s)]
+    return "".join(s + gap for s, gap in kept).strip()
+
+
 def crisis_bubbles(text: str, drop=None) -> list[str]:
     """A crisis reply's own shape: one care bubble of at most CRISIS_CHARS (its first sentences), then the
     helpline sentence(s) in a bubble of their own. drop: a test for sentences that don't belong in a crisis
