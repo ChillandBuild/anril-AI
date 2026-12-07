@@ -44,7 +44,7 @@ _LABELS = (  # (group, label) in render order; a thread's group comes from _grou
 )
 # A profile fact can sit in a slot: the pair keeps ONE live fact per slot (migration 262), so a new
 # home city closes the old one instead of sitting beside it.
-SLOTS = ("name", "birth_date", "birth_time", "birth_place", "home_city", "job", "studies", "marital_status")
+SLOTS = ("name", "birth_date", "birth_time", "birth_place", "home_city", "job", "studies", "marital_status", "children")
 THREAD_DATED_DAYS = 7       # a thread is dropped this long after its date if nobody closed it
 THREAD_UNDATED_DAYS = 30    # ...or this long after it was saved, when it has no date
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -287,8 +287,9 @@ CHART_MEMORY_RULE = """
 
 Chart rule: this character's app sends the person's horoscope with every message. NEVER save, recap or note \
 horoscope facts (rasi, lagnam, nakshatram, planets, houses, dasa, bhukti, dosham, transits) or birth date, \
-time or place, for the person or for their people, even when the person states them. Save the life events \
-behind a question instead ("Worried about a delayed marriage"), not the chart."""
+time or place, for the person or for their people, even when the person states them. Save the life facts \
+and events behind a question instead, not the chart: "Married 11 years" is a profile fact with slot \
+marital_status; "Has a son" is a profile fact with slot children; "Worried about a delayed marriage" is a life event."""
 BIRTH_SLOTS = ("birth_date", "birth_time", "birth_place")
 
 
