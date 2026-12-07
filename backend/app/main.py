@@ -354,11 +354,18 @@ _allowed = [
 _frontend_url = os.environ.get("FRONTEND_URL", "")
 if _frontend_url:
     _allowed.append(_frontend_url)
-# Allow all *.vercel.app subdomains for preview deployments
+# Vercel preview deployments of our own project only. Preview hosts end in the
+# team slug ("-premkannan"); anyone can create a *.vercel.app project, so a bare
+# project-name prefix would trust a stranger's site. Override with
+# CORS_PREVIEW_ORIGIN_REGEX if the team or project is renamed.
+CORS_PREVIEW_ORIGIN_REGEX = os.environ.get(
+    "CORS_PREVIEW_ORIGIN_REGEX",
+    r"https://(aira-ai|anril-ai)-[a-z0-9-]+-premkannan\.vercel\.app",
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_allowed,
-    allow_origin_regex=r"https://aira-ai-.*\.vercel\.app",
+    allow_origin_regex=CORS_PREVIEW_ORIGIN_REGEX,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

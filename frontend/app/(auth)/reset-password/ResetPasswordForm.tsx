@@ -40,7 +40,7 @@ export default function ResetPasswordForm() {
     // signed out; this browser stays in.
     await supabase.auth.signOut({ scope: "others" }).catch(() => {});
     // Clears an admin-issued "must change password" flag, if there was one.
-    await api.rbac.markPasswordResetComplete().catch(() => {});
+    await api.rbac.markPasswordResetComplete(password).catch(() => {});
     await clearRecoveryCookie().catch(() => {});
     router.push("/dashboard");
     router.refresh();

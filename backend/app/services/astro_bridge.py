@@ -12,6 +12,7 @@ trusted: a wrong horoscope is worse than no horoscope.
 """
 import hashlib
 import hmac
+import time
 import logging
 import re
 
@@ -265,6 +266,37 @@ async def push_consultation(session: dict, lead: dict, tenant_id: str) -> dict |
         "tenant_id": tenant_id,
     }
     return await _post(_CONSULTATION_PATH, payload, external_ref, tenant_id)
+
+
+TIMESTAMP_HEADER = "X-Anril-Timestamp"
+MAX_TIMESTAMP_SKEW_S = 300
+
+
+def verify_signed_request(raw_body: bytes, header: str, secret: str, timestamp: str | None,
+                          require_timestamp: bool = False, now: float | None = None) -> bool:
+    """Verify a partner call, with replay protection when the partner sends a timestamp.
+
+    With X-Anril-Timestamp (unix seconds) the HMAC covers "<timestamp>." + body and the
+    call must be under MAX_TIMESTAMP_SKEW_S old, so a captured request stops working
+    after five minutes. Without it the old body-only signature is still accepted, unless
+    the tenant's partner_require_timestamp setting is on (turn it on once the partner
+    sends the header)."""
+    if timestamp:
+        try:
+            ts = int(timestamp.strip())
+        except ValueError:
+            return False
+        if abs((time.time() if now is None else now) - ts) > MAX_TIMESTAMP_SKEW_S:
+            return False
+        return verify_astro_signature(f"{ts}.".encode() + (raw_body or b""), header, secret)
+    if require_timestamp:
+        return False
+    return verify_astro_signature(raw_body, header, secret)
+
+
+def timestamp_required(tenant_id: str) -> bool:
+    from app.config_dynamic import get_setting
+    return str(get_setting("partner_require_timestamp", tenant_id=tenant_id) or "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def verify_astro_signature(raw_body: bytes, header: str, secret: str) -> bool:

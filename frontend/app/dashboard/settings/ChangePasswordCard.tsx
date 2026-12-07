@@ -70,7 +70,7 @@ export default function ChangePasswordCard({ defaultOpen = false }: { defaultOpe
       setState("idle");
       return;
     }
-    await api.rbac.markPasswordResetComplete().catch(() => {});
+    await api.rbac.markPasswordResetComplete(next).catch(() => {});
 
     reset();
     setState("saved");

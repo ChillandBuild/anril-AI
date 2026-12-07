@@ -45,6 +45,22 @@ def _operator_only(key: str) -> bool:
     return key.startswith(OPERATOR_ONLY_PREFIXES)
 
 
+# Keys the Anril team sets for a client in the Operator Console (limits, provider plumbing, partner
+# bridge). A client's settings.manage staff could otherwise raise their own limits or point the
+# server at any URL (telecmi_recording_base_url is fetched server-side). Readable, not writable here.
+OPERATOR_SET_KEYS = frozenset({
+    "catalog_ai_max_images_ceiling",
+    "ai_media_recommendations_enabled",
+    "kb_retrieval_mode",
+    "telecmi_recording_base_url",
+    "astro_bridge_url",
+    "astro_bridge_secret",
+    "astro_bridge_api_key",
+    "public_base_url",
+    "meta_app_id",
+})
+
+
 # Keys that have their own owner-only route and must never be written through PATCH /settings/.
 _OWN_ROUTE_ONLY_KEYS = frozenset({cost_privacy.SETTING_KEY})
 
@@ -484,6 +500,8 @@ async def update_settings(
         raise HTTPException(status_code=400, detail="Razorpay connection details are set by Connect with Razorpay only.")
     if any(_operator_only(k) for k in payload.updates):
         raise HTTPException(status_code=403, detail="SMS settings are managed by Anril")
+    if any(k in OPERATOR_SET_KEYS for k in payload.updates):
+        raise HTTPException(status_code=403, detail="This setting is managed by Anril. Ask the Anril team to change it.")
     if any(k in _OWN_ROUTE_ONLY_KEYS for k in payload.updates):
         # "Only I can see cost price and profit": owner only, saved by PUT /my-business/target alone, so
         # settings.manage staff can't switch it off (or delete it) here. Blocked for the owner too.

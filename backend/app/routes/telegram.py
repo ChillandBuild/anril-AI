@@ -1,3 +1,4 @@
+import hmac
 import logging
 from datetime import datetime, timezone
 from fastapi import APIRouter, Request, BackgroundTasks, Response
@@ -21,7 +22,7 @@ async def telegram_webhook(tenant_id: str, request: Request, background_tasks: B
         return Response(content="Forbidden", status_code=403)
 
     received_secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token")
-    if received_secret != expected_secret:
+    if not received_secret or not hmac.compare_digest(received_secret, expected_secret):
         logger.warning(f"Telegram webhook secret mismatch for tenant {tenant_id}")
         return Response(content="Forbidden", status_code=403)
 

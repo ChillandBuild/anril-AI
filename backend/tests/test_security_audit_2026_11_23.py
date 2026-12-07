@@ -8,6 +8,14 @@ Each test fails on the code before the fix:
      scoring read every tenant's notes on that lead
   5. any team member could rewrite the AI business description through onboarding,
      add/delete voice numbers, or delete call logs
+
+Follow-up fixes (2026-12-07):
+  6. PATCH /settings let a tenant set operator-managed keys (bridge secret, public URL...)
+  7. anyone with the public anon key could create a workspace (self-serve now opt-in)
+  8. FB/IG webhook handshake passed when neither side had a verify token
+  9. CORS trusted any *.vercel.app project whose name started with "aira-ai-"
+ 10. a member could dismiss the "change your temporary password" flag without changing it
+ 11. partner calls had no replay window (optional signed timestamp, enforceable per tenant)
 """
 import asyncio
 import inspect
@@ -216,7 +224,7 @@ class NotesAndCallbacksOnlyOnOwnLeads(unittest.TestCase):
 
         db = _DB(_owned_by(THEIRS))
         body = follow_ups.CallbackCreate(lead_id="11111111-1111-1111-1111-111111111111",
-                                         scheduled_for="2026-11-24T10:00:00Z")
+                                         scheduled_for="2099-01-01T10:00:00Z")
         with patch.object(follow_ups, "get_supabase", return_value=db):
             with self.assertRaises(HTTPException) as e:
                 asyncio.run(follow_ups.create_callback(body, ctx={"tenant_id": MINE}))
@@ -254,6 +262,150 @@ class OwnerOnlyRoutes(unittest.TestCase):
         from app.routes import calls
 
         self.assertIn(require_owner, _deps(calls.delete_call_log))
+
+
+class OperatorKeysNotTenantSettable(unittest.TestCase):
+    def test_patch_with_operator_key_is_403(self):
+        from app.routes import app_settings
+
+        db = _DB(lambda t, f: [])
+        for key in ("astro_bridge_secret", "public_base_url", "meta_app_id", "telecmi_recording_base_url"):
+            with patch.object(app_settings, "get_supabase", return_value=db):
+                with self.assertRaises(HTTPException) as e:
+                    asyncio.run(app_settings.update_settings(
+                        app_settings.SettingsUpdate(updates={key: "https://evil.example"}), None,
+                        ctx={"tenant_id": MINE, "user_id": "u1", "role": "owner"}, user={"user_id": "u1"}))
+            self.assertEqual(e.exception.status_code, 403, key)
+        self.assertEqual([op for op in db.ops if op[1] != "select"], [])
+
+
+class SelfServeWorkspaceIsOff(unittest.TestCase):
+    def test_default_is_off(self):
+        from app.config import Settings
+
+        self.assertFalse(Settings.model_fields["allow_self_serve_workspaces"].default)
+
+
+class WebhookHandshakeNeedsAToken(unittest.TestCase):
+    def test_empty_tokens_never_match(self):
+        from app.services.meta_webhook_verify import verify_token_matches
+
+        self.assertFalse(verify_token_matches(None, None))
+        self.assertFalse(verify_token_matches("", ""))
+        self.assertFalse(verify_token_matches("a", None))
+        self.assertFalse(verify_token_matches("a", "b"))
+        self.assertTrue(verify_token_matches("tok", "tok"))
+
+    def test_facebook_and_instagram_reject_missing_token(self):
+        client = TestClient(app)
+        for path, mod in ((f"/webhook/facebook/{MINE}", "app.routes.facebook"),
+                          (f"/webhook/instagram/{MINE}", "app.routes.instagram")):
+            with patch(f"{mod}.get_setting", return_value=None):
+                res = client.get(path, params={"hub.mode": "subscribe", "hub.challenge": "42"})
+            self.assertEqual(res.status_code, 403, path)
+
+
+class TelegramSecretIsConstantTime(unittest.TestCase):
+    def test_wrong_or_missing_secret_is_403(self):
+        client = TestClient(app)
+        with patch("app.routes.telegram.get_setting", return_value="s3cret"):
+            self.assertEqual(client.post(f"/webhook/telegram/{MINE}", json={}).status_code, 403)
+            self.assertEqual(client.post(f"/webhook/telegram/{MINE}", json={},
+                                         headers={"X-Telegram-Bot-Api-Secret-Token": "nope"}).status_code, 403)
+
+
+class CorsTrustsOnlyOurPreviews(unittest.TestCase):
+    def test_preview_regex(self):
+        import re
+        from app.main import CORS_PREVIEW_ORIGIN_REGEX
+
+        rx = re.compile(CORS_PREVIEW_ORIGIN_REGEX)
+        self.assertTrue(rx.fullmatch("https://anril-ai-git-main-premkannan.vercel.app"))
+        self.assertTrue(rx.fullmatch("https://aira-ai-abc123-premkannan.vercel.app"))
+        for bad in ("https://aira-ai-evil.vercel.app", "https://anril-ai-x.vercel.app",
+                    "https://aira-ai-x-premkannan.vercel.app.evil.com",
+                    "http://anril-ai-git-main-premkannan.vercel.app"):
+            self.assertIsNone(rx.fullmatch(bad), bad)
+
+    def test_foreign_vercel_origin_gets_no_cors(self):
+        res = TestClient(app).options("/health", headers={
+            "Origin": "https://aira-ai-evil.vercel.app", "Access-Control-Request-Method": "GET"})
+        self.assertNotIn("access-control-allow-origin", {k.lower() for k in res.headers})
+
+
+class _Admin:
+    def __init__(self):
+        self.calls = []
+
+    def update_user_by_id(self, uid, attrs):
+        self.calls.append((uid, attrs))
+
+    def get_user_by_id(self, uid):
+        raise RuntimeError("not needed")
+
+
+class TemporaryPasswordFlagNeedsANewPassword(unittest.TestCase):
+    def _call(self, flag_set):
+        from app.routes import rbac
+
+        db = _DB(lambda t, f: {"force_password_reset": flag_set})
+        admin = _Admin()
+        db.auth = type("Auth", (), {"admin": admin})()
+        with patch.object(rbac, "get_supabase", return_value=db), \
+                patch.object(rbac, "invalidate_tenant_cache"), \
+                patch.object(rbac, "_auth_user", return_value={}):
+            out = rbac.password_reset_complete(rbac.PasswordResetComplete(new_password="brand-new-pass"),
+                                               ctx={"tenant_id": MINE, "user_id": "u1"})
+        return out, db, admin.calls
+
+    def test_body_without_password_is_rejected(self):
+        from pydantic import ValidationError
+        from app.routes import rbac
+
+        with self.assertRaises(ValidationError):
+            rbac.PasswordResetComplete()
+        with self.assertRaises(ValidationError):
+            rbac.PasswordResetComplete(new_password="short")
+
+    def test_flag_cleared_only_with_server_set_password(self):
+        out, db, calls = self._call(flag_set=True)
+        self.assertTrue(out["updated"])
+        self.assertIn(("u1", {"password": "brand-new-pass"}), calls)
+        self.assertIn({"force_password_reset": False},
+                      [p for t, op, f, p in db.ops if t == "tenant_users" and op == "update"])
+
+    def test_no_flag_means_no_password_write(self):
+        out, db, calls = self._call(flag_set=False)
+        self.assertFalse(out["updated"])
+        self.assertEqual(calls, [])
+        self.assertEqual([op for op in db.ops if op[1] == "update"], [])
+
+
+class PartnerSignatureTimestamp(unittest.TestCase):
+    SECRET = "shh"
+
+    def _sig(self, body, ts=None):
+        import hashlib
+        import hmac as _hmac
+        msg = (f"{ts}.".encode() + body) if ts is not None else body
+        return "sha256=" + _hmac.new(self.SECRET.encode(), msg, hashlib.sha256).hexdigest()
+
+    def test_timestamped_signature_and_window(self):
+        from app.services.astro_bridge import verify_signed_request
+
+        body, now = b'{"a":1}', 1_800_000_000
+        self.assertTrue(verify_signed_request(body, self._sig(body, now), self.SECRET, str(now), now=now + 10))
+        self.assertFalse(verify_signed_request(body, self._sig(body, now), self.SECRET, str(now), now=now + 301))
+        # a body-only signature cannot be paired with a fresh timestamp
+        self.assertFalse(verify_signed_request(body, self._sig(body), self.SECRET, str(now), now=now))
+        self.assertFalse(verify_signed_request(body, self._sig(body, now), self.SECRET, "abc", now=now))
+
+    def test_legacy_signature_only_until_required(self):
+        from app.services.astro_bridge import verify_signed_request
+
+        body = b'{"a":1}'
+        self.assertTrue(verify_signed_request(body, self._sig(body), self.SECRET, None))
+        self.assertFalse(verify_signed_request(body, self._sig(body), self.SECRET, None, require_timestamp=True))
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from app.config import settings as env_settings
 from app.config_dynamic import get_setting
 from app.db.supabase import get_supabase
 from app.dependencies.auth import get_current_user
@@ -62,6 +63,11 @@ def create_tenant(payload: CreateTenantPayload, user: dict = Depends(get_current
     )
     if existing and existing.data:
         return {"tenant_id": existing.data["tenant_id"], "already_exists": True}
+    if not env_settings.allow_self_serve_workspaces:
+        raise HTTPException(
+            status_code=403,
+            detail="New workspaces are set up by the Anril team. Contact Anril to get started.",
+        )
 
     tenant = db.table("tenants").insert({"name": name}).execute()
     tenant_id = tenant.data[0]["id"]

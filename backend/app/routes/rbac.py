@@ -5,7 +5,7 @@ import string
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import _has_permission, get_tenant_and_role, require_permission, invalidate_tenant_cache
@@ -707,9 +707,26 @@ def reset_user_password(user_id: str, ctx: dict = Depends(require_roles_manage))
     return {"temporary_password": password}
 
 
+class PasswordResetComplete(BaseModel):
+    new_password: str = Field(min_length=8, max_length=72)
+
+
 @router.post("/password-reset-complete")
-def password_reset_complete(ctx: dict = Depends(get_tenant_and_role)):
+def password_reset_complete(body: PasswordResetComplete, ctx: dict = Depends(get_tenant_and_role)):
+    """Clear the owner-issued "change your temporary password" flag.
+
+    The flag is cleared only together with a password the server itself sets, so a
+    member cannot dismiss it with a bare request and keep the password the owner
+    knows. No flag set (a normal password change) → nothing to do here."""
     db = get_supabase()
+    row = (
+        db.table("tenant_users").select("force_password_reset")
+        .eq("tenant_id", ctx["tenant_id"]).eq("user_id", ctx["user_id"])
+        .maybe_single().execute()
+    )
+    if not (row and row.data and row.data.get("force_password_reset")):
+        return {"updated": False}
+    db.auth.admin.update_user_by_id(ctx["user_id"], {"password": body.new_password})
     db.table("tenant_users").update({"force_password_reset": False}).eq("tenant_id", ctx["tenant_id"]).eq("user_id", ctx["user_id"]).execute()
     invalidate_tenant_cache(ctx["user_id"])
     try:

@@ -110,6 +110,11 @@ def resolve_tenants_from_payload(payload: dict, channel: str) -> list[str]:
     return tenants
 
 
+def verify_token_matches(token: str | None, expected: str | None) -> bool:
+    """Constant-time check of a Meta hub.verify_token; never true when either side is empty."""
+    return bool(token and expected) and hmac.compare_digest(str(expected), str(token))
+
+
 def matches_any_tenant_verify_token(token: str | None) -> bool:
     """True when `token` matches any tenant's verify token, or the env fallback.
 

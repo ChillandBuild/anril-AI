@@ -4226,9 +4226,12 @@ export const api = {
       apiFetch<{ temporary_password: string }>(`/api/v1/rbac/users/${userId}/reset-password`, {
         method: "POST",
       }),
-    markPasswordResetComplete: () =>
+    // Only clears the owner's "change your temporary password" flag; the server sets
+    // newPassword itself, so the flag cannot be dismissed without a real change.
+    markPasswordResetComplete: (newPassword: string) =>
       apiFetch<{ updated: boolean }>("/api/v1/rbac/password-reset-complete", {
         method: "POST",
+        body: JSON.stringify({ new_password: newPassword }),
       }),
   },
   todos: {

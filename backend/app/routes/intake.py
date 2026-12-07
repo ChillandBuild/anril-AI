@@ -217,6 +217,7 @@ def partner_config(ctx: dict = Depends(require_settings_view)):
         "api_key_set": bool(get_setting("astro_bridge_api_key", tenant_id=tenant_id)),
         "signature_header": SIGNATURE_HEADER,
         "legacy_signature_header": LEGACY_SIGNATURE_HEADER,
+        "timestamp_header": astro_bridge.TIMESTAMP_HEADER,
         "paths": {
             "send_template": "/api/v1/intake/partner/send-template",
             "send_text": "/api/v1/intake/partner/send-text",
@@ -584,7 +585,7 @@ async def astro_reply(request: Request):
         return _astro_unauthorized()
 
     secret = astro_bridge.get_bridge_secret(tenant_id)
-    if not astro_bridge.verify_astro_signature(raw_body, signature, secret):
+    if not _signature_ok(request, raw_body, signature, secret, tenant_id):
         # The ref resolved to a real session, so this is the expert platform
         # calling with a mismatched secret — not a probe. Nothing else surfaces
         # this: they see "sent", the customer hears nothing. Tell staff.
@@ -600,6 +601,14 @@ SIGNATURE_HEADER = "X-Anril-Signature"
 # backend verifies the header and never sends it.
 LEGACY_SIGNATURE_HEADERS = ("X-Aira-Signature", "X-Astro-Signature")
 LEGACY_SIGNATURE_HEADER = "X-Astro-Signature"  # the one config/docs still list as "legacy"
+
+
+def _signature_ok(request: Request, raw_body: bytes, signature: str, secret: str, tenant_id: str) -> bool:
+    return astro_bridge.verify_signed_request(
+        raw_body, signature, secret,
+        request.headers.get(astro_bridge.TIMESTAMP_HEADER.lower()),
+        require_timestamp=astro_bridge.timestamp_required(tenant_id),
+    )
 
 
 def _signature_header(request: Request) -> str:
@@ -635,7 +644,7 @@ async def _partner_request(request: Request) -> tuple[dict, str] | JSONResponse:
         return _astro_unauthorized()
 
     secret = await asyncio.to_thread(astro_bridge.get_bridge_secret, tenant_id)
-    if not astro_bridge.verify_astro_signature(raw_body, signature, secret):
+    if not await asyncio.to_thread(_signature_ok, request, raw_body, signature, secret, tenant_id):
         logger.warning(f"Partner send: rejected signature for tenant {tenant_id}")
         return _astro_unauthorized()
     return payload, tenant_id

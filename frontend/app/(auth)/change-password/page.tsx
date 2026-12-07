@@ -55,7 +55,7 @@ export default function ChangePasswordPage() {
     // Pick up the cleared flag so the dashboard stops sending us back here.
     await createClient().auth.refreshSession().catch(() => {});
     // A team member whose owner set a temporary password has a second flag on the server; clear it too.
-    await api.rbac.markPasswordResetComplete().catch(() => {});
+    await api.rbac.markPasswordResetComplete(next).catch(() => {});
     router.push("/dashboard");
     router.refresh();
   }

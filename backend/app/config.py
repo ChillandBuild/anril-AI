@@ -96,6 +96,10 @@ class Settings(BaseSettings):
     # overwrites it). Comma-separated CIDRs = only believe it from those peers; "" = never.
     # See routes/auto_messages._client_ip.
     trusted_proxy_cidrs: str | None = None
+    # Off: clients are created by the Anril team in the Operator Console. On: anyone who can sign in
+    # with no workspace may make one (POST /onboarding/). The Supabase anon key is public, so with
+    # email sign-ups open this lets a stranger become a client.
+    allow_self_serve_workspaces: bool = False
 
     model_config = {"env_file": ".env", "case_sensitive": False, "extra": "ignore"}
 
