@@ -47,7 +47,8 @@ def promise_sentences(text: str | None, words: list[str] | tuple[str, ...]) -> l
 
 
 # "உறுதியா சொல்ல முடியாது" (can't say for sure) and "can't guarantee" are the opposite of a promise (review 7 Dec 2026).
-_NEGATION_AFTER = re.compile(r"முடியாது|இல்லை|இல்ல(?![ா-ௌ])|mudiyadh?u|mudiyathu|\billa\b|can'?t|cannot", re.I)
+# Advice words make it advice, not a promise ("கடின உழைப்பு கண்டிப்பா தேவை"): same lists as scripts/eval_companion.py.
+_NEGATION_AFTER = re.compile(r"தேவை|பண்ணுங்க|செய்யுங்க|பண்ணனும்|செய்யணும்|இயலாது|முடியாது|இல்லை|இல்ல(?![ா-ௌ])|mudiyadh?u|mudiyathu|\billa\b|can'?t|cannot", re.I)
 _NEGATION_BEFORE = re.compile(r"(?:can'?t|cannot|not|never|no\s+one\s+can)\s+$", re.I)
 
 

@@ -53,6 +53,7 @@ def test_engine_promise_redo_then_cut(env):  # noqa: F811
 def test_negated_promise_word_is_not_a_promise():
     assert promise_check.promise_sentences("உறுதியா சொல்ல முடியாது. ஆனா வாய்ப்பு இருக்கு.", PROMISE_WORDS) == []
     assert promise_check.promise_sentences("I can't guarantee that.", ("guarantee",)) == []
+    assert promise_check.promise_sentences("கடின உழைப்பு கண்டிப்பா தேவை.", PROMISE_WORDS) == []   # advice, as in the eval
     assert promise_check.promise_sentences("நிச்சயம் நல்லதே நடக்கும்.", PROMISE_WORDS) == ["நிச்சயம் நல்லதே நடக்கும்."]
 
 
