@@ -69,6 +69,60 @@ class OverviewTests(unittest.TestCase):
         self.assertEqual(out["recent"][0]["reason"], "edit")
 
 
+FULL_DESC = """ABOUT US
+Demo Silks, sarees in Coimbatore.
+HOW CUSTOMERS BUY
+Pick a saree on WhatsApp, pay by UPI, we ship.
+WHO WE TALK TO
+Women buying for weddings.
+HOW TO SOUND
+Friendly shop staff, short replies.
+WHAT YOU MUST NEVER DO
+- never promise a discount
+WHAT ANRIL SAYS WHEN IT BRINGS IN YOUR TEAM
+One moment, our team will take over.
+"""
+ABOUT_ONLY = "ABOUT US\nDemo Silks, sarees in Coimbatore.\n"
+DOCS_TEXT = "Silk saree Rs. 4500\nQ: Can I return it?\nA: Yes, within 7 days."
+
+
+class MissingItemsTests(unittest.TestCase):
+    def _overview(self, description, docs=()):
+        db = FakeSupabase()
+        for text in docs:
+            db.add("knowledge_documents", tenant_id="t1", status="indexed", full_text=text)
+        vals = {"business_description": description}
+        with patch.object(bo, "get_setting", settings(vals)), \
+             patch("app.services.business_profile.get_setting", settings(vals)), \
+             patch("app.services.knowledge_versions.list_versions", return_value=[]):
+            return bo.overview(db, "t1")
+
+    def _labels_match(self, out):
+        self.assertEqual(out["missing"], [m["label"] for m in out["missing_items"]])
+
+    def test_only_about_filled_points_at_the_description_editor(self):
+        out = self._overview(ABOUT_ONLY)
+        self.assertEqual(out["missing_items"][0],
+                         {"key": "how_to_buy", "label": "How a customer buys", "tab": "description"})
+        self.assertEqual(len(out["missing_items"]), 3)
+        self._labels_match(out)
+
+    def test_prices_and_questions_point_at_the_documents_tab(self):
+        out = self._overview(FULL_DESC)
+        self.assertEqual([(m["key"], m["tab"]) for m in out["missing_items"]],
+                         [("prices", "documents"), ("questions", "documents")])
+        self._labels_match(out)
+
+    def test_everything_present_is_empty_in_both_lists(self):
+        out = self._overview(FULL_DESC, docs=[DOCS_TEXT])
+        self.assertEqual(out["missing_items"], [])
+        self.assertEqual(out["missing"], [])
+
+    def test_an_unmapped_key_defaults_to_the_description_tab(self):
+        self.assertEqual(bo._MISSING_TAB.get("never", "description"), "description")
+        self.assertEqual(bo._MISSING_TAB, {"prices": "documents", "questions": "documents"})
+
+
 class RouteTests(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(app)

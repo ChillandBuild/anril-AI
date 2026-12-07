@@ -74,6 +74,11 @@ def _rules(text: str) -> list[str]:
     return [l.strip(" -*•\t") for l in (text or "").splitlines() if l.strip(" -*•\t")]
 
 
+# Which Knowledge tab fixes a missing item: prices and questions are read from uploaded
+# documents; everything else lives in the Description editor.
+_MISSING_TAB = {"prices": "documents", "questions": "documents"}
+
+
 def overview(db, tenant_id: str) -> dict:
     from app.services import business_profile
     from app.services import knowledge_versions as kv
@@ -96,10 +101,15 @@ def overview(db, tenant_id: str) -> dict:
         versions = kv.list_versions(db, tenant_id, "description", limit=4)
     except Exception:
         versions = []
+    missing_items = [
+        {"key": i["key"], "label": i["label"], "tab": _MISSING_TAB.get(i["key"], "description")}
+        for i in items if not i["ok"]
+    ][:3]
     mode = get_setting("reply_language_mode", fallback="mirror", tenant_id=tenant_id) or "mirror"
     return {
         "knows_pct": round(have * 100 / total) if total else 0,
         "missing": [i["label"] for i in items if not i["ok"]][:3],
+        "missing_items": missing_items,
         "who": {
             "talks_like": _first_line(sections.get("voice", "")) or None,
             "language": LANGUAGE_WORDS.get(mode, "Same as the customer"),
