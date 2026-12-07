@@ -133,6 +133,7 @@ class Linked:
     caution: tuple[Period, ...]       # running or later புத்திகள் of the caution lords (e.g. the 6th lord for a loan)
     caution_note: str
     has_later: bool = True            # False: APP DATA lists only the running புத்தி, so later ones can't be judged
+    no_verdict: bool = False          # a topic that gets no yes / no (gold, shares, investment): no window line
 
 
 def match_period_rule(message: str | None, rules: list[dict] | None) -> dict | None:
@@ -188,6 +189,7 @@ def linked_periods(c: Chart, rule: dict) -> Linked | None:
         caution=tuple(p for p in c.bhuktis if p.planet in caution_planets)[:MAX_UPCOMING],
         caution_note=str(rule.get("caution_note") or ""),
         has_later=bool(later),
+        no_verdict=bool(rule.get("no_verdict")),
     )
 
 
@@ -218,6 +220,9 @@ def linked_block(linked: Linked | None) -> str:
         lines.append("- no later linked புத்தி in the listed periods")
     else:
         lines.append("- later புத்திகள் are not listed in APP DATA")
+    if linked.no_verdict:
+        lines.append("- this topic gets no yes or no: give these only as the general money period, never say to "
+                     "buy, sell or invest; the decision and the amount are theirs")
     for p in linked.caution:
         lines.append(f"- caution ({linked.caution_note or 'a hard period for this'}): {_named(linked, p)}, "
                      f"{_month(p.start)} - {_month(p.end)}")

@@ -680,7 +680,8 @@ async def main() -> int:
     _reply_format(spec)   # a bad "reply_format" stops the run here, not after the first paid call
     configs = {k: v for k, v in spec["configs"].items() if not args.configs or k in args.configs}
     questions = [q for q in spec["questions"] if not args.only or q["id"] in args.only]
-    today = date.today()
+    # the grader's "today" is the chart's own day when the spec pins one, the same day the replies were given
+    today = date.fromisoformat(spec["today"]) if spec.get("today") else date.today()
     _meter()
     sem = asyncio.Semaphore(args.parallel)
     jobs = [_one(spec, companion, name, cfg, q, n, sem, today)

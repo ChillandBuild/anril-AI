@@ -1123,6 +1123,8 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
     raw = verdicts.keep(raw, slot)   # a repeat question gets its saved verdict back, word for word
     if no_window or (slot is None and window_kind(companion, user_message, is_small_talk(kb)) is None):
         raw = drop_window(raw)   # non-prediction answers (or open conflicts / married marriage-when) drop windows
+    elif (linked := _linked_for(companion, user_message, app_data)) is not None and linked.no_verdict:
+        raw = drop_window(raw)   # gold, shares, investment: no yes / no line, only the period in the reply
     text, mood, basis, sources = _read_reply(raw, _mood(conversation, companion), kb, companion,
                                              reply_format, chart_failed)
     if clarify is not None and not _handed_off(basis, companion) and "?" not in text and "\uff1f" not in text:

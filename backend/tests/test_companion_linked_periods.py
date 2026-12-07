@@ -131,3 +131,11 @@ def test_engine_redoes_an_unlinked_window_and_shows_the_block(env):
     assert "[LINKED PERIODS" in first_prompt and "புதன் புத்தி" in first_prompt
     assert len(env.state["llm"]) == 2 and "linked period" in env.state["llm"][1]["messages"][-1]["content"]
     assert r.text.startswith("செவ்வாய் தசை - புதன் புத்தி")
+
+
+def test_gold_rule_with_no_verdict_says_so_in_the_block():
+    rule = {"id": "3.2", "name": "savings / gold", "words": "gold|தங்கம்", "lords": [2, 11], "karakas": ["குரு"],
+            "no_verdict": True}
+    linked = astrology.linked_periods(_chart(), rule)
+    assert linked.no_verdict is True
+    assert "no yes or no" in astrology.linked_block(linked)
