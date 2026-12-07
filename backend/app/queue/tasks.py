@@ -1,7 +1,11 @@
 """The 35 scheduled jobs as Procrastinate periodic tasks (SPEC.md M2). Each task calls its service
 function with no try/except, so a failure marks the job failed. Cron is UTC; IST is UTC+5:30."""
+import logging
+
 from app.queue.app import queue_app
 from app.services.scoring_rules import MORNING_SUMMARY_HOUR_IST
+
+logger = logging.getLogger(__name__)
 
 # A: a sweep, the next tick redoes it. B: idempotent daily, rescued and re-run once.
 # C: could double-send, never re-run, and never two copies at once (see _one_at_a_time).
@@ -42,6 +46,7 @@ RETRY_CLASS: dict[str, str] = {
     "companion-diary": "A",
     "companion-kb-ingest": "A",
     "companion-kb-learning": "A",
+    "companion-grade-sample": "B",
     "inbound-stopped-replying": "A",
     "handover-stale-alert": "A",
     "unmarked-bookings": "C",
@@ -457,6 +462,19 @@ async def companion_kb_learning(timestamp: int) -> None:
     owner's gap list, nightly, half an hour after the memory sweep."""
     from app.companion.kb import learning
     await learning.run_nightly()
+
+
+@queue_app.periodic(cron=_daily_ist_as_utc_cron(3, 30), periodic_id="companion-grade-sample")
+@queue_app.task(name="companion-grade-sample", **_one_at_a_time("companion-grade-sample"), queue="companion")
+async def companion_grade_sample(timestamp: int) -> None:
+    """Grade a 10% sample of yesterday's companion replies offline (03:30 IST).
+    At most 200 grades a night, each about 2k tokens in on the grader model."""
+    from datetime import datetime, timedelta
+    from app.companion import reply_grader
+
+    yesterday = (datetime.now(reply_grader.IST) - timedelta(days=1)).date()
+    counts = await reply_grader.grade_day(yesterday)
+    logger.info("companion-grade-sample %s: %s", yesterday.isoformat(), counts)
 
 
 @queue_app.periodic(cron="* * * * *", periodic_id="rescue-stalled")

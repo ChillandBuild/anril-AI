@@ -4,7 +4,7 @@ Run with:
     cd backend && python -m pytest tests/test_queue_tasks.py -q -p no:cacheprovider
 """
 import inspect
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -27,9 +27,9 @@ MESSAGES = {
     "feedback-ask", "reports-monthly-bells", "evening-summary", "comeback-offers", "fee-reminders",
 }
 CALLS = {"call-ai-sweep", "crm-cutoff-sweep", "call-break-limits"}
-COMPANION = {"companion-memory", "companion-diary", "companion-kb-ingest", "companion-kb-learning"}
+COMPANION = {"companion-memory", "companion-diary", "companion-kb-ingest", "companion-kb-learning", "companion-grade-sample"}
 CLASS_B = {"numbers-pool-sync", "send-log-prune", "password-help-prune", "scheduler-runs-prune", "private-send-meta-reconcile", "auto-archive-idle",
-           "companion-app-data-prune", "companion-chips-prune", "razorpay-refund-check", "call-recordings-sweep"}
+           "companion-app-data-prune", "companion-chips-prune", "companion-grade-sample", "razorpay-refund-check", "call-recordings-sweep"}
 CLASS_C = {
     "reengagement-rules", "silence-nudge", "pending-whatsapp-alerts", "callback-notifications",
     "call-alert-summary", "brain-weekly-digest", "unmarked-bookings", "campaign-morning-summary", "order-payment-reminders", "batch-expiry",
@@ -82,6 +82,7 @@ CALLEES = {
     "companion-diary": ("app.companion.memory_sweep.run_diary_job", True, False),
     "companion-kb-ingest": ("app.companion.kb.ingest.run_pending", True, False),
     "companion-kb-learning": ("app.companion.kb.learning.run_nightly", True, False),
+    "companion-grade-sample": ("app.companion.reply_grader.grade_day", True, False),
     "inbound-stopped-replying": ("app.services.inbound_auto_results.mark_stopped_replying", False, False),
     "handover-stale-alert": ("app.services.handover_alerts.sweep_stale_handovers", False, False),
     "unmarked-bookings": ("app.services.inbound_auto_results.remind_unmarked_bookings", False, False),
@@ -126,6 +127,7 @@ EVERY = {
 AT_IST = {
     "companion-memory": (["02:00"], None),
     "companion-kb-learning": (["02:30"], None),
+    "companion-grade-sample": (["03:30"], None),
     "inbound-stopped-replying": ([f"{h:02d}:47" for h in range(24)], None),  # hourly at :17 UTC
     "unmarked-bookings": (["20:00"], None),
     "campaign-morning-summary": (["09:00"], None),
@@ -170,7 +172,7 @@ def _call_task(name: str):
 def test_every_scheduled_job_has_a_periodic_task():
     every = {pid for (_, pid) in queue_app.periodic_registry.periodic_tasks}
     assert every == set(EVERY) | set(AT_IST) | SAFETY_TASKS
-    assert len(_periodic()) == 59
+    assert len(_periodic()) == 60
 
 
 def test_task_name_matches_periodic_id():
@@ -223,7 +225,7 @@ def test_retry_classes():
         want = "B" if job_id in CLASS_B else "C" if job_id in CLASS_C else "A"
         assert cls == want, job_id
     values = list(queue_tasks.RETRY_CLASS.values())
-    assert (values.count("A"), values.count("B"), values.count("C")) == (27, 10, 22)
+    assert (values.count("A"), values.count("B"), values.count("C")) == (27, 11, 22)
 
 
 def test_sync_and_async_split():
@@ -254,6 +256,9 @@ async def test_each_task_calls_its_service_once(job_id):
         await _run(job_id)
     if CALLEES[job_id][2]:
         mock.assert_called_once_with(db)
+    elif job_id == "companion-grade-sample":
+        mock.assert_called_once()
+        assert isinstance(mock.call_args.args[0], date)
     else:
         mock.assert_called_once_with()
 
@@ -280,7 +285,7 @@ async def test_scheduled_broadcasts_sets_the_heartbeat_for_the_ready_check():
 # sms-send is class A (a sweep), but two overlapping copies can both build the same
 # campaign when a build runs past BUILD_STALE (10 min), so it is locked too.
 ONE_AT_A_TIME = CLASS_C | {"sms-send", "otp-sweep", "voice-campaign-dispatch", "companion-memory", "companion-diary", "companion-search-backfill",
-                            "companion-kb-ingest", "companion-kb-learning"}
+                            "companion-kb-ingest", "companion-kb-learning", "companion-grade-sample"}
 
 
 @pytest.mark.parametrize("job_id", sorted(ONE_AT_A_TIME))
@@ -291,3 +296,27 @@ def test_a_job_that_could_double_send_runs_one_copy_at_a_time(job_id):
     task = queue_app.tasks[job_id]
     assert task.lock == job_id
     assert task.queueing_lock == job_id
+
+
+@pytest.mark.asyncio
+async def test_companion_grade_sample_grades_yesterday_ist(caplog):
+    """03:30 IST is 22:00 UTC the prior UTC day; yesterday must be computed in IST, not UTC."""
+    fake_now_utc = datetime(2026, 12, 6, 22, 0, tzinfo=timezone.utc)  # 2026-12-07 03:30 IST
+    grade_mock = AsyncMock(return_value={"picked": 3, "graded": 3, "flagged": 1, "failed": 0})
+    real_datetime = datetime
+
+    class _FakeDateTime(real_datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fake_now_utc.astimezone(tz) if tz else fake_now_utc.replace(tzinfo=None)
+
+    with (
+        patch("app.companion.reply_grader.grade_day", grade_mock),
+        patch("datetime.datetime", _FakeDateTime),
+        caplog.at_level("INFO"),
+    ):
+        await _run("companion-grade-sample")
+
+    grade_mock.assert_awaited_once_with(date(2026, 12, 6))
+    assert "2026-12-06" in caplog.text
+    assert "graded" in caplog.text
