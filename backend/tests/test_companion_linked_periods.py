@@ -302,3 +302,65 @@ def test_spoken_tamil_turns_written_endings_into_spoken_ones():
     text = "குரு 7ம் இடத்தில் இருக்கிறார், இது நல்ல காலத்தைக் குறிக்கிறது. வாய்ப்பு உள்ளது."
     assert astrology.spoken_tamil(text) == "குரு 7ம் இடத்தில் இருக்கார், இது நல்ல காலத்தைக் குறிக்குது. வாய்ப்பு இருக்கு."
 
+
+
+# --- near-end rule (Prem, 7 Dec): a good period ending within 30 days also says what comes next -----------------
+
+NEAR = date(2026, 12, 4)   # the eval's pinned today: புதன் புத்தி ends 6 Dec, two days later
+
+
+def test_a_running_period_ending_within_30_days_is_marked():
+    assert astrology.linked_periods(_chart(), RULES[0], NEAR).ends_soon
+    assert not astrology.linked_periods(_chart(), RULES[0], date(2026, 6, 1)).ends_soon
+    assert not astrology.linked_periods(_chart(), RULES[0]).ends_soon   # no today: as before
+
+
+def test_near_end_with_no_later_good_period_says_so():
+    line = astrology.code_window_line(astrology.linked_periods(_chart(), RULES[0], NEAR), "TIME WINDOW")
+    assert line == ("செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2026 வரை: வாய்ப்பு அதிகம்; "
+                    "இந்த தசையில அடுத்த சாதகமான புத்தி இல்ல")
+
+
+def test_near_end_names_the_next_good_period():
+    rule = {"id": "t", "name": "test", "lords": [2, 1]}   # புதன் (2nd) and சுக்கிரன் (1st) for ரிஷப lagna
+    linked = astrology.linked_periods(_chart(), rule, NEAR)
+    nxt = "next: செவ்வாய் தசை - சுக்கிரன் புத்தி, மே 2027 - ஜூலை 2028"
+    assert astrology.code_window_line(linked, "TIME WINDOW") == (
+        f"செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2026 வரை: வாய்ப்பு அதிகம்; {nxt}")
+    assert astrology.code_window_line(linked, "VERDICT") == (
+        f"நல்ல வாய்ப்பு இருக்கு: செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2026 வரை; {nxt}")
+
+
+def test_far_from_the_end_the_line_is_unchanged():
+    line = astrology.code_window_line(astrology.linked_periods(_chart(), RULES[0], date(2026, 6, 1)), "TIME WINDOW")
+    assert line == "செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2026 வரை: வாய்ப்பு அதிகம்"
+
+
+def test_a_partial_period_list_adds_nothing_it_cannot_know():
+    c = _chart()
+    c.bhuktis = c.bhuktis[:2]   # the app listed only புதன் and கேது: the rest of the dasa is unknown
+    line = astrology.code_window_line(astrology.linked_periods(c, RULES[0], NEAR), "TIME WINDOW")
+    assert line == "செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2026 வரை: வாய்ப்பு அதிகம்"
+
+
+def test_the_prompt_tells_the_model_the_period_is_ending():
+    block = astrology.linked_block(astrology.linked_periods(_chart(), RULES[0], NEAR))
+    assert "ends in 2 days" in block
+
+
+def test_the_engine_passes_the_replys_today_to_the_linked_periods(env):
+    import json
+    from app.companion import engine
+    comp = {"chart_guard": True, "period_rules": [RULES[0]]}
+    app = json.dumps({
+        "overview": {"lagnam": "Rishabam (Taurus)", "rasi": "Kadagam (Cancer)"},
+        "dasa": {"now": {"dasa": "Mars", "from": "2022-06-10", "to": "2029-06-10", "bhukti": "Mercury",
+                         "bhukti_from": "2025-12-09", "bhukti_to": "2026-12-06"},
+                 "bhuktis_of_this_dasa": [["Mercury", "2025-12-09", "2026-12-06"], ["Ketu", "2026-12-06", "2027-05-03"]]},
+    })
+    token = engine._TODAY.set(NEAR)
+    try:
+        assert engine._linked_for(comp, "business-la eppo laabam varum?", app).days_left == 2
+    finally:
+        engine._TODAY.reset(token)
+    assert engine._linked_for(comp, "business-la eppo laabam varum?", app).days_left is None

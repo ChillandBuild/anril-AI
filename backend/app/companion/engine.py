@@ -74,6 +74,9 @@ _DROP_NAMES: ContextVar[tuple[str, ...]] = ContextVar("companion_drop_names", de
 _VERDICT: ContextVar["verdicts.Slot | None"] = ContextVar("companion_verdict", default=None)
 # This reply's temperature: set by _steady once the prompt is built; LLM_TEMPERATURE on every other path.
 _TEMPERATURE: ContextVar[float] = ContextVar("companion_temperature", default=LLM_TEMPERATURE)
+# This reply's today (the person's, or an eval's pinned day): the linked periods use it to see a good period
+# ending within 30 days (Prem, 7 Dec). None = unknown, the window line then names no "next".
+_TODAY: ContextVar["date | None"] = ContextVar("companion_today", default=None)
 MAX_ROUNDS = 3
 
 FALLBACK_LINES = {
@@ -305,6 +308,7 @@ async def reply(
     companion = with_reply_language(companion, reply_language)
     sem = await _take_slot(companion_id)
     names_token, verdict_token, heat_token = _DROP_NAMES.set(()), _VERDICT.set(None), _TEMPERATURE.set(LLM_TEMPERATURE)
+    today_token = _TODAY.set(None)
     try:
         if not use_memory:
             return await _reply_without_memory(companion, tenant_id, message, model, app_data,
@@ -315,6 +319,7 @@ async def reply(
         _DROP_NAMES.reset(names_token)
         _VERDICT.reset(verdict_token)
         _TEMPERATURE.reset(heat_token)
+        _TODAY.reset(today_token)
         sem.release()
 
 
@@ -414,6 +419,7 @@ async def _reply_without_memory(companion: dict, tenant_id: str, message: str,
     today: a fixed date for an eval whose saved chart belongs to that day (its "Current Bhukti" ends on a
     real date); None = the character's own today, as live."""
     started = time.monotonic()
+    _TODAY.set(today or _person_today(companion, {}))
     kb = await _knowledge(tenant_id, companion, message, [])
     mood = companion.get("default_mood") or "calm"
     prompt = build_messages(companion, mood, kb, "", [], message, today, app_data=app_data, who=who,
@@ -488,6 +494,7 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
                               after=person.get("chat_read_after")),
         _with_asked(reply_format, tenant_id, companion_id, person))
     _prefetch_asked(tenant_id, reply_format, message)
+    _TODAY.set(_person_today(companion, person))
     if name_once.answered_today(history, memory_card.zone_for(companion, person.get("timezone")),
                                 _person_today(companion, person)):   # the name opened today's first reply
         _DROP_NAMES.set(tuple(n for n in (person.get("profile_name"), person.get("display_name")) if n))
@@ -1017,7 +1024,7 @@ def _linked_for(companion: dict, message: str | None, app_data: str | None) -> "
     if rule is None:
         return None
     chart = chart_check.parse_app_data(strip_app_data(app_data))
-    return None if chart.empty() else astrology.linked_periods(chart, rule)
+    return None if chart.empty() else astrology.linked_periods(chart, rule, _TODAY.get())
 
 
 def _rulebook_text(companion: dict, message: str | None, app_data: str | None) -> str:

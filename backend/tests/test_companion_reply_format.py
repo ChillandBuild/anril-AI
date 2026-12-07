@@ -333,3 +333,12 @@ def test_a_line_opening_with_tags_still_loses_its_chart_talk():
     from app.companion.packs import astrology
     text = "[mood: calm] [used: talk] வணக்கம். உங்க ஜாதகத்துல சனி 6ல் இருக்கார்."
     assert "சனி" not in reply_format.drop_sentences(text, astrology.is_chart_talk)
+
+
+def test_a_reply_that_is_all_chart_talk_leaves_nothing_not_a_lone_separator():
+    # eval 7 Dec ("thanks", 2 of 22 runs): both bubbles thanked them for "ஜாதகம்", the filter kept only "---" and
+    # the chips line, no bubble came out, and the person got the "technical problem" line
+    from app.companion.packs import astrology
+    text = ("வணக்கம் விவேக், ஜாதகத்தை வச்சு உதவ முடிஞ்சதுல மகிழ்ச்சி.\n---\nஉங்க ஜாதகம் பத்தி வேற ஏதாவது கேளுங்க.\n"
+            "[chips: வேலை எப்படி? | கல்யாணம் எப்போ?]")
+    assert reply_format.drop_sentences(text, astrology.is_chart_talk) == ""

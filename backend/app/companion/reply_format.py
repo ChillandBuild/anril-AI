@@ -375,7 +375,7 @@ def drop_sentences(text: str, drop) -> str:
             continue
         if prose:   # a run of reply lines: sentence by sentence
             kept = _drop_in("\n".join(prose), drop)
-            kept_any = kept_any or bool(kept)
+            kept_any = kept_any or bool(_SEPARATOR.sub("", kept).strip())   # a lone "---" is no reply (eval 7 Dec)
             pieces += [kept] if kept else []
             prose = []
         if line is not None:   # a tag line ("[chips: a? | b?]") stays whole: cut at "?" it lost its "]" (eval 7 Dec)

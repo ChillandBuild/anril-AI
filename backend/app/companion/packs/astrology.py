@@ -122,6 +122,7 @@ def is_chart_talk(sentence: str) -> bool:
 #              "karakas": ["குரு"], "in_houses": [5], "malefic_only": false, "caution_lords": [6], "caution_note": ""}
 
 from dataclasses import dataclass   # noqa: E402
+from datetime import date   # noqa: E402
 
 from app.companion.chart_check import SIGN_LORD, Chart, Period, planet_name   # noqa: E402
 
@@ -131,6 +132,8 @@ _TAMIL_MONTHS = ("ஜனவரி", "பிப்ரவரி", "மார்ச
 _BHUKTI_NAME = re.compile(r"([^\s\-–—:;,]+)\s*புத்தி")
 _NO_SIGN = "இப்போ தெளிவான அறிகுறி இல்ல"
 MAX_UPCOMING = 2
+NEAR_END_DAYS = 30   # a good period ending this soon also says what comes next (Prem, 7 Dec)
+_NONE_LATER = "இந்த தசையில அடுத்த சாதகமான புத்தி இல்ல"
 
 
 @dataclass(frozen=True)
@@ -146,6 +149,12 @@ class Linked:
     has_later: bool = True            # False: APP DATA lists only the running புத்தி, so later ones can't be judged
     no_verdict: bool = False          # a topic that gets no yes / no (gold, shares, investment): no window line
     now: Period | None = None         # the chart's running புத்தி, linked or not (for "until" dates)
+    days_left: int | None = None      # days until the running linked புத்தி ends (None: no today given, or not linked)
+    whole_dasa: bool = False          # the listed புத்திகள் run to the dasa's end, so "none later" is a fact
+
+    @property
+    def ends_soon(self) -> bool:
+        return self.days_left is not None and self.days_left <= NEAR_END_DAYS
 
 
 def match_period_rule(message: str | None, rules: list[dict] | None) -> dict | None:
@@ -183,7 +192,7 @@ def _rule_planets(c: Chart, houses, karakas=(), in_houses=(), malefic_only: bool
     return tuple(out)
 
 
-def linked_periods(c: Chart, rule: dict) -> Linked | None:
+def linked_periods(c: Chart, rule: dict, today: date | None = None) -> Linked | None:
     """The periods this rule links for this chart; None when the chart has no lagna or no புத்தி list.
     The running புத்தி is the chart's first listed one (the app's "now"), so no clock is needed.
     Example (ரிஷப lagna, rule 2.1): planets புதன், சனி, குரு; running புதன் புத்தி linked; no later linked புத்தி."""
@@ -193,16 +202,21 @@ def linked_periods(c: Chart, rule: dict) -> Linked | None:
                             bool(rule.get("malefic_only")))
     caution_planets = _rule_planets(c, rule.get("caution_lords"))
     running, later = c.bhuktis[0], c.bhuktis[1:]
+    linked_now = running.planet in planets
+    days_left = (running.end - today).days if (today and linked_now and running.end) else None
+    whole_dasa = bool(later and c.dasa and c.dasa.end and later[-1].end and later[-1].end >= c.dasa.end)
     return Linked(
         rule_id=str(rule.get("id") or ""), name=str(rule.get("name") or ""), planets=planets,
         running_dasa=c.dasa.planet if c.dasa else None,
-        running=running if running.planet in planets else None,
+        running=running if linked_now else None,
         upcoming=tuple(p for p in later if p.planet in planets)[:MAX_UPCOMING],
         caution=tuple(p for p in c.bhuktis if p.planet in caution_planets)[:MAX_UPCOMING],
         caution_note=str(rule.get("caution_note") or ""),
         has_later=bool(later),
         no_verdict=bool(rule.get("no_verdict")),
         now=running,
+        days_left=days_left,
+        whole_dasa=whole_dasa,
     )
 
 
@@ -223,7 +237,8 @@ def linked_block(linked: Linked | None) -> str:
              f"periods are those of {', '.join(linked.planets)}. Use these periods for the window line; don't "
              f"work the periods out yourself.]"]
     if linked.running:
-        lines.append(f"- running: {_named(linked, linked.running)}, until {_month(linked.running.end)} — linked")
+        soon = f", ends in {linked.days_left} days" if linked.ends_soon else ""
+        lines.append(f"- running: {_named(linked, linked.running)}, until {_month(linked.running.end)} — linked{soon}")
     else:
         lines.append("- the running புத்தி is not linked")
     if linked.upcoming:
@@ -276,14 +291,24 @@ def _span(linked: Linked, p: Period) -> str:
     return f"{_named(linked, p)}, {_month(p.start)} - {_month(p.end)}"
 
 
+def _after(linked: Linked) -> str:
+    """What comes after a good period that ends within NEAR_END_DAYS: '; next: <span>', or '; <none in this dasa>'
+    when the listed புத்திகள் reach the dasa's end; '' when it isn't ending soon or the list stops short."""
+    if not linked.ends_soon:
+        return ""
+    if linked.upcoming:
+        return f"; next: {_span(linked, linked.upcoming[0])}"
+    return f"; {_NONE_LATER}" if linked.whole_dasa else ""
+
+
 def code_window_line(linked: Linked, kind: str) -> str:
     """The [window: ...] line from the linked periods alone, used when the model's line still fails after the redo,
     so a timing answer never goes out without one (eval 7 Dec: 'ippo loan edukkalama?' opened with a greeting).
     VERDICT: running linked -> good chance; a caution period -> wait and be careful; a later linked one -> no clear
     sign + next; else no clear sign. TIME WINDOW: running linked -> its dates; else no clear sign (+ next)."""
     if linked.running is not None:
-        return (f"நல்ல வாய்ப்பு இருக்கு: {_span(linked, linked.running)}" if kind == "VERDICT"
-                else f"{_span(linked, linked.running)}: வாய்ப்பு அதிகம்")
+        return (f"நல்ல வாய்ப்பு இருக்கு: {_span(linked, linked.running)}{_after(linked)}" if kind == "VERDICT"
+                else f"{_span(linked, linked.running)}: வாய்ப்பு அதிகம்{_after(linked)}")
     if kind == "VERDICT" and linked.caution:
         return f"கொஞ்சம் பொறுத்து, கவனமா இருங்க: {_span(linked, linked.caution[0])}"
     if linked.upcoming:
@@ -295,7 +320,8 @@ def neutral_window_line(linked: Linked) -> str:
     """A no-verdict topic (gold, shares, investment) still opens with its period, never a yes or no:
     'செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2026 வரை: சேமிப்புக்கான பொதுவான காலம்; முடிவும் தொகையும் உங்களுடையது'."""
     if linked.running is not None:
-        return f"{_span(linked, linked.running)}: சேமிப்புக்கான பொதுவான காலம்; முடிவும் தொகையும் உங்களுடையது"
+        nxt = _after(linked) if linked.upcoming else ""   # never "no good period": this topic gets no verdict
+        return f"{_span(linked, linked.running)}: சேமிப்புக்கான பொதுவான காலம்; முடிவும் தொகையும் உங்களுடையது{nxt}"
     if linked.upcoming:
         return f"{_NO_SIGN}; next: {_span(linked, linked.upcoming[0])}"
     return _NO_SIGN
