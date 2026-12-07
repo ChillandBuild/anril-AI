@@ -96,12 +96,24 @@ def test_latest_message_script_note_for_latin_script():
     assert note == "Latin/English script. Do not reply in Tamil script."
 
 
-def test_latest_message_script_note_does_not_force_english_over_tanglish():
-    """The note must only gate script (Tamil vs Latin), never pick English over
-    Tanglish within Latin script -- that call stays with the model reading raw text."""
+def test_latest_message_script_note_names_confident_tanglish():
+    """Mirror mode used to call every Latin message "Latin/English", and a kelirsm test
+    (2026-12-07) found Tanglish customers answered in plain English 8/10. A message with a
+    clear Tanglish word now gets a Tanglish note."""
     note = _latest_message_script_note("eppo delivery aagum?")
-    assert "Reply in English" not in note
-    assert note == "Latin/English script. Do not reply in Tamil script."
+    assert note == "Tanglish (Tamil words in English letters). Reply in Tanglish."
+
+
+def test_latest_message_script_note_stays_neutral_on_weak_tanglish_signals():
+    """The word list is a guess; one short word ("da", "pa", "nu") is not enough to call a
+    message Tanglish, so the note stays script-only and the model reads the raw text."""
+    for text in ("Is it free da?", "ok pa thanks", "send the link nu"):
+        assert _latest_message_script_note(text) == "Latin/English script. Do not reply in Tamil script.", text
+
+
+def test_latest_message_script_note_two_short_markers_are_enough():
+    assert _latest_message_script_note("ok da pa, send the link") == (
+        "Tanglish (Tamil words in English letters). Reply in Tanglish.")
 
 
 def test_generate_reply_injects_latest_message_script_note():
@@ -305,3 +317,20 @@ def test_tanglish_escalate_tamil_is_in_language_modes():
 def test_resolve_reply_language_mode_recognizes_tanglish_escalate_tamil(monkeypatch):
     monkeypatch.setattr(ai_reply, "get_setting", lambda *a, **k: "tanglish_escalate_tamil")
     assert _resolve_reply_language_mode("tenant-1") == "tanglish_escalate_tamil"
+
+
+def test_confident_tanglish_knows_common_spellings_the_marker_list_lacks():
+    """Real kelirsm Tanglish (2026-12-07) used spellings _TANGLISH_MARKERS lacks."""
+    from app.services.ai_reply import _is_confident_tanglish
+    for text in ("join pananum na", "expert ku ena documents", "apo itha solriga", "host ille", "team varala"):
+        assert _is_confident_tanglish(text), text
+    for text in ("ok thanks, send the link", "what is the cost", "it is only for work", "naan and curry"):
+        assert not _is_confident_tanglish(text), text
+
+
+def test_detect_lang_word_list_is_unchanged():
+    """_detect_lang feeds the fallback reply, choice labels and the companion: the wider list must
+    not leak into it."""
+    from app.services.ai_reply import _detect_lang
+    assert _detect_lang("join pananum") == "en"
+    assert _detect_lang("eppo varuvinga") == "tanglish"

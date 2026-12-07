@@ -46,7 +46,7 @@ def add_card(db, when, do):
     return db.add("ai_teach_items", tenant_id=T, kind="answer", prompt=when, reply=do, business_line_id=None)
 
 
-def build(db, mode="english", **kwargs):
+def build(db, mode="english", message="price?", **kwargs):
     """The whole reply prompt with only the unrelated outside reads stubbed."""
     with ExitStack() as stack:
         for target, value in (
@@ -66,7 +66,7 @@ def build(db, mode="english", **kwargs):
             stack.enter_context(patch(target, return_value=value))
         stack.enter_context(patch.object(intake, "get_intake_config", return_value={"enabled": False}))
         prompt, _mode, _active = ai_reply.build_reply_system_prompt(
-            db, LEAD, T, {"phone": "+910000000000"}, "price?", **kwargs)
+            db, LEAD, T, {"phone": "+910000000000"}, message, **kwargs)
     return prompt
 
 
@@ -112,6 +112,21 @@ def test_no_reminder_outside_tanglish_mode(db, mode):
     assert "REPLY LANGUAGE:" not in prompt
     from app.services.choices import PROMPT_BLOCK
     assert prompt.endswith(PROMPT_BLOCK)
+
+
+def test_mirror_mode_tanglish_message_ends_with_a_tanglish_reminder(db):
+    """kelirsm, 2026-12-07: mirror-mode Tanglish customers got English 8/10, pulled by English
+    earlier turns. A confident Tanglish message gets the reply language as the very last line."""
+    prompt = build(db, mode="mirror", message="price evlo? sollunga",
+                   situations_text="\n\nSITUATIONS (follow the one that fits):\n- WHEN: a → DO: b")
+    assert prompt.endswith(ai_reply._MIRROR_TANGLISH_REMINDER)
+    assert prompt.count("REPLY LANGUAGE:") == 1
+
+
+@pytest.mark.parametrize("message", ["price?", "Is it free da?", "விலை என்ன?"])
+def test_mirror_mode_without_confident_tanglish_has_no_reminder(db, message):
+    prompt = build(db, mode="mirror", message=message)
+    assert "REPLY LANGUAGE:" not in prompt
 
 
 def test_kb_header_text(db):

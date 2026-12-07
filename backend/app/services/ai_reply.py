@@ -539,6 +539,32 @@ def _detect_lang(text: str) -> str:
 _SCRIPT_NAMES = {"ta": "Tamil", "te": "Telugu", "kn": "Kannada", "ml": "Malayalam", "hi": "Hindi"}
 
 
+# Only for _is_confident_tanglish (the mirror-mode note and reminder). _TANGLISH_MARKERS keeps one
+# spelling per word and feeds _detect_lang, which the fallback reply, choice labels and the companion
+# also read, so it is left alone. Real kelirsm Tanglish (2026-12-07) used spellings it lacks:
+# "pananum", "ena", "apo", "ille", "avanga", "solriga", "varala"... ("naan" is left out: English bread).
+_TANGLISH_WORDS = _TANGLISH_MARKERS | frozenset({
+    "avanga", "ivanga", "avangala", "ivangala", "pesanum", "pesunga", "pesalama", "pananum", "pannu",
+    "pannuven", "pannalama", "pannala", "ena", "yena", "apo", "appo", "ippo", "ipo", "epo", "solriga",
+    "solringa", "sollringa", "soldringa", "sollu", "solla", "sonnanga", "ille", "illaye", "illaya",
+    "varala", "varuthu", "varudhu", "varum", "vandhu", "vanthu", "theriyuma", "theriyala", "theriyum",
+    "puriyala", "purila", "evlo", "evvalavu", "yevlo", "enga", "inga", "anga", "kitta", "kittaa",
+    "kitte", "ketta", "ketaa", "kekka", "mudiyuma", "mudiyala", "aagum", "aaguma", "irukkanga",
+    "irukeenga", "iruthu", "iruku", "irukum", "itha", "atha", "athaa", "idhu", "adhu", "neenga",
+    "ungalukku", "enaku", "enakku", "kudunga", "kodunga", "venuma", "venam", "vendam", "ku", "la",
+})
+
+
+def _is_confident_tanglish(text: str) -> bool:
+    """A Latin-script message with a clear Tanglish signal: two different Tanglish words, or one
+    of 4+ letters ("eppo", "pananum"). One short word ("da", "pa", "nu", "la") is not enough --
+    the list is a guess and short words turn up in English chats too."""
+    if _dominant_script(text) != "en":
+        return False
+    hits = set(re.findall(r"[a-zA-Z']+", text.lower())) & _TANGLISH_WORDS
+    return len(hits) >= 2 or any(len(word) >= 4 for word in hits)
+
+
 def _latest_message_script_note(text: str) -> str:
     """Per-turn instruction stating the customer's latest message script. Live-tested
     2026-07-13: does NOT fix silent script switches (0/6 across two prompt placements,
@@ -549,6 +575,10 @@ def _latest_message_script_note(text: str) -> str:
     name = _SCRIPT_NAMES.get(_dominant_script(text))
     if name:
         return f"{name} script. Reply in {name} script."
+    # kelirsm, 2026-12-07: calling a Tanglish message "Latin/English" let mirror mode answer
+    # Tanglish customers in plain English 8/10. A confident Tanglish message is named as such.
+    if _is_confident_tanglish(text):
+        return "Tanglish (Tamil words in English letters). Reply in Tanglish."
     return "Latin/English script. Do not reply in Tamil script."
 
 
@@ -725,6 +755,14 @@ _TANGLISH_STYLE_GUIDE = (
 _TANGLISH_REPLY_REMINDER = (
     "\n\nREPLY LANGUAGE: Write this reply in Tanglish (Tamil words in English letters), as the LANGUAGE "
     "STYLE above says, even when earlier messages in this chat, yours included, are in Tamil script."
+)
+
+# Mirror mode, a confident Tanglish message only: the very last line of the reply prompt. Earlier
+# English turns pulled replies to Tanglish customers into English (kelirsm, 2026-12-07); the end of
+# the prompt is the instruction the model weighs most (same finding as _TANGLISH_REPLY_REMINDER).
+_MIRROR_TANGLISH_REMINDER = (
+    "\n\nREPLY LANGUAGE: The customer's latest message is in Tanglish (Tamil words in English "
+    "letters). Write this reply in Tanglish too, even when earlier messages in this chat are in English."
 )
 
 
@@ -2124,6 +2162,8 @@ def build_reply_system_prompt(
     # Tanglish mode only, the very last line: the reply language (see _TANGLISH_REPLY_REMINDER).
     if reply_language_mode == "tanglish":
         system_prompt += _TANGLISH_REPLY_REMINDER
+    elif reply_language_mode == "mirror" and _is_confident_tanglish(message):
+        system_prompt += _MIRROR_TANGLISH_REMINDER
 
     return system_prompt, reply_language_mode, intake_active
 
