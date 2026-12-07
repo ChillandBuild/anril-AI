@@ -110,3 +110,19 @@ def test_rules_update_schedules_tagging(env, monkeypatch):
 
     env.client.patch(f"{BASE}/{jid}", json={"rules": ["Be warm.", "Check marriage timing."]})
     assert scheduled == [("t1", jid, ["Be warm.", "Check marriage timing."])]
+
+
+def test_update_accepts_topic_rules_and_rejects_rule_tags(env):
+    created = env.client.post(BASE, json={"name": "Jothidar AI"})
+    assert created.status_code == 201
+    assert created.json()["topic_rules"] is False
+    assert created.json()["kb_judge_off"] is False
+    jid = created.json()["id"]
+
+    patched = env.client.patch(f"{BASE}/{jid}", json={"topic_rules": True, "kb_judge_off": True})
+    assert patched.status_code == 200
+    assert patched.json()["topic_rules"] is True
+    assert patched.json()["kb_judge_off"] is True
+
+    assert env.client.patch(f"{BASE}/{jid}", json={"rule_tags": []}).status_code == 422
+    assert env.client.post(BASE, json={"name": "X", "rule_tags": []}).status_code == 422
