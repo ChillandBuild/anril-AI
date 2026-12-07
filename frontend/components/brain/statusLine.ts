@@ -19,3 +19,11 @@ export function statusLineText(step: BrainNextStep, waiting: BrainWaiting): stri
   ].filter(Boolean);
   return parts.length ? `${head} · ${parts.join(", ")}` : head;
 }
+
+/**
+ * The "things need you" step repeats what the Needs you tab badge already says, so the row is left out
+ * then and the page opens straight on its content. Every other step still gets its row.
+ */
+export function showStatusLine(step: BrainNextStep, waiting: BrainWaiting): boolean {
+  return !(step.section === "approvals" && waiting.count > 0);
+}

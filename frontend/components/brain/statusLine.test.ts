@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { statusLineText } from "./statusLine";
+import { showStatusLine, statusLineText } from "./statusLine";
 import type { BrainNextStep } from "./nextStep";
 import type { BrainWaiting } from "./types";
 
@@ -48,5 +48,20 @@ describe("statusLineText", () => {
   it("no attention gives the step's own title", () => {
     const step: BrainNextStep = { title: "Check an answer before customers do", detail: "d", label: "Test a customer question", section: "test", needsAttention: false };
     expect(statusLineText(step, waiting({}))).toBe("Check an answer before customers do");
+  });
+});
+
+describe("showStatusLine", () => {
+  it("is hidden when it would only repeat the Needs you tab badge", () => {
+    expect(showStatusLine(waitingStep, waiting({ count: 6, consistency_count: 6 }))).toBe(false);
+  });
+
+  it("shows another next step even when items are waiting", () => {
+    const step: BrainNextStep = { title: "Automatic replies are off", detail: "d", label: "Turn on auto-reply", section: "overview", needsAttention: true };
+    expect(showStatusLine(step, waiting({ count: 6 }))).toBe(true);
+  });
+
+  it("shows the waiting step when nothing is waiting, so no empty gap hides a real message", () => {
+    expect(showStatusLine(waitingStep, waiting({ count: 0 }))).toBe(true);
   });
 });

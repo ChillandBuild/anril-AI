@@ -36,6 +36,8 @@ interface TestAiraProps {
   standalone?: boolean;
   /** Classes that size the scrolling transcript. Default keeps the operator console's compact box. */
   heightClass?: string;
+  /** Fit the transcript to the screen so the message field is always in view (the Brain page). */
+  fitToScreen?: boolean;
 }
 
 class SandboxRequestError extends Error {
@@ -78,6 +80,7 @@ export function TestAira({
   onAddAnswer,
   standalone = false,
   heightClass = DEFAULT_HEIGHT_CLASS,
+  fitToScreen = false,
 }: TestAiraProps) {
   const [chat, setChat] = useState<SandboxState>(INITIAL_SANDBOX_STATE);
   const [draft, setDraft] = useState(initialQuestion);
@@ -166,6 +169,7 @@ export function TestAira({
       windowed={isWindowed(chat.turns)}
       onAddAnswer={onAddAnswer}
       heightClass={heightClass}
+      fitToScreen={fitToScreen}
     />
   );
 

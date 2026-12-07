@@ -23,7 +23,6 @@ import { WaitingOnYou } from "@/components/brain/WaitingOnYou";
 const TEST_AIRA_ENDPOINT = "/api/v1/brain/sandbox";
 const SECTION_IDS = ["overview", "approvals", "knowledge", "handovers", "test"];
 /** Test Anril fills the screen under the header, status line and tabs; it scrolls inside itself. */
-const TEST_CHAT_HEIGHT = "h-[calc(100dvh-18rem)] min-h-[22rem]";
 
 function ErrorState({ message, isRetrying, onRetry }: { message: string; isRetrying: boolean; onRetry: () => void }) {
   return (
@@ -225,7 +224,7 @@ export default function AiraBrainPage() {
                   disabledReason={NEEDS_MANAGE_REASON}
                   initialQuestion={testQuestion}
                   onAddAnswer={canManage ? addAnswer : undefined}
-                  heightClass={TEST_CHAT_HEIGHT}
+                  fitToScreen
                 />
               ),
             },

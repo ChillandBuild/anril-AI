@@ -2,7 +2,7 @@ import Link from "next/link";
 import { AlertTriangle, ArrowRight, MessageSquare } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { nextBrainStep } from "./nextStep";
-import { statusLineText } from "./statusLine";
+import { showStatusLine, statusLineText } from "./statusLine";
 import type { BrainResponse } from "./types";
 
 /**
@@ -15,6 +15,7 @@ export function BrainStatusLine({ brain, onSelect, canManageSettings = false }: 
   canManageSettings?: boolean;
 }) {
   const step = nextBrainStep(brain);
+  if (!showStatusLine(step, brain.waiting)) return null;
   const Icon = step.needsAttention ? AlertTriangle : MessageSquare;
   const directHref = canManageSettings ? step.href : undefined;
   const actionClass = "inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg px-2 font-label text-xs font-bold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary";

@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { Loader2, RotateCcw, Send } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { fitChatHeight } from "./fitChatHeight";
 import {
   MAX_MESSAGE_CHARS,
   situationsModeLabel,
@@ -32,6 +33,8 @@ export interface TestChatShellProps {
   onAddAnswer?: (question: string) => void;
   /** Classes that size the transcript (height, min-height). Scrolls inside. */
   heightClass?: string;
+  /** Size the transcript from the real space left on screen, so the message field is always in view. */
+  fitToScreen?: boolean;
 }
 
 const BUBBLE_BASE = "max-w-[85%] min-w-0 break-words whitespace-pre-wrap px-3.5 py-2 font-body text-sm";
@@ -39,6 +42,10 @@ const USER_BUBBLE = "rounded-2xl rounded-br-md bg-primary text-white";
 const REPLY_BUBBLE = "rounded-2xl rounded-bl-md bg-surface-mid text-ink";
 const BUTTON_CLASS =
   "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl px-4 font-label text-sm font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:cursor-not-allowed disabled:opacity-50";
+const FIT_MIN_PX = 224;
+const FIT_RESERVE_PX = 24;
+// Below the lg breakpoint a fixed bottom nav (about 4rem) covers the bottom of the screen.
+const MOBILE_NAV_PX = 72;
 const DEFAULT_HEIGHT = "min-h-24 max-h-[clamp(6rem,calc(65dvh-20rem),18rem)]";
 
 /** The question the last reply answered: the newest customer turn before it. */
@@ -84,6 +91,7 @@ export function TestChatShell({
   renderTurnExtras,
   onAddAnswer,
   heightClass = DEFAULT_HEIGHT,
+  fitToScreen = false,
 }: TestChatShellProps) {
   const transcriptRef = useRef<HTMLDivElement>(null);
   const reasonId = useId();
@@ -108,6 +116,36 @@ export function TestChatShell({
     observer.observe(transcript);
     return () => observer.disconnect();
   }, []);
+
+  // Fit the transcript to the screen: measure what sits above it and below it, then give it the rest.
+  // Re-measured on resize and when the content around it changes size (a long error, a wrapped note).
+  useEffect(() => {
+    const transcript = transcriptRef.current;
+    const container = transcript?.parentElement;
+    if (!fitToScreen || !transcript || !container) return;
+    const fit = () => {
+      const t = transcript.getBoundingClientRect();
+      const below = container.getBoundingClientRect().bottom - t.bottom;
+      const reserve = FIT_RESERVE_PX + (window.innerWidth < 1024 ? MOBILE_NAV_PX : 0);
+      const height = fitChatHeight({
+        viewportHeight: window.innerHeight,
+        transcriptTop: t.top + window.scrollY,
+        belowHeight: below,
+        reserve,
+        min: FIT_MIN_PX,
+      });
+      transcript.style.height = `${height}px`;
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
+    observer?.observe(container);
+    return () => {
+      window.removeEventListener("resize", fit);
+      observer?.disconnect();
+      transcript.style.height = "";
+    };
+  }, [fitToScreen]);
 
   return (
     <>
@@ -134,7 +172,7 @@ export function TestChatShell({
         ref={transcriptRef}
         className={cn(
           "mt-3 flex flex-col gap-2 overflow-y-auto overscroll-contain rounded-xl border border-border-subtle bg-white p-3",
-          heightClass,
+          fitToScreen ? "min-h-56" : heightClass,
         )}
         aria-live="polite"
       >
