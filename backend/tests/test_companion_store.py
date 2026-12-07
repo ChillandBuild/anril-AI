@@ -156,3 +156,24 @@ def test_save_message_code_note_only_when_given(db):
     assert noted["code_note"] == "x" * 300
     msgs = run(store.recent_messages("t1", c["id"], person["id"]))
     assert msgs[-1]["code_note"] == "x" * 300
+
+
+def test_withdraw_verdicts_deletes_matching_topics(db):
+    c = run(store.create_companion("t1", CompanionSettings(**JOTHIDAR)))
+    person = run(store.find_or_create_end_user("t1", "u1"))
+    run(store.save_verdict({
+        "tenant_id": "t1", "companion_id": c["id"], "end_user_id": person["id"],
+        "topic": "marriage", "kind": "when", "period": "p1", "line": "L1", "remedy": None,
+    }))
+    run(store.save_verdict({
+        "tenant_id": "t1", "companion_id": c["id"], "end_user_id": person["id"],
+        "topic": "job+marriage", "kind": "when", "period": "p1", "line": "L2", "remedy": None,
+    }))
+    run(store.save_verdict({
+        "tenant_id": "t1", "companion_id": c["id"], "end_user_id": person["id"],
+        "topic": "job", "kind": "when", "period": "p1", "line": "L3", "remedy": None,
+    }))
+    removed = run(store.withdraw_verdicts("t1", c["id"], person["id"], ["marriage"]))
+    assert removed == 2
+    remaining = run(store.person_verdicts("t1", c["id"], person["id"]))
+    assert [v["topic"] for v in remaining] == ["job"]

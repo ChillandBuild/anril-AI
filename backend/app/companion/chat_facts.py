@@ -165,6 +165,39 @@ def mark_asked(record: dict) -> dict:
 
 
 _FENCE = str.maketrans("[]", "()")
+CLARIFY_QUOTE_MAX = 60
+
+CLARIFY_LINES = {
+    "ta": ('நீங்க முன்னாடி "{old}"ன்னு சொன்னீங்க, இப்போ "{new}"ன்னு சொல்றீங்க. '
+           "இதுல எது சரி? இல்ல குடும்பத்துல வேற யாருக்காவது கேக்குறீங்களா? சொன்னீங்கன்னா சரியா பார்த்து சொல்றேன்."),
+    "ta-en": ('Neenga munnaadi "{old}"nu sonneenga, ippo "{new}"nu solreenga. '
+              "Idhula edhu sari? Illa kudumbathula vera yaarukkaavadhu kekkureengala? Sonneengana sariyaa paathu solren."),
+    "en": ('Earlier you said "{old}", and now "{new}". Which one is right? '
+           "Or are you asking for someone else in the family? Tell me and I'll read it properly."),
+}
+
+CARE_LINES = {
+    "ta": ("நீங்க கல்யாணம் ஆனவர்னு முன்னாடி சொன்னீங்க. இப்போ இரண்டாவது கல்யாணம் பத்தி கேக்குறீங்க. "
+           "ஏதாவது கஷ்டமான சூழல்ல இருக்கீங்களா? உங்களுக்கு விருப்பமிருந்தா சொல்லுங்க, நான் கேட்கிறேன்."),
+    "ta-en": ("Neenga kalyanam aanavar nu munnaadi sonneenga. Ippo second marriage pathi kekkureenga. "
+              "Edhavadhu kashtamaana soozhal la irukeengala? Virupam irundha sollunga, naan kekkuren."),
+    "en": ("You told me earlier that you're married. Now you're asking about a second marriage. "
+           "Are you going through something hard? Tell me if you'd like to, I'm listening."),
+}
+
+
+def clarify_line(language: str | None, old_quote: str, new_quote: str) -> str:
+    """Clarifying question quoting both conflicting statements (each cut to 60 chars); unknown language -> 'en'.
+    Example: clarify_line('en', 'when will I marry', 'my husband')
+    -> 'Earlier you said \"when will I marry\", and now \"my husband\"...'"""
+    template = CLARIFY_LINES.get(language or "en", CLARIFY_LINES["en"])
+    return template.format(old=(old_quote or "")[:CLARIFY_QUOTE_MAX], new=(new_quote or "")[:CLARIFY_QUOTE_MAX])
+
+
+def care_line(language: str | None) -> str:
+    """Empathetic response when a married person asks about a second marriage; unknown language -> 'en'.
+    Example: care_line('xx') -> CARE_LINES['en']."""
+    return CARE_LINES.get(language or "en", CARE_LINES["en"])
 
 
 def record_block(facts: dict, *, charts: str | None, safety: str,

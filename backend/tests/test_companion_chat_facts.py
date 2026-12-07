@@ -1,7 +1,8 @@
 """chat_facts pure logic tests: replaying the 3 Dec contradiction order."""
 from datetime import datetime, timezone
 
-from app.companion.chat_facts import Conflict, Fact, mark_asked, merge, parse_facts, record_block, resolved_from
+from app.companion.chat_facts import (Conflict, Fact, care_line, clarify_line, mark_asked, merge, parse_facts,
+                                      record_block, resolved_from)
 
 NOW = datetime(2026, 12, 3, 10, 30, tzinfo=timezone.utc)
 
@@ -120,3 +121,12 @@ def test_record_block_empty_parts_left_out():
         "CHARTS: own chart only (no partner chart)\n"
         "[END CHAT RECORD]"
     )
+
+
+def test_clarify_and_care_templates_cut_quotes_and_fall_back_to_en():
+    q1 = "a" * 80
+    q2 = "b" * 80
+    line = clarify_line("xx", q1, q2)
+    assert f'"{ "a" * 60 }"' in line and f'"{ "b" * 60 }"' in line
+    assert "Earlier you said" in line
+    assert care_line("xx").startswith("You told me earlier that you're married.")

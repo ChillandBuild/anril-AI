@@ -831,6 +831,31 @@ async def person_verdicts(tenant_id: str, companion_id: str, end_user_id: str,
     return [{"topic": r.get("topic"), "line": r.get("line")} for r in rows if r.get("topic") and r.get("line")]
 
 
+async def withdraw_verdicts(tenant_id: str, companion_id: str, end_user_id: str, topics: list[str]) -> int:
+    """Delete saved verdicts matching any topic in `topics` (exact or substring like 'job+marriage').
+    Why: when a person corrects a life fact, earlier predictions built on the losing assumption must go.
+    Example: withdraw_verdicts('t1', 'c1', 'u1', ['marriage']) -> 2."""
+    if not topics:
+        return 0
+
+    def _q():
+        db = get_supabase()
+        deleted = 0
+        for topic in topics:
+            rows = (
+                db.table("companion_verdicts").delete()
+                .eq("tenant_id", tenant_id).eq("companion_id", companion_id).eq("end_user_id", end_user_id)
+                .ilike("topic", f"%{topic}%").execute().data
+            )
+            deleted += len(rows or [])
+        return deleted
+
+    try:
+        return await asyncio.to_thread(_q)
+    except Exception:
+        return 0
+
+
 async def save_verdict(row: dict) -> None:
     """Keeps the FIRST line per person, topic, kind and period: a second save of the same key changes nothing."""
     def _q():

@@ -792,3 +792,137 @@ def test_no_facts_without_chart_guard(env, monkeypatch):
     env.state["replies"] = ["[mood: warm] [used: none] Paarkalaam."]
     reply(env.jothidar["id"], "Enaku marriage epo nadakum")
     assert called == []
+
+
+def _mock_rewrite(monkeypatch, life_facts):
+    from app.companion.kb.rewrite import Rewrite
+
+    rw = Rewrite(
+        needs_docs=True,
+        english_query="q",
+        tamil_query="q",
+        topic_query="t",
+        key_terms=[],
+        life_facts=life_facts,
+    )
+
+    async def ready():
+        return rw
+
+    monkeypatch.setattr(engine, "_shared_rewrite", lambda *a, **k: asyncio.ensure_future(ready()))
+
+
+def test_conflict_drops_window_and_marks_asked(env, monkeypatch):
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["chart_guard"] = True
+    env.db.add(
+        "companion_end_users",
+        tenant_id="t1",
+        external_user_id="48213",
+        chat_facts={"marital_status": {"value": "unmarried", "quote": "Enaku marriage epo nadakum",
+                                       "at": "2026-12-03T10:00:00+00:00", "how": "assumed"}},
+    )
+    _mock_rewrite(monkeypatch, [
+        {"fact": "marital_status", "value": "married", "quote": "En husband work epdi irkum?", "how": "assumed"},
+    ])
+    env.state["replies"] = [
+        "[mood: calm] [used: none] [window: ராகு தசை - ராகு புத்தி, 2027: வாய்ப்பு அதிகம்]\n"
+        "முன்னாடி உங்க கல்யாணம் எப்போன்னு கேட்டீங்க, இப்போ கணவர் பத்தி கேக்குறீங்க. எது சரி?"
+    ]
+    r = reply(env.jothidar["id"], "En husband work epdi irkum?")
+    assert "வாய்ப்பு அதிகம்" not in r.text and "?" in r.text
+    facts = env.db.rows("companion_end_users")[0]["chat_facts"]
+    assert facts["open_conflict"]["asked"] is True
+
+
+def test_conflict_reply_without_question_gets_template(env, monkeypatch):
+    from app.companion import chat_facts
+
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["chart_guard"] = True
+    env.db.add(
+        "companion_end_users",
+        tenant_id="t1",
+        external_user_id="48213",
+        chat_facts={"marital_status": {"value": "unmarried", "quote": "Enaku marriage epo nadakum",
+                                       "at": "2026-12-03T10:00:00+00:00", "how": "assumed"}},
+    )
+    _mock_rewrite(monkeypatch, [
+        {"fact": "marital_status", "value": "married", "quote": "En husband work epdi irkum", "how": "assumed"},
+    ])
+    env.state["replies"] = ["[mood: calm] [used: none] நல்ல காலம் வரும்."]
+    r = reply(env.jothidar["id"], "En husband work epdi irkum")
+    expected = chat_facts.clarify_line("ta-en", "Enaku marriage epo nadakum", "En husband work epdi irkum")
+    assert r.text == expected
+    saved = env.db.rows("companion_messages")[-1]
+    assert saved["content"] == expected
+    assert saved["code_note"] == "clarify: the person's facts disagree; asked before predicting"
+
+
+def test_sensitive_second_marriage_no_model_call(env, monkeypatch):
+    from app.companion import chat_facts
+
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
+    comp["chart_guard"] = True
+    comp["language"] = "ta"
+    env.db.add(
+        "companion_end_users",
+        tenant_id="t1",
+        external_user_id="48213",
+        chat_facts={"marital_status": {"value": "married", "quote": "Marriage aagi 11 years aachu",
+                                       "at": "2026-12-03T10:00:00+00:00", "how": "stated"}},
+    )
+    _mock_rewrite(monkeypatch, [
+        {"fact": "earlier_marriage_ended", "value": "yes", "quote": "Second marriage epo nadakkum?", "how": "assumed"},
+    ])
+    r = reply(env.jothidar["id"], "Second marriage epo nadakkum?")
+    assert env.state["llm"] == []
+    assert r.text == chat_facts.CARE_LINES["ta"]
+    saved = env.db.rows("companion_messages")[-1]
+    assert saved["content"] == chat_facts.CARE_LINES["ta"]
+    assert saved["code_note"] == "care: second marriage asked while married; no prediction"
+
+
+def test_resolution_withdraws_marriage_verdicts(env, monkeypatch):
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["chart_guard"] = True
+    env.db.add(
+        "companion_end_users",
+        tenant_id="t1",
+        external_user_id="48213",
+        chat_facts={
+            "marital_status": {"value": "unmarried", "quote": "Enaku marriage epo nadakum",
+                               "at": "2026-12-03T10:00:00+00:00", "how": "assumed"},
+            "open_conflict": {"fact": "marital_status", "old": "unmarried", "new": "married",
+                              "old_quote": "Enaku marriage epo nadakum",
+                              "new_quote": "En husband work epdi irkum",
+                              "at": "2026-12-03T10:05:00+00:00", "asked": True},
+        },
+    )
+    _mock_rewrite(monkeypatch, [
+        {"fact": "marital_status", "value": "married", "quote": "Marriage aagi 11 years aachu", "how": "stated"},
+    ])
+    calls = []
+
+    async def spy_withdraw(tenant_id, companion_id, end_user_id, topics):
+        calls.append(topics)
+        return 1
+
+    monkeypatch.setattr(store, "withdraw_verdicts", spy_withdraw)
+    env.state["replies"] = ["[mood: calm] [used: none] சரிங்க."]
+    reply(env.jothidar["id"], "Marriage aagi 11 years aachu")
+    assert calls == [["marriage"]]
+
+
+def test_married_marriage_when_has_no_window(env, monkeypatch):
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["chart_guard"] = True
+    env.db.add(
+        "companion_end_users",
+        tenant_id="t1",
+        external_user_id="48213",
+        chat_facts={"marital_status": {"value": "married", "quote": "Marriage aagi 11 years aachu",
+                                       "at": "2026-12-03T10:00:00+00:00", "how": "stated"}},
+    )
+    env.state["replies"] = [
+        "[mood: calm] [used: none] [window: ராகு தசை - ராகு புத்தி, 2027: வாய்ப்பு அதிகம்]\n"
+        "திருமண வாழ்க்கையில அமைதியா பேசுங்க."
+    ]
+    r = reply(env.jothidar["id"], "Kalyanam eppo?")
+    assert "வாய்ப்பு அதிகம்" not in r.text
