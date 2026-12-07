@@ -20,6 +20,7 @@ still wrong -> the handoff line (basis "handoff"), never a reply with a made-up 
 Logs carry ids, timings and error types only, never message text.
 """
 import asyncio
+import dataclasses
 import logging
 import os
 import re
@@ -496,15 +497,19 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
     facts_dirty = False
     conflict: chat_facts.Conflict | None = None
     resolved: tuple[str, str] | None = None
+    before_oc: dict = {}
     if companion.get("chart_guard") and rw is not None and person is not None:
-        found = chat_facts.parse_facts(rw.life_facts)
+        # the quotes are the person's own words: birth details are cut before they are saved or shown (birth_guard)
+        found = [dataclasses.replace(f, quote=strip_birth_text(f.quote) or "")
+                 for f in chat_facts.parse_facts(rw.life_facts)]
+        before_oc = facts_record.get("open_conflict") if isinstance(facts_record.get("open_conflict"), dict) else {}
         if found or isinstance(facts_record.get("open_conflict"), dict):
             merged_facts, conflict = chat_facts.merge(facts_record, found, now)
             resolved = chat_facts.resolved_from(facts_record, merged_facts)
+            facts_dirty = merged_facts != facts_record   # no write when the message changed nothing
             facts_record = merged_facts
-            facts_dirty = True
 
-    if resolved is not None:
+    if resolved is not None and resolved[1] == before_oc.get("old"):   # the old value lost: verdicts rested on it
         losing_fact = resolved[0]
         withdraw_topics = (["marriage"] if losing_fact == "marital_status"
                            else ["children"] if losing_fact == "children" else [])
@@ -536,7 +541,7 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
             code_note="crisis hold: distress words earlier in this chat; no prediction until the lock ends",
         )
 
-    if (companion.get("chart_guard") and astrology.is_porutham(message)
+    if (not distress and companion.get("chart_guard") and astrology.is_porutham(message)
             and not astrology.has_partner_chart(app_data) and not is_small_talk(kb)):
         if facts_dirty and playground.current() is None and person is not None:
             await store.set_chat_facts(tenant_id, person["id"], facts_record)
@@ -548,7 +553,7 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
             code_note="porutham: no partner chart in APP DATA; no poruthams given",
         )
 
-    if conflict and conflict.sensitive:
+    if conflict and conflict.sensitive and not distress:
         if facts_dirty and playground.current() is None and person is not None:
             await store.set_chat_facts(tenant_id, person["id"], facts_record)
         _VERDICT.set(None)
@@ -563,7 +568,7 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
     married_marriage_when = (
         companion.get("chart_guard")
         and (facts_record.get("marital_status") or {}).get("value") == "married"
-        and "marriage" in chip_repeats.topics(message)
+        and chip_repeats.topics(message) == {"marriage"}   # "married 5 years, job eppo?" keeps its job window
         and "when" in chip_repeats.kinds(message)
     )
     no_window = clarify is not None or bool(married_marriage_when)
@@ -580,7 +585,9 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
     bot_said = [f'{v["topic"]} → "{v["line"]}"' for v in verdict_rows]
     last_assistant = next((m for m in reversed(history) if m.get("role") == "assistant"), None)
     code = last_assistant.get("code_note") if last_assistant else None
-    record = chat_facts.record_block(facts_record, charts=charts, safety=safety, bot_said=bot_said, code=code) or None
+    record = (strip_birth_text(chat_facts.record_block(facts_record, charts=charts, safety=safety, bot_said=bot_said,
+                                                      code=code)) or None
+              if companion.get("chart_guard") else None)   # phase 2: other characters are unchanged
     if facts_record.pop("assumed_note", None):
         facts_dirty = True
     if facts_dirty and playground.current() is None and person is not None:
@@ -889,7 +896,8 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
     if chart is not None and chart.empty():
         chart = None
     kind = window_kind(companion, user_message, is_small_talk(kb)) if guard and user_message else None
-    promise_words = astrology.PROMISE_WORDS if guard else promise_check.DEFAULT_PROMISE_WORDS
+    # promise words: astrology characters only for now. A shop's "100% refund" is policy, not a promise (review 7 Dec).
+    promise_words = astrology.PROMISE_WORDS if guard else ()
     earlier = next((m.get("content") for m in reversed(prompt) if m.get("role") == "assistant"), None)
 
     def _problems(draft: str | None) -> list[str]:
@@ -912,7 +920,7 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
     redo = None
     try:
         redo = await _chat(companion, tenant_id, prompt + [
-            {"role": "assistant", "content": raw}, {"role": "user", "content": chart_check.redo_note(wrong)}], model, kb)
+            {"role": "assistant", "content": raw}, {"role": "user", "content": _redo_note(wrong)}], model, kb)
     except Exception as exc:
         logger.warning("companion %s: chart redo failed (%s)", companion["id"], type(exc).__name__)
     candidate = redo if _has_text(redo) else raw
@@ -946,6 +954,21 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
 # else a sentence, a line end, a char.
 _PIECE = re.compile(r"\[\s*\w+\s*:[^\]]*\]|[^.!?।\n\[]+[.!?।]*|\n|.", re.S)
 _WINDOW_TAG = re.compile(r"^\[\s*(?:window|remedy)\s*:", re.I)
+
+
+def _redo_note(wrong: list[str]) -> str:
+    """The one redo's note: chart facts get chart_check's note; window-shape and promise problems get their own
+    lines, so a promise-only redo never says "chart facts not in APP DATA".
+    Example: ["no promise words: say it as a chance (நிச்சயம்)"] -> "Your last draft broke these reply rules: ..."."""
+    rules = [w for w in wrong if w.startswith("[window:") or w.startswith("no promise words")]
+    facts = [w for w in wrong if w not in rules]
+    if not rules:
+        return chart_check.redo_note(facts)
+    rule_note = ("Your last draft broke these reply rules:\n" + "\n".join(f"- {w}" for w in rules[:6]) +
+                 "\nWrite the reply again, fixing only these. Keep the same friendly tone.\n"
+                 "The person never saw that draft: write as if answering for the first time. No sorry, no mention of "
+                 "a correction or a mistake.")
+    return (chart_check.redo_note(facts) + "\n\nAlso:\n" + rule_note) if facts else rule_note
 
 
 def _drop_wrong(chart, raw: str | None, earlier: str | None = None, extra_check=None) -> str | None:

@@ -2,7 +2,13 @@
 import json
 import re
 
-PORUTHAM = re.compile(r"பொருத்த(?!மான)|porutham|poruththam|jathaga\s*porutham|horoscope\s+match", re.I)
+# Marriage matching only. "இந்த வேலை எனக்கு பொருத்தமா?" (is this job suitable?) and "பொருத்தமான நேரம்" (a suitable
+# time) are everyday Tamil: the plain word counts only next to a marriage word (review 7 Dec 2026).
+PORUTHAM = re.compile(r"porutham|poruththam|horoscope\s+match|ஜாதக\s*பொருத்த|திருமண\s*பொருத்த|நட்சத்திர\s*பொருத்த|"
+                      r"பொருத்தங்கள்", re.I)
+_PORUTHAM_PLAIN = re.compile(r"பொருத்தம்(?![ா-ௌ])")
+_MARRIAGE_WORD = re.compile(r"கல்யாண|திருமண|வரன்|மாப்பிள்ளை|பொண்ணு|ஜாதக|kalyan|thirumana|marriage|ponnu|mappillai|jathag",
+                            re.I)
 
 NO_PARTNER_LINES = {
     "ta": ("பொருத்தம் பார்க்க ரெண்டு பேரோட ஜாதகமும் வேணும். உங்க துணையோட ஜாதகம் என்கிட்ட இல்லைங்க. "
@@ -17,7 +23,9 @@ NO_PARTNER_LINES = {
 def is_porutham(message: str | None) -> bool:
     """True when `message` asks for marriage compatibility matching rather than general suitability.
     Example: 'en porutham eppadi?' -> True; 'இந்த நேரம் பொருத்தமான நேரமா?' -> False."""
-    return bool(message and PORUTHAM.search(message))
+    if not message:
+        return False
+    return bool(PORUTHAM.search(message) or (_PORUTHAM_PLAIN.search(message) and _MARRIAGE_WORD.search(message)))
 
 
 def has_partner_chart(app_data: str | None) -> bool:

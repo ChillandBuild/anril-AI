@@ -90,18 +90,18 @@ def test_a_when_answer_starts_with_its_window(env):  # noqa: F811
 def test_a_wrong_chart_fact_in_the_window_gets_the_redo(env):  # noqa: F811
     _guard(env)
     env.state["replies"] = ["[mood: calm] [used: none] Patience.\n[window: Guru is in your 7th house, so 2027]",
-                            "[mood: calm] [used: none] Patience.\n[window: Guru is in Simmam, your 8th house: 2028]"]
+                            "[mood: calm] [used: none] Patience.\n[window: ராகு தசை - ராகு புத்தி, 2028: Guru is in Simmam, your 8th house]"]
     r = reply(env.jothidar["id"], "Kalyanam eppo?", app_data=APP_DATA)
     assert len(env.state["llm"]) == 2 and "குரு in house 7" in env.state["llm"][1]["messages"][-1]["content"]
-    assert r.text.startswith("Guru is in Simmam, your 8th house: 2028")
+    assert r.text.startswith("ராகு தசை - ராகு புத்தி, 2028: Guru is in Simmam, your 8th house")
 
 
 def test_the_reply_format_puts_the_window_in_the_first_bubble(env):  # noqa: F811
     _guard(env)
     env.state["replies"] = ["[mood: calm] [used: none] [tag: counted] [button: none]\nGuru is in Simmam, your 8th "
-                            "house.\n---\nPatience.\n[window: சுக்கிர புத்தி, 2028]\n[chips: none]"]
+                            "house.\n---\nPatience.\n[window: ராகு தசை - ராகு புத்தி, 2028]\n[chips: none]"]
     r = reply(env.jothidar["id"], "Kalyanam eppo?", app_data=APP_DATA, reply_format=ReplyFormat())
-    assert r.bubbles == ["சுக்கிர புத்தி, 2028\nGuru is in Simmam, your 8th house.", "Patience."]
+    assert r.bubbles == ["ராகு தசை - ராகு புத்தி, 2028\nGuru is in Simmam, your 8th house.", "Patience."]
     assert "[" not in "".join(r.bubbles) and "window" not in json.dumps(r.bubbles)
 
 

@@ -65,6 +65,7 @@ def merge(record: dict, found: list[Fact], now: datetime) -> tuple[dict, Conflic
     now_iso = now.isoformat()
     oc = out.get("open_conflict")
     remaining = found
+    pending: Conflict | None = None
 
     if isinstance(oc, dict):
         answer = next((f for f in found if f.name == oc.get("fact")), None)
@@ -85,7 +86,8 @@ def merge(record: dict, found: list[Fact], now: datetime) -> tuple[dict, Conflic
             out.pop("open_conflict", None)
             out["assumed_note"] = f"{fact_name}={oc['new']}"
         else:
-            conflict = Conflict(
+            # Still open and not asked yet: keep asking about it, but don't lose the message's other facts.
+            pending = Conflict(
                 fact=oc["fact"],
                 old=oc["old"],
                 new=oc["new"],
@@ -93,9 +95,9 @@ def merge(record: dict, found: list[Fact], now: datetime) -> tuple[dict, Conflic
                 new_quote=oc.get("new_quote", ""),
                 sensitive=False,
             )
-            return out, conflict
+            remaining = [f for f in found if f.name != oc.get("fact")]
 
-    conflict: Conflict | None = None
+    conflict: Conflict | None = pending
     for fact in remaining:
         # Rule 4: asking about a second marriage while married (without a known ended marriage) is sensitive.
         if (
@@ -104,6 +106,8 @@ def merge(record: dict, found: list[Fact], now: datetime) -> tuple[dict, Conflic
             and (out.get("marital_status") or {}).get("value") == "married"
             and (out.get("earlier_marriage_ended") or {}).get("value") != "yes"
         ):
+            # Saved, so the care reply comes once: the next message (a widow explaining, say) reaches the model.
+            out[fact.name] = {"value": fact.value, "quote": fact.quote, "at": now_iso, "how": fact.how}
             return out, Conflict(
                 fact="earlier_marriage_ended",
                 old="married",

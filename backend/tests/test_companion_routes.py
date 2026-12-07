@@ -108,8 +108,15 @@ def test_rules_update_schedules_tagging(env, monkeypatch):
     env.client.patch(f"{BASE}/{jid}", json={"status": "live"})
     assert scheduled == []
 
+    # topic_rules off (the default): saving rules makes no paid tagging call (review 7 Dec 2026)
     env.client.patch(f"{BASE}/{jid}", json={"rules": ["Be warm.", "Check marriage timing."]})
+    assert scheduled == []
+
+    # turning topic_rules on tags the current rules; a later rules change while on tags again
+    env.client.patch(f"{BASE}/{jid}", json={"topic_rules": True})
     assert scheduled == [("t1", jid, ["Be warm.", "Check marriage timing."])]
+    env.client.patch(f"{BASE}/{jid}", json={"rules": ["Be warm."]})
+    assert scheduled[-1] == ("t1", jid, ["Be warm."])
 
 
 def test_update_accepts_topic_rules_and_rejects_rule_tags(env):

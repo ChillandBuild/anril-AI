@@ -61,7 +61,7 @@ async def create_companion(payload: CompanionSettings, ctx: dict = Depends(requi
         row = await store.create_companion(tenant_id, payload)
     except store.DuplicateCompanionName:
         raise HTTPException(status_code=409, detail=await _duplicate_name_detail(tenant_id, payload.name))
-    if payload.rules:
+    if payload.rules and payload.topic_rules:   # a paid call: only for characters that use rules by topic
         rule_tagger.schedule_tagging(tenant_id, row["id"], payload.rules)
     return row
 
@@ -357,8 +357,9 @@ async def update_companion(companion_id: UUID, payload: CompanionUpdate,
         # The new engine relearns from each person's latest messages; the old engine's facts stay
         # until forget-me or a manual delete.
         await store.reset_watermarks(tenant_id, str(companion_id))
-    if "rules" in changes:
-        rule_tagger.schedule_tagging(tenant_id, str(companion_id), changes["rules"] or [])
+    # A paid call: only for characters that use rules by topic, when the rules change or the switch is turned on.
+    if row.get("topic_rules") and ("rules" in changes or changes.get("topic_rules")):
+        rule_tagger.schedule_tagging(tenant_id, str(companion_id), row.get("rules") or [])
     return row
 
 

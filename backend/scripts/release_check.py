@@ -327,6 +327,9 @@ def main(argv: list[str] | None = None) -> int:
     baseline_rows = load_eval_rows(Path(args.baseline))
 
     gate_ok, gate_summary = _run_gate_replays()
+    if not gate_ok:   # the free check failed: no point paying for the rest (review 7 Dec 2026)
+        print(f"gate_replays FAIL: {gate_summary}\nStopped before the paid steps.")
+        return 1
     sheet_res, traps_res, chat_results = asyncio.run(_run_paid(chat_files))
 
     sheet_ok, sheet_rows, sheet_cost = sheet_res

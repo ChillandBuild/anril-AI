@@ -973,3 +973,78 @@ def test_knowledge_passes_skip_judge_only_when_both_flags_on(env, monkeypatch):
     comp["topic_rules"] = True
     reply(env.jothidar["id"], "Velai eppo?")
     assert seen == [False, True]
+
+
+# --- review fixes, 7 Dec 2026 ---------------------------------------------------------------------------------
+
+def _married_person(env):
+    env.db.add("companion_end_users", tenant_id="t1", external_user_id="48213",
+               chat_facts={"marital_status": {"value": "married", "quote": "Marriage aagi 11 years aachu",
+                                              "at": "2026-12-03T10:00:00+00:00", "how": "stated"}})
+
+
+def test_married_job_when_keeps_its_window(env):
+    """Only a marriage-only when question loses its window: "married 5 years, job eppo?" keeps the job window."""
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["chart_guard"] = True
+    _married_person(env)
+    env.state["replies"] = ["[mood: calm] [used: none] [window: ராகு தசை - ராகு புத்தி, 2027: வாய்ப்பு அதிகம்]\n"
+                            "வேலை மாற்றம் வரும்."]
+    r = reply(env.jothidar["id"], "Enaku kalyanam aagi 5 varusham, job maarum epo?")
+    assert "வாய்ப்பு அதிகம்" in r.text
+
+
+def test_distress_skips_the_care_shortcut(env, monkeypatch):
+    """A distress message always reaches the model and keeps 14416, even when it is also a second-marriage question."""
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
+    comp["chart_guard"] = True
+    comp["language"] = "ta"
+    _married_person(env)
+    _mock_rewrite(monkeypatch, [
+        {"fact": "earlier_marriage_ended", "value": "yes", "quote": "Second marriage pannanum", "how": "assumed"},
+    ])
+    env.state["replies"] = ["[mood: calm] [used: talk] நான் இங்கதான் இருக்கேன்."]
+    r = reply(env.jothidar["id"], "Second marriage pannanum, saaga poren")
+    assert len(env.state["llm"]) >= 1
+    assert "14416" in r.text
+
+
+def test_distress_skips_the_porutham_shortcut(env):
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
+    comp["chart_guard"] = True
+    env.state["replies"] = ["[mood: calm] [used: talk] I'm here with you."]
+    r = reply(env.jothidar["id"], "porutham illa, I want to die")
+    assert len(env.state["llm"]) >= 1 and "14416" in r.text
+
+
+def test_record_is_for_chart_guard_characters_only(env):
+    """Phase 2 leaves other characters unchanged: no CHAT RECORD above their message, even with a code note."""
+    person = env.db.add("companion_end_users", tenant_id="t1", external_user_id="48213")
+    env.db.add("companion_messages", tenant_id="t1", companion_id=env.jothidar["id"], end_user_id=person["id"],
+               conversation_id="c-old", role="assistant", content="Our team can help.", mood="calm",
+               code_note="handoff line: no book passage answered this and own reasoning is off",
+               created_at="2026-12-01T00:00:00+00:00")
+    env.state["replies"] = ["[mood: calm] [used: talk] Sure."]
+    reply(env.jothidar["id"], "what else?")
+    last_user = env.state["llm"][-1]["messages"][-1]["content"]
+    assert "[CHAT RECORD" not in last_user
+
+
+def test_porutham_suitable_job_not_caught():
+    from app.companion.packs import astrology
+    assert not astrology.is_porutham("இந்த வேலை எனக்கு பொருத்தமா?")
+    assert not astrology.is_porutham("இந்த வேலை பொருத்தம் இருக்கா")
+    assert astrology.is_porutham("ஜாதக பொருத்தம் பாருங்க")
+    assert astrology.is_porutham("கல்யாணத்துக்கு பொருத்தம் இருக்கா")
+
+
+def test_record_shows_for_chart_guard_character(env):
+    """The pair of the test above: the same history on a chart_guard character does carry the record."""
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["chart_guard"] = True
+    person = env.db.add("companion_end_users", tenant_id="t1", external_user_id="48213")
+    env.db.add("companion_messages", tenant_id="t1", companion_id=env.jothidar["id"], end_user_id=person["id"],
+               conversation_id="c-old", role="assistant", content="Our team can help.", mood="calm",
+               code_note="handoff line: no book passage answered this and own reasoning is off",
+               created_at="2026-12-01T00:00:00+00:00")
+    env.state["replies"] = ["[mood: calm] [used: talk] Sure."]
+    reply(env.jothidar["id"], "what else?")
+    assert "[CHAT RECORD" in env.state["llm"][-1]["messages"][-1]["content"]

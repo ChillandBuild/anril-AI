@@ -40,15 +40,23 @@ def test_engine_promise_redo_then_cut(env):  # noqa: F811
     assert "குரு உங்கள் 8-ம் வீட்டில் இருக்கிறார்." in r.text
     assert r.basis != "handoff"
 
-    # Non-chart_guard characters still enforce DEFAULT_PROMISE_WORDS ("guarantee", "100%").
+    # Non-chart_guard characters are not checked: a shop's "100% refund" is policy, not a promise (review 7 Dec).
     other = env.db.add("companions", tenant_id="t1", name="ShopHelper", industry="general", status="live",
                        default_mood="calm", language="en", memory_level=1, knowledge_collection_id=None,
                        sample_lines=[], goals=[], rules=[], chart_guard=False)
-    env.state["replies"] = [
-        "[mood: calm] [used: none] Good item. I guarantee 100% delivery tomorrow.",
-        "[mood: calm] [used: none] Good item. We usually deliver tomorrow.",
-    ]
-    r2 = reply(other["id"], "Will it arrive?")
-    assert len(env.state["llm"]) == 4
-    assert "no promise words: say it as a chance (guarantee)" in env.state["llm"][3]["messages"][-1]["content"]
-    assert "We usually deliver tomorrow." in r2.text
+    env.state["replies"] = ["[mood: calm] [used: none] Good item. We give a 100% refund within 7 days."]
+    r2 = reply(other["id"], "Can I return it?")
+    assert len(env.state["llm"]) == 3   # no redo
+    assert "100% refund" in r2.text
+
+
+def test_negated_promise_word_is_not_a_promise():
+    assert promise_check.promise_sentences("உறுதியா சொல்ல முடியாது. ஆனா வாய்ப்பு இருக்கு.", PROMISE_WORDS) == []
+    assert promise_check.promise_sentences("I can't guarantee that.", ("guarantee",)) == []
+    assert promise_check.promise_sentences("நிச்சயம் நல்லதே நடக்கும்.", PROMISE_WORDS) == ["நிச்சயம் நல்லதே நடக்கும்."]
+
+
+def test_redo_note_for_promise_only_does_not_mention_chart():
+    from app.companion.engine import _redo_note
+    note = _redo_note(["no promise words: say it as a chance (நிச்சயம்)"])
+    assert "APP DATA" not in note and "reply rules" in note

@@ -40,9 +40,10 @@ def test_only_the_companion_engine_passes_a_model_to_the_llm():
     for path in APP.rglob("*.py"):
         for node in _calls(path, LLM_FUNCS):
             # engine.py: the Playground's model picker. memory_card.py: the note-writer's fixed model
-            # (NOTE_MODEL, never a value from a request).
+            # (NOTE_MODEL, never a value from a request). reply_grader.py: the nightly offline grader's fixed
+            # model (GRADER_MODEL, phase 5; it never answers a person).
             if _passes(node, "model") and path.relative_to(APP).as_posix() not in (
-                    "companion/engine.py", "companion/memory_card.py"):
+                    "companion/engine.py", "companion/memory_card.py", "companion/reply_grader.py"):
                 offenders.append(f"{path.relative_to(APP)}:{node.lineno}")
     assert offenders == [], f"model passed to the LLM outside the Playground path: {offenders}"
 

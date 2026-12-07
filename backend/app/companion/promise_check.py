@@ -41,5 +41,20 @@ def promise_sentences(text: str | None, words: list[str] | tuple[str, ...]) -> l
     return [
         sent
         for chunk in _SENTENCE.findall(text)
-        if (sent := chunk.strip()) and first_promise_word(sent, words) is not None
+        if (sent := chunk.strip()) and (word := first_promise_word(sent, words)) is not None
+        and not _negated(sent, word)
     ]
+
+
+# "உறுதியா சொல்ல முடியாது" (can't say for sure) and "can't guarantee" are the opposite of a promise (review 7 Dec 2026).
+_NEGATION_AFTER = re.compile(r"முடியாது|இல்லை|இல்ல(?![ா-ௌ])|mudiyadh?u|mudiyathu|\billa\b|can'?t|cannot", re.I)
+_NEGATION_BEFORE = re.compile(r"(?:can'?t|cannot|not|never|no\s+one\s+can)\s+$", re.I)
+
+
+def _negated(sentence: str, word: str) -> bool:
+    """True when the promise word is denied: a negation right before it, or later in the same sentence.
+    Example: 'உறுதியா சொல்ல முடியாது' -> True; 'I can't guarantee that' -> True; 'நிச்சயம் நடக்கும்' -> False."""
+    at = sentence.lower().find(word.lower())
+    if at < 0:
+        return False
+    return bool(_NEGATION_BEFORE.search(sentence[:at]) or _NEGATION_AFTER.search(sentence[at + len(word):]))

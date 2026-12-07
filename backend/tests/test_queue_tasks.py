@@ -247,6 +247,21 @@ async def _run(job_id: str) -> None:
         await result
 
 
+@pytest.fixture(autouse=True)
+def _grade_sample_on(monkeypatch):
+    """companion-grade-sample is off unless COMPANION_GRADE_SAMPLE=on; these tests run it switched on."""
+    monkeypatch.setenv("COMPANION_GRADE_SAMPLE", "on")
+
+
+@pytest.mark.asyncio
+async def test_companion_grade_sample_is_off_by_default(monkeypatch):
+    from unittest.mock import AsyncMock, patch
+    monkeypatch.delenv("COMPANION_GRADE_SAMPLE", raising=False)
+    with patch("app.companion.reply_grader.grade_day", new=AsyncMock()) as grade:
+        await _run("companion-grade-sample")
+    grade.assert_not_awaited()
+
+
 @pytest.mark.parametrize("job_id", sorted(CALLEES))
 @pytest.mark.asyncio
 async def test_each_task_calls_its_service_once(job_id):

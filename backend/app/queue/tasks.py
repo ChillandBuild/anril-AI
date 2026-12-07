@@ -472,6 +472,11 @@ async def companion_grade_sample(timestamp: int) -> None:
     from datetime import datetime, timedelta
     from app.companion import reply_grader
 
+    import os
+    # Paid grader calls: off until Prem turns it on (Render env COMPANION_GRADE_SAMPLE=on) after migration 376.
+    if os.getenv("COMPANION_GRADE_SAMPLE", "").strip().lower() != "on":
+        logger.info("companion-grade-sample: off (set COMPANION_GRADE_SAMPLE=on to grade)")
+        return
     yesterday = (datetime.now(reply_grader.IST) - timedelta(days=1)).date()
     counts = await reply_grader.grade_day(yesterday)
     logger.info("companion-grade-sample %s: %s", yesterday.isoformat(), counts)

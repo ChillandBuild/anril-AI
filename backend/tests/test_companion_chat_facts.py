@@ -130,3 +130,23 @@ def test_clarify_and_care_templates_cut_quotes_and_fall_back_to_en():
     assert f'"{ "a" * 60 }"' in line and f'"{ "b" * 60 }"' in line
     assert "Earlier you said" in line
     assert care_line("xx").startswith("You told me earlier that you're married.")
+
+
+def test_second_marriage_care_comes_once():
+    """Review 7 Dec: rule 4 used to return before saving the fact, so the care reply repeated forever."""
+    married = {"marital_status": {"value": "married", "quote": "married 11 years", "at": "x", "how": "stated"}}
+    ask = [Fact("earlier_marriage_ended", "yes", "second marriage epo", "assumed")]
+    rec, c1 = merge(married, ask, NOW)
+    assert c1 is not None and c1.sensitive
+    _, c2 = merge(rec, ask, NOW)
+    assert c2 is None
+
+
+def test_open_unasked_conflict_keeps_other_facts():
+    """Review 7 Dec: an open, not-yet-asked conflict used to drop the message's other facts."""
+    rec = {"marital_status": {"value": "unmarried", "quote": "a", "at": "x", "how": "assumed"},
+           "open_conflict": {"fact": "marital_status", "old": "unmarried", "new": "married",
+                             "old_quote": "a", "new_quote": "b", "at": "x", "asked": False}}
+    out, c = merge(rec, [Fact("children", "has_children", "en paiyan", "assumed")], NOW)
+    assert c is not None and c.fact == "marital_status"
+    assert out["children"]["value"] == "has_children"

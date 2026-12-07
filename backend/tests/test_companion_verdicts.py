@@ -74,10 +74,10 @@ def test_a_new_bhukti_allows_a_new_verdict(env):  # noqa: F811
     moved = json.loads(APP_DATA)
     now = moved["dasa"]["now"]
     now["bhukti"] = "Jupiter"
-    env.state["replies"] = [_answer(FIRST), _answer("நல்ல வாய்ப்பு இருக்கு: 2027")]
+    env.state["replies"] = [_answer(FIRST), _answer("ராகு தசை - குரு புத்தி, 2027: நல்ல வாய்ப்பு இருக்கு")]
     reply(env.jothidar["id"], "Enaku marriage epo nadakum", app_data=APP_DATA)
     later = reply(env.jothidar["id"], "Enaku marriage epo nadakum", app_data=json.dumps(moved))
-    assert later.text.startswith("நல்ல வாய்ப்பு இருக்கு: 2027")
+    assert later.text.startswith("ராகு தசை - குரு புத்தி, 2027: நல்ல வாய்ப்பு இருக்கு")
     assert "[EARLIER ANSWER]" not in env.state["llm"][-1]["messages"][0]["content"]
     assert len(env.db.rows("companion_verdicts")) == 2
 
