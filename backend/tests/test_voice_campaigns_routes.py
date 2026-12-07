@@ -72,6 +72,18 @@ class _Query:
         self.filters.append(lambda r: r.get(col) is None)
         return self
 
+    @property
+    def not_(self):
+        """supabase's .not_.is_(col, "null"): only the one negation the routes use."""
+        query = self
+
+        class _Not:
+            def is_(self, col, _null):
+                query.filters.append(lambda r: r.get(col) is not None)
+                return query
+
+        return _Not()
+
     def gte(self, col, val):
         self.filters.append(lambda r: r.get(col) is not None and r.get(col) >= val)
         return self
@@ -150,9 +162,24 @@ class FakeDB:
     def rpc(self, fn, params):
         """voice_campaign_counts (migration 357): people per (campaign, status, result) for ONE tenant."""
         assert fn in ("voice_campaign_counts", "voice_campaign_connect_counts", "voice_campaign_month_usage",
-                      "voice_campaign_costs", "voice_campaign_batch_counts")
+                      "voice_campaign_costs", "voice_campaign_batch_counts", "voice_campaign_call_again")
         if fn in self.fail_rpc:
             raise RuntimeError("rpc down")
+        if fn == "voice_campaign_call_again":  # migration 382: retire the old rows, queue their replacements
+            old = [r for r in self.tables.get(CALLS, [])
+                   if r["tenant_id"] == params["p_tenant_id"] and r["campaign_id"] == params["p_campaign_id"]
+                   and r["id"] in params["p_call_ids"] and not r.get("replaced_at")
+                   and r["status"] in ("done", "cancelled")]
+            for r in old:
+                r["replaced_at"] = "2026-12-07T10:00:00+00:00"
+                self.tables[CALLS].append({
+                    "id": str(uuid.uuid4()), "campaign_id": r["campaign_id"], "tenant_id": r["tenant_id"],
+                    "phone": r["phone"], "name": r.get("name"), "lead_id": r.get("lead_id"),
+                    "status": "queued", "batch_id": params["p_batch_id"]})
+            for batch in self.tables.get(BATCHES, []):
+                if batch["id"] == params["p_batch_id"]:
+                    batch["added_count"] = len(old)
+            return type("_Rpc", (), {"execute": lambda _self: _Result(len(old))})()
         if fn == "voice_campaign_batch_counts":  # migration 370: people + rupees per (batch, status, result)
             groups: dict[tuple, list] = {}
             for r in self.tables.get(CALLS, []):
@@ -180,7 +207,7 @@ class FakeDB:
             by_status: dict[tuple, int] = {}
             for r in self.tables.get(CALLS, []):
                 if (r["tenant_id"] == params["p_tenant_id"] and r["campaign_id"] in params["p_campaign_ids"]
-                        and r.get("connect_status")):
+                        and r.get("connect_status") and not r.get("replaced_at")):
                     key = (r["campaign_id"], r["connect_status"])
                     by_status[key] = by_status.get(key, 0) + 1
             rows = [{"campaign_id": c, "connect_status": s, "people": n} for (c, s), n in by_status.items()]
@@ -188,7 +215,8 @@ class FakeDB:
             return type("_Rpc", (), {"execute": lambda _self: _Result(rows)})()
         groups: dict[tuple, int] = {}
         for r in self.tables.get(CALLS, []):
-            if r["tenant_id"] == params["p_tenant_id"] and r["campaign_id"] in params["p_campaign_ids"]:
+            if (r["tenant_id"] == params["p_tenant_id"] and r["campaign_id"] in params["p_campaign_ids"]
+                    and not r.get("replaced_at")):
                 key = (r["campaign_id"], r["status"], r.get("result"))
                 groups[key] = groups.get(key, 0) + 1
         data = [{"campaign_id": c, "status": s, "result": res, "people": n} for (c, s, res), n in groups.items()]
@@ -395,7 +423,7 @@ def test_other_tenants_campaign_is_404_everywhere(env):
     assert env.client.post(f"/vc/{cid}/call-no-answers-again").status_code == 404
     assert env.client.get("/vc/not-a-uuid").status_code == 404
     assert env.db.tables[CAMPAIGNS][0]["status"] == "draft"
-    assert env.client.get("/vc/").json() == {"campaigns": []}
+    assert env.client.get("/vc/").json() == {"campaigns": [], "hidden_count": 0}
 
 
 def test_start_only_from_draft(env):

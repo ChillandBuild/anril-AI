@@ -1,4 +1,5 @@
 import { API_URL, getAuthHeaders } from "@/lib/api";
+import type { CallAgainGroup } from "@/lib/bulkCallsActions";
 import type { AiHandover, AiMeter, AiSettings, VoiceAiConfig } from "@/lib/voiceCampaignsAi";
 
 /* Bulk Calls (voice campaigns): typed calls to /api/v1/voice-campaigns. */
@@ -335,7 +336,13 @@ export const voiceCampaigns = {
 
   stop: (id: string) => call<{ id: string; status: VoiceStatus }>(`/${id}/stop`, { method: "POST" }),
 
-  list: () => call<{ campaigns: CampaignSummary[] }>("/"),
+  /** Throw away a draft. The server refuses once it has started. */
+  discard: (id: string) => call<{ id: string; status: VoiceStatus }>(`/${id}/discard`, { method: "POST" }),
+
+  /** hidden: the campaigns taken off the list, instead of the ones on it. */
+  list: (hidden = false) => call<{ campaigns: CampaignSummary[]; hidden_count: number }>(hidden ? "/?hidden=true" : "/"),
+
+  hide: (id: string, hidden: boolean) => call<{ id: string; hidden: boolean }>(`/${id}/hide`, { method: "POST" }, { hidden }),
 
   get: (id: string, opts: { limit?: number; offset?: number; result?: VoiceResult; batch?: string } = {}) => {
     const q = new URLSearchParams({ limit: String(opts.limit ?? 50), offset: String(opts.offset ?? 0) });
@@ -350,7 +357,12 @@ export const voiceCampaigns = {
   /** How many are waiting for someone to take them (the menu badge). */
   interestedCount: () => call<{ waiting: number }>("/interested/count"),
 
-  callNoAnswersAgain: (id: string) => call<VoiceDraft>(`/${id}/call-no-answers-again`, { method: "POST" }),
+  /** How many people sit in each "Call again" tick box. */
+  callAgainPreview: (id: string) => call<Record<CallAgainGroup, number>>(`/${id}/call-again/preview`),
+
+  /** Ring those groups again in the same campaign; scheduled_for left out = now. */
+  callAgain: (id: string, body: { groups: CallAgainGroup[]; scheduled_for?: string }) =>
+    call<{ id: string; status: VoiceStatus; added: number; batch_id: string }>(`/${id}/call-again`, { method: "POST" }, body),
 
   /** What "+ Add numbers" would do: who is new, who is already in the campaign, who is skipped. */
   addNumbersPreview: (id: string, audience: VoiceAudience & VoiceAudienceSource) =>

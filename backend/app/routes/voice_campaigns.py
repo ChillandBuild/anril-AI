@@ -20,7 +20,7 @@ import re
 import uuid
 import wave
 from datetime import datetime, timedelta, timezone
-from typing import Literal
+from typing import Literal, get_args
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field, field_validator
@@ -34,7 +34,7 @@ from app.services.call_rules import get_rules
 from app.services.voice_ai_meter import campaign_meter
 from app.services.voice_campaign_connect import count_ready_telecallers
 from app.services.voice_campaign_common import (
-    AI_CALLS, AUDIO_BUCKET, BATCHES, CALLS, CAMPAIGNS, CANCELLED, CONNECT_ANSWERED,
+    AI_CALLS, AUDIO_BUCKET, BATCHES, CALL_DONE, CALLS, CAMPAIGNS, CANCELLED, CONNECT_ANSWERED,
     CONNECT_MISSED, CONNECT_NONE_FREE, DIALING, DONE, DRAFT, HEALTH, INTERESTED, KEY_CALLBACK,
     KEY_CONNECT, NO_ANSWER, NOT_INTERESTED, ON_CALLBACK, ON_CONNECT, QUEUED, RECORDINGS, RUNNING, SCHEDULED,
     STOPPED, clean_contact_values, clean_key_actions, calling_hours_label, estimate_minutes, get_bulk_calls_config, is_blocked,
@@ -880,6 +880,12 @@ def start_campaign(campaign_id: str, background_tasks: BackgroundTasks, body: St
     return {"id": row["id"], "status": RUNNING}
 
 
+def _cancel_waiting(db, tenant_id: str, campaign_id: str) -> None:
+    """People still waiting are cancelled; calls already ringing finish on their own."""
+    (db.table(CALLS).update({"status": CANCELLED}).eq("campaign_id", campaign_id)
+     .eq("tenant_id", tenant_id).eq("status", QUEUED).execute())
+
+
 @router.post("/{campaign_id}/stop")
 def stop_campaign(campaign_id: str, ctx: dict = Depends(require_manage)):
     tenant_id = ctx["tenant_id"]
@@ -891,21 +897,59 @@ def stop_campaign(campaign_id: str, ctx: dict = Depends(require_manage)):
            .eq("id", row["id"]).eq("tenant_id", tenant_id).in_("status", [RUNNING, DRAFT, SCHEDULED]).execute().data)
     if not won:
         raise _bad("This campaign is already finished or stopped.", 409)
-    # People still waiting are cancelled; calls already ringing finish on their own.
-    (db.table(CALLS).update({"status": CANCELLED}).eq("campaign_id", row["id"])
-     .eq("tenant_id", tenant_id).eq("status", QUEUED).execute())
+    _cancel_waiting(db, tenant_id, row["id"])
+    return {"id": row["id"], "status": STOPPED}
+
+
+@router.post("/{campaign_id}/discard")
+def discard_draft(campaign_id: str, ctx: dict = Depends(require_manage)):
+    """Throw away a campaign that never started. Only a draft: a teammate may have started it meanwhile."""
+    tenant_id = ctx["tenant_id"]
+    db = get_supabase()
+    row = _get_campaign(db, tenant_id, campaign_id, "id")
+    now = _now()
+    won = (db.table(CAMPAIGNS).update({"status": STOPPED, "stop_reason": "client", "finished_at": now, "hidden_at": now})
+           .eq("id", row["id"]).eq("tenant_id", tenant_id).eq("status", DRAFT).execute().data)
+    if not won:
+        raise _bad("This campaign was already started. Refresh the page.", 409)
+    _cancel_waiting(db, tenant_id, row["id"])
     return {"id": row["id"], "status": STOPPED}
 
 
 @router.get("/")
-def list_campaigns(ctx: dict = Depends(require_view)):
+def list_campaigns(hidden: bool = False, ctx: dict = Depends(require_view)):
+    """The newest 50 campaigns on show (or, with hidden=true, the hidden ones) and how many are hidden."""
     tenant_id = ctx["tenant_id"]
     db = get_supabase()
-    rows = (db.table(CAMPAIGNS).select(_SUMMARY_COLUMNS).eq("tenant_id", tenant_id)
-            .order("created_at", desc=True).limit(50).execute().data or [])
+    query = db.table(CAMPAIGNS).select(_SUMMARY_COLUMNS).eq("tenant_id", tenant_id)
+    query = query.not_.is_("hidden_at", "null") if hidden else query.is_("hidden_at", "null")
+    rows = query.order("created_at", desc=True).limit(50).execute().data or []
+    hidden_count = (db.table(CAMPAIGNS).select("id", count="exact").eq("tenant_id", tenant_id)
+                    .not_.is_("hidden_at", "null").limit(1).execute().count or 0)
     ids = [r["id"] for r in rows]
     counts, costs = _counts(db, tenant_id, ids), _costs(db, tenant_id, ids)
-    return {"campaigns": _with_waiting(db, tenant_id, [_summary(r, counts[r["id"]], costs.get(r["id"], 0)) for r in rows])}
+    return {"campaigns": _with_waiting(db, tenant_id, [_summary(r, counts[r["id"]], costs.get(r["id"], 0)) for r in rows]),
+            "hidden_count": hidden_count}
+
+
+class HideIn(BaseModel):
+    hidden: bool
+
+
+@router.post("/{campaign_id}/hide")
+def hide_campaign(campaign_id: str, body: HideIn, ctx: dict = Depends(require_manage)):
+    """Take a finished or stopped campaign off the list, or put it back. Nothing is deleted: its calls still
+    count in this month's bill."""
+    tenant_id = ctx["tenant_id"]
+    db = get_supabase()
+    row = _get_campaign(db, tenant_id, campaign_id, "id,status")
+    query = (db.table(CAMPAIGNS).update({"hidden_at": _now() if body.hidden else None})
+             .eq("id", row["id"]).eq("tenant_id", tenant_id))
+    if body.hidden:
+        query = query.in_("status", [DONE, STOPPED])
+    if not query.execute().data:
+        raise _bad("Stop this campaign first, then hide it.", 409)
+    return {"id": row["id"], "hidden": body.hidden}
 
 
 def _telecaller_names(db, tenant_id: str, ids: set[str]) -> dict[str, str]:
@@ -975,8 +1019,8 @@ def get_campaign(campaign_id: str, limit: int = Query(50, ge=1, le=200), offset:
              .eq("campaign_id", row["id"]).eq("tenant_id", tenant_id))
     if result:
         query = query.eq("result", result)
-    if batch:
-        query = query.eq("batch_id", batch)
+    # One round picked: that round's rows as they were. Otherwise each person once, their latest call.
+    query = query.eq("batch_id", batch) if batch else query.is_("replaced_at", "null")
     page = query.order("created_at").order("id").range(offset, offset + limit - 1).execute()
     rows = page.data or []
     names = _telecaller_names(db, tenant_id, {c["connect_caller_id"] for c in rows if c.get("connect_caller_id")})
@@ -1021,7 +1065,7 @@ def call_no_answers_again(campaign_id: str, ctx: dict = Depends(require_manage))
     if _uses_ai(mode, old.get("on_interested") or ON_CALLBACK) and not config.ai_enabled:
         raise _bad(AI_OFF, 403)
     rows = _paged(lambda: db.table(CALLS).select("id,phone,name,lead_id").eq("tenant_id", tenant_id)
-                  .eq("campaign_id", old["id"]).eq("result", NO_ANSWER))
+                  .eq("campaign_id", old["id"]).eq("result", NO_ANSWER).is_("replaced_at", "null"))
     if not rows:
         raise _bad("Nobody missed this call, so there is no one to call again.")
     audience = _filter_people(db, tenant_id, rows)
@@ -1062,6 +1106,45 @@ def _new_people(db, tenant_id: str, campaign_id: str, audience: _Audience) -> tu
     return fresh, len(keys) - len(fresh)
 
 
+def _require_can_reopen(db, tenant_id: str, row: dict, config) -> None:
+    """Raise when a campaign cannot take more calls: AI switched off, or a monthly limit is reached (the
+    dispatcher would stop it within a minute and cancel the new people)."""
+    reopening = row["status"] in (DONE, STOPPED)
+    uses_ai = _uses_ai(row.get("mode") or MODE_RECORDING, row.get("on_interested") or ON_CALLBACK)
+    if uses_ai and not config.ai_enabled:
+        raise _bad(AI_OFF, 403)
+    if (reopening
+            and _usage(db, tenant_id, config.monthly_answered_cap)["answered_this_month"] >= config.monthly_answered_cap):
+        raise _bad("This month's call limit is reached, so we can't start calling again. "
+                   "Please try again next month.", 409)
+    if (reopening and (uses_ai or row.get("stop_reason") == "ai_monthly_cap")
+            and _ai_usage(db, tenant_id, config.ai_monthly_minutes_cap)["minutes"] >= config.ai_monthly_minutes_cap):
+        raise _bad("This month's AI minutes are used up, so we can't start calling again. "
+                   "Please try again next month.", 409)
+
+
+def _reopen(db, tenant_id: str, cid: str, status: str, when: str | None, batch_id: str, stopped_message: str) -> str:
+    """Set a campaign going again for a batch just queued, and return the status it ended up in.
+    done/stopped -> running now, or scheduled for `when`; running/scheduled stay as they are."""
+    reopening = status in (DONE, STOPPED)
+    target = (SCHEDULED if when else RUNNING) if reopening else status
+    if reopening:
+        change = {"status": target, "finished_at": None, "stop_reason": None, "hidden_at": None,
+                  **({"scheduled_for": when} if when else {"started_at": _now()})}
+        db.table(CAMPAIGNS).update(change).eq("id", cid).eq("tenant_id", tenant_id).eq("status", status).execute()
+    current = _get_campaign(db, tenant_id, cid, "id,status")["status"]
+    if current == DONE and target == RUNNING:
+        # The dispatcher saw nobody waiting and closed it while we were saving: open it again.
+        db.table(CAMPAIGNS).update({"status": RUNNING, "finished_at": None}).eq("id", cid).eq(
+            "tenant_id", tenant_id).eq("status", DONE).execute()
+        current = _get_campaign(db, tenant_id, cid, "id,status")["status"]
+    if current == STOPPED:   # Stop was pressed at the same moment: it stands, these people are not called
+        db.table(CALLS).update({"status": CANCELLED}).eq("tenant_id", tenant_id).eq("batch_id", batch_id).eq(
+            "status", QUEUED).execute()
+        raise _bad(stopped_message, 409)
+    return current
+
+
 def _drop_batch(db, tenant_id: str, batch_id: str) -> None:
     """Undo a half-saved add: its call rows, then the batch."""
     db.table(CALLS).delete().eq("tenant_id", tenant_id).eq("batch_id", batch_id).execute()
@@ -1093,18 +1176,7 @@ def add_numbers(campaign_id: str, body: AddNumbersIn, background_tasks: Backgrou
     config = _require_enabled(tenant_id)
     if status == DRAFT:
         raise _bad("This campaign has not started yet.", 409)
-    if _uses_ai(row.get("mode") or MODE_RECORDING, row.get("on_interested") or ON_CALLBACK) and not config.ai_enabled:
-        raise _bad(AI_OFF, 403)
-    if (status == STOPPED and row.get("stop_reason") == "monthly_cap"
-            and _usage(db, tenant_id, config.monthly_answered_cap)["answered_this_month"] >= config.monthly_answered_cap):
-        # The dispatcher would stop it again within a minute and cancel the new people.
-        raise _bad("This month's call limit is reached, so we can't start calling again. "
-                   "You can add numbers next month.", 409)
-    if (status == STOPPED and row.get("stop_reason") == "ai_monthly_cap"
-            and _ai_usage(db, tenant_id, config.ai_monthly_minutes_cap)["minutes"] >= config.ai_monthly_minutes_cap):
-        # Same as the call limit: the dispatcher would stop it again and the new people would be locked out.
-        raise _bad("This month's AI minutes are used up, so we can't start calling again. "
-                   "You can add numbers next month.", 409)
+    _require_can_reopen(db, tenant_id, row, config)
     reopening = status in (DONE, STOPPED)
     when = _check_start_time(body.scheduled_for, get_rules(db, tenant_id)) if reopening and body.scheduled_for else None
     audience = _build_audience(db, ctx, body, ADD_TOO_MANY)
@@ -1123,28 +1195,96 @@ def add_numbers(campaign_id: str, body: AddNumbersIn, background_tasks: Backgrou
         logger.exception("voice campaign %s: adding people failed, batch removed", cid)
         raise _bad(_SAVE_FAILED, 500)
 
-    total = db.table(CALLS).select("id", count="exact").eq("tenant_id", tenant_id).eq("campaign_id", cid).limit(1).execute()
+    total = (db.table(CALLS).select("id", count="exact").eq("tenant_id", tenant_id).eq("campaign_id", cid)
+             .is_("replaced_at", "null").limit(1).execute())
     db.table(CAMPAIGNS).update({"total_count": total.count or 0}).eq("id", cid).eq("tenant_id", tenant_id).execute()
-    target = (SCHEDULED if when else RUNNING) if reopening else status
-    if reopening:
-        change = {"status": target, "finished_at": None, "stop_reason": None,
-                  **({"scheduled_for": when} if when else {"started_at": _now()})}
-        db.table(CAMPAIGNS).update(change).eq("id", cid).eq("tenant_id", tenant_id).eq("status", status).execute()
-    current = _get_campaign(db, tenant_id, cid, "id,status")["status"]
-    if current == DONE and target == RUNNING:
-        # The dispatcher saw nobody waiting and closed it while we were saving: open it again.
-        db.table(CAMPAIGNS).update({"status": RUNNING, "finished_at": None}).eq("id", cid).eq(
-            "tenant_id", tenant_id).eq("status", DONE).execute()
-        current = _get_campaign(db, tenant_id, cid, "id,status")["status"]
-    if current == STOPPED:   # Stop was pressed at the same moment: it stands, the new people are not called
-        db.table(CALLS).update({"status": CANCELLED}).eq("tenant_id", tenant_id).eq("batch_id", batch_id).eq(
-            "status", QUEUED).execute()
-        raise _bad("This campaign was stopped while adding. The new numbers were not called.", 409)
+    target = _reopen(db, tenant_id, cid, status, when, batch_id,
+                     "This campaign was stopped while adding. The new numbers were not called.")
     # Anything else stands: a scheduled one the dispatcher started meanwhile calls the new people with the rest.
-    target = current
     if target == RUNNING:
         background_tasks.add_task(_kick_dispatcher)
     logger.info("voice campaign %s: %d people added (batch %s), %s", cid, len(fresh), batch_id, target)
     return {"id": cid, "status": target, "added": len(fresh), "skipped_already": already,
             "skipped_do_not_call": added.skipped_do_not_call, "skipped_invalid": added.skipped_invalid,
             "batch_id": batch_id, "scheduled_for": when or row.get("scheduled_for")}
+
+
+# ── call people again inside the same campaign (migration 382) ────────────────
+
+CallAgainGroup = Literal["no_answer", "never_called", "not_interested", "interested"]
+
+
+class CallAgainIn(BaseModel):
+    groups: list[CallAgainGroup] = Field(min_length=1)
+    scheduled_for: datetime | None = None   # None = start calling now
+
+
+def _call_again_groups(db, tenant_id: str, campaign_id: str) -> dict[str, list[str]]:
+    """group -> ids of the current call rows in it, leaving out anyone who said stop.
+    Example: {"no_answer": [40 ids], "never_called": [15 ids], "not_interested": [...], "interested": [...]}."""
+    rows = _paged(lambda: db.table(CALLS).select("id,phone,status,result").eq("tenant_id", tenant_id)
+                  .eq("campaign_id", campaign_id).is_("replaced_at", "null").in_("status", [CALL_DONE, CANCELLED]))
+    leads = _lookup_leads(db, tenant_id, [r["phone"] for r in rows])
+    groups: dict[str, list[str]] = {name: [] for name in get_args(CallAgainGroup)}
+    for r in rows:
+        if not is_blocked(leads.get(r["phone"]) or {}):
+            name = "never_called" if r["status"] == CANCELLED else r.get("result")
+            if name in groups:
+                groups[name].append(r["id"])
+    return groups
+
+
+@router.get("/{campaign_id}/call-again/preview")
+def preview_call_again(campaign_id: str, ctx: dict = Depends(require_view)):
+    """How many people sit in each tick box."""
+    db = get_supabase()
+    cid = _get_campaign(db, ctx["tenant_id"], campaign_id, "id")["id"]
+    return {name: len(ids) for name, ids in _call_again_groups(db, ctx["tenant_id"], cid).items()}
+
+
+@router.post("/{campaign_id}/call-again")
+def call_again(campaign_id: str, body: CallAgainIn, background_tasks: BackgroundTasks,
+               ctx: dict = Depends(require_manage)):
+    """Ring the ticked groups again in this campaign, as a new round. The earlier calls are kept."""
+    tenant_id = ctx["tenant_id"]
+    db = get_supabase()
+    row = _get_campaign(db, tenant_id, campaign_id, _ADD_COLUMNS)
+    cid, status = row["id"], row["status"]
+    if status not in (DONE, STOPPED):
+        raise _bad("You can call people again once the campaign has finished or been stopped.", 409)
+    config = _require_enabled(tenant_id)
+    _require_can_reopen(db, tenant_id, row, config)
+    when = _check_start_time(body.scheduled_for, get_rules(db, tenant_id)) if body.scheduled_for else None
+    groups = _call_again_groups(db, tenant_id, cid)
+    ids = [call_id for name in dict.fromkeys(body.groups) for call_id in groups[name]]
+    if not ids:
+        raise _bad("There is nobody in those groups to call again.")
+    batch_id = _new_batch(db, ctx, cid, "again", None, _Audience(people=[], skipped_do_not_call=0, skipped_invalid=0))
+    try:
+        added = db.rpc("voice_campaign_call_again", {"p_tenant_id": tenant_id, "p_campaign_id": cid,
+                                                     "p_batch_id": batch_id, "p_call_ids": ids}).execute().data
+    except Exception:
+        logger.exception("voice campaign %s: calling people again failed", cid)
+        # A lost reply can mean it was saved: only drop the round if no one is actually in it.
+        added = (db.table(CALLS).select("id", count="exact").eq("tenant_id", tenant_id)
+                 .eq("batch_id", batch_id).limit(1).execute().count or 0)
+        if not added:
+            _drop_batch(db, tenant_id, batch_id)
+            raise _bad("We could not save this. Nobody was called again. Please try again.", 500)
+    if not added:
+        _drop_batch(db, tenant_id, batch_id)
+        raise _bad("Those people were already queued again. Please refresh the page.", 409)
+    try:
+        current = _reopen(db, tenant_id, cid, status, when, batch_id,
+                          "This campaign was stopped at the same moment. Nobody was called again.")
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("voice campaign %s: could not start the new round, cancelling it", cid)
+        db.table(CALLS).update({"status": CANCELLED}).eq("tenant_id", tenant_id).eq("batch_id", batch_id).eq(
+            "status", QUEUED).execute()   # migration 382 puts each person's earlier result back
+        raise _bad("We could not start calling. Nobody was called again. Please try again.", 500)
+    if current == RUNNING:
+        background_tasks.add_task(_kick_dispatcher)
+    logger.info("voice campaign %s: %d people queued again (batch %s), %s", cid, added, batch_id, current)
+    return {"id": cid, "status": current, "added": added, "batch_id": batch_id, "scheduled_for": when}

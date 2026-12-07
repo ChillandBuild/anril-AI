@@ -7,6 +7,7 @@ import {
   type VoiceBatch,
   type VoiceRecording,
 } from "@/lib/voiceCampaigns";
+import { people } from "@/lib/bulkCallsActions";
 import { defaultAiChoices, type AiChoices } from "@/lib/voiceCampaignsAi";
 
 /** An old campaign's settings, ready to drop into the New campaign wizard. Name and people are not copied. */
@@ -107,8 +108,8 @@ export function batchLine(b: VoiceBatch): string {
   const from = b.source_kind === "group" ? `the group ${b.source_name ?? ""}`.trim()
     : b.source_kind === "csv" ? (b.source_name ?? "a CSV file")
     : b.source_kind === "paste" ? "pasted numbers"
-    : b.source_kind === "again" ? "calling the no-answers again"
     : "the first list";
-  const n = b.added_count;
-  return `Added on ${batchDay(b.created_at)} from ${from}. ${n.toLocaleString("en-IN")} ${n === 1 ? "person" : "people"}.`;
+  const howMany = `${people(b.added_count)}.`;
+  if (b.source_kind === "again") return `Called again on ${batchDay(b.created_at)}. ${howMany}`;
+  return `Added on ${batchDay(b.created_at)} from ${from}. ${howMany}`;
 }

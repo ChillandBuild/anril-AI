@@ -66,9 +66,8 @@ export function BulkCallsTab() {
   const [recordingId, setRecordingId] = useState("");
   const [name, setName] = useState("");
 
-  // Step 3: a draft campaign (made on Start, or by "Call the N again")
+  // Step 3: a draft campaign (made on Start)
   const [draft, setDraft] = useState<VoiceDraft | null>(null);
-  const [isAgain, setIsAgain] = useState(false);
   const [starting, setStarting] = useState(false);
   const startingRef = useRef(false);
   const [startError, setStartError] = useState<string | null>(null);
@@ -77,8 +76,6 @@ export function BulkCallsTab() {
   const [keyRows, setKeyRows] = useState<KeyRow[]>([]);
   const [when, setWhen] = useState<"now" | "later">("now");
   const [scheduleAt, setScheduleAt] = useState(defaultScheduleValue);
-  // A "call the no-answers again" draft copies its keys from the old campaign: true when one of them rings a telecaller.
-  const [againRings, setAgainRings] = useState(false);
   // Anril AI: how the call starts and its choices (only used when the account has the AI switched on).
   const [ai, setAi] = useState<AiChoices>(defaultAiChoices);
   const aiCtx: AiContext = {
@@ -120,9 +117,9 @@ export function BulkCallsTab() {
     setStarting(true);
     setStartError(null);
     try {
-      const problem = !isAgain ? keyRowsProblem(keyRows) : null;
+      const problem = keyRowsProblem(keyRows);
       if (problem) throw new Error(problem);
-      const aiIssue = !isAgain && config?.ai?.enabled ? aiProblem(ai, onInterested, aiCtx) : null;
+      const aiIssue = config?.ai?.enabled ? aiProblem(ai, onInterested, aiCtx) : null;
       if (aiIssue) throw new Error(aiIssue);
       // Checked BEFORE the campaign is made: a refused start time must not leave a "Not started" campaign behind.
       const timeProblem = when === "later" ? scheduleProblem(scheduleAt) : null;
@@ -175,11 +172,9 @@ export function BulkCallsTab() {
     setStep(1);
     clearSettings();
     setDraft(null);
-    setIsAgain(false);
     setStartError(null);
     setWhen("now");
     setScheduleAt(defaultScheduleValue());
-    setAgainRings(false);
     setCampaignId(null);
     setPickedBatch(null);
   }
@@ -252,16 +247,11 @@ export function BulkCallsTab() {
 
   function backFromConfirm() {
     setStartError(null);
-    // A campaign already made here (a "call again" one, or one whose start failed) is cancelled, so it does not
+    // A campaign already made here (one whose start failed) is cancelled, so it does not
     // sit in the list as "Not started" for ever. A fresh one is made on the next Start.
     if (draft) voiceCampaigns.stop(draft.id).catch(() => {});
     setDraft(null);
-    if (isAgain) {
-      setIsAgain(false);
-      setStep(4);
-    } else {
-      setStep(2);
-    }
+    setStep(2);
   }
 
   if (!config) {
@@ -362,7 +352,6 @@ export function BulkCallsTab() {
             atATime: config.at_a_time,
             disabled: starting || draft !== null,
           }) : undefined}
-          showChoice={!isAgain}
           choiceLocked={draft !== null}
           when={when}
           onWhen={setWhen}
@@ -370,9 +359,9 @@ export function BulkCallsTab() {
           onScheduleAt={setScheduleAt}
           costInr={estimateCostInr(
             draft?.total_count ?? preview?.total ?? 0,
-            isAgain ? againRings : ringsTelecaller(onInterested, keyRows),
+            ringsTelecaller(onInterested, keyRows),
           )}
-          copied={copied !== null && !isAgain}
+          copied={copied !== null}
           onBack={backFromConfirm}
           onStart={() => void startCalling()}
         />
@@ -380,20 +369,13 @@ export function BulkCallsTab() {
       {step === 4 && campaignId && (
         <BulkCallsResults
           key={`${campaignId}:${pickedBatch ?? ""}`}
+          callingHours={config.calling_hours}
           campaignId={campaignId}
           initialBatch={pickedBatch}
           onNewCampaign={reset}
           onAllCampaigns={goHome}
           onAddNumbers={(c) => addNumbers(c, 4)}
           onCopy={(c) => void startCopy(c, false)}
-          onCallAgain={(d, old) => {
-            setDraft(d);
-            setIsAgain(true);
-            setAgainRings(old.on_interested === "connect" || Object.values(old.key_actions ?? {}).includes("connect"));
-            setWhen("now");
-            setStartError(null);
-            setStep(3);
-          }}
         />
       )}
       {step === 5 && addTo && (

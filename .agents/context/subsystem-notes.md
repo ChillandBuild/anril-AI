@@ -1522,7 +1522,7 @@ Plan: `docs/superpowers/plans/2026-12-01-bulk-calls-ai-agent.md`. The AI program
 ### Bulk Calls: add numbers, copy settings, batches (2026-12-04, migration 370)
 Why: `decisions/log.md` § "Bulk Calls: add numbers to a campaign". Traps the code cannot show:
 - **A batch = one list of people entering a campaign** (`voice_campaign_batches`; `voice_campaign_calls.batch_id`). The first list, every "+ Add numbers" and a "Call the N again" draft each make one. Results shows the "Added" filter only with 2+ batches; per-batch counts come from RPC `voice_campaign_batch_counts` (service_role only).
-- **Skipping is the UNIQUE (campaign_id, phone) index plus `_new_people`.** Anyone already in the campaign, in any status (cancelled and no-answer included), is skipped and never called twice. So a person cancelled by Stop can never be re-added to that campaign: that is why adding is refused while a cap (`monthly_cap`, `ai_monthly_cap`) is still reached, or the dispatcher would stop it again, cancel the new people and lock them out.
+- **Skipping is `_new_people` plus the unique index on CURRENT rows (`replaced_at IS NULL`, migration 382).** "+ Add numbers" skips anyone already in the campaign, in any status. Ringing them again is "Call again" only (below). Adding is still refused while a cap (`monthly_cap`, `ai_monthly_cap`) is reached, or the dispatcher would stop the campaign again and cancel the new people.
 - **The 5,000 limit is per add, not per campaign** (`ADD_TOO_MANY`). A campaign can keep growing.
 - **Three races, each pinned by a test:**
   - The dispatcher marks a campaign done after the add re-read it: `_review_one` recounts queued rows after its done update and reopens it.
@@ -1531,6 +1531,13 @@ Why: `decisions/log.md` § "Bulk Calls: add numbers to a campaign". Traps the co
 - **Re-opening a stopped campaign calls only the new people.** People cancelled by Stop stay cancelled. The UI warns in amber with the stop date.
 - **Copy settings never copies the name or the people.** A deleted (or never-saved) recording is left unpicked, with an amber line. An AI campaign copied while the AI is off becomes a recording campaign (the backend would 403 mode=ai).
 - **Local QA on the live DB:** a local add or Start writes real rows, and the production dispatcher on Render will call them even though the local backend is dry-run. Check screens and previews only; to see the batch filter, fake a second batch in the browser's fetch.
+
+### Bulk Calls: call again, hide, discard (2026-12-07, migration 382)
+- **Never delete or overwrite a call row**: the monthly answered count and rupees are summed from them. "Call again" marks the old row `replaced_at` and adds a queued row with `replaces_id` (RPC `voice_campaign_call_again`, one transaction).
+- **Which rows to read:** people counts and lists = current rows (`replaced_at IS NULL`); money, caps and per-batch counts = ALL rows. A new query on `voice_campaign_calls` must pick one.
+- **Cancelled before it rang** (Stop, cap, failed reopen): DB trigger `voice_campaign_restore_uncalled` makes the earlier row current again, so "not interested" never turns into "never called". The code does not show this.
+- **Campaigns are hidden (`hidden_at`), never deleted.** Discard is draft-only, so it cannot stop a campaign a teammate just started.
+- **Undo script refuses** once anyone was called again.
 
 ## WhatsApp shop (step 1, 2026-12)
 Spec `docs/superpowers/specs/2026-12-02-whatsapp-shop-step1-design.md`, plan `docs/superpowers/plans/2026-12-03-whatsapp-shop-step1.md`. Our own shop page, not Meta's catalogue (no catalogue approval; the `meta_catalog` sync stays unwired).

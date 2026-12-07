@@ -128,6 +128,6 @@ describe("batchShort and batchLine", () => {
       .toBe("Added on 4 Dec from the group Chennai leads. 1 person.");
     expect(batchLine(b({ source_kind: "paste", added_count: 12 }))).toBe("Added on 4 Dec from pasted numbers. 12 people.");
     expect(batchLine(b({}))).toBe("Added on 4 Dec from the first list. 1,200 people.");
-    expect(batchLine(b({ source_kind: "again", added_count: 610 }))).toBe("Added on 4 Dec from calling the no-answers again. 610 people.");
+    expect(batchLine(b({ source_kind: "again", added_count: 610 }))).toBe("Called again on 4 Dec. 610 people.");
   });
 });

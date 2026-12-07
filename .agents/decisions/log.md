@@ -437,6 +437,7 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **379** | `report_card_passed` (2026-12-07, applied live as 372_report_card_passed): `ai_report_card_counts` counts a handover with no inbound-message join, so Passed to a person = Reports > Team |
 | **380** | `message_hours` (2026-12-07, applied live as 373_message_hours): seeds `app_settings.message_hours` from lead_reply_quiet_* (0 rows live); default every day 09:00-21:00 IST |
 | **381** | `keeps_stock` (2026-12-07, applied live as 374_keeps_stock): seeds `app_settings.keeps_stock='true'` for businesses with stock activity (0 rows live) |
+| **382** | `bulk_calls_call_again` (2026-12-07, applied live): `voice_campaigns.hidden_at`; `voice_campaign_calls.replaced_at`/`replaces_id`; one CURRENT row per phone; RPC `voice_campaign_call_again`; restore trigger |
 
 ---
 
@@ -2745,3 +2746,8 @@ Moved by the second-brain audit so the active backlog lists only open work. Text
 - **Prem's calls:** remedy in every real reading as the sheet says (live rules 17/25/26 changed); linked periods on; near-end rule (next good period named when the running one ends within 30 days); rules-by-topic and knowledge-judge-off stay off (failed evals); the "staff" rule stays out of live (test-set question, no real user); no client sign-off step, since AstroTamil has no astrologer to approve rules.
 - **Measured:** sheet eval (live_linked, 2 runs) at 100% on every mark bar grader noise; 3 Dec contradiction replay 10/10; full suite 12,572 passed.
 - **Commits:** a7cd807b (linked periods), 6de04fc9, 38c54bb0 (near-end), 35553372 (no-reading replies not counted). Details and traps: subsystem-notes "Jothidar reliability".
+
+## 2026-12-07 — Bulk Calls: call again in the same campaign, hide instead of delete (migration 382)
+- **Why:** Prem did not want a new campaign every time the same numbers needed ringing, and the list had no way to clear old ones.
+- **Decided (Prem):** tick boxes for the groups (No answer and Never called start ticked). **Hide, not delete**, because billing is summed from call rows. Each repeat round is kept and billed.
+- **Open:** production calls paused since 2026-12-04 (Piopiy "app_map_not_valid"), so no real repeat call has run yet; call recordings are not stored (record-every-bulk-call plan, step 1 of 6). Traps: subsystem-notes "Bulk Calls: call again".

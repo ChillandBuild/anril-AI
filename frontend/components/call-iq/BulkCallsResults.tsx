@@ -11,13 +11,15 @@ import {
   type CampaignDetail,
   type CampaignSummary,
   type VoiceCall,
-  type VoiceDraft,
   type VoiceResult,
 } from "@/lib/voiceCampaigns";
 import { AI_PAUSED_TEXT, stopReasonNote } from "@/lib/voiceCampaignsAi";
 import { batchLabel, batchLine, batchShort } from "@/lib/voiceCampaignsCopy";
 import { AiCallDetails, AiMeterTiles, AiPausedBanner } from "./BulkCallsAiResults";
 import { secondaryBtn } from "./BulkCallsSteps";
+import { useCampaignAction } from "./useCampaignAction";
+import { BulkCallsCallAgain } from "./BulkCallsCallAgain";
+import { pageInfo } from "@/lib/bulkCallsActions";
 
 const POLL_MS = 5000;
 const PAGE = 50;
@@ -101,7 +103,7 @@ const FILTERS: { value: VoiceResult | "all"; label: string }[] = [
   { value: "no_answer", label: "No answer" },
 ];
 
-export function BulkCallsResults({ campaignId, initialBatch, onNewCampaign, onAllCampaigns, onCallAgain, onAddNumbers, onCopy }: {
+export function BulkCallsResults({ campaignId, initialBatch, onNewCampaign, onAllCampaigns, callingHours, onAddNumbers, onCopy }: {
   campaignId: string;
   /** The list to show first: the one just added with "+ Add numbers". */
   initialBatch?: string | null;
@@ -111,16 +113,15 @@ export function BulkCallsResults({ campaignId, initialBatch, onNewCampaign, onAl
   onAddNumbers: (c: CampaignSummary) => void;
   /** "Copy settings into a new campaign": the wizard, filled from this one. */
   onCopy: (c: CampaignSummary) => void;
-  /** Gets the new draft and the campaign it was made from. */
-  onCallAgain: (draft: VoiceDraft, from: CampaignSummary) => void;
+  /** The business's calling hours, shown under "Call again" when a later time is picked. */
+  callingHours: string;
 }) {
   const [detail, setDetail] = useState<CampaignDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [limit, setLimit] = useState(PAGE);
+  const [offset, setOffset] = useState(0);
   const [filter, setFilter] = useState<VoiceResult | "all">("all");
   const [batch, setBatch] = useState<string>(initialBatch ?? "all");
-  const [busy, setBusy] = useState<"stop" | "again" | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [againOpen, setAgainOpen] = useState(false);
   const status = detail?.campaign.status;
   const seq = useRef(0);
 
@@ -128,18 +129,24 @@ export function BulkCallsResults({ campaignId, initialBatch, onNewCampaign, onAl
     const my = ++seq.current;
     try {
       const d = await voiceCampaigns.get(campaignId, {
-        limit,
+        limit: PAGE,
+        offset,
         result: filter === "all" ? undefined : filter,
         batch: batch === "all" ? undefined : batch,
       });
       if (my !== seq.current) return;
+      // The list got shorter under us (a filter, or people moving out of it): show its last page.
+      if (d.calls.length === 0 && offset > 0 && d.total_calls > 0) {
+        setOffset(Math.floor((d.total_calls - 1) / PAGE) * PAGE);
+        return;
+      }
       setDetail(d);
       setError(null);
     } catch (err) {
       if (my !== seq.current) return;
       setError(errText(err));
     }
-  }, [campaignId, limit, filter, batch]);
+  }, [campaignId, offset, filter, batch]);
 
   useEffect(() => {
     void load();
@@ -152,30 +159,7 @@ export function BulkCallsResults({ campaignId, initialBatch, onNewCampaign, onAl
     return () => clearInterval(timer);
   }, [status, load]);
 
-  async function stop() {
-    setBusy("stop");
-    setActionError(null);
-    try {
-      await voiceCampaigns.stop(campaignId);
-      await load();
-    } catch (err) {
-      setActionError(errText(err));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function callAgain() {
-    setBusy("again");
-    setActionError(null);
-    try {
-      const d = await voiceCampaigns.callNoAnswersAgain(campaignId);
-      if (detail) onCallAgain(d, detail.campaign);
-    } catch (err) {
-      setActionError(errText(err));
-      setBusy(null);
-    }
-  }
+  const action = useCampaignAction(load);
 
   if (!detail) {
     return error ? (
@@ -199,6 +183,8 @@ export function BulkCallsResults({ campaignId, initialBatch, onNewCampaign, onAl
   const running = c.status === "running";
   const scheduled = c.status === "scheduled";
   const finished = c.status === "done";
+  const ended = finished || c.status === "stopped";
+  const page = pageInfo(offset, detail.calls.length, detail.total_calls);
   const connect = c.on_interested === "connect";
   const batches = detail.batches ?? [];
   const batchById = new Map(batches.map((b) => [b.id, b]));
@@ -221,14 +207,20 @@ export function BulkCallsResults({ campaignId, initialBatch, onNewCampaign, onAl
           <h2 className="truncate font-headline text-lg font-bold text-on-surface">{c.name}</h2>
           <Pill label={badge.label} cls={badge.cls} />
         </div>
+        {c.status === "draft" && (
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => action.ask("start", c)} disabled={action.busyId !== null} className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 font-label text-sm font-semibold text-white hover:bg-primary/90 disabled:opacity-50">Start calling</button>
+            <button type="button" onClick={() => action.ask("discard", c)} disabled={action.busyId !== null} className={secondaryBtn}>Discard</button>
+          </div>
+        )}
         {(running || scheduled) && (
           <button
             type="button"
-            onClick={() => void stop()}
-            disabled={busy !== null}
+            onClick={() => action.ask(scheduled ? "cancel" : "stop", c)}
+            disabled={action.busyId !== null}
             className="inline-flex items-center gap-2 rounded-xl border border-red-200 px-4 py-2 font-label text-sm font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50"
           >
-            {busy === "stop" ? <Loader2 size={14} className="animate-spin" /> : scheduled ? <X size={14} /> : <Square size={13} />}
+            {action.busyId ? <Loader2 size={14} className="animate-spin" /> : scheduled ? <X size={14} /> : <Square size={13} />}
             {scheduled ? "Cancel" : "Stop calling"}
           </button>
         )}
@@ -255,7 +247,7 @@ export function BulkCallsResults({ campaignId, initialBatch, onNewCampaign, onAl
               <Select
                 aria-label="Added"
                 value={batch}
-                onChange={(v) => { setBatch(v); setLimit(PAGE); }}
+                onChange={(v) => { setBatch(v); setOffset(0); }}
                 options={[
                   { value: "all", label: `All batches (${c.total_count.toLocaleString("en-IN")} people)` },
                   ...batches.map((b) => ({ value: b.id, label: `${batchLabel(b)} · ${b.added_count.toLocaleString("en-IN")} people` })),
@@ -305,31 +297,41 @@ export function BulkCallsResults({ campaignId, initialBatch, onNewCampaign, onAl
 
       <div className="mt-4 flex flex-wrap items-center gap-3">
         {!running && (
-          <button type="button" onClick={onNewCampaign} disabled={busy !== null} className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 font-label text-sm font-semibold text-white hover:bg-primary/90 disabled:opacity-50">
+          <button type="button" onClick={onNewCampaign} className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 font-label text-sm font-semibold text-white hover:bg-primary/90 disabled:opacity-50">
             <PhoneCall size={14} /> New campaign
           </button>
         )}
-        <button type="button" onClick={onAllCampaigns} disabled={busy !== null} className={secondaryBtn}>
+        <button type="button" onClick={onAllCampaigns} className={secondaryBtn}>
           <Layers size={14} /> All campaigns
         </button>
         {c.status !== "draft" && (
-          <button type="button" onClick={() => onAddNumbers(c)} disabled={busy !== null} className={secondaryBtn}>
+          <button type="button" onClick={() => onAddNumbers(c)} className={secondaryBtn}>
             <Plus size={14} /> Add numbers
           </button>
         )}
         {c.status !== "draft" && (
-          <button type="button" onClick={() => onCopy(c)} disabled={busy !== null} className={secondaryBtn}>
+          <button type="button" onClick={() => onCopy(c)} className={secondaryBtn}>
             <Copy size={14} /> Copy settings into a new campaign
           </button>
         )}
-        {finished && c.counts.no_answer > 0 && (
-          <button type="button" onClick={() => void callAgain()} disabled={busy !== null} className={secondaryBtn}>
-            {busy === "again" ? <Loader2 size={14} className="animate-spin" /> : <RotateCcw size={14} />}
-            Call the {c.counts.no_answer} again
+        {ended && c.total_count > 0 && (
+          <button type="button" onClick={() => setAgainOpen((o) => !o)} aria-expanded={againOpen} className={secondaryBtn}>
+            <RotateCcw size={14} /> Call again
           </button>
         )}
       </div>
-      {actionError && <p className="mt-3 font-body text-sm text-red-600">{actionError}</p>}
+      {againOpen && ended && (
+        <div className="mt-3">
+          <BulkCallsCallAgain
+            campaignId={c.id}
+            callingHours={callingHours}
+            onClose={() => setAgainOpen(false)}
+            onDone={() => { setAgainOpen(false); setBatch("all"); setOffset(0); void load(); }}
+          />
+        </div>
+      )}
+      {action.error && <p role="alert" className="mt-3 font-body text-sm text-red-600">{action.error}</p>}
+      {action.modal}
       {error && <p className="mt-3 font-body text-sm text-red-600">{error}</p>}
 
       <div className="mt-6 flex flex-wrap gap-2">
@@ -337,7 +339,7 @@ export function BulkCallsResults({ campaignId, initialBatch, onNewCampaign, onAl
           <button
             key={f.value}
             type="button"
-            onClick={() => { setFilter(f.value); setLimit(PAGE); }}
+            onClick={() => { setFilter(f.value); setOffset(0); }}
             className={cn(
               "rounded-full border px-3 py-1 font-label text-xs font-semibold transition-colors",
               filter === f.value ? "border-primary-200 bg-primary-50 text-primary-700" : "border-gray-200 text-gray-600 hover:bg-surface-low",
@@ -377,10 +379,12 @@ export function BulkCallsResults({ campaignId, initialBatch, onNewCampaign, onAl
           })}
         </ul>
       )}
-      {detail.total_calls > detail.calls.length && (
-        <button type="button" onClick={() => setLimit((n) => n + PAGE)} className="mt-3 font-label text-sm font-semibold text-primary hover:underline">
-          Show more ({detail.total_calls - detail.calls.length} left)
-        </button>
+      {detail.total_calls > PAGE && detail.calls.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <button type="button" onClick={() => setOffset((o) => Math.max(0, o - PAGE))} disabled={!page.hasPrev} className={secondaryBtn}>Previous</button>
+          <button type="button" onClick={() => setOffset((o) => o + PAGE)} disabled={!page.hasNext} className={secondaryBtn}>Next</button>
+          <span className="font-body text-sm text-gray-500">{page.text}</span>
+        </div>
       )}
     </div>
   );

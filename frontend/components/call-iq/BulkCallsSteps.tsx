@@ -356,8 +356,6 @@ export function StepConfirm(p: {
   onKeyRows: (rows: KeyRow[]) => void;
   telecallers: VoiceTelecallers;
   ai?: ConfirmAi;
-  /** False when the campaign already exists (call-the-no-answers-again): its choices are not ours to change. */
-  showChoice: boolean;
   /** True once a draft exists, so a later pick would not reach it. */
   choiceLocked: boolean;
   when: "now" | "later";
@@ -389,29 +387,25 @@ export function StepConfirm(p: {
         ))}
       </div>
       <p className="mt-4 font-body text-sm text-gray-700">{callingHoursSentence(p.callingHours, "go_out")} Each person is called once.</p>
-      {p.showChoice && (
-        <>
-          <OnInterestedChoice
-            value={p.onInterested}
-            onChange={p.onOnInterested}
-            assign={p.interestedAssign}
-            onAssign={p.onInterestedAssign}
-            telecallers={p.telecallers}
-            disabled={p.busy || p.choiceLocked}
-            ai={p.ai}
-            copied={p.copied}
-          />
-          {p.ai?.fields}
-          {p.ai?.mode !== "ai" && (
-          <OtherKeys
-            rows={p.keyRows}
-            onChange={p.onKeyRows}
-            canConnect={p.telecallers.with_mobile > 0}
-            disabled={p.busy || p.choiceLocked}
-            copied={p.copied}
-          />
-          )}
-        </>
+      <OnInterestedChoice
+        value={p.onInterested}
+        onChange={p.onOnInterested}
+        assign={p.interestedAssign}
+        onAssign={p.onInterestedAssign}
+        telecallers={p.telecallers}
+        disabled={p.busy || p.choiceLocked}
+        ai={p.ai}
+        copied={p.copied}
+      />
+      {p.ai?.fields}
+      {p.ai?.mode !== "ai" && (
+      <OtherKeys
+        rows={p.keyRows}
+        onChange={p.onKeyRows}
+        canConnect={p.telecallers.with_mobile > 0}
+        disabled={p.busy || p.choiceLocked}
+        copied={p.copied}
+      />
       )}
       <WhenToStart
         when={p.when}

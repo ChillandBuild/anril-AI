@@ -1,13 +1,16 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Copy, Loader2, MoreHorizontal, PhoneCall, Plus, Square } from "lucide-react";
+import { Copy, Eye, EyeOff, Loader2, MoreHorizontal, PhoneCall, Plus, RotateCcw, Square } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { indiaTimeText, rupeesText, usageOf, voiceCampaigns, type CampaignSummary, type VoiceConfig, type VoiceRecording } from "@/lib/voiceCampaigns";
 import { campaignBadge } from "./BulkCallsResults";
 import { BulkCallsRecordings } from "./BulkCallsRecordings";
 import { BulkCallsCallAi } from "./BulkCallsCallAi";
 import { useInterestedCount } from "./InterestedLeads";
+import { useCampaignAction } from "./useCampaignAction";
+import { BulkCallsCallAgain } from "./BulkCallsCallAgain";
+import type { CampaignAction } from "@/lib/bulkCallsActions";
 
 const POLL_MS = 5000;
 
@@ -98,8 +101,9 @@ function HowItWorks() {
   );
 }
 
-/** The row's ⋯ button: a one-item menu, "Copy settings into a new campaign". Closes on a click outside or Escape. */
-function MoreMenu({ name, onCopy }: { name: string; onCopy: () => void }) {
+/** The row's ⋯ button: "Copy settings into a new campaign", and for a finished or stopped one "Hide from this
+ * list" (or "Put back on the list"). Closes on a click outside or Escape. */
+function MoreMenu({ name, onCopy, onHide, hidden }: { name: string; onCopy: () => void; onHide?: () => void; hidden: boolean }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -120,20 +124,32 @@ function MoreMenu({ name, onCopy }: { name: string; onCopy: () => void }) {
           <button type="button" role="menuitem" onClick={() => { setOpen(false); onCopy(); }} className="flex w-full items-center gap-2 px-4 py-2.5 text-left font-label text-sm text-on-surface hover:bg-surface-low">
             <Copy size={14} /> Copy settings into a new campaign
           </button>
+          {onHide && (
+            <button type="button" role="menuitem" onClick={() => { setOpen(false); onHide(); }} className="flex w-full items-center gap-2 px-4 py-2.5 text-left font-label text-sm text-on-surface hover:bg-surface-low">
+              {hidden ? <Eye size={14} /> : <EyeOff size={14} />} {hidden ? "Put back on the list" : "Hide from this list"}
+            </button>
+          )}
         </div>
       )}
     </div>
   );
 }
 
-function CampaignRow({ c, busy, onOpen, onStop, onAdd, onCopy }: {
+function CampaignRow({ c, busy, hidden, callingHours, againOpen, onAgain, onOpen, onAction, onAdd, onCopy, onHide, onCalledAgain }: {
   c: CampaignSummary;
   busy: boolean;
   onOpen: () => void;
-  onStop: () => void;
+  onAction: (action: CampaignAction) => void;
+  hidden: boolean;
+  callingHours: string;
+  againOpen: boolean;
+  onAgain: (open: boolean) => void;
+  onHide: () => void;
+  onCalledAgain: () => void;
   onAdd: () => void;
   onCopy: () => void;
 }) {
+  const ended = c.status === "done" || c.status === "stopped";
   const b = badgeFor(c);
   const called = c.counts.interested + c.counts.not_interested + c.counts.no_answer;
   const pct = c.total_count > 0 ? Math.min(100, Math.round((called / c.total_count) * 100)) : 0;
@@ -160,23 +176,36 @@ function CampaignRow({ c, busy, onOpen, onStop, onAdd, onCopy }: {
           </div>
         )}
       </div>
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        {ended && c.total_count > 0 && (
+          <button type="button" onClick={() => onAgain(!againOpen)} aria-expanded={againOpen} aria-label={`Call ${c.name} again`} className={cn(SMALL_BTN, "inline-flex items-center gap-1")}><RotateCcw size={12} /> Call again</button>
+        )}
         {(c.status === "running" || c.status === "scheduled") && (
-          <button type="button" onClick={onStop} disabled={busy} aria-label={`${c.status === "scheduled" ? "Cancel" : "Stop"} ${c.name}`} className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-1.5 font-label text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50">
+          <button type="button" onClick={() => onAction(c.status === "scheduled" ? "cancel" : "stop")} disabled={busy} aria-label={`${c.status === "scheduled" ? "Cancel" : "Stop"} ${c.name}`} className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-1.5 font-label text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50">
             {busy ? <Loader2 size={12} className="animate-spin" /> : <Square size={11} />} {c.status === "scheduled" ? "Cancel" : "Stop"}
           </button>
+        )}
+        {c.status === "draft" && (
+          <>
+            <button type="button" onClick={() => onAction("start")} disabled={busy} aria-label={`Start ${c.name}`} className={cn(SMALL_BTN, "border-primary-200 text-primary-700")}>Start calling</button>
+            <button type="button" onClick={() => onAction("discard")} disabled={busy} aria-label={`Discard ${c.name}`} className={SMALL_BTN}>Discard</button>
+          </>
         )}
         {c.status !== "draft" && (
           <button type="button" onClick={onAdd} aria-label={`Add numbers to ${c.name}`} className={cn(SMALL_BTN, "inline-flex items-center gap-1")}><Plus size={12} /> Add numbers</button>
         )}
         <button type="button" onClick={onOpen} aria-label={`View results of ${c.name}`} className={SMALL_BTN}>View results</button>
-        {c.status !== "draft" && <MoreMenu name={c.name} onCopy={onCopy} />}
+        {c.status !== "draft" && <MoreMenu name={c.name} onCopy={onCopy} onHide={ended ? onHide : undefined} hidden={hidden} />}
       </div>
+      {againOpen && ended && (
+        <BulkCallsCallAgain campaignId={c.id} callingHours={callingHours} onClose={() => onAgain(false)} onDone={() => { onAgain(false); onCalledAgain(); }} />
+      )}
     </li>
   );
 }
 
-function CampaignsCard({ onNew, onOpen, onCount, onAdd, onCopy }: {
+function CampaignsCard({ callingHours, onNew, onOpen, onCount, onAdd, onCopy }: {
+  callingHours: string;
   onNew: () => void;
   onOpen: (id: string) => void;
   onAdd: (c: CampaignSummary) => void;
@@ -185,19 +214,28 @@ function CampaignsCard({ onNew, onOpen, onCount, onAdd, onCopy }: {
 }) {
   const [rows, setRows] = useState<CampaignSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [stopping, setStopping] = useState<string | null>(null);
-  const [stopError, setStopError] = useState<string | null>(null);
+
+  const [againId, setAgainId] = useState<string | null>(null);
+  const [showHidden, setShowHidden] = useState(false);
+  const [hiddenCount, setHiddenCount] = useState(0);
+  const [hideError, setHideError] = useState<string | null>(null);
+  const seq = useRef(0);
 
   const load = useCallback(async () => {
+    const my = ++seq.current;
     try {
-      const r = await voiceCampaigns.list();
+      const r = await voiceCampaigns.list(showHidden);
+      if (my !== seq.current) return;
       setRows(r.campaigns);
+      setHiddenCount(r.hidden_count ?? 0);
       setError(null);
-      onCount(r.campaigns.length);
+      // "No campaigns at all" counts the hidden ones too, so the first-visit guide does not come back.
+      if (!showHidden) onCount(r.campaigns.length + (r.hidden_count ?? 0));
+      else if (r.campaigns.length === 0) setShowHidden(false);
     } catch (err) {
-      setError(errText(err));
+      if (my === seq.current) setError(errText(err));
     }
-  }, [onCount]);
+  }, [onCount, showHidden]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -208,23 +246,22 @@ function CampaignsCard({ onNew, onOpen, onCount, onAdd, onCopy }: {
     return () => clearInterval(timer);
   }, [live, load]);
 
-  async function stop(id: string) {
-    setStopping(id);
-    setStopError(null);
+  const action = useCampaignAction(load);
+
+  async function hide(id: string) {
+    setHideError(null);
     try {
-      await voiceCampaigns.stop(id);
+      await voiceCampaigns.hide(id, !showHidden);
       await load();
     } catch (err) {
-      setStopError(errText(err));
-    } finally {
-      setStopping(null);
+      setHideError(errText(err));
     }
   }
 
   return (
     <div className={CARD}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="font-headline text-base font-bold text-on-surface">Campaigns</h3>
+        <h3 className="font-headline text-base font-bold text-on-surface">{showHidden ? "Hidden campaigns" : "Campaigns"}</h3>
         <button type="button" onClick={onNew} className={PRIMARY_BTN}><PhoneCall size={14} /> New campaign</button>
       </div>
       {error && rows && (
@@ -234,7 +271,7 @@ function CampaignsCard({ onNew, onOpen, onCount, onAdd, onCopy }: {
         <p className="mt-3 font-body text-sm text-red-600">{error}</p>
       ) : !rows ? (
         <p className="mt-3 flex items-center gap-2 font-body text-sm text-gray-500"><Loader2 size={14} className="animate-spin" /> Loading…</p>
-      ) : rows.length === 0 ? (
+      ) : rows.length === 0 && hiddenCount === 0 ? (
         <div className="py-6 text-center">
           <p className="font-body text-sm text-on-surface-muted">No campaigns yet.</p>
           <button type="button" onClick={onNew} className={cn(PRIMARY_BTN, "mt-3")}>Start your first campaign</button>
@@ -242,11 +279,17 @@ function CampaignsCard({ onNew, onOpen, onCount, onAdd, onCopy }: {
       ) : (
         <ul className="mt-3 divide-y divide-gray-100 border-t border-gray-100">
           {rows.map((c) => (
-            <CampaignRow key={c.id} c={c} busy={stopping === c.id} onOpen={() => onOpen(c.id)} onStop={() => void stop(c.id)} onAdd={() => onAdd(c)} onCopy={() => onCopy(c)} />
+            <CampaignRow key={c.id} c={c} busy={action.busyId === c.id} hidden={showHidden} callingHours={callingHours} againOpen={againId === c.id} onAgain={(open) => setAgainId(open ? c.id : null)} onOpen={() => onOpen(c.id)} onAction={(a) => action.ask(a, c)} onAdd={() => onAdd(c)} onCopy={() => onCopy(c)} onHide={() => void hide(c.id)} onCalledAgain={() => void load()} />
           ))}
         </ul>
       )}
-      {stopError && <p role="alert" className="mt-3 font-body text-sm text-red-600">{stopError}</p>}
+      {(showHidden || hiddenCount > 0) && (
+        <button type="button" onClick={() => { setRows(null); setShowHidden((v) => !v); }} className="mt-3 font-label text-sm font-semibold text-primary hover:underline">
+          {showHidden ? "Back to campaigns" : `Show hidden (${hiddenCount})`}
+        </button>
+      )}
+      {(action.error || hideError) && <p role="alert" className="mt-3 font-body text-sm text-red-600">{action.error ?? hideError}</p>}
+      {action.modal}
     </div>
   );
 }
@@ -281,7 +324,7 @@ export function BulkCallsHome({ config, onNewCampaign, onUseRecording, onOpenCam
       </Link>
       <Tiles config={config} />
       {firstVisit && <HowItWorks />}
-      <CampaignsCard onNew={onNewCampaign} onOpen={onOpenCampaign} onCount={setCampaignCount} onAdd={onAddNumbers} onCopy={onCopy} />
+      <CampaignsCard callingHours={config.calling_hours} onNew={onNewCampaign} onOpen={onOpenCampaign} onCount={setCampaignCount} onAdd={onAddNumbers} onCopy={onCopy} />
       <BulkCallsCallAi config={config} />
       <BulkCallsRecordings onUse={onUseRecording} onCount={setRecordingCount} />
     </div>
