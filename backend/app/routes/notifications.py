@@ -80,6 +80,7 @@ MONEY_ALERT_TYPES = (
     "day_closing",
     "purchase_order",
     "refund_done",
+    "shop_order",
 )
 
 _READ_WINDOW_DAYS = 7
