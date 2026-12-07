@@ -415,7 +415,8 @@ async def _reply_without_memory(companion: dict, tenant_id: str, message: str,
     kb = await _knowledge(tenant_id, companion, message, [])
     mood = companion.get("default_mood") or "calm"
     prompt = build_messages(companion, mood, kb, "", [], message, today, app_data=app_data, who=who,
-                            reply_format=reply_format, topics=chip_repeats.topics(message))
+                            reply_format=reply_format, topics=chip_repeats.topics(message),
+                            record=astrology.linked_block(_linked_for(companion, message, app_data)) or None)
     _steady(companion, message, kb)
     _prefetch_asked(tenant_id, reply_format, message)
     raw = None
@@ -591,6 +592,8 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
     record = (strip_birth_text(chat_facts.record_block(facts_record, charts=charts, safety=safety, bot_said=bot_said,
                                                       code=code)) or None
               if companion.get("chart_guard") else None)   # phase 2: other characters are unchanged
+    linked_text = astrology.linked_block(_linked_for(companion, message, app_data))
+    record = "\n".join(x for x in (record, linked_text) if x) or None
     if facts_record.pop("assumed_note", None):
         facts_dirty = True
     if facts_dirty and playground.current() is None and person is not None:
@@ -902,12 +905,16 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
     # promise words: astrology characters only for now. A shop's "100% refund" is policy, not a promise (review 7 Dec).
     promise_words = astrology.PROMISE_WORDS if guard else ()
     earlier = next((m.get("content") for m in reversed(prompt) if m.get("role") == "assistant"), None)
+    linked = _linked_for(companion, user_message, app_data) if kind else None
+
+    def _window_problem(win: str) -> str | None:
+        return astrology.window_problem(win, kind) or astrology.window_period_problem(win, linked)
 
     def _problems(draft: str | None) -> list[str]:
         vis = _visible(draft)
         found = chart_check.find_wrong(chart, vis, earlier=earlier) if chart is not None else []
         if kind and (win := window_of(draft)):
-            if prob := astrology.window_problem(win, kind):
+            if prob := _window_problem(win):
                 found = [*found, f"[window: {win}]: {prob}"]
         for sent in promise_check.promise_sentences(vis, promise_words):
             word = promise_check.first_promise_word(sent, promise_words)
@@ -930,7 +937,7 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
     still = _problems(redo) if _has_text(redo) else wrong
     trimmed = None
     if still:
-        still_win = bool(kind and (win := window_of(candidate)) and astrology.window_problem(win, kind))
+        still_win = bool(kind and (win := window_of(candidate)) and _window_problem(win))
         base = drop_window(candidate) if still_win else candidate
         still_chart = chart is not None and bool(chart_check.find_wrong(chart, _visible(base), earlier=earlier))
         still_promise = bool(promise_check.promise_sentences(_visible(base), promise_words))
@@ -957,6 +964,20 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
 # else a sentence, a line end, a char.
 _PIECE = re.compile(r"\[\s*\w+\s*:[^\]]*\]|[^.!?।\n\[]+[.!?।]*|\n|.", re.S)
 _WINDOW_TAG = re.compile(r"^\[\s*(?:window|remedy)\s*:", re.I)
+
+
+def _linked_for(companion: dict, message: str | None, app_data: str | None) -> "astrology.Linked | None":
+    """The periods code works out for a timing question from the business's rule book (companions.period_rules),
+    for chart_guard characters only. None = no table, not a when / yes-no question, no matching rule, or no chart.
+    Example: Jothidar, "business-la eppo laabam varum?", ரிஷப lagna -> rule 2.1, running புதன் புத்தி linked."""
+    rules = companion.get("period_rules") or []
+    if not (companion.get("chart_guard") and rules and app_data and message and window_kind(companion, message)):
+        return None
+    rule = astrology.match_period_rule(message, rules)
+    if rule is None:
+        return None
+    chart = chart_check.parse_app_data(strip_app_data(app_data))
+    return None if chart.empty() else astrology.linked_periods(chart, rule)
 
 
 def _redo_note(wrong: list[str]) -> str:
