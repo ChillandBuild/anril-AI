@@ -19,10 +19,11 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 
 from app.db.supabase import get_supabase
+from app.services.message_hours import get_message_hours, may_send_now, next_send_time
+from app.services.reports_common import paged
 
 logger = logging.getLogger(__name__)
 
-IST = timezone(timedelta(hours=5, minutes=30))
 TEMPLATE_NAME = "feedback_ask"
 TEMPLATE_BODY = "Hi {{1}}, how was your {{2}} with {{3}}? Tap a star."
 TEMPLATE_EXAMPLES = ["Priya", "order", "Sri Stores"]
@@ -32,7 +33,6 @@ COST_PER_MESSAGE_RUPEES = 0.8631
 ON_KEY, OFFER_KEY = "feedback_on", "feedback_offer"
 OFFER_MAX = 200
 REASON_MAX = 500
-SEND_HOURS_IST = (10, 20)          # asks go out from 10 AM until 8 PM IST
 ASK_AFTER, ASK_UNTIL = timedelta(hours=24), timedelta(hours=72)
 REPEAT_GAP = timedelta(days=30)    # one ask per phone per 30 days
 MAX_PER_TENANT = 200
@@ -245,15 +245,31 @@ def _caller_names(db, tenant_id: str, ids: set) -> dict:
     return {str(r["id"]): (r.get("name") or "").strip() or None for r in rows}
 
 
-def _candidates(db, tenant_id: str, now: datetime) -> list[dict]:
-    """Delivered orders and kept bookings 24-72 h old, not yet asked. Each:
+MAX_DEFER = timedelta(days=8)   # longest wait for message hours to open (a valid setting has at least one day on)
+
+
+def _still_askable(hours: dict, at, now: datetime) -> bool:
+    """Not too late: the 72 h cutoff counts from when message hours let the ask go (24 h after `at` or later),
+    so a closed weekend does not make an order or visit expire."""
+    t = _parse(at)
+    if t is None:
+        return False
+    return now <= next_send_time(hours, t + ASK_AFTER) + (ASK_UNTIL - ASK_AFTER)
+
+
+def _candidates(db, tenant_id: str, now: datetime, hours: dict | None = None) -> list[dict]:
+    """Delivered orders and kept bookings 24-72 h old (counted from when message hours open), not yet asked. Each:
     {kind, deal_id|booking_id, lead_id, phone, name, what, staff_name, staff_user_id, booking}."""
-    lo, hi = _iso(now - ASK_UNTIL), _iso(now - ASK_AFTER)
+    if hours is None:
+        hours = get_message_hours(db, tenant_id)
+    lo, hi = _iso(now - ASK_UNTIL - MAX_DEFER), _iso(now - ASK_AFTER)
     out: list[dict] = []
 
-    deals = (db.table("deals").select("id, lead_id, sold_by, stage").eq("tenant_id", tenant_id)
-             .gte("delivered_at", lo).lte("delivered_at", hi).limit(500).execute()).data or []
-    deals = [d for d in deals if d.get("lead_id") and d.get("stage") != "lost"]
+    # Paged, not limit(500): the window is ~9 days wide now, and a cap would let already-asked rows crowd out new ones.
+    deals = paged(lambda: db.table("deals").select("id, lead_id, sold_by, stage, delivered_at").eq("tenant_id", tenant_id)
+                  .gte("delivered_at", lo).lte("delivered_at", hi))
+    deals = [d for d in deals if d.get("lead_id") and d.get("stage") != "lost"
+             and _still_askable(hours, d.get("delivered_at"), now)]
     if deals:
         done = {str(r["deal_id"]) for r in (db.table("customer_feedback").select("deal_id").eq("tenant_id", tenant_id)
                 .in_("deal_id", [d["id"] for d in deals]).execute()).data or []}
@@ -264,10 +280,11 @@ def _candidates(db, tenant_id: str, now: datetime) -> list[dict]:
             out.append({"kind": "order", "deal_id": d["id"], "lead_id": d["lead_id"], "phone": None,
                         "what": "order", "staff_name": names.get(str(d.get("sold_by"))), "staff_user_id": None})
 
-    bookings = (db.table("bookings").select("id, lead_id, phone, customer_name, service_id, resource_id, "
-                                            "source, phone_checked")
-                .eq("tenant_id", tenant_id).eq("status", "came")
-                .gte("came_at", lo).lte("came_at", hi).limit(500).execute()).data or []
+    bookings = paged(lambda: db.table("bookings").select("id, lead_id, phone, customer_name, service_id, resource_id, "
+                                                         "source, phone_checked, came_at")
+                     .eq("tenant_id", tenant_id).eq("status", "came")
+                     .gte("came_at", lo).lte("came_at", hi))
+    bookings = [b for b in bookings if _still_askable(hours, b.get("came_at"), now)]
     if bookings:
         done = {str(r["booking_id"]) for r in (db.table("customer_feedback").select("booking_id")
                 .eq("tenant_id", tenant_id).in_("booking_id", [b["id"] for b in bookings]).execute()).data or []}
@@ -328,11 +345,9 @@ async def _ask_one(db, tenant_id: str, c: dict, business: str, now: datetime, as
 
 
 async def ask_due_feedback(now: datetime | None = None) -> int:
-    """Job, every 15 minutes. 10 AM-8 PM IST only. Returns how many star messages went out."""
+    """Job, every 15 minutes. Only inside each business's message hours. Returns how many star messages went out."""
     try:
         now = now or _now()
-        if not (SEND_HOURS_IST[0] <= now.astimezone(IST).hour < SEND_HOURS_IST[1]):
-            return 0
         db = get_supabase()
         tenants = (await _io(lambda: db.table("app_settings").select("tenant_id").eq("key", ON_KEY)
                              .eq("value", "true").limit(1000).execute())).data or []
@@ -353,12 +368,16 @@ async def _ask_tenant(db, tenant_id: str, now: datetime) -> int:
     from app.services.automation_guards import master_switch_on
     if not master_switch_on(tenant_id):          # Settings > Auto-Reply: AI Replies off = nothing automatic
         return 0
+    # Read once per tenant per run. Outside the hours nothing is asked; the next run picks the asks up again.
+    hours = await _io(get_message_hours, db, tenant_id)
+    if not may_send_now(hours, now):
+        return 0
     if await _io(template_status, db, tenant_id) != "APPROVED":
         return 0
     from app.config_dynamic import get_setting
     if not (get_setting("meta_phone_number_id", tenant_id=tenant_id) and get_setting("meta_access_token", tenant_id=tenant_id)):
         return 0
-    cands = await _io(_candidates, db, tenant_id, now)
+    cands = await _io(_candidates, db, tenant_id, now, hours)
     if not cands:
         return 0
     recent = (await _io(lambda: db.table("customer_feedback").select("phone").eq("tenant_id", tenant_id)

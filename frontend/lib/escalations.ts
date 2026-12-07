@@ -123,11 +123,38 @@ export function channelOf(lead: EscalationLead): { label: string; handle: string
 
 // ── API ──────────────────────────────────────────────────────────────────────
 
+/** Loads page after page until a short page comes back. A row that shifts
+ *  across a page boundary while loading is kept once. `maxPages` stops a
+ *  runaway loop (100 × 100 = 10,000 open handovers). */
+export async function fetchAllPages<T extends { id: string }>(
+  fetchPage: (offset: number, limit: number) => Promise<T[]>,
+  pageSize: number,
+  maxPages = 100,
+): Promise<T[]> {
+  const seen = new Set<string>();
+  const rows: T[] = [];
+  for (let page = 0; page < maxPages; page++) {
+    const batch = await fetchPage(page * pageSize, pageSize);
+    for (const row of batch) {
+      if (seen.has(row.id)) continue;
+      seen.add(row.id);
+      rows.push(row);
+    }
+    if (batch.length < pageSize) break;
+  }
+  return rows;
+}
+
+const HANDOVER_PAGE = 100;
+
+/** Every pending handover in the account (the shared pool), newest first. */
 export async function fetchHandovers(): Promise<Handover[]> {
   const auth = await getAuthHeaders();
-  const res = await fetch(`${API_URL}/api/v1/chat-handovers`, { headers: auth });
-  if (!res.ok) return [];
-  return (await res.json()).data ?? [];
+  return fetchAllPages<Handover>(async (offset, limit) => {
+    const res = await fetch(`${API_URL}/api/v1/chat-handovers?limit=${limit}&offset=${offset}`, { headers: auth });
+    if (!res.ok) throw new Error("Couldn't load handovers");
+    return (await res.json()).data ?? [];
+  }, HANDOVER_PAGE);
 }
 
 export async function fetchCallers(): Promise<Caller[]> {

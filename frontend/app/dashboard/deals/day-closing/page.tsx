@@ -47,7 +47,7 @@ function Card({ icon: Icon, label, value, sub, tone }: { icon: typeof Banknote; 
 
 export default function DayClosingPage() {
   const search = useSearchParams();
-  const { role, permissions } = useAuthRole();
+  const { role, permissions, keepsStock } = useAuthRole();
   const canManage = role === "owner" || permissions.includes("deals.manage");
   const [day, setDay] = useState(search.get("day") || istToday());
   const { data, error, mutate } = useSWR<DayClosing>(["day-closing", day], () => api.orders.dayClosing(day));
@@ -275,7 +275,7 @@ export default function DayClosingPage() {
               )}
             </section>
 
-            <section className="rounded-2xl border border-[#e2e8f0] bg-white p-4 shadow-sm">
+            {keepsStock && <section className="rounded-2xl border border-[#e2e8f0] bg-white p-4 shadow-sm">
               <h2 className="inline-flex items-center gap-1.5 font-label text-sm font-bold text-[#0A1528]"><Package size={15} /> Running low <span className="font-normal text-on-surface-muted">· stock goes down with every bill</span></h2>
               {data.running_low.length === 0 ? (
                 <p className="mt-2 text-xs text-on-surface-muted">Nothing is down to its last 2 pieces.</p>
@@ -290,9 +290,9 @@ export default function DayClosingPage() {
                 </ul>
               )}
               <Link href="/dashboard/catalog" className="mt-2 inline-block font-label text-xs font-bold text-primary-700 hover:text-primary-900">Stock in ›</Link>
-            </section>
+            </section>}
 
-            {data.expiring && (data.expiring.expired > 0 || data.expiring.soon > 0) && (
+            {keepsStock && data.expiring && (data.expiring.expired > 0 || data.expiring.soon > 0) && (
               <section className="rounded-2xl border border-[#e2e8f0] bg-white p-4 shadow-sm">
                 <h2 className="font-label text-sm font-bold text-[#0A1528]">⏳ Expiring <span className="font-normal text-on-surface-muted">· batches</span></h2>
                 <p className="mt-2 text-sm text-[#334155]">

@@ -41,6 +41,7 @@ class CardTests(unittest.TestCase):
              patch.object(rep, "_ai_revenue", return_value=500000), patch.object(rep, "_ai_paid_count", return_value=2):
             card = rep.report_card(db, T, 7, sees_money=True)
         self.assertEqual(card["previous"]["handled_alone_pct"], 70)
+        self.assertEqual((card["handled_alone"], card["previous"]["handled_alone"]), (7, 7))
         self.assertEqual(card["previous"]["revenue_from_ai_paise"], 500000)
         self.assertEqual(card["team_reply_min"], 40)
         self.assertEqual(card["results"]["passed"], 1)
@@ -54,6 +55,54 @@ class CardTests(unittest.TestCase):
             card = rep.report_card(FakeSupabase(), T, 7, sees_money=False)
         self.assertNotIn("revenue_from_ai_paise", card["previous"])
         self.assertNotIn("paid_orders_by_ai", card)
+
+
+class OnePassedNumberTests(unittest.TestCase):
+    """P2-17: Reports > Team, the report card and Brain count "passed to a person" the same way."""
+
+    def _db(self):
+        db = FakeSupabase()
+        # 3 distinct leads in the last 7 days (L1 twice, one resolved), 2 more between day 8 and 30,
+        # and none of these chats has an inbound message (the old report-card rule dropped them).
+        for i, (lead, days_ago, status) in enumerate([
+                ("L1", 1, "open"), ("L1", 2, "resolved"), ("L2", 3, "resolved"), ("L3", 5, "open"),
+                ("L4", 12, "resolved"), ("L5", 25, "open")]):
+            db.add("chat_handovers", id=f"h{i}", tenant_id=T, lead_id=lead, status=status, reason="x",
+                   opened_at=iso(datetime.now(timezone.utc) - timedelta(days=days_ago, hours=1)))
+        db.add("chat_handovers", id="other", tenant_id="t2", lead_id="L9", status="open", reason="x",
+               opened_at=iso(datetime.now(timezone.utc) - timedelta(days=1)))
+        return db
+
+    def test_one_passed_number_everywhere(self):
+        from app.services import reports_team
+        from app.services.reports_common import Flags
+        db = self._db()
+        for days, expected in ((30, 5), (7, 3)):
+            period = rep.period_for(days)
+            single = reports_team.passed_to_person(db, T, period.start, period.end)
+            self.assertEqual(single, expected)
+            numbers, _ = reports_team.compute(db, T, period, Flags(True, True))
+            self.assertEqual(numbers["passed_to_person"], single)
+            # the database counts disagree on purpose: the card must still use the one function
+            with patch.object(rep, "_handled", return_value={"chats": 10, "handled_by_aira": 7, "handed_over": 99,
+                                                              "knowledge_gaps": 0}),                  patch.object(rep, "couldnt_answer", return_value=[]):
+                card = rep.report_card(db, T, days, sees_money=False)
+            self.assertEqual(card["passed_to_person"], single)
+            self.assertEqual(card["previous"]["passed_to_person"],
+                             reports_team.passed_to_person(db, T, period.start - timedelta(days=days),
+                                                           period.start - timedelta(days=1)))
+
+    def test_brain_headline_uses_the_same_number(self):
+        from app.services import reports_team
+        from app.services.brain import headline
+        db = self._db()
+        now = datetime.now(headline.IST)
+        headline.clear_cache()
+        out = headline.build_headline(db, T, now=now)
+        self.assertEqual(out["handed_over"], reports_team.passed_to_person(db, T, headline.window_start(now).date(),
+                                                                          now.date()))
+        self.assertEqual(out["handed_over"], 3)
+        headline.clear_cache()
 
 
 if __name__ == "__main__":

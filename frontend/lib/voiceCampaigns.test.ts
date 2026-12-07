@@ -14,6 +14,7 @@ import {
   rupeesText,
   scheduleBounds,
   scheduleIso,
+  callingHoursSentence,
   scheduleProblem,
   type KeyRow,
   type VoiceContact,
@@ -120,8 +121,9 @@ describe("schedule helpers (always the India clock, whatever zone the browser is
     expect(scheduleProblem("2026-12-02T20:59", now)).toBeNull();
     expect(scheduleProblem("", now)).toMatch(/Pick the day and time/);
     expect(scheduleProblem("2026-12-01T11:31", now)).toMatch(/few minutes/);
-    expect(scheduleProblem("2026-12-02T08:59", now)).toMatch(/9 am and 9 pm India time/);
-    expect(scheduleProblem("2026-12-02T21:00", now)).toMatch(/9 am and 9 pm India time/);
+    // The calling-hours window is each business's own setting: only the server judges it (its 400 names the hours).
+    expect(scheduleProblem("2026-12-02T08:59", now)).toBeNull();
+    expect(scheduleProblem("2026-12-02T23:00", now)).toBeNull();
     expect(scheduleProblem("2027-01-05T10:00", now)).toMatch(/30 days/);
   });
   it("gives the picker its first and last allowed minute on the India clock", () => {
@@ -174,5 +176,17 @@ describe("looksLikePhone", () => {
   });
   it("rejects names and short or mixed text", () => {
     for (const n of ["Priya", "Ravi Kumar", "12", "Flat 4B", "abc9876543210"]) expect(looksLikePhone(n)).toBe(false);
+  });
+});
+
+describe("calling hours sentence", () => {
+  it("names the hours, says any time, or falls back without brackets", () => {
+    expect(callingHoursSentence("10 am to 6 pm", "go_out")).toBe("Calls go out only from 10 am to 6 pm.");
+    expect(callingHoursSentence("10 am to 6 pm", "start")).toBe("Calls can start only from 10 am to 6 pm.");
+    expect(callingHoursSentence("any time", "go_out")).toBe("Calls can go out at any time.");
+    expect(callingHoursSentence("any time", "start")).toBe("Calls can start at any time.");
+    expect(callingHoursSentence(null, "go_out")).toBe("Calls go out only during your calling hours.");
+    expect(callingHoursSentence(undefined, "start")).toBe("Calls can start only during your calling hours.");
+    expect(callingHoursSentence("", "go_out")).not.toContain("(");
   });
 });

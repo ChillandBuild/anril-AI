@@ -1,18 +1,20 @@
 "use client";
 
 import Link from "next/link";
+import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { formatRupees, type CampaignRow, type CampaignsReport, type ItemsReport } from "@/lib/reportsApi";
 import { PeriodMetrics } from "./PeriodMetrics";
 import { ReportFrame } from "./ReportFrame";
 import { DataTable, PeopleNumber, SectionCard, type Column } from "./reportsUi";
 
 export function ItemsTab({ query }: { query: string | null }) {
+  const { keepsStock } = useAuthRole();
   return (
     <ReportFrame<ItemsReport> tab="items" query={query} csvTab="items">
       {(data, tools) => (
         <div className="space-y-5">
           <PeriodMetrics report={data} tools={tools} />
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-6">
+          <div className={keepsStock ? "grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-6" : "grid grid-cols-1 gap-4"}>
             <SectionCard title="Best sellers">
               <DataTable
                 rows={data.top_items ?? []}
@@ -25,7 +27,7 @@ export function ItemsTab({ query }: { query: string | null }) {
                 ]}
               />
             </SectionCard>
-            <SectionCard title="Running low" hint="Items to buy again soon.">
+            {keepsStock && <SectionCard title="Running low" hint="Items to buy again soon.">
               <DataTable
                 rows={data.low_stock ?? []}
                 rowKey={(r) => r.name}
@@ -35,7 +37,7 @@ export function ItemsTab({ query }: { query: string | null }) {
                   { key: "left", label: "Left", right: true, render: (r) => r.left.toLocaleString("en-IN") },
                 ]}
               />
-            </SectionCard>
+            </SectionCard>}
           </div>
           <SectionCard title="Orders by step">
             <DataTable

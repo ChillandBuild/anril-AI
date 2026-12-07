@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { aiSetupApi, FEEDBACK_REASONS, type FeedbackReason } from "@/lib/aiSetupApi";
+import { FEEDBACK_REVEAL_CLASS } from "@/components/chatWindow";
 import { replyMarks } from "@/components/ai-setup/replyMarks";
 
 /** A small thumbs-down on one AI reply, with a reason. Saved so it counts on the AI report card. */
@@ -85,7 +86,7 @@ export function ReplyFeedback({ messageId }: { messageId: string }) {
   }
   return (
     <button type="button" onClick={() => setStep("pick")} aria-label="Mark this AI reply as bad"
-      className="mt-1 inline-flex min-h-7 items-center rounded-md px-1.5 text-xs text-[#556274] hover:bg-white/70 hover:text-[#0A1528]">
+      className={`mt-1 inline-flex min-h-7 items-center rounded-md px-1.5 text-xs text-[#556274] transition-opacity hover:bg-white/70 hover:text-[#0A1528] ${FEEDBACK_REVEAL_CLASS}`}>
       <span aria-hidden>{"👎"}</span><span className="ml-1 font-label font-semibold">Bad reply?</span>
     </button>
   );

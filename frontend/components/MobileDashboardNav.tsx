@@ -3,12 +3,13 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { CreditCard, Home, LayoutGrid, MessageSquare, Phone, Users } from "lucide-react";
+import { CalendarClock, CreditCard, HandCoins, Home, LayoutGrid, MessageSquare, Phone, Users } from "lucide-react";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { useNavAccess } from "@/components/nav/useNavAccess";
 import { API_URL, getAuthHeaders } from "@/lib/api";
 import { cn, getHomeHref } from "@/lib/utils";
 import { pickActiveTab } from "@/components/nav/mobileNavActive";
+import { phoneTabs, type TabKey } from "@/components/nav/phoneTabs";
 import { useIsPhone } from "@/hooks/useIsPhone";
 
 type NavTab = {
@@ -48,34 +49,31 @@ function useHandoverCount(enabled: boolean) {
 }
 
 /**
- * The phone (< lg) bottom bar: Home, Chats, Calls, Customers, More. A tab shows only when the
- * person may open its page (same rules as the sidebar). Height matches --mobile-nav-h in globals.css.
+ * The phone (< lg) bottom bar: Today, Chats, Bookings, Orders, More (see phoneTabs for how a slot gives
+ * way to Customers or Calls). A tab shows only when the person may open its page (same rules as the
+ * sidebar). Height matches --mobile-nav-h in globals.css.
  */
 export function MobileDashboardNav() {
   const pathname = usePathname() || "/dashboard";
   const { role } = useAuthRole();
   const { access, waEnabled } = useNavAccess();
-  const isSubscribed = access.isSubscribed;
 
-  const chatsOn = isSubscribed && access.messagingOn && access.canAny(["conversations.view", "conversations.reply"]);
-  const callsOn = access.telecallingVisible && access.telecallingPages.includes("/dashboard/telecalling");
-  const customersOn = isSubscribed && access.messagingOn && access.can("leads.view");
+  const keys = phoneTabs(access);
   // The bar is phone-only (lg:hidden); the desktop sidebar already counts these, so only poll on a phone.
   const isPhone = useIsPhone();
-  const handovers = useHandoverCount(isPhone && chatsOn && waEnabled);
+  const handovers = useHandoverCount(isPhone && keys.includes("chats") && waEnabled);
 
-  const tabs: NavTab[] = isSubscribed
-    ? [
-        { href: getHomeHref(role), icon: Home, label: "Today" },
-        ...(chatsOn ? [{ href: "/dashboard/conversations", icon: MessageSquare, label: "Chats", badge: handovers }] : []),
-        ...(callsOn ? [{ href: "/dashboard/telecalling", icon: Phone, label: "Calls" }] : []),
-        ...(customersOn ? [{ href: "/dashboard/leads", icon: Users, label: "Customers" }] : []),
-        { href: MORE_HREF, icon: LayoutGrid, label: "More" },
-      ]
-    : [
-        { href: getHomeHref(role), icon: Home, label: "Today" },
-        { href: "/dashboard/subscription", icon: CreditCard, label: "Subscription" },
-      ];
+  const tabFor: Record<TabKey, NavTab> = {
+    today: { href: getHomeHref(role), icon: Home, label: "Today" },
+    chats: { href: "/dashboard/conversations", icon: MessageSquare, label: "Chats", badge: handovers },
+    bookings: { href: "/dashboard/bookings", icon: CalendarClock, label: "Bookings" },
+    customers: { href: "/dashboard/leads", icon: Users, label: "Customers" },
+    orders: { href: "/dashboard/deals", icon: HandCoins, label: "Orders" },
+    calls: { href: "/dashboard/telecalling", icon: Phone, label: "Calls" },
+    more: { href: MORE_HREF, icon: LayoutGrid, label: "More" },
+    subscription: { href: "/dashboard/subscription", icon: CreditCard, label: "Subscription" },
+  };
+  const tabs = keys.map((k) => tabFor[k]);
 
   const activeHref = pickActiveTab(tabs.map((t) => t.href), pathname, MORE_HREF);
 

@@ -9,6 +9,7 @@ from app.dependencies.tenant import get_tenant_and_role, require_permission, inv
 from app.services.assignment import get_telecalling_config, save_telecalling_config
 from app.services.call_teams import assert_caller_in_scope, attach_team, caller_scope, team_by_caller
 from app.services.cost_privacy import costs_locked
+from app.services.keeps_stock import keeps_stock_or_unknown
 from app.services.attendance import build_attendance_map, compute_team_summary, date_range
 from app.services.rbac import ensure_default_roles
 from app.services.voice_campaign_common import with_bulk_calls_feature
@@ -37,6 +38,20 @@ class ShiftConfigPayload(BaseModel):
 class CallerShiftPayload(BaseModel):
     shift_start_hour: int
     shift_end_hour: int
+
+
+def has_booking_services_or_unknown(db, tenant_id: str) -> bool | None:
+    """Does this business have an active booking service? One row is enough. None when the read failed:
+    the app treats that as on, so an outage never hides Bookings from a business that has them."""
+    try:
+        res = (
+            db.table("booking_services").select("id")
+            .eq("tenant_id", tenant_id).eq("active", True).limit(1).execute()
+        )
+    except Exception:
+        logger.warning("has_booking_services read failed for tenant %s", tenant_id, exc_info=True)
+        return None
+    return bool(res.data)
 
 
 def _active_team_callers(db, tenant_id: str) -> list[dict]:
@@ -124,6 +139,10 @@ def get_me(request: Request, ctx: dict = Depends(get_tenant_and_role)):
         # never cached on ctx). Pages stay usable: the app hides cost prices, profit and expense amounts, and
         # the amount-only downloads answer 403. It is not the raw switch: the owner always gets False here.
         "costs_owner_only": costs_locked(ctx, db),
+        # "Do you keep stock of goods?" (Settings > Business details). The app hides stock screens when false.
+        "keeps_stock": keeps_stock_or_unknown(ctx["tenant_id"]),  # null = could not read; the app keeps stock screens on
+        # An active booking service exists. The phone bar shows Bookings only then; null = could not read, shown as on.
+        "has_booking_services": has_booking_services_or_unknown(db, ctx["tenant_id"]),
     }
 
 

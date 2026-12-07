@@ -109,10 +109,12 @@ export interface MetricProps {
   people?: PeopleRef | null;
   href?: string;
   hint?: string;
+  /** Colours the hint like the up/down arrow: green for good news, red for bad. */
+  hintTone?: "good" | "bad" | null;
   onPeople?: (ref: PeopleRef, label: string) => void;
 }
 
-export function Metric({ label, value, before, kind = "count", statKey = "", people, href, hint, onPeople }: MetricProps) {
+export function Metric({ label, value, before, kind = "count", statKey = "", people, href, hint, hintTone, onPeople }: MetricProps) {
   const delta = deltaOf(value, before, lowerIsBetter(statKey));
   const showDelta = before !== undefined && before !== null && delta.dir !== "same";
   const body = (
@@ -129,7 +131,7 @@ export function Metric({ label, value, before, kind = "count", statKey = "", peo
           <span className="max-md:hidden">before: {formatValue(before, kind)}</span>
         </span>
       ) : null}
-      {hint ? <span className="mt-1 block font-label text-xs text-[#556274]">{hint}</span> : null}
+      {hint ? <span className={cn("mt-1 block font-label text-xs", hintTone === "good" ? "font-bold text-emerald-700" : hintTone === "bad" ? "font-bold text-red-700" : "text-[#556274]")}>{hint}</span> : null}
     </>
   );
   const box = "block w-full rounded-card bg-surface p-4 text-left shadow-card ring-1 ring-[#c4c7c7]/15";

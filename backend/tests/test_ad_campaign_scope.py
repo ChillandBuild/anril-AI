@@ -59,6 +59,32 @@ def test_segments_campaign_filter_includes_leads_filed_under_its_placeholder():
     assert sorted(r["id"] for r in rows) == ["L-placeholder", "L-real"]
 
 
+def test_came_from_meta_ad_with_campaign():
+    """The one "Came from" filter: Meta ad + a picked campaign narrows to that campaign (placeholders folded in)."""
+    from app.routes.leads import LeadFilters, _filtered_leads_query
+
+    db = _db()
+    db.add("leads", id="L-real", tenant_id="t1", source="whatsapp", ad_campaign_id="c-wb-aug")
+    db.add("leads", id="L-placeholder", tenant_id="t1", source="whatsapp", ad_campaign_id="p-chat")
+    db.add("leads", id="L-other", tenant_id="t1", source="whatsapp", ad_campaign_id="c-wb-sep")
+    f = LeadFilters(came_from="meta_ad", ad_campaign_id="c-wb-aug")
+    rows = _filtered_leads_query(db, {"tenant_id": "t1"}, f).execute().data
+    assert sorted(r["id"] for r in rows) == ["L-placeholder", "L-real"]
+
+
+def test_came_from_broadcast_with_broadcast_id_narrows_to_that_broadcast():
+    from app.routes.leads import LeadFilters, _filtered_leads_query
+
+    db = _db()
+    db.add("leads", id="L1", tenant_id="t1", source="upload")
+    db.add("leads", id="L2", tenant_id="t1", source="upload")
+    db.add("broadcast_recipients", id="r1", tenant_id="t1", broadcast_id="b1", lead_id="L1")
+    db.add("broadcast_recipients", id="r2", tenant_id="t1", broadcast_id="b2", lead_id="L2")
+    f = LeadFilters(came_from="broadcast", broadcast_id="b1")
+    rows = _filtered_leads_query(db, {"tenant_id": "t1"}, f).execute().data
+    assert [r["id"] for r in rows] == ["L1"]
+
+
 def test_campaigns_route_scopes_to_current_account_only_when_asked():
     import asyncio
     from unittest.mock import patch

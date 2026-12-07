@@ -226,10 +226,13 @@ export function resolveHref(item: MoreMenuItem, role: string | null, enabledFeat
 }
 
 /** Rows this user sees, in render order, each with the page it opens. */
-export function getVisibleMoreItems(role: string | null, enabledFeatures: string[], permissions: string[]) {
+export function getVisibleMoreItems(role: string | null, enabledFeatures: string[], permissions: string[], keepsStock = true) {
   return MORE_ITEMS.flatMap((item) => {
+    // A business that keeps no goods: no Purchases & suppliers row, and "Catalogue & stock" is just "Catalogue".
+    if (!keepsStock && item.key === "purchases") return [];
     const href = resolveHref(item, role, enabledFeatures, permissions);
-    return href === null ? [] : [{ ...item, href }];
+    if (href === null) return [];
+    return [{ ...item, href, label: !keepsStock && item.key === "catalog" ? "Catalogue" : item.label }];
   });
 }
 

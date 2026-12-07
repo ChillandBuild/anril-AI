@@ -11,7 +11,9 @@ import { FeedbackTodayList } from "./FeedbackTodayList";
 import { todayIst } from "../bookings/bookingsTime";
 import { EditTodayModal } from "./EditTodayModal";
 import { PhoneToday } from "./PhoneToday";
-import { listIsOn, resolveBoxes, waitingFor, type BoxKey, type TodaysBookings } from "./todayLayout";
+import { MoneyLine } from "./MoneyLine";
+import { listIsOn, moneyLineFromToday, resolveBoxes, waitingFor, type BoxKey, type TodaysBookings } from "./todayLayout";
+import { useAuthRole } from "../contexts/AuthRoleContext";
 import { useHomeLayout, useHomeToday } from "./useHomeData";
 
 /**
@@ -72,9 +74,10 @@ export function TodayBlock() {
 }
 
 function TodayBody({ today, layout, onEdit }: { today: HomeToday; layout: HomeLayout | undefined; onEdit: () => void }) {
-  const keys = resolveBoxes(layout, today);
+  const { keepsStock } = useAuthRole();
+  const keys = resolveBoxes(layout, today, keepsStock);
   const showWaiting = today.waiting !== null && listIsOn(layout, "waiting");
-  const showStock = today.low_stock !== null && listIsOn(layout, "low_stock");
+  const showStock = keepsStock && today.low_stock !== null && listIsOn(layout, "low_stock");
   const showFeedback = !!today.todays_feedback && listIsOn(layout, "todays_feedback");
   const bar = today.hot_bar;
   // The server sends the Today's bookings list only to people who may see Bookings.
@@ -144,6 +147,7 @@ function TodayBody({ today, layout, onEdit }: { today: HomeToday; layout: HomeLa
             Edit Today
           </button>
         </div>
+        <MoneyLine numbers={moneyLineFromToday(today)} className="mb-3" />
         {hasBoxes ? (
           <HomeBoxes keys={keys} boxes={boxes} />
         ) : (

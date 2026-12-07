@@ -1,5 +1,6 @@
 """v9.2 #26: Evening summary and Come-back offer."""
 import json
+import pytest
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -213,11 +214,11 @@ def test_bad_numbers_do_not_starve_everyone_else():
     for i in range(3):
         _customer(db, f"b{i}", bought_days_ago=300)             # oldest purchases, numbers Meta rejects
     _customer(db, "g1", bought_days_ago=70)
-    with _waba(), patch.object(co, "MAX_PER_BUSINESS_PER_RUN", 3), \
+    with _waba(), patch.object(co, "MAX_PER_BUSINESS_PER_DAY", 3), \
             patch("app.services.meta_cloud.send_template_message", new=AsyncMock(side_effect=RuntimeError("bad number"))):
         assert co.send_comeback_offers(db, DAYTIME) == 0
     ok = AsyncMock(return_value=OK)
-    with _waba(), patch.object(co, "MAX_PER_BUSINESS_PER_RUN", 3), patch("app.services.meta_cloud.send_template_message", new=ok):
+    with _waba(), patch.object(co, "MAX_PER_BUSINESS_PER_DAY", 3), patch("app.services.meta_cloud.send_template_message", new=ok):
         assert co.send_comeback_offers(db, DAYTIME + timedelta(days=1)) == 1     # the good lead, not the 3 bad ones again
     assert [r["lead_id"] for r in db.rows("comeback_offer_sends") if r["status"] == "sent"] == ["g1"]
 
@@ -344,10 +345,92 @@ def test_nothing_goes_out_off_hours_when_off_unapproved_or_ended():
         send.assert_not_called()
 
 
-def test_cap_per_run():
+def _hours(db, **over):
+    h = {"on": True, "days": [0, 1, 2, 3, 4], "start": "10:00", "end": "18:00"}
+    h.update(over)
+    db.add("app_settings", tenant_id=T, key="message_hours", value=json.dumps(h))
+
+
+def test_no_offer_on_a_day_the_business_has_off_unless_hours_are_off():
+    db = _ready()
+    _customer(db, "l1")
+    _hours(db)
+    saturday = datetime(2026, 11, 28, 6, 30, tzinfo=timezone.utc)       # Saturday 12:00 IST
+    with _waba(), patch("app.services.meta_cloud.send_template_message", new=AsyncMock(return_value=OK)) as send:
+        assert co.send_comeback_offers(db, saturday) == 0
+        send.assert_not_called()
+        next(r for r in db.rows("app_settings") if r["key"] == "message_hours")["value"] = json.dumps(
+            {"on": False, "days": [0, 1, 2, 3, 4], "start": "10:00", "end": "18:00"})
+        assert co.send_comeback_offers(db, saturday) == 1
+
+
+def test_offer_held_over_a_weekend_still_goes_when_hours_open():
+    # Due Friday 19:00 IST (hours closed), run Monday 10:05 IST: there is no cutoff, it goes.
+    db = _ready()
+    _customer(db, "l1")
+    _hours(db)
+    friday_7pm = datetime(2026, 12, 4, 13, 30, tzinfo=timezone.utc)
+    monday = datetime(2026, 12, 7, 4, 35, tzinfo=timezone.utc)
+    with _waba(), patch("app.services.meta_cloud.send_template_message", new=AsyncMock(return_value=OK)):
+        assert co.send_comeback_offers(db, friday_7pm) == 0
+        assert co.send_comeback_offers(db, monday) == 1
+
+
+def test_cap_per_day():
     db = _ready()
     for i in range(5):
         _customer(db, f"m{i}")
-    with _waba(), patch.object(co, "MAX_PER_BUSINESS_PER_RUN", 3), \
+    with _waba(), patch.object(co, "MAX_PER_BUSINESS_PER_DAY", 3), \
             patch("app.services.meta_cloud.send_template_message", new=AsyncMock(return_value=OK)):
         assert co.send_comeback_offers(db, DAYTIME) == 3
+
+
+def test_hours_after_late_morning_send_on_an_hourly_run():
+    db = _ready()
+    _customer(db, "l1")
+    _hours(db, start="14:00", end="20:00", days=[0, 1, 2, 3, 4, 5, 6])
+    morning = datetime(2026, 11, 23, 5, 30, tzinfo=timezone.utc)        # 11:00 IST: closed
+    afternoon = datetime(2026, 11, 23, 9, 30, tzinfo=timezone.utc)      # 15:00 IST: open
+    with _waba(), patch("app.services.meta_cloud.send_template_message", new=AsyncMock(return_value=OK)):
+        assert co.send_comeback_offers(db, morning) == 0
+        assert co.send_comeback_offers(db, afternoon) == 1
+
+
+def test_daily_cap_is_shared_by_every_run_of_the_day():
+    db = _ready()
+    for i in range(5):
+        _customer(db, f"m{i}")
+    ok = AsyncMock(return_value=OK)
+    with _waba(), patch.object(co, "MAX_PER_BUSINESS_PER_DAY", 3), patch("app.services.meta_cloud.send_template_message", new=ok):
+        assert co.send_comeback_offers(db, DAYTIME) == 3
+        assert co.send_comeback_offers(db, DAYTIME + timedelta(hours=1)) == 0       # cap used up today
+        assert co.send_comeback_offers(db, DAYTIME + timedelta(days=1)) == 2        # next IST day: the rest
+
+
+def test_a_second_hourly_run_does_not_resend_to_the_same_lead():
+    db = _ready()
+    _customer(db, "l1")
+    ok = AsyncMock(return_value=OK)
+    with _waba(), patch("app.services.meta_cloud.send_template_message", new=ok):
+        assert co.send_comeback_offers(db, DAYTIME) == 1
+        assert co.send_comeback_offers(db, DAYTIME + timedelta(hours=1)) == 0
+    assert ok.await_count == 1
+
+
+@pytest.fixture(autouse=True)
+def _fresh_empty_day_memo():
+    co._NO_CANDIDATES_DAY.clear()
+    yield
+    co._NO_CANDIDATES_DAY.clear()
+
+
+def test_hourly_runs_scan_won_deals_once_a_day_when_nobody_is_due():
+    # 3-ways review 2026-12-07: the hourly job re-paged every won deal of every business 12x a day.
+    db = _ready()
+    spy = patch.object(co, "find_candidates", wraps=co.find_candidates)
+    with _waba(), spy as found, patch("app.services.meta_cloud.send_template_message", new=AsyncMock(return_value=OK)):
+        assert co.send_comeback_offers(db, DAYTIME) == 0
+        assert co.send_comeback_offers(db, DAYTIME + timedelta(hours=1)) == 0
+        assert found.call_count == 1                        # second run of the same IST day skips the scan
+        _customer(db, "late")
+        assert co.send_comeback_offers(db, DAYTIME + timedelta(days=1)) == 1   # next IST day scans again

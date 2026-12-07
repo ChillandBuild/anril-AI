@@ -344,12 +344,11 @@
     }
    },
    "defaults": [
-    "money_in_today",
-    "to_collect",
     "orders_pending",
     "ads_today",
     "quotes_open",
-    "profit_month"
+    "profit_month",
+    "expenses_today"
    ],
    "hot_bar": null,
    "low_stock": null,

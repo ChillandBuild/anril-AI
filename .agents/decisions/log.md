@@ -434,6 +434,9 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **376** | `companion_reply_grades` (2026-12-07, Jothidar phase 5): table for the nightly offline grades of a sample of companion replies; RLS on, blocks nothing |
 | **377** | `companion_kb_from_web` (2026-12-07): `companion_kb_documents` gains source `web` and `source_url` with a unique index so a page is added once per collection |
 | **378** | `companion_period_rules` (2026-12-07): `companions.period_rules jsonb`, the business's timing rules so code picks the தசை-புத்தி; empty = off |
+| **379** | `report_card_passed` (2026-12-07, applied live as 372_report_card_passed): `ai_report_card_counts` counts a handover with no inbound-message join, so Passed to a person = Reports > Team |
+| **380** | `message_hours` (2026-12-07, applied live as 373_message_hours): seeds `app_settings.message_hours` from lead_reply_quiet_* (0 rows live); default every day 09:00-21:00 IST |
+| **381** | `keeps_stock` (2026-12-07, applied live as 374_keeps_stock): seeds `app_settings.keeps_stock='true'` for businesses with stock activity (0 rows live) |
 
 ---
 
@@ -2725,3 +2728,13 @@ Moved by the second-brain audit so the active backlog lists only open work. Text
 - **Backend:** `brain_overview` also returns `missing_items` (`{key,label,tab}`) so each readiness gap opens its own editor; `missing` is unchanged and the new field is optional on the frontend.
 - **Bell:** `shop_order` added to `MONEY_ALERT_TYPES`, so only the owner or someone with `deals.view` gets it.
 - **Not checked in a browser:** the tabs-row layout (Prem skipped the check) and the test-chat scroll fix. See the backlog.
+
+## 2026-12-07 — Yellow fixes from the UX audit (migrations 379–381, applied on Supabase 2026-12-07 under the names 372_report_card_passed / 373_message_hours / 374_keeps_stock)
+- **Decisions (Prem, per item)**: one "Needs you" = pending handovers (Home list, Home total and Chats count); one "Passed to a person" rule (Reports > Team) in the report card and Brain (379); one "Messages go out" setting (`app_settings.message_hours`, IST, owner picks days/times or no quiet hours) for automatic messages only (380 seeds it from lead_reply_quiet_* only); "Do you keep stock?" switch hides stock screens and the AI's out-of-stock tool (381 seeds true for tenants with stock activity; live 0); money cards only on Orders, Home gets one line; phone bar Today·Chats·Bookings·Orders·More; one "Came from" filter.
+- **Bulk AI calls**: follow each business's calling hours but never outside 09:00–21:00 IST, even with hours switched off (security + fresh review 2026-12-07; the old fixed window was the legal bound).
+- **Home "new leads this week" trend**: the previous window's last day is cut at the current clock time, so a morning week-so-far isn't compared with 7 full days.
+- **Come-back offer**: now hourly inside message hours, max 100/business/day; a business with nobody due is skipped for the rest of that IST day.
+- **Deleting a lead** resolves its pending handover (like blocking).
+- **Default message hours (Prem, 2026-12-07)**: every day 09:00–21:00 for a business that never saved its own, knowingly wider than the old per-feature windows (day-step templates 10–20 Mon–Sat; feedback 10–20; come-back once a day). The one business whose silence nudge started at 03:00 also takes this default.
+- **Applied 2026-12-07, before the code deploy**: 379 left the 3 busiest businesses' 30-day cards unchanged (passed-to-person = the Team rule count) and keeps EXECUTE to service_role only; 380 and 381 inserted 0 rows (no lead_reply_quiet_* rows, no stock activity). The deployed frontend clamps the card numbers, so 379 is safe ahead of the deploy; 380/381 keys are ignored by the old backend.
+- **Merged with the three-drawers Knowledge and Brain redesign (2026-12-07)**: their work won where both touched. The Kit is now three prompts (no Word templates, no split_kit), so P1-4 (8+2 Kit headings) is fully superseded: the readiness list stays at its 8 items, since hours and contact live in Settings, not the Profile; the Brain overview page keeps its own BrainHeader (switch, Refresh, Undo, Test tab) instead of SetupShell, which the other 6 Setup tabs use.

@@ -72,6 +72,18 @@ class DueTests(unittest.TestCase):
     def due(self, step=None):
         return crf.due_lead_ids(self.db, T1, step or _step(), NOW)
 
+    def test_due_over_a_closed_weekend_is_not_expired_when_hours_open(self):
+        # Hours Mon-Fri 10-18. Due Friday 19:00 IST; the run is Monday 10:05 IST: still picked.
+        self.db.add("app_settings", tenant_id=T1, key="message_hours",
+                    value='{"on": true, "days": [0,1,2,3,4], "start": "10:00", "end": "18:00"}')
+        a = _lead(self.db, "a")
+        self.db.add("broadcast_recipients", tenant_id=T1, broadcast_id=BROADCAST, lead_id=a, send_status="sent",
+                    created_at="2026-12-01T05:00:00+00:00")
+        self.db.add("messages", tenant_id=T1, lead_id=a, direction="inbound", content="hi",
+                    created_at="2026-12-02T13:30:00+00:00")           # Wed 19:00 IST + 48h = Fri 19:00 IST
+        monday = datetime(2026, 12, 7, 4, 35, tzinfo=timezone.utc)    # Monday 10:05 IST
+        self.assertEqual(crf.due_lead_ids(self.db, T1, _step(), monday), [a])
+
     def test_replied_and_no_order_is_due_after_the_wait(self):
         a = _lead(self.db, "a")
         _sent(self.db, a, 5)
@@ -211,10 +223,23 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self._due_person("b-organic")  # segment B, organic
         self.assertEqual(await rs.process_due_reengagements(), 0)
 
-    async def test_nothing_goes_out_at_night_or_on_sunday(self):
+    async def test_nothing_goes_out_on_a_day_the_business_has_off(self):
+        self._due_person("a")
+        saturday = datetime(2026, 11, 28, 6, 30, tzinfo=timezone.utc)   # Saturday 12:00 IST
+        self.db.add("app_settings", tenant_id=T1, key="message_hours",
+                            value='{"on": true, "days": [0,1,2,3,4], "start": "10:00", "end": "18:00"}')
+        with patch.object(rs, "utcnow", return_value=saturday):
+            self.assertEqual(await rs.process_due_reengagements(), 0)
+        self.send.assert_not_awaited()
+        self.db.rows("app_settings")[-1]["value"] = '{"on": false, "days": [0,1,2,3,4], "start": "10:00", "end": "18:00"}'
+        rs._CAMPAIGN_REPLY_SCANNED.clear()
+        with patch.object(rs, "utcnow", return_value=saturday):
+            self.assertEqual(await rs.process_due_reengagements(), 1)
+
+    async def test_nothing_goes_out_outside_default_hours(self):
         self._due_person("a")
         for moment in (datetime(2026, 11, 24, 17, 0, tzinfo=timezone.utc),  # 22:30 IST
-                       datetime(2026, 11, 29, 6, 30, tzinfo=timezone.utc)):  # Sunday
+                       datetime(2026, 11, 29, 16, 30, tzinfo=timezone.utc)):  # 22:00 IST
             with patch.object(rs, "utcnow", return_value=moment):
                 self.assertEqual(await rs.process_due_reengagements(), 0)
         self.send.assert_not_awaited()

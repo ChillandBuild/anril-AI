@@ -31,7 +31,7 @@ def client(db):
     app = FastAPI()
     app.include_router(routes.router, prefix=URL)
     app.dependency_overrides[get_tenant_and_role] = lambda: {"tenant_id": T, "role": "owner", "permissions": []}
-    settings = {"quiet_enabled": True, "quiet_start": "21:00", "quiet_end": "09:00", "daily_cap": 3}
+    settings = {"daily_cap": 3}
     with patch.object(routes, "get_supabase", return_value=db),          patch.object(svc, "read_settings", return_value=settings), \
          patch.object(routes.lead_reply, "template_status",
                       side_effect=lambda _db, _t, name: "APPROVED" if name == "promo" else "PENDING"):

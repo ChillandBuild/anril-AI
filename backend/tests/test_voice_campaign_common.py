@@ -68,7 +68,60 @@ _IST = common.IST
     (datetime(2026, 12, 2, 20, 59, tzinfo=_IST), None),
 ])
 def test_next_calling_start_is_the_next_9_am_india_time(now, want):
-    assert common.next_calling_start(now.astimezone(timezone.utc)) == want
+    assert common.next_calling_start(_RULES, now.astimezone(timezone.utc)) == want
+
+
+_RULES = {"calling_hours_on": True, "calling_start": "09:00", "calling_end": "21:00"}
+_TEN_TO_SIX = {**_RULES, "calling_start": "10:00", "calling_end": "18:00"}
+
+
+def test_window_uses_tenant_hours():
+    assert common.within_calling_hours(_TEN_TO_SIX, datetime(2026, 12, 2, 18, 30, tzinfo=_IST)) is False
+    assert common.within_calling_hours(_TEN_TO_SIX, datetime(2026, 12, 2, 17, 59, tzinfo=_IST)) is True
+    assert common.within_calling_hours(_TEN_TO_SIX, datetime(2026, 12, 2, 18, 0, tzinfo=_IST)) is False  # end is exclusive
+    assert common.within_calling_hours(_TEN_TO_SIX, datetime(2026, 12, 2, 10, 0, tzinfo=_IST)) is True   # start inclusive
+
+
+def test_waiting_reason_uses_tenant_start():
+    assert common.next_calling_start(_TEN_TO_SIX, datetime(2026, 12, 2, 7, 0, tzinfo=_IST)) == datetime(2026, 12, 2, 10, 0, tzinfo=_IST)
+    assert common.next_calling_start(_TEN_TO_SIX, datetime(2026, 12, 2, 18, 30, tzinfo=_IST)) == datetime(2026, 12, 3, 10, 0, tzinfo=_IST)
+    assert common.next_calling_start(_TEN_TO_SIX, datetime(2026, 12, 2, 12, 0, tzinfo=_IST)) is None
+
+
+def test_hours_off_still_keeps_bulk_calls_inside_9am_to_9pm():
+    # Security review 2026-12-07: hours switched off must not let the dispatcher dial at 3 am.
+    off = {**_RULES, "calling_hours_on": False}
+    assert common.within_calling_hours(off, datetime(2026, 12, 2, 3, 0, tzinfo=_IST)) is False
+    assert common.within_calling_hours(off, datetime(2026, 12, 2, 21, 0, tzinfo=_IST)) is False
+    assert common.within_calling_hours(off, datetime(2026, 12, 2, 15, 0, tzinfo=_IST)) is True
+    assert common.next_calling_start(off, datetime(2026, 12, 2, 3, 0, tzinfo=_IST)) == datetime(2026, 12, 2, 9, 0, tzinfo=_IST)
+    assert common.next_calling_start(off, datetime(2026, 12, 2, 15, 0, tzinfo=_IST)) is None
+
+
+def test_wide_business_hours_are_clamped_to_9am_to_9pm():
+    wide = {**_RULES, "calling_start": "06:00", "calling_end": "23:30"}
+    assert common.within_calling_hours(wide, datetime(2026, 12, 2, 7, 0, tzinfo=_IST)) is False
+    assert common.within_calling_hours(wide, datetime(2026, 12, 2, 22, 0, tzinfo=_IST)) is False
+    assert common.next_calling_start(wide, datetime(2026, 12, 2, 22, 0, tzinfo=_IST)) == datetime(2026, 12, 3, 9, 0, tzinfo=_IST)
+    assert common.calling_hours_label(wide) == "9 am to 9 pm"
+
+
+def test_hours_wholly_outside_9_to_9_fall_back_to_9_to_9():
+    late = {**_RULES, "calling_start": "21:30", "calling_end": "23:00"}
+    assert common.within_calling_hours(late, datetime(2026, 12, 2, 22, 0, tzinfo=_IST)) is False
+    assert common.next_calling_start(late, datetime(2026, 12, 2, 22, 0, tzinfo=_IST)) == datetime(2026, 12, 3, 9, 0, tzinfo=_IST)
+
+
+@pytest.mark.parametrize("start,end,want", [
+    ("09:00", "21:00", "9 am to 9 pm"), ("10:00", "18:00", "10 am to 6 pm"), ("10:30", "18:00", "10:30 am to 6 pm"),
+    ("09:00", "12:00", "9 am to 12 pm"), ("00:00", "12:00", "9 am to 12 pm"), ("12:00", "20:45", "12 pm to 8:45 pm"),
+])
+def test_calling_hours_label(start, end, want):
+    assert common.calling_hours_label({**_RULES, "calling_start": start, "calling_end": end}) == want
+
+
+def test_calling_hours_label_when_off():
+    assert common.calling_hours_label({**_RULES, "calling_hours_on": False}) == "9 am to 9 pm"
 
 
 @pytest.mark.parametrize("facts,want", [

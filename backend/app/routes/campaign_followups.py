@@ -3,7 +3,7 @@ that follow one broadcast.
 
 Same shape and rights as Lead Reply follow-ups (leads.view to read, leads.manage to change); the engine is
 services/campaign_followups.py, the design docs/superpowers/specs/2026-12-01-campaign-followups-design.md.
-Quiet hours and the daily limit are shared with Lead Reply and saved through its /settings route.
+Message hours (Settings > Account) apply here too; the daily limit is shared with Lead Reply and saved through its /settings route.
 """
 import json
 from datetime import datetime, timedelta, timezone

@@ -5,7 +5,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 import httpx
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
 from pydantic import BaseModel, Field
 from app.db.supabase import get_supabase
 from app.config import settings as env_settings
@@ -2080,6 +2080,56 @@ async def patch_inbox_config(payload: InboxConfigUpdate, ctx: dict = Depends(req
     merged = {**current, **patch}
     save_inbox_config(tenant_id, merged)
     return merged
+
+
+@router.get("/message-hours")
+async def get_message_hours_route(ctx: dict = Depends(require_settings_read)):
+    """When automatic messages (follow-ups, reminders, offers) may go out. See services/message_hours.py."""
+    from app.services.message_hours import get_message_hours
+    return get_message_hours(get_supabase(), ctx["tenant_id"])
+
+
+@router.put("/message-hours")
+async def put_message_hours_route(body: dict = Body(...), ctx: dict = Depends(require_settings_manage)):
+    import json
+    from app.services.message_hours import SETTING_KEY, normalize, validate_message_hours
+    problem = validate_message_hours(body)
+    if problem:
+        raise HTTPException(status_code=422, detail=problem)
+    saved = normalize(body)
+    get_supabase().table("app_settings").upsert({
+        "tenant_id": ctx["tenant_id"],
+        "key": SETTING_KEY,
+        "value": json.dumps(saved),
+        "is_secret": False,
+        "updated_at": "now()",
+    }, on_conflict="tenant_id,key").execute()
+    return saved
+
+
+@router.get("/keeps-stock")
+async def get_keeps_stock_route(ctx: dict = Depends(require_settings_read)):
+    """"Do you keep stock of goods?" See services/keeps_stock.py."""
+    from app.services.keeps_stock import keeps_stock
+    return {"keeps_stock": keeps_stock(ctx["tenant_id"])}
+
+
+@router.put("/keeps-stock")
+async def put_keeps_stock_route(body: dict = Body(...), ctx: dict = Depends(require_settings_manage)):
+    from app.config_dynamic import invalidate_cache
+    from app.services.keeps_stock import SETTING_KEY
+    value = body.get("keeps_stock")
+    if not isinstance(value, bool):
+        raise HTTPException(status_code=422, detail="'keeps_stock' must be true or false")
+    get_supabase().table("app_settings").upsert({
+        "tenant_id": ctx["tenant_id"],
+        "key": SETTING_KEY,
+        "value": "true" if value else "false",
+        "is_secret": False,
+        "updated_at": "now()",
+    }, on_conflict="tenant_id,key").execute()
+    invalidate_cache(SETTING_KEY)
+    return {"keeps_stock": value}
 
 
 @router.get("/ai-auto-reply")

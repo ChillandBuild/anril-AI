@@ -4,7 +4,6 @@ Each follow-up: a name, who gets it, and 1-5 steps. The engine is services/lead_
 the design is docs/superpowers/specs/2026-11-30-lead-reply-followups-design.md. Same rights as the
 other follow-ups: leads.view to read, leads.manage to change.
 """
-import re
 from typing import Literal
 from uuid import UUID
 
@@ -27,7 +26,6 @@ require_leads_manage = require_permission("leads.manage")
 PER_PAGE = 25
 MAX_NAME = 80
 MAX_TEXT = 1000
-_TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 
 class StepIn(BaseModel):
@@ -54,9 +52,6 @@ class FollowUpIn(BaseModel):
 
 
 class SettingsIn(BaseModel):
-    quiet_enabled: bool
-    quiet_start: str
-    quiet_end: str
     daily_cap: int
 
 
@@ -196,14 +191,9 @@ def list_forms(ctx: dict = Depends(require_leads_view)):
 
 @router.put("/settings")
 def save_settings(body: SettingsIn, ctx: dict = Depends(require_leads_manage)):
-    if not (_TIME.match(body.quiet_start) and _TIME.match(body.quiet_end)):
-        _bad("Quiet hours need a start and end time")
     if not 1 <= body.daily_cap <= svc.MAX_CAP:
         _bad(f"The daily limit is from 1 to {svc.MAX_CAP}")
     tenant_id = ctx["tenant_id"]
-    save_setting(svc.QUIET_ENABLED_KEY, "true" if body.quiet_enabled else "false", tenant_id=tenant_id)
-    save_setting(svc.QUIET_START_KEY, body.quiet_start, tenant_id=tenant_id)
-    save_setting(svc.QUIET_END_KEY, body.quiet_end, tenant_id=tenant_id)
     save_setting(svc.DAILY_CAP_KEY, str(body.daily_cap), tenant_id=tenant_id)
     return svc.read_settings(tenant_id)
 

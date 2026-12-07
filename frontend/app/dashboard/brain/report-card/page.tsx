@@ -32,7 +32,7 @@ function Ring({ pct, alone, chats }: { pct: number | null; alone: number; chats:
   );
 }
 
-function SplitBar({ parts }: { parts: { label: string; value: number; color: string }[] }) {
+function SplitBar({ parts, note }: { parts: { label: string; value: number; color: string }[]; note?: string }) {
   const shown = parts.filter((p) => p.value > 0);
   return (
     <div className="min-w-0 flex-[1_1_260px]">
@@ -50,6 +50,7 @@ function SplitBar({ parts }: { parts: { label: string; value: number; color: str
           </li>
         ))}
       </ul>
+      {note && <p className="mt-1 font-body text-xs text-ink-secondary">{note}</p>}
     </div>
   );
 }
@@ -103,6 +104,8 @@ export default function ReportCardPage() {
   }
 
   const split = card ? splitChats(card) : null;
+  const days = period.replace("d", "");
+  const periodText = `last ${days} days`;
   const vsLabel = period === "7d" ? "last week" : `the ${period.replace("d", "")} days before`;
 
   return (
@@ -127,9 +130,8 @@ export default function ReportCardPage() {
                   <Ring pct={card.handled_alone_pct} alone={split.alone} chats={card.chats} />
                   <SplitBar parts={[
                     { label: "Handled alone", value: split.alone, color: "#038285" },
-                    { label: "Passed to a person", value: split.person, color: "#d97706" },
-                    { label: "Couldn't answer", value: split.couldnt, color: "#e11d48" },
-                  ]} />
+                    { label: `Passed to a person · ${periodText}`, value: split.person, color: "#d97706" },
+                  ]} note={split.couldnt > 0 ? `of which ${split.couldnt} couldn't be answered` : undefined} />
                 </div>
               )}
             </section>
@@ -146,7 +148,7 @@ export default function ReportCardPage() {
           </div>
           {card.results && card.chats > 0 && (
             <section className="card" aria-labelledby="results-h">
-              <h2 id="results-h" className="font-display text-base font-bold text-ink">Chats by result <span className="font-body text-xs font-normal text-ink-secondary">what happened after the AI replied</span></h2>
+              <h2 id="results-h" className="font-display text-base font-bold text-ink">Chats by result <span className="font-body text-xs font-normal text-ink-secondary">what happened after the AI replied · {periodText}</span></h2>
               <ul className="mt-3 space-y-2">
                 {RESULT_ROWS.map((r) => {
                   const value = card.results?.[r.key] ?? 0;

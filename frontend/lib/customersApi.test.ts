@@ -19,6 +19,7 @@ import {
   percentText,
   pickedGroupName,
   refundMethodWords,
+  rowAction,
   starsText,
   telHref,
 } from "./customersApi";
@@ -39,6 +40,17 @@ describe("buildLeadsQuery", () => {
     expect(qs.get("page")).toBe("2");
     expect(qs.get("limit")).toBe("25");
     expect(qs.get("sort")).toBe("urgent");
+  });
+
+  it("sends a Meta ad campaign / broadcast pick with came_from, never source_filter", () => {
+    const meta = buildLeadsQuery({ came_from: "meta_ad", ad_campaign_id: "c1", source_filter: "meta_ads" });
+    expect(meta.get("came_from")).toBe("meta_ad");
+    expect(meta.get("ad_campaign_id")).toBe("c1");
+    expect(meta.has("source_filter")).toBe(false);
+    const bc = buildLeadsQuery({ came_from: "broadcast", broadcast_id: "b1" });
+    expect(bc.get("came_from")).toBe("broadcast");
+    expect(bc.get("broadcast_id")).toBe("b1");
+    expect(bc.has("source_filter")).toBe(false);
   });
 
   it("leaves out empty filters and 'all' for came_from", () => {
@@ -193,5 +205,31 @@ describe("looksLikePhone", () => {
     expect(looksLikePhone("priya")).toBe(false);
     expect(looksLikePhone("12345")).toBe(false);
     expect(looksLikePhone("98765abc43210")).toBe(false);
+  });
+});
+
+describe("rowAction", () => {
+  const now = new Date("2026-12-07T12:00:00Z");
+  const ago = (h: number, m = 0) => new Date(now.getTime() - (h * 60 + m) * 60_000).toISOString();
+  const base = { source: "whatsapp", opted_out: false };
+
+  it("replies when the 24 hour window is still open", () => {
+    expect(rowAction({ ...base, last_inbound_at: ago(23, 59) }, now)).toBe("reply");
+  });
+  it("sends a template once the window has closed", () => {
+    expect(rowAction({ ...base, last_inbound_at: ago(24, 1) }, now)).toBe("template");
+  });
+  it("sends a template when they never messaged", () => {
+    expect(rowAction({ ...base, last_inbound_at: null }, now)).toBe("template");
+    expect(rowAction({ ...base }, now)).toBe("template");
+  });
+  it("shows no action for someone who said stop", () => {
+    expect(rowAction({ ...base, opted_out: true, last_inbound_at: ago(1) }, now)).toBe("none");
+  });
+  it("always replies on channels with no 24 hour window", () => {
+    for (const source of ["telegram", "instagram", "facebook"]) {
+      expect(rowAction({ source, opted_out: false, last_inbound_at: null }, now)).toBe("reply");
+      expect(rowAction({ source, opted_out: false, last_inbound_at: ago(72) }, now)).toBe("reply");
+    }
   });
 });

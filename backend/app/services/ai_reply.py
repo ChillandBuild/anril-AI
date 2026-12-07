@@ -1605,9 +1605,11 @@ def _load_catalog_ai_rules(db, tenant_id: str) -> dict:
 NO_DISCOUNT = "NO DISCOUNT"  # the item's "AI never offers a discount" (ai_max_discount_pct 0); send_quote refuses any
 
 
-def catalog_prompt(items: list[dict], directive: str, rules: dict) -> tuple[str, list[dict], dict[str, dict], int]:
+def catalog_prompt(items: list[dict], directive: str, rules: dict, keeps_stock: bool = True) -> tuple[str, list[dict], dict[str, dict], int]:
     """Pure half of _build_catalog_context: the CATALOG prompt block and tool definitions for
-    the given candidate items. Split out so the conversation eval renders exactly this text."""
+    the given candidate items. Split out so the conversation eval renders exactly this text.
+    keeps_stock=False (the business does not hold goods, Settings > Business details) leaves out
+    the out-of-stock tool and its prompt paragraph."""
     if not items and not directive:
         return "", [], {}, 0
 
@@ -1707,8 +1709,9 @@ def catalog_prompt(items: list[dict], directive: str, rules: dict) -> tuple[str,
         text_block += f"\n\nYou may recommend up to {max_images} item(s) with photos per reply."
     if any(row.get("price_paise") is not None for row in items):
         tools.append(dict(_SEND_QUOTE_TOOL))
-    if any(row.get("stock_quantity") == 0 or any((v.get("stock_quantity") or 0) <= 0 for v in row.get("variants") or [])
-           for row in items):
+    if keeps_stock and any(
+            row.get("stock_quantity") == 0 or any((v.get("stock_quantity") or 0) <= 0 for v in row.get("variants") or [])
+            for row in items):
         tools.append(dict(_STOCK_REQUEST_TOOL))
         text_block += (
             "\n\nWhen the customer asks for something marked OUT OF STOCK (or a size/colour under OUT now): say so, "
@@ -1862,7 +1865,10 @@ async def _build_catalog_context(
             logger.warning(f"Failed to load catalog items for tenant {tenant_id}: {e}")
             return "", [], {}, 0
 
-    return catalog_prompt(_attach_variants(db, tenant_id, items), directive, rules)
+    from app.services.keeps_stock import stock_features_on
+    # A failed read counts as on: the out-of-stock tool only matters when an item shows 0 anyway.
+    return catalog_prompt(_attach_variants(db, tenant_id, items), directive, rules,
+                          keeps_stock=stock_features_on(tenant_id))
 
 
 def _with_product_link(reply_text: str, tenant_id: str, lead_id: str | None, item_ids, db) -> str:

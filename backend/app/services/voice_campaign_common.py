@@ -22,9 +22,10 @@ import json
 import logging
 import re
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 from app.config_dynamic import get_setting, get_setting_strict
+from app.services.call_rules import now_ist, within_calling_hours as _rules_within
 
 logger = logging.getLogger(__name__)
 
@@ -101,8 +102,6 @@ AI_VOICES = ("Zephyr", "Puck", "Charon", "Kore", "Fenrir", "Leda", "Orus", "Aoed
              "Vindemiatrix", "Sadachbia", "Sadaltager", "Sulafat")
 
 IST = timezone(timedelta(hours=5, minutes=30))
-CALLING_HOURS_START = time(9, 0)   # first call may start at 9:00 am IST
-CALLING_HOURS_END = time(21, 0)    # no call starts at or after 9:00 pm IST
 SECONDS_PER_CALL_ESTIMATE = 45     # for the "about 22 min" line on the confirm step
 # A call may ring 30 s and then run 180 s (piopiy_client.RING_SECONDS + MAX_CALL_SECONDS). Sweeping sooner
 # would free the line of a call that is still live and let a 5th one start.
@@ -200,25 +199,56 @@ def is_blocked(lead: dict) -> bool:
     return bool(lead.get("do_not_call")) or bool(lead.get("opted_out")) or lead.get("call_status") == "dnc"
 
 
-def within_calling_hours(now: datetime | None = None) -> bool:
-    """True between 9:00 am and 9:00 pm India time. Example: 8:59 pm -> True, 9:00 pm -> False."""
-    local = (now or datetime.now(timezone.utc)).astimezone(IST).time()
-    return CALLING_HOURS_START <= local < CALLING_HOURS_END
+# Bulk AI calls never dial outside 9 am-9 pm India time, whatever the business's own calling hours say
+# (security review 2026-12-07: hours switched off let the dispatcher dial at 3 am on the shared line).
+BULK_EARLIEST = "09:00"
+BULK_LATEST = "21:00"
 
 
-def next_calling_start(now: datetime | None = None) -> datetime | None:
+def bulk_window(rules: dict) -> tuple[str, str]:
+    """The (start, end) HH:MM window bulk calls use: the business's calling hours cut to 9 am-9 pm.
+    Hours off, or hours wholly outside 9-9, -> 9 am-9 pm. Example: 06:00-23:30 -> ("09:00", "21:00");
+    10:00-18:00 -> ("10:00", "18:00")."""
+    if not rules["calling_hours_on"]:
+        return BULK_EARLIEST, BULK_LATEST
+    start = max(rules["calling_start"], BULK_EARLIEST)
+    end = min(rules["calling_end"], BULK_LATEST)
+    return (start, end) if start < end else (BULK_EARLIEST, BULK_LATEST)
+
+
+def within_calling_hours(rules: dict, now: datetime | None = None) -> bool:
+    """True when a bulk call may start now: inside bulk_window (India time, end exclusive).
+    Example: hours 10:00-18:00, 6:30 pm -> False; hours off, 3 am -> False."""
+    start, end = bulk_window(rules)
+    return _rules_within({"calling_start": start, "calling_end": end}, now)
+
+
+def next_calling_start(rules: dict, now: datetime | None = None) -> datetime | None:
     """When calls may next go out, or None when they may go out right now.
-    Examples (IST): 2 Dec 9:16 pm -> 3 Dec 9:00 am; 3 Dec 12:30 am -> 3 Dec 9:00 am; 2 Dec 3:00 pm -> None."""
-    now = now or datetime.now(timezone.utc)
-    if within_calling_hours(now):
+    Examples (hours 9 am-9 pm, IST): 2 Dec 9:16 pm -> 3 Dec 9:00 am; 3 Dec 12:30 am -> 3 Dec 9:00 am; 3:00 pm -> None."""
+    if within_calling_hours(rules, now):
         return None
-    local = now.astimezone(IST)
-    day = local.date() if local.time() < CALLING_HOURS_START else local.date() + timedelta(days=1)
-    return datetime.combine(day, CALLING_HOURS_START, tzinfo=IST)
+    local = now_ist(now)
+    start = datetime.strptime(bulk_window(rules)[0], "%H:%M").time()
+    day = local.date() if local.time() < start else local.date() + timedelta(days=1)
+    return datetime.combine(day, start, tzinfo=IST)
+
+
+def _clock_label(hhmm: str) -> str:
+    h, m = (int(x) for x in hhmm.split(":"))
+    suffix = "am" if h < 12 else "pm"
+    h12 = h % 12 or 12
+    return f"{h12} {suffix}" if m == 0 else f"{h12}:{m:02d} {suffix}"
+
+
+def calling_hours_label(rules: dict) -> str:
+    """The bulk-call hours as a client reads them. Examples: "9 am to 9 pm", "10:30 am to 6 pm"."""
+    start, end = bulk_window(rules)
+    return f"{_clock_label(start)} to {_clock_label(end)}"
 
 
 # Why a running campaign is not dialing anyone right now (the results card shows it).
-WAIT_AFTER_HOURS = "after_hours"   # outside 9 am to 9 pm India time: the dispatcher holds every call
+WAIT_AFTER_HOURS = "after_hours"   # outside this business's calling hours (India time): the dispatcher holds its calls
 WAIT_OUR_SIDE = "our_side"         # voice_dispatch_health: a broken setting has stopped calls for over 2 minutes
 WAIT_LINES_BUSY = "lines_busy"     # all Piopiy lines are in use, by any client
 
@@ -227,7 +257,7 @@ def pick_waiting_reason(after_hours: bool, our_side: bool, lines_busy: bool) -> 
     """The ONE reason the client sees when several hold their calls at once, or None when nothing does.
     Order: the clock first (it holds every call anyway and is the only one with a sure end time), then our
     side (the client can do nothing), then busy lines (over in a minute or two).
-    Example: 9:16 pm and Piopiy also refusing calls -> after_hours ("calls start at 9:00 am")."""
+    Example: 9:16 pm and Piopiy also refusing calls -> after_hours (calls resume at that business's own start time)."""
     if after_hours:
         return WAIT_AFTER_HOURS
     if our_side:

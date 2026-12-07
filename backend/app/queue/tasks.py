@@ -554,7 +554,7 @@ async def course_waitlist_seats(timestamp: int) -> None:
 
 
 # Customers › Feedback (v9.2 #17). Class C: it messages customers; the row is written before the send and
-# a unique index per order/booking means a re-run never asks twice. Only 10 AM-8 PM IST (checked inside).
+# a unique index per order/booking means a re-run never asks twice. Only inside each business's message hours (checked inside).
 @queue_app.periodic(cron="*/15 * * * *", periodic_id="feedback-ask")
 @queue_app.task(name="feedback-ask", **_one_at_a_time("feedback-ask"), queue="messages")
 async def feedback_ask(timestamp: int) -> None:
@@ -606,10 +606,10 @@ async def fee_reminders(timestamp: int) -> None:
     await send_fee_reminders()
 
 
-@queue_app.periodic(cron=_daily_ist_as_utc_cron(11, 0), periodic_id="comeback-offers")
+@queue_app.periodic(cron="0 * * * *", periodic_id="comeback-offers")
 @queue_app.task(name="comeback-offers", **_one_at_a_time("comeback-offers"), queue="messages")
 def comeback_offers(timestamp: int) -> None:
-    """11 AM IST: the come-back offer to customers who bought before but not in 60 days (at most once a month)."""
+    """Hourly: the come-back offer to customers who bought before but not in 60 days (at most once a month), only in each business's message hours, at most 100 a business a day."""
     from app.db.supabase import get_supabase
     from app.services.comeback_offer import send_comeback_offers
     send_comeback_offers(get_supabase())

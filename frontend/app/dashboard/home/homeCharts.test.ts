@@ -146,7 +146,6 @@ describe("seriesCaption", () => {
     expect(seriesCaption("won_month", "Won this month")).toBe("Won per day");
     expect(seriesCaption("callbacks_today", "Follow-ups due today")).toBe("Call-backs scheduled per day");
     expect(seriesCaption("new_enquiries_today", "New enquiries today")).toBe("New enquiries per day");
-    expect(seriesCaption("money_in_today", "Money in today")).toBe("Money in per day");
   });
 
   it("falls back to the box label for a box added later", () => {

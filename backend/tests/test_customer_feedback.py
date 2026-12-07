@@ -1,6 +1,7 @@
 """Customers > Feedback (services/customer_feedback.py, routes/customer_feedback.py).
 Everything outside is faked: the database (FakeSupabase), WhatsApp, the bell, the settings."""
 import asyncio
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -13,7 +14,7 @@ from tests.fake_supabase import FakeSupabase
 
 T1, T2 = "t-1", "t-2"
 PHONE = "+919876543210"
-IST = fb.IST
+IST = timezone(timedelta(hours=5, minutes=30))
 NOW = datetime(2026, 11, 23, 11, 0, tzinfo=IST).astimezone(timezone.utc)   # Monday 11 AM IST
 
 
@@ -146,13 +147,43 @@ def test_asks_a_kept_booking_with_the_column_name_as_staff(w):
     assert w.sent[0][3][0]["parameters"][1]["text"] == "Haircut"
 
 
-@pytest.mark.parametrize("hour,expected", [(9, 0), (10, 1), (19, 1), (20, 0)])
-def test_only_between_10_and_8_ist(w, hour, expected):
+# Default message hours: 09:00-21:00 IST, every day.
+@pytest.mark.parametrize("hour,expected", [(8, 0), (9, 1), (10, 1), (20, 1), (21, 0)])
+def test_only_inside_default_message_hours(w, hour, expected):
     w.approve()
     w.order()
     at = datetime(2026, 11, 23, hour, 30, tzinfo=IST).astimezone(timezone.utc)
     assert run(fb.ask_due_feedback(at)) == expected
     assert len(w.sent) == expected
+
+
+def _hours(w, **over):
+    h = {"on": True, "days": [0, 1, 2, 3, 4], "start": "10:00", "end": "18:00"}
+    h.update(over)
+    w.db.add("app_settings", tenant_id=T1, key="message_hours", value=json.dumps(h))
+
+
+def test_no_ask_on_a_day_the_business_has_off_unless_hours_are_off(w):
+    w.approve()
+    saturday = datetime(2026, 11, 28, 12, 0, tzinfo=IST)
+    w.order(delivered_at=iso(saturday - timedelta(hours=30)))
+    _hours(w)
+    assert run(fb.ask_due_feedback(saturday)) == 0 and w.sent == []
+    next(r for r in w.db.rows("app_settings") if r["key"] == "message_hours")["value"] = json.dumps(
+        {"on": False, "days": [0, 1, 2, 3, 4], "start": "10:00", "end": "18:00"})
+    assert run(fb.ask_due_feedback(saturday)) == 1
+
+
+def test_ask_due_over_a_closed_weekend_is_not_expired_when_hours_open(w):
+    # Delivered Thursday 19:00 IST: due Friday 19:00, hours Mon-Fri 10-18, run Monday 10:05 (87 h after delivery).
+    w.approve()
+    w.order(delivered_at=iso(datetime(2026, 12, 3, 19, 0, tzinfo=IST)))
+    _hours(w)
+    assert run(fb.ask_due_feedback(datetime(2026, 12, 7, 10, 5, tzinfo=IST))) == 1
+    # Still too late once the 48 h after the hours open have passed.
+    w.db.rows("customer_feedback").clear()
+    w.sent.clear()
+    assert run(fb.ask_due_feedback(datetime(2026, 12, 9, 10, 5, tzinfo=IST))) == 0
 
 
 @pytest.mark.parametrize("hours,expected", [(10, 0), (23, 0), (25, 1), (71, 1), (80, 0)])
@@ -453,3 +484,9 @@ def test_lead_lookup_by_phone_matches_both_spellings_and_prefers_said_stop():
     assert cfb._lead_row(db, "t1", None, "+919876500001")["id"] == "L2"
     assert cfb._lead_row(db, "t1", None, "+910000000000") == {}
     assert cfb._lead_row(db, "t2", None, "+919876500001") == {}
+
+
+def test_still_askable_needs_a_readable_time():
+    hours = {"on": False, "days": [0], "start": "10:00", "end": "18:00"}
+    assert fb._still_askable(hours, None, NOW) is False
+    assert fb._still_askable(hours, "not a time", NOW) is False

@@ -23,8 +23,9 @@ import {
   FileText,
   X, Eraser, MoreVertical,
   ArrowLeft, Check, CheckCheck, Smile, SendHorizontal, Paperclip, CreditCard, Lock,
-  PanelRightOpen, PanelRightClose, UserRound, Loader2, Phone,
+  PanelRightOpen, PanelRightClose, UserRound, Loader2, Phone, Info,
 } from "lucide-react";
+import { closedChatActions } from "@/components/chatWindow";
 import { SendTemplateModal } from "@/app/dashboard/leads/SendTemplateModal";
 import { ReplyFeedback } from "@/components/ai-setup/ReplyFeedback";
 import { LikeReply } from "@/components/ai-setup/LikeReply";
@@ -81,7 +82,7 @@ const bubbleText = (msg: Message) =>
     ? (msg.content || "").replace(BUTTON_LABELS_LINE, "")
     : msg.content;
 
-const MessageBubble = memo(function MessageBubble({ msg, myUserId }: { msg: Message; myUserId: string | null }) {
+const MessageBubble = memo(function MessageBubble({ msg, myUserId, selected, onSelect }: { msg: Message; myUserId: string | null; selected: boolean; onSelect: (id: string | null) => void }) {
   const isOutbound = msg.direction === "outbound";
   // A template send shows its words, with the template's name as a small label.
   const templateName = msg.template_text ? TEMPLATE_MARKER.exec((msg.content || "").trim())?.[1] : undefined;
@@ -94,8 +95,15 @@ const MessageBubble = memo(function MessageBubble({ msg, myUserId }: { msg: Mess
     : null;
 
   return (
-    <div className={cn("flex", isOutbound && "justify-end")}>
-      <div className={cn(
+    <div className={cn("group/msg flex", isOutbound && "justify-end")} data-selected={isAi && selected ? "true" : undefined}>
+      <div
+        // Phone: tapping an AI reply selects it so its feedback buttons show. Links, buttons, media and a text selection keep their own taps.
+        onClick={isAi ? (e) => {
+          if ((e.target as HTMLElement).closest("a,button,input,textarea,img,video,audio,[role=button]")) return;
+          if (window.getSelection()?.toString()) return;
+          onSelect(selected ? null : msg.id);
+        } : undefined}
+        className={cn(
         "max-w-[82%] md:max-w-[62%] break-words px-3.5 py-2 rounded-2xl font-body text-[12.5px] max-lg:text-sm leading-relaxed",
         isOutbound
           ? isAi
@@ -242,6 +250,7 @@ export function ChatThread({
   const canDeleteLead = role === "owner" || permissions.includes("leads.manage");
   const [paymentDealOpen, setPaymentDealOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [current, setCurrent] = useState<Lead>(lead);
   const hasEscalation = Boolean(current.needs_human_attention || current.needs_human_intervention);
@@ -614,6 +623,7 @@ export function ChatThread({
   // WhatsApp drops free-text replies after 24h, so the reply box is blurred and only templates go out.
   // Wait for messages to load, or every thread would flash locked before its last inbound arrives.
   const replyLocked = !loading && outsideWindow && isWhatsApp && canReplyToConversations;
+  const closed = closedChatActions({ replyLocked });
   const replyWindowLeft = (() => {
     if (loading || !isWhatsApp || outsideWindow || !lastInbound) return null;
     const minsLeft = Math.floor((24 - hoursSinceInbound) * 60);
@@ -673,7 +683,7 @@ export function ChatThread({
       )}
       {/* Header */}
       {/* Same 68px band as the chat list header and the customer panel header. */}
-      <div className="flex h-14 shrink-0 items-center gap-2 border-b border-[#e2e8f0] bg-white px-2 md:h-[68px] md:gap-3 md:px-5">
+      <div className="flex min-h-14 shrink-0 items-center gap-2 border-b border-[#e2e8f0] bg-white px-2 py-1.5 md:h-[68px] md:gap-3 md:px-5 md:py-0">
         {onBack && (
           <button
             type="button"
@@ -691,7 +701,7 @@ export function ChatThread({
 
         {/* Name, then phone · channel · ad */}
         <div className="min-w-0 flex-1 md:min-w-[120px]">
-          <div className="flex min-w-0 items-center gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 md:flex-nowrap">
           {editingName ? (
             <input
               autoFocus
@@ -708,10 +718,10 @@ export function ChatThread({
           ) : (
             <button
               onClick={() => { setNameDraft(current.name || ""); setEditingName(true); }}
-              className="group flex min-w-0 max-w-full items-center gap-1.5"
+              className="group flex min-w-0 max-w-full items-center gap-1.5 text-left"
               title="Click to rename"
             >
-              <span className="font-display text-[15px] font-bold leading-tight text-[#0A1528] truncate">
+              <span className="font-display text-[15px] font-bold leading-tight text-[#0A1528] line-clamp-2 break-words md:line-clamp-none md:truncate">
                 {current.name || formatPhone(current.phone) || "Unknown"}
               </span>
               <Pencil size={13} className="opacity-0 group-hover:opacity-50 text-[#94a3b8] shrink-0" />
@@ -794,7 +804,7 @@ export function ChatThread({
               onClick={() => setSheetOpen(true)}
               aria-label="Customer details"
               title="Customer details"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[#64748b] hover:bg-slate-100 hover:text-[#0A1528] lg:hidden"
+              className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[#64748b] hover:bg-slate-100 hover:text-[#0A1528] md:flex lg:hidden"
             >
               <PanelRightOpen size={18} />
             </button>
@@ -812,7 +822,7 @@ export function ChatThread({
           )}
 
           {/* More menu (hidden when it would open empty: a sold chat, for someone who can't delete) */}
-          <div className={cn("relative shrink-0", converted && !canDeleteLead && "hidden")} ref={dropdownRef}>
+          <div className={cn("relative shrink-0", converted && !canDeleteLead && (phoneDetails ? "md:hidden" : "hidden"))} ref={dropdownRef}>
             <button
               onClick={() => setDropdownOpen((v) => !v)}
               className="flex h-11 w-11 items-center justify-center rounded-lg hover:bg-slate-100 text-[#64748b] hover:text-[#0A1528] transition-colors md:h-auto md:w-auto md:p-1.5"
@@ -822,6 +832,14 @@ export function ChatThread({
             </button>
             {dropdownOpen && (
               <div className="absolute right-0 top-full mt-1 w-44 bg-white border border-[#e2e8f0] rounded-xl shadow-xl overflow-hidden z-30 py-1.5">
+                {phoneDetails && (
+                  <button
+                    onClick={() => { setDropdownOpen(false); setSheetOpen(true); }}
+                    className="flex w-full items-center gap-2 px-4 py-3 text-left text-[13px] font-medium text-[#0A1528] transition-colors hover:bg-slate-50 md:hidden"
+                  >
+                    <Info size={13} /> Customer details
+                  </button>
+                )}
                 {!converted && (
                   <button
                     onClick={() => { setDropdownOpen(false); markConverted(); }}
@@ -906,7 +924,7 @@ export function ChatThread({
               return (
                 <Fragment key={msg.id}>
                   {showDivider && <DateDivider dateStr={msg.created_at} />}
-                  <MessageBubble msg={msg} myUserId={myUserId} />
+                  <MessageBubble msg={msg} myUserId={myUserId} selected={selectedMessageId === msg.id} onSelect={setSelectedMessageId} />
                 </Fragment>
               );
             })}
@@ -1002,7 +1020,7 @@ export function ChatThread({
       {/* Input area */}
       <div className="shrink-0 border-t border-[#e2e8f0] bg-white px-3 pt-2 pb-3 md:px-5 md:pt-3 md:pb-4">
         {!current.blocked_at && outsideWindow && isWhatsApp && (
-          // Phone: the locked box below already says "Reply window closed · Send template", so this note is desktop-only.
+          // Desktop gets the full note; the phone gets the one-line banner below.
           <div className="mb-2 hidden items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800 md:flex">
             <AlertTriangle size={13} className="mt-0.5 shrink-0" />
             <p className="font-label text-[11px] leading-snug">
@@ -1014,7 +1032,7 @@ export function ChatThread({
                   } ago. `
                 : ""}
               WhatsApp only allows an approved message now.
-              {canReplyToConversations && (
+              {closed.bannerLink && (
                 <>
                   {" "}
                   <button
@@ -1029,24 +1047,39 @@ export function ChatThread({
             </p>
           </div>
         )}
+        {!current.blocked_at && closed.bannerLink && (
+          <div className="mb-2 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800 md:hidden">
+            <AlertTriangle size={13} className="shrink-0" />
+            <p className="min-w-0 flex-1 truncate font-label text-[11px]">WhatsApp only allows an approved message now.</p>
+            <button
+              type="button"
+              onClick={() => setTemplateModalOpen(true)}
+              className="shrink-0 font-label text-[11px] font-semibold underline underline-offset-2 hover:text-amber-900"
+            >
+              Send one ›
+            </button>
+          </div>
+        )}
 
         {/* Quick actions row. Templates, products and payment links go out on WhatsApp only. */}
         {!current.blocked_at && isWhatsApp && canReplyToConversations && (
         <div className={cn("relative mb-2 flex gap-1.5 max-md:flex-nowrap max-md:overflow-x-auto max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden md:flex-wrap md:gap-2", composerFocused && "max-md:hidden")}>
-          <button
-            type="button"
-            onClick={() => setTemplateModalOpen(true)}
-            className="rounded-lg bg-[#f1f5f9] py-1.5 font-semibold text-[#334155] hover:bg-[#e2e8f0] flex items-center transition-colors max-md:h-8 max-md:shrink-0 max-md:whitespace-nowrap max-md:gap-1.5 max-md:px-3 max-md:py-0 max-md:text-xs md:gap-1.5 md:px-2.5 md:text-[11.5px]"
-            title="Send an approved WhatsApp template (works any time)"
-          >
-            <FileText size={13} />
-            Send template
-          </button>
+          {closed.quickButton && (
+            <button
+              type="button"
+              onClick={() => setTemplateModalOpen(true)}
+              className="rounded-lg bg-[#f1f5f9] py-1.5 font-semibold text-[#334155] hover:bg-[#e2e8f0] flex items-center transition-colors max-md:h-8 max-md:shrink-0 max-md:whitespace-nowrap max-md:gap-1.5 max-md:px-3 max-md:py-0 max-md:text-xs md:gap-1.5 md:px-2.5 md:text-[11.5px]"
+              title="Send an approved WhatsApp template (works any time)"
+            >
+              <FileText size={13} />
+              Send template
+            </button>
+          )}
 
           <ShareProductMenu
             leadId={current.id}
             className="rounded-lg bg-[#f1f5f9] py-1.5 font-semibold text-[#334155] hover:bg-[#e2e8f0] flex items-center transition-colors max-md:h-8 max-md:shrink-0 max-md:whitespace-nowrap max-md:gap-1.5 max-md:px-3 max-md:py-0 max-md:text-xs md:gap-1.5 md:px-2.5 md:text-[11.5px]"
-            disabledReason={outsideWindow ? "WhatsApp only delivers this within 24 hours of the customer's last message. Send a template instead." : null}
+            disabledReason={outsideWindow ? "WhatsApp only delivers this within 24 hours of the customer's last message." : null}
             onSent={() => void pollMessages()}
           />
 
@@ -1231,14 +1264,10 @@ export function ChatThread({
             </div>
             {replyLocked && (
               <div className="absolute inset-0 flex items-center justify-center rounded-2xl bg-white/40">
-                <button
-                  type="button"
-                  onClick={() => setTemplateModalOpen(true)}
-                  className="flex min-h-11 max-w-full items-center gap-2 rounded-full border border-[#e2e8f0] bg-white px-4 py-2 text-xs font-bold text-[#0A1528] shadow-sm transition-colors hover:border-primary hover:text-primary"
-                >
+                <p className="flex max-w-full items-center gap-2 rounded-full border border-[#e2e8f0] bg-white px-4 py-2 text-xs font-bold text-[#0A1528] shadow-sm">
                   <Lock size={13} className="text-[#64748b]" />
-                  Reply window closed · Send template
-                </button>
+                  {closed.barText}
+                </p>
               </div>
             )}
           </div>

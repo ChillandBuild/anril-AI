@@ -23,7 +23,7 @@ import { SendMessageModal } from "@/app/dashboard/leads/SendMessageModal";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { tagsApi, type TagCount } from "@/lib/customersApi";
 import { FollowUpStartSheet } from "./components/FollowUpStartSheet";
-import { InboundTabs, InsightsList, MoneyTodayCards, type InboundTab } from "./InboundInsights";
+import { InboundTabs, InsightsList, type InboundTab } from "./InboundInsights";
 import { SendTemplateAudience } from "./SendTemplateAudience";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -795,7 +795,6 @@ export function InboundLeadsClient({ fallbackInboundLeads, initialResult }: Inbo
       </div>
 
       <InboundTabs tab={tab} onChange={setTab} />
-      {tab === "all" && <MoneyTodayCards />}
 
       {/* ── Cards ───────────────────────────────────────────── */}
       <div className="grid grid-cols-3 gap-2 sm:gap-3">
@@ -807,7 +806,7 @@ export function InboundLeadsClient({ fallbackInboundLeads, initialResult }: Inbo
         <button type="button" onClick={() => setWaiting(!waiting)} aria-pressed={waiting}
           className={cn("rounded-2xl border px-3 py-2.5 text-left shadow-sm transition-colors sm:px-5 sm:py-4",
             waiting ? "border-[#fdb022] bg-[#fffaeb]" : "border-[#e2e8f0] bg-white hover:border-[#fedf89]")}>
-          <p className="text-xs font-semibold text-[#64748b]">Waiting for your reply</p>
+          <p className="text-xs font-semibold text-[#64748b]">Wrote last, not answered</p>
           <p className={cn("mt-1 text-2xl font-bold tabular-nums", (summary?.waiting ?? 0) > 0 ? "text-[#b54708]" : "text-[#0A1528]")}>
             {summary ? summary.waiting.toLocaleString("en-IN") : "–"}
           </p>

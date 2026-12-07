@@ -16,6 +16,12 @@ interface RoleCtx {
   forcePasswordReset: boolean;
   /** "Only I can see cost price and profit" is on and this login is not the owner: cost amounts are left out for them. */
   costsOwnerOnly: boolean;
+  /** "Do you keep stock of goods?" (Settings > Business details & bills). Off hides the stock screens. On until the answer arrives, so a stock business never sees its menu blink. */
+  keepsStock: boolean;
+  /** The business has an active booking service (phone bar shows Bookings only then). On until the answer arrives, and when the server could not read it. */
+  hasBookingServices: boolean;
+  /** Called after the owner saves the switch, so the menu follows at once without a reload. */
+  applyKeepsStock: (value: boolean) => void;
   bootstrapError: string | null;
   loading: boolean;
 }
@@ -32,6 +38,9 @@ const AuthRoleContext = createContext<RoleCtx>({
   isSystemAdmin: false,
   forcePasswordReset: false,
   costsOwnerOnly: false,
+  keepsStock: true,
+  hasBookingServices: true,
+  applyKeepsStock: () => {},
   bootstrapError: null,
   loading: true,
 });
@@ -51,6 +60,8 @@ interface CacheEntry {
   isSystemAdmin: boolean;
   forcePasswordReset: boolean;
   costsOwnerOnly?: boolean;
+  keepsStock?: boolean;
+  hasBookingServices?: boolean;
 }
 
 function readCache(): CacheEntry | null {
@@ -80,6 +91,8 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
   const [isSystemAdmin, setIsSystemAdmin] = useState(false);
   const [forcePasswordReset, setForcePasswordReset] = useState(false);
   const [costsOwnerOnly, setCostsOwnerOnly] = useState(false);
+  const [keepsStock, setKeepsStock] = useState(true);
+  const [hasBookingServices, setHasBookingServices] = useState(true);
   const [bootstrapError, setBootstrapError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -109,6 +122,8 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
           setIsSystemAdmin(cached.isSystemAdmin);
           setForcePasswordReset(cached.forcePasswordReset ?? false);
           setCostsOwnerOnly(cached.costsOwnerOnly === true);
+          setKeepsStock(cached.keepsStock !== false);
+          setHasBookingServices(cached.hasBookingServices !== false);
           setLoading(false);
         }
       }
@@ -151,6 +166,10 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
           const newForcePasswordReset = d.force_password_reset ?? false;
           // True only for a non-owner while the owner keeps costs to themselves (backend cost_privacy.costs_locked).
           const newCostsOwnerOnly = d.costs_owner_only === true;
+          // Only a clear false hides the stock screens; an older server that sends nothing keeps them.
+          const newKeepsStock = d.keeps_stock !== false;
+          // Same for bookings: only a clear false takes Bookings off the phone bar (null = could not read).
+          const newHasBookingServices = d.has_booking_services !== false;
           if (currentUserId) {
             writeCache({
               userId: currentUserId,
@@ -165,6 +184,8 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
               isSystemAdmin: newIsAdmin,
               forcePasswordReset: newForcePasswordReset,
               costsOwnerOnly: newCostsOwnerOnly,
+              keepsStock: newKeepsStock,
+              hasBookingServices: newHasBookingServices,
             });
           }
           // The cached role we already committed to was wrong (role changed
@@ -186,6 +207,8 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
           setIsSystemAdmin(newIsAdmin);
           setForcePasswordReset(newForcePasswordReset);
           setCostsOwnerOnly(newCostsOwnerOnly);
+          setKeepsStock(newKeepsStock);
+          setHasBookingServices(newHasBookingServices);
           setBootstrapError(null);
           return;
         } catch (err) {
@@ -201,8 +224,14 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
     fetchMe().finally(() => setLoading(false));
   }, []);
 
+  function applyKeepsStock(value: boolean) {
+    setKeepsStock(value);
+    const cached = readCache();
+    if (cached) writeCache({ ...cached, keepsStock: value });
+  }
+
   return (
-    <AuthRoleContext.Provider value={{ role, roleId, roleName, roleSlug, permissions, callerId, enabledFeatures, tenantName, isSystemAdmin, forcePasswordReset, costsOwnerOnly, bootstrapError, loading }}>
+    <AuthRoleContext.Provider value={{ role, roleId, roleName, roleSlug, permissions, callerId, enabledFeatures, tenantName, isSystemAdmin, forcePasswordReset, costsOwnerOnly, keepsStock, hasBookingServices, applyKeepsStock, bootstrapError, loading }}>
       {children}
     </AuthRoleContext.Provider>
   );

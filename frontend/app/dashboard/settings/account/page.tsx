@@ -21,6 +21,16 @@ import {
 import { BUSINESS_DETAILS_GROUPS, BusinessDetailsFields } from "@/components/business-details/BusinessDetailsFields";
 import { InvoicePreview } from "@/components/business-details/InvoicePreview";
 import { businessDetailErrors, nextNumberProblem } from "@/components/business-details/validate";
+import { MessageHoursSection } from "@/components/business-details/MessageHoursSection";
+import {
+  DEFAULT_MESSAGE_HOURS,
+  fetchMessageHours,
+  saveMessageHours,
+  validateMessageHours,
+  type MessageHours,
+} from "@/lib/messageHours";
+import { KeepsStockSection } from "@/components/business-details/KeepsStockSection";
+import { fetchKeepsStock, saveKeepsStock } from "@/lib/keepsStock";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { SaveButton, SaveStatus } from "../SettingsSection";
 import { useSettingsForm } from "../SettingsFormContext";
@@ -42,7 +52,7 @@ function typedFields(d: BusinessDetails) {
 
 export default function AccountSettingsPage() {
   const { canManageSettings } = useSettingsForm();
-  const { role, permissions } = useAuthRole();
+  const { role, permissions, applyKeepsStock } = useAuthRole();
   // Moving a bill number touches the books: settings AND orders manage (the server checks both).
   const canEditNumbers = canManageSettings && (role === "owner" || permissions.includes("deals.manage"));
 
@@ -56,6 +66,14 @@ export default function AccountSettingsPage() {
   const [numbers, setNumbers] = useState<BillNumbers | null>(null);
   const [nextDraft, setNextDraft] = useState<NextDraft>({ bill: "", credit_note: "" });
   const [numberServerErrors, setNumberServerErrors] = useState<Partial<NextDraft>>({});
+
+  // null until loaded: the section stays hidden, and an unloaded value is never saved over the real one.
+  const [hours, setHours] = useState<MessageHours | null>(null);
+  const [hoursDraft, setHoursDraft] = useState<MessageHours>(DEFAULT_MESSAGE_HOURS);
+
+  // Same rule for "Do you keep stock of goods?": hidden until loaded, applied only on Save.
+  const [keeps, setKeeps] = useState<boolean | null>(null);
+  const [keepsDraft, setKeepsDraft] = useState(false);
 
   function adoptNumbers(data: BillNumbers) {
     setNumbers(data);
@@ -78,6 +96,24 @@ export default function AccountSettingsPage() {
   }, []);
 
   useEffect(() => {
+    fetchMessageHours()
+      .then((h) => {
+        setHours(h);
+        setHoursDraft(h);
+      })
+      .catch(() => setHours(null));
+  }, []);
+
+  useEffect(() => {
+    fetchKeepsStock()
+      .then((r) => {
+        setKeeps(r.keeps_stock);
+        setKeepsDraft(r.keeps_stock);
+      })
+      .catch(() => setKeeps(null));
+  }, []);
+
+  useEffect(() => {
     if (!canEditNumbers) return;
     // Without it the block just shows the prefixes; nothing else on the page depends on it.
     fetchBillNumbers().then(adoptNumbers).catch(() => setNumbers(null));
@@ -85,7 +121,10 @@ export default function AccountSettingsPage() {
 
   const changedSeries = numbers ? SERIES.filter((s) => nextDraft[s].trim() !== String(numbers[s].next)) : [];
   const profileDirty = JSON.stringify(typedFields(draft)) !== JSON.stringify(typedFields(profile));
-  const isDirty = profileDirty || changedSeries.length > 0;
+  const hoursDirty = hours !== null && JSON.stringify(hoursDraft) !== JSON.stringify(hours);
+  const hoursError = hours !== null ? validateMessageHours(hoursDraft) : null;
+  const keepsDirty = keeps !== null && keepsDraft !== keeps;
+  const isDirty = profileDirty || changedSeries.length > 0 || hoursDirty || keepsDirty;
   const errors = businessDetailErrors(draft, profile);
   // A number the screen can already tell is wrong blocks Save; the server's own refusal shows until it is retyped.
   const numberProblems: Partial<NextDraft> = {};
@@ -94,14 +133,15 @@ export default function AccountSettingsPage() {
     if (problem) numberProblems[s] = problem;
   }
   const numberErrors: Partial<NextDraft> = { ...numberServerErrors, ...(showErrors ? numberProblems : {}) };
-  const hasErrors = Object.keys(errors).length + Object.keys(numberProblems).length > 0;
+  const errorCount = Object.keys(errors).length + Object.keys(numberProblems).length + (hoursError ? 1 : 0);
+  const hasErrors = errorCount > 0;
   const previewBillNext = numbers ? (numberProblems.bill ? numbers.bill.next : Number(nextDraft.bill.trim())) : undefined;
 
   async function handleSave() {
     if (!canManageSettings) return;
     if (hasErrors) {
       setShowErrors(true);
-      const n = Object.keys(errors).length + Object.keys(numberProblems).length;
+      const n = errorCount;
       toast.error(`${n} field${n === 1 ? " needs" : "s need"} fixing before you can save`);
       requestAnimationFrame(() => document.querySelector("[data-field-error]")?.scrollIntoView({ behavior: "smooth", block: "center" }));
       return;
@@ -113,6 +153,29 @@ export default function AccountSettingsPage() {
       setSaveState("idle");
       toast.error(err instanceof Error ? err.message : "Failed to save business details");
       return;
+    }
+    if (hoursDirty) {
+      try {
+        const saved = await saveMessageHours(hoursDraft);
+        setHours(saved);
+        setHoursDraft(saved);
+      } catch (err) {
+        setSaveState("idle");
+        toast.error(err instanceof Error ? err.message : "Couldn't save when messages go out");
+        return;
+      }
+    }
+    if (keepsDirty) {
+      try {
+        const saved = await saveKeepsStock(keepsDraft);
+        setKeeps(saved.keeps_stock);
+        setKeepsDraft(saved.keeps_stock);
+        applyKeepsStock(saved.keeps_stock);
+      } catch (err) {
+        setSaveState("idle");
+        toast.error(err instanceof Error ? err.message : "Couldn't save the stock setting");
+        return;
+      }
     }
     // Each changed number goes on its own. A refused one keeps what was typed and shows why under its box.
     const refused: Partial<NextDraft> = {};
@@ -212,6 +275,14 @@ export default function AccountSettingsPage() {
           ))
         )}
 
+        {!isLoading && hours !== null && (
+          <MessageHoursSection value={hoursDraft} onChange={setHoursDraft} canManage={canManageSettings} />
+        )}
+
+        {!isLoading && keeps !== null && (
+          <KeepsStockSection value={keepsDraft} onChange={setKeepsDraft} canManage={canManageSettings} />
+        )}
+
         <div className="sticky bottom-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom,0px)+0.5rem)] lg:bottom-3 z-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border/70 bg-white px-4 py-3 shadow-[0_8px_24px_rgba(10,21,40,0.10)]">
           <div className="flex min-h-[20px] items-center">
             <SaveStatus state={saveState} dirty={isDirty} />
@@ -221,6 +292,8 @@ export default function AccountSettingsPage() {
               type="button"
               onClick={() => {
                 setDraft(profile);
+                if (hours) setHoursDraft(hours);
+                if (keeps !== null) setKeepsDraft(keeps);
                 if (numbers) setNextDraft(draftOf(numbers));
                 setNumberServerErrors({});
                 setShowErrors(false);

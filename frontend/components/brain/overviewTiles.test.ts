@@ -6,6 +6,7 @@ function report(over: Partial<ReportCard> = {}): ReportCard {
   return {
     period: { days: 7, from: "2026-11-30", to: "2026-12-07" },
     chats: 40,
+    handled_alone: 29,
     handled_alone_pct: 82,
     passed_to_person: 11,
     wrong_answers: 3,

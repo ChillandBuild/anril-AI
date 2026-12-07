@@ -32,65 +32,6 @@ def test_parse_cap(raw, expected):
     assert _parse_cap(raw) == expected
 
 
-@pytest.mark.parametrize("raw,expected", [
-    ("21:00", time(21, 0)),
-    ("09:30", time(9, 30)),
-    ("nonsense", time(21, 0)),
-    (None, time(21, 0)),
-    ("25:00", time(21, 0)),
-])
-def test_parse_time_falls_back(raw, expected):
-    from app.services.silence_nudge import _parse_time
-    assert _parse_time(raw, time(21, 0)) == expected
-
-
-# ---------- quiet window ----------
-
-@pytest.mark.parametrize("now,inside", [
-    (time(22, 0), True),    # after start, before midnight
-    (time(3, 0), True),     # after midnight, before end
-    (time(8, 59), True),    # just before end
-    (time(9, 0), False),    # exactly end -> open
-    (time(12, 0), False),   # midday
-    (time(20, 59), False),  # just before start
-    (time(21, 0), True),    # exactly start -> quiet
-])
-def test_in_quiet_window_wraps_midnight(now, inside):
-    from app.services.silence_nudge import _in_quiet_window
-    assert _in_quiet_window(now, time(21, 0), time(9, 0)) is inside
-
-
-@pytest.mark.parametrize("now,inside", [
-    (time(13, 0), True), (time(11, 59), False), (time(15, 0), False),
-])
-def test_in_quiet_window_same_day(now, inside):
-    from app.services.silence_nudge import _in_quiet_window
-    assert _in_quiet_window(now, time(12, 0), time(14, 0)) is inside
-
-
-def test_in_quiet_window_disabled_when_start_equals_end():
-    from app.services.silence_nudge import _in_quiet_window
-    assert _in_quiet_window(time(3, 0), time(9, 0), time(9, 0)) is False
-
-
-def test_next_window_end_is_same_morning_when_before_end():
-    from app.services.silence_nudge import _next_window_end
-    from app.services.growth import IST_OFFSET
-    # 03:00 IST on the 10th -> 09:00 IST on the 10th
-    now_utc = datetime(2026, 8, 10, 3, 0, tzinfo=timezone.utc) - IST_OFFSET
-    got_ist = _next_window_end(now_utc, time(9, 0)) + IST_OFFSET
-    assert (got_ist.day, got_ist.hour, got_ist.minute) == (10, 9, 0)
-
-
-def test_next_window_end_rolls_to_tomorrow_when_after_end():
-    from app.services.silence_nudge import _next_window_end
-    from app.services.growth import IST_OFFSET
-    # 22:00 IST on the 10th -> 09:00 IST on the 11th
-    now_utc = datetime(2026, 8, 10, 22, 0, tzinfo=timezone.utc) - IST_OFFSET
-    got_ist = _next_window_end(now_utc, time(9, 0)) + IST_OFFSET
-    assert (got_ist.day, got_ist.hour, got_ist.minute) == (11, 9, 0)
-
-
 # ---------- db mock ----------
 
 def _db(*, lead=None, newest_id="msg-anchor", handover=False,
@@ -357,7 +298,7 @@ def _statuses(db):
 
 
 async def _run_drain(db, *, enabled="true", master="true", cap="1",
-                     nudge="Still there?", now=_PINNED_NOW, send_sid="sid-1"):
+                     nudge="Still there?", now=_PINNED_NOW, send_sid="sid-1", hours=None):
     """Helper, not a test — awaited by the drain tests below."""
     from app.services import silence_nudge as sn
     from app.services import automation_guards as guards
@@ -365,10 +306,11 @@ async def _run_drain(db, *, enabled="true", master="true", cap="1",
     def setting(key, fallback=None, tenant_id=None):
         return {"silence_nudge_enabled": enabled, "ai_auto_reply_enabled": master,
                 "silence_nudge_daily_cap": cap, "silence_nudge_delays": "5,60",
-                "silence_nudge_quiet_start": "21:00",
-                "silence_nudge_quiet_end": "09:00"}.get(key, fallback)
+                }.get(key, fallback)
 
+    hours = hours or {"on": True, "days": [0, 1, 2, 3, 4, 5, 6], "start": "09:00", "end": "21:00"}
     with patch.object(sn, "get_setting", side_effect=setting), \
+         patch.object(sn, "get_message_hours", return_value=hours) as gmh, \
          patch.object(guards, "get_setting", side_effect=setting), \
          patch.object(sn, "_now", return_value=now), \
          patch.object(sn, "get_supabase", return_value=db), \
@@ -377,6 +319,7 @@ async def _run_drain(db, *, enabled="true", master="true", cap="1",
          patch.object(sn, "generate_silence_nudge", new=AsyncMock(return_value=nudge)), \
          patch.object(sn, "send_whatsapp", new=AsyncMock(return_value=send_sid)) as wa:
         count = await sn.drain_due_nudges()
+    wa.hours_reads = gmh.call_count
     return count, wa
 
 
@@ -465,7 +408,7 @@ async def test_drain_marks_failed_when_send_returns_no_id():
 
 
 @pytest.mark.asyncio
-async def test_first_rung_ignores_quiet_hours():
+async def test_first_rung_ignores_message_hours_at_night():
     db = _drain_db(_job(step_index=0), _ok_lead())
     count, wa = await _run_drain(db, now=_PINNED_QUIET_NOW)
     assert count == 1
@@ -473,7 +416,7 @@ async def test_first_rung_ignores_quiet_hours():
 
 
 @pytest.mark.asyncio
-async def test_later_rung_defers_out_of_quiet_hours_and_stays_pending():
+async def test_later_rung_defers_out_of_default_hours_and_stays_pending():
     db = _drain_db(_job(step_index=1), _ok_lead())
     count, wa = await _run_drain(db, now=_PINNED_QUIET_NOW)
     assert count == 0
@@ -481,3 +424,35 @@ async def test_later_rung_defers_out_of_quiet_hours_and_stays_pending():
     deferred = [u for u in db._state["updated"] if "fire_at" in u]
     assert len(deferred) == 1
     assert "status" not in deferred[0]  # still pending
+
+
+# 10:00-18:00 Mon-Fri; Saturday 12:00 IST == 06:30 UTC.
+_WEEKDAY_HOURS = {"on": True, "days": [0, 1, 2, 3, 4], "start": "10:00", "end": "18:00"}
+_SATURDAY_NOON = datetime(2026, 12, 5, 6, 30, tzinfo=timezone.utc)
+
+
+@pytest.mark.asyncio
+async def test_later_rung_waits_for_message_hours_then_moves_to_monday_ten():
+    db = _drain_db(_job(step_index=1), _ok_lead(last_inbound_at=_SATURDAY_NOON.isoformat()))
+    count, wa = await _run_drain(db, now=_SATURDAY_NOON, hours=_WEEKDAY_HOURS)
+    assert count == 0
+    wa.assert_not_awaited()
+    deferred = [u for u in db._state["updated"] if "fire_at" in u]
+    assert len(deferred) == 1 and "status" not in deferred[0]
+    # Monday 10:00 IST == 04:30 UTC
+    assert datetime.fromisoformat(deferred[0]["fire_at"]) == datetime(2026, 12, 7, 4, 30, tzinfo=timezone.utc)
+
+
+@pytest.mark.asyncio
+async def test_later_rung_sends_when_message_hours_are_off():
+    db = _drain_db(_job(step_index=1), _ok_lead(last_inbound_at=_SATURDAY_NOON.isoformat()))
+    count, wa = await _run_drain(db, now=_SATURDAY_NOON, hours={**_WEEKDAY_HOURS, "on": False})
+    assert count == 1
+    wa.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_first_rung_ignores_message_hours_and_reads_none():
+    db = _drain_db(_job(step_index=0), _ok_lead(last_inbound_at=_SATURDAY_NOON.isoformat()))
+    count, wa = await _run_drain(db, now=_SATURDAY_NOON, hours=_WEEKDAY_HOURS)
+    assert count == 1 and wa.hours_reads == 0

@@ -63,5 +63,80 @@ class ChatHandoverCountTests(unittest.TestCase):
         self.assertGreater(cutoff, now - timedelta(hours=24))
 
 
+class ChatHandoverListPagingTests(unittest.TestCase):
+    """The Chats "Needs you" tab must be able to list EVERY pending handover
+    (one tenant had 104 on 2026-12-06), not just the newest 50, and must get the
+    full total from the server so the tab never shows the loaded-list length."""
+
+    def setUp(self):
+        self.client = TestClient(app)
+        app.dependency_overrides[get_current_user] = lambda: {"user_id": "user-1"}
+        app.dependency_overrides[get_tenant_and_role] = lambda: {
+            "tenant_id": "tenant-1", "role": "caller", "permissions": ["conversations.view"],
+        }
+
+    def tearDown(self):
+        app.dependency_overrides.clear()
+
+    def _mock_db(self, mock_get_db, rows, total):
+        db = MagicMock()
+        tbl = MagicMock()
+        ordered = tbl.select.return_value.eq.return_value.eq.return_value.order.return_value
+        ordered.range.return_value.execute.return_value = MagicMock(data=rows, count=total)
+        db.table.return_value = tbl
+        mock_get_db.return_value = db
+        return tbl, ordered
+
+    @patch("app.routes.chat_handovers.get_supabase")
+    def test_list_pages_past_50_and_returns_the_full_total(self, mock_get_db):
+        rows = [{"id": f"h{i}", "lead_id": f"l{i}", "assigned_to": None} for i in range(10)]
+        tbl, ordered = self._mock_db(mock_get_db, rows, total=60)
+
+        res = self.client.get("/api/v1/chat-handovers/?limit=50&offset=50")
+
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["total"], 60)
+        self.assertEqual(len(body["data"]), 10)
+        ordered.range.assert_called_once_with(50, 99)
+        _, kwargs = tbl.select.call_args
+        self.assertEqual(kwargs.get("count"), "exact")
+
+    @patch("app.routes.chat_handovers.get_supabase")
+    def test_list_defaults_to_first_50(self, mock_get_db):
+        tbl, ordered = self._mock_db(mock_get_db, [], total=0)
+
+        res = self.client.get("/api/v1/chat-handovers/")
+
+        self.assertEqual(res.json(), {"data": [], "total": 0})
+        ordered.range.assert_called_once_with(0, 49)
+
+    @patch("app.routes.chat_handovers.get_supabase")
+    def test_list_rejects_limit_over_100(self, mock_get_db):
+        self._mock_db(mock_get_db, [], total=0)
+        res = self.client.get("/api/v1/chat-handovers/?limit=500")
+        self.assertEqual(res.status_code, 422)
+
+    @patch("app.routes.chat_handovers.get_supabase")
+    def test_list_failure_is_an_error_not_an_empty_page(self, mock_get_db):
+        tbl, ordered = self._mock_db(mock_get_db, [], total=0)
+        ordered.range.return_value.execute.side_effect = RuntimeError("HTTP/2 reset")
+        res = self.client.get("/api/v1/chat-handovers/")
+        self.assertEqual(res.status_code, 503)
+
+    @patch("app.routes.chat_handovers.get_supabase")
+    def test_caller_sees_every_pending_handover_not_only_their_own(self, mock_get_db):
+        """Shared pool (Prem, 2026-12-06): everyone with conversations.view sees all."""
+        rows = [
+            {"id": "a", "lead_id": "la", "assigned_to": None},
+            {"id": "b", "lead_id": "lb", "assigned_to": "caller-other"},
+        ]
+        tbl, ordered = self._mock_db(mock_get_db, rows, total=2)
+        res = self.client.get("/api/v1/chat-handovers/")
+        self.assertEqual([h["id"] for h in res.json()["data"]], ["a", "b"])
+        eq_calls = [c.args for c in tbl.select.return_value.eq.call_args_list]
+        self.assertNotIn("assigned_to", [a[0] for a in eq_calls])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -24,6 +24,17 @@ export function rulesProblem(r: CallRules): string | null {
   return null;
 }
 
+export const COMING_LATER = ["Call recording settings", "Welcome menu (IVR)", "Missed call to WhatsApp"];
+
+/** The "Hide customer numbers" line on the calling overview: its real state and where it is changed. */
+export function hideNumbersLine(rules: Pick<CallRules, "hide_numbers_for_callers">) {
+  return {
+    label: "Hide customer numbers" as const,
+    state: rules.hide_numbers_for_callers ? ("On" as const) : ("Off" as const),
+    href: "/dashboard/settings/calling-rules" as const,
+  };
+}
+
 export function sameRules(a: CallRules, b: CallRules): boolean {
   return (Object.keys(a) as (keyof CallRules)[]).every((k) => a[k] === b[k]);
 }

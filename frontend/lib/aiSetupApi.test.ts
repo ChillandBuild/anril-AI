@@ -33,11 +33,15 @@ describe("aiSetupApi helpers", () => {
 
 
 describe("splitChats", () => {
-  it("takes couldn't-answer chats out of the passed-to-person segment", () => {
-    expect(splitChats({ chats: 46, passed_to_person: 5, couldnt_answer: 2 })).toEqual({ alone: 41, person: 3, couldnt: 2 });
+  it("shows the passed number as is; couldn't-answer sits beside it, never subtracted", () => {
+    expect(splitChats({ handled_alone: 34, passed_to_person: 12, couldnt_answer: 4 })).toEqual({ alone: 34, person: 12, couldnt: 4 });
+  });
+  it("keeps the backend's handled-alone when a passed lead is outside chats", () => {
+    // chats 10, alone 7, passed 5 (2 of them did not write in): alone is 7, not 10 - 5
+    expect(splitChats({ handled_alone: 7, passed_to_person: 5 })).toEqual({ alone: 7, person: 5, couldnt: 0 });
   });
   it("never goes below zero and treats a missing couldnt_answer as 0", () => {
-    expect(splitChats({ chats: 2, passed_to_person: 5 })).toEqual({ alone: 0, person: 2, couldnt: 0 });
-    expect(splitChats({ chats: 3, passed_to_person: 1, couldnt_answer: 4 })).toEqual({ alone: 2, person: 0, couldnt: 1 });
+    expect(splitChats({ handled_alone: 0, passed_to_person: 5 })).toEqual({ alone: 0, person: 5, couldnt: 0 });
+    expect(splitChats({ handled_alone: 2, passed_to_person: 1, couldnt_answer: 4 })).toEqual({ alone: 2, person: 1, couldnt: 1 });
   });
 });

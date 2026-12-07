@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CallRules, RulesPerson } from "@/lib/callRulesApi";
-import { clockWords, dayLabel, leaveLine, leaveResultLine, rulesProblem, sameRules, wholeNumber } from "./callRulesLogic";
+import { COMING_LATER, clockWords, hideNumbersLine, dayLabel, leaveLine, leaveResultLine, rulesProblem, sameRules, wholeNumber } from "./callRulesLogic";
 
 const rules: CallRules = {
   calling_hours_on: true,
@@ -71,5 +71,15 @@ describe("leave words", () => {
     expect(leaveResultLine("Asha", { ...base, moved: 5, to: [{ name: "Bala", count: 3 }, { name: "Dev", count: 2 }] })).toBe(
       "Leave saved. 5 open leads were given to: Bala 3, Dev 2.",
     );
+  });
+});
+
+describe("hideNumbersLine", () => {
+  it("is no longer listed under coming later", () => expect(COMING_LATER).not.toContain("Hide customer numbers"));
+  it("shows the real On or Off state with the link to Calling rules", () => {
+    expect(hideNumbersLine({ hide_numbers_for_callers: true })).toEqual({
+      label: "Hide customer numbers", state: "On", href: "/dashboard/settings/calling-rules",
+    });
+    expect(hideNumbersLine({ hide_numbers_for_callers: false }).state).toBe("Off");
   });
 });

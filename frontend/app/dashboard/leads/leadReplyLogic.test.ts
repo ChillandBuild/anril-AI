@@ -176,7 +176,7 @@ describe("clock words", () => {
       top: "Their last reply or our last message, whichever came last",
       after: "after whichever came last",
       pillAfter: "whichever came last",
-      backupLabel: "Approved message if quiet hours push it past 24 hours",
+      backupLabel: "Approved message if message hours push it past 24 hours",
     });
   });
 

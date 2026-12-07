@@ -435,12 +435,14 @@ def _filtered_leads_query(db, ctx: dict, f: LeadFilters, columns: str = "*", cou
             group_id = None
         else:
             embeds.append("customer_group_members!inner()")
-    broadcast_id = f.broadcast_id if f.source_filter == "broadcast" and f.broadcast_id else None
+    # "Came from > Campaign" with one picked (broadcast_id), or a group rule's source_filter "broadcast".
+    broadcast_id = f.broadcast_id if "broadcast" in (f.source_filter, f.came_from) and f.broadcast_id else None
     if broadcast_id:
         embeds.append("broadcast_recipients!inner()")
     if f.came_from and f.came_from not in _CAME_FROM_SPECIAL and f.came_from not in _CAME_FROM_SOURCES:
         raise HTTPException(status_code=400, detail="Pick one of the 'came from' choices on the list")
-    any_broadcast = f.came_from == "broadcast" and not broadcast_id
+    # "Broadcast" with no broadcast picked = anyone who was sent any broadcast (list and group rules alike).
+    any_broadcast = "broadcast" in (f.source_filter, f.came_from) and not broadcast_id
     if any_broadcast:
         embeds.append("broadcast_recipients!inner()")
     tag_spellings = None
@@ -544,8 +546,14 @@ def _filtered_leads_query(db, ctx: dict, f: LeadFilters, columns: str = "*", cou
 
             query = query.in_("ad_campaign_id", campaign_ids_with_placeholders(db, tenant_id, f.ad_campaign_id))
     if f.ad_campaign_id and f.source_filter != "meta_ads":
-        # One campaign of any kind (Google Ads > Open lists that campaign's people).
-        query = query.eq("ad_campaign_id", f.ad_campaign_id)
+        if f.came_from == "meta_ad":
+            # "Came from > Meta ad" with one campaign picked: fold in its placeholder rows too.
+            from app.services.ad_performance import campaign_ids_with_placeholders
+
+            query = query.in_("ad_campaign_id", campaign_ids_with_placeholders(db, tenant_id, f.ad_campaign_id))
+        else:
+            # One campaign of any kind (Google Ads > Open lists that campaign's people).
+            query = query.eq("ad_campaign_id", f.ad_campaign_id)
 
     if f.reply_window:
         cutoff_iso = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -652,7 +660,7 @@ async def list_leads(
 
         # 2. Fetch broadcast sent time if filtered by broadcast
         br_time_by_lead = {}
-        if source_filter == "broadcast" and broadcast_id:
+        if "broadcast" in (source_filter, filters.came_from) and broadcast_id:
             br_times = (
                 db.table("broadcast_recipients")
                 .select("lead_id,created_at")
@@ -1607,8 +1615,8 @@ async def toggle_block(lead_id: UUID, ctx: dict = Depends(get_tenant_and_role), 
 
 
 def _close_handovers_for_blocked(db, ctx: dict, tenant_id: str, lead_id: str) -> None:
-    """A blocked person must not sit in the Needs you tab, the sidebar count or the team's
-    claim banner: close their open handovers. Never fails the block itself."""
+    """A blocked (or deleted) person must not sit in the Needs you tab, the sidebar count or the team's
+    claim banner: close their open handovers. Never fails the block or delete itself."""
     try:
         done = db.table("chat_handovers").update({
             "status": "resolved",
@@ -1872,6 +1880,8 @@ async def delete_lead(lead_id: UUID, ctx: dict = Depends(require_leads_manage)):
     if not result.data:
         raise HTTPException(status_code=404, detail="Lead not found")
     db.table("follow_up_jobs").update({"status": "skipped", "skip_reason": "Lead deleted."}).eq("lead_id", str(lead_id)).eq("status", "pending").execute()
+    # Like a block: a deleted chat can't be opened, so it must not stay in Needs you or its count.
+    _close_handovers_for_blocked(db, ctx, tenant_id, str(lead_id))
     return {"success": True, "message": "Lead deleted"}
 
 @router.post("/{lead_id}/pre-call-brief", response_model=PreCallBriefResponse)

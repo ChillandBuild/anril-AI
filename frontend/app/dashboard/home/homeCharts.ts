@@ -136,7 +136,6 @@ const SERIES_WHAT: Record<string, string> = {
   new_enquiries_today: "New enquiries per day",
   callbacks_today: "Call-backs scheduled per day",
   won_month: "Won per day",
-  money_in_today: "Money in per day",
   target_month: "Money in per day",
 };
 

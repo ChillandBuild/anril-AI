@@ -73,7 +73,7 @@ export default function CallingRulesPage() {
       {state === "ready" && draft && people ? (
         <>
           <InShort>
-            {draft.calling_hours_on ? "Telecallers can call only inside the calling hours." : "Telecallers can call at any time."}{" "}
+            {draft.calling_hours_on ? "Telecallers can call only inside the calling hours. Anril's bulk AI calls follow these hours too." : "Telecallers can call at any time. Anril's bulk AI calls can go out at any time too."}{" "}
             {draft.daily_limit_on ? `Each can make ${draft.daily_limit} calls a day.` : "There is no daily limit."}
           </InShort>
           <RulesCard draft={draft} onChange={(p) => setDraft((d) => (d ? { ...d, ...p } : d))} canEdit={canEdit}

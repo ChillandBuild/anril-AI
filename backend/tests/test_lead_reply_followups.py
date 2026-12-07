@@ -193,12 +193,64 @@ async def test_lead_type_and_group(db, sends):
 # ── when it waits (no row) ───────────────────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
-async def test_quiet_hours_hold_everything_until_switched_off(db, sends, settings):
+async def test_message_hours_hold_everything_until_switched_off(db, sends, settings):
     _fu(db, [_step(60)])
     _lead(db, wrote=NIGHT - timedelta(hours=2))
-    assert await run(db, NIGHT) == 0 and rows(db) == []
-    settings[svc.QUIET_ENABLED_KEY] = "false"
+    assert await run(db, NIGHT) == 0 and rows(db) == []    # default hours are 09:00-21:00
+    _set_hours(db, on=False)
     assert await run(db, NIGHT) == 1
+
+
+SATURDAY_NOON = datetime(2026, 12, 5, 6, 30, tzinfo=timezone.utc)   # 12:00 IST
+
+
+def _set_hours(db, **over):
+    import json
+    from app.services.message_hours import SETTING_KEY
+    value = {"on": True, "days": [0, 1, 2, 3, 4], "start": "10:00", "end": "18:00", **over}
+    db.add("app_settings", tenant_id=T, key=SETTING_KEY, value=json.dumps(value))
+
+
+@pytest.mark.asyncio
+async def test_weekday_hours_hold_a_saturday_noon_step_and_off_sends(db, sends):
+    _fu(db, [_step(60)])
+    _lead(db, wrote=SATURDAY_NOON - timedelta(hours=2))
+    _set_hours(db)
+    assert await run(db, SATURDAY_NOON) == 0 and rows(db) == []
+    db.rows("app_settings")[0]["value"] = '{"on": false, "days": [0], "start": "10:00", "end": "18:00"}'
+    assert await run(db, SATURDAY_NOON) == 1
+
+
+FRI_EVENING_WROTE = datetime(2026, 12, 4, 12, 30, tzinfo=timezone.utc)   # Fri 18:00 IST; step 1 due 19:00 IST
+MONDAY_1005 = datetime(2026, 12, 7, 4, 35, tzinfo=timezone.utc)          # Mon 10:05 IST
+WEDNESDAY_1005 = datetime(2026, 12, 9, 4, 35, tzinfo=timezone.utc)       # 2 days + 5 min after Mon 10:00
+
+
+@pytest.mark.asyncio
+async def test_weekend_wait_is_not_expired_it_goes_monday(db, sends):
+    _fu(db, [_step(60, "template")])   # a template may go outside WhatsApp's 24-hour window
+    _lead(db, wrote=FRI_EVENING_WROTE)
+    _set_hours(db)
+    assert await run(db, MONDAY_1005) == 1
+    assert [r["status"] for r in rows(db)] == ["sent"]
+
+
+@pytest.mark.asyncio
+async def test_step_whose_first_allowed_time_is_over_two_days_old_still_expires(db, sends):
+    _fu(db, [_step(60)])
+    _lead(db, wrote=FRI_EVENING_WROTE)
+    _set_hours(db)
+    assert await run(db, WEDNESDAY_1005) == 0
+    assert [r.get("reason_code") for r in rows(db)] == ["expired"]
+
+
+@pytest.mark.asyncio
+async def test_message_hours_are_read_once_per_tenant_per_run(db, sends):
+    _fu(db, [_step(60)])
+    _fu(db, [_step(60)], name="Second")
+    with patch.object(svc, "get_message_hours", wraps=svc.get_message_hours) as g:
+        await run(db)
+    assert g.call_count == 1
 
 
 @pytest.mark.asyncio
@@ -381,7 +433,7 @@ def test_create_and_list_newest_first(client, db):
     r = client.get(URL)
     assert [f["name"] for f in r.json()["data"]] == ["Second", "First"]
     assert r.json()["data"][1]["sent_count"] == 1
-    assert r.json()["settings"] == {"quiet_enabled": True, "quiet_start": "21:00", "quiet_end": "09:00", "daily_cap": 3}
+    assert r.json()["settings"] == {"daily_cap": 3}
     saved = db.rows("lead_reply_followups")[0]
     assert saved["target_sources"] == ["instant_forms"] and saved["steps"][0]["message_type"] == "ai"
     assert saved["steps"][0]["message_content"] is None  # only the fields that kind uses are kept
@@ -439,15 +491,18 @@ def test_history_is_25_a_page_newest_first(client, db):
 
 
 def test_settings_save_and_refuse(client):
+    ok = client.put(f"{URL}/settings", json={"daily_cap": 2})
+    assert ok.status_code == 200
+    assert {c.args[0]: c.args[1] for c in client.saved.call_args_list} == {svc.DAILY_CAP_KEY: "2"}
+    assert client.put(f"{URL}/settings", json={"daily_cap": 11}).status_code == 400
+
+
+def test_settings_ignore_old_quiet_fields_from_a_stale_page(client):
+    """An old browser tab may still send quiet_*: they are dropped, never saved."""
     ok = client.put(f"{URL}/settings", json={"quiet_enabled": False, "quiet_start": "22:00", "quiet_end": "08:00",
                                              "daily_cap": 2})
     assert ok.status_code == 200
-    assert {c.args[0]: c.args[1] for c in client.saved.call_args_list}[svc.QUIET_ENABLED_KEY] == "false"
-    bad = client.put(f"{URL}/settings", json={"quiet_enabled": True, "quiet_start": "25:00", "quiet_end": "08:00",
-                                              "daily_cap": 2})
-    assert bad.status_code == 400
-    assert client.put(f"{URL}/settings", json={"quiet_enabled": True, "quiet_start": "21:00", "quiet_end": "09:00",
-                                               "daily_cap": 11}).status_code == 400
+    assert [c.args[0] for c in client.saved.call_args_list] == [svc.DAILY_CAP_KEY]
 
 
 def test_delete_removes_the_follow_up(client, db):

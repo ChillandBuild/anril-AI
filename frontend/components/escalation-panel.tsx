@@ -91,17 +91,10 @@ export function EscalationPanel({
     setHistoryTotal(total);
   }, []);
 
-  const visibleHandovers = useMemo(
-    () =>
-      role === "owner"
-        ? handovers
-        : handovers.filter((h) => !h.assigned_to || h.assigned_to === currentCallerId),
-    [handovers, role, currentCallerId]
-  );
-
+  // Shared pool: everyone who can see chats sees every pending handover (Prem, 2026-12-06).
   const filteredHandovers = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
-    return visibleHandovers.filter((h) => {
+    return handovers.filter((h) => {
       if (quickFilter === "unassigned" && h.assigned_to) return false;
       if (quickFilter === "mine" && h.assigned_to !== currentCallerId) return false;
       if (quickFilter === "breaching" && (secondsSince(h.opened_at) ?? 0) < DAY) return false;
@@ -119,13 +112,17 @@ export function EscalationPanel({
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(q));
     });
-  }, [visibleHandovers, searchQuery, quickFilter, currentCallerId]);
+  }, [handovers, searchQuery, quickFilter, currentCallerId]);
 
   const load = useCallback(async () => {
-    const [hs, cs] = await Promise.all([fetchHandovers(), fetchCallers()]);
-    setHandovers(hs);
-    setCallers(cs);
-    setLoading(false);
+    try {
+      const [hs, cs] = await Promise.all([fetchHandovers(), fetchCallers()]);
+      setHandovers(hs);
+      setCallers(cs);
+      setLoading(false);
+    } catch {
+      // Keep the last good list on a failed poll, so the count never drops to 0 by mistake.
+    }
   }, []);
 
   useEffect(() => {
@@ -134,8 +131,8 @@ export function EscalationPanel({
   usePolling(load, 15000);
 
   useEffect(() => {
-    if (!loading) onCountChange(visibleHandovers.length);
-  }, [visibleHandovers.length, loading, onCountChange]);
+    if (!loading) onCountChange(handovers.length);
+  }, [handovers.length, loading, onCountChange]);
 
   useEffect(() => {
     function handleClick(e: MouseEvent) {
@@ -162,17 +159,17 @@ export function EscalationPanel({
 
   // ── stats for the KPI row ──
   const stats = useMemo(() => {
-    const waits = visibleHandovers
+    const waits = handovers
       .map((h) => secondsSince(h.opened_at))
       .filter((s): s is number => s !== null);
     return {
-      open: visibleHandovers.length,
-      unassigned: visibleHandovers.filter((h) => !h.assigned_to).length,
-      mine: visibleHandovers.filter((h) => h.assigned_to === currentCallerId).length,
+      open: handovers.length,
+      unassigned: handovers.filter((h) => !h.assigned_to).length,
+      mine: handovers.filter((h) => h.assigned_to === currentCallerId).length,
       breaching: waits.filter((s) => s >= DAY).length,
       longest: waits.length ? Math.max(...waits) : null,
     };
-  }, [visibleHandovers, currentCallerId]);
+  }, [handovers, currentCallerId]);
 
   const activeStats: StatItem[] = useMemo(
     () => [
@@ -396,7 +393,7 @@ export function EscalationPanel({
         <div className="-mx-3 mt-5 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-border/80 px-3 pb-2.5 md:-mx-6 md:px-6">
           <div className="flex items-center p-1 rounded-xl bg-primary-50/60 border border-primary-100/80 gap-1" role="tablist" aria-label="Escalation views">
             {([
-              { key: "active", label: "Active", count: visibleHandovers.length },
+              { key: "active", label: "Active", count: handovers.length },
               { key: "history", label: "History", count: null },
             ] as const).map((t) => (
               <button
@@ -520,7 +517,7 @@ export function EscalationPanel({
         <div className="flex flex-1 flex-col overflow-hidden">
           {/* ── list ── */}
           <div className="flex-1 overflow-y-auto px-3 py-4 md:px-6">
-          {!loading && visibleHandovers.length === 0 ? (
+          {!loading && handovers.length === 0 ? (
             <TableEmpty
               icon={<CheckCircle2 size={26} className="text-success" />}
               title="All caught up"

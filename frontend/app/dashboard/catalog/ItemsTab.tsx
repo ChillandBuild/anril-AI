@@ -9,6 +9,7 @@ import { api, CatalogItem, CatalogVariantGroup } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Pagination, usePagedList } from "@/components/ui/Pagination";
 import { ItemThumb } from "./ItemThumb";
+import { ServiceRows } from "./ServiceRows";
 import { MetaCatalogueBar } from "./MetaCatalogueBar";
 import { formatPaise, isLow, stockValuePaise } from "./money";
 import { costsHidden } from "@/lib/billBrand";
@@ -131,7 +132,7 @@ export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolb
 
   // The API leaves cost prices out for people without Orders access: no stock value then.
   // costsOwnerOnly: the owner's "Only I can see cost price and profit" switch is why, so say that instead.
-  const { costsOwnerOnly } = useAuthRole();
+  const { costsOwnerOnly, keepsStock } = useAuthRole();
   const costsAreHidden = useMemo(() => items.length > 0 && items.every((i) => costsHidden(i as { costs_hidden?: boolean })), [items]);
 
   const stats = useMemo(() => {
@@ -184,14 +185,18 @@ export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolb
   }
 
   const toggle = (f: Filter) => setFilter((cur) => (cur === f ? "all" : f));
+  // A business that keeps no goods has no stock filters (they all read the stock counts).
   const FILTERS: { id: Filter; label: string }[] = [
     { id: "all", label: "All" },
-    { id: "out", label: "Out of stock" },
-    { id: "low", label: "Low stock" },
-    { id: "waiting", label: "Waiting for stock" },
-    { id: "not_selling", label: "Not selling" },
+    ...(keepsStock ? [
+      { id: "out" as const, label: "Out of stock" },
+      { id: "low" as const, label: "Low stock" },
+      { id: "waiting" as const, label: "Waiting for stock" },
+      { id: "not_selling" as const, label: "Not selling" },
+    ] : []),
     { id: "draft", label: "Drafts" },
   ];
+  const columns = keepsStock ? 8 : 5;
 
   return (
     <div className="space-y-4">
@@ -220,13 +225,13 @@ export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolb
               <Upload size={15} /> Upload price list
             </Link>
           )}
-          {canManage && (
+          {canManage && keepsStock && (
             <Link href="/dashboard/purchases/stock-in" aria-label="Stock in" title="Stock in"
               className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-white px-3 text-sm font-semibold text-ink hover:bg-surface-low max-md:h-8 max-md:w-8 max-md:justify-center max-md:px-0">
               <PackagePlus size={15} /> <span className="max-md:hidden">Stock in</span>
             </Link>
           )}
-          {canManage && (
+          {canManage && keepsStock && (
             <Link href="/dashboard/catalog/labels"
               className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-white px-3 text-sm font-semibold text-ink hover:bg-surface-low">
               <Printer size={15} /> Barcode labels
@@ -243,7 +248,7 @@ export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolb
 
       <MetaCatalogueBar canManage={canManage} onChanged={() => loadItems(query || undefined)} />
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      {keepsStock && <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         {costsAreHidden ? (
           <StatCard icon="📦" label="Stock value" value="Not shown" sub={`${stats.pieces} pieces · ${costsOwnerOnly ? COSTS_HIDDEN_NOTE : "cost prices are for people who can see Orders"}`} />
         ) : (
@@ -259,7 +264,7 @@ export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolb
           sub="on the waiting list for a sold-out size" active={filter === "waiting"} onClick={() => toggle("waiting")} />
         <StatCard icon="🐢" label="Not selling" value={`${stats.notSelling} ${stats.notSelling === 1 ? "item" : "items"}`}
           sub={`nothing sold in ${NOT_SELLING_DAYS} days`} active={filter === "not_selling"} onClick={() => toggle("not_selling")} />
-      </div>
+      </div>}
 
       <div className="flex flex-wrap gap-2">
         {FILTERS.map((f) => (
@@ -282,20 +287,20 @@ export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolb
               <th className="px-3 py-3">Sizes / colours</th>
               <th className="px-3 py-3">Price</th>
               <th className="px-3 py-3">GST · HSN</th>
-              <th className="px-3 py-3">Stock</th>
-              <th className="px-3 py-3">Stock value</th>
-              <th className="px-3 py-3" title="People on the waiting list for a sold-out size">Waiting</th>
+              {keepsStock && <th className="px-3 py-3">Stock</th>}
+              {keepsStock && <th className="px-3 py-3">Stock value</th>}
+              {keepsStock && <th className="px-3 py-3" title="People on the waiting list for a sold-out size">Waiting</th>}
               <th className="px-3 py-3" />
             </tr>
           </thead>
           <tbody>
             {isLoading && (
-              <tr><td colSpan={8} className="px-4 py-10 text-center text-ink-muted">
+              <tr><td colSpan={columns} className="px-4 py-10 text-center text-ink-muted">
                 <Loader2 size={16} className="mr-2 inline animate-spin" />Loading items…
               </td></tr>
             )}
             {!isLoading && shown.length === 0 && (
-              <tr><td colSpan={8} className="px-4 py-10 text-center text-ink-muted">
+              <tr><td colSpan={columns} className="px-4 py-10 text-center text-ink-muted">
                 {items.length === 0 ? "No items yet. Tap “Add item” to add your first one." : "Nothing here."}
               </td></tr>
             )}
@@ -326,9 +331,9 @@ export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolb
                   <td className="px-3 py-3 font-mono text-xs text-ink-muted">
                     {item.gst_rate != null ? `${item.gst_rate}%` : "—"}{item.hsn_code ? ` · ${item.hsn_code}` : ""}
                   </td>
-                  <td className="px-3 py-3"><StockCell item={item} /></td>
-                  <td className="px-3 py-3 tabular-nums text-ink">{value != null ? formatPaise(value) : "—"}</td>
-                  <td className="px-3 py-3 tabular-nums text-ink">{item.waiting || "—"}</td>
+                  {keepsStock && <td className="px-3 py-3"><StockCell item={item} /></td>}
+                  {keepsStock && <td className="px-3 py-3 tabular-nums text-ink">{value != null ? formatPaise(value) : "—"}</td>}
+                  {keepsStock && <td className="px-3 py-3 tabular-nums text-ink">{item.waiting || "—"}</td>}
                   <td className="px-3 py-3 text-right">
                     <Link href={href} onClick={(e) => e.stopPropagation()} className="inline-flex items-center font-semibold text-primary hover:underline">
                       Open <ChevronRight size={14} />
@@ -371,13 +376,13 @@ export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolb
                         </span>
                       }
                       subtitle={[sizes !== "\—" ? sizes : "", kind].filter(Boolean).join(" \· ") || undefined}
-                      aside={<StockCell item={item} />}
+                      aside={keepsStock ? <StockCell item={item} /> : undefined}
                     />
                     <p className="mt-1.5 text-[13px] text-ink">
                       <span className="font-bold tabular-nums">{item.price_paise != null ? formatPaise(item.price_paise) : "\—"}</span>
                       {item.gst_rate != null && <span className="text-ink-muted"> \· GST {item.gst_rate}%</span>}
-                      {value != null && <span className="text-ink-muted"> \· Stock value {formatPaise(value)}</span>}
-                      {item.waiting ? <span className="text-ink-muted"> \· {item.waiting} waiting</span> : null}
+                      {keepsStock && value != null && <span className="text-ink-muted"> \· Stock value {formatPaise(value)}</span>}
+                      {keepsStock && item.waiting ? <span className="text-ink-muted"> \· {item.waiting} waiting</span> : null}
                     </p>
                   </div>
                 </div>
@@ -393,8 +398,11 @@ export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolb
         </div>
         <Pagination page={paged.page} total={paged.total} onPageChange={paged.setPage} noun="items" />
       </div>
+      <ServiceRows />
       <p className="text-xs text-ink-muted">
-        Tap an item to see and correct the stock of each size and colour. Stock goes down by itself with every bill.
+        {keepsStock
+          ? "Tap an item to see and correct the stock of each size and colour. Stock goes down by itself with every bill."
+          : "Tap an item to change its name, price and details."}
       </p>
     </div>
   );

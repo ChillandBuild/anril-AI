@@ -222,6 +222,17 @@ def _ist_today_start_utc() -> datetime:
     return midnight_ist - IST_OFFSET
 
 
+def _before(iso_ts: str | None, cutoff: datetime) -> bool:
+    """True when the timestamp is earlier than cutoff; an unreadable one counts as earlier (whole day kept)."""
+    try:
+        ts = datetime.fromisoformat(str(iso_ts).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return True
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    return ts < cutoff
+
+
 def _to_ist_date(iso_ts: str | None) -> str:
     """Convert a UTC ISO timestamp to its IST calendar date (YYYY-MM-DD)."""
     if not iso_ts:
@@ -1093,6 +1104,11 @@ async def funnel_analytics(tenant_id: str = Depends(get_analytics_tenant_id)):
     }
 
 
+def _utcnow() -> datetime:
+    """The overview's clock (tests pin it)."""
+    return datetime.now(timezone.utc)
+
+
 def _pct_trend(current: int, prior: int) -> float | None:
     """None when there's no meaningful baseline (prior window had zero
     activity) -- going from 0 to any activity isn't a "% increase," it's new,
@@ -1126,12 +1142,13 @@ async def overview_analytics(
 ):
     """Dashboard root — KPIs and N-day series."""
     db = get_supabase()
-    now = datetime.now(timezone.utc)
+    now = _utcnow()
     today_start = _ist_today_start_utc()
     today_ist_date = (now + IST_OFFSET).date()
     today_iso_date = today_ist_date.isoformat()
 
     window_start_dt, _ = _range_params(range)
+    # converted_7d keeps the rolling window; the new-lead trend below uses IST days.
     window_span = now - window_start_dt
     prior_window_start_dt = window_start_dt - window_span
 
@@ -1145,6 +1162,16 @@ async def overview_analytics(
     while _cursor <= today_ist_date:
         days_iso_ist.append(_cursor.isoformat())
         _cursor += timedelta(days=1)
+    # The same number of whole IST days immediately before the shown ones (a 7-day
+    # view compares days -6..0 with days -13..-7), so both sides are full days.
+    prior_days_iso_ist = [
+        (date.fromisoformat(d) - timedelta(days=_day_count)).isoformat() for d in days_iso_ist
+    ]
+    # Today is only partly over, so the previous window's last day is cut at the same clock time:
+    # at 9 am a week-so-far is compared with a week-so-far, not with 7 full days (a false morning drop).
+    prior_cutoff = now - timedelta(days=_day_count)
+    prior_last_day = prior_days_iso_ist[-1]
+    today_elapsed_share = ((now + IST_OFFSET) - datetime.combine(today_ist_date, datetime.min.time(), (now + IST_OFFSET).tzinfo)).total_seconds() / 86400
 
     leads_rows = await fetch_all_rows(
         lambda: db.table("leads")
@@ -1153,16 +1180,9 @@ async def overview_analytics(
         .is_("deleted_at", "null")
     )
 
-    prior_leads_rows = await fetch_all_rows(
-        lambda: db.table("leads")
-        .select("id,created_at,converted_at,segment")
-        .eq("tenant_id", tenant_id)
-        .is_("deleted_at", "null")
-        .gte("created_at", prior_window_start_dt.isoformat())
-        .lt("created_at", window_start_dt.isoformat())
-    )
-
     daily_leads_map = {d: 0 for d in days_iso_ist}
+    prior_daily_leads_map = {d: 0 for d in prior_days_iso_ist}
+    prior_hot_among_new = 0
     # Leads created within the window whose *current* segment is Hot (A) --
     # not a count of hot-segment scoring events, which double-counts a lead
     # every time they get rescored while already Hot. Reflects "of today's
@@ -1200,6 +1220,10 @@ async def overview_analytics(
         is_today = created == today_iso_date
         if created in daily_leads_map:
             daily_leads_map[created] += 1
+        elif created in prior_daily_leads_map and (created != prior_last_day or _before(lead.get("created_at"), prior_cutoff)):
+            prior_daily_leads_map[created] += 1
+            if lead.get("segment") == "A":
+                prior_hot_among_new += 1
         converted_at = lead.get("converted_at")
         if converted_at:
             funnel_converted += 1
@@ -1233,11 +1257,12 @@ async def overview_analytics(
 
     total_leads = len(leads_rows)
 
-    prior_new_leads = len(prior_leads_rows)
+    # The trend counts the same thing as the number Home shows: new leads plus
+    # returning ad leads (added below once the returning counts are fetched).
+    prior_new_leads = sum(prior_daily_leads_map.values())
     current_new_leads = sum(daily_leads_map.values())
-    daily_leads_trend_pct = _pct_trend(current_new_leads, prior_new_leads)
 
-    # Scans the full leads_rows population, not prior_leads_rows -- a lead's
+    # Scans the full leads_rows population, not just leads created in the prior window -- a lead's
     # created_at and converted_at can fall in different windows (created 3
     # weeks ago, converted this week), so filtering by created_at would miss
     # it. Bounded above by window_start_dt so conversions already counted in
@@ -1250,7 +1275,6 @@ async def overview_analytics(
     converted_7d_trend_pct = _pct_trend(converted_7d, prior_converted_7d)
 
     new_hot_leads_7d = sum(hot_among_new_daily_map.values())
-    prior_hot_among_new = sum(1 for lead in prior_leads_rows if lead.get("segment") == "A")
     new_hot_leads_7d_trend_pct = _pct_trend(new_hot_leads_7d, prior_hot_among_new)
 
     # Aggregate in SQL, never by pulling raw rows: PostgREST caps result sets
@@ -1341,7 +1365,7 @@ async def overview_analytics(
     # series is a whole IST day, matching the buckets it is merged into.
     returning_window_start = (
         datetime.combine(
-            date.fromisoformat(days_iso_ist[0]), datetime.min.time(), timezone.utc
+            date.fromisoformat(prior_days_iso_ist[0]), datetime.min.time(), timezone.utc
         )
         - IST_OFFSET
     )
@@ -1375,10 +1399,19 @@ async def overview_analytics(
     response_rows = response_res.data or []
 
     returning_ad_leads_map = {d: 0 for d in days_iso_ist}
+    prior_returning_total = 0
     for row in (returning_res.data or []):
         day = str(row.get("day") or "")
         if day in returning_ad_leads_map:
             returning_ad_leads_map[day] = int(row.get("returning_leads") or 0)
+        elif day == prior_last_day:   # daily buckets only: take the elapsed share of that day
+            prior_returning_total += round(int(row.get("returning_leads") or 0) * today_elapsed_share)
+        elif day in prior_daily_leads_map:
+            prior_returning_total += int(row.get("returning_leads") or 0)
+    daily_leads_trend_pct = _pct_trend(
+        current_new_leads + sum(returning_ad_leads_map.values()),
+        prior_new_leads + prior_returning_total,
+    )
 
     return {
         "money": money_rows[0] if money_rows else {},

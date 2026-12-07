@@ -30,14 +30,15 @@ from app.config_dynamic import get_setting, invalidate_cache
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import require_any_permission, require_permission
 from app.services import interested_pool, reach_audience
+from app.services.call_rules import get_rules
 from app.services.voice_ai_meter import campaign_meter
 from app.services.voice_campaign_connect import count_ready_telecallers
 from app.services.voice_campaign_common import (
-    AI_CALLS, AUDIO_BUCKET, BATCHES, CALLS, CALLING_HOURS_END, CALLING_HOURS_START, CAMPAIGNS, CANCELLED, CONNECT_ANSWERED,
-    CONNECT_MISSED, CONNECT_NONE_FREE, DIALING, DONE, DRAFT, HEALTH, IST, INTERESTED, KEY_CALLBACK,
+    AI_CALLS, AUDIO_BUCKET, BATCHES, CALLS, CAMPAIGNS, CANCELLED, CONNECT_ANSWERED,
+    CONNECT_MISSED, CONNECT_NONE_FREE, DIALING, DONE, DRAFT, HEALTH, INTERESTED, KEY_CALLBACK,
     KEY_CONNECT, NO_ANSWER, NOT_INTERESTED, ON_CALLBACK, ON_CONNECT, QUEUED, RECORDINGS, RUNNING, SCHEDULED,
-    STOPPED, clean_contact_values, clean_key_actions, estimate_minutes, get_bulk_calls_config, is_blocked,
-    month_start_utc, normalize_phone, phone_forms,
+    STOPPED, clean_contact_values, clean_key_actions, calling_hours_label, estimate_minutes, get_bulk_calls_config, is_blocked,
+    month_start_utc, normalize_phone, phone_forms, within_calling_hours,
 )
 from app.services.voice_campaign_common import (
     AI_DOWN_PAUSE, AI_DOWN_RECORDING, AI_DOWN_SECOND, AI_DOWN_TELECALLER, AI_MAX_SECONDS_DEFAULT,
@@ -404,7 +405,7 @@ def get_config(ctx: dict = Depends(require_view)):
     db = get_supabase()
     paused = _is_paused(db)
     return {"enabled": config.enabled, "caller_id": config.caller_id if config.enabled else None,
-            "at_a_time": settings.piopiy_max_concurrent, "calling_hours": "9 am to 9 pm", "telecallers": telecallers,
+            "at_a_time": settings.piopiy_max_concurrent, "calling_hours": calling_hours_label(get_rules(db, ctx["tenant_id"])), "telecallers": telecallers,
             "usage": _usage(db, ctx["tenant_id"], config.monthly_answered_cap),
             "paused": paused, "paused_reason": PAUSED_REASON if paused else None,
             "ai": {"enabled": config.ai_enabled, "has_gemini_key": _has_gemini_key(ctx["tenant_id"]),
@@ -814,12 +815,12 @@ def _is_held(summary: dict) -> bool:
     return summary.get("status") == RUNNING and counts.get("queued", 0) > 0 and counts.get("dialing", 0) == 0
 
 
-def _with_waiting(db, summaries: list[dict]) -> list[dict]:
+def _with_waiting(db, tenant_id: str, summaries: list[dict]) -> list[dict]:
     """Adds "waiting" to every summary: why its calls are held, or None. Reads the reason at most once
     per request, and only when some campaign is held."""
     from app.services.voice_campaign_dispatcher import waiting_reason
     held = [_is_held(s) for s in summaries]
-    reason = waiting_reason(db, _is_paused(db)) if any(held) else None
+    reason = waiting_reason(db, tenant_id, _is_paused(db)) if any(held) else None
     for s, is_held in zip(summaries, held):
         s["waiting"] = reason if is_held else None
     return summaries
@@ -839,10 +840,10 @@ class StartIn(BaseModel):
     scheduled_for: datetime | None = None   # ISO time with its offset, e.g. "2026-12-02T10:00:00+05:30"
 
 
-def _check_start_time(when: datetime) -> str:
+def _check_start_time(when: datetime, rules: dict) -> str:
     """The start time of a scheduled campaign, as a UTC ISO string. 400 with a plain sentence when it is not
-    between 2 minutes and 30 days away, or when its India-time clock is outside 9:00 am to 8:59 pm.
-    Example: Friday 10:00 am IST -> fine; 8:30 am or 11 pm -> "Calls can only start between 9 am and 9 pm ..."."""
+    between 2 minutes and 30 days away, or when its India-time clock is outside this client's calling hours.
+    Example: hours 9 am-9 pm: Friday 10:00 am IST -> fine; 8:30 am or 11 pm -> "Calls can only start from 9 am to 9 pm ..."."""
     if when.tzinfo is None:
         raise _bad("Please include the time zone in the start time.")
     now = _utcnow()
@@ -850,8 +851,8 @@ def _check_start_time(when: datetime) -> str:
         raise _bad("Pick a start time at least 2 minutes from now.")
     if when > now + timedelta(days=30):
         raise _bad("Pick a start time within the next 30 days.")
-    if not CALLING_HOURS_START <= when.astimezone(IST).time() < CALLING_HOURS_END:
-        raise _bad("Calls can only start between 9 am and 9 pm India time. Please pick a time in that window.")
+    if not within_calling_hours(rules, when):
+        raise _bad(f"Calls can only start from {calling_hours_label(rules)} India time. Please pick a time in that window.")
     return when.astimezone(timezone.utc).isoformat()
 
 
@@ -865,7 +866,7 @@ def start_campaign(campaign_id: str, background_tasks: BackgroundTasks, body: St
         raise _bad("This campaign was already started or stopped.", 409)
     _require_enabled(tenant_id)
     if body and body.scheduled_for:
-        when = _check_start_time(body.scheduled_for)
+        when = _check_start_time(body.scheduled_for, get_rules(db, tenant_id))
         won = (db.table(CAMPAIGNS).update({"status": SCHEDULED, "scheduled_for": when})
                .eq("id", row["id"]).eq("tenant_id", tenant_id).eq("status", DRAFT).execute().data)
         if not won:
@@ -904,7 +905,7 @@ def list_campaigns(ctx: dict = Depends(require_view)):
             .order("created_at", desc=True).limit(50).execute().data or [])
     ids = [r["id"] for r in rows]
     counts, costs = _counts(db, tenant_id, ids), _costs(db, tenant_id, ids)
-    return {"campaigns": _with_waiting(db, [_summary(r, counts[r["id"]], costs.get(r["id"], 0)) for r in rows])}
+    return {"campaigns": _with_waiting(db, tenant_id, [_summary(r, counts[r["id"]], costs.get(r["id"], 0)) for r in rows])}
 
 
 def _telecaller_names(db, tenant_id: str, ids: set[str]) -> dict[str, str]:
@@ -984,7 +985,7 @@ def get_campaign(campaign_id: str, limit: int = Query(50, ge=1, le=200), offset:
     counts = _counts(db, tenant_id, [row["id"]])[row["id"]]
     total = page.count if page.count is not None else len(calls)
     cost = _costs(db, tenant_id, [row["id"]]).get(row["id"], 0)
-    summary = _with_waiting(db, [_summary(row, counts, cost)])[0]
+    summary = _with_waiting(db, tenant_id, [_summary(row, counts, cost)])[0]
     ai_meter = (campaign_meter(db, tenant_id, row["id"])
                 if _uses_ai(summary["mode"], summary["on_interested"]) else None)
     return {"campaign": summary, "calls": calls, "total_calls": total, "ai_meter": ai_meter, "batches": batches}
@@ -1105,7 +1106,7 @@ def add_numbers(campaign_id: str, body: AddNumbersIn, background_tasks: Backgrou
         raise _bad("This month's AI minutes are used up, so we can't start calling again. "
                    "You can add numbers next month.", 409)
     reopening = status in (DONE, STOPPED)
-    when = _check_start_time(body.scheduled_for) if reopening and body.scheduled_for else None
+    when = _check_start_time(body.scheduled_for, get_rules(db, tenant_id)) if reopening and body.scheduled_for else None
     audience = _build_audience(db, ctx, body, ADD_TOO_MANY)
     fresh, already = _new_people(db, tenant_id, cid, audience)
     if not fresh:

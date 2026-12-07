@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.routes import voice_campaigns as vc  # noqa: E402
 from app.services import reach_audience  # noqa: E402
+from app.services.call_rules import DEFAULT_RULES  # noqa: E402
 from app.services.voice_campaign_common import BATCHES, BulkCallsConfig, CALLS, CAMPAIGNS  # noqa: E402
 
 TENANT = "aaaaaaaa-0000-0000-0000-000000000001"
@@ -233,6 +234,8 @@ def env(monkeypatch):
     app.dependency_overrides[vc.require_view] = ctx
     monkeypatch.setattr(vc, "get_supabase", lambda: state.db)
     monkeypatch.setattr(vc, "get_bulk_calls_config", lambda _t: state.config)
+    state.rules = dict(DEFAULT_RULES)   # the client's own calling hours (call_rules); 9 am to 9 pm by default
+    monkeypatch.setattr(vc, "get_rules", lambda _db, _t: state.rules)
     state.telecallers = {"with_mobile": 3, "free_now": 2, "free_names": ["Lakshmi", "Priya"]}
     state.telecaller_error = None
 
@@ -1122,6 +1125,25 @@ def test_schedule_refuses_bad_times_with_a_plain_sentence(env, clock, when, why)
     assert env.db.tables[CAMPAIGNS][0]["status"] == "draft"
 
 
+def test_start_time_rejected_with_tenant_label(env, clock):
+    env.rules = {**DEFAULT_RULES, "calling_start": "10:00", "calling_end": "18:00"}
+    _, late = _sched(env, _at(days=1, hour=19))
+    assert late.status_code == 400 and "10 am to 6 pm" in late.json()["detail"]
+    assert env.client.get("/vc/config").json()["calling_hours"] == "10 am to 6 pm"
+    _, ok = _sched(env, _at(days=1, hour=17, minute=59))
+    assert ok.status_code == 200
+    _, early = _sched(env, _at(days=1, hour=9, minute=30))  # inside the old 9-21 window, outside this client's
+    assert early.status_code == 400
+
+
+def test_hours_off_still_refuses_a_night_start_and_says_9_to_9(env, clock):
+    env.rules = {**DEFAULT_RULES, "calling_hours_on": False}
+    _, res = _sched(env, _at(days=1, hour=23))
+    assert res.status_code == 400
+    assert "9 am to 9 pm" in res.json()["detail"]
+    assert env.client.get("/vc/config").json()["calling_hours"] == "9 am to 9 pm"
+
+
 @pytest.mark.parametrize("when", [lambda: _at(minutes=3), lambda: _at(days=30), lambda: _at(days=1, hour=9),
                                   lambda: _at(days=1, hour=20, minute=59)])
 def test_schedule_accepts_the_edges(env, clock, when):
@@ -1236,7 +1258,7 @@ def reason_reads(env, monkeypatch):
     from app.services import voice_campaign_dispatcher
     reads = []
 
-    def fake_reason(_db, our_side, now=None):
+    def fake_reason(_db, _tenant_id, our_side, now=None):
         reads.append(our_side)
         return AFTER_HOURS
 

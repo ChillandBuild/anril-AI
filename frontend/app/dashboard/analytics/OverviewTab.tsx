@@ -9,6 +9,7 @@ import type { ComparisonSelection } from "@/components/analytics/periodSelection
 import { formatRupees, getAskPins, monthLabel, saveAskPins, type OverviewReport, type SalesTarget } from "@/lib/reportsApi";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { propertiesApi } from "@/lib/propertiesApi";
+import { newChatsGrowth } from "./newChatsGrowth";
 import { CompareTab } from "./CompareTab";
 import { orderOverviewCards } from "./overviewCardOrder";
 import { highlightText } from "./overviewPresentation";
@@ -101,20 +102,25 @@ export function OverviewTab({
             )}
             {data.cards?.length > 0 && (
               <MetricGrid>
-                {orderOverviewCards(data.cards, business?.business_type).slice(0, 7).map((c) => (
-                  <Metric
-                    key={c.key}
-                    statKey={c.key}
-                    label={c.label}
-                    value={c.value}
-                    before={data.before ? c.before ?? null : undefined}
-                    kind={c.kind}
-                    people={c.people ?? null}
-                    href={c.href}
-                    hint={c.estimate ? "An estimate" : undefined}
-                    onPeople={tools.openPeople}
-                  />
-                ))}
+                {orderOverviewCards(data.cards, business?.business_type).slice(0, 7).map((c) => {
+                  // Over 30 days the New chats tile says its period and change in one line, instead of a bare arrow.
+                  const says30d = c.key === "first_chats" ? newChatsGrowth(range.preset, comparison.mode, c.value, c.before, !!data.before) : null;
+                  return (
+                    <Metric
+                      key={c.key}
+                      statKey={c.key}
+                      label={c.label}
+                      value={c.value}
+                      before={says30d ? undefined : data.before ? c.before ?? null : undefined}
+                      kind={c.kind}
+                      people={c.people ?? null}
+                      href={c.href}
+                      hint={says30d ? says30d.text : c.estimate ? "An estimate" : undefined}
+                      hintTone={says30d?.tone ?? null}
+                      onPeople={tools.openPeople}
+                    />
+                  );
+                })}
               </MetricGrid>
             )}
             {pins.length > 0 && (

@@ -10,6 +10,7 @@ import { ProductSwitch } from "@/components/nav/ProductSwitch";
 import { BrainNavBadge } from "@/components/brain/BrainNavBadge";
 import { claudeSettingsOn, groupSettingsItems, settingsItemsForMember } from "@/components/settingsNavigation";
 import { useNavAccess } from "@/components/nav/useNavAccess";
+import { stockToolsVisible } from "@/components/nav/navSections";
 import { useBrainCount } from "@/hooks/useBrainCount";
 import { useInterestedCount } from "@/components/call-iq/InterestedLeads";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
@@ -37,13 +38,14 @@ export function MoreClient() {
   const logout = useLogout();
   const [query, setQuery] = useState("");
   const { access } = useNavAccess();
+  const stockOn = stockToolsVisible(access);
   // Customers moves to the bottom bar only when that tab shows (same rule as MobileDashboardNav);
   // someone who may open Customers but gets no tab still finds it here.
   const customersTab = access.isSubscribed && access.messagingOn && access.can("leads.view");
 
   const items = useMemo(
-    () => getVisibleMoreItems(role, enabledFeatures, permissions).filter((item) => !(item.key === "leads" && customersTab)),
-    [role, enabledFeatures, permissions, customersTab],
+    () => getVisibleMoreItems(role, enabledFeatures, permissions, stockOn).filter((item) => !(item.key === "leads" && customersTab)),
+    [role, enabledFeatures, permissions, customersTab, stockOn],
   );
   const brainCount = useBrainCount(items.some((item) => item.key === "brain"));
   const interestedCount = useInterestedCount(items.some((item) => item.key === "bulk-calls-interested"));

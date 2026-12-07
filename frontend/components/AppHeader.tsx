@@ -15,6 +15,7 @@ import { callIqRouteMeta } from "@/components/nav/navSections";
 import { AnrilWordmark } from "@/components/logo";
 import { api, API_URL, getAuthHeaders } from "@/lib/api";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
+import { titleWithoutStock } from "@/components/nav/navSections";
 import { useHeaderAccordion } from "@/lib/headerAccordion";
 import { CatalogueHeaderSwitch } from "@/app/dashboard/catalog/CatalogueTabs";
 
@@ -506,7 +507,7 @@ export function AppHeader({ onOpenCalendar }: { onOpenCalendar: () => void }) {
   const accordion = useHeaderAccordion();
 
   const meta = getRouteMetadata(pathname || "", searchParams);
-  const { role, permissions } = useAuthRole();
+  const { role, permissions, keepsStock } = useAuthRole();
   // Owners and managers get Call reviews on this route; telecallers keep the notes page and its switchers.
   const isCallReview = pathname === "/dashboard/call-reviews" && (role === "owner" || permissions.includes("team.manage"));
   const tab = searchParams.get("tab") || "";
@@ -524,11 +525,17 @@ export function AppHeader({ onOpenCalendar }: { onOpenCalendar: () => void }) {
 
   // Notes' By Lead / All Notes switch is event-driven (NotesClient owns the
   // state), so it can't sit in HEADER_TABS; name the mode in the title here.
-  const { title, description } = isCallReview
+  const { title: rawTitle, description: rawDescription } = isCallReview
     ? { title: "Call reviews", description: "Every telecaller's calls, scores and notes, lead by lead." }
     : pathname === "/dashboard/call-reviews"
     ? { ...meta, title: `${meta.title} / ${notesPageMode === "by_lead" ? "By Lead" : "All Notes"}` }
     : meta;
+  // A business that keeps no goods sees "Catalogue", not "Catalogue & stock", and no stock wording under it.
+  const stockAccess = { keepsStock };
+  const title = titleWithoutStock(rawTitle, stockAccess);
+  const description = !keepsStock && pathname === "/dashboard/catalog"
+    ? "Your products and prices — what Anril can recommend and sell."
+    : rawDescription;
 
   useEffect(() => {
     const updateTime = () => {

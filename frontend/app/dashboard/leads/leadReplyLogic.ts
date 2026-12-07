@@ -280,6 +280,6 @@ export function leadReplyOriginFor(clock: FollowUpClock): LadderOrigin {
     top: CLOCK_TOP[clock],
     after: CLOCK_AFTER[clock],
     pillAfter: LEAD_REPLY_PILL[clock],
-    backupLabel: "Approved message if quiet hours push it past 24 hours",
+    backupLabel: "Approved message if message hours push it past 24 hours",
   };
 }

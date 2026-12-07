@@ -61,6 +61,8 @@ export interface LeadsSummary {
 export interface GroupRule {
   segment?: "A" | "B" | "C" | "D";
   buyer?: true;
+  /** A "Came from" choice of the All people list (same values). */
+  came_from?: string;
   source_filter?: "inbound" | "organic" | "meta_ads" | "broadcast";
   broadcast_id?: string;
   ad_campaign_id?: string;
@@ -1133,10 +1135,6 @@ export interface LeadReplyFollowUp {
 export type LeadReplyFollowUpBody = Omit<LeadReplyFollowUp, "id" | "sent_count" | "created_at">;
 
 export interface LeadReplySettings {
-  quiet_enabled: boolean;
-  /** "HH:MM", India time. */
-  quiet_start: string;
-  quiet_end: string;
   /** Most follow-up messages one lead gets in an India day, 1 to 10. */
   daily_cap: number;
 }
@@ -1247,7 +1245,7 @@ export interface SituationVersion {
 }
 
 export interface KnowledgeReadinessItem {
-  key: "about" | "how_to_buy" | "prices" | "handover" | "who" | "never" | "questions" | "voice";
+  key: "about" | "how_to_buy" | "prices" | "handover" | "who" | "job" | "never" | "hours_contact" | "questions" | "voice";
   label: string;
   level: "must" | "nice" | "optional";
   ok: boolean;
@@ -4281,8 +4279,6 @@ export const api = {
     /** The What they want and Why lost tabs, over the same filters. */
     insights: (params?: InboundLeadFilters) =>
       apiFetch<InboundInsights>(`/api/v1/inbound-leads/insights?${inboundQuery(params)}`),
-    /** Today's money cards (needs deals.view). */
-    moneyToday: () => apiFetch<InboundMoneyToday>("/api/v1/inbound-leads/money-today"),
     resultLabels: () => apiFetch<InboundResultLabels>("/api/v1/inbound-leads/result-labels"),
     saveResultLabels: (labels: InboundResultLabels) =>
       apiFetch<InboundResultLabels>("/api/v1/inbound-leads/result-labels", { method: "PUT", body: JSON.stringify(labels) }),
@@ -4989,16 +4985,6 @@ export interface InboundInsights {
   with_wants: number;
   lost: { text: string; count: number }[];
   lost_total: number;
-}
-
-export interface InboundMoneyToday {
-  store_orders: number;
-  store_matched: number;
-  store_new: number;
-  link_paid_paise: number;
-  link_payments: number;
-  store_paid_paise: number;
-  money_in_paise: number;
 }
 
 function inboundQuery(f?: InboundLeadFilters): URLSearchParams {

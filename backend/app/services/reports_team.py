@@ -6,6 +6,8 @@ message, split by who gave it). If that function is not there yet the answer is 
 (chat_handovers opened in the days). Calls follow the Calls page: calls by the team, owner's own
 calls left out, "connected" = the caller marked it connected.
 """
+from datetime import date
+
 from app.services.reports_common import Flags, Period, chunks, paged, plural, safe, sentence
 from app.services.reports_data import call_numbers, new_chats, won_deals
 
@@ -65,11 +67,17 @@ def passed_on_lead_ids(db, tenant_id: str, period: Period) -> list[str]:
     return sorted({r["lead_id"] for r in rows if r.get("lead_id")})
 
 
+def passed_to_person(db, tenant_id: str, start: date, end: date) -> int:
+    """THE "passed to a person" number, for Reports, the AI report card and Brain: distinct leads with a
+    chat_handovers row opened in the days (IST, both ends inclusive), any status."""
+    return len(passed_on_lead_ids(db, tenant_id, Period(start, end)))
+
+
 def compute(db, tenant_id: str, period: Period, flags: Flags) -> tuple[dict, dict]:
     chat_ids = {str(c["id"]) for c in new_chats(db, tenant_id, period) if c.get("id")}
     chats = len(chat_ids)
     passed_ids = set(passed_on_lead_ids(db, tenant_id, period))
-    passed = len(passed_ids)
+    passed = len(passed_ids)  # same query as passed_to_person, read once
     # "AI alone" is about the period's new chats only: a handover for an older customer must not lower it.
     alone = chats - len(chat_ids & {str(i) for i in passed_ids})
     times = reply_times(db, tenant_id, period)

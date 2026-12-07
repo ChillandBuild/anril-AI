@@ -97,7 +97,7 @@ async def _run_day_step(step_flag, lead_kw):
                   last_inbound_at="2026-11-20T00:00:00+00:00", **lead_kw)
     seen = []
 
-    async def fake_send(_db, _t, lead, _step):
+    async def fake_send(_db, _t, lead, _step, *_):
         seen.append(lead["name"])
         return True
 

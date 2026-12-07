@@ -103,7 +103,7 @@ def stub_sources(monkeypatch):
 def test_owner_sees_all_in_priority_order_and_defaults_are_first_six(stub_sources):
     out = h.compute_today(FakeDB(ALL_BOXES_DB), _ctx())
     assert out["available"] == list(h.BOX_KEYS)
-    assert out["defaults"] == list(h.BOX_KEYS[:6])
+    assert out["defaults"] == [k for k in h.BOX_KEYS if k not in h.MONEY_LINE_KEYS][:6]
     assert set(out["boxes"]) == set(h.BOX_KEYS)
     assert out["boxes"]["money_in_today"] == {
         "value": 2465000, "unit": "paise", "sub": "8 orders paid", "href": "/dashboard/deals"}
@@ -170,7 +170,7 @@ def test_one_failing_source_is_left_out_not_a_500(stub_sources, monkeypatch):
     assert out["waiting"] is None
     assert out["low_stock"] is None and "low_stock" not in out["available"]
     assert "money_in_today" in out["available"] and out["hot_bar"] is not None
-    assert out["defaults"] == out["available"][:6]
+    assert out["defaults"] == [k for k in out["available"] if k not in h.MONEY_LINE_KEYS][:6]
 
 
 def test_failing_orders_cards_drops_only_the_money_boxes(stub_sources, monkeypatch):
@@ -342,6 +342,43 @@ def test_needs_you_rows_keep_only_the_needs_you_group(monkeypatch):
     assert params["p_tenant_id"] == "t1"
 
 
+def test_home_needs_you_equals_handover_count():
+    """Home's waiting total is the Chats badge number (pending handovers), not the inbox RPC's 3."""
+    from app.services.handover_counts import pending_handover_count
+    db = FakeDB({
+        "chat_handovers": [{"id": "h1"}, {"id": "h2"}],
+        "rpc:get_inbox_counts": {"needs_you": 3},
+    })
+    out = h._waiting_list(db, _ctx())
+    assert out["total"] == 2
+    assert out["total"] == pending_handover_count(db, "t1")
+
+
+def test_waiting_items_are_the_pending_handovers_not_the_inbox_flag():
+    """One meaning of "needs you" (P2-14b): Home lists the same pending handovers it counts. A lead flagged
+    needs_human_intervention with no handover (the inbox RPC's needs_you view) is not listed."""
+    db = FakeDB({
+        "chat_handovers": [{"lead_id": "l1", "opened_at": "2026-11-21T04:00:00+00:00"}],
+        "rpc:get_inbox_chats": [{"lead_id": "l2", "inbox_group": 0, "waiting_since": "2026-11-21T03:00:00+00:00",
+                                 "last_message_content": "flag only"}],
+        "leads": [{"id": "l1", "name": "Arun", "phone": "+91", "segment": "A"}],
+        "messages": [{"lead_id": "l1", "content": "price?", "created_at": "2026-11-21T04:00:00+00:00"}],
+    })
+    out = h._waiting_list(db, _ctx())
+    assert [i["lead_id"] for i in out["items"]] == ["l1"]
+    assert out["items"][0] == {"lead_id": "l1", "name": "Arun", "segment": "A", "last_message": "price?",
+                               "waiting_since": "2026-11-21T04:00:00+00:00"}
+    assert out["total"] == 1
+    assert not any(name == "get_inbox_chats" for name, _ in db.rpc_calls)
+
+
+def test_pending_handover_count_counts_pending_rows_of_this_client_only():
+    from app.services.handover_counts import pending_handover_count
+    db = FakeDB({"chat_handovers": [{"id": "h1"}, {"id": "h2"}, {"id": "h3"}]})
+    assert pending_handover_count(db, "t1") == 3
+    assert pending_handover_count(FakeDB({}), "t1") == 0
+
+
 # ───────────────────────────────────────────────────────────── profit, expenses, feedback (gates)
 
 def _db(**tables):
@@ -429,7 +466,7 @@ def test_failing_new_sources_leave_only_themselves_out(stub_sources, monkeypatch
     for k in ("profit_month", "expenses_today", "feedback_week"):
         assert k not in out["available"]
     assert out["todays_feedback"] is None
-    assert "money_in_today" in out["available"] and out["defaults"] == out["available"][:6]
+    assert "money_in_today" in out["available"] and out["defaults"] == [k for k in out["available"] if k not in h.MONEY_LINE_KEYS][:6]
 
 
 # ───────────────────────────────────────────────────────────── profit, expenses, feedback (values)
@@ -787,3 +824,11 @@ def test_profit_box_needs_orders_and_purchases_and_a_shop_that_has_sold(stub_sou
     assert "profit_month" not in h.compute_today(FakeDB({**ALL_BOXES_DB, "deals": []}), sees_both)["available"]
     only_purchases = _ctx("staff", ["dashboard.view", "purchases.view"])
     assert "profit_month" not in h.compute_today(FakeDB(ALL_BOXES_DB), only_purchases)["available"]
+
+
+def test_money_keys_are_not_default_tiles_but_still_sent_for_the_money_line(stub_sources):
+    out = h.compute_today(FakeDB(ALL_BOXES_DB), _ctx())
+    assert len(out["defaults"]) == 6
+    assert "money_in_today" not in out["defaults"] and "to_collect" not in out["defaults"]
+    assert out["boxes"]["money_in_today"]["value"] == 2465000
+    assert out["boxes"]["to_collect"]["value"] == 500000

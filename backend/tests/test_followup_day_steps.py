@@ -1,6 +1,6 @@
 """Follow-up steps in days (reengagement_steps with delay_hours >= 24): validation, send window,
 one-a-day rule, converted skip, and the plain reason written on failed rows."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -15,7 +15,6 @@ from tests.fake_supabase import FakeSupabase
 T, OTHER = "t1", "t2"
 # 2026-11-22 is a Sunday. IST = UTC + 5:30.
 MON_NOON_IST = datetime(2026, 11, 23, 6, 30, tzinfo=timezone.utc)
-MON_9AM_IST = datetime(2026, 11, 23, 3, 30, tzinfo=timezone.utc)
 MON_9PM_IST = datetime(2026, 11, 23, 15, 30, tzinfo=timezone.utc)
 SUN_NOON_IST = datetime(2026, 11, 22, 6, 30, tzinfo=timezone.utc)
 SAT_NOON_IST = datetime(2026, 11, 21, 6, 30, tzinfo=timezone.utc)
@@ -138,9 +137,8 @@ async def test_day_step_sends_inside_window(db, engine):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("now", [SUN_NOON_IST, MON_9PM_IST, MON_9AM_IST])
-async def test_day_step_waits_outside_window_without_a_log_row(db, engine, now):
-    ok = await _run(_step(db), _lead(db), db, now)
+async def test_day_step_waits_outside_default_hours_without_a_log_row(db, engine):
+    ok = await _run(_step(db), _lead(db), db, MON_9PM_IST)
     assert ok is False
     engine.assert_not_awaited()
     assert db.rows("reengagement_logs") == []
@@ -248,3 +246,37 @@ def test_campaign_reply_before_the_migration_is_a_plain_503(client, db):
         r = client.post("/api/v1/reengagement/steps", json=body)
     assert r.status_code == 503
     assert "isn't switched on" in r.json()["detail"]
+
+
+# ---------------------------------------------------------------- the business's message hours (Mon-Fri 10-18)
+import json  # noqa: E402
+
+SAT_NOON = datetime(2026, 11, 28, 6, 30, tzinfo=timezone.utc)      # Saturday 12:00 IST
+MON_1005 = datetime(2026, 12, 7, 4, 35, tzinfo=timezone.utc)       # Monday 10:05 IST
+
+
+def _hours(db, **over):
+    h = {"on": True, "days": [0, 1, 2, 3, 4], "start": "10:00", "end": "18:00"}
+    h.update(over)
+    db.add("app_settings", tenant_id=T, key="message_hours", value=json.dumps(h))
+
+
+@pytest.mark.asyncio
+async def test_day_step_waits_on_a_day_the_business_has_off(db, engine):
+    _hours(db)
+    assert await _run(_step(db), _lead(db), db, SAT_NOON) is False
+    engine.assert_not_awaited()
+    assert db.rows("reengagement_logs") == []
+
+
+@pytest.mark.asyncio
+async def test_day_step_sends_when_message_hours_are_off(db, engine):
+    _hours(db, on=False)
+    assert await _run(_step(db), _lead(db), db, SAT_NOON) is True
+
+
+@pytest.mark.asyncio
+async def test_day_step_sends_when_hours_open_after_the_weekend(db, engine):
+    _hours(db, start="10:00")
+    assert await _run(_step(db), _lead(db), db, MON_1005 - timedelta(minutes=10)) is False   # 09:55: still closed
+    assert await _run(_step(db), _lead(db), db, MON_1005) is True

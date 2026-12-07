@@ -33,6 +33,19 @@ export interface NavAccess {
   canAny: (permissions: string[]) => boolean;
   /** True for the telecaller role. Optional so existing callers and fixtures need no change. */
   isCaller?: boolean;
+  /**
+   * "Do you keep stock of goods?" (Settings > Business details & bills; /team/me keeps_stock).
+   * Off hides the stock screens and wording. Optional so fixtures need no change: unset counts as on,
+   * and the live app always sends a real true/false.
+   */
+  keepsStock?: boolean;
+  /** An active booking service exists (/team/me has_booking_services). Unset or null (could not read) counts as on. Used by the phone bar. */
+  hasBookingServices?: boolean | null;
+}
+
+/** True when the stock screens (Purchases & suppliers, batches, stock count, barcode labels...) should show. */
+export function stockToolsVisible(access: Pick<NavAccess, "keepsStock">): boolean {
+  return access.keepsStock !== false;
 }
 
 export type SectionKey =
@@ -68,6 +81,8 @@ export interface NavLeaf {
   key: string;
   href: string;
   label: string;
+  /** What the row is called when the business keeps no stock (see leafLabel). */
+  labelWithoutStock?: string;
   icon: LucideIcon;
   badge?: NavBadgeKey;
   /** Set on rows that stand for several pages. `visible` and `isActive` are derived from it. */
@@ -351,6 +366,7 @@ const CATALOGUE: NavLeaf = {
   key: "catalogue",
   href: "/dashboard/catalog",
   label: "Catalogue & stock",
+  labelWithoutStock: "Catalogue",
   icon: ShoppingBag,
   visible: (a) =>
     a.isSubscribed && a.messagingOn &&
@@ -365,9 +381,34 @@ const PURCHASES: NavLeaf = {
   href: "/dashboard/purchases",
   label: "Purchases & suppliers",
   icon: Truck,
-  visible: (a) => a.isSubscribed && a.canAny(["purchases.view", "purchases.manage"]),
+  visible: (a) => a.isSubscribed && stockToolsVisible(a) && a.canAny(["purchases.view", "purchases.manage"]),
   isActive: (p) => p.startsWith("/dashboard/purchases"),
 };
+
+/** The row's name for this business: "Catalogue & stock" becomes "Catalogue" when it keeps no stock. */
+export function leafLabel(leaf: Pick<NavLeaf, "label" | "labelWithoutStock">, access: Pick<NavAccess, "keepsStock">): string {
+  return !stockToolsVisible(access) && leaf.labelWithoutStock ? leaf.labelWithoutStock : leaf.label;
+}
+
+/** The same rename inside a page title such as "Catalogue & stock / Products". */
+export function titleWithoutStock(title: string, access: Pick<NavAccess, "keepsStock">): string {
+  return stockToolsVisible(access) ? title : title.replace(/^Catalogue & stock/, "Catalogue");
+}
+
+/** The Catalogue page's tabs. Batches, Stock count and Asked-but-out-of-stock are stock screens; Shop & godown becomes Branches. */
+export type CatalogueTabKey = "items" | "media" | "batches" | "count" | "places" | "ai-rules" | "asked" | "shop";
+// "places" stays: those are branches too (QR links use them). Its stock parts hide inside the tab.
+const STOCK_ONLY_CATALOGUE_TABS: readonly CatalogueTabKey[] = ["batches", "count", "asked"];
+const CATALOGUE_TAB_ORDER: readonly CatalogueTabKey[] = ["items", "media", "batches", "count", "places", "ai-rules", "asked", "shop"];
+
+/** Shop & godown is about stock; without stock the same tab is just Branches. */
+export function catalogueTabLabel(key: CatalogueTabKey, label: string, access: Pick<NavAccess, "keepsStock">): string {
+  return key === "places" && !stockToolsVisible(access) ? "Branches" : label;
+}
+
+export function catalogueTabs(access: Pick<NavAccess, "keepsStock">): CatalogueTabKey[] {
+  return CATALOGUE_TAB_ORDER.filter((t) => stockToolsVisible(access) || !STOCK_ONLY_CATALOGUE_TABS.includes(t));
+}
 
 /** Expenses: what the business spends, and real profit (purchases money permissions). */
 const EXPENSES: NavLeaf = {

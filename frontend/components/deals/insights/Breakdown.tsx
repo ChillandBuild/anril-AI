@@ -1,6 +1,7 @@
 "use client";
 import { Check } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { formatRupees } from "@/components/deals/money";
 import { DealSource, DealStats } from "@/lib/api";
 import { SOURCE_LABEL } from "@/lib/deal-filters";
@@ -32,13 +33,14 @@ export function Breakdown({
   topItems: DealStats["top_items"];
   lowStock: DealStats["low_stock"];
 }) {
+  const { keepsStock } = useAuthRole();
   const rows = SOURCE_ORDER.filter((s) => allSources[s]?.count).map((s) => ({ source: s, ...allSources[s]! }));
   rows.sort((a, b) => b.total_paise - a.total_paise);
   const total = rows.reduce((sum, r) => sum + r.total_paise, 0);
   const filtered = selected.length > 0;
 
   return (
-    <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-3">
+    <div className={cn("grid grid-cols-1 gap-3.5", keepsStock ? "lg:grid-cols-3" : "lg:grid-cols-2")}>
       <Card title="Where sales came from" meta={rows.length > 1 ? "click to filter" : undefined}>
         {rows.length === 0 ? (
           <p className="mt-2 text-sm text-[#64748b]">No won deals this month.</p>
@@ -114,7 +116,7 @@ export function Breakdown({
         )}
       </Card>
 
-      <Card title="Stock" meta="all products">
+      {keepsStock && <Card title="Stock" meta="all products">
         {lowStock.length === 0 ? (
           <p className="mt-3 flex items-center gap-2 text-sm text-[#64748b]">
             <span className="grid h-6 w-6 place-items-center rounded-full bg-emerald-50 text-emerald-500">
@@ -145,7 +147,7 @@ export function Breakdown({
             })}
           </ul>
         )}
-      </Card>
+      </Card>}
     </div>
   );
 }

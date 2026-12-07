@@ -1,8 +1,8 @@
 "use client";
-import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { MessageCircle } from "lucide-react";
+import Link from "next/link";
 import { api, type TeachItem, type TeachOffer } from "@/lib/api";
+import { SetupShell } from "@/components/ai-setup/SetupShell";
 import { useAuthRole } from "../contexts/AuthRoleContext";
 import { OffersCard } from "./OffersCard";
 import { WordsCard } from "./WordsCard";
@@ -47,13 +47,7 @@ export default function TeachPage() {
   const liked = (items ?? []).filter((i) => i.kind === "liked");
 
   return (
-    <div className="w-full space-y-4 px-4 py-6 sm:px-6">
-      <div className="flex justify-end">
-        <Link href="/dashboard/brain?section=test" className="btn-secondary min-h-9">
-          <MessageCircle size={14} aria-hidden /> Test chat
-        </Link>
-      </div>
-
+    <SetupShell>
       {!canEdit && (
         <p className="rounded-xl bg-surface-low px-3 py-2 font-body text-sm text-ink-secondary">
           You can look at this, but only people with Knowledge Base access can change it.
@@ -88,6 +82,6 @@ export default function TeachPage() {
           </div>
         </div>
       )}
-    </div>
+    </SetupShell>
   );
 }

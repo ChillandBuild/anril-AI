@@ -234,3 +234,13 @@ describe("AI report card is hidden from telecallers", () => {
     expect(labels("caller")).not.toContain("AI report card");
   });
 });
+
+describe("keeps no stock", () => {
+  it("drops Purchases & suppliers and calls the Catalogue row just Catalogue", () => {
+    const labels = getVisibleMoreItems("owner", ALL_FEATURES, [], false).map((r) => r.label);
+    expect(labels).not.toContain("Purchases & suppliers");
+    expect(labels).toContain("Catalogue");
+    expect(labels).not.toContain("Catalogue & stock");
+    expect(getVisibleMoreItems("owner", ALL_FEATURES, []).map((r) => r.label)).toContain("Purchases & suppliers");
+  });
+});

@@ -19,6 +19,7 @@ import {
   describeTagResult,
   downloadLeadsCsv,
   parseTagInput,
+  rowAction,
   savePickedPeopleAsGroup,
   tagsApi,
   useLeadsPageX,
@@ -154,14 +155,6 @@ const PHONE_CHIPS: { key: StatusFilter; label: string }[] = [
 ];
 
 const STATUS_BY_OPTION: Record<string, StatusFilter> = { A: "A", B: "B", C: "C", D: "D", buyers: "BUYERS" };
-
-const SOURCE_FILTERS: FilterMenuOption[] = [
-  { value: "ALL", label: "All" },
-  { value: "INBOUND", label: "Inbound" },
-  { value: "ORGANIC", label: "Organic" },
-  { value: "META_ADS", label: "Meta Ads" },
-  { value: "BROADCAST", label: "Broadcast" },
-];
 
 const SOURCE_NAMES: Record<string, string> = {
   whatsapp: "WhatsApp", instagram: "Instagram", facebook: "Facebook", telegram: "Telegram", meta_form: "Instant form", qr: "QR",
@@ -343,7 +336,6 @@ export function LeadsClient() {
   const [groups, setGroups] = useState<CustomerGroup[]>([]);
 
   // Filtering states
-  const [sourceFilter, setSourceFilter] = useState("ALL");
   const [selectedCampaignId, setSelectedCampaignId] = useState("");
   const [selectedBroadcastId, setSelectedBroadcastId] = useState("");
   const [campaigns, setCampaigns] = useState<{ id: string; campaign_name: string; platform: string; created_at?: string; meta_created_at?: string | null }[]>([]);
@@ -490,9 +482,8 @@ export function LeadsClient() {
     group_id: groupId,
     bought,
     search: search || undefined,
-    source_filter: sourceFilter !== "ALL" ? sourceFilter.toLowerCase() : undefined,
-    ad_campaign_id: sourceFilter === "META_ADS" && selectedCampaignId ? selectedCampaignId : urlCampaign,
-    broadcast_id: sourceFilter === "BROADCAST" && selectedBroadcastId ? selectedBroadcastId : undefined,
+    ad_campaign_id: cameFrom === "meta_ad" && selectedCampaignId ? selectedCampaignId : urlCampaign,
+    broadcast_id: cameFrom === "broadcast" && selectedBroadcastId ? selectedBroadcastId : undefined,
     date_from: dateFrom,
     date_to: dateTo,
     assigned_to: assigned,
@@ -516,12 +507,12 @@ export function LeadsClient() {
   const leads: LeadRow[] = pageData?.data ?? [];
   const totalLeads = pageData?.total ?? 0;
   const hasFilters = !!(
-    search || sourceFilter !== "ALL" || dateFrom || dateTo || assigned || replyWindow || status !== "ALL" || groupId || bought ||
+    search || dateFrom || dateTo || assigned || replyWindow || status !== "ALL" || groupId || bought ||
     cameFrom || tagFilter
   );
   const firstDay = totalLeads === 0 && !hasFilters;
   const groupName = groups.find((g) => g.id === groupId)?.name ?? "Group";
-  const phoneFilterCount = [sourceFilter !== "ALL", dateFrom || dateTo, assigned, replyWindow, groupId, bought, cameFrom, tagFilter].filter(Boolean).length;
+  const phoneFilterCount = [dateFrom || dateTo, assigned, replyWindow, groupId, bought, cameFrom, tagFilter].filter(Boolean).length;
   const statusValue = status === "ALL" ? "all" : status === "BUYERS" ? "buyers" : status;
   const statusOptions: FilterMenuOption[] =
     status === "D" ? [...STATUS_OPTIONS, { value: "D", label: "Not interested" }] : STATUS_OPTIONS;
@@ -541,7 +532,7 @@ export function LeadsClient() {
   useEffect(() => {
     setPage(1);
     setSelectedIds(new Set());
-  }, [search, sourceFilter, selectedCampaignId, selectedBroadcastId, dateFrom, dateTo, assigned, replyWindow, sort, status, groupId, bought, cameFrom, tagFilter]);
+  }, [search, selectedCampaignId, selectedBroadcastId, dateFrom, dateTo, assigned, replyWindow, sort, status, groupId, bought, cameFrom, tagFilter]);
 
   // Search debounce effect
   useEffect(() => {
@@ -632,7 +623,7 @@ export function LeadsClient() {
   const savedRule: GroupRule = {
     ...(segmentFilter ? { segment: segmentFilter } : {}),
     ...(status === "BUYERS" ? { buyer: true as const } : {}),
-    ...(sourceFilter !== "ALL" ? { source_filter: sourceFilter.toLowerCase() as GroupRule["source_filter"] } : {}),
+    ...(cameFrom ? { came_from: cameFrom } : {}),
     ...(listFilters.broadcast_id ? { broadcast_id: listFilters.broadcast_id } : {}),
     ...(listFilters.ad_campaign_id ? { ad_campaign_id: listFilters.ad_campaign_id } : {}),
     ...({ today: { added_days: 1 }, "7d": { added_days: 7 }, "30d": { added_days: 30 } } as Record<string, GroupRule>)[getDatePreset()] ?? {},
@@ -650,7 +641,7 @@ export function LeadsClient() {
     if (!name) return;
     try {
       const group = await api.customerGroups.create(name, savedRule);
-      const left = [search && "the search", getDatePreset() === "custom" && "the custom dates", groupId && "the group filter", cameFrom && "Came from"].filter(Boolean);
+      const left = [search && "the search", getDatePreset() === "custom" && "the custom dates", groupId && "the group filter"].filter(Boolean);
       toast.success(
         `Saved "${group.name}": ${group.member_count} people today. It updates by itself.` +
           (left.length ? ` (${left.join(" and ")} isn't part of it.)` : ""),
@@ -871,7 +862,7 @@ export function LeadsClient() {
   }
 
   const showsSourcePicker =
-    (sourceFilter === "META_ADS" && campaigns.length > 0) || (sourceFilter === "BROADCAST" && broadcastHistory.length > 0);
+    (cameFrom === "meta_ad" && campaigns.length > 0) || (cameFrom === "broadcast" && broadcastHistory.length > 0);
 
   // Meta allows two campaigns with the same name; add the month each was created in Meta so they can be told apart.
   // Until the next sync stores Meta's date, fall back to when Aira first saw the campaign.
@@ -885,7 +876,6 @@ export function LeadsClient() {
 
   function clearFilters() {
     setSearchInput("");
-    setSourceFilter("ALL");
     setSelectedCampaignId("");
     setSelectedBroadcastId("");
     setAssigned(undefined);
@@ -996,7 +986,7 @@ export function LeadsClient() {
             />
           </div>
 
-          {urlCampaign && sourceFilter !== "META_ADS" && (
+          {urlCampaign && cameFrom !== "meta_ad" && (
             <div className="flex items-center gap-2 rounded-xl border border-primary/20 bg-primary-light/40 px-3 py-2 text-sm text-ink">
               Showing one ad campaign&apos;s people
               <button type="button" onClick={() => setUrlParam("ad_campaign_id", undefined)} className="ml-auto text-xs font-bold text-primary hover:underline">
@@ -1085,54 +1075,6 @@ export function LeadsClient() {
                 showValue={true}
               />
 
-              {/* With the picker beside it, "Meta Ads" / "Broadcast" alone says enough and saves room. */}
-              <FilterMenu
-                label={showsSourcePicker ? SOURCE_FILTERS.find((o) => o.value === sourceFilter)?.label ?? "Source" : "Source"}
-                options={SOURCE_FILTERS}
-                value={sourceFilter === "ALL" ? undefined : sourceFilter}
-                onChange={(val) => {
-                  setSourceFilter(val || "ALL");
-                  setSelectedCampaignId("");
-                  setSelectedBroadcastId("");
-                }}
-                showValue={!showsSourcePicker}
-              />
-
-              {/* Which campaign / broadcast, in the same row as the Source it narrows. It starts at 124px when
-                  the row decides line breaks, then grows only up to its text, so a long name truncates
-                  instead of pushing Refresh / Download to a second line. */}
-              {showsSourcePicker && sourceFilter === "META_ADS" && (
-                <Select
-                  size="sm"
-                  value={selectedCampaignId}
-                  onChange={setSelectedCampaignId}
-                  aria-label="Campaign"
-                  className="w-auto min-w-0 max-w-fit basis-[124px] grow gap-1.5 [&>span>span]:min-w-0 [&>span>span]:overflow-hidden pl-2.5 pr-2 text-xs font-bold text-[#0A1528]"
-                  options={[
-                    { value: "", label: "All campaigns" },
-                    ...campaigns.map((c) => ({ value: c.id, label: campaignLabel(c) })),
-                  ]}
-                />
-              )}
-
-              {showsSourcePicker && sourceFilter === "BROADCAST" && (
-                <Select
-                  size="sm"
-                  value={selectedBroadcastId}
-                  onChange={setSelectedBroadcastId}
-                  aria-label="Broadcast"
-                  className="w-auto min-w-0 max-w-fit basis-[124px] grow gap-1.5 [&>span>span]:min-w-0 [&>span>span]:overflow-hidden pl-2.5 pr-2 text-xs font-bold text-[#0A1528]"
-                  options={[
-                    { value: "", label: "All broadcasts" },
-                    ...broadcastHistory.flatMap((h) =>
-                      h.broadcast_id
-                        ? [{ value: h.broadcast_id, label: `${h.template_name} · ${formatDate(new Date(h.timestamp))}` }]
-                        : [],
-                    ),
-                  ]}
-                />
-              )}
-
               <FilterMenu
                 label="Added"
                 options={[
@@ -1207,12 +1149,51 @@ export function LeadsClient() {
               />
 
               <FilterMenu
-                label="Came from"
+                label={showsSourcePicker ? CAME_FROM_OPTIONS.find((o) => o.value === cameFrom)?.label ?? "Came from" : "Came from"}
                 options={CAME_FROM_OPTIONS}
                 value={cameFrom ?? "all"}
-                onChange={(val) => setUrlParam("came_from", val && val !== "all" ? val : undefined)}
-                showValue={true}
+                onChange={(val) => {
+                  setSelectedCampaignId("");
+                  setSelectedBroadcastId("");
+                  setUrlParam("came_from", val && val !== "all" ? val : undefined);
+                }}
+                showValue={!showsSourcePicker}
               />
+
+              {/* Which campaign / broadcast, in the same row as the Came from it narrows. It starts at 124px when
+                  the row decides line breaks, then grows only up to its text, so a long name truncates
+                  instead of pushing Refresh / Download to a second line. */}
+              {showsSourcePicker && cameFrom === "meta_ad" && (
+                <Select
+                  size="sm"
+                  value={selectedCampaignId}
+                  onChange={setSelectedCampaignId}
+                  aria-label="Campaign"
+                  className="w-auto min-w-0 max-w-fit basis-[124px] grow gap-1.5 [&>span>span]:min-w-0 [&>span>span]:overflow-hidden pl-2.5 pr-2 text-xs font-bold text-[#0A1528]"
+                  options={[
+                    { value: "", label: "All campaigns" },
+                    ...campaigns.map((c) => ({ value: c.id, label: campaignLabel(c) })),
+                  ]}
+                />
+              )}
+
+              {showsSourcePicker && cameFrom === "broadcast" && (
+                <Select
+                  size="sm"
+                  value={selectedBroadcastId}
+                  onChange={setSelectedBroadcastId}
+                  aria-label="Broadcast"
+                  className="w-auto min-w-0 max-w-fit basis-[124px] grow gap-1.5 [&>span>span]:min-w-0 [&>span>span]:overflow-hidden pl-2.5 pr-2 text-xs font-bold text-[#0A1528]"
+                  options={[
+                    { value: "", label: "All broadcasts" },
+                    ...broadcastHistory.flatMap((h) =>
+                      h.broadcast_id
+                        ? [{ value: h.broadcast_id, label: `${h.template_name} · ${formatDate(new Date(h.timestamp))}` }]
+                        : [],
+                    ),
+                  ]}
+                />
+              )}
 
               {(tagCounts.length > 0 || tagFilter) && (
                 <FilterMenu
@@ -1772,17 +1753,27 @@ export function LeadsClient() {
                             <GroupsCell lead={lead} />
                           </td>
                           <td className="px-4 py-3 text-right">
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSendTemplateLeadId(lead.id);
-                              }}
-                              disabled={lead.opted_out}
-                              title={lead.opted_out ? "They said stop: no offers or campaign messages go to them" : undefined}
-                              className="whitespace-nowrap rounded-lg border border-primary px-3 py-1.5 text-xs font-bold text-primary hover:bg-primary/5 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-400 disabled:hover:bg-transparent"
-                            >
-                              Send template
-                            </button>
+                            {rowAction(lead, now) === "reply" ? (
+                              <Link
+                                href={`/dashboard/conversations?lead=${encodeURIComponent(lead.id)}`}
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-block whitespace-nowrap rounded-lg border border-primary px-3 py-1.5 text-xs font-bold text-primary hover:bg-primary/5"
+                              >
+                                Reply
+                              </Link>
+                            ) : (
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSendTemplateLeadId(lead.id);
+                                }}
+                                disabled={lead.opted_out}
+                                title={lead.opted_out ? "They said stop: no offers or campaign messages go to them" : undefined}
+                                className="whitespace-nowrap rounded-lg border border-primary px-3 py-1.5 text-xs font-bold text-primary hover:bg-primary/5 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-400 disabled:hover:bg-transparent"
+                              >
+                                Send template
+                              </button>
+                            )}
                           </td>
                         </tr>
                       );
@@ -1932,15 +1923,24 @@ export function LeadsClient() {
                                     />
                                   )}
                                 </div>
-                                <button
-                                  type="button"
-                                  onClick={() => setSendTemplateLeadId(lead.id)}
-                                  disabled={lead.opted_out}
-                                  title={lead.opted_out ? "They said stop: no offers or campaign messages go to them" : undefined}
-                                  className="min-h-11 whitespace-nowrap rounded-xl border border-primary px-4 text-xs font-bold text-primary hover:bg-primary/5 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-400"
-                                >
-                                  Send template
-                                </button>
+                                {rowAction(lead, now) === "reply" ? (
+                                  <Link
+                                    href={`/dashboard/conversations?lead=${encodeURIComponent(lead.id)}`}
+                                    className="inline-flex min-h-11 items-center whitespace-nowrap rounded-xl border border-primary px-4 text-xs font-bold text-primary hover:bg-primary/5"
+                                  >
+                                    Reply
+                                  </Link>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setSendTemplateLeadId(lead.id)}
+                                    disabled={lead.opted_out}
+                                    title={lead.opted_out ? "They said stop: no offers or campaign messages go to them" : undefined}
+                                    className="min-h-11 whitespace-nowrap rounded-xl border border-primary px-4 text-xs font-bold text-primary hover:bg-primary/5 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-400"
+                                  >
+                                    Send template
+                                  </button>
+                                )}
                               </div>
                             </div>
                           )}

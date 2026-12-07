@@ -8,16 +8,17 @@ wait after the step before was handled. When the lead writes again, last_inbound
 cycle's rows no longer match and the ladder starts over from step 1. One row per handled step per
 cycle in lead_reply_followup_sends (sent / sent_fallback / failed / skipped_window).
 
-Anything that only has to wait (quiet hours, daily limit, team has taken over, AI replies off, no
+Anything that only has to wait (message hours, daily limit, team has taken over, AI replies off, no
 number free...) writes no row: the step is simply tried again on a later run.
 
 Runs inside the every-minute reengagement-rules job (reengagement_service.process_due_reengagements).
 """
 import logging
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 from app.config_dynamic import get_setting
 from app.services import followup_clock as fc
+from app.services.message_hours import get_message_hours, may_send_now, next_send_time
 from app.services import lead_sources
 from app.services.automation_guards import ai_replies_allowed, lead_blocks_automated_outbound
 from app.services.reports_common import paged
@@ -36,12 +37,7 @@ MESSAGE_TYPES = ("ai", "text", "template")
 SENT_STATUSES = ("sent", "sent_fallback")
 TABLE = "lead_reply_followup_sends"
 
-QUIET_ENABLED_KEY = "lead_reply_quiet_enabled"
-QUIET_START_KEY = "lead_reply_quiet_start"
-QUIET_END_KEY = "lead_reply_quiet_end"
 DAILY_CAP_KEY = "lead_reply_daily_cap"
-DEFAULT_QUIET_START = "21:00"
-DEFAULT_QUIET_END = "09:00"
 
 # Same set the silence nudge uses: every non-terminal intake_sessions status (migration 176).
 _ACTIVE_INTAKE = ("offer_pending", "awaiting_package_choice", "collecting", "awaiting_confirmation",
@@ -54,6 +50,17 @@ _LEAD_COLUMNS = (
 # leads.source values of the form sources (lead_sources.FORM_SOURCE_KEYS).
 _FORM_LEAD_SOURCES = ["meta_form", "justdial", "indiamart", "website", "api", "store"]
 _NO_WINDOW_CHANNELS = ("telegram", "instagram", "facebook")   # as reengagement_service: no 24h window
+
+
+def allowed_from(hours: dict | None, due: datetime) -> datetime:
+    """The first moment a step due at `due` may go under the message hours (`due` itself when no hours)."""
+    return next_send_time(hours, due) if hours else due
+
+
+def hours_gap(hours: dict | None) -> timedelta:
+    """Longest a step can be held by the days switched off (a daily window's overnight gap is already
+    covered by the day allowed per step)."""
+    return timedelta(days=7) if hours and hours.get("on", True) and len(hours.get("days") or []) < 7 else timedelta(0)
 
 
 def utcnow() -> datetime:
@@ -76,36 +83,14 @@ def _iso(dt: datetime) -> str:
 
 # ── settings ─────────────────────────────────────────────────────────────────────────────────────
 
-def _clock(raw: str | None, fallback: str) -> str:
-    try:
-        hh, mm = (raw or "").strip().split(":")
-        return f"{time(int(hh), int(mm)):%H:%M}"
-    except (ValueError, AttributeError):
-        return fallback
-
-
 def read_settings(tenant_id: str) -> dict:
     try:
         cap = int((get_setting(DAILY_CAP_KEY, tenant_id=tenant_id) or "").strip())
     except ValueError:
         cap = DEFAULT_CAP
     return {
-        "quiet_enabled": (get_setting(QUIET_ENABLED_KEY, fallback="true", tenant_id=tenant_id) or "true") != "false",
-        "quiet_start": _clock(get_setting(QUIET_START_KEY, tenant_id=tenant_id), DEFAULT_QUIET_START),
-        "quiet_end": _clock(get_setting(QUIET_END_KEY, tenant_id=tenant_id), DEFAULT_QUIET_END),
         "daily_cap": cap if 1 <= cap <= MAX_CAP else DEFAULT_CAP,
     }
-
-
-def in_quiet_hours(settings: dict, now: datetime) -> bool:
-    if not settings.get("quiet_enabled"):
-        return False
-    start = time.fromisoformat(settings["quiet_start"])
-    end = time.fromisoformat(settings["quiet_end"])
-    if start == end:
-        return False
-    t = (now + IST).time()
-    return start <= t < end if start < end else (t >= start or t < end)
 
 
 # ── steps ────────────────────────────────────────────────────────────────────────────────────────
@@ -190,14 +175,15 @@ async def _run_tenant(db, tenant_id: str, fus: list[dict], now: datetime) -> int
     # dropped after the longest a step may be held.
     fc.close_waiting(db, TABLE, [str(f["id"]) for f in fus], "expired", now, now - SLACK - timedelta(days=1))
     settings = read_settings(tenant_id)
-    if in_quiet_hours(settings, now):
+    hours = get_message_hours(db, tenant_id)   # read once per tenant per run
+    if not may_send_now(hours, now):
         return 0
     from app.services.campaign_followups import campaign_holds
     from app.services.reengagement_service import _group_member_ids
 
     # A campaign follow-up wins: skip the leads it holds, and once it lets go, the messages she wrote
     # during it (only a newer message starts a Lead Reply round).
-    holds = campaign_holds(db, tenant_id, now)
+    holds = campaign_holds(db, tenant_id, now, hours)
 
     claimed: dict[str, str] = {}   # lead id -> the newest follow-up that fits her (its name)
     lost: list[tuple[dict, dict, datetime, str]] = []   # (fu, lead, round start, who has her)
@@ -210,8 +196,8 @@ async def _run_tenant(db, tenant_id: str, fus: list[dict], now: datetime) -> int
         enabled_at = _ts(fu.get("enabled_at"))
         if not steps or not segments or not enabled_at:
             continue
-        # Each step can be held up to about a day (daily limit, quiet hours), so allow a day per step.
-        since = max(enabled_at, now - timedelta(minutes=offsets(steps)[-1]) - SLACK - timedelta(days=len(steps)))
+        # Each step can be held up to about a day (daily limit, message hours), so allow a day per step.
+        since = max(enabled_at, now - timedelta(minutes=offsets(steps)[-1]) - SLACK - (timedelta(days=1) + hours_gap(hours)) * len(steps))
         clock = fu.get("clock") or "last_reply"
         leads = _candidates(db, tenant_id, segments, since, clock)
         if not leads:
@@ -267,7 +253,7 @@ async def _run_tenant(db, tenant_id: str, fus: list[dict], now: datetime) -> int
             k, due = next_step(steps, cycle, handled.get(str(lead["id"]), []))
             if k is None or now < due:
                 continue
-            if now > due + SLACK:   # held over 2 days: dropped, and so is the rest of the round
+            if now > allowed_from(hours, due) + SLACK:   # held over 2 days past its first allowed time: dropped, and so is the rest of the round
                 _log(db, {**_row_key(tenant_id, fu["id"], lead["id"], cycle, k), "status": "skipped",
                           "reason_code": "expired", "reason": fc.reason_words("expired"),
                           "what": step_label(steps[k]), "day_step": offs[k] >= WINDOW_MINUTES,

@@ -14,6 +14,7 @@ from app.services import ai_teach, situations
 from app.services.brain import handovers as handover_kinds
 from app.services.brain import headline
 from app.services.brain.paging import fetch_bounded
+from app.services.reports_team import passed_to_person
 from app.services.reports_common import Period, chunks, today_ist
 
 logger = logging.getLogger(__name__)
@@ -416,8 +417,9 @@ def report_card(db, tenant_id: str, days: int, *, sees_money: bool, caller_id: s
     card = {
         "period": {"days": days, "from": period.start.isoformat(), "to": period.end.isoformat()},
         "chats": chats,
+        "handled_alone": alone,
         "handled_alone_pct": round(alone * 100 / chats) if chats else None,
-        "passed_to_person": int(counts.get("handed_over") or 0),
+        "passed_to_person": passed_to_person(db, tenant_id, period.start, period.end),
         "couldnt_answer": gap_chats,
         "wrong_answers": reasons.get("wrong", 0),
         "fix_these": fix_these(questions, reasons, gap_chats),
@@ -429,13 +431,14 @@ def report_card(db, tenant_id: str, days: int, *, sees_money: bool, caller_id: s
         p_counts = _handled(db, tenant_id, prev)
         p_chats = int(p_counts.get("chats") or 0)
         card["previous"] = {
+            "handled_alone": int(p_counts.get("handled_by_aira") or 0),
             "handled_alone_pct": round(int(p_counts.get("handled_by_aira") or 0) * 100 / p_chats) if p_chats else None,
-            "passed_to_person": int(p_counts.get("handed_over") or 0),
+            "passed_to_person": passed_to_person(db, tenant_id, prev.start, prev.end),
         }
     except Exception as exc:
         logger.warning("report card: previous period unavailable: %s", exc)
     card["team_reply_min"] = _team_reply_minutes(db, tenant_id, period)
-    card["results"] = _results(db, tenant_id, period, int(counts.get("handed_over") or 0))
+    card["results"] = _results(db, tenant_id, period)
     card["look_at"] = _look_at(db, tenant_id, period)
     if sees_money:
         card["revenue_from_ai_paise"] = _ai_revenue(db, tenant_id, period)
@@ -493,7 +496,7 @@ def chat_result(lead: dict, handed_over: set[str], now: datetime) -> str:
     return "quiet" if not last or now - last > QUIET_AFTER else "talking"
 
 
-def _results(db, tenant_id: str, period: Period, handed_over_count: int) -> dict:
+def _results(db, tenant_id: str, period: Period) -> dict:
     """What happened to the chats Anril AI replied to in these days."""
     out = {"paid": 0, "booked": 0, "lost": 0, "passed": 0, "talking": 0, "quiet": 0}
     try:

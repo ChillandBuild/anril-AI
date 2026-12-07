@@ -14,6 +14,8 @@ export type FixThis = { kind: string; text: string; href: string };
 export type ReportCard = {
   period: { days: number; from: string; to: string };
   chats: number;
+  /** Chats Anril answered with no handover (the backend count; the percent below is this over chats). */
+  handled_alone: number;
   handled_alone_pct: number | null;
   passed_to_person: number;
   couldnt_answer?: number;
@@ -22,7 +24,7 @@ export type ReportCard = {
   money_hidden?: boolean;
   fix_these: FixThis[];
   /** The same numbers for the days just before (v9.2: "vs last week"). */
-  previous?: { handled_alone_pct: number | null; passed_to_person: number; revenue_from_ai_paise?: number };
+  previous?: { handled_alone: number; handled_alone_pct: number | null; passed_to_person: number; revenue_from_ai_paise?: number };
   /** Average minutes from passed-to-a-person until a teammate answered. */
   team_reply_min?: number | null;
   paid_orders_by_ai?: number;
@@ -102,9 +104,9 @@ export function sameQuestion(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
-/** Chats split three ways. Couldn't-answer chats are a subset of the ones passed to a person, so they are taken out of that segment. */
-export function splitChats(card: Pick<ReportCard, "chats" | "passed_to_person" | "couldnt_answer">) {
-  const passed = Math.min(Math.max(card.passed_to_person, 0), card.chats);
+/** Chats split in two: handled alone (the backend count, not chats minus passed, since passed can include people who did not write in), and passed to a person. Couldn't-answer chats are a subset of the passed ones: shown beside that number, never taken out of it. */
+export function splitChats(card: Pick<ReportCard, "passed_to_person" | "couldnt_answer" | "handled_alone">) {
+  const passed = Math.max(card.passed_to_person, 0);
   const couldnt = Math.min(Math.max(card.couldnt_answer ?? 0, 0), passed);
-  return { alone: Math.max(card.chats - passed, 0), person: passed - couldnt, couldnt };
+  return { alone: Math.max(card.handled_alone, 0), person: passed, couldnt };
 }

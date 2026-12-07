@@ -156,11 +156,11 @@ def _catalog(db, scope, *, candidates=None):
     async def fake_match(db_, tenant_id, message):
         return [{"id": i, "name": i} for i in candidates]
 
-    def fake_prompt(items, directive, rules):
+    def fake_prompt(items, directive, rules, **_kwargs):
         shown["ids"] = [i["id"] for i in items]
         return "", [], {}, 0
 
-    with patch.object(ai_reply, "_load_catalog_ai_rules", return_value={"can_recommend": True}), \
+    with patch.object(ai_reply, "_load_catalog_ai_rules", return_value={"can_recommend": True}),          patch("app.services.keeps_stock.stock_features_on", return_value=True), \
          patch.object(ai_reply, "_attach_variants", side_effect=lambda db_, t, items: items), \
          patch.object(ai_reply, "catalog_prompt", side_effect=fake_prompt), \
          patch.object(ai_reply, "match_catalog_items", side_effect=fake_match), \

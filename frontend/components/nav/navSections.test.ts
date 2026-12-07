@@ -9,12 +9,17 @@ import {
   NAV_SECTIONS,
   TELECALLING_ITEMS,
   callIqRouteMeta,
+  catalogueTabLabel,
+  catalogueTabs,
   chipSetFor,
   dashboardEntry,
   leafHref,
+  leafLabel,
   resolveOpenSection,
   sectionContainsPage,
   sidebarFoldsOn,
+  stockToolsVisible,
+  titleWithoutStock,
   visibleEntries,
   type NavAccess,
   type NavEntry,
@@ -790,5 +795,45 @@ describe("Bulk Calls row (Call IQ, 2026-11-30)", () => {
       title: "Call IQ / Bulk Calls",
       description: "Call a list of people with a recorded message and see who is interested.",
     });
+  });
+});
+
+describe('"Do you keep stock of goods?"', () => {
+  const off: NavAccess = { ...allAccess, keepsStock: false };
+  const on: NavAccess = { ...allAccess, keepsStock: true };
+  const labels = (a: NavAccess) => NAV_SECTIONS.flatMap((sec) => visibleEntries(sec, a)).map((leaf) => leafLabel(leaf, a));
+
+  it("shows the stock tools when on, and when nothing is said", () => {
+    expect(stockToolsVisible(on)).toBe(true);
+    expect(stockToolsVisible(allAccess)).toBe(true);
+    expect(stockToolsVisible(off)).toBe(false);
+  });
+
+  it("catalogueTabs has no batches, count or asked when off, and keeps places as Branches", () => {
+    expect(catalogueTabs(off)).toEqual(["items", "media", "places", "ai-rules", "shop"]);
+    expect(catalogueTabLabel("places", "Shop & godown", off)).toBe("Branches");
+    expect(catalogueTabLabel("places", "Shop & godown", on)).toBe("Shop & godown");
+    expect(catalogueTabLabel("items", "Items", off)).toBe("Items");
+    expect(catalogueTabs(on)).toEqual(["items", "media", "batches", "count", "places", "ai-rules", "asked", "shop"]);
+  });
+
+  it("drops Purchases & suppliers and renames the Catalogue row when off", () => {
+    expect(labels(on)).toContain("Purchases & suppliers");
+    expect(labels(on)).toContain("Catalogue & stock");
+    expect(labels(off)).not.toContain("Purchases & suppliers");
+    expect(labels(off)).toContain("Catalogue");
+    expect(labels(off)).not.toContain("Catalogue & stock");
+  });
+
+  it("renames the page title too", () => {
+    expect(titleWithoutStock("Catalogue & stock / Products", off)).toBe("Catalogue / Products");
+    expect(titleWithoutStock("Catalogue & stock / Products", on)).toBe("Catalogue & stock / Products");
+    expect(titleWithoutStock("Purchases & suppliers", off)).toBe("Purchases & suppliers");
+  });
+
+  it("buildNavAccess passes the switch through", () => {
+    const base = { role: "owner" as const, permissions: [], enabledFeatures: ["whatsapp"], subStatus: "active" };
+    expect(buildNavAccess({ ...base, keepsStock: false }).access.keepsStock).toBe(false);
+    expect(stockToolsVisible(buildNavAccess(base).access)).toBe(true);
   });
 });

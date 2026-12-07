@@ -76,7 +76,7 @@ def _pick(row: dict, fields) -> dict:
 @client_tool(title="Knowledge Base")
 def knowledge_base() -> dict:
     """The files in your Knowledge Base (newest first, at most 50) with whether each is ready for Anril
-    to search, plus which of the 8 Business Kit headings Anril already has (readiness)."""
+    to search, plus which of the 10 Business Kit parts Anril already has (readiness)."""
     tenant = tenant_id()
     docs = _run(knowledge_routes.list_documents(tenant_id=tenant)).get("data") or []
     readiness = _run(knowledge_routes.get_readiness(tenant_id=tenant)).get("data") or []
@@ -175,7 +175,7 @@ def handover_queue() -> dict:
     latest resolved ones with who solved them and the summary numbers."""
     ctx = _ctx()
     return {
-        "pending": (handover_routes.list_handovers(ctx=ctx) or {}).get("data", []),
+        "pending": (handover_routes.list_handovers(limit=100, offset=0, ctx=ctx) or {}).get("data", []),
         "pending_count": handover_routes.handover_count(today_only=False, ctx=ctx).get("count", 0),
         "history": handover_routes.handover_history(limit=25, offset=0, q=None, resolver=None, reason=None, ctx=ctx),
     }

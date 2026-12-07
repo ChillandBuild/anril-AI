@@ -47,7 +47,6 @@ export function buildLeadsQuery(
   if (params.bought) qs.set("bought", params.bought);
   if (params.search) qs.set("search", params.search);
   if (params.assigned_to) qs.set("assigned_to", params.assigned_to);
-  if (params.source_filter) qs.set("source_filter", params.source_filter);
   if (params.broadcast_id) qs.set("broadcast_id", params.broadcast_id);
   if (params.ad_campaign_id) qs.set("ad_campaign_id", params.ad_campaign_id);
   if (params.date_from) qs.set("date_from", params.date_from);
@@ -61,6 +60,25 @@ export function buildLeadsQuery(
     qs.set("limit", String(Math.min(Math.max(Math.trunc(params.limit), 1), MAX_LIST_LIMIT)));
   }
   return qs;
+}
+
+export type RowAction = "reply" | "template" | "none";
+
+/** Channels with no 24 hour reply window (same set as the backend's _NO_WINDOW_CHANNELS and the chat screen). */
+const NO_WINDOW_SOURCES = ["telegram", "instagram", "facebook"];
+const REPLY_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** The button on a Customers row: Reply (opens the chat) while the WhatsApp window is open,
+ *  Send template once it is closed, nothing for someone who said stop. */
+export function rowAction(
+  lead: { source?: string | null; opted_out?: boolean; last_inbound_at?: string | null },
+  now: Date = new Date(),
+): RowAction {
+  if (lead.opted_out) return "none";
+  if (NO_WINDOW_SOURCES.includes(lead.source ?? "")) return "reply";
+  if (!lead.last_inbound_at) return "template";
+  const last = new Date(lead.last_inbound_at).getTime();
+  return Number.isFinite(last) && now.getTime() - last <= REPLY_WINDOW_MS ? "reply" : "template";
 }
 
 /** Customers > All lists everyone, the people who said stop too (marked on their row). */

@@ -125,7 +125,7 @@ def test_readiness_reads_description_handover_section_and_live_facts_for_a_manag
     settings = {"business_description": READINESS_DESCRIPTION + HANDOVER_SECTION + "Our team will reply here."}
     assert _readiness_items(env, monkeypatch, settings) == {
         "about": True, "how_to_buy": True, "prices": True, "handover": True,
-        "who": False, "never": False, "questions": False, "voice": False,
+        "who": False, "job": False, "never": False, "hours_contact": False, "questions": False, "voice": False,
     }
 
 

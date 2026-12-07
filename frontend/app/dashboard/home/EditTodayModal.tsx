@@ -15,6 +15,7 @@ import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, v
 import { CSS } from "@dnd-kit/utilities";
 import { api, type HomeLayout, type HomeListKey, type HomeToday } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { useAuthRole } from "../contexts/AuthRoleContext";
 import {
   BOX_KEYS,
   BOX_META,
@@ -26,6 +27,7 @@ import {
   addBox,
   buildSavePayload,
   canAddBox,
+  isBoxKey,
   listsFromLayout,
   moveBox,
   removeBox,
@@ -147,7 +149,8 @@ export function EditTodayModal({
   /** Called with the layout the server returned, after a save or a reset. */
   onSaved: (layout: HomeLayout) => void;
 }) {
-  const [selected, setSelected] = useState<BoxKey[]>(() => resolveBoxes(layout, today));
+  const { keepsStock } = useAuthRole();
+  const [selected, setSelected] = useState<BoxKey[]>(() => resolveBoxes(layout, today, keepsStock));
   const [lists, setLists] = useState<Record<HomeListKey, boolean>>(() => listsFromLayout(layout));
   const [group, setGroup] = useState<"all" | BoxGroup>("all");
   const [query, setQuery] = useState("");
@@ -182,10 +185,10 @@ export function EditTodayModal({
   const matches = (label: string, g: BoxGroup) => (group === "all" || group === g) && (!q || label.toLowerCase().includes(q));
 
   const canAdd = BOX_KEYS.filter(
-    (k) => (today.available as readonly string[]).includes(k) && !selected.includes(k) && matches(BOX_META[k].label, BOX_META[k].group),
+    (k) => (today.available as readonly string[]).includes(k) && (keepsStock || k !== "low_stock") && !selected.includes(k) && matches(BOX_META[k].label, BOX_META[k].group),
   );
   const comingSoon = COMING_SOON_BOXES.filter((b) => matches(b.label, b.group));
-  const totalBoxes = today.available.length + COMING_SOON_BOXES.length;
+  const totalBoxes = today.available.filter(isBoxKey).length + COMING_SOON_BOXES.length;
 
   function onDragEnd(e: DragEndEvent) {
     if (!e.over || e.active.id === e.over.id) return;
@@ -230,7 +233,7 @@ export function EditTodayModal({
   // A list can be switched only when the server sends it to this person.
   const listAvailable: Record<HomeListKey, boolean> = {
     waiting: today.waiting !== null,
-    low_stock: today.low_stock !== null,
+    low_stock: keepsStock && today.low_stock !== null,
     todays_bookings: !!(today as HomeToday & { todays_bookings?: unknown }).todays_bookings,
     todays_feedback: !!today.todays_feedback,
   };

@@ -33,6 +33,7 @@ except ImportError:
     _services_pkg.piopiy_client = piopiy_client
 
 from app.config import settings  # noqa: E402
+from app.services.call_rules import DEFAULT_RULES  # noqa: E402
 from app.services import voice_campaign_dispatcher as disp  # noqa: E402
 from app.services.voice_campaign_common import (  # noqa: E402
     CALLS, CAMPAIGNS, HEALTH, BulkCallsConfig,
@@ -165,8 +166,14 @@ class World:
         monkeypatch.setattr(piopiy_client, "start_call", self._start_call)
         self.callbacks = []  # row ids the sweep put in the telecaller call-back list
         monkeypatch.setattr(disp, "put_in_callback_list", lambda _db, row: self.callbacks.append(row["id"]))
+        self.rules, self.rule_reads = {}, []  # tenant id -> call rules; every read is recorded
+        monkeypatch.setattr(disp, "get_rules", self._rules)
         self.blocked = []  # row ids the sweep marked "do not call" (a saved stop key)
         monkeypatch.setattr(disp, "mark_do_not_call", lambda _db, row: self.blocked.append(row["id"]))
+
+    def _rules(self, _db, tenant_id):
+        self.rule_reads.append(tenant_id)
+        return self.rules.get(tenant_id, dict(DEFAULT_RULES))
 
     def _config(self, tenant_id, strict=False):
         assert strict, "the dispatcher must tell a database hiccup apart from 'switched off'"
@@ -217,6 +224,44 @@ def test_outside_hours_starts_nothing_but_still_sweeps(monkeypatch):
     assert w.started == []
     assert w.db.get(CALLS, "s1")["status"] == "done"
     assert w.db.get(CALLS, "q1")["status"] == "queued"
+
+
+def test_dispatch_skips_tenant_outside_its_hours(monkeypatch):
+    """19:00 IST: A (9-21) dials, B (10-18) does not. B is still swept and reviewed, just not dialed."""
+    seven_pm = datetime(2026, 11, 30, 13, 30, tzinfo=timezone.utc)
+    calls = [_call("a1", CAMP_A, TENANT, n=1), _call("b1", CAMP_B, OTHER, n=2)]
+    w = World(monkeypatch, [_campaign(CAMP_A, TENANT), _campaign(CAMP_B, OTHER)], calls)
+    w.rules[OTHER] = {**DEFAULT_RULES, "calling_start": "10:00", "calling_end": "18:00"}
+    assert w.run(seven_pm) == 1
+    assert w.started == ["a1"]
+    assert w.db.get(CALLS, "b1")["status"] == "queued"
+    assert w.db.get(CAMPAIGNS, CAMP_B)["status"] == "running"
+
+
+def test_hours_off_tenant_still_never_dials_at_night(monkeypatch):
+    # Bulk AI calls stay inside 9 am-9 pm even with the business's calling hours switched off.
+    w = World(monkeypatch, [_campaign()], [_call("q1", n=1)])
+    w.rules[TENANT] = {**DEFAULT_RULES, "calling_hours_on": False}
+    assert w.run(OUTSIDE) == 0
+
+
+def test_rules_are_read_once_per_tenant_per_pass(monkeypatch):
+    w = World(monkeypatch, [_campaign(CAMP_A), _campaign(CAMP_B)],
+              [*[_call(f"a{i}", CAMP_A, n=i) for i in range(3)], *[_call(f"b{i}", CAMP_B, n=20 + i) for i in range(3)]])
+    w.run()
+    assert w.rule_reads == [TENANT]
+
+
+def test_scheduled_campaign_waits_for_its_own_tenants_hours(monkeypatch):
+    seven_pm = datetime(2026, 11, 30, 13, 30, tzinfo=timezone.utc)
+    due = "2026-11-30T12:00:00+00:00"
+    camps = [_campaign(CAMP_A, TENANT, status="scheduled", scheduled_for=due),
+             _campaign(CAMP_B, OTHER, status="scheduled", scheduled_for=due)]
+    w = World(monkeypatch, camps, [_call("a1", CAMP_A, TENANT, n=1), _call("b1", CAMP_B, OTHER, n=2)])
+    w.rules[OTHER] = {**DEFAULT_RULES, "calling_start": "10:00", "calling_end": "18:00"}
+    w.run(seven_pm)
+    assert w.db.get(CAMPAIGNS, CAMP_A)["status"] == "running"
+    assert w.db.get(CAMPAIGNS, CAMP_B)["status"] == "scheduled"
 
 
 def test_stuck_row_becomes_done_no_answer_no_report(monkeypatch):
@@ -830,30 +875,37 @@ EVENING_9_16 = datetime(2026, 12, 2, 15, 46, tzinfo=timezone.utc)   # 9:16 pm IS
 
 def test_after_9_pm_the_reason_is_the_clock_with_the_resume_time(monkeypatch):
     w = World(monkeypatch, [_campaign()], [_call("q1")])
-    assert disp.waiting_reason(w.db, False, EVENING_9_16) == {
+    assert disp.waiting_reason(w.db, TENANT, False, EVENING_9_16) == {
         "reason": "after_hours", "resumes_at": "2026-12-03T09:00:00+05:30"}
 
 
 def test_all_lines_in_use_by_anyone_reads_as_lines_busy(monkeypatch):
     calls = [_call(f"d{i}", cid=CAMP_B, tenant=OTHER, status="dialing", n=i) for i in range(4)] + [_call("q1", n=9)]
     w = World(monkeypatch, [_campaign()], calls)
-    assert disp.waiting_reason(w.db, False, INSIDE) == {"reason": "lines_busy", "resumes_at": None}
+    assert disp.waiting_reason(w.db, TENANT, False, INSIDE) == {"reason": "lines_busy", "resumes_at": None}
+
+
+def test_waiting_reason_resumes_at_the_tenants_own_start(monkeypatch):
+    w = World(monkeypatch, [_campaign()], [_call("q1")])
+    w.rules[TENANT] = {**DEFAULT_RULES, "calling_start": "10:00", "calling_end": "18:00"}
+    assert disp.waiting_reason(w.db, TENANT, False, EVENING_9_16) == {
+        "reason": "after_hours", "resumes_at": "2026-12-03T10:00:00+05:30"}
 
 
 def test_a_broken_setting_reads_as_our_side(monkeypatch):
     w = World(monkeypatch, [_campaign()], [_call("q1")])
-    assert disp.waiting_reason(w.db, True, INSIDE) == {"reason": "our_side", "resumes_at": None}
+    assert disp.waiting_reason(w.db, TENANT, True, INSIDE) == {"reason": "our_side", "resumes_at": None}
 
 
 def test_nothing_holding_calls_means_no_reason(monkeypatch):
     w = World(monkeypatch, [_campaign()], [_call("d1", status="dialing"), _call("q1", n=1)])
-    assert disp.waiting_reason(w.db, False, INSIDE) is None
+    assert disp.waiting_reason(w.db, TENANT, False, INSIDE) is None
 
 
 def test_an_unreadable_line_count_is_not_shown_as_busy(monkeypatch):
     w = World(monkeypatch, [_campaign()], [_call("q1")])
     monkeypatch.setattr(disp, "_in_flight", lambda _db: (_ for _ in ()).throw(RuntimeError("db down")))
-    assert disp.waiting_reason(w.db, False, INSIDE) is None
+    assert disp.waiting_reason(w.db, TENANT, False, INSIDE) is None
 
 
 def test_numbers_added_while_finishing_reopen_the_campaign(monkeypatch):

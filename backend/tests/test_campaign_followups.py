@@ -248,7 +248,7 @@ async def test_reaches_recipients_past_the_first_1000(db, sends):
 
 
 @pytest.mark.asyncio
-async def test_quiet_hours_and_daily_limit_shared_with_lead_reply(db, sends, settings):
+async def test_message_hours_and_daily_limit_shared_with_lead_reply(db, sends, settings):
     lead = _lead(db)
     _broadcast(db, [lead["id"]])
     _fu(db, [_step(60)])
@@ -258,7 +258,7 @@ async def test_quiet_hours_and_daily_limit_shared_with_lead_reply(db, sends, set
                cycle_at=iso(S), status="sent", day_step=False, created_at=iso(NOW - H))
     assert await run(db) == 0
     settings[lr.DAILY_CAP_KEY] = "3"
-    night = datetime(2026, 12, 1, 17, 30, tzinfo=timezone.utc)   # 23:00 IST, quiet hours by default
+    night = datetime(2026, 12, 1, 17, 30, tzinfo=timezone.utc)   # 23:00 IST, outside the default message hours
     assert await run(db, night) == 0
     assert await run(db) == 1
 
@@ -440,3 +440,47 @@ async def test_waiting_then_sent(db, sends):
     db.rows("leads")[0]["ai_enabled"] = True
     assert await run(db, S + 3 * H) == 1
     assert [r["status"] for r in rows(db)] == ["sent"] and rows(db)[0]["meta_message_id"] == "wamid.t"
+
+
+@pytest.mark.asyncio
+async def test_weekday_hours_hold_a_saturday_noon_step_and_off_sends(db, sends):
+    import json
+    from app.services.message_hours import SETTING_KEY
+    sat = datetime(2026, 12, 5, 6, 30, tzinfo=timezone.utc)   # Saturday 12:00 IST
+    lead = _lead(db)
+    _broadcast(db, [lead["id"]], sat - 3 * H)
+    _fu(db, [_step(60)])
+    db.add("app_settings", tenant_id=T, key=SETTING_KEY,
+                 value=json.dumps({"on": True, "days": [0, 1, 2, 3, 4], "start": "10:00", "end": "18:00"}))
+    assert await run(db, sat) == 0 and rows(db) == []
+    db.rows("app_settings")[0]["value"] = json.dumps({"on": False, "days": [0], "start": "10:00", "end": "18:00"})
+    assert await run(db, sat) == 1
+
+
+def _weekday_hours(db):
+    import json
+    from app.services.message_hours import SETTING_KEY
+    db.add("app_settings", tenant_id=T, key=SETTING_KEY,
+           value=json.dumps({"on": True, "days": [0, 1, 2, 3, 4], "start": "10:00", "end": "18:00"}))
+
+
+@pytest.mark.asyncio
+async def test_weekend_wait_is_not_expired_it_goes_monday(db, sends):
+    fri = datetime(2026, 12, 4, 12, 30, tzinfo=timezone.utc)      # Fri 18:00 IST; step due 19:00 IST
+    lead = _lead(db)
+    _broadcast(db, [lead["id"]], fri)
+    _fu(db, [_step(60)], enabled_at=fri - D)
+    _weekday_hours(db)
+    assert await run(db, datetime(2026, 12, 7, 4, 35, tzinfo=timezone.utc)) == 1   # Mon 10:05 IST
+    assert [r["status"] for r in rows(db)] == ["sent"]
+
+
+@pytest.mark.asyncio
+async def test_step_whose_first_allowed_time_is_over_two_days_old_still_expires(db, sends):
+    fri = datetime(2026, 12, 4, 12, 30, tzinfo=timezone.utc)
+    lead = _lead(db)
+    _broadcast(db, [lead["id"]], fri)
+    _fu(db, [_step(60)], enabled_at=fri - D)
+    _weekday_hours(db)
+    assert await run(db, datetime(2026, 12, 9, 4, 35, tzinfo=timezone.utc)) == 0   # Wed 10:05 IST
+    assert [r.get("reason_code") for r in rows(db)] == ["expired"]

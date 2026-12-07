@@ -121,7 +121,7 @@ EVERY = {
     "booking-reminders": 300, "booking-call-now": 300, "shop-cod-timeout": 300, "alert-sweeps": 300, "call-break-limits": 300, "feedback-ask": 900, "visit-loan-followup": 900, "course-waitlist-seats": 900,
     "assignment-sweep": 120, "call-ai-sweep": 180,
     "astro-push-reconcile": 300, "intake-staleness-sweep": 300, "handover-stale-alert": 300, "crm-cutoff-sweep": 600,
-    "sms-reconcile": 900, "sms-balance-sync": 900, "recycle-contacts": 1800, "instant-forms-catch-up": 600, "ad-insights-sync": 3600,
+    "sms-reconcile": 900, "sms-balance-sync": 900, "recycle-contacts": 1800, "instant-forms-catch-up": 600, "ad-insights-sync": 3600, "comeback-offers": 3600,
     "token-health-check": 4 * 3600, "number-quality-sync": 4 * 3600,
 }
 AT_IST = {
@@ -148,7 +148,6 @@ AT_IST = {
     "brain-weekly-digest": (["09:00"], MONDAY),
     "reports-monthly-bells": (["09:00"], None),
     "evening-summary": (["20:00"], None),
-    "comeback-offers": (["11:00"], None),
     "fee-reminders": (["10:00"], None),
     "razorpay-refund-check": (["07:00"], None),
 }

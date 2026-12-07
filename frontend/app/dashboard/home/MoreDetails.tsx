@@ -7,6 +7,7 @@ import { AdSpendCard } from "./AdSpendCard";
 import { CARD, ChartCard, WIDE_CARD } from "./ChartCard";
 import { TeamCallsCard } from "./TeamCallsCard";
 import { aiShare, barPct, dayName, donutSlices, linePlot, niceMax, pointsAttr } from "./homeCharts";
+import { growthLabel } from "./growthLabel";
 
 /**
  * "More details": six chart cards under the Today block. Each keeps the gating it had as a section:
@@ -43,11 +44,7 @@ function LeadsByDayCard({ overview }: { overview: AnalyticsOverview }) {
   }));
   const values = days.map((d) => d.total);
   const sum = values.reduce((a, b) => a + b, 0);
-  const trend = overview.daily_leads_trend_pct;
-  const note =
-    trend == null || trend === 0
-      ? `${sum} this week`
-      : `${sum} this week · ${trend > 0 ? "up" : "down"} ${Math.abs(trend)}% on last week`;
+  const note = growthLabel(sum, overview.daily_leads_trend_pct, "7d");
 
   if (days.length < 2) {
     return (

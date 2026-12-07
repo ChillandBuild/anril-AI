@@ -27,6 +27,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.dependencies.tenant import _has_permission
 from app.services.cost_privacy import costs_locked
+from app.services.handover_counts import pending_handover_count
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,8 @@ BOX_KEYS = (
 LIST_KEYS = ("waiting", "low_stock", "todays_bookings", "todays_feedback")
 MAX_BOXES = 12
 DEFAULT_COUNT = 6
+# Still sent in `boxes` (Home's one money line reads them) but never suggested as tiles: the cards live on Orders.
+MONEY_LINE_KEYS = ("money_in_today", "to_collect")
 
 HREF = {
     "money_in_today": "/dashboard/deals", "to_collect": "/dashboard/deals",
@@ -418,10 +421,36 @@ def _needs_you_count(db, ctx: dict, segments: str | None = None) -> int:
     return int(data.get("needs_you") or 0)
 
 
+def _waiting_rows(db, ctx: dict, limit: int) -> list[dict]:
+    """The longest-waiting pending handovers (the same rows pending_handover_count counts), with the
+    customer's name and last message. One meaning of "needs you" for Home's list and its total."""
+    tid = ctx["tenant_id"]
+    hand = (db.table("chat_handovers").select("lead_id, opened_at").eq("tenant_id", tid).eq("status", "pending")
+            .order("opened_at").limit(limit).execute().data or [])
+    ids = [x["lead_id"] for x in hand if x.get("lead_id")]
+    if not ids:
+        return []
+    leads = {l["id"]: l for l in (db.table("leads").select("id, name, phone, segment").in_("id", ids)
+                                  .eq("tenant_id", tid).is_("deleted_at", "null").execute().data or [])}
+    last: dict[str, str] = {}
+    for m in (db.table("messages").select("lead_id, content, created_at").eq("tenant_id", tid).in_("lead_id", ids)
+              .eq("direction", "inbound").order("created_at", desc=True).limit(200).execute().data or []):
+        last.setdefault(m["lead_id"], m.get("content") or "")
+    out = []
+    for x in hand:
+        lead = leads.get(x.get("lead_id"))
+        if not lead:
+            continue
+        out.append({"lead_id": x["lead_id"], "name": lead.get("name") or lead.get("phone"),
+                    "segment": lead.get("segment"), "last_message": (last.get(x["lead_id"]) or "")[:140] or None,
+                    "waiting_since": x.get("opened_at")})
+    return out
+
+
 def _waiting_list(db, ctx: dict) -> dict:
-    items = _needs_you_rows(db, ctx, 6)
+    items = _waiting_rows(db, ctx, 6)
     return {
-        "total": _needs_you_count(db, ctx),
+        "total": pending_handover_count(db, ctx["tenant_id"]),
         "items": [{k: i[k] for k in ("lead_id", "name", "segment", "last_message", "waiting_since")} for i in items],
     }
 
@@ -667,7 +696,7 @@ def compute_today(db, ctx: dict, now: datetime | None = None) -> dict:
         boxes[k].setdefault("href", HREF[k])
     return {
         "available": available,
-        "defaults": available[:DEFAULT_COUNT],
+        "defaults": [k for k in available if k not in MONEY_LINE_KEYS][:DEFAULT_COUNT],
         "boxes": boxes,
         "hot_bar": hot_bar,
         "waiting": waiting,

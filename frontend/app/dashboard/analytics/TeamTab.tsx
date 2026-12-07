@@ -3,7 +3,7 @@
 import { formatRupees, formatSeconds, type ReplyTimes, type TeamReport } from "@/lib/reportsApi";
 import { PeriodMetrics } from "./PeriodMetrics";
 import { ReportFrame } from "./ReportFrame";
-import { DataTable, Empty, SectionCard } from "./reportsUi";
+import { DataTable, Empty, SectionCard, periodLabel } from "./reportsUi";
 
 const CALL_LABELS: Record<string, string> = {
   calls: "Calls made",
@@ -46,7 +46,7 @@ export function TeamTab({ query, telecallingOn }: { query: string | null; teleca
                   <ReplyBlock who="Your team" t={data.reply_times?.staff} />
                 </div>
               </SectionCard>
-              <SectionCard title="Who handled the chats">
+              <SectionCard title={`Who handled the chats${query ? ` · ${periodLabel(query)}` : ""}`}>
                 {handled && total > 0 ? (
                   <p className="font-body text-sm text-on-surface">
                     <span className="font-bold">{handled.by_ai_alone.toLocaleString("en-IN")}</span> chats were handled by Anril AI alone.{" "}

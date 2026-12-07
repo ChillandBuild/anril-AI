@@ -29,6 +29,7 @@ from datetime import datetime, timedelta
 from app.services import followup_clock as fc
 from app.services import lead_reply_followups as lr
 from app.services import lead_sources
+from app.services.message_hours import get_message_hours, may_send_now
 from app.services.reports_common import paged
 
 logger = logging.getLogger(__name__)
@@ -59,7 +60,8 @@ def _index(row: dict) -> int:
 
 
 def plan_round(fu: dict, sent_at: datetime, last_inbound_at: datetime | None,
-               rows: list[dict], now: datetime, t_out: datetime | None = None) -> Round | None:
+               rows: list[dict], now: datetime, t_out: datetime | None = None,
+               hours: dict | None = None) -> Round | None:
     """Where this lead's current round of this follow-up stands, or None when it doesn't count.
     sent_at: when this broadcast reached her. last_inbound_at: her last message (a reply only if after
     sent_at). t_out: our last message to her (follow-up messages excluded); never earlier than sent_at.
@@ -99,14 +101,17 @@ def plan_round(fu: dict, sent_at: datetime, last_inbound_at: datetime | None,
     if k > last:
         return Round(cycle, None, None, False, prev, prev)
     due = prev + timedelta(minutes=int(steps[k].get("delay_minutes") or 0))
-    if now > due + lr.SLACK:
-        return Round(cycle, k, due, False, due + lr.SLACK, prev)   # held until the very end of its slack
+    expires = lr.allowed_from(hours, due) + lr.SLACK   # the slack counts from when the hours first let it go
+    if now > expires:
+        return Round(cycle, k, due, False, expires, prev)   # held until the very end of its slack
     return Round(cycle, k, due, True, None, prev)
 
 
-def horizon(steps: list[dict]) -> timedelta:
-    """How long after its start a round can still matter: every wait, plus the slack each step may use."""
-    return timedelta(minutes=lr.offsets(steps)[-1]) + lr.SLACK * (len(steps) + 1)
+def horizon(steps: list[dict], hours: dict | None = None) -> timedelta:
+    """How long after its start a round can still matter: every wait, plus the slack each step may use
+    (and the days the message hours may hold it)."""
+    return (timedelta(minutes=lr.offsets(steps)[-1]) + lr.SLACK * (len(steps) + 1)
+            + lr.hours_gap(hours) * len(steps))
 
 
 # ── reading ──────────────────────────────────────────────────────────────────────────────────────
@@ -170,7 +175,7 @@ def _skip_row(tenant_id: str, fu: dict, lead_id: str, rnd: Round, k: int, code: 
             "day_step": lr.offsets(fu["steps"])[k] >= lr.WINDOW_MINUTES}
 
 
-def _survey(db, tenant_id: str, fus: list[dict], now: datetime):
+def _survey(db, tenant_id: str, fus: list[dict], now: datetime, hours: dict | None = None):
     """(claims, holds, notes). claims: [(fu, lead, Round, source key, broadcast reach)] for live rounds,
     each lead once: the follow-up of the broadcast that reached her last (newest follow-up on a tie).
     holds: lead_id -> None (held now) or when her last round let go. notes: History rows to write for
@@ -210,8 +215,8 @@ def _survey(db, tenant_id: str, fus: list[dict], now: datetime):
         # Past its horizon only people who wrote, or whom we messaged, within it can have a live round:
         # don't read every recipient every minute.
         sent_at = went_out.get(str(fu["broadcast_id"]))
-        if sent_at and now - sent_at > horizon(steps):
-            cut = now - horizon(steps)
+        if sent_at and now - sent_at > horizon(steps, hours):
+            cut = now - horizon(steps, hours)
             leads = _leads(db, tenant_id, list(recipients), cut)
             if clock != "last_reply":
                 recent = [i for i in fc.leads_messaged_since(db, tenant_id, cut) if i in recipients]
@@ -230,7 +235,7 @@ def _survey(db, tenant_id: str, fus: list[dict], now: datetime):
         for lid, lead in leads.items():
             key = lead_sources.source_key(lead, platforms)   # for the AI-replies-off check, not a filter
             t_in = lr._ts(lead.get("last_inbound_at"))
-            rnd = plan_round(fu, recipients[lid], t_in, history.get(lid, []), now, t_outs.get(lid))
+            rnd = plan_round(fu, recipients[lid], t_in, history.get(lid, []), now, t_outs.get(lid), hours)
             if rnd is None:
                 ours = max(recipients[lid], t_outs[lid]) if t_outs.get(lid) else recipients[lid]
                 if clock == "our_last" and t_in and t_in >= ours:
@@ -266,14 +271,14 @@ def _enabled(db, tenant_id: str | None = None) -> list[dict]:
     return q.order("created_at", desc=True).execute().data or []
 
 
-def campaign_holds(db, tenant_id: str, now: datetime) -> dict[str, datetime | None]:
+def campaign_holds(db, tenant_id: str, now: datetime, hours: dict | None = None) -> dict[str, datetime | None]:
     """lead_id -> None while a campaign follow-up holds her, else when her campaign round let go.
     Leads not listed are free for Lead Reply follow-ups."""
     cached = _HOLDS.get(tenant_id)
     if cached and abs(now - cached[0]) <= _HOLDS_FRESH:
         return cached[1]
     try:
-        _, holds, _ = _survey(db, tenant_id, _enabled(db, tenant_id), now)
+        _, holds, _ = _survey(db, tenant_id, _enabled(db, tenant_id), now, hours)
     except Exception:  # noqa: BLE001 - table missing or bad data: hold nobody rather than stop Lead Reply
         logger.exception("campaign_followups: holds not read for tenant %s", tenant_id)
         return {}
@@ -308,9 +313,10 @@ async def process_due(db=None) -> int:
 
 async def _run_tenant(db, tenant_id: str, fus: list[dict], now: datetime) -> int:
     settings = lr.read_settings(tenant_id)
-    if lr.in_quiet_hours(settings, now):
+    hours = get_message_hours(db, tenant_id)   # read once per tenant per run
+    if not may_send_now(hours, now):
         return 0
-    claims, holds, notes = _survey(db, tenant_id, fus, now)
+    claims, holds, notes = _survey(db, tenant_id, fus, now, hours)
     _HOLDS[tenant_id] = (now, holds)
     fc.close_waiting(db, TABLE, [str(f["id"]) for f in fus], "expired", now, now - lr.SLACK - timedelta(days=1))
     for note in notes:

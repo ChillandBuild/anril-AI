@@ -2,7 +2,7 @@
 import { Plus, X } from "lucide-react";
 import { Select } from "@/components/ui/Select";
 import { cn } from "@/lib/utils";
-import { MAX_KEY_ROWS, OTHER_KEYS, nextCallingStartText, scheduleBounds, type KeyRow, type VoiceKeyAction } from "@/lib/voiceCampaigns";
+import { MAX_KEY_ROWS, OTHER_KEYS, callingHoursSentence, scheduleBounds, type KeyRow, type VoiceKeyAction } from "@/lib/voiceCampaigns";
 
 const addBtn = "inline-flex items-center gap-1.5 font-label text-sm font-semibold text-primary hover:underline disabled:cursor-not-allowed disabled:opacity-50";
 
@@ -96,9 +96,8 @@ export function WhenToStart(p: {
   disabled: boolean;
 }) {
   const bounds = scheduleBounds();
-  const startsAt = nextCallingStartText();
   const options: { value: "now" | "later"; label: string; help: string }[] = [
-    { value: "now", label: "Start now", help: startsAt ? `Outside calling hours: the first call rings at ${startsAt}.` : `Calls go out during calling hours (${p.callingHours}).` },
+    { value: "now", label: "Start now", help: `${callingHoursSentence(p.callingHours, "go_out")}${p.callingHours === "any time" ? "" : " Outside them the first call waits for the next opening."}` },
     { value: "later", label: "Schedule for later", help: "Pick a day and time." },
   ];
   return (
@@ -143,7 +142,7 @@ export function WhenToStart(p: {
             aria-label="Day and time to start, India time"
             className="rounded-xl border-0 bg-surface-low px-4 py-2.5 font-body text-sm text-on-surface outline-none focus:ring-2 focus:ring-primary"
           />
-          <p className="mt-1.5 font-body text-xs text-gray-500">India time (IST). Calls can start between 9 am and 9 pm.</p>
+          <p className="mt-1.5 font-body text-xs text-gray-500">India time (IST). {callingHoursSentence(p.callingHours, "start")}</p>
         </div>
       )}
     </fieldset>

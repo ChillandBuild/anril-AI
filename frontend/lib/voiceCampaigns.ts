@@ -325,7 +325,7 @@ export const voiceCampaigns = {
     ai_settings?: AiSettings;
   } & VoiceAudience & VoiceAudienceSource) => call<VoiceDraft>("/", { method: "POST" }, body),
 
-  /** scheduled_for: an ISO time with an offset, 2 minutes to 30 days ahead, 9 am to 8:59 pm India time. */
+  /** scheduled_for: an ISO time with an offset, 2 minutes to 30 days ahead, inside the business's calling hours (the server checks). */
   start: (id: string, scheduledFor?: string) =>
     call<{ id: string; status: VoiceStatus; scheduled_for?: string | null }>(
       `/${id}/start`,
@@ -518,8 +518,8 @@ export function keptColumns(contacts: VoiceContact[] | null): string[] {
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
-/* Every Bulk Calls time is on the INDIA clock: the server allows starts from 9:00 am to 8:59 pm India time,
-   so the picker, the checks and the labels all use that one clock, whatever zone the browser is in. */
+/* Every Bulk Calls time is on the INDIA clock (the server also holds each business to its own calling hours,
+   and answers a start time outside them with a 400 that names them), so the picker, the checks and the labels all use that one clock, whatever zone the browser is in. */
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 export const INDIA_TIME_ZONE = "Asia/Kolkata";
 
@@ -556,32 +556,23 @@ export function scheduleBounds(now: Date = new Date()): { min: string; max: stri
   return { min: indiaClock(new Date(now.getTime() + 5 * 60_000)), max: indiaClock(new Date(now.getTime() + 30 * 86_400_000)) };
 }
 
-/** A plain sentence when the start time would be refused, otherwise null. The server checks the same rules again. */
+/** A plain sentence when the start time would be refused, otherwise null. The calling-hours window is each business's own setting, so only the server checks it. */
 export function scheduleProblem(value: string, now: Date = new Date()): string | null {
   const iso = scheduleIso(value);
   if (!iso) return "Pick the day and time to start.";
   const at = new Date(iso).getTime();
   if (at < now.getTime() + 3 * 60_000) return "Pick a start time a few minutes from now, or choose Start now.";
   if (at > now.getTime() + 30 * 86_400_000) return "Pick a start time within the next 30 days.";
-  const hour = Number(value.slice(11, 13));
-  if (hour < 9 || hour >= 21) return "Calls can only start between 9 am and 9 pm India time. Please pick a time in that window.";
   return null;
 }
 
-/** True from 9:00 am to 8:59 pm India time, when Bulk Calls may dial. The server holds calls outside it. */
-export function isCallingHours(now: Date = new Date()): boolean {
-  const hour = new Date(now.getTime() + IST_OFFSET_MS).getUTCHours();
-  return hour >= 9 && hour < 21;
-}
-
-/** When held calls start, in words. Examples (India time): 9:16 pm on 2 Dec -> "9:00 am tomorrow (3 Dec)";
-    12:30 am on 3 Dec -> "9:00 am today"; 3:00 pm -> null (calls go out now). */
-export function nextCallingStartText(now: Date = new Date()): string | null {
-  if (isCallingHours(now)) return null;
-  const india = new Date(now.getTime() + IST_OFFSET_MS);
-  if (india.getUTCHours() < 9) return "9:00 am today";
-  const tomorrow = new Date(Date.UTC(india.getUTCFullYear(), india.getUTCMonth(), india.getUTCDate() + 1));
-  return `9:00 am tomorrow (${tomorrow.toLocaleString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" })})`;
+/** The calling-hours sentence for a screen. `label` is /config's calling_hours ("10 am to 6 pm", "any time"),
+    or missing before the config loads. Never wraps the label in brackets. */
+export function callingHoursSentence(label: string | null | undefined, kind: "start" | "go_out"): string {
+  const verb = kind === "start" ? "Calls can start" : "Calls go out";
+  if (label === "any time") return `${kind === "start" ? "Calls can start" : "Calls can go out"} at any time.`;
+  if (!label) return `${verb} only during your calling hours.`;
+  return `${verb} only from ${label}.`;
 }
 
 /** The badge and the line under it while a running campaign's calls are held. */
@@ -589,8 +580,8 @@ export function waitingText(w: CampaignWaiting): { label: string; note: string }
   if (w.reason === "after_hours") {
     const at = w.resumes_at ? indiaTimeText(w.resumes_at) : "";
     return {
-      label: "Waiting for 9 am",
-      note: `Calls only go out 9 am to 9 pm India time. The rest start ${at ? `on ${at}` : "at 9:00 am"}. You can leave this page.`,
+      label: "Waiting for calling hours",
+      note: `Calls only go out during your calling hours. The rest start ${at ? `on ${at}` : "when they open"}. You can leave this page.`,
     };
   }
   if (w.reason === "our_side") {

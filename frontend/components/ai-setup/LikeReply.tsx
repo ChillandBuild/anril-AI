@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
+import { FEEDBACK_REVEAL_CLASS } from "@/components/chatWindow";
 import { likedMarks } from "@/components/ai-setup/likedMarks";
 
 /** A 👍 on one AI reply: saves it as a style example for Anril AI. Only owners and Knowledge Base editors see it. */
@@ -64,7 +65,7 @@ export function LikeReply({ messageId }: { messageId: string }) {
 
   return (
     <button type="button" onClick={like} disabled={busy}
-      className="mt-1 inline-flex min-h-7 items-center rounded-md px-1.5 text-xs text-[#556274] hover:bg-white/70 hover:text-[#0A1528] disabled:opacity-50">
+      className={`mt-1 inline-flex min-h-7 items-center rounded-md px-1.5 text-xs text-[#556274] transition-opacity hover:bg-white/70 hover:text-[#0A1528] disabled:opacity-50 ${FEEDBACK_REVEAL_CLASS}`}>
       <span aria-hidden>{"👍"}</span><span className="ml-1 font-label font-semibold">Like this reply</span>
     </button>
   );

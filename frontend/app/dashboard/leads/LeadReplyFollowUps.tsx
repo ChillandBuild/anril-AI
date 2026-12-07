@@ -110,7 +110,7 @@ export default function LeadReplyFollowUps({
         howItRuns="Step 1 waits from the clock you pick (their last reply, our last message, or whichever came last); each next step waits from the one before. A new message starts it over."
         windowText="Under 24 h from their last message: AI, your text or a template. After that: approved template only."
         capNote="a day, across these follow-ups"
-        quietTitle="Quiet hours (IST)"
+        hoursTitle="Message hours"
       />
 
       <div className="flex items-center justify-between gap-2 px-0.5 pt-1">

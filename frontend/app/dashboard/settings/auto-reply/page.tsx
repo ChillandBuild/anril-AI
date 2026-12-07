@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Inbox, MessagesSquare, Moon, Send, Sparkles } from "lucide-react";
 import { toast } from "sonner";
+import { SetupShell } from "@/components/ai-setup/SetupShell";
 import { api, type AutoReplySource } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useSettingsForm } from "../SettingsFormContext";
@@ -156,6 +157,7 @@ export default function RepliesAndHandoverPage() {
     );
 
   return (
+    <SetupShell>
     <SettingsAccordion>
       <SettingsSection
         id="ai-auto-reply"
@@ -263,6 +265,7 @@ export default function RepliesAndHandoverPage() {
       <HandoverSection canManage={canManageSettings} />
       <ClosedSection canManage={canManageSettings} />
     </SettingsAccordion>
+    </SetupShell>
   );
 }
 

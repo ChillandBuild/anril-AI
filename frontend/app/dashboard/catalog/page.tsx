@@ -14,10 +14,11 @@ import { ShopGodownTab } from "./ShopGodownTab";
 import { BatchesTab } from "./BatchesTab";
 import { StockCountTab } from "./StockCountTab";
 import { OnlineShopTab } from "./OnlineShopTab";
+import { catalogueTabLabel, catalogueTabs, type CatalogueTabKey } from "@/components/nav/navSections";
 
-type CatalogTab = "items" | "media" | "batches" | "count" | "places" | "ai-rules" | "asked" | "shop";
+type CatalogTab = CatalogueTabKey;
 
-const TABS: { id: CatalogTab; label: string; icon: string }[] = [
+const ALL_TABS: { id: CatalogueTabKey; label: string; icon: string }[] = [
   { id: "items", label: "Items", icon: "🏷️" },
   { id: "media", label: "Media", icon: "🖼️" },
   { id: "batches", label: "Batches & expiry", icon: "⏳" },
@@ -29,7 +30,11 @@ const TABS: { id: CatalogTab; label: string; icon: string }[] = [
 ];
 
 export default function CatalogPage() {
-  const { role, permissions, loading } = useAuthRole();
+  const { role, permissions, loading, keepsStock } = useAuthRole();
+  // Batches, Stock count and "Asked but out of stock" only show when the business keeps stock; Shop & godown becomes Branches.
+  const shown = catalogueTabs({ keepsStock });
+  const TABS = ALL_TABS.filter((item) => shown.includes(item.id))
+    .map((item) => ({ ...item, label: catalogueTabLabel(item.id, item.label, { keepsStock }) }));
   const canViewCatalog = role === "owner" || permissions.includes("catalog.view") || permissions.includes("catalog.manage");
   const canManageCatalog = role === "owner" || permissions.includes("catalog.manage");
   const canManageTemplates = role === "owner" || permissions.includes("templates.manage");

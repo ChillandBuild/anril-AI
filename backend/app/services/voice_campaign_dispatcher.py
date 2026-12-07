@@ -26,6 +26,7 @@ from app.services.voice_campaign_common import (
     KIND_TELECALLER, MODE_AI, ON_AI,
 )
 
+from app.services.call_rules import get_rules
 from app.services.voice_ai_meter import minutes_used as ai_minutes_used
 from app.services.voice_campaign_results import (
     claim_free_telecaller, classify, mark_do_not_call, put_in_callback_list,
@@ -47,8 +48,10 @@ async def dispatch_once(now: datetime | None = None) -> int:
 async def _pass(now: datetime) -> int:
     db, stamp = get_supabase(), now.isoformat()
     _sweep_stuck(db, now)
-    campaigns = _review_campaigns(db, now)
-    if not campaigns or not within_calling_hours(now):
+    rules_of = _rules_reader(db)  # each client's calling hours, read once per pass
+    campaigns = [c for c in _review_campaigns(db, now, rules_of)
+                 if within_calling_hours(rules_of(c["tenant_id"]), now)]  # a client outside its own hours is skipped
+    if not campaigns:
         return 0
     free = settings.piopiy_max_concurrent - _in_flight(db)
     if free <= 0:
@@ -65,6 +68,18 @@ async def _pass(now: datetime) -> int:
             logger.warning("bulk calls: pass stopped early (%s); the next pass tries again", stop)
             break
     return started
+
+
+def _rules_reader(db):
+    """tenant id -> that client's call rules, read from the database the first time and remembered for the rest
+    of the pass, so a client with 500 queued leads costs one read, not 500."""
+    cache: dict[str, dict] = {}
+
+    def rules_of(tenant_id: str) -> dict:
+        if tenant_id not in cache:
+            cache[tenant_id] = get_rules(db, tenant_id)
+        return cache[tenant_id]
+    return rules_of
 
 
 class _StopPass(Exception):
@@ -138,14 +153,14 @@ def _in_flight(db) -> int:
     return dialing + joined
 
 
-def waiting_reason(db, our_side: bool, now: datetime | None = None) -> dict | None:
-    """Why calls are held right now, for every client: {"reason": ..., "resumes_at": ISO or None}, or None.
+def waiting_reason(db, tenant_id: str, our_side: bool, now: datetime | None = None) -> dict | None:
+    """Why this client's calls are held right now: {"reason": ..., "resumes_at": ISO or None}, or None.
     our_side: the route's _is_paused (the health row, blocked over 2 minutes, so a blip is not shown).
     The screen asks, so it is worked out on read and never stored: at 9:00 am the next refresh finds nothing.
     A failed read counts as "not that reason", so the results page always loads.
-    Example: 9:16 pm IST -> {"reason": "after_hours", "resumes_at": "2026-12-03T09:00:00+05:30"}."""
+    Example: 9:16 pm IST, hours 9 am-9 pm -> {"reason": "after_hours", "resumes_at": "2026-12-03T09:00:00+05:30"}."""
     now = now or datetime.now(timezone.utc)
-    resumes = next_calling_start(now)
+    resumes = next_calling_start(get_rules(db, tenant_id), now)
     lines_busy = False
     try:
         lines_busy = _in_flight(db) >= settings.piopiy_max_concurrent
@@ -246,18 +261,18 @@ def _stop(db, campaign: dict, reason: str, now: datetime) -> None:
     logger.info("voice campaign %s stopped: %s", campaign["id"], reason)
 
 
-def _start_due(db, scheduled: list[dict], now: datetime) -> list[dict]:
+def _start_due(db, scheduled: list[dict], now: datetime, rules_of) -> list[dict]:
     """Start the scheduled campaigns whose time has come. Returns the ones this pass started.
-    Outside calling hours nothing starts: the campaign stays scheduled for the next pass inside hours.
+    Outside its own client's calling hours a campaign does not start: it stays scheduled for the next pass inside hours.
     The update only matches while the status is still 'scheduled', so two passes cannot both start it
     (and a Stop pressed at the same instant stands).
     Example: "Pongal offer" for Monday 10:00 IST: the 09:59 pass leaves it, the 10:00 pass sets it running."""
-    if not scheduled or not within_calling_hours(now):
-        return []
     started = []
     for campaign in scheduled:
         try:
             if datetime.fromisoformat(campaign["scheduled_for"]) > now:
+                continue
+            if not within_calling_hours(rules_of(campaign["tenant_id"]), now):
                 continue
             begun = db.table(CAMPAIGNS).update({"status": RUNNING, "started_at": now.isoformat()}
                                                ).eq("id", campaign["id"]).eq("tenant_id", campaign["tenant_id"]
@@ -270,13 +285,13 @@ def _start_due(db, scheduled: list[dict], now: datetime) -> list[dict]:
     return started
 
 
-def _review_campaigns(db, now: datetime) -> list[dict]:
+def _review_campaigns(db, now: datetime, rules_of) -> list[dict]:
     """Start due scheduled campaigns, then stop or finish running ones that should not go on.
     Returns the ones still running. One read covers both (most minutes nothing is scheduled or running)."""
     rows = (db.table(CAMPAIGNS).select("*").in_("status", [RUNNING, SCHEDULED]).order("started_at")
             .execute().data or [])
     running = [c for c in rows if c.get("status") == RUNNING]
-    running += _start_due(db, [c for c in rows if c.get("status") == SCHEDULED], now)
+    running += _start_due(db, [c for c in rows if c.get("status") == SCHEDULED], now, rules_of)
     alive = []
     for campaign in running:
         try:

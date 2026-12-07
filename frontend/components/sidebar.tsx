@@ -17,7 +17,7 @@ import { useNavAccess } from "@/components/nav/useNavAccess";
 import { SidebarProductSwitch } from "@/components/nav/ProductSwitch";
 import {
   NAV_MENU, NAV_SECTIONS,
-  dashboardEntry, leafHref, resolveOpenSection, sectionContainsPage, visibleEntries,
+  dashboardEntry, leafHref, leafLabel, resolveOpenSection, sectionContainsPage, visibleEntries,
   type NavBadgeKey, type NavLeaf,
 } from "@/components/nav/navSections";
 
@@ -182,7 +182,7 @@ function SidebarMenu() {
       href={leafHref(leaf, access)}
       active={leaf.isActive(pathname, tab)}
       icon={leaf.icon}
-      label={leaf.label}
+      label={leafLabel(leaf, access)}
       count={badgeCount(leaf.badge)}
     />
   );

@@ -25,6 +25,13 @@ Slices A1–A6 are on main (9345cbf2..03a9e11a). Prem: "no need of creating any 
 ### "Anril AI" vs "AI agent" naming — may flip later, Prem's call (2026-12-05)
 Today customer-facing copy says "Anril AI" for the AI that talks to customers (chat replies, handover reasons, and Bulk Calls since 2026-12-05), and "AI agent(s)" only for the Agents product (`/dashboard/agents`, the "Change AI agent" permission, the "AI agent replies" counter on Subscription). Prem may later want "AI agent" instead of "Anril AI"; it depends, no decision yet. If flipped: Bulk Calls copy lives in `frontend/components/BulkCalls*.tsx`, `frontend/lib/voiceCampaigns*.ts` and the error messages in `backend/app/routes/voice_campaigns.py` (tests: `voiceCampaignsCopy.test.ts`, `voiceCampaignsAi.test.ts`, `test_voice_campaign_results.py`, `test_voice_campaign_ai_routes.py`); grep "Anril AI" for the chat side. Decide first how to tell it apart from the Agents product. Left on purpose: the operator console, marketing-site "WhatsApp AI agent" SEO wording, code comments.
 
+### Yellow fixes parked by Prem (2026-12-06; after the yellow and red builds)
+Checked against live code 2026-12-05 (before/after page: claude.ai/artifact/2i4ZzoXNw7KheU4asxRZYx).
+- **P2-11 Photo and voice-note rule set in two places** — first thing after yellow + red. Teach & offers `MediaRuleCard.tsx` ("Hand to a person" preset) vs Replies & handover "Customer sends a photo" trigger (`lib/replySettingsApi.ts`, `InboxConfigPanel.tsx`). Proposal on the page: one switch in Teach & offers, read-only line + link in Replies & handover.
+- **P2-12 Attendance home** — only Team › Attendance exists (callers only); decide that the WhatsApp attendance tab joins it, not a second page.
+- **P2-67 Customers has no Add / Import button** — Download is an unlabelled owner-only icon; Import only on the empty first-day screen; no Add. Proposal: three labelled buttons, Download stays owner-only.
+Kept as today by Prem: P2-6 two upload screens, P2-7 two said-stop lists, P1-3 two menu names for Replies & handover, P2-16 Chats 218 vs Customers 368, P2-56 "Coming later" lines, P2-60 AI switch label.
+
 ### v9.2 — held for later by Prem (2026-11-24; build list items 1–31 go first)
 Screen numbers come from the pending page, deleted from the repo on 2026-11-25 (e3673906). To read it again: `git show 39755f99:docs/research/v92-pending-list.html`.
 1. Questions & scoring editable: questions table, add, suggest, result %, sample chat, rules per level

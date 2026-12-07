@@ -1,8 +1,6 @@
 "use client";
-import { useEffect, useState } from "react";
 import useSWR from "swr";
-import { api, type InboundLeadFilters, type InboundMoneyToday } from "@/lib/api";
-import { formatRupees } from "@/components/deals/money";
+import { api, type InboundLeadFilters } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export type InboundTab = "all" | "wants" | "lost";
@@ -92,54 +90,6 @@ export function InsightsList({ tab, filters, onPick }: { tab: "wants" | "lost"; 
           ))}
         </ul>
       )}
-    </div>
-  );
-}
-
-/** Store orders today · Paid on WhatsApp link · Paid at the store · Money in today. Hidden without deals.view. */
-export function MoneyTodayCards() {
-  const [data, setData] = useState<InboundMoneyToday | null>(null);
-  useEffect(() => {
-    let live = true;
-    api.inboundLeads.moneyToday().then((d) => live && setData(d)).catch(() => {});
-    return () => { live = false; };
-  }, []);
-  if (!data) return null;
-  const cards = [
-    {
-      label: "Store orders today",
-      value: data.store_orders.toLocaleString("en-IN"),
-      hint: data.store_orders ? `${data.store_matched} matched to a chat · ${data.store_new} new customers` : "none yet today",
-      tone: "border-[#e2e8f0] bg-white text-[#0A1528]",
-    },
-    {
-      label: "Paid on WhatsApp link",
-      value: formatRupees(data.link_paid_paise),
-      hint: `${data.link_payments} ${data.link_payments === 1 ? "payment" : "payments"} · marked by itself`,
-      tone: "border-[#abefc6] bg-[#f6fef9] text-[#067647]",
-    },
-    {
-      label: "Paid at the store",
-      value: formatRupees(data.store_paid_paise),
-      hint: "cash / UPI / card in Orders & payments",
-      tone: "border-[#fedf89] bg-[#fffcf5] text-[#b54708]",
-    },
-    {
-      label: "Money in today",
-      value: formatRupees(data.money_in_paise),
-      hint: "WhatsApp + store, less refunds",
-      tone: "border-primary/20 bg-primary-light/40 text-primary",
-    },
-  ];
-  return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      {cards.map((c) => (
-        <div key={c.label} className={cn("rounded-2xl border px-5 py-4 shadow-sm", c.tone.split(" ").slice(0, 2).join(" "))}>
-          <p className="text-xs font-semibold text-[#475467]">{c.label}</p>
-          <p className={cn("mt-1 text-2xl font-bold tabular-nums", c.tone.split(" ")[2])}>{c.value}</p>
-          <p className="mt-0.5 text-xs text-[#64748b]">{c.hint}</p>
-        </div>
-      ))}
     </div>
   );
 }

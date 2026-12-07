@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { Select } from "@/components/ui/Select";
 import { Pagination, usePagedList } from "@/components/ui/Pagination";
 import { useStockOverview } from "@/hooks/useApi";
+import { useAuthRole } from "../contexts/AuthRoleContext";
 import { StatCard } from "./ItemsTab";
 import { formatPaise } from "./money";
 import { MobileRecordCard, MobileRecordHeader } from "@/components/MobileRecord";
@@ -41,6 +42,8 @@ export function ShopGodownTab({ canManage, toolbarSlot }: { canManage: boolean; 
   const [query, setQuery] = useState("");
   const [move, setMove] = useState<MoveDraft | null>(null);
   const [editingPlaces, setEditingPlaces] = useState(false);
+  // A business that keeps no goods still has branches (QR links use them): names and kinds only, no stock.
+  const { keepsStock } = useAuthRole();
 
   const places = data?.places ?? [];
   const bill = places.find((p) => p.bills_from) ?? places[0];
@@ -71,9 +74,9 @@ export function ShopGodownTab({ canManage, toolbarSlot }: { canManage: boolean; 
         <>
           <button type="button" onClick={() => setEditingPlaces(true)} disabled={!data}
             className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-white px-3 text-sm font-semibold text-ink hover:bg-surface-low disabled:opacity-50">
-            <Settings2 size={14} /> Places
+            <Settings2 size={14} /> {keepsStock ? "Places" : "Branches"}
           </button>
-          {many && (
+          {keepsStock && many && (
             <button type="button" onClick={() => openMove()}
               className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-primary px-3.5 text-sm font-bold text-white shadow-sm hover:bg-primary-dark">
               <ArrowLeftRight size={14} /> Move stock
@@ -85,7 +88,7 @@ export function ShopGodownTab({ canManage, toolbarSlot }: { canManage: boolean; 
 
       {error && (
         <div className="rounded-card border border-danger/30 bg-danger/5 px-4 py-3 text-sm text-danger">
-          Couldn&apos;t load stock per place. <button type="button" onClick={() => mutate()} className="font-semibold underline">Try again</button>
+          {keepsStock ? "Couldn't load stock per place." : "Couldn't load your branches."} <button type="button" onClick={() => mutate()} className="font-semibold underline">Try again</button>
         </div>
       )}
       {isLoading && (
@@ -94,7 +97,28 @@ export function ShopGodownTab({ canManage, toolbarSlot }: { canManage: boolean; 
         </div>
       )}
 
-      {data && !many && (
+      {data && !keepsStock && (
+        <div className="rounded-card border border-border bg-white p-5 shadow-sm">
+          <p className="text-sm text-ink-muted">Your branches. QR links and your team can use them.</p>
+          <ul className="mt-3 divide-y divide-border-subtle">
+            {places.map((p) => (
+              <li key={p.id} className="flex items-center gap-3 py-2.5">
+                <span aria-hidden className="text-xl">{KIND_ICON[p.kind]}</span>
+                <span className="font-bold text-ink">{p.name}</span>
+                <span className="text-xs text-ink-muted">{KIND_OPTIONS.find((k) => k.value === p.kind)?.label ?? ""}</span>
+              </li>
+            ))}
+          </ul>
+          {canManage && (
+            <button type="button" onClick={() => setEditingPlaces(true)}
+              className="mt-4 inline-flex h-10 items-center gap-1.5 rounded-xl bg-primary px-4 text-sm font-bold text-white hover:bg-primary-dark">
+              <Plus size={15} /> Add or rename a branch
+            </button>
+          )}
+        </div>
+      )}
+
+      {data && keepsStock && !many && (
         <div className="rounded-card border border-border bg-white px-6 py-10 text-center shadow-sm">
           <p className="text-3xl" aria-hidden>🏬 🏭</p>
           <h3 className="mt-3 font-display text-lg font-bold text-ink">All your stock is in one place: {places[0]?.name ?? "Shop"}</h3>
@@ -111,7 +135,7 @@ export function ShopGodownTab({ canManage, toolbarSlot }: { canManage: boolean; 
         </div>
       )}
 
-      {data && many && (
+      {data && keepsStock && many && (
         <>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {places.map((p) => (
@@ -242,7 +266,7 @@ export function ShopGodownTab({ canManage, toolbarSlot }: { canManage: boolean; 
         <MoveDialog data={data} draft={move} onClose={() => setMove(null)} onSent={() => { setMove(null); mutate(); }} />
       )}
       {editingPlaces && data && (
-        <PlacesDialog places={places} onClose={() => setEditingPlaces(false)} onSaved={() => { setEditingPlaces(false); mutate(); }} />
+        <PlacesDialog branchesOnly={!keepsStock} places={places} onClose={() => setEditingPlaces(false)} onSaved={() => { setEditingPlaces(false); mutate(); }} />
       )}
     </div>
   );
@@ -452,7 +476,7 @@ function MoveDialog({ data, draft, onClose, onSent }: {
   );
 }
 
-function PlacesDialog({ places, onClose, onSaved }: { places: StockPlaceCard[]; onClose: () => void; onSaved: () => void }) {
+function PlacesDialog({ places, onClose, onSaved, branchesOnly = false }: { places: StockPlaceCard[]; onClose: () => void; onSaved: () => void; branchesOnly?: boolean }) {
   const [rows, setRows] = useState<(StockPlace & { tempKey: string; pieces?: number })[]>(
     places.map((p) => ({ id: p.id, name: p.name, kind: p.kind, bills_from: p.bills_from, online_from: p.online_from,
       ready_note: p.ready_note, archived: false, tempKey: p.id, pieces: p.pieces })),
@@ -473,6 +497,7 @@ function PlacesDialog({ places, onClose, onSaved }: { places: StockPlaceCard[]; 
   const problem = !live.length ? "Keep at least one place."
     : names.some((n) => !n) ? "Every place needs a name."
     : new Set(names).size !== names.length ? "Two places have the same name."
+    : branchesOnly ? null
     : !live.some((r) => r.bills_from) ? "Pick where counter bills take stock from."
     : !live.some((r) => r.online_from) ? "Pick where online orders are packed from." : null;
 
@@ -498,7 +523,7 @@ function PlacesDialog({ places, onClose, onSaved }: { places: StockPlaceCard[]; 
           await api.catalog.setPlaceStaff(m.user_id, next || null);
         }
       }
-      toast.success("Places saved.");
+      toast.success(branchesOnly ? "Branches saved." : "Places saved.");
       onSaved();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Couldn't save. Try again.");
@@ -508,7 +533,7 @@ function PlacesDialog({ places, onClose, onSaved }: { places: StockPlaceCard[]; 
   }
 
   return (
-    <Dialog title="Places" onClose={onClose} footer={
+    <Dialog title={branchesOnly ? "Branches" : "Places"} onClose={onClose} footer={
       <>
         <button type="button" onClick={onClose} className="h-10 rounded-xl border border-border bg-white px-4 text-sm font-semibold text-ink hover:bg-surface-low">Cancel</button>
         <button type="button" onClick={save} disabled={saving || !!problem}
@@ -535,7 +560,7 @@ function PlacesDialog({ places, onClose, onSaved }: { places: StockPlaceCard[]; 
                 <Trash2 size={15} />
               </button>
             </div>
-            <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm text-ink">
+            {!branchesOnly && <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm text-ink">
               <label className="inline-flex items-center gap-2">
                 <input type="radio" name="bills_from" checked={r.bills_from} onChange={() => only(r.tempKey, "bills_from")} className="accent-primary" />
                 Counter bills take stock from here
@@ -544,8 +569,8 @@ function PlacesDialog({ places, onClose, onSaved }: { places: StockPlaceCard[]; 
                 <input type="radio" name="online_from" checked={r.online_from} onChange={() => only(r.tempKey, "online_from")} className="accent-primary" />
                 Online orders are packed here
               </label>
-            </div>
-            {!r.online_from && (
+            </div>}
+            {!branchesOnly && !r.online_from && (
               <label className="mt-2 block text-xs font-semibold text-ink-muted">
                 When an item is only here, Anril AI tells customers it is available,
                 <input value={r.ready_note ?? ""} maxLength={80} onChange={(e) => set(r.tempKey, { ready_note: e.target.value })} placeholder={DEFAULT_READY}
@@ -559,7 +584,7 @@ function PlacesDialog({ places, onClose, onSaved }: { places: StockPlaceCard[]; 
       <button type="button" disabled={live.length >= 20}
         onClick={() => setRows([...rows, { name: "", kind: "godown", bills_from: false, online_from: false, ready_note: null, tempKey: `new-${rows.length}-${Date.now()}` }])}
         className="mt-3 inline-flex h-10 items-center gap-1.5 rounded-xl border border-dashed border-border px-3 text-sm font-semibold text-ink hover:bg-surface-low disabled:opacity-50">
-        <Plus size={15} /> Add a place
+        <Plus size={15} /> {branchesOnly ? "Add a branch" : "Add a place"}
       </button>
       {problem && <p className="mt-3 text-sm text-danger">{problem}</p>}
       {staff && staff.some((m) => !m.owner) && (

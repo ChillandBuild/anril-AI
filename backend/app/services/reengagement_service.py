@@ -6,15 +6,14 @@ from app.services.ai_reply import send_whatsapp, get_last_send_error
 from app.services import campaign_reply_followup
 from app.services.automation_guards import ai_replies_allowed, lead_blocks_automated_outbound
 from app.services.lead_sources import is_meta_ad_lead
+from app.services.message_hours import get_message_hours, may_send_now
 from app.services.meta_cloud import send_template_message
 from app.services.outbound_router import SenderPicker
 from app.services.send_reasons import REASON_TEXT, plain_reason
 from app.services.template_params import template_status
 
-# Day-steps (a wait of 24 hours or more) go out only as approved templates, inside this window.
+# Day-steps (a wait of 24 hours or more) go out only as approved templates, inside the business's message hours.
 DAY_STEP_HOURS = 24
-DAY_SEND_START_HOUR = 10   # 10:00 IST
-DAY_SEND_END_HOUR = 20     # until 20:00 IST
 _IST = timedelta(hours=5, minutes=30)
 
 logger = logging.getLogger(__name__)
@@ -109,10 +108,17 @@ def _is_day_step(step: dict) -> bool:
         return False
 
 
-def _in_day_send_window(now: datetime) -> bool:
-    """10:00-20:00 India time, Monday to Saturday."""
-    ist = now + _IST
-    return ist.weekday() != 6 and DAY_SEND_START_HOUR <= ist.hour < DAY_SEND_END_HOUR
+def _hours_for(db, tenant_id: str, cache: dict | None) -> dict:
+    """This business's message hours, read once per tenant per run (the cache is local to the run)."""
+    if cache is None:
+        cache = {}
+    if tenant_id not in cache:
+        cache[tenant_id] = get_message_hours(db, tenant_id)
+    return cache[tenant_id]
+
+
+def _hours_allow(db, tenant_id: str, now: datetime, cache: dict | None) -> bool:
+    return may_send_now(_hours_for(db, tenant_id, cache), now)
 
 
 def _ist_day_start_utc(now: datetime) -> datetime:
@@ -256,6 +262,7 @@ async def _process_due_steps(db) -> int:
     sent_count = 0
     now = utcnow()
     group_cache: dict = {}
+    hours_cache: dict[str, dict] = {}   # message hours per tenant, read once this run
 
     for step in steps:
         step_id = step["id"]
@@ -263,8 +270,8 @@ async def _process_due_steps(db) -> int:
         target_segments = step["target_segments"] or []
         target_sources = step.get("target_sources") or []
 
-        # Day-steps only go out 10 AM-8 PM IST, Mon-Sat: don't even look for due leads outside it.
-        if _is_day_step(step) and not _in_day_send_window(now):
+        # Day-steps only go out in the business's message hours: don't even look for due leads outside them.
+        if _is_day_step(step) and not _hours_allow(db, tenant_id, now, hours_cache):
             continue
 
         # A step aimed at one Customers group also needs the lead to be in that group
@@ -285,7 +292,7 @@ async def _process_due_steps(db) -> int:
                 continue
             _CAMPAIGN_REPLY_SCANNED[step_id] = now
             try:
-                due_ids = campaign_reply_followup.due_lead_ids(db, tenant_id, step, now)
+                due_ids = campaign_reply_followup.due_lead_ids(db, tenant_id, step, now, _hours_for(db, tenant_id, hours_cache))
             except Exception as e:
                 logger.warning("reengagement: campaign-reply step %s not read: %s", step_id, e)
                 continue
@@ -308,7 +315,7 @@ async def _process_due_steps(db) -> int:
                     continue
                 if should_skip_for_stops(step, lead):
                     continue
-                success = await _send_reengagement(db, tenant_id, lead, step)
+                success = await _send_reengagement(db, tenant_id, lead, step, hours_cache)
                 if success:
                     sent_count += 1
 
@@ -414,7 +421,7 @@ async def _send_step_template(
     return True
 
 
-async def _send_reengagement(db, tenant_id: str, lead: dict, step: dict) -> bool:
+async def _send_reengagement(db, tenant_id: str, lead: dict, step: dict, hours_cache: dict | None = None) -> bool:
     """Send the re-engagement message to a single lead and write a log entry.
 
     ai_auto_reply_enabled is the single master switch for every automated AI-authored
@@ -428,9 +435,9 @@ async def _send_reengagement(db, tenant_id: str, lead: dict, step: dict) -> bool
     phone = lead["phone"]
     step_id = step["id"]
     day_step = _is_day_step(step)
-    # Day-steps (24h or more) go out only 10 AM-8 PM India time, Monday-Saturday. Outside that we
+    # Day-steps (24h or more) go out only in the business's message hours. Outside them we
     # do nothing and write no log row, so the step goes at the next allowed minute.
-    if day_step and not _in_day_send_window(utcnow()):
+    if day_step and not _hours_allow(db, tenant_id, utcnow(), hours_cache):
         return False
     if not ai_replies_allowed(tenant_id, "whatsapp", lead.get("source"), is_meta_ad_lead(db, lead)):
         logger.info(f"Re-engagement step {step_id} skipped for lead {lead_id} (ai_auto_reply disabled for tenant {tenant_id})")

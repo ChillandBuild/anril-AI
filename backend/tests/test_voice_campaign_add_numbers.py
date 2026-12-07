@@ -81,7 +81,7 @@ def test_add_to_done_starts_now(env):
 def test_add_to_done_later_schedules(env):
     camp = _seed(env, status="done", finished_at="2026-12-06T10:00:00+00:00")
     late = _add(env, camp["id"], ["6383269437"], scheduled_for=_at_ist(2, 23))
-    assert late.status_code == 400 and "between 9 am and 9 pm" in late.json()["detail"]
+    assert late.status_code == 400 and "9 am to 9 pm" in late.json()["detail"]
     assert len(_rows(env, camp["id"])) == 2   # nothing was added
     res = _add(env, camp["id"], ["6383269437"], scheduled_for=_at_ist(2, 10))
     assert res.status_code == 200 and res.json()["status"] == "scheduled"

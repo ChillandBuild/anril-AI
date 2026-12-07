@@ -7,18 +7,20 @@ If the step names one campaign (broadcast_id) only that campaign counts; otherwi
 
 Only people whose due time fell in the last 14 days are picked, so switching a step on never
 chases replies from months ago. The engine (reengagement_service) then applies the same
-send rules as every other step: approved template outside 24h, 10:00-20:00 IST Mon-Sat, one
+send rules as every other step: approved template outside 24h, the business's message hours, one
 day-step a day, nothing for opted out, blocked, undeliverable or already converted people.
 """
 import logging
 from datetime import datetime, timedelta
 
+from app.services.message_hours import get_message_hours, next_send_time
 from app.services.reports_common import MAX_PAGES, PAGE, paged
 
 logger = logging.getLogger(__name__)
 
 REPLY_WINDOW = timedelta(days=3)    # a reply counts as "to the campaign" within this long after it
-CATCH_UP = timedelta(days=14)       # how long past its due time a person can still be picked
+CATCH_UP = timedelta(days=14)       # how long past the moment they may next be messaged a person can still be picked
+MAX_DEFER = timedelta(days=8)       # longest wait for message hours to open (a valid setting has at least one day on)
 ORDER_STAGES = ["awaiting_payment", "won"]
 _CHUNK = 200
 
@@ -52,10 +54,13 @@ def _handled_lead_ids(db, step_id) -> set[str]:
     return {str(r["lead_id"]) for r in rows if r.get("lead_id")}
 
 
-def due_lead_ids(db, tenant_id: str, step: dict, now: datetime) -> list[str]:
+def due_lead_ids(db, tenant_id: str, step: dict, now: datetime, hours: dict | None = None) -> list[str]:
     """Lead ids due for this step right now (not yet filtered by segment, source, group or send rules)."""
     delay = timedelta(hours=int(step.get("delay_hours") or 0))
-    earliest_send = now - delay - REPLY_WINDOW - CATCH_UP
+    if hours is None:
+        hours = get_message_hours(db, tenant_id)
+    # Wider by MAX_DEFER: someone due while message hours were closed must still be found when they open.
+    earliest_send = now - delay - REPLY_WINDOW - CATCH_UP - MAX_DEFER
     latest_send = now - delay
 
     def sends_query():
@@ -94,8 +99,10 @@ def due_lead_ids(db, tenant_id: str, step: dict, now: datetime) -> list[str]:
                     if best is None or at < best[1]:
                         replied[lead_id] = (sent_at, at)
                     break
+    # "Too late" is judged from the moment the business's message hours let this person be messaged,
+    # not from the raw due time, so a closed weekend does not make anyone expire.
     due = {lid: pair for lid, pair in replied.items()
-           if now - CATCH_UP <= pair[1] + delay <= now}
+           if pair[1] + delay <= now and now - CATCH_UP <= next_send_time(hours, pair[1] + delay)}
     if not due:
         return []
 

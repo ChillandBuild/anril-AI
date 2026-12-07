@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { api, API_URL, getAuthHeaders, KnowledgeDocContent } from "@/lib/api";
 import { cn, formatDate } from "@/lib/utils";
+import { SetupShell } from "@/components/ai-setup/SetupShell";
 import { KpiCard } from "@/components/kpi-card";
 import { AiraLoader } from "@/components/AiraLoader";
 import { SectionLoadGate } from "../settings/SettingsSection";
@@ -899,6 +900,7 @@ export default function KnowledgePage() {
     // reach the top of the viewport, so every modal left a 24px undimmed strip across
     // the top of the screen with the app header showing through it. Verified in Chrome:
     // the overlay's rect was y=24 h=776 in an 800px viewport.
+    <SetupShell onUndone={() => { void loadDocuments(); void loadDescription(); }}>
     <div className="max-w-7xl mx-auto">
       <ThingsThatDisagree canView={canViewKnowledge} canManage={canManageKnowledge} isOwner={isOwner} className="mb-6" />
 
@@ -2089,5 +2091,6 @@ export default function KnowledgePage() {
         </div>
       )}
     </div>
+    </SetupShell>
   );
 }

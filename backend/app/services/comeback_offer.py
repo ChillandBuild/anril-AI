@@ -3,12 +3,13 @@
 OFF by default. Who gets it: has a won order, last one 60+ days ago, not on Said stop (or blocked, "don't call",
 undeliverable), not an unhappy customer (3 stars or fewer), and nobody gets more than 1 offer in 30 days
 (comeback_offer_sends is the record). The owner picks an approved template and sets the offer, code and end
-date. Goes out 10 AM to 8 PM IST only, at most MAX_PER_BUSINESS_PER_RUN a run.
+date. Goes out inside the business's message hours only, at most MAX_PER_BUSINESS_PER_DAY a day (IST).
 
-The planner schedules send_comeback_offers(db) (once a day, late morning IST)."""
+The planner runs send_comeback_offers(db) every hour on the hour: a business whose hours exclude late morning
+still gets its offers when its hours open. A lead can never be offered twice (the claim row is written before the send)."""
 import logging
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 import httpx
 
@@ -16,6 +17,7 @@ from app.services.automation_store import (
     read_setting, settings_rows, template_status_of, write_setting,
 )
 from app.services.evening_summary import _paged, _run
+from app.services.message_hours import get_message_hours, may_send_now
 
 logger = logging.getLogger(__name__)
 
@@ -23,8 +25,7 @@ SETTING_KEY = "comeback_offer"
 QUIET_AFTER_PURCHASE = timedelta(days=60)
 ONE_OFFER_PER = timedelta(days=30)
 RETRY_AFTER_FAILED = timedelta(days=7)      # a failed attempt blocks the lead this long, so bad numbers cannot starve the cap
-SEND_HOURS_IST = (10, 20)
-MAX_PER_BUSINESS_PER_RUN = 100
+MAX_PER_BUSINESS_PER_DAY = 100            # counted over today's (IST) comeback_offer_sends rows, all runs together
 UNHAPPY_MAX_STARS = 3
 COST_NOTE = "about ₹0.86 a message"
 OFFER_MAX = 200
@@ -254,6 +255,12 @@ async def _send_all(db, tenant_id: str, template: dict, setting: dict, leads: li
     return sent
 
 
+# tenant_id -> the IST day a run found nobody due. The job is hourly, but a purchase only becomes due as
+# it passes QUIET_AFTER_PURCHASE (days), so once nobody is due the rest of that day skips the won-deals
+# scan (12 full scans a day per business otherwise). Per process: a restart just scans once more.
+_NO_CANDIDATES_DAY: dict[str, date] = {}
+
+
 def send_for_tenant(db, tenant_id: str, setting: dict, now: datetime) -> int:
     name = setting.get("template_name")
     if not name:
@@ -273,8 +280,19 @@ def send_for_tenant(db, tenant_id: str, setting: dict, now: datetime) -> int:
     template = next((t for t in _approved_templates(db, tenant_id) if t.get("name") == name), None)
     if not template:
         return 0
-    leads = find_candidates(db, tenant_id, now)[:MAX_PER_BUSINESS_PER_RUN]
+    today = _today_ist(now)
+    if _NO_CANDIDATES_DAY.get(tenant_id) == today:
+        return 0                              # nobody was due earlier today: skip the count and the scan
+    day_start = datetime.combine(today, time(0, 0), tzinfo=IST).astimezone(timezone.utc)
+    done_today = len(_paged(lambda: (
+        db.table("comeback_offer_sends").select("id").eq("tenant_id", tenant_id).gte("created_at", day_start.isoformat())
+    )))
+    room = MAX_PER_BUSINESS_PER_DAY - done_today
+    if room <= 0:
+        return 0
+    leads = find_candidates(db, tenant_id, now)[:room]
     if not leads:
+        _NO_CANDIDATES_DAY[tenant_id] = today
         return 0
     return _run(_send_all(db, tenant_id, template, setting, leads, now))
 
@@ -282,14 +300,14 @@ def send_for_tenant(db, tenant_id: str, setting: dict, now: datetime) -> int:
 def send_comeback_offers(db, now: datetime | None = None) -> int:
     """Send the Come-back offer for every business that has it on. Returns how many messages were sent."""
     now = now or datetime.now(timezone.utc)
-    start, end = SEND_HOURS_IST
-    if not start <= now.astimezone(IST).hour < end:
-        return 0
     total = 0
     for row in settings_rows(db, SETTING_KEY):
         if not row["value"].get("on"):
             continue
         try:
+            # Outside this business's message hours nothing goes; the next run picks the offers up again.
+            if not may_send_now(get_message_hours(db, row["tenant_id"]), now):   # once per tenant per run
+                continue
             total += send_for_tenant(db, row["tenant_id"], row["value"], now)
         except Exception as e:
             logger.error(f"comeback offer failed for {row['tenant_id']}: {e}")
