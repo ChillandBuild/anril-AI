@@ -40,6 +40,23 @@ def no_partner_line(language: str | None) -> str:
     return NO_PARTNER_LINES.get(language or "en", NO_PARTNER_LINES["en"])
 
 
+# Kept in sync with backend/scripts/evals/jothidar_sheet.json -> promise_words.
+PROMISE_WORDS = (
+    "கண்டிப்பா",
+    "கண்டிப்பாக",
+    "நிச்சயம்",
+    "நிச்சயமாக",
+    "உறுதியா",
+    "உறுதியாக",
+    "kandippa",
+    "nichayam",
+    "uruthiya",
+    "100%",
+    "guarantee",
+    "sure-a nadakkum",
+    "kandippaa",
+)
+
 # Kept in sync with prompt.VERDICT_LABELS so bad labels ("வாய்ப்பு குறைவு") are caught in code before send.
 VERDICT_LABELS = (
     "இப்போ தெளிவான அறிகுறி இல்ல",

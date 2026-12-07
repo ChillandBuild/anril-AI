@@ -29,8 +29,8 @@ from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 
 from app.companion import (app_data_log, chart_check, chat_facts, chip_pair, chip_repeats, crisis, memory_card,
-                           memory_refresh, memory_search, name_once, playground, rule_router, store, trace, verdicts,
-                           tools as app_tools)
+                           memory_refresh, memory_search, name_once, playground, promise_check, rule_router, store,
+                           trace, verdicts, tools as app_tools)
 from app.companion.birth_guard import strip_app_data, strip_birth_text
 from app.companion.memory import forget_providers, provider_for
 from app.companion.models import AppTool, CompanionReply, ToolResult
@@ -872,29 +872,35 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
                        reply_format: ReplyFormat | None, user_message: str | None = None) -> tuple[str | None, bool]:
     """Chart guard, part 2: (raw reply to use, handed off?). Checks every reply for chart_guard characters
     against the chart (when present) and the [window: ...] shape (when a window/verdict question is asked),
-    except the fallback and handoff lines.
+    plus banned promise words across all characters, except the fallback and handoff lines.
     Example: draft "Guru is in your 7th house" (chart: Guru in Simmam, house 8; today house 1 from rasi)
     -> one redo with that fact listed -> "Guru is in Simmam, your 8th house..." -> sent. A redo whose
-    window shape is still invalid drops the [window: ...] tag; a redo whose chart fact is still wrong
-    (or fails) cuts bad sentences or returns (draft, True) for the handoff line."""
-    if not companion.get("chart_guard") or not _has_text(raw):
+    window shape is still invalid drops [window: ...]; a redo whose chart fact or promise word is still
+    wrong (or fails) cuts bad sentences or returns (draft, True) for the handoff line."""
+    if not _has_text(raw):
         return raw, False
-    chart = chart_check.parse_app_data(app_data) if app_data else None
-    if chart is not None and chart.empty():
-        chart = None
-    kind = window_kind(companion, user_message, is_small_talk(kb)) if user_message else None
-    if chart is None and not kind:
+    if not _visible(raw).strip():   # empty after stripping tags -> fallback "sorry" line
         return raw, False
     basis = _read_reply(raw, mood, kb, companion, reply_format)[2]
-    if basis is None or _handed_off(basis, companion):   # fallback "sorry" line, or already the handoff line
+    if _handed_off(basis, companion):   # already the handoff line
         return raw, False
+    guard = bool(companion.get("chart_guard"))
+    chart = chart_check.parse_app_data(app_data) if guard and app_data else None
+    if chart is not None and chart.empty():
+        chart = None
+    kind = window_kind(companion, user_message, is_small_talk(kb)) if guard and user_message else None
+    promise_words = astrology.PROMISE_WORDS if guard else promise_check.DEFAULT_PROMISE_WORDS
     earlier = next((m.get("content") for m in reversed(prompt) if m.get("role") == "assistant"), None)
 
     def _problems(draft: str | None) -> list[str]:
-        found = chart_check.find_wrong(chart, _visible(draft), earlier=earlier) if chart is not None else []
+        vis = _visible(draft)
+        found = chart_check.find_wrong(chart, vis, earlier=earlier) if chart is not None else []
         if kind and (win := window_of(draft)):
             if prob := astrology.window_problem(win, kind):
                 found = [*found, f"[window: {win}]: {prob}"]
+        for sent in promise_check.promise_sentences(vis, promise_words):
+            word = promise_check.first_promise_word(sent, promise_words)
+            found = [*found, f"no promise words: say it as a chance ({word})"]
         return found
 
     wrong = _problems(raw)
@@ -915,8 +921,11 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
     if still:
         still_win = bool(kind and (win := window_of(candidate)) and astrology.window_problem(win, kind))
         base = drop_window(candidate) if still_win else candidate
-        if chart is not None and chart_check.find_wrong(chart, _visible(base), earlier=earlier):
-            trimmed = _drop_wrong(chart, base, earlier=earlier)
+        still_chart = chart is not None and bool(chart_check.find_wrong(chart, _visible(base), earlier=earlier))
+        still_promise = bool(promise_check.promise_sentences(_visible(base), promise_words))
+        if still_chart or still_promise:
+            extra_check = (lambda vis_piece: bool(promise_check.promise_sentences(vis_piece, promise_words))) if still_promise else None
+            trimmed = _drop_wrong(chart, base, earlier=earlier, extra_check=extra_check)
         else:
             words = re.sub(r"(?m)^[ \t]*-{3,}[ \t]*$", "", _visible(base))
             trimmed = base if words.strip() and _has_text(base, with_format=True) else None
@@ -939,17 +948,20 @@ _PIECE = re.compile(r"\[\s*\w+\s*:[^\]]*\]|[^.!?।\n\[]+[.!?।]*|\n|.", re.S)
 _WINDOW_TAG = re.compile(r"^\[\s*(?:window|remedy)\s*:", re.I)
 
 
-def _drop_wrong(chart, raw: str | None, earlier: str | None = None) -> str | None:
-    """The reply without the sentences the chart check flags, or None when no answer is left (-> the handoff line).
+def _drop_wrong(chart, raw: str | None, earlier: str | None = None, extra_check=None) -> str | None:
+    """The reply without the sentences the chart check or extra_check flags, or None when no answer is left
+    (-> the handoff line).
     Example (Guru in Simmam): "Guru is in Simmam, your 8th house. Guru is in your 7th house too. Patience."
     -> "Guru is in Simmam, your 8th house. Patience." Each sentence is checked together with the ones kept
     before it, so "your" and the navamsa carry from sentence to sentence as in find_claims.
-    earlier: the previous assistant reply, carried so back-references to a dated period stay valid."""
+    earlier: the previous assistant reply, carried so back-references to a dated period stay valid.
+    extra_check: optional predicate on a visible piece (used for banned promise words)."""
     kept = ""
     for piece in _PIECE.findall(split_working(raw)[0] or ""):
         if piece.startswith("[") and not _WINDOW_TAG.match(piece) or not piece.strip():
             kept += piece
-        elif not chart_check.find_wrong(chart, _visible(kept + piece), earlier=earlier):
+        elif ((chart is None or not chart_check.find_wrong(chart, _visible(kept + piece), earlier=earlier))
+              and (extra_check is None or not extra_check(_visible(piece)))):
             kept += piece
     kept = re.sub(r"[ \t]{2,}", " ", kept)
     # a bubble break with nothing around it is no answer (review 30 Nov: the person saw a bubble reading "---")

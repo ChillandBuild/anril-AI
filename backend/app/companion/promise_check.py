@@ -1,0 +1,45 @@
+"""Platform check for over-promising language (words like "guarantee" or "100%") before a reply goes out.
+
+Each business kind supplies its own promise-word list; general characters fall back to DEFAULT_PROMISE_WORDS."""
+from functools import lru_cache
+import re
+
+DEFAULT_PROMISE_WORDS = ("guarantee", "100%")
+
+_SENTENCE = re.compile(r"[^.!?\n।]+[.!?।]*")
+
+
+@lru_cache(maxsize=64)
+def _ascii_pattern(word: str) -> re.Pattern[str]:
+    left = r"(?<!\w)" if word[0].isalnum() else ""
+    right = r"(?!\w)" if word[-1].isalnum() else ""
+    return re.compile(f"{left}{re.escape(word)}{right}", re.IGNORECASE)
+
+
+def first_promise_word(text: str | None, words: list[str] | tuple[str, ...]) -> str | None:
+    """Return the first promise word found in text, or None (why: redo hints tell the model which word triggered).
+    ASCII words match as whole tokens case-insensitively; non-ASCII words match as plain substrings.
+    Example: first_promise_word('I Guarantee it.', ('guarantee', '100%')) -> 'guarantee'."""
+    if not text or not words:
+        return None
+    for word in words:
+        if not word:
+            continue
+        if word.isascii():
+            if _ascii_pattern(word).search(text):
+                return word
+        elif word in text:
+            return word
+    return None
+
+
+def promise_sentences(text: str | None, words: list[str] | tuple[str, ...]) -> list[str]:
+    """Return sentences from text that contain any banned promise word, preserving order.
+    Example: promise_sentences('Ships tomorrow. 100% safe.', DEFAULT_PROMISE_WORDS) -> ['100% safe.']."""
+    if not text or not words:
+        return []
+    return [
+        sent
+        for chunk in _SENTENCE.findall(text)
+        if (sent := chunk.strip()) and first_promise_word(sent, words) is not None
+    ]
