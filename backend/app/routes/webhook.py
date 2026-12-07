@@ -4,13 +4,12 @@ import logging
 from datetime import datetime, timezone
 from fastapi import APIRouter, BackgroundTasks, Request, Response
 from app.db.supabase import get_supabase
-from app.config import settings
 from app.services import otp as otp_service
 from app.services.growth import record_stage_event
 from app.services.google_ads_attribution import parse_google_ref
 from app.services.failover import update_number_quality, handle_quality_red, handle_quality_yellow, set_portfolio_limit
 from app.services.meta_cloud import tier_from_capability_update
-from app.services.meta_webhook_verify import verify_meta_signature
+from app.services.meta_webhook_verify import matches_any_tenant_verify_token, verify_meta_signature
 from app.services.entitlements import meter
 from app.services.segmentation import new_lead_score_and_segment
 
@@ -263,36 +262,12 @@ async def verify_webhook(request: Request):
     token = request.query_params.get("hub.verify_token")
     challenge = request.query_params.get("hub.challenge")
 
-    from app.config_dynamic import get_setting
-    from app.db.supabase import get_supabase as _get_db
+    # One address serves every tenant, so any tenant's verify token (or the env one) is accepted.
+    if mode == "subscribe" and matches_any_tenant_verify_token(token):
+        logger.info("WhatsApp webhook verified")
+        return Response(content=challenge, media_type="text/plain")
 
-    # Check the incoming token against every tenant's configured verify token,
-    # then fall back to the global env var. This supports multiple tenants all
-    # sharing the single /webhook/whatsapp endpoint.
-    if mode == "subscribe" and token:
-        # Try each tenant's stored verify token
-        try:
-            _db = _get_db()
-            rows = (
-                _db.table("app_settings")
-                .select("value")
-                .eq("key", "meta_webhook_verify_token")
-                .execute()
-            )
-            for row in (rows.data or []):
-                if row.get("value") and row["value"] == token:
-                    logger.info("WhatsApp webhook verified (tenant token match)")
-                    return Response(content=challenge, media_type="text/plain")
-        except Exception as _e:
-            logger.warning(f"WhatsApp verify: tenant token lookup failed: {_e}")
-
-        # Fall back to global env var
-        global_token = settings.meta_verify_token or get_setting("meta_webhook_verify_token")
-        if global_token and token == global_token:
-            logger.info("WhatsApp webhook verified (global token)")
-            return Response(content=challenge, media_type="text/plain")
-
-    logger.warning(f"Webhook verification failed — token mismatch. received={token}")
+    logger.warning("Webhook verification failed — token mismatch")
     return Response(content="Forbidden", status_code=403)
 
 
