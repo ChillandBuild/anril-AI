@@ -771,3 +771,10 @@ Fixed: a failed pay link left a half-made bill that replayed as "Bill saved"; St
 - **Decide: tie Teach & offers offers to items.** Offers are shop-wide free text. The AI only sees an item's NO DISCOUNT / cap when that item is retrieved for the message, so "any offers?" can still repeat "10% off all cotton kurtis". With the default 0% cap a discount offer can never reach a pay link at all. Owner's call: item-scoped offers the link honours, or keep caps as the only rule.
 - Not checked in the browser yet: New bill › Link failing, then Cash on the same bill, on the UI test tenant (the pane was on a real client that day).
 - Small: a failed link uses up a `D-` number; a link Razorpay made before our timeout stays live 24 h for a deleted order; the 401 text says "keys" to Connect-with-Razorpay shops; no direct test that `create_payment_link` raises `RazorpayKeysRejected` on 401 or `_get_key_id` raises `RazorpayNotSetUp`; if `_drop_unsent_bill`'s own delete fails, that bill's key answers "still being saved" until the page reloads; a cash bill whose `take_payment` fails keeps its quote but no discount log row.
+
+## Brain redesign follow-ups (open, 2026-12-07)
+
+- Look at the live `/dashboard/brain`: controls on the tabs row, and on Test Anril the message field is on screen and the page scrolls with the mouse over the chat. If scrolling is still stuck, check `overscroll-contain` on the transcript in `TestChatShell.tsx`.
+- The local Mac frontend (`frontend-local-mac` in `.claude/launch.json`) answers 500: the Supabase URL and key do not reach the middleware, so no local UI check is possible.
+- Local backend tests need `backend/.venv/bin/python`; plain `python` on this Mac has no pytest.
+

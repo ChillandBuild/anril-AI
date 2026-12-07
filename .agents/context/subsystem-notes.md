@@ -1534,3 +1534,11 @@ Spec `docs/superpowers/specs/2026-12-02-whatsapp-shop-step1-design.md`, plan `do
 - **Chat hook (`routes/webhook.py::_handle_shop_message`)** runs after bookings/feedback, text/button/interactive only (a voice note is saved by the background task; swallowing it lost it). Welcome only for a brand-new lead, not an ad click (`is_first_message and not existing.data and not ad_attributed`). Typed words + welcome respect Auto-Reply off / `ai_enabled` False / suppliers (`shop_chat._automatic_allowed`); button taps always answer. Bare "shop"/"show me" are NOT triggers — they hijacked "shop timings?".
 - **Saved address street never reaches the browser**; the server fills it from `saved_id`.
 - `shop_cod` is in `test_auto_reply_off` EXEMPT (customer's own order, like booking messages).
+
+## Anril Brain page and alerts panel (2026-12-07)
+
+- **The operator console is a second user** of `NextBrainAction`, `BrainWorkspace`, `HandoverFeed`, `HeadlineStrip`, `InputsList` and `TestAira` (`app/operator/(console)/client/[id]/views/brain.tsx`). Change them only through optional props whose default keeps the console as it was. `BrainStatusLine` and `BrainTabs` are used by the Brain page alone.
+- **Test chat height** (`TestAira fitToScreen` → `components/chat/fitChatHeight.ts`): measured at runtime from what sits above and below the transcript. Do not go back to a fixed `calc(100dvh - N)`: the header rows change and the message field falls off screen.
+- **Money alerts fail open.** `MONEY_ALERT_TYPES` (`routes/notifications.py`) is a deny-list for people without `deals.view`. It must match the `money` category in `frontend/components/bell/alertKinds.ts`; `tests/test_bell.py` parses that file and fails if they differ.
+- **Mac file names ignore case:** `brainTabs.ts` and `BrainTabs.tsx` collide, hence `brainTabNav.ts`.
+

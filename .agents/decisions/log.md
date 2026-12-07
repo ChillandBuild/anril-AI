@@ -429,6 +429,11 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **371** | `order_code` (2026-12-05): `deals.order_code` set by trigger `set_deal_order_code` from the client's `order_number_prefix` setting, so an order keeps the number it was made with; index on (tenant_id, order_code) |
 | **372** | `three_drawers` (2026-12-06): `ai_teach_items.when_embedding vector(512)` + RPCs `set_situation_embedding`, `match_situations` (service_role only); `knowledge_documents` columns `looks_like_instructions`, `instruction_lines`, `text_truncated`, `notice`; `knowledge_versions` gains `teach_item_id` and kind `situation` (kind/reason/kind_document checks widened, partial index `idx_knowledge_versions_situation`). Additive. Apply BEFORE the code deploy (else `GET /knowledge/documents` 500s). Not yet applied live as of 2026-12-07: waits for Prem's yes with the push. |
 | **373** | `companion_crisis_and_code_note` (2026-12-06, Jothidar phase 1): `companion_end_users.crisis_until` (24-hour prediction lock after distress words) and `companion_messages.code_note` (what the code decided, shown in history) |
+| **374** | `companion_chat_facts` (2026-12-07, Jothidar phase 2): `companion_end_users.chat_facts jsonb`, the life facts a person stated, used by the contradiction check |
+| **375** | `companion_topic_router` (2026-12-07, Jothidar phase 3): `companions.topic_rules`, `rule_tags`, `kb_judge_off`; default off, switched per character |
+| **376** | `companion_reply_grades` (2026-12-07, Jothidar phase 5): table for the nightly offline grades of a sample of companion replies; RLS on, blocks nothing |
+| **377** | `companion_kb_from_web` (2026-12-07): `companion_kb_documents` gains source `web` and `source_url` with a unique index so a page is added once per collection |
+| **378** | `companion_period_rules` (2026-12-07): `companions.period_rules jsonb`, the business's timing rules so code picks the தசை-புத்தி; empty = off |
 
 ---
 
@@ -2710,3 +2715,13 @@ Moved by the second-brain audit so the active backlog lists only open work. Text
 - **Release**: apply 372, then deploy, then `backend/scripts/release_three_drawers.py --dry-run` and the real run on Prem's yes (`--skip-consistency` available).
 - **Open follow-ups**: `routes/catalog.py` non-ASCII storage key; other `business_description` writers bypass the 1,000-word cap; managers have no Profile read view.
 - **Notes**: subsystem-notes "Three drawers (2026-12)" and "Traps". Specs 2026-09-18 and 2026-12-04 marked superseded.
+
+---
+
+## 2026-12-07 — Anril Brain page and alerts panel redesign
+
+- **Decided with Prem** (clickable mockup first): one skeleton until the page is ready, top tabs instead of a left nav, Test Anril as its own tab with a full chat, one slim next-step row instead of the big banner, alerts grouped by day with unread dots and an urgent tint.
+- **Same day, after seeing it live:** the next-step row is hidden when it would only repeat the "Needs you" tab badge (other steps still show); the AI switch, Refresh and ⋯ menu sit on the tabs row from `xl` up; the test chat measures the space left on screen instead of a fixed `calc()` height.
+- **Backend:** `brain_overview` also returns `missing_items` (`{key,label,tab}`) so each readiness gap opens its own editor; `missing` is unchanged and the new field is optional on the frontend.
+- **Bell:** `shop_order` added to `MONEY_ALERT_TYPES`, so only the owner or someone with `deals.view` gets it.
+- **Not checked in a browser:** the tabs-row layout (Prem skipped the check) and the test-chat scroll fix. See the backlog.
