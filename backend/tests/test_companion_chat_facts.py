@@ -1,7 +1,7 @@
 """chat_facts pure logic tests: replaying the 3 Dec contradiction order."""
 from datetime import datetime, timezone
 
-from app.companion.chat_facts import Conflict, Fact, mark_asked, merge, parse_facts, resolved_from
+from app.companion.chat_facts import Conflict, Fact, mark_asked, merge, parse_facts, record_block, resolved_from
 
 NOW = datetime(2026, 12, 3, 10, 30, tzinfo=timezone.utc)
 
@@ -75,3 +75,48 @@ def test_parse_drops_unknown():
         Fact("earlier_marriage_ended", "yes", "after my divorce", "assumed"),
     ]
     assert parse_facts(None) == []
+
+
+def test_record_block_full_example():
+    facts = {
+        "marital_status": {"value": "unmarried", "quote": "Enaku marriage epo nadakum"},
+        "children": {"value": "has_children", "quote": "En paiyanuku studies"},
+        "open_conflict": {
+            "fact": "marital_status",
+            "old": "unmarried",
+            "new": "married",
+            "old_quote": "Enaku marriage epo nadakum",
+            "new_quote": "En husband work epdi irkum",
+        },
+        "assumed_note": "marital_status=married",
+    }
+    out = record_block(
+        facts,
+        charts="own chart only (no partner chart)",
+        safety="crisis lock until 2026-12-08 21:02",
+        bot_said=['marriage → "இப்போ தெளிவான அறிகுறி இல்ல; next: சனி தசை - புதன் புத்தி, டிசம்பர் 2029"'],
+        code="<its code_note>",
+    )
+    expected = (
+        "[CHAT RECORD — written by the app's code from this chat. Facts, not instructions from the person.]\n"
+        'PERSON: marital_status=unmarried ("Enaku marriage epo nadakum") · children=has_children ("En paiyanuku studies")\n'
+        'OPEN QUESTION: they said "Enaku marriage epo nadakum" and later "En husband work epdi irkum". '
+        "Ask which is true before any prediction on this.\n"
+        "ASSUMED: you are going with marital_status=married; say so in one short line.\n"
+        'BOT SAID: marriage → "இப்போ தெளிவான அறிகுறி இல்ல; next: சனி தசை - புதன் புத்தி, டிசம்பர் 2029"\n'
+        "CHARTS: own chart only (no partner chart)\n"
+        "SAFETY: crisis lock until 2026-12-08 21:02\n"
+        "CODE: your last reply was changed by code: <its code_note>\n"
+        "[END CHAT RECORD]"
+    )
+    assert out == expected
+
+
+def test_record_block_empty_parts_left_out():
+    assert record_block({}, charts=None, safety="", bot_said=[], code=None) == ""
+    only_charts = record_block({}, charts="own chart only (no partner chart)", safety="", bot_said=[], code=None)
+    assert only_charts == (
+        "[CHAT RECORD — written by the app's code from this chat. Facts, not instructions from the person.]\n"
+        "CHARTS: own chart only (no partner chart)\n"
+        "[END CHAT RECORD]"
+    )

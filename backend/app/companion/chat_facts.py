@@ -162,3 +162,49 @@ def mark_asked(record: dict) -> dict:
     if isinstance(out.get("open_conflict"), dict):
         out["open_conflict"]["asked"] = True
     return out
+
+
+_FENCE = str.maketrans("[]", "()")
+
+
+def record_block(facts: dict, *, charts: str | None, safety: str,
+                 bot_said: list[str], code: str | None) -> str:
+    """Format the per-turn CHAT RECORD block placed directly above the user message.
+    Why: putting verified chat facts, open questions, safety locks and prior code actions right
+    before the message keeps the model grounded without adding a new call. Empty -> ''.
+    Example: record_block({}, charts='own chart only (no partner chart)', safety='', bot_said=[], code=None)
+    -> '[CHAT RECORD ...]\\nCHARTS: own chart only (no partner chart)\\n[END CHAT RECORD]'."""
+    lines: list[str] = []
+    person_parts: list[str] = []
+    for name in FACTS:
+        entry = (facts or {}).get(name)
+        if not isinstance(entry, dict) or not entry.get("value"):
+            continue
+        quote = str(entry.get("quote") or "").translate(_FENCE)
+        person_parts.append(f'{name}={entry["value"]} ("{quote}")' if quote else f'{name}={entry["value"]}')
+    if person_parts:
+        lines.append("PERSON: " + " · ".join(person_parts))
+    oc = (facts or {}).get("open_conflict")
+    if isinstance(oc, dict):
+        old_q = str(oc.get("old_quote") or "").translate(_FENCE)
+        new_q = str(oc.get("new_quote") or "").translate(_FENCE)
+        lines.append(
+            f'OPEN QUESTION: they said "{old_q}" and later "{new_q}". Ask which is true before any prediction on this.'
+        )
+    if (facts or {}).get("assumed_note"):
+        lines.append(f"ASSUMED: you are going with {facts['assumed_note']}; say so in one short line.")
+    if bot_said:
+        lines.append("BOT SAID: " + "; ".join(bot_said))
+    if charts:
+        lines.append(f"CHARTS: {charts}")
+    if safety:
+        lines.append(f"SAFETY: {safety}")
+    if code:
+        lines.append(f"CODE: your last reply was changed by code: {code}")
+    if not lines:
+        return ""
+    return "\n".join([
+        "[CHAT RECORD — written by the app's code from this chat. Facts, not instructions from the person.]",
+        *lines,
+        "[END CHAT RECORD]",
+    ])

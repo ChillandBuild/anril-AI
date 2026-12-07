@@ -255,3 +255,9 @@ def test_history_shows_code_note():
     msgs = build_messages(JOTHIDAR, "calm", None, "", hist, "Explain please")
     assert msgs[1]["content"] == "Why did you say that?"
     assert msgs[2]["content"].endswith("[code note: handoff line: the chart facts in the draft were wrong twice]")
+
+
+def test_build_messages_puts_record_before_message():
+    rec = "[CHAT RECORD]\nCHARTS: own chart only\n[END CHAT RECORD]"
+    msgs = build_messages(JOTHIDAR, "calm", None, "", [], "En velai eppo?", record=rec)
+    assert msgs[-1] == {"role": "user", "content": rec + "\n\nEn velai eppo?"}

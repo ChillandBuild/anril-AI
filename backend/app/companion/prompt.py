@@ -361,7 +361,7 @@ def build_messages(settings: Mapping, mood: str, kb: KbResult | None, memory_con
                    history: list[dict], user_message: str, today: date | None = None,
                    app_data: str | None = None, who: str | None = None,
                    reply_format: "ReplyFormat | None" = None, earlier: str | None = None,
-                   earlier_remedy: str | None = None) -> list[dict]:
+                   earlier_remedy: str | None = None, record: str | None = None) -> list[dict]:
     """settings is a companions row (or any mapping with the character-card keys). today: the person's
     own date (their app's zone); None = the character's zone, else India. app_data: what the client's
     app sent about this person with this message (models.app_data_text); None = no APP DATA section.
@@ -369,7 +369,8 @@ def build_messages(settings: Mapping, mood: str, kb: KbResult | None, memory_con
     chat-bubble format; its [REPLY FORMAT] section goes right after OUTPUT. None = no section.
     earlier, earlier_remedy: the window and remedy lines this person already got on this topic in this period
     (verdicts.py); its
-    [EARLIER ANSWER] section follows the window rule. None, or a question with no window = no section."""
+    [EARLIER ANSWER] section follows the window rule. None, or a question with no window = no section.
+    record: CHAT RECORD block prepended to the final user turn (never to history/memory/KB)."""
     guard = bool(settings.get("chart_guard"))
     if guard:   # birth date, time and place never reach the model (birth_guard.py)
         app_data = strip_app_data(app_data)
@@ -415,7 +416,7 @@ def build_messages(settings: Mapping, mood: str, kb: KbResult | None, memory_con
     messages = [{"role": "system", "content": "\n\n".join(sections)}]
     messages += [{"role": m["role"], "content": _history_content(m)} for m in history
                  if m.get("role") in ("user", "assistant") and m.get("content")]
-    messages.append({"role": "user", "content": user_message})
+    messages.append({"role": "user", "content": f"{record}\n\n{user_message}" if record else user_message})
     return messages
 
 

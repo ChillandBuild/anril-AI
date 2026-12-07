@@ -422,6 +422,21 @@ async def _reply_without_memory(companion: dict, tenant_id: str, message: str,
                           sources=sources, **shape)
 
 
+def _safety_note(person: dict | None, now: datetime) -> str:
+    """Format an active crisis lock timestamp for the CHAT RECORD block, else ''.
+    Example: {'crisis_until': '2026-12-08T21:02:00+00:00'} -> 'crisis lock until 2026-12-08 21:02'."""
+    if not crisis.is_locked(person, now):
+        return ""
+    raw = (person or {}).get("crisis_until") or ""
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return f"crisis lock until {dt.astimezone(timezone.utc):%Y-%m-%d %H:%M}"
+    except ValueError:
+        return ""
+
+
 async def _reply(companion: dict, provider: str, tenant_id: str, external_user_id: str, message: str,
                  display_name: str | None, tools: list[AppTool], model: str | None = None,
                  timezone_name: str | None = None, app_data: str | None = None,
@@ -469,13 +484,13 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
     # turn leaves no "sorry" line in the history for the next prompt or the memory step to read.
 
     now = datetime.now(timezone.utc)
+    facts_record = dict(person.get("chat_facts") or {}) if person else {}
+    facts_dirty = False
     if companion.get("chart_guard") and rw is not None and person is not None:
         found = chat_facts.parse_facts(rw.life_facts)
-        existing_facts = dict(person.get("chat_facts") or {})
-        if found or isinstance(existing_facts.get("open_conflict"), dict):
-            merged_facts, _ = chat_facts.merge(existing_facts, found, now)
-            if playground.current() is None:
-                await store.set_chat_facts(tenant_id, person["id"], merged_facts)
+        if found or isinstance(facts_record.get("open_conflict"), dict):
+            facts_record, _ = chat_facts.merge(facts_record, found, now)
+            facts_dirty = True
 
     mood = _mood(conversation, companion)
     distress = crisis.is_distress(message)
@@ -483,6 +498,8 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
         if playground.current() is None:
             await store.set_crisis_until(tenant_id, person["id"], crisis.lock_until(now))
     elif crisis.is_locked(person, now) and not is_small_talk(kb):
+        if facts_dirty and playground.current() is None:
+            await store.set_chat_facts(tenant_id, person["id"], facts_record)
         _VERDICT.set(None)
         return await _finish(
             companion, tenant_id, conversation, message,
@@ -490,6 +507,23 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
             [], started, 0, kb, reply_format,
             code_note="crisis hold: distress words earlier in this chat; no prediction until the lock ends",
         )
+
+    charts = ("own chart only (no partner chart)"
+              if companion.get("chart_guard") and app_data and not chart_check.parse_app_data(app_data).empty()
+              else None)
+    safety = _safety_note(person, now)
+    verdict_rows = (await store.person_verdicts(tenant_id, companion_id, person["id"],
+                                                after=person.get("chat_read_after"))
+                    if companion.get("chart_guard") and person is not None else [])
+    bot_said = [f'{v["topic"]} → "{v["line"]}"' for v in verdict_rows]
+    last_assistant = next((m for m in reversed(history) if m.get("role") == "assistant"), None)
+    code = last_assistant.get("code_note") if last_assistant else None
+    record = chat_facts.record_block(facts_record, charts=charts, safety=safety, bot_said=bot_said, code=code) or None
+    if facts_record.pop("assumed_note", None):
+        facts_dirty = True
+    if facts_dirty and playground.current() is None and person is not None:
+        await store.set_chat_facts(tenant_id, person["id"], facts_record)
+
     if agentic:
         return await _agentic(companion, provider, tenant_id, conversation, person, message, history,
                               memory_context, mood, tools, started, model, ov, app_data, who, reply_format,
@@ -499,7 +533,8 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
     _VERDICT.set(slot)
     prompt = build_messages(companion, mood, kb, memory_context, history, message, _person_today(companion, person),
                             app_data=app_data, who=who, reply_format=reply_format,
-                            earlier=slot.earlier if slot else None, earlier_remedy=slot.remedy if slot else None)
+                            earlier=slot.earlier if slot else None, earlier_remedy=slot.remedy if slot else None,
+                            record=record)
     _steady(companion, message, kb)
     prep_ms = int((time.monotonic() - started) * 1000)
     logger.info("companion %s: prompt ready (prep %dms)", companion_id, prep_ms)

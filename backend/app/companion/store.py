@@ -813,6 +813,24 @@ async def earlier_verdict(tenant_id: str, companion_id: str, end_user_id: str, t
     return rows[0] if rows and rows[0].get("line") else None
 
 
+async def person_verdicts(tenant_id: str, companion_id: str, end_user_id: str,
+                          after: str | None = None) -> list[dict]:
+    """Newest 5 saved verdicts ({topic, line}) for this person with this character, respecting chat_read_after.
+    Fails soft ([]) if the companion_verdicts table does not exist yet or errors.
+    Example: [{'topic': 'marriage', 'line': '...'}]."""
+    def _q():
+        q = (get_supabase().table("companion_verdicts").select("topic, line")
+             .eq("tenant_id", tenant_id).eq("companion_id", companion_id).eq("end_user_id", end_user_id))
+        if after:
+            q = q.gt("created_at", after)
+        return q.order("created_at", desc=True).limit(5).execute().data
+    try:
+        rows = await asyncio.to_thread(_q) or []
+    except Exception:
+        return []
+    return [{"topic": r.get("topic"), "line": r.get("line")} for r in rows if r.get("topic") and r.get("line")]
+
+
 async def save_verdict(row: dict) -> None:
     """Keeps the FIRST line per person, topic, kind and period: a second save of the same key changes nothing."""
     def _q():
