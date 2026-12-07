@@ -96,6 +96,7 @@
   "accident"
  ],
  "configs": {
+  "live_topics": {"topic_rules": true},
   "live": {},
   "sheet_40": {
    "model": "google/gemini-3.1-flash-lite",
