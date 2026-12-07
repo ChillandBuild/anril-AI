@@ -366,6 +366,8 @@ export function StepConfirm(p: {
   costInr: number;
   /** Copying an old campaign: its press-1 and keys choices get a "Copied" tag (still editable). */
   copied?: boolean;
+  /** "Hear it first": the test call box, above the buttons. */
+  test?: React.ReactNode;
   onBack: () => void;
   onStart: () => void;
 }) {
@@ -415,6 +417,7 @@ export function StepConfirm(p: {
         callingHours={p.callingHours ?? ""}
         disabled={p.busy}
       />
+      {p.test}
       {p.error && <p role="alert" className="mt-3 font-body text-sm text-red-600">{p.error}</p>}
       <div className="mt-5 flex justify-between">
         <button type="button" onClick={p.onBack} disabled={p.busy} className={backBtn}>Back</button>

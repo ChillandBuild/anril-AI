@@ -1,10 +1,12 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CalendarClock, Copy, Layers, Loader2, PhoneCall, Plus, RotateCcw, Square, X } from "lucide-react";
+import { Copy, Layers, Loader2, PhoneCall, Plus, RotateCcw, Search, Square, X } from "lucide-react";
 import { Select } from "@/components/ui/Select";
 import { cn, formatDate } from "@/lib/utils";
+import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
+import { istDateTime, type CsvColumn } from "@/components/chats/exportCsv";
+import { phoneCell } from "@/lib/csvPhone";
 import {
-  indiaTimeText,
   rupeesText,
   voiceCampaigns,
   waitingText,
@@ -20,6 +22,8 @@ import { secondaryBtn } from "./BulkCallsSteps";
 import { useCampaignAction } from "./useCampaignAction";
 import { BulkCallsCallAgain } from "./BulkCallsCallAgain";
 import { pageInfo } from "@/lib/bulkCallsActions";
+import { CampaignTitle, DownloadResults, RemoveFromQueue, ScheduledLine } from "./BulkCallsEdit";
+import { useCanManageBulkCalls, useDebounced } from "./bulkCallsHooks";
 
 const POLL_MS = 5000;
 const PAGE = 50;
@@ -88,7 +92,7 @@ function callBadge(call: VoiceCall, connect: boolean): { label: string; cls: str
   if (call.result) return RESULT_BADGE[call.result];
   const waiting = "bg-gray-50 text-gray-500 border-gray-200";
   if (call.status === "dialing") return { label: liveLabel(call) ?? "Calling…", cls: LIVE_CLS };
-  if (call.status === "cancelled") return { label: "Not called", cls: waiting };
+  if (call.status === "cancelled") return { label: call.hangup_reason === "removed" ? "Removed" : "Not called", cls: waiting };
   return { label: "Waiting", cls: waiting };
 }
 
@@ -102,6 +106,19 @@ const FILTERS: { value: VoiceResult | "all"; label: string }[] = [
   { value: "not_interested", label: "Not interested" },
   { value: "no_answer", label: "No answer" },
 ];
+
+/** The download's columns, in the words the screen uses. */
+function csvColumns(connect: boolean): CsvColumn<VoiceCall>[] {
+  return [
+    { header: "Name", value: (c) => c.name },
+    { header: "Phone", value: (c) => phoneCell(c.phone) },
+    { header: "Result", value: (c) => callBadge(c, connect).label },
+    { header: "Key pressed", value: (c) => c.digits },
+    { header: "Call ended (India time)", value: (c) => istDateTime(c.ended_at) },
+    { header: "Details", value: (c) => valuesLine(c) },
+    { header: "AI note", value: (c) => c.ai_note },
+  ];
+}
 
 export function BulkCallsResults({ campaignId, initialBatch, onNewCampaign, onAllCampaigns, callingHours, onAddNumbers, onCopy }: {
   campaignId: string;
@@ -122,6 +139,10 @@ export function BulkCallsResults({ campaignId, initialBatch, onNewCampaign, onAl
   const [filter, setFilter] = useState<VoiceResult | "all">("all");
   const [batch, setBatch] = useState<string>(initialBatch ?? "all");
   const [againOpen, setAgainOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const query = useDebounced(search.trim());
+  const canManage = useCanManageBulkCalls();
+  const isOwner = useAuthRole().role === "owner";
   const status = detail?.campaign.status;
   const seq = useRef(0);
 
@@ -133,6 +154,7 @@ export function BulkCallsResults({ campaignId, initialBatch, onNewCampaign, onAl
         offset,
         result: filter === "all" ? undefined : filter,
         batch: batch === "all" ? undefined : batch,
+        search: query || undefined,
       });
       if (my !== seq.current) return;
       // The list got shorter under us (a filter, or people moving out of it): show its last page.
@@ -146,7 +168,7 @@ export function BulkCallsResults({ campaignId, initialBatch, onNewCampaign, onAl
       if (my !== seq.current) return;
       setError(errText(err));
     }
-  }, [campaignId, offset, filter, batch]);
+  }, [campaignId, offset, filter, batch, query]);
 
   useEffect(() => {
     void load();
@@ -204,16 +226,16 @@ export function BulkCallsResults({ campaignId, initialBatch, onNewCampaign, onAl
     <div className="rounded-2xl border border-gray-100 bg-white p-4 shadow-sm md:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <h2 className="truncate font-headline text-lg font-bold text-on-surface">{c.name}</h2>
+          <CampaignTitle c={c} canManage={canManage} onSaved={load} />
           <Pill label={badge.label} cls={badge.cls} />
         </div>
-        {c.status === "draft" && (
+        {canManage && c.status === "draft" && (
           <div className="flex items-center gap-2">
             <button type="button" onClick={() => action.ask("start", c)} disabled={action.busyId !== null} className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 font-label text-sm font-semibold text-white hover:bg-primary/90 disabled:opacity-50">Start calling</button>
             <button type="button" onClick={() => action.ask("discard", c)} disabled={action.busyId !== null} className={secondaryBtn}>Discard</button>
           </div>
         )}
-        {(running || scheduled) && (
+        {canManage && (running || scheduled) && (
           <button
             type="button"
             onClick={() => action.ask(scheduled ? "cancel" : "stop", c)}
@@ -227,11 +249,7 @@ export function BulkCallsResults({ campaignId, initialBatch, onNewCampaign, onAl
       </div>
       {badge.note && !(running && c.stop_reason === "ai_paused") && <p className="mt-2 font-body text-sm text-gray-600">{badge.note}</p>}
       {running && c.stop_reason === "ai_paused" && <AiPausedBanner />}
-      {scheduled && (
-        <p className="mt-2 flex items-center gap-1.5 font-body text-sm text-gray-700">
-          <CalendarClock size={14} className="shrink-0" /> Scheduled for {indiaTimeText(c.scheduled_for)}, India time
-        </p>
-      )}
+      {scheduled && <ScheduledLine c={c} canManage={canManage} onSaved={load} />}
 
       {(c.on_interested === "callback" || connect) && (
         <p className="mt-2 font-body text-sm text-gray-600">
@@ -296,7 +314,7 @@ export function BulkCallsResults({ campaignId, initialBatch, onNewCampaign, onAl
       )}
 
       <div className="mt-4 flex flex-wrap items-center gap-3">
-        {!running && (
+        {canManage && !running && (
           <button type="button" onClick={onNewCampaign} className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 font-label text-sm font-semibold text-white hover:bg-primary/90 disabled:opacity-50">
             <PhoneCall size={14} /> New campaign
           </button>
@@ -304,23 +322,23 @@ export function BulkCallsResults({ campaignId, initialBatch, onNewCampaign, onAl
         <button type="button" onClick={onAllCampaigns} className={secondaryBtn}>
           <Layers size={14} /> All campaigns
         </button>
-        {c.status !== "draft" && (
+        {canManage && c.status !== "draft" && (
           <button type="button" onClick={() => onAddNumbers(c)} className={secondaryBtn}>
             <Plus size={14} /> Add numbers
           </button>
         )}
-        {c.status !== "draft" && (
+        {canManage && c.status !== "draft" && (
           <button type="button" onClick={() => onCopy(c)} className={secondaryBtn}>
             <Copy size={14} /> Copy settings into a new campaign
           </button>
         )}
-        {ended && c.total_count > 0 && (
+        {canManage && ended && c.total_count > 0 && (
           <button type="button" onClick={() => setAgainOpen((o) => !o)} aria-expanded={againOpen} className={secondaryBtn}>
             <RotateCcw size={14} /> Call again
           </button>
         )}
       </div>
-      {againOpen && ended && (
+      {canManage && againOpen && ended && (
         <div className="mt-3">
           <BulkCallsCallAgain
             campaignId={c.id}
@@ -334,7 +352,14 @@ export function BulkCallsResults({ campaignId, initialBatch, onNewCampaign, onAl
       {action.modal}
       {error && <p className="mt-3 font-body text-sm text-red-600">{error}</p>}
 
-      <div className="mt-6 flex flex-wrap gap-2">
+      {(c.total_count > 5 || search !== "") && (
+        <label className="mt-6 flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-2">
+          <Search size={14} className="shrink-0 text-gray-400" />
+          <input type="search" aria-label="Search by name or number" placeholder="Search by name or number" value={search} maxLength={60} onChange={(e) => { setSearch(e.target.value); setOffset(0); }} className="min-w-0 flex-1 bg-transparent font-body text-sm text-on-surface outline-none" />
+        </label>
+      )}
+
+      <div className="mt-3 flex flex-wrap items-center gap-2">
         {FILTERS.map((f) => (
           <button
             key={f.value}
@@ -348,10 +373,22 @@ export function BulkCallsResults({ campaignId, initialBatch, onNewCampaign, onAl
             {f.label}
           </button>
         ))}
+        {isOwner && detail.total_calls > 0 && (
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <DownloadResults
+              campaignId={c.id}
+              campaignName={c.name}
+              filter={filter === "all" ? undefined : filter}
+              batch={batch === "all" ? undefined : batch}
+              search={query || undefined}
+              columns={csvColumns(connect)}
+            />
+          </div>
+        )}
       </div>
 
       {detail.calls.length === 0 ? (
-        <p className="mt-4 font-body text-sm text-gray-500">{scheduled ? "Calls have not started yet." : "No one to show here yet."}</p>
+        <p className="mt-4 font-body text-sm text-gray-500">{query ? `No one here matches "${query}".` : scheduled ? "Calls have not started yet." : "No one to show here yet."}</p>
       ) : (
         <ul className="mt-3 divide-y divide-gray-100 rounded-xl border border-gray-100">
           {detail.calls.map((call) => {
@@ -373,6 +410,7 @@ export function BulkCallsResults({ campaignId, initialBatch, onNewCampaign, onAl
                   )}
                   {live && <Pill label={live} cls={LIVE_CLS} />}
                   <Pill label={b.label} cls={b.cls} />
+                  {canManage && <RemoveFromQueue campaignId={c.id} call={call} onDone={load} />}
                 </div>
               </li>
             );

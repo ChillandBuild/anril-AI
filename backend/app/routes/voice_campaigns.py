@@ -740,8 +740,18 @@ def create_campaign(body: CampaignIn, ctx: dict = Depends(require_manage)):
 _SUMMARY_COLUMNS = ("id,name,status,stop_reason,total_count,audio_seconds,caller_id,created_at,started_at,finished_at,"
                     "on_interested,interested_assign,scheduled_for,recording_id,key_actions,mode,ai_settings")
 _CALL_COLUMNS = ("id,name,phone,status,result,ended_at,connect_status,live_status,digits,contact_values,"
-                 "call_kind,ai_reason,ai_note,ai_handover,batch_id")
+                 "call_kind,ai_reason,ai_note,ai_handover,batch_id,hangup_reason")
 _COUNT_KEYS = (QUEUED, DIALING, INTERESTED, NOT_INTERESTED, NO_ANSWER, CANCELLED, "talked_live", "connect_missed")
+
+
+_REMOVED = "removed"   # voice_campaign_calls.hangup_reason: the client took this waiting person out
+
+
+def _contains(text: str) -> str:
+    """An ilike pattern for "the value contains this", with what was typed read as plain text.
+    PostgREST also treats * as a wildcard and offers no escape for it, so it is dropped."""
+    escaped = text.replace("*", "").replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
 
 
 def _get_campaign(db, tenant_id: str, campaign_id: str, columns: str = _SUMMARY_COLUMNS) -> dict:
@@ -917,12 +927,16 @@ def discard_draft(campaign_id: str, ctx: dict = Depends(require_manage)):
 
 
 @router.get("/")
-def list_campaigns(hidden: bool = False, ctx: dict = Depends(require_view)):
-    """The newest 50 campaigns on show (or, with hidden=true, the hidden ones) and how many are hidden."""
+def list_campaigns(hidden: bool = False, q: str | None = Query(None, max_length=120),
+                   ctx: dict = Depends(require_view)):
+    """The newest 50 campaigns on show (or, with hidden=true, the hidden ones) and how many are hidden.
+    q: only those whose name contains it, so an older campaign can still be found."""
     tenant_id = ctx["tenant_id"]
     db = get_supabase()
     query = db.table(CAMPAIGNS).select(_SUMMARY_COLUMNS).eq("tenant_id", tenant_id)
     query = query.not_.is_("hidden_at", "null") if hidden else query.is_("hidden_at", "null")
+    if term := (q or "").strip():
+        query = query.ilike("name", _contains(term))
     rows = query.order("created_at", desc=True).limit(50).execute().data or []
     hidden_count = (db.table(CAMPAIGNS).select("id", count="exact").eq("tenant_id", tenant_id)
                     .not_.is_("hidden_at", "null").limit(1).execute().count or 0)
@@ -950,6 +964,57 @@ def hide_campaign(campaign_id: str, body: HideIn, ctx: dict = Depends(require_ma
     if not query.execute().data:
         raise _bad("Stop this campaign first, then hide it.", 409)
     return {"id": row["id"], "hidden": body.hidden}
+
+
+class CampaignPatch(BaseModel):
+    name: str | None = Field(default=None, max_length=120)
+    scheduled_for: datetime | None = None   # a new start time, for a campaign still waiting to start
+
+
+@router.patch("/{campaign_id}")
+def update_campaign(campaign_id: str, body: CampaignPatch, ctx: dict = Depends(require_manage)):
+    """Rename a campaign, or move the start time of one that has not started."""
+    tenant_id = ctx["tenant_id"]
+    db = get_supabase()
+    row = _get_campaign(db, tenant_id, campaign_id, "id")
+    changes: dict = {}
+    if body.name is not None:
+        if not body.name.strip():
+            raise _bad("Please give the campaign a name.")
+        changes["name"] = body.name.strip()
+    if body.scheduled_for:
+        _require_enabled(tenant_id)
+        changes["scheduled_for"] = _check_start_time(body.scheduled_for, get_rules(db, tenant_id))
+    if not changes:
+        raise _bad("Nothing to change.")
+    query = db.table(CAMPAIGNS).update(changes).eq("id", row["id"]).eq("tenant_id", tenant_id)
+    if body.scheduled_for:   # the dispatcher may be starting it at this very moment
+        query = query.eq("status", SCHEDULED)
+    if not query.execute().data:
+        raise _bad("This campaign has already started, so its time cannot change.", 409)
+    return {"id": row["id"], **changes}
+
+
+@router.post("/{campaign_id}/calls/{call_id}/remove")
+def remove_waiting_call(campaign_id: str, call_id: str, ctx: dict = Depends(require_manage)):
+    """Take one person who has not been rung yet out of the queue. Their row stays, marked as removed."""
+    tenant_id = ctx["tenant_id"]
+    db = get_supabase()
+    cid = _get_campaign(db, tenant_id, campaign_id, "id")["id"]
+    call_id = _uuid_or_404(call_id, "That person")
+    found = (db.table(CALLS).select("id,replaces_id").eq("id", call_id).eq("campaign_id", cid)
+             .eq("tenant_id", tenant_id).limit(1).execute().data or [])
+    if not found:
+        raise _bad("That person was not found.", 404)
+    removed = (db.table(CALLS).update({"status": CANCELLED, "hangup_reason": _REMOVED}).eq("id", call_id)
+               .eq("campaign_id", cid).eq("tenant_id", tenant_id).eq("status", QUEUED).execute().data)
+    if not removed:
+        raise _bad("This person is already being called, or was already called.", 409)
+    # A repeat call: migration 382 brings the earlier row back. If that one never rang either, mark it too.
+    if earlier := found[0].get("replaces_id"):
+        (db.table(CALLS).update({"hangup_reason": _REMOVED}).eq("id", earlier).eq("tenant_id", tenant_id)
+         .eq("status", CANCELLED).execute())
+    return {"id": call_id, "removed": True}
 
 
 def _telecaller_names(db, tenant_id: str, ids: set[str]) -> dict[str, str]:
@@ -1006,7 +1071,8 @@ def _batches(db, tenant_id: str, campaign_id: str) -> list[dict]:
 
 @router.get("/{campaign_id}")
 def get_campaign(campaign_id: str, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
-                 result: str | None = None, batch: str | None = None, ctx: dict = Depends(require_view)):
+                 result: str | None = None, batch: str | None = None, q: str | None = Query(None, max_length=60),
+                 ctx: dict = Depends(require_view)):
     tenant_id = ctx["tenant_id"]
     if result is not None and result not in RESULTS:
         raise _bad("result must be one of: interested, not_interested, no_answer.")
@@ -1021,6 +1087,10 @@ def get_campaign(campaign_id: str, limit: int = Query(50, ge=1, le=200), offset:
         query = query.eq("result", result)
     # One round picked: that round's rows as they were. Otherwise each person once, their latest call.
     query = query.eq("batch_id", batch) if batch else query.is_("replaced_at", "null")
+    if term := (q or "").strip():   # "+91 99655" searches numbers, "meen" searches names
+        digits = re.sub(r"[\s+()\-]", "", term)
+        column, needle = ("phone", digits) if digits.isdigit() else ("name", term)
+        query = query.ilike(column, _contains(needle))
     page = query.order("created_at").order("id").range(offset, offset + limit - 1).execute()
     rows = page.data or []
     names = _telecaller_names(db, tenant_id, {c["connect_caller_id"] for c in rows if c.get("connect_caller_id")})
@@ -1222,12 +1292,14 @@ class CallAgainIn(BaseModel):
 def _call_again_groups(db, tenant_id: str, campaign_id: str) -> dict[str, list[str]]:
     """group -> ids of the current call rows in it, leaving out anyone who said stop.
     Example: {"no_answer": [40 ids], "never_called": [15 ids], "not_interested": [...], "interested": [...]}."""
-    rows = _paged(lambda: db.table(CALLS).select("id,phone,status,result").eq("tenant_id", tenant_id)
+    rows = _paged(lambda: db.table(CALLS).select("id,phone,status,result,hangup_reason").eq("tenant_id", tenant_id)
                   .eq("campaign_id", campaign_id).is_("replaced_at", "null").in_("status", [CALL_DONE, CANCELLED]))
     leads = _lookup_leads(db, tenant_id, [r["phone"] for r in rows])
     groups: dict[str, list[str]] = {name: [] for name in get_args(CallAgainGroup)}
     for r in rows:
         if not is_blocked(leads.get(r["phone"]) or {}):
+            if r["status"] == CANCELLED and r.get("hangup_reason") == _REMOVED:
+                continue   # taken out by hand: never rung again by a tick box
             name = "never_called" if r["status"] == CANCELLED else r.get("result")
             if name in groups:
                 groups[name].append(r["id"])

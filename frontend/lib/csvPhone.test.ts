@@ -41,6 +41,14 @@ describe("phone cells through the CSV writers", () => {
     ]);
     expect(out.split("\r\n")[1]).toBe(`${expected},'=evil`);
   });
+  it("chats toCsv stops a formula hidden behind a sign and a digit, and leaves plain numbers", () => {
+    const line = (v: string) => toCsv([{ v }], [{ header: "Name", value: (r) => r.v }]).split("\r\n")[1];
+    expect(line("+0+HYPERLINK(A1)")).toBe("'+0+HYPERLINK(A1)");
+    expect(line("-1+SUM(A1:A9)")).toBe("'-1+SUM(A1:A9)");
+    expect(line("- 2+cmd|x")).toBe("'- 2+cmd|x");
+    expect(line("+91 98765 43210")).toBe("+91 98765 43210");
+    expect(line("-500")).toBe("-500");
+  });
   it("scheduled-templates buildCsv keeps the formula and quotes it", () => {
     expect(buildCsv(["Phone"], [[phoneCell("+919659950974")]]).split("\r\n")[1]).toBe(expected);
   });

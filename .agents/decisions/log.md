@@ -2751,3 +2751,8 @@ Moved by the second-brain audit so the active backlog lists only open work. Text
 - **Why:** Prem did not want a new campaign every time the same numbers needed ringing, and the list had no way to clear old ones.
 - **Decided (Prem):** tick boxes for the groups (No answer and Never called start ticked). **Hide, not delete**, because billing is summed from call rows. Each repeat round is kept and billed.
 - **Open:** production calls paused since 2026-12-04 (Piopiy "app_map_not_valid"), so no real repeat call has run yet; call recordings are not stored (record-every-bulk-call plan, step 1 of 6). Traps: subsystem-notes "Bulk Calls: call again".
+
+## 2026-12-07 — Bulk Calls: seven smaller options from the audit (no migration)
+- **Built (Prem: "build all seven"):** download results, test call to my number, rename / move the start time, search campaigns, search a person, remove one waiting person, hide action buttons from view-only staff.
+- **Chosen:** a removed person is a cancelled row with a reason, not a deleted one (billing is summed from rows). The test call reuses the campaign path so hours, limits and billing apply with no second dialler.
+- **Open:** no real call has proved the test button (calls still paused). Traps: subsystem-notes "Bulk Calls: remove, rename".

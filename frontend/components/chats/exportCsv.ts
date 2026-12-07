@@ -5,12 +5,12 @@ import { isPhoneFormula } from "@/lib/csvPhone";
 
 export type CsvColumn<T> = { header: string; value: (row: T) => string | number | null | undefined };
 
-/** A cell a spreadsheet would run as a formula (=, @, or +/- before a non-digit) gets a leading
- *  apostrophe. Customer names and messages are typed by customers, so this matters. Phone
- *  numbers like +919876543210 are left alone. */
+/** A cell a spreadsheet would run as a formula (=, @, or +/- before anything but plain digits) gets a
+ *  leading apostrophe. Customer names and messages are typed by customers, so this matters: a name like
+ *  +0+HYPERLINK(…) is a formula too. Phone numbers like +919876543210 are left alone. */
 function safeCell(value: string): string {
   if (isPhoneFormula(value)) return value;
-  if (/^[=@\t\r]/.test(value) || /^[+-][^\d\s]/.test(value)) return `'${value}`;
+  if (/^[=@\t\r]/.test(value) || /^[+-](?![\d\s]+$)/.test(value)) return `'${value}`;
   return value;
 }
 

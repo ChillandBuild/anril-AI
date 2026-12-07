@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   callReviewHref,
+  canManageBulkCalls,
   canOpenBulkCalls,
   canOpenLive,
   canOpenTeamReports,
@@ -184,5 +185,14 @@ describe("results table", () => {
     expect(canDownloadCalls("manager", ["analytics.view", "leads.download"])).toBe(true);
     expect(canDownloadCalls("manager", ["leads.download"])).toBe(false);
     expect(canDownloadCalls("manager", ["analytics.view"])).toBe(false);
+  });
+});
+
+describe("who may start, stop and change bulk calls", () => {
+  it("is the owner or someone with Manage, never view-only", () => {
+    expect(canManageBulkCalls("owner", [])).toBe(true);
+    expect(canManageBulkCalls("caller", ["bulk_calls.manage"])).toBe(true);
+    expect(canManageBulkCalls("caller", ["bulk_calls.view"])).toBe(false);
+    expect(canManageBulkCalls(null, [])).toBe(false);
   });
 });

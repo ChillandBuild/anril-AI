@@ -1539,6 +1539,12 @@ Why: `decisions/log.md` § "Bulk Calls: add numbers to a campaign". Traps the co
 - **Campaigns are hidden (`hidden_at`), never deleted.** Discard is draft-only, so it cannot stop a campaign a teammate just started.
 - **Undo script refuses** once anyone was called again.
 
+### Bulk Calls: remove, rename, search, test call, download (2026-12-07, no migration)
+- **"Removed" = `status cancelled` + `hangup_reason 'removed'`.** Anything that offers cancelled rows again must skip it. Removing a repeat brings the earlier row back (trigger above): if that one never rang it is marked too; if it had a result, "Call again" can still ring them from that group.
+- **A test call is a real one-person campaign** named "Test: …": charged, counted in the monthly cap, listed, and press 1 acts like a customer. The "calls are paused" block on it is on the screen only.
+- **Name search:** PostgREST also reads `*` as a wildcard and has no escape for it, so `_contains()` drops it.
+- **Hiding buttons from view-only staff is cosmetic**; `require_manage` is the guard. A new Bulk Calls button that changes anything uses `useCanManageBulkCalls`. "Download is owner-only" is also screen-only (it reads the view routes).
+
 ## WhatsApp shop (step 1, 2026-12)
 Spec `docs/superpowers/specs/2026-12-02-whatsapp-shop-step1-design.md`, plan `docs/superpowers/plans/2026-12-03-whatsapp-shop-step1.md`. Our own shop page, not Meta's catalogue (no catalogue approval; the `meta_catalog` sync stays unwired).
 - **Token is the only credential.** `shop_links` (migration 364): one random token per customer, 30 days, re-issuing pushes expiry. Every `/api/v1/public/shop/{token}/…` route resolves tenant + lead from it (`shop_public._open`) — never from a body/query. Shop off → 410, unknown/expired → 404 "This link has expired".

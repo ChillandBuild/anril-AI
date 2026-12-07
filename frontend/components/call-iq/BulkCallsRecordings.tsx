@@ -3,6 +3,7 @@ import { formatDate } from "@/lib/utils";
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Pause, Play, Upload } from "lucide-react";
 import { voiceCampaigns, type VoiceRecording } from "@/lib/voiceCampaigns";
+import { useCanManageBulkCalls } from "./bulkCallsHooks";
 
 const MAX_AUDIO_BYTES = 5 * 1024 * 1024;
 
@@ -28,6 +29,7 @@ export function BulkCallsRecordings({ onUse, onCount }: {
   /** Tells the page how many recordings there are once they load (and when that changes). */
   onCount?: (count: number) => void;
 }) {
+  const canManage = useCanManageBulkCalls();
   const [rows, setRows] = useState<VoiceRecording[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -180,7 +182,7 @@ export function BulkCallsRecordings({ onUse, onCount }: {
               </>
             )}
           </div>
-          {renamingId !== r.id && confirmId !== r.id && (
+          {canManage && renamingId !== r.id && confirmId !== r.id && (
             <div className="flex shrink-0 items-center gap-2">
               <button type="button" onClick={() => onUse(r)} className={SMALL_BTN}>Use in a campaign</button>
               <button type="button" onClick={() => { setRenamingId(r.id); setRenameDraft(r.name); setConfirmId(null); setRowError(null); }} className={SMALL_BTN} aria-label={`Rename ${r.name}`}>Rename</button>
@@ -208,14 +210,14 @@ export function BulkCallsRecordings({ onUse, onCount }: {
     <div className="rounded-2xl border border-gray-100 bg-white p-4 shadow-sm md:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="font-headline text-base font-bold text-on-surface">Your recordings</h3>
-        <button
+        {canManage && <button
           type="button"
           onClick={() => fileRef.current?.click()}
           className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-4 py-2 font-label text-sm font-semibold text-on-surface hover:bg-gray-50"
         >
           {uploading ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
           {uploading ? "Uploading…" : "Upload recording"}
-        </button>
+        </button>}
         <input
           ref={fileRef}
           type="file"

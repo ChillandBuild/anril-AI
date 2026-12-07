@@ -5,6 +5,7 @@ creates "New year offer" and presses Start; the same routes refuse another clien
 """
 import copy
 import io
+import re
 import sys
 import uuid
 import wave
@@ -86,6 +87,15 @@ class _Query:
 
     def gte(self, col, val):
         self.filters.append(lambda r: r.get(col) is not None and r.get(col) >= val)
+        return self
+
+    def ilike(self, col, pattern):
+        """% is any run, _ one character, and a backslash makes the next one literal. Case ignored."""
+        parts, chars = [], iter(pattern)
+        for ch in chars:
+            parts.append(re.escape(next(chars)) if ch == "\\" else ".*" if ch == "%" else "." if ch == "_" else re.escape(ch))
+        regex = re.compile("".join(parts), re.I | re.S)
+        self.filters.append(lambda r: r.get(col) is not None and bool(regex.fullmatch(str(r[col]))))
         return self
 
     def order(self, col, desc=False):
@@ -496,7 +506,7 @@ def test_counts_in_list_and_detail(env):
     assert set(detail["calls"][0]) == {"id", "name", "phone", "status", "result", "ended_at",
                                        "connect_status", "connect_caller_name",
                                        "live_status", "digits", "contact_values",
-                                       "call_kind", "ai_reason", "ai_note", "ai_handover", "batch_id"}
+                                       "call_kind", "ai_reason", "ai_note", "ai_handover", "batch_id", "hangup_reason"}
     assert set(detail["campaign"]) == {"id", "name", "status", "stop_reason", "total_count", "audio_seconds",
                                        "caller_id", "created_at", "started_at", "finished_at", "on_interested", "interested_assign",
                                        "counts", "scheduled_for", "recording_id", "key_actions", "cost_inr",

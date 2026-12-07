@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionQuestion, pageInfo, pickedTotal } from "./bulkCallsActions";
+import { actionQuestion, pageInfo, pickedTotal, allPages, testCampaignName, testPhoneProblem } from "./bulkCallsActions";
 
 describe("pageInfo", () => {
   it("describes the first page of a long list", () => {
@@ -53,5 +53,38 @@ describe("pickedTotal", () => {
 
   it("is zero with nothing ticked", () => {
     expect(pickedTotal(counts, [])).toBe(0);
+  });
+});
+
+describe("allPages", () => {
+  it("reads page after page until every row is in", async () => {
+    const asked: number[] = [];
+    const rows = Array.from({ length: 450 }, (_, i) => i);
+    const got = await allPages(async (offset) => {
+      asked.push(offset);
+      return { calls: rows.slice(offset, offset + 200), total_calls: rows.length };
+    });
+    expect(got).toEqual(rows);
+    expect(asked).toEqual([0, 200, 400]);
+  });
+
+  it("stops when a page comes back empty, even if the total says more", async () => {
+    const got = await allPages(async (offset) => ({ calls: offset === 0 ? [1] : [], total_calls: 9 }));
+    expect(got).toEqual([1]);
+  });
+});
+
+describe("test call", () => {
+  it("accepts a mobile number however it is typed", () => {
+    for (const ok of ["9965560256", "+91 99655 60256", "91-9965560256"]) expect(testPhoneProblem(ok)).toBeNull();
+  });
+
+  it("says what is wrong with a number that cannot be rung", () => {
+    for (const bad of ["", "12345", "abcdefghij", "9965560256, 8807233844"]) expect(testPhoneProblem(bad)).toBeTruthy();
+  });
+
+  it("names the test campaign after the real one, within the 120 letter limit", () => {
+    expect(testCampaignName("  New year ")).toBe("Test: New year");
+    expect(testCampaignName("x".repeat(130))).toHaveLength(120);
   });
 });

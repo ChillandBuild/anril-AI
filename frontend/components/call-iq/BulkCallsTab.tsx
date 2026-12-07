@@ -32,10 +32,12 @@ import {
   type AiContext,
 } from "@/lib/voiceCampaignsAi";
 import { copyNote, wizardFromCampaign } from "@/lib/voiceCampaignsCopy";
+import { testCampaignName } from "@/lib/bulkCallsActions";
 import { buildConfirmAi, buildStartStep } from "./BulkCallsAiFields";
 import { BulkCallsAddNumbers } from "./BulkCallsAddNumbers";
 import { BulkCallsHome } from "./BulkCallsHome";
 import { BulkCallsResults } from "./BulkCallsResults";
+import { BulkCallsTestCall } from "./BulkCallsTestCall";
 import { StepRecording } from "./BulkCallsRecordingStep";
 import { StartFrom, StepAudience, StepConfirm } from "./BulkCallsSteps";
 import { useBulkAudience } from "./useBulkAudience";
@@ -111,34 +113,48 @@ export function BulkCallsTab() {
     return () => { cancelled = true; clearInterval(timer); };
   }, [enabled, step]);
 
+  /** What the choices on screen make of a campaign, without the people. Start and the test call both use it, so
+   * the test rings exactly what everyone else will get. Throws the sentence to show when a choice is not usable. */
+  function campaignSettings() {
+    const problem = keyRowsProblem(keyRows);
+    if (problem) throw new Error(problem);
+    const aiIssue = config?.ai?.enabled ? aiProblem(ai, onInterested, aiCtx) : null;
+    if (aiIssue) throw new Error(aiIssue);
+    if (!recordingId && needsRecording(ai)) throw new Error("Pick a recording first.");
+    const keyActions = buildKeyActions(keyRows);
+    return {
+      recording_id: recordingId,
+      on_interested: onInterested,
+      interested_assign: interestedAssign,
+      ...(keyActions ? { key_actions: keyActions } : {}),
+      ...aiCreateFields(ai, onInterested),
+    };
+  }
+
+  async function sendTestCall(phone: string) {
+    const test = await voiceCampaigns.create({ name: testCampaignName(name), ...campaignSettings(), contacts: [{ phone }], source: "paste" });
+    try {
+      await voiceCampaigns.start(test.id);
+    } catch (err) {
+      await voiceCampaigns.discard(test.id).catch(() => {});   // no half-made test left in the list
+      throw err;
+    }
+  }
+
   async function startCalling() {
     if (startingRef.current) return;
     startingRef.current = true;
     setStarting(true);
     setStartError(null);
     try {
-      const problem = keyRowsProblem(keyRows);
-      if (problem) throw new Error(problem);
-      const aiIssue = config?.ai?.enabled ? aiProblem(ai, onInterested, aiCtx) : null;
-      if (aiIssue) throw new Error(aiIssue);
       // Checked BEFORE the campaign is made: a refused start time must not leave a "Not started" campaign behind.
       const timeProblem = when === "later" ? scheduleProblem(scheduleAt) : null;
       if (timeProblem) throw new Error(timeProblem);
       const at = when === "later" ? scheduleIso(scheduleAt) : null;
       let current = draft;
       if (!current) {
-        if (!recordingId && needsRecording(ai)) throw new Error("Pick a recording first.");
         // The keys and the recording are fixed here, when the draft is made; choiceLocked keeps them from changing after.
-        const keyActions = buildKeyActions(keyRows);
-        current = await voiceCampaigns.create({
-          name: name.trim(),
-          recording_id: recordingId,
-          on_interested: onInterested,
-          interested_assign: interestedAssign,
-          ...(keyActions ? { key_actions: keyActions } : {}),
-          ...aiCreateFields(ai, onInterested),
-          ...who.audience(),
-        });
+        current = await voiceCampaigns.create({ name: name.trim(), ...campaignSettings(), ...who.audience() });
         setDraft(current);
       }
       await voiceCampaigns.start(current.id, at ?? undefined);
@@ -362,6 +378,7 @@ export function BulkCallsTab() {
             ringsTelecaller(onInterested, keyRows),
           )}
           copied={copied !== null}
+          test={<BulkCallsTestCall paused={!!config.paused} disabled={starting} callingHours={config.calling_hours} send={sendTestCall} />}
           onBack={backFromConfirm}
           onStart={() => void startCalling()}
         />

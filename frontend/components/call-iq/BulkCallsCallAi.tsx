@@ -14,6 +14,7 @@ import {
 } from "@/lib/voiceCampaignsAi";
 import { CountedField, RadioList } from "./BulkCallsAiParts";
 import { GeminiWarning } from "./BulkCallsAiFields";
+import { useCanManageBulkCalls } from "./bulkCallsHooks";
 
 function errText(err: unknown): string {
   return err instanceof Error ? err.message : "Something went wrong. Please try again.";
@@ -29,6 +30,7 @@ const TEXT_FIELDS: { key: CallAiTextField; label: string; help: string; rows: nu
 
 /** The form itself. Loads the page once when it is first shown. */
 function CallAiForm() {
+  const canManage = useCanManageBulkCalls();
   const [page, setPage] = useState<CallAiPage | null>(null);
   const [profile, setProfile] = useState<CallAiProfile | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -91,9 +93,9 @@ function CallAiForm() {
   }
 
   return (
-    <div className="mt-4 border-t border-gray-100 pt-4">
+    <fieldset disabled={!canManage} className="mt-4 border-t border-gray-100 pt-4">
       <GeminiWarning show={!page.has_gemini_key} />
-      {page.has_whatsapp_setup && (
+      {canManage && page.has_whatsapp_setup && (
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <button
             type="button"
@@ -135,7 +137,8 @@ function CallAiForm() {
         options={TRANSCRIPT_OPTIONS}
       />
       {error && <p role="alert" className="mt-3 font-body text-sm text-red-600">{error}</p>}
-      <div className="mt-5 flex items-center gap-3">
+      {!canManage && <p className="mt-5 font-body text-xs text-gray-500">Only people who can manage Bulk Calls can change this.</p>}
+      <div className={canManage ? "mt-5 flex items-center gap-3" : "hidden"}>
         <button
           type="button"
           onClick={() => void save()}
@@ -148,7 +151,7 @@ function CallAiForm() {
         {saved && <span role="status" className="inline-flex items-center gap-1 font-body text-sm text-green-700"><Check size={14} /> Saved</span>}
         {dirty && !saved && <span className="font-body text-xs text-amber-700">You have changes that are not saved.</span>}
       </div>
-    </div>
+    </fieldset>
   );
 }
 

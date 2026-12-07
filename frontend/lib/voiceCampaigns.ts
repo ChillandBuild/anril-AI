@@ -195,6 +195,8 @@ export type VoiceCall = {
   ai_handover?: AiHandover | null;
   /** The list this person came in with. Missing on an older backend. */
   batch_id?: string | null;
+  /** Why a call ended or was never made; "removed" = taken out of the queue by hand. */
+  hangup_reason?: string | null;
 };
 
 export type CampaignDetail = {
@@ -339,15 +341,26 @@ export const voiceCampaigns = {
   /** Throw away a draft. The server refuses once it has started. */
   discard: (id: string) => call<{ id: string; status: VoiceStatus }>(`/${id}/discard`, { method: "POST" }),
 
-  /** hidden: the campaigns taken off the list, instead of the ones on it. */
-  list: (hidden = false) => call<{ campaigns: CampaignSummary[]; hidden_count: number }>(hidden ? "/?hidden=true" : "/"),
+  /** hidden: the campaigns taken off the list, instead of the ones on it. search: only names containing it. */
+  list: (hidden = false, search = "") => {
+    const q = new URLSearchParams({ ...(hidden ? { hidden: "true" } : {}), ...(search ? { q: search } : {}) }).toString();
+    return call<{ campaigns: CampaignSummary[]; hidden_count: number }>(q ? `/?${q}` : "/");
+  },
+
+  /** Rename, or move the start time of a campaign still waiting to start. */
+  update: (id: string, body: { name?: string; scheduled_for?: string }) =>
+    call<{ id: string }>(`/${id}`, { method: "PATCH" }, body),
+
+  /** Take one person who has not been rung yet out of the queue. */
+  removeCall: (id: string, callId: string) => call<{ id: string }>(`/${id}/calls/${callId}/remove`, { method: "POST" }),
 
   hide: (id: string, hidden: boolean) => call<{ id: string; hidden: boolean }>(`/${id}/hide`, { method: "POST" }, { hidden }),
 
-  get: (id: string, opts: { limit?: number; offset?: number; result?: VoiceResult; batch?: string } = {}) => {
+  get: (id: string, opts: { limit?: number; offset?: number; result?: VoiceResult; batch?: string; search?: string } = {}) => {
     const q = new URLSearchParams({ limit: String(opts.limit ?? 50), offset: String(opts.offset ?? 0) });
     if (opts.result) q.set("result", opts.result);
     if (opts.batch) q.set("batch", opts.batch);
+    if (opts.search) q.set("q", opts.search);
     return call<CampaignDetail>(`/${id}?${q.toString()}`);
   },
 
@@ -544,7 +557,7 @@ export function errText(err: unknown): string {
 }
 
 /** An instant as the India wall clock, in the form a datetime-local input wants ("2026-12-02T10:00"). */
-function indiaClock(d: Date): string {
+export function indiaClock(d: Date): string {
   return new Date(d.getTime() + IST_OFFSET_MS).toISOString().slice(0, 16);
 }
 

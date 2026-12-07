@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Copy, Eye, EyeOff, Loader2, MoreHorizontal, PhoneCall, Plus, RotateCcw, Square } from "lucide-react";
+import { Copy, Eye, EyeOff, Loader2, MoreHorizontal, PhoneCall, Plus, RotateCcw, Search, Square } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { indiaTimeText, rupeesText, usageOf, voiceCampaigns, type CampaignSummary, type VoiceConfig, type VoiceRecording } from "@/lib/voiceCampaigns";
 import { campaignBadge } from "./BulkCallsResults";
@@ -10,6 +10,7 @@ import { BulkCallsCallAi } from "./BulkCallsCallAi";
 import { useInterestedCount } from "./InterestedLeads";
 import { useCampaignAction } from "./useCampaignAction";
 import { BulkCallsCallAgain } from "./BulkCallsCallAgain";
+import { useCanManageBulkCalls, useDebounced } from "./bulkCallsHooks";
 import type { CampaignAction } from "@/lib/bulkCallsActions";
 
 const POLL_MS = 5000;
@@ -135,8 +136,10 @@ function MoreMenu({ name, onCopy, onHide, hidden }: { name: string; onCopy: () =
   );
 }
 
-function CampaignRow({ c, busy, hidden, callingHours, againOpen, onAgain, onOpen, onAction, onAdd, onCopy, onHide, onCalledAgain }: {
+function CampaignRow({ c, canManage, busy, hidden, callingHours, againOpen, onAgain, onOpen, onAction, onAdd, onCopy, onHide, onCalledAgain }: {
   c: CampaignSummary;
+  /** False for view-only staff: only "View results" is left. */
+  canManage: boolean;
   busy: boolean;
   onOpen: () => void;
   onAction: (action: CampaignAction) => void;
@@ -177,27 +180,27 @@ function CampaignRow({ c, busy, hidden, callingHours, againOpen, onAgain, onOpen
         )}
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2">
-        {ended && c.total_count > 0 && (
+        {canManage && ended && c.total_count > 0 && (
           <button type="button" onClick={() => onAgain(!againOpen)} aria-expanded={againOpen} aria-label={`Call ${c.name} again`} className={cn(SMALL_BTN, "inline-flex items-center gap-1")}><RotateCcw size={12} /> Call again</button>
         )}
-        {(c.status === "running" || c.status === "scheduled") && (
+        {canManage && (c.status === "running" || c.status === "scheduled") && (
           <button type="button" onClick={() => onAction(c.status === "scheduled" ? "cancel" : "stop")} disabled={busy} aria-label={`${c.status === "scheduled" ? "Cancel" : "Stop"} ${c.name}`} className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-1.5 font-label text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50">
             {busy ? <Loader2 size={12} className="animate-spin" /> : <Square size={11} />} {c.status === "scheduled" ? "Cancel" : "Stop"}
           </button>
         )}
-        {c.status === "draft" && (
+        {canManage && c.status === "draft" && (
           <>
             <button type="button" onClick={() => onAction("start")} disabled={busy} aria-label={`Start ${c.name}`} className={cn(SMALL_BTN, "border-primary-200 text-primary-700")}>Start calling</button>
             <button type="button" onClick={() => onAction("discard")} disabled={busy} aria-label={`Discard ${c.name}`} className={SMALL_BTN}>Discard</button>
           </>
         )}
-        {c.status !== "draft" && (
+        {canManage && c.status !== "draft" && (
           <button type="button" onClick={onAdd} aria-label={`Add numbers to ${c.name}`} className={cn(SMALL_BTN, "inline-flex items-center gap-1")}><Plus size={12} /> Add numbers</button>
         )}
         <button type="button" onClick={onOpen} aria-label={`View results of ${c.name}`} className={SMALL_BTN}>View results</button>
-        {c.status !== "draft" && <MoreMenu name={c.name} onCopy={onCopy} onHide={ended ? onHide : undefined} hidden={hidden} />}
+        {canManage && c.status !== "draft" && <MoreMenu name={c.name} onCopy={onCopy} onHide={ended ? onHide : undefined} hidden={hidden} />}
       </div>
-      {againOpen && ended && (
+      {canManage && againOpen && ended && (
         <BulkCallsCallAgain campaignId={c.id} callingHours={callingHours} onClose={() => onAgain(false)} onDone={() => { onAgain(false); onCalledAgain(); }} />
       )}
     </li>
@@ -219,23 +222,30 @@ function CampaignsCard({ callingHours, onNew, onOpen, onCount, onAdd, onCopy }: 
   const [showHidden, setShowHidden] = useState(false);
   const [hiddenCount, setHiddenCount] = useState(0);
   const [hideError, setHideError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const query = useDebounced(search.trim());
+  const [searchable, setSearchable] = useState(false);   // a box is only worth showing once the list is long
+  const canManage = useCanManageBulkCalls();
   const seq = useRef(0);
 
   const load = useCallback(async () => {
     const my = ++seq.current;
     try {
-      const r = await voiceCampaigns.list(showHidden);
+      const r = await voiceCampaigns.list(showHidden, query);
       if (my !== seq.current) return;
       setRows(r.campaigns);
       setHiddenCount(r.hidden_count ?? 0);
       setError(null);
+      if (query) return;   // a search says nothing about how many campaigns there are
       // "No campaigns at all" counts the hidden ones too, so the first-visit guide does not come back.
-      if (!showHidden) onCount(r.campaigns.length + (r.hidden_count ?? 0));
-      else if (r.campaigns.length === 0) setShowHidden(false);
+      if (!showHidden) {
+        onCount(r.campaigns.length + (r.hidden_count ?? 0));
+        setSearchable(r.campaigns.length + (r.hidden_count ?? 0) > 5);
+      } else if (r.campaigns.length === 0) setShowHidden(false);
     } catch (err) {
       if (my === seq.current) setError(errText(err));
     }
-  }, [onCount, showHidden]);
+  }, [onCount, showHidden, query]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -262,8 +272,14 @@ function CampaignsCard({ callingHours, onNew, onOpen, onCount, onAdd, onCopy }: 
     <div className={CARD}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="font-headline text-base font-bold text-on-surface">{showHidden ? "Hidden campaigns" : "Campaigns"}</h3>
-        <button type="button" onClick={onNew} className={PRIMARY_BTN}><PhoneCall size={14} /> New campaign</button>
+        {canManage && <button type="button" onClick={onNew} className={PRIMARY_BTN}><PhoneCall size={14} /> New campaign</button>}
       </div>
+      {searchable && (
+        <label className="mt-3 flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-2">
+          <Search size={14} className="shrink-0 text-gray-400" />
+          <input type="search" aria-label="Search campaigns by name" placeholder="Search campaigns by name" value={search} maxLength={120} onChange={(e) => setSearch(e.target.value)} className="min-w-0 flex-1 bg-transparent font-body text-sm text-on-surface outline-none" />
+        </label>
+      )}
       {error && rows && (
         <p role="status" className="mt-3 font-body text-xs text-amber-700">We could not refresh this list just now, so the numbers may be a little old. {live ? "Trying again by itself." : "Refresh the page to try again."}</p>
       )}
@@ -271,18 +287,21 @@ function CampaignsCard({ callingHours, onNew, onOpen, onCount, onAdd, onCopy }: 
         <p className="mt-3 font-body text-sm text-red-600">{error}</p>
       ) : !rows ? (
         <p className="mt-3 flex items-center gap-2 font-body text-sm text-gray-500"><Loader2 size={14} className="animate-spin" /> Loading…</p>
+      ) : rows.length === 0 && query ? (
+        <p className="mt-3 font-body text-sm text-on-surface-muted">No campaign name has &quot;{query}&quot; in it{showHidden ? " among the hidden ones" : ""}.</p>
       ) : rows.length === 0 && hiddenCount === 0 ? (
         <div className="py-6 text-center">
           <p className="font-body text-sm text-on-surface-muted">No campaigns yet.</p>
-          <button type="button" onClick={onNew} className={cn(PRIMARY_BTN, "mt-3")}>Start your first campaign</button>
+          {canManage && <button type="button" onClick={onNew} className={cn(PRIMARY_BTN, "mt-3")}>Start your first campaign</button>}
         </div>
       ) : (
         <ul className="mt-3 divide-y divide-gray-100 border-t border-gray-100">
           {rows.map((c) => (
-            <CampaignRow key={c.id} c={c} busy={action.busyId === c.id} hidden={showHidden} callingHours={callingHours} againOpen={againId === c.id} onAgain={(open) => setAgainId(open ? c.id : null)} onOpen={() => onOpen(c.id)} onAction={(a) => action.ask(a, c)} onAdd={() => onAdd(c)} onCopy={() => onCopy(c)} onHide={() => void hide(c.id)} onCalledAgain={() => void load()} />
+            <CampaignRow key={c.id} c={c} canManage={canManage} busy={action.busyId === c.id} hidden={showHidden} callingHours={callingHours} againOpen={againId === c.id} onAgain={(open) => setAgainId(open ? c.id : null)} onOpen={() => onOpen(c.id)} onAction={(a) => action.ask(a, c)} onAdd={() => onAdd(c)} onCopy={() => onCopy(c)} onHide={() => void hide(c.id)} onCalledAgain={() => void load()} />
           ))}
         </ul>
       )}
+      {rows?.length === 50 && <p className="mt-3 font-body text-xs text-on-surface-muted">Showing the newest 50. Search by name to find older ones.</p>}
       {(showHidden || hiddenCount > 0) && (
         <button type="button" onClick={() => { setRows(null); setShowHidden((v) => !v); }} className="mt-3 font-label text-sm font-semibold text-primary hover:underline">
           {showHidden ? "Back to campaigns" : `Show hidden (${hiddenCount})`}
