@@ -406,3 +406,22 @@ def test_step_b_gets_the_same_candidates_as_searching_after_step_a(fx):
     ask("sadesati evlo naal?")
     after_a = run(search.candidates(A, "c1", search.TIER_BOOKS, SADE_SATI, search.STEP_B_CANDIDATES))
     assert fx.judge_calls[1] == [p.id for p in after_a]
+
+
+def test_skip_judge_keeps_top_two_without_judge_call(fx):
+    for seq, cid in enumerate(("m13", "m14"), 1):
+        fx.db.add("companion_kb_chunks", id=cid, tenant_id=A, document_id="main", collection_id="c1", tier=1,
+                  seq=seq, heading_path="Seventh House", text="Saturn (sani) Sade Sati notes",
+                  page_from=12 + seq, page_to=12 + seq)
+    fx.rewrite_result = SADE_SATI
+    kb = run(search.search(A, "c1", "sadesati evlo naal?", skip_judge=True))
+    assert fx.judge_calls == []
+    assert len(kb.passages) == 2
+
+
+def test_default_still_judges(fx):
+    fx.rewrite_result = SADE_SATI
+    fx.scores = {"b87": 2, "b88": 3, "b90": 1}
+    kb = run(search.search(A, "c1", "sadesati evlo naal?"))
+    assert len(fx.judge_calls) >= 1
+    assert [p.id for p in kb.passages] == ["b88", "b87"]

@@ -955,3 +955,21 @@ def test_non_chart_guard_character_unchanged(env):
     r = reply(env.jothidar["id"], "en porutham eppadi?")
     assert len(env.state["llm"]) == 1
     assert r.text == "Solren."
+
+
+def test_knowledge_passes_skip_judge_only_when_both_flags_on(env, monkeypatch):
+    seen = []
+
+    async def spy_search(tenant_id, collection_id, message, history=None, *, companion_id=None,
+                         rewrite=None, full_main=False, skip_judge=False):
+        seen.append(skip_judge)
+        return KbResult(topic="t", passages=())
+
+    monkeypatch.setattr(engine.kb_search, "search", spy_search)
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
+    comp["topic_rules"] = False
+    comp["kb_judge_off"] = True
+    reply(env.jothidar["id"], "Velai eppo?")
+    comp["topic_rules"] = True
+    reply(env.jothidar["id"], "Velai eppo?")
+    assert seen == [False, True]

@@ -35,6 +35,7 @@ logger = logging.getLogger(__name__)
 TIER_MAIN, TIER_BOOKS = 1, 2
 STEP_A_CANDIDATES, STEP_A_KEEP = 8, 3
 STEP_B_CANDIDATES, STEP_B_KEEP = 20, 4
+SKIP_JUDGE_KEEP = 2
 SHORTCUT_PASSAGES = 4       # at most this many passages of a shortcut's pages join step A's judge call
 SEARCH_TIMEOUT_SECONDS = 20.0   # the whole search (rewrite, embed, both judge steps). A slow model must not hold the reply
 RRF_K = 60                  # the usual constant: rank 1 in a list is worth 1/61
@@ -126,18 +127,20 @@ async def _shortcut(tenant_id: str, collection_id: str, companion_id: str | None
 
 def _passing(passages: list[Passage], scores: list[int | None], keep: int) -> list[Passage]:
     """The passages at the pass mark, best score first (search order breaks a tie), at most `keep`.
-    A None score means the judge was switched off (Playground only): the passage passes, score 0."""
+    A None score means the judge was switched off (Playground or skip_judge): keeps candidate score."""
     ov = playground.current()
     mark = ov.judge_min if ov is not None and ov.judge_min is not None else kb_judge.PASS_MARK
     keep = ov.results if ov is not None and ov.results else keep
-    marked = [Passage(**{**p.__dict__, "score": s or 0}) for p, s in zip(passages, scores) if s is None or s >= mark]
+    marked = [Passage(**{**p.__dict__, "score": p.score if s is None else s})
+              for p, s in zip(passages, scores) if s is None or s >= mark]
     return sorted(marked, key=lambda p: -p.score)[:keep]
 
 
-async def _judge(tenant_id: str, question: str, passages: list[Passage]) -> list[int | None] | None:
-    """The judge's 0-3 marks, or a None per passage when the Playground switched the judge off."""
+async def _judge(tenant_id: str, question: str, passages: list[Passage],
+                 skip_judge: bool = False) -> list[int | None] | None:
+    """The judge's 0-3 marks, or a None per passage when Playground or `skip_judge` switched the judge off."""
     ov = playground.current()
-    if ov is not None and not ov.rerank:
+    if skip_judge or (ov is not None and not ov.rerank):
         return [None] * len(passages)
     return await kb_judge.judge(tenant_id, question, [p.__dict__ for p in passages])
 
@@ -197,7 +200,8 @@ async def whole_main(tenant_id: str, collection_id: str) -> list[Passage] | None
 
 
 async def _search(tenant_id: str, collection_id: str, message: str, history: list[dict] | None,
-                  companion_id: str | None, rewrite=None, full_main: bool = False) -> KbResult:
+                  companion_id: str | None, rewrite=None, full_main: bool = False,
+                  skip_judge: bool = False) -> KbResult:
     ov = playground.current()
     if ov is not None and not ov.rewrite:
         rw = kb_rewrite.fallback_rewrite(message)
@@ -224,8 +228,8 @@ async def _search(tenant_id: str, collection_id: str, message: str, history: lis
     whole = await whole_main(tenant_id, collection_id) if full_main else None
     if whole:   # the whole main resource, plus the other books' best pieces for this question
         books = await candidates(tenant_id, collection_id, TIER_BOOKS, rw, STEP_B_CANDIDATES, vectors=vectors)
-        scores = await _judge(tenant_id, question, books) if books else []
-        kept = _passing(books, scores, STEP_B_KEEP) if scores is not None else []
+        scores = await _judge(tenant_id, question, books, skip_judge=skip_judge) if books else []
+        kept = _passing(books, scores, SKIP_JUDGE_KEEP if skip_judge else STEP_B_KEEP) if scores is not None else []
         _record("books", books, scores or [], kept)
         playground.note(f"Knowledge: main files sent whole ({sum(len(p.text) for p in whole):,} characters); "
                         f"other files {len(books)} candidates, kept {len(kept)}")
@@ -244,11 +248,12 @@ async def _search(tenant_id: str, collection_id: str, message: str, history: lis
         shortcut, shortcut_passages = await _shortcut(tenant_id, collection_id, companion_id, topic_vector,
                                                       {p.id for p in main})
         judged = main + shortcut_passages
-        scores = await _judge(tenant_id, question, judged)
+        scores = await _judge(tenant_id, question, judged, skip_judge=skip_judge)
         if scores is None:
             return KbResult(failed=True)
-        kept_main = _passing(main, scores[:len(main)], STEP_A_KEEP)
-        kept_shortcut = _passing(shortcut_passages, scores[len(main):], STEP_B_KEEP)
+        kept_main = _passing(main, scores[:len(main)], SKIP_JUDGE_KEEP if skip_judge else STEP_A_KEEP)
+        kept_shortcut = _passing(shortcut_passages, scores[len(main):],
+                                 SKIP_JUDGE_KEEP if skip_judge else STEP_B_KEEP)
         _record("main", main, scores[:len(main)], kept_main)
         _record("shortcut", shortcut_passages, scores[len(main):], kept_shortcut)
         playground.note(f"Knowledge: main files {len(main)} candidates, kept {len(kept_main)}")
@@ -264,10 +269,10 @@ async def _search(tenant_id: str, collection_id: str, message: str, history: lis
     # Step B: the other books. A shortcut passage the judge just turned down is not asked about again.
     turned_down = {p.id for p in shortcut_passages}
     books = [p for p in book_candidates if p.id not in turned_down]
-    scores = await _judge(tenant_id, question, books)
+    scores = await _judge(tenant_id, question, books, skip_judge=skip_judge)
     if scores is None:
         return KbResult(failed=True)
-    kept = _passing(books, scores, STEP_B_KEEP)
+    kept = _passing(books, scores, SKIP_JUDGE_KEEP if skip_judge else STEP_B_KEEP)
     _record("books", books, scores, kept)
     playground.note(f"Knowledge: other files {len(books)} candidates, kept {len(kept)}")
     logger.info("companion kb: step B candidates=%d kept=%d", len(books), len(kept))
@@ -275,17 +280,19 @@ async def _search(tenant_id: str, collection_id: str, message: str, history: lis
 
 
 async def search(tenant_id: str, collection_id: str, message: str, history: list[dict] | None = None,
-                 *, companion_id: str | None = None, rewrite=None, full_main: bool = False) -> KbResult:
+                 *, companion_id: str | None = None, rewrite=None, full_main: bool = False,
+                 skip_judge: bool = False) -> KbResult:
     """The passages that answer `message` from one collection of one business. Never raises.
     companion_id switches on the learned shortcuts of that character.
     rewrite: a rewrite task the caller already started for this message (the engine shares one with
     memory search); left out, the rewrite call is made here.
     full_main: send the main resource whole (whole_main) for every question that needs the books, plus the
     other books' best pieces; small talk still searches nothing.
+    skip_judge: skip the LLM judge and keep the top 2 candidates by score when True.
     Slower than SEARCH_TIMEOUT_SECONDS counts as a failure: the reply goes on without passages."""
     try:
         return await asyncio.wait_for(_search(tenant_id, collection_id, message, history, companion_id, rewrite,
-                                              full_main), SEARCH_TIMEOUT_SECONDS)
+                                              full_main, skip_judge=skip_judge), SEARCH_TIMEOUT_SECONDS)
     except Exception as exc:        # includes TimeoutError
         logger.warning("companion kb: search failed tenant=%s collection=%s (%s)",
                        tenant_id, collection_id, type(exc).__name__)

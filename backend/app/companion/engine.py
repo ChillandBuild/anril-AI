@@ -364,9 +364,13 @@ async def _knowledge(tenant_id: str, companion: dict, message: str, history: lis
     if not collection_id:
         return None
     try:
-        whole = {"full_main": True} if companion.get("full_main_resource") else {}   # only when switched on
+        opts = {}
+        if companion.get("full_main_resource"):
+            opts["full_main"] = True   # only when switched on
+        if companion.get("topic_rules") and companion.get("kb_judge_off"):
+            opts["skip_judge"] = True
         return await kb_search.search(tenant_id, collection_id, message, history, companion_id=companion["id"],
-                                      rewrite=rewrite, **whole)
+                                      rewrite=rewrite, **opts)
     except Exception as exc:
         logger.warning("companion %s: knowledge search failed (%s)", companion["id"], type(exc).__name__)
         return KbResult(failed=True)
