@@ -21,6 +21,8 @@ A 402 or 429 from the model stops the remaining cases.
 Sets:
   golden_synthetic.json  5 made-up businesses in different domains (committed)
   golden_real.json       real inbound messages from the key tenant (gitignored)
+  golden_kelirsm.json    kelirsm's real inbound messages, English/Tanglish/Tamil script (gitignored;
+                         --real-file evals/replies/golden_kelirsm.json --situations-business kelirsm)
 """
 import argparse
 import asyncio
@@ -48,6 +50,7 @@ _UNSET = object()
 REAL_HANDOVER_LINE = ""  # set by --real-handover-line
 REAL_DESCRIPTION = ""  # set by --real-description-file
 SITUATION_CARDS: list[dict] = []  # set by --situations-file (real cases only)
+REAL_FILE = HERE / "golden_real.json"  # set by --real-file
 # USD per 1M tokens (input, output incl. thinking), list prices checked 2026-12-07. Unknown models are
 # priced as JUDGE_MODEL, the dearest here.
 PRICES = {"gemini-3.1-flash-lite": (0.25, 1.50), "gemini-3.5-flash-lite": (0.30, 2.50),
@@ -115,9 +118,8 @@ def load_cases(only: str | None) -> tuple[list[dict], dict]:
     cases: list[dict] = []
     if only in (None, "synthetic"):
         cases += synth["cases"]
-    real = HERE / "golden_real.json"
-    if only in (None, "real") and real.exists():
-        cases += json.loads(real.read_text())
+    if only in (None, "real") and REAL_FILE.exists():
+        cases += json.loads(REAL_FILE.read_text())
     return cases, synth["businesses"]
 
 
@@ -367,6 +369,8 @@ async def main() -> None:
                         help="JSONL of {business, when, do}: Situations cards for the real cases")
     parser.add_argument("--situations-business", default="astro",
                         help="which business's cards in --situations-file the real tenant gets")
+    parser.add_argument("--real-file", default=None,
+                        help="real cases from this file instead of golden_real.json (e.g. golden_kelirsm.json)")
     parser.add_argument("--ids", default=None, help="comma-separated case ids: run only these (a cheap recheck)")
     parser.add_argument("--max-rupees", type=float, default=100.0, help="refuse to run above this estimate")
     parser.add_argument("--estimate-only", action="store_true", help="print the cost estimate and stop")
@@ -375,6 +379,9 @@ async def main() -> None:
         rows = [json.loads(line) for line in Path(args.situations_file).read_text().splitlines() if line.strip()]
         SITUATION_CARDS.extend(r for r in rows if r.get("business") == args.situations_business)
         print(f"Situations on: {len(SITUATION_CARDS)} cards for '{args.situations_business}'")
+    if args.real_file:
+        global REAL_FILE
+        REAL_FILE = Path(args.real_file)
     if args.real_handover_line:
         global REAL_HANDOVER_LINE
         REAL_HANDOVER_LINE = args.real_handover_line
