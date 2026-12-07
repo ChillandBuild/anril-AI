@@ -4,6 +4,7 @@
   POST /api/v1/voice-campaigns/hooks/<secret>/cdr                              a call ended (the report)
        a call joined to a telecaller sends TWO reports: the person's side and the telecaller's side ("leg b")
   POST /api/v1/voice-campaigns/hooks/<secret>/notify                           ringing / answered / ended (live state)
+  POST /api/v1/voice-campaigns/hooks/<secret>/debug                            Piopiy's own error details (log only)
 
 Piopiy signs nothing and sends no secret header (measured 30 Nov 2026), so the long random word in
 the path (env PIOPIY_WEBHOOK_SECRET) is the only proof a message is from Piopiy. A wrong word gets a
@@ -11,8 +12,9 @@ plain 404. The tenant is never read from the message: it comes from our own row,
 services/voice_campaign_results drops a message whose phone number does not match that row.
 
 The cdr and notify addresses are set once, account-wide, in the Piopiy dashboard
-(Settings > Developer > Webhooks, types "CDR" and "Notify"). The keypress address travels inside
-each call request (services/piopiy_client.py).
+(Settings > Developer > Webhooks, types "Call Report" and "Call Notification"; on 7 Dec 2026 only
+Call Report was set). The debug address goes in the Piopiy app's "Debug URL". The keypress address
+travels inside each call request (services/piopiy_client.py).
 """
 from __future__ import annotations
 
@@ -68,14 +70,20 @@ def _check_secret(secret: str) -> None:
         raise HTTPException(status_code=404, detail="Not found")
 
 
-async def _read_object(request: Request) -> dict:
-    """The body as a JSON object, or a 4xx. Size is checked on the bytes actually read."""
+async def _read_capped(request: Request) -> bytes:
+    """The body, or 413. Size is checked on the bytes actually read."""
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > MAX_BODY_BYTES:
         raise HTTPException(status_code=413, detail="Body too large")
     raw = await request.body()
     if len(raw) > MAX_BODY_BYTES:
         raise HTTPException(status_code=413, detail="Body too large")
+    return raw
+
+
+async def _read_object(request: Request) -> dict:
+    """The body as a JSON object, or a 4xx."""
+    raw = await _read_capped(request)
     try:
         data = json.loads(raw)
     except ValueError:
@@ -167,4 +175,88 @@ async def piopiy_notify(secret: str, request: Request):
         except Exception as exc:
             # The type only: a database error message can quote the whole row, phone numbers included.
             logger.warning("bulk call %s: live event not saved: %s", row_id, type(exc).__name__)
+    return {"ok": True}
+
+
+# ---- the app's "Debug URL" -------------------------------------------------------------------------
+# Piopiy does not document what it sends there, and it may quote our own request back: the keypress
+# address (with the secret word), phone numbers and the person's columns from the uploaded file.
+_DEBUG_LINE_CHARS = 4000
+_DEBUG_VALUE_CHARS = 200
+_DEBUG_MAX_DEPTH = 8
+_HIDDEN = "[hidden]"
+_PERSONAL_KEYS = {"variables", "contact_values", "metadata"}  # only our two tags are shown from these
+_OUR_TAGS = {"vc_row", "vc_leg"}
+_SECRET_KEY_RE = re.compile(r"token|secret|authorization|password|api_?key|cookie", re.I)
+_PHONE_LIKE_RE = re.compile(r"\d{7,}|\d{5}[ -]\d{5}|\d{3}[ -]\d{3}[ -]\d{4}")
+_PERSONAL_WORD_RE = re.compile("|".join(_PERSONAL_KEYS), re.I)
+# Our request quoted inside plain text (an error sentence, a cut echo, form data): nothing after the word is kept.
+_QUOTED_PERSONAL_RE = re.compile(rf"((?:{_PERSONAL_WORD_RE.pattern})(?=\s*[^\w\s])).*", re.I | re.S)
+
+
+def _clean_text(text: str) -> str:
+    """Blank secrets and phone-like numbers. Always before cutting to length: half a secret is not recognised."""
+    text = hide_secret(_QUOTED_PERSONAL_RE.sub(r"\1 [hidden]", text))
+    for secret in (settings.piopiy_webhook_secret, settings.piopiy_token):
+        if secret and secret.strip():
+            text = text.replace(secret.strip(), _HIDDEN)
+    return _PHONE_LIKE_RE.sub("[number]", text)
+
+
+def _as_json(text: str):
+    """The parsed object or list, or None when the text is not one."""
+    if not text.lstrip().startswith(("{", "[")):
+        return None
+    try:
+        return json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+
+
+def _clean(value, depth: int = 0, personal: bool = False):
+    if depth > _DEBUG_MAX_DEPTH:
+        return "..."
+    if isinstance(value, dict):
+        cleaned = {}
+        # A validator's complaint names the field in one entry and quotes its value in another.
+        about_personal = any(isinstance(v, str) and _PERSONAL_WORD_RE.search(v) for v in value.values())
+        for key, item in value.items():
+            name = _clean_text(key)[:60]
+            if _SECRET_KEY_RE.search(key) or (about_personal and key in ("data", "value")):
+                cleaned[name] = _HIDDEN
+            elif key in _OUR_TAGS:
+                cleaned[name] = item if _UUID_RE.fullmatch(str(item)) else _clean(item, depth + 1)
+            else:
+                cleaned[name] = _clean(item, depth + 1, personal or bool(_PERSONAL_WORD_RE.search(key)))
+        return cleaned
+    if isinstance(value, list):
+        return [_clean(item, depth + 1, personal) for item in value[:50]]
+    if isinstance(value, str):
+        quoted = _as_json(value)  # a request body quoted inside a text field
+        if quoted is not None:
+            return _clean(quoted, depth + 1, personal)
+        return _HIDDEN if personal else _clean_text(value)[:_DEBUG_VALUE_CHARS]
+    if personal:
+        return _HIDDEN
+    return "[number]" if _PHONE_LIKE_RE.search(str(value)) else value
+
+
+def debug_summary(raw: bytes, content_type: str | None) -> str:
+    """One safe log line. Example: {"error": "INVALID_PCMO_SCHEMA", "to_number": "919840011223"}
+    -> {"type": "application/json", "bytes": 62, "body": {"error": "INVALID_PCMO_SCHEMA", "to_number": "[number]"}}."""
+    text = raw.decode("utf-8", "replace")
+    data = _as_json(text)
+    body = _clean_text(text)[:_DEBUG_VALUE_CHARS] if data is None else _clean(data)
+    line = {"type": (content_type or "")[:60], "bytes": len(raw), "body": body}
+    safe = json.dumps(line, ensure_ascii=False).encode("utf-8", "replace").decode("utf-8")  # a broken character
+    return safe[:_DEBUG_LINE_CHARS]
+
+
+@router.post("/{secret}/debug")
+async def piopiy_debug(secret: str, request: Request):
+    """Whatever Piopiy sends to the app's "Debug URL" is written to our log, cleaned, and answered ok.
+    Nothing is saved and no call is touched."""
+    _check_secret(secret)
+    raw = await _read_capped(request)
+    logger.info("piopiy debug %s", debug_summary(raw, request.headers.get("content-type")))
     return {"ok": True}
