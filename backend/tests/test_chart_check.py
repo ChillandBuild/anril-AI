@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from app.companion.chart_check import (check_claim, find_claims, find_wrong, parse_app_data, planet_name, redo_note,
+from app.companion.chart_check import (Chart, check_claim, find_claims, find_wrong, parse_app_data, planet_name, redo_note,
                                        sign_name)
 
 CHART = {
@@ -444,3 +444,14 @@ def test_next_bhukti_inside_the_running_dasa_is_not_a_wrong_next_dasa():
     assert status != "wrong"
     status, why = check_claim(c, {"kind": "period", "level": "dasa", "planet": "குரு", "when": "next"})
     assert status == "wrong" and "ராகு" in why
+
+
+def test_own_sign_claim_in_a_clause_naming_several_planets_is_still_checked():
+    # eval 7 Dec: "...செவ்வாய் தசை - புதன் புத்தி, ... குரு 6ம் இடத்துல இருந்தாலும், புதன் லக்னத்துல ஆட்சி பலத்தோட..."
+    # three planets in one clause hid the wrong ஆட்சி; the comma piece holding the claim names only புதன்
+    c = Chart(lagna="ரிஷபம்", d1={"புதன்": "ரிஷபம்", "குரு": "துலாம்", "செவ்வாய்": "தனுசு"})
+    text = ("இப்போ நடக்குற செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2026 வரைக்கும் லாப ஸ்தான அதிபதி குரு 6ம் இடத்துல "
+            "இருந்தாலும், புதன் லக்னத்துல ஆட்சி பலத்தோட இருக்கறதால தொழில்ல முன்னேற்றம் இருக்கும்.")
+    assert "புதன் is not ஆட்சி: the chart has it in ரிஷபம்" in find_wrong(c, text)
+    ok = text.replace("ஆட்சி பலத்தோட", "பலத்தோட")
+    assert not any("ஆட்சி" in r for r in find_wrong(c, ok))

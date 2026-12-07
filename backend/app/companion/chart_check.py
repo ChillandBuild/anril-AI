@@ -539,6 +539,25 @@ def _mentions(clause: str) -> list[tuple[str, object, str]]:
     return out
 
 
+def _dignity_where(c: Chart, clause: str, ms) -> list[tuple[str, str]]:
+    """"சனி 6ம் இடத்துலயே ஆட்சி பலத்தோட": the dignity of the one planet named, where the chart puts it (birth or
+    today). Only a clause naming one planet, no sign, and a house or "your"."""
+    planets = [m[1] for m in ms if m[0] == "p"]
+    if not (len(set(planets)) == 1 and not any(m[0] in "sRL" for m in ms) and planets[0] in EXALTED
+            and (any(m[0] == "h" for m in ms) or _YOUR.search(clause))):
+        return []
+    p = planets[0]
+    where = {x for x in (c.d1.get(p), c.transit.get(p)) if x}
+    out = []
+    for dignity, pat in _DIGNITY.items():
+        if re.search(pat, clause, re.I) and where:
+            results = [check_claim(Chart(d1={p: sg}), {"kind": "dignity", "planet": p, "dignity": dignity})
+                       for sg in sorted(where)]
+            out.append(("ok", "") if any(r[0] == "ok" for r in results) else
+                       ("wrong", f"{p} is not {dignity}: the chart has it in {' / '.join(sorted(where))}"))
+    return out
+
+
 def _rule_checks(c: Chart, clause: str, ms) -> list[tuple[str, str]]:
     """Dignity (true for everyone: "Sani aatchi in Mithunam" is wrong), sign lords, house lords
     ("7ம் அதிபதி சந்திரன்": house 7 from lagnam or from rasi must be ruled by சந்திரன்), and the sign of a
@@ -547,17 +566,13 @@ def _rule_checks(c: Chart, clause: str, ms) -> list[tuple[str, str]]:
     planets = [m[1] for m in ms if m[0] == "p"]
     signs = [m[1] for m in ms if m[0] in "sRL"]
     exact_lord = any(_LORD_EXACT.match(w) for w in _WORD_SPLIT.split(clause))
-    if (len(set(planets)) == 1 and not signs and planets[0] in EXALTED
-            and (any(m[0] == "h" for m in ms) or _YOUR.search(clause))):
-        # "சனி 6ம் இடத்துலயே ஆட்சி பலத்தோட": the dignity of the planet where the chart puts it (birth or today)
-        p = planets[0]
-        where = {x for x in (c.d1.get(p), c.transit.get(p)) if x}
-        for dignity, pat in _DIGNITY.items():
-            if re.search(pat, clause, re.I) and where:
-                results = [check_claim(Chart(d1={p: sg}), {"kind": "dignity", "planet": p, "dignity": dignity})
-                           for sg in sorted(where)]
-                out.append(("ok", "") if any(r[0] == "ok" for r in results) else
-                           ("wrong", f"{p} is not {dignity}: the chart has it in {' / '.join(sorted(where))}"))
+    out += _dignity_where(c, clause, ms)
+    if len(set(planets)) > 1:
+        # "...புதன் புத்தி, ... குரு 6ம் இடத்துல இருந்தாலும், புதன் லக்னத்துல ஆட்சி பலத்தோட": three planets hid the
+        # claim (eval 7 Dec); the comma piece holding the dignity word is checked on its own
+        for piece in clause.split(","):
+            if any(re.search(pat, piece, re.I) for pat in _DIGNITY.values()):
+                out += _dignity_where(c, piece, _mentions(piece))
     if len(set(planets)) == 1 and signs:
         p = planets[0]
         for dignity, pat in _DIGNITY.items():

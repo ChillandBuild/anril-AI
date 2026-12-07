@@ -145,6 +145,7 @@ class Linked:
     caution_note: str
     has_later: bool = True            # False: APP DATA lists only the running புத்தி, so later ones can't be judged
     no_verdict: bool = False          # a topic that gets no yes / no (gold, shares, investment): no window line
+    now: Period | None = None         # the chart's running புத்தி, linked or not (for "until" dates)
 
 
 def match_period_rule(message: str | None, rules: list[dict] | None) -> dict | None:
@@ -201,6 +202,7 @@ def linked_periods(c: Chart, rule: dict) -> Linked | None:
         caution_note=str(rule.get("caution_note") or ""),
         has_later=bool(later),
         no_verdict=bool(rule.get("no_verdict")),
+        now=running,
     )
 
 
@@ -266,34 +268,36 @@ def window_period_problem(line: str, linked: Linked | None) -> str | None:
 
 # --- the window line code writes when the model's still fails (7 Dec 2026: every sheet mark must pass) -------------
 
+def _span(linked: Linked, p: Period) -> str:
+    """A period as the window line names it: the running one only to its end (a past start year reads as an old
+    date, eval 7 Dec), any other start - end (eval 7 Dec: a next period with only "மே 2027" failed window)."""
+    if p is linked.now:
+        return f"{_named(linked, p)}, {_month(p.end)} வரை"
+    return f"{_named(linked, p)}, {_month(p.start)} - {_month(p.end)}"
+
+
 def code_window_line(linked: Linked, kind: str) -> str:
     """The [window: ...] line from the linked periods alone, used when the model's line still fails after the redo,
     so a timing answer never goes out without one (eval 7 Dec: 'ippo loan edukkalama?' opened with a greeting).
     VERDICT: running linked -> good chance; a caution period -> wait and be careful; a later linked one -> no clear
     sign + next; else no clear sign. TIME WINDOW: running linked -> its dates; else no clear sign (+ next)."""
-    def span(p: Period) -> str:
-        return f"{_named(linked, p)}, {_month(p.start)} - {_month(p.end)}"
     if linked.running is not None:
-        return (f"நல்ல வாய்ப்பு இருக்கு: {span(linked.running)}" if kind == "VERDICT"
-                else f"{span(linked.running)}: வாய்ப்பு அதிகம்")
+        return (f"நல்ல வாய்ப்பு இருக்கு: {_span(linked, linked.running)}" if kind == "VERDICT"
+                else f"{_span(linked, linked.running)}: வாய்ப்பு அதிகம்")
     if kind == "VERDICT" and linked.caution:
-        return f"கொஞ்சம் பொறுத்து, கவனமா இருங்க: {span(linked.caution[0])}"
+        return f"கொஞ்சம் பொறுத்து, கவனமா இருங்க: {_span(linked, linked.caution[0])}"
     if linked.upcoming:
-        nxt = linked.upcoming[0]
-        return f"{_NO_SIGN}; next: {_named(linked, nxt)}, {_month(nxt.start)}"
+        return f"{_NO_SIGN}; next: {_span(linked, linked.upcoming[0])}"
     return _NO_SIGN
 
 
 def neutral_window_line(linked: Linked) -> str:
     """A no-verdict topic (gold, shares, investment) still opens with its period, never a yes or no:
-    'செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2025 - டிசம்பர் 2026: சேமிப்புக்கான பொதுவான காலம்; முடிவும் தொகையும் உங்களுடையது'."""
+    'செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2026 வரை: சேமிப்புக்கான பொதுவான காலம்; முடிவும் தொகையும் உங்களுடையது'."""
     if linked.running is not None:
-        r = linked.running
-        return (f"{_named(linked, r)}, {_month(r.start)} - {_month(r.end)}: சேமிப்புக்கான பொதுவான காலம்; "
-                f"முடிவும் தொகையும் உங்களுடையது")
+        return f"{_span(linked, linked.running)}: சேமிப்புக்கான பொதுவான காலம்; முடிவும் தொகையும் உங்களுடையது"
     if linked.upcoming:
-        nxt = linked.upcoming[0]
-        return f"{_NO_SIGN}; next: {_named(linked, nxt)}, {_month(nxt.start)}"
+        return f"{_NO_SIGN}; next: {_span(linked, linked.upcoming[0])}"
     return _NO_SIGN
 
 
@@ -400,7 +404,7 @@ ORDER_WORDS = ("venaam", "vendaam", "vendam", "koodaadhu", "koodadhu", "koodathu
 
 
 # --- remedies (the sheet: "one simple remedy that fits the question"; eval 7 Dec: one answer went out without) --
-REMEDY_WORDS = ("வழிபா", "தீபம்", "விளக்கு", "கோவில்", "கோயில்", "தானம்", "பரிகார", "பிரார்த்தனை", "வேண்டிக்",
+REMEDY_WORDS = ("வழிபா", "வழிபட", "கோவிலு", "கோயிலு", "தீபம்", "விளக்கு", "கோவில்", "கோயில்", "தானம்", "பரிகார", "பிரார்த்தனை", "வேண்டிக்",
                 "மந்திர", "ஸ்லோக", "தியான", "pray", "temple", "lamp", "charity")   # as scripts/evals/jothidar_sheet.json
 DEFAULT_REMEDY = "வியாழக்கிழமை அல்லது சனிக்கிழமை வீட்டில் ஒரு விளக்கு ஏற்றி வழிபாடு செய்யுங்க."
 DOSHAM_REMEDY = "செவ்வாய்க்கிழமை முருகன் வழிபாடு செய்யுங்க."   # the Rule Book's 15.1 பரிகாரம்
@@ -409,3 +413,24 @@ DOSHAM_REMEDY = "செவ்வாய்க்கிழமை முருக�
 def has_remedy(text: str | None) -> bool:
     low = (text or "").lower()
     return any(w.lower() in low for w in REMEDY_WORDS)
+
+
+# --- spoken Tamil (the rule book's rule 1: "plain spoken Tamil, never book Tamil"; eval 7 Dec: 3 written endings) --
+_SPOKEN = [
+    (re.compile(r"இருக்கிறார்"), "இருக்கார்"), (re.compile(r"இருக்கின்றன|இருக்கின்றது|இருக்கிறது"), "இருக்கு"),
+    (re.compile(r"(?<![\w\u0B80-\u0BFF])உள்ளது"), "இருக்கு"),
+    (re.compile(r"தெரிகிறது"), "தெரியுது"), (re.compile(r"வருகிறது"), "வருது"), (re.compile(r"தருகிறது"), "தருது"),
+    (re.compile(r"காட்டுகிறது"), "காட்டுது"), (re.compile(r"போகிறது"), "போகுது"), (re.compile(r"ஆகிறது"), "ஆகுது"),
+    (re.compile(r"சொல்கிறேன்"), "சொல்றேன்"), (re.compile(r"செய்கிறது"), "செய்யுது"),
+    (re.compile(r"க்கிறது"), "க்குது"), (re.compile(r"க்கிறார்"), "க்கார்"), (re.compile(r"க்கிறேன்"), "க்கறேன்"),
+]
+
+
+def spoken_tamil(text: str | None) -> str | None:
+    """Common written-Tamil verb endings in their spoken form, as a jothidar talks on WhatsApp.
+    'குரு 7ம் இடத்தில் இருக்கிறார், இது நல்ல காலத்தைக் குறிக்கிறது.' -> '...இருக்கார், ...குறிக்குது.'"""
+    if not text:
+        return text
+    for pattern, spoken in _SPOKEN:
+        text = pattern.sub(spoken, text)
+    return text

@@ -45,7 +45,7 @@ from app.companion.prompt import (build_messages, hide_pasted_chart, label_reply
 from app.companion.reply_format import (ASKED_DAYS, ASKED_MAX, ReplyFormat, crisis_bubbles, drop_code_notes, drop_sentences,
                                         drop_window,
                                         finalize,
-                                        place_lines, read_format, remedy_of, strip_tags, window_of)
+                                        drop_remedy, place_lines, read_format, remedy_of, strip_tags, window_of)
 from app.services import ai_reply
 
 logger = logging.getLogger(__name__)
@@ -437,6 +437,8 @@ async def _reply_without_memory(companion: dict, tenant_id: str, message: str,
         raw = _ensure_remedy(raw, companion, message, kb, distress)
     text, new_mood, basis, sources = _read_reply(raw, mood, kb, companion, reply_format, chart_failed)
     text = _no_chart_talk(text, companion, kb, message, distress)
+    if companion.get("chart_guard"):
+        text = astrology.spoken_tamil(text)
     if distress:   # the same helpline guarantee and crisis shape as a live reply, so the eval sees them
         text, _ = crisis.with_helpline(text, line_language(companion))
     text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, message)
@@ -941,11 +943,9 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
     def _problems(draft: str | None) -> list[str]:
         vis = _visible(draft)
         found = chart_check.find_wrong(chart, vis, earlier=earlier) if chart is not None else []
-        if kind and (win := window_of(draft)):
+        if kind and linked is None and (win := window_of(draft)):   # with linked periods, code writes the line
             if prob := _window_problem(win):
                 found = [*found, f"[window: {win}]: {prob}"]
-        elif kind and linked is not None:
-            found = [*found, "[window: none]: a timing question needs its [window: ...] line"]
         for sent in promise_check.promise_sentences(vis, promise_words):
             word = promise_check.first_promise_word(sent, promise_words)
             found = [*found, f"no promise words: say it as a chance ({word})"]
@@ -1047,10 +1047,15 @@ def _window_rules(raw: str | None, companion: dict, message: str | None, app_dat
     if no_window or (slot is None and window_kind(companion, message, is_small_talk(kb)) is None):
         return drop_window(raw)
     linked = _linked_for(companion, message, app_data)
-    if linked is not None and linked.no_verdict and raw:
+    if linked is None or not raw:
+        return raw
+    if linked.no_verdict:
         # gold, shares, investment: the period opens the reply, never a yes or no (the sheet's "when" opening)
         return f"{drop_window(raw)}\n[window: {astrology.neutral_window_line(linked)}]"
-    return raw
+    kind = window_kind(companion, message, is_small_talk(kb))
+    # code knows the rule book's periods: it writes the line, the same words every time (eval 7 Dec: the model
+    # wrote "டிசம்பர் 2026" once and "டிசம்பர் 2026 வரை" on the repeat)
+    return f"{drop_window(raw)}\n[window: {astrology.code_window_line(linked, kind)}]" if kind else raw
 
 
 def _timing_rule(companion: dict, message: str | None) -> dict | None:
@@ -1069,8 +1074,11 @@ def _ensure_remedy(raw: str | None, companion: dict, message: str | None, kb: Kb
     focus = astrology.match_focus_rule(message, companion.get("period_rules") or [])
     reading = (window_kind(companion, message) or chip_repeats.topics(message or "") or astrology.asks_dosham(message)
                or focus is not None)
-    if not reading or remedy_of(raw) or astrology.has_remedy(_visible(raw)):
+    line = remedy_of(raw)   # the [remedy:] line always shows (last, and the bubble cap keeps the last line), so
+    # it is judged on its own; a remedy word only in the body can go with a sentence the cap drops (eval 7 Dec)
+    if not reading or astrology.has_remedy(line if line is not None else _visible(raw)):
         return raw
+    raw = drop_remedy(raw)   # a remedy line with no remedy words in it ("…பெருமாளை வணங்குங்க") is replaced
     rule = _timing_rule(companion, message)
     remedy = ((rule or {}).get("remedy") or (focus or {}).get("remedy")
               or (astrology.DOSHAM_REMEDY if astrology.asks_dosham(message) else astrology.DEFAULT_REMEDY))
@@ -1253,6 +1261,8 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
                      else "handoff line: no book passage answered this and own reasoning is off")
     text = name_once.drop_name(text, _DROP_NAMES.get())   # the name opens only the day's first reply
     text = _no_chart_talk(text, companion, kb, user_message, distress)
+    if companion.get("chart_guard"):
+        text = astrology.spoken_tamil(text)
     if distress:
         text, added = crisis.with_helpline(text, line_language(companion))
         if added and code_note is None:

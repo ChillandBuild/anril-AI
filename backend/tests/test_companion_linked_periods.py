@@ -105,8 +105,8 @@ def test_chart_listing_only_the_running_bhukti_never_rejects_a_next_period():
 
 
 def test_engine_redoes_an_unlinked_window_and_shows_the_block(env):
-    """End to end on the live path: the prompt carries LINKED PERIODS, and a window naming an unlinked
-    புத்தி is sent back once for a redo with the reason."""
+    """End to end on the live path: the prompt carries LINKED PERIODS, and the window line is code's own from the
+    linked periods (no redo needed): the same words every time."""
     import json
     from tests.test_companion_chart_guard import _guard
 
@@ -123,14 +123,13 @@ def test_engine_redoes_an_unlinked_window_and_shows_the_block(env):
     })
     bad = ("[mood: calm] [used: none] உங்க 10ம் அதிபதி சனி.\n"
            "[window: இப்போ தெளிவான அறிகுறி இல்ல; next: செவ்வாய் தசை - சுக்கிரன் புத்தி, மே 2027 - ஜூலை 2028]")
-    good = ("[mood: calm] [used: none] உங்க 2ம் அதிபதி புதன்.\n"
-            "[window: செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2025 - டிசம்பர் 2026: லாபத்துக்கு வாய்ப்பு அதிகம்]")
-    env.state["replies"] = [bad, good]
+    env.state["replies"] = [bad]
     r = reply(env.jothidar["id"], "business-la eppo laabam varum?", app_data=app)
     first_prompt = env.state["llm"][0]["messages"][-1]["content"]
     assert "[LINKED PERIODS" in first_prompt and "புதன் புத்தி" in first_prompt
-    assert len(env.state["llm"]) == 2 and "linked period" in env.state["llm"][1]["messages"][-1]["content"]
-    assert r.text.startswith("செவ்வாய் தசை - புதன் புத்தி")
+    assert len([c for c in env.state["llm"] if c.get("purpose") == "companion_reply"]) <= 1
+    assert r.text.startswith("செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2026 வரை: வாய்ப்பு அதிகம்")
+    assert "சுக்கிரன் புத்தி" not in r.text
 
 
 def test_gold_rule_with_no_verdict_says_so_in_the_block():
@@ -145,12 +144,13 @@ def test_gold_rule_with_no_verdict_says_so_in_the_block():
 
 def test_code_window_line_for_each_case():
     c = _chart()
-    assert astrology.code_window_line(astrology.linked_periods(c, RULES[0]), "TIME WINDOW").startswith(
-        "செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2025 - டிசம்பர் 2026")
+    assert astrology.code_window_line(astrology.linked_periods(c, RULES[0]), "TIME WINDOW") == (
+        "செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2026 வரை: வாய்ப்பு அதிகம்")   # running: only its end (no past year)
     loan = astrology.code_window_line(astrology.linked_periods(c, RULES[1]), "VERDICT")
     assert loan.startswith("கொஞ்சம் பொறுத்து, கவனமா இருங்க: செவ்வாய் தசை - சுக்கிரன் புத்தி, மே 2027")
     marriage = astrology.code_window_line(astrology.linked_periods(c, RULES[2]), "TIME WINDOW")
-    assert marriage == "இப்போ தெளிவான அறிகுறி இல்ல; next: செவ்வாய் தசை - சுக்கிரன் புத்தி, மே 2027"
+    # the next period with its end too (eval 7 Dec: "மே 2027" alone failed window when the body gave no end)
+    assert marriage == "இப்போ தெளிவான அறிகுறி இல்ல; next: செவ்வாய் தசை - சுக்கிரன் புத்தி, மே 2027 - ஜூலை 2028"
 
 
 def test_loan_verdict_must_name_the_caution_period():
@@ -249,6 +249,8 @@ def test_gold_neutral_window_opens_with_the_period_and_no_yes_or_no():
 def test_remedy_words_follow_the_sheet():
     assert astrology.has_remedy("வியாழக்கிழமை குரு வழிபாடு செய்யுங்க.")
     assert not astrology.has_remedy("பொறுமையா இருங்க.")
+    # eval 7 Dec: Tamil endings bend the word ("கோவிலுக்கு", "வழிபடுங்கள்"); a real remedy still counts
+    assert astrology.has_remedy("புதன்கிழமை பெருமாள் கோவிலுக்குச் சென்று வழிபடுங்கள்.")
 
 
 def test_engine_adds_the_rule_books_remedy_when_the_model_gives_none(env):
@@ -269,7 +271,34 @@ def test_engine_adds_the_rule_books_remedy_when_the_model_gives_none(env):
     assert r.text.endswith("புதன்கிழமை பெருமாள் வழிபாடு செய்யுங்க.")
 
 
+def test_a_remedy_line_without_a_remedy_is_replaced_even_when_the_body_names_one(env):
+    # eval 7 Dec: the body's remedy word sat in a sentence the 300-character cap can drop, so the [remedy:]
+    # line itself is what the person is sure to see, and it must hold the remedy
+    import json
+    from tests.test_companion_chart_guard import _guard
+    _guard(env)
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
+    comp["period_rules"] = [{**RULES[0], "remedy": "புதன்கிழமை பெருமாள் வழிபாடு செய்யுங்க."}]
+    app = json.dumps({
+        "overview": {"lagnam": "Rishabam (Taurus)", "rasi": "Kadagam (Cancer)"},
+        "dasa": {"now": {"dasa": "Mars", "from": "2022-06-10", "to": "2029-06-10", "bhukti": "Mercury",
+                         "bhukti_from": "2025-12-09", "bhukti_to": "2026-12-06"},
+                 "bhuktis_of_this_dasa": [["Mercury", "2025-12-09", "2026-12-06"], ["Ketu", "2026-12-06", "2027-05-03"]]},
+    })
+    env.state["replies"] = ["[mood: calm] [used: none] உங்க 2ம் அதிபதி புதன். கோவில் போறது மனசுக்கு நல்லது.\n"
+                            "[remedy: பொறுமையா இருங்க]"]
+    r = reply(env.jothidar["id"], "business-la eppo laabam varum?", app_data=app)
+    assert r.text.endswith("புதன்கிழமை பெருமாள் வழிபாடு செய்யுங்க.")
+    assert "பொறுமையா இருங்க" not in r.text
+
+
 def test_dropping_a_sentence_keeps_the_bubble_break_on_its_own_line():
     from app.companion.reply_format import drop_sentences
     text = "வணக்கம் விவேக். உங்க ஜாதகத்துல சனி.\n---\nமனசு கஷ்டமா இருக்கு."
     assert drop_sentences(text, astrology.is_chart_talk) == "வணக்கம் விவேக்.\n---\nமனசு கஷ்டமா இருக்கு."
+
+
+def test_spoken_tamil_turns_written_endings_into_spoken_ones():
+    text = "குரு 7ம் இடத்தில் இருக்கிறார், இது நல்ல காலத்தைக் குறிக்கிறது. வாய்ப்பு உள்ளது."
+    assert astrology.spoken_tamil(text) == "குரு 7ம் இடத்தில் இருக்கார், இது நல்ல காலத்தைக் குறிக்குது. வாய்ப்பு இருக்கு."
+

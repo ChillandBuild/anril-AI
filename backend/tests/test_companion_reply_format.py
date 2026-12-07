@@ -1,5 +1,6 @@
 """reply_format: the opt-in chat-bubble shape of a companion reply (pure functions)."""
 import pytest
+from app.companion import reply_format
 from pydantic import ValidationError
 
 from app.companion.reply_format import (ASKED_CHARS, ASKED_MAX, CHIP_IDEAS, CHIPS, GENERIC_TAGS, MAX_BUBBLES, ReplyFormat, Shaped, finalize,
@@ -310,3 +311,25 @@ def test_crisis_shape_is_care_then_the_helpline_bubble():
 def test_crisis_shape_without_the_number_keeps_only_care():
     from app.companion.reply_format import crisis_bubbles
     assert crisis_bubbles("நான் இங்கதான் இருக்கேன். சொல்லுங்க.") == ["நான் இங்கதான் இருக்கேன். சொல்லுங்க."]
+
+
+def test_dropping_chart_talk_keeps_a_tag_line_whole():
+    # eval 7 Dec (sad small talk, both runs): the chart-talk filter split the chips line at "?" and dropped its
+    # last idea ("...கேது புத்தி எப்படி?]") with the "]", so "[chips: ..." leaked into the bubble
+    from app.companion.packs import astrology
+    chips = "[chips: வேலை எப்படி இருக்கும்? | வெளிநாடு வாய்ப்புண்டா? | என் ஜாதகத்துல கேது புத்தி எப்படி?]"
+    text = f"மூச்சுப் பயிற்சி பண்ணுங்க. உங்க ஜாதகத்துல சனி 6ல் இருக்கார்.\n{chips}"
+    assert reply_format.drop_sentences(text, astrology.is_chart_talk) == f"மூச்சுப் பயிற்சி பண்ணுங்க.\n{chips}"
+
+
+def test_a_tag_left_open_at_the_line_end_is_still_a_tag():
+    # safety net: a "[chips: a | b?" line with no "]" is still read as the tag, never shown
+    text = "மூச்சுப் பயிற்சி பண்ணுங்க.\n[chips: வேலை எப்படி இருக்கும்? | வெளிநாடு வாய்ப்புண்டா?"
+    assert reply_format.strip_tags(text) == "மூச்சுப் பயிற்சி பண்ணுங்க."
+    assert reply_format._chips(text) == ["வேலை எப்படி இருக்கும்?", "வெளிநாடு வாய்ப்புண்டா?"]
+
+
+def test_a_line_opening_with_tags_still_loses_its_chart_talk():
+    from app.companion.packs import astrology
+    text = "[mood: calm] [used: talk] வணக்கம். உங்க ஜாதகத்துல சனி 6ல் இருக்கார்."
+    assert "சனி" not in reply_format.drop_sentences(text, astrology.is_chart_talk)

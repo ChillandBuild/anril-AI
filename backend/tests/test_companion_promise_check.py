@@ -37,7 +37,7 @@ def test_engine_promise_redo_then_cut(env):  # noqa: F811
     assert len(env.state["llm"]) == 2
     assert "no promise words: say it as a chance (கண்டிப்பா)" in env.state["llm"][1]["messages"][-1]["content"]
     assert "கண்டிப்பா" not in r.text
-    assert "குரு உங்கள் 8-ம் வீட்டில் இருக்கிறார்." in r.text
+    assert "குரு உங்கள் 8-ம் வீட்டில் இருக்கார்." in r.text   # spoken Tamil since 7 Dec
     assert r.basis != "handoff"
 
     # Non-chart_guard characters are not checked: a shop's "100% refund" is policy, not a promise (review 7 Dec).

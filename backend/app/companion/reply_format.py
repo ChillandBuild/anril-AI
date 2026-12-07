@@ -156,12 +156,15 @@ def format_block(fmt: ReplyFormat, window: str | None = None) -> str:
 
 
 def _tag_re(name: str) -> re.Pattern:
-    return re.compile(r"[ \t]*\[\s*" + name + r"\s*:([^\]\n]*)\][ \t]*", re.IGNORECASE)
+    """'[chips: a | b]', or one the model left open at its line end ('[chips: a | b', eval 7 Dec): both are tags."""
+    return re.compile(r"[ \t]*\[\s*" + name + r"\s*:([^\]\n]*)(?:\]|(?=\n)|\Z)[ \t]*", re.IGNORECASE)
 
 
 _TAG, _BUTTON, _CHIPS, _WINDOW = _tag_re("tag"), _tag_re("button"), _tag_re("chips"), _tag_re("window")
 _REMEDY = _tag_re("remedy")
 _CODE_NOTE = _tag_re(r"code\s+note")
+_TAG_LINE = re.compile(r"^[ \t]*\[\s*(?:chips|button|tag|window|remedy|mood|used|code\s+note)\s*:", re.IGNORECASE)
+_ONLY_TAGS = re.compile(r"[ \t]*(?:\[[^\]\n]*\]?[ \t]*)+")   # the whole line is tags, no reply text after them
 _SEPARATOR = re.compile(r"^[ \t]*-{3,}[ \t]*$", re.MULTILINE)
 _BLANK_LINE = re.compile(r"\n[ \t]*\n")
 
@@ -215,6 +218,13 @@ def drop_window(text: str | None) -> str | None:
     if not text or not _WINDOW.search(text):
         return text
     return "\n".join(_without(text, _WINDOW))
+
+
+def drop_remedy(text: str | None) -> str | None:
+    """Every [remedy: ...] tag out, everything else kept (a remedy line with no remedy in it is replaced by code)."""
+    if not text or not _REMEDY.search(text):
+        return text
+    return "\n".join(_without(text, _REMEDY))
 
 
 def place_remedy(text: str | None) -> str | None:
@@ -358,8 +368,24 @@ def _capped(text: str) -> list[str]:
 def drop_sentences(text: str, drop) -> str:
     """text without the sentences `drop` flags, line breaks kept; '' when nothing is left.
     Example: drop_sentences('சரிங்க. உங்க ஜாதகத்துல சனி 6ல்.', is_chart_talk) -> 'சரிங்க.'."""
+    pieces, prose, kept_any = [], [], False
+    for line in (text or "").split("\n") + [None]:
+        if line is not None and not (_TAG_LINE.match(line) and _ONLY_TAGS.fullmatch(line)):
+            prose.append(line)
+            continue
+        if prose:   # a run of reply lines: sentence by sentence
+            kept = _drop_in("\n".join(prose), drop)
+            kept_any = kept_any or bool(kept)
+            pieces += [kept] if kept else []
+            prose = []
+        if line is not None:   # a tag line ("[chips: a? | b?]") stays whole: cut at "?" it lost its "]" (eval 7 Dec)
+            pieces.append(line.strip())
+    return "\n".join(pieces) if kept_any else ""
+
+
+def _drop_in(text: str, drop) -> str:
     out = ""
-    for s, gap in _sentences(text or ""):
+    for s, gap in _sentences(text):
         if _SEPARATOR.fullmatch(s.strip()):   # a bubble break stays on a line of its own (eval 7 Dec: "விவேக். ---")
             out = out.rstrip() + "\n---\n"
         elif not drop(s):
