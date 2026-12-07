@@ -175,19 +175,7 @@ export function NotificationBell() {
     return (
       <div
         key={n.id}
-        role={href ? "button" : undefined}
-        tabIndex={href ? 0 : undefined}
         onClick={href ? () => handleAction(n, href) : undefined}
-        onKeyDown={
-          href
-            ? (e) => {
-                if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-                  e.preventDefault();
-                  handleAction(n, href);
-                }
-              }
-            : undefined
-        }
         className={`group relative flex gap-2.5 rounded-xl px-2.5 py-2.5 transition-colors ${
           urgent && !n.is_read ? "bg-danger/5 hover:bg-danger/10" : "hover:bg-[#f8fafc]"
         } ${href ? "cursor-pointer" : ""}`}
@@ -200,7 +188,20 @@ export function NotificationBell() {
         </div>
         <div className="min-w-0 flex-1">
           <p className={`font-display text-sm break-words ${n.is_read ? "font-normal text-[#64748b]" : "font-medium text-[#13284A]"}`}>
-            {n.title}
+            {href ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleAction(n, href);
+                }}
+                className="text-left focus-visible:underline"
+              >
+                {n.title}
+              </button>
+            ) : (
+              n.title
+            )}
           </p>
           <p className={`mt-0.5 font-body text-xs leading-relaxed break-words ${n.is_read ? "text-[#64748b]" : "text-[#334155]"}`}>
             {cleanMessage(n.message)}
@@ -352,15 +353,7 @@ export function NotificationBell() {
                             {callbacks.map((cb) => (
                               <div
                                 key={cb.id}
-                                role="button"
-                                tabIndex={0}
                                 onClick={handleCallbackClick}
-                                onKeyDown={(e) => {
-                                  if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-                                    e.preventDefault();
-                                    handleCallbackClick();
-                                  }
-                                }}
                                 className="group flex cursor-pointer gap-2.5 rounded-xl px-2.5 py-2.5 transition-colors hover:bg-[#f8fafc]"
                               >
                                 <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-600">
