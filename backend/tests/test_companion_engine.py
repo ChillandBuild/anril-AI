@@ -874,9 +874,10 @@ def test_sensitive_second_marriage_no_model_call(env, monkeypatch):
     _mock_rewrite(monkeypatch, [
         {"fact": "earlier_marriage_ended", "value": "yes", "quote": "Second marriage epo nadakkum?", "how": "assumed"},
     ])
-    r = reply(env.jothidar["id"], "Second marriage epo nadakkum?")
+    r = reply(env.jothidar["id"], "Second marriage epo nadakkum?", reply_format=ReplyFormat())
     assert env.state["llm"] == []
     assert r.text == chat_facts.CARE_LINES["ta"]
+    assert r.tag == "ask_back"   # a care question, not a reading: not counted
     saved = env.db.rows("companion_messages")[-1]
     assert saved["content"] == chat_facts.CARE_LINES["ta"]
     assert saved["code_note"] == "care: second marriage asked while married; no prediction"
@@ -935,12 +936,24 @@ def test_porutham_without_partner_no_model_call(env):
     comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
     comp["chart_guard"] = True
     comp["language"] = "ta"
-    r = reply(env.jothidar["id"], "en porutham eppadi?")
+    r = reply(env.jothidar["id"], "en porutham eppadi?")   # no reply_format: no "[tag: ...]" in the text either
     assert env.state["llm"] == []
     assert r.text == astrology.NO_PARTNER_LINES["ta"]
     saved = env.db.rows("companion_messages")[-1]
     assert saved["content"] == astrology.NO_PARTNER_LINES["ta"]
     assert saved["code_note"] == "porutham: no partner chart in APP DATA; no poruthams given"
+
+
+def test_porutham_without_partner_not_counted(env):
+    """It asks for the partner's chart and gives no reading, so the app must not count it as a question."""
+    from app.companion.packs import astrology
+
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
+    comp["chart_guard"] = True
+    comp["language"] = "ta"
+    r = reply(env.jothidar["id"], "en porutham eppadi?", reply_format=ReplyFormat())
+    assert r.bubbles == [astrology.NO_PARTNER_LINES["ta"]]
+    assert r.tag == "need_details"
 
 
 def test_porutham_word_in_other_sense_not_caught(env):

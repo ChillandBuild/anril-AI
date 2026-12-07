@@ -176,6 +176,15 @@ def strip_tags(text: str) -> str:
     return "\n".join(line.strip() for line in text.splitlines()).strip()
 
 
+def drop_format_tags(text: str | None) -> str | None:
+    """A reply sent without a reply_format never shows its tag, button or chips slots: they mean nothing there.
+    Example: '[tag: off_topic] Sorry, I only read charts.' -> 'Sorry, I only read charts.'"""
+    for pattern in (_TAG, _BUTTON, _CHIPS):
+        if text and pattern.search(text):
+            text = "\n".join(_without(text, pattern))
+    return text
+
+
 def drop_code_notes(text: str | None) -> str | None:
     """Strip any [code note: ...] tag written by the model so the person never sees one.
     Example: 'சரிங்க. [code note: test]' -> 'சரிங்க.'."""

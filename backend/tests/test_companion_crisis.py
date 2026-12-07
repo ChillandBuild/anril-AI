@@ -102,9 +102,18 @@ def test_locked_question_gets_hold_without_model(env):
     assert r.text == crisis.HOLD_LINES["ta"]
     assert r.bubbles == [crisis.HOLD_LINES["ta"]]
     assert len(r.chips) == 2
+    assert r.tag == "ask_back"   # no prediction given: the app must not count it as a question
     saved_assistant = env.db.rows("companion_messages")[-1]
     assert saved_assistant["content"] == crisis.HOLD_LINES["ta"]
     assert saved_assistant["code_note"].startswith("crisis hold")
+
+
+def test_locked_question_without_format_shows_no_tag(env):
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["language"] = "ta"
+    _set_person_crisis(env, hours_offset=1)
+    r = reply(env.jothidar["id"], "velai eppo kidaikkum?")
+    assert r.text == crisis.HOLD_LINES["ta"]
+    assert r.tag is None
 
 
 def test_locked_small_talk_goes_to_model(env):

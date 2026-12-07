@@ -45,7 +45,7 @@ from app.companion.prompt import (build_messages, hide_pasted_chart, label_reply
 from app.companion.reply_format import (ASKED_DAYS, ASKED_MAX, ReplyFormat, crisis_bubbles, drop_code_notes, drop_sentences,
                                         drop_window,
                                         finalize,
-                                        drop_remedy, place_lines, read_format, remedy_of, strip_tags, window_of)
+                                        drop_format_tags, drop_remedy, place_lines, read_format, remedy_of, strip_tags, window_of)
 from app.services import ai_reply
 
 logger = logging.getLogger(__name__)
@@ -562,7 +562,7 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
         _VERDICT.set(None)
         return await _finish(
             companion, tenant_id, conversation, message,
-            f"[mood: {mood}] [used: talk] {crisis.hold_line(line_language(companion))}",
+            f"[mood: {mood}] [used: talk] [tag: ask_back] {crisis.hold_line(line_language(companion))}",
             [], started, 0, kb, reply_format,
             code_note="crisis hold: distress words earlier in this chat; no prediction until the lock ends",
         )
@@ -574,7 +574,7 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
         _VERDICT.set(None)
         return await _finish(
             companion, tenant_id, conversation, message,
-            f"[mood: {mood}] [used: talk] {astrology.no_partner_line(line_language(companion))}",
+            f"[mood: {mood}] [used: talk] [tag: need_details] {astrology.no_partner_line(line_language(companion))}",
             [], started, 0, kb, reply_format,
             code_note="porutham: no partner chart in APP DATA; no poruthams given",
         )
@@ -596,7 +596,7 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
         _VERDICT.set(None)
         return await _finish(
             companion, tenant_id, conversation, message,
-            f"[mood: {mood}] [used: talk] {chat_facts.care_line(line_language(companion))}",
+            f"[mood: {mood}] [used: talk] [tag: ask_back] {chat_facts.care_line(line_language(companion))}",
             [], started, 0, kb, reply_format,
             code_note="care: second marriage asked while married; no prediction",
         )
@@ -1209,12 +1209,12 @@ def _has_text(raw: str | None, with_format: bool = False) -> bool:
 
 def _shape(text: str, raw: str | None, basis: str | None, kb: KbResult | None, companion: dict,
            fmt: ReplyFormat | None) -> tuple[str, dict]:
-    """(text for CompanionReply.text and the saved chat, the four reply_format fields). No format: text as is,
-    all four None. With one: text = the bubbles joined by a blank line, never a tag, separator or chip.
+    """(text for CompanionReply.text and the saved chat, the four reply_format fields). No format: text without its tag,
+    button and chips slots, all four None. With one: text = the bubbles joined by a blank line, never a tag, separator or chip.
     Example: '[tag: counted] Guru 7th la.\n---\nNalla time.\n[chips: Eppo? | Velai?]' ->
     ('Guru 7th la.\n\nNalla time.', {"bubbles": [...2], "chips": ["Eppo?", "Velai?"], "button": None, "tag": "counted"})"""
     if fmt is None:
-        return text, {"bubbles": None, "chips": None, "button": None, "tag": None}
+        return drop_format_tags(text), {"bubbles": None, "chips": None, "button": None, "tag": None}
     handed = _handed_off(basis, companion)
     read = read_format(text, fmt)
     if handed:   # text is already the hand-off line: the model's chip ideas are only in its own reply

@@ -342,3 +342,10 @@ def test_a_reply_that_is_all_chart_talk_leaves_nothing_not_a_lone_separator():
     text = ("வணக்கம் விவேக், ஜாதகத்தை வச்சு உதவ முடிஞ்சதுல மகிழ்ச்சி.\n---\nஉங்க ஜாதகம் பத்தி வேற ஏதாவது கேளுங்க.\n"
             "[chips: வேலை எப்படி? | கல்யாணம் எப்போ?]")
     assert reply_format.drop_sentences(text, astrology.is_chart_talk) == ""
+
+
+def test_drop_format_tags_leaves_the_text():
+    assert reply_format.drop_format_tags("[tag: off_topic] Sorry, I only read charts.") == "Sorry, I only read charts."
+    assert reply_format.drop_format_tags("Guru 7th la.\n[chips: Eppo? | Velai?]") == "Guru 7th la."
+    assert reply_format.drop_format_tags("Line one.\nLine two.") == "Line one.\nLine two."
+    assert reply_format.drop_format_tags(None) is None
