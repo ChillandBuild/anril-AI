@@ -57,6 +57,9 @@ class _Q:
     def neq(self, *a):
         return self
 
+    def or_(self, *a):
+        return self
+
     def order(self, *a, **k):
         return self
 

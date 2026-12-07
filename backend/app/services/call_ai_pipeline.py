@@ -185,7 +185,9 @@ def _previous_notes(db, lead_id: str | None, call_log_id: str, tenant_id: str | 
         return ""
     rows = (
         db.table("lead_notes").select("content,created_at").eq("lead_id", lead_id).eq("tenant_id", tenant_id)
-        .neq("call_log_id", call_log_id).order("created_at", desc=True).limit(5).execute()
+        # A bare neq would drop notes tied to no call: SQL's `<>` is never true for NULL.
+        .or_(f"call_log_id.is.null,call_log_id.neq.{call_log_id}")
+        .order("created_at", desc=True).limit(5).execute()
     ).data or []
     return "\n".join(f"- {r['content']}" for r in rows if r.get("content"))
 

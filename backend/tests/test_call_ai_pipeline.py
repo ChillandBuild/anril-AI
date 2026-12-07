@@ -13,6 +13,7 @@ from app.services.call_lines import Line
 from app.services.call_marking import CHECKS, MarkResult
 from app.services.call_sorting import SortResult
 from app.services.call_transcribe import TrackTranscript
+from tests.fake_supabase import FakeSupabase
 
 
 class _Res:
@@ -379,6 +380,20 @@ class SweepCrmCutoffTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(called_ids), {"rc-old", "rc-older", "ee-pending"})
         self.assertEqual(called_ids[:2], ["rc-older", "rc-old"],
                           "real-conversation rows must be processed oldest-created_at first")
+
+
+class PreviousNotesTests(unittest.TestCase):
+    def test_includes_notes_with_no_call_and_leaves_out_this_calls_notes(self):
+        db = FakeSupabase()
+        db.rows("lead_notes").extend(
+            {"tenant_id": "t1", "lead_id": "l1", "call_log_id": call, "content": text, "created_at": at}
+            for call, text, at in (
+                (None, "typed by hand", "2026-12-03"),
+                ("c0", "from an earlier call", "2026-12-02"),
+                ("c1", "from this call", "2026-12-01"),
+            )
+        )
+        self.assertEqual(pipe._previous_notes(db, "l1", "c1", "t1"), "- typed by hand\n- from an earlier call")
 
 
 if __name__ == "__main__":

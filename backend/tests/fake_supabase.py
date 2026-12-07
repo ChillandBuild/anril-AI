@@ -314,7 +314,8 @@ class _Query:
         if value == "{}":
             # PostgREST reads neq.{} on an array column as "not empty".
             return self._add_filter(lambda r: bool(r.get(column)))
-        return self._add_filter(lambda r: r.get(column) != value)
+        # As in Postgres, `<>` is never true for a NULL column.
+        return self._add_filter(lambda r: r.get(column) is not None and r.get(column) != value)
 
     def is_(self, column, value):
         assert value == "null", "fake only supports is_(col, 'null')"
