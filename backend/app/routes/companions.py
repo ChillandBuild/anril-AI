@@ -17,7 +17,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.companion import (engine, install, keys, memory, memory_card, memory_refresh, memory_search,
-                           playground, playground_people, store)
+                           playground, playground_people, rule_tagger, store)
 from app.companion.kb import search as kb_search, store as kb_store
 from app.companion.models import AppData, AppTool, CompanionSettings, CompanionUpdate, MemoryScopeIn, ToolResult
 from app.companion.reply_format import ReplyFormat
@@ -58,9 +58,12 @@ async def create_companion(payload: CompanionSettings, ctx: dict = Depends(requi
     await _check_collection(
         tenant_id, str(payload.knowledge_collection_id) if payload.knowledge_collection_id else None)
     try:
-        return await store.create_companion(tenant_id, payload)
+        row = await store.create_companion(tenant_id, payload)
     except store.DuplicateCompanionName:
         raise HTTPException(status_code=409, detail=await _duplicate_name_detail(tenant_id, payload.name))
+    if payload.rules:
+        rule_tagger.schedule_tagging(tenant_id, row["id"], payload.rules)
+    return row
 
 
 async def _duplicate_name_detail(tenant_id: str, name: str) -> str:
@@ -354,6 +357,8 @@ async def update_companion(companion_id: UUID, payload: CompanionUpdate,
         # The new engine relearns from each person's latest messages; the old engine's facts stay
         # until forget-me or a manual delete.
         await store.reset_watermarks(tenant_id, str(companion_id))
+    if "rules" in changes:
+        rule_tagger.schedule_tagging(tenant_id, str(companion_id), changes["rules"] or [])
     return row
 
 

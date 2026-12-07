@@ -95,3 +95,18 @@ def test_router_is_mounted_in_the_app():
     from app.main import app
     # Without a login the real app answers 401/403 (auth runs), never 404 (route missing).
     assert TestClient(app).get(BASE).status_code in (401, 403)
+
+
+def test_rules_update_schedules_tagging(env, monkeypatch):
+    from app.companion import rule_tagger
+
+    scheduled = []
+    monkeypatch.setattr(rule_tagger, "schedule_tagging", lambda tid, cid, rules: scheduled.append((tid, cid, rules)))
+    jid = env.client.post(BASE, json={"name": "Jothidar AI"}).json()["id"]
+    assert scheduled == []
+
+    env.client.patch(f"{BASE}/{jid}", json={"status": "live"})
+    assert scheduled == []
+
+    env.client.patch(f"{BASE}/{jid}", json={"rules": ["Be warm.", "Check marriage timing."]})
+    assert scheduled == [("t1", jid, ["Be warm.", "Check marriage timing."])]

@@ -94,6 +94,7 @@ _TOPICS = {
     "dosham": r"தோஷ|dosh",
 }
 _TOPIC_RES = {topic: re.compile(pattern, re.IGNORECASE) for topic, pattern in _TOPICS.items()}
+TOPIC_NAMES = tuple(sorted(_TOPICS))
 
 
 def topics(text: str) -> set[str]:
