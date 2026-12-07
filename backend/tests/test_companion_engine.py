@@ -1,6 +1,7 @@
 """companion-core T5: engine.reply() text path and the owner test-chat route."""
 import asyncio
 import logging
+from app.companion.packs.astrology import DEFAULT_REMEDY  # code adds it when the model gives none (7 Dec)
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -947,7 +948,7 @@ def test_porutham_word_in_other_sense_not_caught(env):
     env.state["replies"] = ["[mood: warm] [used: none] ஆமாம், நல்ல நேரம்."]
     r = reply(env.jothidar["id"], "இந்த நேரம் பொருத்தமான நேரமா?")
     assert len(env.state["llm"]) == 1
-    assert r.text == "ஆமாம், நல்ல நேரம்."
+    assert r.text == "ஆமாம், நல்ல நேரம்.\n" + DEFAULT_REMEDY   # a real reading gets a remedy (7 Dec)
 
 
 def test_non_chart_guard_character_unchanged(env):

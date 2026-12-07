@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from app.companion.packs.astrology import DEFAULT_REMEDY  # code adds it when the model gives none (7 Dec)
 from app.companion import engine
 from app.companion.kb.types import KbResult
 from tests.test_chart_check import CHART
@@ -26,7 +27,7 @@ def test_a_wrong_fact_gets_one_redo_that_lists_it(env):
     _guard(env)
     env.state["replies"] = [WRONG, RIGHT]
     r = reply(env.jothidar["id"], "Kalyanam eppo?", app_data=APP_DATA)
-    assert r.text == "Guru is in Simmam, your 8th house. Marriage needs patience."
+    assert r.text == "Guru is in Simmam, your 8th house. Marriage needs patience.\n" + DEFAULT_REMEDY
     assert len(env.state["llm"]) == 2
     redo = env.state["llm"][1]["messages"]
     assert redo[-2] == {"role": "assistant", "content": WRONG}
@@ -53,7 +54,7 @@ def test_still_wrong_after_the_redo_cuts_only_the_wrong_sentence(env):
     _guard(env)
     env.state["replies"] = [MIXED, MIXED]
     r = reply(env.jothidar["id"], "Kalyanam eppo?", app_data=APP_DATA)
-    assert r.text == "Guru is in Simmam, your 8th house. Marriage needs patience."
+    assert r.text == "Guru is in Simmam, your 8th house. Marriage needs patience.\n" + DEFAULT_REMEDY
     assert r.basis == "own" and "7th" not in env.db.rows("companion_messages")[-1]["content"]
 
 
@@ -61,7 +62,7 @@ def test_a_failed_redo_cuts_the_wrong_sentence_from_the_draft(env):
     _guard(env)
     env.state["replies"] = [MIXED, RuntimeError("gemini down")]
     assert reply(env.jothidar["id"], "Kalyanam eppo?", app_data=APP_DATA).text == (
-        "Guru is in Simmam, your 8th house. Marriage needs patience.")
+        "Guru is in Simmam, your 8th house. Marriage needs patience.\n" + DEFAULT_REMEDY)
 
 
 def test_a_failed_redo_also_hands_off(env):
@@ -251,7 +252,7 @@ def test_chat_basis_reply_is_checked(env):
     _guard(env)
     env.state["replies"] = ["[mood: calm] [used: talk] Guru is in your 7th house, so marriage comes soon.", RIGHT]
     r = reply(env.jothidar["id"], "Kalyanam eppo?", app_data=APP_DATA)
-    assert r.text == "Guru is in Simmam, your 8th house. Marriage needs patience."
+    assert r.text == "Guru is in Simmam, your 8th house. Marriage needs patience.\n" + DEFAULT_REMEDY
     assert len(env.state["llm"]) == 2
 
 
@@ -260,7 +261,7 @@ def test_small_talk_reply_is_checked(env):
     env.state["kb_result"] = KbResult(needs_docs=False)
     env.state["replies"] = [WRONG, RIGHT]
     r = reply(env.jothidar["id"], "Vanakkam", app_data=APP_DATA)
-    assert r.text == "Guru is in Simmam, your 8th house. Marriage needs patience."
+    assert r.text == "Guru is in Simmam, your 8th house. Marriage needs patience."   # small talk: no remedy added
     assert len(env.state["llm"]) == 2
 
 

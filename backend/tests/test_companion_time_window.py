@@ -4,6 +4,7 @@ The model writes the window in a [window: ...] slot; code puts it first. Rules a
 (3 of 10 timing answers, three wordings tried, 28 Nov 2026)."""
 import json
 
+from app.companion.packs.astrology import DEFAULT_REMEDY  # code adds it when the model gives none (7 Dec)
 from app.companion.chip_repeats import kinds
 from app.companion.prompt import WINDOW_RULE, build_messages, wants_window
 from app.companion.reply_format import ReplyFormat, drop_window, place_window, read_format
@@ -82,7 +83,8 @@ def test_a_when_answer_starts_with_its_window(env):  # noqa: F811
     env.state["replies"] = ["[mood: calm] [used: none] Guru is in Simmam, your 8th house. Patience.\n"
                             "[window: ராகு தசை - ராகு புத்தி, 2028: marriage chance]"]
     r = reply(env.jothidar["id"], "Kalyanam eppo?", app_data=APP_DATA)
-    assert r.text == "ராகு தசை - ராகு புத்தி, 2028: marriage chance\nGuru is in Simmam, your 8th house. Patience."
+    assert r.text == ("ராகு தசை - ராகு புத்தி, 2028: marriage chance\nGuru is in Simmam, your 8th house. Patience.\n"
+                      + DEFAULT_REMEDY)
     assert WINDOW_RULE in env.state["llm"][0]["messages"][0]["content"]
     assert env.db.rows("companion_messages")[-1]["content"] == r.text
 
@@ -101,7 +103,8 @@ def test_the_reply_format_puts_the_window_in_the_first_bubble(env):  # noqa: F81
     env.state["replies"] = ["[mood: calm] [used: none] [tag: counted] [button: none]\nGuru is in Simmam, your 8th "
                             "house.\n---\nPatience.\n[window: ராகு தசை - ராகு புத்தி, 2028]\n[chips: none]"]
     r = reply(env.jothidar["id"], "Kalyanam eppo?", app_data=APP_DATA, reply_format=ReplyFormat())
-    assert r.bubbles == ["ராகு தசை - ராகு புத்தி, 2028\nGuru is in Simmam, your 8th house.", "Patience."]
+    assert r.bubbles[0] == "ராகு தசை - ராகு புத்தி, 2028\nGuru is in Simmam, your 8th house."
+    assert r.bubbles[-1].startswith("Patience.") and r.bubbles[-1].endswith(DEFAULT_REMEDY)
     assert "[" not in "".join(r.bubbles) and "window" not in json.dumps(r.bubbles)
 
 

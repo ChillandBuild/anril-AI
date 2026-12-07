@@ -358,8 +358,13 @@ def _capped(text: str) -> list[str]:
 def drop_sentences(text: str, drop) -> str:
     """text without the sentences `drop` flags, line breaks kept; '' when nothing is left.
     Example: drop_sentences('சரிங்க. உங்க ஜாதகத்துல சனி 6ல்.', is_chart_talk) -> 'சரிங்க.'."""
-    kept = [(s, gap) for s, gap in _sentences(text or "") if not drop(s)]
-    return "".join(s + gap for s, gap in kept).strip()
+    out = ""
+    for s, gap in _sentences(text or ""):
+        if _SEPARATOR.fullmatch(s.strip()):   # a bubble break stays on a line of its own (eval 7 Dec: "விவேக். ---")
+            out = out.rstrip() + "\n---\n"
+        elif not drop(s):
+            out += s + gap
+    return out.strip()
 
 
 def crisis_bubbles(text: str, drop=None) -> list[str]:

@@ -284,6 +284,19 @@ def code_window_line(linked: Linked, kind: str) -> str:
     return _NO_SIGN
 
 
+def neutral_window_line(linked: Linked) -> str:
+    """A no-verdict topic (gold, shares, investment) still opens with its period, never a yes or no:
+    'செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2025 - டிசம்பர் 2026: சேமிப்புக்கான பொதுவான காலம்; முடிவும் தொகையும் உங்களுடையது'."""
+    if linked.running is not None:
+        r = linked.running
+        return (f"{_named(linked, r)}, {_month(r.start)} - {_month(r.end)}: சேமிப்புக்கான பொதுவான காலம்; "
+                f"முடிவும் தொகையும் உங்களுடையது")
+    if linked.upcoming:
+        nxt = linked.upcoming[0]
+        return f"{_NO_SIGN}; next: {_named(linked, nxt)}, {_month(nxt.start)}"
+    return _NO_SIGN
+
+
 def needs_caution(line: str, linked: Linked | None, kind: str | None) -> str | None:
     """A yes / no question whose rule has a caution period (a loan: the 6th lord's) must name it when the running
     period is not linked, or the answer misses the rule book's point (eval 7 Dec: the loan caution came and went)."""
@@ -346,10 +359,16 @@ def dosham_block(c: Chart, message: str | None) -> str:
     if c.lagna == "சிம்மம்":
         reasons.append("the lagnam is சிம்மம்")
     where = f"செவ்வாய் is in {sign}" + (f", the {house}ம் இடம் from lagnam" if house else "")
+    running = (f" Name the running {c.dasa.planet} தசை - {c.bhuktis[0].planet} புத்தி in the answer too."
+               if c.dasa and c.bhuktis else "")
     if not reasons:
-        return f"[DOSHAM — worked out by code: {where}. No cancelling reason in the chart.]"
+        return f"[DOSHAM — worked out by code: {where}. No cancelling reason in the chart.{running}]"
     return (f"[DOSHAM — worked out by code: {where}. It is cancelled or much reduced because "
-            f"{'; '.join(reasons)}. Say so plainly and gently; no fear, no paid pooja.]")
+            f"{'; '.join(reasons)}. Say so plainly and gently; no fear, no paid pooja.{running}]")
+
+
+def asks_dosham(message: str | None) -> bool:
+    return bool(message and _DOSHAM_ASK.search(message))
 
 
 # --- off-topic and order words (the sheet suite's off_topic tag and 'soft' check, 7 Dec 2026) --------------------
@@ -378,3 +397,15 @@ def off_topic_line(language: str | None) -> str:
 # The sheet suite's 'soft' check: advice that sounds like an order (same list as scripts/evals/jothidar_sheet.json).
 ORDER_WORDS = ("venaam", "vendaam", "vendam", "koodaadhu", "koodadhu", "koodathu", "thavirunga", "thavirkavum",
                "வேண்டாம்", "கூடாது", "தவிருங்க", "தவிர்க்க", "don't", "do not")
+
+
+# --- remedies (the sheet: "one simple remedy that fits the question"; eval 7 Dec: one answer went out without) --
+REMEDY_WORDS = ("வழிபா", "தீபம்", "விளக்கு", "கோவில்", "கோயில்", "தானம்", "பரிகார", "பிரார்த்தனை", "வேண்டிக்",
+                "மந்திர", "ஸ்லோக", "தியான", "pray", "temple", "lamp", "charity")   # as scripts/evals/jothidar_sheet.json
+DEFAULT_REMEDY = "வியாழக்கிழமை அல்லது சனிக்கிழமை வீட்டில் ஒரு விளக்கு ஏற்றி வழிபாடு செய்யுங்க."
+DOSHAM_REMEDY = "செவ்வாய்க்கிழமை முருகன் வழிபாடு செய்யுங்க."   # the Rule Book's 15.1 பரிகாரம்
+
+
+def has_remedy(text: str | None) -> bool:
+    low = (text or "").lower()
+    return any(w.lower() in low for w in REMEDY_WORDS)

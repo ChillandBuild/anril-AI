@@ -236,3 +236,40 @@ def test_engine_sad_small_talk_gets_no_chart_reading(env, monkeypatch):
                             "உங்க ஜாதகத்துல சனி 6ம் இடத்துல இருக்கார்."]
     r = reply(env.jothidar["id"], "naan romba sad-a feel panren, edhuvum pidikkala")
     assert "மனசு கஷ்டமா இருக்கு" in r.text and "ஜாதக" not in r.text
+
+
+def test_gold_neutral_window_opens_with_the_period_and_no_yes_or_no():
+    rule = {"id": "3.2", "name": "savings / gold", "words": "gold", "lords": [2, 11], "karakas": ["குரு"],
+            "no_verdict": True}
+    line = astrology.neutral_window_line(astrology.linked_periods(_chart(), rule))
+    assert line.startswith("செவ்வாய் தசை - புதன் புத்தி") and "பொதுவான காலம்" in line
+    assert not any(v in line for v in ("வாய்ப்பு அதிகம்", "நல்ல வாய்ப்பு"))
+
+
+def test_remedy_words_follow_the_sheet():
+    assert astrology.has_remedy("வியாழக்கிழமை குரு வழிபாடு செய்யுங்க.")
+    assert not astrology.has_remedy("பொறுமையா இருங்க.")
+
+
+def test_engine_adds_the_rule_books_remedy_when_the_model_gives_none(env):
+    import json
+    from tests.test_companion_chart_guard import _guard
+    _guard(env)
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
+    comp["period_rules"] = [{**RULES[0], "remedy": "புதன்கிழமை பெருமாள் வழிபாடு செய்யுங்க."}]
+    app = json.dumps({
+        "overview": {"lagnam": "Rishabam (Taurus)", "rasi": "Kadagam (Cancer)"},
+        "dasa": {"now": {"dasa": "Mars", "from": "2022-06-10", "to": "2029-06-10", "bhukti": "Mercury",
+                         "bhukti_from": "2025-12-09", "bhukti_to": "2026-12-06"},
+                 "bhuktis_of_this_dasa": [["Mercury", "2025-12-09", "2026-12-06"], ["Ketu", "2026-12-06", "2027-05-03"]]},
+    })
+    env.state["replies"] = ["[mood: calm] [used: none] உங்க 2ம் அதிபதி புதன்.\n"
+                            "[window: செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2025 - டிசம்பர் 2026: லாபத்துக்கு வாய்ப்பு அதிகம்]"]
+    r = reply(env.jothidar["id"], "business-la eppo laabam varum?", app_data=app)
+    assert r.text.endswith("புதன்கிழமை பெருமாள் வழிபாடு செய்யுங்க.")
+
+
+def test_dropping_a_sentence_keeps_the_bubble_break_on_its_own_line():
+    from app.companion.reply_format import drop_sentences
+    text = "வணக்கம் விவேக். உங்க ஜாதகத்துல சனி.\n---\nமனசு கஷ்டமா இருக்கு."
+    assert drop_sentences(text, astrology.is_chart_talk) == "வணக்கம் விவேக்.\n---\nமனசு கஷ்டமா இருக்கு."

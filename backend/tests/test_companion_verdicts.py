@@ -138,16 +138,17 @@ def test_a_repeat_gets_the_first_remedy_back_word_for_word(env):  # noqa: F811
     assert f"[remedy: {REMEDY}]" in env.state["llm"][-1]["messages"][0]["content"]
 
 
-def test_a_first_answer_without_a_remedy_takes_the_next_remedy_given(env):  # noqa: F811
+def test_a_first_answer_without_a_remedy_gets_codes_remedy_and_keeps_it(env):  # noqa: F811
+    """7 Dec 2026: every real answer carries a remedy (the sheet, rule 3), so a first answer without one gets the
+    default from code; that one is saved and every repeat gets it back word for word (it used to take the next)."""
+    from app.companion.packs.astrology import DEFAULT_REMEDY
     _guard(env)
-    env.state["replies"] = [_answer(FIRST), _answer(OTHER, "Not changed.", remedy=REMEDY),
-                            _answer(OTHER, "Still the same.", remedy="சனி வழிபாடு")]
-    reply(env.jothidar["id"], "Enaku marriage epo nadakum", app_data=APP_DATA)
+    env.state["replies"] = [_answer(FIRST), _answer(OTHER, "Not changed.", remedy=REMEDY)]
+    first = reply(env.jothidar["id"], "Enaku marriage epo nadakum", app_data=APP_DATA)
+    assert first.text.endswith(DEFAULT_REMEDY)
+    assert env.db.rows("companion_verdicts")[0]["remedy"] == DEFAULT_REMEDY
     again = reply(env.jothidar["id"], "Kalyanam eppo nadakkum?", app_data=APP_DATA)
-    assert again.text.startswith(FIRST) and again.text.endswith(REMEDY)          # the model's, and now saved
-    assert env.db.rows("companion_verdicts")[0]["remedy"] == REMEDY
-    third = reply(env.jothidar["id"], "Marriage eppo?", app_data=APP_DATA)
-    assert third.text.endswith(REMEDY) and "சனி வழிபாடு" not in third.text
+    assert again.text.startswith(FIRST) and again.text.endswith(DEFAULT_REMEDY) and REMEDY not in again.text
 
 
 def test_a_wrong_chart_fact_in_the_remedy_line_is_caught_by_the_chart_guard(env):  # noqa: F811
