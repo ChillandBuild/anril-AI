@@ -5,7 +5,7 @@ import re
 from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import get_tenant_id, require_permission
 from app.services import meta_cloud
@@ -21,7 +21,7 @@ from app.services.meta_cloud import (
     _strip_emojis,
     build_core_components,
 )
-from app.services import template_bulk, template_fields, template_media, template_rules, template_usage
+from app.services import template_ai, template_bulk, template_fields, template_media, template_rules, template_usage
 from app.config import settings as env_settings
 from app.config_dynamic import get_setting
 from app.services.meta_webhook_verify import verify_meta_signature
@@ -193,6 +193,7 @@ class CreateTemplate(BaseModel):
     carousel_cards: list[CarouselCard] | None = None
     body_examples: list[str] | None = None
     header_example: str | None = None
+    remind_on_approval: bool = False  # one bell to the owner once Meta approves it; never messages customers
 
     @field_validator("language")
     @classmethod
@@ -237,17 +238,107 @@ async def templates_usage(tenant_id: str = Depends(get_tenant_id)):
     return {"data": template_usage.build_usage(db, tenant_id, rows)}
 
 
+# ── Write with AI (inside Create Template). Runs on the business's own Gemini key (gemini_api_key),
+#    the one its AI replies use; Anril sets it per client in the operator console. ──
+
+class TemplateAiDraftPayload(BaseModel):
+    idea: str
+    category: Optional[str] = None  # MARKETING | UTILITY; None = the AI picks
+    language: str = "en"
+    style: str = "friendly"  # template_ai.STYLES
+    goal: str = "clicks"  # template_ai.GOALS
+
+
+@router.get("/ai-status")
+async def template_ai_status(tenant_id: str = Depends(get_tenant_id), _ctx: dict = Depends(require_templates_manage)):
+    """Whether Write with AI can run: the business has a Gemini key. Nothing about the key itself."""
+    return {"enabled": bool(get_setting(template_ai.AI_KEY, tenant_id=tenant_id))}
+
+
+@router.post("/ai-draft")
+async def ai_draft_template(
+    payload: TemplateAiDraftPayload,
+    tenant_id: str = Depends(get_tenant_id),
+    _ctx: dict = Depends(require_templates_manage),
+):
+    """Three draft templates from the owner's own words. Saves nothing and sends nothing to Meta:
+    the owner picks one in the Create Template builder, edits it and submits it."""
+    idea = payload.idea.strip()
+    if len(idea) < 8:
+        raise HTTPException(status_code=400, detail="Say a little more about the message, for example who it is for and what it should say.")
+    if len(idea) > 1024:
+        raise HTTPException(status_code=400, detail="Keep the description under 1,024 letters.")
+    category = (payload.category or "").upper() or None
+    if category == "AUTHENTICATION":
+        raise HTTPException(status_code=400, detail="Login-code templates use Meta's fixed wording. Pick Authentication below instead.")
+    if category and category not in template_ai.DRAFT_CATEGORIES:
+        raise HTTPException(status_code=400, detail="Invalid category")
+    if payload.language not in _SUPPORTED_TEMPLATE_LANGUAGES:
+        raise HTTPException(status_code=400, detail="Pick one of the listed languages.")
+    if payload.style not in template_ai.STYLES or payload.goal not in template_ai.GOALS:
+        raise HTTPException(status_code=400, detail="Pick a style and a goal from the list.")
+    api_key = get_setting(template_ai.AI_KEY, tenant_id=tenant_id)
+    if not api_key:
+        raise HTTPException(status_code=400, detail={"code": "template_ai_off", "message": template_ai.NO_KEY_MESSAGE})
+    try:
+        drafts = await template_ai.draft_templates(
+            api_key=api_key, idea=idea, category=category, language=payload.language,
+            style=payload.style, goal=payload.goal,
+            business_description=get_setting("business_description", tenant_id=tenant_id),
+            tenant_id=tenant_id,
+        )
+    except template_ai.TemplateAiError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+    return {"drafts": drafts}
+
+
+class TemplateTranslateButton(BaseModel):
+    type: Optional[str] = None
+    text: str = Field("", max_length=25)
+    value: Optional[str] = None
+
+
+class TemplateTranslatePayload(BaseModel):
+    header: str = Field("", max_length=60)
+    body: str = Field("", max_length=1024)
+    footer: str = Field("", max_length=60)
+    buttons: list[TemplateTranslateButton] = []
+    target: str = "en"
+
+
+@router.post("/translate")
+async def translate_template_route(
+    payload: TemplateTranslatePayload,
+    tenant_id: str = Depends(get_tenant_id),
+    _ctx: dict = Depends(require_templates_manage),
+):
+    """The same template in another language (English by default), for "Add English version".
+    Saves nothing and sends nothing to Meta; the owner reviews it in the builder first."""
+    if not payload.body.strip():
+        raise HTTPException(status_code=400, detail="There is no message text to translate yet.")
+    if payload.target not in _SUPPORTED_TEMPLATE_LANGUAGES:
+        raise HTTPException(status_code=400, detail="Pick one of the listed languages.")
+    api_key = get_setting(template_ai.AI_KEY, tenant_id=tenant_id)
+    if not api_key:
+        raise HTTPException(status_code=400, detail={"code": "template_ai_off", "message": template_ai.TRANSLATE_NO_KEY_MESSAGE})
+    try:
+        return await template_ai.translate_template(
+            api_key, payload.model_dump(exclude={"target"}), payload.target, tenant_id=tenant_id)
+    except template_ai.TemplateAiError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+
+
 def _bulk_existing(db, tenant_id: str, waba_id: str | None) -> list[dict]:
     """This account's templates, the same ones POST / counts as "already there"."""
     result = (
-        db.table("message_templates").select("name,language,body_text,footer_text,meta_template_id,meta_waba_id,status")
+        db.table("message_templates").select("id,name,language,category,header_media_type,body_text,footer_text,meta_template_id,meta_waba_id,status")
         .eq("tenant_id", tenant_id).execute()
     )
     return [r for r in (result.data or []) if _belongs_to_current_waba(r, waba_id)]
 
 
 def _bulk_counts(verdicts: list[dict]) -> dict:
-    return {k: sum(1 for v in verdicts if v["status"] == k) for k in ("ready", "need_fix", "exists")}
+    return {k: sum(1 for v in verdicts if v["status"] == k) for k in ("ready", "need_fix", "exists", "update")}
 
 
 _BULK_FILE_MAX_BYTES = 2 * 1024 * 1024
@@ -259,8 +350,8 @@ async def bulk_check_templates(
     tenant_id: str = Depends(get_tenant_id),
     _ctx: dict = Depends(require_templates_manage),
 ):
-    """Read an Excel file of simple templates and say, row by row, what is ready, what needs a fix
-    and what is already on the account. Nothing is sent."""
+    """Read an Excel file in the sample's layout and say, row by row, what is ready, what needs a fix
+    (and in which field) and what is already on the account. Nothing is sent."""
     if file.size is not None and file.size > _BULK_FILE_MAX_BYTES:
         raise HTTPException(status_code=422, detail="That file is too big. Upload an Excel file under 2 MB.")
     content = await file.read(_BULK_FILE_MAX_BYTES + 1)
@@ -279,13 +370,42 @@ class BulkSubmit(BaseModel):
     rows: list[dict]
 
 
+@router.get("/bulk/sample")
+async def bulk_sample_file(_ctx: dict = Depends(require_templates_manage)):
+    """The sample Excel file: the exact columns, two filled rows and dropdowns."""
+    from fastapi.responses import Response
+
+    content = await asyncio.to_thread(template_bulk.sample_workbook)
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="sample_templates.xlsx"'},
+    )
+
+
+@router.post("/bulk/recheck")
+async def bulk_recheck_templates(
+    payload: BulkSubmit,
+    tenant_id: str = Depends(get_tenant_id),
+    _ctx: dict = Depends(require_templates_manage),
+):
+    """Check rows edited on the review screen again, without a new upload. Nothing is sent."""
+    if len(payload.rows) > template_bulk.MAX_ROWS:
+        raise HTTPException(status_code=422, detail=f"Check at most {template_bulk.MAX_ROWS} templates at a time.")
+    rows = [{**r, "row": r.get("row") or i} for i, r in enumerate(payload.rows, start=1)]
+    waba_id = get_setting("meta_waba_id", tenant_id=tenant_id)
+    verdicts = template_bulk.check_rows(rows, _bulk_existing(get_supabase(), tenant_id, waba_id))
+    return {"rows": verdicts, "counts": _bulk_counts(verdicts)}
+
+
 @router.post("/bulk/submit")
 async def bulk_submit_templates(
     payload: BulkSubmit,
     tenant_id: str = Depends(get_tenant_id),
     _ctx: dict = Depends(require_templates_manage),
 ):
-    """Re-check the rows, then send the ready ones to Meta one by one through the same path as POST /."""
+    """Re-check the rows the owner ticked, then send the ready ones to Meta one by one through the same
+    path as POST /. Rows they removed on the review screen are simply not in the list."""
     if not payload.rows:
         raise HTTPException(status_code=422, detail="There are no templates to send.")
     if len(payload.rows) > template_bulk.MAX_ROWS:
@@ -298,10 +418,13 @@ async def bulk_submit_templates(
     async def create(fields: dict) -> dict:
         return await create_template_record(CreateTemplate(**fields), tenant_id)
 
-    results = await template_bulk.submit_rows(rows, _bulk_existing(get_supabase(), tenant_id, waba_id), create)
+    async def update(template_id: str, fields: dict) -> dict:
+        return await update_template_record(template_id, UpdateTemplate(**fields), tenant_id)
+
+    results = await template_bulk.submit_rows(rows, _bulk_existing(get_supabase(), tenant_id, waba_id), create, update)
     return {
         "results": results,
-        "counts": {k: sum(1 for r in results if r["status"] == k) for k in ("sent", "refused", "skipped")},
+        "counts": {k: sum(1 for r in results if r["status"] == k) for k in ("sent", "updated", "refused", "skipped")},
     }
 
 
@@ -470,6 +593,7 @@ async def create_template_record(payload: CreateTemplate, tenant_id: str) -> dic
         "submitted_at": datetime.now(timezone.utc).isoformat(),
         "approved_at": None,
         "rejection_reason": None,
+        "remind_on_approval": bool(payload.remind_on_approval),
     }
     if payload.header_text:
         db_insert["header_text"] = payload.header_text
@@ -566,6 +690,8 @@ async def sync_template_status(
     updates["rejection_reason"] = _clean_rejection_reason(meta_info.get("rejected_reason"))
 
     db.table("message_templates").update(updates).eq("id", template_id).eq("tenant_id", tenant_id).execute()
+    if new_status == "APPROVED":
+        remind_if_approved(db, tenant_id, name=row.data[0]["name"])
     updated = db.table("message_templates").select("*").eq("id", template_id).eq("tenant_id", tenant_id).limit(1).execute()
     return updated.data[0] if updated.data else None
 
@@ -664,6 +790,8 @@ async def sync_templates_from_meta(
             if changed:
                 db.table("message_templates").update(updates).eq("name", name).eq("tenant_id", tenant_id).execute()
                 updated += 1
+                if status == "APPROVED":
+                    remind_if_approved(db, tenant_id, name=name)
         else:
             # Insert new template with full component data
             insert_row: dict = {
@@ -746,6 +874,36 @@ def _merge_reported_buttons(existing: list | None, reported: list | None) -> lis
     return kept + fresh
 
 
+def remind_if_approved(db, tenant_id: str | None, *, meta_id: str | None = None, name: str | None = None) -> None:
+    """The owner asked to be told when this template is approved: one bell, then the flag is cleared
+    (before the bell, so a second sync or a webhook retry cannot repeat it). Best-effort, never raises,
+    and nothing is sent to customers."""
+    try:
+        q = db.table("message_templates").select("id,tenant_id,name").eq("status", "APPROVED").eq("remind_on_approval", True)
+        if meta_id:
+            q = q.eq("meta_template_id", meta_id)
+        if name:
+            q = q.eq("name", name)
+        if tenant_id:
+            q = q.eq("tenant_id", tenant_id)
+        from app.services.automation_store import owner_user_ids
+        from app.services.notify import notify_user
+        for row in q.limit(20).execute().data or []:
+            tid = row.get("tenant_id")
+            claimed = db.table("message_templates").update({"remind_on_approval": False}).eq("id", row["id"]).eq("remind_on_approval", True).execute()
+            if not tid or not (claimed.data or []):
+                continue
+            tpl = row.get("name") or ""
+            for uid in owner_user_ids(db, tid):
+                notify_user(
+                    tid, uid, "template_approved", "Your message is approved",
+                    f'Your carousel "{tpl}" is approved. Send it now.',
+                    db=db, push_url=f"/dashboard/outbound-leads?template={tpl}",
+                )
+    except Exception as e:
+        logger.warning(f"approval reminder failed (template {name or meta_id}): {e}")
+
+
 def apply_template_change(db, field: str, value: dict, tenant_id: str | None = None) -> None:
     """One template webhook change -> message_templates. tenant_id scopes the
     write to that tenant's rows (the WhatsApp webhook); None updates every row
@@ -770,6 +928,8 @@ def apply_template_change(db, field: str, value: dict, tenant_id: str | None = N
             updates["approved_at"] = datetime.now(timezone.utc).isoformat()
         _rows(db.table("message_templates").update(updates)).execute()
         logger.info(f"Template {meta_id} status -> {new_status}")
+        if new_status == "APPROVED":
+            remind_if_approved(db, tenant_id, meta_id=meta_id)
 
     elif field == "message_template_components_update":
         # Someone edited the template (e.g. in WhatsApp Manager). Keep Anril's
@@ -926,6 +1086,10 @@ async def update_template(
     tenant_id: str = Depends(get_tenant_id),
     _ctx: dict = Depends(require_templates_manage),
 ):
+    return await update_template_record(template_id, payload, tenant_id)
+
+
+async def update_template_record(template_id: str, payload: UpdateTemplate, tenant_id: str) -> dict:
     """Edit an APPROVED, REJECTED or PAUSED template -- the statuses Meta allows.
     Meta caps approved-template edits (1 per 24 hours, 10 per 30 days) and
     re-reviews them; rejected/paused ones can be edited any number of times.

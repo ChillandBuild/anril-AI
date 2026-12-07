@@ -20,9 +20,11 @@ type Props = {
   /** Links to the saved pictures (the page asks the server for them). */
   logoUrl?: string | null;
   signatureUrl?: string | null;
+  /** The real next bill number when the page knows it; else the sample shows 1. */
+  billNumber?: number;
 };
 
-export function InvoicePreview({ details, logoUrl, signatureUrl }: Props) {
+export function InvoicePreview({ details, logoUrl, signatureUrl, billNumber }: Props) {
   const [customerPlace, setCustomerPlace] = useState<"same" | "other">("same");
   const [customerGstin, setCustomerGstin] = useState("");
 
@@ -53,7 +55,7 @@ export function InvoicePreview({ details, logoUrl, signatureUrl }: Props) {
   const place = [details.address.trim(), [details.city.trim(), details.pincode.trim()].filter(Boolean).join(" ")]
     .filter(Boolean)
     .join(", ");
-  const number = previewBillNumber(details.bill_prefix, financialYear(new Date()), 1);
+  const number = previewBillNumber(details.bill_prefix, financialYear(new Date()), billNumber ?? 1);
   const last4 = details.bank_account_number.replace(/\D/g, "").slice(-4);
   const hasBank = !!(details.bank_name.trim() || last4 || details.bank_ifsc.trim());
 

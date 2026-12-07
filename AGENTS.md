@@ -13,11 +13,18 @@
 ---
 
 ## How to Work Efficiently (low context — this is the DEFAULT, no need to be told)
-- The brain is **queried, not loaded**. Never read whole files or the whole wiki "to get context."
-- Lookup order for ANY task: (1) find the exact file:line — `graphify query "<question>"` if `graphify` is installed AND `graphify-out/` exists, otherwise a targeted Grep/Glob for the symbol or UI string (as of 2026-10-13 neither graphify nor `graphify-out/` exists on the Windows machine), (2) the ONE relevant `graphify-out/wiki/<Module>.md` (when present) or `.agents/context/subsystem-notes.md` section, (3) at most 2–3 targeted reads. Full-file reads are the last resort.
+- The brain is **queried, not loaded**. Never read whole files "to get context."
+- Lookup order for ANY task: (1) find the exact file:line with a targeted grep for the symbol, UI string or error text, narrowing in steps (which files mention it → where it is defined → who calls it), (2) the ONE relevant `.agents/context/subsystem-notes.md` section, (3) at most 2–3 targeted reads. Full-file reads are the last resort.
 - Pull ONLY the `.agents/` file the task scope points to (below) — never preload all of them.
-- **Database/schema work:** the wiki is CODE only. Use the migration index in [decisions/log.md](.agents/decisions/log.md) + live Supabase `list_tables`/`execute_sql` — NOT the wiki.
-- This runs automatically for every task; the user does NOT have to say "use the wiki/graph."
+- Searching `.agents/` files: lines there are whole paragraphs, so never print raw hits (measured 2026-11-28: cutting hits saves 56–65%).
+  Step 1: `grep -n -i "<word>" <file> | cut -c1-200 | head -40`.
+  Step 2: get the smallest heading block around hit line N (prints its heading line and the next one; `##` and `###` both count):
+  `awk -v n=N '/^##/{ if (NR>n) {print NR": "$0; exit} h=NR": "$0 } NR==n{print h}' <file> | cut -c1-90`
+  Step 3: `sed -n '<start>,<end>p' <file>` for that ONE block. Never guess a line range.
+  Don't list every heading (notes ~7k chars, log ~26k). For the log, filter by month: `grep -n "^## 2026-11" .agents/decisions/log.md | cut -c1-80`.
+- Writing `.agents/` files: no heading block over 8,000 chars in subsystem-notes.md (add `### ` sub-headings) or 20,000 in the log; `make second-brain-close` checks both.
+- **Database/schema work:** use the migration index in [decisions/log.md](.agents/decisions/log.md) + live Supabase `list_tables`/`execute_sql`.
+- This runs automatically for every task; the user does NOT have to ask for it.
 
 ## How we work — the sprint (every task, no need to be told)
 
@@ -62,13 +69,16 @@ To prevent context dilution, general invariants and rules have been split into m
     *   Read when: Checking current backlog tasks or reviewing known tech debt (e.g., orphaned tables).
 5.  **Subsystem Notes & Load-Bearing Gotchas**:
     *   Location: [.agents/context/subsystem-notes.md](.agents/context/subsystem-notes.md)
-    *   Read when: Editing broadcasts/delivery, scoring, call evaluation, knowledge RAG, frontend perf, telecalling, chat escalation, or operator console — holds the *why* and the traps the wiki can't.
+    *   Read when: Editing broadcasts/delivery, scoring, call evaluation, knowledge RAG, frontend perf, telecalling, chat escalation, or operator console — holds the *why* and the traps the code can't show.
 6.  **Security & Vulnerability Guidance**:
     *   Location: [.agents/context/security-checklist.md](.agents/context/security-checklist.md)
     *   Read when: Touching auth, webhooks, payments (Razorpay), file uploads, RLS policies, or any route reading `tenant_id`.
 7.  **AI Reply Master Prompt**:
     *   Location: [docs/whatsapp-master-prompt.md](docs/whatsapp-master-prompt.md)
     *   Read when: Touching `_build_base_prompt()` / `ai_reply.py`'s prompt assembly — this is the canonical text.
+8.  **Reference Docs**:
+    *   Location: [docs/otp-api.md](docs/otp-api.md), [docs/private-send.md](docs/private-send.md), [docs/meta-leads-app-review.md](docs/meta-leads-app-review.md), [docs/bulk9-api-review.md](docs/bulk9-api-review.md)
+    *   Read when: The client OTP API, Private Send (client IT setup), Meta app review for Instant form leads, or the Bulk9 SMS provider.
 
 ## Project conventions
 - Customer-facing copy says "Anril", never "Aira" (the repo and code still say Aira).

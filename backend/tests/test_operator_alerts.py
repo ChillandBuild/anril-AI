@@ -198,6 +198,25 @@ class ComputeAlertsTests(unittest.TestCase):
         self.assertEqual(alerts[0]["source"], "incident")
         self.assertEqual(alerts[0]["detail"], "Token invalid for WABA")
 
+    def test_blocked_knowledge_file_incident_has_a_plain_title(self):
+        alerts = compute_alerts(
+            fleet_rows=[],
+            scheduler_jobs=[],
+            incidents=[{
+                "id": "inc-9",
+                "tenant_id": "tenant-3",
+                "type": "knowledge_sort_blocked",
+                "detail": {"message": '"Kelir.docx" failed to sort 2 times in a row: the AI\'s answer was cut off.'},
+                "created_at": "2026-07-01T10:00:00+00:00",
+            }],
+            now=NOW,
+        )
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]["title"], "Knowledge file can't be sorted")
+        self.assertEqual(alerts[0]["severity"], "warning")
+        self.assertIn("cut off", alerts[0]["detail"])
+        self.assertEqual(alerts[0]["href"], "/operator/client/tenant-3")
+
     def test_unknown_incident_type_defaults_to_warning(self):
         alerts = compute_alerts(
             fleet_rows=[],

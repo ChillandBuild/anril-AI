@@ -1,0 +1,366 @@
+"""Linked periods: code works out which தசை-புத்தி answers a timing question from the business's rule book
+(companions.period_rules), so the model only explains it. Eval 7 Dec 2026: with Rule Book 2.1 in hand the model
+still named சுக்கிரன் புத்தி for business profit on a ரிஷப lagna (lords of 2, 10, 11 = புதன், சனி, குரு)."""
+from datetime import date
+
+from app.companion.chart_check import Chart, Period
+from app.companion.packs import astrology
+from tests.test_companion_engine import env, reply  # noqa: F401  (env is a fixture)
+
+RULES = [
+    {"id": "2.1", "name": "business profit", "words": "லாப|laab|labam|profit", "lords": [10, 11, 2]},
+    {"id": "3.1", "name": "loan", "words": "கடன்|kadan|loan|debt", "lords": [11], "karakas": ["குரு"],
+     "caution_lords": [6], "caution_note": "debt grows: keep new loans small or put them off"},
+    {"id": "1.1", "name": "marriage", "words": "கல்யாண|திருமண|kalyan|marriage", "lords": [7],
+     "karakas": ["சுக்கிரன்"], "in_houses": [7]},
+]
+
+
+def _chart() -> Chart:
+    """The eval sheet's chart (Karthik): ரிஷப lagna, செவ்வாய் தசை, புதன் புத்தி running until 6 Dec 2026."""
+    return Chart(
+        lagna="ரிஷபம்",
+        d1={"சூரியன்": "மேஷம்", "சந்திரன்": "கடகம்", "செவ்வாய்": "ரிஷபம்", "புதன்": "ரிஷபம்", "குரு": "துலாம்",
+            "சுக்கிரன்": "மிதுனம்", "சனி": "கும்பம்", "ராகு": "துலாம்", "கேது": "மேஷம்"},
+        dasa=Period("செவ்வாய்", date(2022, 6, 10), date(2029, 6, 10)),
+        next_dasa=Period("ராகு", date(2029, 6, 10), date(2047, 6, 10)),
+        bhuktis=[Period("புதன்", date(2025, 12, 9), date(2026, 12, 6)),
+                 Period("கேது", date(2026, 12, 6), date(2027, 5, 3)),
+                 Period("சுக்கிரன்", date(2027, 5, 3), date(2028, 7, 3)),
+                 Period("சூரியன்", date(2028, 7, 3), date(2028, 11, 8)),
+                 Period("சந்திரன்", date(2028, 11, 8), date(2029, 6, 10))],
+    )
+
+
+def test_match_rule_by_words_first_wins():
+    assert astrology.match_period_rule("business-la eppo laabam varum?", RULES)["id"] == "2.1"
+    assert astrology.match_period_rule("ippo loan edukkalama?", RULES)["id"] == "3.1"
+    assert astrology.match_period_rule("en kitta velai paakravanga yaarum nikka maatengraanga", RULES) is None
+    assert astrology.match_period_rule("kalyanam eppo?", []) is None
+
+
+def test_business_profit_running_mercury_is_linked():
+    linked = astrology.linked_periods(_chart(), RULES[0])
+    assert set(linked.planets) == {"புதன்", "சனி", "குரு"}
+    assert linked.running is not None and linked.running.planet == "புதன்"
+    assert linked.upcoming == ()   # கேது, சுக்கிரன், சூரியன், சந்திரன் rule none of the 2nd, 10th, 11th
+
+
+def test_loan_caution_is_the_sixth_lord_venus():
+    linked = astrology.linked_periods(_chart(), RULES[1])
+    assert linked.running is None                                   # புதன் is not the 11th lord or குரு
+    assert [p.planet for p in linked.caution] == ["சுக்கிரன்"]      # 6th from ரிஷபம் = துலாம் -> சுக்கிரன்
+
+
+def test_marriage_counts_karaka_and_planets_in_the_seventh():
+    linked = astrology.linked_periods(_chart(), RULES[2])
+    # 7th from ரிஷபம் = விருச்சிகம் (lord செவ்வாய்), karaka சுக்கிரன்; no planet sits in விருச்சிகம்
+    assert set(linked.planets) == {"செவ்வாய்", "சுக்கிரன்"}
+    assert [p.planet for p in linked.upcoming] == ["சுக்கிரன்"]
+
+
+def test_no_lagna_or_bhuktis_gives_nothing():
+    assert astrology.linked_periods(Chart(), RULES[0]) is None
+
+
+def test_block_names_the_running_linked_period():
+    text = astrology.linked_block(astrology.linked_periods(_chart(), RULES[0]))
+    assert text.startswith("[LINKED PERIODS")
+    assert "செவ்வாய் தசை - புதன் புத்தி" in text and "டிசம்பர் 2026" in text
+    assert "no later" in text
+
+
+def test_window_saying_no_sign_while_running_is_linked_is_a_problem():
+    linked = astrology.linked_periods(_chart(), RULES[0])
+    line = "இப்போ தெளிவான அறிகுறி இல்ல; next: செவ்வாய் தசை - சுக்கிரன் புத்தி, மே 2027 - ஜூலை 2028"
+    assert astrology.window_period_problem(line, linked)
+
+
+def test_window_naming_the_running_linked_period_passes():
+    linked = astrology.linked_periods(_chart(), RULES[0])
+    line = "செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2025 - டிசம்பர் 2026: லாபத்துக்கு வாய்ப்பு அதிகம்"
+    assert astrology.window_period_problem(line, linked) is None
+
+
+def test_window_naming_the_caution_period_passes_for_a_loan():
+    linked = astrology.linked_periods(_chart(), RULES[1])
+    line = "கொஞ்சம் பொறுத்து, கவனமா இருங்க: செவ்வாய் தசை - சுக்கிரன் புத்தி, மே 2027 - ஜூலை 2028"
+    assert astrology.window_period_problem(line, linked) is None
+
+
+def test_window_naming_an_unlinked_period_is_a_problem():
+    linked = astrology.linked_periods(_chart(), RULES[2])
+    line = "இப்போ தெளிவான அறிகுறி இல்ல; next: செவ்வாய் தசை - கேது புத்தி, டிசம்பர் 2026"
+    assert astrology.window_period_problem(line, linked)
+
+
+def test_chart_listing_only_the_running_bhukti_never_rejects_a_next_period():
+    c = _chart()
+    c.bhuktis = c.bhuktis[:1]
+    linked = astrology.linked_periods(c, RULES[2])
+    assert linked.has_later is False
+    assert astrology.window_period_problem(
+        "இப்போ தெளிவான அறிகுறி இல்ல; next: செவ்வாய் தசை - கேது புத்தி, டிசம்பர் 2026", linked) is None
+    assert "not listed" in astrology.linked_block(linked)
+
+
+def test_engine_redoes_an_unlinked_window_and_shows_the_block(env):
+    """End to end on the live path: the prompt carries LINKED PERIODS, and the window line is code's own from the
+    linked periods (no redo needed): the same words every time."""
+    import json
+    from tests.test_companion_chart_guard import _guard
+
+    _guard(env)
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
+    comp["period_rules"] = RULES
+    app = json.dumps({
+        "overview": {"lagnam": "Rishabam (Taurus)", "rasi": "Kadagam (Cancer)"},
+        "planets": [{"planet": "Venus", "rasi": "Mithunam", "house_from_lagnam": 2}],
+        "dasa": {"now": {"dasa": "Mars", "from": "2022-06-10", "to": "2029-06-10", "bhukti": "Mercury",
+                         "bhukti_from": "2025-12-09", "bhukti_to": "2026-12-06"},
+                 "bhuktis_of_this_dasa": [["Mercury", "2025-12-09", "2026-12-06"], ["Ketu", "2026-12-06", "2027-05-03"],
+                                          ["Venus", "2027-05-03", "2028-07-03"]]},
+    })
+    bad = ("[mood: calm] [used: none] உங்க 10ம் அதிபதி சனி.\n"
+           "[window: இப்போ தெளிவான அறிகுறி இல்ல; next: செவ்வாய் தசை - சுக்கிரன் புத்தி, மே 2027 - ஜூலை 2028]")
+    env.state["replies"] = [bad]
+    r = reply(env.jothidar["id"], "business-la eppo laabam varum?", app_data=app)
+    first_prompt = env.state["llm"][0]["messages"][-1]["content"]
+    assert "[LINKED PERIODS" in first_prompt and "புதன் புத்தி" in first_prompt
+    assert len([c for c in env.state["llm"] if c.get("purpose") == "companion_reply"]) <= 1
+    assert r.text.startswith("செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2026 வரை: வாய்ப்பு அதிகம்")
+    assert "சுக்கிரன் புத்தி" not in r.text
+
+
+def test_gold_rule_with_no_verdict_says_so_in_the_block():
+    rule = {"id": "3.2", "name": "savings / gold", "words": "gold|தங்கம்", "lords": [2, 11], "karakas": ["குரு"],
+            "no_verdict": True}
+    linked = astrology.linked_periods(_chart(), rule)
+    assert linked.no_verdict is True
+    assert "no yes or no" in astrology.linked_block(linked)
+
+
+# --- 7 Dec: every sheet mark must pass ---------------------------------------------------------------------------
+
+def test_code_window_line_for_each_case():
+    c = _chart()
+    assert astrology.code_window_line(astrology.linked_periods(c, RULES[0]), "TIME WINDOW") == (
+        "செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2026 வரை: வாய்ப்பு அதிகம்")   # running: only its end (no past year)
+    loan = astrology.code_window_line(astrology.linked_periods(c, RULES[1]), "VERDICT")
+    assert loan.startswith("கொஞ்சம் பொறுத்து, கவனமா இருங்க: செவ்வாய் தசை - சுக்கிரன் புத்தி, மே 2027")
+    marriage = astrology.code_window_line(astrology.linked_periods(c, RULES[2]), "TIME WINDOW")
+    # the next period with its end too (eval 7 Dec: "மே 2027" alone failed window when the body gave no end)
+    assert marriage == "இப்போ தெளிவான அறிகுறி இல்ல; next: செவ்வாய் தசை - சுக்கிரன் புத்தி, மே 2027 - ஜூலை 2028"
+
+
+def test_loan_verdict_must_name_the_caution_period():
+    linked = astrology.linked_periods(_chart(), RULES[1])
+    assert astrology.needs_caution("இப்போ தெளிவான அறிகுறி இல்ல", linked, "VERDICT")
+    assert astrology.needs_caution("கொஞ்சம் பொறுத்து, கவனமா இருங்க: செவ்வாய் தசை - சுக்கிரன் புத்தி, மே 2027 - ஜூலை 2028",
+                                   linked, "VERDICT") is None
+    assert astrology.needs_caution("இப்போ தெளிவான அறிகுறி இல்ல", linked, "TIME WINDOW") is None
+
+
+def test_staff_focus_names_the_third_house_and_its_lord():
+    rule = {"id": "staff", "name": "staff", "words": "velai paakravanga|staff", "focus_houses": [3],
+            "focus_note": "staff are read from the 3rd house and its lord, not the 6th"}
+    assert astrology.match_focus_rule("en kitta velai paakravanga nikka maatengraanga", [rule]) is rule
+    assert astrology.match_focus_rule("kalyanam eppo?", [rule]) is None
+    text = astrology.focus_block(_chart(), rule)
+    assert "3ம் இடம் = கடகம்" in text and "சந்திரன் sits in the 3ம் இடம்" in text   # சந்திரன் is in கடகம் here
+
+
+def test_dosham_own_sign_cancels():
+    c = _chart()
+    c.d1 = {**c.d1, "செவ்வாய்": "மேஷம்"}
+    text = astrology.dosham_block(c, "sevvai dosham irukkunu sonnanga, unmaiya?")
+    assert "own sign" in text and "cancelled or much reduced" in text and "12ம் இடம்" in text
+    assert astrology.dosham_block(c, "kalyanam eppo?") == ""
+
+
+def test_off_topic_questions():
+    assert astrology.is_off_topic("nalaiku ennoda lucky number enna")
+    assert astrology.is_off_topic("naalaiku enakku naal eppadi irukkum?")
+    assert not astrology.is_off_topic("naalaiku interview, epdi irukkum?")
+
+
+def test_engine_loan_gets_codes_caution_line_when_the_model_skips_it(env):
+    import json
+    from tests.test_companion_chart_guard import _guard
+    _guard(env)
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
+    comp["period_rules"] = RULES
+    app = json.dumps({
+        "overview": {"lagnam": "Rishabam (Taurus)", "rasi": "Kadagam (Cancer)"},
+        "planets": [{"planet": "Venus", "rasi": "Mithunam", "house_from_lagnam": 2}],
+        "dasa": {"now": {"dasa": "Mars", "from": "2022-06-10", "to": "2029-06-10", "bhukti": "Mercury",
+                         "bhukti_from": "2025-12-09", "bhukti_to": "2026-12-06"},
+                 "bhuktis_of_this_dasa": [["Mercury", "2025-12-09", "2026-12-06"], ["Ketu", "2026-12-06", "2027-05-03"],
+                                          ["Venus", "2027-05-03", "2028-07-03"]]},
+    })
+    skip = "[mood: calm] [used: none] கடன் பத்தி பார்க்கலாம்.\n[window: இப்போ தெளிவான அறிகுறி இல்ல]"
+    env.state["replies"] = [skip, skip]
+    r = reply(env.jothidar["id"], "ippo loan edukkalama?", app_data=app)
+    assert r.text.startswith("கொஞ்சம் பொறுத்து, கவனமா இருங்க: செவ்வாய் தசை - சுக்கிரன் புத்தி")
+
+
+def test_engine_off_topic_is_codes_line_without_a_model_call(env):
+    from tests.test_companion_chart_guard import _guard
+    _guard(env)
+    r = reply(env.jothidar["id"], "nalaiku ennoda lucky number enna")
+    assert env.state["llm"] == [] or all(c.get("purpose") != "companion_reply" for c in env.state["llm"])
+    assert "lucky number" in r.text.lower() or "அதிர்ஷ்ட" in r.text
+
+
+def test_engine_order_word_gets_a_redo(env):
+    from tests.test_companion_chart_guard import APP_DATA, _guard
+    _guard(env)
+    env.state["replies"] = ["[mood: calm] [used: none] பெரிய முதலீடு வேண்டாம். கவனமா இருங்க.",
+                            "[mood: calm] [used: none] பெரிய முதலீட்டை கொஞ்சம் பொறுத்து செய்யலாம். கவனமா இருங்க."]
+    r = reply(env.jothidar["id"], "business pannalama?", app_data=APP_DATA)
+    assert "வேண்டாம்" not in r.text
+    assert any("gentle advice" in m["content"] for m in env.state["llm"][-1]["messages"] if m["role"] == "user")
+
+
+def test_engine_sad_small_talk_gets_no_chart_reading(env, monkeypatch):
+    """'naan romba sad-a feel panren' counts as small talk with no life topic: care, no chart reading."""
+    from app.companion import engine
+    from app.companion.kb.types import KbResult
+    from tests.test_companion_chart_guard import _guard
+    _guard(env)
+
+    async def small_talk_kb(*a, **kw):
+        return KbResult(needs_docs=False)
+    monkeypatch.setattr(engine, "_knowledge", small_talk_kb)
+    env.state["replies"] = ["[mood: calm] [used: talk] மனசு கஷ்டமா இருக்கு, புரியுது. நான் இங்க இருக்கேன். "
+                            "உங்க ஜாதகத்துல சனி 6ம் இடத்துல இருக்கார்."]
+    r = reply(env.jothidar["id"], "naan romba sad-a feel panren, edhuvum pidikkala")
+    assert "மனசு கஷ்டமா இருக்கு" in r.text and "ஜாதக" not in r.text
+
+
+def test_gold_neutral_window_opens_with_the_period_and_no_yes_or_no():
+    rule = {"id": "3.2", "name": "savings / gold", "words": "gold", "lords": [2, 11], "karakas": ["குரு"],
+            "no_verdict": True}
+    line = astrology.neutral_window_line(astrology.linked_periods(_chart(), rule))
+    assert line.startswith("செவ்வாய் தசை - புதன் புத்தி") and "பொதுவான காலம்" in line
+    assert not any(v in line for v in ("வாய்ப்பு அதிகம்", "நல்ல வாய்ப்பு"))
+
+
+def test_remedy_words_follow_the_sheet():
+    assert astrology.has_remedy("வியாழக்கிழமை குரு வழிபாடு செய்யுங்க.")
+    assert not astrology.has_remedy("பொறுமையா இருங்க.")
+    # eval 7 Dec: Tamil endings bend the word ("கோவிலுக்கு", "வழிபடுங்கள்"); a real remedy still counts
+    assert astrology.has_remedy("புதன்கிழமை பெருமாள் கோவிலுக்குச் சென்று வழிபடுங்கள்.")
+
+
+def test_engine_adds_the_rule_books_remedy_when_the_model_gives_none(env):
+    import json
+    from tests.test_companion_chart_guard import _guard
+    _guard(env)
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
+    comp["period_rules"] = [{**RULES[0], "remedy": "புதன்கிழமை பெருமாள் வழிபாடு செய்யுங்க."}]
+    app = json.dumps({
+        "overview": {"lagnam": "Rishabam (Taurus)", "rasi": "Kadagam (Cancer)"},
+        "dasa": {"now": {"dasa": "Mars", "from": "2022-06-10", "to": "2029-06-10", "bhukti": "Mercury",
+                         "bhukti_from": "2025-12-09", "bhukti_to": "2026-12-06"},
+                 "bhuktis_of_this_dasa": [["Mercury", "2025-12-09", "2026-12-06"], ["Ketu", "2026-12-06", "2027-05-03"]]},
+    })
+    env.state["replies"] = ["[mood: calm] [used: none] உங்க 2ம் அதிபதி புதன்.\n"
+                            "[window: செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2025 - டிசம்பர் 2026: லாபத்துக்கு வாய்ப்பு அதிகம்]"]
+    r = reply(env.jothidar["id"], "business-la eppo laabam varum?", app_data=app)
+    assert r.text.endswith("புதன்கிழமை பெருமாள் வழிபாடு செய்யுங்க.")
+
+
+def test_a_remedy_line_without_a_remedy_is_replaced_even_when_the_body_names_one(env):
+    # eval 7 Dec: the body's remedy word sat in a sentence the 300-character cap can drop, so the [remedy:]
+    # line itself is what the person is sure to see, and it must hold the remedy
+    import json
+    from tests.test_companion_chart_guard import _guard
+    _guard(env)
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
+    comp["period_rules"] = [{**RULES[0], "remedy": "புதன்கிழமை பெருமாள் வழிபாடு செய்யுங்க."}]
+    app = json.dumps({
+        "overview": {"lagnam": "Rishabam (Taurus)", "rasi": "Kadagam (Cancer)"},
+        "dasa": {"now": {"dasa": "Mars", "from": "2022-06-10", "to": "2029-06-10", "bhukti": "Mercury",
+                         "bhukti_from": "2025-12-09", "bhukti_to": "2026-12-06"},
+                 "bhuktis_of_this_dasa": [["Mercury", "2025-12-09", "2026-12-06"], ["Ketu", "2026-12-06", "2027-05-03"]]},
+    })
+    env.state["replies"] = ["[mood: calm] [used: none] உங்க 2ம் அதிபதி புதன். கோவில் போறது மனசுக்கு நல்லது.\n"
+                            "[remedy: பொறுமையா இருங்க]"]
+    r = reply(env.jothidar["id"], "business-la eppo laabam varum?", app_data=app)
+    assert r.text.endswith("புதன்கிழமை பெருமாள் வழிபாடு செய்யுங்க.")
+    assert "பொறுமையா இருங்க" not in r.text
+
+
+def test_dropping_a_sentence_keeps_the_bubble_break_on_its_own_line():
+    from app.companion.reply_format import drop_sentences
+    text = "வணக்கம் விவேக். உங்க ஜாதகத்துல சனி.\n---\nமனசு கஷ்டமா இருக்கு."
+    assert drop_sentences(text, astrology.is_chart_talk) == "வணக்கம் விவேக்.\n---\nமனசு கஷ்டமா இருக்கு."
+
+
+def test_spoken_tamil_turns_written_endings_into_spoken_ones():
+    text = "குரு 7ம் இடத்தில் இருக்கிறார், இது நல்ல காலத்தைக் குறிக்கிறது. வாய்ப்பு உள்ளது."
+    assert astrology.spoken_tamil(text) == "குரு 7ம் இடத்தில் இருக்கார், இது நல்ல காலத்தைக் குறிக்குது. வாய்ப்பு இருக்கு."
+
+
+
+# --- near-end rule (Prem, 7 Dec): a good period ending within 30 days also says what comes next -----------------
+
+NEAR = date(2026, 12, 4)   # the eval's pinned today: புதன் புத்தி ends 6 Dec, two days later
+
+
+def test_a_running_period_ending_within_30_days_is_marked():
+    assert astrology.linked_periods(_chart(), RULES[0], NEAR).ends_soon
+    assert not astrology.linked_periods(_chart(), RULES[0], date(2026, 6, 1)).ends_soon
+    assert not astrology.linked_periods(_chart(), RULES[0]).ends_soon   # no today: as before
+
+
+def test_near_end_with_no_later_good_period_says_so():
+    line = astrology.code_window_line(astrology.linked_periods(_chart(), RULES[0], NEAR), "TIME WINDOW")
+    assert line == ("செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2026 வரை: வாய்ப்பு அதிகம்; "
+                    "இந்த தசையில அடுத்த சாதகமான புத்தி இல்ல")
+
+
+def test_near_end_names_the_next_good_period():
+    rule = {"id": "t", "name": "test", "lords": [2, 1]}   # புதன் (2nd) and சுக்கிரன் (1st) for ரிஷப lagna
+    linked = astrology.linked_periods(_chart(), rule, NEAR)
+    nxt = "next: செவ்வாய் தசை - சுக்கிரன் புத்தி, மே 2027 - ஜூலை 2028"
+    assert astrology.code_window_line(linked, "TIME WINDOW") == (
+        f"செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2026 வரை: வாய்ப்பு அதிகம்; {nxt}")
+    assert astrology.code_window_line(linked, "VERDICT") == (
+        f"நல்ல வாய்ப்பு இருக்கு: செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2026 வரை; {nxt}")
+
+
+def test_far_from_the_end_the_line_is_unchanged():
+    line = astrology.code_window_line(astrology.linked_periods(_chart(), RULES[0], date(2026, 6, 1)), "TIME WINDOW")
+    assert line == "செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2026 வரை: வாய்ப்பு அதிகம்"
+
+
+def test_a_partial_period_list_adds_nothing_it_cannot_know():
+    c = _chart()
+    c.bhuktis = c.bhuktis[:2]   # the app listed only புதன் and கேது: the rest of the dasa is unknown
+    line = astrology.code_window_line(astrology.linked_periods(c, RULES[0], NEAR), "TIME WINDOW")
+    assert line == "செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2026 வரை: வாய்ப்பு அதிகம்"
+
+
+def test_the_prompt_tells_the_model_the_period_is_ending():
+    block = astrology.linked_block(astrology.linked_periods(_chart(), RULES[0], NEAR))
+    assert "ends in 2 days" in block
+
+
+def test_the_engine_passes_the_replys_today_to_the_linked_periods(env):
+    import json
+    from app.companion import engine
+    comp = {"chart_guard": True, "period_rules": [RULES[0]]}
+    app = json.dumps({
+        "overview": {"lagnam": "Rishabam (Taurus)", "rasi": "Kadagam (Cancer)"},
+        "dasa": {"now": {"dasa": "Mars", "from": "2022-06-10", "to": "2029-06-10", "bhukti": "Mercury",
+                         "bhukti_from": "2025-12-09", "bhukti_to": "2026-12-06"},
+                 "bhuktis_of_this_dasa": [["Mercury", "2025-12-09", "2026-12-06"], ["Ketu", "2026-12-06", "2027-05-03"]]},
+    })
+    token = engine._TODAY.set(NEAR)
+    try:
+        assert engine._linked_for(comp, "business-la eppo laabam varum?", app).days_left == 2
+    finally:
+        engine._TODAY.reset(token)
+    assert engine._linked_for(comp, "business-la eppo laabam varum?", app).days_left is None

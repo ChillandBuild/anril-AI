@@ -6,6 +6,8 @@ The rules live in services/bookings.py and services/booking_setup.py; money goes
 services/booking_orders.py. Money columns need deals.view.
 """
 import asyncio
+import csv
+import io
 import logging
 import threading
 import os
@@ -14,12 +16,15 @@ from datetime import date, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import _has_permission, require_permission
 from app.routes.auto_messages import _client_ip, _SlidingWindow
+from app.services.csv_dates import csv_date
+from app.services.download_gate import log_download, require_download
+from app.services.reports_common import phone_cell
 from app.services import booking_setup as bsetup
 from app.services import bookings as bk
 from app.services.booking_setup import BookingError
@@ -258,6 +263,18 @@ def _visible(db, ctx: dict) -> list[dict]:
     return bk.scoped_columns(db, ctx)
 
 
+def _free_slots(db, tid: str, day) -> int:
+    """What the public booking link would list for the shortest service it offers that day: distinct start times,
+    same notice, days-ahead, open-hours and closed-day rules. Not scoped to the viewer's columns."""
+    active = bsetup.list_resources(db, tid, active_only=True)
+    covered = {i for r in active for i in r["service_ids"]}
+    offered = [s for s in bsetup.list_services(db, tid, active_only=True) if s["id"] in covered]
+    if not offered:
+        return 0
+    shortest = min(offered, key=lambda s: int(s["duration_min"]))
+    return len(bk.times_for_day(db, tid, shortest, "any", day, bsetup.get_settings(db, tid), staff=False))
+
+
 @router.get("/day")
 def get_day(date: str | None = Query(None, max_length=10), ctx: dict = Depends(view)):
     db, tid = get_supabase(), ctx["tenant_id"]
@@ -277,8 +294,13 @@ def get_day(date: str | None = Query(None, max_length=10), ctx: dict = Depends(v
         off = any(a <= day <= b for a, b in leave.get(r["id"], []))
         free[r["id"]] = [[bk.iso(a), bk.iso(b)] for a, b in
                          bk.free_ranges(r.get("hours") or {}, day, earliest=earliest, live=live[r["id"]], on_leave=off)]
+    try:
+        free_slots = _free_slots(db, tid, day)
+    except Exception as e:  # the label is a nicety; never break the board for it
+        logger.warning("bookings day: free slots failed: %s", e)
+        free_slots = None
     return {"date": day.isoformat(), "resources": [_resource_out(r) for r in resources],
-            "bookings": _shape_all(db, ctx, rows), "free": free}
+            "bookings": _shape_all(db, ctx, rows), "free": free, "free_slots": free_slots}
 
 
 @router.get("/week")
@@ -296,6 +318,61 @@ def get_week(start: str | None = Query(None, max_length=10), ctx: dict = Depends
         days.append({"date": d.isoformat(),
                      "bookings": [b for b in shaped if bk.ist_date(bk.parse_ts(b["start_at"])) == d]})
     return {"start": first.isoformat(), "days": days, "resources": [_resource_out(r) for r in resources]}
+
+
+_EXPORT_DAYS = 92
+_STATUS_WORDS = {"held": "Waiting for advance", "booked": "Booked", "came": "Came", "no_show": "Didn't come"}
+
+
+def _csv_cell(value):
+    """A cell that starts with = + - @ would run as a formula in Excel; a leading quote keeps it text."""
+    text = "" if value is None else str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@") else text
+
+
+@router.get("/export")
+def export_bookings(
+    start: str | None = Query(None, max_length=10), end: str | None = Query(None, max_length=10),
+    ctx: dict = Depends(view),
+):
+    """CSV of the bookings on screen: the Day view (start only) or the Week view (start to end), only the
+    columns this person may see. Needs "Download lists"; the amount column needs deals.view."""
+    require_download(ctx)
+    db, tid = get_supabase(), ctx["tenant_id"]
+    with _errors():
+        first = _day_param(start)
+        last = bk.parse_day(end, "end date") if end else first
+    if last < first or (last - first).days >= _EXPORT_DAYS:
+        raise HTTPException(status_code=400, detail=f"Pick a range of up to {_EXPORT_DAYS} days")
+    resources = _visible(db, ctx)
+    names = {r["id"]: r["name"] for r in resources}
+    shaped = _shape_all(db, ctx, bk.bookings_on(db, tid, first, last, list(names)))
+    show = _money(ctx)
+    fields = ["date", "time", "code", "customer", "phone", "service", "staff_or_chair", "status", "source", "advance_paid", "note"]
+    if show:
+        fields.insert(10, "advance_amount_rupees")
+    out = io.StringIO()
+    writer = csv.DictWriter(out, fieldnames=fields)
+    writer.writeheader()
+    for b in shaped:
+        local = bk.parse_ts(b["start_at"]).astimezone(bk.IST)
+        row = {
+            "date": csv_date(local), "time": local.strftime("%H:%M"), "code": b["code"],
+            "customer": _csv_cell(b.get("customer_name")), "phone": phone_cell(b.get("phone")),
+            "service": _csv_cell(b.get("service_name")), "staff_or_chair": _csv_cell(names.get(b.get("resource_id"))),
+            "status": _STATUS_WORDS.get(b["status"], b["status"]), "source": b.get("source") or "",
+            "advance_paid": ("Yes" if b["advance_paid"] else "No") if b["advance_needed"] else "",
+            "note": _csv_cell(b.get("note")),
+        }
+        if show:
+            row["advance_amount_rupees"] = f"{int(b.get('advance_paise') or 0) / 100:g}" if b["advance_needed"] else ""
+        writer.writerow(row)
+    log_download(db, ctx, list_name="Bookings", row_count=len(shaped),
+                 filters={"from": first.isoformat(), "to": last.isoformat() if last != first else None})
+    return StreamingResponse(
+        io.BytesIO(out.getvalue().encode("utf-8-sig")), media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=bookings_{first.isoformat()}.csv"},
+    )
 
 
 def _service_for_free(db, tenant_id: str, service_id: str) -> dict:
@@ -427,6 +504,25 @@ async def came(booking_id: str, ctx: dict = Depends(view)):
     return done
 
 
+class VisitOutcomeIn(BaseModel):
+    outcome: str = Field(..., max_length=30)
+
+
+@router.post("/{booking_id}/visit-outcome")
+def visit_outcome(booking_id: str, body: VisitOutcomeIn, ctx: dict = Depends(view)):
+    """How a property site visit went (after Came). "liked_thinking" schedules the home-loan help message 2 days
+    later. Same people as Came / Didn't come."""
+    from datetime import datetime, timezone
+    from app.services import property_visit_messages as pvm
+    db = get_supabase()
+    with _errors():
+        _may_act(db, ctx, booking_id)
+        try:
+            return pvm.record_outcome(db, ctx["tenant_id"], booking_id, body.outcome, datetime.now(timezone.utc))
+        except pvm.OutcomeError as e:
+            raise HTTPException(status_code=e.status_code, detail=str(e))
+
+
 @router.post("/{booking_id}/no-show")
 def no_show(booking_id: str, ctx: dict = Depends(view)):
     db = get_supabase()
@@ -434,6 +530,66 @@ def no_show(booking_id: str, ctx: dict = Depends(view)):
         _may_act(db, ctx, booking_id)
         row = bk.mark_no_show(db, ctx["tenant_id"], booking_id)
     return _shape_all(db, ctx, [row])[0]
+
+
+class PickupIn(BaseModel):
+    pickup: str | None = Field(None, max_length=120)
+
+
+@router.get("/site-visits")
+def site_visits(ctx: dict = Depends(view)):
+    """Bookings > Site visits: the site-visit bookings from 2 days ago to 14 days ahead, with the property,
+    who shows them around and the pickup note. Telecallers see only their own column, as on the Day tab."""
+    from app.services import properties as props
+    db, tid = get_supabase(), ctx["tenant_id"]
+    svc = props.site_visit_service(db, tid, create=False)
+    if not svc:
+        return {"data": [], "service_ready": False}
+    resources = _visible(db, ctx)
+    names = {r["id"]: r.get("name") for r in resources}
+    today = bk._now().astimezone(bk.IST).date()
+    rows = bk.bookings_on(db, tid, today - timedelta(days=2), today + timedelta(days=14), list(names))
+    rows = [r for r in rows if r.get("service_id") == svc["id"]]
+    shaped = _shape_all(db, ctx, rows)
+    ids = [r["id"] for r in rows]
+    prop_of: dict[str, str] = {}
+    if ids:
+        links = (db.table("property_visits").select("booking_id,property_item_id").eq("tenant_id", tid)
+                 .in_("booking_id", ids).execute().data or [])
+        item_ids = list({l["property_item_id"] for l in links})
+        item_names = {i["id"]: i.get("name") for i in (db.table("catalog_items").select("id,name").eq("tenant_id", tid)
+                                                         .in_("id", item_ids).execute().data or [])} if item_ids else {}
+        prop_of = {l["booking_id"]: item_names.get(l["property_item_id"]) for l in links}
+    lead_ids = list({r["lead_id"] for r in rows if r.get("lead_id")})
+    segments = {l["id"]: l.get("segment") for l in (db.table("leads").select("id,segment").eq("tenant_id", tid)
+                                                     .in_("id", lead_ids).execute().data or [])} if lead_ids else {}
+    for b in shaped:
+        b["property_name"] = prop_of.get(b["id"])
+        b["shown_by"] = names.get(b.get("resource_id"))
+        b["segment"] = segments.get(b.get("lead_id"))
+    return {"data": shaped, "service_ready": True}
+
+
+@router.patch("/{booking_id}/pickup")
+def set_pickup(booking_id: str, body: PickupIn, ctx: dict = Depends(view)):
+    """Where to pick the buyer up for a site visit. Same people as Came / Didn't come."""
+    db = get_supabase()
+    with _errors():
+        _may_act(db, ctx, booking_id)
+    text = " ".join((body.pickup or "").split())[:120] or None
+    db.table("bookings").update({"pickup": text}).eq("id", booking_id).eq("tenant_id", ctx["tenant_id"]).execute()
+    return {"pickup": text}
+
+
+@router.post("/{booking_id}/rebook-message")
+async def rebook_message(booking_id: str, ctx: dict = Depends(view)):
+    """Didn't come, what next? > Send rebook message: "we missed you, pick another time" on WhatsApp
+    (plain text, inside the 24-hour window). Same people as Came / Didn't come."""
+    from app.services import booking_messages as bm
+    db = get_supabase()
+    with _errors():
+        await asyncio.to_thread(_may_act, db, ctx, booking_id)
+    return await bm.send_rebook(db, ctx["tenant_id"], booking_id)
 
 
 # ═══════════════════════════ public: the customer's link ═══════════════════════════

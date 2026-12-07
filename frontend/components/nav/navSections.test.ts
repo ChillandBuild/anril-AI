@@ -9,12 +9,17 @@ import {
   NAV_SECTIONS,
   TELECALLING_ITEMS,
   callIqRouteMeta,
+  catalogueTabLabel,
+  catalogueTabs,
   chipSetFor,
   dashboardEntry,
   leafHref,
+  leafLabel,
   resolveOpenSection,
   sectionContainsPage,
   sidebarFoldsOn,
+  stockToolsVisible,
+  titleWithoutStock,
   visibleEntries,
   type NavAccess,
   type NavEntry,
@@ -32,6 +37,7 @@ const allAccess: NavAccess = {
   brainGate: true,
   telecallingVisible: true,
   telecallingPages: TELECALLING_ITEMS.map((item) => item.href),
+  bulkCallsOn: true,
   can: () => true,
   canAny: () => true,
 };
@@ -48,6 +54,7 @@ const noAccess: NavAccess = {
   brainGate: false,
   telecallingVisible: false,
   telecallingPages: [],
+  bulkCallsOn: false,
   can: () => false,
   canAny: () => false,
 };
@@ -76,7 +83,7 @@ const OLD_TABS: Array<{ label: string; href: string }> = [
   { label: "Settings", href: "/dashboard/otp/settings" },
   { label: "API & docs", href: "/dashboard/otp/api" },
   { label: "Orders & payments", href: "/dashboard/deals" },
-  { label: "Catalogue", href: "/dashboard/catalog" },
+  { label: "Catalogue & stock", href: "/dashboard/catalog" },
   { label: "Team Performance", href: "/dashboard/team" },
   // Call IQ: the old Telecalling group and the tabs of its Upload and Team pages.
   { label: "Telecalling Upload", href: "/dashboard/telecalling/upload" },
@@ -84,7 +91,7 @@ const OLD_TABS: Array<{ label: string; href: string }> = [
   { label: "Scripts", href: "/dashboard/telecalling/upload?tab=scripts" },
   { label: "Dialer", href: "/dashboard/telecalling" },
   { label: "Scheduled Calls", href: "/dashboard/telecalling/scheduled" },
-  { label: "Call Review", href: "/dashboard/notes" },
+  { label: "Call Review", href: "/dashboard/call-reviews" },
   { label: "Assignment Log", href: "/dashboard/team?tab=log" },
   { label: "Anril Brain", href: "/dashboard/brain" },
   { label: "Knowledge Base", href: "/dashboard/knowledge" },
@@ -95,14 +102,13 @@ const OLD_TABS: Array<{ label: string; href: string }> = [
   // Settings > Anril group, before Phase 2.
   { label: "Auto-Reply", href: "/dashboard/settings/auto-reply" },
   { label: "Follow-Ups", href: "/dashboard/settings/follow-ups" },
-  { label: "Inbox & Handover", href: "/dashboard/settings/inbox" },
 ];
 
 const TELECALLING_HREFS = [
   "/dashboard/telecalling/upload",
   "/dashboard/telecalling",
   "/dashboard/telecalling/scheduled",
-  "/dashboard/notes",
+  "/dashboard/call-reviews",
 ];
 
 function allEntries(): NavEntry[] {
@@ -141,10 +147,10 @@ describe("navSections tab coverage", () => {
     // Settings home: Users & Roles and Subscription fold into the one Settings row.
     // Call IQ: the Telecalling group's 4 pages and Team become 4 rows (Calling, Leads to call, Call reviews, Team), and
     // the 7 Call IQ addresses added to OLD_TABS above (upload tabs, team log) are pages, not rows.
-    expect(allLeaves()).toHaveLength(OLD_TABS.length - 3 /* settings pages */ - 2 + 1 - 2 + 1 - 7 + 3 /* Calling, Leads to call, Call reviews */
+    expect(allLeaves()).toHaveLength(OLD_TABS.length - 2 /* settings pages; Inbox & Handover left OLD_TABS, it redirects */ - 2 + 1 - 2 + 1 - 7 + 3 /* Calling, Leads to call, Call reviews */
       + 1 /* Purchases (2026-11-21) */ + 1 /* Teach & offers (2026-11-22) */ + 1 /* Expenses (2026-11-23) */
-      + 3 /* Bookings, Google Ads, QR & links (2026-11-23) */
-      + 3 /* Call IQ Live, Evaluation, Results */ + 3 /* Couldn't answer, AI report card, Questions & scoring */);
+      + 3 /* Bookings, Google Ads, QR & links (2026-11-23) */ + 1 /* Bulk Calls › Interested (2026-12-03) */
+      + 3 /* Call IQ Live, Evaluation, Results */ + 1 /* Bulk Calls (2026-11-30, moved from Reach) */ + 3 /* Couldn't answer, AI report card, Questions & scoring */);
     expect(allEntries().every((e) => e.kind === "link")).toBe(true);
   });
 
@@ -382,8 +388,6 @@ describe("Phase 2: the 7 moved or renamed addresses", () => {
     { path: "/dashboard/settings/follow-ups", row: "auto-messages", section: "engage", chipSet: "autoMessages" },
     { path: "/dashboard/scheduled-templates", row: "auto-messages", section: "engage", chipSet: "autoMessages" },
     { path: "/dashboard/auto-messages/sent", row: "auto-messages", section: "engage", chipSet: "autoMessages" },
-    { path: "/dashboard/settings/auto-reply", row: "replies-handover", section: "aiSetup", chipSet: "replies" },
-    { path: "/dashboard/settings/inbox", row: "replies-handover", section: "aiSetup", chipSet: "replies" },
     { path: "/dashboard/otp/settings", row: "otp-settings", section: "otp", chipSet: "otpSetup" },
     { path: "/dashboard/otp/api", row: "otp-settings", section: "otp", chipSet: "otpSetup" },
   ];
@@ -394,10 +398,6 @@ describe("Phase 2: the 7 moved or renamed addresses", () => {
       ["Follow-ups", "/dashboard/settings/follow-ups"],
       ["One-time sends", "/dashboard/scheduled-templates"],
       ["Sent", "/dashboard/auto-messages/sent"],
-    ],
-    replies: [
-      ["Auto-reply", "/dashboard/settings/auto-reply"],
-      ["Handover", "/dashboard/settings/inbox"],
     ],
     otpSetup: [
       ["Rules", "/dashboard/otp/settings"],
@@ -480,10 +480,9 @@ describe("sidebarFoldsOn", () => {
     "/dashboard/outbound-leads",
     "/dashboard/deals",
     "/dashboard/telecalling",
-    "/dashboard/telecalling/dial",
     "/dashboard/telecalling/upload",
     "/dashboard/telecalling/scheduled",
-    "/dashboard/notes",
+    "/dashboard/call-reviews",
   ])("folds the sidebar on the wide page %s", (path) => {
     expect(sidebarFoldsOn(path)).toBe(true);
   });
@@ -539,8 +538,8 @@ describe("Settings home: one Settings row, last in the menu", () => {
     // Text size is open to everyone (it only changes their own screen).
     expect(settings.visible(access("caller", []))).toBe(true);
     expect(settings.visible(access("caller", ["leads.view"]))).toBe(true);
-    // With no settings permission, the row skips the Settings home and opens Text size.
-    expect(leafHref(settings, access("caller", ["leads.view"]))).toBe("/dashboard/settings/display");
+    // With no settings permission, the row skips the Settings home and opens Your account (the first open-to-all row).
+    expect(leafHref(settings, access("caller", ["leads.view"]))).toBe("/dashboard/settings/your-account");
     expect(leafHref(settings, access("caller", ["settings.view"]))).toBe("/dashboard/settings");
     expect(settings.visible(access("caller", ["settings.view", "roles.view"], "none"))).toBe(false);
     expect(settings.visible(noAccess)).toBe(false);
@@ -585,7 +584,7 @@ describe("Call IQ reorganised: Calling, Leads to call, Call reviews, Team", () =
 
   it("the section holds its plain rows in this order (Call IQ pages last), and the nested Telecalling group is gone", () => {
     expect(callIq.entries.map((entry) => [entry.key, entry.label])).toEqual([
-      ["calling", "Calling"], ["leads-to-call", "Leads to call"], ["call-reviews", "Call reviews"], ["team", "Team"],
+      ["calling", "Calling"], ["bulk-calls", "Bulk Calls"], ["bulk-calls-interested", "Interested"], ["leads-to-call", "Leads to call"], ["call-reviews", "Call reviews"], ["team", "Team"],
       ["call-iq-live", "Live"], ["call-iq-evaluation", "Evaluation"], ["call-iq-results", "Results"],
     ]);
     expect(callIq.entries.every((entry) => entry.kind === "link")).toBe(true);
@@ -593,7 +592,6 @@ describe("Call IQ reorganised: Calling, Leads to call, Call reviews, Team", () =
 
   const ACTIVE: Array<[string, string, string | null]> = [
     ["/dashboard/telecalling", "", "calling"],
-    ["/dashboard/telecalling/dial", "", "calling"],
     ["/dashboard/telecalling/upload", "scripts", "calling"],
     ["/dashboard/telecalling/upload", "", "leads-to-call"],
     ["/dashboard/telecalling/upload", "upload", "leads-to-call"],
@@ -603,7 +601,8 @@ describe("Call IQ reorganised: Calling, Leads to call, Call reviews, Team", () =
     ["/dashboard/team", "log", "leads-to-call"],
     ["/dashboard/team", "", "team"],
     ["/dashboard/team", "performance", "team"],
-    ["/dashboard/notes", "", "call-reviews"],
+    ["/dashboard/call-reviews", "", "call-reviews"],
+    ["/dashboard/call-iq/bulk-calls", "", "bulk-calls"],
   ];
 
   it.each(ACTIVE)("%s ?tab=%s lights only the %s row and opens Call IQ", (path, tab, row) => {
@@ -620,7 +619,7 @@ describe("Call IQ reorganised: Calling, Leads to call, Call reviews, Team", () =
 
   it("every old Call IQ address is one page of exactly one row and exactly one chip", () => {
     for (const href of [
-      "/dashboard/telecalling", "/dashboard/telecalling/dial",
+      "/dashboard/telecalling",
       "/dashboard/telecalling/upload", "/dashboard/telecalling/upload?tab=history", "/dashboard/telecalling/upload?tab=scripts",
       "/dashboard/telecalling/scheduled", "/dashboard/team?tab=log",
     ]) {
@@ -632,7 +631,6 @@ describe("Call IQ reorganised: Calling, Leads to call, Call reviews, Team", () =
   const CHIPS = {
     calling: [
       ["Call from the queue", "/dashboard/telecalling"],
-      ["Dial a number", "/dashboard/telecalling/dial"],
       ["Scripts", "/dashboard/telecalling/upload?tab=scripts"],
     ],
     leadsToCall: [
@@ -645,7 +643,6 @@ describe("Call IQ reorganised: Calling, Leads to call, Call reviews, Team", () =
 
   it.each([
     ["/dashboard/telecalling", "", "calling"],
-    ["/dashboard/telecalling/dial", "", "calling"],
     ["/dashboard/telecalling/upload", "scripts", "calling"],
     ["/dashboard/telecalling/upload", "", "leadsToCall"],
     ["/dashboard/telecalling/upload", "history", "leadsToCall"],
@@ -658,7 +655,7 @@ describe("Call IQ reorganised: Calling, Leads to call, Call reviews, Team", () =
   });
 
   it("Call reviews and Team have no chips", () => {
-    expect(chipSetFor("/dashboard/notes", "")).toBeNull();
+    expect(chipSetFor("/dashboard/call-reviews", "")).toBeNull();
     expect(chipSetFor("/dashboard/team", "")).toBeNull();
     expect(chipSetFor("/dashboard/team", "performance")).toBeNull();
   });
@@ -667,7 +664,7 @@ describe("Call IQ reorganised: Calling, Leads to call, Call reviews, Team", () =
     const access = caller(["telecalling.dialer"]);
     expect(rowsShown(access)).toEqual(["calling"]);
     expect(leafHref(leafByKey("calling"), access)).toBe("/dashboard/telecalling");
-    expect(CALLING_CHIPS(access)).toEqual(["Call from the queue", "Dial a number"]);
+    expect(CALLING_CHIPS(access)).toEqual(["Call from the queue"]);
   });
 
   it("a user with only team.view sees Team and the Who got which lead path", () => {
@@ -698,7 +695,7 @@ describe("Call IQ reorganised: Calling, Leads to call, Call reviews, Team", () =
   it("a sub-feature the tenant did not buy hides its pages even when the permission is there", () => {
     const access = caller(["telecalling.dialer", "telecalling.upload"], ["telecalling_sim", "telecalling.dialer"]);
     expect(rowsShown(access)).toEqual(["calling"]);
-    expect(CALLING_CHIPS(access)).toEqual(["Call from the queue", "Dial a number"]);
+    expect(CALLING_CHIPS(access)).toEqual(["Call from the queue"]);
   });
 
   it("without telecalling bought only the Team pages show; without an active subscription nothing does", () => {
@@ -706,8 +703,8 @@ describe("Call IQ reorganised: Calling, Leads to call, Call reviews, Team", () =
     expect(rowsShown(buildNavAccess({ role: "owner", permissions: [], enabledFeatures: ["telecalling_sim"], subStatus: "expired" }).access)).toEqual([]);
   });
 
-  it("the call-alert badge rides on the Team row only", () => {
-    expect(allLeaves().filter((leaf) => leaf.badge === "alerts").map((leaf) => leaf.key)).toEqual(["team"]);
+  it("the call-alert badge rides on the Evaluation row only", () => {
+    expect(allLeaves().filter((leaf) => leaf.badge === "alerts").map((leaf) => leaf.key)).toEqual(["call-iq-evaluation"]);
   });
 
   function CALLING_CHIPS(access: NavAccess) {
@@ -721,7 +718,6 @@ describe("Call IQ reorganised: Calling, Leads to call, Call reviews, Team", () =
 describe("Call IQ titles", () => {
   it.each([
     ["/dashboard/telecalling", "", "Calling / Call from the queue"],
-    ["/dashboard/telecalling/dial", "", "Calling / Dial a number"],
     ["/dashboard/telecalling/upload", "scripts", "Calling / Scripts"],
     ["/dashboard/telecalling/upload", "", "Leads to call / Call lists"],
     ["/dashboard/telecalling/upload", "upload", "Leads to call / Call lists"],
@@ -729,7 +725,7 @@ describe("Call IQ titles", () => {
     ["/dashboard/telecalling/scheduled", "", "Leads to call / Scheduled calls"],
     ["/dashboard/team", "log", "Leads to call / Who got which lead"],
     ["/dashboard/team", "", "Team"],
-    ["/dashboard/notes", "", "Call reviews"],
+    ["/dashboard/call-reviews", "", "Call reviews"],
   ])("%s ?tab=%s is titled %s", (path, tab, title) => {
     expect(callIqRouteMeta(path, tab)?.title).toBe(title);
     expect(callIqRouteMeta(path, tab)?.description).toBeTruthy();
@@ -756,5 +752,88 @@ describe("AI report card is hidden from telecallers (its endpoint refuses that r
   it("buildNavAccess marks the caller role", () => {
     const state = buildNavAccess({ role: "caller", permissions: ["knowledge.view"], enabledFeatures: ["inbound_messaging"], subStatus: "active" });
     expect(row.visible(state.access)).toBe(false);
+  });
+});
+
+describe("Replies & handover is one page (2026-11-23)", () => {
+  it.each(["/dashboard/settings/auto-reply", "/dashboard/settings/inbox"])("%s lights only that row and has no chips", (path) => {
+    expect(allLeaves().filter((leaf) => leaf.isActive(path)).map((leaf) => leaf.key)).toEqual(["replies-handover"]);
+    expect(resolveOpenSection(undefined, NAV_SECTIONS, path)).toBe("aiSetup");
+    expect(chipSetFor(path)).toBeNull();
+    expect(isSettingsPath(path)).toBe(false);
+  });
+});
+
+describe("Bulk Calls row (Call IQ, 2026-11-30)", () => {
+  const row = leafByKey("bulk-calls");
+  const ON = { bulkCallsOn: true };
+
+  it("shows for someone with the Bulk Calls permission on a client it is switched on for", () => {
+    expect(row.visible(only(["bulk_calls.view"], ON))).toBe(true);
+    expect(row.visible(only(["bulk_calls.manage"], ON))).toBe(true);
+    expect(leafHref(row, only(["bulk_calls.view"], ON))).toBe("/dashboard/call-iq/bulk-calls");
+  });
+
+  it("stays hidden until the Anril team switches it on, even for the owner", () => {
+    const owner = buildNavAccess({ role: "owner", permissions: [], enabledFeatures: ["telecalling_sim"], subStatus: "active" }).access;
+    expect(row.visible(owner)).toBe(false);
+    const ownerOn = buildNavAccess({ role: "owner", permissions: [], enabledFeatures: ["bulk_calls"], subStatus: "active" }).access;
+    expect(row.visible(ownerOn)).toBe(true);
+  });
+
+  it("is not opened by the Reach or telecalling permissions", () => {
+    expect(row.visible(only(["outbound_leads.manage"], ON))).toBe(false);
+    expect(row.visible(only(["telecalling.upload", "telecalling.dialer"], ON))).toBe(false);
+  });
+
+  it("needs an active subscription", () => {
+    expect(row.visible(only(["bulk_calls.manage"], { ...ON, isSubscribed: false }))).toBe(false);
+  });
+
+  it("names the page in the header", () => {
+    expect(callIqRouteMeta("/dashboard/call-iq/bulk-calls")).toEqual({
+      title: "Call IQ / Bulk Calls",
+      description: "Call a list of people with a recorded message and see who is interested.",
+    });
+  });
+});
+
+describe('"Do you keep stock of goods?"', () => {
+  const off: NavAccess = { ...allAccess, keepsStock: false };
+  const on: NavAccess = { ...allAccess, keepsStock: true };
+  const labels = (a: NavAccess) => NAV_SECTIONS.flatMap((sec) => visibleEntries(sec, a)).map((leaf) => leafLabel(leaf, a));
+
+  it("shows the stock tools when on, and when nothing is said", () => {
+    expect(stockToolsVisible(on)).toBe(true);
+    expect(stockToolsVisible(allAccess)).toBe(true);
+    expect(stockToolsVisible(off)).toBe(false);
+  });
+
+  it("catalogueTabs has no batches, count or asked when off, and keeps places as Branches", () => {
+    expect(catalogueTabs(off)).toEqual(["items", "media", "places", "ai-rules", "shop"]);
+    expect(catalogueTabLabel("places", "Shop & godown", off)).toBe("Branches");
+    expect(catalogueTabLabel("places", "Shop & godown", on)).toBe("Shop & godown");
+    expect(catalogueTabLabel("items", "Items", off)).toBe("Items");
+    expect(catalogueTabs(on)).toEqual(["items", "media", "batches", "count", "places", "ai-rules", "asked", "shop"]);
+  });
+
+  it("drops Purchases & suppliers and renames the Catalogue row when off", () => {
+    expect(labels(on)).toContain("Purchases & suppliers");
+    expect(labels(on)).toContain("Catalogue & stock");
+    expect(labels(off)).not.toContain("Purchases & suppliers");
+    expect(labels(off)).toContain("Catalogue");
+    expect(labels(off)).not.toContain("Catalogue & stock");
+  });
+
+  it("renames the page title too", () => {
+    expect(titleWithoutStock("Catalogue & stock / Products", off)).toBe("Catalogue / Products");
+    expect(titleWithoutStock("Catalogue & stock / Products", on)).toBe("Catalogue & stock / Products");
+    expect(titleWithoutStock("Purchases & suppliers", off)).toBe("Purchases & suppliers");
+  });
+
+  it("buildNavAccess passes the switch through", () => {
+    const base = { role: "owner" as const, permissions: [], enabledFeatures: ["whatsapp"], subStatus: "active" };
+    expect(buildNavAccess({ ...base, keepsStock: false }).access.keepsStock).toBe(false);
+    expect(stockToolsVisible(buildNavAccess(base).access)).toBe(true);
   });
 });

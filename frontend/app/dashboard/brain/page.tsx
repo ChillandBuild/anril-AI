@@ -1,27 +1,28 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
+import { AlertTriangle, Loader2 } from "lucide-react";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
-import KnowledgeReviewModal from "@/app/dashboard/knowledge/KnowledgeReviewModal";
 import { announceApprovalsChanged } from "@/components/brain/approvalsEvent";
-import { BrainWorkspace } from "@/components/brain/BrainWorkspace";
+import { BrainHeader } from "@/components/brain/BrainHeader";
+import { brainPageState } from "@/components/brain/brainPageState";
+import { BrainSkeleton } from "@/components/brain/BrainSkeleton";
+import { BrainStatusLine } from "@/components/brain/BrainStatusLine";
+import { BrainTabs } from "@/components/brain/BrainTabs";
+import { CouldntAnswerCard } from "@/components/brain/CouldntAnswerCard";
 import { HandoverFeed } from "@/components/brain/HandoverFeed";
-import { HeadlineStrip } from "@/components/brain/HeadlineStrip";
-import { NextBrainAction } from "@/components/brain/NextBrainAction";
 import { InputsList } from "@/components/brain/InputsList";
+import { OverviewTab } from "@/components/brain/OverviewTab";
 import { TestAira } from "@/components/brain/TestAira";
 import { NEEDS_MANAGE_REASON } from "@/components/brain/testAiraLogic";
 import { useBrainData } from "@/components/brain/useBrainData";
+import { useBrainOverview } from "@/components/brain/useBrainOverview";
 import { WaitingOnYou } from "@/components/brain/WaitingOnYou";
-import { AiraLoader } from "@/components/AiraLoader";
 
 const TEST_AIRA_ENDPOINT = "/api/v1/brain/sandbox";
-
-function LoadingState() {
-  return <AiraLoader inline />;
-}
+const SECTION_IDS = ["overview", "approvals", "knowledge", "handovers", "test"];
+/** Test Anril fills the screen under the header, status line and tabs; it scrolls inside itself. */
 
 function ErrorState({ message, isRetrying, onRetry }: { message: string; isRetrying: boolean; onRetry: () => void }) {
   return (
@@ -52,19 +53,61 @@ export default function AiraBrainPage() {
   const canView = role === "owner" || permissions.includes("brain.view");
   const canManage = role === "owner" || permissions.includes("knowledge.manage");
   const isOwner = role === "owner";
+  const canManageSettings = isOwner || permissions.includes("settings.manage");
 
-  const { data, error, isLoading, isRetrying, panelKey, refreshedAt, refreshError, retry } = useBrainData(canView);
-  const [reviewingDocumentId, setReviewingDocumentId] = useState<string | null>(null);
+  const { data, error, isLoading, isRetrying, panelKey, refreshError, retry } = useBrainData(canView);
+  const overview = useBrainOverview(canView);
+  const pageState = brainPageState({
+    roleLoading,
+    canView,
+    brainLoading: isLoading,
+    brainError: data === null ? error : null,
+    overviewLoading: overview.isLoading,
+  });
 
   const [activeSection, setActiveSection] = useState("overview");
   const [pendingAnchor, setPendingAnchor] = useState<string | null>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const landedOn = useRef<string | null>(null);
+  const linkedSection = requestedSection && SECTION_IDS.includes(requestedSection) ? requestedSection : null;
 
   useEffect(() => {
-    if (requestedSection && ["overview", "approvals", "knowledge", "handovers", "test"].includes(requestedSection)) setActiveSection(requestedSection);
-  }, [requestedSection]);
+    if (linkedSection) setActiveSection(linkedSection);
+  }, [linkedSection]);
+
+  // A link to one section (Test chat on Teach & offers, "All approvals") must land on it. The page now
+  // opens fully loaded, but keep the tabs in view for a moment while it settles, until the person
+  // scrolls or types.
+  const ready = pageState === "ready";
+  useEffect(() => {
+    const page = pageRef.current;
+    const target = workspaceRef.current;
+    if (!ready || !linkedSection || !page || !target || landedOn.current === linkedSection) return;
+    const land = () => target.scrollIntoView({ block: "start" });
+    const observer = new ResizeObserver(land);
+    const events = ["wheel", "touchstart", "keydown", "mousedown"] as const;
+    const stop = () => {
+      observer.disconnect();
+      events.forEach((name) => window.removeEventListener(name, done));
+    };
+    // Marked only when the hold ends, not on cleanup: dev mode runs this effect twice.
+    function done() {
+      landedOn.current = linkedSection;
+      stop();
+    }
+    land();
+    observer.observe(page);
+    events.forEach((name) => window.addEventListener(name, done, { passive: true }));
+    const timer = window.setTimeout(done, 2000);
+    return () => {
+      window.clearTimeout(timer);
+      stop();
+    };
+  }, [ready, linkedSection]);
 
   function addAnswer(question: string) {
-    router.push(`/dashboard/knowledge?${new URLSearchParams({ tab: "documents", question })}`);
+    router.push(`/dashboard/knowledge?${new URLSearchParams({ tab: "situations", question })}`);
   }
 
   function openAnchor(anchor: string) {
@@ -83,73 +126,113 @@ export default function AiraBrainPage() {
   }, []);
 
   useEffect(() => {
-    if (!pendingAnchor || !data) return;
+    if (!pendingAnchor || !data || pageState !== "ready") return;
     document.getElementById(pendingAnchor)?.scrollIntoView({ block: "nearest" });
     setPendingAnchor(null);
-  }, [pendingAnchor, data]);
+  }, [pendingAnchor, data, pageState]);
 
-  function openReview(reviewId: string): void {
-    const review = data?.waiting.sort_reviews.find((r) => r.id === reviewId);
-    if (review) setReviewingDocumentId(review.document_id);
-  }
-
-  // The modal's handlers only announce; the hub and the sidebar badge both listen
-  // for the event, so there is one path from "approved" to "reloaded".
-  function closeReview(): void {
-    setReviewingDocumentId(null);
-    announceApprovalsChanged();
-  }
-
-  if (roleLoading) return <LoadingState />;
-
-  if (!canView) {
+  if (pageState === "denied") {
     return (
-      <div className="mx-auto max-w-3xl rounded-2xl border border-border bg-white p-5">
+      <div className="w-full rounded-2xl border border-border bg-white p-5">
         <p className="font-body text-sm text-ink-secondary">You don&apos;t have access to Anril Brain.</p>
       </div>
     );
   }
 
-  return (
-    <>
-      <div className="mx-auto flex min-w-0 max-w-6xl flex-col gap-5">
-        {isLoading && <LoadingState />}
-        {!isLoading && error && data === null && <ErrorState message={error} isRetrying={isRetrying} onRetry={retry} />}
-        {data && (
-          <>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="font-body text-xs text-ink-secondary">
-                {refreshedAt ? <>Status loaded at <time dateTime={refreshedAt}>{new Date(refreshedAt).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" })} IST</time></> : "Loading current status…"}
-                {" · Conflict check time is shown under Needs attention."}
-              </p>
-              <button type="button" disabled={isRetrying} onClick={retry} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border bg-white px-3 font-label text-xs font-bold text-ink hover:bg-surface-mid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50">
-                <RefreshCw size={13} aria-hidden className={isRetrying ? "animate-spin" : ""} />Refresh status
-              </button>
-            </div>
-            {refreshError && <p role="alert" className="font-body text-sm text-danger">{refreshError} Showing the last loaded status; try refreshing again.</p>}
-            <NextBrainAction brain={data} onSelect={setActiveSection} activeSection={activeSection} canManageSettings={isOwner || permissions.includes("settings.manage")} />
-            <BrainWorkspace activeId={activeSection} onSelect={setActiveSection} sections={[
-              { id: "overview", label: "Overview", description: "How Anril is doing and where its answers can improve.", content: <HeadlineStrip headline={data.headline} /> },
-              { id: "approvals", label: "Needs attention", description: "Review sorted files, resolve conflicts, and fix failed inputs.", count: data.waiting.count, content: <WaitingOnYou waiting={data.waiting} canManage={canManage} isOwner={isOwner} panelKey={panelKey} onConflictsChanged={announceApprovalsChanged} onOpenReview={openReview} onTest={() => setActiveSection("test")} /> },
-              { id: "knowledge", label: "What Anril knows", description: "Check the information Anril reads before answering.", content: <InputsList inputs={data.inputs} /> },
-              { id: "handovers", label: "Handovers", description: "See which conversations needed a person.", content: <HandoverFeed handovers={data.handovers} canManageKnowledge={canManage} /> },
-              { id: "test", scrollable: false, label: "Test Anril", description: "Try a customer message and inspect Anril’s response.", content: <TestAira endpoint={TEST_AIRA_ENDPOINT} canUse={canManage} disabledReason={NEEDS_MANAGE_REASON} initialQuestion={testQuestion} onAddAnswer={canManage ? addAnswer : undefined} /> },
-            ]} />
-          </>
-        )}
-      </div>
+  if (pageState === "loading") return <BrainSkeleton />;
 
-      {/* Outside the flex column on purpose: a fixed overlay inside a gap/space container gets pushed off the top edge. */}
-      {reviewingDocumentId && (
-        <KnowledgeReviewModal
-          documentId={reviewingDocumentId}
-          canManage={canManage}
-          isOwner={isOwner}
-          onClose={() => setReviewingDocumentId(null)}
-          onFinished={closeReview}
-          onResorted={closeReview}
+  if (pageState === "error" || data === null) {
+    return <ErrorState message={error ?? "Couldn't load Anril Brain."} isRetrying={isRetrying} onRetry={retry} />;
+  }
+
+  return (
+    <div ref={pageRef} className="flex w-full min-w-0 flex-col gap-4">
+      {refreshError && <p role="alert" className="font-body text-sm text-danger">{refreshError} Showing the last loaded status; try refreshing again.</p>}
+      <BrainStatusLine brain={data} onSelect={setActiveSection} canManageSettings={canManageSettings} />
+      <div ref={workspaceRef} className="min-w-0 scroll-mt-20">
+        <BrainTabs
+          activeId={activeSection}
+          onSelect={setActiveSection}
+          actions={
+            <BrainHeader
+              aiOn={data.status.auto_reply === "on"}
+              canSwitch={canManageSettings}
+              canUndo={canManage}
+              onChanged={() => { retry(); overview.retry(); }}
+              onRefresh={() => { retry(); overview.retry(); }}
+              refreshing={isRetrying}
+            />
+          }
+          sections={[
+            {
+              id: "overview",
+              label: "Overview",
+              description: "How Anril is doing and what it knows.",
+              content: (
+                <OverviewTab
+                  overview={overview.overview}
+                  report={overview.report}
+                  reportPending={overview.reportPending}
+                  error={overview.error}
+                  retry={overview.retry}
+                  setOverview={overview.setOverview}
+                  canManage={canManageSettings}
+                  canSeeMoney={isOwner || permissions.includes("deals.view")}
+                />
+              ),
+            },
+            {
+              id: "approvals",
+              label: "Needs you",
+              description: "Resolve things that disagree and fix files Anril could not read.",
+              count: data.waiting.count,
+              content: (
+                <WaitingOnYou
+                  waiting={data.waiting}
+                  canManage={canManage}
+                  isOwner={isOwner}
+                  panelKey={panelKey}
+                  onConflictsChanged={announceApprovalsChanged}
+                  onTest={() => setActiveSection("test")}
+                />
+              ),
+            },
+            {
+              id: "knowledge",
+              label: "Knowledge",
+              description: "Check the information Anril reads before answering.",
+              content: (
+                <>
+                  <InputsList inputs={data.inputs} showTitle={false} />
+                  <CouldntAnswerCard canManage={canManage} />
+                </>
+              ),
+            },
+            {
+              id: "handovers",
+              label: "Handovers",
+              description: "See which conversations needed a person.",
+              content: <HandoverFeed handovers={data.handovers} canManageKnowledge={canManage} showFilters />,
+            },
+            {
+              id: "test",
+              scrollable: false,
+              label: "Test Anril",
+              description: "Try a customer message and inspect Anril’s response.",
+              content: (
+                <TestAira
+                  endpoint={TEST_AIRA_ENDPOINT}
+                  canUse={canManage}
+                  disabledReason={NEEDS_MANAGE_REASON}
+                  initialQuestion={testQuestion}
+                  onAddAnswer={canManage ? addAnswer : undefined}
+                  fitToScreen
+                />
+              ),
+            },
+          ]}
         />
-      )}
-    </>
+      </div>
+    </div>
   );
 }

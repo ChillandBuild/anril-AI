@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import { useAuthRole } from "../contexts/AuthRoleContext";
 import { Loader2 } from "lucide-react";
 import type { QrLink, QrPlace } from "@/lib/qrLinksApi";
-import { MESSAGE_MAX, NAME_MAX, defaultFirstMessage, validateQrForm } from "@/lib/qrLinks";
+import { MESSAGE_MAX, NAME_MAX, defaultFirstMessage, showBranchPicker, validateQrForm } from "@/lib/qrLinks";
 
 const field =
   "w-full rounded-xl border border-border bg-white px-3 py-2 text-sm text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary";
@@ -23,6 +24,7 @@ export function QrForm({
   onSave: (v: QrFormResult) => Promise<void>;
   onCancel: () => void;
 }) {
+  const { keepsStock } = useAuthRole();
   const [name, setName] = useState(link?.name ?? "");
   const [message, setMessage] = useState(link?.first_message ?? defaultFirstMessage(""));
   const [messageEdited, setMessageEdited] = useState(Boolean(link));
@@ -67,13 +69,14 @@ export function QrForm({
         {touched && problems.name && <p id="qr-name-err" className="mt-1 text-sm text-danger">{problems.name}</p>}
       </div>
 
-      {options.length > 0 && (
+      {showBranchPicker(options) && (
         <div>
-          <label htmlFor="qr-place" className="mb-1 block text-sm font-semibold text-ink">Stock place (optional)</label>
+          <label htmlFor="qr-place" className="mb-1 block text-sm font-semibold text-ink">Branch (optional)</label>
           <select id="qr-place" value={placeId} onChange={(e) => setPlaceId(e.target.value)} className={field}>
-            <option value="">None</option>
+            <option value="">No branch</option>
             {options.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
+          <p className="mt-1 text-xs text-ink-muted">{keepsStock ? "Pick the branch whose stock this QR should check." : "Pick the branch this QR belongs to."}</p>
         </div>
       )}
 

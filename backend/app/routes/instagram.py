@@ -13,17 +13,21 @@ from app.services.meta_webhook_verify import (
     matches_any_tenant_verify_token,
 )
 from app.services.segmentation import new_lead_score_and_segment
+from app.services import social_media_messages as social
+from app.services import instagram_profile
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def _get_or_create_instagram_lead(db, tenant_id: str, sender_id: str) -> str | None:
+def _get_or_create_instagram_lead(db, tenant_id: str, sender_id: str,
+                                  background_tasks: BackgroundTasks | None = None) -> str | None:
     """The tenant's lead for this Instagram user, created (and auto-assigned) on first
-    contact; a soft-deleted lead is restored. None only if the insert failed."""
+    contact; a soft-deleted lead is restored. None only if the insert failed. A lead still
+    without a real name gets their @username looked up after Meta has its 200."""
     existing = (
         db.table("leads")
-        .select("id,score,segment,deleted_at,ai_enabled")
+        .select("id,name,score,segment,deleted_at,ai_enabled")
         .eq("ig_user_id", sender_id)
         .eq("tenant_id", tenant_id)
         .limit(1)
@@ -38,9 +42,11 @@ def _get_or_create_instagram_lead(db, tenant_id: str, sender_id: str) -> str | N
                 "needs_human_intervention": False,
             }).eq("id", lead_id).execute()
             logger.info(f"Restored soft-deleted Instagram lead {lead_id}")
+        if background_tasks and instagram_profile.needs_lookup(existing.data[0].get("name")):
+            background_tasks.add_task(instagram_profile.fill_name, lead_id, sender_id, tenant_id)
         return lead_id
 
-    name = f"Instagram User {sender_id[:6]}"
+    name = instagram_profile.fallback_name(sender_id)
     initial_score, initial_segment = new_lead_score_and_segment(tenant_id)
     new_lead = db.table("leads").insert({
         "name": name,
@@ -69,6 +75,8 @@ def _get_or_create_instagram_lead(db, tenant_id: str, sender_id: str) -> str | N
         maybe_assign_lead(lead_id, tenant_id, initial_segment, "instagram", reason="created")
     except Exception as e:
         logger.warning(f"Auto-assign failed for Instagram lead {lead_id}: {e}")
+    if background_tasks:
+        background_tasks.add_task(instagram_profile.fill_name, lead_id, sender_id, tenant_id)
     return lead_id
 
 
@@ -159,10 +167,15 @@ async def instagram_webhook(tenant_id: str, request: Request, background_tasks: 
             referral = event.get("referral") or message.get("referral") or {}
             ad_id = parse_ad_referral(referral)
 
-            if not message or message.get("is_echo"):
-                if not message and ad_id and sender_id:
+            if message.get("is_echo"):
+                # Sent by the business from the Instagram app (or Anril's own send, skipped there).
+                background_tasks.add_task(social.record_echo, db, tenant_id, "instagram",
+                                          str((event.get("recipient") or {}).get("id") or ""), message)
+                continue
+            if not message:
+                if ad_id and sender_id:
                     # Standalone referral event carrying an ad id: credit the ad.
-                    lead_id = _get_or_create_instagram_lead(db, tenant_id, sender_id)
+                    lead_id = _get_or_create_instagram_lead(db, tenant_id, sender_id, background_tasks)
                     if lead_id:
                         attribute_chat_to_ad(
                             db, tenant_id=tenant_id, lead_id=lead_id, referral=referral,
@@ -179,11 +192,12 @@ async def instagram_webhook(tenant_id: str, request: Request, background_tasks: 
             message_id = message.get("mid")
             text = (message.get("text") or "").strip()
 
-            if not sender_id or not text or not message_id:
+            attachments = social.parse_attachments(message)
+            if not sender_id or not message_id or (not text and not attachments):
                 # Meta's documented ad-click message can carry only the referral,
                 # no text. Still credit the ad; there is nothing to store or reply to.
                 if ad_id and sender_id:
-                    lead_id = _get_or_create_instagram_lead(db, tenant_id, sender_id)
+                    lead_id = _get_or_create_instagram_lead(db, tenant_id, sender_id, background_tasks)
                     if lead_id:
                         attribute_chat_to_ad(
                             db, tenant_id=tenant_id, lead_id=lead_id, referral=referral,
@@ -198,7 +212,7 @@ async def instagram_webhook(tenant_id: str, request: Request, background_tasks: 
                 continue
 
             # Step 1: Look up or create the lead by ig_user_id
-            lead_id = _get_or_create_instagram_lead(db, tenant_id, sender_id)
+            lead_id = _get_or_create_instagram_lead(db, tenant_id, sender_id, background_tasks)
             if not lead_id:
                 continue
 
@@ -222,22 +236,11 @@ async def instagram_webhook(tenant_id: str, request: Request, background_tasks: 
                 continue
 
             # Step 3: Insert inbound message
-            insert_row = {
-                "lead_id": lead_id,
-                "direction": "inbound",
-                "channel": "instagram",
-                "content": text,
-                "is_ai_generated": False,
-                "meta_message_id": str(message_id),
-                "tenant_id": tenant_id,
-                # Stamp the ad flag on the message, not just the lead: the
-                # lead's ad_campaign_id is deliberately left alone on repeat
-                # contacts, so it can't tell us "this particular message came
-                # from an ad". /analytics/overview reads this column to count
-                # returning leads an ad brought back.
-                "via_ad_referral": bool(ad_id),
-            }
-            db.table("messages").insert(insert_row).execute()
+            # (one row per file when it carries files; the ad flag goes on each row)
+            media_rows = social.message_rows(tenant_id=tenant_id, lead_id=lead_id, channel="instagram",
+                                             mid=str(message_id), text=text, attachments=attachments,
+                                             direction="inbound", via_ad_referral=bool(ad_id))
+            db.table("messages").insert(media_rows if attachments else media_rows[0]).execute()
             logger.info(f"Instagram message stored for tenant {tenant_id}: lead={lead_id} mid={message_id}")
 
             try:
@@ -260,6 +263,10 @@ async def instagram_webhook(tenant_id: str, request: Request, background_tasks: 
                 logger.warning(f"Failed to update Instagram lead conversation state: {state_err}")
 
             # Step 5: Queue AI Auto-Reply
+            if attachments:
+                background_tasks.add_task(social.handle_inbound_attachments, db, tenant_id, "instagram",
+                                          lead_id, sender_id, media_rows, attachments, text=text)
+                continue
             try:
                 from app.services.context_builder import build_scorer_context
                 context_block = build_scorer_context(lead_id, db)
@@ -269,7 +276,8 @@ async def instagram_webhook(tenant_id: str, request: Request, background_tasks: 
                     message=text,
                     channel="instagram",
                     context_block=context_block,
-                    ig_user_id=sender_id
+                    ig_user_id=sender_id,
+                    meta_message_id=str(message_id) if message_id else None,
                 )
             except Exception as reply_err:
                 logger.error(f"Failed to queue generate_reply task for Instagram lead {lead_id}: {reply_err}")

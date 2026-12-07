@@ -1,11 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { PhoneCall } from "lucide-react";
 import { toast } from "sonner";
 import { AiraLoader } from "@/components/AiraLoader";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
-import { ComingLater, ErrorBox, InShort, PageHeader } from "../payments/MyBusinessUi";
+import { ComingLater, ErrorBox, InShort } from "../payments/MyBusinessUi";
 import { PeopleCard } from "@/components/call-iq-settings/PeopleCard";
 import { RulesCard } from "@/components/call-iq-settings/RulesCard";
 import { rulesProblem, sameRules } from "@/components/call-iq-settings/callRulesLogic";
@@ -67,16 +66,14 @@ export default function CallingRulesPage() {
   const dirty = !!(draft && saved && !sameRules(draft, saved));
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-4 pb-10">
-      <PageHeader icon={PhoneCall} title="Calling rules" subtitle="When telecallers can call, how many calls a day, who uses a SIM, and leave." />
-
+    <div className="w-full space-y-4 pb-10">
       {state === "loading" ? <AiraLoader inline className="min-h-[200px]" /> : null}
       {state === "error" ? <ErrorBox message="Couldn't load this page." onRetry={() => void load()} /> : null}
 
       {state === "ready" && draft && people ? (
         <>
           <InShort>
-            {draft.calling_hours_on ? "Telecallers can call only inside the calling hours." : "Telecallers can call at any time."}{" "}
+            {draft.calling_hours_on ? "Telecallers can call only inside the calling hours. Anril's bulk AI calls follow these hours too." : "Telecallers can call at any time. Anril's bulk AI calls can go out at any time too."}{" "}
             {draft.daily_limit_on ? `Each can make ${draft.daily_limit} calls a day.` : "There is no daily limit."}
           </InShort>
           <RulesCard draft={draft} onChange={(p) => setDraft((d) => (d ? { ...d, ...p } : d))} canEdit={canEdit}

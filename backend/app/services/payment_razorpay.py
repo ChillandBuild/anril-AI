@@ -25,17 +25,25 @@ _RAZORPAY_BASE = "https://api.razorpay.com/v1"
 _LINK_EXPIRE_SECONDS = 24 * 60 * 60
 
 
+class RazorpayNotSetUp(RuntimeError):
+    """The shop has no Razorpay keys (and no Connect with Razorpay)."""
+
+
+class RazorpayKeysRejected(RuntimeError):
+    """Razorpay answered 401: the shop's saved keys or connection no longer work."""
+
+
 def _get_key_id(tenant_id: str | None = None) -> str:
     v = get_setting("razorpay_key_id", tenant_id=tenant_id)
     if not v:
-        raise RuntimeError("razorpay_key_id not configured in app settings")
+        raise RazorpayNotSetUp("razorpay_key_id not configured in app settings")
     return v
 
 
 def _get_key_secret(tenant_id: str | None = None) -> str:
     v = get_setting("razorpay_key_secret", tenant_id=tenant_id)
     if not v:
-        raise RuntimeError("razorpay_key_secret not configured in app settings")
+        raise RazorpayNotSetUp("razorpay_key_secret not configured in app settings")
     return v
 
 
@@ -65,6 +73,23 @@ async def _post(tenant_id: str | None, path: str, *, json: dict | None = None,
     return resp
 
 
+async def fetch_refund_status(payment_id: str, refund_id: str, tenant_id: str) -> str | None:
+    """Razorpay's status for one refund ("pending", "processed" or "failed"), or None when it
+    couldn't be read. A GET changes nothing, so a 401 on an OAuth token gets one refresh-and-retry."""
+    auth = await _auth_kwargs(tenant_id)
+    for attempt in range(2):
+        async with httpx.AsyncClient(auth=auth.get("auth"), timeout=15.0) as client:
+            resp = await client.get(f"{_RAZORPAY_BASE}/payments/{payment_id}/refunds/{refund_id}",
+                                    headers=auth.get("headers", {}))
+        if resp.status_code != 401 or "auth" in auth or attempt:
+            break
+        auth = await _auth_kwargs(tenant_id, force_refresh=True)
+    if not resp.is_success:
+        logger.warning(f"Razorpay refund {refund_id} status not read: {resp.status_code}")
+        return None
+    return resp.json().get("status")
+
+
 def _get_webhook_secret(tenant_id: str | None = None) -> str:
     v = get_setting("razorpay_webhook_secret", tenant_id=tenant_id)
     if not v:
@@ -80,9 +105,14 @@ async def create_payment_link(
     customer_phone: str,
     description: str,
     tenant_id: str | None = None,
+    callback_url: str | None = None,
 ) -> dict[str, Any]:
     """
     Create a Razorpay Payment Link and return the short URL.
+
+    callback_url: where Razorpay sends the browser after paying (the WhatsApp shop's
+    order page). Display only: the payment_link.paid webhook stays the one thing that
+    marks the order paid, so a faked redirect changes nothing.
 
     `notes` and `idempotency_key` are caller-supplied rather than a fixed
     booking_id/booking_ref shape -- the webhook resolves what got paid purely
@@ -110,11 +140,14 @@ async def create_payment_link(
         "notify": {"sms": False, "email": False},
         "reminder_enable": False,
         "notes": notes,
-        # No callback_url: delivery is WhatsApp, not a browser redirect flow --
-        # there is nothing to redirect back to, and the payment receipt is
-        # already sent from the payment_link.paid webhook handler.
+        # No callback_url by default: a link sent in WhatsApp has no page to return to,
+        # and the receipt is sent from the payment_link.paid webhook handler. The shop
+        # passes one so the customer lands back on their order page.
         "expire_by": expire_by,
     }
+    if callback_url:
+        payload["callback_url"] = callback_url
+        payload["callback_method"] = "get"
 
     resp = await _post(
         tenant_id, "/payment_links", json=payload,
@@ -122,7 +155,8 @@ async def create_payment_link(
     )
 
     if not resp.is_success:
-        raise RuntimeError(
+        error = RazorpayKeysRejected if resp.status_code == 401 else RuntimeError
+        raise error(
             f"Razorpay payment link creation failed: {resp.status_code} {resp.text}"
         )
 

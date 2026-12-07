@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
@@ -27,6 +28,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Select } from "@/components/ui/Select";
+import { Pagination, usePagedList } from "@/components/ui/Pagination";
 import { AiraLoader } from "@/components/AiraLoader";
 import { api, AdPerformanceRow, AdTrackingCodeResponse, TrackedAd } from "@/lib/api";
 import {
@@ -37,7 +39,7 @@ import {
   useSyncStart,
   useTrackedAds,
 } from "@/hooks/useApi";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { TickMark } from "@/components/ui/controls";
 import { ChannelMarks, deliveryLabel } from "./metaFields";
@@ -54,6 +56,7 @@ import {
 import { AdDetailPanel } from "./AdDetailPanel";
 import { HoverTip } from "./HoverTip";
 import { adviceFor, type Advice, type AdviceKey } from "./adAdvice";
+import { MobileRecordCard, MobileRecordField, MobileRecordGrid, MobileRecordHeader } from "@/components/MobileRecord";
 
 type MetricKey =
   | "delivery_status"
@@ -180,7 +183,7 @@ function localDate(daysBack = 0) {
 
 /** "2026-08-24" -> "24 Aug 2026". */
 function formatDay(iso: string) {
-  return new Date(`${iso.slice(0, 10)}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  return formatDate(new Date(`${iso.slice(0, 10)}T00:00:00`));
 }
 
 function money(value: number | null | undefined) {
@@ -360,7 +363,7 @@ function groupRows(rows: AdPerformanceRow[], level: ReportLevel, reachById: Reco
 /** Days between an ISO date and today in India. */
 /** "14 Aug 2026" in IST: the day the campaign was created in Ads Manager. */
 function createdOn(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
+  return formatDate(new Date(iso));
 }
 
 function daysSinceIst(isoDate: string): number {
@@ -376,7 +379,7 @@ function idleSince(status: string, lastDelivery: string | null | undefined): str
   if (status !== "ACTIVE") return null;
   if (!lastDelivery) return "not delivered yet";
   if (daysSinceIst(lastDelivery) < 2) return null;
-  const day = new Date(`${lastDelivery.slice(0, 10)}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  const day = formatDate(new Date(`${lastDelivery.slice(0, 10)}T00:00:00`), { short: true });
   return `no delivery since ${day}`;
 }
 
@@ -677,7 +680,7 @@ export function AdPerformanceTab() {
 
 
   const { data: filters, mutate: mutateFilters } = useAdFilters();
-  const { data: syncStart } = useSyncStart();
+  const { data: syncStart, mutate: mutateSyncStart } = useSyncStart();
   const { data: trackedData, mutate: mutateTracked } = useTrackedAds(showManage);
   const params = {
     campaign_id: campaignId || undefined,
@@ -741,6 +744,7 @@ export function AdPerformanceTab() {
     rows.map((row) => row.meta_ad_id).filter(Boolean),
   );
   const tableRows = useMemo(() => groupRows(rows, level, levelReach?.reach), [rows, level, levelReach]);
+  const adPages = usePagedList(tableRows, `${search}|${deliveryStatus}|${campaignId}|${adsetId}|${creativeId}|${dateFrom}|${dateTo}|${level}`);
   const [singular, plural] = LEVEL_NOUNS[level];
   const showingLabel = isLoading
     ? "Loading…"
@@ -783,6 +787,18 @@ export function AdPerformanceTab() {
     }
     return Array.from(byCampaign.entries());
   }, [trackedData, manageQuery]);
+  // The manage panel pages the ads flat, then regroups each page by campaign.
+  const trackedAds = useMemo(() => trackedGroups.flatMap(([, ads]) => ads), [trackedGroups]);
+  const trackedPages = usePagedList(trackedAds, manageQuery);
+  const trackedPageGroups = useMemo(() => {
+    const byCampaign = new Map<string, TrackedAd[]>();
+    for (const ad of trackedPages.pageItems) {
+      const list = byCampaign.get(ad.campaign_name) ?? [];
+      list.push(ad);
+      byCampaign.set(ad.campaign_name, list);
+    }
+    return Array.from(byCampaign.entries());
+  }, [trackedPages.pageItems]);
 
   const campaignNames = useMemo(
     () => new Map((filters?.campaigns ?? []).map((campaign) => [campaign.id, campaign.name])),
@@ -854,8 +870,10 @@ export function AdPerformanceTab() {
       const result = await api.inboundLeads.adSyncNow();
       if (!result.ok) {
         toast.error(result.error ?? "Sync failed — no details returned");
+        void mutateSyncStart();
         return;
       }
+      void mutateSyncStart();
       // Refresh first so the message below can say whether the table still has saved rows.
       const [fresh] = await Promise.all([mutate(), mutateFilters()]);
       const tableHasRows = (fresh?.data ?? []).length > 0;
@@ -938,6 +956,20 @@ export function AdPerformanceTab() {
 
   return (
     <div className="space-y-[18px]">
+      {syncStart?.token_expired && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3">
+          <p className="flex min-w-0 items-center gap-2 font-body text-sm text-rose-900">
+            <AlertTriangle size={16} className="shrink-0 text-rose-600" aria-hidden />
+            <span className="min-w-0">
+              <span className="font-bold">Your Meta Ads connection expired.</span> New ad numbers are not coming in. Reconnect to fix it.
+            </span>
+          </p>
+          <Link href="/dashboard/settings/connect-channels" className="btn-primary shrink-0 justify-center">
+            Reconnect
+          </Link>
+        </div>
+      )}
+      {(isLoading || allRows.length > 0) && (
       <div
         role="group"
         aria-label="Filter ads by delivery"
@@ -957,7 +989,7 @@ export function AdPerformanceTab() {
             caption="messages sent"
             stats={[
               { label: "Clicks", value: isLoading ? "—" : count(card.totals.inline_link_clicks) },
-              { label: "Rate", value: isLoading ? "—" : percent(card.totals.conversation_rate) },
+              { label: "Chats per click", value: isLoading ? "—" : percent(card.totals.conversation_rate) },
               { label: "Spent", value: isLoading ? "—" : money(card.totals.spend) },
             ]}
           />
@@ -975,10 +1007,11 @@ export function AdPerformanceTab() {
           stats={[
             { label: "Booked", value: isLoading ? "—" : count(totals.booked) },
             { label: "Paid", value: isLoading ? "—" : count(totals.paid) },
-            { label: "Per ₹1", value: isLoading ? "—" : perRupee(totals.roas) },
+            { label: "₹ earned per ₹1 spent", value: isLoading ? "—" : perRupee(totals.roas) },
           ]}
         />
       </div>
+      )}
 
       <section aria-label="Messaging ads" className="rounded-2xl border border-[#e2e8f0] bg-white shadow-sm">
         <div className="flex flex-wrap items-center gap-2 border-b border-[#eef2f6] p-3.5 xl:flex-nowrap">
@@ -1143,8 +1176,11 @@ export function AdPerformanceTab() {
               </div>
               <h3 className="mb-1 text-base font-bold text-[#1e293b]">No messaging ad data for this account</h3>
               <p className="max-w-md text-sm leading-relaxed text-[#94a3b8]">
-                Validate the Meta Ads card in Settings, then run Sync now. Ads from previously connected accounts stay hidden.
+                Your ad numbers will show here once your Meta ad account is connected.
               </p>
+              <Link href="/dashboard/settings/connect-channels" className="btn-primary mt-4 justify-center">
+                Connect your Meta ad account ›
+              </Link>
             </div>
           ) : tableRows.length === 0 ? (
             <div className="flex flex-col items-center justify-center px-4 py-16 text-center">
@@ -1152,7 +1188,45 @@ export function AdPerformanceTab() {
               <p className="max-w-md text-xs leading-relaxed text-[#94a3b8]">Pick another card above, or clear the search and filters.</p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="space-y-2 p-3 md:hidden">
+              {adPages.pageItems.map((item) => {
+                const { row } = item;
+                const removed = item.level === "ad" && isRemoved(row.delivery_status);
+                return (
+                  <MobileRecordCard
+                    key={item.key}
+                    onClick={() => openRow(item)}
+                    className={cn("cursor-pointer p-3", removed && "opacity-60")}
+                  >
+                    <MobileRecordHeader
+                      title={<span className={cn(removed && "line-through decoration-stone-400")}>{item.title}</span>}
+                      subtitle={item.subtitle}
+                      aside={item.level === "ad" ? <ChannelMarks channels={row.messaging_channels} multiDestination={row.is_multi_destination} /> : <ChevronRight size={14} className="text-[#cbd5e1]" />}
+                    />
+                    <MobileRecordGrid className="mt-3 gap-2">
+                      <MobileRecordField label="Spent" value={metricValue("spend", row)} />
+                      <MobileRecordField label="Messages" value={metricValue("messages", row)} />
+                      <MobileRecordField label="Clicks" value={metricValue("inline_link_clicks", row)} />
+                      <MobileRecordField label="Chats per click" value={metricValue("conversation_rate", row)} />
+                    </MobileRecordGrid>
+                  </MobileRecordCard>
+                );
+              })}
+              <div className="rounded-2xl border border-[#e2e8f0] bg-[#f8fafc] p-3">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="font-label text-sm font-bold text-on-surface">Total</span>
+                  <span className="font-body text-[11px] font-medium text-[#64748b]">{rows.length} {rows.length === 1 ? "ad" : "ads"}</span>
+                </div>
+                <MobileRecordGrid className="mt-3 gap-2">
+                  <MobileRecordField label="Spent" value={metricValue("spend", totals)} />
+                  <MobileRecordField label="Messages" value={metricValue("messages", totals)} />
+                  <MobileRecordField label="Clicks" value={metricValue("inline_link_clicks", totals)} />
+                  <MobileRecordField label="Chats per click" value={metricValue("conversation_rate", totals)} />
+                </MobileRecordGrid>
+              </div>
+            </div>
+            <div className="hidden overflow-x-auto md:block">
               <table className="w-full min-w-[1080px]">
                 <thead>
                   <tr className="border-b border-[#eef2f6]">
@@ -1171,7 +1245,7 @@ export function AdPerformanceTab() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#f1f5f9]">
-                  {tableRows.map((item) => {
+                  {adPages.pageItems.map((item) => {
                     const { row } = item;
                     // Ads removed in Ads Manager stay in the table -- their spend is
                     // real and still counts toward the totals -- but recede visually.
@@ -1246,7 +1320,9 @@ export function AdPerformanceTab() {
                 </tfoot>
               </table>
             </div>
+            </>
           )}
+          <Pagination page={adPages.page} total={adPages.total} onPageChange={adPages.setPage} noun={plural} />
         </div>
       </section>
 
@@ -1425,7 +1501,7 @@ export function AdPerformanceTab() {
                   {trackedData.data.length === 0 ? "No messaging ads yet. Run Sync now first." : "No ads match that search."}
                 </p>
               ) : (
-                trackedGroups.map(([campaign, ads]) => (
+                trackedPageGroups.map(([campaign, ads]) => (
                   <section key={campaign} className="mb-5">
                     <p className="mb-2 font-label text-[10px] font-bold uppercase tracking-wider text-on-surface-muted">{campaign}</p>
                     <ul className="divide-y divide-surface-mid/50 overflow-hidden rounded-2xl border border-surface-mid/70">
@@ -1464,6 +1540,9 @@ export function AdPerformanceTab() {
                     </ul>
                   </section>
                 ))
+              )}
+              {trackedGroups.length > 0 && (
+                <Pagination page={trackedPages.page} total={trackedPages.total} onPageChange={trackedPages.setPage} noun="ads" className="mt-2 rounded-2xl border border-surface-mid/70 bg-white px-3 py-2.5" />
               )}
             </div>
           </aside>

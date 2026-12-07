@@ -180,8 +180,8 @@ def test_ad_performance_csv_has_the_schedule_and_meta_ratio_columns(client, db):
     assert res.status_code == 200
     header, row = list(csv.reader(io.StringIO(res.content.decode("utf-8-sig"))))[:2]
     cell = dict(zip(header, row))
-    assert cell["Schedule"] == "2026-11-01 – Ongoing"
-    assert cell["Last significant edit"] == "2026-11-05"
+    assert cell["Schedule"] == "1 Nov 2026 – Ongoing"
+    assert cell["Last significant edit"] == "5 Nov 2026"
     for label in ("Cost per messaging contact", "Cost per new messaging contact", "Messaging reply rate",
                   "Messaging block rate", "Meta-to-Anril contact match rate"):
         assert label in header

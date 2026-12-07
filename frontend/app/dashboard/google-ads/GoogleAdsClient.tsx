@@ -5,6 +5,8 @@ import { ChevronLeft, ChevronRight, Lock, Pencil } from "lucide-react";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { googleAdsApi } from "@/lib/googleAdsApi";
 import type { GoogleAdsReport, GoogleAdsRow } from "@/lib/googleAdsApi";
+import Link from "next/link";
+import { GoogleAdsSummary } from "./GoogleAdsSummary";
 import { NewLinkCard } from "./NewLinkCard";
 import { SpendEditor } from "./SpendEditor";
 import { UploadCard } from "./UploadCard";
@@ -60,9 +62,8 @@ export function GoogleAdsClient() {
   const isCurrent = month === currentMonthIst();
 
   return (
-    <div className="mx-auto max-w-5xl space-y-4 pb-10">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-xl font-black text-on-surface">Google Ads</h1>
+    <div className="w-full space-y-4 pb-10">
+      <header className="flex flex-wrap items-center justify-end gap-3">
         <div className="flex items-center gap-1" role="group" aria-label="Month">
           <button type="button" aria-label="Previous month" onClick={() => setMonth(shiftMonth(month, -1))}
             className="rounded-lg border border-surface-mid p-2 text-on-surface">
@@ -82,6 +83,8 @@ export function GoogleAdsClient() {
           <button type="button" onClick={() => void load()} className="font-bold underline">Try again</button>
         </p>
       )}
+
+      {report && report.rows.length > 0 && <GoogleAdsSummary report={report} showMoney={showMoney} />}
 
       <section aria-label="Campaigns" className="card rounded-2xl p-2 sm:p-4">
         {loading && !report ? (
@@ -186,7 +189,14 @@ function RowGroup({ row, showMoney, canEdit, busy, editing, setEditing, month, r
   return (
     <>
       <tr className="border-b border-surface-mid/60">
-        <th scope="row" className="px-3 py-2.5 text-left text-sm font-bold text-on-surface">{row.name}</th>
+        <th scope="row" className="px-3 py-2.5 text-left text-sm font-bold text-on-surface">
+          {row.name}
+          {row.chats > 0 && (
+            <Link href={`/dashboard/leads?ad_campaign_id=${encodeURIComponent(row.campaign_id)}`} className="ml-2 text-xs font-bold text-primary hover:underline">
+              Open ›
+            </Link>
+          )}
+        </th>
         {showMoney && <td className={td}>{formatRupees(row.spent_paise)}</td>}
         <td className={td}>{countCell(row.clicks)}</td>
         <td className={td}>{countCell(row.chats)}</td>

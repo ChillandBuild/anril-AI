@@ -23,6 +23,8 @@ from pydantic import BaseModel, Field
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import get_tenant_and_role, get_tenant_id, require_owner, require_permission
 from app.services.download_gate import log_download, require_download
+from app.services.csv_dates import csv_date
+from app.services.reports_common import phone_cell
 from app.services.inbound_leads_logic import INBOUND_SOURCES, lead_result
 from app.services.google_ads_attribution import build_tracked_wa_link, slugify_campaign
 from app.routes.leads import _sanitize_search
@@ -84,7 +86,8 @@ class InboundFilters:
 
     def __init__(self, *, origin: str = "all", segment: str | None = None, result: str | None = None,
                  waiting: bool = False, search: str | None = None, meta_ad_id: str | None = None,
-                 source: str | None = None, date_from: str | None = None, date_to: str | None = None):
+                 source: str | None = None, date_from: str | None = None, date_to: str | None = None,
+                 tag: str | None = None):
         self.origin = origin
         self.segment = segment
         self.result = result
@@ -94,6 +97,7 @@ class InboundFilters:
         self.source = source
         self.date_from = date_from
         self.date_to = date_to
+        self.tag = " ".join((tag or "").split()) or None
 
     def but(self, **changes) -> "InboundFilters":
         copy = InboundFilters()
@@ -112,9 +116,10 @@ def _inbound_filters(
     source: str | None = Query(None),
     date_from: str | None = Query(None),
     date_to: str | None = Query(None),
+    tag: str | None = Query(None, max_length=30),
 ) -> InboundFilters:
     return InboundFilters(origin=origin, segment=segment, result=result, waiting=waiting, search=search,
-                          meta_ad_id=meta_ad_id, source=source, date_from=date_from, date_to=date_to)
+                          meta_ad_id=meta_ad_id, source=source, date_from=date_from, date_to=date_to, tag=tag)
 
 
 # Result of a lead, the same order as Chats' inbox (migration 272 inbox_chat_rows):
@@ -175,15 +180,31 @@ def _apply_inbound(q, tenant_id: str, f: InboundFilters):
 _ROW_COLUMNS = (
     "id,phone,name,source,score,segment,created_at,ad_campaign_id,ad_name,assigned_to,ai_enabled,"
     "needs_human_attention,needs_human_intervention,converted_at,booked_at,booked_for,lost_at,lost_reason,lost_auto,"
-    "collected_data,last_inbound_at,waiting_since,last_message,won_deal_count"
+    "collected_data,last_inbound_at,waiting_since,last_message,won_deal_count,opted_out"
 )
 
 
+_NO_LEAD = "00000000-0000-0000-0000-000000000000"  # an id no lead has: "the tag matches nobody"
+
+
 def _leads_query(db, columns: str, tenant_id: str, f: InboundFilters, count: str | None = None):
-    """leads filtered by f. The one-ad filter needs the attribution rows joined in."""
+    """leads filtered by f. The one-ad filter needs the attribution rows joined in; so does the tag filter
+    (lead_tags, Customers > tags). A tag is matched ignoring upper / lower case; one nobody has matches nobody."""
+    spellings: list[str] = []
+    if f.tag:
+        from app.services.lead_tags import tag_spellings
+        spellings = tag_spellings(db, tenant_id, f.tag)
+        if spellings:
+            columns += ",lead_tags!inner()"
     if f.meta_ad_id:
         columns += ",lead_meta_ad_attributions!inner(meta_ad_id)"
-    return _apply_inbound(db.table("leads").select(columns, count=count), tenant_id, f)
+    q = _apply_inbound(db.table("leads").select(columns, count=count), tenant_id, f)
+    if f.tag:
+        if not spellings:
+            return q.eq("id", _NO_LEAD)
+        q = q.eq("lead_tags.tenant_id", tenant_id)
+        q = q.eq("lead_tags.tag", spellings[0]) if len(spellings) == 1 else q.in_("lead_tags.tag", spellings)
+    return q
 
 
 def _fetch_inbound_leads(db, tenant_id: str, f: InboundFilters, *, sort: str = "newest",
@@ -277,6 +298,9 @@ _BUSINESS_KEYS = ("business", "business_name", "company", "company_name", "shop_
 _CITY_KEYS = ("city", "town", "location", "district")
 
 
+_WANTS_KEYS = ("wants", "interested_in", "requirement", "product", "item", "course", "service", "bhk")
+
+
 def _from_collected(collected, keys: tuple[str, ...]) -> str | None:
     if not isinstance(collected, dict):
         return None
@@ -289,13 +313,13 @@ def _from_collected(collected, keys: tuple[str, ...]) -> str | None:
 
 
 def _handled_by(lead: dict, callers: dict[str, str]) -> dict:
-    """Who has the chat: a team member, the AI agent, or nobody (AI off and nobody assigned)."""
+    """Who has the chat: a team member, Anril AI, or nobody (AI off and nobody assigned)."""
     needs_you = bool(lead.get("needs_human_attention") or lead.get("needs_human_intervention"))
     if lead.get("assigned_to"):
         return {"kind": "person", "name": callers.get(str(lead["assigned_to"])) or "A team member",
                 "needs_you": needs_you}
     if lead.get("ai_enabled") is not False and not needs_you:
-        return {"kind": "ai", "name": "AI agent", "needs_you": False}
+        return {"kind": "ai", "name": "Anril AI", "needs_you": False}
     return {"kind": "nobody", "name": None, "needs_you": needs_you}
 
 
@@ -333,6 +357,8 @@ def _enrich(
             "keyword": keyword_map.get(lead.get("id", ""), "—") or "—",
             "business": _from_collected(lead.get("collected_data"), _BUSINESS_KEYS),
             "city": _from_collected(lead.get("collected_data"), _CITY_KEYS),
+            # What they want: saved by Anril AI from the chat (lead details), or a form answer.
+            "wants": _from_collected(lead.get("collected_data"), _WANTS_KEYS),
             "last_message": last,
             "waiting_since": lead.get("waiting_since"),
             "last_inbound_at": lead.get("last_inbound_at"),
@@ -341,6 +367,7 @@ def _enrich(
             "lost_reason": lead.get("lost_reason"),
             "lost_auto": bool(lead.get("lost_auto")),
             "order": orders.get(lead.get("id", "")),
+            "opted_out": bool(lead.get("opted_out")),
             "handled_by": _handled_by(lead, callers),
         })
     return enriched
@@ -585,6 +612,49 @@ async def inbound_leads_summary(
         raise HTTPException(status_code=503, detail="Couldn't count inbound leads right now.")
 
 
+INSIGHT_ROWS = 3000  # enough for a month of enquiries; the lists are top-12 anyway
+
+
+def _top(values: list[str], hot: list[bool] | None = None, n: int = 12) -> list[dict]:
+    """Group the same text (ignoring case and extra spaces), most first. hot: count Hot ones too."""
+    groups: dict[str, dict] = {}
+    for i, raw in enumerate(values):
+        text = " ".join((raw or "").split())
+        if not text:
+            continue
+        g = groups.setdefault(text.lower(), {"text": text, "count": 0, "hot": 0})
+        g["count"] += 1
+        if hot and hot[i]:
+            g["hot"] += 1
+    return sorted(groups.values(), key=lambda g: (-g["count"], g["text"].lower()))[:n]
+
+
+@router.get("/insights")
+async def inbound_insights(
+    f: InboundFilters = Depends(_inbound_filters),
+    tenant_id: str = Depends(get_tenant_id),
+):
+    """The What they want and Why lost tabs, over the leads these filters match:
+    {wants: [{text, count, hot}], lost: [{text, count}], with_wants, lost_total}."""
+    db = get_supabase()
+    try:
+        rows = (_leads_query(db, "id,segment,collected_data,lost_at,lost_reason,converted_at,won_deal_count", tenant_id, f)
+                .order("created_at", desc=True).limit(INSIGHT_ROWS).execute()).data or []
+    except Exception as e:
+        logger.error(f"inbound-leads insights error: {e}")
+        raise HTTPException(status_code=503, detail="Couldn't read what people want right now.")
+    wants = [(_from_collected(r.get("collected_data"), _WANTS_KEYS) or "") for r in rows]
+    lost = [r for r in rows if lead_result(r) == "lost"]  # a later payment wins over Lost, as in the list
+    # "Budget too high · wants ground floor" groups under "Budget too high".
+    reasons = [((r.get("lost_reason") or "No reason given").split(" · ")[0]) for r in lost]
+    return {
+        "wants": _top(wants, [r.get("segment") == "A" for r in rows]),
+        "with_wants": sum(1 for w in wants if w),
+        "lost": [{"text": g["text"], "count": g["count"]} for g in _top(reasons)],
+        "lost_total": len(lost),
+    }
+
+
 @router.get("/export")
 async def export_inbound_leads(
     f: InboundFilters = Depends(_inbound_filters),
@@ -627,7 +697,7 @@ async def export_inbound_leads(
         handled = lead.get("handled_by") or {}
         writer.writerow({
             "name": lead["name"],
-            "phone": lead["phone"],
+            "phone": phone_cell(lead["phone"]),
             "business": lead.get("business") or "",
             "city": lead.get("city") or "",
             "interest": lead["segment_label"],
@@ -647,7 +717,7 @@ async def export_inbound_leads(
     log_download(db, ctx, list_name="Inbound leads", row_count=len(enriched), filters={
         "origin": None if f.origin == "all" else f.origin, "interest": f.segment, "result": f.result,
         "waiting": f.waiting, "search": f.search, "ad": f.meta_ad_id, "source": f.source,
-        "date_from": f.date_from, "date_to": f.date_to,
+        "date_from": f.date_from, "date_to": f.date_to, "tag": f.tag,
     })
     return StreamingResponse(
         io.BytesIO(output.getvalue().encode("utf-8-sig")),
@@ -980,6 +1050,8 @@ def _sync_start_payload(db, tenant_id: str) -> dict:
         "backfilled_from": get_ads_setting(db, tenant_id, "meta_ads_backfilled_from"),
         "earliest_ad_start": earliest,
         "last_synced_at": get_ads_setting(db, tenant_id, "meta_ads_last_sync_at"),
+        # Meta said the token is expired or invalid (code 190); cleared by the next good sync or reconnect.
+        "token_expired": bool(get_ads_setting(db, tenant_id, "meta_ads_token_expired")),
         "max_history_days": _MAX_HISTORY_DAYS,
     }
 
@@ -1087,8 +1159,8 @@ def _budget_label(row: dict) -> str:
 
 def _schedule_label(row: dict) -> str:
     """The table's Schedule cell, as dates: '2026-11-01 – Ongoing', '2026-11-01 – 2026-11-30'."""
-    start = (row.get("schedule_start") or "")[:10] or "—"
-    end = (row.get("schedule_end") or "")[:10] or "Ongoing"
+    start = csv_date(row.get("schedule_start")) or "—"
+    end = csv_date(row.get("schedule_end")) or "Ongoing"
     return f"{start} – {end}"
 
 
@@ -1136,7 +1208,7 @@ async def ad_performance_export(
             "meta_ad_id": excel_text(r.get("meta_ad_id")),
             "delivery_status": delivery_label(r.get("delivery_status")),
             "schedule": _schedule_label(r),
-            "last_significant_edit": (r.get("last_significant_edit") or "")[:10],
+            "last_significant_edit": csv_date(r.get("last_significant_edit")),
         }
         writer.writerow([
             _budget_label(r) if key == "budget"

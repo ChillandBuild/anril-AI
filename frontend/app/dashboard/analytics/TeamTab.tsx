@@ -3,7 +3,7 @@
 import { formatRupees, formatSeconds, type ReplyTimes, type TeamReport } from "@/lib/reportsApi";
 import { PeriodMetrics } from "./PeriodMetrics";
 import { ReportFrame } from "./ReportFrame";
-import { DataTable, Empty, SectionCard } from "./reportsUi";
+import { DataTable, Empty, SectionCard, periodLabel } from "./reportsUi";
 
 const CALL_LABELS: Record<string, string> = {
   calls: "Calls made",
@@ -21,7 +21,7 @@ function ReplyBlock({ who, t }: { who: string; t: ReplyTimes | null | undefined 
         <>
           <p className="mt-1 font-display text-2xl font-extrabold text-on-surface">{formatSeconds(t.p50_seconds)}</p>
           <p className="font-label text-xs text-[#556274]">
-            typical reply · slowest 10%: {formatSeconds(t.p90_seconds)} · {(t.answered ?? 0).toLocaleString("en-IN")} answered
+            usual reply · slowest replies (1 in 10): {formatSeconds(t.p90_seconds)} · {(t.answered ?? 0).toLocaleString("en-IN")} answered
           </p>
         </>
       ) : (
@@ -42,14 +42,14 @@ export function TeamTab({ query, telecallingOn }: { query: string | null; teleca
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-6">
               <SectionCard title="How fast we reply">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <ReplyBlock who="AI agent" t={data.reply_times?.ai} />
+                  <ReplyBlock who="Anril AI" t={data.reply_times?.ai} />
                   <ReplyBlock who="Your team" t={data.reply_times?.staff} />
                 </div>
               </SectionCard>
-              <SectionCard title="Who handled the chats">
+              <SectionCard title={`Who handled the chats${query ? ` · ${periodLabel(query)}` : ""}`}>
                 {handled && total > 0 ? (
                   <p className="font-body text-sm text-on-surface">
-                    <span className="font-bold">{handled.by_ai_alone.toLocaleString("en-IN")}</span> chats were handled by the AI agent alone.{" "}
+                    <span className="font-bold">{handled.by_ai_alone.toLocaleString("en-IN")}</span> chats were handled by Anril AI alone.{" "}
                     <span className="font-bold">{handled.passed_to_person.toLocaleString("en-IN")}</span> were passed to a person.
                   </p>
                 ) : (

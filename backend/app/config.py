@@ -1,6 +1,6 @@
 import logging
 
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings
 
 logger = logging.getLogger(__name__)
@@ -20,6 +20,24 @@ class Settings(BaseSettings):
     telecmi_agent_password: str | None = None
     telecmi_callerid: str | None = None
     telecmi_recording_base_url: str | None = None
+    # Bulk Calls (Call IQ > Bulk Calls) run on TeleCMI's Piopiy product: ONE Anril account for every client,
+    # each client locked to its own number (app_settings 'bulk_calls'). A deliberate exception to "provider
+    # keys are per client" (decisions log, 30 Nov 2026). Env: PIOPIY_TOKEN, PIOPIY_APP_ID,
+    # PIOPIY_WEBHOOK_SECRET (the secret word in the addresses Piopiy calls), PIOPIY_MAX_CONCURRENT.
+    piopiy_token: str | None = None
+    piopiy_app_id: str | None = None
+    piopiy_webhook_secret: str | None = None
+    piopiy_max_concurrent: int = 4  # calls in flight across ALL clients; the account's channel count
+    # Record every bulk call (PIOPIY_RECORD_CALLS). Off = call bodies exactly as before; also the off switch if
+    # Piopiy starts charging for recordings or a client objects (plan 2026-12-03-record-every-bulk-call).
+    piopiy_record_calls: bool = False
+    # Bulk Calls AI agent (migration 362). Our AI program (voice-agent/, a Render worker) serves a Piopiy AI
+    # agent; a second copy serves the second agent for the "second AI agent" fallback. Env:
+    # PIOPIY_AI_AGENT_ID, PIOPIY_AI_SECOND_AGENT_ID, VOICE_AI_SECRET (the secret word in the addresses the
+    # AI program calls on this backend; the same value is set on the worker).
+    piopiy_ai_agent_id: str | None = None
+    piopiy_ai_second_agent_id: str | None = None
+    voice_ai_secret: str | None = None
     public_base_url: str | None = None
     # PE-TM binding (DLT Setup): the telemarketer clients bind their entity to. Same for every client.
     sms_tm_name: str = "SID GROUPS PRIVATE LIMITED"
@@ -80,6 +98,17 @@ class Settings(BaseSettings):
     trusted_proxy_cidrs: str | None = None
 
     model_config = {"env_file": ".env", "case_sensitive": False, "extra": "ignore"}
+
+    @field_validator("piopiy_token", "piopiy_app_id", "piopiy_webhook_secret", "public_base_url",
+                     "piopiy_ai_agent_id", "piopiy_ai_second_agent_id", "voice_ai_secret", mode="before")
+    @classmethod
+    def _trim_pasted_setting(cls, value):
+        # A value pasted into Render can carry a space or a line break at an end. In the token that
+        # makes a header that cannot be sent; in the secret it makes hook addresses that never match;
+        # in PUBLIC_BASE_URL it lands in the middle of every address we hand out (the key-press address
+        # sent with each bulk call, pay links, webhook addresses shown in settings).
+        # (1 Dec 2026: a line break after PIOPIY_TOKEN failed the first trial call.) Only spaces = not set.
+        return (value.strip() or None) if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def _check_outbound_mode(self) -> "Settings":

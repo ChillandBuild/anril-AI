@@ -1,19 +1,19 @@
-"""Route-level checks for Knowledge Auto-Sort: auth context wiring, status codes and
-string error details. The service logic itself is covered by test_knowledge_sort*."""
+"""Route-level checks for the Knowledge Base: auth context wiring, status codes and
+string error details. The service logic is covered by test_knowledge_docs."""
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.dependencies.tenant import get_tenant_and_role, get_tenant_id
 from app.routes import knowledge
-from app.services import knowledge_sort as ks
-from app.services import knowledge_versions as kv
-from knowledge_sort_helpers import T, add_doc, env  # noqa: F401  (env is a fixture)
+from app.services import knowledge_docs
+from app.services import llm_json
+from knowledge_test_helpers import T, add_doc, env  # noqa: F401  (env is a fixture)
 
 
 def _client(env, monkeypatch, role="owner", permissions=None):
     monkeypatch.setattr(knowledge, "get_supabase", lambda: env.db)
-    monkeypatch.setattr(ks, "get_supabase", lambda: env.db)
+    monkeypatch.setattr(knowledge_docs, "get_supabase", lambda: env.db)   # index_facts (background task) lives here now
     app = FastAPI()
     app.include_router(knowledge.router, prefix="/api/v1/knowledge")
     ctx = {"tenant_id": T, "role": role, "user_id": "u1", "permissions": permissions or []}
@@ -22,15 +22,10 @@ def _client(env, monkeypatch, role="owner", permissions=None):
     return TestClient(app)
 
 
-def test_every_auto_sort_path_is_registered():
+def test_every_knowledge_path_is_registered():
     paths = {(tuple(sorted(r.methods)), r.path) for r in knowledge.router.routes}
     for method, path in [
-        ("GET", "/documents/{doc_id}/review"),
-        ("POST", "/documents/{doc_id}/review/apply"),
-        ("POST", "/documents/{doc_id}/review/discard"),
-        ("POST", "/documents/{doc_id}/resort"),
         ("PUT", "/documents/{doc_id}/facts"),
-        ("GET", "/documents/{doc_id}/delete-preview"),
         ("DELETE", "/documents/{doc_id}"),
         ("GET", "/versions"),
         ("POST", "/versions/{version_id}/restore"),
@@ -40,23 +35,13 @@ def test_every_auto_sort_path_is_registered():
 
 @pytest.mark.parametrize(
     "error, status",
-    [(ks.StaleError(), 409), (ks.EmptyDescriptionError(), 422), (ks.OwnerRequiredError(), 403),
-     (ks.NotFoundError(), 404), (ks.SortError(), 400), (ks.ProfileTooLongError("This would make your profile 900 words; the limit is 700."), 422)],
+    [(knowledge_docs.EmptyDescriptionError(), 422), (knowledge_docs.OwnerRequiredError(), 403),
+     (knowledge_docs.NotFoundError(), 404), (llm_json.SortError(), 400)],
 )
 def test_errors_map_to_status_with_a_plain_string_detail(error, status):
     http = knowledge._http(error)
     assert http.status_code == status
     assert isinstance(http.detail, str) and http.detail
-
-
-def test_list_marks_documents_with_a_pending_review(env, monkeypatch):
-    client = _client(env, monkeypatch)
-    waiting = add_doc(env.db, name="waiting.docx", status="review_pending")
-    add_doc(env.db, name="live.docx", status="indexed")
-    env.db.add("knowledge_reviews", tenant_id=T, document_id=waiting["id"], status="pending")
-
-    data = client.get("/api/v1/knowledge/documents").json()["data"]
-    assert {d["name"]: d["has_pending_review"] for d in data} == {"waiting.docx": True, "live.docx": False}
 
 
 def test_list_reports_search_status_without_an_n_plus_one(env, monkeypatch):
@@ -111,58 +96,6 @@ def test_facts_history_needs_a_document(env, monkeypatch):
     assert client.get("/api/v1/knowledge/versions", params={"kind": "facts"}).status_code == 400
 
 
-def test_a_manager_applying_a_description_change_gets_a_403_string(env, monkeypatch):
-    env.set_description("ABOUT US\nWe are AstroTamil.")
-    doc = add_doc(env.db, status="review_pending")
-    base = kv.current_description_version(env.db, T)
-    env.db.add("knowledge_reviews", tenant_id=T, document_id=doc["id"], base_version_id=base["id"],
-               proposed_description="ABOUT US\nWe are AstroTamil.\nNew rule.", proposed_facts="")
-    client = _client(env, monkeypatch, role="member", permissions=["knowledge.manage"])
-
-    review = client.get(f"/api/v1/knowledge/documents/{doc['id']}/review").json()
-    res = client.post(
-        f"/api/v1/knowledge/documents/{doc['id']}/review/apply",
-        json={"base_version_id": review["base_version_id"], "accepted_hunk_ids": [h["id"] for h in review["hunks"]]},
-    )
-    assert res.status_code == 403
-    assert "owner" in res.json()["detail"]
-
-
-def test_an_owner_apply_succeeds_and_schedules_indexing(env, monkeypatch):
-    env.set_description("ABOUT US\nWe are AstroTamil.")
-    doc = add_doc(env.db, status="review_pending")
-    base = kv.current_description_version(env.db, T)
-    env.db.add("knowledge_reviews", tenant_id=T, document_id=doc["id"], base_version_id=base["id"],
-               proposed_description="ABOUT US\nWe are AstroTamil.\nNew rule.", proposed_facts="Price 29.")
-    indexed = []
-
-    async def fake_index(*args):
-        indexed.append(args)
-
-    monkeypatch.setattr(ks, "index_facts", fake_index)
-    monkeypatch.setattr(knowledge, "_queue_rubric", lambda tenant_id, result: False)
-    client = _client(env, monkeypatch)
-
-    review = client.get(f"/api/v1/knowledge/documents/{doc['id']}/review").json()
-    res = client.post(
-        f"/api/v1/knowledge/documents/{doc['id']}/review/apply",
-        json={"base_version_id": review["base_version_id"], "accepted_hunk_ids": [h["id"] for h in review["hunks"]]},
-    )
-    assert res.status_code == 200, res.text
-    assert res.json()["description_changed"] is True
-    assert indexed == [(T, doc["id"], "Price 29.", None)]
-    assert env.description().endswith("New rule.")
-
-
-def test_apply_rejects_an_unknown_conflict_choice(env, monkeypatch):
-    client = _client(env, monkeypatch)
-    res = client.post(
-        "/api/v1/knowledge/documents/00000000-0000-0000-0000-000000000001/review/apply",
-        json={"base_version_id": "x", "conflict_choices": {"c1": "maybe"}},
-    )
-    assert res.status_code == 422
-
-
 def test_delete_without_a_body_still_works(env, monkeypatch):
     doc = add_doc(env.db, status="indexed", id="00000000-0000-0000-0000-0000000000aa")
     monkeypatch.setattr(knowledge, "_queue_rubric", lambda tenant_id, result: False)
@@ -192,7 +125,7 @@ def test_readiness_reads_description_handover_section_and_live_facts_for_a_manag
     settings = {"business_description": READINESS_DESCRIPTION + HANDOVER_SECTION + "Our team will reply here."}
     assert _readiness_items(env, monkeypatch, settings) == {
         "about": True, "how_to_buy": True, "prices": True, "handover": True,
-        "who": False, "never": False, "questions": False, "voice": False,
+        "who": False, "job": False, "never": False, "hours_contact": False, "questions": False, "voice": False,
     }
 
 
@@ -204,3 +137,52 @@ def test_readiness_falls_back_to_the_legacy_setting_when_the_description_has_no_
 def test_readiness_an_emptied_eighth_section_is_not_ready_even_with_a_legacy_setting(env, monkeypatch):
     settings = {"business_description": READINESS_DESCRIPTION + HANDOVER_SECTION, "handover_line": "Call 90000 12345."}
     assert _readiness_items(env, monkeypatch, settings)["handover"] is False
+
+
+# ---------- cross-tenant, version kind, upload size ----------
+
+OTHER = "tenant-2"
+
+
+def test_relabel_and_delete_of_another_tenants_file_are_404_and_change_nothing(env, monkeypatch):
+    client = _client(env, monkeypatch)                      # signed in as tenant-1
+    theirs = env.db.add("knowledge_documents", tenant_id=OTHER, name="theirs.pdf", business_line_id=None)
+    env.db.add("knowledge_chunks", tenant_id=OTHER, document_id=theirs["id"], content="c", business_line_id=None)
+    before_docs = [dict(r) for r in env.db.rows("knowledge_documents")]
+    before_chunks = [dict(r) for r in env.db.rows("knowledge_chunks")]
+    line = env.db.add("business_lines", tenant_id=T, id="11111111-1111-1111-1111-111111111111", name="Silks", active=True)
+
+    relabel = client.patch(f"/api/v1/knowledge/documents/{theirs['id']}/business-line", json={"business_line_id": line["id"]})
+    gone = client.delete(f"/api/v1/knowledge/documents/{theirs['id']}")
+
+    assert relabel.status_code == 404 and gone.status_code == 404
+    assert env.db.rows("knowledge_documents") == before_docs
+    assert env.db.rows("knowledge_chunks") == before_chunks
+
+
+def test_a_situation_version_id_sent_to_the_knowledge_restore_is_404(env, monkeypatch):
+    client = _client(env, monkeypatch)
+    doc = add_doc(env.db, full_text="Original facts.")
+    v = env.db.add("knowledge_versions", tenant_id=T, kind="situation", teach_item_id="card-1", reason="edit",
+                   document_id=doc["id"], content="WHEN: a b c\nDO: x")
+    res = client.post(f"/api/v1/knowledge/versions/{v['id']}/restore")
+    assert res.status_code == 404
+    assert env.db.rows("knowledge_documents")[0]["full_text"] == "Original facts."      # nothing was overwritten
+
+
+def test_an_oversize_upload_is_refused_from_its_declared_size_without_reading_it(env, monkeypatch):
+    client = _client(env, monkeypatch)
+    monkeypatch.setattr(knowledge, "MAX_UPLOAD_BYTES", 10)
+
+    async def no_read(self, size=-1):
+        raise AssertionError("the file was read before the size check")
+
+    from starlette.datastructures import UploadFile as StarletteUploadFile   # the class the request really builds
+    monkeypatch.setattr(StarletteUploadFile, "read", no_read)
+    res = client.post("/api/v1/knowledge/upload-document", files={"file": ("big.txt", b"x" * 50)})
+    assert res.status_code == 413 and "25 MB" in res.json()["detail"]
+
+
+def test_llm_json_messages_no_longer_talk_about_sorting_files():
+    for text in (llm_json.NO_MODEL_MESSAGE, llm_json.SortError.message, llm_json.UnreadableResultError.message):
+        assert "sort" not in text.lower()

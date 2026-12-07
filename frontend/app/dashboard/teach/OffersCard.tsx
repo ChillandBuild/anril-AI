@@ -3,6 +3,8 @@ import { useState } from "react";
 import { Loader2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { api, type TeachOffer } from "@/lib/api";
+import { BusinessLineSelect, useBusinessLines } from "@/components/BusinessLineSelect";
+import { BusinessBadge, withBusinessLine } from "@/components/BusinessBadge";
 import { addDays, offerLabel, todayIst } from "./teachLogic";
 
 const FIELD =
@@ -25,6 +27,8 @@ function OfferForm({ offer, onDone }: { offer: TeachOffer | null; onDone: (saved
   const [details, setDetails] = useState(offer?.details ?? "");
   const [startsOn, setStartsOn] = useState(offer?.starts_on ?? today);
   const [endsOn, setEndsOn] = useState(offer?.ends_on ?? "");
+  const { lines, shown } = useBusinessLines();
+  const [lineId, setLineId] = useState<string | null>(offer?.business_line_id ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -33,7 +37,11 @@ function OfferForm({ offer, onDone }: { offer: TeachOffer | null; onDone: (saved
     if (busy) return;
     setBusy(true);
     setError(null);
-    const body = { title, details: details.trim() || null, starts_on: startsOn || null, ends_on: endsOn || null };
+    const body = withBusinessLine(
+      { title, details: details.trim() || null, starts_on: startsOn || null, ends_on: endsOn || null },
+      shown,
+      lineId,
+    );
     try {
       if (offer) await api.aiTeach.saveOffer(offer.id, body);
       else await api.aiTeach.addOffer(body);
@@ -68,6 +76,12 @@ function OfferForm({ offer, onDone }: { offer: TeachOffer | null; onDone: (saved
             onChange={(e) => setEndsOn(e.target.value)} className={`${FIELD} mt-1 font-normal`} />
         </label>
       </div>
+      {shown && (
+        <label className="block font-label text-xs font-bold text-ink">
+          Business
+          <BusinessLineSelect value={lineId} onChange={setLineId} lines={lines} enabled={shown} className="mt-1 w-full" />
+        </label>
+      )}
       <p className="font-body text-xs text-ink-secondary">The AI mentions this offer only until the end date, then stops by itself.</p>
       {error && <p role="alert" className="font-body text-xs text-danger">{error}</p>}
       <div className="flex gap-2">
@@ -84,6 +98,7 @@ export function OffersCard({ offers, canEdit, onChange }: { offers: TeachOffer[]
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
+  const { lines, shown } = useBusinessLines();
 
   async function run(action: () => Promise<unknown>, done: string) {
     try {
@@ -127,6 +142,7 @@ export function OffersCard({ offers, canEdit, onChange }: { offers: TeachOffer[]
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="break-words font-body text-sm font-bold text-ink">{o.title}</p>
                   <span className={`rounded-full px-2 py-0.5 font-label text-xs font-bold ${PILL[o.status]}`}>{offerLabel(o)}</span>
+                  <BusinessBadge id={o.business_line_id} lines={lines} shown={shown} />
                   {o.source === "reach" && <span className="font-label text-xs text-ink-secondary">from Reach</span>}
                 </div>
                 {o.details && <p className="mt-1 whitespace-pre-wrap break-words font-body text-sm text-ink-secondary">{o.details}</p>}

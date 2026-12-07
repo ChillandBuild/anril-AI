@@ -1,12 +1,13 @@
 "use client";
-import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { MessageCircle } from "lucide-react";
+import Link from "next/link";
 import { api, type TeachItem, type TeachOffer } from "@/lib/api";
+import { SetupShell } from "@/components/ai-setup/SetupShell";
 import { useAuthRole } from "../contexts/AuthRoleContext";
-import { AnswersCard } from "./AnswersCard";
 import { OffersCard } from "./OffersCard";
 import { WordsCard } from "./WordsCard";
+import { LikedCard } from "./LikedCard";
+import { MediaRuleCard } from "./MediaRuleCard";
 
 export default function TeachPage() {
   const { role, permissions, loading: roleLoading } = useAuthRole();
@@ -42,17 +43,11 @@ export default function TeachPage() {
     );
   }
 
-  const answers = (items ?? []).filter((i) => i.kind === "answer");
   const words = (items ?? []).filter((i) => i.kind === "word");
+  const liked = (items ?? []).filter((i) => i.kind === "liked");
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-4 px-4 py-6 sm:px-6">
-      <div className="flex justify-end">
-        <Link href="/dashboard/brain?section=test" className="btn-secondary min-h-9">
-          <MessageCircle size={14} aria-hidden /> Test chat
-        </Link>
-      </div>
-
+    <SetupShell>
       {!canEdit && (
         <p className="rounded-xl bg-surface-low px-3 py-2 font-body text-sm text-ink-secondary">
           You can look at this, but only people with Knowledge Base access can change it.
@@ -71,16 +66,22 @@ export default function TeachPage() {
       ) : (
         <div className="grid gap-4 lg:grid-cols-[3fr_2fr] lg:items-start">
           <div className="space-y-4">
-            <AnswersCard items={answers} canEdit={canEdit} onChange={() => void load()} />
+            <p className="rounded-2xl border border-surface-mid bg-surface px-4 py-3 font-body text-sm text-ink-secondary">
+              Answers moved to{" "}
+              <Link href="/dashboard/knowledge?tab=situations" className="font-semibold text-primary underline">
+                Knowledge &rsaquo; Situations
+              </Link>
+              .
+            </p>
             <WordsCard items={words} canEdit={canEdit} onChange={() => void load()} />
-            <section className="card opacity-60" aria-label="Replies you like, coming soon">
-              <h2 className="font-display text-base font-bold text-ink">Replies you like</h2>
-              <p className="font-body text-sm text-ink-secondary">Coming soon</p>
-            </section>
+            <MediaRuleCard canEdit={canEdit} />
+            <LikedCard items={liked} canEdit={canEdit} onChange={() => void load()} />
           </div>
-          <OffersCard offers={offers ?? []} canEdit={canEdit} onChange={() => void load()} />
+          <div className="order-first lg:order-none">
+            <OffersCard offers={offers ?? []} canEdit={canEdit} onChange={() => void load()} />
+          </div>
         </div>
       )}
-    </div>
+    </SetupShell>
   );
 }

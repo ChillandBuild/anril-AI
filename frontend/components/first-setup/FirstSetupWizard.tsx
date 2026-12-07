@@ -1,11 +1,17 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { useSWRConfig } from "swr";
 import Link from "next/link";
+import { OpenHoursEditor } from "@/components/OpenHoursEditor";
 import { api } from "@/lib/api";
 import { FIRST_SETUP_STEPS, firstSetupApi, setAiAgentOn, type FirstSetupStep } from "@/lib/firstSetupApi";
 import { InterviewQuestionsForm, InterviewReview, StarterStep } from "./WorkspaceSteps";
 import type { InterviewDraft } from "@/lib/api";
+import { fillFromGstin, readGstin } from "@/lib/gstin";
 import { GSTIN_PATTERN, asksForGstin, gstTypeFor, type GstChoice } from "./helpers";
+import { ConnectStep } from "./ConnectStep";
+import { setupHelpApi } from "@/lib/setupHelpApi";
+import { SETUP_PROGRESS_KEY } from "@/app/dashboard/home/useHomeData";
 
 // The 6 first-setup steps. Every step can be skipped, "Finish later" is always on screen, and each
 // step saves through the screen that already owns that setting. Progress is remembered on the server,
@@ -14,10 +20,10 @@ import { GSTIN_PATTERN, asksForGstin, gstTypeFor, type GstChoice } from "./helpe
 const TITLES: Record<FirstSetupStep, string> = {
   business: "What is your business?",
   items: "What do you sell?",
-  hours: "Open hours",
+  hours: "When is your shop open?",
   alerts: "Who gets alerts?",
   connect: "Connect your accounts",
-  ai: "Switch on your AI agent",
+  ai: "Switch on Anril AI",
 };
 
 const card = "card rounded-3xl p-8";
@@ -27,7 +33,7 @@ const errorBox = "mb-4 p-3 rounded-xl bg-red-50 text-red-700 font-body text-sm";
 const outline =
   "w-full rounded-xl border border-border px-4 py-3 text-center font-body text-sm font-medium text-ink hover:border-primary hover:bg-primary/5";
 
-function LinkStep({ title, text, links, onNext }: { title: string; text: string; links: { href: string; label: string }[]; onNext: () => void }) {
+function LinkStep({ title, text, links, onNext, extra }: { title: string; text: string; links: { href: string; label: string }[]; onNext: () => void; extra?: ReactNode }) {
   return (
     <div className={card}>
       <h1 className={heading}>{title}</h1>
@@ -38,11 +44,52 @@ function LinkStep({ title, text, links, onNext }: { title: string; text: string;
             {l.label}
           </Link>
         ))}
+        {extra}
       </div>
       <button type="button" onClick={onNext} className="btn-primary mt-4 w-full justify-center">
         Done, next step
       </button>
       <p className="mt-2 text-center font-body text-xs text-ink-muted">Each link opens in a new tab, so you can come straight back here.</p>
+    </div>
+  );
+}
+
+/** v9.2 #80: ask the Anril team to add the catalogue. One open ask per business, so a second tap changes nothing. */
+function CatalogueHelp() {
+  const [requested, setRequested] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setupHelpApi.catalogueStatus().then((r) => setRequested(r.requested)).catch(() => setRequested(false));
+  }, []);
+
+  async function ask() {
+    setBusy(true);
+    setError(null);
+    try {
+      await setupHelpApi.requestCatalogue();
+      setRequested(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't send your request. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (requested) {
+    return (
+      <p role="status" className="rounded-xl bg-primary/5 px-4 py-3 text-center font-body text-sm font-medium text-ink">
+        Requested · we&apos;ll WhatsApp you
+      </p>
+    );
+  }
+  return (
+    <div>
+      {error && <p role="alert" className={errorBox}>{error}</p>}
+      <button type="button" onClick={ask} disabled={busy || requested === null} className={`${outline} disabled:opacity-60`}>
+        {busy ? "Sending…" : "Let the Anril team do it"}
+      </button>
     </div>
   );
 }
@@ -59,7 +106,8 @@ function GstCard({ onNext }: { onNext: () => void }) {
   const [gstin, setGstin] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const clean = gstin.trim().toUpperCase();
+  const clean = gstin.replace(/\s/g, "").toUpperCase();
+  const read = readGstin(clean);
 
   async function save() {
     setSaving(true);
@@ -73,7 +121,8 @@ function GstCard({ onNext }: { onNext: () => void }) {
         }
         // The details are saved as one block, so read what is there first and change only the GST fields.
         const current = await api.businessProfile.get();
-        const next = { ...current, gst_type: gstTypeFor(choice), ...(asksForGstin(choice) && clean ? { gstin: clean } : {}) };
+        const filled = asksForGstin(choice) && clean ? { gstin: clean, ...(fillFromGstin(read, current) ?? {}) } : {};
+        const next = { ...current, gst_type: gstTypeFor(choice), ...filled };
         await api.businessProfile.save(next);
       }
       onNext();
@@ -109,7 +158,15 @@ function GstCard({ onNext }: { onNext: () => void }) {
           <label htmlFor="fs-gstin" className="font-body text-sm font-medium text-ink mb-1.5 block">
             GSTIN (optional)
           </label>
-          <input id="fs-gstin" value={gstin} onChange={(e) => setGstin(e.target.value)} maxLength={15} className="input" placeholder="33ABCDE1234F1Z5" autoCapitalize="characters" />
+          <input id="fs-gstin" value={gstin} onChange={(e) => setGstin(e.target.value)} maxLength={15} className="input font-mono uppercase" placeholder="33ABCDE1234F1Z5" autoCapitalize="characters" />
+          {read.status === "ok" && (
+            <p className={`mt-1.5 font-body text-sm ${read.checkMatches ? "text-success" : "text-warning"}`}>
+              {read.checkMatches ? "✓ " : ""}
+              {read.stateName} ({read.stateCode}) · PAN {read.pan}.{" "}
+              {read.checkMatches ? "We'll fill these in for you." : "The last character doesn't match, so check it for a typo."}
+            </p>
+          )}
+          {read.status === "bad" && <p className="mt-1.5 font-body text-sm text-danger">{read.message}</p>}
         </div>
       )}
       <button type="button" onClick={save} disabled={saving} className="btn-primary mt-5 w-full justify-center">
@@ -137,8 +194,22 @@ function BusinessStep({ onNext }: { onNext: () => void }) {
   return <StarterStep onDone={() => setPart("gst")} onWantInterview={() => setPart("questions")} />;
 }
 
-function AiStep({ onNext }: { onNext: () => void }) {
+// What each step's tick says in the "Your setup" list on the last step.
+const SUMMARY: Record<Exclude<FirstSetupStep, "ai">, string> = {
+  business: "Business type",
+  items: "Catalogue",
+  hours: "Open hours",
+  alerts: "Who gets alerts",
+  connect: "WhatsApp and Instagram connected",
+};
+
+/**
+ * Step 6 (screen 85): try Anril AI in a test chat first, then switch it on. The switch unlocks after
+ * the owner has opened the test chat (or when the agent is already on), so nobody turns it on blind.
+ */
+function AiStep({ done, onNext }: { done: FirstSetupStep[]; onNext: () => void }) {
   const [on, setOn] = useState<boolean | null>(null);
+  const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -158,20 +229,42 @@ function AiStep({ onNext }: { onNext: () => void }) {
     setBusy(false);
   }
 
+  const canSwitch = tried || on === true;
+
   return (
     <div className={card}>
       <h1 className={heading}>{TITLES.ai}</h1>
-      <p className={sub}>
-        First send yourself a test message on WhatsApp and see how it answers. When you are happy, switch the AI agent on. You can switch it off any time in Settings.
-      </p>
+      <p className={sub}>It replies to your customers using your Catalogue and business details. Try it first: nothing is sent to anyone.</p>
       {error && <div className={errorBox}>{error}</div>}
-      {on ? (
-        <p className="rounded-xl bg-emerald-50 p-3 font-body text-sm text-emerald-800">Your AI agent is on.</p>
-      ) : (
-        <button type="button" onClick={turnOn} disabled={busy} className={outline}>
-          {busy ? "Switching on…" : "Switch on the AI agent"}
-        </button>
-      )}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="space-y-3">
+          <Link href="/dashboard/brain?section=test" target="_blank" rel="noopener" onClick={() => setTried(true)} className={`${outline} block`}>
+            💬 Try it in a test chat
+          </Link>
+          {on ? (
+            <p className="rounded-xl bg-emerald-50 p-3 font-body text-sm text-emerald-800">Anril AI is on. You can take over any chat any time.</p>
+          ) : (
+            <>
+              <button type="button" onClick={turnOn} disabled={busy || !canSwitch} className={`${outline} disabled:cursor-not-allowed disabled:opacity-50`}>
+                {busy ? "Switching on…" : "Switch on Anril AI"}
+              </button>
+              {!canSwitch && <p className="font-body text-xs text-ink-secondary">Try the test chat first, then switch it on here.</p>}
+            </>
+          )}
+        </div>
+        <div className="rounded-2xl border border-border p-4">
+          <p className="mb-2 font-body text-sm font-semibold text-ink">Your setup</p>
+          <ul className="space-y-1.5 font-body text-sm">
+            {(Object.keys(SUMMARY) as (keyof typeof SUMMARY)[]).map((k) => (
+              <li key={k} className={done.includes(k) ? "text-ink" : "text-ink-secondary"}>
+                {done.includes(k) ? "✓ " : "○ "}
+                {SUMMARY[k]}
+                {!done.includes(k) && " · skipped"}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
       <button type="button" onClick={onNext} className="btn-primary mt-4 w-full justify-center">
         Finish setup
       </button>
@@ -180,6 +273,7 @@ function AiStep({ onNext }: { onNext: () => void }) {
 }
 
 export function FirstSetupWizard({ onFinish }: { onFinish: () => void }) {
+  const { mutate } = useSWRConfig();
   const [step, setStep] = useState<FirstSetupStep>("business");
   const [done, setDone] = useState<FirstSetupStep[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -202,8 +296,11 @@ export function FirstSetupWizard({ onFinish }: { onFinish: () => void }) {
     const nextDone = markDone && !done.includes(step) ? [...done, step] : done;
     const next = FIRST_SETUP_STEPS[index + 1];
     setDone(nextDone);
+    const saved = { step: next ?? step, done_steps: nextDone };
     // Saved in the background: a slow save never blocks the owner.
-    firstSetupApi.saveProgress({ step: next ?? step, done_steps: nextDone }).catch(() => {});
+    firstSetupApi.saveProgress(saved).catch(() => {});
+    // Home keeps its own copy of this progress: update it, or its "Finish setup" card shows the old step count.
+    void mutate(SETUP_PROGRESS_KEY, saved, { revalidate: false });
     if (next) setStep(next);
     else onFinish();
   }
@@ -221,16 +318,20 @@ export function FirstSetupWizard({ onFinish }: { onFinish: () => void }) {
           title={TITLES.items}
           text="Add your items one by one, or upload a price list (Excel, PDF or a photo of your price board). You can also skip this and do it later."
           links={[{ href: "/dashboard/catalog", label: "Add items or upload a price list" }]}
+          extra={<CatalogueHelp />}
           onNext={() => move(true)}
         />
       )}
       {step === "hours" && (
-        <LinkStep
-          title={TITLES.hours}
-          text="Write your opening hours in your business description, so the AI agent can tell customers when you are open."
-          links={[{ href: "/dashboard/knowledge?tab=description", label: "Write my open hours" }]}
-          onNext={() => move(true)}
-        />
+        // v9.2 #59: the real open-hours setting, the same one Settings › Open hours edits.
+        <div className={card}>
+          <h1 className={heading}>When is your shop open?</h1>
+          <p className={sub}>Anril AI only books inside these hours, and tells customers when you&apos;re closed.</p>
+          <OpenHoursEditor saveLabel="Save, next: who gets alerts" footerNote="You can change this later in Settings" onSaved={() => move(true)} />
+          <button type="button" onClick={() => move(false)} className="mt-3 w-full text-center font-body text-xs font-semibold text-ink-muted underline">
+            Skip for now
+          </button>
+        </div>
       )}
       {step === "alerts" && (
         <LinkStep
@@ -240,15 +341,8 @@ export function FirstSetupWizard({ onFinish }: { onFinish: () => void }) {
           onNext={() => move(true)}
         />
       )}
-      {step === "connect" && (
-        <LinkStep
-          title={TITLES.connect}
-          text="Connect your WhatsApp, Instagram and Facebook with one button. Meta's own charges are on top of your Anril plan. Razorpay is optional."
-          links={[{ href: "/dashboard/settings/connect-channels", label: "Connect my accounts" }]}
-          onNext={() => move(true)}
-        />
-      )}
-      {step === "ai" && <AiStep onNext={() => move(true)} />}
+      {step === "connect" && <ConnectStep onNext={() => move(true)} />}
+      {step === "ai" && <AiStep done={done} onNext={() => move(true)} />}
 
       <div className="mt-4 flex items-center justify-between">
         <button type="button" onClick={onFinish} className="font-body text-sm font-medium text-ink-muted hover:text-ink">

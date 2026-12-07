@@ -1,5 +1,4 @@
 "use client";
-
 import { useState, useEffect, useRef, useCallback } from "react";
 import {
   Upload,
@@ -28,6 +27,8 @@ import { Select } from "@/components/ui/Select";
 import { useSearchParams } from "next/navigation";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { createPortal } from "react-dom";
+import { takenOutReasons, takenOutTotal } from "./takenOut";
+import { MobileRecordCard, MobileRecordHeader } from "@/components/MobileRecord";
 
 function Portal({ children }: { children: React.ReactNode }) {
   const [mounted, setMounted] = useState(false);
@@ -77,6 +78,14 @@ interface HistoryItem {
   undone_at?: string | null;
   undone_by_name?: string | null;
   undone_count?: number | null;
+  /** {reason: rows} the upload left out. Null for uploads from before this was recorded, and for a Team leader. */
+  taken_out_counts?: Record<string, number> | null;
+}
+
+interface UploadResults {
+  called: number;
+  reached: number;
+  converted: number;
 }
 
 interface UndoPreview {
@@ -315,7 +324,7 @@ const WIZARD_STEPS = ["Upload", "Confirm"];
 
 function StepIndicator({ current }: { current: number }) {
   return (
-    <div className="flex items-start w-full mb-10">
+    <div className="flex items-start w-full mb-4 md:mb-10">
       {WIZARD_STEPS.map((label, i) => {
         const step = i + 1;
         const done = step < current;
@@ -327,7 +336,7 @@ function StepIndicator({ current }: { current: number }) {
             )}
             <div className={cn(
               "relative z-10 w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm transition-all",
-              done ? "bg-gradient-to-br from-[var(--primary-950)] to-primary text-white shadow-sm" : active ? "bg-gradient-to-br from-[var(--primary-950)] to-primary text-white ring-4 ring-primary/20 shadow-md" : "bg-surface text-on-surface-muted border-2 border-surface-mid"
+              done ? "bg-primary text-white shadow-sm" : active ? "bg-primary text-white ring-4 ring-primary/20 shadow-md" : "bg-surface text-on-surface-muted border-2 border-surface-mid"
             )}>
               {done ? <Check size={16} /> : step}
             </div>
@@ -490,18 +499,18 @@ function UploadTab() {
   }
 
   function downloadSampleCSV() {
-    const csvContent = "data:text/csv;charset=utf-8,phone,name,course,city\n919876543210,John Doe,Full Stack Development,Chennai\n919988776655,Jane Smith,Data Science,Bangalore\n";
+    const csvContent = "data:text/csv;charset=utf-8,phone,name,city,interest\n919876543210,Priya Kumar,Chennai,Silk sarees\n919988776655,Arjun Rao,Bangalore,Gold earrings\n";
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement("a");
     link.setAttribute("href", encodedUri);
-    link.setAttribute("download", "aira_sample_contacts.csv");
+    link.setAttribute("download", "anril_sample_contacts.csv");
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
   }
 
   return (
-    <div className="animate-slide-up bg-surface rounded-[2rem] p-8 shadow-lg ring-1 ring-[#c4c7c7]/20 min-h-[500px] flex flex-col">
+    <div className="animate-slide-up bg-surface rounded-[2rem] p-4 md:p-8 shadow-lg ring-1 ring-[#c4c7c7]/20 min-h-[500px] flex flex-col">
       <StepIndicator current={currentStep} />
 
       {/* ── Step 1: Upload CSV ─────────────────────────────────────────── */}
@@ -510,8 +519,8 @@ function UploadTab() {
           {/* Left Column: Upload controls (7 cols) */}
           <div className="lg:col-span-7 space-y-6 flex flex-col justify-between h-full">
             <div>
-              <h2 className="font-display text-2xl font-bold text-on-surface mb-1">Upload your contacts</h2>
-              <p className="font-body text-sm text-on-surface-muted">Select a CSV or Excel file with contact data, or a photo/PDF scan of a notebook page — we will detect column mappings automatically.</p>
+              <h2 className="font-display text-lg md:text-2xl font-bold text-on-surface mb-1">Upload your contacts</h2>
+              <p className="font-body text-sm text-on-surface-muted">Select a CSV or Excel file with contact data, or a photo/PDF scan of a notebook page. We find the name and phone columns for you.</p>
             </div>
 
             {(uploadError || parseError) && (
@@ -523,7 +532,7 @@ function UploadTab() {
 
             <label
               className={cn(
-                "relative flex flex-col items-center justify-center gap-5 py-12 rounded-2xl border-2 border-dashed cursor-pointer transition-all group",
+                "relative flex flex-col items-center justify-center gap-5 py-6 md:py-12 rounded-2xl border-2 border-dashed cursor-pointer transition-all group",
                 file ? "border-primary bg-primary/5" : "border-primary/30 hover:border-primary/70 hover:bg-primary/[0.04]",
                 parseLoading && "pointer-events-none opacity-60"
               )}
@@ -544,21 +553,21 @@ function UploadTab() {
               </div>
               <div className="text-center px-4">
                 <p className="font-display text-lg font-bold text-on-surface truncate max-w-md mx-auto">
-                  {parseLoading ? "Processing & parsing file..." : file ? file.name : "Drop your CSV, Excel, or scanned notebook photo here"}
+                  {parseLoading ? "Processing & parsing file..." : file ? file.name : <><span className="md:hidden">Choose a file</span><span className="hidden md:inline">Drop your CSV, Excel, or scanned notebook photo here</span></>}
                 </p>
                 <p className="font-body text-xs text-on-surface-muted mt-1.5">
                   {parseLoading
                     ? "Analyzing columns, verifying phone numbers, and searching for duplicates..."
                     : file
                     ? `${(file.size / 1024).toFixed(1)} KB${rowCount !== null ? ` · ${rowCount.toLocaleString()} rows` : ""} · click to change file`
-                    : "or click to browse — .csv, .xlsx, .xls, .jpg, .png, .pdf · name and phone columns required"}
+                    : "or click to choose a file — .csv, .xlsx, .xls, .jpg, .png, .pdf · name and phone columns required"}
                 </p>
               </div>
               {!file && !parseLoading && (
                 <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[10px] text-on-surface-muted font-label border-t border-dashed border-primary/20 w-full justify-center pt-4 mt-1">
                   <span className="flex items-center gap-1"><Check size={10} className="text-primary" /> Auto-detects columns</span>
-                  <span className="flex items-center gap-1"><Check size={10} className="text-primary" /> Deduplicates leads</span>
-                  <span className="flex items-center gap-1"><Check size={10} className="text-primary" /> OCRs handwritten scans</span>
+                  <span className="flex items-center gap-1"><Check size={10} className="text-primary" /> Removes repeats</span>
+                  <span className="flex items-center gap-1"><Check size={10} className="text-primary" /> Reads photos of handwritten notebooks</span>
                 </div>
               )}
               <input ref={fileRef} type="file" accept=".csv,.xlsx,.xls,.jpg,.jpeg,.png,.pdf" className="hidden" onChange={handleFileSelect} disabled={parseLoading} />
@@ -603,9 +612,12 @@ function UploadTab() {
                   <span className="font-mono text-on-surface font-semibold">name</span>
                   <span className="text-on-surface-muted bg-surface-low px-1.5 py-0.5 rounded text-[9px]">Optional</span>
                 </div>
-                <div className="py-2 flex justify-between text-xs font-body">
-                  <span className="font-mono text-on-surface font-semibold">course / other</span>
-                  <span className="text-on-surface-muted bg-surface-low px-1.5 py-0.5 rounded text-[9px]">Optional</span>
+                <div className="py-2 text-xs font-body">
+                  <div className="flex justify-between">
+                    <span className="text-on-surface font-semibold">any other detail</span>
+                    <span className="text-on-surface-muted bg-surface-low px-1.5 py-0.5 rounded text-[9px]">Optional</span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-on-surface-muted">Optional, e.g. city or what they asked about. You can use it in your message.</p>
                 </div>
               </div>
 
@@ -810,6 +822,7 @@ function HistoryTab() {
   const [historyLoading, setHistoryLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
+  const [results, setResults] = useState<Record<string, UploadResults>>({});
   const LIMIT = 20;
 
   const fetchHistory = useCallback(async (p: number) => {
@@ -825,6 +838,13 @@ function HistoryTab() {
       const data: HistoryItem[] = Array.isArray(raw) ? raw : [];
       setHistory(data);
       setHasMore(data.length === LIMIT);
+      // Called / reached / converted are worked out separately so the list opens fast.
+      if (data.length > 0) {
+        fetch(`${API_URL}/api/v1/telecalling-upload/history/results?batch_ids=${data.map((d) => d.id).join(",")}`, { headers })
+          .then((r) => (r.ok ? r.json() : {}))
+          .then((r: Record<string, UploadResults>) => setResults(r))
+          .catch(() => setResults({}));
+      }
     } catch {
       setHistory([]);
     } finally {
@@ -859,6 +879,29 @@ function HistoryTab() {
       window.URL.revokeObjectURL(url);
     } catch {
       alert("Failed to download CSV.");
+    }
+  }
+
+  async function handleDownloadTakenOut(batchId: string, fileName: string) {
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch(`${API_URL}/api/v1/telecalling-upload/history/${batchId}/taken-out`, { headers });
+      if (res.status === 403) {
+        alert("You don't have permission to download lists.");
+        return;
+      }
+      if (!res.ok) throw new Error("Download failed");
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `taken_out_${fileName}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch {
+      alert("Failed to download the rows taken out.");
     }
   }
 
@@ -905,8 +948,7 @@ function HistoryTab() {
       <div className="bg-surface rounded-[2rem] p-8 shadow-lg ring-1 ring-[#c4c7c7]/20">
         <div className="flex items-center justify-between mb-6">
           <div>
-            <h2 className="font-display text-xl font-bold text-on-surface">Upload History</h2>
-            <p className="font-body text-sm text-on-surface-muted mt-1">{canDownload ? "View all previous uploads and download assignment CSVs." : "View all previous uploads."}</p>
+            <p className="font-body text-sm text-on-surface-muted">{canDownload ? "View all previous uploads and download assignment CSVs." : "View all previous uploads."}</p>
           </div>
         </div>
 
@@ -924,7 +966,7 @@ function HistoryTab() {
           </div>
         ) : (
           <>
-            <div className="overflow-x-auto">
+            <div className="hidden overflow-x-auto md:block">
               <table className="w-full">
                 <thead>
                   <tr className="border-b border-surface-mid">
@@ -934,6 +976,10 @@ function HistoryTab() {
                     <th className="pb-3 pr-4 text-right font-label text-xs font-semibold text-on-surface-muted uppercase tracking-wider">Inserted</th>
                     <th className="pb-3 pr-4 text-right font-label text-xs font-semibold text-on-surface-muted uppercase tracking-wider">Duplicates</th>
                     <th className="pb-3 pr-4 text-right font-label text-xs font-semibold text-on-surface-muted uppercase tracking-wider">Assigned</th>
+                    <th className="pb-3 pr-4 text-right font-label text-xs font-semibold text-on-surface-muted uppercase tracking-wider">Taken out</th>
+                    <th className="pb-3 pr-4 text-right font-label text-xs font-semibold text-on-surface-muted uppercase tracking-wider">Called</th>
+                    <th className="pb-3 pr-4 text-right font-label text-xs font-semibold text-on-surface-muted uppercase tracking-wider">Reached</th>
+                    <th className="pb-3 pr-4 text-right font-label text-xs font-semibold text-on-surface-muted uppercase tracking-wider">Converted</th>
                     <th className="pb-3 font-label text-xs font-semibold text-on-surface-muted uppercase tracking-wider">Actions</th>
                   </tr>
                 </thead>
@@ -956,6 +1002,15 @@ function HistoryTab() {
                       <td className="py-4 pr-4 text-right font-label text-sm tabular-nums text-emerald-600">{item.inserted}</td>
                       <td className="py-4 pr-4 text-right font-label text-sm tabular-nums text-amber-600">{item.duplicates}</td>
                       <td className="py-4 pr-4 text-right font-label text-sm tabular-nums text-blue-600">{item.assigned}</td>
+                      <td className="py-4 pr-4 text-right font-label text-sm tabular-nums text-on-surface">
+                        {takenOutTotal(item.taken_out_counts) ?? "—"}
+                        {takenOutReasons(item.taken_out_counts) && (
+                          <span className="block max-w-[180px] whitespace-normal font-body text-[10px] font-normal text-on-surface-muted">{takenOutReasons(item.taken_out_counts)}</span>
+                        )}
+                      </td>
+                      <td className="py-4 pr-4 text-right font-label text-sm tabular-nums text-on-surface">{results[item.id]?.called ?? "—"}</td>
+                      <td className="py-4 pr-4 text-right font-label text-sm tabular-nums text-on-surface">{results[item.id]?.reached ?? "—"}</td>
+                      <td className="py-4 pr-4 text-right font-label text-sm tabular-nums text-emerald-600">{results[item.id]?.converted ?? "—"}</td>
                       <td className="py-4">
                         <div className="flex items-center gap-1">
                           {canDownload && (
@@ -964,6 +1019,14 @@ function HistoryTab() {
                               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-label font-semibold text-primary hover:bg-primary/10 transition-colors"
                             >
                               <Download size={13} /> CSV
+                            </button>
+                          )}
+                          {canDownload && (takenOutTotal(item.taken_out_counts) ?? 0) > 0 && (
+                            <button
+                              onClick={() => handleDownloadTakenOut(item.id, item.file_name)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-label font-semibold text-primary hover:bg-primary/10 transition-colors"
+                            >
+                              <Download size={13} /> Taken out
                             </button>
                           )}
                           {item.can_undo && (
@@ -980,6 +1043,59 @@ function HistoryTab() {
                   ))}
                 </tbody>
               </table>
+            </div>
+
+            <div className="space-y-2 md:hidden">
+              {history.map((item) => {
+                const out = takenOutTotal(item.taken_out_counts);
+                return (
+                  <MobileRecordCard key={item.id} className="p-3">
+                    <MobileRecordHeader title={item.file_name} subtitle={formatDate(item.created_at)} />
+                    {item.undone_at && (
+                      <p className="mt-1 font-body text-xs text-amber-700">
+                        Undone by {item.undone_by_name || "the owner"} on {formatDate(item.undone_at)} · {item.undone_count ?? 0} removed
+                      </p>
+                    )}
+                    <p className="mt-2 font-label text-[13px] text-on-surface">
+                      Inserted {item.inserted} · Called {results[item.id]?.called ?? "—"} · Converted {results[item.id]?.converted ?? "—"}
+                    </p>
+                    <p className="mt-1 font-label text-xs text-on-surface-muted">
+                      Total {item.total_contacts} · Duplicates {item.duplicates} · Assigned {item.assigned} · Taken out {out ?? "—"} · Reached {results[item.id]?.reached ?? "—"}
+                    </p>
+                    {takenOutReasons(item.taken_out_counts) && (
+                      <p className="mt-1 font-body text-[11px] text-on-surface-muted">{takenOutReasons(item.taken_out_counts)}</p>
+                    )}
+                    {(canDownload || item.can_undo) && (
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        {canDownload && (
+                          <button
+                            onClick={() => handleDownloadCsv(item.id, item.file_name)}
+                            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 font-label text-[13px] font-semibold text-primary ring-1 ring-primary/20 hover:bg-primary/10"
+                          >
+                            <Download size={13} /> Download CSV
+                          </button>
+                        )}
+                        {canDownload && (out ?? 0) > 0 && (
+                          <button
+                            onClick={() => handleDownloadTakenOut(item.id, item.file_name)}
+                            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 font-label text-[13px] font-semibold text-primary ring-1 ring-primary/20 hover:bg-primary/10"
+                          >
+                            <Download size={13} /> Taken out
+                          </button>
+                        )}
+                        {item.can_undo && (
+                          <button
+                            onClick={() => openUndo(item)}
+                            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 font-label text-[13px] font-semibold text-red-600 ring-1 ring-red-200 hover:bg-red-50"
+                          >
+                            <Undo2 size={13} /> Undo upload
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </MobileRecordCard>
+                );
+              })}
             </div>
 
             {/* Pagination */}
@@ -1170,8 +1286,7 @@ function ScriptsTab() {
       <div className="bg-surface rounded-[2rem] p-8 shadow-lg ring-1 ring-[#c4c7c7]/20">
         <div className="flex items-center justify-between mb-6">
           <div>
-            <h2 className="font-display text-xl font-bold text-on-surface">Call Scripts</h2>
-            <p className="font-body text-sm text-on-surface-muted mt-1">Create guided talk tracks for your telecalling team.</p>
+            <p className="font-body text-sm text-on-surface-muted">Create guided talk tracks for your telecalling team.</p>
           </div>
           <button
             onClick={openCreate}

@@ -1,38 +1,18 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { LogOut, MessageSquarePlus, TrendingUp, UserCircle } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
+import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useLogout } from "@/hooks/useLogout";
 import { FeedbackModal } from "@/components/FeedbackModal";
 
 export function ProfileMenu() {
   const { tenantName, role } = useAuthRole();
   const isTelecaller = role === "caller";
-  const [email, setEmail] = useState<string>("");
-  const [fullName, setFullName] = useState<string>("");
+  const { email, fullName } = useCurrentUser();
   const [open, setOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
-
-  useEffect(() => {
-    const supabase = createClient();
-    const loadUser = async () => {
-      const { data } = await supabase.auth.getUser();
-      const userEmail = data.user?.email ?? "";
-      setEmail(userEmail);
-
-      const metaName = data.user?.user_metadata?.full_name;
-      if (metaName) {
-        setFullName(metaName);
-      } else {
-        const parts = userEmail.split("@")[0].split(/[._-]/);
-        const capitalized = parts.map((p: string) => p.charAt(0).toUpperCase() + p.slice(1)).join(" ");
-        setFullName(capitalized || "User");
-      }
-    };
-    loadUser();
-  }, []);
 
   const logout = useLogout();
   const initials = email ? email.charAt(0).toUpperCase() : "U";
@@ -45,8 +25,7 @@ export function ProfileMenu() {
         title={tenantName ?? undefined}
       >
         <span
-          className="flex items-center justify-center w-[34px] h-[34px] shrink-0 rounded-full text-[#0A1528] text-[12px] font-bold"
-          style={{ background: "var(--primary-400)" }}
+          className="flex items-center justify-center w-[34px] h-[34px] shrink-0 rounded-full bg-primary-50 ring-1 ring-inset ring-primary-200 text-primary text-[12px] font-bold"
         >
           {initials}
         </span>
@@ -72,12 +51,12 @@ export function ProfileMenu() {
 
             <div className="py-1">
               <Link
-                href="/dashboard/settings/account"
+                href="/dashboard/settings/your-account"
                 onClick={() => setOpen(false)}
                 className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-[#13284A] hover:bg-[#f8fafc] transition-colors text-left"
               >
                 <UserCircle size={16} className="text-[#475569]" />
-                <span>Profile & Business</span>
+                <span>Your account</span>
               </Link>
               {isTelecaller && (
                 <Link

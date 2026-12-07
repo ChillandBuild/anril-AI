@@ -277,6 +277,10 @@ class _Query:
                 return len(won)
             stamps = [str(t) for t in (r.get("converted_at"), r.get("booked_at"), *(d.get("won_at") for d in won)) if t]
             return max(stamps) if stamps else None
+        if self.name == "leads" and column == "total_spent_paise":
+            # Migration 333: paid minus refunded over the person's deals, never below zero per deal.
+            return sum(max(int(d.get("paid_paise") or 0) - int(d.get("refunded_paise") or 0), 0)
+                       for d in self.db.rows("deals") if d.get("lead_id") == r.get("id"))
         if self.name == "leads" and column in ("waiting_since", "last_message") and column not in r:
             # Migrations 282/283: waiting since the first unanswered inbound message; newest message.
             msgs = sorted((m for m in self.db.rows("messages") if m.get("lead_id") == r.get("id")),
@@ -298,6 +302,12 @@ class _Query:
                      for b in self.db.rows("scheduled_broadcasts") if b.get("id") == br.get("broadcast_id")}
             names.discard(None)
             return " | ".join(sorted(names)) or None
+        if "->>" in column:
+            # PostgREST JSON path: metadata->>caller_id is the text of that key (None when missing).
+            base, key = column.split("->>", 1)
+            inner = r.get(base)
+            got = inner.get(key) if isinstance(inner, dict) else None
+            return None if got is None else str(got)
         return r.get(column)
 
     def neq(self, column, value):
@@ -377,7 +387,7 @@ class _Query:
 
     def in_(self, column, values):
         allowed = set(values)
-        return self._add_filter(lambda r: r.get(column) in allowed)
+        return self._add_filter(lambda r: (self._value(r, column) if "->>" in column else r.get(column)) in allowed)
 
     def or_(self, filter_string: str):
         """Minimal PostgREST `or_` support: "col.op.val,col2.op2.val2", OR'd together.
@@ -393,6 +403,11 @@ class _Query:
                         return True
                 elif op == "ilike":
                     if actual is not None and _like_regex(value).match(str(actual)):
+                        return True
+                elif op == "like":  # case-sensitive; % is any run of characters
+                    import re
+                    if actual is not None and re.fullmatch(
+                            "".join(".*" if ch == "%" else re.escape(ch) for ch in value), str(actual), re.S):
                         return True
                 elif op == "is":
                     if value == "null" and actual is None:
@@ -522,6 +537,9 @@ class _Query:
         rows = rows[self._offset:]
         if self._limit is not None:
             rows = rows[: self._limit]
+        cap = getattr(self.db, "max_rows", None)  # like PostgREST's 1000-row answer cap, when a test sets it
+        if cap is not None:
+            rows = rows[:cap]
         if self._single:
             return SimpleNamespace(data=rows[0] if rows else None, count=total)
         return SimpleNamespace(data=rows, count=total)

@@ -1,8 +1,5 @@
-"use client";
-import { useSettingsForm } from "../SettingsFormContext";
-import { InboxConfigPanel } from "../InboxConfigPanel";
+import { redirect } from "next/navigation";
 
 export default function InboxSettingsPage() {
-  const { canManageSettings } = useSettingsForm();
-  return <InboxConfigPanel canManage={canManageSettings} />;
+  redirect("/dashboard/settings/auto-reply");
 }

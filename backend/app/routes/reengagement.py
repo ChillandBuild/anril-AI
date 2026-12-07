@@ -14,7 +14,9 @@ require_leads_manage = require_permission("leads.manage")
 
 
 class ReengagementStepCreate(BaseModel):
-    type: str  # 'broadcast' or 'inbound'
+    # Only 'campaign_reply' ("Campaign reply, no order"). Lead Reply and Campaign follow-ups have their own
+    # routes: routes/lead_reply_followups.py and routes/campaign_followups.py.
+    type: str
     broadcast_id: str | None = None
     delay_hours: int
     target_segments: list[str]
@@ -27,6 +29,9 @@ class ReengagementStepCreate(BaseModel):
     fallback_template_variables: list[str] | None = None
     # Only people in this Customers group (customer_groups.id). None = everybody the other rules pick.
     target_group_id: str | None = None
+    # Stop chasing a lead once they are Booked / marked Lost. Off = behaves as before.
+    stop_on_booked: bool = False
+    stop_on_lost: bool = False
 
 
 class ReengagementStepUpdate(BaseModel):
@@ -41,6 +46,9 @@ class ReengagementStepUpdate(BaseModel):
     fallback_template_variables: list[str] | None = None
     # Left out = keep what is saved; null = back to everybody; an id = only that group.
     target_group_id: str | None = None
+    # Left out = keep what is saved.
+    stop_on_booked: bool = False
+    stop_on_lost: bool = False
 
 
 @router.get("/steps")
@@ -117,10 +125,10 @@ def create_step(
     payload: ReengagementStepCreate,
     ctx: dict = Depends(require_leads_manage),
 ):
-    if payload.type not in ("broadcast", "inbound"):
+    if payload.type != "campaign_reply":
         raise HTTPException(status_code=400, detail="Invalid step type")
-    if payload.type == "broadcast" and not payload.broadcast_id:
-        raise HTTPException(status_code=400, detail="broadcast_id is required for broadcast steps")
+    if payload.delay_hours < DAY_STEP_HOURS:
+        raise HTTPException(status_code=400, detail="This follow-up waits at least 1 day")
     db = get_supabase()
     _validate_step_fields(
         payload.delay_hours, payload.message_type, payload.target_sources,
@@ -139,6 +147,8 @@ def create_step(
         "template_variables": payload.template_variables,
         "fallback_template_name": payload.fallback_template_name,
         "fallback_template_variables": payload.fallback_template_variables,
+        "stop_on_booked": payload.stop_on_booked,
+        "stop_on_lost": payload.stop_on_lost,
     }
     group_id = _check_group(db, ctx["tenant_id"], payload.target_group_id)
     if group_id:
@@ -148,6 +158,9 @@ def create_step(
     except Exception as e:
         if group_id and "target_group_id" in str(e):
             raise HTTPException(status_code=400, detail=GROUP_COLUMN_MISSING)
+        if payload.type == "campaign_reply" and ("23514" in str(e) or "type_check" in str(e)):
+            # the database does not know this trigger yet (migration 333 not applied)
+            raise HTTPException(status_code=503, detail="This follow-up isn't switched on yet. Try again after the next update.")
         raise
     return res.data[0] if res.data else {}
 
@@ -159,6 +172,11 @@ def update_step(
     ctx: dict = Depends(require_leads_manage),
 ):
     db = get_supabase()
+    if payload.delay_hours < DAY_STEP_HOURS:
+        saved = (db.table("reengagement_steps").select("type").eq("id", step_id)
+                 .eq("tenant_id", ctx["tenant_id"]).limit(1).execute()).data or []
+        if saved and saved[0].get("type") == "campaign_reply":
+            raise HTTPException(status_code=400, detail="This follow-up waits at least 1 day")
     _validate_step_fields(
         payload.delay_hours, payload.message_type, payload.target_sources,
         db=db, tenant_id=ctx["tenant_id"], template_name=payload.template_name,
@@ -174,6 +192,9 @@ def update_step(
         "fallback_template_name": payload.fallback_template_name,
         "fallback_template_variables": payload.fallback_template_variables,
     }
+    for flag in ("stop_on_booked", "stop_on_lost"):
+        if flag in payload.model_fields_set:
+            row[flag] = getattr(payload, flag)
     sets_group = "target_group_id" in payload.model_fields_set
     group_id = _check_group(db, ctx["tenant_id"], payload.target_group_id) if sets_group else None
     if sets_group and (group_id or payload.target_group_id is None):

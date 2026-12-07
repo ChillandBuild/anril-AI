@@ -6,17 +6,12 @@ import { AlertTriangle, CheckCircle2, Cloud, Smartphone } from "lucide-react";
 import { SectionCard } from "@/app/dashboard/otp/otpUi";
 import { Notice, Skeleton } from "@/app/dashboard/sms/ui";
 import { connectionsApi, type CallingProvider } from "@/lib/connectionsApi";
+import { callRulesApi } from "@/lib/callRulesApi";
 import { cn } from "@/lib/utils";
+import { COMING_LATER, hideNumbersLine } from "@/components/call-iq-settings/callRulesLogic";
 
 const TEAM_LINK = "/dashboard/team";
 const DO_NOT_CALL_LINK = "/dashboard/leads?tab=said-stop";
-const COMING_LATER = [
-  "Call recording settings",
-  "Hide customer numbers",
-  "Welcome menu (IVR)",
-  "Missed call to WhatsApp",
-  "Break limit",
-];
 
 const peopleText = (n: number) => `${n} ${n === 1 ? "person" : "people"}`;
 
@@ -47,6 +42,8 @@ function EditLink() {
 export function CallingOverviewCard() {
   const { data, error, isLoading } = useSWR("connections:calling", connectionsApi.calling, { revalidateOnFocus: false });
 
+  const { data: callRules } = useSWR("call-iq:rules", callRulesApi.rules, { revalidateOnFocus: false });
+
   if (isLoading) return <Skeleton className="h-48 w-full" />;
   if (error || !data) {
     return <Notice tone="warn">{"Couldn't load the picture of how your team calls. The settings below still work."}</Notice>;
@@ -60,6 +57,7 @@ export function CallingOverviewCard() {
 
   const provider: CallingProvider = data.provider;
   const people = data.people.length;
+  const hideLine = callRules ? hideNumbersLine(callRules) : null;
 
   return (
     <SectionCard title="How your team calls" description="What is switched on today. This part is read-only.">
@@ -94,7 +92,15 @@ export function CallingOverviewCard() {
               )}
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-ink">{p.name}</p>
-                <p className="text-sm text-ink-secondary">{p.detail}</p>
+                <p className="text-sm text-ink-secondary">
+                  {p.detail}
+                  {!p.ready && data.provider === "cloud" ? (
+                    <>
+                      {" · "}
+                      <Link href={TEAM_LINK} className="font-semibold text-primary hover:underline">Set up</Link>
+                    </>
+                  ) : null}
+                </p>
               </div>
             </li>
           ))}
@@ -112,7 +118,7 @@ export function CallingOverviewCard() {
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
           <div>
-            <dt className="text-sm text-ink-secondary">Calling hours</dt>
+            <dt className="text-sm text-ink-secondary">Shift hours</dt>
             <dd className="text-sm font-semibold text-ink">{data.rules.calling_hours}</dd>
           </div>
           <EditLink />
@@ -126,6 +132,17 @@ export function CallingOverviewCard() {
             Open the list
           </Link>
         </div>
+        {hideLine && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+            <div>
+              <dt className="text-sm text-ink-secondary">{hideLine.label}</dt>
+              <dd className={cn("text-sm font-semibold", hideLine.state === "On" ? "text-emerald-700" : "text-ink")}>{hideLine.state}</dd>
+            </div>
+            <Link href={hideLine.href} className="text-sm font-semibold text-primary hover:underline">
+              Change in Calling rules
+            </Link>
+          </div>
+        )}
       </dl>
 
       <h3 className="mt-5 text-sm font-bold text-ink-secondary">Coming later</h3>

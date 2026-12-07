@@ -28,7 +28,6 @@ interface BrainViewProps {
 export function BrainView({ tenantId, onOpenSection }: BrainViewProps) {
   const [activeSection, setActiveSection] = useState("overview");
   const [brain, setBrain] = useState<OperatorBrainResponse | null>(null);
-  const [refreshedAt, setRefreshedAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,7 +37,6 @@ export function BrainView({ tenantId, onOpenSection }: BrainViewProps) {
       const body: unknown = await operatorFetch<unknown>(`/api/v1/operator/clients/${tenantId}/brain`);
       if (!isOperatorBrainResponse(body)) throw new Error("Anril Brain sent an unexpected response.");
       setBrain(body);
-      setRefreshedAt(new Date().toISOString());
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load Anril Brain");
@@ -68,8 +66,7 @@ export function BrainView({ tenantId, onOpenSection }: BrainViewProps) {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3">
-        <p className="font-body text-xs text-ink-secondary">Read-only client settings and approvals; Test Anril is available here.
-          {refreshedAt && <> Status loaded at <time dateTime={refreshedAt}>{new Date(refreshedAt).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" })} IST</time>.</>}</p>
+        <p className="font-body text-xs text-ink-secondary">Read-only client settings and approvals; Test Anril is available here.</p>
         <button
           type="button"
           onClick={load}

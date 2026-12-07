@@ -1,15 +1,17 @@
-"""Reports > Service & team: how fast the AI agent and your people answer, who sold, stars, calls.
+"""Reports > Service & team: how fast Anril AI and your people answer, who sold, stars, calls.
 
 Reply times come from the database function analytics_response_times_split (first answer to a customer
 message, split by who gave it). If that function is not there yet the answer is None, not an error.
-"Handled by the AI agent alone" = new chats of the days minus the people a chat was passed to
+"Handled by Anril AI alone" = new chats of the days minus the people a chat was passed to
 (chat_handovers opened in the days). Calls follow the Calls page: calls by the team, owner's own
 calls left out, "connected" = the caller marked it connected.
 """
+from datetime import date
+
 from app.services.reports_common import Flags, Period, chunks, paged, plural, safe, sentence
 from app.services.reports_data import call_numbers, new_chats, won_deals
 
-AI_NAME = "AI agent"
+AI_NAME = "Anril AI"
 
 
 def reply_times(db, tenant_id: str, period: Period) -> dict | None:
@@ -65,11 +67,17 @@ def passed_on_lead_ids(db, tenant_id: str, period: Period) -> list[str]:
     return sorted({r["lead_id"] for r in rows if r.get("lead_id")})
 
 
+def passed_to_person(db, tenant_id: str, start: date, end: date) -> int:
+    """THE "passed to a person" number, for Reports, the AI report card and Brain: distinct leads with a
+    chat_handovers row opened in the days (IST, both ends inclusive), any status."""
+    return len(passed_on_lead_ids(db, tenant_id, Period(start, end)))
+
+
 def compute(db, tenant_id: str, period: Period, flags: Flags) -> tuple[dict, dict]:
     chat_ids = {str(c["id"]) for c in new_chats(db, tenant_id, period) if c.get("id")}
     chats = len(chat_ids)
     passed_ids = set(passed_on_lead_ids(db, tenant_id, period))
-    passed = len(passed_ids)
+    passed = len(passed_ids)  # same query as passed_to_person, read once
     # "AI alone" is about the period's new chats only: a handover for an older customer must not lower it.
     alone = chats - len(chat_ids & {str(i) for i in passed_ids})
     times = reply_times(db, tenant_id, period)
@@ -110,7 +118,7 @@ def _secs(s) -> str:
 def in_short(numbers: dict, before: dict | None) -> str:
     parts = []
     if numbers.get("chats"):
-        parts.append(f"The AI agent handled {numbers.get('handled_by_ai_alone', 0)} of {plural(numbers['chats'], 'new chat')} alone")
+        parts.append(f"Anril AI handled {numbers.get('handled_by_ai_alone', 0)} of {plural(numbers['chats'], 'new chat')} alone")
     if numbers.get("ai_reply_p50_seconds") is not None:
         parts.append(f"it usually answers in {_secs(numbers['ai_reply_p50_seconds'])}")
     if numbers.get("staff_reply_p50_seconds") is not None:

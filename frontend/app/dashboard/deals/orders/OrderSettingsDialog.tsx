@@ -38,7 +38,10 @@ export function OrderSettingsDialog({ onClose, canEdit }: { onClose: () => void;
     setSaving(true);
     try {
       const label = custom.trim() || settings.working_label;
-      await api.orders.saveSettings({ working_label: label, google_review_link: settings.google_review_link.trim() });
+      await api.orders.saveSettings({
+        working_label: label, google_review_link: settings.google_review_link.trim(),
+        order_number_prefix: settings.order_number_prefix.trim() || "D-",
+      });
       await api.orders.saveAdvanceRule({
         kind: rule.kind, value: rule.kind === "none" ? 0 : Number(valueText) || 0,
         min_total_paise: minText ? Math.round(Number(minText) * 100) : 0,
@@ -102,6 +105,18 @@ export function OrderSettingsDialog({ onClose, canEdit }: { onClose: () => void;
                 ))}
                 <input value={custom} onChange={(e) => setCustom(e.target.value)} maxLength={30} placeholder="Your own word" aria-label="Your own step name"
                   className="h-8 w-36 rounded-full border border-dashed border-[#cbd5e1] px-3 text-xs focus:outline-none focus:ring-2 focus:ring-primary-200" />
+              </div>
+            </div>
+
+            <div>
+              <label className="font-label text-xs font-bold text-[#0A1528]" htmlFor="order-prefix">Order number start</label>
+              <p className="text-xs text-on-surface-muted">New orders start with this. Orders already made keep their number.</p>
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                <input id="order-prefix" value={settings.order_number_prefix}
+                  onChange={(e) => setSettings({ ...settings, order_number_prefix: e.target.value.toUpperCase().replace(/[^A-Z0-9/-]/g, "") })}
+                  placeholder="D-" maxLength={8} autoCapitalize="characters"
+                  className="h-9 w-28 rounded-lg border border-[#e2e8f0] px-2.5 font-mono focus:outline-none focus:ring-2 focus:ring-primary-200" />
+                <span className="text-on-surface-muted">For example <span className="font-mono font-bold text-[#0A1528]">{(settings.order_number_prefix.trim() || "D-")}0012</span></span>
               </div>
             </div>
 

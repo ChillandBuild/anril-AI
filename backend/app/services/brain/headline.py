@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 
 from app.services.brain import handovers as handover_kinds
 from app.services.brain.paging import fetch_bounded
+from app.services.reports_team import passed_to_person
 
 IST = ZoneInfo("Asia/Kolkata")
 WINDOW_DAYS = 7
@@ -102,4 +103,8 @@ def _compute_headline(db, tenant_id: str, now: datetime | None) -> dict:
         .order("id"),
         "headline handovers",
     )
-    return aggregate(messages, opened)
+    out = aggregate(messages, opened)
+    # "Passed to a person" is one number everywhere (Reports > Team's rule), not only chats that wrote in.
+    local_now = (now or datetime.now(IST)).astimezone(IST)
+    out["handed_over"] = passed_to_person(db, tenant_id, window_start(now).date(), local_now.date())
+    return out

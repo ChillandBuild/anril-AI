@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -29,13 +29,18 @@ import {
   X,
 } from "lucide-react";
 import { api, API_URL, AuditLogEntry, ClientRole, PermissionDef, RbacUser } from "@/lib/api";
+import { activityDetail, activitySentence, isHighlighted, ownerAlerted, quickFilters, typeOptions } from "@/lib/activityLog";
 import { useAuthRole } from "../contexts/AuthRoleContext";
-import { cn } from "@/lib/utils";
+import { cn, istTodayIso, formatDate } from "@/lib/utils";
+import { formatRupees } from "@/lib/reportsApi";
 import { KpiCard } from "@/components/kpi-card";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { CheckTick } from "@/components/ui/controls";
+import { PAGE_SIZE } from "@/lib/pagination";
+import { Pagination } from "@/components/ui/Pagination";
 import { Select } from "@/components/ui/Select";
 import { AiraLoader } from "@/components/AiraLoader";
+import { RoleGrid } from "./RoleGrid";
 
 type Tab = "roles" | "users" | "audit";
 type CallingProvider = "telecmi" | "sim_basic";
@@ -61,7 +66,7 @@ type AccessModule = {
 
 const ACCESS_MODULES: AccessModule[] = [
   { id: "dashboard", title: "Dashboard", description: "View executive metrics and workspace status.", group: "Overview", readKeys: ["dashboard.view"], writeKeys: [] },
-  { id: "conversations", title: "Conversations", description: "Open inbox threads and reply to customers.", group: "Messaging", readKeys: ["conversations.view"], writeKeys: ["conversations.reply"] },
+  { id: "conversations", title: "Chats", description: "Open chats and reply to customers.", group: "Messaging", readKeys: ["conversations.view"], writeKeys: ["conversations.reply"] },
   { id: "segments", title: "Segments", description: "View and update lead segments.", group: "Leads", readKeys: ["leads.view"], writeKeys: ["leads.manage"] },
   { id: "inbound", title: "Inbound Leads", description: "Review inbound enquiries and handoffs.", group: "Leads", readKeys: ["inbound_leads.view"], writeKeys: ["inbound_leads.manage"] },
   { id: "deals", title: "Orders & payments", description: "Orders, bills, quotes and payments. Write access makes bills and takes payments.", group: "Leads", readKeys: ["deals.view"], writeKeys: ["deals.manage"] },
@@ -80,7 +85,7 @@ const ACCESS_MODULES: AccessModule[] = [
   // One key covers all of Anril Agents (characters, keys, memories), so it sits in the Read column with no separate write.
   { id: "companions", title: "Anril Agents", description: "Create AI characters, manage their secret keys and see what they learned. Turning this on gives full access.", group: "AI", readKeys: ["companions.manage"], writeKeys: [] },
   { id: "services", title: "Services", description: "Review or edit service packages and pricing.", group: "AI", readKeys: ["services.view"], writeKeys: ["services.manage"] },
-  { id: "analytics", title: "Analytics", description: "View campaign, funnel, and performance reports.", group: "Reports", readKeys: ["analytics.view"], writeKeys: [] },
+  { id: "analytics", title: "Reports", description: "View campaign, funnel, and performance reports.", group: "Reports", readKeys: ["analytics.view"], writeKeys: [] },
   { id: "subscription", title: "Subscription", description: "Review and update subscription controls.", group: "Admin", readKeys: ["subscription.view"], writeKeys: ["subscription.manage"] },
   { id: "team", title: "Team", description: "View performance and manage caller operations.", group: "Team", readKeys: ["team.view"], writeKeys: ["team.manage"] },
   { id: "roles", title: "Roles", description: "Review roles or manage user access.", group: "Admin", readKeys: ["roles.view"], writeKeys: ["roles.manage"] },
@@ -89,6 +94,7 @@ const ACCESS_MODULES: AccessModule[] = [
   { id: "upload", title: "Telecalling Upload", description: "View or upload call lists and batches.", group: "Telecalling", readKeys: ["telecalling.upload.view"], writeKeys: ["telecalling.upload"] },
   { id: "scheduled", title: "Scheduled Calls", description: "View or work callback queues.", group: "Telecalling", readKeys: ["telecalling.scheduled.view"], writeKeys: ["telecalling.scheduled"] },
   { id: "notes", title: "Call Notes", description: "Read or write call notes.", group: "Telecalling", readKeys: ["telecalling.notes.view"], writeKeys: ["telecalling.notes"] },
+  { id: "bulk_calls", title: "Bulk Calls", description: "See or start recorded-message calls to a whole list (uses Anril's paid call lines).", group: "Telecalling", readKeys: ["bulk_calls.view"], writeKeys: ["bulk_calls.manage"] },
 ];
 
 const emptyRole = { name: "", permissions: [] as string[] };
@@ -157,6 +163,12 @@ function ownerCallingReady(user: RbacUser, provider: CallingProvider) {
   return provider !== "telecmi" || !!profile.telecmi_agent_id;
 }
 
+/** "2026-11-25" -> "25 Nov". */
+function formatLeaveDay(day: string): string {
+  const d = new Date(`${day}T00:00:00`);
+  return Number.isNaN(d.getTime()) ? day : formatDate(d, { short: true });
+}
+
 function initials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "?";
@@ -182,11 +194,14 @@ export default function RolesPage() {
   const { role, permissions: myPermissions, loading: roleLoading } = useAuthRole();
   const canWrite = role === "owner" || myPermissions.includes("roles.manage");
   const canView = canWrite || myPermissions.includes("roles.view");
+  const canSeeMoney = role === "owner" || myPermissions.includes("deals.view") || myPermissions.includes("deals.manage");
   const router = useRouter();
   const searchParams = useSearchParams();
   const urlTab: Tab = searchParams.get("tab") === "users" ? "users" : searchParams.get("tab") === "audit" ? "audit" : "roles";
   const [tab, setTab] = useState<Tab>(urlTab);
   const [roles, setRoles] = useState<ClientRole[]>([]);
+  const [gridRows, setGridRows] = useState<{ key: string; label: string }[]>([]);
+  const [costSwitchOn, setCostSwitchOn] = useState(false);
   const [users, setUsers] = useState<RbacUser[]>([]);
   const [permissions, setPermissions] = useState<PermissionDef[]>([]);
   const [callingProvider, setCallingProvider] = useState<CallingProvider>("telecmi");
@@ -217,6 +232,11 @@ export default function RolesPage() {
   const [auditTotal, setAuditTotal] = useState(0);
   const [auditPage, setAuditPage] = useState(1);
   const [auditLoading, setAuditLoading] = useState(true); // the audit tab fetches as soon as it opens
+  const [auditPerson, setAuditPerson] = useState("");
+  const [auditType, setAuditType] = useState("");
+  const [auditFrom, setAuditFrom] = useState("");
+  const [auditTo, setAuditTo] = useState("");
+  const [auditTypes, setAuditTypes] = useState<string[] | undefined>(undefined);
 
   useEffect(() => {
     setTab(urlTab);
@@ -267,6 +287,8 @@ export default function RolesPage() {
         api.calls.assignmentMode().catch(() => null),
       ]);
       setRoles(roleRes.data);
+      setGridRows(roleRes.grid_rows ?? []);
+      setCostSwitchOn(roleRes.costs_owner_only === true);
       setPermissions(roleRes.permissions);
       setUsers(userRes.data);
       setTelecallerSeats(userRes.telecaller_seats ?? null);
@@ -294,15 +316,27 @@ export default function RolesPage() {
     if (tab !== "audit" || !canView) return;
     let active = true;
     setAuditLoading(true);
-    api.rbac.auditLog({ page: auditPage }).then((res) => {
+    api.rbac.auditLog({
+      page: auditPage, limit: PAGE_SIZE, person: auditPerson || undefined, type: auditType || undefined,
+      date_from: auditFrom || undefined, date_to: auditTo || undefined,
+    }).then((res) => {
       if (!active) return;
       setAuditEntries(res.data);
       setAuditTotal(res.total);
+      setAuditTypes(res.types);
     }).catch(() => undefined).finally(() => {
       if (active) setAuditLoading(false);
     });
     return () => { active = false; };
-  }, [tab, auditPage, canView]);
+  }, [tab, auditPage, auditPerson, auditType, auditFrom, auditTo, canView]);
+
+  // Phone: the editor sits below the list, so bring it into view when a role or person is picked.
+  const editorRef = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (!editingRoleId && !editingUserId && !editingOwner) return;
+    if (typeof window === "undefined" || window.innerWidth >= 1024) return;
+    editorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [editingRoleId, editingUserId, editingOwner]);
 
   function startRole(role: ClientRole) {
     setEditingRoleId(role.id);
@@ -569,6 +603,16 @@ export default function RolesPage() {
     }
   }
 
+  // /dashboard/roles?tab=users&add=1 (the Call IQ Team "Add" button): jump straight to the
+  // Create User form. It is already empty and ready; this just brings it into view.
+  const wantsAdd = searchParams.get("add") === "1";
+  useEffect(() => {
+    if (!wantsAdd || roleLoading || loading || tab !== "users" || !canWrite) return;
+    const input = document.getElementById("create-user-name") as HTMLInputElement | null;
+    input?.scrollIntoView({ block: "center" });
+    input?.focus({ preventScroll: true });
+  }, [wantsAdd, roleLoading, loading, tab, canWrite]);
+
   if (roleLoading || loading) {
     return <AiraLoader inline />;
   }
@@ -673,7 +717,10 @@ export default function RolesPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <p className="font-label text-xs font-bold text-ink-muted sm:hidden">
+        {roles.length} {roles.length === 1 ? "role" : "roles"} · {users.length} {users.length === 1 ? "user" : "users"} · {telecallerSeats ? `${telecallerSeats.used}/${telecallerSeats.limit}` : "—"} seats
+      </p>
+      <div className="hidden gap-3 sm:grid sm:grid-cols-3">
         <KpiCard label="Roles Defined" value={roles.length} edge="bg-primary" />
         <KpiCard label="Total Users" value={users.length} edge="bg-blue-600" />
         <KpiCard
@@ -684,6 +731,7 @@ export default function RolesPage() {
       </div>
 
       {tab === "roles" ? (
+        <>
         <div className="grid gap-5 xl:h-[calc(100vh-9rem)] xl:grid-cols-[380px_minmax(0,1fr)]">
           <aside className="card rounded-3xl p-4">
             <div className="relative">
@@ -741,7 +789,7 @@ export default function RolesPage() {
             </div>
           </aside>
 
-          <form onSubmit={saveRole} className="card flex min-h-0 flex-col overflow-hidden rounded-3xl p-0 xl:h-full">
+          <form ref={editorRef} onSubmit={saveRole} className="card scroll-mt-20 flex min-h-0 flex-col overflow-hidden rounded-3xl p-0 xl:h-full">
             <div className="shrink-0 border-b border-border-subtle bg-gradient-to-br from-surface-subtle via-white to-primary-light/20 px-5 py-3 sm:px-6">
               <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
                 <div>
@@ -770,7 +818,65 @@ export default function RolesPage() {
             </div>
 
             <div className="min-h-0 flex-1 overscroll-contain overflow-y-auto overflow-x-auto p-3 sm:p-4">
-              <table className="w-full min-w-[760px] border-separate border-spacing-0 overflow-hidden rounded-2xl border border-border-subtle bg-white">
+              <div className="space-y-4 md:hidden">
+                {moduleGroups.map((group) => (
+                  <section key={group.name} className="space-y-2">
+                    <div className="flex items-center gap-1.5 px-1 font-label text-[10px] font-black uppercase tracking-widest text-primary/80">
+                      <Folder size={11} /> {group.name}
+                    </div>
+                    {group.modules.map((module) => {
+                      const effectiveReadKeys = module.readKeys.filter((key) => catalogKeys.size === 0 || catalogKeys.has(key));
+                      const effectiveWriteKeys = module.writeKeys.filter((key) => catalogKeys.size === 0 || catalogKeys.has(key));
+                      const readChecked = hasAnyPermission(roleDraft.permissions, [...effectiveReadKeys, ...effectiveWriteKeys]);
+                      const writeChecked = hasAnyPermission(roleDraft.permissions, effectiveWriteKeys);
+                      const writeAvailable = effectiveWriteKeys.length > 0;
+                      const chipBase = "inline-flex min-h-8 flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 text-[13px] font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-50";
+                      const chipOn = "border-primary bg-primary/10 text-primary";
+                      const chipOff = "border-border-subtle bg-white text-ink-muted";
+                      return (
+                        <article key={module.id} className="rounded-2xl border border-border-subtle bg-white p-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="font-body text-sm font-bold text-ink">{module.title}</p>
+                              <p className="mt-0.5 font-body text-xs text-ink-muted">{module.description}</p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => clearModule(module)}
+                              disabled={!canWrite}
+                              aria-label={`Clear ${module.title} access`}
+                              className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-xl px-2 font-label text-xs font-bold text-ink-muted hover:bg-surface-subtle hover:text-ink disabled:opacity-50"
+                            >
+                              <RotateCcw size={12} /> Clear
+                            </button>
+                          </div>
+                          <div className="mt-2.5 flex gap-2">
+                            <button
+                              type="button"
+                              aria-pressed={readChecked}
+                              disabled={!canWrite}
+                              onClick={() => setModuleAccess(module, "read", !readChecked)}
+                              className={`${chipBase} ${readChecked ? chipOn : chipOff}`}
+                            >
+                              {readChecked && <CheckCircle2 size={14} />} Can see
+                            </button>
+                            <button
+                              type="button"
+                              aria-pressed={writeChecked}
+                              disabled={!canWrite || !writeAvailable}
+                              onClick={() => setModuleAccess(module, "write", !writeChecked)}
+                              className={`${chipBase} ${writeChecked ? chipOn : chipOff}`}
+                            >
+                              {writeChecked && <CheckCircle2 size={14} />} Can change
+                            </button>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </section>
+                ))}
+              </div>
+              <table className="hidden w-full min-w-[760px] md:table border-separate border-spacing-0 overflow-hidden rounded-2xl border border-border-subtle bg-white">
                 <thead className="sticky top-0 z-10">
                   <tr className="bg-surface-subtle shadow-[0_1px_0_0_var(--color-border-subtle)]">
                     <th className="w-[48%] px-4 py-3 text-left font-label text-[10px] font-black uppercase tracking-wider text-ink-muted">Module / Resource</th>
@@ -864,10 +970,12 @@ export default function RolesPage() {
             </div>
           </form>
         </div>
+        <RoleGrid roles={roles} rows={gridRows} costsOwnerOnly={costSwitchOn} viewerIsOwner={role === "owner"} />
+        </>
       ) : tab === "users" ? (
         <div className="grid gap-5 xl:grid-cols-[0.9fr_1.1fr]">
           {canWrite && (
-          <form onSubmit={saveUser} className="card rounded-3xl space-y-4">
+          <form ref={editorRef} onSubmit={saveUser} className="card scroll-mt-20 rounded-3xl space-y-4">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-base font-bold text-ink">
@@ -886,7 +994,7 @@ export default function RolesPage() {
               <>
               <div className="relative">
                 <User className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted" size={15} />
-                <input className="input" style={{ paddingLeft: "2.25rem" }} placeholder="Full name" value={userDraft.full_name} onChange={(e) => setUserDraft((d) => ({ ...d, full_name: e.target.value }))} required />
+                <input id="create-user-name" className="input" style={{ paddingLeft: "2.25rem" }} placeholder="Full name" value={userDraft.full_name} onChange={(e) => setUserDraft((d) => ({ ...d, full_name: e.target.value }))} required />
               </div>
               <div className="relative">
                 <Mail className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted" size={15} />
@@ -964,7 +1072,6 @@ export default function RolesPage() {
           <div className="card rounded-3xl overflow-hidden">
             <div className="mb-4 flex items-center justify-between">
               <div className="min-w-0">
-                <h2 className="font-display text-base font-bold text-ink">Users</h2>
                 <Link href="/dashboard/team" className="font-body text-xs font-semibold text-primary hover:underline">
                   Edit teams in Call IQ › Team
                 </Link>
@@ -1009,7 +1116,23 @@ export default function RolesPage() {
                               ].filter(Boolean).join(", ")}
                             </span>
                           )}
+                          {user.on_leave_today && (
+                            <span className="rounded-full bg-amber-100 px-2 py-0.5 font-label text-[10px] font-bold text-amber-700">
+                              On leave{user.leave_until ? ` until ${formatLeaveDay(user.leave_until)}` : ""}
+                            </span>
+                          )}
                         </div>
+                        {user.can_do && <p className="mt-1 font-body text-xs text-ink-muted">{user.can_do}</p>}
+                        {user.works_in && user.works_in.length > 0 && (
+                          <p className="mt-0.5 break-words font-body text-xs text-ink-muted">
+                            <span className="font-bold text-ink">Works in:</span> {user.works_in.join(" \u00b7 ")}
+                          </p>
+                        )}
+                        {typeof user.sales_paise === "number" && (
+                          <p className="mt-0.5 font-body text-xs font-bold text-ink">
+                            Sales this month: {formatRupees(user.sales_paise)}
+                          </p>
+                        )}
                         {(user.caller_profile?.phone || (callingProvider === "telecmi" && user.caller_profile?.telecmi_agent_id)) && (
                           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-body text-xs text-ink-muted">
                             {user.caller_profile?.phone && (
@@ -1037,6 +1160,7 @@ export default function RolesPage() {
                           type="button"
                           className="btn-secondary px-3"
                           onClick={() => startOwnerCalling(user)}
+                          aria-label={`Edit ${providerLabel(callingProvider)} setup`}
                           title={`Edit ${providerLabel(callingProvider)} setup`}
                         >
                           <Pencil size={14} />
@@ -1045,24 +1169,26 @@ export default function RolesPage() {
                     )}
                     {canWrite && user.role !== "owner" && (
                       <div className="flex shrink-0 gap-2">
-                        <button type="button" className="btn-secondary px-3" onClick={() => startUser(user)}><Pencil size={14} /></button>
-                        <button type="button" className="btn-secondary px-3" onClick={() => resetPassword(user)}><KeyRound size={14} /></button>
+                        <button type="button" className="btn-secondary px-3" aria-label={`Edit ${user.full_name || user.email}`} title="Edit user" onClick={() => startUser(user)}><Pencil size={14} /></button>
+                        <button type="button" className="btn-secondary px-3" aria-label={`Reset password for ${user.full_name || user.email}`} title="Reset password" onClick={() => resetPassword(user)}><KeyRound size={14} /></button>
                         {role === "owner" && callingProvider === "sim_basic" && user.caller_profile && (
                           <button
                             type="button"
                             className="btn-secondary px-3"
                             onClick={() => setSyncTokenDialogUser(user)}
                             title="Anril Sync token"
+                            aria-label="Anril Sync token"
                           >
                             <Smartphone size={14} />
                           </button>
                         )}
                         <button
                           type="button"
-                          className="inline-flex h-10 items-center justify-center rounded-xl border border-red-200 bg-red-50 px-3 text-red-700 transition-all hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-60"
+                          className="inline-flex h-10 items-center justify-center rounded-xl max-md:ml-3 border border-red-200 bg-red-50 px-3 text-red-700 transition-all hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-60"
                           onClick={() => deleteUser(user)}
                           disabled={deleting === `user:${user.user_id}` || saving}
                           title="Delete user"
+                          aria-label={`Delete ${user.full_name || user.email}`}
                         >
                           {deleting === `user:${user.user_id}` ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
                         </button>
@@ -1077,32 +1203,77 @@ export default function RolesPage() {
       ) : (
         <div className="card rounded-3xl overflow-hidden">
           <div className="mb-4 flex items-center justify-between">
-            <h2 className="font-display text-base font-bold text-ink">Audit Log</h2>
             <span className="rounded-full bg-surface-subtle px-2.5 py-1 font-label text-[10px] font-bold text-ink-muted">{auditLoading ? "—" : auditTotal} total</span>
+          </div>
+          <div className="mb-3 flex gap-2 overflow-x-auto pb-1">
+            {quickFilters(auditTypes).map((f) => {
+              const today = istTodayIso();
+              const on = f.type ? auditType === f.type : auditFrom === today && auditTo === today;
+              return (
+                <button
+                  key={f.key}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => {
+                    if (f.type) setAuditType(on ? "" : f.type);
+                    else if (on) { setAuditFrom(""); setAuditTo(""); }
+                    else { setAuditFrom(today); setAuditTo(today); }
+                    setAuditPage(1);
+                  }}
+                  className={cn(
+                    "h-8 shrink-0 whitespace-nowrap rounded-full px-3 font-label text-[12.5px] font-bold transition-colors",
+                    on ? "bg-navy text-white" : "bg-surface-mid text-ink-secondary",
+                  )}
+                >
+                  {f.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="mb-3 flex flex-wrap items-end gap-2">
+            <label className="flex flex-col gap-1 font-label text-[10px] font-bold text-ink-muted">Person
+              <select className="input h-9 py-0 text-xs" value={auditPerson} onChange={(e) => { setAuditPerson(e.target.value); setAuditPage(1); }}>
+                <option value="">Everyone</option>
+                {users.map((u) => <option key={u.user_id} value={u.user_id}>{u.full_name || u.email}</option>)}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 font-label text-[10px] font-bold text-ink-muted">Type
+              <select className="input h-9 py-0 text-xs" value={auditType} onChange={(e) => { setAuditType(e.target.value); setAuditPage(1); }}>
+                {typeOptions(auditTypes, auditType).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 font-label text-[10px] font-bold text-ink-muted">From
+              <input type="date" className="input h-9 py-0 text-xs" value={auditFrom} max={auditTo || undefined} onChange={(e) => { setAuditFrom(e.target.value); setAuditPage(1); }} />
+            </label>
+            <label className="flex flex-col gap-1 font-label text-[10px] font-bold text-ink-muted">To
+              <input type="date" className="input h-9 py-0 text-xs" value={auditTo} min={auditFrom || undefined} onChange={(e) => { setAuditTo(e.target.value); setAuditPage(1); }} />
+            </label>
+            {(auditPerson || auditType || auditFrom || auditTo) && (
+              <button type="button" className="btn-secondary h-9 px-3 text-xs" onClick={() => { setAuditPerson(""); setAuditType(""); setAuditFrom(""); setAuditTo(""); setAuditPage(1); }}>Clear</button>
+            )}
           </div>
           {auditLoading ? (
             <div className="flex justify-center py-16"><Loader2 size={24} className="animate-spin text-primary" /></div>
           ) : auditEntries.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
               <Inbox size={32} className="text-ink-muted/40" />
-              <p className="font-body text-sm text-ink-muted">No audit events yet.</p>
+              <p className="font-body text-sm text-ink-muted">Nothing here yet.</p>
             </div>
           ) : (
             <div className="divide-y divide-border-subtle">
               {auditEntries.map((entry) => {
                 const user = users.find((u) => u.user_id === entry.actor_user_id);
-                const metaText = entry.metadata && Object.keys(entry.metadata).length > 0
-                  ? Object.entries(entry.metadata)
-                      .filter(([, v]) => v !== null && v !== undefined && v !== "********")
-                      .map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`)
-                      .join(" · ")
-                  : "";
+                const metaText = activityDetail(entry, canSeeMoney);
+                const highlight = isHighlighted(entry);
                 return (
-                  <div key={entry.id} className="flex flex-col gap-1 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-2">
+                  <div key={entry.id} className={`flex flex-col gap-1 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-2${highlight ? " rounded-xl bg-yellow-50" : ""}`}>
                     <div className="min-w-0">
-                      <p className="font-body text-sm font-bold text-ink">
-                        {entry.action} <span className="font-body text-xs font-normal text-ink-muted">by {user?.full_name || user?.email || entry.actor_role || "system"}</span>
+                      <p className="break-words font-body text-sm font-bold text-ink">
+                        {activitySentence(entry, canSeeMoney)} <span className="font-body text-xs font-normal text-ink-muted">by {user?.full_name || user?.email || entry.actor_role || "system"}</span>
                       </p>
+                      {ownerAlerted(entry) && (
+                        <span className="mt-1 inline-flex rounded-full bg-yellow-100 px-2 py-0.5 font-label text-[10px] font-bold text-yellow-800">Owner was alerted</span>
+                      )}
                       {metaText && <p className="mt-0.5 truncate font-body text-xs text-ink-muted">{metaText}</p>}
                     </div>
                     <p className="shrink-0 font-label text-[10px] font-bold text-ink-muted">{new Date(entry.created_at).toLocaleString()}</p>
@@ -1111,13 +1282,7 @@ export default function RolesPage() {
               })}
             </div>
           )}
-          {auditTotal > 50 && (
-            <div className="mt-4 flex items-center justify-end gap-2">
-              <button type="button" className="btn-secondary px-3" disabled={auditPage <= 1} onClick={() => setAuditPage((p) => p - 1)}>Prev</button>
-              <span className="font-body text-xs text-ink-muted">Page {auditPage}</span>
-              <button type="button" className="btn-secondary px-3" disabled={auditPage * 50 >= auditTotal} onClick={() => setAuditPage((p) => p + 1)}>Next</button>
-            </div>
-          )}
+          <Pagination page={auditPage} total={auditTotal} onPageChange={setAuditPage} noun="entries" className="mt-4 px-0" />
         </div>
       )}
 

@@ -1,6 +1,7 @@
 """companion-core T5: engine.reply() text path and the owner test-chat route."""
 import asyncio
 import logging
+from app.companion.packs.astrology import DEFAULT_REMEDY  # code adds it when the model gives none (7 Dec)
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -566,7 +567,8 @@ def test_reply_format_shapes_the_reply_and_saves_only_clean_text(env):
 def test_reply_format_llm_failure_is_tag_failed_and_saves_nothing(env):
     env.state["replies"] = [RuntimeError("groq 500")]
     r = reply(env.jothidar["id"], "Guru?", reply_format=FMT)
-    assert (r.bubbles, r.chips, r.button, r.tag) == ([engine.FALLBACK_LINES["ta-en"]], [], None, "failed")
+    assert (r.bubbles, r.button, r.tag) == ([engine.FALLBACK_LINES["ta-en"]], None, "failed")
+    assert len(r.chips) == 2   # every reply shows 2 chips, a failed one too (chip_pair.py)
     assert r.text == engine.FALLBACK_LINES["ta-en"] and env.db.rows("companion_messages") == []
 
 
@@ -583,7 +585,7 @@ def test_reply_format_strict_handoff_points_to_the_handoff_button(env):
     env.state["replies"] = ["[mood: calm] [used: none] [tag: counted] En karuthu idhu. [chips: a? | b?]"]
     r = reply(env.jothidar["id"], "Innum sollunga", reply_format=FMT)
     line = "Idharku engal team-idam ketpadhu nalladhu."
-    assert (r.text, r.bubbles, r.chips, r.button, r.tag) == (line, [line], [], "astrologer", "astrologer")
+    assert (r.text, r.bubbles, r.chips, r.button, r.tag) == (line, [line], ["a?", "b?"], "astrologer", "astrologer")
 
 
 def test_reply_format_strict_keeps_a_reply_the_model_tagged_as_not_an_answer(env):
@@ -594,15 +596,15 @@ def test_reply_format_strict_keeps_a_reply_the_model_tagged_as_not_an_answer(env
     env.state["replies"] = ["[mood: concerned] [used: none] [tag: porutham] [button: porutham]\n"
                             "Rendu jathagamum venum.\n[chips: none]"]
     r = reply(env.jothidar["id"], "Porutham paarunga", reply_format=FMT)
-    assert (r.bubbles, r.chips, r.button, r.tag, r.basis) == (["Rendu jathagamum venum."], [], "porutham",
-                                                              "porutham", "chat")
+    assert (r.bubbles, r.button, r.tag, r.basis) == (["Rendu jathagamum venum."], "porutham", "porutham", "chat")
+    assert len(r.chips) == 2
 
 
-def test_reply_format_small_talk_without_a_tag_is_greeting_with_no_chips(env):
+def test_reply_format_small_talk_without_a_tag_is_greeting_and_keeps_its_chips(env):
     env.state["kb_result"] = KbResult(needs_docs=False)
     env.state["replies"] = ["[mood: warm] [used: talk] Vanakkam! [chips: Eppo? | Ean?]"]
     r = reply(env.jothidar["id"], "hi", reply_format=FMT)
-    assert (r.bubbles, r.chips, r.tag) == (["Vanakkam!"], [], "greeting")
+    assert (r.bubbles, r.chips, r.tag) == (["Vanakkam!"], ["Eppo?", "Ean?"], "greeting")
 
 
 def test_reply_format_works_on_the_compare_reply_without_memory(env):
@@ -610,3 +612,453 @@ def test_reply_format_works_on_the_compare_reply_without_memory(env):
     env.state["replies"] = [SHAPED]
     r = asyncio.run(engine._reply_without_memory(companion, "t1", "Guru?", None, None, None, reply_format=FMT))
     assert r.tag == "counted" and r.text == "Guru 7th house la irukku.\n\nKalyanam yogam varum."
+
+
+# --- chips never repeat a question already asked (28 Nov 2026, chip_repeats.py) ------------------------
+
+def _this_week(monkeypatch):
+    """The fake stamps every saved row 2026-01-01: count from just before, as if that were this week."""
+    monkeypatch.setattr(engine, "_asked_since", lambda: "2025-12-31T00:00:00")
+
+
+# "eppo vaangalam sontha veedu" has the same words as "Sontha veedu eppo vaangalam": the fake embedding
+# (conftest.fake_embedding, a bag of words) makes them 1.0 alike, a near copy in other words
+VEEDU_AGAIN = ("[mood: calm] [used: 1] [tag: counted]\nVelai 2027 la.\n"
+               "[chips: eppo vaangalam sontha veedu | Love-a arranged-a? | Dasa eppadi?]")
+
+
+def test_no_chip_repeats_a_question_from_earlier_this_week(env, monkeypatch):
+    _this_week(monkeypatch)
+    env.state["replies"] = ["[mood: calm] [used: 1] [tag: counted]\nVeedu 2028.\n[chips: none]", VEEDU_AGAIN]
+    reply(env.jothidar["id"], "Sontha veedu eppo vaangalam", reply_format=FMT)
+    r = reply(env.jothidar["id"], "Velai kidaikuma?", reply_format=FMT)
+    assert r.chips == ["Love-a arranged-a?", "Dasa eppadi?"]
+
+
+def test_the_newest_message_is_checked_too(env):
+    env.state["replies"] = [VEEDU_AGAIN]
+    r = reply(env.jothidar["id"], "Sontha veedu eppo vaangalam", reply_format=FMT)
+    assert r.chips == ["Love-a arranged-a?", "Dasa eppadi?"]
+
+
+def test_a_question_older_than_seven_days_or_from_another_person_does_not_count(env, monkeypatch):
+    _this_week(monkeypatch)
+    me = asyncio.run(store.find_or_create_end_user("t1", "48213"))
+    other = asyncio.run(store.find_or_create_end_user("t1", "99999"))
+    for person, at in ((me, "2025-12-01T00:00:00"), (other, "2026-01-01T00:00:05")):
+        env.db.add("companion_messages", tenant_id="t1", companion_id=env.jothidar["id"], conversation_id="c0",
+                   end_user_id=person["id"], role="user", content="Sontha veedu eppo vaangalam", created_at=at)
+    env.state["replies"] = [VEEDU_AGAIN]
+    r = reply(env.jothidar["id"], "Velai kidaikuma?", reply_format=FMT)
+    assert r.chips == ["eppo vaangalam sontha veedu", "Love-a arranged-a?"]
+
+
+def test_a_failed_read_of_the_past_questions_costs_them_never_the_reply(env, monkeypatch):
+    async def broken(*a, **kw):
+        raise RuntimeError("db down")
+    monkeypatch.setattr(store, "asked_questions", broken)
+    env.state["replies"] = [VEEDU_AGAIN]
+    r = reply(env.jothidar["id"], "Velai kidaikuma?", reply_format=FMT)
+    assert r.status == "done" and r.chips == ["eppo vaangalam sontha veedu", "Love-a arranged-a?"]
+
+
+def test_without_a_reply_format_the_past_questions_are_not_read(env, monkeypatch):
+    async def never(*a, **kw):
+        raise AssertionError("read although no chips can show")
+    monkeypatch.setattr(store, "asked_questions", never)
+    env.state["replies"] = [VEEDU_AGAIN]
+    assert reply(env.jothidar["id"], "Velai kidaikuma?").chips is None
+
+
+def test_a_birth_detail_in_a_past_question_is_never_embedded(env, monkeypatch):
+    _this_week(monkeypatch)
+    me = asyncio.run(store.find_or_create_end_user("t1", "48213"))
+    env.db.add("companion_messages", tenant_id="t1", companion_id=env.jothidar["id"], conversation_id="c0",
+               end_user_id=me["id"], role="user", content="Born 12/03/1994 at 5:40 am, kalyanam eppo?",
+               created_at="2026-01-01T00:00:01")
+    from app.companion import memory_embed
+    embedded = []
+
+    async def embed(texts, kind, tenant_id, model=None, retries=True):
+        embedded.extend(texts)
+        return [[1.0] + [0.0] * 767 for _ in texts]
+    monkeypatch.setattr(memory_embed, "embed", embed)
+    env.state["replies"] = [VEEDU_AGAIN]
+    reply(env.jothidar["id"], "Velai kidaikuma?", reply_format=FMT)
+    assert any("kalyanam eppo" in t for t in embedded)            # the question itself is checked
+    assert not any("1994" in t or "5:40" in t for t in embedded)
+
+
+def test_a_chart_pasted_in_an_older_message_is_never_embedded(env, monkeypatch):
+    """Review, 28 Nov 2026: the past questions are joined into one line and cut, which hid a pasted chart
+    from hide_pasted_chart (it counts chart lines). They are cleaned whole now, before that."""
+    _this_week(monkeypatch)
+    me = asyncio.run(store.find_or_create_end_user("t1", "48213"))
+    chart = "Lagnam: Mesham\nRasi: Kanni\nNatchathiram: Hastham\nSun in Leo\nMoon in Kanni\nkalyanam eppo?"
+    env.db.add("companion_messages", tenant_id="t1", companion_id=env.jothidar["id"], conversation_id="c0",
+               end_user_id=me["id"], role="user", content=chart, created_at="2026-01-01T00:00:01")
+    from app.companion import memory_embed
+    embedded = []
+
+    async def embed(texts, kind, tenant_id, model=None, retries=True):
+        embedded.extend(texts)
+        return [[1.0] + [0.0] * 767 for _ in texts]
+    monkeypatch.setattr(memory_embed, "embed", embed)
+    env.state["replies"] = [VEEDU_AGAIN]
+    reply(env.jothidar["id"], "Velai kidaikuma?", reply_format=FMT)
+    assert embedded and not any("Mesham" in t or "Hastham" in t for t in embedded)
+
+
+def test_window_line_dropped_on_non_prediction_and_kept_on_when_question(env):
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["chart_guard"] = True
+    window = "சனி தசை - சனி புத்தி, டிசம்பர் 2029: வாய்ப்பு அதிகம்"
+    env.state["replies"] = [
+        f"[mood: calm] [used: none] [window: {window}]\nஉங்க குணம் அமைதியா இருக்கும்.",
+        f"[mood: calm] [used: none] உங்க ஜாதகத்துல 7ம் இடம் நல்லா இருக்கு.\n[window: {window}]",
+    ]
+    r_non_pred = reply(env.jothidar["id"], "என் குணம் எப்படி?")
+    assert "வாய்ப்பு அதிகம்" not in env.db.rows("companion_messages")[-1]["content"]
+    assert "வாய்ப்பு அதிகம்" not in r_non_pred.text
+
+    r_when = reply(env.jothidar["id"], "கல்யாணம் எப்போ?")
+    assert r_when.text.startswith(window)
+
+
+def test_handoff_saves_code_note(env):
+    import json
+    from tests.test_chart_check import CHART
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["chart_guard"] = True
+    wrong = "[mood: calm] [used: none] Guru is in your 7th house, so marriage comes soon."
+    env.state["replies"] = [wrong, wrong]
+    reply(env.jothidar["id"], "Kalyanam eppo?", app_data=json.dumps(CHART))
+    msgs = env.db.rows("companion_messages")
+    assert "code_note" not in msgs[-2]
+    assert msgs[-1]["code_note"] == "handoff line: the chart facts in the draft were wrong twice"
+
+
+def test_life_fact_saved_to_person(env, monkeypatch):
+    from app.companion.kb.rewrite import Rewrite
+
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["chart_guard"] = True
+    rw = Rewrite(
+        needs_docs=True,
+        english_query="When will I get married?",
+        tamil_query="எனக்கு கல்யாணம் எப்போ?",
+        topic_query="Marriage timing",
+        key_terms=["marriage"],
+        life_facts=[{"fact": "marital_status", "value": "unmarried", "quote": "Enaku marriage epo nadakum", "how": "assumed"}],
+    )
+
+    async def ready():
+        return rw
+
+    monkeypatch.setattr(engine, "_shared_rewrite", lambda *a, **k: asyncio.ensure_future(ready()))
+    saved = []
+    real_set = store.set_chat_facts
+
+    async def spy_set(tenant_id, end_user_id, facts):
+        saved.append((tenant_id, end_user_id, facts))
+        await real_set(tenant_id, end_user_id, facts)
+
+    monkeypatch.setattr(store, "set_chat_facts", spy_set)
+    env.state["replies"] = ["[mood: warm] [used: none] Paarkalaam."]
+    reply(env.jothidar["id"], "Enaku marriage epo nadakum")
+    assert len(saved) == 1
+    assert saved[0][2]["marital_status"]["value"] == "unmarried"
+    assert env.db.rows("companion_end_users")[0]["chat_facts"]["marital_status"]["quote"] == "Enaku marriage epo nadakum"
+
+
+def test_no_facts_without_chart_guard(env, monkeypatch):
+    from app.companion.kb.rewrite import Rewrite
+
+    rw = Rewrite(
+        needs_docs=True,
+        english_query="When will I get married?",
+        tamil_query="எனக்கு கல்யாணம் எப்போ?",
+        topic_query="Marriage timing",
+        key_terms=["marriage"],
+        life_facts=[{"fact": "marital_status", "value": "unmarried", "quote": "Enaku marriage epo nadakum", "how": "assumed"}],
+    )
+
+    async def ready():
+        return rw
+
+    monkeypatch.setattr(engine, "_shared_rewrite", lambda *a, **k: asyncio.ensure_future(ready()))
+    called = []
+
+    async def spy_set(*a, **kw):
+        called.append(a)
+
+    monkeypatch.setattr(store, "set_chat_facts", spy_set)
+    env.state["replies"] = ["[mood: warm] [used: none] Paarkalaam."]
+    reply(env.jothidar["id"], "Enaku marriage epo nadakum")
+    assert called == []
+
+
+def _mock_rewrite(monkeypatch, life_facts):
+    from app.companion.kb.rewrite import Rewrite
+
+    rw = Rewrite(
+        needs_docs=True,
+        english_query="q",
+        tamil_query="q",
+        topic_query="t",
+        key_terms=[],
+        life_facts=life_facts,
+    )
+
+    async def ready():
+        return rw
+
+    monkeypatch.setattr(engine, "_shared_rewrite", lambda *a, **k: asyncio.ensure_future(ready()))
+
+
+def test_conflict_drops_window_and_marks_asked(env, monkeypatch):
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["chart_guard"] = True
+    env.db.add(
+        "companion_end_users",
+        tenant_id="t1",
+        external_user_id="48213",
+        chat_facts={"marital_status": {"value": "unmarried", "quote": "Enaku marriage epo nadakum",
+                                       "at": "2026-12-03T10:00:00+00:00", "how": "assumed"}},
+    )
+    _mock_rewrite(monkeypatch, [
+        {"fact": "marital_status", "value": "married", "quote": "En husband work epdi irkum?", "how": "assumed"},
+    ])
+    env.state["replies"] = [
+        "[mood: calm] [used: none] [window: ராகு தசை - ராகு புத்தி, 2027: வாய்ப்பு அதிகம்]\n"
+        "முன்னாடி உங்க கல்யாணம் எப்போன்னு கேட்டீங்க, இப்போ கணவர் பத்தி கேக்குறீங்க. எது சரி?"
+    ]
+    r = reply(env.jothidar["id"], "En husband work epdi irkum?")
+    assert "வாய்ப்பு அதிகம்" not in r.text and "?" in r.text
+    facts = env.db.rows("companion_end_users")[0]["chat_facts"]
+    assert facts["open_conflict"]["asked"] is True
+
+
+def test_conflict_reply_without_question_gets_template(env, monkeypatch):
+    from app.companion import chat_facts
+
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["chart_guard"] = True
+    env.db.add(
+        "companion_end_users",
+        tenant_id="t1",
+        external_user_id="48213",
+        chat_facts={"marital_status": {"value": "unmarried", "quote": "Enaku marriage epo nadakum",
+                                       "at": "2026-12-03T10:00:00+00:00", "how": "assumed"}},
+    )
+    _mock_rewrite(monkeypatch, [
+        {"fact": "marital_status", "value": "married", "quote": "En husband work epdi irkum", "how": "assumed"},
+    ])
+    env.state["replies"] = ["[mood: calm] [used: none] நல்ல காலம் வரும்."]
+    r = reply(env.jothidar["id"], "En husband work epdi irkum")
+    expected = chat_facts.clarify_line("ta-en", "Enaku marriage epo nadakum", "En husband work epdi irkum")
+    assert r.text == expected
+    saved = env.db.rows("companion_messages")[-1]
+    assert saved["content"] == expected
+    assert saved["code_note"] == "clarify: the person's facts disagree; asked before predicting"
+
+
+def test_sensitive_second_marriage_no_model_call(env, monkeypatch):
+    from app.companion import chat_facts
+
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
+    comp["chart_guard"] = True
+    comp["language"] = "ta"
+    env.db.add(
+        "companion_end_users",
+        tenant_id="t1",
+        external_user_id="48213",
+        chat_facts={"marital_status": {"value": "married", "quote": "Marriage aagi 11 years aachu",
+                                       "at": "2026-12-03T10:00:00+00:00", "how": "stated"}},
+    )
+    _mock_rewrite(monkeypatch, [
+        {"fact": "earlier_marriage_ended", "value": "yes", "quote": "Second marriage epo nadakkum?", "how": "assumed"},
+    ])
+    r = reply(env.jothidar["id"], "Second marriage epo nadakkum?", reply_format=ReplyFormat())
+    assert env.state["llm"] == []
+    assert r.text == chat_facts.CARE_LINES["ta"]
+    assert r.tag == "ask_back"   # a care question, not a reading: not counted
+    saved = env.db.rows("companion_messages")[-1]
+    assert saved["content"] == chat_facts.CARE_LINES["ta"]
+    assert saved["code_note"] == "care: second marriage asked while married; no prediction"
+
+
+def test_resolution_withdraws_marriage_verdicts(env, monkeypatch):
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["chart_guard"] = True
+    env.db.add(
+        "companion_end_users",
+        tenant_id="t1",
+        external_user_id="48213",
+        chat_facts={
+            "marital_status": {"value": "unmarried", "quote": "Enaku marriage epo nadakum",
+                               "at": "2026-12-03T10:00:00+00:00", "how": "assumed"},
+            "open_conflict": {"fact": "marital_status", "old": "unmarried", "new": "married",
+                              "old_quote": "Enaku marriage epo nadakum",
+                              "new_quote": "En husband work epdi irkum",
+                              "at": "2026-12-03T10:05:00+00:00", "asked": True},
+        },
+    )
+    _mock_rewrite(monkeypatch, [
+        {"fact": "marital_status", "value": "married", "quote": "Marriage aagi 11 years aachu", "how": "stated"},
+    ])
+    calls = []
+
+    async def spy_withdraw(tenant_id, companion_id, end_user_id, topics):
+        calls.append(topics)
+        return 1
+
+    monkeypatch.setattr(store, "withdraw_verdicts", spy_withdraw)
+    env.state["replies"] = ["[mood: calm] [used: none] சரிங்க."]
+    reply(env.jothidar["id"], "Marriage aagi 11 years aachu")
+    assert calls == [["marriage"]]
+
+
+def test_married_marriage_when_has_no_window(env, monkeypatch):
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["chart_guard"] = True
+    env.db.add(
+        "companion_end_users",
+        tenant_id="t1",
+        external_user_id="48213",
+        chat_facts={"marital_status": {"value": "married", "quote": "Marriage aagi 11 years aachu",
+                                       "at": "2026-12-03T10:00:00+00:00", "how": "stated"}},
+    )
+    env.state["replies"] = [
+        "[mood: calm] [used: none] [window: ராகு தசை - ராகு புத்தி, 2027: வாய்ப்பு அதிகம்]\n"
+        "திருமண வாழ்க்கையில அமைதியா பேசுங்க."
+    ]
+    r = reply(env.jothidar["id"], "Kalyanam eppo?")
+    assert "வாய்ப்பு அதிகம்" not in r.text
+
+
+def test_porutham_without_partner_no_model_call(env):
+    from app.companion.packs import astrology
+
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
+    comp["chart_guard"] = True
+    comp["language"] = "ta"
+    r = reply(env.jothidar["id"], "en porutham eppadi?")   # no reply_format: no "[tag: ...]" in the text either
+    assert env.state["llm"] == []
+    assert r.text == astrology.NO_PARTNER_LINES["ta"]
+    saved = env.db.rows("companion_messages")[-1]
+    assert saved["content"] == astrology.NO_PARTNER_LINES["ta"]
+    assert saved["code_note"] == "porutham: no partner chart in APP DATA; no poruthams given"
+
+
+def test_porutham_without_partner_not_counted(env):
+    """It asks for the partner's chart and gives no reading, so the app must not count it as a question."""
+    from app.companion.packs import astrology
+
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
+    comp["chart_guard"] = True
+    comp["language"] = "ta"
+    r = reply(env.jothidar["id"], "en porutham eppadi?", reply_format=ReplyFormat())
+    assert r.bubbles == [astrology.NO_PARTNER_LINES["ta"]]
+    assert r.tag == "need_details"
+
+
+def test_porutham_word_in_other_sense_not_caught(env):
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["chart_guard"] = True
+    env.state["replies"] = ["[mood: warm] [used: none] ஆமாம், நல்ல நேரம்."]
+    r = reply(env.jothidar["id"], "இந்த நேரம் பொருத்தமான நேரமா?")
+    assert len(env.state["llm"]) == 1
+    assert r.text == "ஆமாம், நல்ல நேரம்.\n" + DEFAULT_REMEDY   # a real reading gets a remedy (7 Dec)
+
+
+def test_non_chart_guard_character_unchanged(env):
+    env.state["replies"] = ["[mood: warm] [used: none] Solren."]
+    r = reply(env.jothidar["id"], "en porutham eppadi?")
+    assert len(env.state["llm"]) == 1
+    assert r.text == "Solren."
+
+
+def test_knowledge_passes_skip_judge_only_when_both_flags_on(env, monkeypatch):
+    seen = []
+
+    async def spy_search(tenant_id, collection_id, message, history=None, *, companion_id=None,
+                         rewrite=None, full_main=False, skip_judge=False):
+        seen.append(skip_judge)
+        return KbResult(topic="t", passages=())
+
+    monkeypatch.setattr(engine.kb_search, "search", spy_search)
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
+    comp["topic_rules"] = False
+    comp["kb_judge_off"] = True
+    reply(env.jothidar["id"], "Velai eppo?")
+    comp["topic_rules"] = True
+    reply(env.jothidar["id"], "Velai eppo?")
+    assert seen == [False, True]
+
+
+# --- review fixes, 7 Dec 2026 ---------------------------------------------------------------------------------
+
+def _married_person(env):
+    env.db.add("companion_end_users", tenant_id="t1", external_user_id="48213",
+               chat_facts={"marital_status": {"value": "married", "quote": "Marriage aagi 11 years aachu",
+                                              "at": "2026-12-03T10:00:00+00:00", "how": "stated"}})
+
+
+def test_married_job_when_keeps_its_window(env):
+    """Only a marriage-only when question loses its window: "married 5 years, job eppo?" keeps the job window."""
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["chart_guard"] = True
+    _married_person(env)
+    env.state["replies"] = ["[mood: calm] [used: none] [window: ராகு தசை - ராகு புத்தி, 2027: வாய்ப்பு அதிகம்]\n"
+                            "வேலை மாற்றம் வரும்."]
+    r = reply(env.jothidar["id"], "Enaku kalyanam aagi 5 varusham, job maarum epo?")
+    assert "வாய்ப்பு அதிகம்" in r.text
+
+
+def test_distress_skips_the_care_shortcut(env, monkeypatch):
+    """A distress message always reaches the model and keeps 14416, even when it is also a second-marriage question."""
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
+    comp["chart_guard"] = True
+    comp["language"] = "ta"
+    _married_person(env)
+    _mock_rewrite(monkeypatch, [
+        {"fact": "earlier_marriage_ended", "value": "yes", "quote": "Second marriage pannanum", "how": "assumed"},
+    ])
+    env.state["replies"] = ["[mood: calm] [used: talk] நான் இங்கதான் இருக்கேன்."]
+    r = reply(env.jothidar["id"], "Second marriage pannanum, saaga poren")
+    assert len(env.state["llm"]) >= 1
+    assert "14416" in r.text
+
+
+def test_distress_skips_the_porutham_shortcut(env):
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
+    comp["chart_guard"] = True
+    env.state["replies"] = ["[mood: calm] [used: talk] I'm here with you."]
+    r = reply(env.jothidar["id"], "porutham illa, I want to die")
+    assert len(env.state["llm"]) >= 1 and "14416" in r.text
+
+
+def test_record_is_for_chart_guard_characters_only(env):
+    """Phase 2 leaves other characters unchanged: no CHAT RECORD above their message, even with a code note."""
+    person = env.db.add("companion_end_users", tenant_id="t1", external_user_id="48213")
+    env.db.add("companion_messages", tenant_id="t1", companion_id=env.jothidar["id"], end_user_id=person["id"],
+               conversation_id="c-old", role="assistant", content="Our team can help.", mood="calm",
+               code_note="handoff line: no book passage answered this and own reasoning is off",
+               created_at="2026-12-01T00:00:00+00:00")
+    env.state["replies"] = ["[mood: calm] [used: talk] Sure."]
+    reply(env.jothidar["id"], "what else?")
+    last_user = env.state["llm"][-1]["messages"][-1]["content"]
+    assert "[CHAT RECORD" not in last_user
+
+
+def test_porutham_suitable_job_not_caught():
+    from app.companion.packs import astrology
+    assert not astrology.is_porutham("இந்த வேலை எனக்கு பொருத்தமா?")
+    assert not astrology.is_porutham("இந்த வேலை பொருத்தம் இருக்கா")
+    assert astrology.is_porutham("ஜாதக பொருத்தம் பாருங்க")
+    assert astrology.is_porutham("கல்யாணத்துக்கு பொருத்தம் இருக்கா")
+
+
+def test_record_shows_for_chart_guard_character(env):
+    """The pair of the test above: the same history on a chart_guard character does carry the record."""
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["chart_guard"] = True
+    person = env.db.add("companion_end_users", tenant_id="t1", external_user_id="48213")
+    env.db.add("companion_messages", tenant_id="t1", companion_id=env.jothidar["id"], end_user_id=person["id"],
+               conversation_id="c-old", role="assistant", content="Our team can help.", mood="calm",
+               code_note="handoff line: no book passage answered this and own reasoning is off",
+               created_at="2026-12-01T00:00:00+00:00")
+    env.state["replies"] = ["[mood: calm] [used: talk] Sure."]
+    reply(env.jothidar["id"], "what else?")
+    assert "[CHAT RECORD" in env.state["llm"][-1]["messages"][-1]["content"]

@@ -61,14 +61,14 @@ const ROWS: { key: RowKey; label: string; hint?: string; badge: string; tone: st
 const MODES: { value: AssignMode; label: string; short: string; note: string }[] = [
   {
     value: "auto",
-    label: "Auto assign",
+    label: "Give leads to callers by themselves",
     short: "Auto",
     note: "Telecallers take turns, one after another (round robin).",
   },
   {
     value: "pull",
-    label: "Pull",
-    short: "Pull",
+    label: "Callers pick leads",
+    short: "Pick",
     note: "Leads wait in a shared list. Telecallers press “Call next”.",
   },
   {
@@ -168,9 +168,9 @@ export function TelecallingConfigPanel({ canManage = true }: { canManage?: boole
       id="telecalling-assignment"
       icon={Phone}
       accent="amber"
-      title="Telecalling Assignment"
+      title="Give leads to callers automatically"
       description="Decide how leads from each channel reach your telecallers."
-      status={loadState === "ready" ? { label: draft.enabled ? "Enabled" : "Disabled", tone: draft.enabled ? "on" : "off" } : undefined}
+      status={loadState === "ready" ? { label: draft.enabled ? "On" : "Off", tone: draft.enabled ? "on" : "off" } : undefined}
       dirty={isDirty}
       headerAction={
         loadState === "ready" ? (
@@ -224,7 +224,7 @@ export function TelecallingConfigPanel({ canManage = true }: { canManage?: boole
                 className="hidden sm:flex items-center gap-x-6 rounded-t-2xl bg-surface-subtle/60 px-5 py-2.5 font-label text-[11px] font-semibold uppercase tracking-wider text-ink-muted"
               >
                 <span className="shrink-0 sm:w-60">Channel</span>
-                <span className="sm:w-[320px] xl:w-[440px] shrink-0">Assign by</span>
+                <span className="sm:w-[320px] xl:w-[440px] shrink-0">Give by</span>
                 <span className="flex-1">Segments</span>
                 <span className="w-9 shrink-0 text-right">On</span>
               </li>
@@ -259,7 +259,7 @@ export function TelecallingConfigPanel({ canManage = true }: { canManage?: boole
                         {/* Assign by */}
                         <div
                           role="radiogroup"
-                          aria-label={`${row.label} assign by`}
+                          aria-label={`${row.label} give by`}
                           className="order-3 sm:order-2 flex flex-wrap items-center gap-x-5 gap-y-2 sm:w-[320px] xl:w-[440px] xl:flex-nowrap shrink-0"
                         >
                           {MODES.map((m) => {
@@ -410,10 +410,10 @@ export function TelecallingConfigPanel({ canManage = true }: { canManage?: boole
                     <span className="font-body text-xs text-ink-muted">Stop recycling after this many total attempts</span>
                   </div>
                   <div className="flex items-center gap-3">
-                    <label className="font-label text-xs font-semibold text-ink w-32">Calling hours</label>
+                    <label className="font-label text-xs font-semibold text-ink w-32">Re-try hours</label>
                     <Select
                       size="sm"
-                      aria-label="Calling hours start"
+                      aria-label="Re-try hours start"
                       value={String(draft.recycle_start_hour ?? 9)}
                       onChange={(v) => setDraft({ ...draft, recycle_start_hour: Number(v) })}
                       className="w-auto min-w-[100px]"
@@ -422,13 +422,13 @@ export function TelecallingConfigPanel({ canManage = true }: { canManage?: boole
                     <span className="font-body text-xs text-ink-muted">to</span>
                     <Select
                       size="sm"
-                      aria-label="Calling hours end"
+                      aria-label="Re-try hours end"
                       value={String(draft.recycle_end_hour ?? 18)}
                       onChange={(v) => setDraft({ ...draft, recycle_end_hour: Number(v) })}
                       className="w-auto min-w-[100px]"
                       options={Array.from({ length: 24 }, (_, i) => ({ value: String(i), label: `${i.toString().padStart(2, "0")}:00` }))}
                     />
-                    <span className="font-body text-xs text-ink-muted">IST</span>
+                    <span className="font-body text-xs text-ink-muted">IST. No-answer leads go back in the queue only inside these hours.</span>
                   </div>
                 </div>
               )}

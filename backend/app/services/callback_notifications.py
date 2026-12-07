@@ -78,7 +78,7 @@ def _reminder_pass(db, tid: str, now: datetime, now_iso: str) -> int:
     upper_iso = (now + timedelta(minutes=REMINDER_LEAD_MINUTES)).isoformat()
     jobs = (
         db.table("follow_up_jobs").select("id,lead_id,scheduled_for")
-        .eq("tenant_id", tid).eq("cadence", "callback").eq("status", "pending")
+        .eq("tenant_id", tid).eq("cadence", "callback").eq("status", "pending").is_("voice_campaign_id", "null")
         .gt("scheduled_for", now_iso).lte("scheduled_for", upper_iso)
         .is_("reminder_notified_at", "null").limit(100).execute()
     )
@@ -109,7 +109,7 @@ def _late_alert_pass(db, tid: str, now: datetime, now_iso: str) -> int:
     floor_iso = (now - timedelta(minutes=LATE_ALERT_WINDOW_MINUTES)).isoformat()
     jobs = (
         db.table("follow_up_jobs").select("id,lead_id,scheduled_for")
-        .eq("tenant_id", tid).eq("cadence", "callback").eq("status", "pending")
+        .eq("tenant_id", tid).eq("cadence", "callback").eq("status", "pending").is_("voice_campaign_id", "null")
         .lte("scheduled_for", late_iso).gte("scheduled_for", floor_iso)
         .is_("late_alerted_at", "null").limit(100).execute()
     )
@@ -214,7 +214,7 @@ def process_callback_notifications() -> dict:
             due_jobs = (
                 db.table("follow_up_jobs")
                 .select("id,lead_id")
-                .eq("tenant_id", tid).eq("cadence", "callback").eq("status", "pending")
+                .eq("tenant_id", tid).eq("cadence", "callback").eq("status", "pending").is_("voice_campaign_id", "null")
                 .lte("scheduled_for", now_iso).is_("due_notified_at", "null")
                 .limit(100).execute()
             )
@@ -226,13 +226,28 @@ def process_callback_notifications() -> dict:
                     )
                     ld = (lead.data or {}) if lead else {}
                     uid = _resolve_user_id(db, ld.get("assigned_to"), tid) if ld.get("assigned_to") else None
+                    guards = {"due_notified_at": now_iso}
                     if uid:
                         notify_user(
                             tid, uid, "callback_due", "Callback due now",
                             f"Your scheduled callback with '{ld.get('name') or 'your lead'}' is due now.",
                             db=db, push_url="/dashboard/telecalling/scheduled",
                         )
-                    db.table("follow_up_jobs").update({"due_notified_at": now_iso}) \
+                    elif ld and not ld.get("assigned_to"):
+                        # No owner (e.g. a Bulk Calls press of 1 nobody was given): nobody to wait 15 minutes
+                        # for, and the board lets anyone claim it now, so the team hears now. Once only.
+                        notify_callback_claimable(
+                            tid,
+                            title="Callback open to claim",
+                            message=f"A callback with '{ld.get('name') or 'a lead'}' is open to claim.",
+                            lead_id=job["lead_id"],
+                            audience=audience,
+                            caller_ids=audience_caller_ids,
+                            exclude_user_ids=[],
+                            db=db,
+                        )
+                        guards["claimable_notified_at"] = now_iso
+                    db.table("follow_up_jobs").update(guards) \
                         .eq("id", job["id"]).eq("tenant_id", tid).execute()
                     due_count += 1
                 except Exception as e:
@@ -242,7 +257,7 @@ def process_callback_notifications() -> dict:
             claimable_jobs = (
                 db.table("follow_up_jobs")
                 .select("id,lead_id")
-                .eq("tenant_id", tid).eq("cadence", "callback").eq("status", "pending")
+                .eq("tenant_id", tid).eq("cadence", "callback").eq("status", "pending").is_("voice_campaign_id", "null")
                 .lte("scheduled_for", claimable_cutoff_iso).is_("claimable_notified_at", "null")
                 .limit(100).execute()
             )

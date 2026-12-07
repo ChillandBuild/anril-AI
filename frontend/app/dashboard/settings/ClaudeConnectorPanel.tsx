@@ -1,4 +1,5 @@
 "use client";
+import { formatDate } from "@/lib/utils";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Check, Copy, Gauge, History, Plug, PlugZap, Sparkles } from "lucide-react";
@@ -66,7 +67,7 @@ function when(iso: string | null): string {
   const date = new Date(iso);
   const time = date.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
   if (date.toDateString() === new Date().toDateString()) return time;
-  return `${date.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}, ${time}`;
+  return `${formatDate(date, { short: true })}, ${time}`;
 }
 
 function CopyField({ value, label }: { value: string; label: string }) {

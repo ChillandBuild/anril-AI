@@ -7,11 +7,11 @@ import { api, type Lead, type SaidStopList, type SaidStopPerson } from "@/lib/ap
 import { useAuthRole } from "../contexts/AuthRoleContext";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { MobileRecordCard, MobileRecordHeader, MobileRecordGrid } from "@/components/MobileRecord";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { FilterMenu, type FilterMenuOption } from "./FilterMenu";
-import { DONT_CALL_LABEL, isDontCallRow } from "@/lib/customersApi";
+import { DONT_CALL_LABEL, isDontCallRow, looksLikePhone, saidStopApi } from "@/lib/customersApi";
+import { Pagination, usePagedList } from "@/components/ui/Pagination";
 
-const TZ = "Asia/Kolkata";
 
 const HOW_OPTIONS: FilterMenuOption[] = [
   { value: "all", label: "All" },
@@ -20,6 +20,7 @@ const HOW_OPTIONS: FilterMenuOption[] = [
   { value: "call", label: "Asked on a call" },
   { value: "staff", label: "Added by staff" },
   { value: "dont_call", label: DONT_CALL_LABEL },
+  { value: "blocked", label: "Blocked by you" },
   { value: "unknown", label: "Before we tracked how" },
 ];
 
@@ -28,10 +29,11 @@ const SOURCE_WORDS: Record<string, string> = {
   chat_ai: "said no in chat",
   call: "on a call",
   staff: "added by staff",
+  blocked: "blocked",
   unknown: "other",
 };
 
-const SOURCE_ORDER = ["stop_reply", "chat_ai", "call", "staff", "unknown"];
+const SOURCE_ORDER = ["stop_reply", "chat_ai", "call", "staff", "blocked", "unknown"];
 
 const STOPS_FOR = [
   "Broadcasts and SMS campaigns",
@@ -42,7 +44,7 @@ const STOPS_FOR = [
 ];
 
 const STILL_GOES = [
-  "The AI agent's reply when they message you first",
+  "Anril AI's reply when they message you first",
   "Payment links and payment messages",
   "A message a team member types in their chat",
 ];
@@ -64,15 +66,7 @@ function labelFor(name: string | null, phone: string | null, fallback: string): 
 
 function formatWhen(iso: string | null): string {
   if (!iso) return "—";
-  const date = new Date(iso);
-  const yearOf = (d: Date) => new Intl.DateTimeFormat("en-IN", { year: "numeric", timeZone: TZ }).format(d);
-  const sameYear = yearOf(date) === yearOf(new Date());
-  return date.toLocaleDateString("en-IN", {
-    day: "numeric",
-    month: "short",
-    ...(sameYear ? {} : { year: "numeric" }),
-    timeZone: TZ,
-  });
+  return formatDate(iso, { short: true });
 }
 
 function truncate(text: string, max = 60): string {
@@ -112,6 +106,13 @@ function howContent(p: SaidStopPerson): ReactNode {
       return <>Asked on a call</>;
     case "staff":
       return <>Asked a team member</>;
+    case "blocked":
+      return (
+        <>
+          Blocked by you
+          <span className="mt-1 block text-xs text-[#64748b]">Nothing is sent to them on any channel.</span>
+        </>
+      );
     default:
       return <span className="text-[#64748b]">Before we tracked how</span>;
   }
@@ -125,11 +126,13 @@ function wherePill(p: SaidStopPerson): Pill | null {
     case "stop_reply":
       return { label: p.detail ? `Broadcast · ${p.detail}` : "WhatsApp", className: "bg-slate-100 text-slate-700" };
     case "chat_ai":
-      return { label: "Chat · AI agent noticed", className: "bg-[#eef4ff] text-[#3538cd]" };
+      return { label: "Chat · Anril AI noticed", className: "bg-[#eef4ff] text-[#3538cd]" };
     case "call":
       return { label: p.detail ? `Call IQ · ${p.detail}` : "Call IQ", className: "bg-[#fef6ee] text-[#b93815]" };
     case "staff":
       return { label: p.detail ? `Added by ${p.detail}` : "Added by staff", className: "bg-slate-100 text-slate-700" };
+    case "blocked":
+      return { label: "Blocked", className: "bg-[#fef3f2] text-[#b42318]" };
     default:
       return null;
   }
@@ -159,10 +162,10 @@ function StatCard({
   hint: string;
 }) {
   return (
-    <div className="rounded-2xl border border-[#e2e8f0] bg-white p-4 shadow-sm">
-      <div className="text-sm font-semibold text-[#64748b]">{label}</div>
-      <div className={cn("mt-1 text-[28px] font-bold leading-none text-[#0A1528]", valueClass)}>{value}</div>
-      <div className="mt-2 text-xs text-[#64748b]">{hint}</div>
+    <div className="min-w-0 rounded-2xl border border-[#e2e8f0] bg-white p-4 shadow-sm max-sm:p-2.5">
+      <div className="text-sm font-semibold text-[#64748b] max-sm:text-[11px] max-sm:leading-tight">{label}</div>
+      <div className={cn("mt-1 text-[28px] font-bold leading-none text-[#0A1528] max-sm:text-xl", valueClass)}>{value}</div>
+      <div className="mt-2 text-xs text-[#64748b] max-sm:hidden">{hint}</div>
     </div>
   );
 }
@@ -192,6 +195,8 @@ export function SaidStopPanel() {
   const [addTerm, setAddTerm] = useState("");
   const [addResults, setAddResults] = useState<{ term: string; leads: Lead[] } | null>(null);
   const [addBusyId, setAddBusyId] = useState<string | null>(null);
+  const [numberName, setNumberName] = useState("");
+  const [numberBusy, setNumberBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -241,6 +246,7 @@ export function SaidStopPanel() {
   function openAdd() {
     setAddTerm("");
     setAddResults(null);
+    setNumberName("");
     setAddOpen(true);
   }
 
@@ -275,6 +281,21 @@ export function SaidStopPanel() {
     }
   }
 
+  /** A number nobody has messaged from yet: added by number, no customer record to message. */
+  async function addNumber() {
+    setNumberBusy(true);
+    try {
+      const res = await saidStopApi.addNumber(addTerm, numberName);
+      toast.success(res.already_on_list ? "That number is already on Said stop" : "Added the number to Said stop");
+      setAddOpen(false);
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not add the number");
+    } finally {
+      setNumberBusy(false);
+    }
+  }
+
   const term = search.trim().toLowerCase();
   const people = data?.people ?? [];
   const summary = data?.summary;
@@ -284,6 +305,7 @@ export function SaidStopPanel() {
       (term === "" || (p.name ?? "").toLowerCase().includes(term) || (p.phone ?? "").includes(term))
   );
   const filtering = term !== "" || (how !== undefined && how !== "all");
+  const personPages = usePagedList(visible, `${term}|${how ?? ""}`);
 
   const weekParts = summary
     ? SOURCE_ORDER.filter((k) => (summary.this_week_by_source[k] ?? 0) > 0).map(
@@ -293,6 +315,7 @@ export function SaidStopPanel() {
 
   const addQuery = addTerm.trim();
   const addReady = addResults !== null && addResults.term === addQuery;
+  const addIsNumber = looksLikePhone(addQuery);
 
   return (
     <div className="flex flex-col gap-5 xl:flex-row xl:items-start">
@@ -314,7 +337,7 @@ export function SaidStopPanel() {
 
         {summary && (
           <>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-3 gap-2 sm:gap-3">
               <StatCard
                 label="On the list"
                 value={String(summary.on_list)}
@@ -356,7 +379,7 @@ export function SaidStopPanel() {
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Search name or number"
-                    className="h-9 w-full rounded-xl border border-[#e2e8f0] bg-white pl-9 pr-3 text-sm text-[#0A1528] placeholder:text-[#94a3b8] focus:outline-none focus:ring-2 focus:ring-primary/20"
+                    className="h-10 w-full md:h-9 rounded-xl border border-[#e2e8f0] bg-white pl-9 pr-3 text-base md:text-sm text-[#0A1528] placeholder:text-[#94a3b8] focus:outline-none focus:ring-2 focus:ring-primary/20"
                   />
                 </div>
                 <FilterMenu label="How" options={HOW_OPTIONS} value={how} onChange={setHow} showValue />
@@ -420,7 +443,7 @@ export function SaidStopPanel() {
                         </tr>
                       </thead>
                       <tbody>
-                        {visible.map((p) => {
+                        {personPages.pageItems.map((p) => {
                           const hasName = Boolean(p.name?.trim());
                           return (
                             <tr key={p.id} className="border-t border-[#f1f5f9] transition-colors hover:bg-[#f8fafc]">
@@ -439,7 +462,7 @@ export function SaidStopPanel() {
                               </td>
                               <td className="px-4 py-3 text-xs text-[#64748b]">{formatWhen(p.opted_out_at)}</td>
                               <td className="px-4 py-3">
-                                {canManage && (
+                                {canManage && p.source !== "blocked" && (
                                   <div className="flex justify-end">
                                     <button
                                       type="button"
@@ -449,6 +472,9 @@ export function SaidStopPanel() {
                                       Remove
                                     </button>
                                   </div>
+                                )}
+                                {p.source === "blocked" && (
+                                  <p className="text-right text-xs text-[#64748b]">Unblock them from their chat</p>
                                 )}
                               </td>
                             </tr>
@@ -460,7 +486,7 @@ export function SaidStopPanel() {
 
                   {/* Phone cards */}
                   <div className="block space-y-3 p-3 md:hidden">
-                    {visible.map((p) => {
+                    {personPages.pageItems.map((p) => {
                       const hasName = Boolean(p.name?.trim());
                       return (
                         <MobileRecordCard key={p.id}>
@@ -481,21 +507,25 @@ export function SaidStopPanel() {
                             </RecordField>
                             <RecordField label="When">{formatWhen(p.opted_out_at)}</RecordField>
                           </MobileRecordGrid>
-                          {canManage && (
+                          {canManage && p.source !== "blocked" && (
                             <div className="mt-4 flex justify-end">
                               <button
                                 type="button"
                                 onClick={() => setRemoving(p)}
-                                className="rounded-lg border border-[#e2e8f0] bg-white px-3 py-1.5 text-xs font-bold text-[#0A1528] hover:bg-slate-50"
+                                className="min-h-9 rounded-lg border border-[#e2e8f0] bg-white px-3 py-1.5 text-xs font-bold text-[#0A1528] hover:bg-slate-50"
                               >
                                 Remove
                               </button>
                             </div>
                           )}
+                          {p.source === "blocked" && (
+                            <p className="mt-4 text-right text-xs text-[#64748b]">Unblock them from their chat</p>
+                          )}
                         </MobileRecordCard>
                       );
                     })}
                   </div>
+                  <Pagination page={personPages.page} total={personPages.total} onPageChange={personPages.setPage} noun="people" />
                 </>
               )}
             </div>
@@ -512,6 +542,7 @@ export function SaidStopPanel() {
                 <X size={14} className="mt-0.5 shrink-0 text-[#b42318]" aria-hidden="true" />
                 <span>
                   {item}
+                  {item === "Telecaller calls" && " "}
                   {item === "Telecaller calls" && (
                     <span className="ml-2 inline-block rounded-full bg-[#ecfdf3] px-2 py-0.5 align-middle text-xs font-semibold text-[#067647]">
                       new
@@ -537,15 +568,15 @@ export function SaidStopPanel() {
 
         <div className="rounded-2xl border border-[#c5ebe5] bg-[#effaf8] p-4 text-xs leading-relaxed text-[#0f3f3a]">
           How people get here: replying <strong>STOP</strong>, <strong>unsubscribe</strong> or{" "}
-          <strong lang="ta">ஆர்வம் இல்லை</strong>, a clear no in chat (the AI agent notices), &quot;stop messages&quot; on a
+          <strong lang="ta">ஆர்வம் இல்லை</strong>, a clear no in chat (Anril AI notices), &quot;stop messages&quot; on a
           call, or a team member adding them. Only a team member can <strong>Remove</strong>, and only when the customer
-          asks. The AI agent never removes anyone.
+          asks. Anril AI never removes anyone.
         </div>
       </aside>
 
       {addOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4"
+          className="fixed inset-0 z-dialog flex items-center justify-center bg-black/30 p-4"
           onClick={(e) => {
             if (e.target === e.currentTarget) setAddOpen(false);
           }}
@@ -625,6 +656,34 @@ export function SaidStopPanel() {
                 </ul>
               )}
             </div>
+
+            {addIsNumber && (
+              <div className="mt-3 rounded-xl border border-[#e2e8f0] bg-[#f8fafc] p-3">
+                <p className="text-xs font-semibold text-[#0A1528]">Not one of your customers yet?</p>
+                <p className="mt-0.5 text-xs text-[#64748b]">
+                  Add {addQuery} by number. They stay on Said stop, nobody can message them, and they do not become a lead.
+                </p>
+                <label htmlFor="said-stop-add-name" className="sr-only">
+                  Name (optional)
+                </label>
+                <input
+                  id="said-stop-add-name"
+                  value={numberName}
+                  onChange={(e) => setNumberName(e.target.value)}
+                  maxLength={80}
+                  placeholder="Name (optional)"
+                  className="mt-2 h-9 w-full rounded-xl border border-[#e2e8f0] bg-white px-3 text-sm text-[#0A1528] placeholder:text-[#94a3b8] focus:outline-none focus:ring-2 focus:ring-primary/20"
+                />
+                <button
+                  type="button"
+                  onClick={addNumber}
+                  disabled={numberBusy || addBusyId !== null}
+                  className="mt-2 w-full rounded-xl bg-primary px-3 py-2 text-xs font-bold text-white hover:bg-primary-dark disabled:opacity-40"
+                >
+                  {numberBusy ? "Adding…" : "Add this number"}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

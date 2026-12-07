@@ -3,10 +3,12 @@ import { useCallback, useEffect, useState } from "react";
 import { Archive, Ban, Download, Info, Loader2, Search, Undo2, X } from "lucide-react";
 import { toast } from "sonner";
 import { API_URL, getAuthHeaders, Lead, api } from "@/lib/api";
-import { cn, formatConvoTime, formatPhone } from "@/lib/utils";
+import { cn, formatConvoTime, formatPhone, stripMarkdown, formatDate } from "@/lib/utils";
+import { phoneCell } from "@/lib/csvPhone";
 import { CheckTick } from "@/components/ui/controls";
 import { Select } from "@/components/ui/Select";
 import { ChannelAvatar } from "@/components/channel-avatar";
+import { MobileRecordCard, MobileRecordHeader } from "@/components/MobileRecord";
 import { channelLabel, downloadCsv, istDateTime, segmentLabel, today, type CsvColumn } from "./exportCsv";
 
 const PAGE = 50;
@@ -34,7 +36,14 @@ async function fetchView(
 }
 
 function shortDate(iso: string | null | undefined): string {
-  return iso ? new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" }) : "";
+  return iso ? formatDate(new Date(iso), { short: true }) : "";
+}
+
+/** The Why chip: the automatic codes in words, else what the teammate typed. */
+export function archiveWhy(l: Lead): string {
+  if (l.archived_reason === "idle_30d") return "No reply 30 days";
+  if (l.archived_reason === "order_delivered") return "Order delivered";
+  return l.archived_reason || "";
 }
 
 const displayName = (l: Lead) => l.name || formatPhone(l.phone) || (l.tg_username ? `@${l.tg_username}` : "Unknown");
@@ -62,10 +71,11 @@ const WITHIN_OPTIONS = [
 
 const BLOCKED_COLUMNS: CsvColumn<Lead>[] = [
   { header: "Name", value: (l) => l.name },
-  { header: "Phone", value: (l) => l.phone },
+  { header: "Phone", value: (l) => phoneCell(l.phone) },
   { header: "Channel", value: (l) => channelLabel(l.source) },
   { header: "Blocked at", value: (l) => istDateTime(l.blocked_at) },
   { header: "Blocked by", value: (l) => l.blocked_by_name },
+  { header: "Why", value: (l) => l.blocked_reason },
 ];
 
 /** Every row of a view, page by page (Export takes all matches, not just the loaded page). */
@@ -81,70 +91,38 @@ async function fetchAll(view: FolderView, f: ArchivedFilters): Promise<Lead[]> {
 
 const COLUMNS: CsvColumn<Lead>[] = [
   { header: "Name", value: (l) => l.name },
-  { header: "Phone", value: (l) => l.phone },
+  { header: "Phone", value: (l) => phoneCell(l.phone) },
   { header: "Channel", value: (l) => channelLabel(l.source) },
   { header: "Interest", value: (l) => segmentLabel(l.segment) },
   { header: "Last message", value: (l) => l.last_message_content },
   { header: "Last message at", value: (l) => istDateTime((l as Lead & { last_reply_at?: string }).last_reply_at) },
   { header: "Archived at", value: (l) => istDateTime(l.archived_at) },
-  { header: "Archived by", value: (l) => (l.archived_reason === "idle_30d" ? "Automatically: no messages for 30 days" : l.archived_by_name) },
+  {
+    header: "Archived by",
+    value: (l) =>
+      l.archived_reason === "idle_30d" ? "Automatically: no messages for 30 days"
+      : l.archived_reason === "order_delivered" ? "Automatically: order delivered"
+      : l.archived_by_name,
+  },
+  { header: "Why", value: (l) => archiveWhy(l) },
 ];
 
-const FOLDER: Record<FolderView, {
-  title: string;
-  icon: typeof Archive;
-  noun: string;
-  columns: CsvColumn<Lead>[];
-  file: string;
-  emptyTitle: string;
-  emptyText: string;
-  actionLabel: string;
-  actionTitle: string;
-  dateHeader: string;
-}> = {
-  archived: {
-    title: "Archived",
-    icon: Archive,
-    noun: "archived",
-    columns: COLUMNS,
-    file: "archived-chats",
-    emptyTitle: "Nothing archived",
-    emptyText: "Archive a chat from its ⋯ menu in the Inbox to tidy it away.",
-    actionLabel: "Move back",
-    actionTitle: "Put this chat back in the Inbox",
-    dateHeader: "Archived",
-  },
-  blocked: {
-    title: "Blocked",
-    icon: Ban,
-    noun: "blocked",
-    columns: BLOCKED_COLUMNS,
-    file: "blocked-contacts",
-    emptyTitle: "No one is blocked",
-    emptyText: "Block anyone from the ⋯ menu on their chat.",
-    actionLabel: "Unblock",
-    actionTitle: "Unblock this person",
-    dateHeader: "Blocked",
-  },
-};
+const EMPTY_TITLE = "Nothing archived";
+const EMPTY_TEXT = "Archive a chat from its ⋯ menu in Chats to tidy it away.";
 
 /**
- * Chats > Archived and Chats > Blocked: one chat table per tab, with search and filters, ticks and
- * Export. Archived chats come back with Move back, blocked people with Unblock.
+ * Chats > Archived & blocked: the archived chat table (search, filters, ticks, Export, Move back)
+ * with the Blocked list and the Blocked-vs-Said-stop note beside it.
  */
 export function ChatsFolderPanel({
-  mode,
   onOpenChat,
   canReply,
   canExport,
 }: {
-  mode: FolderView;
   onOpenChat: (leadId: string) => void;
   canReply: boolean;
   canExport: boolean;
 }) {
-  const cfg = FOLDER[mode];
-  const Icon = cfg.icon;
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
   const [channel, setChannel] = useState("");
@@ -169,15 +147,15 @@ export function ChatsFolderPanel({
   const load = useCallback(async () => {
     const f: ArchivedFilters = { q: debounced, channel, segment, within };
     try {
-      const page = await fetchView(mode, f, PAGE, 0);
+      const page = await fetchView("archived", f, PAGE, 0);
       setRows(page.leads);
       setTotal(page.total);
     } catch {
-      toast.error(`Couldn't load ${cfg.noun} chats`);
+      toast.error("Couldn't load archived chats");
     } finally {
       setLoading(false);
     }
-  }, [mode, cfg.noun, debounced, channel, segment, within]);
+  }, [debounced, channel, segment, within]);
 
   useEffect(() => {
     setPicked(new Set());
@@ -188,7 +166,7 @@ export function ChatsFolderPanel({
     if (loadingMore || rows.length >= total) return;
     setLoadingMore(true);
     try {
-      const page = await fetchView(mode, filters, PAGE, rows.length);
+      const page = await fetchView("archived", filters, PAGE, rows.length);
       setRows((prev) => {
         const seen = new Set(prev.map((l) => l.id));
         return [...prev, ...page.leads.filter((l) => !seen.has(l.id))];
@@ -201,18 +179,17 @@ export function ChatsFolderPanel({
     }
   }
 
-  // Both buttons are toggles on the same lead: archived -> back in the Inbox, blocked -> unblocked.
+  // Archive is a toggle on the lead, so calling it again puts the chat back in Chats.
   async function putBack(lead: Lead) {
     setBusyId(lead.id);
     try {
-      if (mode === "archived") await api.leads.archive(lead.id);
-      else await api.leads.block(lead.id);
+      await api.leads.archive(lead.id);
       setRows((prev) => prev.filter((l) => l.id !== lead.id));
       setTotal((t) => Math.max(0, t - 1));
       setPicked((prev) => { const next = new Set(prev); next.delete(lead.id); return next; });
-      toast.success(mode === "archived" ? `${displayName(lead)} is back in the Inbox` : `${displayName(lead)} is unblocked`);
+      toast.success(`${displayName(lead)} is back in Chats`);
     } catch {
-      toast.error(mode === "archived" ? "Couldn't move it back" : "Couldn't unblock");
+      toast.error("Couldn't move it back");
     } finally {
       setBusyId(null);
     }
@@ -222,8 +199,8 @@ export function ChatsFolderPanel({
     if (exporting) return;
     setExporting(true);
     try {
-      const out = picked.size ? rows.filter((l) => picked.has(l.id)) : await fetchAll(mode, filters); // everything the filters match
-      downloadCsv(`${cfg.file}-${today()}.csv`, out, cfg.columns);
+      const out = picked.size ? rows.filter((l) => picked.has(l.id)) : await fetchAll("archived", filters); // everything the filters match
+      downloadCsv(`archived-chats-${today()}.csv`, out, COLUMNS);
       toast.success("Export downloaded");
     } catch {
       toast.error("Couldn't export. Try again.");
@@ -245,22 +222,23 @@ export function ChatsFolderPanel({
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden bg-background">
-      <div className="flex-1 overflow-y-auto px-6 py-5">
-        <div className="mx-auto flex min-w-0 max-w-[1100px] flex-col gap-3">
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-5 md:px-6">
+        <div className="mx-auto grid min-w-0 max-w-[1440px] items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="flex min-w-0 flex-col gap-3">
           <div className="overflow-hidden rounded-2xl border border-border/80 bg-surface shadow-card">
-            <div className="flex flex-col gap-3 border-b border-border/70 px-5 py-3">
+            <div className="flex flex-col gap-3 border-b border-border/70 px-3 py-3 md:px-5">
               <h3 className="flex items-center gap-2 font-display text-[15px] font-bold text-ink">
-                <Icon size={15} className={mode === "blocked" ? "text-red-500" : "text-ink-muted"} /> {cfg.title}
+                <Archive size={15} className="text-ink-muted" /> Archived
                 <span className="font-body text-[13px] font-semibold text-ink-muted">{total.toLocaleString("en-IN")}</span>
               </h3>
               <div className="flex flex-wrap items-center gap-2">
-                <div className="relative h-8 w-[220px]">
+                <div className="relative h-8 w-full md:w-[220px]">
                   <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
                   <input
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     placeholder="Search name or phone…"
-                    aria-label={`Search ${cfg.noun} chats`}
+                    aria-label="Search archived chats"
                     className="h-8 w-full rounded-xl border border-primary-100/80 bg-white pl-8 pr-7 font-body text-xs text-gray-800 outline-none placeholder:text-gray-400 focus:border-[var(--primary-600)] focus:ring-2 focus:ring-[var(--primary-600)]/20"
                   />
                   {query && (
@@ -269,9 +247,9 @@ export function ChatsFolderPanel({
                     </button>
                   )}
                 </div>
-                <Select size="sm" className="w-[132px] rounded-xl" aria-label="Channel" value={channel} onChange={setChannel} options={CHANNEL_OPTIONS} />
-                <Select size="sm" className="w-[128px] rounded-xl" aria-label="Interest" value={segment} onChange={setSegment} options={INTEREST_OPTIONS} />
-                <Select size="sm" className="w-[176px] rounded-xl" aria-label="Last message" value={within} onChange={setWithin} options={WITHIN_OPTIONS} />
+                <Select size="sm" className="w-full rounded-xl md:w-[132px]" aria-label="Channel" value={channel} onChange={setChannel} options={CHANNEL_OPTIONS} />
+                <Select size="sm" className="w-full rounded-xl md:w-[128px]" aria-label="Interest" value={segment} onChange={setSegment} options={INTEREST_OPTIONS} />
+                <Select size="sm" className="w-full rounded-xl md:w-[176px]" aria-label="Last message" value={within} onChange={setWithin} options={WITHIN_OPTIONS} />
                 {anyFilter && (
                   <button type="button" onClick={clearFilters} className="h-8 rounded-xl px-2.5 text-xs font-semibold text-primary hover:bg-primary-light">
                     Clear
@@ -283,7 +261,7 @@ export function ChatsFolderPanel({
                     type="button"
                     onClick={() => void exportRows()}
                     disabled={exporting || exportCount === 0}
-                    title={picked.size ? "Download the ticked chats as a spreadsheet" : `Download every ${cfg.noun} chat these filters show`}
+                    title={picked.size ? "Download the ticked chats as a spreadsheet" : "Download every archived chat these filters show"}
                     className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-primary-100/80 bg-white px-3 font-label text-xs font-semibold text-gray-700 shadow-xs hover:border-primary-200 hover:bg-primary-50/50 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     {exporting ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
@@ -293,8 +271,8 @@ export function ChatsFolderPanel({
               </div>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[720px] border-collapse">
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[820px] border-collapse">
                 <thead>
                   <tr className="border-b border-border/70 bg-slate-50/70 text-left font-heading text-[12px] font-bold uppercase tracking-[0.06em] text-slate-500">
                     {canExport && (
@@ -310,19 +288,20 @@ export function ChatsFolderPanel({
                     )}
                     <th className={cn("py-3 pr-4", canExport ? "pl-2" : "pl-5")}>Customer</th>
                     <th className="px-4 py-3">Last message</th>
-                    <th className="px-4 py-3">{cfg.dateHeader}</th>
+                    <th className="px-4 py-3">Archived</th>
+                    <th className="px-4 py-3">Why</th>
                     <th className="px-4 py-3 pr-5 text-right"><span className="sr-only">Actions</span></th>
                   </tr>
                 </thead>
                 <tbody>
                   {loading ? (
-                    <tr><td colSpan={5} className="px-5 py-10 text-center text-sm text-ink-muted">Loading…</td></tr>
+                    <tr><td colSpan={6} className="px-5 py-10 text-center text-sm text-ink-muted">Loading…</td></tr>
                   ) : rows.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="px-5 py-12 text-center">
-                        <p className="font-display text-[15px] font-semibold text-slate-700">{anyFilter ? "No matches" : cfg.emptyTitle}</p>
+                      <td colSpan={6} className="px-5 py-12 text-center">
+                        <p className="font-display text-[15px] font-semibold text-slate-700">{anyFilter ? "No matches" : EMPTY_TITLE}</p>
                         <p className="mt-1 text-[13px] text-ink-muted">
-                          {anyFilter ? `No ${cfg.noun} chat matches these filters.` : cfg.emptyText}
+                          {anyFilter ? "No archived chat matches these filters." : EMPTY_TEXT}
                         </p>
                       </td>
                     </tr>
@@ -351,24 +330,24 @@ export function ChatsFolderPanel({
                             </button>
                           </td>
                           <td className="max-w-[280px] px-4 py-3 align-middle">
-                            <p className="truncate text-[13px] text-ink-secondary">{l.last_message_content || "No messages"}</p>
+                            <p className="truncate text-[13px] text-ink-secondary">{stripMarkdown(l.last_message_content) || "No messages"}</p>
                             {lastAt && <p className="text-[12px] text-ink-muted">{formatConvoTime(lastAt)}</p>}
                           </td>
                           <td className="whitespace-nowrap px-4 py-3 align-middle text-[13px] text-ink-secondary">
-                            {mode === "archived" ? (
-                              <>
-                                {shortDate(l.archived_at)}
-                                {l.archived_reason === "idle_30d" ? (
-                                  <span className="text-ink-muted" title="No messages either way for 30 days"> · by itself, 30 days quiet</span>
-                                ) : l.archived_by_name ? (
-                                  <span className="text-ink-muted"> · by {l.archived_by_name}</span>
-                                ) : null}
-                              </>
+                            {shortDate(l.archived_at)}
+                            {l.archived_reason === "idle_30d" || l.archived_reason === "order_delivered" ? (
+                              <span className="text-ink-muted"> · by itself</span>
+                            ) : l.archived_by_name ? (
+                              <span className="text-ink-muted"> · by {l.archived_by_name}</span>
+                            ) : null}
+                          </td>
+                          <td className="max-w-[200px] px-4 py-3 align-middle">
+                            {archiveWhy(l) ? (
+                              <span className="inline-block max-w-full truncate rounded-full bg-slate-100 px-2.5 py-0.5 text-[12px] font-semibold text-slate-600">
+                                {archiveWhy(l)}
+                              </span>
                             ) : (
-                              <>
-                                {shortDate(l.blocked_at)}
-                                {l.blocked_by_name ? <span className="text-ink-muted"> · by {l.blocked_by_name}</span> : null}
-                              </>
+                              <span className="text-[12px] text-ink-muted">—</span>
                             )}
                           </td>
                           <td className="px-4 py-3 pr-5 text-right align-middle">
@@ -376,10 +355,10 @@ export function ChatsFolderPanel({
                               type="button"
                               onClick={() => void putBack(l)}
                               disabled={!canReply || busyId === l.id}
-                              title={readOnly ?? cfg.actionTitle}
+                              title={readOnly ?? "Put this chat back in Chats"}
                               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 font-label text-[13px] font-bold text-ink hover:border-ink-muted disabled:cursor-not-allowed disabled:opacity-45"
                             >
-                              {mode === "archived" && <Undo2 size={13} />} {cfg.actionLabel}
+                              <Undo2 size={13} /> Move back
                             </button>
                           </td>
                         </tr>
@@ -388,6 +367,65 @@ export function ChatsFolderPanel({
                   )}
                 </tbody>
               </table>
+            </div>
+            <div className="space-y-3 p-3 md:hidden">
+              {loading ? (
+                <p className="px-2 py-8 text-center text-sm text-ink-muted">Loading…</p>
+              ) : rows.length === 0 ? (
+                <div className="px-2 py-8 text-center">
+                  <p className="font-display text-[15px] font-semibold text-slate-700">{anyFilter ? "No matches" : EMPTY_TITLE}</p>
+                  <p className="mt-1 text-[13px] text-ink-muted">
+                    {anyFilter ? "No archived chat matches these filters." : EMPTY_TEXT}
+                  </p>
+                </div>
+              ) : (
+                rows.map((l) => {
+                  const why = archiveWhy(l);
+                  return (
+                    <MobileRecordCard key={l.id} className="p-3">
+                      <div className="flex items-start gap-2">
+                        {canExport && (
+                          <div className="pt-1">
+                            <CheckTick
+                              size="sm"
+                              checked={picked.has(l.id)}
+                              onChange={() => setPicked((prev) => { const next = new Set(prev); if (next.has(l.id)) next.delete(l.id); else next.add(l.id); return next; })}
+                              aria-label={`Select ${displayName(l)}`}
+                            />
+                          </div>
+                        )}
+                        <button type="button" onClick={() => onOpenChat(l.id)} className="flex min-w-0 flex-1 items-start gap-2.5 text-left" title="Open this chat">
+                          <ChannelAvatar source={l.source} size={30} />
+                          <div className="min-w-0 flex-1">
+                            <MobileRecordHeader
+                              title={displayName(l)}
+                              subtitle={l.name && l.phone ? formatPhone(l.phone) : undefined}
+                            />
+                          </div>
+                        </button>
+                      </div>
+                      <p className="mt-2 text-[13px] text-on-surface-muted">
+                        Archived {shortDate(l.archived_at)}
+                        {l.archived_reason === "idle_30d" || l.archived_reason === "order_delivered"
+                          ? " · by itself"
+                          : l.archived_by_name
+                            ? ` · by ${l.archived_by_name}`
+                            : ""}
+                        {why ? ` · ${why}` : ""}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void putBack(l)}
+                        disabled={!canReply || busyId === l.id}
+                        title={readOnly ?? "Put this chat back in Chats"}
+                        className="mt-3 inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-surface px-3 font-label text-[13px] font-bold text-ink hover:border-ink-muted disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <Undo2 size={13} /> Move back
+                      </button>
+                    </MobileRecordCard>
+                  );
+                })
+              )}
             </div>
             {rows.length < total && !loading && (
               <div className="border-t border-border/70 p-3">
@@ -402,32 +440,175 @@ export function ChatsFolderPanel({
             )}
           </div>
 
-          {mode === "archived" ? (
-            <div className="flex items-start gap-2 rounded-xl border border-primary/15 bg-primary-light/50 px-4 py-3">
-              <Info size={14} className="mt-0.5 shrink-0 text-primary" />
-              <p className="text-[13px] leading-relaxed text-ink-secondary">
-                Chats move here by themselves after 30 days with no messages, and go back to the Inbox as soon as the
-                customer writes again. Archived chats are never deleted; Move back puts one in the Inbox now.
-              </p>
-            </div>
-          ) : (
-            <div className="rounded-2xl border border-border/80 bg-surface px-5 py-4 shadow-card">
-              <h3 className="font-display text-[14px] font-bold text-ink">Blocked is not the same as STOP</h3>
-              <dl className="mt-2 space-y-2 text-[13px] leading-relaxed text-ink-secondary">
-                <div>
-                  <dt className="inline font-bold text-ink">Blocked:</dt>{" "}
-                  <dd className="inline">you hid this contact, for spam or abuse. They stay out of your Inbox, and the AI agent stops replying to them. Unblock brings them back.</dd>
-                </div>
-                <div>
-                  <dt className="inline font-bold text-ink">Said STOP:</dt>{" "}
-                  <dd className="inline">the customer asked for no more messages. They stay in your chats with a STOP tag, and broadcasts and automatic messages skip them.</dd>
-                </div>
-              </dl>
-              <p className="mt-2 text-[13px] text-ink-muted">Block anyone from the ⋯ menu on their chat.</p>
-            </div>
-          )}
+          <div className="flex items-start gap-2 rounded-xl border border-primary/15 bg-primary-light/50 px-4 py-3">
+            <Info size={14} className="mt-0.5 shrink-0 text-primary" />
+            <p className="text-[13px] leading-relaxed text-ink-secondary">
+              Chats move here by themselves after an order is delivered or 30 days with no reply, and go back to the
+              Chats as soon as the customer writes again. They are never deleted: search still finds them, and the
+              customer page keeps the full history.
+            </p>
+          </div>
+        </div>
+        <aside className="order-first flex min-w-0 flex-col gap-3 xl:order-none">
+          <BlockedSide canReply={canReply} canExport={canExport} />
+          <BlockedVsStop />
+        </aside>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Blocked is not the same as Said stop. Shown under the Blocked list. */
+function BlockedVsStop() {
+  return (
+    <div className="rounded-2xl border border-border/80 bg-surface px-5 py-4 shadow-card">
+      <h3 className="font-display text-[14px] font-bold text-ink">Blocked is not the same as Said stop</h3>
+      <dl className="mt-2 space-y-2 text-[13px] leading-relaxed text-ink-secondary">
+        <div>
+          <dt className="inline font-bold text-ink">Blocked:</dt>{" "}
+          <dd className="inline">spam or abuse. Nothing goes in or out, and Anril AI stays quiet. Unblock brings them back.</dd>
+        </div>
+        <div>
+          <dt className="inline font-bold text-ink">Said stop:</dt>{" "}
+          <dd className="inline">a real customer who wants no offers. Bills, order updates and replies still work; broadcasts and automatic messages skip them.</dd>
+        </div>
+      </dl>
+    </div>
+  );
+}
+
+const NO_FILTERS: ArchivedFilters = { q: "", channel: "", segment: "", within: "" };
+
+/** The Blocked list beside Archived: newest three, expandable in place to pages of 50, with Unblock. */
+function BlockedSide({ canReply, canExport }: { canReply: boolean; canExport: boolean }) {
+  const [rows, setRows] = useState<Lead[] | null>(null);
+  const [total, setTotal] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    fetchView("blocked", NO_FILTERS, PAGE, 0)
+      .then((page) => { if (live) { setRows(page.leads); setTotal(page.total); } })
+      .catch(() => { if (live) setRows([]); });
+    return () => { live = false; };
+  }, []);
+
+  async function unblock(l: Lead) {
+    setBusyId(l.id);
+    try {
+      await api.leads.block(l.id);
+      setRows((prev) => (prev ?? []).filter((x) => x.id !== l.id));
+      setTotal((t) => Math.max(0, t - 1));
+      toast.success(`${displayName(l)} is unblocked`);
+    } catch {
+      toast.error("Couldn't unblock");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function loadMore() {
+    if (loadingMore || !rows) return;
+    setLoadingMore(true);
+    try {
+      const page = await fetchView("blocked", NO_FILTERS, PAGE, rows.length);
+      setRows((prev) => {
+        const seen = new Set((prev ?? []).map((x) => x.id));
+        return [...(prev ?? []), ...page.leads.filter((x) => !seen.has(x.id))];
+      });
+      setTotal(page.total);
+    } catch {
+      toast.error("Couldn't load more");
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
+  async function download() {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      downloadCsv(`blocked-contacts-${today()}.csv`, await fetchAll("blocked", NO_FILTERS), BLOCKED_COLUMNS);
+      toast.success("Download ready");
+    } catch {
+      toast.error("Couldn't download. Try again.");
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  const shown = rows === null ? [] : expanded ? rows : rows.slice(0, 3);
+  const hidden = Math.max(0, total - shown.length);
+
+  return (
+    <div className="rounded-2xl border border-border/80 bg-surface shadow-card">
+      <div className="flex items-start gap-2 border-b border-border/70 px-5 py-3">
+        <Ban size={14} className="mt-1 shrink-0 text-red-500" />
+        <div className="min-w-0 flex-1">
+          <h3 className="font-display text-[15px] font-bold text-ink">Blocked · {total.toLocaleString("en-IN")}</h3>
+          <p className="text-[12px] text-ink-muted">no messages in or out, Anril AI stays quiet</p>
+        </div>
+        {canExport && total > 0 && (
+          <button
+            type="button"
+            onClick={() => void download()}
+            disabled={exporting}
+            className="inline-flex shrink-0 items-center gap-1 text-[12.5px] font-semibold text-primary hover:underline disabled:opacity-50"
+          >
+            {exporting ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />} Download
+          </button>
+        )}
+      </div>
+      {rows === null ? (
+        <p className="px-5 py-4 text-[13px] text-ink-muted">Loading…</p>
+      ) : shown.length === 0 ? (
+        <p className="px-5 py-4 text-[13px] text-ink-muted">No one is blocked. Block anyone from the ⋯ menu on their chat.</p>
+      ) : (
+        <ul className={cn(expanded && "max-h-[60vh] overflow-y-auto")}>
+          {shown.map((l) => (
+            <li key={l.id} className="flex items-center gap-3 border-b border-border-subtle/80 px-5 py-2.5 last:border-b-0">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[13px] font-bold text-ink">{displayName(l)}</p>
+                <p className="truncate text-[12px] text-ink-muted">
+                  {[l.blocked_reason, shortDate(l.blocked_at)].filter(Boolean).join(" · ")}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void unblock(l)}
+                disabled={!canReply || busyId === l.id}
+                className="shrink-0 text-[13px] font-bold text-primary hover:underline disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                Unblock
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {expanded && hidden > 0 && (
+        <button
+          type="button"
+          onClick={() => void loadMore()}
+          disabled={loadingMore}
+          className="w-full border-t border-border/70 px-5 py-2.5 text-left text-[12.5px] font-semibold text-primary hover:bg-primary-50/40 disabled:opacity-50"
+        >
+          {loadingMore ? "Loading…" : `Load more (${shown.length} of ${total})`}
+        </button>
+      )}
+      {!expanded && hidden > 0 && (
+        <button type="button" onClick={() => setExpanded(true)} className="w-full border-t border-border/70 px-5 py-2.5 text-left text-[12.5px] font-semibold text-primary hover:bg-primary-50/40">
+          + {hidden.toLocaleString("en-IN")} more
+        </button>
+      )}
+      {expanded && (
+        <button type="button" onClick={() => setExpanded(false)} className="w-full border-t border-border/70 px-5 py-2.5 text-left text-[12.5px] font-semibold text-primary hover:bg-primary-50/40">
+          Show fewer
+        </button>
+      )}
     </div>
   );
 }

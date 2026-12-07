@@ -51,6 +51,8 @@ describe("words", () => {
     expect(reminderHelp({ enabled: false, template: null, template_body: "" })).toMatch(/First send/);
     expect(reminderHelp({ enabled: false, template: "PENDING", template_body: "" })).toMatch(/still checking/);
     expect(reminderHelp({ enabled: true, template: "APPROVED", template_body: "" })).toMatch(/3 days before/);
+    expect(reminderHelp({ enabled: true, template: "APPROVED", template_body: "", link_template: "APPROVED" })).toMatch(/pay link for that part/);
+    expect(reminderHelp({ enabled: false, template: null, template_body: "", link_template: "APPROVED" })).toMatch(/Switch it on/);
   });
 });
 
@@ -62,5 +64,18 @@ describe("dropping a student", () => {
   });
   it("marks a part paid on the order itself", () => {
     expect(partLabel({ paid: true, late: false, due_on: "2026-11-28", on_order: true })).toBe("Paid on the order");
+  });
+});
+
+describe("waiting list notes (v9.2 #216)", () => {
+  it("says who added them and whether they were told", async () => {
+    const { waitlistNote, seatTemplateHelp } = await import("./coursesLogic");
+    expect(waitlistNote({ source: "staff" })).toBe("");
+    expect(waitlistNote({ source: "ai" })).toBe("Added by Anril AI");
+    expect(waitlistNote({ source: "ai", told_at: "2026-11-23T06:00:00Z", told_via: "text" })).toBe("Added by Anril AI · Told a seat is free on 23 Nov, held 2 days");
+    expect(waitlistNote({ told_at: "2026-11-23T06:00:00Z", told_via: "staff" })).toBe("Seat free on 23 Nov: please call them");
+    expect(seatTemplateHelp("APPROVED").canSend).toBe(false);
+    expect(seatTemplateHelp(null).canSend).toBe(true);
+    expect(seatTemplateHelp("rejected").text).toMatch(/turned down/);
   });
 });

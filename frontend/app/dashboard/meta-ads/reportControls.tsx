@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { CalendarDays, Check, ChevronDown, MoreHorizontal, Search, type LucideIcon } from "lucide-react";
 import { useSyncStart } from "@/hooks/useApi";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { DataFromPicker } from "./DataFromPicker";
 import { HoverTip } from "./HoverTip";
 
@@ -196,11 +196,7 @@ function daysBack(days: number) {
 
 /** "2026-08-01" -> "1 Aug 2026" (or "1 Aug" without the year). */
 function shortDay(iso: string, withYear = true) {
-  return new Date(`${iso.slice(0, 10)}T00:00:00`).toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    ...(withYear ? { year: "numeric" } : {}),
-  });
+  return formatDate(new Date(`${iso.slice(0, 10)}T00:00:00`), withYear ? undefined : { short: true });
 }
 
 export function rangeLabel(from: string, to: string) {

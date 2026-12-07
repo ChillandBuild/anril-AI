@@ -33,9 +33,12 @@ class _Base(unittest.TestCase):
         self.client = TestClient(app)
         app.dependency_overrides[get_current_user] = lambda: {"user_id": "u1"}
         self.as_role("owner")
-        p = patch.object(routes, "get_supabase", return_value=self.db)
-        p.start()
-        self.addCleanup(p.stop)
+        from app.services import consistency, situations
+        for p in (patch.object(routes, "get_supabase", return_value=self.db),
+                  patch.object(situations, "embed_item"),             # no embedding call from a test
+                  patch.object(consistency, "run_check_safely")):     # and no check against a real database
+            p.start()
+            self.addCleanup(p.stop)
 
     def tearDown(self):
         app.dependency_overrides.clear()
@@ -127,6 +130,23 @@ class AnswerTests(_Base):
         self.assertFalse(done.get("h3"))
         left = self.client.get("/api/v1/ai-setup/couldnt-answer?period=30d").json()["questions"]
         self.assertEqual([q["question"] for q in left], ["Open Sunday?"])
+
+    def test_long_customer_question_is_stored_as_a_when_of_160_at_a_word_boundary(self):
+        question = " ".join(["delivery"] * 25) + "?"   # 225 characters: over 160, under what a handover keeps
+        self.gap("h1", "l1", question, 5)
+        res = self.client.post("/api/v1/ai-setup/couldnt-answer/answer", json={"question": question, "answer": "Free."})
+        self.assertEqual(res.status_code, 200, res.text)
+        when = ai_teach.list_items(self.db, T, "answer")[0]["prompt"]
+        self.assertLessEqual(len(when), 160)
+        self.assertGreater(len(when), 100)
+        self.assertTrue(question.startswith(when))
+        self.assertTrue(question[len(when)] == " ")   # cut between words
+        self.assertEqual(res.json()["marked_answered"], 1)   # the full question still marks its handovers
+
+    def test_do_over_800_is_refused_in_plain_words(self):
+        res = self.client.post("/api/v1/ai-setup/couldnt-answer/answer", json={"question": "Price?", "answer": "x" * 801})
+        self.assertEqual(res.status_code, 422)
+        self.assertIn("800", res.json()["detail"])
 
     def test_answering_the_same_question_twice_is_one_teach_row(self):
         for text in ("First", "Second"):
@@ -225,6 +245,7 @@ class ReportCardTests(_Base):
         self.assertEqual(card["chats"], 4)
         self.assertEqual(card["passed_to_person"], 1)
         self.assertEqual(card["handled_alone_pct"], 50)  # 2 of 4 answered with no handover
+        self.assertEqual(card["couldnt_answer"], 1)  # the one handover that was a missing answer
         self.assertEqual(card["wrong_answers"], 1)  # only "wrong"; rude/too long are tone, not wrong answers
         kinds = [f["kind"] for f in card["fix_these"]]
         self.assertEqual(kinds[:2], ["couldnt_answer", "wrong_answers"])
@@ -248,7 +269,13 @@ class ReportCardTests(_Base):
         self.as_role("owner", tenant="t-empty")
         card = self.client.get("/api/v1/ai-setup/report-card").json()
         self.assertEqual((card["chats"], card["handled_alone_pct"], card["wrong_answers"]), (0, None, 0))
+        self.assertEqual(card["couldnt_answer"], 0)
         self.assertEqual(card["fix_these"], [])
+
+    def test_couldnt_answer_is_zero_when_the_counts_are_missing(self):
+        with patch.object(svc, "_handled", return_value={"chats": 3, "handled_by_aira": 2, "handed_over": 1}):
+            card = svc.report_card(self.db, T, 30, sees_money=False)
+        self.assertEqual(card["couldnt_answer"], 0)
 
     def test_missing_feedback_table_does_not_crash(self):
         with patch.object(svc, "fetch_bounded", side_effect=Exception("42P01 relation does not exist")):
@@ -260,6 +287,12 @@ class ReportCardTests(_Base):
         many = svc.fix_these([{"question": "q" * 200, "count": 3}] * 4, {"wrong": 2, "rude": 1}, 2)
         self.assertLessEqual(len(many), svc.FIX_CAP)
         self.assertIn("...", many[0]["text"])
+
+    def test_fix_these_says_once_not_1_times(self):
+        once = svc.fix_these([{"question": "Price?", "count": 1}], {}, 0)[0]["text"]
+        twice = svc.fix_these([{"question": "Price?", "count": 2}], {}, 0)[0]["text"]
+        self.assertIn("(once)", once)
+        self.assertIn("(2 times)", twice)
 
 
 class ScoringTests(_Base):

@@ -134,6 +134,19 @@ class InboundLeadsListTests(unittest.TestCase):
         # Meta ad ids are digits only; anything else is refused before it reaches a query.
         self.assertEqual(self.client.get("/api/v1/inbound-leads/", params={"meta_ad_id": "1,2"}).status_code, 422)
 
+    def test_tag_filter_matches_ignoring_case_and_stays_in_the_tenant(self):
+        for lid, tag, tenant in (("priya", "VIP", "tenant-1"), ("meena", "VIP", "tenant-1"), ("suresh", "Wedding", "tenant-1"),
+                                 ("other", "VIP", "tenant-2")):
+            self.db.rows("lead_tags").append({"tenant_id": tenant, "lead_id": lid, "tag": tag})
+        ids = lambda **p: sorted(r["id"] for r in self._list(**p)["data"])
+        self.assertEqual(ids(tag="vip"), ["meena", "priya"])
+        self.assertEqual(ids(tag="  Wedding "), ["suresh"])
+        self.assertEqual(ids(tag="nobody-has-this"), [])  # an unused tag matches nobody, not everybody
+        self.assertEqual(self._list(tag="VIP")["total"], 2)
+        summary = self.client.get("/api/v1/inbound-leads/summary", params={"tag": "VIP"}).json()
+        self.assertEqual(summary["segments"], {"A": 1, "B": 1, "C": 0, "D": 0})
+        self.assertEqual(self.client.get("/api/v1/inbound-leads/", params={"tag": "x" * 31}).status_code, 422)
+
     def test_ads_list_is_one_per_meta_ad_and_names_campaigns_only_for_twins(self):
         self.db.rows("ad_campaigns").extend([
             {"id": "c1", "tenant_id": "tenant-1", "campaign_name": "Diwali"},
@@ -154,3 +167,31 @@ class InboundLeadsListTests(unittest.TestCase):
             {"meta_ad_id": "1", "name": "Free reading · Diwali"},
             {"meta_ad_id": "2", "name": "Free reading · Pongal"},
         ])
+
+
+class InboundInsightsMoneyTests(InboundLeadsListTests):
+    """v9.2: the Wants column, the What they want / Why lost tabs."""
+
+    def test_rows_say_what_they_want(self):
+        for r in self.db.rows("leads"):
+            if r["id"] == "meena":
+                r["collected_data"] = {"wants": "Silk saree"}
+        rows = {r["id"]: r for r in self._list()["data"]}
+        self.assertEqual(rows["meena"]["wants"], "Silk saree")
+        self.assertIsNone(rows["divya"]["wants"])
+
+    def test_insights_group_wants_and_lost_reasons(self):
+        for r in self.db.rows("leads"):
+            if r["id"] in ("priya", "meena"):
+                r["collected_data"] = {"wants": " silk  saree " if r["id"] == "priya" else "Silk saree"}
+            if r["id"] == "suresh":
+                r["lost_reason"] = "Just looking · came twice"
+            if r["id"] == "divya":
+                r["lost_reason"] = "Just looking · wants cotton"
+        res = self.client.get("/api/v1/inbound-leads/insights")
+        self.assertEqual(res.status_code, 200, res.text)
+        body = res.json()
+        self.assertEqual(body["wants"], [{"text": "silk saree", "count": 2, "hot": 1}])
+        # suresh paid later, so only divya counts as lost (the note after " · " is grouped away)
+        self.assertEqual(body["lost"], [{"text": "Just looking", "count": 1}])
+        self.assertEqual((body["with_wants"], body["lost_total"]), (2, 1))

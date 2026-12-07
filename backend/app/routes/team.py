@@ -1,15 +1,18 @@
 import logging
 from datetime import date, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import get_tenant_and_role, require_permission, invalidate_tenant_cache
 from app.services.assignment import get_telecalling_config, save_telecalling_config
 from app.services.call_teams import assert_caller_in_scope, attach_team, caller_scope, team_by_caller
+from app.services.cost_privacy import costs_locked
+from app.services.keeps_stock import keeps_stock_or_unknown
 from app.services.attendance import build_attendance_map, compute_team_summary, date_range
 from app.services.rbac import ensure_default_roles
+from app.services.voice_campaign_common import with_bulk_calls_feature
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -37,6 +40,20 @@ class CallerShiftPayload(BaseModel):
     shift_end_hour: int
 
 
+def has_booking_services_or_unknown(db, tenant_id: str) -> bool | None:
+    """Does this business have an active booking service? One row is enough. None when the read failed:
+    the app treats that as on, so an outage never hides Bookings from a business that has them."""
+    try:
+        res = (
+            db.table("booking_services").select("id")
+            .eq("tenant_id", tenant_id).eq("active", True).limit(1).execute()
+        )
+    except Exception:
+        logger.warning("has_booking_services read failed for tenant %s", tenant_id, exc_info=True)
+        return None
+    return bool(res.data)
+
+
 def _active_team_callers(db, tenant_id: str) -> list[dict]:
     """Active, non-owner callers for a tenant (mirrors list_callers filtering)."""
     owner = (
@@ -61,7 +78,7 @@ def _active_team_callers(db, tenant_id: str) -> list[dict]:
 
 
 @router.get("/me")
-def get_me(ctx: dict = Depends(get_tenant_and_role)):
+def get_me(request: Request, ctx: dict = Depends(get_tenant_and_role)):
     db = get_supabase()
 
     # Enabled features for this tenant
@@ -76,6 +93,7 @@ def get_me(ctx: dict = Depends(get_tenant_and_role)):
     enabled_features: list[str] = (
         tenant_row.get("enabled_features") or ["whatsapp", "telecalling"]
     )
+    enabled_features = with_bulk_calls_feature(enabled_features, ctx["tenant_id"])
 
     # Check system admin — use limit(1) instead of maybe_single() to avoid
     # PostgREST 406 on zero rows, which causes the client to return None and
@@ -89,6 +107,10 @@ def get_me(ctx: dict = Depends(get_tenant_and_role)):
         .execute()
     )
     is_system_admin = bool(admin and admin.data)
+    if not is_system_admin:  # Anril staff looking in on a business are not that business's logins
+        from app.services.login_log import note_login
+        note_login(db, ctx, request.headers.get("authorization"), request.headers,
+                   request.client.host if request.client else None)
 
     caller = (
         db.table("callers")
@@ -113,6 +135,14 @@ def get_me(ctx: dict = Depends(get_tenant_and_role)):
         "enabled_features": enabled_features,
         "is_system_admin": is_system_admin,
         "tenant_name": tenant_row.get("name"),
+        # True when "Only I can see cost price and profit" is on and this person is not the owner (read fresh,
+        # never cached on ctx). Pages stay usable: the app hides cost prices, profit and expense amounts, and
+        # the amount-only downloads answer 403. It is not the raw switch: the owner always gets False here.
+        "costs_owner_only": costs_locked(ctx, db),
+        # "Do you keep stock of goods?" (Settings > Business details). The app hides stock screens when false.
+        "keeps_stock": keeps_stock_or_unknown(ctx["tenant_id"]),  # null = could not read; the app keeps stock screens on
+        # An active booking service exists. The phone bar shows Bookings only then; null = could not read, shown as on.
+        "has_booking_services": has_booking_services_or_unknown(db, ctx["tenant_id"]),
     }
 
 

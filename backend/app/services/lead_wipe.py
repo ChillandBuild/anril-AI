@@ -9,6 +9,7 @@ automation_logs is SET NULL and would keep the rows, and the rest have no foreig
 """
 import logging
 
+from app.services.call_recordings import remove_recordings
 from app.services.deals import _cancel_replaced_link
 from app.services.intake import cancel_session_link
 
@@ -50,9 +51,12 @@ async def _cancel_open_links(db, lead_id: str, tenant_id: str) -> int:
 async def wipe_lead(db, lead_id: str, tenant_id: str) -> int:
     """Erase the lead. Returns how many payment links were cancelled. The caller has already
     checked the lead belongs to tenant_id."""
+    # The cascade drops the call rows but not their audio files: note them first, remove them after.
+    calls = db.table("call_logs").select("recording_url").eq("lead_id", lead_id).eq("tenant_id", tenant_id).execute()
     cancelled = await _cancel_open_links(db, lead_id, tenant_id)
     for table in NON_CASCADING_TABLES:
         db.table(table).delete().eq("lead_id", lead_id).eq("tenant_id", tenant_id).execute()
     db.table("leads").delete().eq("id", lead_id).eq("tenant_id", tenant_id).execute()
+    remove_recordings(db, [c.get("recording_url") for c in calls.data or []])
     logger.info(f"Clear Data: wiped lead {lead_id} for tenant {tenant_id} ({cancelled} payment link(s) cancelled)")
     return cancelled

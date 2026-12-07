@@ -6,7 +6,7 @@ import { useNavAccess } from "@/components/nav/useNavAccess";
 import {
   SETTINGS_GROUP_INFO,
   groupSettingsItems,
-  settingsItemsFor,
+  settingsHomeItemsFor,
   type SettingsNavItem,
 } from "@/components/settingsNavigation";
 
@@ -28,7 +28,7 @@ function SettingsLink({ item }: { item: SettingsNavItem }) {
 
 /**
  * The Settings home: one card per group, each with its links. Every link is
- * gated exactly like the page it opens (settingsItemsFor), a card with no
+ * gated exactly like the page it opens (settingsHomeItemsFor), a card with no
  * visible link is not drawn, and the page itself needs no gate of its own: it
  * only ever shows links the user may open.
  */
@@ -36,18 +36,18 @@ export default function SettingsHomePage() {
   const { access, purchasedFeatures, claudeOn, roleLoading } = useNavAccess();
   if (roleLoading) return <AiraLoader inline />;
 
-  const { groups, loose } = groupSettingsItems(settingsItemsFor(access, purchasedFeatures, claudeOn));
+  const { groups, loose } = groupSettingsItems(settingsHomeItemsFor(access, purchasedFeatures, claudeOn));
 
   if (groups.length === 0 && loose.length === 0) {
     return (
-      <div className="mx-auto max-w-4xl rounded-2xl border border-border-subtle bg-surface-low px-4 py-6 text-center font-body text-sm text-ink-muted">
+      <div className="w-full rounded-2xl border border-border-subtle bg-surface-low px-4 py-6 text-center font-body text-sm text-ink-muted">
         There are no settings available for this account.
       </div>
     );
   }
 
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-5 animate-slide-up">
+    <div className="w-full space-y-5 animate-slide-up">
       {groups.length > 0 && (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {groups.map(({ group, items }) => {

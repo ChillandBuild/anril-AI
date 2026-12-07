@@ -2,10 +2,8 @@
 
 import { useMemo } from "react";
 import {
-  ArrowRight,
   Bell,
   CalendarDays,
-  Clock,
   Minus,
   Moon,
   Plus,
@@ -18,6 +16,7 @@ import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { useSettingsForm } from "../SettingsFormContext";
 import { parseSilenceDelays } from "../parseSilenceDelays";
 import FollowUpStepsSection from "./FollowUpStepsSection";
+import MessageHoursLink from "@/components/business-details/MessageHoursLink";
 import {
   Fact,
   Facts,
@@ -34,8 +33,6 @@ const SILENCE_NUDGE_KEYS = {
   enabled: "silence_nudge_enabled",
   delays: "silence_nudge_delays",
   cap: "silence_nudge_daily_cap",
-  quietStart: "silence_nudge_quiet_start",
-  quietEnd: "silence_nudge_quiet_end",
 } as const;
 
 const MAX_REMINDERS = 3;
@@ -46,8 +43,6 @@ const SILENCE_NUDGE_DEFAULTS: Record<string, string> = {
   [SILENCE_NUDGE_KEYS.enabled]: "false",
   [SILENCE_NUDGE_KEYS.delays]: "5",
   [SILENCE_NUDGE_KEYS.cap]: "1",
-  [SILENCE_NUDGE_KEYS.quietStart]: "21:00",
-  [SILENCE_NUDGE_KEYS.quietEnd]: "09:00",
 };
 
 const DURATION_PRESETS = [
@@ -71,21 +66,10 @@ function formatDuration(minsStr: string): string {
   return `${h}h ${m}m`;
 }
 
-function formatTime12h(timeStr: string): string {
-  if (!timeStr || !timeStr.includes(":")) return timeStr || "--:--";
-  const [hStr, mStr] = timeStr.split(":");
-  let h = parseInt(hStr, 10);
-  const m = mStr || "00";
-  if (isNaN(h)) return timeStr;
-  const ampm = h >= 12 ? "PM" : "AM";
-  h = h % 12 || 12;
-  return `${h}:${m.padStart(2, "0")} ${ampm}`;
-}
-
 export default function FollowUpsSettingsPage() {
   const { settingFor, drafts, setDrafts, saveStates, canManageSettings, handleSave } =
     useSettingsForm();
-  // Follow-up steps are the same data as Leads > Follow-ups, so they use the Leads rights.
+  // Follow-up steps were a Customers tab until v9.2 (5 Dec 2026), so they keep the Leads rights.
   const { role, permissions } = useAuthRole();
   const canManageLeads = role === "owner" || permissions.includes("leads.manage");
   const canViewLeads = canManageLeads || permissions.includes("leads.view");
@@ -135,16 +119,13 @@ export default function FollowUpsSettingsPage() {
     setDrafts((d) => ({ ...d, [SILENCE_NUDGE_KEYS.cap]: String(clamped) }));
   };
 
-  const quietStart = value(SILENCE_NUDGE_KEYS.quietStart);
-  const quietEnd = value(SILENCE_NUDGE_KEYS.quietEnd);
-
   return (
     <SettingsAccordion defaultOpenId={canViewLeads ? ["silence-nudge", "follow-up-steps"] : "silence-nudge"}>
       <SettingsSection
         id="silence-nudge"
         icon={Timer}
         accent="emerald"
-        title="Quick nudges (inside 24 hours, free text)"
+        title="Within 24 hours (any text)"
         description="After the AI answers, if the lead stays silent, send one short message about what they were discussing. Never sent while your team has taken over the chat, or during a paid consultation."
         status={{ label: enabled ? "On" : "Off", tone: enabled ? "on" : "off" }}
         dirty={dirty}
@@ -167,9 +148,7 @@ export default function FollowUpsSettingsPage() {
                 {summaryReminders.map(formatDuration).join(", ")}
               </Fact>
               <Fact icon={Shield}>Max {value(SILENCE_NUDGE_KEYS.cap)} per lead a day</Fact>
-              <Fact icon={Moon}>
-                Quiet {formatTime12h(quietStart)}–{formatTime12h(quietEnd)} IST
-              </Fact>
+              <Fact icon={Moon}>Sends within your message hours</Fact>
             </Facts>
           ) : (
             <SummaryHint>Off. No follow-up is sent when a lead goes quiet.</SummaryHint>
@@ -265,7 +244,7 @@ export default function FollowUpsSettingsPage() {
                                       type="button"
                                       onClick={() => removeReminder(i)}
                                       aria-label={`Remove reminder ${i + 1}`}
-                                      className="rounded-lg p-0.5 text-ink-muted transition-colors hover:bg-white hover:text-red-600 hover:shadow-xs"
+                                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-white hover:text-red-600 hover:shadow-xs"
                                     >
                                       <X className="h-3.5 w-3.5" />
                                     </button>
@@ -313,7 +292,7 @@ export default function FollowUpsSettingsPage() {
                                           key={p.mins}
                                           type="button"
                                           onClick={() => setReminder(i, p.mins)}
-                                          className={`rounded px-1.5 py-0.5 font-label text-[10px] font-medium transition ${
+                                          className={`h-7 rounded px-2.5 font-label text-xs font-medium transition ${
                                             mins === p.mins
                                               ? "bg-emerald-600 text-white shadow-xs"
                                               : "bg-white text-ink-secondary border border-border hover:border-emerald-300 hover:text-emerald-700"
@@ -356,7 +335,7 @@ export default function FollowUpsSettingsPage() {
                     </div>
                   </div>
 
-                  {/* Right Column: Daily Limit on Top, Quiet Hours Below */}
+                  {/* Right Column: Daily Limit on Top, Message Hours Below */}
                   <div className="lg:col-span-5 xl:col-span-5 space-y-4">
                     {/* Top: Daily Limit per Lead */}
                     <div className="rounded-xl border border-border-subtle bg-surface-subtle/60 p-4">
@@ -441,81 +420,17 @@ export default function FollowUpsSettingsPage() {
                       )}
                     </div>
 
-                    {/* Bottom: Quiet Hours */}
+                    {/* Bottom: message hours (read-only, set under Settings > Account) */}
                     <div className="rounded-xl border border-border-subtle bg-surface-subtle/60 p-4">
-                      <div className="flex items-center justify-between gap-2 mb-2">
-                        <div className="flex items-center gap-2">
-                          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary-100/70 text-primary-700">
-                            <Moon className="h-3.5 w-3.5" />
-                          </div>
-                          <div>
-                            <h5 className="font-display text-xs font-bold text-ink">
-                              Quiet Hours
-                            </h5>
-                            <p className="font-body text-[11px] text-ink-muted">
-                              Pause messages during resting hours
-                            </p>
-                          </div>
+                      <div className="flex items-center gap-2 mb-2">
+                        <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary-100/70 text-primary-700">
+                          <Moon className="h-3.5 w-3.5" />
                         </div>
-                        <span className="font-label text-[10px] font-bold uppercase tracking-wider text-primary-700 bg-primary-50 border border-primary-200/60 px-2 py-0.5 rounded-full">
-                          IST (UTC+5:30)
-                        </span>
+                        <h5 className="font-display text-xs font-bold text-ink">Message hours</h5>
                       </div>
-
-                      {/* Inline Time Range */}
-                      <div className="mt-3 flex items-center gap-2">
-                        <div className="flex-1">
-                          <span className="block font-label text-[10px] font-bold uppercase tracking-wider text-ink-muted mb-1">
-                            Mute From
-                          </span>
-                          <input
-                            type="time"
-                            disabled={!canManageSettings}
-                            value={quietStart}
-                            onChange={(e) =>
-                              setDrafts((d) => ({
-                                ...d,
-                                [SILENCE_NUDGE_KEYS.quietStart]: e.target.value,
-                              }))
-                            }
-                            className="w-full rounded-lg border border-border bg-white px-2.5 py-1.5 font-mono text-xs font-semibold text-ink shadow-xs transition focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-60"
-                          />
-                        </div>
-
-                        <div className="pt-4 text-ink-muted">
-                          <ArrowRight className="h-3.5 w-3.5" />
-                        </div>
-
-                        <div className="flex-1">
-                          <span className="block font-label text-[10px] font-bold uppercase tracking-wider text-ink-muted mb-1">
-                            Resume At
-                          </span>
-                          <input
-                            type="time"
-                            disabled={!canManageSettings}
-                            value={quietEnd}
-                            onChange={(e) =>
-                              setDrafts((d) => ({
-                                ...d,
-                                [SILENCE_NUDGE_KEYS.quietEnd]: e.target.value,
-                              }))
-                            }
-                            className="w-full rounded-lg border border-border bg-white px-2.5 py-1.5 font-mono text-xs font-semibold text-ink shadow-xs transition focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-60"
-                          />
-                        </div>
-                      </div>
-
-                      {/* Summary */}
-                      <div className="mt-2.5 flex items-center gap-1.5 font-body text-[11px] text-ink-secondary">
-                        <Clock className="h-3 w-3 text-primary-600 shrink-0" />
-                        <span>
-                          Held between <strong className="text-ink">{formatTime12h(quietStart)}</strong> and{" "}
-                          <strong className="text-ink">{formatTime12h(quietEnd)} IST</strong>
-                        </span>
-                      </div>
-
+                      <MessageHoursLink className="font-body text-xs text-ink-secondary" />
                       <p className="mt-2 text-[10px] font-body text-ink-muted">
-                        ⚡ 1st follow-up always sends; later ones pause during quiet hours.
+                        ⚡ 1st follow-up always sends; later ones wait for your message hours.
                       </p>
                     </div>
                   </div>
@@ -568,7 +483,7 @@ export default function FollowUpsSettingsPage() {
           icon={CalendarDays}
           accent="emerald"
           title="Follow-up steps (hours or days)"
-          description="Follow up with people after a few hours or a few days. After 24 hours WhatsApp only allows an approved template. These are the same steps as Leads › Follow-ups."
+          description="Follow up with people after a few hours or a few days. After 24 hours WhatsApp only allows an approved template."
         >
           <FollowUpStepsSection canManage={canManageLeads} />
         </SettingsSection>

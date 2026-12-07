@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Sparkles, X } from "lucide-react";
 import type { AdBreakdownKey, AdBreakdownValues, AdPerformanceRow } from "@/lib/api";
 import { useAdBreakdown } from "@/hooks/useApi";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { ChannelMarks } from "./metaFields";
 import { AdJourney } from "./AdJourney";
 import {
@@ -41,8 +41,8 @@ function formatRange(from: string, to: string) {
   const start = new Date(`${from.slice(0, 10)}T00:00:00`);
   const end = new Date(`${to.slice(0, 10)}T00:00:00`);
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return `${from} – ${to}`;
-  const startText = start.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
-  const endText = end.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+  const startText = formatDate(start, { short: true });
+  const endText = formatDate(end);
   return `${startText} – ${endText}`;
 }
 
@@ -50,7 +50,7 @@ function formatRange(from: string, to: string) {
 function runningLine(row: AdPerformanceRow): string | null {
   const started = row.schedule_start || row.campaign_created_at;
   const day = started
-    ? new Date(started).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
+    ? formatDate(new Date(started))
     : null;
   const running = (row.delivery_status ?? "").toUpperCase() === "ACTIVE";
   const budget = row.daily_budget != null

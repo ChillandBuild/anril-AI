@@ -8,7 +8,11 @@ from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile, File
 from app.config_dynamic import get_setting
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import _has_permission, get_tenant_and_role, get_tenant_id, require_permission
+from app.routes.knowledge import storage_key
+from app.services.audit_log import record_audit_event
+from app.services.business_lines import active_line_id_or_400
 from app.services.catalog_retrieval import embed_and_store_catalog_item, reindex_catalog_items
+from app.services.cost_privacy import costs_locked
 
 logger = logging.getLogger(__name__)
 require_catalog_read = require_permission("catalog.view")
@@ -21,13 +25,38 @@ _AI_RULES_DEFAULTS = {"can_recommend": True, "can_send_images": True, "max_image
 
 
 def sees_costs(ctx: dict) -> bool:
-    """Cost prices are money: only the owner and people who can see Orders & payments (deals.view)."""
-    return _has_permission(ctx, "deals.view")
+    """Cost prices are money: only the owner and people who can see Orders & payments (deals.view),
+    and only the owner while "Only I can see cost price and profit" is on (services/cost_privacy.py)."""
+    return _has_permission(ctx, "deals.view") and not costs_locked(ctx)
 
 
 def hide_costs(row: dict) -> dict:
     """The item without its cost price (the screen reads `costs_hidden` and drops the cost fields)."""
     return {**{k: v for k, v in row.items() if k != "cost_price_paise"}, "costs_hidden": True}
+
+
+def _variant_label(row: dict | None) -> str | None:
+    return " ".join(str(v) for v in ((row or {}).get("size"), (row or {}).get("colour")) if v) or None
+
+
+def _audit_item(db, ctx: dict, tenant_id: str, action: str, item_id: str, metadata: dict) -> None:
+    """One Activity log row about a catalogue item (P113). Best effort: never breaks the edit it describes.
+    Never given a cost price (the log shows selling prices and pieces only)."""
+    try:
+        record_audit_event(db, tenant_id=tenant_id, actor_user_id=ctx.get("user_id"), actor_role=ctx.get("role"),
+                           action=action, target_type="catalog_item", target_id=str(item_id),
+                           metadata={k: v for k, v in metadata.items() if v is not None})
+    except Exception as e:
+        logger.warning("Activity log row %s for item %s failed: %s", action, item_id, e)
+
+
+def _item_name(db, tenant_id: str, item_id: str) -> str | None:
+    try:
+        rows = (db.table("catalog_items").select("name").eq("id", str(item_id)).eq("tenant_id", tenant_id)
+                .limit(1).execute()).data or []
+        return rows[0].get("name") if rows else None
+    except Exception:
+        return None
 
 
 @router.get("/items")
@@ -195,6 +224,9 @@ async def create_item(
     if stock_quantity is not None and stock_quantity < 0:
         raise HTTPException(status_code=400, detail="stock_quantity must not be negative")
     _validate_gst_rate(payload.get("gst_rate"))
+    # Business label: written only when the caller sent one (column needs migration 369).
+    line = ({"business_line_id": active_line_id_or_400(db, tenant_id, payload.get("business_line_id"))}
+            if "business_line_id" in payload else {})
     res = db.table("catalog_items").insert({
         "tenant_id": tenant_id,
         "name": payload.get("name"),
@@ -208,6 +240,7 @@ async def create_item(
         "stock_quantity": 0 if stock_quantity is not None else None,  # opening stock goes in below
         "gst_rate": payload.get("gst_rate"),
         **_clean_stock_fields(payload, costs),
+        **line,
     }).execute()
     if not res.data:
         raise HTTPException(status_code=500, detail="Failed to create catalog item")
@@ -239,6 +272,12 @@ async def update_item(
     }
     costs = sees_costs(_ctx)
     updates.update(_clean_stock_fields(payload, costs))
+    if "business_line_id" in payload:
+        updates["business_line_id"] = active_line_id_or_400(
+            db, tenant_id, payload.get("business_line_id"),
+            stored=lambda: ((db.table("catalog_items").select("business_line_id").eq("id", str(item_id))
+                             .eq("tenant_id", tenant_id).limit(1).execute().data or [{}])[0]
+                            .get("business_line_id")))
     if "status" in updates and updates["status"] not in _VALID_STATUSES:
         raise HTTPException(status_code=400, detail=f"status must be one of {_VALID_STATUSES}")
     if updates.get("price_paise") is not None and updates["price_paise"] < 0:
@@ -246,6 +285,14 @@ async def update_item(
     if updates.get("stock_quantity") is not None and updates["stock_quantity"] < 0:
         raise HTTPException(status_code=400, detail="stock_quantity must not be negative")
     _validate_gst_rate(updates.get("gst_rate"))
+    old_price = None
+    if "price_paise" in updates:  # read first, so the Activity log can say "₹9,800 → ₹10,500"
+        try:
+            was = (db.table("catalog_items").select("price_paise").eq("id", str(item_id)).eq("tenant_id", tenant_id)
+                   .limit(1).execute()).data or []
+            old_price = {"paise": was[0].get("price_paise")} if was else None
+        except Exception as e:
+            logger.warning(f"Could not read the old price of {item_id}: {e}")
     stock_delta = None
     if "stock_quantity" in updates and _has_variants(db, tenant_id, str(item_id)):
         updates.pop("stock_quantity")  # the sizes and colours grid owns the number
@@ -277,6 +324,9 @@ async def update_item(
     if not res.data:
         raise HTTPException(status_code=404, detail="Catalog item not found")
     item = res.data[0]
+    if old_price is not None and old_price["paise"] != updates["price_paise"]:
+        _audit_item(db, _ctx, tenant_id, "catalog.price_changed", item["id"],
+                    {"item_name": item.get("name"), "from_paise": old_price["paise"], "to_paise": updates["price_paise"]})
     if stock_delta == "opening":
         _log_initial_stock(db, tenant_id, item["id"], after, _ctx.get("user_id"))
         item["stock_quantity"] = after
@@ -351,7 +401,8 @@ async def upload_item_media(
     next_sort_order = (existing_res.data[0]["sort_order"] + 1) if existing_res.data else 0
 
     content = await file.read()
-    storage_path = f"{tenant_id}/{item_id}/{uuid4()}_{file.filename}"
+    # ASCII-only key (Supabase Storage rejects some non-ASCII names); same helper as knowledge uploads.
+    storage_path = storage_key(f"{tenant_id}/{item_id}", file.filename or "")
     db.storage.from_("catalog-media").upload(
         storage_path, content, {"content-type": file.content_type or "application/octet-stream"}
     )
@@ -373,6 +424,24 @@ async def upload_item_media(
     return {**res.data[0], "url": url}
 
 
+def _media_colour(db, tenant_id: str, media_id: UUID, raw) -> str | None:
+    """The colour to link a photo to: empty clears it; otherwise it must be a colour this
+    item really has (so the stock check can match it). Saved in the item's own spelling."""
+    colour = " ".join(str(raw or "").split())
+    if not colour:
+        return None
+    media = (db.table("catalog_media").select("catalog_item_id").eq("id", str(media_id))
+             .eq("tenant_id", tenant_id).limit(1).execute()).data or []
+    if not media:
+        raise HTTPException(status_code=404, detail="Catalog media not found")
+    rows = (db.table("catalog_item_variants").select("colour").eq("tenant_id", tenant_id)
+            .eq("catalog_item_id", media[0]["catalog_item_id"]).execute()).data or []
+    for v in rows:
+        if " ".join(str(v.get("colour") or "").split()).lower() == colour.lower():
+            return " ".join(str(v["colour"]).split())
+    raise HTTPException(status_code=400, detail="That colour isn't on this item")
+
+
 @router.patch("/media/{media_id}")
 async def update_media(
     media_id: UUID,
@@ -384,6 +453,8 @@ async def update_media(
     updates: dict = {}
     if "label" in payload:
         updates["label"] = (payload.get("label") or "").strip() or None
+    if "colour" in payload:
+        updates["colour"] = _media_colour(db, tenant_id, media_id, payload.get("colour"))
     if not updates:
         raise HTTPException(status_code=400, detail="No valid fields to update")
 
@@ -648,16 +719,103 @@ async def change_stock(
 @router.get("/items/{item_id}/stock-movements")
 async def stock_movements(item_id: UUID, tenant_id: str = Depends(get_tenant_id)):
     db = get_supabase()
-    rows = (
-        db.table("stock_movements")
-        .select("id, catalog_item_id, delta, quantity_after, reason, deal_id, note, created_at")
-        .eq("tenant_id", tenant_id)
-        .eq("catalog_item_id", str(item_id))
-        .order("created_at", desc=True)
-        .limit(100)
-        .execute()
-    ).data or []
+
+    def _read(columns: str) -> list[dict]:
+        return (
+            db.table("stock_movements")
+            .select(columns)
+            .eq("tenant_id", tenant_id)
+            .eq("catalog_item_id", str(item_id))
+            .order("created_at", desc=True)
+            .limit(100)
+            .execute()
+        ).data or []
+
+    base = "id, catalog_item_id, delta, quantity_after, reason, deal_id, note, created_at"
+    try:
+        rows = _read(base + ", photo_path")
+    except Exception:  # migration 333 (damaged-stock photo) not applied yet
+        rows = _read(base)
+    bucket = None
+    for r in rows:
+        path = r.pop("photo_path", None)
+        # only ever this business's own folder, whatever a row says
+        if path and path.startswith(f"{tenant_id}/"):
+            bucket = bucket or db.storage.from_("catalog-media")  # storage only when a row has a photo
+            r["photo_url"] = bucket.get_public_url(path)
+        else:
+            r["photo_url"] = None
     return {"data": rows}
+
+
+_STOCK_PHOTO_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+_STOCK_PHOTO_MAX = 5 * 1024 * 1024
+
+
+def _sniff_image(data: bytes) -> tuple[str, str] | None:
+    """(extension, content type) from the file's own first bytes, or None when it is no JPG/PNG/WebP."""
+    if data[:3] == b"\xff\xd8\xff":
+        return "jpg", "image/jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png", "image/png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp", "image/webp"
+    return None
+
+
+def _looks_like_image(data: bytes) -> bool:
+    return _sniff_image(data) is not None
+
+
+@router.post("/items/{item_id}/stock-photo")
+async def upload_stock_photo(
+    item_id: UUID,
+    file: UploadFile = File(...),
+    tenant_id: str = Depends(get_tenant_id),
+    _ctx: dict = Depends(require_catalog_manage),
+):
+    """A photo of damaged pieces, saved first and attached when the stock is corrected.
+    Pictures only (JPG, PNG, WebP), up to 5 MB. Returns {path, url}."""
+    db = get_supabase()
+    owned = db.table("catalog_items").select("id").eq("id", str(item_id)).eq("tenant_id", tenant_id).limit(1).execute()
+    if not owned.data:
+        raise HTTPException(status_code=404, detail="Catalog item not found")
+    ext = _STOCK_PHOTO_TYPES.get((file.content_type or "").lower())
+    if not ext:
+        raise HTTPException(status_code=400, detail="Pick a picture (JPG, PNG or WebP)")
+    content = await file.read(_STOCK_PHOTO_MAX + 1)
+    if len(content) > _STOCK_PHOTO_MAX:
+        raise HTTPException(status_code=413, detail="That picture is too big. Keep it under 5 MB.")
+    sniffed = _sniff_image(content)
+    if not sniffed:
+        raise HTTPException(status_code=400, detail="That file is not a picture")
+    ext, content_type = sniffed  # what the bytes are, not what the browser claimed
+    path = f"{tenant_id}/{item_id}/stock/{uuid4()}.{ext}"
+    db.storage.from_("catalog-media").upload(path, content, {"content-type": content_type})
+    return {"path": path, "url": db.storage.from_("catalog-media").get_public_url(path)}
+
+
+def _attach_stock_photo(db, tenant_id: str, item_id: str, variant_id: str | None, user_id: str | None,
+                        reason: str, note: str, photo_path: str) -> None:
+    """Put the photo on the movement the correction just wrote (the stock functions return no id).
+    Never raises: the stock has already changed, so a photo problem is logged, not shown as an error."""
+    try:
+        _attach_stock_photo_row(db, tenant_id, item_id, variant_id, user_id, reason, note, photo_path)
+    except Exception:
+        logger.warning("stock photo not attached for item %s", item_id, exc_info=True)
+
+
+def _attach_stock_photo_row(db, tenant_id: str, item_id: str, variant_id: str | None, user_id: str | None,
+                            reason: str, note: str, photo_path: str) -> None:
+    query = (db.table("stock_movements").select("id").eq("tenant_id", tenant_id).eq("catalog_item_id", item_id)
+             .eq("reason", reason).eq("note", note).is_("photo_path", "null"))
+    if variant_id:
+        query = query.eq("variant_id", variant_id)
+    if user_id:
+        query = query.eq("created_by", user_id)
+    rows = query.order("created_at", desc=True).limit(1).execute().data or []
+    if rows:
+        db.table("stock_movements").update({"photo_path": photo_path}).eq("id", rows[0]["id"]).eq("tenant_id", tenant_id).execute()
 
 
 # ── Sizes x colours (migration 294) ──────────────────────────────────────────────
@@ -715,7 +873,7 @@ async def save_variants(
     from app.services.deals import adjust_variant_stock
     db = get_supabase()
     item = (
-        db.table("catalog_items").select("id, stock_quantity").eq("id", str(item_id)).eq("tenant_id", tenant_id)
+        db.table("catalog_items").select("id, name, stock_quantity").eq("id", str(item_id)).eq("tenant_id", tenant_id)
         .maybe_single().execute()
     )
     if not item or not item.data:
@@ -745,7 +903,7 @@ async def save_variants(
                                               "sort_order": order}
 
     existing = (
-        db.table("catalog_item_variants").select("id, size, colour, stock_quantity")
+        db.table("catalog_item_variants").select("id, size, colour, stock_quantity, price_paise")
         .eq("tenant_id", tenant_id).eq("catalog_item_id", str(item_id)).execute()
     ).data or []
     by_key = {_variant_key(r.get("size"), r.get("colour")): r for r in existing}
@@ -774,6 +932,10 @@ async def save_variants(
             db.table("catalog_item_variants").update({
                 "price_paise": cell["price_paise"], "sort_order": cell["sort_order"],
             }).eq("id", row["id"]).eq("tenant_id", tenant_id).execute()
+            if row.get("price_paise") != cell["price_paise"]:
+                _audit_item(db, ctx, tenant_id, "catalog.price_changed", str(item_id), {
+                    "item_name": item.data.get("name"), "variant": _variant_label(row),
+                    "from_paise": row.get("price_paise"), "to_paise": cell["price_paise"]})
         delta = cell["stock"] - int(row.get("stock_quantity") or 0)
         if delta and row.get("id"):
             result = adjust_variant_stock(tenant_id, row["id"], delta, "restock" if delta > 0 else "adjustment",
@@ -808,12 +970,20 @@ async def item_detail(item_id: UUID, tenant_id: str = Depends(get_tenant_id), ct
     item = {k: v for k, v in rows[0].items() if k != "embedding"}
     item["embedding"] = bool(rows[0].get("embedding"))
     bucket = db.storage.from_("catalog-media")
-    photos = [
-        {"id": m["id"], "url": bucket.get_public_url(m["storage_path"]), "label": m.get("label")}
-        for m in (
+    try:
+        media_rows = (
+            db.table("catalog_media").select("id, storage_path, label, colour, sort_order").eq("tenant_id", tenant_id)
+            .eq("catalog_item_id", str(item_id)).order("sort_order").execute()
+        ).data or []
+    except Exception:  # migration 333 (photo colour) not applied yet
+        media_rows = (
             db.table("catalog_media").select("id, storage_path, label, sort_order").eq("tenant_id", tenant_id)
             .eq("catalog_item_id", str(item_id)).order("sort_order").execute()
         ).data or []
+    photos = [
+        {"id": m["id"], "url": bucket.get_public_url(m["storage_path"]), "label": m.get("label"),
+         "colour": m.get("colour")}
+        for m in media_rows
     ]
     month_start = _month_start_ist()
     sold = sum(
@@ -875,24 +1045,35 @@ async def correct_stock(
     note = _STOCK_WHY[why]
     reason = "restock" if why == "stock_in" else "adjustment"
     variant_id = payload.get("variant_id")
+    photo_path = payload.get("photo_path") or None
+    if photo_path:
+        # only a picture just uploaded for this very item, and only for "Damaged"
+        if why != "damaged" or not isinstance(photo_path, str) or not photo_path.startswith(f"{tenant_id}/{item_id}/stock/") or ".." in photo_path:
+            raise HTTPException(status_code=400, detail="A photo can only go with damaged stock")
     if variant_id:
         rows = (
-            db.table("catalog_item_variants").select("id, stock_quantity").eq("id", str(variant_id))
+            db.table("catalog_item_variants").select("id, size, colour, stock_quantity").eq("id", str(variant_id))
             .eq("catalog_item_id", str(item_id)).eq("tenant_id", tenant_id).limit(1).execute()
         ).data or []
         if not rows:
             raise HTTPException(status_code=404, detail="That size or colour isn't on this item")
-        delta = target - int(rows[0].get("stock_quantity") or 0)
+        before = int(rows[0].get("stock_quantity") or 0)
+        delta = target - before
         if delta:
             result = adjust_variant_stock(tenant_id, str(variant_id), delta, reason, note=note,
                                           created_by=ctx.get("user_id"), db=db)
             if not result["ok"]:
                 raise HTTPException(status_code=409, detail="Stock changed meanwhile. Reload and try again.")
+            _audit_item(db, ctx, tenant_id, "stock.corrected", str(item_id), {
+                "item_name": _item_name(db, tenant_id, str(item_id)), "variant": _variant_label(rows[0]),
+                "from": before, "to": target, "why": note})
+            if photo_path:
+                _attach_stock_photo(db, tenant_id, str(item_id), str(variant_id), ctx.get("user_id"), reason, note, photo_path)
         return await item_detail(item_id, tenant_id=tenant_id, ctx=ctx)
     if _has_variants(db, tenant_id, str(item_id)):
         raise HTTPException(status_code=400, detail="Pick the size or colour to correct")
     rows = (
-        db.table("catalog_items").select("stock_quantity").eq("id", str(item_id)).eq("tenant_id", tenant_id)
+        db.table("catalog_items").select("name, stock_quantity").eq("id", str(item_id)).eq("tenant_id", tenant_id)
         .limit(1).execute()
     ).data or []
     if not rows:
@@ -907,6 +1088,10 @@ async def correct_stock(
                               created_by=ctx.get("user_id"), db=db)
         if not result["ok"]:
             raise HTTPException(status_code=409, detail="Stock changed meanwhile. Reload and try again.")
+        _audit_item(db, ctx, tenant_id, "stock.corrected", str(item_id), {
+            "item_name": rows[0].get("name"), "from": int(current), "to": target, "why": note})
+        if photo_path:
+            _attach_stock_photo(db, tenant_id, str(item_id), None, ctx.get("user_id"), reason, note, photo_path)
     return await item_detail(item_id, tenant_id=tenant_id, ctx=ctx)
 
 

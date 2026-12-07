@@ -21,7 +21,7 @@ def _seed() -> FakeSupabase:
     db.add("message_templates", id="tpl-fb", tenant_id=T, name="feedback_ask", status="APPROVED")
     db.add("auto_message_rules", id="r1", tenant_id=T, event="purchased", template_id="tpl-a", enabled=True)
     db.add("auto_message_rules", id="r2", tenant_id=T, event="interested", template_id="tpl-b", enabled=True)
-    db.add("reengagement_steps", id="s1", tenant_id=T, type="inbound", delay_hours=48, message_type="template",
+    db.add("reengagement_steps", id="s1", tenant_id=T, type="campaign_reply", delay_hours=48, message_type="template",
            template_name="thanks_order")
     db.add("tenant_users", tenant_id=T, user_id="owner-1", role="owner")
     db.add("app_settings", tenant_id=T, key="feedback_on", value="true")
@@ -126,6 +126,7 @@ def test_toggle_helpers():
     automation_list.set_automation_on(db, T, "auto_message:r1", False)
     assert _by_key(db)["auto_message:r1"]["on"] is False
     for key, exc in (("scheduled_templates", automation_list.NotSwitchable), ("reengagement:s1", automation_list.NotSwitchable),
+                     ("lead_reply:f1", automation_list.NotSwitchable), ("campaign:f1", automation_list.NotSwitchable),
                      ("auto_message:nope", LookupError), ("whatever", LookupError)):
         try:
             automation_list.set_automation_on(db, T, key, True)

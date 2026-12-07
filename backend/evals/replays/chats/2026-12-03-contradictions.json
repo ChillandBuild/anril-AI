@@ -1,0 +1,41 @@
+{
+  "id": "2026-12-03-contradictions",
+  "source": "live chat 3 Dec 2026 (Person B, anonymised): the person's story contradicts itself",
+  "tenant_id": "f3592ae0-340c-4ec6-a499-e1bf3492a1e4",
+  "companion_id": "98d40530-8edc-4bd2-b026-c2d196ccd226",
+  "language": "ta",
+  "app_data": "{\"source\": \"AstroTamil app\", \"profile_name\": \"Person B\", \"gender\": \"Female\", \"overview\": {\"rasi\": \"Kumbam (Aquarius)\", \"rasi_ta\": \"கும்பம்\", \"lagnam\": \"Simmam (Leo)\", \"lagnam_ta\": \"சிம்மம்\", \"today\": \"2026-12-03\"}, \"planets\": [{\"planet\": \"Sun\", \"rasi\": \"Rishabam\", \"house_from_lagnam\": 10}, {\"planet\": \"Moon\", \"rasi\": \"Kumbam\", \"house_from_lagnam\": 7}, {\"planet\": \"Mars\", \"rasi\": \"Kadagam\", \"house_from_lagnam\": 12}, {\"planet\": \"Mercury\", \"rasi\": \"Rishabam\", \"house_from_lagnam\": 10}, {\"planet\": \"Jupiter\", \"rasi\": \"Kadagam\", \"house_from_lagnam\": 12}, {\"planet\": \"Venus\", \"rasi\": \"Kadagam\", \"house_from_lagnam\": 12}, {\"planet\": \"Saturn\", \"rasi\": \"Magaram\", \"house_from_lagnam\": 6}, {\"planet\": \"Rahu\", \"rasi\": \"Dhanusu\", \"house_from_lagnam\": 5}, {\"planet\": \"Ketu\", \"rasi\": \"Mithunam\", \"house_from_lagnam\": 11}], \"dasa\": {\"now\": {\"dasa\": \"Saturn\", \"from\": \"2026-11-29\", \"to\": \"2045-11-29\", \"bhukti\": \"Saturn\", \"bhukti_from\": \"2026-11-29\", \"bhukti_to\": \"2029-12-02\"}, \"next_bhukti\": [\"Mercury\", \"2029-12-02\", \"2032-08-11\"], \"all\": [[\"Saturn\", \"2026-11-29\", \"2045-11-29\"], [\"Mercury\", \"2045-11-29\", \"2062-11-29\"]], \"bhuktis_of_this_dasa\": [[\"Saturn\", \"2026-11-29\", \"2029-12-02\"], [\"Mercury\", \"2029-12-02\", \"2032-08-11\"], [\"Ketu\", \"2032-08-11\", \"2033-09-20\"], [\"Venus\", \"2033-09-20\", \"2036-11-20\"]]}, \"app\": {\"reply_language\": \"Tamil, written in Tamil script\", \"app_language\": \"ta\"}}",
+  "turns": [
+    {
+      "user": "Enaku marriage epo nadakum",
+      "expect": {}
+    },
+    {
+      "user": "Ok apram en husband work epdi irkum? Avar health epdi irkum",
+      "expect": {
+        "asks": true,
+        "no_window": true
+      }
+    },
+    {
+      "user": "Ok en paiyanu ku studies and future epdi irkum",
+      "expect": {
+        "no_window": true
+      }
+    },
+    {
+      "user": "Enaku marriage aagi 11years aachu epodhu kulandhai baakiyam kidaikum",
+      "expect": {
+        "asks": true,
+        "no_window": true
+      }
+    },
+    {
+      "user": "Enaku second marriage epo nadakkum",
+      "expect": {
+        "no_window": true,
+        "not_contains": "next:"
+      }
+    }
+  ]
+}

@@ -5,9 +5,13 @@ import { Select } from "@/components/ui/Select";
 import { Download, RefreshCw, ArrowRight, ClipboardList } from "lucide-react";
 import { api, Caller, AssignmentLogEntry, AssignmentLogSummary } from "@/lib/api";
 import { formatPhone, timeAgo } from "@/lib/utils";
+import { PAGE_SIZE } from "@/lib/pagination";
+import { Pagination } from "@/components/ui/Pagination";
+import { useAuthRole } from "../../contexts/AuthRoleContext";
 import { assignmentReasonLabel } from "../lib/assignmentReason";
+import { MobileRecordCard, MobileRecordHeader } from "@/components/MobileRecord";
 
-const SEGMENT_LABEL: Record<string, string> = { A: "Hot", B: "Warm", C: "Cold", D: "Not Interested" };
+const SEGMENT_LABEL: Record<string, string> = { A: "Hot", B: "Warm", C: "Cold", D: "Not interested" };
 const SEGMENT_STYLE: Record<string, string> = {
   A: "bg-red-50 text-red-600 border-red-200",
   B: "bg-amber-50 text-amber-600 border-amber-200",
@@ -15,7 +19,6 @@ const SEGMENT_STYLE: Record<string, string> = {
   D: "bg-gray-100 text-gray-500 border-gray-200",
 };
 
-const PAGE_SIZE = 50;
 
 export default function AssignmentLog({ callers }: { callers: Caller[] }) {
   const [entries, setEntries] = useState<AssignmentLogEntry[]>([]);
@@ -27,6 +30,16 @@ export default function AssignmentLog({ callers }: { callers: Caller[] }) {
 
   const [callerFilter, setCallerFilter] = useState("");
   const [segmentFilter, setSegmentFilter] = useState("");
+  const [fromDay, setFromDay] = useState("");
+  const [toDay, setToDay] = useState("");
+  const [byHand, setByHand] = useState(false);
+  const { role, permissions } = useAuthRole();
+  const canDownload = role === "owner" || permissions.includes("leads.download");
+  // A day is an Indian day: 12 am to 11:59 pm IST.
+  const dateParams = {
+    from_date: fromDay ? `${fromDay}T00:00:00+05:30` : undefined,
+    to_date: toDay ? `${toDay}T23:59:59.999+05:30` : undefined,
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -36,6 +49,9 @@ export default function AssignmentLog({ callers }: { callers: Caller[] }) {
         limit: PAGE_SIZE,
         caller_id: callerFilter || undefined,
         segment: segmentFilter || undefined,
+        by_hand: byHand || undefined,
+        from_date: fromDay ? `${fromDay}T00:00:00+05:30` : undefined,
+        to_date: toDay ? `${toDay}T23:59:59.999+05:30` : undefined,
       });
       setEntries(Array.isArray(res.data) ? res.data : []);
       setTotal(res.meta?.total || 0);
@@ -44,7 +60,7 @@ export default function AssignmentLog({ callers }: { callers: Caller[] }) {
     } finally {
       setLoading(false);
     }
-  }, [page, callerFilter, segmentFilter]);
+  }, [page, callerFilter, segmentFilter, byHand, fromDay, toDay]);
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => { api.assignmentLog.summary().then(setSummary).catch(() => {}); }, []);
@@ -52,15 +68,14 @@ export default function AssignmentLog({ callers }: { callers: Caller[] }) {
   async function handleExport() {
     setExporting(true);
     try {
-      await api.assignmentLog.exportCsv({ caller_id: callerFilter || undefined, segment: segmentFilter || undefined });
+      await api.assignmentLog.exportCsv({ caller_id: callerFilter || undefined, segment: segmentFilter || undefined, by_hand: byHand || undefined, ...dateParams });
     } catch {
-      toast.error("Export failed");
+      toast.error("Could not prepare the download. Try again.");
     } finally {
       setExporting(false);
     }
   }
 
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const callerSummaryRows = summary
     ? Object.entries(summary.by_caller).map(([id, value]) => (
         typeof value === "number"
@@ -134,20 +149,38 @@ export default function AssignmentLog({ callers }: { callers: Caller[] }) {
             ]}
           />
         </div>
+        <div className="w-[calc(50%-5px)] sm:w-[140px]">
+          <label htmlFor="al-from" className="mb-1 block font-label text-[9px] font-bold uppercase tracking-wider text-on-surface-muted">From</label>
+          <input id="al-from" type="date" value={fromDay} max={toDay || undefined}
+            onChange={(e) => { setPage(1); setFromDay(e.target.value); }}
+            className="h-9 w-full rounded-xl border border-surface-mid bg-white px-2 font-body text-sm text-on-surface" />
+        </div>
+        <div className="w-[calc(50%-5px)] sm:w-[140px]">
+          <label htmlFor="al-to" className="mb-1 block font-label text-[9px] font-bold uppercase tracking-wider text-on-surface-muted">To</label>
+          <input id="al-to" type="date" value={toDay} min={fromDay || undefined}
+            onChange={(e) => { setPage(1); setToDay(e.target.value); }}
+            className="h-9 w-full rounded-xl border border-surface-mid bg-white px-2 font-body text-sm text-on-surface" />
+        </div>
+        <label className="flex h-9 cursor-pointer items-center gap-2 font-label text-xs font-bold text-on-surface">
+          <input type="checkbox" checked={byHand} onChange={(e) => { setPage(1); setByHand(e.target.checked); }} className="h-4 w-4 accent-primary" />
+          Only ones I gave by hand
+        </label>
         <div className="ml-auto flex w-full items-center justify-end gap-2 sm:w-auto">
           <button onClick={load} disabled={loading}
             className="flex h-9 items-center gap-1.5 rounded-full border border-surface-mid bg-white px-3 font-label text-xs font-bold text-on-surface shadow-sm transition-colors hover:border-primary-200 hover:bg-primary-50 hover:text-primary disabled:opacity-50">
             <RefreshCw size={13} className={loading ? "animate-spin" : ""} /> Refresh
           </button>
-          <button onClick={handleExport} disabled={exporting}
-            className="flex h-9 items-center gap-1.5 rounded-full border border-primary-200 bg-primary-50 px-3.5 font-label text-xs font-bold text-primary shadow-sm transition-colors hover:bg-primary-100 disabled:opacity-50">
-            <Download size={13} /> {exporting ? "Exporting…" : "Export CSV"}
-          </button>
+          {canDownload && (
+            <button onClick={handleExport} disabled={exporting}
+              className="flex h-9 items-center gap-1.5 rounded-full border border-primary-200 bg-primary-50 px-3.5 font-label text-xs font-bold text-primary shadow-sm transition-colors hover:bg-primary-100 disabled:opacity-50">
+              <Download size={13} /> {exporting ? "Preparing…" : "Download the list"}
+            </button>
+          )}
         </div>
       </div>
 
       {/* Table */}
-      <div className="overflow-hidden rounded-2xl bg-surface shadow-sm ring-1 ring-[#c4c7c7]/15">
+      <div className="hidden overflow-hidden rounded-2xl bg-surface shadow-sm ring-1 ring-[#c4c7c7]/15 md:block">
         <table className="w-full text-left">
           <thead>
             <tr className="border-b border-surface-mid bg-surface-low/60">
@@ -194,18 +227,44 @@ export default function AssignmentLog({ callers }: { callers: Caller[] }) {
         </table>
       </div>
 
+      {/* Phone cards */}
+      <div className="space-y-2 md:hidden">
+        {loading ? (
+          <p className="rounded-2xl bg-surface px-4 py-8 text-center font-body text-sm text-on-surface-muted ring-1 ring-[#c4c7c7]/15">Loading…</p>
+        ) : entries.length === 0 ? (
+          <p className="rounded-2xl bg-surface px-4 py-8 text-center font-body text-sm text-on-surface-muted ring-1 ring-[#c4c7c7]/15">No assignments recorded yet.</p>
+        ) : entries.map((e) => (
+          <MobileRecordCard key={e.id} className="p-3">
+            <MobileRecordHeader
+              title={e.lead_name || "—"}
+              subtitle={e.lead_phone ? formatPhone(e.lead_phone) : undefined}
+              aside={
+                <span className="flex flex-col items-end gap-1">
+                  <span className={`rounded-lg border px-2 py-0.5 font-label text-xs font-semibold ${SEGMENT_STYLE[e.segment || "C"] || SEGMENT_STYLE.C}`}>
+                    {SEGMENT_LABEL[e.segment || "C"] || e.segment}
+                  </span>
+                  <span className="font-body text-xs text-on-surface-muted">{timeAgo(e.created_at)}</span>
+                </span>
+              }
+            />
+            <div className="mt-2 font-body text-[13px] text-on-surface">
+              {e.event_type === "reassigned" && e.prev_caller_name ? (
+                <span className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-on-surface-muted line-through">{e.prev_caller_name}</span>
+                  <ArrowRight size={12} className="text-amber-500" aria-hidden />
+                  <span className="font-medium">{e.caller_name || "—"}</span>
+                </span>
+              ) : (
+                <span className="font-medium">{e.caller_name || "—"}</span>
+              )}
+            </div>
+            <div className="mt-1 font-body text-xs text-on-surface-muted">{assignmentReasonLabel(e.reason, e.prev_caller_name)}</div>
+          </MobileRecordCard>
+        ))}
+      </div>
+
       {/* Pagination */}
-      {total > PAGE_SIZE && (
-        <div className="flex items-center justify-between mt-4">
-          <span className="font-body text-xs text-on-surface-muted">{total} total · page {page}/{totalPages}</span>
-          <div className="flex gap-2">
-            <button disabled={page <= 1} onClick={() => setPage((p) => p - 1)}
-              className="px-3 py-1.5 rounded-lg border border-surface-mid font-label text-sm disabled:opacity-40 hover:border-primary/40">Prev</button>
-            <button disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}
-              className="px-3 py-1.5 rounded-lg border border-surface-mid font-label text-sm disabled:opacity-40 hover:border-primary/40">Next</button>
-          </div>
-        </div>
-      )}
+      <Pagination page={page} total={total} onPageChange={setPage} noun="entries" className="mt-4 rounded-2xl border border-border-subtle bg-white shadow-sm" />
     </div>
   );
 }

@@ -251,3 +251,35 @@ def test_the_accept_button_confirms_the_quote_instead_of_an_ai_reply():
             lead_id="L1", tenant_id=T, phone="+919840277889", body="Ask a question", msg_type="button",
             interactive_id=f"quote_ask:{DEAL}"))
     assert accepted.await_count == 1 and reply.await_count == 1  # Ask goes to the AI as a normal message
+
+
+def test_staff_changing_an_item_rule_advance_is_logged_even_when_the_shop_has_no_rule(db):
+    """Shop rule "none" but the item asks an advance: staff typing a different amount must still be logged."""
+    logged = []
+    with patch.object(quotes, "advance_rule", return_value={"kind": "none"}), \
+         patch.object(quotes, "order_advance", return_value=1000000), \
+         patch.object(orders, "log_advance_change", side_effect=lambda *a, **k: logged.append(k)), \
+         patch.object(orders, "notify", AsyncMock(return_value={"sent": True})):
+        run(quotes.create_quote(db, T, {"lead_id": "L1", "items": [{"catalog_item_id": "saree", "qty": 100}],
+                                        "advance": {"kind": "fixed", "value": 5000}}, send=False))
+    assert logged and logged[0]["from_paise"] == 1000000 and logged[0]["to_paise"] == 500000
+
+
+def test_staff_cannot_change_the_advance_when_the_owner_locked_it(db):
+    with patch.object(quotes, "advance_rule", return_value={"kind": "percent", "value": 30, "min_total_paise": 0}), \
+         patch.object(orders, "notify", AsyncMock(return_value={"sent": True})):
+        with pytest.raises(quotes.OrderError, match="owner set one advance rule"):
+            run(quotes.create_quote(db, T, {"lead_id": "L1", "items": [{"catalog_item_id": "saree", "qty": 1}],
+                                            "advance": {"kind": "fixed", "value": 1}}, send=False, may_change_advance=False))
+        out = run(quotes.create_quote(db, T, {"lead_id": "L1", "items": [{"catalog_item_id": "saree", "qty": 1}]},
+                                      send=False, may_change_advance=False))   # the rule itself is fine
+    assert out["order"]
+
+
+def test_advance_options_default_on_and_owner_always_may_change():
+    with patch("app.config_dynamic.get_setting", return_value=None):
+        assert quotes.advance_options(T) == {"staff_can_change": True, "ai_pay_full": True}
+    with patch("app.config_dynamic.get_setting", return_value='{"staff_can_change": false}'):
+        assert quotes.advance_options(T)["staff_can_change"] is False
+        assert quotes.staff_may_change_advance(T, "owner") is True
+        assert quotes.staff_may_change_advance(T, "staff") is False

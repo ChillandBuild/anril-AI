@@ -1,10 +1,10 @@
 import type { FaqEntry } from "./schema";
 
 // Blog articles. Facts about Anril AI come from the SEO brief and the product; the rest is general guidance
-// that does not depend on a number or a competitor. The WhatsApp API pricing article quotes no rupee rates: Meta's
-// rate card is the source. The Wati/Interakt/AiSensy comparison uses only what each tool's own website states, with the check date.
+// that does not depend on a number or a competitor. The WhatsApp API pricing article quotes Meta's INR rate card
+// (effective 1 Oct 2026, checked 5 Dec 2026); re-check it on Meta's pricing page when Meta publishes a new card. The Wati/Interakt/AiSensy comparison uses only what each tool's own website states, with the check date.
 
-export type Block = { type: "h2"; text: string } | { type: "p"; text: string } | { type: "ul"; items: readonly string[] }
+export type Block = { type: "h2"; text: string } | { type: "p"; text: string } | { type: "ul" | "ol"; items: readonly string[] }
   | { type: "table"; head: readonly string[]; rows: readonly (readonly string[])[] }
   | { type: "a"; href: string; label: string };
 
@@ -35,24 +35,26 @@ const ALL_POSTS: readonly Post[] = [
     description:
       "An honest comparison of four WhatsApp tools for Indian businesses: AI replies, Tamil support, bulk campaigns, payments, call tracking and starting price, so you can pick the right one.",
     published: "2026-11-12",
-    updated: "2026-11-13",
+    updated: "2026-12-05",
     author: BLOG_AUTHOR,
     link: { href: "https://wa.me/919047370380", label: "Book a free demo on WhatsApp" },
     body: [
+      { type: "h2", text: "Summary" },
+      { type: "p", text: "Monthly starting prices in India, checked on 5 December 2026 on each vendor's own pricing page: AiSensy has a free plan (paid plans from ₹1,500), Interakt Growth costs ₹2,799 + tax, and Wati Growth costs ₹2,999 (₹2,699 billed quarterly). Anril starts at ₹999 + GST. AI replies are included in Anril's Engage plan, included with credits in Wati Growth, and a paid add-on in AiSensy and Interakt. Anril also replies in Tamil and Tanglish, scores leads Hot, Warm or Cold, and tracks telecaller calls; we could not find these on the other three websites. Meta's WhatsApp message charges are extra on every tool." },
       { type: "p", text: "If your business gets enquiries on WhatsApp, you have probably heard of Wati, Interakt and AiSensy. All three are popular in India. Anril is a newer tool built in Coimbatore. This guide compares them in plain words so you can choose the one that fits you. We make Anril, so we have tried to be fair and stick to what each tool's own website says." },
       { type: "h2", text: "Quick answer" },
       { type: "ul", items: [
         "Want a well-known tool with a team inbox and bot builder: Wati.",
         "Selling products and want a WhatsApp catalogue: Interakt.",
         "Want a free plan to try WhatsApp Business API: AiSensy. Bulk broadcasts need a paid plan.",
-        "Want AI replies in Tamil or Tanglish, lead scoring, payments and call tracking in one place, from ₹999/month: Anril.",
+        "Want AI replies in Tamil or Tanglish, lead scoring, payments and call tracking in one place: Anril (plans from ₹999/month).",
       ] },
       { type: "h2", text: "Comparison table" },
       { type: "table", head: ["", "Wati", "Interakt", "AiSensy", "Anril"], rows: [
         ["Starting price (per month)", "Growth ₹2,999 monthly, or ₹2,699 billed quarterly", "Growth ₹2,799 + tax (WhatsApp + Instagram). Instagram-only Starter ₹999 + tax", "Free Forever ₹0. Paid: Basic ₹1,500, Pro ₹3,200", "From ₹999 + GST"],
         ["Bulk WhatsApp campaigns", "Yes", "Yes, on WhatsApp plans", "Yes, on paid plans only (not on Free Forever)", "Yes (Reach)"],
         ["AI replies from your own business info", "Yes. Growth includes 2,000 AI credits a month", "WhatsApp AI Agents add-on listed at ₹3,000", "AI Agent add-on ₹1,350/month for 1,000 AI messages", "Yes, included (Engage)"],
-        ["Replies in Tamil / Tanglish by default", "—", "—", "—", "Yes"],
+        ["Replies in Tamil / Tanglish when the customer writes that way", "—", "—", "—", "Yes"],
         ["Understands voice notes", "—", "—", "—", "Yes"],
         ["Hot / Warm / Cold lead scoring", "—", "—", "—", "Yes"],
         ["Instagram + Facebook DMs in same inbox", "Yes (Growth plan)", "Instagram yes; Facebook —", "—", "Yes"],
@@ -60,7 +62,7 @@ const ALL_POSTS: readonly Post[] = [
         ["Telecaller call tracking (Tamil)", "—", "—", "—", "Yes (CallIQ)"],
         ["Free trial or free plan", "7-day free trial", "Free trial (length —)", "Free Forever plan (no broadcasts)", "No free trial, free demos"],
       ] },
-      { type: "p", text: "Prices checked on 13 November 2026 on each vendor's India pricing page. Meta's WhatsApp message charges may apply separately; rates and free allowances vary by provider and message type. A dash (—) means we could not verify the claim." },
+      { type: "p", text: "Prices checked on 5 December 2026 on each vendor's India pricing page. Meta's WhatsApp message charges may apply separately; rates and free allowances vary by provider and message type. A dash (—) means we could not verify the claim." },
       { type: "h2", text: "Wati" },
       { type: "p", text: "Wati is a well-known WhatsApp tool with a team inbox, a bot builder and broadcasts. It is a good fit for teams that want a mature tool and will build their own bot flows." },
       { type: "h2", text: "Interakt" },
@@ -68,7 +70,7 @@ const ALL_POSTS: readonly Post[] = [
       { type: "h2", text: "AiSensy" },
       { type: "p", text: "AiSensy has a free plan to start with (broadcasts need a paid plan) and AI as an add-on. It is a good fit for trying WhatsApp marketing at low cost." },
       { type: "h2", text: "Anril" },
-      { type: "p", text: "Anril joins five parts in one system: Reach (bulk WhatsApp campaigns), Engage (AI replies on WhatsApp, Instagram, Facebook and Telegram, with Hot/Warm/Cold lead scoring and hand-over to your team), Commerce (Razorpay payment links, orders, stock and dispatch) and CallIQ (telecaller call tracking that understands Tamil). It replies in Tanglish by default and understands voice notes. Plans start from ₹999/month. No free trial, but free live demos." },
+      { type: "p", text: "Anril joins five parts in one system: Reach (bulk WhatsApp campaigns), Engage (AI replies on WhatsApp, Instagram, Facebook and Telegram, with Hot/Warm/Cold lead scoring and hand-over to your team), Commerce (Razorpay payment links, orders, stock and dispatch) and CallIQ (telecaller call tracking that understands Tamil). It replies in each customer's own language, including Tamil and Tanglish, and understands voice notes. Plans start from ₹999/month. No free trial, but free live demos." },
       { type: "p", text: "Best for: schools, colleges, study-abroad consultants, clinics, real estate and D2C brands that get many enquiries and want them answered and followed up." },
       { type: "h2", text: "How to choose" },
       { type: "ul", items: [
@@ -79,10 +81,13 @@ const ALL_POSTS: readonly Post[] = [
         "Do you have telecallers whose calls you want to track?",
       ] },
       { type: "a", href: "/blog/how-to-choose-a-whatsapp-business-tool", label: "See our 7 questions to ask" },
+      { type: "a", href: "/wati-alternative", label: "Anril as a Wati alternative" },
+      { type: "a", href: "/interakt-alternative", label: "Anril as an Interakt alternative" },
+      { type: "a", href: "/aisensy-alternative", label: "Anril as an AiSensy alternative" },
     ],
     faqs: [
-      { q: "Which is the cheapest WhatsApp tool in India?", a: "AiSensy has a free plan, but bulk broadcasts need a paid plan (Basic from ₹1,500/month). Among paid plans with AI replies included, Anril starts from ₹999/month. Meta's message charges may apply separately on all tools." },
-      { q: "Which WhatsApp tool replies in Tamil?", a: "Anril replies in Tamil and Tanglish by default." },
+      { q: "Which is the cheapest WhatsApp tool in India?", a: "AiSensy has a free plan, but bulk broadcasts need a paid plan (Basic from ₹1,500/month). Anril plans start from ₹999/month, with AI replies in the Engage plan. Meta's message charges may apply separately on all tools." },
+      { q: "Which WhatsApp tool replies in Tamil?", a: "Anril replies in the customer's own language, including Tamil and Tanglish." },
       { q: "Is Anril an alternative to Wati?", a: "Yes. Anril covers bulk campaigns and AI replies like Wati, and also adds lead scoring, payments and telecaller call tracking in the same system." },
     ],
   },
@@ -99,13 +104,13 @@ const ALL_POSTS: readonly Post[] = [
     body: [
       { type: "p", text: "To choose a WhatsApp business tool, decide what you need it to do beyond sending messages, then ask each provider the same seven questions and compare the total monthly cost for your team. A tool that looks cheap on its price page can cost more once users, add-ons and message charges are included." },
       { type: "h2", text: "1. What is the total monthly cost?" },
-      { type: "p", text: "Ask for the plan price, the cost of extra users, any add-ons you would need, and how billing works: monthly, quarterly or yearly, with or without taxes. On every provider, Meta also charges for the WhatsApp messages you send, and that is billed separately from the plan. Anril plans start from ₹999 a month (plus GST), or ₹799 a month on a yearly plan." },
+      { type: "p", text: "Ask for the plan price, the cost of extra users, any add-ons you would need, and how billing works: monthly, quarterly or yearly, with or without taxes. On every provider, Meta also charges for the WhatsApp messages you send, and that is billed separately from the plan. Anril plans start from ₹999 a month (plus GST)." },
       { type: "h2", text: "2. Does it use the official WhatsApp Business API?" },
       { type: "p", text: "The official API is what keeps your number safe when you send campaigns. Ask the provider how it connects to WhatsApp. Anril connects through Meta's official WhatsApp Business API." },
       { type: "h2", text: "3. How good are the AI replies, and how are they counted?" },
       { type: "p", text: "Ask to see the AI answer questions about your own business, not a canned demo. Ask how replies are counted and what happens when you reach the limit. With Anril, only AI replies are counted, not customer messages." },
       { type: "h2", text: "4. Does it reply in your customers' language?" },
-      { type: "p", text: "Many customers in Tamil Nadu write Tamil in English letters. Anril replies in Tanglish by default and can reply in any language. It also understands voice notes." },
+      { type: "p", text: "Many customers in Tamil Nadu write Tamil in English letters. Anril replies in the language each customer writes in, including Tamil, Tanglish and English. It also understands voice notes." },
       { type: "h2", text: "5. Does it tell you who is ready to buy?" },
       { type: "p", text: "A long list of chats is not much help. Look for lead scoring and a clean handover to a person with the whole conversation. Anril scores each lead Hot, Warm or Cold and updates the score with every message." },
       { type: "h2", text: "6. Can it handle calls and payments too?" },
@@ -188,7 +193,7 @@ const ALL_POSTS: readonly Post[] = [
       { type: "h2", text: "What we have not measured" },
       { type: "p", text: "We have not published a before-and-after reply time, a change in sales or a cost saving, because we have not measured them in a way we could prove. Conversation volumes vary from month to month, and another business will see different numbers. When we have measured figures, we will add them here with the date." },
       { type: "h2", text: "What this means for your business" },
-      { type: "p", text: "If your customers message you more often than your team can answer, the same setup can apply: Anril replies in seconds from your own business information, in Tanglish or any language, and hands the chat to your team when a person is needed. Book a free demo and we will set it up with questions like your customers really ask." },
+      { type: "p", text: "If your customers message you more often than your team can answer, the same setup can apply: Anril replies in seconds from your own business information, in each customer's own language, and hands the chat to your team when a person is needed. Book a free demo and we will set it up with questions like your customers really ask." },
     ],
     faqs: [
       { q: "Is this an outside customer?", a: "No. It is a customer-facing business in the same group that builds Anril. We do not name it." },
@@ -245,7 +250,7 @@ const ALL_POSTS: readonly Post[] = [
       { type: "h2", text: "Rule-based bots and AI agents" },
       { type: "p", text: "Older rule-based bots follow a fixed menu: press 1 for timings, press 2 for prices. They work for simple needs but fail as soon as a customer types something the menu did not expect. An AI agent reads the customer's actual message and answers from information you give it about your business, so it can handle questions asked in different ways." },
       { type: "h2", text: "What a WhatsApp AI agent can do" },
-      { type: "ul", items: ["Reply in seconds, including at night and on holidays.", "Answer questions about your services, prices, timings and location.", "Send photos and price lists.", "Reply in the customer's language. Anril replies in Tanglish by default and can use any language.", "Understand voice notes.", "Score each lead Hot, Warm or Cold, and hand hot leads to your team."] },
+      { type: "ul", items: ["Reply in seconds, including at night and on holidays.", "Answer questions about your services, prices, timings and location.", "Send photos and price lists.", "Reply in the customer's language. Anril replies in each customer's own language, including Tamil, Tanglish and English.", "Understand voice notes.", "Score each lead Hot, Warm or Cold, and hand hot leads to your team."] },
       { type: "h2", text: "Does a small business need one?" },
       { type: "p", text: "Ask three questions. Do customers message you outside working hours? Do the same questions arrive again and again? Do some enquiries go cold because nobody replied quickly? If the answer to any of them is yes, an AI agent will probably save time and recover enquiries you are losing today. If you get a handful of messages a week and answer all of them within minutes, you may not need one yet." },
       { type: "h2", text: "What to check before you buy" },
@@ -255,7 +260,7 @@ const ALL_POSTS: readonly Post[] = [
     ],
     faqs: [
       { q: "Will customers know they are talking to an AI?", a: "If a customer asks, Anril's AI agent says it is an AI assistant." },
-      { q: "Can an AI agent reply in Tamil?", a: "Anril replies in Tanglish by default and can reply in any language. It also understands voice notes." },
+      { q: "Can an AI agent reply in Tamil?", a: "Anril replies in the language each customer writes in, including Tamil, Tanglish and English. It also understands voice notes." },
       { q: "How much does a WhatsApp AI agent cost?", a: "Anril plans start from ₹999 a month (plus GST). WhatsApp message charges from Meta are separate." },
     ],
   },
@@ -355,7 +360,7 @@ const ALL_POSTS: readonly Post[] = [
     description:
       "How WhatsApp Business API pricing works in India: Meta charges per delivered message by category, plus your provider's plan. What's free, with an example.",
     published: "2026-11-02",
-    updated: "2026-11-02",
+    updated: "2026-12-05",
     author: BLOG_AUTHOR,
     link: { href: "/pricing", label: "Anril plans from ₹999 a month" },
     body: [
@@ -368,29 +373,39 @@ const ALL_POSTS: readonly Post[] = [
       { type: "ul", items: ["Messages that customers send to your business.", "Each business phone number gets 1,000 free service messages a month. They do not roll over.", "When a customer messages you by tapping a Click to WhatsApp ad, a free entry point window opens (Meta says up to 7 days), and your messages in that window are free."] },
       { type: "p", text: "Meta has changed these rules several times, and one change took effect on 1 October 2026: utility templates sent inside an open customer service window used to be free and are now charged, except inside a free entry point window. Always check Meta's current rules before you budget." },
       { type: "h2", text: "Where to find the current rates in India" },
-      { type: "p", text: "Meta publishes the exact rates for each country in its rate card, and they change from time to time. Marketing is the most expensive category, and Meta raised the India marketing rate on 1 January 2026. Check the current rupee rates on Meta's rate card, or ask your provider, before you plan. Rates exclude GST, and a provider may add its own markup." },
+      { type: "p", text: "These are Meta's own rates for messages delivered to Indian numbers, from Meta's INR rate card effective 1 October 2026 (checked on 5 December 2026). Meta says the INR rates for India do not change on 1 January 2027." },
+      { type: "table", head: ["Message category", "Meta rate per delivered message (India, INR)"], rows: [
+        ["Marketing", "₹0.8631"],
+        ["Utility", "₹0.1150"],
+        ["Authentication", "₹0.1150"],
+        ["Service (after the 1,000 free each month)", "₹0.1150"],
+        ["Messages customers send you", "Free"],
+      ] },
+      { type: "p", text: "Rates exclude GST, and a provider may add its own markup on top. Meta changes its rates from time to time, so check Meta's pricing page before a large campaign." },
+      { type: "a", href: "https://developers.facebook.com/docs/whatsapp/pricing", label: "Meta's WhatsApp Business Platform pricing page" },
       { type: "p", text: "Meta also now bills Indian businesses in rupees. Eligible accounts must move to INR billing by 31 December 2026." },
       { type: "h2", text: "Part 2: your provider's plan" },
       { type: "p", text: "A provider connects you to the API and gives you the tools to use it: campaigns, a shared inbox, an AI agent and reports. Plans vary in what they include and how they count usage. Anril plans start from ₹999 a month (plus GST). Only AI replies are counted, not customer messages, and WhatsApp message charges from Meta are billed separately." },
       { type: "h2", text: "A worked example" },
-      { type: "p", text: "Say you send a marketing campaign to 5,000 contacts and 4,800 messages are delivered. Your Meta cost is 4,800 multiplied by the current marketing rate. Customers who reply start a 24-hour window, and your answers inside that window are service messages, which count towards the 1,000 free service messages a month. Your provider's plan is added on top, plus GST." },
+      { type: "p", text: "Say you send a marketing campaign to 5,000 contacts and 4,800 messages are delivered. Your Meta cost is 4,800 × ₹0.8631 = about ₹4,143, plus GST. Customers who reply start a 24-hour window, and your answers inside that window are service messages, which count towards the 1,000 free service messages a month. Your provider's plan is added on top, plus GST." },
       { type: "h2", text: "How to keep WhatsApp costs down" },
       { type: "ul", items: ["Send marketing messages only to people who want them, since you pay for every delivered message.", "Segment your list so each message is relevant and gets replies.", "Use Click to WhatsApp ads, because the free entry point window makes the first conversation free.", "Answer replies inside the 24-hour window with service messages instead of sending new templates."] },
     ],
     faqs: [
       { q: "Is WhatsApp Business API free?", a: "No. Meta charges for delivered business messages, by category, and a provider charges for its plan. Messages customers send you are free, and each number gets 1,000 free service messages a month." },
+      { q: "How much does one WhatsApp marketing message cost in India?", a: "Meta charges ₹0.8631 for each delivered marketing message to an Indian number, and ₹0.1150 for utility, authentication and paid service messages (Meta's INR rate card effective 1 October 2026). GST and your provider's plan are extra." },
       { q: "Does Anril's price include WhatsApp message charges?", a: "No. WhatsApp message charges from Meta are billed separately from the Anril plan." },
       { q: "How much does Anril cost?", a: "Plans start from ₹999 a month (plus GST)." },
     ],
   },
   {
     slug: "instagram-auto-dm-reply-automatically",
-    seoTitle: "Instagram Auto DM: Reply to Every Message",
+    seoTitle: "Instagram Auto Reply: Auto DM Every Message (2026)",
     title: "Instagram auto DM: how to reply to every Instagram message automatically",
     description:
-      "Instagram auto DM replies answer customer messages in seconds, even at night. Learn what automation can do, what to avoid, and how to hand over to a person.",
+      "Instagram auto DM replies answer customer messages in seconds, even at night. Learn how to auto-reply to comments and DMs, and hand over to a person.",
     published: "2026-11-02",
-    updated: "2026-11-02",
+    updated: "2026-12-05",
     author: BLOG_AUTHOR,
     link: { href: "/whatsapp-chatbot", label: "Anril's AI agent for WhatsApp, Instagram and Facebook" },
     body: [
@@ -400,9 +415,20 @@ const ALL_POSTS: readonly Post[] = [
       { type: "h2", text: "Three kinds of Instagram auto-reply" },
       { type: "ul", items: ["Away message: a fixed note such as \"we will reply soon\". It is better than silence but answers nothing.", "Menu or keyword replies: the customer picks an option, or types a word, and gets a fixed answer. Good for a short list of questions, and frustrating for anything else.", "AI replies: an assistant reads the customer's real message and answers from the information you gave it. This is what Anril does for Instagram DMs."] },
       { type: "h2", text: "What a good AI reply setup does" },
-      { type: "ul", items: ["Answers questions about your products, prices, timings and location in seconds, at any hour.", "Replies in the customer's language. Anril replies in Tanglish by default and can use any language.", "Scores each lead Hot, Warm or Cold, so you can see who is ready to buy.", "Hands the chat to a person, with everything said so far, when the customer needs one.", "Keeps Instagram, WhatsApp and Facebook enquiries in one list."] },
+      { type: "ul", items: ["Answers questions about your products, prices, timings and location in seconds, at any hour.", "Replies in the customer's language. Anril replies in each customer's own language, including Tamil, Tanglish and English.", "Scores each lead Hot, Warm or Cold, so you can see who is ready to buy.", "Hands the chat to a person, with everything said so far, when the customer needs one.", "Keeps Instagram, WhatsApp and Facebook enquiries in one list."] },
       { type: "h2", text: "Mistakes to avoid" },
       { type: "ul", items: ["Pretending the assistant is a person. If a customer asks, Anril says it is an AI assistant.", "Setting up automation and never checking it. Review the conversations regularly and update the information the assistant uses.", "Having no handover. Customers who want a person should reach one easily.", "Treating Instagram as separate from your other channels, so leads get lost."] },
+      { type: "h2", text: "How to auto-reply to Instagram comments" },
+      { type: "p", text: "Meta's free Meta Business Suite can send a private message to anyone who comments a chosen keyword on your post, such as \"price\" or \"details\". Meta calls this a Comment to message automation. To set it up on a computer (keyword automations are not available on the mobile app):" },
+      { type: "ol", items: [
+        "Switch your Instagram account to a professional (business or creator) account and connect it to Meta Business Suite.",
+        "In Meta Business Suite on desktop, open Inbox and click Automations.",
+        "Click Create automation, then choose Comment to message.",
+        "Choose the Instagram account, enter the keywords or phrases to watch for, and write the message to send.",
+        "Save it, then check that the toggle under Status is on. It can take a few minutes to appear.",
+      ] },
+      { type: "p", text: "Comment to message only answers comments that contain your keywords, and the reply arrives as a DM. Once the person replies to that DM, Anril's AI can take over the conversation, answer their questions and score the lead." },
+      { type: "a", href: "https://www.facebook.com/business/help/318238182723007", label: "Meta's guide to Inbox automations" },
       { type: "h2", text: "How to set it up with Anril" },
       { type: "p", text: "Connect your Instagram business account to Anril, add your business information to the knowledge base, and the AI starts replying to DMs. You can edit the information at any time, and the change works instantly. Book a free demo and we will set it up with questions like the ones your customers really ask." },
     ],
@@ -410,6 +436,7 @@ const ALL_POSTS: readonly Post[] = [
       { q: "Can I auto-reply to Instagram DMs for free?", a: "Instagram offers basic saved replies and away messages for business accounts. For AI replies that answer real questions and score leads, you need a tool such as Anril, with plans from ₹999 a month (plus GST)." },
       { q: "Does Anril work on Instagram?", a: "Yes. Anril replies to enquiries on WhatsApp, Instagram DMs and Facebook Messenger." },
       { q: "Will customers know it is an AI?", a: "If a customer asks, Anril's AI agent says it is an AI assistant." },
+      { q: "How do I auto-reply to Instagram comments?", a: "In Meta Business Suite on desktop, go to Inbox, Automations, Create automation, and choose Comment to message. Enter the keywords to watch for and the message to send. Anyone who comments one of those keywords gets your message as a DM." },
     ],
   },
 ];

@@ -207,7 +207,13 @@ def wrapup_context(row: dict | None, failed_before: int, now: datetime) -> dict:
     prefill = None
     if cloud and row.get("status") in ("completed", "no_answer", "missed"):
         prefill = "not_picked" if never else "connected"
+    # The AI's suggestion only pre-fills the form, and only while the call is not wrapped up yet.
+    evaluation = (row or {}).get("evaluation")
+    suggestion = evaluation.get("suggestion") if isinstance(evaluation, dict) else None
+    if (row or {}).get("manual_status") or not isinstance(suggestion, dict):
+        suggestion = None
     return {
+        "ai_suggestion": suggestion,
         "connect_prefill": prefill,
         "never_connected": never,
         "failed_before": failed_before,

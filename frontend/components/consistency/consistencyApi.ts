@@ -41,11 +41,12 @@ async function detailOrDefault(res: Response, fallback: string): Promise<string>
 
 function normalizeReport(raw: Partial<Report>): Report {
   return {
-    issues: raw.issues ?? [],
+    // A pair issue has no single quote: give it an empty one so every reader can rely on a string.
+    issues: (raw.issues ?? []).map((issue) => (issue.pick ? { ...issue, quote: issue.quote ?? "", truth: issue.truth ?? "" } : issue)),
     checked_at: raw.checked_at ?? null,
     stale: Boolean(raw.stale),
     suggestions_complete: raw.suggestions_complete,
-    dismissed_issues: raw.dismissed_issues ?? [],
+    dismissed_issues: (raw.dismissed_issues ?? []).map((item) => ({ ...item, quote: item.quote ?? "" })),
   };
 }
 
@@ -64,12 +65,13 @@ export async function checkNow(): Promise<Report> {
   return normalizeReport(await res.json());
 }
 
-export async function fixIssue(id: string, text?: string): Promise<void> {
+/** `keep` is for a pair issue: the line to keep; the other line is rewritten to match it. */
+export async function fixIssue(id: string, text?: string, keep?: "a" | "b"): Promise<void> {
   const auth = await getAuthHeaders();
   const res = await fetch(`${BASE}/issues/${id}/fix`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...auth },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text, keep }),
   });
   if (!res.ok) throw new Error(await detailOrDefault(res, "Couldn't apply this fix. Please try again."));
 }

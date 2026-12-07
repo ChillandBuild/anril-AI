@@ -2,7 +2,7 @@
 
 Two doors, both ending in engine.reply / engine.continue_reply:
 - /chat, /chat/continue: server to server, "Authorization: Bearer acs_live_...". The tenant
-  comes from the key, never from the body.
+  comes from the key, never from the body. /forget (same key) wipes a deleted profile or account.
 - /widget/session, /widget/chat, /widget/chat/continue: the web widget. The body carries the
   character id plus a user id signed by the business's server (app/companion/keys.py). The
   tenant comes from the character, and the signature must match one of THAT tenant's keys.
@@ -11,12 +11,12 @@ Only live characters answer here (drafts are tested in the dashboard). Every err
 {"error": "...", "code": "..."}. Logs carry ids and codes, never message text.
 
 Rate limits (in-process, like private_send): 120/min per IP before any DB lookup, 600/min per
-business, 20/min per person.
+business, 20/min per person. /feedback and /widget/feedback have their own 60/min per person.
 """
 import logging
 import time
 from datetime import datetime, timezone
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Request
@@ -25,10 +25,12 @@ from starlette.background import BackgroundTask
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from app.companion import engine, keys, store
-from app.companion.models import AppData, AppTool, ToolResult
+from app.companion.models import AppData, AppTool, ReplyLanguage, ToolResult
 from app.companion.reply_format import ReplyFormat
 from app.companion.tools import MAX_TOOLS, ToolsInvalid
+from app.db.supabase import get_supabase
 from app.routes.auto_messages import _SlidingWindow, _client_ip
+from app.services.audit_log import record_audit_event
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +45,12 @@ TOUCH_EVERY_SECONDS = 60
 _ip_limiter = _SlidingWindow(IP_PER_MINUTE, 60)
 _tenant_limiter = _SlidingWindow(TENANT_PER_MINUTE, 60)
 _person_limiter = _SlidingWindow(PERSON_PER_MINUTE, 60)
+# /forget has its own budget: a client's bulk delete job must not use up live chat's limits (or hit them).
+FORGET_PER_MINUTE = 600
+_forget_limiter = _SlidingWindow(FORGET_PER_MINUTE, 60)
+# Thumbs up/down has its own budget, so rating replies never uses up a person's chat limit.
+FEEDBACK_PER_MINUTE = 60
+_feedback_limiter = _SlidingWindow(FEEDBACK_PER_MINUTE, 60)
 _NO_STORE = {"Cache-Control": "no-store"}
 _last_touch: dict[str, float] = {}
 
@@ -50,6 +58,7 @@ _last_touch: dict[str, float] = {}
 class ApiError(Exception):
     def __init__(self, status: int, code: str, message: str, headers: dict | None = None):
         self.status, self.code, self.message, self.headers = status, code, message, headers or {}
+        self.extra: dict = {}   # more body fields, e.g. a 503's "chips" (_reply)
 
 
 def _json(content: dict, status: int = 200, headers: dict | None = None) -> JSONResponse:
@@ -57,7 +66,7 @@ def _json(content: dict, status: int = 200, headers: dict | None = None) -> JSON
 
 
 def _error(exc: ApiError) -> JSONResponse:
-    return _json({"error": exc.message, "code": exc.code}, exc.status, exc.headers)
+    return _json({**exc.extra, "error": exc.message, "code": exc.code}, exc.status, exc.headers)
 
 
 _RATE = ApiError(429, "rate_limited", "Too many messages. Try again in a minute.", {"Retry-After": "60"})
@@ -116,6 +125,7 @@ class ServerChatIn(_Body):
     tools: list[AppTool] = Field(default_factory=list, max_length=MAX_TOOLS)
     app_data: AppData = None   # what your app knows about this person (text or a JSON object, up to 12,000 chars)
     reply_format: ReplyFormat | None = None   # opt in to bubbles, chips, a button and a tag (reply_format.py)
+    reply_language: ReplyLanguage = None   # "en", "ta", "ta-en" or a name like "English"; None = the character's
 
 
 class ServerContinueIn(_Body):
@@ -123,6 +133,21 @@ class ServerContinueIn(_Body):
     profile_id: str | None = ProfileId
     turn_id: UUID
     results: list[ToolResult] = Field(default_factory=list, max_length=MAX_TOOLS)
+
+
+class ServerForgetIn(_Body):
+    user_id: str = UserId
+    profile_id: str | None = ProfileId   # given: just this profile; left out: the user and every profile
+
+
+Rating = Literal["up", "down", "none"]   # "none" takes the rating back
+
+
+class ServerFeedbackIn(_Body):
+    user_id: str = UserId
+    profile_id: str | None = ProfileId
+    message_id: UUID          # the "message_id" the chat reply came with
+    rating: Rating
 
 
 class WidgetAuthIn(_Body):
@@ -141,11 +166,17 @@ class WidgetChatIn(WidgetAuthIn):
     tools: list[AppTool] = Field(default_factory=list, max_length=MAX_TOOLS)
     app_data: AppData = None
     reply_format: ReplyFormat | None = None
+    reply_language: ReplyLanguage = None
 
 
 class WidgetContinueIn(WidgetAuthIn):
     turn_id: UUID
     results: list[ToolResult] = Field(default_factory=list, max_length=MAX_TOOLS)
+
+
+class WidgetFeedbackIn(WidgetAuthIn):
+    message_id: UUID
+    rating: Rating
 
 
 # --- who is calling ---------------------------------------------------------------------------
@@ -155,16 +186,22 @@ def _check_ip(request: Request) -> None:
         raise _RATE
 
 
-def _check_person(tenant_id: str, user_id: str, profile_id: str | None = None) -> str:
+def _valid_person(user_id: str, profile_id: str | None = None) -> str:
     """The person's key (keys.person_key): "u42", or "u42~p7" when the app names a profile."""
     if not keys.valid_user_id(user_id):
         raise ApiError(422, "invalid_user_id", "user_id may use letters, digits and _ . @ : - (up to 128)")
     if profile_id is not None and not keys.valid_profile_id(profile_id):
         raise ApiError(422, "invalid_profile_id", "profile_id may use letters, digits and _ . @ : - (up to 64)")
+    return keys.person_key(user_id, profile_id)
+
+
+def _check_person(tenant_id: str, user_id: str, profile_id: str | None = None) -> str:
+    """_valid_person plus the chat rate limits."""
+    person_key = _valid_person(user_id, profile_id)
     # Person first: a person over their own limit must not use up the business-wide budget.
     if not _person_limiter.allow(f"{tenant_id}:{user_id}") or not _tenant_limiter.allow(tenant_id):
         raise _RATE
-    return keys.person_key(user_id, profile_id)
+    return person_key
 
 
 async def _touch(tenant_id: str, key_id: str) -> None:
@@ -179,7 +216,8 @@ async def _touch(tenant_id: str, key_id: str) -> None:
         logger.warning("companion key heartbeat failed (%s)", type(exc).__name__)
 
 
-async def _server_tenant(request: Request) -> str:
+async def _server_key(request: Request) -> dict:
+    """The active key row behind "Authorization: Bearer acs_live_...". Its tenant_id is the business."""
     _check_ip(request)
     header = request.headers.get("authorization") or ""
     raw = header[7:].strip() if header[:7].lower() == "bearer " else ""
@@ -189,7 +227,11 @@ async def _server_tenant(request: Request) -> str:
     if not row:
         raise ApiError(401, "invalid_key", "This key is wrong or was revoked")
     await _touch(row["tenant_id"], row["id"])
-    return row["tenant_id"]
+    return row
+
+
+async def _server_tenant(request: Request) -> str:
+    return (await _server_key(request))["tenant_id"]
 
 
 async def _widget_tenant(request: Request, body: WidgetAuthIn) -> str:
@@ -218,12 +260,31 @@ async def _log_request(row: dict) -> None:
         logger.warning("companion public api: request log insert failed (%s)", type(exc).__name__)
 
 
+# The calls that end in an agent reply. Each finished one ("status": "done") is +1 on the business's monthly
+# agent_reply counter (Agents -> Usage); a tool pause is not, the reply after the tools is.
+REPLY_KINDS = frozenset({"chat", "chat_continue", "widget_chat", "widget_continue"})
+
+
+async def _after_response(row: dict, count_reply: bool) -> None:
+    """Runs after the response is sent: the request log row, then the usage count. Never raises."""
+    await _log_request(row)
+    if count_reply:
+        try:
+            await store.count_agent_reply(row["tenant_id"])
+        except Exception as exc:
+            logger.warning("companion public api: usage count failed (%s)", type(exc).__name__)
+
+
 async def _run(call, kind: str, log: dict) -> JSONResponse:
     """Runs one public call and, once the business is known (log["tenant_id"], set by call()),
-    queues one companion_request_log row to be written after the response. No message text."""
+    queues one companion_request_log row to be written after the response (no message text), plus
+    one agent_reply count when the call finished a reply."""
     started = time.monotonic()
+    replied = False
     try:
-        response = _json(await call())
+        result = await call()
+        replied = kind in REPLY_KINDS and isinstance(result, dict) and result.get("status") == "done"
+        response = _json(result)
     except ApiError as exc:
         response = _error(exc)
     except (engine.CompanionError, ToolsInvalid) as exc:
@@ -231,13 +292,31 @@ async def _run(call, kind: str, log: dict) -> JSONResponse:
         logger.info("companion public api: %s", api.code)
         response = _error(api)
     if log.get("tenant_id"):
-        response.background = BackgroundTask(_log_request, {
+        response.background = BackgroundTask(_after_response, {
             "tenant_id": log["tenant_id"], "companion_id": log.get("companion_id"), "kind": kind,
             "external_user_id": log.get("user_id"), "status": response.status_code,
             "ms": int((time.monotonic() - started) * 1000),
             "created_at": datetime.now(timezone.utc).isoformat(),
-        })
+        }, replied)
     return response
+
+
+async def _reply(tenant_id: str, person_key: str, body) -> dict:
+    """One chat message (/chat and /widget/chat). With a reply_format, a 503 (busy, or no AI model set up) still
+    carries the 2 chips every reply shows (engine.error_chips), so the app has a pair under its error line."""
+    try:
+        result = await engine.reply(str(body.companion_id), tenant_id, person_key, body.message.strip(),
+                                    display_name=body.display_name, tools=body.tools, require_live=True,
+                                    timezone_name=body.timezone, app_data=body.app_data,
+                                    profile_name=body.profile_name, reply_format=body.reply_format,
+                                    reply_language=body.reply_language)
+    except (engine.CompanionBusy, engine.CompanionMisconfigured) as exc:
+        api = _engine_error(exc)
+        if body.reply_format is not None:
+            api.extra = {"chips": await engine.error_chips(tenant_id, str(body.companion_id), person_key,
+                                                           body.message.strip(), body.reply_language)}
+        raise api from exc
+    return result.model_dump()
 
 
 # --- server to server -------------------------------------------------------------------------
@@ -249,21 +328,20 @@ async def server_chat(body: ServerChatIn, request: Request):
     or status "tool_call" with a turn_id: run the tools and POST /chat/continue. app_data rides with every
     message (e.g. AstroTamil's chart for this user) and is never stored.
     reply_format {"buttons"?: [{"id", "when", "handoff"?}] (0-6), "questions_left"?}: the reply also carries
-    "bubbles" (1-3 short texts), "chips" (0 or 2 follow-up questions), "button" (one of your ids or null) and
-    "tag" ("counted" = count this question; "ask_back", "greeting", "off_topic", "need_details", a button id,
-    "handoff" or "failed" = don't). "text" is then the bubbles joined by a blank line. Without reply_format
-    those four are null. The format carries over to /chat/continue on its own."""
+    "bubbles" (1-3 short texts), "chips" (always exactly 2 follow-up questions: the first goes on with this
+    reply's topic, the second opens another; none repeats what this person asked or tapped in the last 7 days),
+    "button" (one of your ids or null) and "tag" ("counted" = count this question; "ask_back", "greeting",
+    "off_topic", "need_details", a button id, "handoff" or "failed" = don't). "text" is then the bubbles joined by
+    a blank line. Every reply carries its 2 chips, a "failed" one, a hand-off and questions_left 0 included, and a
+    503 ("busy", "companion_not_configured") carries "chips" next to "error" too. Without reply_format those four
+    are null. The format carries over to /chat/continue on its own."""
     log = {"companion_id": str(body.companion_id), "user_id": body.user_id}
 
     async def call():
         tenant_id = log["tenant_id"] = await _server_tenant(request)
         person_key = _check_person(tenant_id, body.user_id, body.profile_id)
         _require_text(body.message)
-        result = await engine.reply(str(body.companion_id), tenant_id, person_key, body.message.strip(),
-                                    display_name=body.display_name, tools=body.tools, require_live=True,
-                                    timezone_name=body.timezone, app_data=body.app_data,
-                                    profile_name=body.profile_name, reply_format=body.reply_format)
-        return result.model_dump()
+        return await _reply(tenant_id, person_key, body)
     return await _run(call, "chat", log)
 
 
@@ -278,6 +356,85 @@ async def server_continue(body: ServerContinueIn, request: Request):
                                              external_user_id=person_key, require_live=True)
         return result.model_dump()
     return await _run(call, "chat_continue", log)
+
+
+@public_router.post("/forget")
+async def server_forget(body: ServerForgetIn, request: Request):
+    """The business deleted a profile or an account: {"user_id", "profile_id"?} → {"forgotten": bool}.
+    With profile_id ("48213" + "104"): that profile's chats and memories, with every character. Without it:
+    the user and every profile of theirs ("48213", "48213~101", "48213~104"...). false = they never chatted
+    here, not an error, so a delete job can call it for everyone. Server door only: deleting is not the
+    phone's job. A reply still being written at that moment may save one message after the wipe; calling
+    again clears it. Audited like the dashboard's "Delete this person"."""
+    log = {"companion_id": None, "user_id": body.user_id}
+
+    async def call():
+        key = await _server_key(request)
+        tenant_id = log["tenant_id"] = key["tenant_id"]
+        person_key = _valid_person(body.user_id, body.profile_id)
+        if not _forget_limiter.allow(tenant_id):
+            raise _RATE
+        try:
+            people = await store.find_person_rows(tenant_id, person_key)
+            if people:
+                await engine.forget_person(tenant_id, person_key)
+        except Exception as exc:   # e.g. the DB dropped mid-wipe: safe to call again, so say "retry"
+            logger.warning("companion api forget failed (%s)", type(exc).__name__)
+            raise ApiError(503, "busy", "Couldn't finish forgetting. Try again in a few seconds.",
+                           {"Retry-After": "5"}) from exc
+        for person in people:
+            _audit_api_forget(tenant_id, person["id"], key)
+        return {"forgotten": bool(people)}
+    return await _run(call, "forget", log)
+
+
+async def _rate_reply(tenant_id: str, user_id: str, profile_id: str | None, message_id: UUID, rating: str,
+                      companion_id: str | None = None) -> dict:
+    """Thumbs up/down on one reply. The reply must be an assistant message in THIS person's own chat
+    (and, from the widget, with the character the widget was signed for); anything else is one and the
+    same 404, so a caller can't learn which message ids exist. Stores the rating only, never text."""
+    person_key = _valid_person(user_id, profile_id)
+    # Person first, then the business-wide budget: a leaked key cycling user ids still hits a ceiling.
+    if not _feedback_limiter.allow(f"{tenant_id}:{user_id}") or not _tenant_limiter.allow(tenant_id):
+        raise _RATE
+    missing = ApiError(404, "reply_not_found", "That reply was not found for this user.")
+    try:
+        person = await store.find_end_user(tenant_id, person_key)
+        message = person and await store.find_reply_for_feedback(tenant_id, str(message_id), person["id"])
+        if not message or (companion_id and message["companion_id"] != companion_id):
+            raise missing
+        await store.set_reply_feedback(tenant_id, message, rating)
+    except ApiError:
+        raise
+    except Exception as exc:
+        logger.warning("companion public api: feedback failed (%s)", type(exc).__name__)
+        raise ApiError(503, "busy", "Couldn't save the rating. Try again in a few seconds.",
+                       {"Retry-After": "5"}) from exc
+    return {"message_id": str(message_id), "rating": rating}
+
+
+@public_router.post("/feedback")
+async def server_feedback(body: ServerFeedbackIn, request: Request):
+    """{"user_id", "profile_id"?, "message_id", "rating": "up" | "down" | "none"} → {"message_id", "rating"}.
+    Karthik taps thumbs-down under a Jothidar AI reply: send that reply's message_id with "down". A second
+    call changes the rating; "none" takes it back. Not written to the request log (it is not a chat call)."""
+    async def call():
+        tenant_id = await _server_tenant(request)
+        return await _rate_reply(tenant_id, body.user_id, body.profile_id, body.message_id, body.rating)
+    return await _run(call, "feedback", {})
+
+
+def _audit_api_forget(tenant_id: str, end_user_id: str, key: dict) -> None:
+    """Same action as the dashboard's forget; the actor is the key (its row id, from find_active_api_key's
+    "id, tenant_id"), not a login."""
+    try:
+        record_audit_event(
+            get_supabase(), tenant_id=tenant_id, actor_user_id=None, actor_role="api_key",
+            action="tenant.companion_person_forgotten", target_type="companion_end_user",
+            target_id=end_user_id, metadata={"via": "api", "key_id": key["id"]},
+        )
+    except Exception as exc:
+        logger.warning("companion api forget audit failed (%s)", type(exc).__name__)
 
 
 # --- web widget -------------------------------------------------------------------------------
@@ -314,11 +471,7 @@ async def widget_chat(body: WidgetChatIn, request: Request):
         tenant_id = log["tenant_id"] = await _widget_tenant(request, body)
         person_key = _check_person(tenant_id, body.user_id, body.profile_id)
         _require_text(body.message)
-        result = await engine.reply(str(body.companion_id), tenant_id, person_key, body.message.strip(),
-                                    display_name=body.display_name, tools=body.tools, require_live=True,
-                                    timezone_name=body.timezone, app_data=body.app_data,
-                                    profile_name=body.profile_name, reply_format=body.reply_format)
-        return result.model_dump()
+        return await _reply(tenant_id, person_key, body)
     return await _run(call, "widget_chat", log)
 
 
@@ -335,3 +488,13 @@ async def widget_continue(body: WidgetContinueIn, request: Request):
                                              external_user_id=person_key, require_live=True)
         return result.model_dump()
     return await _run(call, "widget_continue", log)
+
+
+@public_router.post("/widget/feedback")
+async def widget_feedback(body: WidgetFeedbackIn, request: Request):
+    """Thumbs up/down from the web widget; the reply must be from the character the widget was signed for."""
+    async def call():
+        tenant_id = await _widget_tenant(request, body)
+        return await _rate_reply(tenant_id, body.user_id, body.profile_id, body.message_id, body.rating,
+                                 companion_id=str(body.companion_id))
+    return await _run(call, "widget_feedback", {})

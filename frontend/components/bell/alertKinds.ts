@@ -41,6 +41,8 @@ export type ChipKey = (typeof CHIPS)[number]["key"];
 
 const CONVERSATIONS = "/dashboard/conversations";
 const TELECALLING = "/dashboard/telecalling";
+/** Call-scoring warnings live on Call IQ › Evaluation (the Needs attention list). */
+const NEEDS_ATTENTION = "/dashboard/call-iq/evaluation#needs-attention";
 // Alerts about one lead open that lead's chat (or, for assignments, the telecalling page) when no link is stored.
 const TELECALLING_LEAD_TYPES = new Set(["lead_assigned", "lead_reassigned", "sim_call_handoff"]);
 const SCHEDULED = "/dashboard/telecalling/scheduled";
@@ -65,6 +67,7 @@ const KINDS: Record<string, AlertKind> = {
   lead_reassigned: { category: "needs_you", icon: "chat", module: "Leads", action: chatAction },
   handover_new: { category: "needs_you", icon: "chat", module: "Chats", action: chatAction },
   lead_hot: { category: "needs_you", icon: "chat", module: "Leads", action: chatAction },
+  hot_lead_waiting: { category: "needs_you", icon: "chat", module: "Chats", action: chatAction },
   supplier_message: { category: "needs_you", icon: "chat", module: "Purchases", action: chatAction },
   booking_new: { category: "needs_you", icon: "info", module: "Bookings", action: bookingsAction("Open bookings") },
   booking_cancelled: { category: "needs_you", icon: "alert", module: "Bookings", action: bookingsAction("Open bookings") },
@@ -77,7 +80,9 @@ const KINDS: Record<string, AlertKind> = {
   callback_claimable: { category: "calls", icon: "phone", module: "Calling", action: fixed("Call back list", SCHEDULED) },
   leads_waiting: { category: "calls", icon: "phone", module: "Calling", action: fixed("Open", TELECALLING) },
   sim_call_handoff: { category: "calls", icon: "phone", module: "Calling", action: { label: "Open", href: () => null } },
-  call_alerts_summary: { category: "calls", icon: "phone", module: "Calling", action: fixed("Open", `${TELECALLING}#needs-attention`) },
+  call_alerts_summary: { category: "calls", icon: "phone", module: "Calling", action: fixed("Open", NEEDS_ATTENTION) },
+  // A manager shared a Call Report tip; the stored link opens that customer on the telecaller's calling page.
+  call_tip: { category: "calls", icon: "info", module: "Calling", action: fixed("Open", TELECALLING) },
 
   deal_double_payment: { category: "money", icon: "money", module: "Orders", action: fixed("See", "/dashboard/deals") },
   intake_double_payment: { category: "money", icon: "money", module: "Paid forms", action: fixed("See", "/dashboard/intake") },
@@ -85,8 +90,14 @@ const KINDS: Record<string, AlertKind> = {
   quote_accepted: { category: "money", icon: "money", module: "Orders", action: fixed("See", "/dashboard/deals") },
   day_closing: { category: "money", icon: "money", module: "Orders", action: fixed("See", "/dashboard/deals/day-closing") },
   purchase_order: { category: "money", icon: "money", module: "Purchases", action: fixed("See", "/dashboard/purchases") },
+  refund_done: { category: "money", icon: "money", module: "Orders", action: fixed("See", "/dashboard/deals") },
+  // "A WhatsApp shop order needs you": paid but short of stock, or a COD order to confirm by phone.
+  // The stored link opens that order; the bell draws "money" as the rupee icon.
+  shop_order: { category: "money", icon: "money", module: "Online shop", action: fixed("Open order", "/dashboard/deals") },
 
   batch_expiry: { category: "stock", icon: "box", module: "Stock", action: fixed("See batches", "/dashboard/catalog?tab=batches") },
+  stock_low: { category: "stock", icon: "box", module: "Stock", action: fixed("See stock", "/dashboard/catalog") },
+  course_seat_free: { category: "other", icon: "alert", module: "Courses", action: fixed("See batches", "/dashboard/catalog/courses") },
 
   sms_low_balance: { category: "other", icon: "sms", module: "SMS", action: fixed("Top up", "/dashboard/sms") },
   scheduled_template_failed: { category: "other", icon: "alert", module: "Scheduled messages", action: fixed("See", "/dashboard/scheduled-templates") },
@@ -107,7 +118,7 @@ const CALL_ALERT: AlertKind = {
   category: "calls",
   icon: "phone",
   module: "Calling",
-  action: fixed("Open", `${TELECALLING}#needs-attention`),
+  action: fixed("Open", NEEDS_ATTENTION),
 };
 
 export function alertKindFor(type: string): AlertKind {
@@ -190,10 +201,10 @@ export function chipCounts(items: Pick<BellAlert, "type">[]): Record<ChipKey, nu
   return counts;
 }
 
-/** Chips to show: All always, the others only when something from the last 7 days belongs to them. */
+/** Chips to show: All and Needs you always, the others only when something from the last 7 days belongs to them. */
 export function visibleChips(items: Pick<BellAlert, "type">[]): { key: ChipKey; label: string; count: number }[] {
   const counts = chipCounts(items);
-  return CHIPS.filter((c) => c.key === "all" || counts[c.key] > 0).map((c) => ({ ...c, count: counts[c.key] }));
+  return CHIPS.filter((c) => c.key === "all" || c.key === "needs_you" || counts[c.key] > 0).map((c) => ({ ...c, count: counts[c.key] }));
 }
 
 export function filterByChip<T extends Pick<BellAlert, "type">>(items: T[], chip: ChipKey): T[] {

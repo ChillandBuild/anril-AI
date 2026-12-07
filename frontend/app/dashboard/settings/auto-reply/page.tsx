@@ -1,9 +1,14 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { MessagesSquare, Send, Sparkles } from "lucide-react";
+import Link from "next/link";
+import { Inbox, MessagesSquare, Moon, Send, Sparkles } from "lucide-react";
+import { toast } from "sonner";
+import { SetupShell } from "@/components/ai-setup/SetupShell";
 import { api, type AutoReplySource } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useSettingsForm } from "../SettingsFormContext";
+import { HandoverFields, useInboxConfig, type InboxConfigState } from "../InboxConfigPanel";
+import { AfterHoursFields, useAfterHours } from "../AfterHoursPanel";
 import {
   Fact,
   Facts,
@@ -15,6 +20,7 @@ import {
   SettingsSection,
   SummaryHint,
   SwitchPill,
+  type SaveState,
   type SectionLoadState,
 } from "../SettingsSection";
 
@@ -30,6 +36,15 @@ type Flags = Record<string, Partial<Record<Field, boolean>>>;
 const GROUP_LABELS: Record<AutoReplySource["group"], string> = {
   channel: "Chat channels",
   lead: "Lead sources",
+};
+
+/** Where each lead source's welcome template is picked. */
+const TEMPLATE_HOME: Record<string, { href: string; where: string }> = {
+  instant_forms: { href: "/dashboard/meta-ads/instant-forms", where: "each form" },
+  indiamart: { href: "/dashboard/settings/connect-channels", where: "IndiaMART tile" },
+  justdial: { href: "/dashboard/settings/connect-channels", where: "JustDial tile" },
+  website: { href: "/dashboard/auto-messages", where: "Website form" },
+  partner: { href: "/dashboard/developer", where: "Developer" },
 };
 
 function parseFlags(raw: string | undefined): Flags {
@@ -62,7 +77,7 @@ function isOn(flags: Flags, key: string, field: Field): boolean {
   return flags[key]?.[field] !== false;
 }
 
-export default function AutoReplySettingsPage() {
+export default function RepliesAndHandoverPage() {
   const { settingFor, drafts, setDrafts, saveStates, canManageSettings, handleSave } = useSettingsForm();
   const [sources, setSources] = useState<AutoReplySource[]>([]);
   const [loadState, setLoadState] = useState<SectionLoadState>("loading");
@@ -142,6 +157,7 @@ export default function AutoReplySettingsPage() {
     );
 
   return (
+    <SetupShell>
     <SettingsAccordion>
       <SettingsSection
         id="ai-auto-reply"
@@ -206,6 +222,11 @@ export default function AutoReplySettingsPage() {
                       <td className="py-2.5 pr-2">
                         <span className="font-medium text-ink">{s.label}</span>
                         {s.hint && <span className="block text-xs text-ink-muted">{s.hint}</span>}
+                        {s.template && TEMPLATE_HOME[s.key] && (
+                          <Link href={TEMPLATE_HOME[s.key].href} className="block font-body text-xs font-semibold text-primary hover:underline">
+                            Template: set in {TEMPLATE_HOME[s.key].where} · change
+                          </Link>
+                        )}
                       </td>
                       <td className="py-2.5 text-center">
                         <div className="flex justify-center">{cell(s, "template", templatesOn)}</div>
@@ -240,7 +261,108 @@ export default function AutoReplySettingsPage() {
           </SectionFooter>
         </SectionLoadGate>
       </SettingsSection>
+
+      <HandoverSection canManage={canManageSettings} />
+      <ClosedSection canManage={canManageSettings} />
     </SettingsAccordion>
+    </SetupShell>
+  );
+}
+
+/** Save one block on its own (the handover and after-hours hooks return an error message, or null). */
+function useBlockSave(save: () => Promise<string | null>, okText: string) {
+  const [state, setState] = useState<SaveState>("idle");
+  const run = async () => {
+    setState("saving");
+    const err = await save();
+    if (err) {
+      setState("idle");
+      toast.error(err);
+      return;
+    }
+    setState("saved");
+    toast.success(okText);
+    setTimeout(() => setState("idle"), 2000);
+  };
+  return { state, run };
+}
+
+/** Inbox & handover: when the AI hands a chat to your team, who gets it (round robin or a person), on which channels. */
+function HandoverSection({ canManage }: { canManage: boolean }) {
+  const inbox: InboxConfigState = useInboxConfig();
+  const { state, run } = useBlockSave(inbox.save, "Inbox & handover saved");
+  const ready = inbox.loadState === "ready";
+  const locked = !canManage || state === "saving";
+  return (
+    <SettingsSection
+      id="inbox-handover"
+      icon={Inbox}
+      accent="violet"
+      title="Inbox & handover"
+      description="When the AI stops and passes the chat to your team for follow-up."
+      status={ready ? { label: inbox.draft.enabled ? "Enabled" : "Disabled", tone: inbox.draft.enabled ? "on" : "off" } : undefined}
+      dirty={inbox.dirty}
+      headerAction={
+        ready ? (
+          <SwitchPill
+            on={inbox.draft.enabled}
+            size="sm"
+            disabled={locked}
+            aria-label="Inbox & handover on or off"
+            onChange={(v) => inbox.setDraft({ ...inbox.draft, enabled: v })}
+          />
+        ) : undefined
+      }
+    >
+      <SectionLoadGate state={inbox.loadState} onRetry={inbox.load}>
+        {!inbox.draft.enabled && (
+          <p className="mb-4 rounded-xl border border-border-subtle bg-surface-subtle px-3 py-2 font-body text-xs text-ink-muted">
+            Off, so no handovers are created automatically. Turn it on with the switch above, then Save.
+          </p>
+        )}
+        <HandoverFields state={inbox} disabled={locked} />
+        <SectionFooter status={<SaveStatus state={state} dirty={inbox.dirty} idleLabel={inbox.draft.enabled ? "Handover is live" : "Handover is off"} />}>
+          <SaveButton state={state} dirty={inbox.dirty} disabled={!canManage} onClick={run} />
+        </SectionFooter>
+      </SectionLoadGate>
+    </SettingsSection>
+  );
+}
+
+/** What Anril says while the team is out (open hours, or the times set here). */
+function ClosedSection({ canManage }: { canManage: boolean }) {
+  const afterHours = useAfterHours();
+  const { state, run } = useBlockSave(afterHours.save, "Closed-hours message saved");
+  const ready = afterHours.loadState === "ready";
+  const locked = !canManage || state === "saving";
+  return (
+    <SettingsSection
+      id="when-closed"
+      icon={Moon}
+      accent="violet"
+      title="When you're closed"
+      description="What Anril says while the team is out."
+      status={ready ? { label: afterHours.draft.enabled ? "On" : "Off", tone: afterHours.draft.enabled ? "on" : "off" } : undefined}
+      dirty={afterHours.dirty}
+      headerAction={
+        ready ? (
+          <SwitchPill
+            on={afterHours.draft.enabled}
+            size="sm"
+            disabled={locked}
+            aria-label="Closed-hours message on or off"
+            onChange={(v) => afterHours.setDraft({ ...afterHours.draft, enabled: v })}
+          />
+        ) : undefined
+      }
+    >
+      <SectionLoadGate state={afterHours.loadState} onRetry={afterHours.load}>
+        <AfterHoursFields state={afterHours} disabled={locked} />
+        <SectionFooter status={<SaveStatus state={state} dirty={afterHours.dirty} idleLabel={afterHours.draft.enabled ? "Closed-hours message is on" : "Closed-hours message is off"} />}>
+          <SaveButton state={state} dirty={afterHours.dirty} disabled={!canManage} onClick={run} />
+        </SectionFooter>
+      </SectionLoadGate>
+    </SettingsSection>
   );
 }
 

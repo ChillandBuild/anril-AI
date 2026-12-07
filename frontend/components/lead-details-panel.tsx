@@ -2,14 +2,16 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { api, API_URL, DealSummary, getAuthHeaders, Lead } from "@/lib/api";
-import { ChevronRight, CheckCircle2, Calendar, TrendingUp, MessageCircle, Plus } from "lucide-react";
+import { ChevronRight, CheckCircle2, Calendar, TrendingUp, MessageCircle, Plus, ShoppingBag } from "lucide-react";
 import { SegmentBadge } from "./segment-badge";
 import { describeScoreEvent, type ScoreEventLike } from "./scoreHistory";
 import { NewDealDialog } from "./deals/NewDealDialog";
 import { StageBadge } from "./deals/StageBadge";
 import { formatRupees } from "./deals/money";
+import { formatPhone, formatDate } from "@/lib/utils";
 import { CustomerActions } from "./chats/CustomerActions";
 import { LeadForms } from "./chats/LeadForms";
+import { InterestedIn } from "./chats/InterestedIn";
 import type { Option } from "./chats/inboxFilters";
 
 // ─── Channel icons ─────────────────────────────────────────────────────────────
@@ -57,14 +59,6 @@ function timeAgo(dateStr: string): string {
   const days = Math.floor(hours / 24);
   if (days < 30) return `${days}d ago`;
   return `${Math.floor(days / 30)}mo ago`;
-}
-
-function formatDate(dateStr: string): string {
-  return new Date(dateStr).toLocaleDateString("en-IN", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
 }
 
 function SourceBadge({ source }: { source: string }) {
@@ -320,10 +314,13 @@ export function LeadDetailsPanel({ lead, team = [], onCollapse, onLeadUpdate }: 
             <div className="min-w-0">
               <p className="font-body text-sm font-semibold text-on-surface truncate">
                 <Link href={`/dashboard/leads/${lead.id}`} title="Open this customer" className="hover:text-primary hover:underline">
-                  {lead.name || "Unnamed lead"}
+                  {lead.name || (lead.phone ? formatPhone(lead.phone) : "No name yet")}
                 </Link>
+                {!lead.name && (
+                  <Link href={`/dashboard/leads/${lead.id}`} className="ml-2 font-label text-xs font-semibold text-primary hover:underline">Add name</Link>
+                )}
               </p>
-              {lead.phone && (
+              {lead.phone && lead.name && (
                 <p className="font-label text-xs text-on-surface-muted mt-0.5">{lead.phone}</p>
               )}
               <div className="flex items-center gap-2 mt-1.5 flex-wrap">
@@ -344,10 +341,6 @@ export function LeadDetailsPanel({ lead, team = [], onCollapse, onLeadUpdate }: 
             </p>
           </Section>
 
-          <Section icon={<TrendingUp size={12} />} title="Segment">
-            <SegmentBadge segment={lead.segment} />
-          </Section>
-
           <Section icon={<TrendingUp size={12} />} title="Group history">
             {loadingHistory && <p className="font-body text-xs text-on-surface-muted">Loading…</p>}
             {!loadingHistory && historyError && <p className="font-body text-xs text-red-500">Failed to load history.</p>}
@@ -365,14 +358,18 @@ export function LeadDetailsPanel({ lead, team = [], onCollapse, onLeadUpdate }: 
             )}
           </Section>
 
+          <Section icon={<ShoppingBag size={12} />} title="Interested in">
+            <InterestedIn leadId={lead.id} />
+          </Section>
+
           <LeadForms leadId={lead.id} />
 
           <div ref={dealsRef} className="scroll-mt-3">
-            <Section icon={<CheckCircle2 size={12} />} title="Deals">
+            <Section icon={<CheckCircle2 size={12} />} title="Orders">
               {loadingDeals && <p className="font-body text-xs text-on-surface-muted">Loading…</p>}
-              {!loadingDeals && dealsError && <p className="font-body text-xs text-red-500">Couldn&apos;t load deals.</p>}
+              {!loadingDeals && dealsError && <p className="font-body text-xs text-red-500">Couldn&apos;t load orders.</p>}
               {!loadingDeals && !dealsError && deals.length === 0 && (
-                <p className="font-body text-xs text-on-surface-muted">No deals yet.</p>
+                <p className="font-body text-xs text-on-surface-muted">No orders yet.</p>
               )}
               {deals.length > 0 && (
                 <div className="space-y-2">
@@ -384,7 +381,7 @@ export function LeadDetailsPanel({ lead, team = [], onCollapse, onLeadUpdate }: 
                 onClick={() => setShowNewDeal(true)}
                 className="mt-2 w-full flex items-center justify-center gap-1.5 py-2 rounded-lg border border-surface-mid font-label text-xs font-semibold text-on-surface hover:bg-surface-mid transition-colors"
               >
-                <Plus size={12} /> New deal
+                <Plus size={12} /> New order
               </button>
             </Section>
           </div>

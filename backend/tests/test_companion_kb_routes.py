@@ -33,7 +33,8 @@ def env(monkeypatch):
         monkeypatch.setattr(module, "get_supabase", lambda: fake)
 
     companion_kb._retry_limiter.reset()
-    calls = {"schedule": [], "answers": [], "copies": []}
+    companion_kb._web_limiter.reset()
+    calls = {"schedule": [], "answers": [], "copies": [], "webs": []}
     sales = [{"id": _uid(), "name": "Price list.pdf", "file_type": "pdf", "created_at": "2026-11-01T00:00:00Z",
               "tenant_id": "t1", "storage_path": "t1/secret/price.pdf"}]
 
@@ -47,6 +48,11 @@ def env(monkeypatch):
         return await kb_store.create_document(tenant_id, collection_id, title="Price list", file_type="pdf",
                                               tier=tier, source="sales_copy", source_document_id=sales_document_id)
 
+    async def add_from_web(tenant_id, url, collection_id, tier):
+        calls["webs"].append((tenant_id, url, collection_id, tier))
+        return await kb_store.create_document(tenant_id, collection_id, title="astrotamil.com/about", file_type="txt",
+                                              tier=tier, source="web", source_url=url)
+
     async def add_owner_answer(tenant_id, collection_id, topic, answer):
         calls["answers"].append((tenant_id, collection_id, topic, answer))
 
@@ -55,6 +61,7 @@ def env(monkeypatch):
     monkeypatch.setattr(companion_kb.ingest, "list_sales_documents", list_sales_documents, raising=False)
     monkeypatch.setattr(companion_kb.ingest, "copy_from_sales", copy_from_sales, raising=False)
     monkeypatch.setattr(companion_kb.ingest, "add_owner_answer", add_owner_answer, raising=False)
+    monkeypatch.setattr(companion_kb.ingest, "add_from_web", add_from_web, raising=False)
 
     app = FastAPI()
     app.include_router(companion_kb.router, prefix=BASE)
@@ -160,6 +167,7 @@ def _foreign_requests(seed, sales_id):
         ("delete", f"/documents/{doc}", mine),
         ("post", f"/documents/{doc}/retry", mine),
         ("post", "/documents/from-sales", {"sales_document_id": sales_id, "collection_id": col, "tier": 2}),
+        ("post", "/documents/from-web", {"url": "https://astrotamil.com/about", "collection_id": col, "tier": 2}),
         ("get", f"/collections/{col}/shortcuts", mine),
         ("delete", f"/shortcuts/{shortcut}", mine),
         ("get", f"/collections/{col}/gaps", mine),
@@ -177,7 +185,7 @@ def test_another_business_ids_are_404_and_nothing_changes(env):
         assert r.status_code == 404, (method, path, r.status_code)
         _no_private_fields(r.text)
     assert env.db.tables == before and env.db.storage.files == files
-    assert env.calls == {"schedule": [], "answers": [], "copies": []}
+    assert env.calls == {"schedule": [], "answers": [], "copies": [], "webs": []}
 
 
 def test_an_id_that_does_not_exist_answers_the_same_as_another_business(env):
@@ -420,6 +428,36 @@ def test_copy_from_sales(env, monkeypatch):
     assert env.client.post(f"{BASE}/documents/from-sales", json={**body, "tenant_id": "t2"}).status_code == 422
 
 
+def test_add_a_web_page(env, monkeypatch):
+    body = {"url": "  https://astrotamil.com/about  ", "collection_id": env.mine.col["id"], "tier": 1}
+    r = env.client.post(f"{BASE}/documents/from-web", json=body)
+    assert r.status_code == 201 and r.json()["source"] == "web" and r.json()["tier"] == 1
+    assert env.calls["webs"] == [("t1", "https://astrotamil.com/about", env.mine.col["id"], 1)]
+    _no_private_fields(r.json())
+    assert env.client.post(f"{BASE}/documents/from-web", json={**body, "tenant_id": "t2"}).status_code == 422
+    assert env.client.post(f"{BASE}/documents/from-web", json={**body, "tier": 3}).status_code == 422
+
+    async def unreadable(*a):
+        raise companion_kb.web_fetch.WebFetchError("That website took too long to answer.")
+    monkeypatch.setattr(companion_kb.ingest, "add_from_web", unreadable)
+    r = env.client.post(f"{BASE}/documents/from-web", json=body)
+    assert r.status_code == 422 and r.json()["detail"] == "That website took too long to answer."
+
+    async def twice(*a):
+        raise companion_kb.ingest.AlreadyAdded('"astrotamil.com/about" is already in this collection.')
+    monkeypatch.setattr(companion_kb.ingest, "add_from_web", twice)
+    r = env.client.post(f"{BASE}/documents/from-web", json=body)
+    assert r.status_code == 409 and r.json()["detail"] == '"astrotamil.com/about" is already in this collection.'
+
+
+def test_add_a_web_page_is_rate_limited_per_business(env, monkeypatch):
+    monkeypatch.setattr(companion_kb, "_web_limiter", companion_kb._SlidingWindow(2, 3600))
+    body = {"url": "https://astrotamil.com/about", "collection_id": env.mine.col["id"], "tier": 2}
+    codes = [env.client.post(f"{BASE}/documents/from-web", json=body).status_code for _ in range(3)]
+    assert codes == [201, 201, 429]
+    assert len(env.calls["webs"]) == 2
+
+
 # --- shortcuts and gaps -------------------------------------------------------------------------------
 
 def test_shortcuts_are_listed_and_removed_by_marking_not_deleting(env):
@@ -494,7 +532,7 @@ def test_every_route_needs_companions_manage(env):
     assert len({(m, p.split("?")[0]) for m, p in paths}) == len(companion_kb.router.routes)   # every route
     for method, path in paths:
         assert client.request(method, BASE + path, json={}).status_code == 403, (method, path)
-    assert env.calls == {"schedule": [], "answers": [], "copies": []}
+    assert env.calls == {"schedule": [], "answers": [], "copies": [], "webs": []}
 
 
 def test_router_is_mounted_in_the_app():
@@ -555,3 +593,13 @@ def test_a_book_can_be_retried_three_times_a_day(env):
     assert env.client.post(f"{BASE}/documents/{env.mine.doc['id']}/retry").status_code == 200
     for _ in range(4):
         assert env.client.post(f"{BASE}/documents/{env.theirs.doc['id']}/retry").status_code == 404
+
+
+def test_a_mistyped_web_address_does_not_use_up_the_hourly_limit(env, monkeypatch):
+    monkeypatch.setattr(companion_kb, "_web_limiter", companion_kb._SlidingWindow(1, 3600))
+    bad = {"url": "ftp://astrotamil.com", "collection_id": env.mine.col["id"], "tier": 2}
+    r = env.client.post(f"{BASE}/documents/from-web", json=bad)
+    assert r.status_code == 422 and "http" in r.json()["detail"]
+    good = {**bad, "url": "https://astrotamil.com/about"}
+    assert env.client.post(f"{BASE}/documents/from-web", json=good).status_code == 201
+    assert env.calls["webs"] == [("t1", "https://astrotamil.com/about", env.mine.col["id"], 2)]

@@ -1,6 +1,12 @@
 """Purchases & suppliers (services/purchases.py). Cost prices, supplier dues and payments are
 money: reading needs purchases.view, changing stock, suppliers, orders and payments needs
-purchases.manage (owners always); submitting the WhatsApp template needs templates.manage."""
+purchases.manage (owners always); submitting the WhatsApp template needs templates.manage.
+
+"Only I can see cost price and profit" ON (services/cost_privacy.py): every page here and every write
+keep working for staff, but no answer carries an amount (cost prices, bill totals, dues, stock value:
+the keys are left out and the answer says "costs_hidden": true). The supplier's bill being read for
+the form (read-bill) is the one exception: it is what the person is typing in. The purchase register
+CSV and the purchase order PDF are nothing but amounts, so they are the owner's only (403)."""
 import asyncio
 import csv
 import io
@@ -12,9 +18,11 @@ from fastapi.responses import Response
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import require_permission
 from app.services import purchases as svc
+from app.services.cost_privacy import costs_locked, redact_for, require_cost_view
 
 require_read = require_permission("purchases.view")
 require_manage = require_permission("purchases.manage")
+require_amounts = require_cost_view("purchases.view")  # files that are nothing but amounts
 router = APIRouter()
 
 
@@ -39,23 +47,23 @@ async def suppliers(ctx: dict = Depends(require_read)):
     db = get_supabase()
     view = await asyncio.to_thread(svc.suppliers_view, db, ctx["tenant_id"])
     low = await asyncio.to_thread(svc.suggestions, db, ctx["tenant_id"])
-    return {**view, "low_stock": len(low)}
+    return await asyncio.to_thread(redact_for, ctx, {**view, "low_stock": len(low)})
 
 
 @router.post("/suppliers")
 def create_supplier(payload: dict, ctx: dict = Depends(require_manage)):
-    return _run(svc.save_supplier, get_supabase(), ctx["tenant_id"], payload)
+    return redact_for(ctx, _run(svc.save_supplier, get_supabase(), ctx["tenant_id"], payload))
 
 
 @router.put("/suppliers/{supplier_id}")
 def update_supplier(supplier_id: str, payload: dict, ctx: dict = Depends(require_manage)):
-    return _run(svc.save_supplier, get_supabase(), ctx["tenant_id"], payload, _id(supplier_id, "Supplier"))
+    return redact_for(ctx, _run(svc.save_supplier, get_supabase(), ctx["tenant_id"], payload, _id(supplier_id, "Supplier")))
 
 
 @router.post("/suppliers/{supplier_id}/payments")
 def supplier_payment(supplier_id: str, payload: dict, ctx: dict = Depends(require_manage)):
-    return _run(svc.record_payment, get_supabase(), ctx["tenant_id"], _id(supplier_id, "Supplier"), payload,
-                ctx.get("user_id"))
+    return redact_for(ctx, _run(svc.record_payment, get_supabase(), ctx["tenant_id"], _id(supplier_id, "Supplier"),
+                                payload, ctx.get("user_id")))
 
 
 @router.get("/suppliers/{supplier_id}/reorder")
@@ -73,12 +81,15 @@ def supplier_reorder(supplier_id: str, ctx: dict = Depends(require_read)):
 
 @router.post("/stock-in")
 def stock_in(payload: dict, ctx: dict = Depends(require_manage)):
-    return _run(svc.stock_in, get_supabase(), ctx["tenant_id"], payload, ctx.get("user_id"))
+    db = get_supabase()
+    locked = costs_locked(ctx, db)  # a locked person's typed cost stays on the bill, never on the Catalogue item
+    out = _run(svc.stock_in, db, ctx["tenant_id"], payload, ctx.get("user_id"), keep_catalog_cost=locked)
+    return redact_for(ctx, out)
 
 
 @router.get("/stock-in")
 def stock_in_history(ctx: dict = Depends(require_read)):
-    return {"data": svc.stock_in_history(get_supabase(), ctx["tenant_id"])}
+    return redact_for(ctx, {"data": svc.stock_in_history(get_supabase(), ctx["tenant_id"])})
 
 
 @router.post("/stock-in/read-bill")
@@ -99,7 +110,7 @@ async def read_bill(file: UploadFile = File(...), ctx: dict = Depends(require_ma
 
 
 @router.get("/register.csv")
-def purchase_register(month: str, ctx: dict = Depends(require_read)):
+def purchase_register(month: str, ctx: dict = Depends(require_amounts)):
     """Purchase register for the accountant: supplier bills with GST paid, for one month (YYYY-MM)."""
     import re
 
@@ -133,33 +144,34 @@ def purchase_register(month: str, ctx: dict = Depends(require_read)):
 async def orders(ctx: dict = Depends(require_read)):
     db = get_supabase()
     view = await asyncio.to_thread(svc.pos_view, db, ctx["tenant_id"])
-    return {**view, "template_status": svc.template_status(db, ctx["tenant_id"])}
+    return await asyncio.to_thread(redact_for, ctx, {**view, "template_status": svc.template_status(db, ctx["tenant_id"])})
 
 
 @router.get("/suggestions")
 def suggestions(ctx: dict = Depends(require_read)):
-    return {"data": svc.suggestions(get_supabase(), ctx["tenant_id"])}
+    return redact_for(ctx, {"data": svc.suggestions(get_supabase(), ctx["tenant_id"])})
 
 
 @router.post("/orders")
 def create_po(payload: dict, ctx: dict = Depends(require_manage)):
-    return _run(svc.save_po, get_supabase(), ctx["tenant_id"], payload, ctx.get("user_id"))
+    return redact_for(ctx, _run(svc.save_po, get_supabase(), ctx["tenant_id"], payload, ctx.get("user_id")))
 
 
 @router.get("/orders/{po_id}")
 def get_po(po_id: str, ctx: dict = Depends(require_read)):
-    return _run(svc.po_view, get_supabase(), ctx["tenant_id"], _id(po_id, "Purchase order"))
+    return redact_for(ctx, _run(svc.po_view, get_supabase(), ctx["tenant_id"], _id(po_id, "Purchase order")))
 
 
 @router.get("/orders/{po_id}/pdf")
-def po_pdf(po_id: str, ctx: dict = Depends(require_read)):
+def po_pdf(po_id: str, ctx: dict = Depends(require_amounts)):
     content, name = _run(svc.po_pdf, get_supabase(), ctx["tenant_id"], _id(po_id, "Purchase order"))
     return Response(content, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @router.put("/orders/{po_id}")
 def update_po(po_id: str, payload: dict, ctx: dict = Depends(require_manage)):
-    return _run(svc.save_po, get_supabase(), ctx["tenant_id"], payload, ctx.get("user_id"), _id(po_id, "Purchase order"))
+    return redact_for(ctx, _run(svc.save_po, get_supabase(), ctx["tenant_id"], payload, ctx.get("user_id"),
+                                _id(po_id, "Purchase order")))
 
 
 @router.post("/orders/{po_id}/send")
@@ -204,4 +216,7 @@ async def submit_template(ctx: dict = Depends(require_permission("templates.mana
 
 @router.get("/options")
 def form_options(ctx: dict = Depends(require_read)):
-    return svc.options(get_supabase(), ctx["tenant_id"])
+    # Cost prices are shown here on purpose: whoever places purchase orders needs what an item costs to order it.
+    # Elsewhere (Catalogue, batches, counts) cost needs deals.view. Decided 2026-11-23 (v9.2 Batch 5).
+    # With the cost switch on they are the owner's only: staff type the cost from the supplier's bill.
+    return redact_for(ctx, svc.options(get_supabase(), ctx["tenant_id"]))

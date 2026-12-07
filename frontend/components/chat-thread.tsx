@@ -1,9 +1,10 @@
 "use client";
 import { toast } from "sonner";
-import { Fragment, memo, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, Lead, Message } from "@/lib/api";
 import { supabase } from "@/lib/supabase";
 import { cn, formatPhone } from "@/lib/utils";
+import { handoverReasonLabel } from "@/lib/handoverReason";
 import { usePolling } from "@/hooks/usePolling";
 import { useScheduledTemplates } from "@/hooks/useScheduledTemplates";
 import { ScheduledBubbles } from "@/components/schedule/scheduled-messages";
@@ -19,13 +20,22 @@ import { fetchHandovers, resolveHandover, type Handover } from "@/lib/escalation
 import {
   CheckCircle2,
   AlertTriangle, Pencil, Trash2,
-  FileText, Image as ImageIcon,
-  Music, Video, Download, X, Eraser, MoreVertical,
+  FileText,
+  X, Eraser, MoreVertical,
   ArrowLeft, Check, CheckCheck, Smile, SendHorizontal, Paperclip, CreditCard, Lock,
-  PanelRightOpen, PanelRightClose, UserRound, Loader2,
+  PanelRightOpen, PanelRightClose, UserRound, Loader2, Phone, Info,
 } from "lucide-react";
+import { closedChatActions } from "@/components/chatWindow";
 import { SendTemplateModal } from "@/app/dashboard/leads/SendTemplateModal";
 import { ReplyFeedback } from "@/components/ai-setup/ReplyFeedback";
+import { LikeReply } from "@/components/ai-setup/LikeReply";
+import { VoiceNote } from "@/components/chats/VoiceNote";
+import { MediaBubble } from "@/components/chats/MediaBubble";
+import { SentCardBanner, SentCardButtons } from "@/components/chats/SentCard";
+import { wantsBudgetLine } from "@/components/chats/wantsBudget";
+import { PhoneAvatar, SegmentChip } from "@/components/chats/PhoneAvatar";
+import { LeadBusinessChip } from "@/components/chats/LeadBusinessChip";
+import { useBusinessLines } from "@/components/BusinessLineSelect";
 
 function isSameDay(a: Date, b: Date): boolean {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
@@ -43,82 +53,6 @@ function formatDateDivider(dateStr: string): string {
     month: "long",
     year: date.getFullYear() === now.getFullYear() ? undefined : "numeric",
   });
-}
-
-// ─── Media bubble renderer ────────────────────────────────────────────────────
-function MediaBubble({ msg }: { msg: Message }) {
-  const mediaType = msg.media_type;
-  const filename = msg.media_filename || "file";
-  const isOutbound = msg.direction === "outbound";
-
-  if (!mediaType) return null;
-
-  if (mediaType === "image") {
-    // Images: show placeholder since we store meta:ID not public URL
-    return (
-      <div className={cn(
-        "max-w-[240px] rounded-xl overflow-hidden border",
-        isOutbound ? "border-white/20" : "border-surface-mid"
-      )}>
-        <div className={cn(
-          "flex flex-col items-center justify-center gap-2 p-6 rounded-xl",
-          isOutbound ? "bg-white/10" : "bg-surface-low"
-        )}>
-          <ImageIcon size={32} className={isOutbound ? "text-white/70" : "text-on-surface-muted"} />
-          <span className={cn("font-label text-xs truncate max-w-[180px]", isOutbound ? "text-white/80" : "text-on-surface-muted")}>
-            {filename}
-          </span>
-        </div>
-      </div>
-    );
-  }
-
-  if (mediaType === "audio") {
-    return (
-      <div className={cn(
-        "flex items-center gap-2 px-3 py-2 rounded-xl",
-        isOutbound ? "bg-white/10" : "bg-surface-low"
-      )}>
-        <Music size={16} className={isOutbound ? "text-white/80" : "text-secondary"} />
-        <span className={cn("font-label text-xs", isOutbound ? "text-white/80" : "text-on-surface-muted")}>
-          {filename}
-        </span>
-      </div>
-    );
-  }
-
-  if (mediaType === "video") {
-    return (
-      <div className={cn(
-        "flex items-center gap-2 px-3 py-2 rounded-xl",
-        isOutbound ? "bg-white/10" : "bg-surface-low"
-      )}>
-        <Video size={16} className={isOutbound ? "text-white/80" : "text-secondary"} />
-        <span className={cn("font-label text-xs", isOutbound ? "text-white/80" : "text-on-surface-muted")}>
-          {filename}
-        </span>
-      </div>
-    );
-  }
-
-  // Document / sticker / default
-  return (
-    <div className={cn(
-      "flex items-center gap-2 px-3 py-2 rounded-xl border",
-      isOutbound ? "bg-white/10 border-white/20" : "bg-surface-low border-surface-mid"
-    )}>
-      <FileText size={16} className={isOutbound ? "text-white/80" : "text-secondary"} />
-      <div className="min-w-0">
-        <p className={cn("font-label text-xs font-semibold truncate max-w-[160px]", isOutbound ? "text-white" : "text-on-surface")}>
-          {filename}
-        </p>
-        <p className={cn("font-label text-[10px]", isOutbound ? "text-white/60" : "text-on-surface-muted")}>
-          {mediaType}
-        </p>
-      </div>
-      <Download size={13} className={isOutbound ? "text-white/60" : "text-on-surface-muted"} />
-    </div>
-  );
 }
 
 // ─── Single message bubble (memoized — only re-renders when this message changes) ─
@@ -139,8 +73,19 @@ function DeliveryTicks({ msg, onDark }: { msg: Message; onDark: boolean }) {
   return <Check size={13} aria-label="Sent" />;
 }
 
-const MessageBubble = memo(function MessageBubble({ msg, myUserId }: { msg: Message; myUserId: string | null }) {
+const TEMPLATE_MARKER = /^\[Template(?: Broadcast)?: (.+)\]$/;
+// The saved text ends with "[Yes]  [No]" (the AI and older messages rely on it); where the
+// real buttons or list are drawn under the bubble, that line would only repeat them.
+const BUTTON_LABELS_LINE = /\n+(?:\[[^[\]\n]+\][ \t]*)+$/;
+const bubbleText = (msg: Message) =>
+  msg.card && (msg.card.kind === "buttons" || msg.card.kind === "list")
+    ? (msg.content || "").replace(BUTTON_LABELS_LINE, "")
+    : msg.content;
+
+const MessageBubble = memo(function MessageBubble({ msg, myUserId, selected, onSelect }: { msg: Message; myUserId: string | null; selected: boolean; onSelect: (id: string | null) => void }) {
   const isOutbound = msg.direction === "outbound";
+  // A template send shows its words, with the template's name as a small label.
+  const templateName = msg.template_text ? TEMPLATE_MARKER.exec((msg.content || "").trim())?.[1] : undefined;
   const isAi = isOutbound && msg.is_ai_generated;
   const isMine = Boolean(myUserId && msg.sent_by_user_id === myUserId);
   // Where an AI reply came from, shown in its label.
@@ -150,15 +95,23 @@ const MessageBubble = memo(function MessageBubble({ msg, myUserId }: { msg: Mess
     : null;
 
   return (
-    <div className={cn("flex", isOutbound && "justify-end")}>
-      <div className={cn(
-        "max-w-[82%] md:max-w-[62%] px-3.5 py-2 rounded-2xl font-body text-[12.5px] leading-relaxed",
+    <div className={cn("group/msg flex", isOutbound && "justify-end")} data-selected={isAi && selected ? "true" : undefined}>
+      <div
+        // Phone: tapping an AI reply selects it so its feedback buttons show. Links, buttons, media and a text selection keep their own taps.
+        onClick={isAi ? (e) => {
+          if ((e.target as HTMLElement).closest("a,button,input,textarea,img,video,audio,[role=button]")) return;
+          if (window.getSelection()?.toString()) return;
+          onSelect(selected ? null : msg.id);
+        } : undefined}
+        className={cn(
+        "max-w-[82%] md:max-w-[62%] break-words px-3.5 py-2 rounded-2xl font-body text-[12.5px] max-lg:text-sm leading-relaxed",
         isOutbound
           ? isAi
             ? "bg-[#e6f6f5] text-[#0A1528] border border-primary/10 rounded-tr-md"
             : "bg-primary text-white rounded-tr-md"
           : "bg-white border border-[#eef1f5] text-[#0A1528] rounded-tl-md shadow-sm"
       )}>
+        {msg.card && <SentCardBanner card={msg.card} onDark={isOutbound && !isAi} />}
         {isAi && (
           <p className="mb-0.5 text-[10.5px] font-bold text-primary">
             ✦ Anril AI{aiSource && <span className="font-semibold text-[#64748b]"> · {aiSource}</span>}
@@ -169,20 +122,41 @@ const MessageBubble = memo(function MessageBubble({ msg, myUserId }: { msg: Mess
             <UserRound size={11} strokeWidth={2.5} /> {msg.sent_by_name}{isMine && <span className="font-semibold text-white/70"> (you)</span>}
           </p>
         )}
-        {msg.media_type && <MediaBubble msg={msg} />}
-        {msg.content && !(msg.media_type && msg.content.startsWith("[")) && (
+        {msg.media_type === "audio" ? (
+          <VoiceNote
+            leadId={msg.lead_id}
+            messageId={msg.id}
+            heard={!isOutbound && msg.content && !msg.content.startsWith("[") ? msg.content : ""}
+            playable={Boolean(msg.media_url?.startsWith("meta:") || msg.media_url?.startsWith("store:"))}
+            onDark={isOutbound && !isAi}
+            mimeType={msg.media_mime_type}
+          />
+        ) : msg.media_type && <MediaBubble msg={msg} onDark={isOutbound && !isAi} />}
+        {templateName ? (
+          <>
+            <p className={cn(
+              "mb-1 flex items-center gap-1 text-[10.5px] font-bold",
+              isOutbound && !isAi ? "text-white/75" : "text-[#64748b]"
+            )} title={templateName}>
+              <FileText size={11} strokeWidth={2.5} className="shrink-0" />
+              <span className="truncate">Template · {templateName}</span>
+            </p>
+            <p className="whitespace-pre-wrap">{msg.template_text}</p>
+          </>
+        ) : msg.content && !(msg.media_type && msg.content.startsWith("[")) && msg.media_type !== "audio" && (
           <p className={cn("whitespace-pre-wrap", msg.media_type && "mt-1.5 text-xs opacity-80")}>
-            {msg.content}
+            {bubbleText(msg)}
           </p>
         )}
+        {msg.card && <SentCardButtons card={msg.card} onDark={isOutbound && !isAi} />}
         <p className={cn(
-          "mt-1 flex items-center gap-1 text-[10px]",
+          "mt-1 flex items-center gap-1 text-[10px] max-lg:text-[11px]",
           isOutbound && !isAi ? "text-white/70" : "text-[#64748b]"
         )}>
           <span>{new Date(msg.created_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}</span>
           {isOutbound && <DeliveryTicks msg={msg} onDark={!isAi} />}
         </p>
-        {isAi && <ReplyFeedback messageId={msg.id} />}
+        {isAi && (<div className="flex flex-wrap items-start gap-x-2"><LikeReply messageId={msg.id} /><ReplyFeedback messageId={msg.id} /></div>)}
       </div>
     </div>
   );
@@ -228,7 +202,7 @@ function FilePreview({ file, onRemove }: { file: File; onRemove: () => void }) {
         <p className="font-label text-xs font-semibold text-[#0A1528] truncate">{file.name}</p>
         <p className="font-label text-[10px] text-[#64748b]">{sizeMB} MB</p>
       </div>
-      <button onClick={onRemove} className="p-1 rounded-lg hover:bg-slate-200 transition-colors text-[#64748b] hover:text-red-500">
+      <button onClick={onRemove} aria-label="Remove file" className="flex h-9 w-9 items-center justify-center rounded-lg hover:bg-slate-200 transition-colors text-[#64748b] hover:text-red-500">
         <X size={14} />
       </button>
     </div>
@@ -252,6 +226,7 @@ export function ChatThread({
   onBack,
   detailsOpen = false,
   onToggleDetails,
+  phoneDetails,
 }: {
   lead: Lead;
   /** Teammates, for the assign dropdown and Record payment's Sold by. */
@@ -261,16 +236,25 @@ export function ChatThread({
   onBack?: () => void;
   detailsOpen?: boolean;
   onToggleDetails?: () => void;
+  /** The customer panel, shown in a full-screen sheet on phones (below lg). */
+  phoneDetails?: ReactNode;
 }) {
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const refocusRef = useRef(false);
   const { role, permissions, callerId } = useAuthRole();
   const masterAiEnabled = useMasterAiEnabled();
+  const biz = useBusinessLines();
   const canReplyToConversations = role === "owner" || permissions.includes("conversations.reply");
   const canManageDeals = role === "owner" || permissions.includes("deals.manage");
+  // Same rule as the server's DELETE /leads/{id} (owner or leads.manage).
+  const canDeleteLead = role === "owner" || permissions.includes("leads.manage");
   const [paymentDealOpen, setPaymentDealOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [current, setCurrent] = useState<Lead>(lead);
   const hasEscalation = Boolean(current.needs_human_attention || current.needs_human_intervention);
+  const wantsLine = wantsBudgetLine(current.collected_data);
   const [converting, setConverting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -290,12 +274,14 @@ export function ChatThread({
   const [assigning, setAssigning] = useState(false);
   const [claiming, setClaiming] = useState(false);
   const [myUserId, setMyUserId] = useState<string | null>(null);
-  // "Teach the Anril AI": offered to the owner after they answer a chat the AI handed over.
+  // "Teach Anril AI": offered to the owner after they answer a chat the AI handed over.
   const [teach, setTeach] = useState<{ when: string; say: string } | null>(null);
   const [teachSaving, setTeachSaving] = useState(false);
   const pendingHandover = handovers.find((h) => h.lead_id === current.id);
   const [templateModalOpen, setTemplateModalOpen] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
+  // Phone only: while typing, the quick-action row folds away so the messages keep room above the keyboard.
+  const [composerFocused, setComposerFocused] = useState(false);
   const [resolvingHandover, setResolvingHandover] = useState(false);
 
   // Templates waiting to go out show in the thread as dashed bubbles.
@@ -384,7 +370,7 @@ export function ChatThread({
   }
 
   async function deleteConversation() {
-    if (!confirm(`Delete the conversation with ${current.name || current.phone}? This removes the lead from every page. This action cannot be undone from the dashboard.`)) return;
+    if (!confirm(`Delete ${current.name || current.phone}? They leave every page, but their orders and bills are kept. If they message you again, they come back with their old chat.`)) return;
     setDeleting(true);
     try {
       await api.leads.delete(lead.id);
@@ -497,7 +483,7 @@ export function ChatThread({
     setTeachSaving(true);
     try {
       await api.chats.teach(teach.when, teach.say.trim());
-      toast.success("Saved. The Anril AI will answer this itself next time.");
+      toast.success("Saved. Anril AI will answer this itself next time.");
       setTeach(null);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Couldn't save the answer");
@@ -507,6 +493,8 @@ export function ChatThread({
   async function sendReply() {
     const text = draft.trim();
     if (!canReplyToConversations || replyLocked || current.blocked_at || !text || sending) return;
+    // The box is disabled while sending, which drops focus; remember it to restore (keeps the phone keyboard up).
+    const hadFocus = document.activeElement === textareaRef.current;
     setSending(true);
     setSendError(null);
     // Answering a chat the AI handed over is the moment to teach it (owner only).
@@ -520,10 +508,19 @@ export function ChatThread({
       });
       setDraft("");
       if (answeringHandover) void offerTeach();
+      refocusRef.current = hadFocus;
     } catch (err) {
       setSendError(err instanceof Error ? err.message : "Send failed");
     } finally { setSending(false); }
   }
+
+  // Once the box is enabled again after a send, put the cursor back (keeps the phone keyboard up).
+  useEffect(() => {
+    if (!sending && refocusRef.current) {
+      refocusRef.current = false;
+      textareaRef.current?.focus();
+    }
+  }, [sending]);
 
   async function sendMedia() {
     if (!canReplyToConversations || !selectedFile || sending) return;
@@ -545,6 +542,7 @@ export function ChatThread({
 
   useEffect(() => {
     let mounted = true;
+    let refetchTimer: ReturnType<typeof setTimeout> | null = null;
     setLoading(true);
 
     const fetchMsgs = async () => {
@@ -571,12 +569,21 @@ export function ChatThread({
           });
           // A scheduled template that just went out is now a real message, so its dashed bubble must go.
           if (payload.new.direction === "outbound") void refreshScheduled.current();
+          // A live row has no buttons / banner (kept beside it) and no file size yet: read the chat
+          // again shortly so they show without a reload.
+          if (payload.new.direction === "outbound" || payload.new.media_type) {
+            if (refetchTimer) clearTimeout(refetchTimer);
+            refetchTimer = setTimeout(() => {
+              api.leads.messages(lead.id).then((msgs) => { if (mounted) setMessages(msgs); }).catch(() => {});
+            }, 2500);
+          }
         }
       )
       .subscribe();
 
     return () => {
       mounted = false;
+      if (refetchTimer) clearTimeout(refetchTimer);
       supabase.removeChannel(channel);
     };
   }, [lead.id]);
@@ -616,6 +623,7 @@ export function ChatThread({
   // WhatsApp drops free-text replies after 24h, so the reply box is blurred and only templates go out.
   // Wait for messages to load, or every thread would flash locked before its last inbound arrives.
   const replyLocked = !loading && outsideWindow && isWhatsApp && canReplyToConversations;
+  const closed = closedChatActions({ replyLocked });
   const replyWindowLeft = (() => {
     if (loading || !isWhatsApp || outsideWindow || !lastInbound) return null;
     const minsLeft = Math.floor((24 - hoursSinceInbound) * 60);
@@ -623,17 +631,64 @@ export function ChatThread({
     return `${Math.max(1, minsLeft)}m`;
   })();
 
+  // One "Assigned to" dropdown, used in the header (md and up) and in the phone details sheet.
+  const assignSelect = (
+    <Select
+      size="sm"
+      value={current.assigned_to ?? ""}
+      onChange={(v) => void assignTo(v)}
+      disabled={role !== "owner" || assigning}
+      aria-label="Assigned to"
+      className="rounded-xl"
+      options={[
+        { value: "", text: "Unassigned", label: <span className="flex items-center gap-1.5 text-[#64748b]"><UserRound size={13} />Unassigned</span> },
+        ...team.map((t) => ({ value: t.value, text: t.label, label: <span className="flex items-center gap-1.5"><UserRound size={13} className="text-primary" />{t.label}</span> })),
+        ...(current.assigned_to && !team.some((t) => t.value === current.assigned_to)
+          ? [{ value: current.assigned_to, text: "A teammate", label: <span className="flex items-center gap-1.5"><UserRound size={13} />A teammate</span> }]
+          : []),
+      ]}
+    />
+  );
 
   return (
-    <div className="flex-1 flex flex-col h-full min-w-0">
+    <div className="flex-1 flex flex-col h-full min-h-0 min-w-0">
+      {/* Customer details sheet: full screen below lg, same panel as the desktop side panel. */}
+      {sheetOpen && phoneDetails && (
+        <div className="fixed inset-0 z-dialog flex flex-col bg-white lg:hidden">
+          <div className="flex h-14 shrink-0 items-center justify-between border-b border-[#e2e8f0] pl-4 pr-1">
+            <p className="font-display text-[15px] font-bold text-[#0A1528]">Customer</p>
+            <button
+              type="button"
+              onClick={() => setSheetOpen(false)}
+              aria-label="Close"
+              className="flex h-11 w-11 items-center justify-center rounded-xl text-[#64748b] hover:bg-slate-100"
+            >
+              <X size={20} />
+            </button>
+          </div>
+          <div className="flex shrink-0 items-center gap-3 border-b border-[#e2e8f0] px-4 py-2">
+            <span className="text-[12.5px] font-semibold text-[#334155]">Handled by</span>
+            <div className="min-w-0 flex-1" title={role === "owner" ? undefined : "Only the owner can change who handles a chat"}>
+              {assignSelect}
+            </div>
+          </div>
+          {/* The panel is w-80 with its own header; here it fills the sheet and the sheet's bar replaces its header. */}
+          <div
+            className="min-h-0 flex-1 [&>div]:!w-full [&>div]:border-l-0 [&>div>div:first-child]:hidden"
+            style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+          >
+            {phoneDetails}
+          </div>
+        </div>
+      )}
       {/* Header */}
       {/* Same 68px band as the chat list header and the customer panel header. */}
-      <div className="flex h-[68px] shrink-0 items-center gap-3 border-b border-[#e2e8f0] bg-white px-5">
+      <div className="flex min-h-14 shrink-0 items-center gap-2 border-b border-[#e2e8f0] bg-white px-2 py-1.5 md:h-[68px] md:gap-3 md:px-5 md:py-0">
         {onBack && (
           <button
             type="button"
             onClick={onBack}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-[#0A1528] hover:bg-slate-200 md:hidden"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[#0A1528] hover:bg-slate-100 md:hidden"
             title="Back to conversations"
           >
             <ArrowLeft size={18} />
@@ -641,10 +696,12 @@ export function ChatThread({
         )}
 
         {/* Lead initials avatar */}
-        <ChannelAvatar source={current.source} size={38} />
+        <span className="hidden md:contents"><ChannelAvatar source={current.source} size={38} /></span>
+        <PhoneAvatar name={current.name} segment={current.segment} size={40} className="md:hidden" />
 
         {/* Name, then phone · channel · ad */}
-        <div className="min-w-[120px] flex-1">
+        <div className="min-w-0 flex-1 md:min-w-[120px]">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 md:flex-nowrap">
           {editingName ? (
             <input
               autoFocus
@@ -661,16 +718,29 @@ export function ChatThread({
           ) : (
             <button
               onClick={() => { setNameDraft(current.name || ""); setEditingName(true); }}
-              className="group flex max-w-full items-center gap-1.5"
+              className="group flex min-w-0 max-w-full items-center gap-1.5 text-left"
               title="Click to rename"
             >
-              <span className="font-display text-[15px] font-bold leading-tight text-[#0A1528] truncate">
+              <span className="font-display text-[15px] font-bold leading-tight text-[#0A1528] line-clamp-2 break-words md:line-clamp-none md:truncate">
                 {current.name || formatPhone(current.phone) || "Unknown"}
               </span>
               <Pencil size={13} className="opacity-0 group-hover:opacity-50 text-[#94a3b8] shrink-0" />
             </button>
           )}
-          <p className="mt-0.5 font-label text-[11.5px] text-[#64748b] flex items-center gap-1 min-w-0">
+          <SegmentChip segment={current.segment} className="md:hidden" />
+          <LeadBusinessChip
+            leadId={current.id}
+            value={current.business_line_id}
+            lines={biz.lines}
+            shown={biz.shown}
+            canEdit={canDeleteLead}
+            onChanged={(id) => {
+              setCurrent((prev) => ({ ...prev, business_line_id: id }));
+              onLeadUpdate?.({ ...current, business_line_id: id });
+            }}
+          />
+          </div>
+          <p className="mt-0.5 font-label text-[11.5px] text-[#64748b] flex items-center gap-1 min-w-0 overflow-hidden">
             {/* The phone is already the title when there's no name, so don't repeat it. */}
             {current.phone && current.name && <span className="whitespace-nowrap">{formatPhone(current.phone)}</span>}
             {current.phone && current.name && <span className="text-[#cbd5e1]">·</span>}
@@ -681,40 +751,32 @@ export function ChatThread({
                 <span className="truncate">{cameFromLabel(current)}</span>
               </>
             ) : null}
+            {wantsLine ? (
+              <>
+                <span className="text-[#cbd5e1] md:hidden">·</span>
+                <span className="min-w-0 truncate md:hidden">{wantsLine}</span>
+              </>
+            ) : null}
           </p>
         </div>
 
         {/* Right side controls */}
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex shrink-0 items-center gap-1 md:gap-2">
           {/* Who handles this chat. Only the owner can change it (the API is owner-only). */}
           <div
             className="hidden w-[132px] shrink-0 md:block"
             title={role === "owner" ? "Who handles this chat" : "Only the owner can change who handles a chat"}
           >
-            <Select
-              size="sm"
-              value={current.assigned_to ?? ""}
-              onChange={(v) => void assignTo(v)}
-              disabled={role !== "owner" || assigning}
-              aria-label="Assigned to"
-              className="rounded-xl"
-              options={[
-                { value: "", text: "Unassigned", label: <span className="flex items-center gap-1.5 text-[#64748b]"><UserRound size={13} />Unassigned</span> },
-                ...team.map((t) => ({ value: t.value, text: t.label, label: <span className="flex items-center gap-1.5"><UserRound size={13} className="text-primary" />{t.label}</span> })),
-                ...(current.assigned_to && !team.some((t) => t.value === current.assigned_to)
-                  ? [{ value: current.assigned_to, text: "A teammate", label: <span className="flex items-center gap-1.5"><UserRound size={13} />A teammate</span> }]
-                  : []),
-              ]}
-            />
+            {assignSelect}
           </div>
 
-          {/* AI agent switch */}
+          {/* Anril AI switch */}
           <label
-            className={cn("flex items-center gap-2 rounded-xl px-2 py-1.5", !masterAiEnabled && "opacity-50")}
-            title={masterAiEnabled ? (aiEnabled ? "The AI agent replies in this chat" : "The AI agent is off for this chat") : "AI is off for your whole account — turn it on in Settings → Auto-Reply"}
+            className={cn("hidden items-center gap-2 rounded-xl px-2 py-1.5 md:flex", !masterAiEnabled && "opacity-50")}
+            title={masterAiEnabled ? (aiEnabled ? "Anril AI replies in this chat" : "Anril AI is off for this chat") : "AI is off for your whole account — turn it on in Settings → Auto-Reply"}
           >
-            <span className="hidden text-[12.5px] font-semibold text-[#334155] 2xl:inline">AI agent</span>
-            <SwitchPill on={masterAiEnabled && aiEnabled} disabled={!masterAiEnabled} onChange={() => toggleAI()} size="sm" aria-label="AI agent" />
+            <span className="hidden text-[12.5px] font-semibold text-[#334155] 2xl:inline">Anril</span>
+            <SwitchPill on={masterAiEnabled && aiEnabled} disabled={!masterAiEnabled} onChange={() => toggleAI()} size="sm" aria-label="Anril AI replies in this chat" />
           </label>
 
           {/* Customer panel toggle (wide screens, where the panel fits) */}
@@ -735,51 +797,117 @@ export function ChatThread({
             </button>
           )}
 
-          {/* More menu */}
-          <div className="relative shrink-0" ref={dropdownRef}>
+          {/* Customer details sheet (phones and tablets, where the side panel is hidden) */}
+          {phoneDetails && (
+            <button
+              type="button"
+              onClick={() => setSheetOpen(true)}
+              aria-label="Customer details"
+              title="Customer details"
+              className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[#64748b] hover:bg-slate-100 hover:text-[#0A1528] md:flex lg:hidden"
+            >
+              <PanelRightOpen size={18} />
+            </button>
+          )}
+
+          {/* Call (phone only) */}
+          {isWhatsApp && current.phone && (
+            <a
+              href={`tel:${current.phone.replace(/[\s()-]/g, "")}`}
+              aria-label="Call"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-primary hover:bg-primary-light md:hidden"
+            >
+              <Phone size={19} />
+            </a>
+          )}
+
+          {/* More menu (hidden when it would open empty: a sold chat, for someone who can't delete) */}
+          <div className={cn("relative shrink-0", converted && !canDeleteLead && (phoneDetails ? "md:hidden" : "hidden"))} ref={dropdownRef}>
             <button
               onClick={() => setDropdownOpen((v) => !v)}
-              className="p-1.5 rounded-lg hover:bg-slate-100 text-[#64748b] hover:text-[#0A1528] transition-colors"
+              className="flex h-11 w-11 items-center justify-center rounded-lg hover:bg-slate-100 text-[#64748b] hover:text-[#0A1528] transition-colors md:h-auto md:w-auto md:p-1.5"
               title="More actions"
             >
               <MoreVertical size={16} />
             </button>
             {dropdownOpen && (
               <div className="absolute right-0 top-full mt-1 w-44 bg-white border border-[#e2e8f0] rounded-xl shadow-xl overflow-hidden z-30 py-1.5">
+                {phoneDetails && (
+                  <button
+                    onClick={() => { setDropdownOpen(false); setSheetOpen(true); }}
+                    className="flex w-full items-center gap-2 px-4 py-3 text-left text-[13px] font-medium text-[#0A1528] transition-colors hover:bg-slate-50 md:hidden"
+                  >
+                    <Info size={13} /> Customer details
+                  </button>
+                )}
                 {!converted && (
                   <button
                     onClick={() => { setDropdownOpen(false); markConverted(); }}
                     disabled={converting}
-                    className="w-full text-left px-4 py-2 text-[13px] font-medium text-primary hover:bg-primary/5 transition-colors flex items-center gap-2 disabled:opacity-40"
+                    className="w-full text-left px-4 py-3 md:py-2 text-[13px] font-medium text-primary hover:bg-primary/5 transition-colors flex items-center gap-2 disabled:opacity-40"
                   >
-                    <CheckCircle2 size={13} /> {converting ? "Saving…" : "Mark Converted"}
+                    <CheckCircle2 size={13} /> {converting ? "Saving…" : "Mark as sold"}
                   </button>
                 )}
-                <div className="border-t border-[#e2e8f0] my-1" />
-                {role === "owner" && (
-                  <button
-                    onClick={() => { setDropdownOpen(false); clearData(); }}
-                    disabled={clearing}
-                    className="w-full text-left px-4 py-2 text-[13px] font-medium text-orange-600 hover:bg-orange-50 transition-colors flex items-center gap-2 disabled:opacity-40"
-                  >
-                    <Eraser size={13} /> {clearing ? "Clearing…" : "Clear Data"}
-                  </button>
+                {canDeleteLead && (
+                  <>
+                    {!converted && <div className="border-t border-[#e2e8f0] my-1" />}
+                    {role === "owner" && (
+                      <button
+                        onClick={() => { setDropdownOpen(false); clearData(); }}
+                        disabled={clearing}
+                        className="w-full text-left px-4 py-3 md:py-2 text-[13px] font-medium text-orange-600 hover:bg-orange-50 transition-colors flex items-center gap-2 disabled:opacity-40"
+                      >
+                        <Eraser size={13} /> {clearing ? "Clearing…" : "Clear Data"}
+                      </button>
+                    )}
+                    <button
+                      onClick={() => { setDropdownOpen(false); deleteConversation(); }}
+                      disabled={deleting}
+                      className="w-full text-left px-4 py-3 md:py-2 text-[13px] font-medium text-red-600 hover:bg-red-50 transition-colors flex items-center gap-2 disabled:opacity-40"
+                    >
+                      <Trash2 size={13} /> {deleting ? "Deleting…" : "Delete"}
+                    </button>
+                  </>
                 )}
-                <button
-                  onClick={() => { setDropdownOpen(false); deleteConversation(); }}
-                  disabled={deleting}
-                  className="w-full text-left px-4 py-2 text-[13px] font-medium text-red-600 hover:bg-red-50 transition-colors flex items-center gap-2 disabled:opacity-40"
-                >
-                  <Trash2 size={13} /> {deleting ? "Deleting…" : "Delete"}
-                </button>
               </div>
             )}
           </div>
         </div>
       </div>
 
+      {/* Phone only: who is replying in this chat. Same toggle and disabled rule as the header switch on wider screens. */}
+      <div
+        className={cn(
+          "flex shrink-0 items-center gap-3 border-b px-3 py-1 md:hidden",
+          !masterAiEnabled ? "border-[#e2e8f0] bg-slate-50" : aiEnabled ? "border-primary/10 bg-primary-light" : "border-amber-200 bg-amber-50"
+        )}
+      >
+        <p className="min-w-0 flex-1 text-[12.5px] leading-snug text-ink">
+          {!masterAiEnabled ? (
+            <>AI is off for your whole account. Turn it on in Settings → Auto-Reply.</>
+          ) : aiEnabled ? (
+            <span className="font-bold text-primary-900">Anril AI is replying</span>
+          ) : (
+            <><span className="font-bold">You are replying</span> · Anril is paused for this chat</>
+          )}
+        </p>
+        {masterAiEnabled && (
+          <button
+            type="button"
+            onClick={() => toggleAI()}
+            className={cn(
+              "inline-flex h-8 shrink-0 items-center rounded-xl px-3 text-[13px] font-bold transition-colors",
+              aiEnabled ? "border border-primary/30 bg-white text-primary-900 hover:bg-primary-light" : "bg-primary text-white hover:bg-[var(--primary-900)]"
+            )}
+          >
+            {aiEnabled ? "Take over" : "Hand back to Anril"}
+          </button>
+        )}
+      </div>
+
       {/* Messages */}
-      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3 bg-white">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain bg-white px-3 py-4 md:px-5">
         {loading ? (
           <div className="flex items-center justify-center h-full text-[#64748b] font-body text-sm">
             Loading messages…
@@ -796,7 +924,7 @@ export function ChatThread({
               return (
                 <Fragment key={msg.id}>
                   {showDivider && <DateDivider dateStr={msg.created_at} />}
-                  <MessageBubble msg={msg} myUserId={myUserId} />
+                  <MessageBubble msg={msg} myUserId={myUserId} selected={selectedMessageId === msg.id} onSelect={setSelectedMessageId} />
                 </Fragment>
               );
             })}
@@ -813,11 +941,13 @@ export function ChatThread({
 
       {/* The AI handed this chat over: say why, and let a person take it. */}
       {hasEscalation && !teach && (
-        <div className="flex items-center gap-3 border-t border-amber-200 bg-amber-50 px-5 py-1.5">
-          <p className="min-w-0 flex-1 text-[12.5px] leading-snug text-amber-900">
+        <div className="flex shrink-0 items-center gap-3 border-t border-amber-200 bg-amber-50 px-3 py-1 md:px-5 md:py-1.5">
+          <p className="min-w-0 flex-1 truncate text-[12.5px] leading-snug text-amber-900 md:whitespace-normal">
             <span className="mr-1">🙋</span>
-            <span className="font-bold">The AI agent needs you:</span>{" "}
-            {pendingHandover?.reason || current.escalation_reason || "the customer is waiting for a person."}
+            <span className="font-bold">Anril needs you:</span>{" "}
+            <span title={pendingHandover?.reason || current.escalation_reason || undefined}>
+              {handoverReasonLabel(pendingHandover?.reason || current.escalation_reason)}
+            </span>
           </p>
           {canReplyToConversations && (
             callerId && pendingHandover && pendingHandover.assigned_to !== callerId ? (
@@ -825,7 +955,7 @@ export function ChatThread({
                 type="button"
                 onClick={() => void claimHandover()}
                 disabled={claiming}
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-[12px] font-bold text-white shadow-sm hover:bg-[var(--primary-900)] disabled:opacity-50"
+                className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3.5 md:h-8 text-[12px] font-bold text-white shadow-sm hover:bg-[var(--primary-900)] disabled:opacity-50"
               >
                 {claiming && <Loader2 size={13} className="animate-spin" />} I&apos;ll reply
               </button>
@@ -835,7 +965,7 @@ export function ChatThread({
                 onClick={markResolved}
                 disabled={resolvingHandover}
                 title="The customer has what they needed: close this handover"
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3.5 text-[12px] font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-lg border border-amber-300 md:h-8 bg-white px-3.5 text-[12px] font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
               >
                 <Check size={14} /> {resolvingHandover ? "Closing…" : "Mark done"}
               </button>
@@ -844,21 +974,21 @@ export function ChatThread({
         </div>
       )}
 
-      {/* Teach the Anril AI: turn the reply just sent into an answer it can give next time. */}
+      {/* Teach Anril AI: turn the reply just sent into an answer it can give next time. */}
       {teach && (
-        <div className="border-t border-sky-200 bg-sky-50 px-5 py-3">
+        <div className="shrink-0 border-t border-sky-200 bg-sky-50 px-3 py-3 md:px-5">
           <div className="flex items-start gap-3">
             <div className="min-w-0 flex-1">
               <p className="text-[12.5px] leading-snug text-[#0c4a6e]">
                 <span className="mr-1">🤖</span>
-                <span className="font-bold">Teach the Anril AI?</span> Next time {teach.when}, it will say:
+                <span className="font-bold">Teach Anril AI?</span> Next time {teach.when}, it will say:
               </p>
               <input
                 value={teach.say}
                 onChange={(e) => setTeach({ ...teach, say: e.target.value })}
                 onKeyDown={(e) => { if (e.key === "Enter") void saveTeach(); }}
                 maxLength={400}
-                aria-label="What the Anril AI will say"
+                aria-label="What Anril AI will say"
                 className="mt-2 h-10 w-full rounded-xl border border-sky-200 bg-white px-3 text-[13px] text-[#0A1528] focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/15"
               />
             </div>
@@ -882,39 +1012,74 @@ export function ChatThread({
             </div>
           </div>
           <p className="mt-2 text-[11px] text-[#64748b]">
-            Only the owner can save answers. It&apos;s added to Anril Setup › Teach &amp; offers, where you can change or delete it.
+            Only the owner can save answers. It&apos;s added to Knowledge › Situations, where you can change or delete it.
           </p>
         </div>
       )}
 
       {/* Input area */}
-      <div className="border-t border-[#e2e8f0] bg-white px-5 pt-3 pb-4">
+      <div className="shrink-0 border-t border-[#e2e8f0] bg-white px-3 pt-2 pb-3 md:px-5 md:pt-3 md:pb-4">
         {!current.blocked_at && outsideWindow && isWhatsApp && (
-          <div className="mb-2 flex items-start gap-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800">
+          // Desktop gets the full note; the phone gets the one-line banner below.
+          <div className="mb-2 hidden items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800 md:flex">
             <AlertTriangle size={13} className="mt-0.5 shrink-0" />
             <p className="font-label text-[11px] leading-snug">
-              Outside 24-hour window{lastInbound ? ` (last inbound ${Math.round(hoursSinceInbound)}h ago)` : ""}. Only approved templates go through reliably.
+              {lastInbound
+                ? `Customer last wrote ${
+                    hoursSinceInbound < 48
+                      ? `${Math.round(hoursSinceInbound)} hours`
+                      : `${Math.floor(hoursSinceInbound / 24)} days`
+                  } ago. `
+                : ""}
+              WhatsApp only allows an approved message now.
+              {closed.bannerLink && (
+                <>
+                  {" "}
+                  <button
+                    type="button"
+                    onClick={() => setTemplateModalOpen(true)}
+                    className="font-semibold underline underline-offset-2 hover:text-amber-900"
+                  >
+                    Send one ›
+                  </button>
+                </>
+              )}
             </p>
+          </div>
+        )}
+        {!current.blocked_at && closed.bannerLink && (
+          <div className="mb-2 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800 md:hidden">
+            <AlertTriangle size={13} className="shrink-0" />
+            <p className="min-w-0 flex-1 truncate font-label text-[11px]">WhatsApp only allows an approved message now.</p>
+            <button
+              type="button"
+              onClick={() => setTemplateModalOpen(true)}
+              className="shrink-0 font-label text-[11px] font-semibold underline underline-offset-2 hover:text-amber-900"
+            >
+              Send one ›
+            </button>
           </div>
         )}
 
         {/* Quick actions row. Templates, products and payment links go out on WhatsApp only. */}
         {!current.blocked_at && isWhatsApp && canReplyToConversations && (
-        <div className="mb-2 flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => setTemplateModalOpen(true)}
-            className="rounded-lg bg-[#f1f5f9] px-2.5 py-1.5 text-[11.5px] font-semibold text-[#334155] hover:bg-[#e2e8f0] flex items-center gap-1.5 transition-colors"
-            title="Send an approved WhatsApp template (works any time)"
-          >
-            <FileText size={13} />
-            Send template
-          </button>
+        <div className={cn("relative mb-2 flex gap-1.5 max-md:flex-nowrap max-md:overflow-x-auto max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden md:flex-wrap md:gap-2", composerFocused && "max-md:hidden")}>
+          {closed.quickButton && (
+            <button
+              type="button"
+              onClick={() => setTemplateModalOpen(true)}
+              className="rounded-lg bg-[#f1f5f9] py-1.5 font-semibold text-[#334155] hover:bg-[#e2e8f0] flex items-center transition-colors max-md:h-8 max-md:shrink-0 max-md:whitespace-nowrap max-md:gap-1.5 max-md:px-3 max-md:py-0 max-md:text-xs md:gap-1.5 md:px-2.5 md:text-[11.5px]"
+              title="Send an approved WhatsApp template (works any time)"
+            >
+              <FileText size={13} />
+              Send template
+            </button>
+          )}
 
           <ShareProductMenu
             leadId={current.id}
-            className="rounded-lg bg-[#f1f5f9] px-2.5 py-1.5 text-[11.5px] font-semibold text-[#334155] hover:bg-[#e2e8f0] flex items-center gap-1.5 transition-colors"
-            disabledReason={outsideWindow ? "WhatsApp only delivers this within 24 hours of the customer's last message. Send a template instead." : null}
+            className="rounded-lg bg-[#f1f5f9] py-1.5 font-semibold text-[#334155] hover:bg-[#e2e8f0] flex items-center transition-colors max-md:h-8 max-md:shrink-0 max-md:whitespace-nowrap max-md:gap-1.5 max-md:px-3 max-md:py-0 max-md:text-xs md:gap-1.5 md:px-2.5 md:text-[11.5px]"
+            disabledReason={outsideWindow ? "WhatsApp only delivers this within 24 hours of the customer's last message." : null}
             onSent={() => void pollMessages()}
           />
 
@@ -922,7 +1087,7 @@ export function ChatThread({
             <button
               type="button"
               onClick={() => setPaymentDealOpen(true)}
-              className="rounded-lg bg-[#f1f5f9] px-2.5 py-1.5 text-[11.5px] font-semibold text-[#334155] hover:bg-[#e2e8f0] flex items-center gap-1.5 transition-colors"
+              className="rounded-lg bg-[#f1f5f9] py-1.5 font-semibold text-[#334155] hover:bg-[#e2e8f0] flex items-center transition-colors max-md:h-8 max-md:shrink-0 max-md:whitespace-nowrap max-md:gap-1.5 max-md:px-3 max-md:py-0 max-md:text-xs md:gap-1.5 md:px-2.5 md:text-[11.5px]"
               title="Record a payment or send a payment link on WhatsApp"
             >
               <CreditCard size={13} />
@@ -934,7 +1099,7 @@ export function ChatThread({
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={!canSendMedia}
-            className="rounded-lg bg-[#f1f5f9] px-2.5 py-1.5 text-[11.5px] font-semibold text-[#334155] hover:bg-[#e2e8f0] flex items-center gap-1.5 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-lg bg-[#f1f5f9] py-1.5 font-semibold text-[#334155] hover:bg-[#e2e8f0] flex items-center transition-colors max-md:h-8 max-md:shrink-0 max-md:whitespace-nowrap max-md:gap-1.5 max-md:px-3 max-md:py-0 max-md:text-xs md:gap-1.5 md:px-2.5 md:text-[11.5px] disabled:cursor-not-allowed disabled:opacity-50"
             title={canSendMedia ? "Attach a file" : "Turn AI replies off to send a file yourself"}
           >
             <Paperclip size={13} />
@@ -1005,7 +1170,7 @@ export function ChatThread({
               <button
                 onClick={sendMedia}
                 disabled={sending}
-                className="h-9 w-9 rounded-xl bg-primary text-white flex items-center justify-center shrink-0 hover:bg-[var(--primary-900)] disabled:opacity-40 transition-colors"
+                className="h-11 w-11 lg:h-9 lg:w-9 rounded-xl bg-primary text-white flex items-center justify-center shrink-0 hover:bg-[var(--primary-900)] disabled:opacity-40 transition-colors"
               >
                 <SendHorizontal size={16} />
               </button>
@@ -1014,10 +1179,13 @@ export function ChatThread({
         ) : (
           /* Main input bar */
           <div className="relative">
+            {replyWindowLeft && (
+              <p className="mb-1 px-1 text-[11.5px] text-ink-muted md:hidden">free to reply for {replyWindowLeft}</p>
+            )}
             <div
               aria-hidden={replyLocked || undefined}
               className={cn(
-                "rounded-2xl border border-[#e2e8f0] focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15 flex items-center gap-2 px-4 py-2.5 transition-all",
+                "rounded-2xl border border-[#e2e8f0] focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15 flex items-center gap-1 px-3 py-1 md:gap-2 md:px-4 md:py-2.5 transition-all max-md:min-h-12",
                 replyLocked && "pointer-events-none select-none blur-[3px]"
               )}
             >
@@ -1026,24 +1194,27 @@ export function ChatThread({
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendReply(); }
+                  // Touch keyboards: Enter is a new line and the Send button sends.
+                  if (e.key === "Enter" && !e.shiftKey && !window.matchMedia("(pointer: coarse)").matches) { e.preventDefault(); sendReply(); }
                 }}
                 rows={1}
                 disabled={!canReplyToConversations || replyLocked || sending}
                 placeholder={canReplyToConversations ? "Type a message…" : "Read-only conversation"}
-                className="flex-1 bg-transparent font-body text-[13px] resize-none focus:outline-none disabled:opacity-50 max-h-28 leading-relaxed"
+                onFocus={() => setComposerFocused(true)}
+                onBlur={() => setComposerFocused(false)}
+                className="flex-1 bg-transparent font-body text-[16px] md:text-[13px] resize-none focus:outline-none disabled:opacity-50 max-h-[132px] md:max-h-28 leading-relaxed max-md:py-2"
                 style={{ minHeight: "24px" }}
                 onInput={(e) => {
                   const t = e.currentTarget;
                   t.style.height = "auto";
-                  t.style.height = `${Math.min(t.scrollHeight, 112)}px`;
+                  t.style.height = `${Math.min(t.scrollHeight, window.innerWidth < 768 ? 132 : 112)}px`;
                 }}
               />
 
               {/* WhatsApp's free-reply window: how long a normal message still goes through. */}
               {replyWindowLeft && (
                 <span
-                  className="hidden shrink-0 whitespace-nowrap text-[11.5px] text-[#94a3b8] sm:inline"
+                  className="hidden shrink-0 whitespace-nowrap text-[11.5px] text-[#94a3b8] md:inline"
                   title="WhatsApp lets you send normal messages for 24 hours after the customer's last message. After that, only templates."
                 >
                   free to reply for {replyWindowLeft}
@@ -1051,16 +1222,17 @@ export function ChatThread({
               )}
 
               {/* Emoji button */}
-              <div className="relative" ref={emojiRef}>
+              <div className="md:relative" ref={emojiRef}>
                 <button
                   onClick={() => setEmojiOpen(!emojiOpen)}
-                  className="p-1 text-[#94a3b8] hover:text-[#0A1528] transition-colors"
+                  className="flex h-11 w-11 items-center justify-center text-[#94a3b8] hover:text-[#0A1528] transition-colors md:h-auto md:w-auto md:p-1"
                   title="Add emoji"
+                  aria-label="Add emoji"
                 >
                   <Smile size={16} />
                 </button>
                 {emojiOpen && (
-                  <div className="absolute bottom-full right-0 z-40 mb-2 grid w-[288px] grid-cols-8 gap-0.5 rounded-xl border border-[#e2e8f0] bg-white p-2 shadow-xl">
+                  <div className="absolute bottom-full left-0 right-0 z-40 mb-2 grid w-full grid-cols-8 md:left-auto md:w-[288px] gap-0.5 rounded-xl border border-[#e2e8f0] bg-white p-2 shadow-xl">
                     {["😊", "🙏", "👍", "❤️", "🎉", "😀", "😂", "🤝", "✅", "🔥", "💐", "🌟", "📞", "📅", "💰", "🙌"].map((emoji) => (
                       <button
                         key={emoji}
@@ -1081,23 +1253,21 @@ export function ChatThread({
 
               <button
                 onClick={sendReply}
+                onMouseDown={(e) => e.preventDefault()}
                 disabled={!canReplyToConversations || sending || !draft.trim()}
                 title={canReplyToConversations ? "Send message" : "You have read-only access to conversations"}
-                className="h-9 w-9 rounded-xl bg-primary text-white flex items-center justify-center shrink-0 hover:bg-[var(--primary-900)] disabled:cursor-not-allowed disabled:opacity-40 transition-colors"
+                aria-label="Send message"
+                className="h-11 w-11 md:h-9 md:w-9 rounded-xl bg-primary text-white flex items-center justify-center shrink-0 hover:bg-[var(--primary-900)] disabled:cursor-not-allowed disabled:opacity-40 transition-colors"
               >
                 <SendHorizontal size={16} />
               </button>
             </div>
             {replyLocked && (
               <div className="absolute inset-0 flex items-center justify-center rounded-2xl bg-white/40">
-                <button
-                  type="button"
-                  onClick={() => setTemplateModalOpen(true)}
-                  className="flex items-center gap-2 rounded-full border border-[#e2e8f0] bg-white px-4 py-2 text-xs font-bold text-[#0A1528] shadow-sm transition-colors hover:border-primary hover:text-primary"
-                >
+                <p className="flex max-w-full items-center gap-2 rounded-full border border-[#e2e8f0] bg-white px-4 py-2 text-xs font-bold text-[#0A1528] shadow-sm">
                   <Lock size={13} className="text-[#64748b]" />
-                  Reply window closed · Send template
-                </button>
+                  {closed.barText}
+                </p>
               </div>
             )}
           </div>

@@ -363,3 +363,15 @@ def test_without_the_guard_chart_facts_are_saved_as_before(db, llm):
     llm["answers"].append(CHART_OPS)
     done = run(card.extract_and_apply("t1", JOTHIDAR, "karthik", CHART_TALK))
     assert done["add"] == 4
+
+
+def test_extraction_prompt_lists_children_slot():
+    msgs, _ = card.build_extraction_prompt("ta-en", [], CHART_TALK)
+    assert "children" in msgs[0]["content"]
+    assert "children" in card.SLOTS
+
+
+def test_chart_rule_names_marital_status_slot():
+    msgs, _ = card.build_extraction_prompt("ta-en", [], CHART_TALK, chart_guard=True)
+    system = msgs[0]["content"]
+    assert "slot marital_status" in system and "children" in system

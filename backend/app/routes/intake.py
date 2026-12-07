@@ -13,10 +13,10 @@ from pydantic import BaseModel, ConfigDict
 
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import require_permission
-from app.services import astro_bridge, partner_send_mode, razorpay_oauth
+from app.services import astro_bridge, order_refunds, partner_send_mode, razorpay_events, razorpay_oauth
 from app.services.audit_log import record_audit_event
 from app.services.ai_reply import send_whatsapp
-from app.services.deals import format_deal_number
+from app.services.deals import order_code
 from app.services.intake import (
     alert_bridge_auth_failure,
     change_session_package,
@@ -33,6 +33,7 @@ from app.services.intake import (
 )
 from app.services.intake_copy import compose_payment_receipt, gst_receipt_line
 from app.services.intake_csv import FIXED_HEADERS, build_csv_headers, build_csv_row
+from app.services.reports_common import phone_cell
 from app.services.payment_razorpay import verify_webhook_signature
 
 logger = logging.getLogger(__name__)
@@ -127,10 +128,10 @@ def _with_deal_labels(db, tenant_id: str, rows: list[dict]) -> list[dict]:
     if not rows:
         return rows
     deals = (
-        db.table("deals").select("intake_session_id, deal_number").eq("tenant_id", tenant_id)
+        db.table("deals").select("intake_session_id, deal_number, order_code").eq("tenant_id", tenant_id)
         .in_("intake_session_id", [r["id"] for r in rows]).execute()
     ).data or []
-    labels = {d["intake_session_id"]: format_deal_number(d["deal_number"]) for d in deals}
+    labels = {d["intake_session_id"]: order_code(d) for d in deals}
     for row in rows:
         row["deal_label"] = labels.get(row["id"])
     return rows
@@ -184,7 +185,9 @@ def export_intake_sessions_csv(
     writer = csv.writer(buffer)
     writer.writerow(FIXED_HEADERS + [label for _, label in headers])
     for row in rows:
-        writer.writerow(build_csv_row(row, field_keys))
+        cells = build_csv_row(row, field_keys)
+        cells[1] = phone_cell(cells[1])  # the Phone column (FIXED_HEADERS[1])
+        writer.writerow(cells)
     buffer.seek(0)
 
     return Response(
@@ -348,7 +351,33 @@ async def razorpay_webhook(request: Request):
         logger.warning(f"Intake Razorpay webhook: invalid signature for tenant {tenant_id}")
         raise HTTPException(status_code=400, detail="Invalid signature")
 
-    return await _handle_payment_event(payload, session_id, deal_id, tenant_id)
+    return await _once(request, tenant_id, payload.get("event", ""),
+                       lambda: _handle_payment_event(payload, session_id, deal_id, tenant_id))
+
+
+async def _once(request: Request, tenant_id: str | None, event: str, handle):
+    """Run a verified Razorpay event's handler once per x-razorpay-event-id (Razorpay delivers at
+    least once). A handler that raises gives its id back, so Razorpay's retry runs it again."""
+    event_id = (request.headers.get("x-razorpay-event-id") or "").strip()[:100]
+    if not event_id:
+        return await handle()
+    db = get_supabase()
+    try:
+        first = razorpay_events.claim(db, event_id, tenant_id, event)
+    except Exception as e:
+        # The repeat check is a safety net, not a gate: if its table is down, run the (idempotent)
+        # handler anyway rather than answer 500 until Razorpay switches the webhook off.
+        logger.error(f"Razorpay event {event_id}: repeat check unavailable, handling anyway: {e}")
+        return await handle()
+    if not first:
+        return {"status": "duplicate", "event": event}
+    try:
+        result = await handle()
+    except BaseException:
+        razorpay_events.release(db, event_id)
+        raise
+    razorpay_events.finish(db, event_id)
+    return result
 
 
 def _payment_note_ids(payload: dict) -> tuple[str | None, str | None]:
@@ -357,10 +386,15 @@ def _payment_note_ids(payload: dict) -> tuple[str | None, str | None]:
     pl_entity = payload_data.get("payment_link", {}).get("entity", {})
     # payment.failed carries no payment_link entity at all -- its notes live one
     # level down, under payload.payment.entity.notes instead. Both are the same
-    # notes dict payment_razorpay.py wrote at link-creation time.
+    # notes dict payment_razorpay.py wrote at link-creation time. refund.* events
+    # carry the refund's own notes too (order_refunds writes deal_id there).
     payment_entity = payload_data.get("payment", {}).get("entity", {})
-    notes = pl_entity.get("notes") or payment_entity.get("notes") or {}
-    return notes.get("booking_id"), notes.get("deal_id")
+    refund_entity = payload_data.get("refund", {}).get("entity", {})
+    for notes in (pl_entity.get("notes"), payment_entity.get("notes"), refund_entity.get("notes")):
+        # Razorpay sends empty notes as [] rather than {}.
+        if isinstance(notes, dict) and (notes.get("booking_id") or notes.get("deal_id")):
+            return notes.get("booking_id"), notes.get("deal_id")
+    return None, None
 
 
 def _payment_note_tenant_id(session_id: str | None, deal_id: str | None) -> str | None:
@@ -393,6 +427,17 @@ async def razorpay_oauth_webhook(request: Request):
     account_id = payload.get("account_id")
     db = get_supabase()
     tenant_id = razorpay_oauth.tenant_for_account(db, account_id)
+    return await _once(request, tenant_id, event,
+                       lambda: _handle_oauth_event(db, payload, event, account_id, tenant_id))
+
+
+async def _handle_oauth_event(db, payload: dict, event: str, account_id: str | None, tenant_id: str | None):
+    account_status = razorpay_oauth.account_status_from_event(event)
+    if account_status:
+        if not tenant_id:
+            return {"status": "ignored", "event": event}
+        saved = razorpay_oauth.record_account_status(db, tenant_id, account_status, payload.get("created_at"))
+        return {"status": "ok" if saved else "ignored", "event": event}
 
     if event == "account.app.authorization_revoked":
         if tenant_id and razorpay_oauth.connected_after(db, tenant_id, payload.get("created_at")):
@@ -426,6 +471,16 @@ async def _handle_payment_event(payload: dict, session_id: str | None, deal_id: 
     """Act on a verified Razorpay event whose tenant is already established."""
     event = payload.get("event", "")
     pl_entity = payload.get("payload", {}).get("payment_link", {}).get("entity", {})
+
+    if event in ("refund.processed", "refund.failed"):
+        # Always 200, even for a refund Anril has no row for (made in Razorpay's own dashboard):
+        # Razorpay switches off a webhook that keeps failing for 24 hours. The daily check backs this up.
+        refund = payload.get("payload", {}).get("refund", {}).get("entity", {})
+        outcome = await asyncio.to_thread(
+            order_refunds.apply_razorpay_refund_status, get_supabase(), tenant_id,
+            refund.get("id") or "", event.removeprefix("refund."),
+        )
+        return {"status": "ok" if outcome != "ignored" else "ignored", "event": event}
 
     if deal_id:
         return await _handle_deal_payment_event(payload, event, deal_id, tenant_id)
@@ -477,6 +532,28 @@ async def _handle_payment_event(payload: dict, session_id: str | None, deal_id: 
             logger.error(f"Intake receipt send failed for {phone}: {e}")
 
     return {"status": "ok"}
+
+
+async def _send_invoice_if_asked(tenant_id: str, deal_id: str) -> bool:
+    """Record payment by link with "Send GST invoice" on: now that it is paid in full, send the
+    order's bill (same as Orders > Send bill). True when it went, so the plain receipt is skipped.
+    Never raises: the payment is already saved."""
+    try:
+        from app.services import orders as orders_service
+        db = get_supabase()
+        row = (db.table("deals").select("send_invoice_on_paid").eq("id", deal_id).eq("tenant_id", tenant_id)
+               .limit(1).execute()).data or []
+        if not row or not row[0].get("send_invoice_on_paid"):
+            return False
+        orders_service.ensure_invoice(db, tenant_id, deal_id)
+        out = await orders_service.notify(db, tenant_id, deal_id, "bill")
+        if out.get("sent"):
+            db.table("deals").update({"send_invoice_on_paid": False}).eq("id", deal_id).eq("tenant_id", tenant_id).execute()
+            return True
+        logger.warning(f"Paid link: GST invoice for deal {deal_id} didn't go ({out.get('reason')}); sending the receipt")
+    except Exception as e:
+        logger.error(f"Paid link: GST invoice for deal {deal_id} failed: {e}")
+    return False
 
 
 def _astro_unauthorized() -> JSONResponse:
@@ -653,10 +730,24 @@ async def _handle_deal_payment_event(payload: dict, event: str, deal_id: str, te
     from app.services.deals import expire_deal_link, mark_lost, mark_won, record_payment
 
     if event in ("payment_link.expired", "payment_link.cancelled"):
+        link_notes = payload.get("payload", {}).get("payment_link", {}).get("entity", {}).get("notes") or {}
+        if isinstance(link_notes, dict) and link_notes.get("fee_plan_id"):
+            # A course fee reminder's own link (fee_plans._part_link): it dying says nothing about the order.
+            return {"status": "ignored", "event": event}
         event_plink = payload.get("payload", {}).get("payment_link", {}).get("entity", {}).get("id")
         if _is_stale_link_event("deals", deal_id, tenant_id, event_plink):
             return {"status": "ignored", "event": event}
         if event == "payment_link.expired":
+            shop = _shop_deal(tenant_id, deal_id)
+            if shop and not int(shop.get("paid_paise") or 0):
+                # WhatsApp shop: an abandoned checkout (nothing paid) is cancelled so it stops
+                # cluttering Orders. Its goods go back into the cart, so they can order again.
+                # A shop order with any money on it keeps the normal path below: never cancel paid money.
+                lost = mark_lost(tenant_id, deal_id, "Not paid in 24 hours", only_from=_OPEN_DEAL_STAGES)
+                if lost and shop.get("lead_id"):
+                    from app.services.shop_cart import restore_from_order
+                    restore_from_order(get_supabase(), tenant_id, shop["lead_id"], deal_id)
+                return {"status": "ok" if lost else "ignored", "event": event}
             # D2: a link dying is not a lost sale. Clear it, keep the deal open.
             cleared = expire_deal_link(tenant_id, deal_id)
             return {"status": "ok" if cleared else "ignored", "event": event}
@@ -696,6 +787,18 @@ async def _handle_deal_payment_event(payload: dict, event: str, deal_id: str, te
         .eq("tenant_id", tenant_id).maybe_single().execute()
     ) if lead_id else None
     phone = (lead.data or {}).get("phone") if lead else None
+    shop = _shop_deal(tenant_id, deal_id)
+    won = result.get("won", True)
+    if shop and result.get("stock_warnings"):
+        try:
+            _alert_shop_short_stock(tenant_id, deal_id, shop, result["stock_warnings"])
+        except Exception as e:  # the payment is recorded; an alert must never turn it into a 500
+            logger.warning(f"Shop short-stock alert failed for deal {deal_id}: {e}")
+    if phone and won and await _send_invoice_if_asked(tenant_id, deal_id):
+        # the GST invoice is the receipt
+        if shop:
+            await _send_shop_view_order(tenant_id, phone, shop)
+        return {"status": "ok"}
     if phone:
         receipt = "Payment received, thank you! We'll be in touch shortly to arrange the next steps."
         if not result.get("won", True):
@@ -709,4 +812,51 @@ async def _handle_deal_payment_event(payload: dict, event: str, deal_id: str, te
             await send_whatsapp(phone, receipt, tenant_id=tenant_id)
         except Exception as e:
             logger.error(f"Deal receipt send failed for {phone}: {e}")
+        if shop and won:
+            await _send_shop_view_order(tenant_id, phone, shop)
     return {"status": "ok"}
+
+
+def _shop_deal(tenant_id: str, deal_id: str) -> dict | None:
+    """The deal's number, bill token and money paid when it came from the WhatsApp shop (shop
+    orders carry shop_payment 'online' or 'cod'; source stays 'whatsapp'), else None.
+    Never raises: a failed read leaves the deal on the normal path."""
+    try:
+        row = (
+            get_supabase().table("deals").select("shop_payment, deal_number, order_code, bill_token, paid_paise, lead_id")
+            .eq("id", deal_id).eq("tenant_id", tenant_id).maybe_single().execute()
+        )
+        data = (row.data if row else None) or {}
+        return data if data.get("shop_payment") in ("online", "cod") else None
+    except Exception as e:
+        logger.warning(f"Shop check failed for deal {deal_id}: {e}")
+        return None
+
+
+def _alert_shop_short_stock(tenant_id: str, deal_id: str, shop: dict, warnings: list[dict]) -> None:
+    """A shop order was paid but its stock couldn't be taken (the last piece sold meanwhile):
+    tell the money viewers at once so they restock or refund. Never raises."""
+    from app.services import alert_events
+    from app.services.deals import order_code
+    names = ", ".join(dict.fromkeys(w.get("name") or "an item" for w in warnings))
+    alert_events.shop_order_alert(
+        get_supabase(), tenant_id, deal_id=deal_id, title="Paid order is short of stock",
+        text=f"{order_code(shop)} was paid but {names} is out of stock. Restock or refund it.",
+    )
+
+
+async def _send_shop_view_order(tenant_id: str, phone: str, shop: dict) -> None:
+    """After a shop payment, a "View order" button to the order's page. Only works inside the
+    24-hour window; a failure is logged and never touches the payment."""
+    from app.services import meta_cloud
+    from app.services.orders import bill_url
+    url = bill_url(shop.get("bill_token"))
+    if not url:
+        return
+    try:
+        await meta_cloud.send_cta_url_message(
+            to_number=phone, body_text="Your order is confirmed. Tap below to see it any time.",
+            button_text="View order", button_url=url, tenant_id=tenant_id,
+        )
+    except Exception as e:
+        logger.info(f"Shop View order button not sent for {phone}: {e}")

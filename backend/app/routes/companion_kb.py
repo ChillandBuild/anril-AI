@@ -24,6 +24,7 @@ from app.companion.kb import filetypes, ingest, store as kb_store, store_search
 from app.companion.kb.filetypes import MAX_BYTES     # the ONE place this limit lives (300 MB)
 from app.dependencies.tenant import require_permission
 from app.routes.auto_messages import _SlidingWindow
+from app.services import web_fetch
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -35,6 +36,7 @@ _MB = 1024 * 1024
 # In-process: the count starts again when the server restarts and is per worker.
 RETRIES_PER_DAY = 3
 _retry_limiter = _SlidingWindow(RETRIES_PER_DAY, 24 * 3600)
+_web_limiter = _SlidingWindow(20, 3600)     # web pages per business per hour, as Anril Sales allows
 _RETRY_LIMIT_SENTENCE = (f"This book was retried {RETRIES_PER_DAY} times in the last 24 hours. "
                          "Try again tomorrow, or upload a different copy of the file.")
 _LIST_DEFAULT, _LIST_MAX = 100, 200
@@ -71,6 +73,12 @@ class DocumentIn(_Body):
 class DocumentPatch(_Body):
     tier: Literal[1, 2] | None = None
     title: str | None = Field(None, min_length=1, max_length=200)
+
+
+class FromWebIn(_Body):
+    url: str = Field("", max_length=web_fetch.MAX_URL_CHARS)
+    collection_id: UUID
+    tier: Literal[1, 2]
 
 
 class FromSalesIn(_Body):
@@ -270,6 +278,28 @@ async def add_from_sales(payload: FromSalesIn, ctx: dict = Depends(require_compa
     except ingest.AlreadyCopied as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     logger.info("companion kb: book copied from Sales: document=%s", document["id"])
+    return await _document_view(tenant_id, document)
+
+
+@router.post("/documents/from-web", status_code=201)
+async def add_from_web(payload: FromWebIn, ctx: dict = Depends(require_companions_manage)):
+    tenant_id = ctx["tenant_id"]
+    await _need_collection(tenant_id, payload.collection_id)
+    try:
+        web_fetch.check_url(payload.url)       # a mistyped address answers at once and costs no quota
+    except web_fetch.WebFetchError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    if not _web_limiter.allow(tenant_id):
+        raise HTTPException(status_code=429, detail="You've added a lot of web pages. Please try again in an hour.")
+    try:
+        document = await ingest.add_from_web(tenant_id, payload.url, str(payload.collection_id), payload.tier)
+    except web_fetch.WebFetchError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except kb_store.CollectionNotFound:
+        raise HTTPException(status_code=404, detail=_NO_COLLECTION)
+    except ingest.AlreadyAdded as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    logger.info("companion kb: web page added: document=%s", document["id"])
     return await _document_view(tenant_id, document)
 
 

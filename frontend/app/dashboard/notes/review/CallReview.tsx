@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { Loader2, Phone, Pin, Search, StickyNote, Users, X } from "lucide-react";
 import { api, type Caller, type CallLog, type ReviewLead, type ReviewRange } from "@/lib/api";
-import { cn, formatPhone, timeAgo } from "@/lib/utils";
+import { cn, formatPhone, timeAgo, formatDate } from "@/lib/utils";
 import { useCallers, useNotes } from "@/hooks/useApi";
 import { SegmentBadge } from "@/components/segment-badge";
 import { CallAiDetail, anyProcessing, scoreColor } from "@/components/CallAi";
@@ -17,6 +17,7 @@ import { saveNote } from "@/app/dashboard/telecalling/lib/notes-api";
 import { AiraLoader } from "@/components/AiraLoader";
 import { callIdFromParam, fetchCallToReview, localDayOf } from "@/lib/callReviewLink";
 import { Select } from "@/components/ui/Select";
+import { Pagination, usePagedList } from "@/components/ui/Pagination";
 
 type Preset = "today" | "7" | "30" | "custom";
 type Tab = "all" | "called" | "notes" | "uncalled" | "review";
@@ -67,7 +68,7 @@ function rangeFor(preset: Preset, from: string, to: string): { start: string; en
     const [ty, tm, td] = to.split("-").map(Number);
     const s = new Date(fy, fm - 1, fd);
     const e = addDays(new Date(ty, tm - 1, td), 1);
-    const fmt = (d: Date) => d.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+    const fmt = (d: Date) => formatDate(d, { short: true });
     return { start: localIso(s), end: localIso(e), label: `${fmt(s)} – ${fmt(new Date(ty, tm - 1, td))}` };
   }
   const days = preset === "today" ? 1 : preset === "30" ? 30 : 7;
@@ -90,14 +91,14 @@ function formatDuration(seconds: number | null): string {
 }
 function callWhen(iso: string): string {
   const d = new Date(iso);
-  const dateStr = d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+  const dateStr = formatDate(d);
   const timeStr = d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true }).toLowerCase();
   return `${dateStr}, ${timeStr}`;
 }
 /** "25 Sep 26, 14:30" — date plus 24-hour time. */
 function noteWhen(iso: string): string {
   const d = new Date(iso);
-  const date = d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "2-digit" });
+  const date = formatDate(d);
   const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
   return `${date}, ${time}`;
 }
@@ -112,7 +113,7 @@ function StatusPill({ call }: { call: Pick<CallLog, "score" | "score_status" | "
     return <span className={cn(base, "font-mono", scoreColor(call.score))}>{call.score.toFixed(1)}</span>;
   }
   const muted = cn(base, "bg-[#f8fafc] text-[#94a3b8] border-[#e2e8f0]");
-  if (call.score_status === "early_exit") return <span className={muted}>Early exit</span>;
+  if (call.score_status === "early_exit") return <span className={muted}>Ended before a real talk</span>;
   if (call.score_status === "not_connected") return <span className={muted}>Not connected</span>;
   if (call.score_status === "very_short") return <span className={muted}>Under 30s</span>;
   return null;
@@ -263,6 +264,7 @@ export default function CallReview() {
   const activeTab = tabs.some((t) => t.id === tab) ? tab : "all";
   const visible = searched.filter((r) => inTab(r, activeTab));
   const selected = visible.find((r) => r.id === selectedId) ?? null;
+  const leadPages = usePagedList(visible, `${preset}|${from}|${to}|${callerId}|${search}|${scoreBand}|${segment}|${activeTab}`);
 
   // Totals follow the filter bar exactly (telecaller, dates, search); the tabs only narrow the list.
   const kpi = useMemo(() => {
@@ -289,7 +291,17 @@ export default function CallReview() {
   return (
     <div className="flex flex-col gap-3 pb-6 min-h-full lg:h-[calc(100vh-4rem)] lg:min-h-0">
       {/* Locked header: Filter bar + KPI Cards. On desktop the page is one fixed-height frame, so only the panes below scroll. */}
-      <div className="sticky top-14 md:top-16 lg:static lg:shrink-0 z-20 space-y-2 pb-2 pt-2 bg-[#f8fafc]/95 backdrop-blur-md border-b border-[#f1f5f9]/60 px-2 sm:px-3 md:px-4">
+      <label htmlFor="review-search-m" className="md:hidden sticky top-14 z-20 mx-2 sm:mx-3 flex items-center h-10 px-3 gap-2 rounded-xl border border-[#e2e8f0] bg-white shadow-sm">
+        <Search size={14} className="text-[#94a3b8] shrink-0" />
+        <input
+          id="review-search-m"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search lead name or phone"
+          className="w-full bg-transparent font-body text-base focus:outline-none"
+        />
+      </label>
+      <div className="md:sticky md:top-16 lg:static lg:shrink-0 z-20 space-y-2 pb-2 pt-2 bg-[#f8fafc]/95 backdrop-blur-md border-b border-[#f1f5f9]/60 px-2 sm:px-3 md:px-4">
         {/* Filter bar */}
         <div className={cn(CARD, "p-2.5 shadow-sm flex flex-wrap items-center gap-2 bg-white/90 backdrop-blur-sm")}>
           <div className="flex p-0.5 gap-0.5 rounded-xl bg-[#f8fafc] border border-[#f1f5f9]" role="group" aria-label="Date range">
@@ -347,7 +359,7 @@ export default function CallReview() {
               options={[{ value: "", label: "All telecallers" }, ...callers.map((c) => ({ value: c.id, label: c.name }))]}
             />
           </div>
-          <label htmlFor="review-search" className="flex-1 min-w-[200px] flex items-center h-9 px-3 gap-2 rounded-xl border border-[#e2e8f0] bg-white">
+          <label htmlFor="review-search" className="max-md:hidden flex-1 min-w-[200px] flex items-center h-9 px-3 gap-2 rounded-xl border border-[#e2e8f0] bg-white">
             <Search size={14} className="text-[#94a3b8] shrink-0" />
             <input
               id="review-search"
@@ -395,25 +407,25 @@ export default function CallReview() {
         </div>
 
         {/* KPI Cards (Locked with Filter bar) */}
-        <div className={cn(CARD, "grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 overflow-hidden shadow-sm bg-white")}>
+        <div className={cn(CARD, "grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 max-md:flex max-md:overflow-x-auto max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden overflow-hidden shadow-sm bg-white")}>
           {[
             { label: "Calls", value: kpi.calls, sub: `${kpi.leadsCalled} lead${kpi.leadsCalled === 1 ? "" : "s"}` },
             { label: "Connected", value: kpi.connected, sub: kpi.connectRate == null ? "—" : `${kpi.connectRate}% of calls` },
             { label: "Talk time", value: formatTalk(kpi.talk), sub: "connected calls" },
             { label: "Avg score", value: kpi.avg, sub: `${kpi.scored} scored call${kpi.scored === 1 ? "" : "s"}` },
-            { label: "Early exits", value: kpi.earlyExits, sub: "not scored" },
+            { label: "Ended before a real talk", value: kpi.earlyExits, sub: "not scored" },
             {
               label: "Notes saved",
               value: kpi.notes,
               sub: callerId ? `${kpi.uncalled} assigned lead${kpi.uncalled === 1 ? "" : "s"} not called` : "in this range",
             },
           ].map((k) => (
-            <div key={k.label} className="px-3.5 py-2.5 border-[#f1f5f9] border-l border-t -ml-px -mt-px min-w-0">
+            <div key={k.label} className="px-3.5 py-2.5 border-[#f1f5f9] border-l border-t -ml-px -mt-px min-w-0 max-md:shrink-0 max-md:min-w-[92px] max-md:whitespace-nowrap">
               <p className={EYEBROW}>{k.label}</p>
               <p className="font-heading text-xl sm:text-2xl font-extrabold text-[#13284A] tabular-nums mt-0.5 truncate">
                 {loading ? <span className="inline-block w-10 h-6 rounded bg-[#f1f5f9] animate-pulse align-middle" /> : k.value}
               </p>
-              <p className="font-label text-[11px] text-[#475569] truncate">{k.sub}</p>
+              <p className="font-label text-[11px] text-[#475569] truncate max-md:hidden">{k.sub}</p>
             </div>
           ))}
         </div>
@@ -452,7 +464,7 @@ export default function CallReview() {
                 <p className="font-label text-xs text-[#94a3b8] mt-1">Try a wider date range, another telecaller or another tab.</p>
               </div>
             ) : (
-              visible.map((r) => (
+              leadPages.pageItems.map((r) => (
                 <button
                   key={r.id}
                   onClick={() => setSelectedId(r.id)}
@@ -485,6 +497,7 @@ export default function CallReview() {
                 </button>
               ))
             )}
+            <Pagination page={leadPages.page} total={leadPages.total} onPageChange={leadPages.setPage} noun="people" />
           </div>
         </aside>
 
@@ -676,7 +689,7 @@ function CallDetail({
           <p className="font-label text-[11px] italic text-[#94a3b8]">No recording for this call.</p>
         )}
       </div>
-      {isTelecmi && <CallReport log={call} onSeek={call.recording_url ? seek : undefined} />}
+      {isTelecmi && <CallReport log={call} onSeek={call.recording_url ? seek : undefined} canShareTip />}
       {isTelecmi ? (
         <CallAiDetail log={call} onChanged={onChanged} />
       ) : (

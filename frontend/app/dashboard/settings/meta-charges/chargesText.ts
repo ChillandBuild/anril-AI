@@ -44,8 +44,10 @@ export function inShort(charges: MetaCharges, ai: AiReplies): string {
   return `${first} ${second}`;
 }
 
-/** What the number means in shop-owner words. Meta's tiers are 1,000 / 10,000 / 100,000 customers in 24 hours. */
-export function dailyLimitText(tier: number | null): string {
-  if (tier == null) return "Meta hasn't told us your limit yet.";
-  return `Up to ${formatCount(tier)} different customers a day`;
+/** Why the weekly limit can't be saved, or null when it's fine. */
+export function reachLimitProblem(text: string, min: number, max: number): string | null {
+  const t = text.trim();
+  if (!/^\d+$/.test(t)) return `Enter a whole number from ${min} to ${max}.`;
+  const n = Number(t);
+  return n < min || n > max ? `Enter a whole number from ${min} to ${max}.` : null;
 }

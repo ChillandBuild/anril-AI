@@ -1,11 +1,11 @@
-"""Tests for business profile parsing, rendering, and conversion."""
+"""Tests for business profile parsing, rendering, validation and the missing-heading hints."""
 
 import pytest
 from unittest.mock import AsyncMock, patch
 
 from app.services.business_profile import (
     Section, SECTIONS, HARD_WORD_LIMIT, parse, render, word_count, is_structured,
-    validate, warnings, propose_conversion, _SECTION_BY_KEY, HEADING_ALIASES,
+    validate, warnings, missing_headings, blank_profile, _SECTION_BY_KEY, HEADING_ALIASES,
 )
 
 
@@ -189,7 +189,7 @@ def test_validate_unknown_key():
 
 def test_validate_total_word_count_under_limit():
     """validate passes when total words <= HARD_WORD_LIMIT."""
-    # 3 words total, limit is 700
+    # 3 words total, limit is 1,000
     sections = {"about": "one two three"}
     errors = validate(sections)
     assert errors == []
@@ -197,7 +197,7 @@ def test_validate_total_word_count_under_limit():
 
 def test_validate_total_word_count_exceeds_limit():
     """validate rejects when total words > HARD_WORD_LIMIT."""
-    # Create a section with more than 700 words
+    # Create a section with more than 1,000 words
     text = " ".join(["word"] * (HARD_WORD_LIMIT + 10))
     sections = {"about": text}
     errors = validate(sections)
@@ -212,97 +212,28 @@ def test_warnings_empty():
 
 def test_warnings_per_section_over_limit():
     """warnings lists sections exceeding their word limit."""
-    # "about" has limit 80; add 90 words
-    text = " ".join(["word"] * 90)
+    # "about" has target 112; add 130 words
+    text = " ".join(["word"] * 130)
     sections = {"about": text}
     warns = warnings(sections)
     
     assert len(warns) == 1
     assert warns[0]["key"] == "about"
-    assert warns[0]["words"] == 90
-    assert warns[0]["limit"] == 80
+    assert warns[0]["words"] == 130
+    assert warns[0]["limit"] == 112
 
 
 def test_warnings_multiple_sections():
     """warnings lists multiple sections over their limits."""
     sections = {
-        "about": " ".join(["word"] * 100),  # 100 words, limit 80
-        "how_to_buy": " ".join(["word"] * 70),  # 70 words, limit 60
+        "about": " ".join(["word"] * 130),  # 130 words, target 112
+        "how_to_buy": " ".join(["word"] * 90),  # 90 words, target 84
     }
     warns = warnings(sections)
     
     assert len(warns) == 2
     keys = {w["key"] for w in warns}
     assert keys == {"about", "how_to_buy"}
-
-
-@pytest.mark.asyncio
-async def test_propose_conversion_empty_description():
-    """propose_conversion of empty description returns error."""
-    result = await propose_conversion("tenant-1", "")
-    assert result["errors"] == ["Description is empty."]
-    assert result["sections"] == {}
-    assert result["total_words"] == 0
-
-
-@pytest.mark.asyncio
-async def test_propose_conversion_llm_error_handled():
-    """propose_conversion gracefully handles LLM failures."""
-    with patch("app.services.business_profile._llm_json") as mock_llm:
-        mock_llm.side_effect = RuntimeError("Model not configured")
-        result = await propose_conversion("tenant-1", "We sell widgets")
-        assert len(result["errors"]) > 0
-        assert "Model not configured" in str(result["errors"])
-
-
-@pytest.mark.asyncio
-async def test_propose_conversion_success():
-    """propose_conversion calls LLM and processes response."""
-    with patch("app.services.business_profile._llm_json") as mock_llm:
-        mock_llm.return_value = {
-            "sections": {
-                "about": "A widget shop.",
-                "how_to_buy": "Call us.",
-                "who": "Businesses",
-            },
-            "removed": [
-                {"text": "Reply in English", "why": "already in the platform rules"},
-            ],
-            "facts_to_move": ["Price: $10"],
-            "suggested_handover": "Ask for our support team",
-        }
-        
-        result = await propose_conversion("tenant-1", "We sell widgets to businesses. Call us for quotes. Price: $10. Reply in English.")
-        
-        assert result["sections"]["about"] == "A widget shop."
-        assert result["sections"]["how_to_buy"] == "Call us."
-        assert result["sections"]["who"] == "Businesses"
-        assert len(result["removed"]) == 1
-        assert result["removed"][0]["why"] == "already in the platform rules"
-        assert result["facts_to_move"] == ["Price: $10"]
-        # Handover wording now lives in the handover section, never in this old key.
-        assert result["suggested_handover"] == ""
-        assert result["total_words"] > 0
-
-
-@pytest.mark.asyncio
-async def test_propose_conversion_filters_unknown_keys():
-    """propose_conversion only keeps known section keys in response."""
-    with patch("app.services.business_profile._llm_json") as mock_llm:
-        mock_llm.return_value = {
-            "sections": {
-                "about": "We sell.",
-                "unknown_key": "This should be dropped.",
-            },
-            "removed": [],
-            "facts_to_move": [],
-            "suggested_handover": "",
-        }
-        
-        result = await propose_conversion("tenant-1", "We sell widgets.")
-        
-        assert "unknown_key" not in result["sections"]
-        assert "about" in result["sections"]
 
 
 def test_heading_aliases_mapped():
@@ -333,8 +264,8 @@ def test_bullet_in_capitals_is_not_treated_as_a_heading():
 def test_new_sections_have_the_agreed_headings_and_limits():
     hours = _SECTION_BY_KEY["hours_contact"]
     handover = _SECTION_BY_KEY["handover"]
-    assert (hours.heading, hours.word_limit) == ("BUSINESS HOURS AND CONTACT", 60)
-    assert (handover.heading, handover.word_limit) == ("WHAT ANRIL SAYS WHEN IT BRINGS IN YOUR TEAM", 50)
+    assert (hours.heading, hours.word_limit) == ("BUSINESS HOURS AND CONTACT", 84)
+    assert (handover.heading, handover.word_limit) == ("WHAT ANRIL SAYS WHEN IT BRINGS IN YOUR TEAM", 70)
 
 
 def test_section_limits_stay_inside_the_hard_cap():
@@ -395,8 +326,8 @@ def test_validate_accepts_the_new_keys():
 
 
 def test_warnings_use_the_new_section_limits():
-    warns = warnings({"handover": "word " * 51, "hours_contact": "word " * 61})
-    assert {(w["key"], w["limit"]) for w in warns} == {("handover", 50), ("hours_contact", 60)}
+    warns = warnings({"handover": "word " * 71, "hours_contact": "word " * 85})
+    assert {(w["key"], w["limit"]) for w in warns} == {("handover", 70), ("hours_contact", 84)}
 
 
 def test_heading_keys_reports_a_present_but_empty_heading():
@@ -456,40 +387,6 @@ def test_get_handover_line_strips_whitespace():
     assert _handover_line({"handover_line": "  Legacy wording.  \n"}) == "Legacy wording."
 
 
-# ─── propose_conversion: handover wording goes into the handover section ───────
-
-@pytest.mark.asyncio
-async def test_propose_conversion_keeps_the_new_sections_and_empties_suggested_handover():
-    with patch("app.services.business_profile._llm_json") as mock_llm:
-        mock_llm.return_value = {
-            "sections": {
-                "about": "A widget shop.",
-                "hours_contact": "Open 10am to 6pm. Call 98765 43210.",
-                "handover": "Our team will reply here.",
-            },
-            "removed": [],
-            "facts_to_move": [],
-            "suggested_handover": "Ask for our support team",  # an old-style model answer
-        }
-        result = await propose_conversion("tenant-1", "We sell widgets. Open 10am to 6pm. Call 98765 43210.")
-    assert result["sections"]["hours_contact"] == "Open 10am to 6pm. Call 98765 43210."
-    assert result["sections"]["handover"] == "Our team will reply here."
-    assert result["suggested_handover"] == ""
-
-
-@pytest.mark.asyncio
-async def test_propose_conversion_prompt_describes_all_8_sections_and_routes_handover():
-    with patch("app.services.business_profile._llm_json") as mock_llm:
-        mock_llm.return_value = {"sections": {"about": "x"}, "removed": [], "facts_to_move": []}
-        await propose_conversion("tenant-1", "We sell widgets.")
-    system_prompt = mock_llm.call_args.args[0]
-    assert "8 sections" in system_prompt
-    assert "BUSINESS HOURS AND CONTACT" in system_prompt
-    assert "WHAT ANRIL SAYS WHEN IT BRINGS IN YOUR TEAM" in system_prompt
-    assert "WHAT AIRA SAYS" not in system_prompt
-    assert "suggested_handover" not in system_prompt
-
-
 # ─── a cleared handover section keeps its heading (owner's explicit choice) ─────
 
 def test_render_keeps_an_explicitly_empty_handover_heading():
@@ -520,3 +417,66 @@ def test_an_empty_handover_heading_adds_no_words_and_no_validation_errors():
 def test_empty_handover_heading_alone_is_not_structured():
     from app.services.business_profile import is_structured
     assert is_structured(HANDOVER_HEADING) is False
+
+
+# ─── Task 9: one box, 1,000 words, missing-heading hints ───────────────────────
+
+def test_limit_is_1000():
+    assert HARD_WORD_LIMIT == 1000
+
+
+def test_section_targets_are_the_agreed_numbers():
+    assert {s.key: s.word_limit for s in SECTIONS} == {
+        "about": 112, "how_to_buy": 84, "who": 84, "voice": 168,
+        "job": 168, "never": 112, "hours_contact": 84, "handover": 70}
+
+
+def test_validate_message_uses_the_1000_limit():
+    errors = validate({"about": "word " * 1001})
+    assert errors == ["Total is 1001 words; the limit is 1000."]
+
+
+def test_missing_headings_lists_labels_in_section_order():
+    text = "ABOUT US\nWe sell sarees.\n\nHOW TO SOUND\nWarm."
+    assert missing_headings(text) == [
+        "How customers buy", "Who we talk to", "Your job in every conversation",
+        "Never do", "Business hours and contact", "What Anril says when it brings in your team"]
+
+
+def test_missing_headings_empty_text_lists_all_eight():
+    assert len(missing_headings("")) == 8
+
+
+def test_a_heading_with_nothing_under_it_is_not_missing():
+    assert "About us" not in missing_headings("ABOUT US\n\nHOW TO SOUND\nWarm.")
+
+
+def test_an_old_alias_heading_counts_as_present():
+    assert "How to sound" not in missing_headings("GREETINGS AND CLOSINGS\nHello!")
+
+
+def test_blank_profile_has_all_eight_headings_each_with_an_empty_line_after():
+    from app.services.business_profile import heading_keys
+    text = blank_profile()
+    assert missing_headings(text) == []
+    assert heading_keys(text) == set(_SECTION_BY_KEY)
+    lines = text.split("\n")
+    for section in SECTIONS:
+        i = lines.index(section.heading)
+        assert lines[i + 1] == ""
+
+
+def test_a_section_over_its_target_is_a_warning_not_an_error():
+    sections = {"about": "word " * 200}
+    assert validate(sections) == []
+    assert [w["key"] for w in warnings(sections)] == ["about"]
+
+
+def test_propose_conversion_is_gone():
+    from app.services import business_profile
+    assert not hasattr(business_profile, "propose_conversion")
+
+
+def test_the_two_reworded_hints():
+    assert "Settings" in _SECTION_BY_KEY["hours_contact"].hint
+    assert "Prices live on the Services page." in _SECTION_BY_KEY["how_to_buy"].hint

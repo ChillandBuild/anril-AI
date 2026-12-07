@@ -3,7 +3,7 @@ from app.services.inbound_leads_logic import INBOUND_SOURCES
 from app.services.reports_common import Period, chunks, paged, safe
 
 WON_COLUMNS = ("id,lead_id,total_paise,gst_paise,paid_paise,refunded_paise,bill_type,buyer_gstin,buyer_business,"
-               "sold_by,sold_by_ai,created_by,customer_name,invoice_number,won_at,payment_method,deal_number,channel")
+               "sold_by,sold_by_ai,created_by,customer_name,invoice_number,won_at,payment_method,deal_number,channel,discount_paise")
 LEAD_COLUMNS = "id,name,phone,source,segment,created_at,converted_at,lost_at,booked_at,ad_campaign_id,qr_link_id"
 
 
@@ -76,10 +76,25 @@ def booking_count(db, tenant_id: str, period: Period) -> int | None:
     return safe(read, None, "bookings")
 
 
+def bookings_still_today(db, tenant_id: str, now) -> int | None:
+    """Bookings (status booked) that start from now until the end of today (IST). None when bookings aren't set up."""
+    from datetime import datetime, timedelta, timezone
+    from app.services.reports_common import IST
+
+    def read():
+        local = now.astimezone(IST)
+        end = (local.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)).astimezone(timezone.utc)
+        start = now.astimezone(timezone.utc)
+        rows = paged(lambda: db.table("bookings").select("id,status,start_at").eq("tenant_id", tenant_id)
+                     .eq("status", "booked").gte("start_at", start.isoformat()).lt("start_at", end.isoformat()))
+        return len(rows)
+    return safe(read, None, "bookings today")
+
+
 def modules_in_use(db, tenant_id: str) -> dict:
     """Which parts of the business this tenant actually uses (picks the Overview cards)."""
     def any_row(table: str) -> bool:
         return bool(safe(lambda: db.table(table).select("id").eq("tenant_id", tenant_id).limit(1).execute().data,
                          [], table))
     return {"orders": any_row("deals"), "calls": any_row("call_logs"), "ads": any_row("ad_campaigns"),
-            "bookings": any_row("bookings")}
+            "bookings": any_row("bookings"), "stock": any_row("catalog_items"), "reach": any_row("broadcast_recipients")}

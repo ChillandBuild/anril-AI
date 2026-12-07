@@ -33,7 +33,7 @@ describe("More drawer layout", () => {
       [null, ["Reach"]],
       ["Anril OTP", ["Send & check", "History", "Setup"]],
       ["Anril SMS", ["Dashboard", "DLT Setup", "Send SMS", "Address Book", "Delivery Reports", "Transactions", "Dev API"]],
-      ["Commerce", ["Orders & payments", "Catalogue", "Purchases", "Expenses"]],
+      ["Commerce", ["Orders & payments", "Catalogue & stock", "Purchases & suppliers", "Expenses"]],
       ["Call IQ", ["Leads to call", "Call reviews", "Team", "Live", "Evaluation", "Results"]],
       [null, ["Reports"]],
       [null, []],
@@ -58,7 +58,7 @@ describe("pages that moved or merged are each reachable from exactly one row", (
     ["/dashboard/telecalling/upload?tab=history", "Leads to call"],
     ["/dashboard/telecalling/scheduled", "Leads to call"],
     ["/dashboard/team?tab=log", "Leads to call"],
-    ["/dashboard/notes", "Call reviews"],
+    ["/dashboard/call-reviews", "Call reviews"],
     ["/dashboard/team", "Team"],
   ])("%s -> %s", (href, label) => {
     expect(rowsFor(href).map((r) => r.label)).toEqual([label]);
@@ -119,7 +119,7 @@ describe("combined rows keep every page's gate", () => {
   });
 
   it("Catalogue still shows for a services-only user", () => {
-    expect(member(["services.view"]).some((r) => r.label === "Catalogue")).toBe(true);
+    expect(member(["services.view"]).some((r) => r.label === "Catalogue & stock")).toBe(true);
   });
 });
 
@@ -150,7 +150,7 @@ describe("Call IQ in the drawer: Leads to call, Call reviews, Team", () => {
   });
 
   it("Call reviews and Team keep the gates Call Review and Team Performance had", () => {
-    expect(hrefOf("Call reviews", ["telecalling.notes"])).toBe("/dashboard/notes");
+    expect(hrefOf("Call reviews", ["telecalling.notes"])).toBe("/dashboard/call-reviews");
     expect(hrefOf("Call reviews", ["telecalling.notes"], ["outbound_messaging"])).toBeUndefined();
     expect(hrefOf("Call reviews", ["team.view"])).toBeUndefined();
     expect(hrefOf("Team", ["team.view"])).toBe("/dashboard/team");
@@ -168,7 +168,7 @@ describe("Call IQ in the drawer: Leads to call, Call reviews, Team", () => {
     ["Team", "/dashboard/team", "", true],
     ["Team", "/dashboard/team", "performance", true],
     ["Team", "/dashboard/team", "log", false],
-    ["Call reviews", "/dashboard/notes", "", true],
+    ["Call reviews", "/dashboard/call-reviews", "", true],
     ["Call reviews", "/dashboard/telecalling/scheduled", "", false],
   ])("%s active on %s ?tab=%s: %s", (label, path, tab, expected) => {
     expect(isItemActive(row(label), path, tab)).toBe(expected);
@@ -182,7 +182,8 @@ describe("Call IQ in the drawer: Leads to call, Call reviews, Team", () => {
       ["/dashboard/telecalling/scheduled", "", "Leads to call"],
       ["/dashboard/team", "log", "Leads to call"],
       ["/dashboard/team", "", "Team"],
-      ["/dashboard/notes", "", "Call reviews"],
+      ["/dashboard/call-reviews", "", "Call reviews"],
+      ["/dashboard/call-iq/bulk-calls", "", "Bulk Calls"],
     ]) {
       expect(callIq.filter((r) => isItemActive(r, path, tab)).map((r) => r.label), `${path}?${tab}`).toEqual([expected]);
     }
@@ -201,7 +202,7 @@ describe("Settings box in the drawer", () => {
   it("has the 4 groups then Plans & subscription for an owner", () => {
     expect(box("owner", [])).toEqual({
       groups: [
-        ["My business", ["Business details", "Payments & advance", "Target & profit", "Text size"]],
+        ["My business", ["Your account", "Business details & bills", "Open hours", "Businesses on this number", "Payments & advance", "Target & profit", "Text size"]],
         ["Connections", ["Channels", "Calling", "Calling rules", "Limits & Meta charges"]],
         ["Team & roles", ["Team & roles"]],
         ["Alerts & automations", ["Alerts", "Push & lead claims", "Automations"]],
@@ -211,7 +212,7 @@ describe("Settings box in the drawer", () => {
   });
 
   it("hides a group with no visible row, and keeps each row's gate", () => {
-    const textSize = ["My business", ["Text size"]];
+    const textSize = ["My business", ["Your account", "Text size"]];
     expect(box("agent", ["roles.view"])).toEqual({ groups: [textSize, ["Team & roles", ["Team & roles"]]], loose: [] });
     expect(box("agent", ["subscription.view"])).toEqual({ groups: [textSize], loose: ["Plans & subscription"] });
     expect(box("agent", ["settings.view"]).groups.map(([g]) => g)).toEqual(["My business", "Connections", "Alerts & automations"]);
@@ -231,5 +232,15 @@ describe("AI report card is hidden from telecallers", () => {
   it("shows for a manager and hides for the caller role", () => {
     expect(labels("agent")).toContain("AI report card");
     expect(labels("caller")).not.toContain("AI report card");
+  });
+});
+
+describe("keeps no stock", () => {
+  it("drops Purchases & suppliers and calls the Catalogue row just Catalogue", () => {
+    const labels = getVisibleMoreItems("owner", ALL_FEATURES, [], false).map((r) => r.label);
+    expect(labels).not.toContain("Purchases & suppliers");
+    expect(labels).toContain("Catalogue");
+    expect(labels).not.toContain("Catalogue & stock");
+    expect(getVisibleMoreItems("owner", ALL_FEATURES, []).map((r) => r.label)).toContain("Purchases & suppliers");
   });
 });

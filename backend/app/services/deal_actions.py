@@ -603,7 +603,7 @@ def lead_orders(db, tenant_id: str, lead_id: str) -> list[dict]:
     try:
         deals = (
             db.table("deals")
-            .select("id,deal_number,stage,total_paise")
+            .select("id,deal_number,order_code,stage,total_paise")
             .eq("tenant_id", tenant_id)
             .eq("lead_id", lead_id)
             .is_("intake_session_id", "null")
@@ -799,6 +799,9 @@ async def _old_link_still_payable(ctx: DealContext, before: dict, new_id: str | 
 async def _send_quote(ctx: DealContext, args: dict, turn: _Turn) -> str | None:
     # pay_full: the customer asked to pay the whole amount now, not just the advance.
     pay_full = args.get("pay_full") is True or str(args.get("pay_full")).lower() == "true"
+    if pay_full:
+        from app.services.order_quotes import advance_options
+        pay_full = advance_options(ctx.tenant_id)["ai_pay_full"]   # owner switch (v9.2 screen 155)
     if ctx.payment_concern:
         return "send_quote " + _PAYMENT_CONCERN_REFUSAL
     if turn.quote_text:
@@ -821,7 +824,10 @@ async def _send_quote(ctx: DealContext, args: dict, turn: _Turn) -> str | None:
             except Exception:
                 logger.exception("Full-amount link for deal %s failed for lead %s", deal["id"], ctx.lead_id)
                 return _quote_failed(ctx, turn)
-            advance = 0
+            # Razorpay kept the advance link (it would not cancel it): the link still asks only the advance,
+            # so the text must say "Pay the advance here", not "Pay here" next to the full total.
+            if link != deal["payment_link"]:
+                advance = 0
         elif not deals._link_is_live(deal):
             # Never hand the customer a dead link: make a new one (the old one is cancelled).
             try:
@@ -911,6 +917,14 @@ async def _note_stock_request(ctx: DealContext, args: dict, turn: _Turn) -> str 
     return None
 
 
+async def _join_course_waitlist(ctx: DealContext, args: dict, turn: _Turn) -> str | None:
+    """v9.2 #216: a full batch's waiting list, after the customer said yes (services/courses.py)."""
+    import asyncio
+    from app.services import courses
+    return await asyncio.to_thread(courses.ai_join_waitlist, ctx.db, ctx.tenant_id, ctx.lead_id, ctx.phone,
+                                   str(args.get("batch_id") or ""))
+
+
 _EXECUTORS = {
     deal_engine.TOOL_SHOW_OPTIONS: _show_options,
     deal_engine.TOOL_SELECT_OFFERING: _select_offering,
@@ -924,6 +938,7 @@ _EXECUTORS = {
     "send_form": _send_form,
     "note_out_of_stock_request": _note_stock_request,
     "send_file": _send_file,
+    "join_batch_waitlist": _join_course_waitlist,
 }
 
 

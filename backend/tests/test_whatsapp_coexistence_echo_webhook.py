@@ -82,11 +82,11 @@ def _echo_payload(echo_id="wamid.echo.1", to="919999999999", body="Sure, I'll ca
     }
 
 
-async def _post_webhook(db, payload):
+async def _post_webhook(db, payload, background_tasks=None):
     request = MagicMock(spec=Request)
     request.body = AsyncMock(return_value=json.dumps(payload).encode("utf-8"))
     request.headers = {"x-hub-signature-256": "sha256=test"}
-    background_tasks = MagicMock(spec=BackgroundTasks)
+    background_tasks = background_tasks or MagicMock(spec=BackgroundTasks)
     with patch("app.routes.webhook.get_supabase", return_value=db), \
          patch("app.routes.webhook.verify_meta_signature", return_value=True):
         return await webhook.whatsapp_webhook(request, background_tasks)
@@ -129,3 +129,49 @@ async def test_smb_message_echo_drops_when_no_lead_matches():
     await _post_webhook(db, _echo_payload())
 
     assert captured == []
+
+
+def _media_echo_payload(echo_type, media, echo_id="wamid.echo.2"):
+    payload = _echo_payload(echo_id=echo_id)
+    echo = payload["entry"][0]["changes"][0]["value"]["message_echoes"][0]
+    echo.pop("text")
+    echo["type"] = echo_type
+    if media is not None:
+        echo[echo_type] = media
+    return payload
+
+
+@pytest.mark.asyncio
+async def test_photo_echo_is_recorded_with_media_and_kept():
+    captured: list[dict] = []
+    bg = MagicMock(spec=BackgroundTasks)
+    await _post_webhook(_route_db(captured), _media_echo_payload(
+        "image", {"id": "MEDIA9", "mime_type": "image/jpeg", "caption": "New stock"}), bg)
+
+    assert captured == [{
+        "lead_id": "lead-1", "tenant_id": "tenant-1", "direction": "outbound", "channel": "whatsapp",
+        "content": "New stock", "is_ai_generated": False, "meta_message_id": "wamid.echo.2",
+        "media_url": "meta:MEDIA9", "media_type": "image", "media_mime_type": "image/jpeg",
+    }]
+    task = bg.add_task.call_args
+    assert task.args[0] is webhook._keep_whatsapp_media
+    assert task.args[2:] == ("tenant-1", "MEDIA9", "image", "wamid.echo.2")
+
+
+@pytest.mark.asyncio
+async def test_document_echo_keeps_its_name():
+    captured: list[dict] = []
+    await _post_webhook(_route_db(captured), _media_echo_payload(
+        "document", {"id": "DOC1", "mime_type": "application/pdf", "filename": "Price list.pdf"}))
+
+    assert captured[0]["content"] == "[document]"
+    assert captured[0]["media_filename"] == "Price list.pdf"
+
+
+@pytest.mark.asyncio
+async def test_media_placeholder_still_skipped():
+    captured: list[dict] = []
+    await _post_webhook(_route_db(captured), _media_echo_payload("media_placeholder", None))
+
+    assert captured == []
+

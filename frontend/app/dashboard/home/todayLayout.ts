@@ -5,7 +5,6 @@ import {
   CalendarClock,
   Flame,
   HandCoins,
-  IndianRupee,
   Megaphone,
   Package,
   PackageOpen,
@@ -16,10 +15,17 @@ import {
   Trophy,
   TrendingUp,
   UserPlus,
-  Wallet,
   type LucideIcon,
 } from "lucide-react";
 import type { HomeBox, HomeBoxKey, HomeLayout, HomeLayoutSave, HomeListKey, HomeToday } from "@/lib/api";
+
+/**
+ * Top-to-bottom order of the phone Home sections: the numbers come first (Today tiles with the money
+ * line), then who needs you, then the target, then the lists. A section a person does not have renders
+ * nothing, so the order never leaves a gap.
+ */
+export const PHONE_HOME_ORDER = ["quick", "tiles", "needs_you", "target", "lists"] as const;
+export type PhoneHomeSection = (typeof PHONE_HOME_ORDER)[number];
 
 /** Most boxes one person can put on Today. The backend refuses more than this. */
 export const MAX_BOXES = 12;
@@ -30,7 +36,14 @@ export const DEFAULT_BOX_COUNT = 6;
  * Every box key this screen knows. "bookings_today" is added here because the HomeBoxKey type in
  * lib/api.ts does not list it yet; once it does, this can be a plain alias of HomeBoxKey.
  */
-export type BoxKey = HomeBoxKey | "bookings_today";
+export type BoxKey = Exclude<HomeBoxKey, RetiredBoxKey> | "bookings_today";
+
+/**
+ * Money in / still to collect are no longer Home boxes: the cards live on Orders and Home shows one line
+ * (MoneyLine). The server still sends these keys, and an old saved layout may still list them, so they are
+ * kept out of BOX_META and every resolver drops them.
+ */
+export type RetiredBoxKey = "money_in_today" | "to_collect";
 
 export type BoxGroup = "money" | "leads" | "work";
 
@@ -53,10 +66,8 @@ export type BoxMeta = {
 
 /** The working boxes, in default priority order. A person can turn on at most MAX_BOXES of them. */
 export const BOX_KEYS: BoxKey[] = [
-  "money_in_today",
   "new_enquiries_today",
   "hot_waiting",
-  "to_collect",
   "callbacks_today",
   "orders_pending",
   "ads_today",
@@ -71,10 +82,8 @@ export const BOX_KEYS: BoxKey[] = [
 ];
 
 export const BOX_META: Record<BoxKey, BoxMeta> = {
-  money_in_today: { label: "Money in today", icon: IndianRupee, group: "money", module: "Commerce", tint: "bg-emerald-50 text-emerald-700" },
   new_enquiries_today: { label: "New enquiries today", icon: UserPlus, group: "leads", module: "Leads", tint: "bg-sky-50 text-sky-700" },
   hot_waiting: { label: "Hot leads waiting", icon: Flame, group: "leads", module: "Chats", tint: "bg-rose-50 text-rose-700" },
-  to_collect: { label: "Still to collect", icon: Wallet, group: "money", module: "Commerce", tint: "bg-amber-50 text-amber-700" },
   callbacks_today: { label: "Follow-ups due today", icon: PhoneCall, group: "leads", module: "Call IQ", tint: "bg-violet-50 text-violet-700" },
   orders_pending: { label: "Orders or work pending", icon: PackageOpen, group: "work", module: "Commerce", tint: "bg-orange-50 text-orange-700" },
   ads_today: { label: "Ads today", icon: Megaphone, group: "leads", module: "Ads", tint: "bg-indigo-50 text-indigo-700" },
@@ -99,11 +108,12 @@ export const COMING_SOON_BOXES: { key: string; label: string; icon: LucideIcon; 
 
 export const COMING_SOON_BOX_KEYS: string[] = COMING_SOON_BOXES.map((b) => b.key);
 
-/** The lists you can switch on and off. "Today's bookings" shows whenever the server sends it. */
-export const LIST_KEYS: HomeListKey[] = ["waiting", "low_stock", "todays_feedback"];
+/** The lists you can switch on and off. Each shows only when the server sends it to this person. */
+export const LIST_KEYS: HomeListKey[] = ["waiting", "low_stock", "todays_bookings", "todays_feedback"];
 export const LIST_LABELS: Record<HomeListKey, string> = {
   waiting: "Waiting for your reply",
   low_stock: "Stock running low",
+  todays_bookings: "Today's bookings",
   todays_feedback: "Today's feedback",
 };
 
@@ -115,9 +125,11 @@ export const LIST_LABELS: Record<HomeListKey, string> = {
 export function resolveBoxes(
   layout: Pick<HomeLayout, "boxes"> | null | undefined,
   today: Pick<HomeToday, "available" | "defaults"> | null | undefined,
+  keepsStock = true,
 ): BoxKey[] {
   if (!today) return [];
-  const available = new Set<string>(today.available);
+  // A business that keeps no goods never sees the stock box, saved or suggested.
+  const available = new Set<string>(keepsStock ? today.available : today.available.filter((k) => k !== "low_stock"));
   const saved = layout?.boxes;
   if (saved && saved.length > 0) {
     const seen = new Set<string>();
@@ -129,7 +141,7 @@ export function resolveBoxes(
     }
     if (kept.length > 0) return kept.slice(0, MAX_BOXES);
   }
-  return today.defaults.filter((k) => available.has(k)).slice(0, DEFAULT_BOX_COUNT);
+  return (today.defaults.filter((k) => isBoxKey(k) && available.has(k)) as BoxKey[]).slice(0, DEFAULT_BOX_COUNT);
 }
 
 /** A list shows only when its data exists AND the person has not switched it off. */
@@ -141,6 +153,7 @@ export function listsFromLayout(layout: Pick<HomeLayout, "lists"> | null | undef
   return {
     waiting: listIsOn(layout, "waiting"),
     low_stock: listIsOn(layout, "low_stock"),
+    todays_bookings: listIsOn(layout, "todays_bookings"),
     todays_feedback: listIsOn(layout, "todays_feedback"),
   };
 }
@@ -171,7 +184,7 @@ export function moveBox(selected: readonly BoxKey[], key: string, delta: -1 | 1)
 
 /** Body for PUT /home/layout. */
 export function buildSavePayload(selected: readonly BoxKey[], lists: Record<HomeListKey, boolean>): HomeLayoutSave {
-  return { boxes: selected.filter(isBoxKey).slice(0, MAX_BOXES) as HomeBoxKey[], lists: { waiting: lists.waiting, low_stock: lists.low_stock, todays_feedback: lists.todays_feedback } };
+  return { boxes: selected.filter(isBoxKey).slice(0, MAX_BOXES) as HomeBoxKey[], lists: { waiting: lists.waiting, low_stock: lists.low_stock, todays_bookings: lists.todays_bookings, todays_feedback: lists.todays_feedback } };
 }
 
 /** ₹1,86,400 (Indian grouping); paise only when there are some. A negative number shows as -₹12,000. */
@@ -180,6 +193,26 @@ export function formatRupees(paise: number | null | undefined): string {
   const whole = paise % 100 === 0;
   const text = "₹" + (Math.abs(paise) / 100).toLocaleString("en-IN", { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: 2 });
   return paise < 0 ? "-" + text : text;
+}
+
+/** The two numbers behind Home's money line, in paise. */
+export type MoneyLineNumbers = { money_in_paise: number; to_collect_paise: number };
+
+/**
+ * Home's money numbers, from the same boxes the Home API already sends. The server includes them only for
+ * people who may see money, so null here means "show no line".
+ */
+export function moneyLineFromToday(today: Pick<HomeToday, "boxes"> | null | undefined): MoneyLineNumbers | null {
+  const moneyIn = today?.boxes.money_in_today?.value;
+  const toCollect = today?.boxes.to_collect?.value;
+  if (moneyIn == null || toCollect == null) return null;
+  return { money_in_paise: moneyIn, to_collect_paise: toCollect };
+}
+
+/** "₹12,400 in today · ₹3,200 still to collect". Null when the person cannot see money. */
+export function moneyLine(numbers: MoneyLineNumbers | null | undefined): string | null {
+  if (!numbers) return null;
+  return `${formatRupees(numbers.money_in_paise)} in today · ${formatRupees(numbers.to_collect_paise)} still to collect`;
 }
 
 export function formatBoxValue(box: Pick<HomeBox, "value" | "unit">): string {

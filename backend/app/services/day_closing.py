@@ -13,6 +13,7 @@ import io
 import logging
 from datetime import date, datetime, time, timedelta
 
+from app.services.csv_dates import csv_date
 from app.services.orders import IST, METHOD_LABELS, OrderError, _now, _rupees
 
 logger = logging.getLogger(__name__)
@@ -207,11 +208,18 @@ def _ring_owners(db, tenant_id: str, day: date, difference: int) -> None:
         logger.warning(f"Day closing bell failed for {tenant_id}: {e}")
 
 
-def export_csv(db, tenant_id: str, day: date) -> str:
+def without_expense_amounts(s: dict) -> dict:
+    """The day for a non-owner while "Only I can see cost price and profit" is on: each cash expense keeps
+    its label and who spent it but not its amount. The totals stay (staff need them to count the drawer)."""
+    items = [{k: v for k, v in e.items() if k != "amount_paise"} for e in s["expenses"]["items"]]
+    return {**s, "expenses": {**s["expenses"], "items": items}, "costs_hidden": True}
+
+
+def export_csv(db, tenant_id: str, day: date, hide_expense_amounts: bool = False) -> str:
     s = summary(db, tenant_id, day)
     out = io.StringIO()
     w = csv.writer(out)
-    w.writerow(["Day closing", s["day"]])
+    w.writerow(["Day closing", csv_date(s["day"])])
     w.writerow([])
     w.writerow(["Paid by", "Bills", "Amount (Rs)"])
     for m in s["methods"]:
@@ -223,7 +231,8 @@ def export_csv(db, tenant_id: str, day: date) -> str:
         w.writerow([f"  {r['name']} ({r['method']})", "", r["paise"] / 100])
     w.writerow(["Cash spent", "", s["expenses"]["paise"] / 100])
     for e in s["expenses"]["items"]:
-        w.writerow([f"  {e['label']}" + (f" ({e['spent_by']})" if e.get("spent_by") else ""), "", int(e["amount_paise"]) / 100])
+        amount = "" if hide_expense_amounts else int(e["amount_paise"]) / 100
+        w.writerow([f"  {e['label']}" + (f" ({e['spent_by']})" if e.get("spent_by") else ""), "", amount])
     w.writerow([])
     d = s["drawer"]
     closed = s["closed"] or {}

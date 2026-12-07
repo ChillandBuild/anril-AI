@@ -863,6 +863,13 @@ class TestPayFullInsteadOfAdvance:
         run_shop([call("send_quote", item_ids=["sku-runner"], quantities=[2])])
         assert shop.created[0]["advance_by_rule"] is True
 
+    def test_pay_full_is_ignored_when_the_owner_switched_it_off(self, monkeypatch):
+        from app.services import order_quotes
+        monkeypatch.setattr(order_quotes, "advance_options", lambda t: {"staff_can_change": True, "ai_pay_full": False})
+        shop = Shop(monkeypatch)
+        run_shop([call("send_quote", item_ids=["sku-runner"], quantities=[2], pay_full=True)])
+        assert shop.created[0]["advance_by_rule"] is True
+
     def test_pay_full_makes_a_new_quote_without_the_advance_rule(self, monkeypatch):
         shop = Shop(monkeypatch)
         out = run_shop([call("send_quote", item_ids=["sku-runner"], quantities=[2], pay_full=True)])
@@ -962,3 +969,5 @@ class TestPayFullNeverLeavesTwoLinks:
         assert row["payment_link"] == "https://rzp.io/l/advance" and row["razorpay_payment_link_id"] == "plink_adv"
         assert row["advance_paise"] == 100000
         assert "https://rzp.io/l/full" not in (out.quote_text or "")
+        # The kept link asks only the advance, so the text must say so (not "Pay here" next to the full total).
+        assert "Pay the advance here: https://rzp.io/l/advance" in (out.quote_text or "")

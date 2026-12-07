@@ -102,8 +102,8 @@ export function ConsistencyPanel({ canManage, isOwner, onChanged, embedded = fal
     onChanged?.();
   }
 
-  async function handleFix(id: string, text?: string) {
-    await fixIssue(id, text);
+  async function handleFix(id: string, text?: string, keep?: "a" | "b") {
+    await fixIssue(id, text, keep);
     await afterChange();
   }
 
@@ -163,7 +163,7 @@ export function ConsistencyPanel({ canManage, isOwner, onChanged, embedded = fal
     ? "flex flex-wrap items-center justify-between gap-2"
     : "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-surface-low px-3.5 py-2.5";
 
-  if (isLoading) return <div className="h-11 animate-pulse rounded-xl bg-border-subtle" aria-hidden />;
+  if (isLoading) return <div className="h-14 animate-pulse rounded-xl bg-border-subtle" aria-hidden />;
 
   const needsCheck = !checkedAt || report?.stale;
   const checkReason = manageReason;
@@ -176,7 +176,7 @@ export function ConsistencyPanel({ canManage, isOwner, onChanged, embedded = fal
           <button
             type="button"
             onClick={reload}
-            className="inline-flex min-h-9 items-center rounded-lg bg-ink px-3 font-label text-xs font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="inline-flex min-h-9 items-center rounded-lg bg-primary hover:bg-primary-dark px-3 font-label text-xs font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >
             Reload
           </button>
@@ -237,10 +237,10 @@ export function ConsistencyPanel({ canManage, isOwner, onChanged, embedded = fal
           </span>
           <div className="min-w-0">
             <p className="font-display text-sm font-bold text-ink">
-              Anril found {issues.length} thing{issues.length === 1 ? "" : "s"} that disagree{issues.length === 1 ? "s" : ""} with your Services page
+              Anril found {issues.length} thing{issues.length === 1 ? "" : "s"} that disagree
             </p>
             <p className="mt-0.5 max-w-xl font-body text-xs leading-relaxed text-ink-secondary">
-              Anril always follows your Services page when they disagree, but fixing these keeps every answer consistent.
+              Anril always follows your Services page when something disagrees with it. Fixing these keeps every answer consistent.
               {checkedAt ? ` Last checked ${timeAgo(checkedAt)}.` : ""}
             </p>
           </div>
@@ -262,7 +262,7 @@ export function ConsistencyPanel({ canManage, isOwner, onChanged, embedded = fal
               onClick={() => setSheet(action)}
               className={
                 action === "fix"
-                  ? "inline-flex min-h-9 items-center rounded-lg bg-ink px-3 font-label text-xs font-semibold text-white hover:bg-ink/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-50"
+                  ? "inline-flex min-h-9 items-center rounded-lg bg-primary px-3 font-label text-xs font-semibold text-white hover:bg-primary-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-50"
                   : "inline-flex min-h-9 items-center rounded-lg border border-border bg-white px-3 font-label text-xs font-semibold text-ink-secondary hover:border-primary/40 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-50"
               }
             >

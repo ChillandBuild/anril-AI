@@ -1,9 +1,9 @@
 /** The Chats page filters. Everything here is applied by the server (GET /api/v1/conversations),
  *  so totals, counts and paging always describe exactly what the list shows. */
 
-/** Chats page tabs. "needs_you" (handovers), "archived" and "blocked" are full-width
+/** Chats page tabs. "needs_you" and "archived" (the Archived & blocked tab) are full-width
  *  pages; "inbox" and "ai_handling" are chat lists. */
-export type InboxView = "inbox" | "ai_handling" | "needs_you" | "archived" | "blocked";
+export type InboxView = "inbox" | "ai_handling" | "needs_you" | "archived";
 export type ListView = "inbox" | "ai_handling";
 export type InboxChannel = "all" | "whatsapp" | "instagram" | "facebook" | "telegram";
 export type DateRange = "any" | "today" | "7d" | "30d" | "custom";
@@ -44,7 +44,7 @@ export const RESULT_OPTIONS: Option[] = [
   { value: "none", label: "No result yet" },
   { value: "booked", label: "Booked" },
   { value: "paid", label: "Came / Paid" },
-  { value: "lost", label: "Not buying" },
+  { value: "lost", label: "Not interested" },
 ];
 
 export const CAME_FROM_OPTIONS: Option[] = [
@@ -61,6 +61,7 @@ export const WAITING_OPTIONS: Option[] = [
   { value: "unread", label: "Unread" },
   { value: "over_1h", label: "Waiting over 1 hour" },
   { value: "payment_pending", label: "Payment pending" },
+  { value: "order_not_sent", label: "Order not sent" },
 ];
 
 export const DATE_OPTIONS: { value: DateRange; label: string }[] = [
@@ -136,7 +137,7 @@ export function filterPills(
   tags: Option[]
 ): { id: string; label: string; without: InboxFilters }[] {
   const name = (opts: Option[], v: string) => opts.find((o) => o.value === v)?.label ?? v;
-  const handled: Option[] = [{ value: "ai", label: "AI agent" }, ...team, { value: "nobody", label: "Nobody yet" }];
+  const handled: Option[] = [{ value: "ai", label: "Anril AI" }, ...team, { value: "nobody", label: "Nobody yet" }];
   const lists: { key: "segments" | "results" | "waiting" | "handledBy" | "cameFrom"; opts: Option[] }[] = [
     { key: "segments", opts: INTEREST_OPTIONS },
     { key: "results", opts: RESULT_OPTIONS },

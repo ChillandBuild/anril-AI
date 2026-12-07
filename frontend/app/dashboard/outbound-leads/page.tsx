@@ -1,21 +1,30 @@
 "use client";
 import { toast } from "sonner";
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { Upload, Check, AlertTriangle, ChevronRight, ChevronDown, RotateCcw, MessageSquare, Clock, Send, Download, CheckCircle2, Eye, XCircle, Calendar, Phone, Search, Smartphone, ShieldCheck, FileSpreadsheet, PlayCircle, MapPin, Copy, Globe, Image as ImageIcon, FileText, Tag, Plus, Trash2, RefreshCw, Info, Sparkles, Users } from "lucide-react";
+import { Upload, Check, AlertTriangle, ChevronRight, ChevronDown, RotateCcw, MessageSquare, Clock, Send, Download, CheckCircle2, BarChart3, Eye, XCircle, Calendar, Phone, Search, Smartphone, ShieldCheck, FileSpreadsheet, PlayCircle, MapPin, Copy, Globe, Image as ImageIcon, FileText, Tag, Plus, Trash2, RefreshCw, Info, Sparkles, Users } from "lucide-react";
 import { API_URL, api, getAuthHeaders, type CustomerGroup } from "@/lib/api";
 import { convertScanToCsv } from "@/lib/scanUpload";
+import { timeLeftText } from "./reachSchedule";
+import { checkRow, parseScanCsv, rowsToCsv, type ScanRow } from "@/lib/scanReview";
 import { supabase } from "@/lib/supabase";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { usePolling } from "@/hooks/usePolling";
 import { useAuthRole } from "../contexts/AuthRoleContext";
 import { Loader2 } from "lucide-react";
-import { TickMark } from "@/components/ui/controls";
+import { CheckTick, TickMark } from "@/components/ui/controls";
+import { downloadCsv, type CsvColumn } from "@/components/chats/exportCsv";
+import { phoneCell } from "@/lib/csvPhone";
 import { Select } from "@/components/ui/Select";
 import { NO_REACH_OFFER, ReachOfferBox, reachOfferPayload, reachOfferProblem, type ReachOfferDraft } from "./ReachOfferBox";
-import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { Pagination, usePagedList } from "@/components/ui/Pagination";
+import { CampaignResultsDrawer } from "./CampaignResultsDrawer";
+import { OverLimitPicker } from "./OverLimitPicker";
+import { keepKnown, type OverLimitPerson } from "./overLimit";
+import { SCHEDULE_HOURS_NOTE, dripTimeProblem, scheduleChoices, scheduleProblem } from "./reachSchedule";
+import { campaignFileName, combineSources, consentKind, differentNumbers, listVariableProblem, selectedLine, type BulkLeadItem } from "./reachSources";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -32,25 +41,20 @@ type ParsedData = {
   csv_file_name: string | null;
 };
 
-type OptInValidation = {
-  allowed: boolean;
-  template_type: string;
-  message: string;
-};
-
 type SendResult = {
   queued: number;
   failed: number;
   opted_out_skipped: number;
   number_used: string;
-  // People left out at send time: they already got the monthly limit of offers, or are blocked.
+  // People left out at send time: over the weekly limit (older records: the monthly one), or blocked.
+  skipped_weekly_limit?: number;
   skipped_monthly_limit?: number;
   skipped_blocked?: number;
 };
 
 // Who a campaign would reach, from POST /upload/reach-preview.
 type ReachPreview = {
-  audience: "group" | "list";
+  audience: "group" | "list" | "group+list";
   group: { id: string; name: string; kind: string; members: number } | null;
   in_audience: number;
   said_stop: number;
@@ -60,7 +64,10 @@ type ReachPreview = {
   negative_reply: number;
   over_cap: number;
   will_get: number;
-  monthly_limit: number;
+  weekly_limit: number;
+  week_start: string;
+  week_end: string;
+  over_limit_people: OverLimitPerson[];
   rate_inr: number;
   cost_inr: number;
 };
@@ -103,13 +110,17 @@ type BroadcastHistoryItem = {
   // "group" when the campaign went to a Customers group; group_name is that group's name.
   audience_type?: "list" | "group";
   group_name?: string;
-  // People left out when it went out: already got the monthly limit of offers, or blocked.
+  // People left out when it went out: over the weekly limit (older records: the monthly one), or blocked.
+  skipped_weekly_limit?: number;
   skipped_monthly_limit?: number;
   skipped_blocked?: number;
   // Paid within 7 days of the send. paid_amount_inr is missing without the deals.view permission.
   paid_count?: number | null;
   paid_amount_inr?: number | null;
   paid_window_open?: boolean;
+  // People who said stop after it. back_per_rupee (estimated, deals.view only): rupees paid per rupee of message cost.
+  said_stop?: number;
+  back_per_rupee?: number | null;
 };
 
 type BroadcastTag = {
@@ -127,7 +138,24 @@ type OptedOutLead = {
   scope: "global" | "tag";
   tag_id: string | null;
   tag_name: string | null;
+  // How they stopped (stop_reply / chat_ai / call / staff), and the last campaign sent to them before it.
+  source?: string | null;
+  last_campaign?: string | null;
+  last_campaign_at?: string | null;
+  last_campaign_id?: string | null;
 };
+
+const STOP_HOW: Record<string, string> = {
+  stop_reply: "Replied STOP",
+  chat_ai: "Said no in chat",
+  call: "Asked on a call",
+  staff: "Added by staff",
+};
+
+const istDateTime = (iso: string) =>
+  new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true });
+const istDate = (iso: string) =>
+  formatDate(iso, { short: true });
 
 type TagStats = {
   tag_id: string;
@@ -145,6 +173,32 @@ const PRESET_COLORS = [
   "#F97316", "var(--primary-500)", "#1F2937", "#EC4899", "#14B8A6",
   "#6366F1", "#84CC16",
 ];
+
+// Small copy button for a broadcast name or ID. Copies the full value, shows a tick for a moment.
+function CopyValue({ value, label }: { value: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      onClick={async (e) => {
+        e.stopPropagation();
+        try {
+          await navigator.clipboard.writeText(value);
+          setCopied(true);
+          toast.success(`${label} copied`);
+          setTimeout(() => setCopied(false), 1500);
+        } catch {
+          toast.error("Couldn't copy. Select the text and copy it instead.");
+        }
+      }}
+      title={`Copy ${label.toLowerCase()}`}
+      aria-label={`Copy ${label.toLowerCase()}`}
+      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md opacity-60 transition hover:bg-black/5 hover:opacity-100"
+    >
+      {copied ? <Check size={11} className="text-green-600" /> : <Copy size={11} />}
+    </button>
+  );
+}
 
 function getTagStyle(hex: string): { background: string; colorClass: string } {
   const hexUpper = (hex || "").toUpperCase();
@@ -303,14 +357,47 @@ type Template = {
   status: string;
 };
 
+// v9.2 #115: four plain answers instead of six jargon ones. Values stay inside the leads.opt_in_source
+// CHECK list (migration 117), so the backend rules and stored data are unchanged. "Not sure" counts as no.
 const OPT_IN_OPTIONS: { value: string; label: string; description: string }[] = [
-  { value: "click_to_wa_ad", label: "Click-to-WhatsApp Ad", description: "Lead clicked a Meta ad that opened WhatsApp directly." },
-  { value: "website_form", label: "Website Form (with WA consent)", description: "Lead submitted a form that explicitly asked for WhatsApp contact." },
-  { value: "offline_event", label: "Offline Event (signed consent)", description: "Lead signed a physical or digital consent at an event." },
-  { value: "previous_enquiry", label: "Previous Enquiry", description: "Lead previously contacted us through any channel." },
-  { value: "imported", label: "Imported from another tool", description: "Data migrated from a CRM or spreadsheet with consent on record." },
-  { value: "manual", label: "No explicit consent (call only)", description: "No WhatsApp consent — this batch will be call-only outreach." },
+  { value: "website_form", label: "They asked us to WhatsApp them", description: "A form, a sign-up or our WhatsApp ad where they said yes to messages. Offers and updates are fine." },
+  { value: "previous_enquiry", label: "They bought from us or asked us before", description: "Past customers and people who enquired. Best for updates and reminders." },
+  { value: "offline_event", label: "They agreed in person", description: "At the shop, an event or on a signed form. Best for updates and reminders." },
+  { value: "manual", label: "Not sure", description: "If you're not sure they agreed, treat it as no. Call them instead of messaging." },
 ];
+
+const OPT_IN_RESULT: Record<string, string> = {
+  marketing: "You can send offers and updates to this list.",
+  utility: "Best for updates and reminders. Offers to people who only enquired get more of them saying stop.",
+  blocked: "Don't WhatsApp people who haven't agreed — they report you and WhatsApp lowers your number's quality. Call them instead.",
+};
+
+// ─── Step 1 source cards (v9.2 P63) ───────────────────────────────────────────
+
+const PHOTO_EXT = /\.(jpe?g|png|pdf)$/i;
+const SHEET_EXT = /\.(csv|xlsx|xls)$/i;
+
+function sourceCardCls(active: boolean) {
+  return cn("flex min-w-0 flex-col gap-3 rounded-2xl border p-4 transition-colors",
+    active ? "border-primary/50 bg-primary/[0.03]" : "border-surface-mid bg-surface-low");
+}
+
+function dropZoneCls(filled: boolean) {
+  return cn("flex min-h-[112px] cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed px-3 py-4 text-center transition-colors",
+    filled ? "border-primary/40 bg-primary/5" : "border-primary/30 hover:border-primary/70 hover:bg-primary/[0.04]");
+}
+
+function SourceHead({ id, icon, title, sub }: { id: string; icon: ReactNode; title: string; sub: string }) {
+  return (
+    <div className="flex min-w-0 items-center gap-2.5">
+      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">{icon}</div>
+      <div className="min-w-0">
+        <h3 id={id} className="truncate font-display text-base font-bold text-on-surface">{title}</h3>
+        <p className="truncate font-body text-xs text-on-surface-muted">{sub}</p>
+      </div>
+    </div>
+  );
+}
 
 // ─── Step Indicator ───────────────────────────────────────────────────────────
 
@@ -318,7 +405,14 @@ const STEPS = ["Upload", "Opt-in", "Preview", "Template", "Confirm", "Done"];
 
 function StepIndicator({ current }: { current: number }) {
   return (
-    <div className="-mx-1 mb-8 flex w-[calc(100%+0.5rem)] items-start overflow-x-auto px-1 pb-2 md:mb-10 md:w-full md:overflow-visible">
+    <>
+    <div className="mb-4 md:hidden">
+      <p className="font-label text-xs font-semibold text-primary">Step {current} of {STEPS.length} · {STEPS[current - 1]}</p>
+      <div className="mt-1.5 h-1 w-full rounded-full bg-surface-mid">
+        <div className="h-1 rounded-full bg-primary transition-all" style={{ width: `${(current / STEPS.length) * 100}%` }} />
+      </div>
+    </div>
+    <div className="-mx-1 mb-8 flex w-[calc(100%+0.5rem)] items-start overflow-x-auto px-1 pb-2 max-md:hidden md:mb-10 md:w-full md:overflow-visible">
       {STEPS.map((label, i) => {
         const step = i + 1;
         const done = step < current;
@@ -329,7 +423,7 @@ function StepIndicator({ current }: { current: number }) {
               <div className={`absolute top-5 right-1/2 w-full h-0.5 -translate-y-1/2 transition-colors ${step <= current ? "bg-primary" : "bg-surface-mid"}`} />
             )}
             <div className={`relative z-10 w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm transition-colors
-              ${done ? "bg-gradient-to-br from-[var(--primary-950)] to-primary text-white shadow-sm" : active ? "bg-gradient-to-br from-[var(--primary-950)] to-primary text-white ring-4 ring-primary/20 shadow-md" : "bg-surface text-on-surface-muted border-2 border-surface-mid"}`}>
+              ${done ? "bg-primary text-white shadow-sm" : active ? "bg-primary text-white ring-4 ring-primary/20 shadow-md" : "bg-surface text-on-surface-muted border-2 border-surface-mid"}`}>
               {done ? <Check size={16} /> : step}
             </div>
             <span className={`mt-2 font-label text-[10px] text-center whitespace-nowrap md:text-xs ${active ? "text-primary font-semibold" : done ? "text-primary/50" : "text-on-surface-muted"}`}>
@@ -339,6 +433,7 @@ function StepIndicator({ current }: { current: number }) {
         );
       })}
     </div>
+    </>
   );
 }
 
@@ -434,6 +529,7 @@ function SegmentDropdown({ tagId, dark }: { tagId: string, dark?: boolean }) {
 
 // ─── Live sending visualizer (immediate broadcast in flight) ─────────────────
 function SendingProgress({ names, index, total }: { names: string[]; index: number; total: number }) {
+  const [startedAt] = useState(() => Date.now());
   const ROW = 46;
   const VISIBLE = 5;
   const safeTotal = Math.max(total, 1);
@@ -444,9 +540,10 @@ function SendingProgress({ names, index, total }: { names: string[]; index: numb
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="font-display text-2xl font-bold text-on-surface mb-1">Dispatching campaign…</h2>
+        <h2 className="font-display text-lg md:text-2xl font-bold text-on-surface mb-1">Your offer is going out</h2>
         <p className="font-body text-sm text-on-surface-muted">
-          Sending one by one — keep this tab open until it finishes.
+          You can close this page: it keeps sending. Replies come to Chats and Anril AI answers them. Tomorrow at
+          9 AM you get a summary in your Anril alerts: sent, read and replied.
         </p>
       </div>
 
@@ -456,7 +553,9 @@ function SendingProgress({ names, index, total }: { names: string[]; index: numb
             <Loader2 size={15} className="animate-spin text-primary" />
             Sending <span className="text-primary">{done.toLocaleString()}</span> of {total.toLocaleString()} contacts
           </span>
-          <span className="font-display text-sm font-bold text-primary tabular-nums">{pct}%</span>
+          <span className="font-body text-xs text-on-surface-muted tabular-nums">
+            {timeLeftText(done, safeTotal, Date.now() - startedAt) ?? `${pct}%`}
+          </span>
         </div>
 
         <div className="h-2 w-full rounded-full bg-surface-mid overflow-hidden mb-4">
@@ -555,7 +654,7 @@ function BroadcastSegmentDropdown({ broadcastId, tagId, onDownload }: {
       <button
         ref={btnRef}
         onClick={() => setOpen(!open)}
-        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-primary-50 hover:bg-primary-100 text-primary-700 rounded-lg font-label text-[11px] font-semibold transition-colors border border-primary-200"
+        className="inline-flex h-8 items-center gap-1.5 px-3 rounded-lg border font-label text-[11px] font-semibold transition-colors shrink-0 whitespace-nowrap bg-primary-50 hover:bg-primary-100 text-primary-700 border-primary-200"
       >
         <Download size={12} />
         Segment Leads
@@ -582,6 +681,87 @@ function BroadcastSegmentDropdown({ broadcastId, tagId, onDownload }: {
               {opt.label}
             </button>
           ))}
+        </div>,
+        document.body
+      )}
+    </>
+  );
+}
+
+// ─── Per-broadcast "Download leads" Dropdown (Delivered / Opened / Failed) ───
+type ReachedKind = "delivered" | "opened" | "failed";
+
+function BroadcastLeadsDropdown({ broadcastId, counts, onDownload }: {
+  broadcastId: string;
+  counts: Record<ReachedKind, number>;
+  onDownload: (broadcastId: string, kind: ReachedKind) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState({ top: 0, right: 0 });
+
+  useEffect(() => {
+    if (!open || !btnRef.current) return;
+    const rect = btnRef.current.getBoundingClientRect();
+    setPosition({ top: rect.bottom + 4, right: window.innerWidth - rect.right });
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handler = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (
+        btnRef.current && !btnRef.current.contains(t) &&
+        dropdownRef.current && !dropdownRef.current.contains(t)
+      ) setOpen(false);
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [open]);
+
+  const options: { kind: ReachedKind; label: string; icon: typeof CheckCircle2; tone: string }[] = [
+    { kind: "delivered", label: "Delivered", icon: CheckCircle2, tone: "text-emerald-600" },
+    { kind: "opened", label: "Opened", icon: Eye, tone: "text-amber-600" },
+    { kind: "failed", label: "Failed", icon: XCircle, tone: "text-red-600" },
+  ];
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        onClick={() => setOpen(!open)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className="inline-flex h-8 items-center gap-1.5 px-3 rounded-lg border font-label text-[11px] font-semibold transition-colors shrink-0 whitespace-nowrap bg-white hover:bg-gray-50 text-gray-700 border-gray-200"
+      >
+        <Download size={12} />
+        Download leads
+        <ChevronDown size={10} className={cn("transition-transform", open && "rotate-180")} />
+      </button>
+      {open && createPortal(
+        <div
+          ref={dropdownRef}
+          role="menu"
+          className="fixed w-48 bg-white rounded-xl shadow-xl border border-surface-mid z-[9999] overflow-hidden py-1"
+          style={{ top: position.top, right: position.right }}
+        >
+          {options.map(({ kind, label, icon: Icon, tone }) => {
+            const n = counts[kind] || 0;
+            return (
+              <button
+                key={kind}
+                role="menuitem"
+                disabled={n === 0}
+                onClick={() => { onDownload(broadcastId, kind); setOpen(false); }}
+                className="w-full flex items-center gap-2 text-left text-xs px-3 py-2 font-label font-semibold text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:text-gray-300 disabled:hover:bg-white"
+              >
+                <Icon size={13} className={n === 0 ? "text-gray-300" : tone} />
+                <span className="flex-1">{label}</span>
+                <span className="tabular-nums text-[11px] font-medium text-gray-400">{n.toLocaleString()}</span>
+              </button>
+            );
+          })}
         </div>,
         document.body
       )}
@@ -680,7 +860,7 @@ export default function OutboundLeadsPage() {
   const { role, permissions, loading: roleLoading } = useAuthRole();
   const canViewOutbound = role === "owner" || permissions.includes("outbound_leads.view") || permissions.includes("outbound_leads.manage");
   const canManageOutbound = role === "owner" || permissions.includes("outbound_leads.manage");
-  // Marking a campaign as an offer teaches the AI agent, so it needs the Knowledge Base edit right.
+  // Marking a campaign as an offer teaches Anril AI, so it needs the Knowledge Base edit right.
   const canTeachAi = role === "owner" || permissions.includes("knowledge.manage");
   const [currentStep, setCurrentStep] = useState(1);
 
@@ -688,9 +868,15 @@ export default function OutboundLeadsPage() {
   const [parsedData, setParsedData] = useState<ParsedData | null>(null);
   const [parseLoading, setParseLoading] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
-  const [optInSource, setOptInSource] = useState("");
-  const [optInValidation, setOptInValidation] = useState<OptInValidation | null>(null);
-  const [optInLoading, setOptInLoading] = useState(false);
+  // v9.2 #116 + P63: the notebook scan is its own list beside the file. Every photo adds its names and
+  // numbers; the owner checks them in Step 3.
+  const [notebookRows, setNotebookRows] = useState<ScanRow[]>([]);
+  const [notebookPhotos, setNotebookPhotos] = useState(0);
+  const [scanLoading, setScanLoading] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
+  // Step 2: how each list agreed. Consent stays per list; a group's people keep their own.
+  const [fileOptIn, setFileOptIn] = useState("");
+  const [notebookOptIn, setNotebookOptIn] = useState("");
 
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -700,6 +886,7 @@ export default function OutboundLeadsPage() {
   const [scheduleAt, setScheduleAt] = useState("");
   const [dripDays, setDripDays] = useState("");
   const [dripSendTime, setDripSendTime] = useState("");
+  const [resultsFor, setResultsFor] = useState<{ id: string; title: string } | null>(null);
   const [variableMapping, setVariableMapping] = useState<string[]>([]); // column name per {{N}}
 
   const [sendLoading, setSendLoading] = useState(false);
@@ -710,27 +897,58 @@ export default function OutboundLeadsPage() {
   const [activeBroadcastId, setActiveBroadcastId] = useState<string | null>(null);
   const [aborting, setAborting] = useState(false);
 
-  // Who the campaign goes to: an uploaded list, or a Customers group (Customers → Groups).
+  // Who the campaign goes to (v9.2 P63): a saved group, a notebook scan and a file, one or more of them.
+  // Each keeps its own consent: the group's from Customers, each list's from Step 2. The server sends a
+  // repeated number once, with the stricter answer.
   // ?group=<id> (from Customers → Groups → Send a campaign) opens with that group picked.
-  const [audience, setAudience] = useState<"list" | "group">(searchParams.get("group") ? "group" : "list");
-  const isGroup = audience === "group";
   const [groups, setGroups] = useState<CustomerGroup[] | null>(null);
   const [groupsError, setGroupsError] = useState<string | null>(null);
   const [groupId, setGroupId] = useState(searchParams.get("group") ?? "");
   const selectedGroup = groups?.find((g) => g.id === groupId) ?? null;
+  const hasGroup = !!groupId;
+  const hasFile = !!parsedData && !!csvFile;
+  const hasNotebook = notebookRows.length > 0;
+  const hasList = hasFile || hasNotebook;
+  // A group alone keeps the group flow: no consent or check step (its people keep how they agreed).
+  const isGroup = hasGroup && !hasList;
+  const sourceCounts = {
+    group: hasGroup ? selectedGroup?.member_count ?? 0 : 0,
+    notebook: notebookRows.length,
+    file: hasFile ? parsedData?.total_rows ?? 0 : 0,
+  };
+  const selectedTotal = sourceCounts.group + sourceCounts.notebook + sourceCounts.file;
+  // The lists asked about in Step 2, each with its own answer.
+  const consentLists = [
+    ...(hasNotebook ? [{ key: "notebook", label: "Notebook scan", count: sourceCounts.notebook, value: notebookOptIn, set: setNotebookOptIn }] : []),
+    ...(hasFile ? [{ key: "file", label: csvFile?.name ?? "Your file", count: sourceCounts.file, value: fileOptIn, set: setFileOptIn }] : []),
+  ];
+  const consentMissing = consentLists.some((l) => !l.value);
+  // Every list "Not sure" and no group: nobody could get it.
+  const nobodyMayGetIt = !hasGroup && consentLists.length > 0 && consentLists.every((l) => consentKind(l.value) === "blocked");
+  const sourceNames = [hasGroup && "group", hasNotebook && "notebook", hasFile && "file"].filter(Boolean).join(" + ");
   // The confirm step's numbers: who is left out and why, who will get it, and Meta's charge.
   const [reachPreview, setReachPreview] = useState<ReachPreview | null>(null);
+  // People over this week's limit whom the client ticked to still get this campaign (phones).
+  const [overLimitPicked, setOverLimitPicked] = useState<Set<string>>(new Set());
   const [reachLoading, setReachLoading] = useState(false);
   const [reachError, setReachError] = useState<string | null>(null);
   const reachRequestRef = useRef(0);
   // How many people the confirm step is about (a group: those who will get it; a list: its rows),
   // and how many different numbers that is.
-  const audienceTotal = isGroup ? (reachPreview?.will_get ?? selectedGroup?.member_count ?? 0) : (parsedData?.total_rows ?? 0);
-  const uniqueAudience = isGroup ? audienceTotal : (parsedData?.unique_phone_count ?? parsedData?.total_rows ?? 0);
+  // will_get plus the over-limit people the client ticked; one value for every number shown next to the picker.
+  const willGetWithPicks = reachPreview ? reachPreview.will_get + overLimitPicked.size : null;
+  const audienceTotal = isGroup ? (willGetWithPicks ?? selectedGroup?.member_count ?? 0)
+    : (hasGroup || hasNotebook) ? (willGetWithPicks ?? selectedTotal)
+    : (parsedData?.total_rows ?? 0);
+  // The columns a template variable can use: the file's, or a notebook's name and phone.
+  const listColumns = parsedData?.columns ?? (hasNotebook ? ["Name", "Phone"] : []);
+  const uniqueAudience = isGroup || hasGroup || hasNotebook ? audienceTotal : (parsedData?.unique_phone_count ?? parsedData?.total_rows ?? 0);
+  // Step 3's count of rows and different numbers across the lists.
+  const [listCheck, setListCheck] = useState<{ rows: number; different: number } | null>(null);
 
-  // Load the groups once, the first time "Customers group" is picked.
+  // Load the groups once, for the Saved group card.
   useEffect(() => {
-    if (!isGroup || groups !== null) return;
+    if (groups !== null) return;
     let cancelled = false;
     api.customerGroups.list()
       .then((rows) => { if (!cancelled) { setGroups(rows); setGroupsError(null); } })
@@ -740,7 +958,7 @@ export default function OutboundLeadsPage() {
         setGroupsError(err instanceof Error ? err.message : "Could not load your groups.");
       });
     return () => { cancelled = true; };
-  }, [isGroup, groups]);
+  }, [groups]);
 
   // Drive the sending ticker off the real backend counts while an immediate
   // broadcast runs as a background job — never claims progress the server hasn't
@@ -754,7 +972,7 @@ export default function OutboundLeadsPage() {
         const auth = await getAuthHeaders();
         const res = await fetch(`${API_URL}/api/v1/upload/broadcast/${activeBroadcastId}/progress`, { headers: auth });
         if (!res.ok || cancelled) return;
-        const data: { status: string; sent?: number; failed?: number; opted_out_skipped?: number; number_used?: string; total?: number; skipped_monthly_limit?: number; skipped_blocked?: number } = await res.json();
+        const data: { status: string; sent?: number; failed?: number; opted_out_skipped?: number; number_used?: string; total?: number; skipped_weekly_limit?: number; skipped_monthly_limit?: number; skipped_blocked?: number; note?: string } = await res.json();
         const sentSoFar = data.sent ?? 0;
         const failedSoFar = data.failed ?? 0;
         setSendingIndex((i) => Math.max(i, Math.min(sentSoFar + failedSoFar, sendingNames.length - 1)));
@@ -765,6 +983,7 @@ export default function OutboundLeadsPage() {
             failed: failedSoFar,
             opted_out_skipped: data.opted_out_skipped ?? 0,
             number_used: data.number_used ?? "",
+            skipped_weekly_limit: data.skipped_weekly_limit ?? 0,
             skipped_monthly_limit: data.skipped_monthly_limit ?? 0,
             skipped_blocked: data.skipped_blocked ?? 0,
           });
@@ -774,7 +993,9 @@ export default function OutboundLeadsPage() {
           setCurrentStep(6);
           setActiveTab("history");
           refreshHistory();
-          if (data.status === "aborted") toast("Broadcast stopped — leads already sent stay sent.");
+          if (data.status === "aborted" && data.note === "stopped_pushback") {
+            toast.error("We stopped this campaign: more than 2 in 100 people said stop or turned off offers. The ones already sent stay sent.", { duration: 12000 });
+          } else if (data.status === "aborted") toast("Broadcast stopped — leads already sent stay sent.");
           if (data.status === "failed") toast.error("Broadcast failed before it could finish.");
         }
       } catch {
@@ -814,6 +1035,17 @@ export default function OutboundLeadsPage() {
 
   const activeTemplateForVars = templates.find(t => t.name === templateName);
   const varCount = templateVarCount(activeTemplateForVars?.body_text);
+  // Notebook and group rows beside a file carry only a name and a phone: a {{n}} mapped to another file column
+  // would send them "Customer", so it is refused (group people carry only "Name" and "Phone").
+  const fileMapping = parsedData?.suggested_mapping;
+  const usedMapping = variableMapping.slice(0, varCount);
+  const fileNameCol = fileMapping?.name ? [fileMapping.name] : [];
+  const variableProblem = !hasFile ? null
+    : (hasGroup ? listVariableProblem(usedMapping, ["Name", "Phone"],
+        parsedData?.columns?.includes("Name") ? "Name" : null, "group", fileNameCol) : null)
+      ?? (hasNotebook ? listVariableProblem(usedMapping,
+        ["Name", "Phone", ...fileNameCol, ...(fileMapping?.phone ? [fileMapping.phone] : [])],
+        fileMapping?.name ?? "Name", "notebook") : null);
 
   // One mapping slot per {{n}} the selected template uses. Positions are kept
   // as-is; only a template change clears them.
@@ -861,12 +1093,24 @@ export default function OutboundLeadsPage() {
   const [includeOptedOut, setIncludeOptedOut] = useState(false);
 
   // The confirm step asks the server who this would reach. It asks again when a switch on that
-  // step changes who is included.
+  // step, any source or any list's answer changes who is included.
   useEffect(() => {
     if (currentStep !== 5) return;
     fetchReachPreview();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentStep, excludeNegativeReplies, includeOptedOut, selectedTag, isGroup, groupId]);
+  }, [currentStep, excludeNegativeReplies, includeOptedOut, selectedTag, groupId, csvFile, parsedData, notebookRows, fileOptIn, notebookOptIn]);
+
+  // Step 3 counts the rows and the different numbers across the lists (the server sends each number once).
+  useEffect(() => {
+    if (currentStep !== 3) return;
+    let cancelled = false;
+    setListCheck(null);
+    buildListLeads()
+      .then((leads) => { if (!cancelled) setListCheck({ rows: leads.length, different: differentNumbers(leads) }); })
+      .catch(() => { if (!cancelled) setListCheck(null); });
+    return () => { cancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentStep, csvFile, parsedData, notebookRows]);
 
   // Tags management state
   const [tagsList, setTagsList] = useState<BroadcastTag[]>([]);
@@ -889,6 +1133,7 @@ export default function OutboundLeadsPage() {
   const [optedOutList, setOptedOutList] = useState<OptedOutLead[]>([]);
   const [optedOutLoading, setOptedOutLoading] = useState(false);
   const [optedOutLoaded, setOptedOutLoaded] = useState(false);
+  const [optedOutError, setOptedOutError] = useState(false);
   const [reactivatingId, setReactivatingId] = useState<string | null>(null);
 
   const [testSendPhone, setTestSendPhone] = useState("");
@@ -896,15 +1141,18 @@ export default function OutboundLeadsPage() {
 
   const loadOptedOut = useCallback(async () => {
     setOptedOutLoading(true);
+    setOptedOutError(false);
     try {
       const auth = await getAuthHeaders();
       const res = await fetch(`${API_URL}/api/v1/upload/opted-out`, { headers: auth });
+      if (!res.ok) throw new Error(String(res.status));
       const data: { data: OptedOutLead[] } = await res.json();
       setOptedOutList(data.data || []);
-      setOptedOutLoaded(true);
     } catch {
-      // best-effort
+      // Never show "nobody opted out" when we simply couldn't load the list.
+      setOptedOutError(true);
     } finally {
+      setOptedOutLoaded(true); // also on failure, so the tab doesn't retry in a loop
       setOptedOutLoading(false);
     }
   }, []);
@@ -957,7 +1205,33 @@ export default function OutboundLeadsPage() {
       (historyStatusFilter === "clean" && item.failed === 0);
     return matchesSearch && matchesFilter;
   });
-  
+  const historyPages = usePagedList(filteredHistory, `${historySearch}|${historyStatusFilter}`);
+  const tagPages = usePagedList(filteredTagsList, tagsSearch);
+  const optedOutPages = usePagedList(optedOutList);
+  // Ticked rows on the Opted-Out tab, keyed lead_id:tag_id (one person can stop several tags).
+  const [optedOutPicked, setOptedOutPicked] = useState<Set<string>>(new Set());
+  const optOutKey = (l: OptedOutLead) => `${l.lead_id}:${l.tag_id ?? ""}`;
+  const pickedOptedOut = optedOutList.filter((l) => optedOutPicked.has(optOutKey(l)));
+  const pageKeys = optedOutPages.pageItems.map(optOutKey);
+  const pagePickedCount = pageKeys.filter((k) => optedOutPicked.has(k)).length;
+
+  function downloadOptedOutCsv() {
+    const rows = pickedOptedOut.length ? pickedOptedOut : optedOutList;
+    const columns: CsvColumn<OptedOutLead>[] = [
+      { header: "Name", value: (l) => l.name || "" },
+      { header: "Phone", value: (l) => phoneCell(l.phone) },
+      { header: "Stopped from", value: (l) => (l.scope === "global" ? "All broadcasts" : `Only ${l.tag_name || "one tag"}`) },
+      { header: "How", value: (l) => (l.source && STOP_HOW[l.source]) || "Said stop" },
+      { header: "Last broadcast", value: (l) => l.last_campaign || "" },
+      { header: "Broadcast ID", value: (l) => l.last_campaign_id || "" },
+      { header: "Last broadcast sent", value: (l) => (l.last_campaign_at ? istDateTime(l.last_campaign_at) : "") },
+      { header: "Said stop on", value: (l) => (l.opted_out_at ? istDateTime(l.opted_out_at) : "") },
+    ];
+    const day = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    downloadCsv(`opted-out-${day}.csv`, rows, columns);
+    toast.success(`Downloaded ${rows.length.toLocaleString()} ${rows.length === 1 ? "person" : "people"}`);
+  }
+
   // Re-count delivery metrics live from the DB, then refresh the list in place.
   // Silent (no full-list spinner) so cards update without flicker.
   const refreshHistory = useCallback(async () => {
@@ -1041,6 +1315,26 @@ export default function OutboundLeadsPage() {
       window.open(url, "_blank", "noopener,noreferrer");
     } catch {
       toast.error("Failed to open CSV");
+    }
+  }
+
+  async function downloadLeadsCsv(broadcastId: string, kind: ReachedKind) {
+    if (kind === "failed") return downloadFailedCsv(broadcastId);
+    try {
+      const auth = await getAuthHeaders();
+      const res = await fetch(`${API_URL}/api/v1/upload/reached-csv?broadcast_id=${broadcastId}&kind=${kind}`, { headers: auth });
+      if (!res.ok) throw new Error("Download failed");
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${kind}_${broadcastId.slice(0, 8)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch {
+      toast.error("Failed to download CSV");
     }
   }
 
@@ -1138,6 +1432,7 @@ export default function OutboundLeadsPage() {
   }
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const notebookInputRef = useRef<HTMLInputElement>(null);
 
   // Fetch broadcast history once on mount
   useEffect(() => {
@@ -1225,8 +1520,11 @@ export default function OutboundLeadsPage() {
     setCsvFileUrl(null);
     setCsvFilePath(null);
     setCsvFileName(null);
-    setOptInSource("");
-    setOptInValidation(null);
+    setFileOptIn("");
+    setNotebookOptIn("");
+    setNotebookRows([]);
+    setNotebookPhotos(0);
+    setScanError(null);
     setTemplateName("");
     setScheduleType("now");
     setReachOffer(NO_REACH_OFFER);
@@ -1241,11 +1539,12 @@ export default function OutboundLeadsPage() {
     setRiskLoading(false);
     setExcludeNegativeReplies(false);
     setIncludeOptedOut(false);
-    setAudience("list");
     setGroupId("");
     setReachPreview(null);
+    setOverLimitPicked(new Set());
     setReachError(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
+    if (notebookInputRef.current) notebookInputRef.current.value = "";
   }
 
   async function loadTags() {
@@ -1327,35 +1626,86 @@ export default function OutboundLeadsPage() {
     return new File([csv], file.name.replace(/\.(xlsx|xls)$/i, ".csv"), { type: "text/csv" });
   }
 
+  // The file card. A new file replaces only the file; the group and the notebook stay.
   async function processFile(picked: File) {
+    if (PHOTO_EXT.test(picked.name)) {
+      await addNotebookPhotos([picked]); // a photo dropped on the file card joins the notebook
+      return;
+    }
+    clearFile();
+    setParseLoading(true);
+    try {
+      await parseCsvFile(await toCsvFile(picked));
+    } catch (err) {
+      setParseError(err instanceof Error ? err.message : "Parse failed");
+    } finally {
+      setParseLoading(false);
+    }
+  }
+
+  function clearFile() {
     setCsvFile(null);
     setParsedData(null);
     setParseError(null);
     setCsvFileUrl(null);
     setCsvFilePath(null);
     setCsvFileName(null);
+    setFileOptIn("");
+    setReachPreview(null);
+    setOverLimitPicked(new Set());
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  }
 
-    setParseLoading(true);
+  // v9.2 #116 + P63: each photo's names and numbers are added to the notebook; the owner checks them in Step 3.
+  async function addNotebookPhotos(photos: File[]) {
+    setScanError(null);
+    setScanLoading(true);
+    setReachPreview(null);
+    setOverLimitPicked(new Set());
     try {
-      const lowerName = picked.name.toLowerCase();
-      const isScan = lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png") || lowerName.endsWith(".pdf");
-      const f = isScan ? await convertScanToCsv(picked) : await toCsvFile(picked);
-      setCsvFile(f);
-      const auth = await getAuthHeaders();
-      const fd = new FormData();
-      fd.append("file", f);
-      const res = await fetch(`${API_URL}/api/v1/upload/parse`, { method: "POST", body: fd, headers: auth });
-      if (!res.ok) throw new Error(await res.text());
-      const data: ParsedData = await res.json();
-      setParsedData(data);
-      setCsvFileUrl(data.csv_file_url ?? null);
-      setCsvFilePath(data.csv_file_path ?? null);
-      setCsvFileName(data.csv_file_name ?? null);
+      for (const photo of photos) {
+        const scanned = await convertScanToCsv(photo);
+        const rows = parseScanCsv(await scanned.text());
+        if (!rows.length) throw new Error("We couldn't read any phone numbers in this photo. Try a clearer photo, or type them into a sheet.");
+        setNotebookRows((prev) => [...prev, ...rows]);
+        setNotebookPhotos((n) => n + 1);
+      }
     } catch (err) {
-      setParseError(err instanceof Error ? err.message : "Parse failed");
+      setScanError(err instanceof Error ? err.message : "We couldn't read this photo.");
     } finally {
-      setParseLoading(false);
+      setScanLoading(false);
+      if (notebookInputRef.current) notebookInputRef.current.value = "";
     }
+  }
+
+  function clearNotebook() {
+    setNotebookRows([]);
+    setNotebookPhotos(0);
+    setNotebookOptIn("");
+    setScanError(null);
+    setReachPreview(null);
+    setOverLimitPicked(new Set());
+  }
+
+  function pickGroup(id: string) {
+    setGroupId(id);
+    setReachPreview(null);
+    setOverLimitPicked(new Set());
+    setReachError(null);
+  }
+
+  async function parseCsvFile(f: File) {
+    setCsvFile(f);
+    const auth = await getAuthHeaders();
+    const fd = new FormData();
+    fd.append("file", f);
+    const res = await fetch(`${API_URL}/api/v1/upload/parse`, { method: "POST", body: fd, headers: auth });
+    if (!res.ok) throw new Error(await res.text());
+    const data: ParsedData = await res.json();
+    setParsedData(data);
+    setCsvFileUrl(data.csv_file_url ?? null);
+    setCsvFilePath(data.csv_file_path ?? null);
+    setCsvFileName(data.csv_file_name ?? null);
   }
 
   async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
@@ -1369,12 +1719,25 @@ export default function OutboundLeadsPage() {
     e.stopPropagation();
     const dropped = e.dataTransfer.files?.[0];
     if (!dropped) return;
-    const lowerName = dropped.name.toLowerCase();
-    if (lowerName.endsWith(".csv") || lowerName.endsWith(".xlsx") || lowerName.endsWith(".xls") || lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png") || lowerName.endsWith(".pdf")) {
+    if (SHEET_EXT.test(dropped.name) || PHOTO_EXT.test(dropped.name)) {
       await processFile(dropped);
     } else {
-      setParseError("Invalid file format. Please upload a .csv, .xlsx, .xls, .jpg, .png, or .pdf file.");
+      setParseError("Please upload a .csv, .xlsx or .xls file. Notebook photos go in Scan a notebook.");
     }
+  }
+
+  async function handleNotebookSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    const picked = Array.from(e.target.files ?? []);
+    if (picked.length) await addNotebookPhotos(picked);
+  }
+
+  async function handleNotebookDrop(e: React.DragEvent<HTMLLabelElement>) {
+    e.preventDefault();
+    e.stopPropagation();
+    const dropped = Array.from(e.dataTransfer.files ?? []);
+    const photos = dropped.filter((f) => PHOTO_EXT.test(f.name));
+    if (photos.length) await addNotebookPhotos(photos);
+    else if (dropped.length) setScanError("Please use a photo (.jpg or .png) or a .pdf of the notebook page.");
   }
 
   function handleDragOver(e: React.DragEvent<HTMLLabelElement>) {
@@ -1382,29 +1745,8 @@ export default function OutboundLeadsPage() {
     e.stopPropagation();
   }
 
-  async function handleOptInSelect(value: string) {
-    setOptInSource(value);
-    setOptInValidation(null);
-    setOptInLoading(true);
-    try {
-      const auth = await getAuthHeaders();
-      const res = await fetch(`${API_URL}/api/v1/upload/validate-optin`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...auth },
-        body: JSON.stringify({ opt_in_source: value }),
-      });
-      if (!res.ok) throw new Error(await res.text());
-      const data: OptInValidation = await res.json();
-      setOptInValidation(data);
-    } catch {
-      setOptInValidation(null);
-    } finally {
-      setOptInLoading(false);
-    }
-  }
-
-  // The uploaded file's rows as the server wants them (phone, name, consent, every column).
-  async function buildCsvLeads() {
+  // The uploaded file's rows (phone, name, every column).
+  async function buildFileRows() {
     if (!parsedData || !csvFile) return [];
     const text = await csvFile.text();
     const lines = text.split(/\r?\n/).filter(Boolean);
@@ -1419,18 +1761,37 @@ export default function OutboundLeadsPage() {
       return {
         phone: phoneIdx >= 0 ? cols[phoneIdx] ?? "" : "",
         name: nameIdx >= 0 ? cols[nameIdx] ?? undefined : undefined,
-        opt_in_source: optInSource,
         extra_cols,
       };
     }).filter((l) => l.phone);
   }
 
+  // Every list's rows as the server wants them, each with its own list's answer from Step 2.
+  async function buildListLeads(): Promise<BulkLeadItem[]> {
+    const mapping = parsedData?.suggested_mapping;
+    // Through the scan's CSV rules: unreadable names go blank and formula-like names stay plain text.
+    const notebook = parseScanCsv(rowsToCsv(notebookRows)).filter((r) => r.phone).map((r) => ({
+      phone: r.phone,
+      name: r.name || undefined,
+      // The file's column names too, so a {{1}} mapped to the file's name column also fills for notebook people.
+      extra_cols: {
+        Name: r.name, Phone: r.phone,
+        ...(hasFile && mapping?.name ? { [mapping.name]: r.name } : {}),
+        ...(hasFile && mapping?.phone ? { [mapping.phone]: r.phone } : {}),
+      },
+    }));
+    return combineSources([
+      { kind: "notebook", label: "Notebook scan", rows: notebook, optIn: notebookOptIn },
+      { kind: "file", label: csvFile?.name ?? "file", rows: await buildFileRows(), optIn: fileOptIn },
+    ]).leads;
+  }
+
   async function fetchRiskAudit() {
-    if (!parsedData || !csvFile) return;
+    if (!hasList) return;
     setRiskLoading(true);
     setRiskSummary(null);
     try {
-      const leads = await buildCsvLeads();
+      const leads = await buildListLeads();
       const auth = await getAuthHeaders();
       const res = await fetch(`${API_URL}/api/v1/upload/risk-audit`, {
         method: "POST",
@@ -1448,17 +1809,17 @@ export default function OutboundLeadsPage() {
   // Who this campaign would reach and what Meta charges for it. Only the latest answer is kept.
   async function fetchReachPreview() {
     const mine = ++reachRequestRef.current;
-    if (isGroup ? !groupId : !parsedData || !csvFile) return;
+    if (!hasGroup && !hasList) return;
     setReachLoading(true);
     setReachError(null);
     try {
-      const leads = isGroup ? [] : await buildCsvLeads();
+      const leads = hasList ? await buildListLeads() : [];
       const auth = await getAuthHeaders();
       const res = await fetch(`${API_URL}/api/v1/upload/reach-preview`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...auth },
         body: JSON.stringify({
-          group_id: isGroup ? groupId : undefined,
+          group_id: groupId || undefined,
           leads,
           tag_id: selectedTag || undefined,
           exclude_negative_replies: isGroup ? false : excludeNegativeReplies,
@@ -1467,10 +1828,14 @@ export default function OutboundLeadsPage() {
       });
       if (!res.ok) throw new Error(res.status === 404 ? "This group no longer exists." : "Could not work out who this will reach.");
       const data: ReachPreview = await res.json();
-      if (mine === reachRequestRef.current) setReachPreview(data);
+      if (mine === reachRequestRef.current) {
+        setReachPreview(data);
+        setOverLimitPicked((prev) => keepKnown(prev, data.over_limit_people ?? []));
+      }
     } catch (err) {
       if (mine === reachRequestRef.current) {
         setReachPreview(null);
+        setOverLimitPicked(new Set());
         setReachError(err instanceof Error ? err.message : "Could not work out who this will reach.");
       }
     } finally {
@@ -1498,7 +1863,7 @@ export default function OutboundLeadsPage() {
   }
 
   async function handleSend() {
-    if (isGroup ? !groupId : !parsedData || !csvFile) return;
+    if (!hasGroup && !hasList) return;
     if (!canManageOutbound) {
       setSendError("Read-only role: campaign dispatch is disabled.");
       return;
@@ -1511,24 +1876,24 @@ export default function OutboundLeadsPage() {
     }
 
     try {
-      let leads: Awaited<ReturnType<typeof buildCsvLeads>> = [];
+      let leads: BulkLeadItem[] = [];
       if (isGroup) {
         // The server reads the group's people itself; the browser sends only the group's id.
-        const count = reachPreview?.will_get ?? selectedGroup?.member_count ?? 0;
+        const count = willGetWithPicks ?? selectedGroup?.member_count ?? 0;
         if (count === 0) {
           setSendError("Nobody in this group can get this message right now.");
           return;
         }
         setSendingNames(Array.from({ length: count }, () => "Customer"));
       } else {
-        const mapping = parsedData!.suggested_mapping;
-        leads = await buildCsvLeads();
-        if (!mapping.phone) {
+        leads = await buildListLeads();
+        const mapping = parsedData?.suggested_mapping;
+        if (hasFile && !mapping?.phone) {
           setSendError("We couldn't find a phone number column in this CSV. Rename that column to \"Phone\" or \"Mobile\" and upload it again.");
           return;
         }
-        if (leads.length === 0) {
-          setSendError(`The "${mapping.phone}" column has no phone numbers in it.`);
+        if (leads.length === 0 && !hasGroup) {
+          setSendError(hasFile ? `The "${mapping?.phone}" column has no phone numbers in it.` : "There are no phone numbers in your lists.");
           return;
         }
         setSendingNames(leads.map((l) => l.name || l.phone));
@@ -1538,7 +1903,7 @@ export default function OutboundLeadsPage() {
 
       const payload = {
         leads,
-        group_id: isGroup ? groupId : undefined,
+        group_id: groupId || undefined,
         template_name: templateName,
         schedule_type: scheduleType,
         // scheduleAt is a naive local wall-clock string from <input type="datetime-local">
@@ -1547,14 +1912,16 @@ export default function OutboundLeadsPage() {
         schedule_at: scheduleType === "scheduled" && scheduleAt ? new Date(scheduleAt).toISOString() : undefined,
         drip_days: scheduleType === "drip" && dripDays ? parseInt(dripDays, 10) : undefined,
         drip_send_time: scheduleType === "drip" && dripSendTime ? dripSendTime : undefined,
-        csv_file_url: isGroup ? null : csvFileUrl,
-        csv_file_path: isGroup ? null : csvFilePath,
-        csv_file_name: isGroup ? null : csvFileName,
+        // The file stays the uploaded CSV, as before; the name also tells History about the notebook.
+        csv_file_url: isGroup || !hasFile ? null : csvFileUrl,
+        csv_file_path: isGroup || !hasFile ? null : csvFilePath,
+        csv_file_name: isGroup ? null : campaignFileName(hasFile ? csvFileName : null, notebookRows.length),
         variable_mapping: isGroup ? [] : variableMapping,
         tag_id: selectedTag || undefined,
         exclude_negative_replies: isGroup ? false : excludeNegativeReplies,
         include_opted_out: isGroup ? false : includeOptedOut,
         offer: reachOfferPayload(reachOffer),
+        over_limit_picks: Array.from(overLimitPicked),
       };
 
       const auth = await getAuthHeaders();
@@ -1624,310 +1991,230 @@ export default function OutboundLeadsPage() {
         <div className="flex min-h-[600px] flex-col rounded-2xl bg-surface p-4 shadow-lg ring-1 ring-[#c4c7c7]/20 md:rounded-[2rem] md:p-8">
           <StepIndicator current={currentStep} />
 
-          {/* ── Step 1: Upload CSV ─────────────────────────────────────────── */}
+          {/* ── Step 1: Who gets it (v9.2 P63: a saved group, a notebook scan and a file — one or more) ── */}
           {currentStep === 1 && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start flex-1">
-              {/* Left Column: Upload Controls (7 cols) */}
-                <div className="lg:col-span-7 space-y-6">
-                  <div>
-                    <h2 className="font-display text-2xl font-bold text-on-surface mb-1">
-                      {isGroup ? "Pick a Customers group" : "Upload your CSV, Excel, or scanned notebook"}
-                    </h2>
-                    <p className="font-body text-sm text-on-surface-muted">
-                      {isGroup ? "Send to a group you made under Customers. It is read fresh when you send." : "We\u2019ll detect column mappings automatically."}
+            <div className="flex min-w-0 flex-1 flex-col gap-6">
+              <div className="min-w-0">
+                <h2 className="font-display text-lg md:text-2xl font-bold text-on-surface mb-1 break-words">
+                  Who should get this offer? Use one or more.
+                </h2>
+                <p className="font-body text-sm text-on-surface-muted">
+                  Only message people who agreed to hear from you. Messages to people who didn&apos;t can get your number reported and lower its quality.
+                </p>
+              </div>
+
+              <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-3">
+                {/* Saved group: one group, its people keep how they agreed */}
+                <section aria-labelledby="src-group" className={sourceCardCls(hasGroup)}>
+                  <SourceHead id="src-group" icon={<Users size={16} />} title="Saved group" sub="People already in Anril" />
+                  {groups === null ? (
+                    <p className="font-body text-xs text-on-surface-muted">Loading groups…</p>
+                  ) : groupsError ? (
+                    <p className="font-body text-xs text-red-700">{groupsError}</p>
+                  ) : groups.length === 0 ? (
+                    <p className="font-body text-xs text-on-surface-muted">
+                      You have no groups yet. <Link href="/dashboard/leads" className="underline text-primary">Make one under Customers →</Link>
                     </p>
-                  </div>
-
-                  <div className="space-y-2">
-                    <p id="audience-label" className="font-label text-xs font-bold text-on-surface-muted uppercase tracking-wider">Who gets it</p>
-                    <SegmentedControl
-                      aria-labelledby="audience-label"
-                      value={audience}
-                      onChange={(v) => { setAudience(v); setReachPreview(null); setReachError(null); }}
-                      options={[
-                        { value: "list", label: "Uploaded list" },
-                        { value: "group", label: "Customers group" },
-                      ]}
-                    />
-                  </div>
-
-                  {isGroup && (
-                    <div className="space-y-3">
-                      <label htmlFor="group-select" className="block font-label text-xs font-bold text-on-surface-muted uppercase tracking-wider">
-                        Group
-                      </label>
-                      <Select
-                        id="group-select"
-                        value={groupId}
-                        onChange={(v) => { setGroupId(v); setReachPreview(null); }}
-                        placeholder={groups === null ? "Loading groups…" : "Pick a group…"}
-                        disabled={groups === null || groups.length === 0}
-                        options={(groups ?? []).map((g) => ({
-                          value: g.id,
-                          label: `${g.name} (${g.member_count.toLocaleString()} ${g.member_count === 1 ? "person" : "people"}${g.kind === "rule" ? ", fills itself" : ""})`,
-                          text: g.name,
-                        }))}
-                      />
-                      {groupsError && (
-                        <p className="font-body text-xs text-red-700">{groupsError}</p>
-                      )}
-                      {groups !== null && groups.length === 0 && !groupsError && (
-                        <p className="font-body text-xs text-on-surface-muted">
-                          You have no groups yet. <Link href="/dashboard/leads" className="underline text-primary">Make one under Customers →</Link>
-                        </p>
-                      )}
-                      {selectedGroup && (
-                        <div className="rounded-xl border border-surface-mid bg-surface-low p-4 space-y-1.5">
-                          <p className="font-body text-sm font-semibold text-on-surface">
-                            {selectedGroup.name}: {selectedGroup.member_count.toLocaleString()} {selectedGroup.member_count === 1 ? "person" : "people"}
-                          </p>
-                          {selectedGroup.rule_text && (
-                            <p className="font-body text-xs text-on-surface-muted">{selectedGroup.rule_text}</p>
+                  ) : (
+                    <div role="radiogroup" aria-labelledby="src-group" className="max-h-64 min-w-0 space-y-1.5 overflow-y-auto pr-1">
+                      {[{ id: "", name: "No group", member_count: null as number | null, kind: "" }, ...groups].map((g) => (
+                        <label
+                          key={g.id || "none"}
+                          className={cn(
+                            "flex min-w-0 cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 transition-colors",
+                            groupId === g.id ? "border-primary bg-primary/5" : "border-surface-mid bg-white hover:border-primary/40",
                           )}
-                          {selectedGroup.stop_count > 0 && (
-                            <p className="font-body text-xs text-on-surface-muted">
-                              {selectedGroup.stop_count.toLocaleString()} said stop and will be left out.
-                            </p>
+                        >
+                          <input
+                            type="radio"
+                            name="reach-group"
+                            value={g.id}
+                            checked={groupId === g.id}
+                            onChange={() => pickGroup(g.id)}
+                            className="shrink-0 accent-[var(--color-primary)]"
+                          />
+                          <span className={cn("min-w-0 flex-1 truncate font-body text-sm", g.id ? "text-on-surface" : "text-on-surface-muted")}>
+                            {g.name}
+                            {g.kind === "rule" && <span className="text-on-surface-muted"> · fills itself</span>}
+                          </span>
+                          {g.member_count !== null && (
+                            <span className="shrink-0 font-label text-xs font-bold tabular-nums text-on-surface-muted">
+                              {g.member_count.toLocaleString("en-IN")}
+                            </span>
                           )}
-                        </div>
-                      )}
-                      <p className="font-body text-xs text-on-surface-muted">
-                        People who said stop, are blocked, or never agreed to messages are left out. You will see the exact numbers before you send.
-                      </p>
+                        </label>
+                      ))}
                     </div>
                   )}
+                  {selectedGroup && selectedGroup.stop_count > 0 && (
+                    <p className="font-body text-xs text-on-surface-muted">
+                      {selectedGroup.stop_count.toLocaleString("en-IN")} said stop and will be left out.
+                    </p>
+                  )}
+                </section>
 
-                  {!isGroup && (<>
-                  <label
-                    onDrop={handleDrop}
-                    onDragOver={handleDragOver}
-                    className={`relative flex flex-col items-center justify-center gap-5 py-12 rounded-2xl border-2 border-dashed cursor-pointer transition-colors group
-                    ${csvFile ? "border-primary bg-primary/5" : "border-primary/30 hover:border-primary/70 hover:bg-primary/[0.04]"}`}
-                  >
-                    <div className={`w-16 h-16 rounded-2xl flex items-center justify-center transition-colors shadow-sm
-                      ${csvFile ? "bg-primary text-white" : "bg-primary/10 text-primary group-hover:bg-primary/20"}`}>
-                      {csvFile ? <Check size={28} /> : <Upload size={28} />}
-                    </div>
-                    <div className="text-center px-4">
-                      <p className="font-display text-lg font-bold text-on-surface truncate max-w-md mx-auto">
-                        {csvFile ? csvFile.name : "Drop your CSV, Excel, or scanned notebook photo here"}
-                      </p>
-                      <p className="font-body text-xs text-on-surface-muted mt-1.5">
-                        {csvFile
-                          ? `${(csvFile.size / 1024).toFixed(1)} KB · click to change file`
-                          : "or click to browse — .csv, .xlsx, .xls, .jpg, .png, .pdf · name and phone columns required"}
-                      </p>
-                    </div>
-                    {!csvFile && (
-                      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[10px] text-on-surface-muted font-label border-t border-dashed border-primary/20 w-full justify-center pt-4 mt-1">
-                        <span>✓ Auto-detects columns</span>
-                        <span>✓ Deduplicates leads</span>
-                        <span>✓ OCRs handwritten scans</span>
-                      </div>
-                    )}
-                    <input ref={fileInputRef} type="file" accept=".csv,.xlsx,.xls,.jpg,.jpeg,.png,.pdf" className="hidden" onChange={handleFileSelect} />
+                {/* Scan a notebook: every photo adds its names and numbers */}
+                <section aria-labelledby="src-notebook" className={sourceCardCls(hasNotebook)}>
+                  <SourceHead id="src-notebook" icon={<ImageIcon size={16} />} title="Scan a notebook" sub="Stall visitors, walk-in register" />
+                  <label onDrop={handleNotebookDrop} onDragOver={handleDragOver} className={dropZoneCls(hasNotebook)}>
+                    {hasNotebook ? <Plus size={22} className="text-primary" /> : <ImageIcon size={22} className="text-primary" />}
+                    <span className="font-label text-sm font-bold text-on-surface">{hasNotebook ? "Add another photo" : "Take or choose photos"}</span>
+                    <span className="font-body text-xs text-on-surface-muted">.jpg, .png or .pdf</span>
+                    <input ref={notebookInputRef} type="file" accept="image/*,.pdf" multiple className="hidden" onChange={handleNotebookSelect} />
                   </label>
-
-                  {parseLoading && (
-                    <div className="flex items-center gap-2 py-2">
-                      <div className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-                      <p className="font-body text-sm text-on-surface-muted">Parsing file…</p>
+                  {scanLoading && (
+                    <p className="flex items-center gap-2 font-body text-xs text-on-surface-muted" aria-live="polite">
+                      <span className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+                      Reading the photo…
+                    </p>
+                  )}
+                  {scanError && (
+                    <p className="flex items-start gap-1.5 rounded-lg bg-red-50 p-2.5 font-body text-xs text-red-700">
+                      <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+                      <span className="min-w-0">{scanError}</span>
+                    </p>
+                  )}
+                  {hasNotebook && (
+                    <div className="flex min-w-0 items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 ring-1 ring-surface-mid">
+                      <p className="min-w-0 truncate font-body text-sm text-on-surface">
+                        {notebookPhotos.toLocaleString("en-IN")} {notebookPhotos === 1 ? "photo" : "photos"} · <b>{notebookRows.length.toLocaleString("en-IN")}</b> {notebookRows.length === 1 ? "name" : "names"}
+                      </p>
+                      <button type="button" onClick={clearNotebook} className="shrink-0 font-label text-xs text-on-surface-muted underline underline-offset-2 hover:text-red-700">
+                        Remove
+                      </button>
                     </div>
+                  )}
+                  <p className="font-body text-xs text-on-surface-muted">
+                    Take photos of each page. Anril reads names and numbers. You check them in Step 3.
+                  </p>
+                </section>
+
+                {/* Upload a file: a new file replaces only the file */}
+                <section aria-labelledby="src-file" className={sourceCardCls(hasFile)}>
+                  <SourceHead id="src-file" icon={<FileSpreadsheet size={16} />} title="Upload a file" sub="Excel or CSV" />
+                  <label onDrop={handleDrop} onDragOver={handleDragOver} className={dropZoneCls(hasFile)}>
+                    {hasFile ? <Check size={22} className="text-primary" /> : <Upload size={22} className="text-primary" />}
+                    <span className="font-label text-sm font-bold text-on-surface">
+                      {hasFile ? "Replace file" : (<><span className="md:hidden">Tap to choose a file</span><span className="max-md:hidden">Drop a file or click to browse</span></>)}
+                    </span>
+                    <span className="font-body text-xs text-on-surface-muted">.csv, .xlsx or .xls · needs a phone column</span>
+                    <input ref={fileInputRef} type="file" accept=".csv,.xlsx,.xls" className="hidden" onChange={handleFileSelect} />
+                  </label>
+                  {parseLoading && (
+                    <p className="flex items-center gap-2 font-body text-xs text-on-surface-muted" aria-live="polite">
+                      <span className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+                      Reading the file…
+                    </p>
                   )}
                   {parseError && (
-                    <div className="flex items-start gap-2 p-3.5 bg-red-50 text-red-700 rounded-xl font-body text-sm">
-                      <AlertTriangle size={16} className="mt-0.5 shrink-0" />
-                      {parseError}
-                    </div>
+                    <p className="flex items-start gap-1.5 rounded-lg bg-red-50 p-2.5 font-body text-xs text-red-700">
+                      <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+                      <span className="min-w-0 break-words">{parseError}</span>
+                    </p>
                   )}
-
-                  {parsedData && (
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                      <div className="p-4 bg-primary/5 border border-primary/15 rounded-xl text-center">
-                        <p className="font-display text-2xl font-bold text-primary">{parsedData.total_rows.toLocaleString()}</p>
-                        <p className="font-label text-xs text-on-surface-muted mt-1">Total Rows</p>
+                  {hasFile && parsedData && csvFile && (
+                    <div className="min-w-0 space-y-1 rounded-lg bg-white px-3 py-2 ring-1 ring-surface-mid">
+                      <div className="flex min-w-0 items-center justify-between gap-2">
+                        <p className="min-w-0 truncate font-body text-sm font-semibold text-on-surface">{csvFile.name}</p>
+                        <span className="shrink-0 font-label text-sm font-bold tabular-nums text-primary">{parsedData.total_rows.toLocaleString("en-IN")}</span>
                       </div>
-                      <div className={`p-4 rounded-xl text-center border ${parsedData.duplicate_count > 0 ? "bg-amber-50 border-amber-200" : "bg-surface-low border-surface-mid"}`}>
-                        <p className={`font-display text-2xl font-bold ${parsedData.duplicate_count > 0 ? "text-amber-700" : "text-on-surface-muted"}`}>{parsedData.duplicate_count}</p>
-                        <p className="font-label text-xs text-on-surface-muted mt-1">Duplicates</p>
-                      </div>
-                      <div className="p-4 bg-green-50 border border-green-200 rounded-xl text-center">
-                        <p className="font-display text-2xl font-bold text-green-700">{(parsedData.total_rows - parsedData.duplicate_count).toLocaleString()}</p>
-                        <p className="font-label text-xs text-on-surface-muted mt-1">New Leads</p>
-                      </div>
-                      <div className="rounded-xl bg-surface-low p-3 sm:col-span-3">
-                        <p className="font-label text-xs text-on-surface-muted mb-1.5">Columns detected</p>
-                        <div className="flex flex-wrap gap-1.5">
-                          {parsedData.columns.map(col => (
-                            <span key={col} className={`px-2.5 py-0.5 rounded-md text-[10px] font-semibold tracking-wide
-                              ${Object.values(parsedData.suggested_mapping).includes(col) ? "bg-primary/10 text-primary border border-primary/10" : "bg-surface-mid text-on-surface-muted"}`}>
-                              {col}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                  </>)}
-                  <div className="flex justify-end pt-2">
-                    <button
-                      onClick={() => setCurrentStep(isGroup ? 4 : 2)}
-                      disabled={isGroup ? !groupId : !parsedData}
-                      className="flex items-center gap-2 px-5 py-2.5 bg-primary text-white rounded-xl font-label text-sm font-semibold hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-sm"
-                    >
-                      Next <ChevronRight size={16} />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Right Column: Templates Guide & Policy (5 cols) */}
-                <div className="lg:col-span-5 lg:border-l lg:border-surface-mid lg:pl-8 space-y-6">
-                  {isGroup ? (
-                    <div>
-                      <div className="flex items-center gap-2 mb-3">
-                        <div className="w-8 h-8 rounded-xl bg-blue-50 flex items-center justify-center text-blue-600">
-                          <Users size={16} />
-                        </div>
-                        <h3 className="font-display font-bold text-on-surface text-base">How a group send works</h3>
-                      </div>
-                      <ul className="space-y-2 font-body text-xs text-on-surface-muted">
-                        <li className="flex gap-2"><span className="text-emerald-500 font-bold">✓</span><span>The people are read from the group when you send, so a group that fills itself is always up to date.</span></li>
-                        <li className="flex gap-2"><span className="text-emerald-500 font-bold">✓</span><span>Anyone who said stop, is blocked, or never agreed to messages is left out.</span></li>
-                        <li className="flex gap-2"><span className="text-emerald-500 font-bold">✓</span><span>Each person gets at most 2 offers a month.</span></li>
-                      </ul>
-                    </div>
-                  ) : (
-                  <div>
-                    <div className="flex items-center gap-2 mb-3">
-                      <div className="w-8 h-8 rounded-xl bg-blue-50 flex items-center justify-center text-blue-600">
-                        <FileSpreadsheet size={16} />
-                      </div>
-                      <h3 className="font-display font-bold text-on-surface text-base">CSV Template</h3>
-                    </div>
-
-                    {parsedData ? (
-                      <div className="space-y-3 text-xs">
-                        <div className="p-3 bg-surface-low rounded-xl">
-                          <p className="font-label text-[10px] text-on-surface-muted uppercase font-bold">Uploaded File</p>
-                          <p className="font-body font-semibold text-on-surface truncate mt-0.5">{csvFile?.name}</p>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2 text-center">
-                          <div className="p-2 bg-green-50 border border-green-100 rounded-xl">
-                            <p className="font-label text-[9px] text-green-700 uppercase font-bold">Leads</p>
-                            <p className="font-display font-bold text-green-700 mt-0.5">{(parsedData.total_rows - parsedData.duplicate_count).toLocaleString()}</p>
-                          </div>
-                          <div className="p-2 bg-surface-low rounded-xl">
-                            <p className="font-label text-[9px] text-on-surface-muted uppercase font-bold">Headers</p>
-                            <p className="font-display font-bold text-on-surface mt-0.5">{parsedData.columns.length}</p>
-                          </div>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="space-y-4">
-                        <p className="font-body text-xs text-on-surface-muted leading-relaxed">
-                          Make sure your CSV file includes these headers. Match additional variables with custom columns.
+                      <div className="flex min-w-0 items-center justify-between gap-2">
+                        <p className="min-w-0 truncate font-body text-xs text-on-surface-muted">
+                          {parsedData.suggested_mapping.phone ? `Phone column: ${parsedData.suggested_mapping.phone}` : "No phone column found"}
                         </p>
-
-                        <div className="divide-y divide-surface-mid border-t border-b border-surface-mid">
-                          <div className="py-2 flex justify-between text-xs font-body">
-                            <span className="font-mono text-on-surface font-semibold">phone</span>
-                            <span className="text-red-700 font-bold bg-red-50 px-1.5 py-0.5 rounded text-[9px]">Required</span>
-                          </div>
-                          <div className="py-2 flex justify-between text-xs font-body">
-                            <span className="font-mono text-on-surface font-semibold">name</span>
-                            <span className="text-on-surface-muted bg-surface-low px-1.5 py-0.5 rounded text-[9px]">Optional</span>
-                          </div>
-                          <div className="py-2 flex justify-between text-xs font-body">
-                            <span className="font-mono text-on-surface font-semibold">course / other</span>
-                            <span className="text-on-surface-muted bg-surface-low px-1.5 py-0.5 rounded text-[9px]">Optional</span>
-                          </div>
-                        </div>
-
-                        <button
-                          onClick={downloadSampleCSV}
-                          className="w-full flex items-center justify-center gap-2 py-2.5 bg-surface-low hover:bg-surface-mid rounded-xl font-label text-xs font-bold text-on-surface transition-colors border border-surface-mid/60"
-                        >
-                          <Download size={13} />
-                          Download Sample CSV
+                        <button type="button" onClick={clearFile} className="shrink-0 font-label text-xs text-on-surface-muted underline underline-offset-2 hover:text-red-700">
+                          Remove
                         </button>
                       </div>
-                    )}
-                  </div>
-                  )}
-
-                  <div className="border-t border-surface-mid/40 pt-6">
-                    <div className="flex items-center gap-2 mb-3">
-                      <div className="w-8 h-8 rounded-xl bg-orange-50 flex items-center justify-center text-orange-600">
-                        <ShieldCheck size={16} />
-                      </div>
-                      <h3 className="font-display font-bold text-on-surface text-base">Policy Guide</h3>
                     </div>
-                    <ul className="space-y-2 font-body text-xs text-on-surface-muted">
-                      <li className="flex gap-2">
-                        <span className="text-emerald-500 font-bold">✓</span>
-                        <span><strong>Opt-in rule</strong>: Only send messages to leads who explicitly agreed to receive updates.</span>
-                      </li>
-                      <li className="flex gap-2">
-                        <span className="text-emerald-500 font-bold">✓</span>
-                        <span><strong>Limits</strong>: Keep dispatches below your tier limits to protect WABA quality rating.</span>
-                      </li>
-                      <li className="flex gap-2">
-                        <span className="text-emerald-500 font-bold">✓</span>
-                        <span><strong>24h rule</strong>: Users can reply to template broadcasts to open a 24h custom chat session.</span>
-                      </li>
-                    </ul>
-                  </div>
-                </div>
+                  )}
+                  {!hasFile && (
+                    <button type="button" onClick={downloadSampleCSV} className="inline-flex items-center gap-1.5 self-start font-label text-xs font-semibold text-primary hover:underline">
+                      <Download size={12} /> Download a sample file
+                    </button>
+                  )}
+                </section>
               </div>
+
+              <div className="sticky bottom-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom,0px)+0.5rem)] lg:bottom-4 z-20 mt-auto flex min-w-0 flex-col gap-3 rounded-xl border border-surface-mid bg-surface/95 p-3 shadow-md backdrop-blur sm:flex-row sm:items-center sm:justify-between">
+                <p className="min-w-0 break-words font-body text-sm text-on-surface" aria-live="polite">{selectedLine(sourceCounts)}</p>
+                <button
+                  onClick={() => setCurrentStep(isGroup ? 4 : 2)}
+                  disabled={selectedTotal === 0}
+                  className="flex shrink-0 items-center justify-center gap-2 px-5 py-2.5 bg-primary text-white rounded-xl font-label text-sm font-semibold hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-sm"
+                >
+                  {isGroup ? "Next: pick message" : "Next: they agreed"} <ChevronRight size={16} />
+                </button>
+              </div>
+            </div>
           )}
 
-          {/* ── Step 2: Opt-in Source ──────────────────────────────────────── */}
+          {/* ── Step 2: How each list agreed (consent stays per list) ──────── */}
           {currentStep === 2 && (
-            <div className="space-y-6 flex-1">
+            <div className="space-y-6 flex-1 min-w-0">
               <div>
-                <h2 className="font-display text-2xl font-bold text-on-surface mb-1">Opt-in Source</h2>
-                <p className="font-body text-sm text-on-surface-muted">How did these leads consent to be contacted?</p>
+                <h2 className="font-display text-lg md:text-2xl font-bold text-on-surface mb-1">Did these people agree to hear from you?</h2>
+                <p className="font-body text-sm text-on-surface-muted">
+                  {consentLists.length > 1 ? "Answer for each list. A number in two lists gets the stricter answer." : "Pick the one that fits most of the list."}
+                  {" "}Meta doesn&apos;t see this answer — it only decides what we let you send, so answer honestly.
+                </p>
               </div>
 
-              <div className="space-y-2">
-                {OPT_IN_OPTIONS.map((opt) => (
-                  <label
-                    key={opt.value}
-                    className={`flex items-start gap-3 p-4 rounded-xl border cursor-pointer transition-colors
-                      ${optInSource === opt.value ? "border-primary bg-primary/5" : "border-surface-mid bg-surface-low hover:border-primary/40"}`}
-                  >
-                    <input
-                      type="radio"
-                      name="opt_in_source"
-                      value={opt.value}
-                      checked={optInSource === opt.value}
-                      onChange={() => handleOptInSelect(opt.value)}
-                      className="mt-0.5 accent-[var(--color-primary)]"
-                    />
-                    <div>
-                      <p className="font-label text-sm font-semibold text-on-surface">{opt.label}</p>
-                      <p className="font-body text-xs text-on-surface-muted mt-0.5">{opt.description}</p>
-                    </div>
-                  </label>
-                ))}
-              </div>
-
-              {optInLoading && (
-                <div className="flex items-center gap-2 py-2">
-                  <div className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-                  <p className="font-body text-sm text-on-surface-muted">Validating consent rule…</p>
-                </div>
-              )}
-
-              {optInValidation && (
-                <div className={`flex items-start gap-2.5 p-3.5 rounded-xl font-body text-sm border
-                  ${optInValidation.allowed ? "bg-green-50 text-green-700 border-green-100" : "bg-red-50 text-red-700 border-red-100"}`}>
-                  {optInValidation.allowed ? <Check size={16} className="mt-0.5 shrink-0" /> : <AlertTriangle size={16} className="mt-0.5 shrink-0" />}
-                  <span>
-                    <strong className="capitalize">{optInValidation.template_type}</strong> — {optInValidation.message}
+              {hasGroup && (
+                <div className="flex min-w-0 items-start gap-2.5 rounded-xl border border-surface-mid bg-surface-low p-4 font-body text-sm text-on-surface">
+                  <Users size={16} className="mt-0.5 shrink-0 text-primary" />
+                  <span className="min-w-0 break-words">
+                    <b>{selectedGroup?.name ?? "Your group"}</b>: People in this group keep how they agreed.
                   </span>
                 </div>
               )}
+
+              {consentLists.map((list) => {
+                const kind = list.value ? consentKind(list.value) : null;
+                return (
+                  <div key={list.key} role="radiogroup" aria-labelledby={`consent-${list.key}`} className="min-w-0 space-y-2">
+                    <p id={`consent-${list.key}`} className="flex min-w-0 items-baseline gap-2 font-label text-sm font-bold text-on-surface">
+                      <span className="min-w-0 truncate">{list.label}</span>
+                      <span className="shrink-0 font-normal text-on-surface-muted">
+                        {list.count.toLocaleString("en-IN")} {list.count === 1 ? "person" : "people"}
+                      </span>
+                    </p>
+                    {OPT_IN_OPTIONS.map((opt) => (
+                      <label
+                        key={opt.value}
+                        className={`flex items-start gap-3 p-4 rounded-xl border cursor-pointer transition-colors
+                          ${list.value === opt.value ? "border-primary bg-primary/5" : "border-surface-mid bg-surface-low hover:border-primary/40"}`}
+                      >
+                        <input
+                          type="radio"
+                          name={`opt_in_source_${list.key}`}
+                          value={opt.value}
+                          checked={list.value === opt.value}
+                          onChange={() => list.set(opt.value)}
+                          className="mt-0.5 accent-[var(--color-primary)]"
+                        />
+                        <div className="min-w-0">
+                          <p className="font-label text-sm font-semibold text-on-surface">{opt.label}</p>
+                          <p className="font-body text-xs text-on-surface-muted mt-0.5">{opt.description}</p>
+                        </div>
+                      </label>
+                    ))}
+                    {kind && (
+                      <div className={`flex items-start gap-2.5 p-3.5 rounded-xl font-body text-sm border
+                        ${kind !== "blocked" ? "bg-green-50 text-green-700 border-green-100" : "bg-red-50 text-red-700 border-red-100"}`}>
+                        {kind !== "blocked" ? <Check size={16} className="mt-0.5 shrink-0" /> : <AlertTriangle size={16} className="mt-0.5 shrink-0" />}
+                        <span className="min-w-0">
+                          {OPT_IN_RESULT[kind]}
+                          {kind === "blocked" && (hasGroup || consentLists.length > 1) && " These numbers are left out of this campaign, also when they are in another list."}
+                          {kind === "blocked" && (
+                            <Link href="/dashboard/telecalling/upload" className="ml-1 font-semibold underline underline-offset-2">Upload this list for calling</Link>
+                          )}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
 
               <div className="flex items-center justify-between pt-4 border-t border-surface-mid/30">
                 <button
@@ -1938,7 +2225,7 @@ export default function OutboundLeadsPage() {
                 </button>
                 <button
                   onClick={() => setCurrentStep(3)}
-                  disabled={!optInValidation?.allowed}
+                  disabled={consentMissing || nobodyMayGetIt}
                   className="flex items-center gap-2 px-5 py-2.5 bg-primary text-white rounded-xl font-label text-sm font-semibold hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-sm"
                 >
                   Next <ChevronRight size={16} />
@@ -1947,40 +2234,62 @@ export default function OutboundLeadsPage() {
             </div>
           )}
 
-          {/* ── Step 3: Preview ───────────────────────────────────────────── */}
-          {currentStep === 3 && parsedData && (
-            <div className="space-y-6 flex-1">
+          {/* ── Step 3: Check the list(s) ─────────────────────────────────── */}
+          {currentStep === 3 && (
+            <div className="space-y-6 flex-1 min-w-0">
               <div>
-                <h2 className="font-display text-2xl font-bold text-on-surface mb-1">Preview Data</h2>
-                <p className="font-body text-sm text-on-surface-muted">
-                  Showing first {parsedData.preview.length} of {parsedData.total_rows.toLocaleString()} rows.
+                <h2 className="font-display text-lg md:text-2xl font-bold text-on-surface mb-1">Check your list</h2>
+                <p className="font-body text-sm text-on-surface-muted" aria-live="polite">
+                  {listCheck
+                    ? `${listCheck.rows.toLocaleString("en-IN")} ${listCheck.rows === 1 ? "row" : "rows"}, ${listCheck.different.toLocaleString("en-IN")} different ${listCheck.different === 1 ? "number" : "numbers"}. A number in more than one list gets one message, with the stricter answer from Step 2.`
+                    : "Counting your numbers…"}
+                  {hasGroup && selectedGroup && ` Plus ${selectedGroup.member_count.toLocaleString("en-IN")} from the group ${selectedGroup.name}; repeats with the group are counted on the last step.`}
                 </p>
               </div>
 
-              <div className="overflow-x-auto rounded-xl ring-1 ring-[#c4c7c7]/20 bg-white max-h-[350px]">
-                <table className="w-full text-left text-xs">
-                  <thead className="sticky top-0 z-20">
-                    <tr className="bg-surface-low border-b border-surface-mid">
-                      {parsedData.columns.map((col) => (
-                        <th key={col} className="px-3.5 py-3 font-label font-bold text-on-surface-muted whitespace-nowrap bg-surface-low">
-                          {col}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {parsedData.preview.map((row, ri) => (
-                      <tr key={ri} className="border-b border-surface-mid/50 hover:bg-surface-low transition-colors">
-                        {parsedData.columns.map((col) => (
-                          <td key={col} className="px-3.5 py-3 font-body text-on-surface whitespace-nowrap">
-                            {row[col] ?? "—"}
-                          </td>
+              {hasNotebook && (
+                <div className="min-w-0 space-y-2">
+                  <p className="font-label text-xs font-bold uppercase tracking-wider text-on-surface-muted">Notebook scan</p>
+                  <ScanReview rows={notebookRows} onChange={setNotebookRows} busy={false} />
+                </div>
+              )}
+
+              {hasFile && parsedData && (
+                <div className="min-w-0 space-y-2">
+                  <p className="min-w-0 truncate font-label text-xs font-bold uppercase tracking-wider text-on-surface-muted">{csvFile?.name}</p>
+                  <p className="font-body text-sm text-on-surface-muted">
+                    Showing first {parsedData.preview.length} of {parsedData.total_rows.toLocaleString()} rows.
+                  </p>
+                  <div className="overflow-x-auto rounded-xl ring-1 ring-[#c4c7c7]/20 bg-white max-h-[350px]">
+                    <table className="w-full text-left text-xs">
+                      <thead className="sticky top-0 z-20">
+                        <tr className="bg-surface-low border-b border-surface-mid">
+                          {parsedData.columns.map((col) => (
+                            <th key={col} className="px-3.5 py-3 font-label font-bold text-on-surface-muted whitespace-nowrap bg-surface-low">
+                              {col}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {parsedData.preview.map((row, ri) => (
+                          <tr key={ri} className="border-b border-surface-mid/50 hover:bg-surface-low transition-colors">
+                            {parsedData.columns.map((col) => (
+                              <td key={col} className="px-3.5 py-3 font-body text-on-surface whitespace-nowrap">
+                                {row[col] ?? "—"}
+                              </td>
+                            ))}
+                          </tr>
                         ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {!hasList && (
+                <p className="font-body text-sm text-on-surface-muted">Nothing is left in your lists. Go back to Step 1 to add people.</p>
+              )}
 
               <div className="flex items-center justify-between pt-4 border-t border-surface-mid/30">
                 <button
@@ -1991,7 +2300,8 @@ export default function OutboundLeadsPage() {
                 </button>
                 <button
                   onClick={() => setCurrentStep(4)}
-                  className="flex items-center gap-2 px-5 py-2.5 bg-primary text-white rounded-xl font-label text-sm font-semibold hover:bg-primary/90 transition-colors shadow-sm"
+                  disabled={!hasList}
+                  className="flex items-center gap-2 px-5 py-2.5 bg-primary text-white rounded-xl font-label text-sm font-semibold hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-sm"
                 >
                   Next <ChevronRight size={16} />
                 </button>
@@ -2005,7 +2315,7 @@ export default function OutboundLeadsPage() {
               {/* Left Column: Template Selection & Settings (7 cols) */}
               <div className="lg:col-span-7 space-y-6">
                 <div>
-                  <h2 className="font-display text-2xl font-bold text-on-surface mb-1">Template & Schedule</h2>
+                  <h2 className="font-display text-lg md:text-2xl font-bold text-on-surface mb-1">Template & Schedule</h2>
                   <p className="font-body text-sm text-on-surface-muted">Choose which template to send and when.</p>
                 </div>
 
@@ -2045,6 +2355,14 @@ export default function OutboundLeadsPage() {
                     placeholder="Select a template…"
                     options={templates.map(t => ({ value: t.name, label: `${t.name} (${t.category.toLowerCase()})` }))}
                   />
+                  {!isGroup && consentLists.some((l) => consentKind(l.value) === "utility") &&
+                    templates.find((t) => t.name === templateName)?.category?.toUpperCase() === "MARKETING" && (
+                    <p className="flex items-start gap-1.5 font-label text-xs text-amber-700 mt-2">
+                      <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+                      This is an offer message, but you said these people only enquired or agreed in person. Offers to them
+                      bring more &quot;stop&quot; replies; a campaign is stopped on its own if more than 2 in 100 say stop.
+                    </p>
+                  )}
                   {templatesPending && (
                     <p className="font-label text-xs text-on-surface-muted mt-2">Loading templates…</p>
                   )}
@@ -2085,7 +2403,7 @@ export default function OutboundLeadsPage() {
                 </div>
 
                 {/* ── Template Variable Mapping ─────────────────────────── */}
-                {templateName && varCount > 0 && parsedData && parsedData.columns.length > 0 && (
+                {templateName && varCount > 0 && listColumns.length > 0 && (
                   <div className="bg-surface-low border border-surface-mid rounded-xl p-4 space-y-4">
                     <div>
                       <p className="font-label text-xs font-bold text-on-surface uppercase tracking-wider">
@@ -2111,12 +2429,18 @@ export default function OutboundLeadsPage() {
                             className="flex-1"
                             options={[
                               { value: "", label: "— pick a column —" },
-                              ...parsedData.columns.map(c => ({ value: c, label: c })),
+                              ...listColumns.map(c => ({ value: c, label: c })),
                             ]}
                           />
                         </div>
                       ))}
                     </div>
+                    {variableProblem && (
+                      <p className="flex items-start gap-1.5 font-label text-xs text-red-700" role="alert">
+                        <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+                        <span className="min-w-0 break-words">{variableProblem}</span>
+                      </p>
+                    )}
                   </div>
                 )}
 
@@ -2124,11 +2448,11 @@ export default function OutboundLeadsPage() {
                   <label className="block font-label text-xs font-bold text-on-surface-muted uppercase tracking-wider mb-2">
                     Schedule Type
                   </label>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                  <div className="grid grid-cols-3 gap-1 max-md:rounded-xl max-md:bg-surface-low max-md:p-1 md:gap-2">
                     {(["now", "scheduled", "drip"] as ScheduleType[]).map((type) => (
                       <label
                         key={type}
-                        className={`flex items-center gap-3 p-3.5 rounded-xl border cursor-pointer transition-colors
+                        className={`flex items-center justify-center gap-3 max-md:h-9 max-md:px-1 md:justify-start md:p-3.5 rounded-xl border cursor-pointer transition-colors
                           ${scheduleType === type ? "border-primary bg-primary/5" : "border-surface-mid bg-surface-low hover:border-primary/40"}`}
                       >
                         <input
@@ -2137,10 +2461,10 @@ export default function OutboundLeadsPage() {
                           value={type}
                           checked={scheduleType === type}
                           onChange={() => setScheduleType(type)}
-                          className="accent-[var(--color-primary)]"
+                          className="accent-[var(--color-primary)] max-md:sr-only"
                         />
-                        <span className="font-label text-xs font-bold text-on-surface">
-                          {type === "now" ? "Send Now" : type === "scheduled" ? "Later" : "Drip Days"}
+                        <span className="font-label text-xs font-bold text-on-surface whitespace-nowrap">
+                          {type === "now" ? "Send Now" : type === "scheduled" ? "Later" : "Spread over days"}
                         </span>
                       </label>
                     ))}
@@ -2158,12 +2482,32 @@ export default function OutboundLeadsPage() {
                     <label className="block font-label text-xs font-bold text-on-surface-muted uppercase tracking-wider mb-2">
                       Send At
                     </label>
+                    <div className="mb-2 flex gap-2 overflow-x-auto">
+                      {scheduleChoices(new Date()).map((c) => (
+                        <button
+                          key={c.value}
+                          type="button"
+                          onClick={() => setScheduleAt(c.value)}
+                          className={cn(
+                            "h-8 shrink-0 whitespace-nowrap rounded-full border px-3 font-label text-xs font-bold transition-colors",
+                            scheduleAt === c.value
+                              ? "border-primary bg-primary/10 text-primary"
+                              : "border-surface-mid bg-surface-low text-on-surface hover:border-primary/40",
+                          )}
+                        >
+                          {c.label}
+                        </button>
+                      ))}
+                    </div>
                     <input
                       type="datetime-local"
                       value={scheduleAt}
                       onChange={(e) => setScheduleAt(e.target.value)}
                       className={inputCls}
                     />
+                    <p className={cn("mt-1.5 font-body text-xs", scheduleProblem(scheduleAt) ? "text-red-600" : "text-on-surface-muted")}>
+                      {scheduleProblem(scheduleAt) ?? SCHEDULE_HOURS_NOTE}
+                    </p>
                   </div>
                 )}
 
@@ -2192,6 +2536,9 @@ export default function OutboundLeadsPage() {
                         onChange={(e) => setDripSendTime(e.target.value)}
                         className={inputCls}
                       />
+                      <p className={cn("mt-1.5 font-body text-xs", dripTimeProblem(dripSendTime) ? "text-red-600" : "text-on-surface-muted")}>
+                        {dripTimeProblem(dripSendTime) ?? SCHEDULE_HOURS_NOTE}
+                      </p>
                     </div>
                   </div>
                 )}
@@ -2205,7 +2552,7 @@ export default function OutboundLeadsPage() {
                   </button>
                   <button
                     onClick={async () => { setReachPreview(null); setCurrentStep(5); if (!isGroup) await fetchRiskAudit(); }}
-                    disabled={!templateName.trim() || !sender}
+                    disabled={!templateName.trim() || !sender || !!variableProblem || (scheduleType === "scheduled" && !!scheduleProblem(scheduleAt)) || (scheduleType === "drip" && !!dripTimeProblem(dripSendTime))}
                     title={!sender ? "No number can send broadcasts right now" : undefined}
                     className="flex items-center gap-2 px-5 py-2.5 bg-primary text-white rounded-xl font-label text-sm font-semibold hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-sm"
                   >
@@ -2403,13 +2750,21 @@ export default function OutboundLeadsPage() {
           )}
 
           {/* ── Step 5: Confirm & Send ────────────────────────────────────── */}
-          {currentStep === 5 && (parsedData || isGroup) && sendLoading && scheduleType === "now" && (
+          {currentStep === 5 && (hasList || hasGroup) && sendLoading && scheduleType === "now" && (
             <div className="space-y-4">
               <SendingProgress
                 names={sendingNames}
                 index={sendingIndex}
                 total={sendingNames.length || audienceTotal}
               />
+              <div className="flex flex-wrap justify-center gap-3">
+                <a href="/dashboard/conversations" className="inline-flex items-center rounded-xl border border-surface-mid bg-white px-5 py-2.5 font-label text-sm font-semibold text-on-surface hover:bg-surface-low">
+                  See replies in Chats
+                </a>
+                <button type="button" onClick={() => setActiveTab("history")} className="inline-flex items-center rounded-xl bg-primary px-5 py-2.5 font-label text-sm font-semibold text-white hover:bg-primary-dark">
+                  See results
+                </button>
+              </div>
               {activeBroadcastId && (
                 <button
                   onClick={handleAbortSend}
@@ -2422,12 +2777,12 @@ export default function OutboundLeadsPage() {
               )}
             </div>
           )}
-          {currentStep === 5 && (parsedData || isGroup) && !(sendLoading && scheduleType === "now") && (
+          {currentStep === 5 && (hasList || hasGroup) && !(sendLoading && scheduleType === "now") && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start flex-1">
               {/* Left Column: Confirm details (7 cols) */}
               <div className="lg:col-span-7 space-y-6">
                 <div>
-                  <h2 className="font-display text-2xl font-bold text-on-surface mb-1">Confirm & Send</h2>
+                  <h2 className="font-display text-lg md:text-2xl font-bold text-on-surface mb-1">Confirm & Send</h2>
                   <p className="font-body text-sm text-on-surface-muted">Review campaign configurations before dispatches.</p>
                 </div>
 
@@ -2435,12 +2790,14 @@ export default function OutboundLeadsPage() {
                   {[
                     isGroup
                       ? { label: "Will Get It", value: reachLoading && !reachPreview ? "Checking…" : audienceTotal.toLocaleString() }
-                      : { label: "Leads Count", value: audienceTotal.toLocaleString() },
+                      : { label: "People", value: audienceTotal.toLocaleString() },
                     isGroup
                       ? { label: "Customers Group", value: selectedGroup?.name ?? "—" }
-                      : { label: "Consent Source", value: optInSource.replace(/_/g, " ") },
+                      : consentLists.length === 1 && !hasGroup
+                        ? { label: "Consent Source", value: consentLists[0].value.replace(/_/g, " ") }
+                        : { label: "Lists", value: sourceNames },
                     { label: "Active Template", value: templateName },
-                    { label: "Dispatch Plan", value: scheduleType === "now" ? "Send Immediately" : scheduleType === "scheduled" ? `At ${scheduleAt ? new Date(scheduleAt).toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true }) : "—"}` : `Drip over ${dripDays} days${dripSendTime ? ` · ${dripSendTime} IST daily` : ""}` },
+                    { label: "When to send", value: scheduleType === "now" ? "Send Immediately" : scheduleType === "scheduled" ? `At ${scheduleAt ? new Date(scheduleAt).toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true }) : "—"}` : `Spread over ${dripDays} days${dripSendTime ? ` · ${dripSendTime} IST daily` : ""}` },
                   ].map(({ label, value }) => (
                     <div key={label} className="p-4 bg-surface-low rounded-xl border border-surface-mid">
                       <p className="font-label text-[10px] text-on-surface-muted uppercase tracking-wider mb-1 font-bold">{label}</p>
@@ -2473,7 +2830,7 @@ export default function OutboundLeadsPage() {
                         {rest > cap
                           ? "go out over the next days as Meta's 24-hour limit frees up, between 10:00 AM and 9:00 PM (India time)."
                           : "go out automatically once Meta's 24-hour limit frees up, between 10:00 AM and 9:00 PM (India time)."}
-                        {" "}They&apos;ll show under Broadcast History → Upcoming.
+                        {" "}They&apos;ll show under Scheduled templates.
                       </span>
                     </div>
                   );
@@ -2494,27 +2851,39 @@ export default function OutboundLeadsPage() {
                 )}
                 {reachPreview && (() => {
                   const r = reachPreview;
-                  const parts: string[] = [`${r.in_audience.toLocaleString()} in ${r.audience === "group" ? "group" : "list"}`];
+                  const parts: string[] = [`${r.in_audience.toLocaleString()} in ${r.audience === "group" ? "group" : r.audience === "group+list" ? "group and lists" : "list"}`];
                   if (r.said_stop > 0) parts.push(`${r.said_stop.toLocaleString()} said stop`);
                   if (r.no_opt_in > 0) parts.push(`${r.no_opt_in.toLocaleString()} never agreed to messages`);
                   if (r.no_number > 0) parts.push(`${r.no_number.toLocaleString()} with no usable number`);
                   if (r.blocked > 0) parts.push(`${r.blocked.toLocaleString()} blocked`);
                   if (r.negative_reply > 0) parts.push(`${r.negative_reply.toLocaleString()} said no to an earlier offer`);
-                  if (r.over_cap > 0) parts.push(`${r.over_cap.toLocaleString()} already got ${r.monthly_limit} offers this month`);
-                  const cost = r.cost_inr;
+                  const picks = overLimitPicked.size;
+                  if (r.over_cap > 0) parts.push(`${r.over_cap.toLocaleString()} over this week's limit (${picks.toLocaleString()} picked)`);
+                  const total = r.will_get + picks;
+                  const cost = total * r.rate_inr;
                   return (
-                    <div className="rounded-xl border border-surface-mid bg-surface-low p-4 space-y-3">
-                      <p className="font-body text-sm text-on-surface">
-                        {parts.join(" · ")} · <strong>{r.will_get.toLocaleString()} will get it</strong>
-                      </p>
-                      <p className="font-body text-sm text-on-surface">
-                        Meta charges about <strong>₹{cost.toLocaleString("en-IN", { maximumFractionDigits: cost < 100 ? 2 : 0 })}</strong> for this
-                        {" "}({r.will_get.toLocaleString()} × ₹{r.rate_inr.toFixed(2)}, before GST).
-                      </p>
-                      <p className="font-body text-xs text-on-surface-muted">
-                        Each person gets at most {r.monthly_limit} offers a month. This is checked again when the message goes out, so anyone who reaches the limit by then is skipped.
-                      </p>
-                    </div>
+                    <>
+                      <div className="rounded-xl border border-surface-mid bg-surface-low p-4 space-y-3">
+                        <p className="font-body text-sm text-on-surface">
+                          {parts.join(" · ")} · <strong>{total.toLocaleString()} will get it</strong>
+                        </p>
+                        <p className="font-body text-sm text-on-surface">
+                          Meta charges about <strong>₹{cost.toLocaleString("en-IN", { maximumFractionDigits: cost < 100 ? 2 : 0 })}</strong> for this
+                          {" "}({total.toLocaleString()} × ₹{r.rate_inr.toFixed(2)}, before GST).
+                        </p>
+                        <p className="font-body text-xs text-on-surface-muted">
+                          Each person gets at most {r.weekly_limit} {r.weekly_limit === 1 ? "broadcast" : "broadcasts"} a week (Sunday to Saturday). You can change this in Settings › Limits &amp; Meta charges. It&apos;s checked again when the message goes out.
+                        </p>
+                      </div>
+                      <OverLimitPicker
+                        people={r.over_limit_people ?? []}
+                        limit={r.weekly_limit}
+                        weekStart={r.week_start}
+                        weekEnd={r.week_end}
+                        picked={overLimitPicked}
+                        onChange={setOverLimitPicked}
+                      />
+                    </>
                   );
                 })()}
 
@@ -2634,12 +3003,12 @@ export default function OutboundLeadsPage() {
                   </button>
                   <button
                     onClick={handleSend}
-                    disabled={sendLoading || !canManageOutbound || (isGroup && (reachLoading || !reachPreview || reachPreview.will_get === 0))}
+                    disabled={sendLoading || !canManageOutbound || ((hasGroup || hasNotebook) && (reachLoading || !reachPreview || (willGetWithPicks ?? 0) === 0))}
                     title={canManageOutbound ? "Dispatch campaign" : "Read-only role: dispatch is disabled"}
                     className="flex items-center gap-2 px-6 py-2.5 bg-primary text-white rounded-xl font-label text-sm font-semibold hover:bg-primary/90 disabled:opacity-50 disabled:blur-[0.5px] disabled:cursor-not-allowed transition-colors shadow-sm"
                   >
                     <Upload size={14} />
-                    {sendLoading ? "Sending…" : "Confirm & Dispatch"}
+                    {sendLoading ? "Sending…" : scheduleType === "scheduled" ? "Schedule" : "Send now"}
                   </button>
                 </div>
 
@@ -2820,31 +3189,34 @@ export default function OutboundLeadsPage() {
                 </div>
                 <div>
                   <h2 className="font-display text-xl font-bold text-green-950">Campaign sent successfully!</h2>
-                  <p className="font-body text-xs text-green-700 mt-0.5">Leads queued — replies will appear in Conversations.</p>
+                  <p className="font-body text-xs text-green-700 mt-0.5">Leads queued — replies will appear in Chats.</p>
                 </div>
               </div>
 
-              <div className="grid grid-cols-4 gap-3">
-                <div className="p-4 bg-green-50/50 border border-green-200/50 rounded-xl text-center">
-                  <p className="font-display text-3xl font-bold text-green-700">{sendResult.queued.toLocaleString()}</p>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="p-3 sm:p-4 bg-green-50/50 border border-green-200/50 rounded-xl text-center">
+                  <p className="font-display text-2xl sm:text-3xl font-bold text-green-700">{sendResult.queued.toLocaleString()}</p>
                   <p className="font-label text-[10px] text-green-600 mt-1 uppercase tracking-wide font-bold">Sent</p>
                 </div>
-                <div className="p-4 bg-surface-low border border-surface-mid rounded-xl text-center">
-                  <p className="font-display text-3xl font-bold text-on-surface-muted">{sendResult.failed.toLocaleString()}</p>
+                <div className="p-3 sm:p-4 bg-surface-low border border-surface-mid rounded-xl text-center">
+                  <p className="font-display text-2xl sm:text-3xl font-bold text-on-surface-muted">{sendResult.failed.toLocaleString()}</p>
                   <p className="font-label text-[10px] text-on-surface-muted mt-1 uppercase tracking-wide font-bold">Failed</p>
                 </div>
-                <div className="p-4 bg-gray-50 border border-gray-200 rounded-xl text-center">
-                  <p className="font-display text-3xl font-bold text-gray-600">{sendResult.opted_out_skipped.toLocaleString()}</p>
+                <div className="p-3 sm:p-4 bg-gray-50 border border-gray-200 rounded-xl text-center">
+                  <p className="font-display text-2xl sm:text-3xl font-bold text-gray-600">{sendResult.opted_out_skipped.toLocaleString()}</p>
                   <p className="font-label text-[10px] text-gray-500 mt-1 uppercase tracking-wide font-bold">Opted Out</p>
                 </div>
-                <div className="p-4 bg-primary/5 border border-primary/15 rounded-xl text-center">
+                <div className="p-3 sm:p-4 bg-primary/5 border border-primary/15 rounded-xl text-center">
                   <p className="font-display text-sm font-bold text-primary truncate leading-10">{sendResult.number_used}</p>
                   <p className="font-label text-[10px] text-on-surface-muted mt-1 uppercase tracking-wide font-bold">Sender Line</p>
                 </div>
               </div>
 
-              {((sendResult.skipped_monthly_limit ?? 0) > 0 || (sendResult.skipped_blocked ?? 0) > 0) && (
+              {((sendResult.skipped_weekly_limit ?? 0) > 0 || (sendResult.skipped_monthly_limit ?? 0) > 0 || (sendResult.skipped_blocked ?? 0) > 0) && (
                 <div className="rounded-xl border border-surface-mid bg-surface-low p-4 space-y-1 font-body text-sm text-on-surface">
+                  {(sendResult.skipped_weekly_limit ?? 0) > 0 && (
+                    <p><strong>{sendResult.skipped_weekly_limit!.toLocaleString()}</strong> skipped: weekly limit (they already had this week&apos;s broadcasts)</p>
+                  )}
                   {(sendResult.skipped_monthly_limit ?? 0) > 0 && (
                     <p><strong>{sendResult.skipped_monthly_limit!.toLocaleString()}</strong> skipped: monthly limit (they already got 2 offers this month)</p>
                   )}
@@ -2854,17 +3226,17 @@ export default function OutboundLeadsPage() {
                 </div>
               )}
 
-              <div className="flex items-center gap-3 pt-4 border-t border-surface-mid/30">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-4 border-t border-surface-mid/30">
                 <Link
                   href="/dashboard/conversations"
                   className="flex-1 flex items-center justify-center gap-2 px-5 py-3 bg-primary text-white rounded-xl font-label text-sm font-semibold hover:bg-primary/90 transition-colors shadow-sm"
                 >
                   <MessageSquare size={16} />
-                  View Conversations
+                  View Chats
                 </Link>
                 <button
                   onClick={resetAll}
-                  className="flex items-center gap-2 px-5 py-3 bg-surface-low text-on-surface rounded-xl font-label text-sm font-semibold hover:bg-surface-mid transition-colors border border-surface-mid/60"
+                  className="flex items-center justify-center gap-2 px-5 py-3 bg-surface-low text-on-surface rounded-xl font-label text-sm font-semibold hover:bg-surface-mid transition-colors border border-surface-mid/60"
                 >
                   <RotateCcw size={14} />
                   Upload Another
@@ -2889,7 +3261,6 @@ export default function OutboundLeadsPage() {
                 </div>
                 <div>
                   <div className="flex items-center gap-2.5">
-                    <h2 className="font-display text-xl font-bold text-gray-900">Broadcast Tags</h2>
                     {tagsList.length > 0 && (
                       <span className="rounded-full bg-primary-100/80 border border-primary-200/60 px-2.5 py-0.5 font-label text-[11px] font-bold text-[var(--primary-800)]">
                         {tagsList.length} {tagsList.length === 1 ? "tag" : "tags"}
@@ -2946,7 +3317,7 @@ export default function OutboundLeadsPage() {
                     "flex h-8 items-center gap-1.5 px-3 rounded-lg font-label text-xs font-bold transition-all",
                     showCreateTag
                       ? "bg-primary-100 border border-primary-200 text-[var(--primary-800)] hover:bg-primary-200/70"
-                      : "bg-gradient-to-r from-[#3b0f79] via-[var(--primary-800)] to-[var(--primary-600)] text-white shadow-[0_2px_8px_rgba(var(--primary-800-rgb),0.25)] hover:opacity-95"
+                      : "bg-primary hover:bg-primary-dark text-white shadow-[0_2px_8px_rgba(var(--primary-800-rgb),0.25)] hover:opacity-95"
                   )}
                 >
                   {showCreateTag ? (
@@ -2967,7 +3338,7 @@ export default function OutboundLeadsPage() {
             <div className="border-b border-primary-100/80 bg-gradient-to-br from-primary-50/50 via-white to-primary-50/30 p-4 md:px-8 animate-in fade-in slide-in-from-top-2 duration-200">
               <div className="max-w-3xl">
                 <div className="flex items-center gap-2 mb-2.5">
-                  <div className="w-1.5 h-3 rounded-full bg-gradient-to-b from-[#3b0f79] via-[var(--primary-800)] to-[var(--primary-600)]" />
+                  <div className="w-1.5 h-3 rounded-full bg-primary" />
                   <p className="font-label text-[11px] font-bold uppercase tracking-wider text-[var(--primary-800)]">Create New Tag</p>
                 </div>
                 <div className="flex flex-col sm:flex-row gap-2.5 items-end">
@@ -3038,7 +3409,7 @@ export default function OutboundLeadsPage() {
                       onClick={handleCreateTag}
                       disabled={creatingTag || !newTagName.trim() || !canManageOutbound}
                       title={canManageOutbound ? "Create tag" : "Read-only role: saving is disabled"}
-                      className="h-8 px-3 rounded-lg bg-gradient-to-r from-[#3b0f79] via-[var(--primary-800)] to-[var(--primary-600)] text-white font-label text-xs font-bold shadow-[0_2px_8px_rgba(var(--primary-800-rgb),0.25)] hover:opacity-95 disabled:opacity-40 flex items-center gap-1.5 transition-all shrink-0"
+                      className="h-8 px-3 rounded-lg bg-primary hover:bg-primary-dark text-white font-label text-xs font-bold shadow-[0_2px_8px_rgba(var(--primary-800-rgb),0.25)] hover:opacity-95 disabled:opacity-40 flex items-center gap-1.5 transition-all shrink-0"
                     >
                       {creatingTag && <div className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />}
                       <span>Create Tag</span>
@@ -3095,7 +3466,7 @@ export default function OutboundLeadsPage() {
                     <button
                       type="button"
                       onClick={() => setShowCreateTag(true)}
-                      className="flex h-8 items-center gap-1.5 px-3.5 rounded-lg bg-gradient-to-r from-[#3b0f79] via-[var(--primary-800)] to-[var(--primary-600)] text-white font-label text-xs font-bold shadow-[0_2px_8px_rgba(var(--primary-800-rgb),0.25)] hover:opacity-95 transition-all hover:scale-[1.02]"
+                      className="flex h-8 items-center gap-1.5 px-3.5 rounded-lg bg-primary hover:bg-primary-dark text-white font-label text-xs font-bold shadow-[0_2px_8px_rgba(var(--primary-800-rgb),0.25)] hover:opacity-95 transition-all hover:scale-[1.02]"
                     >
                       <Plus size={14} />
                       <span>Create Your First Tag</span>
@@ -3103,11 +3474,12 @@ export default function OutboundLeadsPage() {
                   </div>
 
                   {/* Quick Starter Suggestions */}
-                  <div className="mt-8 pt-6 border-t border-primary-50">
+                  <div className="mt-8 pt-6 border-t border-primary-50 sm:-mx-20">
                     <p className="font-label text-[11px] font-bold uppercase tracking-wider text-gray-400 mb-2.5">
                       Suggested starter tags
                     </p>
-                    <div className="flex flex-wrap items-center justify-center gap-2">
+                    {/* One row from tablet up (the card is wide enough); wraps on a phone. */}
+                    <div className="flex flex-wrap items-center justify-center gap-2 sm:flex-nowrap">
                       {[
                         { name: "VIP Customers", color: "var(--primary-500)" },
                         { name: "Product Launch", color: "#3B82F6" },
@@ -3123,7 +3495,7 @@ export default function OutboundLeadsPage() {
                             setCustomTagColor("");
                             setShowCreateTag(true);
                           }}
-                          className="group inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-primary-50/70 border border-primary-100 hover:border-primary-200 hover:bg-primary-100/60 transition-all font-label text-xs font-medium text-gray-700 shadow-2xs"
+                          className="group inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-1.5 rounded-full bg-primary-50/70 border border-primary-100 hover:border-primary-200 hover:bg-primary-100/60 transition-all font-label text-xs font-medium text-gray-700 shadow-2xs"
                         >
                           <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: item.color }} />
                           <span>{item.name}</span>
@@ -3139,7 +3511,7 @@ export default function OutboundLeadsPage() {
             <div>
               {/* Mobile View */}
               <div className="space-y-3 p-4 md:hidden">
-                {filteredTagsList.map((tag) => {
+                {tagPages.pageItems.map((tag) => {
                   const s = tagStats[tag.id];
                   const style = getTagStyle(tag.color);
                   return (
@@ -3195,7 +3567,7 @@ export default function OutboundLeadsPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-primary-100/40">
-                    {filteredTagsList.map((tag) => {
+                    {tagPages.pageItems.map((tag) => {
                       const s = tagStats[tag.id];
                       const style = getTagStyle(tag.color);
                       return (
@@ -3228,28 +3600,61 @@ export default function OutboundLeadsPage() {
               </div>
             </div>
           )}
+          <Pagination page={tagPages.page} total={tagPages.total} onPageChange={tagPages.setPage} noun="tags" />
         </div>
       )}
 
       {activeTab === "opted-out" && (
         <div className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-lg">
-          <div className="border-b border-orange-100 bg-gradient-to-r from-orange-50 to-white px-4 py-5 md:px-8">
-            <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-orange-100 shadow-sm">
-                <ShieldCheck size={20} className="text-orange-600" />
+          <div className="flex items-center gap-2 border-b border-orange-100 bg-gradient-to-r from-orange-50/80 to-white px-4 py-2.5 md:px-6">
+            <ShieldCheck size={14} className="shrink-0 text-orange-600" />
+            <p className="font-body text-xs text-gray-500">
+              People who said stop. Campaigns skip them: from all broadcasts, or from one tag only.
+            </p>
+            {optedOutLoaded && !optedOutError && optedOutList.length > 0 && (
+              <div className="ml-auto flex shrink-0 items-center gap-2">
+                {pickedOptedOut.length > 0 ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-primary-50 px-2 py-0.5 font-label text-[11px] font-semibold text-primary-700">
+                    {pickedOptedOut.length.toLocaleString()} selected
+                    <button onClick={() => setOptedOutPicked(new Set())} className="text-primary-700/70 underline-offset-2 hover:text-primary-800 hover:underline">
+                      Clear
+                    </button>
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-orange-100/70 px-2 py-0.5 font-label text-[11px] font-semibold text-orange-800">
+                    {optedOutList.length.toLocaleString()} {optedOutList.length === 1 ? "person" : "people"}
+                  </span>
+                )}
+                <button
+                  onClick={downloadOptedOutCsv}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 font-label text-[11px] font-semibold text-gray-700 transition-colors hover:border-primary-200 hover:bg-primary-50 hover:text-primary-700"
+                >
+                  <Download size={12} />
+                  {pickedOptedOut.length > 0 ? `Download ${pickedOptedOut.length.toLocaleString()}` : "Download all"}
+                </button>
               </div>
-              <div>
-                <h2 className="font-display text-xl font-bold text-gray-900">Opted-Out Leads</h2>
-                <p className="font-body text-sm text-gray-500 mt-0.5">
-                  Excluded from broadcasts by a STOP/unsubscribe reply — globally or for one tag.
-                </p>
-              </div>
-            </div>
+            )}
           </div>
 
           {optedOutLoading || !optedOutLoaded ? (
             <div className="py-12 flex items-center justify-center">
               <div className="w-6 h-6 border-2 border-orange-500 border-t-transparent rounded-full animate-spin" />
+            </div>
+          ) : optedOutError ? (
+            <div className="py-16 flex flex-col items-center justify-center gap-3">
+              <div className="w-14 h-14 rounded-2xl bg-red-50 flex items-center justify-center">
+                <AlertTriangle size={24} className="text-red-400" />
+              </div>
+              <div className="text-center">
+                <p className="font-display text-sm font-semibold text-gray-700">Couldn&apos;t load the opted-out list</p>
+                <p className="font-body text-xs text-gray-500 mt-1">Something went wrong on our side. Your opt-outs are safe.</p>
+              </div>
+              <button
+                onClick={loadOptedOut}
+                className="inline-flex h-8 items-center gap-1.5 px-3 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 font-label text-xs font-semibold text-gray-700 transition-colors"
+              >
+                <RotateCcw size={12} /> Try again
+              </button>
             </div>
           ) : optedOutList.length === 0 ? (
             <div className="py-16 flex flex-col items-center justify-center gap-3">
@@ -3262,59 +3667,154 @@ export default function OutboundLeadsPage() {
               </div>
             </div>
           ) : (
-            <div className="divide-y divide-gray-100">
-              {optedOutList.map((lead) => (
-                <div key={`${lead.lead_id}:${lead.tag_id ?? ""}`} className="flex flex-wrap items-center gap-3 p-4 md:px-8">
-                  <div className="min-w-[160px]">
-                    <p className="font-display text-sm font-semibold text-gray-900">{lead.name || "—"}</p>
-                    <p className="font-body text-xs text-gray-500">{lead.phone}</p>
-                  </div>
-                  <span className={cn(
-                    "px-2.5 py-1 rounded-full font-label text-[11px] font-semibold border",
-                    lead.scope === "global" ? "bg-red-50 text-red-700 border-red-100" : "bg-primary-50 text-primary-700 border-primary-100"
-                  )}>
-                    {lead.scope === "global" ? "All broadcasts" : lead.tag_name || "Tag"}
-                  </span>
-                  {lead.opted_out_at && (
-                    <span className="font-body text-xs text-gray-400">
-                      {new Date(lead.opted_out_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
-                    </span>
-                  )}
-                  {canManageOutbound && (
-                    <button
-                      onClick={() => reactivateOptedOut(lead)}
-                      disabled={reactivatingId === `${lead.lead_id}:${lead.tag_id ?? ""}`}
-                      className="ml-auto px-3 py-1.5 bg-white hover:bg-green-50 text-gray-700 hover:text-green-700 rounded-lg font-label text-xs font-semibold border border-gray-200 hover:border-green-200 transition-colors disabled:opacity-50"
-                    >
-                      {reactivatingId === `${lead.lead_id}:${lead.tag_id ?? ""}` ? "Reactivating…" : "Reactivate"}
-                    </button>
-                  )}
-                </div>
-              ))}
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[880px]">
+                <thead>
+                  <tr className="border-b border-[#f1f5f9]">
+                    <th className="w-10 px-4 py-3 text-left">
+                      <CheckTick
+                        checked={pageKeys.length > 0 && pagePickedCount === pageKeys.length}
+                        indeterminate={pagePickedCount > 0 && pagePickedCount < pageKeys.length}
+                        onChange={(next) =>
+                          setOptedOutPicked((prev) => {
+                            const n = new Set(prev);
+                            pageKeys.forEach((k) => (next ? n.add(k) : n.delete(k)));
+                            return n;
+                          })
+                        }
+                        aria-label="Select everyone on this page"
+                      />
+                    </th>
+                    <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-[#64748b] whitespace-nowrap">Name</th>
+                    <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-[#64748b] whitespace-nowrap">Stopped from</th>
+                    <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-[#64748b] whitespace-nowrap">How</th>
+                    <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-[#64748b] whitespace-nowrap">Last broadcast</th>
+                    <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-[#64748b] whitespace-nowrap">Said stop on</th>
+                    <th className="px-4 py-3 text-right text-[10px] font-bold uppercase tracking-wider text-[#64748b] whitespace-nowrap">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {optedOutPages.pageItems.map((lead) => {
+                    const key = `${lead.lead_id}:${lead.tag_id ?? ""}`;
+                    const who = lead.name || lead.phone || "Customer";
+                    const initials = (lead.name || "").trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("");
+                    const how = (lead.source && STOP_HOW[lead.source]) || "Said stop";
+                    return (
+                      <tr
+                        key={key}
+                        className={cn(
+                          "border-t border-[#f1f5f9] transition-colors hover:bg-[#f8fafc]",
+                          optedOutPicked.has(key) && "bg-primary-light/60"
+                        )}
+                      >
+                        <td className="px-4 py-3">
+                          <CheckTick
+                            checked={optedOutPicked.has(key)}
+                            onChange={(next) =>
+                              setOptedOutPicked((prev) => {
+                                const n = new Set(prev);
+                                if (next) n.add(key);
+                                else n.delete(key);
+                                return n;
+                              })
+                            }
+                            aria-label={`Select ${who}`}
+                          />
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-2.5">
+                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-orange-100 text-[11px] font-bold text-orange-700">
+                              {initials || <Users size={15} aria-hidden="true" />}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="whitespace-nowrap text-sm font-bold text-[#0A1528]">{who}</div>
+                              {lead.name && lead.phone && (
+                                <div className="whitespace-nowrap text-xs tabular-nums text-[#64748b]">{lead.phone}</div>
+                              )}
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <span
+                            title={lead.scope === "global" ? "No campaign is sent to them, whatever the tag." : "Only campaigns under this tag skip them."}
+                            className={cn(
+                              "inline-block max-w-[160px] truncate rounded-full border px-2 py-0.5 align-middle text-[11px] font-semibold whitespace-nowrap",
+                              lead.scope === "global" ? "border-red-100 bg-red-50 text-red-700" : "border-primary-100 bg-primary-50 text-primary-700"
+                            )}
+                          >
+                            {lead.scope === "global" ? "All broadcasts" : `Only ${lead.tag_name || "one tag"}`}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-sm text-[#334155]">{how}</td>
+                        <td className="max-w-[280px] px-4 py-3">
+                          {lead.last_campaign ? (
+                            <>
+                              <div className="flex min-w-0 items-center gap-1 text-sm text-[#334155]">
+                                <span className="truncate" title={lead.last_campaign}>{lead.last_campaign}</span>
+                                <CopyValue value={lead.last_campaign} label="Broadcast name" />
+                              </div>
+                              {(lead.last_campaign_at || lead.last_campaign_id) && (
+                                <div className="flex items-center gap-1 whitespace-nowrap text-xs text-[#64748b]">
+                                  {lead.last_campaign_at && <span>Sent {istDate(lead.last_campaign_at)}</span>}
+                                  {lead.last_campaign_at && lead.last_campaign_id && <span className="text-[#cbd5e1]">·</span>}
+                                  {lead.last_campaign_id && (
+                                    <>
+                                      <span className="font-mono text-[11px]" title={`Broadcast ID: ${lead.last_campaign_id}`}>ID {lead.last_campaign_id.slice(0, 8)}</span>
+                                      <CopyValue value={lead.last_campaign_id} label="Broadcast ID" />
+                                    </>
+                                  )}
+                                </div>
+                              )}
+                            </>
+                          ) : (
+                            <span className="text-sm text-[#94a3b8]">—</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-xs tabular-nums text-[#64748b]">
+                          {lead.opted_out_at ? istDateTime(lead.opted_out_at) : "—"}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <Link
+                              href={`/dashboard/conversations?lead=${encodeURIComponent(lead.lead_id)}`}
+                              className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-gray-200 bg-white px-3 text-[11px] font-semibold text-gray-700 transition-colors hover:border-primary-200 hover:bg-primary-50 hover:text-primary-700"
+                            >
+                              <MessageSquare size={12} /> Open chat
+                            </Link>
+                            {canManageOutbound && (
+                              <button
+                                onClick={() => reactivateOptedOut(lead)}
+                                disabled={reactivatingId === key}
+                                className="inline-flex h-8 items-center whitespace-nowrap rounded-lg border border-gray-200 bg-white px-3 text-[11px] font-semibold text-gray-700 transition-colors hover:border-green-200 hover:bg-green-50 hover:text-green-700 disabled:opacity-50"
+                              >
+                                {reactivatingId === key ? "Reactivating…" : "Reactivate"}
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           )}
+          <Pagination page={optedOutPages.page} total={optedOutPages.total} onPageChange={optedOutPages.setPage} noun="people" />
         </div>
       )}
 
       {activeTab === "history" && (
       <div className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-lg">
-        <div className="border-b border-primary-100/70 bg-gradient-to-r from-primary-50/80 via-primary-50/30 to-white px-4 py-5 md:px-8">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex items-center gap-3 md:gap-4">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-primary-100 to-primary-100 border border-primary-200/60 shadow-xs md:h-12 md:w-12">
-                <Clock size={22} className="text-[var(--primary-800)]" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="font-display text-xl font-bold text-gray-900">Broadcast History</h2>
-                  {historyRefreshing && (
-                    <span className="inline-flex items-center gap-1 font-label text-[11px] font-semibold text-[var(--primary-800)]">
-                      <RefreshCw size={11} className="animate-spin" /> Updating…
-                    </span>
-                  )}
-                </div>
-                <p className="font-body text-sm text-gray-500 mt-0.5">Last 50 campaign dispatches for your account · live counts</p>
-              </div>
+        <div className="border-b border-primary-100/70 bg-gradient-to-r from-primary-50/80 via-primary-50/30 to-white px-4 py-2.5 md:px-6">
+          <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex items-center gap-2">
+              <Clock size={14} className="shrink-0 text-[var(--primary-800)]" />
+              <p className="font-body text-xs text-gray-500">Last 50 campaign dispatches for your account · live counts</p>
+              {historyRefreshing && (
+                <span className="inline-flex items-center gap-1 font-label text-[11px] font-semibold text-[var(--primary-800)]">
+                  <RefreshCw size={11} className="animate-spin" /> Updating…
+                </span>
+              )}
             </div>
             {!historyLoading && broadcastHistory.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5">
@@ -3330,10 +3830,10 @@ export default function OutboundLeadsPage() {
                 </div>
                 <button
                   onClick={downloadHistoryCsv}
-                  className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-[#3b0f79] via-[var(--primary-800)] to-[var(--primary-600)] text-white rounded-lg font-label text-xs font-semibold hover:opacity-95 transition-all shadow-[0_2px_8px_rgba(var(--primary-800-rgb),0.25)]"
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-primary hover:bg-primary-dark text-white rounded-lg font-label text-xs font-semibold hover:opacity-95 transition-all shadow-[0_2px_8px_rgba(var(--primary-800-rgb),0.25)]"
                 >
                   <Download size={12} />
-                  Broadcast History
+                  Download list
                 </button>
                 <div className="flex bg-white border border-gray-200 rounded-lg overflow-hidden">
                   {(["all", "failures", "clean"] as const).map((f) => (
@@ -3343,7 +3843,7 @@ export default function OutboundLeadsPage() {
                       className={cn(
                         "px-2.5 py-1.5 font-label text-xs font-semibold transition-all",
                         historyStatusFilter === f
-                          ? "bg-gradient-to-r from-[#3b0f79] via-[var(--primary-800)] to-[var(--primary-600)] text-white font-bold shadow-xs"
+                          ? "bg-primary hover:bg-primary-dark text-white font-bold shadow-xs"
                           : "text-gray-500 hover:text-gray-700 hover:bg-gray-50"
                       )}
                     >
@@ -3389,42 +3889,46 @@ export default function OutboundLeadsPage() {
           </div>
         ) : (
           <div className="divide-y divide-gray-100">
-            {filteredHistory.map((item, i) => (
+            {historyPages.pageItems.map((item, i) => (
               <div key={i} className="p-4 first:pt-4 last:pb-4 md:p-6">
                 {/* Campaign Info Bar */}
-                <div className="flex items-center gap-3 mb-5 pb-4 border-b border-gray-100 flex-wrap xl:flex-nowrap">
+                {/* One line on a laptop (xl+, sidebar open or not): long names shrink with "…" so the buttons always fit. Narrower screens wrap. */}
+                <div className="flex min-w-0 flex-wrap items-center gap-2 mb-3 pb-3 border-b border-gray-100 xl:flex-nowrap xl:gap-1.5">
                   {/* Date */}
-                  <div className="flex min-w-0 items-center gap-1.5 sm:min-w-[140px] sm:shrink-0">
+                  <div className="flex min-w-0 items-center gap-1.5 sm:shrink-0">
                     <Calendar size={14} className="text-gray-400 shrink-0" />
-                    <span className="font-display text-xs font-semibold text-gray-800">
-                      {new Date(item.timestamp).toLocaleString("en-IN", { 
-                        day: "numeric", 
-                        month: "short", 
-                        year: "numeric",
-                        hour: "2-digit", 
+                    <span className="whitespace-nowrap font-display text-xs font-semibold text-gray-800">
+                      {new Date(item.timestamp).toLocaleString("en-IN", {
+                        day: "numeric",
+                        month: "short",
+                        // The year only when it isn't this year: keeps the row on one line.
+                        ...(new Date(item.timestamp).getFullYear() !== new Date().getFullYear() ? { year: "numeric" as const } : {}),
+                        hour: "2-digit",
                         minute: "2-digit",
-                        hour12: false 
+                        hour12: false,
                       })}
                     </span>
                   </div>
                   
                   {/* Template Badge */}
-                  <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 font-label text-[11px] font-semibold border border-emerald-100 shrink-0 whitespace-nowrap">
-                    {item.template_name}
+                  <span title={item.template_name} className="inline-flex min-w-[6.5rem] max-w-[18rem] items-center gap-1 pl-2.5 pr-1 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-label text-[11px] font-semibold border border-emerald-100 whitespace-nowrap">
+                    <span className="min-w-0 truncate">{item.template_name}</span>
+                    <CopyValue value={item.template_name} label="Broadcast name" />
                   </span>
                   {item.tag_name && (
-                    <span className="px-2.5 py-1 rounded-full bg-primary-50 text-primary-700 font-label text-[11px] font-semibold border border-primary-100 shrink-0 whitespace-nowrap">
+                    <span title={item.tag_name} className="min-w-0 max-w-[10rem] shrink-[3] truncate px-2.5 py-1 rounded-full bg-primary-50 text-primary-700 font-label text-[11px] font-semibold border border-primary-100 whitespace-nowrap">
                       {item.tag_name}
                     </span>
                   )}
                   {item.broadcast_id && (
-                    <span className="px-2.5 py-1 rounded-full bg-gray-50 text-gray-600 font-label text-[10px] font-mono border border-gray-200 shrink-0 whitespace-nowrap" title={`Broadcast ID: ${item.broadcast_id}`}>
+                    <span className="max-md:hidden inline-flex items-center gap-1 pl-2.5 pr-1 py-0.5 rounded-full bg-gray-50 text-gray-600 font-label text-[10px] font-mono border border-gray-200 shrink-0 whitespace-nowrap" title={`Broadcast ID: ${item.broadcast_id}`}>
                       ID: {item.broadcast_id.slice(0, 8)}
+                      <CopyValue value={item.broadcast_id} label="Broadcast ID" />
                     </span>
                   )}
                   
                   {/* Spacer */}
-                  <div className="hidden min-w-[20px] flex-1 sm:block" />
+                  <div className="hidden min-w-0 flex-1 sm:block" />
                   
                   {/* Phone Number */}
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -3434,9 +3938,9 @@ export default function OutboundLeadsPage() {
                   
                   {/* Customers group this went to */}
                   {item.audience_type === "group" && (
-                    <span className="inline-flex items-center gap-1 px-2 py-1 bg-gray-50 text-gray-700 rounded-md font-label text-xs font-semibold border border-gray-200 shrink-0 whitespace-nowrap" title={item.group_name ? `Group: ${item.group_name}` : "Customers group"}>
-                      <Users size={12} />
-                      {item.group_name ? (item.group_name.length > 24 ? item.group_name.slice(0, 23) + "…" : item.group_name) : "Customers group"}
+                    <span className="inline-flex min-w-0 max-w-[12rem] shrink-[3] items-center gap-1 px-2 py-1 bg-gray-50 text-gray-700 rounded-md font-label text-xs font-semibold border border-gray-200 whitespace-nowrap" title={item.group_name ? `Group: ${item.group_name}` : "Customers group"}>
+                      <Users size={12} className="shrink-0" />
+                      <span className="min-w-0 truncate">{item.group_name || "Customers group"}</span>
                     </span>
                   )}
 
@@ -3444,30 +3948,30 @@ export default function OutboundLeadsPage() {
                   {(item.csv_file_path || item.csv_file_url) && (
                     <button
                       onClick={() => openBroadcastCsv(item)}
-                      className="inline-flex items-center gap-1 px-2 py-1 bg-gray-50 hover:bg-gray-100 text-gray-700 rounded-md font-label text-[10px] font-semibold transition-colors border border-gray-200 shrink-0 whitespace-nowrap"
+                      title={item.csv_file_name || "CSV"}
+                      className="inline-flex h-8 items-center gap-1.5 px-3 rounded-lg border font-label text-[11px] font-semibold transition-colors shrink-0 whitespace-nowrap bg-white hover:bg-gray-50 text-gray-700 border-gray-200"
                     >
-                      <Download size={10} />
-                      {item.csv_file_name && item.csv_file_name.length > 15
-                        ? item.csv_file_name.slice(0, 8) + "..." + item.csv_file_name.slice(-4)
-                        : item.csv_file_name || "CSV"}
+                      <Download size={12} />
+                      {/* The file's name only on very wide screens; "CSV" keeps the row on one line elsewhere. */}
+                      <span className="2xl:hidden">CSV</span>
+                      <span className="hidden 2xl:inline">
+                        {item.csv_file_name && item.csv_file_name.length > 15
+                          ? item.csv_file_name.slice(0, 8) + "..." + item.csv_file_name.slice(-4)
+                          : item.csv_file_name || "CSV"}
+                      </span>
                     </button>
                   )}
                   
-                  {/* Failed CSV Download */}
-                  {item.failed > 0 && item.broadcast_id ? (
-                    <button
-                      onClick={() => downloadFailedCsv(item.broadcast_id!)}
-                      className="inline-flex items-center gap-1 px-2 py-1 bg-red-50 hover:bg-red-100 text-red-700 rounded-md font-label text-[10px] font-semibold transition-colors border border-red-200 shrink-0 whitespace-nowrap"
-                    >
-                      <Download size={10} />
-                      Failed Leads
-                    </button>
-                  ) : item.failed === 0 ? (
-                    <span className="inline-flex items-center gap-1 px-2 py-1 bg-green-50 text-green-700 rounded-md font-label text-[10px] font-medium border border-green-100 shrink-0 whitespace-nowrap">
-                      <CheckCircle2 size={10} />
-                      No failures
-                    </span>
-                  ) : null}
+                  {/* Delivered / Opened / Failed leads CSV */}
+                  {item.broadcast_id && (
+                    <div className="shrink-0">
+                      <BroadcastLeadsDropdown
+                        broadcastId={item.broadcast_id}
+                        counts={{ delivered: item.delivered, opened: item.opened, failed: item.failed }}
+                        onDownload={downloadLeadsCsv}
+                      />
+                    </div>
+                  )}
 
                   {/* Interest CSV Download */}
                   {item.broadcast_id && (
@@ -3486,72 +3990,72 @@ export default function OutboundLeadsPage() {
                       onClick={() => handleDeleteHistoryEntry(item.broadcast_id!)}
                       disabled={deletingHistoryId === item.broadcast_id}
                       title="Remove from history"
-                      className="inline-flex items-center gap-1 px-2 py-1 bg-white hover:bg-red-50 text-gray-400 hover:text-red-600 rounded-md transition-colors border border-gray-200 hover:border-red-200 shrink-0 disabled:opacity-50"
+                      className="inline-flex h-8 w-8 items-center justify-center max-md:ml-3 bg-white hover:bg-red-50 text-gray-400 hover:text-red-600 rounded-lg transition-colors border border-gray-200 hover:border-red-200 shrink-0 disabled:opacity-50"
                     >
                       <Trash2 size={12} />
                     </button>
                   )}
                 </div>
                 
-                {/* People left out when it went out, and what the campaign earned */}
-                {((item.skipped_monthly_limit ?? 0) > 0 || (item.skipped_blocked ?? 0) > 0 || (item.paid_count !== undefined && item.paid_count !== null)) && (
-                  <div className="flex flex-wrap gap-2 mb-4">
-                    {item.paid_count !== undefined && item.paid_count !== null && (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-green-50 border border-green-200 rounded-full font-label text-xs font-semibold text-green-800" title="People who bought within 7 days of getting this message. Each person counts once, for their first order.">
-                        Paid within 7 days: {item.paid_count.toLocaleString()}
-                        {item.paid_amount_inr !== undefined && item.paid_amount_inr !== null && ` · ₹${item.paid_amount_inr.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`}
-                        {item.paid_window_open && <span className="font-normal text-green-700">(still counting)</span>}
-                      </span>
-                    )}
-                    {(item.skipped_monthly_limit ?? 0) > 0 && (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-gray-50 border border-gray-200 rounded-full font-label text-xs font-semibold text-gray-700">
-                        {item.skipped_monthly_limit!.toLocaleString()} skipped: monthly limit
-                      </span>
-                    )}
-                    {(item.skipped_blocked ?? 0) > 0 && (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-gray-50 border border-gray-200 rounded-full font-label text-xs font-semibold text-gray-700">
-                        {item.skipped_blocked!.toLocaleString()} skipped: blocked
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                {/* Reply Sentiment + Interest row */}
-                {((item.replied_positive ?? 0) + (item.replied_negative ?? 0) + (item.replied_neutral ?? 0) > 0 || (item.hot ?? 0) + (item.warm ?? 0) > 0) && (
-                  <div className="flex flex-wrap gap-2 mb-4">
-                    {(item.replied_positive ?? 0) > 0 && (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-green-50 border border-green-200 rounded-full font-label text-xs font-semibold text-green-700">
-                        <span className="w-1.5 h-1.5 rounded-full bg-green-500" />{item.replied_positive} positive repl{item.replied_positive === 1 ? "y" : "ies"}
-                      </span>
-                    )}
-                    {(item.replied_negative ?? 0) > 0 && (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-red-50 border border-red-200 rounded-full font-label text-xs font-semibold text-red-700">
-                        <span className="w-1.5 h-1.5 rounded-full bg-red-500" />{item.replied_negative} said no
-                      </span>
-                    )}
-                    {(item.replied_neutral ?? 0) > 0 && (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-gray-50 border border-gray-200 rounded-full font-label text-xs font-semibold text-gray-600">
-                        <span className="w-1.5 h-1.5 rounded-full bg-gray-400" />{item.replied_neutral} neutral
-                      </span>
-                    )}
-                    {(item.hot ?? 0) > 0 && (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-orange-50 border border-orange-200 rounded-full font-label text-xs font-semibold text-orange-700">
-                        🔥 {item.hot} hot
-                      </span>
-                    )}
-                    {(item.warm ?? 0) > 0 && (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-50 border border-amber-200 rounded-full font-label text-xs font-semibold text-amber-700">
-                        ✦ {item.warm} warm
-                      </span>
-                    )}
-                  </div>
-                )}
+                {/* One line: what it earned, who said stop / was left out, how people replied and how warm they are */}
+                {(() => {
+                  const chip = "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-label text-xs font-semibold";
+                  const chips: ReactNode[] = [];
+                  if (item.paid_count !== undefined && item.paid_count !== null) chips.push(
+                    <span key="paid" className={cn(chip, "bg-green-50 border-green-200 text-green-800")} title="People who bought within 7 days of getting this message. Each person counts once, for their first order.">
+                      Paid within 7 days: {item.paid_count.toLocaleString()}
+                      {item.paid_amount_inr !== undefined && item.paid_amount_inr !== null && ` · ₹${item.paid_amount_inr.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`}
+                      {item.paid_window_open && <span className="font-normal text-green-700">(still counting)</span>}
+                    </span>);
+                  if (item.back_per_rupee !== undefined && item.back_per_rupee !== null) chips.push(
+                    <span key="roi" className={cn(chip, "bg-green-50 border-green-200 text-green-800")} title="Rupees paid by these people, divided by the cost of the messages sent (an estimate at the standard rate).">
+                      ₹{item.back_per_rupee.toLocaleString("en-IN", { maximumFractionDigits: 2 })} back per ₹1 (estimated)
+                    </span>);
+                  if ((item.said_stop ?? 0) > 0) chips.push(
+                    <span key="stop" className={cn(chip, "bg-gray-50 border-gray-200 text-gray-700")}>{item.said_stop!.toLocaleString()} said stop</span>);
+                  if ((item.skipped_weekly_limit ?? 0) > 0) chips.push(
+                    <span key="weekly" className={cn(chip, "bg-gray-50 border-gray-200 text-gray-700")}>{item.skipped_weekly_limit!.toLocaleString()} skipped: weekly limit</span>);
+                  if ((item.skipped_monthly_limit ?? 0) > 0) chips.push(
+                    <span key="monthly" className={cn(chip, "bg-gray-50 border-gray-200 text-gray-700")}>{item.skipped_monthly_limit!.toLocaleString()} skipped: monthly limit</span>);
+                  if ((item.skipped_blocked ?? 0) > 0) chips.push(
+                    <span key="blocked" className={cn(chip, "bg-gray-50 border-gray-200 text-gray-700")}>{item.skipped_blocked!.toLocaleString()} skipped: blocked</span>);
+                  if ((item.replied_positive ?? 0) > 0) chips.push(
+                    <span key="pos" className={cn(chip, "bg-green-50 border-green-200 text-green-700")}>
+                      <span className="w-1.5 h-1.5 rounded-full bg-green-500" />{item.replied_positive} positive repl{item.replied_positive === 1 ? "y" : "ies"}
+                    </span>);
+                  if ((item.replied_negative ?? 0) > 0) chips.push(
+                    <span key="neg" className={cn(chip, "bg-red-50 border-red-200 text-red-700")}>
+                      <span className="w-1.5 h-1.5 rounded-full bg-red-500" />{item.replied_negative} said no
+                    </span>);
+                  if ((item.replied_neutral ?? 0) > 0) chips.push(
+                    <span key="neu" className={cn(chip, "bg-gray-50 border-gray-200 text-gray-600")}>
+                      <span className="w-1.5 h-1.5 rounded-full bg-gray-400" />{item.replied_neutral} neutral
+                    </span>);
+                  if ((item.hot ?? 0) > 0) chips.push(
+                    <span key="hot" className={cn(chip, "bg-orange-50 border-orange-200 text-orange-700")}>🔥 {item.hot} hot</span>);
+                  if ((item.warm ?? 0) > 0) chips.push(
+                    <span key="warm" className={cn(chip, "bg-amber-50 border-amber-200 text-amber-700")}>✦ {item.warm} warm</span>);
+                  if ((item.cold ?? 0) > 0) chips.push(
+                    <span key="cold" className={cn(chip, "bg-sky-50 border-sky-200 text-sky-700")}>❄ {item.cold} cold</span>);
+                  // One campaign's results (paid, said stop, who paid), at the end of this line so the top row stays on one line.
+                  if (item.broadcast_id && item.sent > 0) chips.push(
+                    <button
+                      key="results"
+                      type="button"
+                      onClick={() => setResultsFor({ id: item.broadcast_id!, title: item.template_name })}
+                      className="inline-flex h-7 items-center gap-1.5 px-3 rounded-lg border font-label text-[11px] font-semibold transition-colors shrink-0 whitespace-nowrap bg-white hover:bg-gray-50 text-gray-700 border-gray-200"
+                    >
+                      <BarChart3 size={12} />
+                      Results
+                    </button>);
+                  return chips.length > 0 ? <div className="flex flex-wrap items-center gap-2 mb-3">{chips}</div> : null;
+                })()}
 
                 {/* Metrics Grid - 4 Equal Columns */}
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                <div className="grid grid-cols-2 gap-2 md:gap-3 xl:grid-cols-4">
                   {/* Sent */}
-                  <div className="bg-blue-50/50 rounded-xl p-3 border border-blue-100/50">
-                    <div className="flex items-center gap-2 mb-2">
+                  <div className="bg-blue-50/50 rounded-xl p-2 md:p-3 border border-blue-100/50">
+                    <div className="flex items-center gap-2 mb-1.5 md:mb-2">
                       <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center shrink-0">
                         <Send size={16} className="text-blue-600" />
                       </div>
@@ -3559,7 +4063,7 @@ export default function OutboundLeadsPage() {
                         <p className="font-display text-sm font-bold text-gray-900">
                           Sent <span className="text-blue-600 font-semibold">({Math.round((item.sent / item.total_leads) * 100)}%)</span>
                         </p>
-                        <p className="font-body text-[11px] text-gray-500 mt-0.5">{item.sent} of {item.total_leads} leads</p>
+                        <p className="font-body text-[11px] text-gray-500 mt-0.5 max-md:hidden">{item.sent} of {item.total_leads} leads</p>
                       </div>
                     </div>
                     <div className="w-full h-2 bg-blue-100 rounded-full overflow-hidden">
@@ -3571,8 +4075,8 @@ export default function OutboundLeadsPage() {
                   </div>
                   
                   {/* Delivered */}
-                  <div className="bg-emerald-50/50 rounded-xl p-3 border border-emerald-100/50">
-                    <div className="flex items-center gap-2 mb-2">
+                  <div className="bg-emerald-50/50 rounded-xl p-2 md:p-3 border border-emerald-100/50">
+                    <div className="flex items-center gap-2 mb-1.5 md:mb-2">
                       <div className="w-8 h-8 rounded-full bg-emerald-100 flex items-center justify-center shrink-0">
                         <CheckCircle2 size={16} className="text-emerald-600" />
                       </div>
@@ -3580,7 +4084,7 @@ export default function OutboundLeadsPage() {
                         <p className="font-display text-sm font-bold text-gray-900">
                           Delivered <span className="text-emerald-600 font-semibold">({Math.round(((item.delivered || 0) / item.total_leads) * 100)}%)</span>
                         </p>
-                        <p className="font-body text-[11px] text-gray-500 mt-0.5">{item.delivered || 0} of {item.total_leads} leads</p>
+                        <p className="font-body text-[11px] text-gray-500 mt-0.5 max-md:hidden">{item.delivered || 0} of {item.total_leads} leads</p>
                       </div>
                     </div>
                     <div className="w-full h-2 bg-emerald-100 rounded-full overflow-hidden">
@@ -3592,8 +4096,8 @@ export default function OutboundLeadsPage() {
                   </div>
                   
                   {/* Opened */}
-                  <div className="bg-amber-50/50 rounded-xl p-3 border border-amber-100/50">
-                    <div className="flex items-center gap-2 mb-2">
+                  <div className="bg-amber-50/50 rounded-xl p-2 md:p-3 border border-amber-100/50">
+                    <div className="flex items-center gap-2 mb-1.5 md:mb-2">
                       <div className="w-8 h-8 rounded-full bg-amber-100 flex items-center justify-center shrink-0">
                         <Eye size={16} className="text-amber-600" />
                       </div>
@@ -3601,7 +4105,7 @@ export default function OutboundLeadsPage() {
                         <p className="font-display text-sm font-bold text-gray-900">
                           Opened <span className="text-amber-600 font-semibold">({Math.round(((item.opened || 0) / item.total_leads) * 100)}%)</span>
                         </p>
-                        <p className="font-body text-[11px] text-gray-500 mt-0.5">{item.opened || 0} of {item.total_leads} leads</p>
+                        <p className="font-body text-[11px] text-gray-500 mt-0.5 max-md:hidden">{item.opened || 0} of {item.total_leads} leads</p>
                       </div>
                     </div>
                     <div className="w-full h-2 bg-amber-100 rounded-full overflow-hidden">
@@ -3613,8 +4117,8 @@ export default function OutboundLeadsPage() {
                   </div>
                   
                   {/* Failed */}
-                  <div className="bg-red-50/50 rounded-xl p-3 border border-red-100/50">
-                    <div className="flex items-center gap-2 mb-2">
+                  <div className="bg-red-50/50 rounded-xl p-2 md:p-3 border border-red-100/50">
+                    <div className="flex items-center gap-2 mb-1.5 md:mb-2">
                       <div className="w-8 h-8 rounded-full bg-red-100 flex items-center justify-center shrink-0">
                         <XCircle size={16} className="text-red-600" />
                       </div>
@@ -3622,7 +4126,7 @@ export default function OutboundLeadsPage() {
                         <p className="font-display text-sm font-bold text-gray-900">
                           Failed <span className="text-red-600 font-semibold">({Math.round(((item.failed || 0) / item.total_leads) * 100)}%)</span>
                         </p>
-                        <p className="font-body text-[11px] text-gray-500 mt-0.5">{item.failed || 0} of {item.total_leads} leads</p>
+                        <p className="font-body text-[11px] text-gray-500 mt-0.5 max-md:hidden">{item.failed || 0} of {item.total_leads} leads</p>
                       </div>
                     </div>
                     <div className="w-full h-2 bg-red-100 rounded-full overflow-hidden">
@@ -3634,7 +4138,7 @@ export default function OutboundLeadsPage() {
                   </div>
                 </div>
 
-                <p className="mt-2.5 flex items-start gap-1.5 font-body text-[11px] text-gray-400">
+                <p className="max-md:hidden mt-2.5 flex items-start gap-1.5 font-body text-[11px] text-gray-400">
                   <Info size={12} className="mt-0.5 shrink-0" />
                   <span>
                     Delivered and Opened are counted <em>within</em> Sent, not extra leads — every Sent lead is either Delivered, Opened, or still waiting on a receipt from WhatsApp (can take a few minutes). Only Failed leads never got the message.
@@ -3645,8 +4149,87 @@ export default function OutboundLeadsPage() {
             ))}
           </div>
         )}
+        <Pagination page={historyPages.page} total={historyPages.total} onPageChange={historyPages.setPage} noun="broadcasts" />
       </div>
       )}
+      {resultsFor && <CampaignResultsDrawer broadcastId={resultsFor.id} title={resultsFor.title} onClose={() => setResultsFor(null)} />}
     </div>
+  );
+}
+
+/** v9.2 #116: check what we read off a notebook photo — type names we couldn't read, fix or remove wrong numbers. */
+function ScanReview({ rows, onChange, onUse, onCancel, busy }: {
+  rows: ScanRow[]; onChange: (rows: ScanRow[]) => void; onUse?: () => void; onCancel?: () => void; busy: boolean;
+}) {
+  const checks = rows.map(checkRow);
+  const wrong = checks.filter((c) => c.phoneWrong).length;
+  const noName = checks.filter((c) => c.nameMissing).length;
+  const set = (i: number, patch: Partial<ScanRow>) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  return (
+    <section aria-label="Check what we read" className="rounded-xl border border-primary/20 bg-white p-4 space-y-3">
+      <div>
+        <p className="font-display text-sm font-bold text-on-surface">Check what we read from the photo</p>
+        <p className="font-body text-xs text-on-surface-muted mt-0.5" aria-live="polite">
+          {rows.length} {rows.length === 1 ? "person" : "people"} found.
+          {noName > 0 && (noName === 1 ? " 1 name we couldn't read — type it in or leave it blank." : ` ${noName} names we couldn't read — type them in or leave them blank.`)}
+          {wrong > 0 && (wrong === 1 ? " 1 number looks wrong — fix or remove it." : ` ${wrong} numbers look wrong — fix or remove them.`)}
+          {noName === 0 && wrong === 0 && " Everything looks readable."}
+        </p>
+      </div>
+      <div className="max-h-80 overflow-y-auto rounded-lg border border-surface-mid divide-y divide-surface-mid">
+        {rows.map((r, i) => (
+          <div key={i} className={cn("flex items-center gap-2 px-3 py-2", checks[i].phoneWrong && "bg-red-50/60")}>
+            <span className="w-6 shrink-0 text-right font-label text-[11px] text-on-surface-muted">{i + 1}</span>
+            <input
+              aria-label={`Name on line ${i + 1}`}
+              value={checks[i].nameMissing && /\?|unclear|illegible|unreadable/i.test(r.name) ? "" : r.name}
+              placeholder={checks[i].nameMissing ? "Couldn't read — type the name" : "Name"}
+              onChange={(e) => set(i, { name: e.target.value })}
+              className={cn("min-w-0 flex-1 rounded-md border px-2 py-1 font-body text-sm",
+                checks[i].nameMissing ? "border-amber-300 bg-amber-50 placeholder:text-amber-700" : "border-surface-mid bg-white")}
+            />
+            <input
+              aria-label={`Phone on line ${i + 1}`}
+              aria-invalid={checks[i].phoneWrong}
+              aria-describedby={checks[i].phoneWrong ? `scan-phone-wrong-${i}` : undefined}
+              value={r.phone}
+              inputMode="tel"
+              onChange={(e) => set(i, { phone: e.target.value })}
+              className={cn("w-36 shrink-0 rounded-md border px-2 py-1 font-body text-sm tabular-nums",
+                checks[i].phoneWrong ? "border-red-300 bg-red-50 text-red-800" : "border-surface-mid bg-white")}
+            />
+            {checks[i].phoneWrong && (
+              <span id={`scan-phone-wrong-${i}`} className="font-label text-[11px] text-red-700 shrink-0">
+                <AlertTriangle size={12} className="inline sm:hidden" aria-hidden="true" />
+                <span className="sr-only sm:not-sr-only">Looks wrong</span>
+              </span>
+            )}
+            <button type="button" aria-label={`Remove line ${i + 1}`} onClick={() => onChange(rows.filter((_, j) => j !== i))}
+              className="shrink-0 rounded-md p-1 text-on-surface-muted hover:bg-surface-low hover:text-red-700">
+              <Trash2 size={14} />
+            </button>
+          </div>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {onUse && (
+          <button type="button" onClick={onUse} disabled={busy || rows.length === 0}
+            className="rounded-lg bg-primary px-4 py-2 font-label text-sm font-semibold text-white disabled:opacity-50">
+            Use these {rows.length}
+          </button>
+        )}
+        {wrong > 0 && (
+          <button type="button" onClick={() => onChange(rows.filter((r) => !checkRow(r).phoneWrong))}
+            className="rounded-lg border border-red-200 px-3 py-2 font-label text-sm text-red-700 hover:bg-red-50">
+            Remove the {wrong} wrong number{wrong === 1 ? "" : "s"}
+          </button>
+        )}
+        {onCancel && (
+          <button type="button" onClick={onCancel} className="rounded-lg px-3 py-2 font-label text-sm text-on-surface-muted hover:bg-surface-low">
+            Start again
+          </button>
+        )}
+      </div>
+    </section>
   );
 }

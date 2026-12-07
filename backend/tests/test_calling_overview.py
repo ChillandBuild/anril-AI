@@ -56,9 +56,9 @@ def test_last_seen_on_an_earlier_day_names_the_day():
 
 
 def test_cloud_ready_only_with_an_agent_id():
-    assert co.person_status({"name": "A", "telecmi_agent_id": "5002_x"}, "cloud") == {"name": "A", "ready": True, "detail": "Cloud login set"}
+    assert co.person_status({"name": "A", "telecmi_agent_id": "5002_x"}, "cloud") == {"name": "A", "ready": True, "detail": "Office calling set up"}
     for blank in (None, "", "  "):
-        assert co.person_status({"name": "A", "telecmi_agent_id": blank}, "cloud") == {"name": "A", "ready": False, "detail": "Cloud login not set"}
+        assert co.person_status({"name": "A", "telecmi_agent_id": blank}, "cloud") == {"name": "A", "ready": False, "detail": "Office calling not set up for A"}
 
 
 def test_rules_defaults_and_common_hours():

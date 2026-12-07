@@ -1,3 +1,4 @@
+import asyncio
 import hmac
 import json
 import logging
@@ -27,6 +28,9 @@ from app.services.call_wrapup import (
 )
 from app.services.deals import DealError
 from app.services.wrapup_apply import apply_wrapup
+from app.services import bookings as bookings_engine
+from app.services import wrapup_booking
+from app.services.booking_setup import BookingError
 from app.services.telecmi_client import initiate_click2call
 from app.services.assignment import (
     get_telecalling_config, get_upload_pending, qualifying_unassigned_leads, record_assignment_event, remove_upload_pending,
@@ -34,7 +38,9 @@ from app.services.assignment import (
 from app.services.assignment_rules import any_mode, get_channel_rules, resolve_row
 from app.services.segmentation import new_lead_score_and_segment
 from app.services.attendance import mark_activity_today
-from app.services.call_rules import effective_calling_mode, pre_dial_block
+from app.services.call_recordings import remove_recordings, sign_recordings
+from app.services.call_rules import effective_calling_mode, hides_numbers, pre_dial_block
+from app.services.dial_check import DO_NOT_CALL_MESSAGE, SAID_STOP_MESSAGE, find_lead_for_dial
 
 
 logger = logging.getLogger(__name__)
@@ -96,6 +102,17 @@ def _call_queue_sort_key(lead: dict, last_call_map: dict[str, str], last_inbound
     )
 
 
+def _sim_hidden_for(db, tenant_id: str, ctx: dict, caller_id) -> bool:
+    """True when the person the call is for hides numbers: a telecaller is themself; an owner or manager acting
+    as a selected telecaller is judged as that telecaller."""
+    if ctx.get("role") != "caller" and caller_id:
+        return hides_numbers(db, tenant_id, {"role": "caller", "caller_id": str(caller_id)})
+    return hides_numbers(db, tenant_id, ctx)
+
+
+SIM_HIDDEN_MESSAGE = "Your business hides numbers, so your calls go through the office number."
+
+
 class InitiateCall(BaseModel):
     lead_id: UUID | None = None
     phone: str | None = None      # manual dial — provide either lead_id or phone
@@ -114,6 +131,13 @@ class WrapupProduct(BaseModel):
     qty: int = Field(1, ge=1, le=1000)
 
 
+class WrapupBooking(BaseModel):
+    """Item 136: the booking a "next step booked" wrap-up makes (only when the business has Bookings set up)."""
+    service_id: str = Field(min_length=1, max_length=64)
+    resource_id: str = Field("any", max_length=64)
+    start_at: str = Field(min_length=1, max_length=40)
+
+
 class WrapupIn(BaseModel):
     manual_status: ConnectValue
     outcome: OutcomeValue | None = None
@@ -124,6 +148,7 @@ class WrapupIn(BaseModel):
     stop_messages: bool = False
     products: list[WrapupProduct] = Field(default_factory=list, max_length=20)
     amount_paise: int | None = Field(None, ge=100, le=10_000_000_000)
+    booking: WrapupBooking | None = None
     manual_started_at: datetime | None = None
     manual_ended_at: datetime | None = None
     duration_seconds: int | None = Field(default=None, ge=0, le=24 * 60 * 60)
@@ -146,6 +171,9 @@ async def send_lead_to_mobile(payload: SendToMobilePayload, ctx: dict = Depends(
     _require_dialer_permission(ctx)
     tenant_id = ctx["tenant_id"]
     db = get_supabase()
+    # The SIM handoff ends in the phone's own dialer, which needs the full number.
+    if _sim_hidden_for(db, tenant_id, ctx, payload.caller_id):
+        raise HTTPException(status_code=403, detail=SIM_HIDDEN_MESSAGE)
 
     lead = (
         db.table("leads")
@@ -258,23 +286,23 @@ async def initiate_call(payload: InitiateCall, ctx: dict = Depends(get_tenant_an
         if not lead.data:
             raise HTTPException(status_code=404, detail="Lead not found")
         if lead.data.get("do_not_call"):
-            raise HTTPException(status_code=400, detail="Lead is on Do Not Call")
+            raise HTTPException(status_code=400, detail=DO_NOT_CALL_MESSAGE)
         if lead.data.get("opted_out"):
-            raise HTTPException(status_code=400, detail="This customer is on Said stop, so they can't be called")
+            raise HTTPException(status_code=400, detail=SAID_STOP_MESSAGE)
         lead_phone = lead.data["phone"]
         matched_lead_id = str(payload.lead_id)
         matched_lead_name = lead.data.get("name")
     else:
         lead_phone = payload.phone
         # try to find a lead by phone so live notes can be linked
-        match = db.table("leads").select("id,name,do_not_call,opted_out").eq("phone", lead_phone).eq("tenant_id", tenant_id).maybe_single().execute()
-        if match and match.data:
-            if match.data.get("do_not_call"):
-                raise HTTPException(status_code=400, detail="Lead is on Do Not Call")
-            if match.data.get("opted_out"):
-                raise HTTPException(status_code=400, detail="This customer is on Said stop, so they can't be called")
-            matched_lead_id = match.data["id"]
-            matched_lead_name = match.data.get("name")
+        match = find_lead_for_dial(db, tenant_id, lead_phone)
+        if match:
+            if match.get("do_not_call"):
+                raise HTTPException(status_code=400, detail=DO_NOT_CALL_MESSAGE)
+            if match.get("opted_out"):
+                raise HTTPException(status_code=400, detail=SAID_STOP_MESSAGE)
+            matched_lead_id = match["id"]
+            matched_lead_name = match.get("name")
         else:
             # auto-create a minimal lead so notes can always be saved
             try:
@@ -1063,6 +1091,14 @@ async def set_outcome(call_log_id: str, payload: WrapupIn, background_tasks: Bac
     is_telecmi = row.get("provider") == "telecmi"
     now = datetime.now(timezone.utc)
     next_at = as_aware(payload.next_action_at) if payload.next_action_at else None
+    booking_in = payload.booking.model_dump() if payload.booking else None
+    if booking_in:
+        if payload.outcome != "interested_booked":
+            raise HTTPException(status_code=400, detail="A booking only goes with \"next step booked\".")
+        try:
+            next_at = bookings_engine.parse_ts(booking_in["start_at"])  # the reminder is the visit time
+        except BookingError as e:
+            raise HTTPException(status_code=400, detail=e.message)
     try:
         validate_wrapup(
             never_connected=is_telecmi and cloud_never_connected(row),
@@ -1086,7 +1122,7 @@ async def set_outcome(call_log_id: str, payload: WrapupIn, background_tasks: Bac
         "manual_status": payload.manual_status, "outcome": payload.outcome, "notes": payload.notes,
         "next_action_at": next_at, "reason": payload.reason, "preferred_language": payload.preferred_language,
         "stop_messages": payload.stop_messages, "products": [p.model_dump() for p in payload.products],
-        "amount_paise": payload.amount_paise,
+        "amount_paise": payload.amount_paise, "booking": booking_in,
     }
     try:
         result = await apply_wrapup(
@@ -1095,6 +1131,8 @@ async def set_outcome(call_log_id: str, payload: WrapupIn, background_tasks: Bac
         )
     except DealError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except BookingError as e:  # time taken, same-day rule, service gone: nothing of the wrap-up was saved
+        raise HTTPException(status_code=e.status_code, detail=e.message)
 
     scoring = finalize_call_score(db, call_log_id)
     if is_telecmi:
@@ -1106,6 +1144,7 @@ async def set_outcome(call_log_id: str, payload: WrapupIn, background_tasks: Bac
         "call_status": result["call_status"],
         "next_action_at": result["next_action_at"],
         "deal_id": result["deal_id"],
+        "booking_id": result.get("booking_id"),
     }
     # SIM clients get no evaluation at all -- gated on the tenant's own
     # calling_provider, same as every other route, not on whether this
@@ -1130,10 +1169,121 @@ async def stats_today(ctx: dict = Depends(get_tenant_and_role)):
     }
 
 
+def _caller_may_see_lead(db, ctx: dict, lead_id: str) -> bool:
+    """Who the dial check may name. Owners and managers: any lead of the business. A telecaller: only a
+    lead assigned to them, and only when their numbers are not hidden (a hidden number must not be
+    guessable by typing it). The block rows are still shown to everyone."""
+    if ctx.get("role") != "caller":
+        return True
+    from app.routes.leads import LeadFilters, _filtered_leads_query
+    from app.services.call_rules import phone_mask_for
+    if phone_mask_for(db, ctx["tenant_id"], ctx):
+        return False
+    try:
+        query = _filtered_leads_query(db, ctx, LeadFilters(), columns="id", include_opted_out=True)
+        if query is None:
+            return False
+        return bool((query.eq("id", lead_id).limit(1).execute().data) or [])
+    except Exception as e:
+        logger.warning("dial-check scope read failed for tenant %s: %s", ctx.get("tenant_id"), e)
+        return False
+
+
+@router.get("/dial-check")
+async def dial_check(
+    phone: str = Query(..., min_length=1),
+    caller_id: str | None = Query(None),
+    ctx: dict = Depends(get_tenant_and_role),
+):
+    """Manual Dial "Before you call": read-only. Same rules initiate_call enforces, shown before the call."""
+    _require_dialer_permission(ctx)
+    # The Supabase reads are synchronous: run them off the event loop so other requests keep moving.
+    return await asyncio.to_thread(_dial_check_sync, phone, caller_id, ctx)
+
+
+def _dial_check_sync(phone: str, caller_id: str | None, ctx: dict) -> dict:
+    from app.services.call_rules import (
+        calls_made_today, get_rules, ist_day_start_utc, now_ist, phone_mask_for,
+    )
+    from app.services.dial_check import build_checks
+    from app.services.google_ads_report import came_from_labels
+
+    tenant_id = ctx["tenant_id"]
+    role = ctx.get("role")
+    db = get_supabase()
+    # A telecaller always checks as themself, same as initiate_call.
+    if role == "caller" and ctx.get("caller_id"):
+        who = str(ctx["caller_id"])
+    else:
+        who = str(caller_id) if caller_id else ctx.get("caller_id")
+    business_provider = get_telecalling_config(tenant_id, db=db).get("calling_provider", "telecmi")
+    mode = effective_calling_mode(db, tenant_id, who, business_provider=business_provider)
+    now_utc = datetime.now(timezone.utc)
+
+    # Never show a check as passed when we could not read it.
+    try:
+        rules = get_rules(db, tenant_id)
+        lead = find_lead_for_dial(db, tenant_id, phone)
+        limit_reached = False
+        if role == "caller" and rules["daily_limit_on"] and who:
+            limit_reached = calls_made_today(db, tenant_id, who, now_utc) >= rules["daily_limit"]
+    except Exception as e:
+        logger.warning("dial-check read failed for tenant %s: %s", tenant_id, e)
+        raise HTTPException(
+            status_code=503,
+            detail="Couldn't check this number right now. The Call button still checks Said stop and Do not call.",
+        )
+
+    # Advisory only: a failed read here just leaves the "called today" row out.
+    calls_today, last_call_at = 0, None
+    if lead:
+        try:
+            logs = (
+                db.table("call_logs").select("created_at")
+                .eq("tenant_id", tenant_id).eq("lead_id", lead["id"])
+                .gte("created_at", ist_day_start_utc(now_utc).isoformat())
+                .order("created_at", desc=True).execute()
+            ).data or []
+            calls_today = len(logs)
+            if logs:
+                last_call_at = datetime.fromisoformat(str(logs[0]["created_at"]).replace("Z", "+00:00"))
+        except Exception as e:
+            logger.warning("dial-check calls-today read failed for tenant %s: %s", tenant_id, e)
+            calls_today, last_call_at = 0, None
+
+    checks, blocked_reason = build_checks(
+        lead=lead, rules=rules, role=role, calls_today=calls_today,
+        last_call_at=last_call_at, limit_reached=limit_reached, now=now_ist(now_utc),
+    )
+
+    customer = None
+    if lead and _caller_may_see_lead(db, ctx, lead["id"]):
+        try:
+            came_from = came_from_labels(db, tenant_id, [lead]).get(lead["id"])
+        except Exception as e:
+            logger.warning("dial-check came_from failed for tenant %s: %s", tenant_id, e)
+            came_from = None
+        mask = phone_mask_for(db, tenant_id, ctx)
+        customer = {
+            "id": lead["id"], "name": lead.get("name"), "segment": lead.get("segment"),
+            "phone": mask(lead["phone"]) if mask else lead["phone"], "came_from": came_from,
+            "last_chat_at": lead.get("last_inbound_at"),
+            "source": lead.get("source"),
+        }
+    return {
+        "customer": customer,
+        "checks": checks,
+        "calling_from": "sim" if mode == "sim_basic" else "office",
+        "can_call": blocked_reason is None,
+        "blocked_reason": blocked_reason,
+    }
+
+
 @router.get("/recent")
 async def recent_calls(
     limit: int = Query(20, ge=1, le=50),
     caller_id: str | None = Query(None),
+    today: bool = Query(False),
     ctx: dict = Depends(get_tenant_and_role),
 ):
     """Latest calls across all leads — the dialer's Recent tab.
@@ -1141,7 +1291,10 @@ async def recent_calls(
     Per-lead history already exists (`/leads/{id}/call-logs`); this answers the
     other question a telecaller has ("what did I call today?") without leaving
     the dialer. A caller only ever sees their own calls, whatever they ask for.
+    `today=true` keeps only calls made since midnight IST.
     """
+    from app.services.call_rules import ist_day_start_utc
+
     db = get_supabase()
     query = (
         db.table("call_logs")
@@ -1150,6 +1303,8 @@ async def recent_calls(
         )
         .eq("tenant_id", ctx["tenant_id"])
     )
+    if today:
+        query = query.gte("created_at", ist_day_start_utc().isoformat())
     if ctx.get("role") == "caller" and ctx.get("caller_id"):
         query = query.eq("caller_id", ctx["caller_id"])
     elif caller_id:
@@ -1157,7 +1312,7 @@ async def recent_calls(
     rows = query.order("created_at", desc=True).limit(limit).execute()
     is_sim = get_telecalling_config(ctx["tenant_id"], db=db).get("calling_provider", "telecmi") == "sim_basic"
     data = _mask_nested_lead_phones(db, ctx, rows.data or [])
-    return {"data": strip_evaluation(mask_transcripts(data), is_sim)}
+    return {"data": sign_recordings(db, strip_evaluation(mask_transcripts(data), is_sim))}
 
 
 @router.get("/recent-by-leads")
@@ -1558,7 +1713,7 @@ async def get_pending_wrapups(ctx: dict = Depends(get_tenant_and_role)):
 
     rows = _mask_nested_lead_phones(db, ctx, (sim_q.execute().data or []) + (other_q.execute().data or []))
     is_sim = get_telecalling_config(tenant_id, db=db).get("calling_provider", "telecmi") == "sim_basic"
-    return strip_evaluation(mask_transcripts(sorted(rows, key=lambda r: r.get("created_at") or "")), is_sim)
+    return sign_recordings(db, strip_evaluation(mask_transcripts(sorted(rows, key=lambda r: r.get("created_at") or "")), is_sim))
 
 
 @router.get("/pending-wrapups/summary")
@@ -1607,6 +1762,34 @@ async def pending_wrapups_summary(ctx: dict = Depends(get_tenant_and_role)):
     ]
 
 
+@router.get("/wrapup-booking")
+async def get_wrapup_booking(ctx: dict = Depends(get_tenant_and_role)):
+    """Item 136: does this business have Bookings set up, and which services can a wrap-up book."""
+    return await asyncio.to_thread(wrapup_booking.options, get_supabase(), ctx["tenant_id"])
+
+
+@router.get("/wrapup-booking/days")
+async def get_wrapup_booking_days(service_id: str = Query(..., max_length=64), ctx: dict = Depends(get_tenant_and_role)):
+    try:
+        days = await asyncio.to_thread(wrapup_booking.free_days, get_supabase(), ctx["tenant_id"], service_id)
+    except BookingError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    return {"dates": days}
+
+
+@router.get("/wrapup-booking/times")
+async def get_wrapup_booking_times(
+    service_id: str = Query(..., max_length=64), date: str = Query(..., max_length=10),
+    ctx: dict = Depends(get_tenant_and_role),
+):
+    try:
+        day = bookings_engine.parse_day(date)
+        times = await asyncio.to_thread(wrapup_booking.free_times, get_supabase(), ctx["tenant_id"], service_id, day)
+    except BookingError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    return {"times": times}
+
+
 @router.get("/wrapup-context")
 async def get_wrapup_context(
     lead_id: UUID | None = Query(None),
@@ -1619,7 +1802,7 @@ async def get_wrapup_context(
     row = None
     if call_log_id:
         rows = (
-            db.table("call_logs").select("id,provider,status,duration_seconds,lead_id")
+            db.table("call_logs").select("id,provider,status,duration_seconds,lead_id,manual_status,evaluation")
             .eq("id", str(call_log_id)).eq("tenant_id", tenant_id).limit(1).execute()
         ).data or []
         if not rows:
@@ -1680,7 +1863,7 @@ async def get_call_log(call_log_id: UUID, ctx: dict = Depends(get_tenant_and_rol
     if not result.data:
         raise HTTPException(status_code=404, detail="Call log not found")
     is_sim = get_telecalling_config(ctx["tenant_id"], db=db).get("calling_provider", "telecmi") == "sim_basic"
-    return strip_evaluation(mask_transcript(result.data), is_sim)
+    return sign_recordings(db, [strip_evaluation(mask_transcript(result.data), is_sim)])[0]
 
 
 @router.delete("/{call_log_id}")
@@ -1690,4 +1873,5 @@ async def delete_call_log(call_log_id: str, ctx: dict = Depends(require_owner)):
     result = db.table("call_logs").delete().eq("id", call_log_id).eq("tenant_id", ctx["tenant_id"]).execute()
     if not result.data:
         raise HTTPException(status_code=404, detail="Call log not found")
+    remove_recordings(db, [r.get("recording_url") for r in result.data])  # the delete returns the removed rows
     return {"deleted": True}

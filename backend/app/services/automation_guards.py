@@ -2,7 +2,7 @@
 
 Settings > Auto-Reply has two master switches and a per-source table (owner, 2026-11-12):
   - AI Replies (`ai_auto_reply_enabled`): every AI-written message: replies and their
-    fallbacks, the media ack, the typing indicator, re-engagement, silence nudges.
+    fallbacks, the fixed file lines (inbound_media), the typing indicator, re-engagement, silence nudges.
   - Instant Templates (`instant_templates_enabled`): the template a connector sends the
     moment a new lead arrives (Instant forms, IndiaMART, JustDial, website/API
     Auto-Messages) and the partner app's sends.
@@ -10,7 +10,9 @@ Settings > Auto-Reply has two master switches and a per-source table (owner, 202
     SOURCES entry. A missing key means ON, so a source added later starts on.
 A message goes out only when its master switch AND its row are on. For an AI reply both
 the chat channel's row and the lead's own source row must be on (an IndiaMART lead
-chatting on WhatsApp needs WhatsApp and IndiaMART on).
+chatting on WhatsApp needs WhatsApp and IndiaMART on). A chat that started from a Meta ad
+also needs the "Meta Ads" row (it is matched by the ad, not by leads.source: pass
+from_meta_ad, see lead_sources.is_meta_ad_lead).
 
 A NEW connector: add it to SOURCES (it appears on the settings page by itself) and call
 instant_template_allowed / ai_replies_allowed before sending.
@@ -53,17 +55,21 @@ SOURCES: tuple[Source, ...] = (
     Source("instagram", "Instagram", "channel", template=False, ai=True),
     Source("facebook", "Facebook", "channel", template=False, ai=True),
     Source("telegram", "Telegram", "channel", template=False, ai=True),
+    # Matched by the lead's ad (leads.ad_campaign_id, a non-Google platform), not by leads.source.
+    Source("meta_ads", "Meta Ads", "lead", template=False, ai=True,
+           hint="WhatsApp chats that started from a Meta ad"),
     Source("instant_forms", "Instant forms", "lead", template=True, ai=True,
            hint="Facebook & Instagram lead ads", lead_sources=("meta_form",)),
     Source("indiamart", "IndiaMART", "lead", template=True, ai=True, lead_sources=("indiamart",)),
     Source("justdial", "JustDial", "lead", template=True, ai=True, lead_sources=("justdial",)),
-    Source("website", "Website form / API", "lead", template=True, ai=True,
+    Source("website", "Website form", "lead", template=True, ai=True,
            hint="Auto-Messages", lead_sources=("website", "api", "store")),
-    Source("partner", "Partner API", "lead", template=True, ai=False,
+    Source("partner", "Your other app", "lead", template=True, ai=False,
            hint="Templates and texts your partner app asks us to send"),
 )
 _BY_KEY = {s.key: s for s in SOURCES}
 _ROW_FOR_LEAD_SOURCE = {ls: s.key for s in SOURCES for ls in s.lead_sources}
+META_ADS_ROW = "meta_ads"
 
 
 def parse_source_flags(raw: str | None) -> dict[str, dict[str, bool]]:
@@ -127,7 +133,8 @@ def source_rows(tenant_id: str) -> list[dict]:
     ]
 
 
-def ai_reply_block_reason(tenant_id: str, channel: str | None, lead_source: str | None) -> str | None:
+def ai_reply_block_reason(tenant_id: str, channel: str | None, lead_source: str | None,
+                          from_meta_ad: bool = False) -> str | None:
     """Why Settings > Auto-Reply stops an AI reply to this lead, in plain words, or None."""
     if not master_switch_on(tenant_id):
         return "AI Replies is switched off for the whole business"
@@ -137,6 +144,8 @@ def ai_reply_block_reason(tenant_id: str, channel: str | None, lead_source: str 
     row = _ROW_FOR_LEAD_SOURCE.get(lead_source or "")
     if row and not _row_on(flags, row, "ai"):
         return f"AI replies are switched off for {_BY_KEY[row].label} leads"
+    if from_meta_ad and not _row_on(flags, META_ADS_ROW, "ai"):
+        return "AI replies are switched off for Meta Ads leads"
     return None
 
 
@@ -158,28 +167,36 @@ def template_master_on(tenant_id: str) -> bool:
     return get_setting(TEMPLATE_MASTER_KEY, fallback="true", tenant_id=tenant_id) != "false"
 
 
-def ai_replies_allowed(tenant_id: str, channel: str | None, lead_source: str | None = None) -> bool:
-    """AI master on, the chat channel's row on, and the lead's source row on."""
+def ai_replies_allowed(tenant_id: str, channel: str | None, lead_source: str | None = None,
+                       from_meta_ad: bool = False) -> bool:
+    """AI master on, the chat channel's row on, the lead's source row on, and for a chat that
+    started from a Meta ad the Meta Ads row on."""
     if not master_switch_on(tenant_id):
         return False
     flags = _flags(tenant_id)
     channel_row = channel if channel in _BY_KEY else None
-    return _row_on(flags, channel_row, "ai") and _row_on(flags, _ROW_FOR_LEAD_SOURCE.get(lead_source or ""), "ai")
+    return (_row_on(flags, channel_row, "ai")
+            and _row_on(flags, _ROW_FOR_LEAD_SOURCE.get(lead_source or ""), "ai")
+            and (not from_meta_ad or _row_on(flags, META_ADS_ROW, "ai")))
 
 
 def ai_replies_allowed_for_lead(db, tenant_id: str, channel: str, lead_id: str) -> bool:
     """Same, reading the lead's source. A failed read falls back to the channel check.
     A blocked lead never gets an automatic reply (full block, services/blocked_guard.py)."""
+    from app.services.lead_sources import is_meta_ad_lead
+
     lead_source = None
+    from_meta_ad = False
     try:
-        rows = (db.table("leads").select("source,blocked_at").eq("id", lead_id).eq("tenant_id", tenant_id)
+        rows = (db.table("leads").select("source,blocked_at,ad_campaign_id").eq("id", lead_id).eq("tenant_id", tenant_id)
                 .limit(1).execute()).data or []
         lead_source = rows[0].get("source") if rows else None
         if rows and rows[0].get("blocked_at"):
             return False
+        from_meta_ad = bool(rows) and is_meta_ad_lead(db, rows[0])
     except Exception as e:
         logger.warning(f"Lead source read failed for {lead_id}: {e}")
-    return ai_replies_allowed(tenant_id, channel, lead_source)
+    return ai_replies_allowed(tenant_id, channel, lead_source, from_meta_ad)
 
 
 def instant_template_allowed(tenant_id: str, source_key: str) -> bool:

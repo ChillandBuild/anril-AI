@@ -68,6 +68,24 @@ class TestWhatTheAiMaySay:
         text = self._prompt(ai_max_discount_pct=5, advance_text="₹1,000 per piece")
         assert "up to 5% off" in text and "advance to book: ₹1,000 per piece" in text
 
+    def test_no_discount_is_told_and_beats_shop_offers(self):
+        # QA 2026-11-27: the item said "AI never offers a discount", yet the AI offered the 10% weekend offer.
+        text = self._prompt()  # ai_max_discount_pct is 0 by default
+        assert "NO DISCOUNT" in text and "even if an offer under OFFERS ON NOW seems to cover it" in text
+
+    def test_no_discount_keeps_a_batch_clearance_price(self):
+        # A near-expiry batch offer is the item's own price on the link: NO DISCOUNT must not hide it.
+        text = self._prompt(offers={GOWN: 20})
+        assert "ON OFFER NOW: 20% off, ₹3360" in text and "its ON OFFER NOW price when it has one" in text
+
+    def test_a_discount_limit_caps_shop_offers_too(self):
+        text = self._prompt(ai_max_discount_pct=5)
+        assert "up to 5% off" in text and "is the most it can ever get in total, even if an offer" in text
+        assert "NO DISCOUNT" not in text and text.count("OFFERS ON NOW") == 1  # said once, not per item
+
+    def test_price_not_shared_says_nothing_about_discounts(self):
+        assert "DISCOUNT" not in self._prompt(ai_share_price=False)
+
 
 class TestSendQuote:
     def _ctx(self, **item):

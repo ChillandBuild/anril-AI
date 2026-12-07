@@ -13,6 +13,7 @@ import {
   splitDelay,
   toDelayHours,
 } from "./reengagementDelay";
+import { placeholderCount } from "./leadReplyLogic";
 
 const STATUS_LABELS: Record<string, { label: string; cls: string }> = {
   sent: { label: "Sent", cls: "bg-emerald-100 text-emerald-700" },
@@ -84,7 +85,7 @@ function StepLogPanel({ stepId }: { stepId: string }) {
 }
 
 const SEGMENTS = ["A", "B", "C", "D"] as const;
-const SEGMENT_LABELS: Record<string, string> = { A: "Hot", B: "Warm", C: "Cold", D: "Not Interested" };
+const SEGMENT_LABELS: Record<string, string> = { A: "Hot", B: "Warm", C: "Cold", D: "Not interested" };
 const SOURCES = ["organic", "meta_ads", "csv", "telegram", "instagram", "facebook"] as const;
 const SOURCE_LABELS: Record<string, string> = {
   organic: "Organic WhatsApp",
@@ -97,40 +98,34 @@ const SOURCE_LABELS: Record<string, string> = {
 const DAY_STEP_NOTE =
   "After 24 hours WhatsApp only allows an approved template (Meta charges for it). Sends 10 AM–8 PM, Mon–Sat, at most 1 a day per person.";
 
-function placeholderCount(body?: string | null): number {
-  if (!body) return 0;
-  const matches = body.match(/\{\{[^}]+\}\}/g);
-  return matches ? new Set(matches).size : 0;
-}
-
 /** A step may be limited to one Customers group (target_group_id). Older backends leave it out. */
 type StepRow = ReengagementStep & { target_group_id?: string | null };
 
 interface ReengagementBuilderProps {
-  type: "broadcast" | "inbound";
+  /** Someone replied to a campaign and has not ordered. broadcastId is optional (blank = any campaign). */
+  type: "campaign_reply";
   broadcastId?: string;
   templates: WabaTemplate[];
   canManage?: boolean;
-  /** Opens the add form with this group picked (the Groups page "Start an auto-message" button). */
-  initialGroupId?: string;
 }
 
-export default function ReengagementBuilder({ type, broadcastId, templates, canManage = false, initialGroupId }: ReengagementBuilderProps) {
+export default function ReengagementBuilder({ type, broadcastId, templates, canManage = false }: ReengagementBuilderProps) {
   const [steps, setSteps] = useState<StepRow[]>([]);
   const [groups, setGroups] = useState<CustomerGroup[]>([]);
   // "" = everyone who fits the other choices; otherwise only people in this group.
-  const [groupId, setGroupId] = useState(canManage && initialGroupId ? initialGroupId : "");
+  const [groupId, setGroupId] = useState("");
   // Starts true: the first fetch runs on mount, so "No messages yet" mustn't flash first.
   const [loading, setLoading] = useState(true);
-  const [showAdd, setShowAdd] = useState(Boolean(canManage && initialGroupId));
+  const [showAdd, setShowAdd] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [expandedLog, setExpandedLog] = useState<string | null>(null);
 
-  const [delayValue, setDelayValue] = useState(6);
-  const [delayUnit, setDelayUnit] = useState<DelayUnit>("hours");
+  // A campaign-reply follow-up is always a day-step (approved template only), so it starts at 1 day.
+  const [delayValue, setDelayValue] = useState(1);
+  const [delayUnit, setDelayUnit] = useState<DelayUnit>("days");
   const [segments, setSegments] = useState<string[]>(["C"]);
   const [sources, setSources] = useState<string[]>([]);
-  const [messageType, setMessageType] = useState<"freeform" | "template">("freeform");
+  const [messageType, setMessageType] = useState<"freeform" | "template">("template");
   const [content, setContent] = useState("");
   const [templateName, setTemplateName] = useState("");
   const [fallbackTemplate, setFallbackTemplate] = useState("");
@@ -158,17 +153,12 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
   }
 
   const fetchSteps = useCallback(async () => {
-    if (type === "broadcast" && !broadcastId) {
-      setSteps([]);
-      setLoading(false);
-      return;
-    }
     setLoading(true);
     try {
-      const rows = await api.reengagement.listSteps(
-        type === "broadcast" ? { type: "broadcast", broadcast_id: broadcastId } : { type: "inbound" }
-      );
-      setSteps([...rows].sort((a, b) => a.delay_hours - b.delay_hours));
+      const rows = await api.reengagement.listSteps({ type, broadcast_id: broadcastId });
+      // With no campaign picked, show only the "any campaign" steps.
+      const shown = !broadcastId ? rows.filter((r) => !r.broadcast_id) : rows;
+      setSteps([...shown].sort((a, b) => a.delay_hours - b.delay_hours));
     } catch {
       toast.error("Failed to load sequence");
     } finally {
@@ -195,11 +185,11 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
   }
 
   function resetForm() {
-    setDelayValue(6);
-    setDelayUnit("hours");
+    setDelayValue(1);
+    setDelayUnit("days");
     setSegments(["C"]);
     setSources([]);
-    setMessageType("freeform");
+    setMessageType("template");
     setContent("");
     setTemplateName("");
     setFallbackTemplate("");
@@ -255,7 +245,7 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
       return;
     }
     if (messageType === "freeform" && fallbackTemplate && (varCountByName[fallbackTemplate] ?? 0) >= 2) {
-      toast.error("Multi-variable backup templates aren't supported yet");
+      toast.error("Approved messages with 2 or more blanks aren't supported here yet");
       return;
     }
     const payload = {
@@ -276,11 +266,7 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
         await api.reengagement.updateStep(editingId, payload);
         toast.success("Message updated");
       } else {
-        await api.reengagement.createStep({
-          type,
-          broadcast_id: type === "broadcast" ? broadcastId : null,
-          ...payload,
-        });
+        await api.reengagement.createStep({ type, broadcast_id: broadcastId ?? null, ...payload });
         toast.success("Message added to sequence");
       }
       cancelForm();
@@ -304,25 +290,19 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
 
   // The bar covers the 24-hour window, or stretches to the longest day-step.
   const timelineMax = Math.max(24, ...steps.map((s) => s.delay_hours));
-  const anchorLabel = type === "broadcast" ? "after the broadcast was sent" : "after the lead replied";
+  const anchorLabel = "after they replied to a campaign";
 
   return (
     <div className="space-y-6">
       {/* Clock explainer */}
       <div className="rounded-2xl border border-on-surface/10 bg-surface/50 p-5">
         <h3 className="font-label text-xs uppercase tracking-widest text-on-surface-muted">
-          {type === "broadcast" ? "Campaign Follow-up" : "Lead Reply Follow-up"} — how timing works
+          Campaign Reply, No Order — how timing works
         </h3>
         <p className="mt-2 text-sm text-on-surface">
-          {type === "broadcast" ? (
-            <>Each message fires a set number of hours <strong>after the broadcast is sent</strong>. Per lead, when a
-            message fires: if their 24h WhatsApp window is still open it sends as <strong>freeform</strong>; otherwise
-            your <strong>backup template</strong> is sent instead (or the lead is skipped if no backup is set).</>
-          ) : (
-            <>Each message fires a set number of hours <strong>after the lead replies</strong> — which is the moment
-            their 24h window opens. A message at the Nth hour leaves <strong>24 − N</strong> hours of window.
-            Freeform delivers inside the window; add a backup template to be safe near the edge.</>
-          )}
+          Each message goes out a set number of <strong>days after someone replied to a campaign</strong>, if they
+          have <strong>not ordered</strong> since. It always uses an approved template. Pick one campaign, or leave it
+          on &quot;Any campaign&quot; to cover them all.
         </p>
         <p className="mt-2 text-sm text-on-surface">
           Want to follow up after a day or more? Set the wait in <strong>days</strong> (up to {MAX_DELAY_DAYS}). Those
@@ -400,24 +380,24 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
                     {s.message_type === "template" ? (
                       <>Template: <span className="font-mono">{s.template_name}</span> · {isDayStep(s.delay_hours) ? "sends 10 AM–8 PM, Mon–Sat" : "always delivers"}</>
                     ) : (
-                      <>Freeform{s.fallback_template_name ? <> → backup template <span className="font-mono">{s.fallback_template_name}</span></> : <> · skipped if window closed</>}</>
+                      <>Your own words{s.fallback_template_name ? <> → approved message if it&apos;s too late: <span className="font-mono">{s.fallback_template_name}</span></> : <> · skipped if it&apos;s too late</>}</>
                     )}
                   </div>
                   {s.message_type === "freeform" && s.message_content && (
                     <p className="max-w-xl truncate text-sm text-on-surface">&ldquo;{s.message_content}&rdquo;</p>
                   )}
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-1 sm:gap-3">
                   <button
                     onClick={() => setExpandedLog(expandedLog === s.id ? null : s.id)}
-                    className="text-xs text-on-surface-muted hover:text-on-surface"
+                    className="inline-flex min-h-8 items-center px-2 text-xs text-on-surface-muted hover:text-on-surface"
                   >
                     {expandedLog === s.id ? "Hide history" : "History"}
                   </button>
-                  <button onClick={() => startEdit(s)} disabled={!canManage} className="text-xs text-on-surface hover:text-primary disabled:cursor-not-allowed disabled:opacity-40">
+                  <button onClick={() => startEdit(s)} disabled={!canManage} className="inline-flex min-h-8 items-center px-2 text-xs text-on-surface hover:text-primary disabled:cursor-not-allowed disabled:opacity-40">
                     Edit
                   </button>
-                  <button onClick={() => removeStep(s.id)} disabled={!canManage} className="text-xs text-red-500 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-40">
+                  <button onClick={() => removeStep(s.id)} disabled={!canManage} className="inline-flex min-h-8 items-center px-2 text-xs text-red-500 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-40">
                     Remove
                   </button>
                 </div>
@@ -435,7 +415,7 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
       {/* Add form */}
       {showAdd ? (
         <div className="space-y-4 rounded-2xl border border-on-surface/15 p-5">
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div role="group" aria-labelledby="delay-label">
               <span id="delay-label" className="font-label text-xs uppercase tracking-widest text-on-surface-muted">Wait</span>
               <div className="mt-1 flex gap-2">
@@ -453,10 +433,7 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
                   value={delayUnit}
                   onChange={(v) => changeDelay(delayValue, v as DelayUnit)}
                   className="w-28"
-                  options={[
-                    { value: "hours", label: "Hours" },
-                    { value: "days", label: "Days" },
-                  ]}
+                  options={[{ value: "days", label: "Days" }]}
                 />
               </div>
               {delayHours === null && (
@@ -464,7 +441,7 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
               )}
             </div>
             <div role="group" aria-labelledby="seg-label">
-              <span id="seg-label" className="font-label text-xs uppercase tracking-widest text-on-surface-muted">Target segments</span>
+              <span id="seg-label" className="font-label text-xs uppercase tracking-widest text-on-surface-muted">Who to message</span>
               <div className="mt-1 flex gap-2">
                 {SEGMENTS.map((s) => (
                   <button
@@ -520,6 +497,12 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
             />
           </label>
 
+          {delayHours !== null && (
+            <p className="text-xs text-on-surface-muted">
+              Send a message {delayHours} {delayHours === 1 ? "hour" : "hours"} after the customer&apos;s last reply. After 24 hours only an approved message can go.
+            </p>
+          )}
+
           <div className="flex gap-2">
             <button
               type="button"
@@ -529,7 +512,7 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
               onClick={() => setMessageType("freeform")}
               className={`rounded-xl px-4 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-40 ${messageType === "freeform" ? "bg-on-surface text-surface" : "bg-on-surface/10 text-on-surface"}`}
             >
-              Freeform (window only)
+              Within 24 hours (any text)
             </button>
             <button
               type="button"
@@ -537,7 +520,7 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
               onClick={() => setMessageType("template")}
               className={`rounded-xl px-4 py-2 text-sm ${messageType === "template" ? "bg-on-surface text-surface" : "bg-on-surface/10 text-on-surface"}`}
             >
-              Approved template (always sent)
+              After 24 hours (approved template)
             </button>
           </div>
 
@@ -555,14 +538,14 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
               />
               <label className="block">
                 <span className="font-label text-xs uppercase tracking-widest text-on-surface-muted">
-                  Backup template (sent if the lead&apos;s window is closed)
+                  Approved message to send if it&apos;s too late
                 </span>
                 <Select
                   value={fallbackTemplate}
                   onChange={setFallbackTemplate}
                   className="mt-1"
                   options={[
-                    { value: "", label: "No backup — skip lead if window closed" },
+                    { value: "", label: "None. Skip the customer if it's too late" },
                     ...templates.map((t) => {
                       const c = varCountByName[t.name] ?? 0;
                       return {
@@ -607,7 +590,7 @@ export default function ReengagementBuilder({ type, broadcastId, templates, canM
       ) : (
         <button
           onClick={() => setShowAdd(true)}
-          disabled={!canManage || (type === "broadcast" && !broadcastId)}
+          disabled={!canManage}
           className="w-full rounded-xl border-2 border-dashed border-on-surface/20 py-3 text-sm text-on-surface-muted hover:border-on-surface/40 disabled:opacity-40"
         >
           + Add message

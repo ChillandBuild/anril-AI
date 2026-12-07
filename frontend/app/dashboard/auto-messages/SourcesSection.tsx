@@ -12,7 +12,7 @@ const ROW = "flex flex-col gap-3 border-t border-border-subtle px-3 py-4 first:b
 /** Static look-alike of the website form, so owners see what customers will get. */
 function FormPreview() {
   return (
-    <div className="grid max-w-[340px] gap-2.5 rounded-xl border border-[#e3e3e3] bg-white p-4 shadow-sm" aria-hidden>
+    <div className="mx-auto grid w-full max-w-[340px] gap-2.5 rounded-xl border border-[#e3e3e3] bg-white p-4 shadow-sm" aria-hidden>
       <p className="text-[15px] font-semibold text-[#1a1a1a]">Get details on WhatsApp</p>
       <div className="rounded-lg border border-[#cfcfcf] px-3 py-2 text-[13px] text-[#9a9a9a]">Your name</div>
       <div className="rounded-lg border border-[#cfcfcf] px-3 py-2 text-[13px] text-[#9a9a9a]">WhatsApp number</div>
@@ -128,7 +128,7 @@ function WebsiteFormRow({
         {title}
         <div className="flex flex-wrap items-center gap-2">
           <label htmlFor="form-event" className="font-body text-xs text-ink-secondary">
-            Fires:
+            When filled, send:
           </label>
           <Select
             size="sm"
@@ -138,14 +138,14 @@ function WebsiteFormRow({
             className="w-auto min-w-[140px]"
             options={
               options.length === 0
-                ? [{ value: "interested", label: "Interested" }]
-                : options.map((o) => ({ value: o.key, label: o.label }))
+                ? [{ value: "interested", label: "Interested messages" }]
+                : options.map((o) => ({ value: o.key, label: `${o.label} messages` }))
             }
           />
           <CopyCode text={formSnippet(setup.form_script_url, eventKey)} eventLabel={chosen?.label ?? "Interested"} />
         </div>
       </div>
-      <div>
+      <div className="flex flex-col items-center">
         <p className="mb-2 font-label text-[10px] font-bold uppercase tracking-wide text-ink-secondary">Customers see</p>
         <FormPreview />
       </div>
@@ -233,7 +233,7 @@ export function SourcesSection({
       <li className={ROW}>
         <div className="min-w-0">
           <h3 className="font-display text-sm font-bold text-ink">Your app or server</h3>
-          <p className="mt-0.5 font-body text-xs text-ink-secondary">Your app sends a template ID or an event (your choice) — set up on the Developer page</p>
+          <p className="mt-0.5 font-body text-xs text-ink-secondary">Your app tells Anril what happened (e.g. “paid”), and Anril sends the matching messages. Set up on the Developer page</p>
         </div>
         <Link href="/dashboard/developer" className={ghostBtn}>
           Developer page →

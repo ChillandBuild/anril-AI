@@ -221,6 +221,65 @@ def test_walk_in_with_no_number_still_counts_and_sends_nothing(db):
         _bill(db, method="link")  # a link needs a phone
 
 
+def test_a_failed_pay_link_leaves_no_order_and_a_retry_starts_fresh(db):
+    # QA 2026-11-27: Razorpay said 401, the order stayed as a quote, and the second press
+    # (same send-once key) showed that quote as "Bill saved".
+    from app.services.payment_razorpay import RazorpayKeysRejected
+    with patch.object(deals_service, "send_payment_link", AsyncMock(side_effect=RazorpayKeysRejected("401"))):
+        with pytest.raises(orders.OrderError) as e:
+            _bill(db, phone="9840012345", method="link", client_ref="ref-link-1")
+    assert str(e.value) == orders.LINK_KEYS_REJECTED
+    assert db.rows("deals") == [] and db.rows("deal_items") == []
+    out, _ = _bill(db, phone="9840012345", method="cash", client_ref="ref-link-1")  # staff switch to Cash
+    assert out["order"]["payment"] == "paid" and not out.get("repeated")
+
+
+def test_link_problems_say_what_is_wrong(db):
+    from app.services.payment_razorpay import RazorpayNotSetUp
+    for err, text in ((RazorpayNotSetUp("no key"), orders.LINK_NOT_SET_UP), (RuntimeError("500"), orders.LINK_FAILED)):
+        with patch.object(deals_service, "send_payment_link", AsyncMock(side_effect=err)):
+            with pytest.raises(orders.OrderError) as e:
+                _bill(db, phone="9840012345", method="link")
+        assert str(e.value) == text
+    assert db.rows("deals") == []
+
+
+def test_a_made_pay_link_is_waiting_and_counts_as_still_to_collect(db):
+    async def made(tenant_id, deal_id, **_):
+        db.table("deals").update({"stage": "awaiting_payment", "payment_link": "https://rzp.io/l/x"}) \
+            .eq("id", deal_id).execute()
+        return {"payment_link": "https://rzp.io/l/x"}
+    with patch.object(deals_service, "send_payment_link", AsyncMock(side_effect=made)):
+        out, sent = _bill(db, phone="9840012345", method="link")
+    assert out["order"]["payment"] == "waiting" and out["payment_link"] == "https://rzp.io/l/x"
+    assert sent.await_args.args[3] == "pay_link"
+    cards = orders._cards(db, T, db.rows("deals"), None, None, orders._now())
+    assert (cards["to_collect"]["orders"], cards["to_collect"]["paise"]) == (1, out["order"]["total_paise"])
+
+
+def test_a_link_bill_without_its_link_is_never_replayed_as_saved(db):
+    # The first press is still making the link: the same send-once key must not read as "Bill saved".
+    _deal(db, id="d9", stage="quoted", source="walk_in", channel="store", client_ref="ref-link-2",
+          payment_link=None, total_paise=890000)
+    for method in ("link", "cash"):  # staff may switch to Cash after the link press timed out
+        with pytest.raises(orders.OrderError) as e:
+            _bill(db, phone="9840012345", method=method, client_ref="ref-link-2")
+        assert str(e.value) == orders.BILL_IN_PROGRESS
+    assert [d["stage"] for d in db.rows("deals")] == ["quoted"] and db.rows("deal_payments") == []
+
+
+def test_only_finished_bills_are_found_by_their_send_once_key(db):
+    # _bill_by_ref also answers the insert race (two presses at once): it must never hand back an unfinished quote.
+    _deal(db, id="d9", stage="quoted", source="walk_in", channel="store", client_ref="ref-q", total_paise=890000)
+    _deal(db, id="d8", deal_number=2, stage="awaiting_payment", source="walk_in", channel="store", client_ref="ref-w",
+          payment_link="https://rzp.io/l/x", total_paise=890000)
+    with pytest.raises(orders.OrderError) as e:
+        orders._bill_by_ref(db, T, "ref-q")
+    assert str(e.value) == orders.BILL_IN_PROGRESS
+    assert orders._bill_by_ref(db, T, "ref-w")["payment_link"] == "https://rzp.io/l/x"
+    assert orders._bill_by_ref(db, T, "ref-none") is None
+
+
 def test_deliver_later_with_an_advance_waits_for_the_balance(db):
     out, _ = _bill(db, mode="later", phone="9840012345", advance_paise=300000, method="upi",
                    items=[{"catalog_item_id": "stitch", "qty": 1}, {"catalog_item_id": "saree", "variant_id": "red-l", "qty": 1}])
@@ -417,3 +476,62 @@ def test_the_grid_makes_each_size_and_the_item_total_follows(db):
             assert kurti["stock_quantity"] == 5
     finally:
         app.dependency_overrides.clear()
+
+
+# ── v9.2 screen 127: Remind all on Still to collect ─────────────────────────────
+
+def _open(db, i, **extra):
+    lead = {"phone": f"+9198400{i:05d}", "opted_out": False, "blocked_at": None}
+    lead.update(extra.pop("lead", {}))
+    return _deal(db, id=f"d{i}", deal_number=i, leads=lead, **extra)
+
+
+def test_remind_all_skips_recent_said_stop_and_paid_then_sends_at_most_20(db):
+    recent = (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat()
+    old = (datetime.now(timezone.utc) - timedelta(hours=30)).isoformat()
+    for i in range(1, 26):
+        _open(db, i, last_reminder_at=old if i == 1 else None)            # 25 due
+    _open(db, 90, last_reminder_at=recent)                                 # reminded 3 h ago
+    _open(db, 91, lead={"opted_out": True})                                # said stop
+    _open(db, 92, lead={"blocked_at": recent})                             # blocked
+    _open(db, 93, stage="won", paid_paise=240000)                          # paid
+    _open(db, 94, paid_paise=240000)                                       # nothing left
+    _open(db, 95, stage="quoted")                                          # just a quote
+    preview = run(orders.remind_all(db, T, dry_run=True))
+    assert (preview["ready"], preview["will_send"], preview["skipped_recent"], preview["skipped_cant"]) == (25, 20, 1, 2)
+    with patch.object(orders, "notify", AsyncMock(return_value={"sent": True})) as sent, \
+         patch.object(orders, "_balance_link", AsyncMock(return_value="https://rzp.io/l/x")):
+        out = run(orders.remind_all(db, T, dry_run=False))
+        assert (out["sent"], out["left"]) == (20, 5)
+        assert sent.await_count == 20
+        again = run(orders.remind_all(db, T, dry_run=False))              # next tap: only the 5 left
+    assert again["sent"] == 5 and again["skipped_recent"] == 21
+
+
+def test_remind_all_follows_the_channel_filter_and_counts_share_only(db):
+    _open(db, 1, channel="store")
+    _open(db, 2, channel="online", paid_paise=100000)                      # advance paid, balance left
+    with patch.object(orders, "notify", AsyncMock(return_value={"sent": False, "reason": "whatsapp_not_connected"})), \
+         patch.object(orders, "_balance_link", AsyncMock(return_value="https://rzp.io/l/x")):
+        out = run(orders.remind_all(db, T, channel="online", dry_run=False))
+    assert (out["ready"], out["sent"], out["share_only"]) == (1, 0, 1)
+
+
+def test_remind_all_reminds_only_the_chip_on_screen(db):
+    _open(db, 1)                                   # waiting for payment
+    _open(db, 2, paid_paise=100000)                # advance paid
+    assert run(orders.remind_all(db, T, state="waiting", dry_run=True))["ready"] == 1
+    assert run(orders.remind_all(db, T, state="advance", dry_run=True))["ready"] == 1
+    assert run(orders.remind_all(db, T, dry_run=True))["ready"] == 2
+
+
+def test_a_bill_sent_twice_with_the_same_send_once_key_is_made_once(db):
+    """v9.2 #74: an offline bill retried after the first try did reach us returns that bill, nothing doubled."""
+    out, sent = _bill(db, phone="98400 12345", client_ref="dev-abc12345")
+    again, sent2 = _bill(db, phone="98400 12345", client_ref="dev-abc12345")
+    assert again["repeated"] is True and again["order"]["id"] == out["order"]["id"]
+    assert len(db.rows("deals")) == 1 and len(db.rows("deal_payments")) == 1
+    assert next(v for v in db.rows("catalog_item_variants") if v["id"] == "red-m")["stock_quantity"] == 0  # taken once
+    sent2.assert_not_awaited()
+    other, _ = _bill(db, phone="98400 12345", client_ref="dev-xyz98765")
+    assert other["order"]["id"] != out["order"]["id"] and len(db.rows("deals")) == 2

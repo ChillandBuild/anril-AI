@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import json
 import logging
 import re
 import secrets
@@ -10,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
+from app.config_dynamic import get_setting, invalidate_cache
 from app.db.supabase import get_supabase
 from app.dependencies.auth import get_current_user
 from app.dependencies.system_admin import get_system_admin
@@ -23,7 +25,15 @@ from app.services.deal_settings import (
     validate_deal_idle_close_days,
 )
 from app.services.entitlements import compute_period_key, get_billing_period
+from app.services import agent_billing
 from app.services import private_send as private_send_svc
+from app.services.voice_ai_meter import month_meter
+from app.services.voice_campaign_common import (
+    PHONE_RE,
+    SETTINGS_KEY as BULK_CALLS_KEY,
+    get_bulk_calls_config,
+    month_start_utc,
+)
 from app.services.token_pricing import estimate_cost, get_rates, upsert_rate
 from app.services.subscription_requests import approve_request, reject_request
 from app.services.rbac import ensure_default_roles, is_telecaller_role, normalize_permissions
@@ -791,6 +801,113 @@ def update_calling_provider(
     return {"tenant_id": tenant_id, "calling_provider": payload.calling_provider}
 
 
+# ---------------------------------------------------------------- bulk calls
+
+class BulkCallsPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+    caller_id: str | None = None
+    monthly_answered_cap: int = Field(ge=0, le=100000)
+    ai_enabled: bool
+    ai_monthly_minutes_cap: int = Field(ge=0, le=100000)
+
+
+def _saved_bulk_calls(tenant_id: str) -> dict:
+    """The client's Bulk Calls switch as the operator sees it. The saved caller id shows even while the
+    switch is off. Example: AstroTamil, saved {"enabled": false, "caller_id": "917948568665"} ->
+    enabled False, caller_id "917948568665"."""
+    cfg = get_bulk_calls_config(tenant_id)
+    caller_id = cfg.caller_id
+    if caller_id is None:
+        try:
+            raw = json.loads(get_setting(BULK_CALLS_KEY, tenant_id=tenant_id) or "{}")
+        except (TypeError, ValueError):
+            raw = {}
+        digits = re.sub(r"\D", "", str(raw.get("caller_id") or "")) if isinstance(raw, dict) else ""
+        caller_id = digits or None
+    return {
+        "enabled": cfg.enabled,
+        "caller_id": caller_id,
+        "monthly_answered_cap": cfg.monthly_answered_cap,
+        "ai_enabled": cfg.ai_enabled,
+        "ai_monthly_minutes_cap": cfg.ai_monthly_minutes_cap,
+    }
+
+
+@router.get("/clients/{tenant_id}/bulk-calls")
+def get_bulk_calls(tenant_id: str, _admin: dict = Depends(get_system_admin)):
+    """Example: AstroTamil, 1-12 Dec: enabled, 312 answered, Rs 127.14, 140 AI calls (355 minutes of 600)."""
+    db = get_supabase()
+    tenant = db.table("tenants").select("id").eq("id", tenant_id).maybe_single().execute()
+    if not tenant or not tenant.data:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+    since = month_start_utc(datetime.now(timezone.utc))
+    usage = {"answered": 0, "rupees": 0.0}
+    try:
+        rows = db.rpc("voice_campaign_month_usage", {"p_tenant_id": tenant_id, "p_since": since}).execute().data
+        row = (rows or [{}])[0]
+        usage = {"answered": int(row.get("answered") or 0), "rupees": round(float(row.get("rupees") or 0), 2)}
+    except Exception:
+        logger.warning("operator bulk-calls: usage read failed for tenant %s, showing zeros", tenant_id, exc_info=True)
+    return {
+        "tenant_id": tenant_id,
+        **_saved_bulk_calls(tenant_id),
+        "usage": usage,
+        "ai_meter": month_meter(db, tenant_id, since),
+    }
+
+
+@router.patch("/clients/{tenant_id}/bulk-calls")
+def update_bulk_calls(
+    tenant_id: str,
+    payload: BulkCallsPayload,
+    _admin: dict = Depends(get_system_admin),
+):
+    db = get_supabase()
+    tenant = db.table("tenants").select("id").eq("id", tenant_id).maybe_single().execute()
+    if not tenant or not tenant.data:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+
+    caller_id = re.sub(r"\D", "", payload.caller_id or "")
+    if caller_id and not PHONE_RE.match(caller_id):
+        raise HTTPException(status_code=400, detail="The caller id must be a full phone number with country code, like 917948568665.")
+    if payload.enabled and not caller_id:
+        raise HTTPException(status_code=400, detail="Add a caller id before switching Bulk Calls on.")
+    if payload.ai_enabled and not payload.enabled:
+        raise HTTPException(status_code=400, detail="Switch Bulk Calls on before switching the AI agent on.")
+
+    old = _saved_bulk_calls(tenant_id)
+    new = {
+        "enabled": payload.enabled,
+        "caller_id": caller_id or None,
+        "monthly_answered_cap": payload.monthly_answered_cap,
+        "ai_enabled": payload.ai_enabled,
+        "ai_monthly_minutes_cap": payload.ai_monthly_minutes_cap,
+    }
+    try:
+        # A direct upsert, not save_setting: that one swallows a failed write and the operator would see "saved".
+        db.table("app_settings").upsert(
+            {"key": BULK_CALLS_KEY, "value": json.dumps(new), "tenant_id": tenant_id, "is_secret": False},
+            on_conflict="key,tenant_id",
+        ).execute()
+    except Exception:
+        logger.warning("operator bulk-calls: save failed for tenant %s", tenant_id, exc_info=True)
+        raise HTTPException(status_code=502, detail="Could not save the Bulk Calls settings. Please try again.")
+    invalidate_cache(BULK_CALLS_KEY)
+    record_audit_event(
+        db,
+        tenant_id=tenant_id,
+        actor_user_id=_admin.get("user_id"),
+        actor_role="system_admin",
+        action="operator.bulk_calls_updated",
+        target_type="tenant",
+        target_id=tenant_id,
+        metadata={"old": old, "new": new},
+    )
+    return {"tenant_id": tenant_id, **new}
+
+
 # ---------------------------------------------------------------- private send
 
 class PrivateSendSettingsPayload(BaseModel):
@@ -871,6 +988,36 @@ async def update_private_send_settings(
         raise HTTPException(status_code=e.status_code, detail=e.message)
     _audit_private_send(db, _admin, tenant_id, "operator.private_send_settings_updated", tenant_id, changes)
     return private_send_svc.operator_overview(db, tenant_id)
+
+
+class AgentRepliesPayload(BaseModel):
+    included: int = Field(ge=0, le=agent_billing.MAX_INCLUDED)
+    monthly_price: float = Field(ge=0, le=agent_billing.MAX_PRICE)
+
+
+@router.get("/clients/{tenant_id}/agent-replies")
+def get_agent_replies(tenant_id: str, _admin: dict = Depends(get_system_admin)):
+    """The client's Agent replies plan and this cycle's usage (same numbers as their Agents -> Usage)."""
+    db = get_supabase()
+    _require_tenant(db, tenant_id)
+    return agent_billing.usage(db, tenant_id)
+
+
+@router.put("/clients/{tenant_id}/agent-replies")
+def set_agent_replies(tenant_id: str, payload: AgentRepliesPayload, _admin: dict = Depends(get_system_admin)):
+    """{"included": 10000, "monthly_price": 3000} -> that client's plan; included 0 removes it."""
+    db = get_supabase()
+    _require_tenant(db, tenant_id)
+    try:
+        agent_billing.set_plan(db, tenant_id, payload.included, payload.monthly_price)
+    except agent_billing.PlanError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    record_audit_event(
+        db, tenant_id=tenant_id, actor_user_id=_admin.get("user_id"), actor_role="system_admin",
+        action="operator.agent_replies_plan_set", target_type="subscription_item",
+        target_id=agent_billing.FEATURE_KEY, metadata=payload.model_dump(),
+    )
+    return agent_billing.usage(db, tenant_id)
 
 
 @router.get("/clients/{tenant_id}/entitlements")
@@ -2351,6 +2498,7 @@ _INCIDENT_SEVERITY: dict[str, str] = {
 _INCIDENT_TITLE: dict[str, str] = {
     "sms_pe_tm_proof": "SMS PE-TM proof uploaded",
     "sms_credit_request": "SMS credit requested",
+    "knowledge_sort_blocked": "Knowledge file can't be sorted",
 }
 
 _SEVERITY_RANK: dict[str, int] = {"critical": 0, "warning": 1, "info": 2}
@@ -2623,6 +2771,8 @@ _ALL_TENANT_TABLES = [
     "caller_status_logs", "callers", "conversations",
     "incidents", "knowledge_chunks", "knowledge_documents", "message_templates",
     "meta_templates", "phone_number_quality_history", "phone_numbers",
+    "lead_reply_followup_sends", "lead_reply_followups",
+    "campaign_followup_sends", "campaign_followups",
     "reengagement_logs", "reengagement_steps", "segment_templates",
     "telecalling_upload_batches", "voice_numbers", "whatsapp_insights_snapshots",
     "ad_campaigns", "app_notifications", "employee_todos",

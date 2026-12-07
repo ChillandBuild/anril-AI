@@ -4,17 +4,25 @@ import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronRight, Loader2, Plus, Printer, Search, Sparkles, Upload } from "lucide-react";
+import { ChevronRight, Loader2, PackagePlus, Plus, Printer, Search, Sparkles, Upload } from "lucide-react";
 import { api, CatalogItem, CatalogVariantGroup } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { Pagination, usePagedList } from "@/components/ui/Pagination";
 import { ItemThumb } from "./ItemThumb";
+import { ServiceRows } from "./ServiceRows";
 import { MetaCatalogueBar } from "./MetaCatalogueBar";
 import { formatPaise, isLow, stockValuePaise } from "./money";
 import { costsHidden } from "@/lib/billBrand";
+import { COSTS_HIDDEN_NOTE } from "@/lib/costPrivacy";
+import { useAuthRole } from "../contexts/AuthRoleContext";
+import { MobileRecordCard, MobileRecordHeader } from "@/components/MobileRecord";
+import { useBusinessLines } from "@/components/BusinessLineSelect";
+import { BusinessBadge } from "@/components/BusinessBadge";
 
 type Filter = "all" | "out" | "low" | "waiting" | "not_selling" | "draft";
 
 const NOT_SELLING_DAYS = 30;
+const BIZ_PILL = "shrink-0 truncate rounded-full bg-primary/10 px-1.5 text-[10px] font-bold text-primary max-w-[7rem]";
 
 function notSelling(item: CatalogItem): boolean {
   if (item.stock_quantity == null || item.stock_quantity <= 0 || (item.sold_30d ?? 0) > 0) return false;
@@ -74,20 +82,21 @@ export function StatCard({ icon, label, value, sub, tone, active, onClick }: {
       disabled={!onClick}
       aria-pressed={active}
       className={cn(
-        "rounded-card border bg-white px-4 py-3 text-left shadow-sm transition-colors enabled:hover:border-primary/40",
+        "rounded-card border bg-white px-3 py-2 text-left shadow-sm transition-colors enabled:hover:border-primary/40 md:px-4 md:py-3",
         active ? "border-primary ring-1 ring-primary/30" : "border-border"
       )}
     >
       <p className="text-[13px] font-semibold text-ink-muted"><span aria-hidden>{icon}</span> {label}</p>
       <p className={cn("mt-0.5 font-display text-2xl font-bold tabular-nums",
         tone === "red" ? "text-rose-700" : tone === "amber" ? "text-amber-700" : "text-ink")}>{value}</p>
-      <p className="truncate text-xs text-ink-muted" title={sub}>{sub}</p>
+      <p className="truncate text-xs text-ink-muted max-md:hidden" title={sub}>{sub}</p>
     </button>
   );
 }
 
 export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolbarSlot: HTMLElement | null }) {
   const router = useRouter();
+  const biz = useBusinessLines();
   const [items, setItems] = useState<CatalogItem[]>([]);
   const [groups, setGroups] = useState<CatalogVariantGroup[]>([]);
   const [query, setQuery] = useState("");
@@ -122,6 +131,8 @@ export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolb
   const missingIndex = useMemo(() => items.filter((i) => i.status === "ready" && !i.embedding).length, [items]);
 
   // The API leaves cost prices out for people without Orders access: no stock value then.
+  // costsOwnerOnly: the owner's "Only I can see cost price and profit" switch is why, so say that instead.
+  const { costsOwnerOnly, keepsStock } = useAuthRole();
   const costsAreHidden = useMemo(() => items.length > 0 && items.every((i) => costsHidden(i as { costs_hidden?: boolean })), [items]);
 
   const stats = useMemo(() => {
@@ -159,6 +170,8 @@ export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolb
     }
   }), [items, filter]);
 
+  const paged = usePagedList(shown, `${query}|${filter}`);
+
   async function handleReindex() {
     setIsReindexing(true);
     try {
@@ -172,14 +185,18 @@ export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolb
   }
 
   const toggle = (f: Filter) => setFilter((cur) => (cur === f ? "all" : f));
+  // A business that keeps no goods has no stock filters (they all read the stock counts).
   const FILTERS: { id: Filter; label: string }[] = [
     { id: "all", label: "All" },
-    { id: "out", label: "Out of stock" },
-    { id: "low", label: "Low stock" },
-    { id: "waiting", label: "Waiting for stock" },
-    { id: "not_selling", label: "Not selling" },
+    ...(keepsStock ? [
+      { id: "out" as const, label: "Out of stock" },
+      { id: "low" as const, label: "Low stock" },
+      { id: "waiting" as const, label: "Waiting for stock" },
+      { id: "not_selling" as const, label: "Not selling" },
+    ] : []),
     { id: "draft", label: "Drafts" },
   ];
+  const columns = keepsStock ? 8 : 5;
 
   return (
     <div className="space-y-4">
@@ -208,14 +225,20 @@ export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolb
               <Upload size={15} /> Upload price list
             </Link>
           )}
-          {canManage && (
+          {canManage && keepsStock && (
+            <Link href="/dashboard/purchases/stock-in" aria-label="Stock in" title="Stock in"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-white px-3 text-sm font-semibold text-ink hover:bg-surface-low max-md:h-8 max-md:w-8 max-md:justify-center max-md:px-0">
+              <PackagePlus size={15} /> <span className="max-md:hidden">Stock in</span>
+            </Link>
+          )}
+          {canManage && keepsStock && (
             <Link href="/dashboard/catalog/labels"
               className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-white px-3 text-sm font-semibold text-ink hover:bg-surface-low">
               <Printer size={15} /> Barcode labels
             </Link>
           )}
           {canManage && (
-            <Link href="/dashboard/catalog/items/new" className="btn-primary inline-flex h-9 items-center gap-1.5 !py-0">
+            <Link href="/dashboard/catalog/items/new" className="btn-primary inline-flex h-9 items-center justify-center gap-1.5 !py-0 max-md:order-first max-md:h-11 max-md:w-full">
               <Plus size={16} /> Add item
             </Link>
           )}
@@ -225,9 +248,9 @@ export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolb
 
       <MetaCatalogueBar canManage={canManage} onChanged={() => loadItems(query || undefined)} />
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      {keepsStock && <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         {costsAreHidden ? (
-          <StatCard icon="📦" label="Stock value" value="Not shown" sub={`${stats.pieces} pieces · cost prices are for people who can see Orders`} />
+          <StatCard icon="📦" label="Stock value" value="Not shown" sub={`${stats.pieces} pieces · ${costsOwnerOnly ? COSTS_HIDDEN_NOTE : "cost prices are for people who can see Orders"}`} />
         ) : (
           <StatCard icon="📦" label="Stock value" value={formatPaise(stats.value)}
             sub={`at cost price · ${stats.pieces} pieces${stats.noCost ? ` · ${stats.noCost} without cost` : ""}`} />
@@ -241,7 +264,7 @@ export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolb
           sub="on the waiting list for a sold-out size" active={filter === "waiting"} onClick={() => toggle("waiting")} />
         <StatCard icon="🐢" label="Not selling" value={`${stats.notSelling} ${stats.notSelling === 1 ? "item" : "items"}`}
           sub={`nothing sold in ${NOT_SELLING_DAYS} days`} active={filter === "not_selling"} onClick={() => toggle("not_selling")} />
-      </div>
+      </div>}
 
       <div className="flex flex-wrap gap-2">
         {FILTERS.map((f) => (
@@ -255,7 +278,8 @@ export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolb
 
       {error && <div className="rounded-card border border-danger/30 bg-danger/5 px-4 py-3 text-sm text-danger">{error}</div>}
 
-      <div className="overflow-x-auto rounded-card border border-border bg-white shadow-sm">
+      <div className="md:overflow-x-auto md:rounded-card md:border md:border-border md:bg-white md:shadow-sm">
+        <div className="hidden md:block">
         <table className="w-full min-w-[920px] text-sm">
           <thead>
             <tr className="border-b border-border bg-surface-low text-left font-mono text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
@@ -263,24 +287,24 @@ export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolb
               <th className="px-3 py-3">Sizes / colours</th>
               <th className="px-3 py-3">Price</th>
               <th className="px-3 py-3">GST · HSN</th>
-              <th className="px-3 py-3">Stock</th>
-              <th className="px-3 py-3">Stock value</th>
-              <th className="px-3 py-3" title="People on the waiting list for a sold-out size">Waiting</th>
+              {keepsStock && <th className="px-3 py-3">Stock</th>}
+              {keepsStock && <th className="px-3 py-3">Stock value</th>}
+              {keepsStock && <th className="px-3 py-3" title="People on the waiting list for a sold-out size">Waiting</th>}
               <th className="px-3 py-3" />
             </tr>
           </thead>
           <tbody>
             {isLoading && (
-              <tr><td colSpan={8} className="px-4 py-10 text-center text-ink-muted">
+              <tr><td colSpan={columns} className="px-4 py-10 text-center text-ink-muted">
                 <Loader2 size={16} className="mr-2 inline animate-spin" />Loading items…
               </td></tr>
             )}
             {!isLoading && shown.length === 0 && (
-              <tr><td colSpan={8} className="px-4 py-10 text-center text-ink-muted">
+              <tr><td colSpan={columns} className="px-4 py-10 text-center text-ink-muted">
                 {items.length === 0 ? "No items yet. Tap “Add item” to add your first one." : "Nothing here."}
               </td></tr>
             )}
-            {!isLoading && shown.map((item) => {
+            {!isLoading && paged.pageItems.map((item) => {
               const value = stockValuePaise(item);
               const href = `/dashboard/catalog/items/${item.id}`;
               return (
@@ -292,6 +316,7 @@ export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolb
                       <div className="min-w-0">
                         <p className="flex items-center gap-1.5 font-bold text-ink">
                           <span className="truncate">{item.name}</span>
+                          <BusinessBadge id={item.business_line_id} lines={biz.lines} shown={biz.shown} className={BIZ_PILL} />
                           <SyncDot item={item} />
                           {item.status === "draft" && <span className="rounded-full bg-surface-low px-1.5 text-[10px] font-bold uppercase text-ink-muted">Draft</span>}
                         </p>
@@ -306,9 +331,9 @@ export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolb
                   <td className="px-3 py-3 font-mono text-xs text-ink-muted">
                     {item.gst_rate != null ? `${item.gst_rate}%` : "—"}{item.hsn_code ? ` · ${item.hsn_code}` : ""}
                   </td>
-                  <td className="px-3 py-3"><StockCell item={item} /></td>
-                  <td className="px-3 py-3 tabular-nums text-ink">{value != null ? formatPaise(value) : "—"}</td>
-                  <td className="px-3 py-3 tabular-nums text-ink">{item.waiting || "—"}</td>
+                  {keepsStock && <td className="px-3 py-3"><StockCell item={item} /></td>}
+                  {keepsStock && <td className="px-3 py-3 tabular-nums text-ink">{value != null ? formatPaise(value) : "—"}</td>}
+                  {keepsStock && <td className="px-3 py-3 tabular-nums text-ink">{item.waiting || "—"}</td>}
                   <td className="px-3 py-3 text-right">
                     <Link href={href} onClick={(e) => e.stopPropagation()} className="inline-flex items-center font-semibold text-primary hover:underline">
                       Open <ChevronRight size={14} />
@@ -319,9 +344,65 @@ export function ItemsTab({ canManage, toolbarSlot }: { canManage: boolean; toolb
             })}
           </tbody>
         </table>
+        </div>
+        <div className="space-y-2 md:hidden">
+          {isLoading && (
+            <div className="rounded-2xl border border-surface-mid bg-white px-4 py-10 text-center text-sm text-ink-muted shadow-sm">
+              <Loader2 size={16} className="mr-2 inline animate-spin" />Loading items...
+            </div>
+          )}
+          {!isLoading && shown.length === 0 && (
+            <div className="rounded-2xl border border-surface-mid bg-white px-4 py-10 text-center text-sm text-ink-muted shadow-sm">
+              {items.length === 0 ? "No items yet. Tap \“Add item\” to add your first one." : "Nothing here."}
+            </div>
+          )}
+          {!isLoading && paged.pageItems.map((item) => {
+            const value = stockValuePaise(item);
+            const href = `/dashboard/catalog/items/${item.id}`;
+            const kind = (item.variant_group_id && groupName.get(item.variant_group_id)) || (item.item_type === "product" ? "" : item.item_type);
+            const sizes = sizesText(item);
+            return (
+              <MobileRecordCard key={item.id} className="cursor-pointer p-3" onClick={() => router.push(href)}>
+                <div className="flex items-start gap-3">
+                  <ItemThumb name={item.name} thumbnailUrl={item.thumbnail_url} />
+                  <div className="min-w-0 flex-1">
+                    <MobileRecordHeader
+                      title={
+                        <span className="flex items-center gap-1.5">
+                          <span className="truncate">{item.name}</span>
+                          <BusinessBadge id={item.business_line_id} lines={biz.lines} shown={biz.shown} className={BIZ_PILL} />
+                          <SyncDot item={item} />
+                          {item.status === "draft" && <span className="rounded-full bg-surface-low px-1.5 text-[10px] font-bold uppercase text-ink-muted">Draft</span>}
+                        </span>
+                      }
+                      subtitle={[sizes !== "\—" ? sizes : "", kind].filter(Boolean).join(" \· ") || undefined}
+                      aside={keepsStock ? <StockCell item={item} /> : undefined}
+                    />
+                    <p className="mt-1.5 text-[13px] text-ink">
+                      <span className="font-bold tabular-nums">{item.price_paise != null ? formatPaise(item.price_paise) : "\—"}</span>
+                      {item.gst_rate != null && <span className="text-ink-muted"> \· GST {item.gst_rate}%</span>}
+                      {keepsStock && value != null && <span className="text-ink-muted"> \· Stock value {formatPaise(value)}</span>}
+                      {keepsStock && item.waiting ? <span className="text-ink-muted"> \· {item.waiting} waiting</span> : null}
+                    </p>
+                  </div>
+                </div>
+                <div className="mt-2 flex justify-end">
+                  <Link href={href} onClick={(e) => e.stopPropagation()}
+                    className="inline-flex min-h-9 items-center text-[13px] font-semibold text-primary">
+                    Open <ChevronRight size={14} />
+                  </Link>
+                </div>
+              </MobileRecordCard>
+            );
+          })}
+        </div>
+        <Pagination page={paged.page} total={paged.total} onPageChange={paged.setPage} noun="items" />
       </div>
+      <ServiceRows />
       <p className="text-xs text-ink-muted">
-        Tap an item to see and correct the stock of each size and colour. Stock goes down by itself with every bill.
+        {keepsStock
+          ? "Tap an item to see and correct the stock of each size and colour. Stock goes down by itself with every bill."
+          : "Tap an item to change its name, price and details."}
       </p>
     </div>
   );

@@ -86,14 +86,31 @@ def get_intake_config(tenant_id: str, db=None) -> dict:
     if row and row.data:
         try:
             stored = json.loads(row.data["value"])
-            return {**_DEFAULT_CONFIG, **stored}
+            return _with_gst_gate(tenant_id, {**_DEFAULT_CONFIG, **stored}, db)
         except Exception:
             logger.warning(f"Failed to parse intake_config for tenant {tenant_id}")
     return dict(_DEFAULT_CONFIG)
 
 
+def _with_gst_gate(tenant_id: str, config: dict, db) -> dict:
+    """A composition shop or one not registered for GST adds no GST, like its bills (business_details.charges_gst).
+    The saved percent is kept (so it comes back if the GST type changes); gst_blocked tells every reader to use 0."""
+    config.pop("gst_blocked", None)
+    if config.get("gst_percent"):
+        from app.services.business_details import charges_gst
+        if not charges_gst(tenant_id, db):
+            config["gst_blocked"] = True
+    return config
+
+
+def effective_gst_percent(config: dict):
+    """The GST really added at payment: 0 when off or when the business's GST type does not charge it."""
+    return 0 if config.get("gst_blocked") else (config.get("gst_percent") or 0)
+
+
 def save_intake_config(tenant_id: str, config: dict, db=None) -> None:
     """Persist intake_config to app_settings."""
+    config = {k: v for k, v in config.items() if k != "gst_blocked"}  # worked out on read, never stored
     if db is None:
         from app.db.supabase import get_supabase
         db = get_supabase()
@@ -1041,6 +1058,9 @@ async def route_intake(
         config = get_intake_config(tenant_id, db=db)
         if not config.get("enabled"):
             return False
+        # Businesses on one number: every menu this turn lists only this lead's business (and Shared).
+        from app.services import business_lines
+        config = business_lines.scoped_config(config, business_lines.scope_for_lead(db, tenant_id, lead_id))
 
         session = _get_active_session(lead_id, tenant_id, db)
 
@@ -1394,7 +1414,7 @@ async def route_intake(
                 logger.error(f"Intake session {session['id']} reached payment with no package amount")
                 await _say("payment_delay")
                 return True
-            gst_percent = config.get("gst_percent")
+            gst_percent = effective_gst_percent(config)
             gst_fields = gst_session_fields(subtotal_paise, gst_percent)
             service_noun = config["service_noun"].capitalize()
             try:
@@ -2582,12 +2602,19 @@ def _partner_error(status: int, code: str, error: str) -> tuple[int, dict]:
     return status, {"ok": False, "code": code, "error": error}
 
 
+# Partners copy the example, so it carries the "+": without it a 10-digit overseas number
+# (Singapore 65 + 8 digits) is read as an Indian mobile and reaches a stranger.
+_INVALID_PHONE_ERROR = (
+    "phone is not a valid mobile number. Outside India, start with + and the country code, e.g. +6591234567"
+)
+
+
 async def _partner_switched_off(tenant_id: str) -> tuple[int, dict] | None:
     """Settings > Auto-Reply: Instant Templates master or the Partner API row is off."""
     from app.services.automation_guards import instant_template_allowed
     if await asyncio.to_thread(instant_template_allowed, tenant_id, "partner"):
         return None
-    return _partner_error(409, "auto_reply_off", "Partner API sends are switched off in Settings > Auto-Reply")
+    return _partner_error(409, "auto_reply_off", "Your other app's sends are switched off in Settings > Auto-Reply")
 
 
 def _partner_reference(payload: dict) -> str:
@@ -2702,7 +2729,7 @@ async def partner_send_template(payload: dict, tenant_id: str, db=None) -> tuple
 
     phone = normalize_phone(payload.get("phone"))
     if not phone:
-        return _partner_error(400, "invalid_phone", "phone is not a valid mobile number. Include the country code, e.g. 94771234567")
+        return _partner_error(400, "invalid_phone", _INVALID_PHONE_ERROR)
 
     if _has_dynamic_header_or_url(template):
         return _partner_error(400, "unsupported_template", "Only templates with body variables can be sent")
@@ -2775,7 +2802,7 @@ async def partner_send_text(payload: dict, tenant_id: str, db=None) -> tuple[int
 
     phone = normalize_phone(payload.get("phone"))
     if not phone:
-        return _partner_error(400, "invalid_phone", "phone is not a valid mobile number. Include the country code, e.g. 94771234567")
+        return _partner_error(400, "invalid_phone", _INVALID_PHONE_ERROR)
 
     reference = _partner_reference(payload)
     try:

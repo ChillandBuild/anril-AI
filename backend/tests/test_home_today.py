@@ -103,7 +103,7 @@ def stub_sources(monkeypatch):
 def test_owner_sees_all_in_priority_order_and_defaults_are_first_six(stub_sources):
     out = h.compute_today(FakeDB(ALL_BOXES_DB), _ctx())
     assert out["available"] == list(h.BOX_KEYS)
-    assert out["defaults"] == list(h.BOX_KEYS[:6])
+    assert out["defaults"] == [k for k in h.BOX_KEYS if k not in h.MONEY_LINE_KEYS][:6]
     assert set(out["boxes"]) == set(h.BOX_KEYS)
     assert out["boxes"]["money_in_today"] == {
         "value": 2465000, "unit": "paise", "sub": "8 orders paid", "href": "/dashboard/deals"}
@@ -170,7 +170,7 @@ def test_one_failing_source_is_left_out_not_a_500(stub_sources, monkeypatch):
     assert out["waiting"] is None
     assert out["low_stock"] is None and "low_stock" not in out["available"]
     assert "money_in_today" in out["available"] and out["hot_bar"] is not None
-    assert out["defaults"] == out["available"][:6]
+    assert out["defaults"] == [k for k in out["available"] if k not in h.MONEY_LINE_KEYS][:6]
 
 
 def test_failing_orders_cards_drops_only_the_money_boxes(stub_sources, monkeypatch):
@@ -342,6 +342,43 @@ def test_needs_you_rows_keep_only_the_needs_you_group(monkeypatch):
     assert params["p_tenant_id"] == "t1"
 
 
+def test_home_needs_you_equals_handover_count():
+    """Home's waiting total is the Chats badge number (pending handovers), not the inbox RPC's 3."""
+    from app.services.handover_counts import pending_handover_count
+    db = FakeDB({
+        "chat_handovers": [{"id": "h1"}, {"id": "h2"}],
+        "rpc:get_inbox_counts": {"needs_you": 3},
+    })
+    out = h._waiting_list(db, _ctx())
+    assert out["total"] == 2
+    assert out["total"] == pending_handover_count(db, "t1")
+
+
+def test_waiting_items_are_the_pending_handovers_not_the_inbox_flag():
+    """One meaning of "needs you" (P2-14b): Home lists the same pending handovers it counts. A lead flagged
+    needs_human_intervention with no handover (the inbox RPC's needs_you view) is not listed."""
+    db = FakeDB({
+        "chat_handovers": [{"lead_id": "l1", "opened_at": "2026-11-21T04:00:00+00:00"}],
+        "rpc:get_inbox_chats": [{"lead_id": "l2", "inbox_group": 0, "waiting_since": "2026-11-21T03:00:00+00:00",
+                                 "last_message_content": "flag only"}],
+        "leads": [{"id": "l1", "name": "Arun", "phone": "+91", "segment": "A"}],
+        "messages": [{"lead_id": "l1", "content": "price?", "created_at": "2026-11-21T04:00:00+00:00"}],
+    })
+    out = h._waiting_list(db, _ctx())
+    assert [i["lead_id"] for i in out["items"]] == ["l1"]
+    assert out["items"][0] == {"lead_id": "l1", "name": "Arun", "segment": "A", "last_message": "price?",
+                               "waiting_since": "2026-11-21T04:00:00+00:00"}
+    assert out["total"] == 1
+    assert not any(name == "get_inbox_chats" for name, _ in db.rpc_calls)
+
+
+def test_pending_handover_count_counts_pending_rows_of_this_client_only():
+    from app.services.handover_counts import pending_handover_count
+    db = FakeDB({"chat_handovers": [{"id": "h1"}, {"id": "h2"}, {"id": "h3"}]})
+    assert pending_handover_count(db, "t1") == 3
+    assert pending_handover_count(FakeDB({}), "t1") == 0
+
+
 # ───────────────────────────────────────────────────────────── profit, expenses, feedback (gates)
 
 def _db(**tables):
@@ -429,7 +466,7 @@ def test_failing_new_sources_leave_only_themselves_out(stub_sources, monkeypatch
     for k in ("profit_month", "expenses_today", "feedback_week"):
         assert k not in out["available"]
     assert out["todays_feedback"] is None
-    assert "money_in_today" in out["available"] and out["defaults"] == out["available"][:6]
+    assert "money_in_today" in out["available"] and out["defaults"] == [k for k in out["available"] if k not in h.MONEY_LINE_KEYS][:6]
 
 
 # ───────────────────────────────────────────────────────────── profit, expenses, feedback (values)
@@ -592,3 +629,206 @@ def test_feedback_missing_table_gives_no_box_and_no_list(stub_sources, monkeypat
     db = FakeDB({"deals": []}, errors={"customer_feedback": Exception("PGRST205 could not find the table")})
     out = h.compute_today(db, _ctx())
     assert "feedback_week" not in out["boxes"] and out["todays_feedback"] is None
+
+
+# ───────────────────────────────────────────────────────────── 7-day series (sparklines)
+# NOW is 23 Nov 10:00 IST, so the 7 IST days are 17..23 Nov (oldest first, last = today).
+
+def _lead(db, tenant, created_at, source="whatsapp", **extra):
+    return db.add("leads", **{"tenant_id": tenant, "source": source, "created_at": created_at, "deleted_at": None, **extra})
+
+
+def test_new_enquiries_series_buckets_per_ist_day_with_the_same_filters():
+    db = FakeSupabase()
+    _lead(db, "t1", "2026-11-23T08:00:00+05:30")                       # today
+    _lead(db, "t1", "2026-11-23T00:10:00+05:30")                       # today, just after IST midnight
+    _lead(db, "t1", "2026-11-22T23:50:00+05:30")                       # yesterday, just before midnight
+    _lead(db, "t1", "2026-11-20T12:00:00+05:30")                       # 3 days ago
+    _lead(db, "t1", "2026-11-17T00:00:00+05:30")                       # first day of the window
+    _lead(db, "t1", "2026-11-16T23:59:00+05:30")                       # one minute too old
+    _lead(db, "t2", "2026-11-23T08:00:00+05:30")                       # another client
+    _lead(db, "t1", "2026-11-23T08:00:00+05:30", deleted_at="2026-11-23T09:00:00+05:30")  # deleted
+    _lead(db, "t1", "2026-11-23T08:00:00+05:30", source="telecalling_upload")             # not an inbound source
+    box = h._box_new_enquiries(db, "t1", h._times(NOW))
+    assert box["series"] == [1, 0, 0, 1, 0, 1, 2]
+    assert box["value"] == 2 and box["unit"] == "count"        # the existing fields are unchanged
+    assert box["series"][-1] == box["value"]                   # last point = today's number
+
+
+def test_new_enquiries_series_pages_past_the_thousand_row_cap():
+    db = FakeSupabase()
+    for _ in range(1205):
+        _lead(db, "t1", "2026-11-23T08:00:00+05:30")
+    assert h._new_enquiries_series(db, "t1", h._times(NOW)) == [0, 0, 0, 0, 0, 0, 1205]
+
+
+def test_won_series_is_a_daily_count_not_month_to_date():
+    db = FakeSupabase()
+    _lead(db, "t1", "2026-10-01T10:00:00+05:30", converted_at="2026-11-23T11:00:00+05:30")   # old lead, won today
+    _lead(db, "t1", "2026-11-22T10:00:00+05:30", converted_at="2026-11-22T11:00:00+05:30")
+    _lead(db, "t1", "2026-11-22T10:00:00+05:30", converted_at="2026-11-22T15:00:00+05:30")
+    _lead(db, "t1", "2026-11-05T10:00:00+05:30", converted_at="2026-11-05T11:00:00+05:30")   # this month, outside the 7 days
+    _lead(db, "t1", "2026-11-18T10:00:00+05:30")                                              # not converted
+    _lead(db, "t2", "2026-11-22T10:00:00+05:30", converted_at="2026-11-22T11:00:00+05:30")   # another client
+    t = h._times(NOW)
+    assert h._won_series(db, "t1", t) == [0, 0, 0, 0, 0, 2, 1]
+    box = h._box_won_month(db, "t1", t)
+    assert box["series"] == [0, 0, 0, 0, 0, 2, 1]
+    assert box["value"] == 4 and box["sub"] == "bought this month"     # month-to-date value untouched
+
+
+def test_callbacks_series_counts_any_status_for_the_scheduled_day():
+    db = FakeSupabase()
+    job = lambda tenant, when, status="pending", cadence="callback": db.add(
+        "follow_up_jobs", tenant_id=tenant, cadence=cadence, status=status, scheduled_for=when)
+    job("t1", "2026-11-23T16:00:00+05:30")                   # due later today
+    job("t1", "2026-11-23T10:00:00+05:30", "done")           # done today: still counted
+    job("t1", "2026-11-21T10:00:00+05:30", "done")
+    job("t1", "2026-11-21T11:00:00+05:30", "pending")
+    job("t1", "2026-11-24T00:00:00+05:30")                   # tomorrow: not in the window
+    job("t1", "2026-11-16T23:00:00+05:30", "done")           # too old
+    job("t1", "2026-11-22T10:00:00+05:30", cadence="welcome")  # not a call-back
+    job("t2", "2026-11-22T10:00:00+05:30")                   # another client
+    box = h._box_callbacks(db, "t1", h._times(NOW))
+    assert box["series"] == [0, 0, 0, 0, 2, 0, 2]
+    assert box["value"] == 1 and box["sub"] == "calls to make today"   # value still counts pending only
+
+
+def test_money_series_is_per_day_payments_less_refunds_for_this_client_only():
+    db = FakeSupabase()
+    db.add("deal_payments", tenant_id="t1", amount_paise=100_000, paid_at="2026-11-23T09:00:00+05:30")
+    db.add("deal_payments", tenant_id="t1", amount_paise=50_000, paid_at="2026-11-21T23:30:00+05:30")
+    db.add("deal_payments", tenant_id="t1", amount_paise=70_000, paid_at="2026-11-21T00:30:00+05:30")
+    db.add("deal_payments", tenant_id="t1", amount_paise=9_999, paid_at="2026-11-16T23:00:00+05:30")   # too old
+    db.add("deal_payments", tenant_id="t2", amount_paise=8_888, paid_at="2026-11-23T09:00:00+05:30")   # another client
+    db.add("deal_refunds", tenant_id="t1", amount_paise=30_000, status="done", created_at="2026-11-23T10:00:00+05:30")
+    db.add("deal_refunds", tenant_id="t1", amount_paise=77_000, status="failed", created_at="2026-11-23T10:00:00+05:30")
+    assert h._money_series(db, "t1", h._times(NOW)) == [0, 0, 0, 0, 120_000, 0, 70_000]
+
+
+def _target_db(show_team=False):
+    import json
+    db = FakeSupabase()
+    db.add("app_settings", tenant_id="t1", key="sales_target",
+           value=json.dumps({"monthly_paise": 200_000_00, "months": {}, "show_team": show_team}))
+    db.add("deal_payments", tenant_id="t1", amount_paise=100_000, paid_at="2026-11-22T09:00:00+05:30")
+    db.add("deal_payments", tenant_id="t1", amount_paise=50_000, paid_at="2026-11-23T09:00:00+05:30")
+    db.add("deals", tenant_id="t1")
+    db.add("tenants", id="t1", enabled_features=[])
+    return db
+
+
+def test_target_box_gets_a_money_series_only_for_people_who_see_rupees(stub_sources):
+    out = h.compute_today(_target_db(show_team=True), _ctx(), NOW)
+    box = out["boxes"]["target_month"]
+    assert box["unit"] == "paise" and box["value"] == 150_000
+    assert box["series"] == [0, 0, 0, 0, 0, 100_000, 50_000]
+    # a team member without Orders view: only the %, and no rupee series
+    team = h.compute_today(_target_db(show_team=True), _ctx("staff", ["dashboard.view"]), NOW)
+    assert team["boxes"]["target_month"]["unit"] == "percent"
+    assert "series" not in team["boxes"]["target_month"]
+
+
+def test_set_a_target_box_and_hot_waiting_have_no_series(stub_sources):
+    out = h.compute_today(FakeDB(ALL_BOXES_DB), _ctx())
+    assert out["boxes"]["target_month"]["unit"] == "set_target" and "series" not in out["boxes"]["target_month"]
+    assert "series" not in out["boxes"]["hot_waiting"]
+
+
+def test_a_failing_series_leaves_the_box_as_it_was(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("db hiccup")
+    db = FakeSupabase()
+    _lead(db, "t1", "2026-11-23T08:00:00+05:30")
+    monkeypatch.setattr(h, "_new_enquiries_series", boom)
+    box = h._box_new_enquiries(db, "t1", h._times(NOW))
+    assert box == {"value": 1, "unit": "count", "sub": "0 Hot"}
+
+
+def test_series_is_reused_within_the_ttl_and_per_tenant():
+    from app.services import home_today as ht
+
+    calls = []
+
+    def fn():
+        calls.append(1)
+        return [1, 2, 3, 4, 5, 6, 7]
+
+    a = ht._with_series({}, "won series", fn, "t1", "2026-11-23")
+    b = ht._with_series({}, "won series", fn, "t1", "2026-11-23")
+    c = ht._with_series({}, "won series", fn, "t2", "2026-11-23")
+    assert a["series"] == b["series"] == c["series"] == [1, 2, 3, 4, 5, 6, 7]
+    assert len(calls) == 2  # t1 once, t2 once
+    ht._with_series({}, "won series", fn, "t1", "2026-11-24")
+    assert len(calls) == 3  # a new day is a new series
+
+
+# ───────────────────────────────────────────── speed: the sources run side by side
+
+SLOW_SOURCES = (
+    "_orders_cards", "_box_quotes_open", "_box_new_enquiries", "_box_won_month", "_box_callbacks", "_box_ads",
+    "_box_profit", "_box_expenses_today", "_feedback", "_waiting_list", "_hot", "_low_stock",
+)
+
+
+def _slow(fn, seconds=0.2):
+    import time
+
+    def slowed(*a, **k):
+        time.sleep(seconds)
+        return fn(*a, **k)
+    return slowed
+
+
+def test_sources_run_side_by_side_not_one_after_another(stub_sources, monkeypatch):
+    """The bug: Home's Today call took about 6 s because every source waited for the one before it."""
+    import time
+
+    for name in SLOW_SOURCES:
+        monkeypatch.setattr(h, name, _slow(getattr(h, name)))
+    monkeypatch.setattr(h, "_count_one", _slow(h._count_one))  # the "does the client use it" checks
+
+    start = time.perf_counter()
+    out = h.compute_today(FakeDB(ALL_BOXES_DB), _ctx())
+    took = time.perf_counter() - start
+
+    # One after another this is 12 sources + 3 checks at 0.2 s each = 3 s. Side by side it is about 0.6 s.
+    assert took < 1.5, f"Today took {took:.2f} s: the sources are running one after another"
+    assert out["available"] == list(h.BOX_KEYS)
+    assert out["waiting"]["total"] == 7 and out["low_stock"]["total"] == 2 and out["hot_bar"]["name"] == "Arun"
+
+
+def test_a_source_still_sees_the_read_only_guard(stub_sources, monkeypatch):
+    """Claude Access runs Today in read-only mode. The guard must reach a source wherever it runs."""
+    from app.db.supabase import read_only
+
+    seen = []
+
+    def low_stock(db, tid):
+        seen.append(read_only.get())
+        return {"total": 0, "items": []}
+
+    monkeypatch.setattr(h, "_low_stock", low_stock)
+    token = read_only.set(True)
+    try:
+        h.compute_today(FakeDB(ALL_BOXES_DB), _ctx())
+    finally:
+        read_only.reset(token)
+    assert seen == [True]
+
+
+def test_profit_box_needs_orders_and_purchases_and_a_shop_that_has_sold(stub_sources):
+    """Profit follows the same "has this shop sold anything" check as the order boxes."""
+    sees_both = _ctx("staff", ["dashboard.view", "deals.view", "purchases.view"])
+    assert "profit_month" in h.compute_today(FakeDB(ALL_BOXES_DB), sees_both)["available"]
+    assert "profit_month" not in h.compute_today(FakeDB({**ALL_BOXES_DB, "deals": []}), sees_both)["available"]
+    only_purchases = _ctx("staff", ["dashboard.view", "purchases.view"])
+    assert "profit_month" not in h.compute_today(FakeDB(ALL_BOXES_DB), only_purchases)["available"]
+
+
+def test_money_keys_are_not_default_tiles_but_still_sent_for_the_money_line(stub_sources):
+    out = h.compute_today(FakeDB(ALL_BOXES_DB), _ctx())
+    assert len(out["defaults"]) == 6
+    assert "money_in_today" not in out["defaults"] and "to_collect" not in out["defaults"]
+    assert out["boxes"]["money_in_today"]["value"] == 2465000
+    assert out["boxes"]["to_collect"]["value"] == 500000

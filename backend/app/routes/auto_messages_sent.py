@@ -1,10 +1,13 @@
 """Engage > Auto-Messages > Sent: every message that went out by itself, and the ones that didn't.
 
-One newest-first list merged from four logs, all tenant-scoped:
+One newest-first list merged from five logs, all tenant-scoped:
   auto_message_sends     "When something happens" messages (label = the event)
   scheduled_template_sends  one-time sends (label "One-time send . <template>")
   silence_nudge_jobs     quick AI nudges inside 24 hours ("Quick nudge")
-  reengagement_logs      follow-up steps ("Follow-up . Day 3" / "Follow-up . 2 hrs")
+  reengagement_logs      campaign follow-up steps ("Follow-up . Day 3" / "Follow-up . 2 hrs")
+  campaign_followup_sends  Campaign follow-ups, same shape as Lead Reply ("<follow-up name> . Step 2")
+  lead_reply_followup_sends  Lead Reply follow-ups ("<follow-up name> . Step 2"); a template row
+                         is linked to its delivery, an AI or text row stays "sent" (its text isn't logged)
 
 Status per row: delivered | read | sent | not_sent | will_retry. A "sent" row is upgraded to
 delivered / read / not_sent (a failure Meta reported afterwards, with its reason) only when
@@ -92,7 +95,7 @@ def _read_auto_sends(db, tenant_id: str, since: str) -> list[dict]:
         out.append({
             "source": "auto_message", "id": r["id"], "lead_id": r.get("lead_id"),
             "name": r.get("name"), "phone": r.get("phone"),
-            "label": event_labels.get(event, (event or "").replace("_", " ").capitalize()) if event else "Sent by your app",
+            "label": event_labels.get(event, (event or "").replace("_", " ").capitalize()) if event else "Sent for your app (Partner)",
             "at": r.get("sent_at") or r.get("send_at") or r.get("created_at"),
             "sent_at": r.get("sent_at"), "status": status, "raw_reason": r.get("reason"),
             "match": {"content": f"[Auto-message: {tname}]" if tname else None, "reply_source": "automation"},
@@ -131,6 +134,44 @@ def _read_nudges(db, tenant_id: str, since: str) -> list[dict]:
     } for r in rows]
 
 
+def _read_followup_sends(db, tenant_id: str, since: str, sends: str, followups: str) -> list[dict]:
+    rows = (
+        db.table(sends).select("id, followup_id, lead_id, step_index, status, reason, what, created_at")
+        .eq("tenant_id", tenant_id).gte("created_at", since)
+        .in_("status", ["sent", "sent_fallback", "failed", "skipped_window"])  # waiting / skipped aren't sends
+        .order("created_at", desc=True).limit(PER_SOURCE_CAP).execute().data or []
+    )
+    names: dict[str, str] = {}
+    for batch in _chunks(list({r["followup_id"] for r in rows if r.get("followup_id")})):
+        for f in (db.table(followups).select("id, name").eq("tenant_id", tenant_id)
+                  .in_("id", batch).execute().data or []):
+            names[f["id"]] = f.get("name") or "Follow-up"
+    out = []
+    for r in rows:
+        what = r.get("what") or ""
+        template = r.get("status") == "sent_fallback" or what not in ("AI message", "Your text", "")
+        out.append({
+            "source": "follow_up", "id": r["id"], "lead_id": r.get("lead_id"),
+            "label": f"{names.get(r.get('followup_id'), 'Follow-up')} · Step {int(r.get('step_index') or 0) + 1}",
+            "at": r.get("created_at"), "sent_at": r.get("created_at"),
+            "status": "sent" if r.get("status") in ("sent", "sent_fallback") else "not_sent",
+            "raw_reason": r.get("reason") or ("skipped_window" if r.get("status") == "skipped_window" else None),
+            "match": {"content": f"[Template Broadcast: {what}]" if template and what else None,
+                      "reply_source": "reengagement"},
+        })
+    return out
+
+
+def _read_lead_reply_followups(db, tenant_id: str, since: str) -> list[dict]:
+    """Lead Reply follow-ups (lead_reply_followup_sends, migration 355): "Follow-up name · Step N"."""
+    return _read_followup_sends(db, tenant_id, since, "lead_reply_followup_sends", "lead_reply_followups")
+
+
+def _read_campaign_followups(db, tenant_id: str, since: str) -> list[dict]:
+    """Campaign follow-ups (campaign_followup_sends, migration 358): same shape as Lead Reply."""
+    return _read_followup_sends(db, tenant_id, since, "campaign_followup_sends", "campaign_followups")
+
+
 def _read_followups(db, tenant_id: str, since: str) -> list[dict]:
     def _logs(columns: str):
         return (
@@ -148,13 +189,15 @@ def _read_followups(db, tenant_id: str, since: str) -> list[dict]:
     for batch in _chunks(step_ids):
         for s in (
             db.table("reengagement_steps")
-            .select("id, delay_hours, message_type, message_content, template_name, fallback_template_name")
+            .select("id, type, delay_hours, message_type, message_content, template_name, fallback_template_name")
             .eq("tenant_id", tenant_id).in_("id", batch).execute().data or []
         ):
             steps[s["id"]] = s
     out = []
     for r in rows:
         step = steps.get(r.get("step_id")) or {}
+        if step.get("type") == "broadcast":
+            continue  # old Campaign Follow-up steps: their sends were copied to campaign_followup_sends (358)
         hours = int(step.get("delay_hours") or 0)
         label = f"Follow-up · Day {hours // 24}" if hours >= 24 and hours % 24 == 0 else f"Follow-up · {hours} hrs"
         if r.get("status") == "sent_fallback":
@@ -307,7 +350,9 @@ def list_sent(
 
     rows: list[dict] = []
     for name, reader in (("auto_message_sends", _read_auto_sends), ("scheduled_template_sends", _read_scheduled),
-                         ("silence_nudge_jobs", _read_nudges), ("reengagement_logs", _read_followups)):
+                         ("silence_nudge_jobs", _read_nudges), ("reengagement_logs", _read_followups),
+                         ("lead_reply_followup_sends", _read_lead_reply_followups),
+                         ("campaign_followup_sends", _read_campaign_followups)):
         rows += _safe(name, lambda reader=reader: reader(db, tenant_id, since))
     rows = [r for r in rows if r.get("at")]
     rows.sort(key=lambda r: str(r["at"]), reverse=True)

@@ -112,7 +112,7 @@ export default function PropertyPage({ params }: { params: Promise<{ id: string 
   if (error || !property) return <p className="py-16 text-center text-sm text-ink-muted">This property was not found.</p>;
 
   return (
-    <div className="mx-auto max-w-3xl space-y-5">
+    <div className="w-full space-y-5">
       <Link href="/dashboard/catalog/properties" className="inline-flex items-center gap-1 text-sm font-semibold text-primary">
         <ChevronLeft className="h-4 w-4" aria-hidden /> Properties
       </Link>
@@ -156,7 +156,7 @@ export default function PropertyPage({ params }: { params: Promise<{ id: string 
           )}
         </div>
         <input ref={photoInput} type="file" accept="image/jpeg,image/png" multiple hidden onChange={(e) => addPhotos(e.target.files)} />
-        <p className="text-xs text-ink-muted">The AI agent sends these when a customer asks to see the property.</p>
+        <p className="text-xs text-ink-muted">Anril AI sends these when a customer asks to see the property.</p>
       </section>
 
       <section className="space-y-2 rounded-card border border-border bg-white p-4 shadow-sm">

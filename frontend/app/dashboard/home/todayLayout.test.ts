@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HomeBoxKey } from "@/lib/api";
+import type { BoxKey } from "./todayLayout";
 import {
   BOX_KEYS,
   BOX_META,
@@ -7,6 +8,7 @@ import {
   LIST_KEYS,
   LIST_LABELS,
   MAX_BOXES,
+  PHONE_HOME_ORDER,
   addBox,
   boxSub,
   buildSavePayload,
@@ -15,6 +17,8 @@ import {
   formatRupees,
   isBoxKey,
   isLoss,
+  moneyLine,
+  moneyLineFromToday,
   listIsOn,
   listsFromLayout,
   moveBox,
@@ -24,14 +28,21 @@ import {
   waitingFor,
 } from "./todayLayout";
 
-const ALL_LISTS_ON = { waiting: true, low_stock: true, todays_feedback: true };
+const ALL_LISTS_ON = { waiting: true, low_stock: true, todays_bookings: true, todays_feedback: true };
 
 const today = {
-  available: ["money_in_today", "new_enquiries_today", "hot_waiting", "to_collect", "callbacks_today", "orders_pending", "ads_today"] as HomeBoxKey[],
-  defaults: ["money_in_today", "new_enquiries_today", "hot_waiting", "to_collect", "callbacks_today", "orders_pending"] as HomeBoxKey[],
+  available: ["new_enquiries_today", "hot_waiting", "callbacks_today", "orders_pending", "ads_today", "won_month"] as HomeBoxKey[],
+  defaults: ["new_enquiries_today", "hot_waiting", "callbacks_today", "orders_pending", "ads_today", "won_month"] as HomeBoxKey[],
 };
 
 describe("resolveBoxes", () => {
+  it("leaves out the low stock box when the business keeps no stock", () => {
+    const withStock = { available: [...today.available, "low_stock"] as HomeBoxKey[], defaults: ["low_stock", "hot_waiting"] as HomeBoxKey[] };
+    expect(resolveBoxes({ boxes: ["low_stock", "hot_waiting"] }, withStock)).toEqual(["low_stock", "hot_waiting"]);
+    expect(resolveBoxes({ boxes: ["low_stock", "hot_waiting"] }, withStock, false)).toEqual(["hot_waiting"]);
+    expect(resolveBoxes(null, withStock, false)).toEqual(["hot_waiting"]);
+  });
+
   it("uses the suggested set when there is no saved layout", () => {
     expect(resolveBoxes(null, today)).toEqual(today.defaults);
     expect(resolveBoxes({ boxes: null }, today)).toEqual(today.defaults);
@@ -39,28 +50,28 @@ describe("resolveBoxes", () => {
   });
 
   it("keeps the saved order", () => {
-    expect(resolveBoxes({ boxes: ["ads_today", "money_in_today", "hot_waiting"] }, today)).toEqual([
+    expect(resolveBoxes({ boxes: ["ads_today", "won_month", "hot_waiting"] }, today)).toEqual([
       "ads_today",
-      "money_in_today",
+      "won_month",
       "hot_waiting",
     ]);
   });
 
   it("drops a saved box the person can no longer see", () => {
-    expect(resolveBoxes({ boxes: ["low_stock", "money_in_today", "won_month", "hot_waiting"] }, today)).toEqual([
-      "money_in_today",
+    expect(resolveBoxes({ boxes: ["low_stock", "won_month", "won_month", "hot_waiting"] }, today)).toEqual([
+      "won_month",
       "hot_waiting",
     ]);
   });
 
   it("falls back to the suggested set when nothing saved is still available", () => {
-    expect(resolveBoxes({ boxes: ["low_stock", "won_month"] }, today)).toEqual(today.defaults);
+    expect(resolveBoxes({ boxes: ["low_stock", "target_month"] }, today)).toEqual(today.defaults);
     expect(resolveBoxes({ boxes: [] }, today)).toEqual(today.defaults);
   });
 
   it("ignores unknown and duplicate keys", () => {
-    const boxes = ["money_in_today", "renewals_due", "money_in_today", "hot_waiting"] as unknown as HomeBoxKey[];
-    expect(resolveBoxes({ boxes }, today)).toEqual(["money_in_today", "hot_waiting"]);
+    const boxes = ["won_month", "renewals_due", "won_month", "hot_waiting"] as unknown as HomeBoxKey[];
+    expect(resolveBoxes({ boxes }, today)).toEqual(["won_month", "hot_waiting"]);
   });
 
   it("shows fewer than 6 defaults when fewer are available", () => {
@@ -74,13 +85,13 @@ describe("resolveBoxes", () => {
 });
 
 describe("max 12 guard", () => {
-  const twelve = BOX_KEYS.slice(0, 11) as HomeBoxKey[];
+  const twelve = BOX_KEYS.slice(0, 12);
 
   it("more boxes exist than one person can turn on: the cap is how many are ON, not how many exist", () => {
-    expect(BOX_KEYS).toHaveLength(15);
+    expect(BOX_KEYS).toHaveLength(13);
     expect(MAX_BOXES).toBe(12);
-    const eleven = BOX_KEYS.slice(0, 11);
-    const full = [...eleven, "bookings_today"] as HomeBoxKey[];
+    const eleven = BOX_KEYS.filter((k) => k !== "bookings_today").slice(0, 11);
+    const full: BoxKey[] = [...eleven, "bookings_today"];
     expect(addBox(eleven, "bookings_today")).toEqual(full);
     expect(addBox(full, "profit_month")).toEqual(full);
     expect(addBox(BOX_KEYS.slice(0, 12), "feedback_week")).toEqual(BOX_KEYS.slice(0, 12));
@@ -92,19 +103,19 @@ describe("max 12 guard", () => {
   });
 
   it("addBox refuses a 13th, a duplicate, and an unknown key", () => {
-    const full = new Array(12).fill("money_in_today") as HomeBoxKey[];
+    const full = new Array(12).fill("won_month") as BoxKey[];
     expect(addBox(full, "low_stock")).toEqual(full);
-    expect(addBox(twelve, "money_in_today")).toEqual(twelve);
+    expect(addBox(twelve, "won_month")).toEqual(twelve);
     expect(addBox(["hot_waiting"], "nope")).toEqual(["hot_waiting"]);
     expect(addBox(["hot_waiting"], "low_stock")).toEqual(["hot_waiting", "low_stock"]);
   });
 
   it("buildSavePayload never sends more than 12 or an unknown key", () => {
-    const many = [...BOX_KEYS, ...BOX_KEYS, "profit_month"] as unknown as HomeBoxKey[];
-    const payload = buildSavePayload(many, { waiting: true, low_stock: false, todays_feedback: true });
+    const many = [...BOX_KEYS, ...BOX_KEYS, "profit_month"] as BoxKey[];
+    const payload = buildSavePayload(many, { waiting: true, low_stock: false, todays_bookings: true, todays_feedback: true });
     expect(payload.boxes.length).toBeLessThanOrEqual(MAX_BOXES);
     expect(payload.boxes.every(isBoxKey)).toBe(true);
-    expect(payload.lists).toEqual({ waiting: true, low_stock: false, todays_feedback: true });
+    expect(payload.lists).toEqual({ waiting: true, low_stock: false, todays_bookings: true, todays_feedback: true });
   });
 });
 
@@ -152,18 +163,18 @@ describe("coming-soon keys", () => {
 });
 
 describe("reordering", () => {
-  const list: HomeBoxKey[] = ["money_in_today", "hot_waiting", "to_collect"];
+  const list: BoxKey[] = ["won_month", "hot_waiting", "quotes_open"];
   it("moves down and up", () => {
-    expect(moveBox(list, "money_in_today", 1)).toEqual(["hot_waiting", "money_in_today", "to_collect"]);
-    expect(moveBox(list, "to_collect", -1)).toEqual(["money_in_today", "to_collect", "hot_waiting"]);
+    expect(moveBox(list, "won_month", 1)).toEqual(["hot_waiting", "won_month", "quotes_open"]);
+    expect(moveBox(list, "quotes_open", -1)).toEqual(["won_month", "quotes_open", "hot_waiting"]);
   });
   it("stays put at the ends and for a missing key", () => {
-    expect(moveBox(list, "money_in_today", -1)).toEqual(list);
-    expect(moveBox(list, "to_collect", 1)).toEqual(list);
+    expect(moveBox(list, "won_month", -1)).toEqual(list);
+    expect(moveBox(list, "quotes_open", 1)).toEqual(list);
     expect(moveBox(list, "low_stock", 1)).toEqual(list);
   });
   it("removes a box", () => {
-    expect(removeBox(list, "hot_waiting")).toEqual(["money_in_today", "to_collect"]);
+    expect(removeBox(list, "hot_waiting")).toEqual(["won_month", "quotes_open"]);
   });
 });
 
@@ -171,8 +182,8 @@ describe("lists", () => {
   it("default on, off only when the layout says false", () => {
     expect(listIsOn(null, "waiting")).toBe(true);
     expect(listIsOn({ lists: null }, "low_stock")).toBe(true);
-    expect(listIsOn({ lists: { waiting: false, low_stock: true, todays_feedback: true } }, "waiting")).toBe(false);
-    expect(listIsOn({ lists: { waiting: false, low_stock: true, todays_feedback: true } }, "low_stock")).toBe(true);
+    expect(listIsOn({ lists: { waiting: false, low_stock: true, todays_bookings: true, todays_feedback: true } }, "waiting")).toBe(false);
+    expect(listIsOn({ lists: { waiting: false, low_stock: true, todays_bookings: true, todays_feedback: true } }, "low_stock")).toBe(true);
   });
 });
 
@@ -235,7 +246,7 @@ describe("Profit this month box", () => {
     expect(formatRupees(-30050)).toBe("-₹300.50");
     expect(isLoss("profit_month", { value: -1 })).toBe(true);
     expect(isLoss("profit_month", { value: 0 })).toBe(false);
-    expect(isLoss("to_collect", { value: -1 })).toBe(false);
+    expect(isLoss("quotes_open", { value: -1 })).toBe(false);
     expect(boxSub("profit_month", { value: -250_000, sub: "Nov so far" })).toBe("Loss · Nov so far");
     expect(boxSub("profit_month", { value: 250_000, sub: "Nov so far" })).toBe("Nov so far");
   });
@@ -278,21 +289,34 @@ describe("Feedback this week box", () => {
   });
 });
 
+describe("Today's bookings list", () => {
+  it("can be switched on and off, default on", () => {
+    expect(LIST_KEYS).toContain("todays_bookings");
+    expect(LIST_LABELS.todays_bookings).toBe("Today's bookings");
+    expect(listIsOn(null, "todays_bookings")).toBe(true);
+    expect(listIsOn({ lists: { waiting: true, low_stock: true, todays_bookings: false, todays_feedback: true } }, "todays_bookings")).toBe(false);
+  });
+  it("is saved with the layout", () => {
+    expect(buildSavePayload(["hot_waiting"], { waiting: true, low_stock: true, todays_bookings: false, todays_feedback: true }).lists.todays_bookings).toBe(false);
+  });
+});
+
 describe("Today's feedback list", () => {
   it("can be switched on and off like the others, default on", () => {
     expect(LIST_KEYS).toContain("todays_feedback");
     expect(LIST_LABELS.todays_feedback).toBe("Today's feedback");
     expect(listIsOn(null, "todays_feedback")).toBe(true);
-    expect(listIsOn({ lists: { waiting: true, low_stock: true, todays_feedback: false } }, "todays_feedback")).toBe(false);
+    expect(listIsOn({ lists: { waiting: true, low_stock: true, todays_bookings: true, todays_feedback: false } }, "todays_feedback")).toBe(false);
   });
   it("an older saved layout without it still shows it", () => {
     const old = { lists: { waiting: false, low_stock: true } } as unknown as Parameters<typeof listsFromLayout>[0];
-    expect(listsFromLayout(old)).toEqual({ waiting: false, low_stock: true, todays_feedback: true });
+    expect(listsFromLayout(old)).toEqual({ waiting: false, low_stock: true, todays_bookings: true, todays_feedback: true });
   });
   it("is saved with the layout", () => {
-    expect(buildSavePayload(["hot_waiting"], { waiting: true, low_stock: true, todays_feedback: false }).lists).toEqual({
+    expect(buildSavePayload(["hot_waiting"], { waiting: true, low_stock: true, todays_bookings: true, todays_feedback: false }).lists).toEqual({
       waiting: true,
       low_stock: true,
+      todays_bookings: true,
       todays_feedback: false,
     });
   });
@@ -301,5 +325,57 @@ describe("Today's feedback list", () => {
     expect(starsText(1)).toBe("★☆☆☆☆");
     expect(starsText(9)).toBe("★★★★★");
     expect(starsText(-2)).toBe("☆☆☆☆☆");
+  });
+});
+
+describe("retired money boxes (money now lives on Orders; Home has one line)", () => {
+  const serverToday = {
+    available: ["money_in_today", "hot_waiting", "to_collect"] as HomeBoxKey[],
+    defaults: ["money_in_today", "hot_waiting", "to_collect"] as HomeBoxKey[],
+  };
+
+  it("an old saved layout with the retired keys loads with no error and no blank box", () => {
+    const saved = ["money_in_today", "to_collect", "hot_waiting"] as HomeBoxKey[];
+    expect(resolveBoxes({ boxes: saved }, serverToday)).toEqual(["hot_waiting"]);
+  });
+
+  it("the suggested set never includes a retired key either", () => {
+    expect(resolveBoxes(null, serverToday)).toEqual(["hot_waiting"]);
+  });
+
+  it("they are no longer boxes you can add", () => {
+    expect(BOX_KEYS).not.toContain("money_in_today");
+    expect(BOX_KEYS).not.toContain("to_collect");
+    expect(isBoxKey("money_in_today")).toBe(false);
+    expect(addBox(["hot_waiting"], "to_collect")).toEqual(["hot_waiting"]);
+  });
+});
+
+describe("moneyLine", () => {
+  it("reads money in and still to collect with Indian grouping", () => {
+    expect(moneyLine({ money_in_paise: 1240000, to_collect_paise: 320000 })).toBe("₹12,400 in today · ₹3,200 still to collect");
+    expect(moneyLine({ money_in_paise: 12400000, to_collect_paise: 0 })).toBe("₹1,24,000 in today · ₹0 still to collect");
+  });
+
+  it("is null when this person cannot see money", () => {
+    expect(moneyLine(null)).toBeNull();
+    expect(moneyLineFromToday({ boxes: { hot_waiting: { value: 3, unit: "count", href: "/x" } } })).toBeNull();
+  });
+
+  it("is built from the same Home numbers the server sends", () => {
+    const boxes = {
+      money_in_today: { value: 1240000, unit: "paise", href: "/dashboard/deals" },
+      to_collect: { value: 320000, unit: "paise", href: "/dashboard/deals" },
+    };
+    expect(moneyLineFromToday({ boxes })).toEqual({ money_in_paise: 1240000, to_collect_paise: 320000 });
+    // Only one of the two allowed: show what there is, not a made-up zero.
+    expect(moneyLineFromToday({ boxes: { money_in_today: boxes.money_in_today } })).toBeNull();
+  });
+});
+
+describe("PHONE_HOME_ORDER (phone Home: numbers first)", () => {
+  it("runs quick actions, tiles, needs you, target, then the lists", () => {
+    expect(PHONE_HOME_ORDER).toEqual(["quick", "tiles", "needs_you", "target", "lists"]);
+    expect(PHONE_HOME_ORDER.indexOf("tiles")).toBeLessThan(PHONE_HOME_ORDER.indexOf("needs_you"));
   });
 });

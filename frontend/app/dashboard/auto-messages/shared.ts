@@ -1,3 +1,4 @@
+import { formatDate } from "@/lib/utils";
 import type { AutoMessageEvent, AutoMessageSend, AutoMessageVarSource, AutoMessageVariable } from "@/lib/api";
 
 export const EVENTS: {
@@ -101,11 +102,11 @@ export const SOURCE_LABEL: Record<AutoMessageSend["source"], string> = {
   website: "Website form",
   api: "App / API",
   store: "Shop counter",
-  partner: "Partner API",
+  partner: "Your other app",
 };
 
 /** What the Event column says when an app sent a template ID directly and no event was involved. */
-export const SENT_BY_APP = "Sent by your app";
+export const SENT_BY_APP = "Sent for your app (Partner)";
 
 /** Plain words for the codes the backend writes to auto_message_sends.reason. */
 const REASON_TEXT: Record<string, string> = {
@@ -163,7 +164,7 @@ export function formatWhen(iso: string): string {
   const d = new Date(iso);
   const sameDay = d.toDateString() === new Date().toDateString();
   const time = d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
-  return sameDay ? time : `${d.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}, ${time}`;
+  return sameDay ? time : `${formatDate(d, { short: true })}, ${time}`;
 }
 
 /** Visible keyboard focus on every interactive element. */
@@ -176,7 +177,7 @@ export const inputCls =
   `w-full rounded-xl border border-border bg-white px-3 py-2 font-body text-sm text-ink placeholder:text-ink-muted focus:border-primary/50 focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-60 max-sm:min-h-[44px]`;
 
 export const ghostBtn =
-  `inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-white px-3 py-1.5 font-label text-xs font-semibold text-ink-secondary transition-all hover:border-primary/40 hover:text-primary disabled:cursor-not-allowed disabled:opacity-40 ${focusRing} ${tapArea}`;
+  `inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-white px-3 py-1.5 font-label text-xs font-semibold text-ink-secondary transition-all hover:border-primary/40 hover:text-primary disabled:cursor-not-allowed disabled:opacity-40 ${focusRing} max-sm:h-9`;
 
 export const primaryBtn =
   `inline-flex items-center justify-center gap-1.5 rounded-full bg-primary px-4 py-2 font-label text-xs font-bold text-white shadow-sm transition-all hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50 ${focusRing} ${tapArea}`;

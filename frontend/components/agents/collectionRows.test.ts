@@ -103,6 +103,7 @@ describe("book rows", () => {
     expect(sourceLabel("upload")).toBe("Uploaded");
     expect(sourceLabel("sales_copy")).toBe("Copied from Anril Sales");
     expect(sourceLabel("owner_answers")).toBe("Owner answers");
+    expect(sourceLabel("web")).toBe("From the web");
   });
 });
 

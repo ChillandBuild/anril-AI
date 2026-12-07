@@ -1,6 +1,6 @@
 """Follow-up steps in days (reengagement_steps with delay_hours >= 24): validation, send window,
 one-a-day rule, converted skip, and the plain reason written on failed rows."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -15,7 +15,6 @@ from tests.fake_supabase import FakeSupabase
 T, OTHER = "t1", "t2"
 # 2026-11-22 is a Sunday. IST = UTC + 5:30.
 MON_NOON_IST = datetime(2026, 11, 23, 6, 30, tzinfo=timezone.utc)
-MON_9AM_IST = datetime(2026, 11, 23, 3, 30, tzinfo=timezone.utc)
 MON_9PM_IST = datetime(2026, 11, 23, 15, 30, tzinfo=timezone.utc)
 SUN_NOON_IST = datetime(2026, 11, 22, 6, 30, tzinfo=timezone.utc)
 SAT_NOON_IST = datetime(2026, 11, 21, 6, 30, tzinfo=timezone.utc)
@@ -40,7 +39,7 @@ def _tpl(db, name, status="APPROVED", tenant=T):
 
 
 def _body(delay, message_type="template", template="promo", **kw):
-    return {"type": "inbound", "delay_hours": delay, "target_segments": ["Hot"], "message_type": message_type,
+    return {"type": "campaign_reply", "delay_hours": delay, "target_segments": ["Hot"], "message_type": message_type,
             "message_content": kw.pop("message_content", None), "template_name": template, **kw}
 
 
@@ -82,17 +81,9 @@ def test_longest_wait_is_30_days(client, db):
     assert client.post("/api/v1/reengagement/steps", json=_body(0)).status_code == 400
 
 
-def test_under_24_hours_is_unchanged(client, db):
-    # free text, no template needed, nothing looked up
-    r = client.post("/api/v1/reengagement/steps", json=_body(2, "freeform", None, message_content="hi"))
-    assert r.status_code == 200
-    # a template step under 24h need not even be approved (today's rule)
-    assert client.post("/api/v1/reengagement/steps", json=_body(23, "template", "whatever")).status_code == 200
-
-
 def test_update_applies_the_same_rule(client, db):
     _tpl(db, "promo")
-    sid = client.post("/api/v1/reengagement/steps", json=_body(2, "freeform", None, message_content="hi")).json()["id"]
+    sid = client.post("/api/v1/reengagement/steps", json=_body(24)).json()["id"]
     patch_body = {k: v for k, v in _body(48, "freeform", None, message_content="hi").items() if k not in ("type",)}
     assert client.patch(f"/api/v1/reengagement/steps/{sid}", json=patch_body).status_code == 400
     ok = {k: v for k, v in _body(48).items() if k != "type"}
@@ -125,7 +116,7 @@ def engine(db):
 
 
 def _step(db, hours=48, **kw):
-    return db.add("reengagement_steps", tenant_id=T, type="inbound", delay_hours=hours, target_segments=["Hot"],
+    return db.add("reengagement_steps", tenant_id=T, type="broadcast", delay_hours=hours, target_segments=["Hot"],
                   message_type="template", template_name="promo", **kw)
 
 
@@ -146,9 +137,8 @@ async def test_day_step_sends_inside_window(db, engine):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("now", [SUN_NOON_IST, MON_9PM_IST, MON_9AM_IST])
-async def test_day_step_waits_outside_window_without_a_log_row(db, engine, now):
-    ok = await _run(_step(db), _lead(db), db, now)
+async def test_day_step_waits_outside_default_hours_without_a_log_row(db, engine):
+    ok = await _run(_step(db), _lead(db), db, MON_9PM_IST)
     assert ok is False
     engine.assert_not_awaited()
     assert db.rows("reengagement_logs") == []
@@ -207,7 +197,7 @@ async def test_failed_send_writes_plain_reason(db, engine):
 
 @pytest.mark.asyncio
 async def test_skipped_window_row_has_a_reason(db, engine):
-    step = db.add("reengagement_steps", tenant_id=T, type="inbound", delay_hours=2, target_segments=["Hot"],
+    step = db.add("reengagement_steps", tenant_id=T, type="broadcast", delay_hours=2, target_segments=["Hot"],
                   message_type="freeform", message_content="hi")
     lead = _lead(db, last_inbound_at="2026-01-01T00:00:00+00:00")
     assert await _run(step, lead, db, MON_NOON_IST) is False
@@ -235,3 +225,58 @@ async def test_log_is_written_even_if_reason_column_is_missing(db, engine):
     with patch.object(db, "table", side_effect=table):
         await _run(_step(db), _lead(db), db, MON_NOON_IST)
     assert db.rows("reengagement_logs")[0]["status"] == "failed"
+
+
+def test_campaign_reply_before_the_migration_is_a_plain_503(client, db):
+    _tpl(db, "promo")
+    real = db.table
+
+    def table(name):
+        t = real(name)
+        if name == "reengagement_steps":
+            class Boom:
+                def insert(self, *_a, **_k):
+                    raise RuntimeError('new row violates check constraint "reengagement_steps_type_check" (23514)')
+            return Boom()
+        return t
+
+    body = _body(48)
+    body["type"] = "campaign_reply"
+    with patch.object(db, "table", table):
+        r = client.post("/api/v1/reengagement/steps", json=body)
+    assert r.status_code == 503
+    assert "isn't switched on" in r.json()["detail"]
+
+
+# ---------------------------------------------------------------- the business's message hours (Mon-Fri 10-18)
+import json  # noqa: E402
+
+SAT_NOON = datetime(2026, 11, 28, 6, 30, tzinfo=timezone.utc)      # Saturday 12:00 IST
+MON_1005 = datetime(2026, 12, 7, 4, 35, tzinfo=timezone.utc)       # Monday 10:05 IST
+
+
+def _hours(db, **over):
+    h = {"on": True, "days": [0, 1, 2, 3, 4], "start": "10:00", "end": "18:00"}
+    h.update(over)
+    db.add("app_settings", tenant_id=T, key="message_hours", value=json.dumps(h))
+
+
+@pytest.mark.asyncio
+async def test_day_step_waits_on_a_day_the_business_has_off(db, engine):
+    _hours(db)
+    assert await _run(_step(db), _lead(db), db, SAT_NOON) is False
+    engine.assert_not_awaited()
+    assert db.rows("reengagement_logs") == []
+
+
+@pytest.mark.asyncio
+async def test_day_step_sends_when_message_hours_are_off(db, engine):
+    _hours(db, on=False)
+    assert await _run(_step(db), _lead(db), db, SAT_NOON) is True
+
+
+@pytest.mark.asyncio
+async def test_day_step_sends_when_hours_open_after_the_weekend(db, engine):
+    _hours(db, start="10:00")
+    assert await _run(_step(db), _lead(db), db, MON_1005 - timedelta(minutes=10)) is False   # 09:55: still closed
+    assert await _run(_step(db), _lead(db), db, MON_1005) is True

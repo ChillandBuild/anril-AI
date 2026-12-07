@@ -25,6 +25,7 @@ import json
 import logging
 import re
 from typing import NamedTuple
+from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,10 @@ INTERACTIVE_BODY_MAX = 1024
 LINK_URL_MAX = 2000
 
 _MARKER_RE = re.compile(r"^[ \t>*_`]*CHOICES?[ \t*_`]*[:：][ \t]*(.*?)[ \t*_`]*$", re.IGNORECASE | re.MULTILINE)
+# "[User] [Host]" typed by the model on a line of its own: it copies the button labels that
+# the saved chat (menu_log_text) shows under its past messages. They are its options.
+_TAG_LINE_RE = re.compile(r"^[ \t]*(?:\[[^\[\]\n]{1,72}\][ \t]*){2,10}$", re.MULTILINE)
+_TAG_RE = re.compile(r"\[([^\[\]\n]+)\]")
 _LIST_ITEM_RE = re.compile(
     r"^[ \t]*(?:[-•*▪►‣◦]|\d{1,2}[.)]|\d️⃣|[a-hA-H][.)])[ \t]+(.+?)[ \t]*$"
 )
@@ -80,6 +85,15 @@ def _from_marker(text: str) -> tuple[str, list[str]] | None:
     body = _MARKER_RE.sub("", text)
     body = re.sub(r"\n{3,}", "\n\n", body).strip()
     return body, _unique([o for o in options if o])
+
+
+def _from_tag_line(text: str) -> tuple[str, list[str]] | None:
+    lines = _TAG_LINE_RE.findall(text)
+    if not lines:
+        return None
+    options = _unique([_clean_option(tag) for tag in _TAG_RE.findall(lines[-1])])
+    body = re.sub(r"\n{3,}", "\n\n", _TAG_LINE_RE.sub("", text)).strip()
+    return body, options
 
 
 def _asks(line: str) -> bool:
@@ -130,6 +144,10 @@ _LEAD_IN_RE = re.compile(
     r"which (?:one|works)|prefer|is it)\s+",
     re.IGNORECASE,
 )
+# "Are you looking to join as a User, Host, or Expert": the first option is the end of the
+# sentence, after "as a" / "the" / "for"; the words before it are not part of the option.
+_OPTION_TAIL_RE = re.compile(r"^.*\b(?:as|an?|the|either|between|like|for)\s+(?=\S)", re.IGNORECASE)
+_ARTICLE_RE = re.compile(r"^(?:an?|the)\s+", re.IGNORECASE)
 
 
 def inline_options(text: str) -> list[str]:
@@ -158,6 +176,9 @@ def _options_in(segment: str) -> list[str]:
     parts = [_clean_option(p) for p in _INLINE_SPLIT_RE.split(segment)]
     if parts and _QUESTION_WORD_RE.match(parts[-1]):
         parts = parts[:-1]  # "Morning or evening, which works?"
+    if parts and len(parts[0].split()) > INLINE_OPTION_MAX_WORDS:
+        parts[0] = _OPTION_TAIL_RE.sub("", parts[0])
+    parts = [_ARTICLE_RE.sub("", p) for p in parts]  # "a User, a Host, or an Expert"
     if not 2 <= len(parts) <= INLINE_OPTION_MAX or any(not p for p in parts):
         return []
     if any(len(p.split()) > INLINE_OPTION_MAX_WORDS or len(p) > LIST_ROW_TITLE_MAX for p in parts):
@@ -173,6 +194,9 @@ def extract(text: str) -> tuple[str, list[str]]:
     if marked is not None:
         body, options = marked
         return body, options if 2 <= len(options) else []
+    tagged = _from_tag_line(text)
+    if tagged is not None:
+        return tagged
     listed = _from_list(text)
     if listed is not None:
         return listed
@@ -197,22 +221,41 @@ def _distinct_titles(rows: list[dict]) -> None:
         seen.add(title.casefold())
 
 
-def build_menu(options: list[str], list_label: str = "") -> dict | None:
+def build_menu(options: list[str], list_label: str = "", ids: list[str] | None = None,
+               descriptions: list[str] | None = None) -> dict | None:
     """A menu in the shape deal_turn.send_menu sends, or None for fewer than 2 options.
     Two options are reply buttons, three to ten a list. More than 10 options keep the first
     10: WhatsApp cannot show more in one list. list_label is the text on the bar that opens
-    the list, already in the customer's language (see list_label_for)."""
-    options = _unique([o.strip() for o in options if o and o.strip()])[:LIST_ROW_COUNT_MAX]
-    if len(options) < 2:
+    the list, already in the customer's language (see list_label_for).
+    ids, when given (one per option), replace the default "choice:<n>" ids so a tap can name
+    what it picked (the business picker sends "svc:<line id>"). descriptions, when given, are
+    the list rows' second line."""
+    if ids is not None and len(ids) != len(options):
+        raise ValueError("build_menu: ids must match options one to one")
+    if descriptions is not None and len(descriptions) != len(options):
+        raise ValueError("build_menu: descriptions must match options one to one")
+    entries, seen = [], set()
+    for n, raw in enumerate(options):
+        option = (raw or "").strip()
+        if not option or option.lower() in seen:
+            continue
+        seen.add(option.lower())
+        entries.append((option, ids[n] if ids is not None else None,
+                        (descriptions[n] or "").strip() if descriptions is not None else ""))
+    entries = entries[:LIST_ROW_COUNT_MAX]
+    if len(entries) < 2:
         return None
-    ids = [f"{ID_PREFIX}{i + 1}" for i in range(len(options))]
+    options = [e[0] for e in entries]
+    ids = [e[1] or f"{ID_PREFIX}{n + 1}" for n, e in enumerate(entries)]
     if len(options) == REPLY_BUTTON_COUNT and all(len(o) <= BUTTON_TITLE_MAX for o in options):
         buttons = [{"id": i, "title": o} for i, o in zip(ids, options)]
         return {"kind": "buttons", "options": options, "buttons": buttons}
     rows = []
-    for i, option in zip(ids, options):
+    for i, (option, _, description) in zip(ids, entries):
         row = {"id": i, "title": _row_title(option)}
-        if row["title"] != option:
+        if description:
+            row["description"] = description[:LIST_ROW_DESCRIPTION_MAX]
+        elif row["title"] != option:
             row["description"] = option[:LIST_ROW_DESCRIPTION_MAX]
         rows.append(row)
     _distinct_titles(rows)
@@ -246,6 +289,11 @@ LINK_LABELS = {
     "ru": ("Открыть ссылку", "Оплатить"), "zh": ("打开链接", "立即付款"),
     "ja": ("リンクを開く", "支払う"), "ko": ("링크 열기", "결제하기"),
     "he": ("פתח קישור", "שלם עכשיו"), "el": ("Άνοιγμα συνδέσμου", "Πληρωμή"),
+}
+# The "View product" button on a shop link; other languages fall back to English.
+PRODUCT_LABELS = {
+    "en": "View product", "tanglish": "Product paarunga",
+    "ta": "பொருளைப் பார்க்க", "hi": "प्रोडक्ट देखें",
 }
 _SCRIPT_RANGES = (
     ("ta", 0x0B80, 0x0BFF), ("te", 0x0C00, 0x0C7F), ("kn", 0x0C80, 0x0CFF), ("ml", 0x0D00, 0x0D7F),
@@ -332,6 +380,9 @@ def split_link(text: str) -> Link | None:
     if len(body) > INTERACTIVE_BODY_MAX:
         return None
     open_label, pay_label = LINK_LABELS.get(language_of(URL_RE.sub(" ", text)), LINK_LABELS["en"])
+    if "/shop/" in urlsplit(url).path:
+        label = PRODUCT_LABELS.get(language_of(URL_RE.sub(" ", text)), PRODUCT_LABELS["en"])
+        return Link(body, url, label)
     return Link(body, url, pay_label if _PAYMENT_HOST_RE.match(url) else open_label)
 
 
@@ -404,6 +455,8 @@ _YES_NO_END_RE = re.compile(
     re.IGNORECASE,
 )
 _TAMIL_RE = re.compile(r"[\u0B80-\u0BFF]")
+_OPEN_PART_RE = re.compile(r"\b(?:and|also)\s+(?:what|which|where|when|how|who|why)\b", re.IGNORECASE)
+_ALTERNATIVES_RE = re.compile(r"\b(?:or|allathu)\b(?!\s+(?:not|no)\b)|\u0B85\u0BB2\u0BCD\u0BB2\u0BA4\u0BC1", re.IGNORECASE)
 
 
 def is_vague(message: str) -> bool:
@@ -420,6 +473,8 @@ def yes_no_options(text: str) -> list[str]:
         return []
     if not (_YES_NO_START_RE.search(question) or _YES_NO_END_RE.search(question)):
         return []
+    if _ALTERNATIVES_RE.search(question) or _OPEN_PART_RE.search(question):
+        return []  # "...a User, Host, or Expert?" / "..., and what is your area?" is not yes or no
     return ["ஆம்", "வேண்டாம்"] if _TAMIL_RE.search(question) else ["Yes", "No"]
 
 

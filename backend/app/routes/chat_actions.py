@@ -5,12 +5,12 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import require_owner, require_permission
-from app.services import ai_teach, teach
-from app.services.knowledge_versions import save_description
+from app.services import ai_teach, consistency, teach
+from app.services import situations as sit
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -43,12 +43,33 @@ def mark_seen(lead_id: UUID, ctx: dict = Depends(require_conversations_view)):
 class BookingIn(BaseModel):
     booked_for: datetime | None = None
     note: str | None = Field(None, max_length=300)
+    # Send "your visit is booked for ..." on WhatsApp (inside the 24-hour window).
+    send_confirmation: bool = False
+
+
+def _own_lead(db, ctx: dict, lead_id: UUID) -> None:
+    """404 unless the chat is this business's and (for a telecaller) given to them."""
+    rows = (db.table("leads").select("id,assigned_to").eq("id", str(lead_id)).eq("tenant_id", ctx["tenant_id"])
+            .is_("deleted_at", "null").limit(1).execute()).data or []
+    if not rows or (ctx.get("role") == "caller" and ctx.get("caller_id") and rows[0].get("assigned_to") != ctx["caller_id"]):
+        raise HTTPException(status_code=404, detail="Chat not found")
+
+
+@router.get("/{lead_id}/visit-guess")
+async def visit_guess(lead_id: UUID, ctx: dict = Depends(require_conversations_reply)):
+    """Mark Booked: the visit time the customer gave in the chat ({at, quote}), to fill the date."""
+    from app.services import visit_booking
+    db = get_supabase()
+    _own_lead(db, ctx, lead_id)
+    return await visit_booking.guess(db, ctx["tenant_id"], str(lead_id))
 
 
 @router.put("/{lead_id}/booking")
-def book_visit(lead_id: UUID, payload: BookingIn, ctx: dict = Depends(require_conversations_reply)):
-    """Marks the chat Booked. Booking clears Not buying: the newer decision wins."""
-    lead = _update_lead(lead_id, ctx["tenant_id"], {
+async def book_visit(lead_id: UUID, payload: BookingIn, ctx: dict = Depends(require_conversations_reply)):
+    """Marks the chat Booked. Booking clears Not buying: the newer decision wins. With send_confirmation
+    and a time, the customer gets the confirmation on WhatsApp ("confirmation": {sent, reason})."""
+    import asyncio
+    lead = await asyncio.to_thread(_update_lead, lead_id, ctx["tenant_id"], {
         "booked_at": _now(),
         "booked_for": payload.booked_for.isoformat() if payload.booked_for else None,
         "booking_note": (payload.note or "").strip() or None,
@@ -56,6 +77,10 @@ def book_visit(lead_id: UUID, payload: BookingIn, ctx: dict = Depends(require_co
         "lost_reason": None,
         "lost_auto": False,
     })
+    if payload.send_confirmation and payload.booked_for:
+        from app.services import visit_booking
+        lead = {**lead, "confirmation": await visit_booking.send_confirmation(
+            get_supabase(), ctx["tenant_id"], str(lead_id), payload.booked_for.isoformat())}
     return lead
 
 
@@ -64,8 +89,21 @@ def cancel_booking(lead_id: UUID, ctx: dict = Depends(require_conversations_repl
     return _update_lead(lead_id, ctx["tenant_id"], {"booked_at": None, "booked_for": None, "booking_note": None})
 
 
+NOT_BUYING_REASON_MAX = 120
+
+
 class NotBuyingIn(BaseModel):
-    reason: str = Field(..., min_length=1, max_length=120)
+    """A reason from the list, or the team's own words ("Other..."): trimmed, extra spaces
+    collapsed, cut at 120 characters. Blank is refused."""
+    reason: str = Field(..., min_length=1, max_length=2000)
+
+    @field_validator("reason", mode="after")
+    @classmethod
+    def _tidy(cls, v: str) -> str:
+        v = " ".join(v.split())[:NOT_BUYING_REASON_MAX].strip()
+        if not v:
+            raise ValueError("Write a reason")
+        return v
 
 
 @router.put("/{lead_id}/not-buying")
@@ -73,12 +111,22 @@ def mark_not_buying(lead_id: UUID, payload: NotBuyingIn, ctx: dict = Depends(req
     """Marks the chat Lost with a reason. A later payment still shows it as Came / Paid."""
     return _update_lead(lead_id, ctx["tenant_id"], {
         "lost_at": _now(),
-        "lost_reason": payload.reason.strip(),
+        "lost_reason": payload.reason,
         "lost_auto": False,
         "booked_at": None,
         "booked_for": None,
         "booking_note": None,
     })
+
+
+@router.get("/{lead_id}/lost-guess")
+async def lost_guess(lead_id: UUID, ctx: dict = Depends(require_conversations_reply)):
+    """Mark Lost: the reason chips for this business and Anril AI's guess from the chat
+    ({choices, reason, quote}). A telecaller only for their own customers."""
+    from app.services import lost_reasons
+    db = get_supabase()
+    _own_lead(db, ctx, lead_id)
+    return await lost_reasons.guess(db, ctx["tenant_id"], str(lead_id))
 
 
 @router.delete("/{lead_id}/not-buying")
@@ -135,34 +183,22 @@ async def teach_suggestion(lead_id: UUID, ctx: dict = Depends(require_owner)):
 
 
 class TeachIn(BaseModel):
-    when: str = Field(..., min_length=3, max_length=160)
-    say: str = Field(..., min_length=1, max_length=400)
+    when: str = Field(..., min_length=3, max_length=sit.MAX_WHEN)
+    say: str = Field(..., min_length=1, max_length=sit.MAX_DO)
 
 
 @router.post("/teach")
 def save_taught_answer(payload: TeachIn, background_tasks: BackgroundTasks, ctx: dict = Depends(require_owner)):
-    """Saves the answer into Anril Setup > Teach & offers (ai_teach_items), where the owner can
-    change or delete it. The same question taught again updates that entry. Until migration 311 is
-    applied, falls back to the old way: one rule line in the Description."""
+    """Saves the answer as a Situations card (WHEN -> DO) in Knowledge, where the owner can change
+    or delete it. The same question taught again updates that card."""
     tenant_id = ctx["tenant_id"]
+    db = get_supabase()
     try:
-        item = ai_teach.save_item(get_supabase(), tenant_id, "answer", payload.when, payload.say,
-                                  source="chat", user_id=ctx.get("user_id"))
-        return {"saved": True, "line": teach.rule_line(payload.when, payload.say), "item_id": item.get("id")}
+        item = sit.create_card(db, tenant_id, payload.when, payload.say, user_id=ctx.get("user_id"), source="chat")
     except ai_teach.TeachError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc))
     except ai_teach.TableMissing:
-        logger.warning("ai_teach_items missing (migration 311 not applied): saving the taught answer in the Description")
-    line = teach.rule_line(payload.when, payload.say)
-    text, errors = teach.description_with_rule(tenant_id, line)
-    if errors:
-        raise HTTPException(
-            status_code=422,
-            detail="Your business description is full (700 words). Shorten it in Knowledge Base, then save this answer.",
-        )
-    save_description(get_supabase(), tenant_id, text, "edit", ctx.get("user_id"))
-    from app.routes.ai_tune import queue_rubric_for_description
-    from app.services.consistency import run_check_safely
-    queue_rubric_for_description(tenant_id, text)
-    background_tasks.add_task(run_check_safely, tenant_id)
-    return {"saved": True, "line": line}
+        raise HTTPException(status_code=503, detail=ai_teach.NOT_READY)
+    background_tasks.add_task(sit.embed_item, tenant_id, item["id"], item["prompt"])
+    background_tasks.add_task(consistency.run_check_safely, tenant_id)
+    return {"saved": True, "line": teach.rule_line(payload.when, payload.say), "item_id": item.get("id")}

@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/client";
+import type { ProfileResponse } from "@/app/dashboard/knowledge/profileSections";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "https://aira-ai-5tfr.onrender.com";
 const MAX_LEADS_LIST_LIMIT = 200;
@@ -18,7 +19,7 @@ export interface LeadFilters {
   group_id?: string;
   /** The clickable KPI cards: "repeat" = bought 2+ times, "quiet" = bought before, not in 90 days. */
   bought?: "repeat" | "quiet";
-  /** A caller id, "unassigned", or "ai_agent" (nobody assigned; the AI agent handles it). */
+  /** A caller id, "unassigned", or "ai_agent" (nobody assigned; Anril AI handles it). */
   assigned_to?: string;
   source_filter?: string;
   broadcast_id?: string;
@@ -60,6 +61,8 @@ export interface LeadsSummary {
 export interface GroupRule {
   segment?: "A" | "B" | "C" | "D";
   buyer?: true;
+  /** A "Came from" choice of the All people list (same values). */
+  came_from?: string;
   source_filter?: "inbound" | "organic" | "meta_ads" | "broadcast";
   broadcast_id?: string;
   ad_campaign_id?: string;
@@ -69,6 +72,11 @@ export interface GroupRule {
   assigned_to?: string;
   reply_window?: "open" | "closed";
   bought?: "repeat" | "quiet";
+  /** A Customers tag (matched ignoring case). */
+  tag?: string;
+  /** Total paid, in paise. Needs the deals.view permission to read or save. */
+  spend_min_paise?: number;
+  spend_max_paise?: number;
 }
 
 export interface CustomerGroup {
@@ -81,14 +89,20 @@ export interface CustomerGroup {
   rule_text: string | null;
   /** Everyone in it today, Said-stop people included. */
   member_count: number;
+  /** The count could not be read just now (member_count is then 0). */
+  count_unknown?: boolean;
   /** How many of them are on Said stop (nothing is sent to them). */
   stop_count: number;
   made_by: string | null;
   created_at: string;
+  /** Where the group is used: "Reach", "Call IQ", "Follow-ups". Only on the list. */
+  used_by?: string[];
+  /** The rule has a spend filter this person may not see (no deals.view). */
+  spend_hidden?: boolean;
 }
 
 /** How a person got on Said stop. null = before Anril recorded it. */
-export type SaidStopSource = "stop_reply" | "chat_ai" | "call" | "staff" | null;
+export type SaidStopSource = "stop_reply" | "chat_ai" | "call" | "staff" | "blocked" | null;
 
 export interface SaidStopPerson {
   id: string;
@@ -98,6 +112,8 @@ export interface SaidStopPerson {
   source: SaidStopSource;
   /** Broadcast name, what they wrote, the caller's or staff member's name. */
   detail: string | null;
+  /** Staff blocked this person (they may also have said stop). */
+  blocked?: boolean;
 }
 
 export interface SaidStopList {
@@ -154,6 +170,8 @@ export interface Lead {
   opted_out: boolean;
   converted_at?: string | null;
   assigned_to?: string | null;
+  /** Business this chat is about (null = none yet). Absent until migration 369 is live. */
+  business_line_id?: string | null;
   needs_human_intervention?: boolean;
   tg_username?: string | null;
   ig_user_id?: string | null;
@@ -202,7 +220,8 @@ export interface Lead {
   /** Latest broadcast this person was in, with the interest it gave them. */
   broadcast_score?: { broadcast_id: string; broadcast_name: string | null; segment: string } | null;
   blocked_by_name?: string | null;
-  /** Chats list only: 0 = needs you, 1 = AI agent is handling, 2 = handled by the team. */
+  blocked_reason?: string | null;
+  /** Chats list only: 0 = needs you, 1 = Anril AI is handling, 2 = handled by the team. */
   inbox_group?: 0 | 1 | 2 | null;
   /** Chats list only: when the customer's unanswered message arrived. */
   waiting_since?: string | null;
@@ -243,6 +262,8 @@ export interface CatalogItem {
   cost_price_paise?: number | null;
   hsn_code?: string | null;
   low_stock_at?: number | null;
+  /** Business this item belongs to (null = Shared). Absent until migration 369 is live. */
+  business_line_id?: string | null;
   /** Batches & expiry switched on for this item. */
   tracks_batches?: boolean;
   /** Item page (migration 315): own advance (null = the shop's rule), what the AI may say. */
@@ -263,7 +284,8 @@ export interface CatalogItem {
 
 export interface CatalogItemDetail extends CatalogItem {
   group_name: string | null;
-  photos: { id: string; url: string; label: string | null }[];
+  /** colour = the colour this photo shows; the AI never sends it while that colour is out of stock. */
+  photos: { id: string; url: string; label: string | null; colour?: string | null }[];
   sold_this_month: number;
   waiting: number;
   public_url: string;
@@ -322,6 +344,17 @@ export interface CatalogAiRules {
   max_images_ceiling: number;
 }
 
+export interface SentCard {
+  kind: "buttons" | "cta" | "list" | "flow" | "catalog";
+  header_image?: string | null;
+  header_text?: string | null;
+  footer?: string | null;
+  buttons?: string[];
+  list_button?: string | null;
+  rows?: string[];
+  cta_label?: string | null;
+}
+
 export interface Message {
   id: string;
   lead_id: string;
@@ -335,6 +368,12 @@ export interface Message {
   media_type?: "image" | "document" | "audio" | "video" | "sticker" | null;
   media_filename?: string | null;
   media_mime_type?: string | null;
+  /** Bytes of the kept file (document card "PDF · 340 KB"). */
+  media_size_bytes?: number | null;
+  /** What the AI read in a photo or short PDF. */
+  media_note?: string | null;
+  /** The buttons / banner / link of a WhatsApp message Anril sent. */
+  card?: SentCard | null;
   created_at: string;
   /** Real WhatsApp/Meta receipt: sent ✓, delivered ✓✓, read ✓✓ (blue), failed. */
   delivery_status?: "sent" | "delivered" | "read" | "failed" | null;
@@ -342,6 +381,8 @@ export interface Message {
   /** The teammate who sent an outbound reply (null for AI, automations and older rows). */
   sent_by_user_id?: string | null;
   sent_by_name?: string | null;
+  /** A sent template's words; content keeps the "[Template: name]" marker. */
+  template_text?: string | null;
 }
 
 export interface Caller {
@@ -418,9 +459,33 @@ export interface WrapupPayload {
   duration_seconds?: number;
   manual_started_at?: string;
   manual_ended_at?: string;
+  /** "Next step booked" with a service and time picked: the backend makes a real booking. */
+  booking?: { service_id: string; resource_id?: string; start_at: string } | null;
+}
+
+export interface WrapupBookingOptions {
+  enabled: boolean;
+  services: { id: string; name: string; duration_min: number }[];
+}
+export interface WrapupBookingTime {
+  start_at: string;
+  resource_id: string;
+  resource_name: string;
+}
+
+/** What the AI thinks the wrap-up should be. Only ever pre-fills the form; the telecaller's Save is what counts. */
+export interface AiSuggestion {
+  version: number;
+  manual_status: "connected";
+  outcome?: CallResult;
+  temperature?: "hot" | "warm" | "cold";
+  visit?: { wanted: boolean; start_at: string | null; said: string | null };
+  story?: string;
+  topic?: string;
 }
 
 export interface WrapupContext {
+  ai_suggestion?: AiSuggestion | null;
   connect_prefill: CallConnect | null;
   never_connected: boolean;
   failed_before: number;
@@ -434,6 +499,7 @@ export interface WrapupSaved {
   call_status: LeadCallStatus | null;
   next_action_at: string | null;
   deal_id: string | null;
+  booking_id?: string | null;
   score: number | null;
   score_status: CallScoreStatus | null;
 }
@@ -617,6 +683,8 @@ export interface CallEvaluation {
   crm_correction?: { from: CallTemperature; to: CallTemperature } | null;
   /** Manager review route only. */
   report?: CallReport;
+  /** The AI's wrap-up suggestion (only ever pre-fills the telecaller's form). */
+  suggestion?: AiSuggestion | null;
 }
 
 export type CallAiStatus = "pending" | "transcribing" | "scoring" | "done" | "failed";
@@ -696,6 +764,21 @@ export interface ReviewLead {
   last_activity_at: string | null;
 }
 
+export interface DialCheckRow {
+  key: string;
+  label: string;
+  state: "ok" | "blocked" | "warn" | "not_checked";
+  detail: string | null;
+}
+
+export interface DialCheck {
+  customer: { id: string; name: string | null; segment: string | null; phone: string | null; came_from: string | null; source?: string | null; last_chat_at: string | null } | null;
+  checks: DialCheckRow[];
+  calling_from: "office" | "sim";
+  can_call: boolean;
+  blocked_reason: string | null;
+}
+
 export interface CallLog {
   id: string;
   lead_id: string | null;
@@ -746,6 +829,8 @@ export interface CallLog {
   leads?: { phone: string | null; name: string | null } | null;
   callers?: { name: string | null } | null;
   caller_id?: string | null;
+  /** Call Review only: a manager already sent this call's coach tip to the telecaller's bell. */
+  tip_shared?: boolean;
 }
 
 export interface NoteWithLead {
@@ -946,6 +1031,9 @@ export interface AutoMessageSend {
   event: AutoMessageEvent | null;
   source: "website" | "api" | "store" | "partner";
   template_name: string | null;
+  /** Meta category and language of that template, for a friendly name (lib/templateName.ts). */
+  template_category?: string | null;
+  template_language?: string | null;
   status: "queued" | "sending" | "sent" | "failed" | "skipped";
   reason: string | null;
   send_at: string;
@@ -984,7 +1072,7 @@ export interface WabaTemplate {
 export interface ReengagementStep {
   id: string;
   tenant_id: string;
-  type: "broadcast" | "inbound";
+  type: "campaign_reply";
   broadcast_id?: string | null;
   delay_hours: number;
   target_segments: string[];
@@ -998,6 +1086,118 @@ export interface ReengagementStep {
   created_at: string;
 }
 
+/** The 11 lead sources a Lead Reply follow-up can be limited to. Empty list = every source. */
+export type LeadReplySourceKey =
+  | "whatsapp"
+  | "meta_ads"
+  | "google_ads"
+  | "instant_forms"
+  | "instagram"
+  | "facebook"
+  | "telegram"
+  | "justdial"
+  | "indiamart"
+  | "website"
+  | "upload";
+
+export interface LeadReplyStep {
+  /** Wait before this step: from the lead's last message (step 1) or from the step before. 1 minute to 30 days. */
+  delay_minutes: number;
+  message_type: "ai" | "text" | "template";
+  message_content: string | null;
+  template_name: string | null;
+  template_variables: string[] | null;
+  fallback_template_name: string | null;
+  fallback_template_variables: string[] | null;
+}
+
+/** What a follow-up's wait counts from: the lead's last reply, our last message, or whichever came last. */
+export type FollowUpClock = "last_reply" | "our_last" | "both";
+
+export interface LeadReplyFollowUp {
+  id: string;
+  name: string;
+  enabled: boolean;
+  target_segments: ("A" | "B" | "C" | "D")[];
+  target_sources: LeadReplySourceKey[];
+  target_group_id: string | null;
+  /** Instant forms to limit this follow-up to; empty = any form. */
+  target_form_ids: string[];
+  clock: FollowUpClock;
+  stop_on_booked: boolean;
+  stop_on_lost: boolean;
+  steps: LeadReplyStep[];
+  sent_count: number;
+  created_at: string;
+}
+
+/** What POST and PUT take: a follow-up without the fields the server fills in. */
+export type LeadReplyFollowUpBody = Omit<LeadReplyFollowUp, "id" | "sent_count" | "created_at">;
+
+export interface LeadReplySettings {
+  /** Most follow-up messages one lead gets in an India day, 1 to 10. */
+  daily_cap: number;
+}
+
+export interface LeadReplyHistoryRow {
+  id: string;
+  lead_id: string;
+  lead_name: string | null;
+  lead_phone: string | null;
+  lead_segment: string | null;
+  source_label: string | null;
+  step_number: number;
+  what: string | null;
+  status: "sent" | "sent_fallback" | "delivered" | "read" | "not_sent" | "failed" | "skipped_window" | "waiting" | "skipped";
+  reason: string | null;
+  why: string | null;
+  sent_at: string;
+}
+
+export interface LeadReplyHistoryPage {
+  data: LeadReplyHistoryRow[];
+  total: number;
+  page: number;
+  per_page: number;
+}
+
+/** What happens when the steps run out: hand the lead back, or start again. */
+export type CampaignAfterDone = "hand_back" | "restart";
+
+/** A campaign follow-up has no lead-source or form filter: the broadcast already picks the people. */
+export interface CampaignFollowUp extends Omit<LeadReplyFollowUp, "target_sources" | "target_form_ids"> {
+  broadcast_id: string;
+  /** "template · 27 Nov, 10:38 AM · 34 people"; null when the broadcast can't be read. */
+  broadcast_label: string | null;
+  after_done: CampaignAfterDone;
+}
+
+export type CampaignFollowUpBody = Omit<CampaignFollowUp, "id" | "sent_count" | "created_at" | "broadcast_label">;
+
+export interface CampaignHistoryRow {
+  id: string;
+  lead_id: string;
+  lead_name: string | null;
+  lead_phone: string | null;
+  step_number: number;
+  what: string | null;
+  status: "sent" | "sent_fallback" | "delivered" | "read" | "not_sent" | "waiting" | "skipped";
+  why: string | null;
+  sent_at: string;
+}
+
+export interface CampaignBroadcastOption {
+  id: string;
+  label: string;
+}
+
+export interface CampaignHistoryPage {
+  data: CampaignHistoryRow[];
+  total: number;
+  page: number;
+  per_page: number;
+}
+
 export interface ReengagementLog {
   id: string;
   step_id: string;
@@ -1009,8 +1209,43 @@ export interface ReengagementLog {
   leads?: { name: string | null; phone: string; segment: string | null } | null;
 }
 
+export interface SituationCard {
+  id: string;
+  when: string;
+  do: string;
+  source: string | null;
+  business_line_id: string | null;
+  /** "Shared" or the business name. */
+  line_name: string;
+  updated_at: string | null;
+  has_embedding: boolean;
+}
+
+export interface SituationList {
+  cards: SituationCard[];
+  total_chars: number;
+  /** True while every card still goes into every reply (total under 2,500 characters). */
+  all_in: boolean;
+}
+
+export interface SituationProblem {
+  block: number | null;
+  text: string;
+  error: string;
+}
+
+export interface SituationVersion {
+  id: string;
+  item_id: string | null;
+  when: string;
+  do: string;
+  reason: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
 export interface KnowledgeReadinessItem {
-  key: "about" | "how_to_buy" | "prices" | "handover" | "who" | "never" | "questions" | "voice";
+  key: "about" | "how_to_buy" | "prices" | "handover" | "who" | "job" | "never" | "hours_contact" | "questions" | "voice";
   label: string;
   level: "must" | "nice" | "optional";
   ok: boolean;
@@ -1027,79 +1262,6 @@ export interface KnowledgeDocContent {
   full_text: string;
   /** False for documents uploaded before the original file was kept — text only. */
   downloadable: boolean;
-  /** False for legacy files that were never sorted (Aira still reads all of them). */
-  sorted: boolean;
-  sort_state: "sorting" | "review" | "failed" | null;
-}
-
-// ─── Knowledge Auto-Sort ─────────────────────────────────────────────────────
-
-export interface KnowledgeHunk {
-  id: string;
-  kind: "add" | "change" | "remove";
-  /** Index into splitLines(base_description) where old_lines begin. */
-  start: number;
-  old_lines: string[];
-  new_lines: string[];
-  /** The hunk edits a line the client wrote — unticked by default. */
-  touches_client_lines: boolean;
-}
-
-export interface KnowledgeConflict {
-  id: string;
-  topic: string;
-  heading: string;
-  option_a: string;
-  source_a: string;
-  option_b: string;
-  source_b: string;
-}
-
-export interface KnowledgeFactDisagreement {
-  id: string;
-  where: "description" | "file";
-  topic: string;
-  new_value: string;
-  existing_value: string;
-  document_name: string | null;
-  existing_line: string | null;
-  proposed_line: string | null;
-  client_line: boolean;
-}
-
-export interface KnowledgeReview {
-  review_id: string;
-  document_id: string;
-  document_name: string;
-  origin: "upload" | "resort";
-  stale: boolean;
-  base_version_id: string;
-  base_description: string;
-  proposed_description: string;
-  hunks: KnowledgeHunk[];
-  conflicts: KnowledgeConflict[];
-  fact_disagreements: KnowledgeFactDisagreement[];
-  facts: string;
-  unverified: string[];
-  left_out: { text: string; note: string }[];
-  left_out_rules: string[];
-  truncated: boolean;
-  replaces_document: { id: string; name: string } | null;
-  word_count: number;
-  soft_word_limit: number;
-  /** A sentence the upload contained telling customers how to reach a person
-   *  (e.g. "Call Priya at 98765 43210"). "" when none was found. Never saved
-   *  automatically -- the client chooses to use it as their handover line. */
-  suggested_handover: string;
-}
-
-export type KnowledgeConflictChoice = "a" | "b" | "none";
-
-export interface KnowledgeApplyChoices {
-  base_version_id: string;
-  accepted_hunk_ids: string[];
-  conflict_choices: Record<string, KnowledgeConflictChoice>;
-  accepted_update_ids: string[];
 }
 
 export type KnowledgeVersionReason =
@@ -1107,7 +1269,6 @@ export type KnowledgeVersionReason =
   | "edit"
   | "upload"
   | "delete_document"
-  | "resort"
   | "restore";
 
 export interface KnowledgeVersion {
@@ -1118,16 +1279,6 @@ export interface KnowledgeVersion {
   reason: KnowledgeVersionReason;
   created_by: string | null;
   created_at: string;
-}
-
-export interface KnowledgeDeletePreview {
-  base_version_id: string;
-  document_name: string;
-  chunk_count: number;
-  has_facts: boolean;
-  remove_lines: string[];
-  edited_lines: { original: string; current: string }[];
-  description_will_change: boolean;
 }
 
 export interface SystemStatus {
@@ -1155,6 +1306,11 @@ export interface AnalyticsOverview {
   by_segment_today: Record<"A" | "B" | "C" | "D", number>;
   channel_breakdown: { whatsapp: number; instagram: number; facebook: number; telegram: number; upload: number; manual: number; indiamart?: number; justdial?: number; meta_form?: number; website?: number; api?: number; store?: number };
   channel_breakdown_today: { whatsapp: number; instagram: number; facebook: number; telegram: number; upload: number; manual: number; indiamart?: number; justdial?: number; meta_form?: number; website?: number; api?: number; store?: number };
+  /** Leads created in the last 7 IST days (today included), same shape as the two above. Optional so a
+   *  frontend deployed ahead of the backend falls back to today's breakdown. */
+  channel_breakdown_7d?: { whatsapp: number; instagram: number; facebook: number; telegram: number; upload: number; manual: number; indiamart?: number; justdial?: number; meta_form?: number; website?: number; api?: number; store?: number };
+  /** Chats today handed to a person because the AI had no answer (the AI report card's count). */
+  couldnt_answer_today?: number;
   total_leads: number;
   ad_attributed_leads: number;
   ad_attributed_leads_today: number;
@@ -1351,6 +1507,8 @@ export interface ClientRole {
   permissions: string[];
   is_system_template: boolean;
   is_telecaller: boolean;
+  /** P112: what this role can do, by grid row key. Display only. */
+  grid?: Record<string, boolean>;
   created_at: string;
   updated_at: string;
 }
@@ -1369,6 +1527,14 @@ export interface RbacUser {
   team_id?: string | null;
   team_name?: string | null;
   leads_teams?: string[];
+  /** v9.2 #48: one line from their role, e.g. "Can make calls and see leads". */
+  can_do?: string;
+  /** P112: plain area names this person's role works in, e.g. ["Chats", "Leads"]; the owner gets ["All"]. */
+  works_in?: string[];
+  on_leave_today?: boolean;
+  leave_until?: string | null;
+  /** This month's sales before GST, in paise. Only sent when you can view deals. */
+  sales_paise?: number;
 }
 
 export interface AuditLogEntry {
@@ -1380,6 +1546,8 @@ export interface AuditLogEntry {
   target_id: string | null;
   metadata: Record<string, unknown> | null;
   created_at: string;
+  money?: boolean;
+  amounts_hidden?: boolean; // the server took the rupee figures out of metadata for this viewer
 }
 
 export interface TelecallingAnalytics {
@@ -1394,6 +1562,8 @@ export interface TelecallingAnalytics {
     caller_id: string;
     name: string;
     calls_today: number;
+    /** Today's calls marked connected (the team-wide connected rule). Optional: older backends omit it. */
+    connected_today?: number;
     /** Average score of the selected window's scored calls. Absent entirely
      *  for SIM clients -- they get no evaluation at all. */
     overall_score?: number | null;
@@ -1434,6 +1604,7 @@ export interface TelecallingConfig {
   channels?: string[];
   scripts?: Record<string, string>;
   assignment_mode?: "push" | "pull";
+  max_call_attempts?: number;
 }
 
 export interface FunnelAnalytics {
@@ -1708,6 +1879,10 @@ export function errorDetailText(detail: unknown, fallback: string): string {
       .filter(Boolean);
     return msgs.length ? msgs.join("; ") : fallback;
   }
+  // {code, message} details (e.g. template_ai_off): the plain message is for the person.
+  if (detail && typeof detail === "object" && typeof (detail as { message?: unknown }).message === "string") {
+    return (detail as { message: string }).message || fallback;
+  }
   return fallback;
 }
 
@@ -1945,6 +2120,8 @@ export interface DealMutationResult {
   payment_link?: string | null;
   message_sent?: boolean;
   stock_warnings: StockWarning[];
+  /** Only on Record payment with the GST invoice switch on. */
+  invoice?: { sent: boolean; reason: string | null } | null;
 }
 
 export interface DealStats {
@@ -2046,6 +2223,8 @@ export interface StockMovement {
   deal_id: string | null;
   note: string | null;
   created_at: string;
+  /** A photo of the damaged pieces, when one was attached. */
+  photo_url?: string | null;
 }
 
 export interface IntakeField {
@@ -2421,6 +2600,9 @@ export type HomeBox = {
   unit: "paise" | "count" | "stars" | string;
   sub?: string | null;
   href: string;
+  /** Last 7 IST days, oldest first, last = today. Sent only for boxes that have a real daily count
+   *  (new enquiries, follow-ups due, won, and the target box for people who see rupees). Absent = no line. */
+  series?: number[] | null;
 };
 export type HomeHotBar = {
   lead_id: string;
@@ -2451,7 +2633,7 @@ export type HomeToday = {
   /** Sent only to people who may see Feedback while it is switched on for the client. */
   todays_feedback?: { total: number; items: HomeFeedbackItem[] } | null;
 };
-export type HomeListKey = "waiting" | "low_stock" | "todays_feedback";
+export type HomeListKey = "waiting" | "low_stock" | "todays_bookings" | "todays_feedback";
 export type HomeLayout = {
   boxes: HomeBoxKey[] | null;
   lists: Record<HomeListKey, boolean> | null;
@@ -2459,7 +2641,7 @@ export type HomeLayout = {
 };
 export type HomeLayoutSave = { boxes: HomeBoxKey[]; lists: Record<HomeListKey, boolean> };
 
-export type TeachKind = "answer" | "word";
+export type TeachKind = "answer" | "word" | "liked";
 export interface TeachItem {
   id: string;
   kind: TeachKind;
@@ -2467,9 +2649,26 @@ export interface TeachItem {
   reply: string;
   source: "manual" | "chat" | "couldnt_answer";
   times_taught: number;
+  /** Business this answer belongs to (null = Shared). Absent until migration 369 is live. */
+  business_line_id?: string | null;
+  /** The chat message this was saved from (kind "liked" saved with the 👍 in Chats). */
+  message_id?: string | null;
   created_at: string;
   updated_at: string;
 }
+
+export type LeadDetailField = {
+  key: string;
+  label: string;
+  value: string;
+  by: "ai" | "staff" | "form";
+  name: string | null;
+  at: string | null;
+};
+export type LeadDetails = {
+  fields: LeadDetailField[];
+  addable: { key: string; label: string }[];
+};
 export interface TeachOffer {
   id: string;
   title: string;
@@ -2478,12 +2677,44 @@ export interface TeachOffer {
   ends_on: string;
   source: "manual" | "reach";
   status: "live" | "upcoming" | "ended";
+  /** Business this offer belongs to (null = Shared). Absent until migration 369 is live. */
+  business_line_id?: string | null;
 }
 export interface TeachOfferInput {
   title: string;
   details?: string | null;
   starts_on?: string | null;
   ends_on: string | null;
+  business_line_id?: string | null;
+}
+
+export interface TemplateTranslateParts {
+  header: string;
+  body: string;
+  footer: string;
+  buttons: { type: string | null; text: string; value: string | null }[];
+}
+
+// Operator Console: a client's Bulk Calls switch, this month's usage and Anril AI meter.
+export interface OperatorBulkCallsSettings {
+  enabled: boolean;
+  caller_id: string | null;
+  monthly_answered_cap: number;
+  ai_enabled: boolean;
+  ai_monthly_minutes_cap: number;
+}
+export interface OperatorAiMeter {
+  calls: number;
+  minutes: number;
+  provider_rupees: number;
+  line_rupees: number;
+  outcomes: { interested: number; not_interested: number; handed_over: number; order_notes: number; failed: number };
+  quality: { reply_ms_avg: number | null; reply_ms_max: number | null; interruptions: number; cut_off: number };
+}
+export interface OperatorBulkCalls extends OperatorBulkCallsSettings {
+  tenant_id: string;
+  usage: { answered: number; rupees: number };
+  ai_meter: OperatorAiMeter;
 }
 
 export const api = {
@@ -2749,6 +2980,15 @@ export const api = {
   customerProfile: {
     get: (leadId: string) => apiFetch<CustomerProfile>(`/api/v1/customer-profile/${encodeURIComponent(leadId)}`),
   },
+  /** Details about the customer shown on the About panel (an empty value clears that detail). */
+  leadDetails: {
+    get: (leadId: string) => apiFetch<LeadDetails>(`/api/v1/leads/${encodeURIComponent(leadId)}/details`),
+    set: (leadId: string, key: string, value: string) =>
+      apiFetch<LeadDetails>(`/api/v1/leads/${encodeURIComponent(leadId)}/details`, {
+        method: "PATCH",
+        body: JSON.stringify({ key, value }),
+      }),
+  },
   leads: {
     list: async (params?: {
       segment?: string;
@@ -2869,6 +3109,14 @@ export const api = {
         method: "POST",
         body: JSON.stringify({ item_id: itemId }),
       }),
+    /** Catalogue items this person is interested in (customer card and page). */
+    getInterestedIn: (leadId: string) =>
+      apiFetch<{ items: { id: string; name: string }[] }>(`/api/v1/leads/${encodeURIComponent(leadId)}/interested-in`),
+    setInterestedIn: (leadId: string, itemIds: string[]) =>
+      apiFetch<{ items: { id: string; name: string }[] }>(`/api/v1/leads/${encodeURIComponent(leadId)}/interested-in`, {
+        method: "PUT",
+        body: JSON.stringify({ item_ids: itemIds }),
+      }),
     compose: (phone: string, content: string, name?: string) =>
       apiFetch<{ lead_id: string; sid: string; phone: string }>(`/api/v1/leads/compose`, {
         method: "POST",
@@ -2906,13 +3154,16 @@ export const api = {
       apiFetch<Lead>(`/api/v1/leads/${id}/pin`, {
         method: "PATCH",
       }),
-    archive: (id: string) =>
+    /** Toggles. When archiving or blocking, `reason` is the typed "Why" (optional). */
+    archive: (id: string, reason?: string) =>
       apiFetch<Lead>(`/api/v1/leads/${id}/archive`, {
         method: "PATCH",
+        ...(reason ? { body: JSON.stringify({ reason }) } : {}),
       }),
-    block: (id: string) =>
+    block: (id: string, reason?: string) =>
       apiFetch<Lead>(`/api/v1/leads/${id}/block`, {
         method: "PATCH",
+        ...(reason ? { body: JSON.stringify({ reason }) } : {}),
       }),
     release: (id: string) =>
       apiFetch<{ released: boolean }>(`/api/v1/leads/${id}/release`, {
@@ -2944,7 +3195,7 @@ export const api = {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `leads_${params.segment || "all"}.csv`;
+      a.download = `leads_${{ A: "hot", B: "warm", C: "cold", D: "not_interested" }[params.segment ?? ""] ?? "all"}.csv`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -2980,8 +3231,9 @@ export const api = {
       }),
   },
   assignmentLog: {
-    list: async (params?: { page?: number; limit?: number; caller_id?: string; segment?: string; from_date?: string; to_date?: string }) => {
+    list: async (params?: { page?: number; limit?: number; caller_id?: string; segment?: string; from_date?: string; to_date?: string; by_hand?: boolean }) => {
       const qs = new URLSearchParams();
+      if (params?.by_hand) qs.set("by_hand", "true");
       if (params?.page) qs.set("page", String(params.page));
       if (params?.limit) qs.set("limit", String(params.limit));
       if (params?.caller_id) qs.set("caller_id", params.caller_id);
@@ -2992,9 +3244,10 @@ export const api = {
     },
     summary: () =>
       apiFetch<AssignmentLogSummary>(`/api/v1/assignment-log/summary`),
-    exportCsv: async (params?: { caller_id?: string; segment?: string; from_date?: string; to_date?: string }) => {
+    exportCsv: async (params?: { caller_id?: string; segment?: string; from_date?: string; to_date?: string; by_hand?: boolean }) => {
       const headers = await getAuthHeaders();
       const qs = new URLSearchParams({ format: "csv" });
+      if (params?.by_hand) qs.set("by_hand", "true");
       if (params?.caller_id) qs.set("caller_id", params.caller_id);
       if (params?.segment) qs.set("segment", params.segment);
       if (params?.from_date) qs.set("from_date", params.from_date);
@@ -3080,11 +3333,17 @@ export const api = {
         `/api/v1/calls/initiate`,
         { method: "POST", keepalive: true, body: JSON.stringify({ lead_id: target.leadId, phone: target.phone, caller_id: callerId, callback_job_id: target.callbackJobId }) }
       ),
-    recent: async (limit = 20, callerId?: string) => {
+    recent: async (limit = 20, callerId?: string, opts?: { today?: boolean }) => {
       const qs = new URLSearchParams({ limit: String(limit) });
       if (callerId) qs.set("caller_id", callerId);
+      if (opts?.today) qs.set("today", "true");
       const res = await apiFetch<{ data: CallLog[] }>(`/api/v1/calls/recent?${qs.toString()}`);
       return res.data || [];
+    },
+    dialCheck: (phone: string, callerId?: string) => {
+      const qs = new URLSearchParams({ phone });
+      if (callerId) qs.set("caller_id", callerId);
+      return apiFetch<DialCheck>(`/api/v1/calls/dial-check?${qs.toString()}`);
     },
     saveWrapup: (callLogId: string, payload: WrapupPayload) =>
       apiFetch<WrapupSaved>(`/api/v1/calls/${callLogId}/outcome`, {
@@ -3097,6 +3356,13 @@ export const api = {
       if (target.callLogId) q.set("call_log_id", target.callLogId);
       return apiFetch<WrapupContext>(`/api/v1/calls/wrapup-context?${q.toString()}`);
     },
+    wrapupBooking: () => apiFetch<WrapupBookingOptions>(`/api/v1/calls/wrapup-booking`),
+    wrapupBookingDays: (serviceId: string) =>
+      apiFetch<{ dates: string[] }>(`/api/v1/calls/wrapup-booking/days?service_id=${encodeURIComponent(serviceId)}`),
+    wrapupBookingTimes: (serviceId: string, date: string) =>
+      apiFetch<{ times: WrapupBookingTime[] }>(
+        `/api/v1/calls/wrapup-booking/times?service_id=${encodeURIComponent(serviceId)}&date=${encodeURIComponent(date)}`,
+      ),
     statsToday: () =>
       apiFetch<{ calls_today: number; conversions_today: number }>(`/api/v1/calls/stats-today`),
     recentByLeads: (leadIds: string[]) =>
@@ -3174,6 +3440,12 @@ export const api = {
       const res = await apiFetch<{ data: CallLog[] }>(`/api/v1/call-review/leads/${leadId}/calls?${reviewQuery(range)}`);
       return res.data || [];
     },
+    /** Sends the call's coach tip to that telecaller's bell, once per call. */
+    shareTip: (callLogId: string) =>
+      apiFetch<{ shared: boolean; already: boolean; to: string }>(
+        `/api/v1/call-review/calls/${encodeURIComponent(callLogId)}/share-tip`,
+        { method: "POST" },
+      ),
   },
   segments: {
     templates: async () => {
@@ -3201,7 +3473,7 @@ export const api = {
       return res.data || [];
     },
     createStep: (data: {
-      type: "broadcast" | "inbound";
+      type: "campaign_reply";
       broadcast_id?: string | null;
       delay_hours: number;
       target_segments: string[];
@@ -3245,6 +3517,32 @@ export const api = {
       return res.data || [];
     },
   },
+  leadReplyFollowUps: {
+    list: () => apiFetch<{ data: LeadReplyFollowUp[]; settings: LeadReplySettings }>("/api/v1/lead-reply-followups"),
+    create: (body: LeadReplyFollowUpBody) =>
+      apiFetch<LeadReplyFollowUp>("/api/v1/lead-reply-followups", { method: "POST", body: JSON.stringify(body) }),
+    update: (id: string, body: LeadReplyFollowUpBody) =>
+      apiFetch<LeadReplyFollowUp>(`/api/v1/lead-reply-followups/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+    remove: (id: string) =>
+      apiFetch<{ deleted: boolean }>(`/api/v1/lead-reply-followups/${id}`, { method: "DELETE" }),
+    forms: () => apiFetch<{ data: { form_id: string; name: string; status: string | null }[] }>("/api/v1/lead-reply-followups/forms"),
+    history: (id: string, page: number) =>
+      apiFetch<LeadReplyHistoryPage>(`/api/v1/lead-reply-followups/${id}/history?page=${page}`),
+    saveSettings: (body: LeadReplySettings) =>
+      apiFetch<LeadReplySettings>("/api/v1/lead-reply-followups/settings", { method: "PUT", body: JSON.stringify(body) }),
+  },
+  campaignFollowUps: {
+    list: () => apiFetch<{ data: CampaignFollowUp[]; settings: LeadReplySettings }>("/api/v1/campaign-followups"),
+    broadcasts: () => apiFetch<{ data: CampaignBroadcastOption[] }>("/api/v1/campaign-followups/broadcasts"),
+    create: (body: CampaignFollowUpBody) =>
+      apiFetch<CampaignFollowUp>("/api/v1/campaign-followups", { method: "POST", body: JSON.stringify(body) }),
+    update: (id: string, body: CampaignFollowUpBody) =>
+      apiFetch<CampaignFollowUp>(`/api/v1/campaign-followups/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+    remove: (id: string) =>
+      apiFetch<{ deleted: boolean }>(`/api/v1/campaign-followups/${id}`, { method: "DELETE" }),
+    history: (id: string, page: number) =>
+      apiFetch<CampaignHistoryPage>(`/api/v1/campaign-followups/${id}/history?page=${page}`),
+  },
   knowledge: {
     listDocuments: async () => {
       const res = await apiFetch<{ data: Array<{
@@ -3257,12 +3555,18 @@ export const api = {
         chunk_count?: number;
         error_message?: string | null;
         campaign_tag_id?: string | null;
-        sorted_at?: string | null;
-        sort_state?: "sorting" | "review" | "failed" | null;
-        has_pending_review?: boolean;
+        /** Businesses on one number: null / missing = Shared. Absent until migration 369 is live. */
+        business_line_id?: string | null;
         /** False when Aira can't run a vector search over this file. */
         searchable?: boolean;
         search_issue?: null | "no_jina_key" | "not_indexed";
+        /** The file reads like rules (checked after upload, no AI). null until the check has run. */
+        looks_like_instructions?: boolean | null;
+        instruction_lines?: number | null;
+        /** True when only the first 50,000 characters were read. */
+        text_truncated?: boolean | null;
+        /** A plain-words note about this file, e.g. "Upload this file again to use it." */
+        notice?: string | null;
       }> }>(`/api/v1/knowledge/documents`);
       return res.data || [];
     },
@@ -3270,12 +3574,14 @@ export const api = {
       file: File,
       campaignTagId?: string | null,
       replacesDocumentId?: string | null,
+      businessLineId?: string | null,
     ) => {
       const authHeaders = await getAuthHeaders();
       const fd = new FormData();
       fd.append("file", file);
       if (campaignTagId) fd.append("campaign_tag_id", campaignTagId);
       if (replacesDocumentId) fd.append("replaces_document_id", replacesDocumentId);
+      if (businessLineId) fd.append("business_line_id", businessLineId);
       const res = await fetch(`${API_URL}/api/v1/knowledge/upload-document`, {
         method: "POST",
         body: fd,
@@ -3287,33 +3593,17 @@ export const api = {
       }
       return res.json();
     },
-    /** With a body, lines the client edited are only removed when listed in remove_edited,
-     *  and a Description that changed since the preview is refused (409). */
-    deleteDocument: (id: string, body?: { base_version_id: string; remove_edited: string[] }) =>
-      apiFetch<{ success: boolean; description_changed: boolean }>(`/api/v1/knowledge/documents/${id}`, {
-        method: "DELETE",
-        ...(body ? { body: JSON.stringify(body) } : {}),
+    /** Moves a file (and its searchable chunks) to one business, or back to Shared (null). */
+    setDocumentBusinessLine: (docId: string, businessLineId: string | null) =>
+      apiFetch<{ id: string; business_line_id: string | null }>(`/api/v1/knowledge/documents/${docId}/business-line`, {
+        method: "PATCH",
+        body: JSON.stringify({ business_line_id: businessLineId }),
       }),
-    deletePreview: (id: string) =>
-      apiFetch<KnowledgeDeletePreview>(`/api/v1/knowledge/documents/${id}/delete-preview`),
+    deleteDocument: (id: string) =>
+      apiFetch<{ success: boolean }>(`/api/v1/knowledge/documents/${id}`, { method: "DELETE" }),
     /** Which of the 8 Business Kit headings Aira already has (no AI call). */
     readiness: () =>
       apiFetch<{ data: KnowledgeReadinessItem[] }>(`/api/v1/knowledge/readiness`),
-    getReview: (id: string) =>
-      apiFetch<KnowledgeReview>(`/api/v1/knowledge/documents/${id}/review`),
-    applyReview: (id: string, choices: KnowledgeApplyChoices) =>
-      apiFetch<{ success: boolean; description_changed: boolean; rubric_queued: boolean }>(
-        `/api/v1/knowledge/documents/${id}/review/apply`,
-        { method: "POST", body: JSON.stringify(choices) },
-      ),
-    discardReview: (id: string) =>
-      apiFetch<{ success: boolean }>(`/api/v1/knowledge/documents/${id}/review/discard`, {
-        method: "POST",
-      }),
-    resort: (id: string) =>
-      apiFetch<{ success: boolean }>(`/api/v1/knowledge/documents/${id}/resort`, {
-        method: "POST",
-      }),
     updateFacts: (id: string, text: string) =>
       apiFetch<{ success: boolean; full_text: string }>(`/api/v1/knowledge/documents/${id}/facts`, {
         method: "PUT",
@@ -3341,8 +3631,24 @@ export const api = {
   },
   catalog: {
     item: (itemId: string) => apiFetch<CatalogItemDetail>(`/api/v1/catalog/items/${encodeURIComponent(itemId)}`),
-    correctStock: (itemId: string, body: { variant_id?: string | null; to: number; why: StockWhy }) =>
+    correctStock: (itemId: string, body: { variant_id?: string | null; to: number; why: StockWhy; photo_path?: string }) =>
       apiFetch<CatalogItemDetail>(`/api/v1/catalog/items/${encodeURIComponent(itemId)}/correct-stock`, { method: "POST", body: JSON.stringify(body) }),
+    /** A photo of damaged pieces (JPG, PNG or WebP, up to 5 MB). Pass the returned path to correctStock. */
+    uploadStockPhoto: async (itemId: string, file: File): Promise<{ path: string; url: string }> => {
+      const authHeaders = await getAuthHeaders();
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch(`${API_URL}/api/v1/catalog/items/${encodeURIComponent(itemId)}/stock-photo`, {
+        method: "POST",
+        body: fd,
+        headers: { ...authHeaders },
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: "Couldn't upload the photo" }));
+        throw new Error(err.detail || "Couldn't upload the photo");
+      }
+      return res.json();
+    },
     /** Upload price list (backend services/price_list.py): read -> preview -> check -> apply. */
     priceListRead: (file: File) => {
       const fd = new FormData();
@@ -3453,6 +3759,7 @@ export const api = {
       cost_price_paise?: number | null;
       hsn_code?: string | null;
       low_stock_at?: number | null;
+      business_line_id?: string | null;
     }) =>
       apiFetch<CatalogItem>(`/api/v1/catalog/items`, {
         method: "POST",
@@ -3476,6 +3783,7 @@ export const api = {
           | "cost_price_paise"
           | "hsn_code"
           | "low_stock_at"
+          | "business_line_id"
         >
       >
     ) =>
@@ -3507,7 +3815,7 @@ export const api = {
       const res = await apiFetch<{ data: CatalogMedia[] }>(`/api/v1/catalog/media`);
       return res.data || [];
     },
-    updateMedia: (id: string, data: { label?: string }) =>
+    updateMedia: (id: string, data: { label?: string; colour?: string | null }) =>
       apiFetch<CatalogMedia>(`/api/v1/catalog/media/${id}`, {
         method: "PATCH",
         body: JSON.stringify(data),
@@ -3546,6 +3854,8 @@ export const api = {
       const res = await apiFetch<{ description: string }>(`/api/v1/ai-tune/description`);
       return res.description || "";
     },
+    // Headings, section targets, missing-heading labels and the blank starter text.
+    profile: () => apiFetch<ProfileResponse>(`/api/v1/ai-tune/profile`),
     updateDescription: (description: string) =>
       apiFetch<{ description: string }>(`/api/v1/ai-tune/description`, {
         method: "PUT",
@@ -3681,6 +3991,13 @@ export const api = {
       }),
     callbacksBoard: () =>
       apiFetch<{ data: CallbackBoardItem[] }>(`/api/v1/follow-ups/callbacks/board`),
+    callbacksStats: () =>
+      apiFetch<{ kept: number; due: number; percent: number | null; days: number }>(`/api/v1/follow-ups/callbacks/stats`),
+    scheduleCallback: (leadId: string, scheduledFor: string, note?: string) =>
+      apiFetch<unknown>(`/api/v1/follow-ups/callback`, {
+        method: "POST",
+        body: JSON.stringify({ lead_id: leadId, scheduled_for: scheduledFor, note: note || null }),
+      }),
   },
   settings: {
     getAiAutoReply: () =>
@@ -3778,6 +4095,13 @@ export const api = {
           body: JSON.stringify({ calling_provider: callingProvider }),
         }
       ),
+    getOperatorBulkCalls: (tenantId: string) =>
+      apiFetch<OperatorBulkCalls>(`/api/v1/operator/clients/${tenantId}/bulk-calls`),
+    updateOperatorBulkCalls: (tenantId: string, settings: OperatorBulkCallsSettings) =>
+      apiFetch<OperatorBulkCallsSettings & { tenant_id: string }>(
+        `/api/v1/operator/clients/${tenantId}/bulk-calls`,
+        { method: "PATCH", body: JSON.stringify(settings) }
+      ),
   },
   callTeams: {
     list: () => apiFetch<CallTeamsResponse>("/api/v1/call-teams"),
@@ -3840,7 +4164,7 @@ export const api = {
     permissions: () =>
       apiFetch<{ data: PermissionDef[] }>("/api/v1/rbac/permissions"),
     roles: () =>
-      apiFetch<{ data: ClientRole[]; permissions: PermissionDef[]; setup_required?: boolean; detail?: string }>("/api/v1/rbac/roles"),
+      apiFetch<{ data: ClientRole[]; permissions: PermissionDef[]; grid_rows?: { key: string; label: string }[]; costs_owner_only?: boolean; setup_required?: boolean; detail?: string }>("/api/v1/rbac/roles"),
     createRole: (data: { name: string; permissions: string[] }) =>
       apiFetch<ClientRole>("/api/v1/rbac/roles", {
         method: "POST",
@@ -3885,13 +4209,16 @@ export const api = {
       apiFetch<{ deleted: boolean }>(`/api/v1/rbac/users/${userId}`, {
         method: "DELETE",
       }),
-    auditLog: (params?: { page?: number; date_from?: string; date_to?: string }) => {
+    auditLog: (params?: { page?: number; limit?: number; date_from?: string; date_to?: string; person?: string; type?: string }) => {
       const qs = new URLSearchParams();
       if (params?.page) qs.set("page", String(params.page));
+      if (params?.limit) qs.set("limit", String(params.limit));
       if (params?.date_from) qs.set("date_from", params.date_from);
       if (params?.date_to) qs.set("date_to", params.date_to);
+      if (params?.person) qs.set("person", params.person);
+      if (params?.type) qs.set("type", params.type);
       const query = qs.toString();
-      return apiFetch<{ data: AuditLogEntry[]; total: number; page: number; limit: number }>(
+      return apiFetch<{ data: AuditLogEntry[]; total: number; page: number; limit: number; types?: string[] }>(
         `/api/v1/rbac/audit-log${query ? `?${query}` : ""}`,
       );
     },
@@ -3949,6 +4276,9 @@ export const api = {
     },
     summary: async (params?: InboundLeadFilters) =>
       apiFetch<InboundLeadsSummary>(`/api/v1/inbound-leads/summary?${inboundQuery(params)}`),
+    /** The What they want and Why lost tabs, over the same filters. */
+    insights: (params?: InboundLeadFilters) =>
+      apiFetch<InboundInsights>(`/api/v1/inbound-leads/insights?${inboundQuery(params)}`),
     resultLabels: () => apiFetch<InboundResultLabels>("/api/v1/inbound-leads/result-labels"),
     saveResultLabels: (labels: InboundResultLabels) =>
       apiFetch<InboundResultLabels>("/api/v1/inbound-leads/result-labels", { method: "PUT", body: JSON.stringify(labels) }),
@@ -4089,6 +4419,9 @@ export const api = {
       const res = await apiFetch<{ data: WabaTemplate[] }>("/api/v1/templates/");
       return res.data || [];
     },
+    /** "Add English version": the template's words translated; {{n}} kept, button values copied as they are. */
+    translate: (data: TemplateTranslateParts & { target?: string }) =>
+      apiFetch<TemplateTranslateParts>("/api/v1/templates/translate", { method: "POST", body: JSON.stringify(data) }, 60_000), // server allows the AI call 40s
   },
   autoMessages: {
     setup: () => apiFetch<AutoMessageSetup>("/api/v1/auto-messages/setup"),
@@ -4309,8 +4642,11 @@ export const api = {
   chats: {
     seen: (leadId: string) =>
       apiFetch<{ seen: boolean }>(`/api/v1/chats/${leadId}/seen`, { method: "POST" }),
-    book: (leadId: string, data: { booked_for?: string | null; note?: string | null }) =>
-      apiFetch<Lead>(`/api/v1/chats/${leadId}/booking`, { method: "PUT", body: JSON.stringify(data) }),
+    book: (leadId: string, data: { booked_for?: string | null; note?: string | null; send_confirmation?: boolean }) =>
+      apiFetch<Lead & { confirmation?: { sent: boolean; reason: string } }>(`/api/v1/chats/${leadId}/booking`, { method: "PUT", body: JSON.stringify(data) }),
+    /** Mark Booked: the visit time the customer gave in the chat. */
+    visitGuess: (leadId: string) =>
+      apiFetch<{ at: string | null; quote: string | null }>(`/api/v1/chats/${leadId}/visit-guess`),
     cancelBooking: (leadId: string) =>
       apiFetch<Lead>(`/api/v1/chats/${leadId}/booking`, { method: "DELETE" }),
     notBuying: (leadId: string, reason: string) =>
@@ -4326,15 +4662,48 @@ export const api = {
       }),
   },
   /** Anril Setup > Teach & offers (backend routes/ai_teach.py). */
+  situations: {
+    list: () => apiFetch<SituationList>(`/api/v1/situations/`),
+    create: (body: { when: string; do: string; business_line_id?: string | null }) =>
+      apiFetch<SituationCard>(`/api/v1/situations/`, { method: "POST", body: JSON.stringify(body) }),
+    /** Reads pasted WHEN:/DO: blocks and says what would be saved. Saves nothing. */
+    parse: (text: string) =>
+      apiFetch<{ cards: { when: string; do: string }[]; problems: SituationProblem[] }>(`/api/v1/situations/parse`, {
+        method: "POST",
+        body: JSON.stringify({ text }),
+      }),
+    bulk: (text: string, businessLineId?: string | null) =>
+      apiFetch<{ saved: number; problems: SituationProblem[] }>(`/api/v1/situations/bulk`, {
+        method: "POST",
+        body: JSON.stringify({ text, business_line_id: businessLineId ?? null }),
+      }),
+    /** Send only the fields that change; business_line_id (null = Shared) moves the card. */
+    update: (id: string, body: { when?: string; do?: string; business_line_id?: string | null }) =>
+      apiFetch<SituationCard>(`/api/v1/situations/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+    remove: (id: string) => apiFetch<{ deleted: boolean }>(`/api/v1/situations/${id}`, { method: "DELETE" }),
+    versions: (itemId: string) =>
+      apiFetch<SituationVersion[]>(`/api/v1/situations/versions?item_id=${encodeURIComponent(itemId)}`),
+    restore: (versionId: string) =>
+      apiFetch<SituationCard>(`/api/v1/situations/versions/${versionId}/restore`, { method: "POST" }),
+  },
   aiTeach: {
     items: (kind?: TeachKind) =>
       apiFetch<TeachItem[]>(`/api/v1/ai-teach/items${kind ? `?kind=${kind}` : ""}`),
-    addItem: (body: { kind: TeachKind; prompt: string; reply: string; source?: "couldnt_answer" }) =>
+    addItem: (body: { kind: TeachKind; prompt: string; reply: string; source?: "couldnt_answer"; business_line_id?: string | null }) =>
       apiFetch<TeachItem>("/api/v1/ai-teach/items", { method: "POST", body: JSON.stringify(body) }),
-    saveItem: (id: string, body: { prompt?: string; reply?: string }) =>
+    saveItem: (id: string, body: { prompt?: string; reply?: string; business_line_id?: string | null }) =>
       apiFetch<TeachItem>(`/api/v1/ai-teach/items/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) }),
     deleteItem: (id: string) =>
       apiFetch<{ deleted: boolean }>(`/api/v1/ai-teach/items/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    /** Save one AI reply as a style example ("Like" in Chats). Owner or Knowledge Base access. */
+    like: (messageId: string) =>
+      apiFetch<TeachItem>("/api/v1/ai-teach/liked", { method: "POST", body: JSON.stringify({ message_id: messageId }) }),
+    unlike: (messageId: string) =>
+      apiFetch<{ deleted: boolean }>(`/api/v1/ai-teach/liked/${encodeURIComponent(messageId)}`, { method: "DELETE" }),
+    likedMarks: (messageIds: string[]) =>
+      apiFetch<{ liked: string[] }>(
+        `/api/v1/ai-teach/liked/marks?message_ids=${messageIds.map(encodeURIComponent).join(",")}`,
+      ),
     offers: () => apiFetch<TeachOffer[]>("/api/v1/ai-teach/offers"),
     addOffer: (body: TeachOfferInput) =>
       apiFetch<TeachOffer>("/api/v1/ai-teach/offers", { method: "POST", body: JSON.stringify(body) }),
@@ -4368,7 +4737,9 @@ export const api = {
     get: (id: string) => apiFetch<OrderDetail>(`/api/v1/orders/${encodeURIComponent(id)}`),
     billOptions: () => apiFetch<NewBillOptions>("/api/v1/orders/new-bill/options"),
     findCustomer: (phone: string) =>
-      apiFetch<{ found: boolean; lead_id?: string; name?: string | null; orders?: number }>(
+      apiFetch<{ found: boolean; lead_id?: string; name?: string | null; orders?: number; unpaid_orders?: number; unpaid_order_id?: string | null;
+        unpaid_balance_paise?: number; unpaid_order_label?: string | null;
+        handled_by?: string | null; total_spent_paise?: number }>(
         `/api/v1/orders/customer?phone=${encodeURIComponent(phone)}`,
       ),
     createBill: (body: NewBillInput) =>
@@ -4383,6 +4754,8 @@ export const api = {
       apiFetch<OrderSendResult & { payment_link: string }>(`/api/v1/orders/${encodeURIComponent(id)}/pay-link`, { method: "POST" }),
     remind: (id: string) =>
       apiFetch<OrderSendResult & { payment_link: string }>(`/api/v1/orders/${encodeURIComponent(id)}/remind`, { method: "POST" }),
+    remindAll: (body: { channel: "all" | "online" | "store"; days: number; state: "waiting" | "advance"; dry_run: boolean }) =>
+      apiFetch<RemindAllResult>("/api/v1/orders/remind-all", { method: "POST", body: JSON.stringify(body) }),
     delivery: (id: string, body: { action: "working" | "ready" | "shipped" | "delivered"; handover?: "pickup" | "courier"; courier?: string; tracking_id?: string; tell_customer?: boolean }) =>
       apiFetch<{ message: OrderMessageResult | null; order: OrderDetail }>(
         `/api/v1/orders/${encodeURIComponent(id)}/delivery`, { method: "POST", body: JSON.stringify(body) },
@@ -4395,6 +4768,7 @@ export const api = {
       apiFetch<OrderDetail>(`/api/v1/orders/${encodeURIComponent(id)}/shared`, { method: "POST", body: JSON.stringify({ kind, text }) }),
     whatsappSetup: () => apiFetch<OrderTemplatesSetup>("/api/v1/orders/whatsapp-setup"),
     advanceRule: () => apiFetch<AdvanceRule>("/api/v1/orders/advance-rule"),
+    advanceOptions: () => apiFetch<{ staff_can_change: boolean; ai_pay_full: boolean }>("/api/v1/orders/advance-options"),
     saveAdvanceRule: (rule: AdvanceRule) =>
       apiFetch<AdvanceRule>("/api/v1/orders/advance-rule", { method: "PUT", body: JSON.stringify(rule) }),
     createQuote: (body: NewQuoteInput) =>
@@ -4418,6 +4792,9 @@ export const api = {
       ),
     submitTemplates: () =>
       apiFetch<OrderTemplatesSetup & { problems: string[] }>("/api/v1/orders/whatsapp-setup", { method: "POST" }),
+    /** WhatsApp shop COD order: the customer said yes on the phone. 409 when it can't be confirmed now. */
+    codConfirm: (id: string) =>
+      apiFetch<{ confirmed: boolean }>(`/api/v1/orders/${encodeURIComponent(id)}/cod-confirm`, { method: "POST" }),
   },
   deals: {
     list: (
@@ -4436,7 +4813,7 @@ export const api = {
       apiFetch<DealSummaryStats>(`/api/v1/deals/summary?${dealFilterParams(filters)}`),
     get: (dealId: string) => apiFetch<Deal>(`/api/v1/deals/${dealId}`),
     recordPaymentOptions: (leadId: string) =>
-      apiFetch<{ prices_include_gst: boolean; gstin_set: boolean; suggested_item_ids: string[] }>(
+      apiFetch<{ prices_include_gst: boolean; gstin_set: boolean; gst_registered?: boolean; suggested_item_ids: string[]; next_order_label?: string | null }>(
         `/api/v1/deals/record-payment/options?lead_id=${encodeURIComponent(leadId)}`
       ),
     recordPayment: (payload: {
@@ -4445,6 +4822,8 @@ export const api = {
       amount_paise: number;
       item_ids: string[];
       sold_by: string | null;
+      /** After a paid-now record, send the order's bill on WhatsApp. Registered-GST shops only. */
+      send_gst_invoice?: boolean;
     }) =>
       apiFetch<DealMutationResult>("/api/v1/deals/record-payment", {
         method: "POST",
@@ -4551,6 +4930,10 @@ export interface InboundLead {
   /** From a form (Instant form, IndiaMART, JustDial) only; chat leads have none yet. */
   business: string | null;
   city: string | null;
+  /** What they want: saved by Anril AI from the chat, or a form answer. */
+  wants?: string | null;
+  /** They said stop: offers and campaign templates skip them. */
+  opted_out?: boolean;
   last_message: { content: string | null; direction: "inbound" | "outbound"; at: string; ai: boolean } | null;
   /** Set when their message is the latest one (nobody has answered it). */
   waiting_since: string | null;
@@ -4578,6 +4961,8 @@ export interface InboundLeadFilters {
   source?: string;
   date_from?: string;
   date_to?: string;
+  /** A customer tag (Customers > tags). */
+  tag?: string;
 }
 
 /** The owner's names for the result steps (defaults: Booked / Came / Paid / Lost). */
@@ -4595,6 +4980,13 @@ export interface InboundLeadsSummary {
   booked_or_paid: number;
 }
 
+export interface InboundInsights {
+  wants: { text: string; count: number; hot: number }[];
+  with_wants: number;
+  lost: { text: string; count: number }[];
+  lost_total: number;
+}
+
 function inboundQuery(f?: InboundLeadFilters): URLSearchParams {
   const qs = new URLSearchParams();
   if (!f) return qs;
@@ -4607,6 +4999,7 @@ function inboundQuery(f?: InboundLeadFilters): URLSearchParams {
   if (f.source) qs.set("source", f.source);
   if (f.date_from) qs.set("date_from", f.date_from);
   if (f.date_to) qs.set("date_to", f.date_to);
+  if (f.tag) qs.set("tag", f.tag);
   return qs;
 }
 
@@ -5101,6 +5494,8 @@ export interface SyncStartInfo {
   earliest_ad_start: string | null;
   /** When the account last synced with Meta (ISO), for the "Last synced" note. */
   last_synced_at?: string | null;
+  /** Meta said the token is expired (Graph code 190); goes away after the next good sync or a reconnect. */
+  token_expired?: boolean;
   max_history_days: number;
   /** Only present on the response to PUT. */
   syncing?: boolean;
@@ -5185,7 +5580,11 @@ export interface CompanionInstall {
   widget_script_url: string;
   api_base: string;
   has_active_key: boolean;
-  snippets: { html: string; python: string; node: string; curl: string };
+  /** html/python/node: the website widget and its signing code. curl/chat_*: the server-to-server /chat call. */
+  snippets: {
+    html: string; python: string; node: string; curl: string;
+    chat_python: string; chat_node: string; chat_php: string;
+  };
 }
 
 /** A tool the business's own app runs, e.g. a business's get_account. Sent with each message, never stored. */
@@ -5225,6 +5624,17 @@ export interface CompanionReply {
   problem?: string | null;
   /** What the reply drew on about the person (test chat only). Example: { memory_hits: 2, card_lines: 6 }. */
   used?: { memory_hits: number; card_lines: number };
+  /** Only when reply_format was sent (an app, or the Playground's App view); null otherwise. */
+  bubbles?: string[] | null;
+  chips?: string[] | null;
+  button?: string | null;
+  tag?: string | null;
+}
+
+/** What an app sends on /chat to get bubbles, chips, a button and a tag. Example: {buttons: [{id: "astrologer", ...}], questions_left: 3}. */
+export interface CompanionReplyFormat {
+  buttons: { id: string; when: string; handoff?: boolean }[];
+  questions_left?: number;
 }
 
 /** One saved line of a test customer's chat with a character, oldest first. Old replies carry no trace, time or model. */
@@ -5354,6 +5764,19 @@ export type CompanionRequestLog = {
   capped: boolean;
 };
 
+/** Agents -> Usage: this cycle's agent replies against the plan (GET /companions/usage). */
+export type AgentUsage = {
+  period_start: string;
+  period_end: string | null;
+  used: number;
+  included: number;
+  over: number;
+  plan: { included: number; monthly_price: number } | null;
+  daily: { date: string; count: number; by_companion: Record<string, number> }[];
+  companions: Record<string, string>;
+  capped: boolean;
+};
+
 export type CompanionSearchIn = PlaygroundSources;
 export type CompanionKnowledgeHit = {
   document: string;
@@ -5449,6 +5872,8 @@ export const companionsApi = {
       test_person?: string;
       /** "Try again": the server deletes the newest question + answer, then answers the same message again. */
       retry?: boolean;
+      /** App view: the reply comes back as the client's app gets it. */
+      reply_format?: CompanionReplyFormat;
     } = {},
   ) =>
     apiFetch<CompanionReply>(`${COMPANIONS}/${id}/test-chat`, {
@@ -5481,6 +5906,8 @@ export const companionsApi = {
     const qs = query.toString();
     return apiFetch<CompanionRequestLog>(`${COMPANIONS}/requests${qs ? `?${qs}` : ""}`);
   },
+
+  usage: () => apiFetch<AgentUsage>(`${COMPANIONS}/usage`),
 
   models: () =>
     apiFetch<{ models: CompanionModel[]; default: string | null; playground_defaults?: PlaygroundDefaults }>(`${COMPANIONS}/models`),
@@ -5571,7 +5998,7 @@ export type KbDocument = {
   tier: 1 | 2;
   page_count: number;
   status: KbDocStatus;
-  source: "upload" | "sales_copy" | "owner_answers";
+  source: "upload" | "sales_copy" | "owner_answers" | "web";
   error: string | null;
   pages_ok: number;
   pages_failed: number;
@@ -5689,6 +6116,9 @@ export const companionKbApi = {
   listSalesDocuments: () => apiFetch<KbSalesDocument[]>(`${COMPANION_KB}/sales-documents`),
   addFromSales: (body: { sales_document_id: string; collection_id: string; tier: 1 | 2 }) =>
     apiFetch<KbDocument>(`${COMPANION_KB}/documents/from-sales`, { method: "POST", body: JSON.stringify(body) }),
+  /** Reads one public web page and adds its text to the collection as a file. */
+  addFromWeb: (body: { url: string; collection_id: string; tier: 1 | 2 }) =>
+    apiFetch<KbDocument>(`${COMPANION_KB}/documents/from-web`, { method: "POST", body: JSON.stringify(body) }),
 
   listShortcuts: (collectionId: string) =>
     apiFetch<KbShortcut[]>(`${COMPANION_KB}/collections/${collectionId}/shortcuts`),
@@ -5758,6 +6188,12 @@ async function apiFetchNoContent(path: string, opts: RequestInit): Promise<void>
 export type OrderChip = "all" | "waiting" | "advance" | "paid" | "pack" | "quote" | "cancelled";
 export type OrderPaymentState = "paid" | "advance" | "waiting" | "quote" | "cancelled";
 export type OrderDeliveryState = "taken" | "none" | "working" | "ready" | "shipped" | "delivered";
+/** v9.2 screen 127: "Remind all" counts (dry run) or results (sent). */
+export type RemindAllResult = {
+  ready: number; will_send: number; skipped_recent: number; skipped_cant: number;
+  sent: number; share_only: number; failed: number; left: number;
+};
+
 export type OrderMessageKind = "bill" | "confirmed" | "ready" | "shipped" | "delivered" | "reminder" | "pay_link" | "quote" | "quote_reminder" | "refund";
 export type RefundMethod = "razorpay" | "cash" | "upi" | "bank_transfer";
 
@@ -5833,11 +6269,23 @@ export interface OrderDetail extends OrderRow {
   /** deal_item_id -> pieces that can still go back on the shelf (part refund by items). */
   returnable: Record<string, number>;
   settings: { working_label: string };
+  /** WhatsApp shop orders only (null for staff-made orders): how they pay and where it goes. */
+  shop: OrderShop | null;
+}
+
+export interface OrderShop {
+  payment: "online" | "cod";
+  ship_to: { name: string | null; phone: string | null; line1: string | null; line2: string | null; city: string | null; state: string | null; pincode: string | null };
+  /** COD: the customer must confirm by then or the order is cancelled; null once it can't be confirmed any more. */
+  cod_confirm_by: string | null;
+  cod_confirmed_at: string | null;
 }
 
 export interface OrderSettings {
   working_label: string;
   google_review_link: string;
+  /** The start of each new order number, e.g. "AST-" gives AST-0011. Old orders keep theirs. */
+  order_number_prefix: string;
 }
 
 export interface DayClosing {
@@ -5884,7 +6332,9 @@ export interface ExpensesMonth {
   expenses: Expense[];
   auto: { key: string; label: string; amount_paise: number; note: string; in_profit: boolean }[];
   repeats: ExpenseRepeat[];
-  profit: { sales_paise: number; refunds_paise: number; cogs_paise: number; expenses_paise: number; profit_paise: number };
+  /** Left out (with every other amount) while "Only I can see cost price and profit" hides costs from this login. */
+  profit?: { sales_paise: number; refunds_paise: number; cogs_paise: number; expenses_paise: number; profit_paise: number };
+  costs_hidden?: boolean;
 }
 
 /** Stock count (backend services/stock_counts.py). */
@@ -6036,6 +6486,22 @@ export interface NewBillInput {
   handover?: "pickup" | "courier";
   ready_by?: string;
   notes?: string;
+  /** v9.2 #74: "send once" key made on the device (offline billing). */
+  client_ref?: string;
+  /** v9.2 P77 "Add to this bill": an older order of this customer and its whole balance (both or neither). */
+  settle_order_id?: string;
+  settle_paise?: number;
+  /** Sent later from the offline queue (the server saves it and reports an old balance it couldn't take). */
+  queued?: boolean;
+}
+
+/** P77: what happened to the older order's balance added to a bill. */
+export interface PreviousBalanceResult {
+  order_id: string;
+  order_label: string | null;
+  paise: number;
+  status: "settled" | "already" | "failed";
+  reason?: string;
 }
 
 export interface NewBillResult {
@@ -6044,6 +6510,9 @@ export interface NewBillResult {
   payment_link: string | null;
   stock_short: { name: string; available: number }[];
   stock_warnings: { name: string; available: number | null }[];
+  /** True when this bill was already made by an earlier try with the same client_ref. */
+  repeated?: boolean;
+  previous_balance?: PreviousBalanceResult;
 }
 
 export interface OrderTemplatesSetup {
@@ -6385,6 +6854,9 @@ export interface BillRead {
     variant_id: string | null;
     /** A size/colour the bill has but the item doesn't yet: added under the item on Save. */
     new_variant?: { size: string | null; colour: string | null } | null;
+    /** Read from the photo; only filled for items that track batches. */
+    batch_no?: string | null;
+    expiry?: string | null;
     label: string | null;
     qty_good: number;
     unit_cost_paise: number;

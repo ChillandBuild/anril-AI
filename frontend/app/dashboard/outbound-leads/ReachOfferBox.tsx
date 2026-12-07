@@ -23,7 +23,7 @@ export function reachOfferProblem(d: ReachOfferDraft): string | null {
   return null;
 }
 
-/** Reach confirm step: optionally tell the AI agent this campaign is an offer, until a date. */
+/** Reach confirm step: optionally tell Anril AI this campaign is an offer, until a date. */
 export function ReachOfferBox({ templateName, value, onChange }: {
   templateName: string;
   value: ReachOfferDraft;
@@ -45,7 +45,7 @@ export function ReachOfferBox({ templateName, value, onChange }: {
         <input type="checkbox" checked={value.on} onChange={(e) => onChange({ ...value, on: e.target.checked })}
           className="mt-0.5 h-4 w-4 shrink-0 accent-primary" />
         <span className="font-body text-sm text-on-surface">
-          This is an offer. Tell the AI agent about it until the end date.
+          This is an offer. Tell Anril AI about it until the end date.
         </span>
       </label>
       {value.on && (

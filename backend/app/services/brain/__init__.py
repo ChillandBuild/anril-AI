@@ -32,6 +32,5 @@ def brain_count(tenant_id: str, *, db=None) -> dict:
     summary = waiting.waiting_summary(db or get_supabase(), tenant_id)
     return {
         "count": summary["count"],
-        "sort_count": len(summary["sort_reviews"]),
         "consistency_count": summary["consistency_count"],
     }

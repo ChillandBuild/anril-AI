@@ -198,6 +198,8 @@ export interface ReportCard {
   /** Opens the people behind the number. */
   people?: PeopleRef;
   href?: string;
+  /** True for a figure that is worked out from cost prices and expenses, not counted (the profit card). */
+  estimate?: boolean;
 }
 
 export interface TodoItem { text: string; count: number; href: string }
@@ -205,16 +207,37 @@ export interface TodoItem { text: string; count: number; href: string }
 export interface SalesTarget {
   this_month?: { month?: string; target_paise?: number | null; money_in_paise?: number | null; pct?: number | null };
   cost_coverage?: { with_cost: number; total: number } | null;
+  /** Only for people who may see profit (Orders view and Purchases view). */
+  profit_this_month?: { profit_paise: number; month?: string } | null;
+}
+
+export interface OverviewHighlight {
+  key: "top_seller" | "money_back" | "orders_waiting" | "bookings_today";
+  label: string;
+  kind: "text" | "ratio" | "count";
+  value: string | number | null;
+  href: string;
+  before?: number | null;
+  qty?: number;
+  sales_paise?: number;
+  to_collect_paise?: number;
 }
 
 export interface OverviewReport extends ReportBase {
+  highlights?: OverviewHighlight[];
   target?: SalesTarget | null;
   todo: TodoItem[];
   cards: ReportCard[];
   unmarked_chats?: { count: number; href: string } | null;
 }
 
+export interface PaymentSplitRow { method: string; label: string; received_paise: number; paid_back_paise: number; net_paise: number }
+
 export interface MoneyReport extends ReportBase {
+  payment_split?: PaymentSplitRow[];
+  avg_bill_paise?: number;
+  discounts_paise?: number;
+  discounted_orders?: number;
   /** "range" when the numbers match the picked days, "month" when they are for the whole month. */
   scope?: "range" | "month";
   scope_label?: string;
@@ -225,6 +248,8 @@ export interface MoneyReport extends ReportBase {
 export interface LabelCount { key?: string; label: string; count: number; people?: PeopleRef }
 
 export interface CustomersReport extends ReportBase {
+  lost_reasons?: LabelCount[];
+  gone_quiet?: { count: number; people?: PeopleRef } | null;
   funnel?: LabelCount[];
   came_from?: LabelCount[];
 }
@@ -277,7 +302,8 @@ export interface CampaignRow {
 
 export interface CampaignsReport extends ReportBase { rows: CampaignRow[] }
 
-export interface PersonRow { lead_id: string; name: string | null; phone: string | null; detail?: string | null }
+/** `phone_hidden`: the number is masked for this login (98•••••210), the same as on the Customers list. */
+export interface PersonRow { lead_id: string; name: string | null; phone: string | null; phone_hidden?: boolean; detail?: string | null }
 
 export type CsvTab = "overview" | "customers" | "ads" | "team" | "items" | "campaigns";
 
@@ -293,11 +319,20 @@ export function getReport<T>(tab: Exclude<ReportTab, "ask">, query: string): Pro
 
 /** The people behind a number. The server may send a list or { people: [...] }. */
 export async function getPeople(metric: string, query: string, id?: string): Promise<PersonRow[]> {
+  const res = await apiFetch<PersonRow[] | { people?: PersonRow[] }>(`/api/v1/reports/people?${peopleQuery(metric, query, id)}`);
+  return Array.isArray(res) ? res : res.people ?? [];
+}
+
+function peopleQuery(metric: string, query: string, id?: string): string {
   const qs = new URLSearchParams(query);
   qs.set("metric", metric);
   if (id) qs.set("id", id);
-  const res = await apiFetch<PersonRow[] | { people?: PersonRow[] }>(`/api/v1/reports/people?${qs.toString()}`);
-  return Array.isArray(res) ? res : res.people ?? [];
+  return qs.toString();
+}
+
+/** The people behind a number as an Excel (same people and masking as the sheet). */
+export function downloadPeopleFile(metric: string, query: string, id?: string): Promise<void> {
+  return downloadFile(`/api/v1/reports/people.xlsx?${peopleQuery(metric, query, id)}`, `people-${metric}.xlsx`);
 }
 
 /** GET a file and save it. Used for the CSV and Excel downloads. */
@@ -322,8 +357,8 @@ export function downloadCsv(tab: CsvTab, query: string): Promise<void> {
   return downloadFile(reportPath(tab, query, ".csv"), `report-${tab}.csv`);
 }
 
-export function downloadAccountantFile(month: string): Promise<void> {
-  return downloadFile(`/api/v1/reports/money/accountant.xlsx?month=${encodeURIComponent(month)}`, `accountant-${month}.xlsx`);
+export function downloadAccountantFile(month: string, format: "xlsx" | "pdf" = "xlsx"): Promise<void> {
+  return downloadFile(`/api/v1/reports/money/accountant.${format}?month=${encodeURIComponent(month)}`, `accountant-${month}.${format}`);
 }
 
 // ─── Ask ──────────────────────────────────────────────────────────────────────
@@ -331,6 +366,16 @@ export function downloadAccountantFile(month: string): Promise<void> {
 export interface AskChart { kind: "bar" | "line"; labels: string[]; values: number[] }
 export interface AskLink { label: string; href: string }
 export interface AskResult { answer: string; chart?: AskChart | null; links?: AskLink[] | null }
+
+export async function getAskPins(): Promise<string[]> {
+  const r = await apiFetch<{ pins: string[] }>("/api/v1/ask/pins");
+  return Array.isArray(r?.pins) ? r.pins : [];
+}
+
+export async function saveAskPins(pins: string[]): Promise<string[]> {
+  const r = await apiFetch<{ pins: string[] }>("/api/v1/ask/pins", { method: "PUT", body: JSON.stringify({ pins }) });
+  return r.pins;
+}
 
 export function askQuestion(question: string): Promise<AskResult> {
   return apiFetch<AskResult>("/api/v1/ask", { method: "POST", body: JSON.stringify({ question }) });
@@ -358,6 +403,8 @@ const PEOPLE_KEYS: Record<string, string> = {
   first_chats: "new_chats",
   hot: "hot",
   hot_leads: "hot",
+  warm: "warm",
+  cold: "cold",
   paid: "paid",
   buyers: "paid",
   repeat: "repeat",

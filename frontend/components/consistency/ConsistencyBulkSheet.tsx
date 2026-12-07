@@ -19,6 +19,9 @@ interface BulkSheetProps {
 }
 
 function BeforeAfter({ issue }: { issue: Issue }) {
+  if (issue.pick) {
+    return <p className="font-body text-xs text-ink-muted">Two lines disagree. Choose the one to keep on its own card.</p>;
+  }
   if (issue.proposed === null) {
     return <p className="font-body text-xs text-ink-muted">Anril has no suggested wording for this one.</p>;
   }
@@ -131,7 +134,9 @@ export function ConsistencyBulkSheet({ action, issues, access, isBusy, onCancel,
                     {isFix ? (
                       <BeforeAfter issue={issue} />
                     ) : (
-                      <p className="break-words font-body text-xs italic text-ink-muted">&ldquo;{issue.quote}&rdquo;</p>
+                      <p className="break-words font-body text-xs italic text-ink-muted">
+                        &ldquo;{issue.quote || [issue.a?.quote, issue.b?.quote].filter(Boolean).join("” / “")}&rdquo;
+                      </p>
                     )}
                     {skipNote && <p className="font-body text-[11px] font-semibold text-amber-800">{skipNote}</p>}
                   </div>
@@ -160,7 +165,7 @@ export function ConsistencyBulkSheet({ action, issues, access, isBusy, onCancel,
             onClick={() => onConfirm(issues.filter((i) => ticked.has(i.id)).map((i) => i.id))}
             disabled={isBusy || count === 0}
             aria-describedby={count === 0 ? emptyReasonId : undefined}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-ink px-4 font-label text-xs font-semibold text-white hover:bg-ink/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-50"
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-primary px-4 font-label text-xs font-semibold text-white hover:bg-primary-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-50"
           >
             {isBusy ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
             {verb} {count}

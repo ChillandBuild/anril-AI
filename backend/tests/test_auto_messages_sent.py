@@ -192,6 +192,34 @@ def test_scheduled_nudge_and_follow_up_links(client, db):
     assert rows[2]["why"].startswith("More than 24 hours")
 
 
+def test_campaign_follow_up_rows_are_labelled_and_linked_to_delivery(client, db):
+    lead = _lead(db)
+    fu = db.add("campaign_followups", tenant_id=T, name="Diwali push", steps=[])["id"]
+    ts = _ago(hours=1)
+    db.add("campaign_followup_sends", tenant_id=T, followup_id=fu, lead_id=lead, step_index=1, status="sent_fallback",
+           what="promo", created_at=ts)
+    _msg(db, lead, "[Template Broadcast: promo]", "reengagement", ts, delivery_status="delivered")
+    db.add("campaign_followup_sends", tenant_id=T, followup_id=fu, lead_id=lead, step_index=0, status="skipped_window",
+           what="AI message", created_at=_ago(hours=2))
+    rows = _get(client)["rows"]
+    assert [r["label"] for r in rows] == ["Diwali push · Step 2", "Diwali push · Step 1"]
+    assert [r["status"] for r in rows] == ["delivered", "not_sent"]
+    assert {r["source"] for r in rows} == {"follow_up"}
+
+
+def test_waiting_and_skipped_follow_up_rows_are_not_sends(client, db):
+    lead = _lead(db)
+    for table, fu_table in (("lead_reply_followup_sends", "lead_reply_followups"),
+                            ("campaign_followup_sends", "campaign_followups")):
+        fu = db.add(fu_table, tenant_id=T, name="F", steps=[])["id"]
+        for i, status in enumerate(("sent", "waiting", "skipped", "failed", "skipped_window")):
+            db.add(table, tenant_id=T, followup_id=fu, lead_id=lead, step_index=i, status=status,
+                   what="Your text", created_at=_ago(hours=1))
+    rows = _get(client)["rows"]
+    assert len(rows) == 6
+    assert sorted(r["status"] for r in rows) == ["not_sent"] * 4 + ["sent"] * 2
+
+
 def test_failing_source_is_left_out_not_a_500(client, db):
     lead = _lead(db)
     db.add("auto_message_sends", tenant_id=T, lead_id=lead, phone="9199", event="interested", status="sent", sent_at=_ago(hours=1))

@@ -13,6 +13,7 @@ stock, so the rules live in one spot:
     the ledger says, so callers get stock_warnings instead of an error.
 """
 import logging
+import re
 from datetime import datetime, timezone
 
 from app.db.supabase import get_supabase
@@ -42,8 +43,38 @@ def _next_deal_number(db, tenant_id: str) -> int:
     return int(data)
 
 
-def format_deal_number(n: int) -> str:
-    return f"D-{n:04d}"
+def format_deal_number(n: int, prefix: str = "D-") -> str:
+    return f"{prefix}{n:04d}"
+
+
+def order_code(deal: dict) -> str:
+    """The number an order was made with (deals.order_code, stamped by the database from the client's
+    prefix, migration 371), e.g. AST-0011. A row read without the column, or made before it, reads D-0011."""
+    code = str(deal.get("order_code") or "").strip()
+    return code or format_deal_number(int(deal.get("deal_number") or 0))
+
+
+# Orders settings: the client's own order number format ("AST-" makes AST-0011). Read by the database
+# trigger that stamps deals.order_code, so it is its own plain-text key.
+ORDER_PREFIX_KEY = "order_number_prefix"
+DEFAULT_ORDER_PREFIX = "D-"
+_ORDER_PREFIX_RE = re.compile(r"^[A-Z0-9][A-Z0-9/-]{0,7}$")
+
+
+def clean_order_prefix(raw: str | None) -> str:
+    """'ast-' -> 'AST-'. Letters, digits, '-' and '/', at most 8, starting with a letter or digit.
+    Raises DealError with a plain message otherwise; empty means the default D-."""
+    prefix = str(raw or "").strip().upper()
+    if not prefix:
+        return DEFAULT_ORDER_PREFIX
+    if not _ORDER_PREFIX_RE.match(prefix):
+        raise DealError("Order number start: up to 8 letters or digits, and - or /, like AST- or INV/")
+    return prefix
+
+
+def order_prefix(tenant_id: str) -> str:
+    from app.config_dynamic import get_setting
+    return (get_setting(ORDER_PREFIX_KEY, tenant_id=tenant_id) or "").strip() or DEFAULT_ORDER_PREFIX
 
 
 def _rupees(amount_paise: int) -> str:
@@ -74,6 +105,23 @@ def get_deal_tenant_id(deal_id: str, db=None) -> str | None:
 
 
 # ---------------------------------------------------------------- stock
+
+def _stock_low_check(db, tenant_id: str, item_id: str | None, variant_id: str | None, delta: int, quantity_after) -> None:
+    """Settings > Alerts "running low": a movement that takes stock under 3 rings once per item per day. Never raises."""
+    try:
+        if delta >= 0 or quantity_after is None or int(quantity_after) >= 3:
+            return
+        from app.services import alert_events
+        if not item_id and variant_id:
+            rows = (db.table("catalog_item_variants").select("catalog_item_id").eq("id", variant_id)
+                    .eq("tenant_id", tenant_id).limit(1).execute().data or [])
+            item_id = rows[0]["catalog_item_id"] if rows else None
+        if item_id:
+            alert_events.stock_moved(db, tenant_id, item_id=item_id, variant_id=variant_id, delta=delta,
+                                     quantity_after=quantity_after)
+    except Exception as e:
+        logger.warning(f"stock low check failed: {e}")
+
 
 def adjust_stock(
     tenant_id: str,
@@ -115,6 +163,7 @@ def adjust_stock(
         params["p_new_batch"] = new_batch
     res = db.rpc("apply_stock_movement", params).execute()
     row = (res.data or [{}])[0] if isinstance(res.data, list) else (res.data or {})
+    _stock_low_check(db, tenant_id, item_id, None, delta, row.get("quantity_after") if row.get("tracked") else None)
     return {
         "ok": bool(row.get("ok")),
         "tracked": bool(row.get("tracked")),
@@ -162,6 +211,7 @@ def adjust_variant_stock(
         params["p_new_batch"] = new_batch
     res = db.rpc("apply_variant_stock_movement", params).execute()
     row = (res.data or [{}])[0] if isinstance(res.data, list) else (res.data or {})
+    _stock_low_check(db, tenant_id, None, variant_id, delta, row.get("quantity_after"))
     return {"ok": bool(row.get("ok")), "tracked": True, "quantity_after": row.get("quantity_after")}
 
 
@@ -434,7 +484,21 @@ async def create_deal(
 
     result = {"deal": deal, "items": items, "payment_link": None, "message_sent": False, "stock_warnings": []}
     if stage == "won":
+        # Paid when made (Record payment "paid now", New order "won", a won call wrap-up): the payment row is
+        # what Money in, the bill's "paid" and paid_paise (by trigger) read, so it is written here once.
+        if int(deal.get("total_paise") or 0) > 0:
+            # The sale stands even if this row fails (the money is real); logged loudly, like mark_won.
+            try:
+                _insert_payment(db, tenant_id, deal["id"], int(deal["total_paise"]), row["payment_method"],
+                                kind="full", received_by=created_by)
+            except Exception as e:
+                logger.error(f"Deal {deal['id']} created paid but its payment row failed: {e}")
+            deal = {**deal, "paid_paise": int(deal["total_paise"])}
+            result["deal"] = deal
         result["stock_warnings"] = _deduct_for_deal(tenant_id, deal["id"], created_by, db, direction=-1)
+        # An order created already paid (Record payment "paid now", a won wrap-up) sold its property units too.
+        from app.services import properties
+        properties.on_deal_paid(db, tenant_id, deal["id"])
     elif stage == "awaiting_payment" or send_link:
         # The AI's send_quote tool passes send_link=False: the link goes out in
         # its own reply text, so a second WhatsApp message would duplicate it.
@@ -492,7 +556,7 @@ def balance_paise(deal: dict) -> int:
 
 
 async def send_payment_link(tenant_id: str, deal_id: str, *, send_whatsapp_message: bool = True,
-                            amount_paise: int | None = None, db=None) -> dict:
+                            amount_paise: int | None = None, db=None, callback_url: str | None = None) -> dict:
     """Create the Razorpay link (notes.deal_id routes the webhook back here),
     move the deal to awaiting_payment, and optionally message the customer.
     The link charges what is still due (an advance link passes amount_paise).
@@ -536,6 +600,7 @@ async def send_payment_link(tenant_id: str, deal_id: str, *, send_whatsapp_messa
             customer_phone=phone,
             description=f"{format_deal_number(deal['deal_number'])} — " + ", ".join(i["name"] for i in items)[:200],
             tenant_id=tenant_id,
+            callback_url=callback_url,
         )
         patch = {
             "stage": "awaiting_payment",
@@ -768,6 +833,9 @@ def mark_lost(
     if not claimed.data:
         return None
     warnings = _deduct_for_deal(tenant_id, deal_id, created_by, db, direction=1) if was_won else []
+    # Property units taken when it was paid go back (no-op for an order that never took any; never raises).
+    from app.services import properties
+    properties.on_deal_lost(db, tenant_id, deal_id)
     return {"deal": claimed.data[0], "stock_warnings": warnings}
 
 

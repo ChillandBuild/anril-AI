@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Inbox, Send as SendIcon, Sparkles } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 
 export interface DailyMessageStat {
   day: string;
@@ -17,7 +17,7 @@ function dayLabel(dayIso: string): { top: string; bottom: string } {
   const isToday = date.toDateString() === today.toDateString();
   return {
     top: isToday ? "Today" : date.toLocaleDateString("en-IN", { weekday: "short" }),
-    bottom: date.toLocaleDateString("en-IN", { day: "numeric", month: "short" }),
+    bottom: formatDate(date, { short: true }),
   };
 }
 

@@ -1,29 +1,15 @@
 "use client";
 import { useState } from "react";
 import { ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
+import * as edit from "./packageNodeEdits";
+import type { IntakeAddon, IntakePackage } from "./packageNodeEdits";
 import { collectAllKeys, hasOversizedLevel, uniqueKey } from "./packageKeys";
 import { slugify } from "../settings/slugify";
 import { CheckTick } from "@/components/ui/controls";
+import { BusinessLineSelect, useBusinessLines } from "@/components/BusinessLineSelect";
+import { BusinessBadge } from "@/components/BusinessBadge";
 
-export interface IntakeAddon {
-  key: string;
-  name: string;
-  amount_paise: number;
-  description: string;
-  active: boolean;
-  button_label?: string;
-}
-
-export interface IntakePackage {
-  key: string;
-  name: string;
-  amount_paise: number;
-  description: string;
-  active: boolean;
-  button_label?: string;
-  options?: IntakePackage[];
-  addons?: IntakeAddon[];
-}
+export type { IntakeAddon, IntakePackage };
 
 interface PackageEditorProps {
   packages: IntakePackage[];
@@ -94,42 +80,14 @@ function PackageNode({
   const isLeaf = !node.options || node.options.length === 0;
   const hasAddons = !!node.addons && node.addons.length > 0;
 
-  function commitName(name: string) {
-    const others = new Set(allKeys);
-    others.delete(node.key);
-    onChange({ ...node, name, key: uniqueKey(slugify(name) || "package", others) });
-  }
-
-  function addSubPackage() {
-    const key = uniqueKey("package", allKeys);
-    const options = [...(node.options ?? []), { key, name: "", amount_paise: 0, description: "", active: true }];
-    onChange({ ...node, options });
-  }
-
-  function updateOption(i: number, next: IntakePackage) {
-    onChange({ ...node, options: (node.options ?? []).map((o, idx) => (idx === i ? next : o)) });
-  }
-
-  function removeOption(i: number) {
-    const options = (node.options ?? []).filter((_, idx) => idx !== i);
-    onChange({ ...node, options: options.length ? options : undefined });
-  }
-
-  function addAddon() {
-    const key = uniqueKey("addon", allKeys);
-    const addons = [...(node.addons ?? []), { key, name: "", amount_paise: 0, description: "", active: true }];
-    onChange({ ...node, addons });
-  }
-
-  function updateAddon(i: number, patch: Partial<IntakeAddon>) {
-    const addons = (node.addons ?? []).map((a, idx) => (idx === i ? { ...a, ...patch } : a));
-    onChange({ ...node, addons });
-  }
-
-  function removeAddon(i: number) {
-    const addons = (node.addons ?? []).filter((_, idx) => idx !== i);
-    onChange({ ...node, addons: addons.length ? addons : undefined });
-  }
+  const commitName = (name: string) => onChange(edit.commitName(node, name, allKeys));
+  const setLine = (id: string | null) => onChange(edit.setPackageLine(node, id));
+  const addSubPackage = () => onChange(edit.addSubPackage(node, allKeys));
+  const updateOption = (i: number, next: IntakePackage) => onChange(edit.updateOption(node, i, next));
+  const removeOption = (i: number) => onChange(edit.removeOption(node, i));
+  const addAddon = () => onChange(edit.addAddon(node, allKeys));
+  const updateAddon = (i: number, patch: Partial<IntakeAddon>) => onChange(edit.updateAddon(node, i, patch));
+  const removeAddon = (i: number) => onChange(edit.removeAddon(node, i));
 
   return (
     <div className="rounded-2xl border border-border bg-surface-subtle p-3 space-y-2" style={{ marginLeft: depth * 20 }}>
@@ -142,7 +100,7 @@ function PackageNode({
         <input
           type="text"
           value={node.name}
-          onChange={(e) => onChange({ ...node, name: e.target.value })}
+          onChange={(e) => onChange(edit.setName(node, e.target.value))}
           onBlur={(e) => commitName(e.target.value)}
           placeholder="Package name (e.g. Basic)"
           disabled={!canManage}
@@ -153,14 +111,14 @@ function PackageNode({
             type="number"
             min={1}
             value={node.amount_paise ? node.amount_paise / 100 : ""}
-            onChange={(e) => onChange({ ...node, amount_paise: Math.round(Number(e.target.value) * 100) })}
+            onChange={(e) => onChange(edit.setPriceRupees(node, Number(e.target.value)))}
             placeholder="₹"
             disabled={!canManage}
             className="w-24 px-3 py-1.5 rounded-lg border border-border text-sm font-body text-ink bg-white"
           />
         )}
         <label className="flex items-center gap-1.5 text-xs font-body text-ink-muted whitespace-nowrap">
-          <CheckTick checked={node.active} disabled={!canManage} onChange={(next) => onChange({ ...node, active: next })} size="sm" />
+          <CheckTick checked={node.active} disabled={!canManage} onChange={(next) => onChange(edit.setActive(node, next))} size="sm" />
           Active
         </label>
         {canManage && (
@@ -173,17 +131,19 @@ function PackageNode({
       <input
         type="text"
         value={node.description}
-        onChange={(e) => onChange({ ...node, description: e.target.value })}
+        onChange={(e) => onChange(edit.setDescription(node, e.target.value))}
         placeholder="What's included"
         disabled={!canManage}
         className="w-full px-3 py-1.5 rounded-lg border border-border text-sm font-body text-ink bg-white"
       />
 
+      {depth === 0 && <BusinessRow value={node.business_line_id ?? null} onChange={setLine} canManage={canManage} />}
+
       {isLeaf && (
         <input
           type="text"
           value={node.button_label ?? ""}
-          onChange={(e) => onChange({ ...node, button_label: e.target.value || undefined })}
+          onChange={(e) => onChange(edit.setButtonLabel(node, e.target.value))}
           placeholder="Short button label (optional, ≤20 chars — falls back to name)"
           maxLength={20}
           disabled={!canManage}
@@ -279,5 +239,21 @@ function PackageNode({
         </div>
       )}
     </div>
+  );
+}
+
+/** Top-level packages only: which business the package belongs to. Hidden when the feature is off. */
+function BusinessRow({ value, onChange, canManage }: { value: string | null; onChange: (id: string | null) => void; canManage: boolean }) {
+  const biz = useBusinessLines();
+  if (!biz.shown) return null;
+  return (
+    <label className="flex items-center gap-2 text-xs font-body text-ink-muted">
+      Business
+      {canManage ? (
+        <BusinessLineSelect value={value} onChange={onChange} lines={biz.lines} enabled={biz.shown} />
+      ) : (
+        <BusinessBadge id={value} lines={biz.lines} shown />
+      )}
+    </label>
   );
 }

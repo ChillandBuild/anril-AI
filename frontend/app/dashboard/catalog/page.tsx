@@ -13,10 +13,12 @@ import { StockAsksTab } from "./StockAsksTab";
 import { ShopGodownTab } from "./ShopGodownTab";
 import { BatchesTab } from "./BatchesTab";
 import { StockCountTab } from "./StockCountTab";
+import { OnlineShopTab } from "./OnlineShopTab";
+import { catalogueTabLabel, catalogueTabs, type CatalogueTabKey } from "@/components/nav/navSections";
 
-type CatalogTab = "items" | "media" | "batches" | "count" | "places" | "ai-rules" | "asked";
+type CatalogTab = CatalogueTabKey;
 
-const TABS: { id: CatalogTab; label: string; icon: string }[] = [
+const ALL_TABS: { id: CatalogueTabKey; label: string; icon: string }[] = [
   { id: "items", label: "Items", icon: "🏷️" },
   { id: "media", label: "Media", icon: "🖼️" },
   { id: "batches", label: "Batches & expiry", icon: "⏳" },
@@ -24,10 +26,15 @@ const TABS: { id: CatalogTab; label: string; icon: string }[] = [
   { id: "places", label: "Shop & godown", icon: "🏬" },
   { id: "ai-rules", label: "AI rules", icon: "🤖" },
   { id: "asked", label: "Asked but out of stock", icon: "📉" },
+  { id: "shop", label: "Online shop", icon: "🛍️" },
 ];
 
 export default function CatalogPage() {
-  const { role, permissions, loading } = useAuthRole();
+  const { role, permissions, loading, keepsStock } = useAuthRole();
+  // Batches, Stock count and "Asked but out of stock" only show when the business keeps stock; Shop & godown becomes Branches.
+  const shown = catalogueTabs({ keepsStock });
+  const TABS = ALL_TABS.filter((item) => shown.includes(item.id))
+    .map((item) => ({ ...item, label: catalogueTabLabel(item.id, item.label, { keepsStock }) }));
   const canViewCatalog = role === "owner" || permissions.includes("catalog.view") || permissions.includes("catalog.manage");
   const canManageCatalog = role === "owner" || permissions.includes("catalog.manage");
   const canManageTemplates = role === "owner" || permissions.includes("templates.manage");
@@ -67,7 +74,7 @@ export default function CatalogPage() {
     <div className="space-y-4">
       <CatalogueTabs />
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-        <div className="flex w-full flex-wrap gap-2 sm:w-fit">
+        <div className="flex w-full flex-nowrap gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:w-fit md:flex-wrap md:overflow-visible">
           {TABS.map((item) => {
             const active = tab === item.id;
             return (
@@ -77,7 +84,7 @@ export default function CatalogPage() {
                 onClick={() => setTab(item.id)}
                 aria-pressed={active}
                 className={cn(
-                  "inline-flex h-9 items-center gap-1.5 rounded-xl border px-3.5 text-sm font-bold transition-colors",
+                  "inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-bold md:h-9 md:px-3.5 md:text-sm transition-colors",
                   active ? "border-primary bg-primary text-white shadow-sm" : "border-border bg-white text-ink hover:bg-surface-low"
                 )}
               >
@@ -100,6 +107,7 @@ export default function CatalogPage() {
       {tab === "batches" && <BatchesTab canManage={canManageCatalog} toolbarSlot={toolbarSlot} />}
       {tab === "places" && <ShopGodownTab canManage={canManageCatalog} toolbarSlot={toolbarSlot} />}
       {tab === "ai-rules" && <AiRulesTab canManage={canManageCatalog} />}
+      {tab === "shop" && <OnlineShopTab canManage={canManageCatalog} />}
       {tab === "asked" && <StockAsksTab canManage={canManageCatalog} canSubmitTemplate={canManageTemplates} toolbarSlot={toolbarSlot} />}
     </div>
   );

@@ -13,7 +13,6 @@ const labels = (pathname: string, access = owner, tab = "") => chipRowFor(pathna
 const active = (pathname: string, access = owner, tab = "") => chipRowFor(pathname, access, tab)?.activeHref;
 
 const AUTO = ["When something happens", "Follow-ups", "One-time sends", "Sent"];
-const REPLIES = ["Auto-reply", "Handover"];
 const OTP = ["Rules", "Connect your website"];
 
 describe("chipRowFor: the 7 chip pages", () => {
@@ -21,8 +20,6 @@ describe("chipRowFor: the 7 chip pages", () => {
     ["/dashboard/auto-messages", AUTO, "/dashboard/auto-messages"],
     ["/dashboard/settings/follow-ups", AUTO, "/dashboard/settings/follow-ups"],
     ["/dashboard/scheduled-templates", AUTO, "/dashboard/scheduled-templates"],
-    ["/dashboard/settings/auto-reply", REPLIES, "/dashboard/settings/auto-reply"],
-    ["/dashboard/settings/inbox", REPLIES, "/dashboard/settings/inbox"],
     ["/dashboard/otp/settings", OTP, "/dashboard/otp/settings"],
     ["/dashboard/otp/api", OTP, "/dashboard/otp/api"],
   ])("%s shows its set in order with itself active", (path, expected, activeHref) => {
@@ -31,7 +28,7 @@ describe("chipRowFor: the 7 chip pages", () => {
   });
 
   it("exactly one chip is active", () => {
-    for (const path of ["/dashboard/auto-messages", "/dashboard/settings/inbox", "/dashboard/otp/api"]) {
+    for (const path of ["/dashboard/auto-messages", "/dashboard/settings/follow-ups", "/dashboard/otp/api"]) {
       const row = chipRowFor(path, owner)!;
       expect(row.chips.filter((c) => c.href === row.activeHref)).toHaveLength(1);
     }
@@ -84,12 +81,11 @@ describe("chipRowFor: Calling and Leads to call (query-aware)", () => {
     enabledFeatures: ["telecalling_sim", "telecalling.upload", "telecalling.dialer", "telecalling.scheduled", "telecalling.notes"],
     subStatus: "active",
   }).access;
-  const CALLING = ["Call from the queue", "Dial a number", "Scripts"];
+  const CALLING = ["Call from the queue", "Scripts"];
   const LEADS = ["Call lists", "Scheduled calls", "Uploads", "Who got which lead"];
 
   it.each([
     ["/dashboard/telecalling", "", CALLING, "/dashboard/telecalling"],
-    ["/dashboard/telecalling/dial", "", CALLING, "/dashboard/telecalling/dial"],
     ["/dashboard/telecalling/upload", "scripts", CALLING, "/dashboard/telecalling/upload?tab=scripts"],
     ["/dashboard/telecalling/upload", "", LEADS, "/dashboard/telecalling/upload"],
     ["/dashboard/telecalling/upload", "upload", LEADS, "/dashboard/telecalling/upload"],
@@ -103,14 +99,14 @@ describe("chipRowFor: Calling and Leads to call (query-aware)", () => {
 
   it("Team (performance) and Call reviews have no chips", () => {
     expect(chipRowFor("/dashboard/team", telecalling, "")).toBeNull();
-    expect(chipRowFor("/dashboard/notes", telecalling, "")).toBeNull();
+    expect(chipRowFor("/dashboard/call-reviews", telecalling, "")).toBeNull();
   });
 
-  it("a telecaller with only the dialer gets the queue and dial chips, with no Scripts chip", () => {
+  it("a telecaller with only the dialer has no Calling row (one chip: the queue)", () => {
     const dialer = buildNavAccess({
       role: "caller", permissions: ["telecalling.dialer"], enabledFeatures: ["telecalling_sim", "telecalling.dialer"], subStatus: "active",
     }).access;
-    expect(labels("/dashboard/telecalling", dialer)).toEqual(["Call from the queue", "Dial a number"]);
+    expect(chipRowFor("/dashboard/telecalling", dialer)).toBeNull();
   });
 
   it("a user with only the Upload gate has no Calling row (one chip), but Call lists and Uploads show", () => {

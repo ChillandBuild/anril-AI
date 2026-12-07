@@ -47,6 +47,16 @@ def _profit_parts(db, tenant_id: str, period: Period) -> tuple[int, int, str, st
     return cost, exp, "range", _period_text(period)
 
 
+def profit_for(db, tenant_id: str, period: Period, sales_paise: int) -> int:
+    """sales - refunds - cost of items sold - expenses for the days, when the caller already has the sales
+    (the same formula as compute below, without fetching the paid orders again)."""
+    refunds = sum(int(r["amount_paise"]) for r in paged(
+        lambda: db.table("deal_refunds").select("id,amount_paise").eq("tenant_id", tenant_id).neq("status", "failed")
+        .gte("created_at", period.start_iso).lt("created_at", period.end_iso)))
+    cost, expenses, _scope, _label = _profit_parts(db, tenant_id, period)
+    return int(sales_paise) - refunds - cost - expenses
+
+
 def compute(db, tenant_id: str, period: Period, flags: Flags) -> tuple[dict, dict]:
     deals = won_deals(db, tenant_id, period)
     sales = sum(sales_before_gst(d) for d in deals)
@@ -55,6 +65,10 @@ def compute(db, tenant_id: str, period: Period, flags: Flags) -> tuple[dict, dic
         .gte("created_at", period.start_iso).lt("created_at", period.end_iso)))
     numbers: dict = {"sales_paise": sales, "orders": len(deals), "refunds_paise": refunds,
                      "gst_collected_paise": sum(int(d.get("gst_paise") or 0) for d in deals)}
+    if deals:
+        numbers["avg_bill_paise"] = sales // len(deals)
+    numbers["discounts_paise"] = sum(int(d.get("discount_paise") or 0) for d in deals)
+    numbers["discounted_orders"] = sum(1 for d in deals if int(d.get("discount_paise") or 0) > 0)
     extras: dict = {}
     if flags.sees_profit:
         cost, expenses, scope, label = _profit_parts(db, tenant_id, period)
@@ -107,6 +121,7 @@ def report(db, tenant_id: str, period: Period, compare: bool, flags: Flags) -> d
         return {"period": {}, "before": None, "money_hidden": True,
                 "in_short": "Money figures are for people who can see orders."}
     payload = build_report(compute, db, tenant_id, period, compare, flags)
+    payload["payment_split"] = safe(lambda: payment_split(db, tenant_id, period), [], "payment split")
     now = as_of_today(db, tenant_id, flags)
     payload["period"].update(now)
     if payload["before"] is not None:
@@ -147,6 +162,24 @@ def _fill(ws, header: list[str], rows: list[list]) -> None:
         cell.font = Font(bold=True)
     for col in ws.columns:
         ws.column_dimensions[col[0].column_letter].width = max(12, min(40, max(len(str(c.value or "")) for c in col) + 2))
+
+
+def payment_split(db, tenant_id: str, period: Period, refunds: list[dict] | None = None) -> list[dict]:
+    """How the money came in and went back, per way of paying, sorted by label."""
+    if refunds is None:
+        refunds = paged(lambda: db.table("deal_refunds").select("id,amount_paise,method").eq("tenant_id", tenant_id)
+                        .neq("status", "failed").gte("created_at", period.start_iso).lt("created_at", period.end_iso))
+    pays = paged(lambda: db.table("deal_payments").select("id,amount_paise,method").eq("tenant_id", tenant_id)
+                 .gte("paid_at", period.start_iso).lt("paid_at", period.end_iso))
+    got: dict[str, int] = {}
+    back: dict[str, int] = {}
+    for p in pays:
+        got[p["method"]] = got.get(p["method"], 0) + int(p["amount_paise"])
+    for r in refunds:
+        back[r["method"]] = back.get(r["method"], 0) + int(r["amount_paise"])
+    rows = [{"method": m, "label": METHOD_LABELS.get(m, m), "received_paise": got.get(m, 0), "paid_back_paise": back.get(m, 0),
+             "net_paise": got.get(m, 0) - back.get(m, 0)} for m in set(got) | set(back)]
+    return sorted(rows, key=lambda r: r["label"])
 
 
 def accountant_excel(db, tenant_id: str, month: str | None) -> tuple[bytes, str]:
@@ -192,17 +225,10 @@ def accountant_excel(db, tenant_id: str, month: str | None) -> tuple[bytes, str]
                             _rupees(r.get("amount_paise")), METHOD_LABELS.get(r.get("method") or "", ""), safe_cell(r.get("reason") or "")])
     _fill(wb.create_sheet("Credit notes"), ["Date", "Credit note", "Invoice", "Customer", "Amount (₹)", "Paid back by", "Reason"], credit_rows)
 
-    pays = paged(lambda: db.table("deal_payments").select("id,amount_paise,method").eq("tenant_id", tenant_id)
-                 .gte("paid_at", period.start_iso).lt("paid_at", period.end_iso))
-    got: dict[str, int] = {}
-    back: dict[str, int] = {}
-    for p in pays:
-        got[p["method"]] = got.get(p["method"], 0) + int(p["amount_paise"])
-    for r in refunds:
-        back[r["method"]] = back.get(r["method"], 0) + int(r["amount_paise"])
-    split = [[METHOD_LABELS.get(m, m), _rupees(got.get(m, 0)), _rupees(back.get(m, 0)), _rupees(got.get(m, 0) - back.get(m, 0))]
-             for m in sorted(set(got) | set(back))]
-    split.append(["Total", _rupees(sum(got.values())), _rupees(sum(back.values())), _rupees(sum(got.values()) - sum(back.values()))])
+    rows = payment_split(db, tenant_id, period, refunds)
+    split = [[r["label"], _rupees(r["received_paise"]), _rupees(r["paid_back_paise"]), _rupees(r["net_paise"])] for r in rows]
+    split.append(["Total", _rupees(sum(r["received_paise"] for r in rows)), _rupees(sum(r["paid_back_paise"] for r in rows)),
+                  _rupees(sum(r["net_paise"] for r in rows))])
     _fill(wb.create_sheet("Payment split"), ["Paid by", "Received (₹)", "Paid back (₹)", "Net (₹)"], split)
 
     order = ["Summary", "Sales B2B", "Sales B2C", "Credit notes", "Purchases", "Expenses", "Payment split"]

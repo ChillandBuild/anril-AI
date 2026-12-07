@@ -122,3 +122,48 @@ export function segmentsDuration(segments: SegmentsBySide): number {
   }
   return max;
 }
+
+export interface InShortChip {
+  label: string;
+  tone: Tone;
+}
+export interface InShort {
+  story: string | null;
+  chips: InShortChip[];
+  /** Says the card is Anril's reading, and whether the telecaller has wrapped the call up. */
+  note: string;
+}
+
+const IN_SHORT_MOOD: Record<ReportMood, string> = { positive: "Happy", neutral: "Neutral", negative: "Unhappy" };
+
+/** The mood most of the call was in; a tie goes to the mood heard later in the call. */
+function mainMood(items: CallReport["mood"]): ReportMood | null {
+  const known = (items ?? []).filter((m) => m.mood in IN_SHORT_MOOD);
+  if (!known.length) return null;
+  const count = new Map<ReportMood, { n: number; last: number }>();
+  for (const m of known) {
+    const c = count.get(m.mood) ?? { n: 0, last: -Infinity };
+    count.set(m.mood, { n: c.n + 1, last: Math.max(c.last, m.start) });
+  }
+  return Array.from(count.entries()).sort((a, b) => b[1].n - a[1].n || b[1].last - a[1].last)[0][0];
+}
+
+/** The "In short" card: Anril's one-line story plus chips, built only from data the call already has.
+ *  "Visit asked" appears only when the AI suggestion says the customer wanted a visit. */
+export function inShortOf(log: CallLog): InShort | null {
+  const s = log.evaluation?.suggestion ?? null;
+  const story = s?.story?.trim() || log.ai_summary?.brief?.trim().split("\n")[0]?.trim() || null;
+  const chips: InShortChip[] = [];
+  const temp = temperatureOf(log) ?? s?.temperature ?? null;
+  if (temp) chips.push({ label: TEMPERATURE_LABEL[temp], tone: temp });
+  if (s?.visit?.wanted) chips.push({ label: "Visit asked", tone: "callback" });
+  const mood = mainMood(log.evaluation?.report?.mood);
+  if (mood) chips.push({ label: IN_SHORT_MOOD[mood], tone: moodTone(mood) });
+  const topic = s?.topic?.trim();
+  if (topic) chips.push({ label: topic, tone: "neutral" });
+  if (!story && !chips.length) return null;
+  const note = log.manual_status
+    ? "Anril's reading of this call. The telecaller's saved result is in the wrap-up."
+    : "Anril's reading of this call. Not wrapped up yet.";
+  return { story, chips, note };
+}

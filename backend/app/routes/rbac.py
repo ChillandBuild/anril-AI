@@ -1,16 +1,18 @@
 import logging
+import re
 import secrets
 import string
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, EmailStr
 
 from app.db.supabase import get_supabase
-from app.dependencies.tenant import get_tenant_and_role, require_permission, invalidate_tenant_cache
+from app.dependencies.tenant import _has_permission, get_tenant_and_role, require_permission, invalidate_tenant_cache
 from app.services.assignment import get_telecalling_config
 from app.services.audit_log import record_audit_event
 from app.services.call_teams import forget_leader, team_by_caller, teams_led_by_user
+from app.services.cost_privacy import costs_locked, owner_only_on
 from app.services.entitlements import get_purchased_quantity, resolve_entitlements
 from app.services.rbac import (
     DEFAULT_TELECALLER_PERMISSIONS,
@@ -259,7 +261,20 @@ def list_roles(ctx: dict = Depends(require_roles_read)):
                 "detail": "RBAC schema is not available yet. Apply the tenant RBAC repair migration.",
             }
         raise
-    return {"data": [_serialize_role(role) for role in (roles.data or [])], "permissions": PERMISSION_CATALOG}
+    from app.services.team_list_extras import GRID_ROWS, role_grid
+
+    data = []
+    for role in (roles.data or []):
+        row = _serialize_role(role)
+        row["grid"] = role_grid(row)  # P112: display only
+        data.append(row)
+    return {
+        "data": data,
+        "permissions": PERMISSION_CATALOG,
+        "grid_rows": [{"key": r["key"], "label": r["label"]} for r in GRID_ROWS],
+        # The owner's "Only I can see cost price and profit" switch, so the grid can say who sees costs.
+        "costs_owner_only": owner_only_on(db, ctx["tenant_id"]),
+    }
 
 
 @router.post("/roles")
@@ -331,38 +346,156 @@ def delete_role(role_id: str, ctx: dict = Depends(require_roles_manage)):
     return {"deleted": True}
 
 
+# What each "type" filter on the Activity log means. Money rows (refunds, discounts on a bill, advance changes, the
+# day's cash closing) carry rupee figures, so they are shown, and can be filtered, only for the owner and people with
+# deals.view. Downloads and price / stock rows are for everyone who can open the log, with their rupee figures taken
+# out row by row (redact_audit_row). Lead moves and shared call tips are about the team: owner and team.manage.
+AUDIT_KINDS = {
+    "team": ["team.%"],
+    "roles": ["role.%"],
+    # settings.cost_privacy: the owner turned "Only I can see cost price and profit" on or off (metadata {"on": bool}).
+    "money": ["order.refund", "order.refund_failed", "order.discount", "order.advance_changed", "day.closed", "settings.cost_privacy"],
+    "login": ["auth.login"],
+    "downloads": ["leads.download"],
+    "stock": ["catalog.price_list", "catalog.price_changed", "stock.corrected", "stock.count_finished"],
+    "leads": ["leads.move", "call.tip_shared"],
+    "claude": ["claude.%"],
+}
+MONEY_ACTIONS = set(AUDIT_KINDS["money"])
+# What the business PAID (cost, stock value, count loss / gain, profit): taken out for a deals.view non-owner while
+# "Only I can see cost price and profit" is on. A selling price and the cash counted are not costs.
+_COST_KEYS = {"cost_paise", "cost_price_paise", "value_paise", "loss_paise", "gain_paise", "profit_paise"}
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+_UUID = re.compile(r"[0-9a-fA-F-]{8,40}")
+_IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def _audit_kinds_for(ctx: dict) -> list[str]:
+    kinds = ["team", "roles", "login", "downloads", "stock"]
+    if _has_permission(ctx, "deals.view"):
+        kinds.append("money")
+    if _has_permission(ctx, "team.manage"):
+        kinds.append("leads")
+    # The Anril AI connector's rows can hold the text of a message sent to a customer: owner only.
+    if ctx.get("role") == "owner":
+        kinds.append("claude")
+    return kinds
+
+
+def _drop_keys(obj, drop):
+    """A copy of obj without the keys drop(key) says yes to, at any depth."""
+    if isinstance(obj, dict):
+        return {k: _drop_keys(v, drop) for k, v in obj.items() if not drop(k)}
+    if isinstance(obj, list):
+        return [_drop_keys(v, drop) for v in obj]
+    return obj
+
+
+def _is_rupee_key(key) -> bool:
+    return isinstance(key, str) and key.endswith("_paise")
+
+
+def redact_audit_row(row: dict, ctx: dict, *, locked: bool | None = None) -> dict:
+    """The row as this person may see it. Without deals.view: no rupee figure (any *_paise key, at any depth) and
+    amounts_hidden: true. With deals.view while the cost switch locks them (`locked`, else costs_locked(ctx)): no
+    cost / value / loss / gain / profit keys. The owner gets the row as stored. `row` itself is never changed."""
+    out = dict(row)
+    meta = row.get("metadata")
+    if ctx.get("role") != "owner":  # a download's typed search can be a customer's name or number
+        meta = out["metadata"] = _drop_keys(meta, lambda k: k == "search")
+    if not _has_permission(ctx, "deals.view"):
+        out["metadata"] = _drop_keys(meta, _is_rupee_key)
+        out["amounts_hidden"] = True
+        return out
+    if costs_locked(ctx) if locked is None else locked:
+        out["metadata"] = _drop_keys(meta, lambda k: k in _COST_KEYS)
+    return out
+
+
+def _ist_day_bound(day: str, end: bool) -> str:
+    """The first (or last) millisecond of an Indian-time day, in UTC for the database. ValueError for 2026-02-31."""
+    start = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=_IST)
+    moment = start + timedelta(days=1, milliseconds=-1) if end else start
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def _name_tip_callers(db, tenant_id: str, rows: list[dict]) -> None:
+    """A shared call tip stores the telecaller's id: add their name, from this business's callers only. Best effort."""
+    tips = [r for r in rows if r.get("action") == "call.tip_shared" and isinstance(r.get("metadata"), dict)
+            and r["metadata"].get("caller_id")]
+    if not tips:
+        return
+    try:
+        ids = sorted({str(r["metadata"]["caller_id"]) for r in tips})
+        found = db.table("callers").select("id, name").eq("tenant_id", tenant_id).in_("id", ids).execute().data or []
+    except Exception as exc:
+        logger.warning("Activity log: could not name the telecallers for %s: %s", tenant_id, exc)
+        return
+    names = {str(c["id"]): c.get("name") for c in found}
+    for r in tips:
+        name = names.get(str(r["metadata"]["caller_id"]))
+        if name:
+            r["metadata"] = {**r["metadata"], "caller_name": name}
+
+
 @router.get("/audit-log")
 def list_audit_log(
     page: int = 1,
     limit: int = 50,
     date_from: str | None = None,
     date_to: str | None = None,
+    person: str | None = None,
+    type: str | None = None,
     ctx: dict = Depends(require_roles_read),
 ):
     db = get_supabase()
-    # Tenant-facing scope is deliberately narrower than the operator console's
-    # view of this same table: team membership and role/permission changes,
-    # not every settings/broadcast/operator action ever logged for this tenant.
-    # The owner also sees what was done through the Anril AI connector
-    # (claude.*): those rows can hold the text of a message sent to a customer,
-    # so staff who can only view roles do not get them.
-    scope = "action.like.team.%,action.like.role.%"
-    if ctx.get("role") == "owner":
-        scope += ",action.like.claude.%"
+    # Tenant-facing scope is deliberately narrower than the operator console's view of this same table: team and
+    # role changes, new logins, downloads, price and stock changes, (team.manage) lead moves and shared call tips,
+    # and (deals.view) money rows. Not every settings/broadcast/operator action.
+    allowed = _audit_kinds_for(ctx)
+    asked = None
+    if type is not None:  # one kind, or several: type=login,downloads
+        asked = [t.strip() for t in type.split(",")]
+        if any(t not in AUDIT_KINDS for t in asked):
+            raise HTTPException(status_code=400, detail="Unknown type.")
+    kinds = allowed if asked is None else [k for k in allowed if k in asked]  # kinds not allowed are dropped
+    if not kinds:
+        return {"data": [], "total": 0, "page": page, "limit": limit, "types": allowed}
+    if date_from and not _DAY.fullmatch(date_from) or date_to and not _DAY.fullmatch(date_to):
+        raise HTTPException(status_code=400, detail="Dates look like 2026-11-23.")
+    if person is not None and not _UUID.fullmatch(person):
+        raise HTTPException(status_code=400, detail="Unknown person.")
+    parts = []
+    for kind in kinds:
+        for pattern in AUDIT_KINDS[kind]:
+            parts.append(f"action.like.{pattern}" if pattern.endswith("%") else f"action.eq.{pattern}")
     q = db.table("app_audit_logs").select(
         "id, actor_user_id, actor_role, action, target_type, target_id, metadata, created_at",
         count="exact",
-    ).eq("tenant_id", ctx["tenant_id"]).or_(scope)
+    ).eq("tenant_id", ctx["tenant_id"]).or_(",".join(parts))
 
-    if date_from:
-        q = q.gte("created_at", date_from)
-    if date_to:
-        q = q.lte("created_at", date_to + "T23:59:59.999Z")
+    if person:
+        q = q.eq("actor_user_id", person)
+    try:  # Indian-time days, like every other date in Anril (Today = the owner's today)
+        if date_from:
+            q = q.gte("created_at", _ist_day_bound(date_from, end=False))
+        if date_to:
+            q = q.lte("created_at", _ist_day_bound(date_to, end=True))
+    except (ValueError, OverflowError):  # 2026-02-31, or 0001-01-01 (before the earliest UTC moment)
+        raise HTTPException(status_code=400, detail="Dates look like 2026-11-23.")
 
-    offset = (page - 1) * limit
+    limit = max(1, min(int(limit), 100))
+    offset = (max(1, page) - 1) * limit
     result = q.order("created_at", desc=True).range(offset, offset + limit - 1).execute()
-
-    return {"data": result.data or [], "total": result.count or 0, "page": page, "limit": limit}
+    rows = result.data or []
+    _name_tip_callers(db, ctx["tenant_id"], rows)
+    # the cost switch is read once per request, fresh (never from the cached ctx); only deals.view needs it
+    locked = bool(rows) and _has_permission(ctx, "deals.view") and costs_locked(ctx, db)
+    out = []
+    for r in rows:
+        r["money"] = r.get("action") in MONEY_ACTIONS
+        out.append(redact_audit_row(r, ctx, locked=locked))
+    return {"data": out, "total": result.count or 0, "page": page, "limit": limit, "types": allowed}
 
 
 @router.get("/users")
@@ -395,9 +528,26 @@ def list_users(ctx: dict = Depends(require_roles_read)):
     seat_used = _active_telecaller_count(db, ctx["tenant_id"])
     teams = team_by_caller(db, ctx["tenant_id"])
     led = teams_led_by_user(db, ctx["tenant_id"])
+    from app.dependencies.tenant import _has_permission
+    from app.services.team_list_extras import build as team_extras, role_summary, works_in
+
+    extras = team_extras(db, ctx["tenant_id"], _has_permission(ctx, "deals.view"))
+    data = []
+    for m in (members.data or []):
+        row = _serialize_user(db, ctx["tenant_id"], m, roles, teams, led)
+        uid = str(m["user_id"])
+        role = roles.get(m.get("role_id") or "") or {}
+        row["can_do"] = role_summary(m.get("role"), role.get("permissions"))
+        row["works_in"] = works_in({"slug": "owner"} if m.get("role") == "owner" else role)
+        row["on_leave_today"] = uid in extras["leave"]
+        row["leave_until"] = extras["leave"].get(uid)
+        if extras["sales"] is not None:  # only with deals.view
+            row["sales_paise"] = extras["sales"].get(uid, 0)
+        data.append(row)
     return {
-        "data": [_serialize_user(db, ctx["tenant_id"], m, roles, teams, led) for m in (members.data or [])],
+        "data": data,
         "telecaller_seats": {"limit": seat_limit, "used": seat_used},
+        "sales_period": "this month",
     }
 
 

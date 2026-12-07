@@ -1,3 +1,4 @@
+import { formatDate } from "@/lib/utils";
 import Link from "next/link";
 import ui from "./site.module.css";
 import { DEMO_HREF, DEMO_LABEL, SITE_URL } from "./content";
@@ -10,7 +11,7 @@ import { JsonLd, ORG_ID, breadcrumbSchema, faqSchema } from "./schema";
 import s from "./Blog.module.css";
 
 function fmt(iso: string): string {
-  return new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  return formatDate(`${iso}T00:00:00`);
 }
 
 export function BlogIndex() {
@@ -88,6 +89,12 @@ export function BlogArticle({ post }: { post: Post }) {
                   </tbody>
                 </table>
               </div>
+            ) : b.type === "ol" ? (
+              <ol key={i}>
+                {b.items.map((it) => (
+                  <li key={it}>{it}</li>
+                ))}
+              </ol>
             ) : (
               <ul key={i}>
                 {b.items.map((it) => (

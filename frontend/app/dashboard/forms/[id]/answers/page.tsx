@@ -7,12 +7,13 @@ import { toast } from "sonner";
 import { API_URL, api, getAuthHeaders } from "@/lib/api";
 import type { WaFormResponseRow } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { Pagination } from "@/components/ui/Pagination";
 import { AiraLoader } from "@/components/AiraLoader";
+import { MobileRecordCard, MobileRecordHeader } from "@/components/MobileRecord";
 import { useWhatsappForm, useWhatsappFormResponses } from "@/hooks/useApi";
 import { CatalogueTabs } from "../../../catalog/CatalogueTabs";
 import { SectionLoadGate } from "../../../settings/SettingsSection";
 
-const PAGE_SIZE = 50;
 
 const OUTCOME: Record<WaFormResponseRow["outcome"], { label: string; cls: string }> = {
   saved: { label: "Saved", cls: "bg-emerald-50 text-emerald-700" },
@@ -56,14 +57,13 @@ export default function FormAnswersPage() {
   }
 
   const total = data?.total ?? 0;
-  const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-5 pb-28">
+    <div className="w-full space-y-5 pb-28">
       <CatalogueTabs />
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0 space-y-1">
-          <Link href={isServices ? "/dashboard/forms" : `/dashboard/forms/${id}`} className="inline-flex items-center gap-1.5 font-label text-xs font-semibold text-ink-secondary hover:text-ink">
+          <Link href={isServices ? "/dashboard/forms" : `/dashboard/forms/${id}`} className="inline-flex items-center gap-1.5 font-label text-xs font-semibold text-ink-secondary hover:text-ink max-md:hidden">
             <ArrowLeft size={14} /> {isServices ? "All forms" : "Back to the form"}
           </Link>
           <h2 className="truncate font-display text-lg font-bold text-ink">{title} · answers</h2>
@@ -89,7 +89,35 @@ export default function FormAnswersPage() {
           <p className="mt-1 font-body text-xs text-ink-secondary">They show here as soon as someone submits the form on WhatsApp.</p>
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-2xl bg-surface ring-1 ring-surface-mid">
+        <>
+        <div className="space-y-3 md:hidden">
+          {data.data.map((row) => (
+            <MobileRecordCard key={row.id}>
+              <MobileRecordHeader
+                title={row.name || row.phone || "—"}
+                subtitle={<>{row.name && row.phone ? <span className="tabular-nums">{row.phone} · </span> : null}{when(row.submitted_at)}</>}
+                aside={
+                  <span className={cn("rounded-full px-2 py-0.5 font-label text-[11px] font-semibold", OUTCOME[row.outcome].cls)}>
+                    {OUTCOME[row.outcome].label}
+                  </span>
+                }
+              />
+              <dl className="mt-3 space-y-2.5">
+                {data.columns.map((col) => (
+                  <div key={col}>
+                    <dt className="text-xs text-ink-muted">{col}</dt>
+                    <dd className="mt-0.5 whitespace-pre-wrap break-words text-sm text-ink">{row.answers[col] || "—"}</dd>
+                  </div>
+                ))}
+                <div>
+                  <dt className="text-xs text-ink-muted">Offers</dt>
+                  <dd className="mt-0.5 text-sm text-ink">{row.offers ? "Yes" : "No"}</dd>
+                </div>
+              </dl>
+            </MobileRecordCard>
+          ))}
+        </div>
+        <div className="hidden overflow-x-auto rounded-2xl bg-surface ring-1 ring-surface-mid md:block">
           <table className="w-full min-w-[640px] text-left">
             <thead className="border-b border-surface-mid bg-surface-low">
               <tr>
@@ -122,17 +150,10 @@ export default function FormAnswersPage() {
             </tbody>
           </table>
         </div>
+        </>
       )}
 
-      {lastPage > 1 && (
-        <div className="flex items-center justify-end gap-2">
-          <button type="button" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page === 1}
-            className="rounded-lg px-3 py-1.5 font-label text-xs font-semibold ring-1 ring-surface-mid disabled:opacity-40">Previous</button>
-          <span className="font-body text-xs text-ink-muted tabular-nums">{page} / {lastPage}</span>
-          <button type="button" onClick={() => setPage((p) => Math.min(lastPage, p + 1))} disabled={page === lastPage}
-            className="rounded-lg px-3 py-1.5 font-label text-xs font-semibold ring-1 ring-surface-mid disabled:opacity-40">Next</button>
-        </div>
-      )}
+      <Pagination page={page} total={total} onPageChange={setPage} noun="answers" className="rounded-2xl border border-border-subtle bg-white shadow-sm" />
     </div>
   );
 }

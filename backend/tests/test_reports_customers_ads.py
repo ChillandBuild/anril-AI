@@ -60,7 +60,7 @@ def test_booking_count_and_missing_table():
 
 def test_modules_in_use():
     db = FakeSupabase()
-    assert rd.modules_in_use(db, T1) == {"orders": False, "calls": False, "ads": False, "bookings": False}
+    assert not any(rd.modules_in_use(db, T1).values())
     seed(db)
     mods = rd.modules_in_use(db, T1)
     assert mods["orders"] and mods["ads"] and not mods["calls"]
@@ -88,7 +88,7 @@ def test_campaign_platforms_and_cohort_buyers():
 def test_customers_funnel_buyers_and_sources():
     db = seed(FakeSupabase())
     numbers, extras = reports_customers.compute(db, T1, PERIOD, ALL)
-    assert numbers == {"first_chats": 4, "hot": 2, "paid": 2, "new_buyers": 1, "repeat_buyers": 1}
+    assert numbers == {"first_chats": 4, "hot": 2, "warm": 1, "cold": 1, "paid": 2, "new_buyers": 1, "repeat_buyers": 1}
     assert [(f["key"], f["count"]) for f in extras["funnel"]] == [("first_chats", 4), ("hot", 2), ("paid", 1)]
     counts = {c["key"]: c["count"] for c in extras["came_from"]}
     assert counts == {"meta_ad": 1, "qr": 1, "instant_form": 1, "organic": 1, "upload": 1}

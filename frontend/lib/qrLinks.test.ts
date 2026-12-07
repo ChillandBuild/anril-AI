@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PRINT_SIZES, defaultFirstMessage, pngFileName, previewScale, printCss, printSize, rupees, statCells, trapTabTarget, validateQrForm } from "./qrLinks";
+import { PRINT_SIZES, defaultFirstMessage, pngFileName, previewScale, printCss, printSize, rupees, showBranchPicker, statCells, trapTabTarget, validateQrForm } from "./qrLinks";
 
 describe("print sizes", () => {
   it("offers the four sizes in order", () => {
@@ -94,5 +94,21 @@ describe("png name", () => {
   it("is a safe slug plus the code", () => {
     expect(pngFileName("Table 4 / Patio!", "ABCDE")).toBe("qr-table-4-patio-ABCDE.png");
     expect(pngFileName("???", "ABCDE")).toBe("qr-code-ABCDE.png");
+  });
+});
+
+describe("showBranchPicker", () => {
+  const a = { id: "a", name: "Anna Nagar" };
+  const b = { id: "b", name: "T Nagar" };
+  it("hides the picker for no place or one place", () => {
+    expect(showBranchPicker([])).toBe(false);
+    expect(showBranchPicker([a])).toBe(false);
+  });
+  it("shows it from two places", () => {
+    expect(showBranchPicker([a, b])).toBe(true);
+  });
+  it("counts an archived place that an existing link still uses", () => {
+    // options = active places plus the link's archived place
+    expect(showBranchPicker([a, { id: "old", name: "Old branch" }])).toBe(true);
   });
 });

@@ -102,7 +102,11 @@ def _reach(db, tenant_id: str) -> list[dict]:
 
 def _follow_ups(db, tenant_id: str) -> list[dict]:
     out = []
-    for r in _rows(db, "reengagement_steps", "template_name, fallback_template_name", tenant_id):
+    steps = list(_rows(db, "reengagement_steps", "template_name, fallback_template_name", tenant_id))
+    for table in ("lead_reply_followups", "campaign_followups"):  # Lead Reply (355) and Campaign (358) follow-ups
+        for f in _rows(db, table, "steps", tenant_id):
+            steps += [s for s in (f.get("steps") or []) if isinstance(s, dict)]
+    for r in steps:
         for key in ("template_name", "fallback_template_name"):
             if r.get(key):
                 out.append(_hit("follow_ups", name=r[key]))

@@ -1,11 +1,13 @@
 "use client";
+import { formatDate } from "@/lib/utils";
 import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { Plus, RefreshCw, PowerOff, Power, List, LayoutGrid, Copy, Check, Eye, EyeOff, X, AlertTriangle } from "lucide-react";
+import { Plus, RefreshCw, PowerOff, Power, List, LayoutGrid, Copy, Check, Eye, EyeOff, X } from "lucide-react";
 import { operatorFetch } from "@/lib/operator";
 import { fleetWaitingByTenant, waitingColumnText, type FleetWaitingResponse } from "@/components/brain/operatorBrain";
 import { OnboardingWizard } from "./components/onboarding-wizard";
 import { SmsCreditRequestsCard } from "./components/sms-credit-requests-card";
+import { SetupHelpRequestsCard } from "./components/setup-help-requests-card";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { CheckTick } from "@/components/ui/controls";
 
@@ -367,28 +369,8 @@ export default function OperatorPage() {
         <OnboardingWizard open={showCreate} onClose={() => setShowCreate(false)} onComplete={load} />
       )}
 
-      {/* Stuck approvals: sorted files a client has left unapproved for over a week */}
-      {fleet && fleet.alerts.length > 0 && (
-        <div role="alert" className="mb-4 rounded-xl border border-warning/30 bg-warning/10 p-3">
-          <p className="flex items-center gap-1.5 text-sm font-semibold text-warning">
-            <AlertTriangle size={14} /> {fleet.alerts.length} client{fleet.alerts.length === 1 ? " has" : "s have"} approvals stuck for over {fleet.stuck_after_days} days
-          </p>
-          <ul className="mt-1.5 space-y-1">
-            {fleet.alerts.map(alert => (
-              <li key={alert.id} className="flex flex-wrap items-baseline justify-between gap-x-3 text-xs text-ink">
-                <span>{alert.detail}</span>
-                {alert.href && (
-                  <button type="button" onClick={() => router.push(alert.href as string)} className="font-semibold text-primary underline">
-                    Open Anril Brain
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
       <SmsCreditRequestsCard />
+      <SetupHelpRequestsCard />
 
       {/* Content */}
       {loading && clients.length === 0 ? (
@@ -441,7 +423,7 @@ export default function OperatorPage() {
                   {client.status}
                 </span>
               </div>
-              <p className="text-xs text-ink-muted mb-1">Created {new Date(client.created_at).toLocaleDateString("en-IN")}</p>
+              <p className="text-xs text-ink-muted mb-1">Created {formatDate(new Date(client.created_at))}</p>
               <p className="text-xs text-ink-muted mb-3">Waiting approvals: {waitingText(client.id)}</p>
               <div className="border-t border-border-subtle pt-3">
                 <ActionButtons client={client} />
@@ -511,7 +493,7 @@ export default function OperatorPage() {
                   </td>
                   <td className="px-5 py-4 text-xs text-ink-muted">{waitingText(client.id)}</td>
                   <td className="px-5 py-4 text-xs text-ink-muted">
-                    {new Date(client.created_at).toLocaleDateString("en-IN")}
+                    {formatDate(new Date(client.created_at))}
                   </td>
                   <td className="px-5 py-4">
                     <ActionButtons client={client} />

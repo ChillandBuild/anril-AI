@@ -1,4 +1,5 @@
 /** Pure helpers for the SMS page (kept out of components so they can be unit-tested). */
+import { formatDate } from "@/lib/utils";
 import { clockOf } from "@/lib/schedule-time";
 import type {
   SmsBalance,
@@ -957,7 +958,7 @@ export function creditAmountError(raw: string): string | null {
 export function requestedOn(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
+  return formatDate(d, { short: true });
 }
 
 export interface SummaryRow { label: string; value: string; bad?: true }

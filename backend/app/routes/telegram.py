@@ -185,7 +185,8 @@ async def telegram_webhook(tenant_id: str, request: Request, background_tasks: B
             message=text,
             channel="telegram",
             context_block=context_block,
-            tg_user_id=tg_user_id
+            tg_user_id=tg_user_id,
+            tg_message_id=str(message_id) if message_id else None,
         )
         logger.info(f"Queued generate_reply task for Telegram lead {lead_id}")
     except Exception as reply_err:

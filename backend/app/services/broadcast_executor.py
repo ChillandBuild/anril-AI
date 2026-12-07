@@ -15,7 +15,7 @@ from app.services.entitlements import meter
 from app.services.meta_cloud import send_template_message
 from app.services.outbound_router import SenderPicker
 from app.services.segmentation import new_lead_score_and_segment
-from app.services.template_params import HEADER_COLS, body_parameters, header_components
+from app.services.template_params import HEADER_COLS, body_parameters, header_components, render_body
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +68,21 @@ async def execute_broadcast(row: dict) -> dict:
 
     try:
         leads_raw: list[dict] = row.get("leads_json") or []
+        # v9.2 #118: a later day of a multi-day send doesn't start when the days before drew too much push-back.
+        if row.get("drip_group_id"):
+            stats = None
+            try:
+                from app.services import reach_quality
+                earlier = [i for i in reach_quality.group_row_ids(db, tenant_id, row) if i != str(row_id)]
+                stats = reach_quality.pushback(db, tenant_id, earlier) if earlier else None
+            except Exception as qe:  # the check must never cost the day its send
+                logger.warning(f"Broadcast {row_id}: day-start push-back check failed, carrying on: {qe}")
+            if stats and reach_quality.too_much_pushback(stats):
+                _finish(db, row_id, "aborted", {"sent": 0, "failed": 0, "note": "stopped_pushback",
+                                                "pushback_rate": round(stats["rate"], 4)})
+                if not row.get("abort_requested"):  # an earlier day already stopped the rest and rang the owner
+                    reach_quality.stop_rest(db, tenant_id, row, stats)
+                return {"sent": 0, "failed": 0, "stopped_pushback": True}
         if not leads_raw:
             _finish(db, row_id, "done", {"sent": 0, "failed": 0, "note": "empty_leads"})
             return {"sent": 0, "failed": 0}
@@ -76,7 +91,7 @@ async def execute_broadcast(row: dict) -> dict:
         # failover mid-broadcast moves the rest to the new primary, and once
         # every number is at today's cap -- or none may broadcast (Red with no
         # standby) -- the remainder waits for tomorrow instead of failing.
-        picker = SenderPicker(tenant_id)
+        picker = SenderPicker(tenant_id, job="reach")
         if picker.next() is None:
             _defer_send(db, row_id, tenant_id, "no_sender_available")
             return {"sent": 0, "failed": 0, "deferred": True}
@@ -168,6 +183,7 @@ async def execute_broadcast(row: dict) -> dict:
         broadcast_id = row_id  # reuse scheduled_broadcast id as broadcast_id
         recipient_rows = []
         aborted = False
+        pushback_stopped = False
         deferred = False
 
         # AUDIT-2026-09.md finding C4: recipient rows used to be written ONLY
@@ -189,10 +205,12 @@ async def execute_broadcast(row: dict) -> dict:
         )
         already_recorded_phones = {r["phone"] for r in already_recorded if r.get("phone")}
 
-        # Blocked people and the 2-offers-a-month limit, read once for this run (services/reach_audience.py).
-        blocked_keys, monthly_limit_keys = reach_audience.send_time_skips(
-            db, tenant_id, all_phones, exclude_broadcast_id=broadcast_id)
-        skipped_monthly = 0
+        # Blocked people and the weekly limit, read once for this run (services/reach_audience.py).
+        # People picked on Confirm (send_over_limit on their stored row) are left out of the over set.
+        send_anyway = {reach_audience.phone_key(l.get("phone")) for l in leads_raw if l.get("send_over_limit")}
+        blocked_keys, weekly_limit_keys = reach_audience.send_time_skips(
+            db, tenant_id, all_phones, exclude_broadcast_id=broadcast_id, send_anyway=send_anyway)
+        skipped_weekly = 0
         skipped_blocked = 0
 
         def _record_recipient(row: dict) -> None:
@@ -243,14 +261,14 @@ async def execute_broadcast(row: dict) -> dict:
 
             skip_key = reach_audience.phone_key(phone)
             skip_reason = (reach_audience.SKIP_BLOCKED if skip_key in blocked_keys
-                           else reach_audience.SKIP_MONTHLY if skip_key in monthly_limit_keys else None)
+                           else reach_audience.SKIP_WEEKLY if skip_key in weekly_limit_keys else None)
             if skip_reason:
                 # Not failed: skipped on purpose. Stored as opted_out_skip + fail_reason (the send_status
                 # CHECK has no "skipped"); the History tab reads the reason (routes/upload.py classifier).
                 if skip_reason == reach_audience.SKIP_BLOCKED:
                     skipped_blocked += 1
                 else:
-                    skipped_monthly += 1
+                    skipped_weekly += 1
                 _record_recipient({
                     "tenant_id": tenant_id,
                     "broadcast_id": broadcast_id,
@@ -307,7 +325,6 @@ async def execute_broadcast(row: dict) -> dict:
                 # Track-only usage metering: one billable send per successfully
                 # delivered recipient. Never blocks/caps — best-effort only.
                 meter(db, tenant_id, "message_sent")
-
                 if lead_id:
                     try:
                         db.table("messages").insert({
@@ -316,6 +333,7 @@ async def execute_broadcast(row: dict) -> dict:
                             "direction": "outbound",
                             "channel": "whatsapp",
                             "content": f"[Template: {chosen_name}]",
+                            "template_text": render_body(chosen_body, params) or None,
                             "is_ai_generated": False,
                             "meta_message_id": _meta_msg_id,
                         }).execute()
@@ -325,6 +343,23 @@ async def execute_broadcast(row: dict) -> dict:
                         db.rpc("increment_lead_no_reply_count", {"p_lead_id": lead_id}).execute()
                     except Exception:
                         pass
+
+                # v9.2 #118: at 50, 100, 200, 400... sends, stop the run if too many people pushed back (said stop / turned
+                # off marketing) on this campaign so far, counting earlier days of a multi-day send too. Checked after
+                # this send's message row is written, so its own push-back is still counted later.
+                if not pushback_stopped and _pushback_checkpoint(sent):
+                    try:
+                        from app.services import reach_quality
+                        stats = reach_quality.pushback(db, tenant_id, reach_quality.group_row_ids(db, tenant_id, row))
+                        if reach_quality.too_much_pushback(stats):
+                            pushback_stopped = True
+                            aborted = True
+                            if phone:  # this one was just sent; the "not sent" rows start after it
+                                already_recorded_phones.add(phone)
+                            reach_quality.stop_rest(db, tenant_id, row, stats)
+                            break
+                    except Exception as qe:
+                        logger.warning(f"Broadcast {row_id}: push-back check failed, carrying on: {qe}")
 
             except Exception as e:
                 logger.error(f"Scheduled broadcast send failed for {phone}: {e}")
@@ -438,7 +473,9 @@ async def execute_broadcast(row: dict) -> dict:
                 logger.warning(f"lead_tag_interest broadcast_count update failed: {lti_err}")
 
         result = {"sent": sent, "failed": failed, "broadcast_id": broadcast_id,
-                  "skipped_monthly_limit": skipped_monthly, "skipped_blocked": skipped_blocked}
+                  "skipped_weekly_limit": skipped_weekly, "skipped_blocked": skipped_blocked}
+        if pushback_stopped:
+            result["note"] = "stopped_pushback"
         if deferred:
             # Unsent leads have no recipient row yet, so tomorrow's run sends
             # exactly those (already-recorded phones are skipped on resume).
@@ -451,7 +488,7 @@ async def execute_broadcast(row: dict) -> dict:
             db, tenant_id, broadcast_id, template_name, opt_in_source,
             sent, failed, len(leads_raw), picker.numbers_used_label(),
             row.get("csv_file_url"), row.get("csv_file_path"), row.get("csv_file_name"), tag_id,
-            skipped_monthly_limit=skipped_monthly, skipped_blocked=skipped_blocked,
+            skipped_weekly_limit=skipped_weekly, skipped_blocked=skipped_blocked,
         )
         logger.info(f"Scheduled broadcast {row_id}: sent={sent} failed={failed} aborted={aborted}")
         return result
@@ -471,7 +508,7 @@ def _write_broadcast_history(
     db, tenant_id: str, broadcast_id: str, template_name: str, opt_in_source: str,
     sent: int, failed: int, total_leads: int, number_used: str | None,
     csv_file_url: str | None, csv_file_path: str | None, csv_file_name: str | None,
-    tag_id: str | None, skipped_monthly_limit: int = 0, skipped_blocked: int = 0,
+    tag_id: str | None, skipped_weekly_limit: int = 0, skipped_blocked: int = 0,
 ) -> None:
     """Append a broadcast_history entry so fired scheduled/drip/retry broadcasts show
     up in the History tab, the same as immediate 'Send Now' broadcasts already do."""
@@ -540,7 +577,7 @@ def _write_broadcast_history(
             "csv_file_path": csv_file_path,
             "csv_file_name": csv_file_name,
             "tag_id": tag_id,
-            "skipped_monthly_limit": skipped_monthly_limit,
+            "skipped_weekly_limit": skipped_weekly_limit,
             "skipped_blocked": skipped_blocked,
         })
         history = history[:50]
@@ -601,6 +638,11 @@ def _defer_send(db, row_id: str, tenant_id: str, reason: str, result: dict | Non
     if result is not None:
         update["result"] = json.dumps({**result, "note": reason})
     db.table("scheduled_broadcasts").update(update).eq("id", row_id).execute()
+
+
+def _pushback_checkpoint(sent: int) -> bool:
+    """50, 100, 200, 400, ... sends: often early, when a bad list shows itself, rarely on a big run."""
+    return sent >= 50 and sent % 50 == 0 and ((sent // 50) & (sent // 50 - 1)) == 0
 
 
 def _finish(db, row_id: str, status: str, result: dict | None, error: str | None = None) -> None:

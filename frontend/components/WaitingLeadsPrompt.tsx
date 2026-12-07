@@ -110,7 +110,7 @@ export function WaitingLeadsPrompt() {
       <div
         role="alertdialog"
         aria-label="Leads waiting"
-        className="fixed bottom-4 right-4 z-50 w-[360px] max-w-[calc(100vw-32px)] rounded-2xl border border-border bg-white p-5 shadow-[0_12px_32px_rgba(10,21,40,0.12)]"
+        className="fixed bottom-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+0.75rem)] right-4 z-50 lg:bottom-4 w-[360px] max-w-[calc(100vw-32px)] rounded-2xl border border-border bg-white p-5 shadow-[0_12px_32px_rgba(10,21,40,0.12)]"
       >
         <div className="flex items-start gap-3">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-light text-primary">
@@ -133,7 +133,7 @@ export function WaitingLeadsPrompt() {
               hideOffer(offerId);
               void respond(offerId, false);
             }}
-            className="rounded-xl border border-border bg-white px-4 py-2 font-label text-xs font-bold text-ink transition-colors hover:bg-surface-subtle disabled:opacity-50"
+            className="min-h-9 rounded-xl border border-border bg-white px-4 py-2 font-label text-xs font-bold text-ink transition-colors hover:bg-surface-subtle disabled:opacity-50"
           >
             Not now
           </button>
@@ -141,7 +141,7 @@ export function WaitingLeadsPrompt() {
             type="button"
             disabled={busy}
             onClick={() => void respond(offerId, true)}
-            className="rounded-xl bg-primary px-4 py-2 font-label text-xs font-bold text-white transition-colors hover:bg-primary-dark disabled:opacity-50"
+            className="min-h-11 rounded-xl bg-primary px-4 py-2 font-label text-xs font-bold text-white transition-colors hover:bg-primary-dark disabled:opacity-50"
           >
             {n === 1 ? "Take 1 lead" : `Take ${n} leads`}
           </button>
@@ -155,7 +155,7 @@ export function WaitingLeadsPrompt() {
       <div
         role="status"
         aria-live="polite"
-        className="fixed bottom-4 right-4 z-50 w-[300px] max-w-[calc(100vw-32px)] rounded-2xl border border-border bg-white p-4 shadow-[0_12px_32px_rgba(10,21,40,0.12)]"
+        className="fixed bottom-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+0.75rem)] right-4 z-50 lg:bottom-4 w-[300px] max-w-[calc(100vw-32px)] rounded-2xl border border-border bg-white p-4 shadow-[0_12px_32px_rgba(10,21,40,0.12)]"
       >
         <p className="font-body text-sm text-ink">
           You&apos;re in. Handing out the leads in {formatCountdown(secondsLeft)}&hellip;

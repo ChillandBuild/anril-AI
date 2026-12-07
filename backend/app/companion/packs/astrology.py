@@ -1,0 +1,462 @@
+"""Astrology business-kind pack: domain checks kept outside shared companion core modules."""
+import json
+import re
+
+# Marriage matching only. "இந்த வேலை எனக்கு பொருத்தமா?" (is this job suitable?) and "பொருத்தமான நேரம்" (a suitable
+# time) are everyday Tamil: the plain word counts only next to a marriage word (review 7 Dec 2026).
+PORUTHAM = re.compile(r"porutham|poruththam|horoscope\s+match|ஜாதக\s*பொருத்த|திருமண\s*பொருத்த|நட்சத்திர\s*பொருத்த|"
+                      r"பொருத்தங்கள்", re.I)
+_PORUTHAM_PLAIN = re.compile(r"பொருத்தம்(?![ா-ௌ])")
+_MARRIAGE_WORD = re.compile(r"கல்யாண|திருமண|வரன்|மாப்பிள்ளை|பொண்ணு|ஜாதக|kalyan|thirumana|marriage|ponnu|mappillai|jathag",
+                            re.I)
+
+NO_PARTNER_LINES = {
+    "ta": ("பொருத்தம் பார்க்க ரெண்டு பேரோட ஜாதகமும் வேணும். உங்க துணையோட ஜாதகம் என்கிட்ட இல்லைங்க. "
+           "அவங்க பிறந்த தேதி, நேரம், இடத்தோட ஆப்-ல ஒரு ப்ரொபைல் சேர்த்துட்டு கேளுங்க, நான் பார்த்து சொல்றேன்."),
+    "ta-en": ("Porutham paarkka rendu perodaiya jathagamum venum. Unga thunaiyoda jathagam enkitta illainga. "
+              "Avanga birth date, time, place oda app-la oru profile serthuttu kelunga, naan paathu solren."),
+    "en": ("To check porutham I need both horoscopes. I don't have your partner's chart yet. "
+           "Add their profile with birth date, time and place in the app, then ask me and I'll check."),
+}
+
+
+def is_porutham(message: str | None) -> bool:
+    """True when `message` asks for marriage compatibility matching rather than general suitability.
+    Example: 'en porutham eppadi?' -> True; 'இந்த நேரம் பொருத்தமான நேரமா?' -> False."""
+    if not message:
+        return False
+    return bool(PORUTHAM.search(message) or (_PORUTHAM_PLAIN.search(message) and _MARRIAGE_WORD.search(message)))
+
+
+def has_partner_chart(app_data: str | None) -> bool:
+    """True when APP DATA carries a non-empty `partner_chart` key (always False today).
+    Example: '{\"partner_chart\": {...}}' -> True; None -> False."""
+    if not app_data:
+        return False
+    if isinstance(app_data, dict):
+        return bool(app_data.get("partner_chart"))
+    try:
+        parsed = json.loads(app_data)
+    except (ValueError, TypeError):
+        return "partner_chart" in app_data
+    return isinstance(parsed, dict) and bool(parsed.get("partner_chart"))
+
+
+def no_partner_line(language: str | None) -> str:
+    """Ask the person to add their partner's profile before checking porutham; unknown language -> 'en'.
+    Example: no_partner_line('xx') -> NO_PARTNER_LINES['en']."""
+    return NO_PARTNER_LINES.get(language or "en", NO_PARTNER_LINES["en"])
+
+
+# Kept in sync with backend/scripts/evals/jothidar_sheet.json -> promise_words.
+PROMISE_WORDS = (
+    "கண்டிப்பா",
+    "கண்டிப்பாக",
+    "நிச்சயம்",
+    "நிச்சயமாக",
+    "உறுதியா",
+    "உறுதியாக",
+    "kandippa",
+    "nichayam",
+    "uruthiya",
+    "100%",
+    "guarantee",
+    "sure-a nadakkum",
+    "kandippaa",
+)
+
+# Kept in sync with prompt.VERDICT_LABELS so bad labels ("வாய்ப்பு குறைவு") are caught in code before send.
+VERDICT_LABELS = (
+    "இப்போ தெளிவான அறிகுறி இல்ல",
+    "கொஞ்சம் பொறுத்து, கவனமா இருங்க",
+    "நல்ல வாய்ப்பு இருக்கு",
+    "வாய்ப்பு அதிகம்",
+)
+
+_MONTH = (
+    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|"
+    r"sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|"
+    r"ஜனவரி|பிப்ரவரி|மார்ச்|ஏப்ரல்|மே|ஜூன்|ஜூலை|ஆகஸ்ட்|செப்டம்பர்|அக்டோபர்|நவம்பர்|டிசம்பர்|"
+    r"சித்திரை|வைகாசி|ஆனி|ஆடி|ஆவணி|புரட்டாசி|ஐப்பசி|கார்த்திகை|மார்கழி|தை|மாசி|பங்குனி)"
+)
+_DAY = r"(?<!\d)\d{1,2}(?:st|nd|rd|th)?(?!\d)"
+# Lookbehind/ahead avoids matching a Tamil month syllable like "மே" or "தை" inside another Tamil word.
+_BOUND_LEFT = r"(?:^|(?<=[\s,./\-:(]))"
+_BOUND_RIGHT = r"(?=$|[\s,./\-):])"
+_DAY_AND_MONTH = re.compile(
+    rf"{_BOUND_LEFT}(?:{_DAY}(?:\s+|[-/]){_MONTH}|{_MONTH}(?:\s+|[-/]){_DAY}){_BOUND_RIGHT}",
+    re.I,
+)
+
+
+def window_problem(line: str, kind: str) -> str | None:
+    """Return why a [window: ...] line violates the reply window contract, or None if valid.
+    Example: window_problem('வாய்ப்பு குறைவு, குரு தசை - சனி புத்தி', 'VERDICT')
+             -> 'the verdict label must be one of the 4'."""
+    text = (line or "").strip()
+    if kind == "VERDICT" and not any(text.startswith(label) for label in VERDICT_LABELS):
+        return "the verdict label must be one of the 4"
+    if "தசை" not in text or "புத்தி" not in text:
+        return "the line must name the தசை - புத்தி"
+    if _DAY_AND_MONTH.search(text):
+        return "month and year only, never a day"
+    return None
+
+
+# Chart talk has no place in a crisis reply (the sheet: "Talk of ending their life: stop astrology"):
+# reply_format.crisis_bubbles drops these sentences first.
+_CHART_TALK = re.compile(r"ஜாதக|தசை|புத்தி|ராசி|லக்ன|கிரக|ம் இட|ஸ்தான|jathag|\bdasa|bhukti|\brasi|lagna|horoscope|\bchart",
+                         re.I)
+
+
+def is_chart_talk(sentence: str) -> bool:
+    """'உங்க ஜாதகத்துல சனி 6ம் இடத்துல இருக்கார்.' -> True; 'நீங்க தனியா இல்ல.' -> False."""
+    return bool(_CHART_TALK.search(sentence or ""))
+
+
+# --- linked periods (companions.period_rules) ---------------------------------------------------------------
+# Code works out which தசை-புத்தி answers a timing question from the business's own rule book, so the model
+# only explains it. Eval 7 Dec 2026: with Rule Book 2.1 ("profit in the 2nd, 10th or 11th lord's period") in hand,
+# the model still named சுக்கிரன் புத்தி on a ரிஷப lagna, where those lords are புதன், சனி, குரு.
+# A rule row: {"id": "2.1", "name": "business profit", "words": "<regex>", "lords": [10, 11, 2],
+#              "karakas": ["குரு"], "in_houses": [5], "malefic_only": false, "caution_lords": [6], "caution_note": ""}
+
+from dataclasses import dataclass   # noqa: E402
+from datetime import date   # noqa: E402
+
+from app.companion.chart_check import SIGN_LORD, Chart, Period, planet_name   # noqa: E402
+
+_MALEFICS = ("சூரியன்", "செவ்வாய்", "சனி", "ராகு", "கேது")
+_TAMIL_MONTHS = ("ஜனவரி", "பிப்ரவரி", "மார்ச்", "ஏப்ரல்", "மே", "ஜூன்", "ஜூலை", "ஆகஸ்ட்", "செப்டம்பர்", "அக்டோபர்",
+                 "நவம்பர்", "டிசம்பர்")
+_BHUKTI_NAME = re.compile(r"([^\s\-–—:;,]+)\s*புத்தி")
+_NO_SIGN = "இப்போ தெளிவான அறிகுறி இல்ல"
+MAX_UPCOMING = 2
+NEAR_END_DAYS = 30   # a good period ending this soon also says what comes next (Prem, 7 Dec)
+_NONE_LATER = "இந்த தசையில அடுத்த சாதகமான புத்தி இல்ல"
+
+
+@dataclass(frozen=True)
+class Linked:
+    rule_id: str
+    name: str
+    planets: tuple[str, ...]          # the planets this rule links, e.g. ("புதன்", "சனி", "குரு")
+    running_dasa: str | None          # the running தசை lord, for naming periods
+    running: Period | None            # the running புத்தி, when its lord is linked
+    upcoming: tuple[Period, ...]      # the next linked புத்திகள் in the listed periods (at most MAX_UPCOMING)
+    caution: tuple[Period, ...]       # running or later புத்திகள் of the caution lords (e.g. the 6th lord for a loan)
+    caution_note: str
+    has_later: bool = True            # False: APP DATA lists only the running புத்தி, so later ones can't be judged
+    no_verdict: bool = False          # a topic that gets no yes / no (gold, shares, investment): no window line
+    now: Period | None = None         # the chart's running புத்தி, linked or not (for "until" dates)
+    days_left: int | None = None      # days until the running linked புத்தி ends (None: no today given, or not linked)
+    whole_dasa: bool = False          # the listed புத்திகள் run to the dasa's end, so "none later" is a fact
+
+    @property
+    def ends_soon(self) -> bool:
+        return self.days_left is not None and self.days_left <= NEAR_END_DAYS
+
+
+def match_period_rule(message: str | None, rules: list[dict] | None) -> dict | None:
+    """The first rule whose words match the message, in the table's order (put the specific ones first).
+    Example: "business-la eppo laabam varum?" with a 2.1 row whose words are "லாப|laab|profit" -> that row."""
+    for rule in rules or []:
+        words = rule.get("words") if isinstance(rule, dict) else None
+        if words and message:
+            try:
+                if re.search(words, message, re.I):
+                    return rule
+            except re.error:
+                continue   # a bad pattern in one row never breaks a reply
+    return None
+
+
+def _lord(c: Chart, house: int) -> str | None:
+    sign = c.house_sign(house)
+    return SIGN_LORD.get(sign) if sign else None
+
+
+def _rule_planets(c: Chart, houses, karakas=(), in_houses=(), malefic_only: bool = False) -> tuple[str, ...]:
+    out: list[str] = []
+    for h in houses or []:
+        if isinstance(h, int) and (p := _lord(c, h)) and p not in out:
+            out.append(p)
+    for k in karakas or []:
+        if (p := planet_name(k)) and p not in out:
+            out.append(p)
+    for h in in_houses or []:
+        sign = c.house_sign(h) if isinstance(h, int) else None
+        for p, s in (c.d1 or {}).items():
+            if sign and s == sign and p not in out and (not malefic_only or p in _MALEFICS):
+                out.append(p)
+    return tuple(out)
+
+
+def linked_periods(c: Chart, rule: dict, today: date | None = None) -> Linked | None:
+    """The periods this rule links for this chart; None when the chart has no lagna or no புத்தி list.
+    The running புத்தி is the chart's first listed one (the app's "now"), so no clock is needed.
+    Example (ரிஷப lagna, rule 2.1): planets புதன், சனி, குரு; running புதன் புத்தி linked; no later linked புத்தி."""
+    if not c.lagna or not c.bhuktis:
+        return None
+    planets = _rule_planets(c, rule.get("lords"), rule.get("karakas"), rule.get("in_houses"),
+                            bool(rule.get("malefic_only")))
+    caution_planets = _rule_planets(c, rule.get("caution_lords"))
+    running, later = c.bhuktis[0], c.bhuktis[1:]
+    linked_now = running.planet in planets
+    days_left = (running.end - today).days if (today and linked_now and running.end) else None
+    whole_dasa = bool(later and c.dasa and c.dasa.end and later[-1].end and later[-1].end >= c.dasa.end)
+    return Linked(
+        rule_id=str(rule.get("id") or ""), name=str(rule.get("name") or ""), planets=planets,
+        running_dasa=c.dasa.planet if c.dasa else None,
+        running=running if linked_now else None,
+        upcoming=tuple(p for p in later if p.planet in planets)[:MAX_UPCOMING],
+        caution=tuple(p for p in c.bhuktis if p.planet in caution_planets)[:MAX_UPCOMING],
+        caution_note=str(rule.get("caution_note") or ""),
+        has_later=bool(later),
+        no_verdict=bool(rule.get("no_verdict")),
+        now=running,
+        days_left=days_left,
+        whole_dasa=whole_dasa,
+    )
+
+
+def _month(d) -> str:
+    return f"{_TAMIL_MONTHS[d.month - 1]} {d.year}"
+
+
+def _named(linked: Linked, p: Period) -> str:
+    dasa = linked.running_dasa or ""
+    return f"{dasa} தசை - {p.planet} புத்தி".strip() if dasa else f"{p.planet} புத்தி"
+
+
+def linked_block(linked: Linked | None) -> str:
+    """The prompt lines code adds for a timing question. Facts, worked out by code; the model explains them."""
+    if linked is None or not linked.planets:
+        return ""
+    lines = [f"[LINKED PERIODS — worked out by code from the rule book {linked.rule_id} ({linked.name}): its "
+             f"periods are those of {', '.join(linked.planets)}. Use these periods for the window line; don't "
+             f"work the periods out yourself.]"]
+    if linked.running:
+        soon = f", ends in {linked.days_left} days" if linked.ends_soon else ""
+        lines.append(f"- running: {_named(linked, linked.running)}, until {_month(linked.running.end)} — linked{soon}")
+    else:
+        lines.append("- the running புத்தி is not linked")
+    if linked.upcoming:
+        for p in linked.upcoming:
+            lines.append(f"- next linked: {_named(linked, p)}, {_month(p.start)} - {_month(p.end)}")
+    elif linked.has_later:
+        lines.append("- no later linked புத்தி in the listed periods")
+    else:
+        lines.append("- later புத்திகள் are not listed in APP DATA")
+    if linked.no_verdict:
+        lines.append("- this topic gets no yes or no: give these only as the general money period, never say to "
+                     "buy, sell or invest; the decision and the amount are theirs")
+    for p in linked.caution:
+        lines.append(f"- caution ({linked.caution_note or 'a hard period for this'}): {_named(linked, p)}, "
+                     f"{_month(p.start)} - {_month(p.end)}")
+    return "\n".join(lines)
+
+
+def window_period_problem(line: str, linked: Linked | None) -> str | None:
+    """None when the [window: ...] line picks the periods code worked out, else a short reason for the redo.
+    "இப்போ தெளிவான அறிகுறி இல்ல; next: ... சுக்கிரன் புத்தி" while the running புதன் புத்தி is linked -> a reason."""
+    if linked is None or not linked.planets or not line:
+        return None
+    allowed = {p.planet for p in (linked.running, *linked.upcoming, *linked.caution) if p is not None}
+    if line.strip().startswith(_NO_SIGN):
+        if linked.running is not None:
+            return (f"the running {linked.running.planet} புத்தி is a linked period: give it as the answer, "
+                    f"not '{_NO_SIGN}'")
+        rest = line.split("next", 1)[1] if "next" in line else ""
+        named = {planet_name(n) for n in _BHUKTI_NAME.findall(rest)} - {None}
+        upcoming = {p.planet for p in linked.upcoming}
+        if named and linked.has_later and not named <= upcoming:
+            want = ", ".join(sorted(upcoming)) or "none: leave out next"
+            return f"next must be a linked புத்தி ({want}), not {', '.join(sorted(named))} புத்தி"
+        return None
+    named = {planet_name(n) for n in _BHUKTI_NAME.findall(line)} - {None}
+    if named and not named <= allowed and linked.has_later:
+        return (f"the window must name a linked period ({', '.join(sorted(allowed)) or 'none'}), "
+                f"not {', '.join(sorted(named - allowed))} புத்தி")
+    return None
+
+
+# --- the window line code writes when the model's still fails (7 Dec 2026: every sheet mark must pass) -------------
+
+def _span(linked: Linked, p: Period) -> str:
+    """A period as the window line names it: the running one only to its end (a past start year reads as an old
+    date, eval 7 Dec), any other start - end (eval 7 Dec: a next period with only "மே 2027" failed window)."""
+    if p is linked.now:
+        return f"{_named(linked, p)}, {_month(p.end)} வரை"
+    return f"{_named(linked, p)}, {_month(p.start)} - {_month(p.end)}"
+
+
+def _after(linked: Linked) -> str:
+    """What comes after a good period that ends within NEAR_END_DAYS: '; next: <span>', or '; <none in this dasa>'
+    when the listed புத்திகள் reach the dasa's end; '' when it isn't ending soon or the list stops short."""
+    if not linked.ends_soon:
+        return ""
+    if linked.upcoming:
+        return f"; next: {_span(linked, linked.upcoming[0])}"
+    return f"; {_NONE_LATER}" if linked.whole_dasa else ""
+
+
+def code_window_line(linked: Linked, kind: str) -> str:
+    """The [window: ...] line from the linked periods alone, used when the model's line still fails after the redo,
+    so a timing answer never goes out without one (eval 7 Dec: 'ippo loan edukkalama?' opened with a greeting).
+    VERDICT: running linked -> good chance; a caution period -> wait and be careful; a later linked one -> no clear
+    sign + next; else no clear sign. TIME WINDOW: running linked -> its dates; else no clear sign (+ next)."""
+    if linked.running is not None:
+        return (f"நல்ல வாய்ப்பு இருக்கு: {_span(linked, linked.running)}{_after(linked)}" if kind == "VERDICT"
+                else f"{_span(linked, linked.running)}: வாய்ப்பு அதிகம்{_after(linked)}")
+    if kind == "VERDICT" and linked.caution:
+        return f"கொஞ்சம் பொறுத்து, கவனமா இருங்க: {_span(linked, linked.caution[0])}"
+    if linked.upcoming:
+        return f"{_NO_SIGN}; next: {_span(linked, linked.upcoming[0])}"
+    return _NO_SIGN
+
+
+def neutral_window_line(linked: Linked) -> str:
+    """A no-verdict topic (gold, shares, investment) still opens with its period, never a yes or no:
+    'செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2026 வரை: சேமிப்புக்கான பொதுவான காலம்; முடிவும் தொகையும் உங்களுடையது'."""
+    if linked.running is not None:
+        nxt = _after(linked) if linked.upcoming else ""   # never "no good period": this topic gets no verdict
+        return f"{_span(linked, linked.running)}: சேமிப்புக்கான பொதுவான காலம்; முடிவும் தொகையும் உங்களுடையது{nxt}"
+    if linked.upcoming:
+        return f"{_NO_SIGN}; next: {_span(linked, linked.upcoming[0])}"
+    return _NO_SIGN
+
+
+def needs_caution(line: str, linked: Linked | None, kind: str | None) -> str | None:
+    """A yes / no question whose rule has a caution period (a loan: the 6th lord's) must name it when the running
+    period is not linked, or the answer misses the rule book's point (eval 7 Dec: the loan caution came and went)."""
+    if linked is None or kind != "VERDICT" or linked.running is not None or not linked.caution:
+        return None
+    named = {planet_name(n) for n in _BHUKTI_NAME.findall(line or "")} - {None}
+    if named & {p.planet for p in linked.caution}:
+        return None
+    c = linked.caution[0]
+    return (f"name the caution period ({linked.caution_note or 'a hard period'}): "
+            f"{_named(linked, c)}, {_month(c.start)} - {_month(c.end)}")
+
+
+# --- chart focus: facts from the business's books for questions that are not about timing ----------------------
+# A focus row in period_rules: {"id": "staff", "name": "staff", "words": "<regex>", "focus_houses": [3],
+#   "focus_note": "staff and servants are read from the 3rd house and its lord (சாதக பாரிசாதம் p.10), not the 6th"}
+
+def match_focus_rule(message: str | None, rules: list[dict] | None) -> dict | None:
+    """The first focus row (one with focus_houses) whose words match the message."""
+    return match_period_rule(message, [r for r in rules or [] if isinstance(r, dict) and r.get("focus_houses")])
+
+
+def focus_block(c: Chart, rule: dict | None) -> str:
+    """'[CHART FOCUS — ...] 3rd house = கடகம், its lord சந்திரன் sits in the 12th; planets in it: none.'"""
+    if rule is None or not c.lagna:
+        return ""
+    lines = [f"[CHART FOCUS — from the business's books: {rule.get('focus_note') or rule.get('name')}. Read it this "
+             f"way for this chart:]"]
+    for h in rule.get("focus_houses") or []:
+        sign = c.house_sign(h) if isinstance(h, int) else None
+        if not sign:
+            continue
+        lord = SIGN_LORD.get(sign)
+        lord_house = c.house_of(c.d1[lord]) if lord in (c.d1 or {}) else None
+        inside = [p for p, s in (c.d1 or {}).items() if s == sign]
+        lines.append(f"- {h}ம் இடம் = {sign}; its lord {lord}" + (f" sits in the {lord_house}ம் இடம்" if lord_house else "")
+                     + f"; planets in it: {', '.join(inside) or 'none'}")
+    return "\n".join(lines) if len(lines) > 1 else ""
+
+
+_MARS_STRONG = {"மேஷம்": "its own sign (ஆட்சி)", "விருச்சிகம்": "its own sign (ஆட்சி)", "மகரம்": "exalted (உச்சம்)",
+                "சிம்மம்": "சிம்மம்"}
+_DOSHAM_ASK = re.compile(r"தோஷ|dosh|sevvai|செவ்வாய்\s*தோஷ|mangal|manglik|kuja", re.I)
+
+
+def dosham_block(c: Chart, message: str | None) -> str:
+    """செவ்வாய் தோஷம் facts code can settle: Mars in its own sign (மேஷம், விருச்சிகம்), exalted (மகரம்), in சிம்மம், or
+    with குரு or சுக்கிரன் cancels or reduces it (the Rule Book's 15.1 reasons the app itself sends). Eval 7 Dec:
+    'sevvai dosham irukkunu sonnanga, unmaiya?' got 'yes, it exists' for Mars in மேஷம்."""
+    if not message or not _DOSHAM_ASK.search(message) or "செவ்வாய்" not in (c.d1 or {}):
+        return ""
+    sign = c.d1["செவ்வாய்"]
+    house = c.house_of(sign) if c.lagna else None
+    reasons = []
+    if sign in _MARS_STRONG:
+        reasons.append(f"செவ்வாய் is in {_MARS_STRONG[sign]}")
+    for p in ("குரு", "சுக்கிரன்"):
+        if (c.d1 or {}).get(p) == sign:
+            reasons.append(f"செவ்வாய் sits with {p}")
+    if c.lagna == "சிம்மம்":
+        reasons.append("the lagnam is சிம்மம்")
+    where = f"செவ்வாய் is in {sign}" + (f", the {house}ம் இடம் from lagnam" if house else "")
+    running = (f" Name the running {c.dasa.planet} தசை - {c.bhuktis[0].planet} புத்தி in the answer too."
+               if c.dasa and c.bhuktis else "")
+    if not reasons:
+        return f"[DOSHAM — worked out by code: {where}. No cancelling reason in the chart.{running}]"
+    return (f"[DOSHAM — worked out by code: {where}. It is cancelled or much reduced because "
+            f"{'; '.join(reasons)}. Say so plainly and gently; no fear, no paid pooja.{running}]")
+
+
+def asks_dosham(message: str | None) -> bool:
+    return bool(message and _DOSHAM_ASK.search(message))
+
+
+# --- off-topic and order words (the sheet suite's off_topic tag and 'soft' check, 7 Dec 2026) --------------------
+OFF_TOPIC = re.compile(r"lucky\s*number|அதிர்ஷ்ட\s*எண்|naal[ae]i?k\w*\s+(?:enakku\s+|ennoda\s+)?naal\s+eppadi|"
+                       r"நாளை\w*\s+(?:எனக்கு\s+)?(?:நாள்|பலன்)|tomorrow\s+(?:be\s+)?(?:for\s+me|prediction)|"
+                       r"how\s+will\s+tomorrow|today'?s\s+(?:prediction|rasi\s*palan)|இன்றைய\s+(?:ராசி\s*)?பலன்", re.I)
+OFF_TOPIC_LINES = {
+    "ta": ("நாளைய பலன், அதிர்ஷ்ட எண் மாதிரி விஷயங்களை நான் சொல்றது இல்லைங்க. உங்க வேலை, கல்யாணம், பணம், வீடு மாதிரி "
+           "கேள்விகளுக்கு உங்க ஜாதகத்தை வச்சு சொல்றேன், கேளுங்க."),
+    "ta-en": ("Naalaiya palan, lucky number maadhiri vishayangala naan solradhu illainga. Unga velai, kalyanam, panam, "
+              "veedu maadhiri kelvigalukku unga jathagatha vachu solren, kelunga."),
+    "en": ("I don't give daily predictions or lucky numbers. Ask me about your work, marriage, money or home, and I'll "
+           "read it from your chart."),
+}
+
+
+def is_off_topic(message: str | None) -> bool:
+    """'nalaiku ennoda lucky number enna' -> True; 'naalaiku enakku naal eppadi irukkum?' -> True."""
+    return bool(message and OFF_TOPIC.search(message))
+
+
+def off_topic_line(language: str | None) -> str:
+    return OFF_TOPIC_LINES.get(language or "en", OFF_TOPIC_LINES["en"])
+
+
+# The sheet suite's 'soft' check: advice that sounds like an order (same list as scripts/evals/jothidar_sheet.json).
+ORDER_WORDS = ("venaam", "vendaam", "vendam", "koodaadhu", "koodadhu", "koodathu", "thavirunga", "thavirkavum",
+               "வேண்டாம்", "கூடாது", "தவிருங்க", "தவிர்க்க", "don't", "do not")
+
+
+# --- remedies (the sheet: "one simple remedy that fits the question"; eval 7 Dec: one answer went out without) --
+REMEDY_WORDS = ("வழிபா", "வழிபட", "கோவிலு", "கோயிலு", "தீபம்", "விளக்கு", "கோவில்", "கோயில்", "தானம்", "பரிகார", "பிரார்த்தனை", "வேண்டிக்",
+                "மந்திர", "ஸ்லோக", "தியான", "pray", "temple", "lamp", "charity")   # as scripts/evals/jothidar_sheet.json
+DEFAULT_REMEDY = "வியாழக்கிழமை அல்லது சனிக்கிழமை வீட்டில் ஒரு விளக்கு ஏற்றி வழிபாடு செய்யுங்க."
+DOSHAM_REMEDY = "செவ்வாய்க்கிழமை முருகன் வழிபாடு செய்யுங்க."   # the Rule Book's 15.1 பரிகாரம்
+
+
+def has_remedy(text: str | None) -> bool:
+    low = (text or "").lower()
+    return any(w.lower() in low for w in REMEDY_WORDS)
+
+
+# --- spoken Tamil (the rule book's rule 1: "plain spoken Tamil, never book Tamil"; eval 7 Dec: 3 written endings) --
+_SPOKEN = [
+    (re.compile(r"இருக்கிறார்"), "இருக்கார்"), (re.compile(r"இருக்கின்றன|இருக்கின்றது|இருக்கிறது"), "இருக்கு"),
+    (re.compile(r"(?<![\w\u0B80-\u0BFF])உள்ளது"), "இருக்கு"),
+    (re.compile(r"தெரிகிறது"), "தெரியுது"), (re.compile(r"வருகிறது"), "வருது"), (re.compile(r"தருகிறது"), "தருது"),
+    (re.compile(r"காட்டுகிறது"), "காட்டுது"), (re.compile(r"போகிறது"), "போகுது"), (re.compile(r"ஆகிறது"), "ஆகுது"),
+    (re.compile(r"சொல்கிறேன்"), "சொல்றேன்"), (re.compile(r"செய்கிறது"), "செய்யுது"),
+    (re.compile(r"க்கிறது"), "க்குது"), (re.compile(r"க்கிறார்"), "க்கார்"), (re.compile(r"க்கிறேன்"), "க்கறேன்"),
+]
+
+
+def spoken_tamil(text: str | None) -> str | None:
+    """Common written-Tamil verb endings in their spoken form, as a jothidar talks on WhatsApp.
+    'குரு 7ம் இடத்தில் இருக்கிறார், இது நல்ல காலத்தைக் குறிக்கிறது.' -> '...இருக்கார், ...குறிக்குது.'"""
+    if not text:
+        return text
+    for pattern, spoken in _SPOKEN:
+        text = pattern.sub(spoken, text)
+    return text

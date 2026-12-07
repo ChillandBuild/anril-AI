@@ -811,3 +811,117 @@ def test_schedule_starts_at_most_two_background_passes(db, world, monkeypatch):
     assert not ingest._claimed_elsewhere(waiting)
     assert run(ingest.run_pending())["finished"] == 1
     assert docs[2]["id"] not in ingest._deferred
+
+
+# --- a web page (add_from_web) -------------------------------------------------------------------------
+
+PAGE = "AstroTamil reads horoscopes in Tamil. A full reading costs 499 rupees and takes two days."
+
+
+def _fake_fetch(calls: list):
+    async def fetch_page_text(url):
+        calls.append(url)
+        if "broken" in url:
+            raise ingest.web_fetch.WebFetchError("Couldn't find that website. Check the address.")
+        return url, "About us | AstroTamil", PAGE
+    return fetch_page_text
+
+
+def test_a_web_page_is_saved_as_a_text_book_that_says_where_it_came_from(db, monkeypatch):
+    fetched, started = [], []
+    monkeypatch.setattr(ingest.web_fetch, "fetch_page_text", _fake_fetch(fetched))
+    monkeypatch.setattr(ingest, "schedule", lambda t, d: started.append((t, d)))
+    col = run(store.create_collection(A, "Web pages"))
+
+    doc = run(ingest.add_from_web(A, "https://astrotamil.com/about/", col["id"], 1))
+
+    assert doc["source"] == "web" and doc["source_url"] == "https://astrotamil.com/about"
+    assert doc["file_type"] == "txt" and doc["tier"] == 1 and doc["status"] == "processing"
+    assert doc["title"] == "astrotamil.com/about"
+    stored = db.storage.files[(store.BUCKET, doc["storage_path"])].decode()
+    assert stored.startswith("Source: https://astrotamil.com/about/\nPage title: About us | AstroTamil\n")
+    assert PAGE in stored and doc["size_bytes"] == len(stored.encode())
+    assert started == [(A, doc["id"])] and fetched == ["https://astrotamil.com/about/"]
+
+
+def test_the_same_web_page_twice_in_one_collection_is_refused_before_fetching(db, monkeypatch):
+    fetched = []
+    monkeypatch.setattr(ingest.web_fetch, "fetch_page_text", _fake_fetch(fetched))
+    monkeypatch.setattr(ingest, "schedule", lambda t, d: None)
+    col = run(store.create_collection(A, "Web pages"))
+    other = run(store.create_collection(A, "More pages"))
+    run(ingest.add_from_web(A, "https://astrotamil.com/about", col["id"], 2))
+
+    with pytest.raises(ingest.AlreadyAdded, match="astrotamil.com/about"):
+        run(ingest.add_from_web(A, "https://astrotamil.com/about", col["id"], 2))
+    assert len(fetched) == 1
+    # Another collection may have its own copy, and another page of the same site is a new book.
+    run(ingest.add_from_web(A, "https://astrotamil.com/about", other["id"], 2))
+    run(ingest.add_from_web(A, "https://astrotamil.com/about?lang=ta", col["id"], 2))
+    assert len(fetched) == 3
+
+
+def test_a_web_page_that_cannot_be_read_leaves_nothing_behind(db, monkeypatch):
+    monkeypatch.setattr(ingest.web_fetch, "fetch_page_text", _fake_fetch([]))
+    monkeypatch.setattr(ingest, "schedule", lambda t, d: None)
+    col = run(store.create_collection(A, "Web pages"))
+    files = dict(db.storage.files)
+
+    with pytest.raises(ingest.web_fetch.WebFetchError, match="Couldn't find that website"):
+        run(ingest.add_from_web(A, "https://broken.example", col["id"], 2))
+    with pytest.raises(store.CollectionNotFound):
+        run(ingest.add_from_web(B, "https://astrotamil.com/about", col["id"], 2))
+    assert db.rows("companion_kb_documents") == [] and db.storage.files == files
+
+
+def test_a_web_book_whose_row_fails_takes_its_file_back(db, monkeypatch):
+    monkeypatch.setattr(ingest.web_fetch, "fetch_page_text", _fake_fetch([]))
+    monkeypatch.setattr(ingest, "schedule", lambda t, d: None)
+    col = run(store.create_collection(A, "Web pages"))
+    files = dict(db.storage.files)
+
+    async def broken(*a, **k):
+        raise RuntimeError("database down")
+    monkeypatch.setattr(store, "create_document", broken)
+    with pytest.raises(RuntimeError):
+        run(ingest.add_from_web(A, "https://astrotamil.com/about", col["id"], 2))
+    assert db.storage.files == files
+
+
+def test_the_same_page_written_differently_is_still_the_same_page(db, monkeypatch):
+    fetched = []
+    monkeypatch.setattr(ingest.web_fetch, "fetch_page_text", _fake_fetch(fetched))
+    monkeypatch.setattr(ingest, "schedule", lambda t, d: None)
+    col = run(store.create_collection(A, "Web pages"))
+    run(ingest.add_from_web(A, "https://astrotamil.com/about", col["id"], 2))
+
+    for same in ("https://AstroTamil.com/about/", "https://astrotamil.com/about#prices"):
+        with pytest.raises(ingest.AlreadyAdded):
+            run(ingest.add_from_web(A, same, col["id"], 2))
+    assert len(fetched) == 1
+
+
+def test_a_link_secret_never_lands_in_the_text_the_character_reads(db, monkeypatch):
+    monkeypatch.setattr(ingest.web_fetch, "fetch_page_text", _fake_fetch([]))
+    monkeypatch.setattr(ingest, "schedule", lambda t, d: None)
+    col = run(store.create_collection(A, "Web pages"))
+
+    doc = run(ingest.add_from_web(A, "https://astrotamil.com/price?token=s3cret", col["id"], 2))
+
+    stored = db.storage.files[(store.BUCKET, doc["storage_path"])].decode()
+    assert stored.startswith("Source: https://astrotamil.com/price\n") and "s3cret" not in stored
+    assert doc["title"] == "astrotamil.com/price"
+
+
+def test_two_adds_of_one_page_at_once_end_as_already_added_and_leave_no_file(db, monkeypatch):
+    monkeypatch.setattr(ingest.web_fetch, "fetch_page_text", _fake_fetch([]))
+    monkeypatch.setattr(ingest, "schedule", lambda t, d: None)
+    col = run(store.create_collection(A, "Web pages"))
+    files = dict(db.storage.files)
+
+    async def lost_the_race(*a, **k):      # the unique index on (collection, url) refused the second row
+        raise store.DocumentExists("This file is already added")
+    monkeypatch.setattr(store, "create_document", lost_the_race)
+    with pytest.raises(ingest.AlreadyAdded, match="astrotamil.com/about"):
+        run(ingest.add_from_web(A, "https://astrotamil.com/about", col["id"], 2))
+    assert db.storage.files == files

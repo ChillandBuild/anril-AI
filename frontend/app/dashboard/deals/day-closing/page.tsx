@@ -47,7 +47,7 @@ function Card({ icon: Icon, label, value, sub, tone }: { icon: typeof Banknote; 
 
 export default function DayClosingPage() {
   const search = useSearchParams();
-  const { role, permissions } = useAuthRole();
+  const { role, permissions, keepsStock } = useAuthRole();
   const canManage = role === "owner" || permissions.includes("deals.manage");
   const [day, setDay] = useState(search.get("day") || istToday());
   const { data, error, mutate } = useSWR<DayClosing>(["day-closing", day], () => api.orders.dayClosing(day));
@@ -132,7 +132,7 @@ export default function DayClosingPage() {
         <Link href="/dashboard/deals" className="inline-flex items-center gap-1.5 rounded-xl border border-[#e2e8f0] bg-white px-3 py-2 font-label text-xs font-bold text-[#334155] shadow-sm hover:border-slate-300">
           <ArrowLeft size={14} /> Orders
         </Link>
-        <h1 className="font-display text-lg font-bold text-[#0A1528]">Day closing · {dayTitle(day)}</h1>
+        <p className="font-display text-lg font-bold text-[#0A1528]">{dayTitle(day)}</p>
         <input type="date" value={day} max={istToday()} onChange={(e) => e.target.value && setDay(e.target.value)} aria-label="Day"
           className="h-9 rounded-xl border border-[#e2e8f0] bg-white px-3 text-xs font-bold text-[#0A1528] focus:outline-none focus:ring-2 focus:ring-primary-200" />
         <button type="button" onClick={download} disabled={downloading || !data}
@@ -242,7 +242,7 @@ export default function DayClosingPage() {
                     <span className="min-w-0 flex-1 truncate text-[#334155]">{e.label}{e.spent_by ? <span className="text-on-surface-muted"> · {e.spent_by}</span> : null}</span>
                     <span className="font-bold tabular-nums">{rupees(e.amount_paise)}</span>
                     {canManage && !data.closed && (
-                      <button type="button" onClick={() => removeExpense(e.id)} aria-label={`Remove ${e.label}`} className="rounded p-1 text-[#94a3b8] hover:text-rose-600"><Trash2 size={13} /></button>
+                      <button type="button" onClick={() => removeExpense(e.id)} aria-label={`Remove ${e.label}`} className="inline-flex h-8 w-8 items-center justify-center rounded text-[#94a3b8] hover:text-rose-600"><Trash2 size={14} /></button>
                     )}
                   </li>
                 ))}
@@ -267,7 +267,7 @@ export default function DayClosingPage() {
                     <input value={spentBy} onChange={(e) => setSpentBy(e.target.value)} placeholder="Who (optional)" aria-label="Who spent it" maxLength={60}
                       className="h-9 min-w-0 flex-1 rounded-lg border border-[#e2e8f0] px-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary-200" />
                     <button type="button" onClick={addExpense} disabled={!!busy}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#0A1528] px-3 font-label text-xs font-bold text-white disabled:opacity-50">
+                      className="inline-flex items-center gap-1 rounded-lg bg-primary hover:bg-primary-dark px-3 font-label text-xs font-bold text-white disabled:opacity-50">
                       {busy === "expense" ? <Loader2 size={12} className="animate-spin" /> : <Plus size={12} />} Add
                     </button>
                   </div>
@@ -275,7 +275,7 @@ export default function DayClosingPage() {
               )}
             </section>
 
-            <section className="rounded-2xl border border-[#e2e8f0] bg-white p-4 shadow-sm">
+            {keepsStock && <section className="rounded-2xl border border-[#e2e8f0] bg-white p-4 shadow-sm">
               <h2 className="inline-flex items-center gap-1.5 font-label text-sm font-bold text-[#0A1528]"><Package size={15} /> Running low <span className="font-normal text-on-surface-muted">· stock goes down with every bill</span></h2>
               {data.running_low.length === 0 ? (
                 <p className="mt-2 text-xs text-on-surface-muted">Nothing is down to its last 2 pieces.</p>
@@ -290,9 +290,9 @@ export default function DayClosingPage() {
                 </ul>
               )}
               <Link href="/dashboard/catalog" className="mt-2 inline-block font-label text-xs font-bold text-primary-700 hover:text-primary-900">Stock in ›</Link>
-            </section>
+            </section>}
 
-            {data.expiring && (data.expiring.expired > 0 || data.expiring.soon > 0) && (
+            {keepsStock && data.expiring && (data.expiring.expired > 0 || data.expiring.soon > 0) && (
               <section className="rounded-2xl border border-[#e2e8f0] bg-white p-4 shadow-sm">
                 <h2 className="font-label text-sm font-bold text-[#0A1528]">⏳ Expiring <span className="font-normal text-on-surface-muted">· batches</span></h2>
                 <p className="mt-2 text-sm text-[#334155]">

@@ -2,6 +2,7 @@
 
 import { toast } from "sonner";
 import { useEffect, useState, useCallback, Suspense, useMemo } from "react";
+import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import {
   X, Check, Trash2, PauseCircle, PlayCircle, Star, RefreshCw,
@@ -12,11 +13,12 @@ import {
 import { API_URL, getAuthHeaders } from "@/lib/api";
 import { AiraLoader } from "@/components/AiraLoader";
 import { usePolling } from "@/hooks/usePolling";
-import { cn } from "@/lib/utils";
+import { cn, formatPhone, formatDate } from "@/lib/utils";
 import { KpiCard } from "@/components/kpi-card";
 import { useAuthRole } from "../contexts/AuthRoleContext";
 import { Loader2 } from "lucide-react";
 
+import { NumberJobsPanel, type NumberJobs, type PickJob } from "./NumberJobsPanel";
 // ── Types ───────────────────────────────────────────────────────────────────
 
 type QualityRating = "green" | "yellow" | "red";
@@ -35,6 +37,8 @@ type NumberHealth = {
 };
 
 type NumbersPool = { limit: number; used: number; meta_limit?: number | null; meta_sent_24h?: number };
+
+
 
 type PhoneNumber = {
   id: string;
@@ -55,6 +59,9 @@ type PhoneNumber = {
   warm_up_started_at?: string | null;
   rested_since?: string | null;
   health?: NumberHealth;
+  /** Why it can't be picked for Reach / for alerts and OTP right now (null = it can). */
+  reach_block?: string | null;
+  send_block?: string | null;
 };
 
 const QUALITY_COLOR: Record<QualityRating, string> = {
@@ -79,17 +86,8 @@ const QUALITY_BG: Record<QualityRating, string> = {
 // The backend stores Meta's TIER_UNLIMITED as 1,000,000.
 const UNLIMITED_TIER = 1_000_000;
 
-const TIER_LABELS: Record<number, string> = {
-  250: "250 / day · Starter",
-  1000: "1,000 / day · Legacy",
-  2000: "2,000 / day · Tier 1",
-  10000: "10,000 / day · Tier 2",
-  100000: "100,000 / day · Tier 3",
-  [UNLIMITED_TIER]: "Unlimited · Tier 4",
-};
-
 function getTierLabel(tier: number): string {
-  return TIER_LABELS[tier] ?? `${tier.toLocaleString()} / day`;
+  return tier >= UNLIMITED_TIER ? "No daily limit" : `Can send ${tier.toLocaleString()} a day`;
 }
 
 function formatLimit(tier: number): string {
@@ -162,10 +160,10 @@ function TierGuide({
 
   const tiers = [
     { limit: "250 / day", label: "Starter", color: "bg-red-50 text-red-700 border-red-200", trigger: "Where every new portfolio starts" },
-    { limit: "2,000 / day", label: "Tier 1", color: "bg-amber-50 text-amber-700 border-amber-200", trigger: "Verify your business, or send 2,000 good-quality template messages in 30 days. Meta then reviews." },
-    { limit: "10,000 / day", label: "Tier 2", color: "bg-blue-50 text-blue-700 border-blue-200", trigger: "Automatic: use half your limit in 7 days with high-quality messages" },
-    { limit: "100,000 / day", label: "Tier 3", color: "bg-primary-50 text-primary-700 border-primary-200", trigger: "Automatic: same rule" },
-    { limit: "Unlimited", label: "Tier 4", color: "bg-emerald-50 text-emerald-700 border-emerald-200", trigger: "Automatic: same rule" },
+    { limit: "2,000 / day", label: "Level 1", color: "bg-amber-50 text-amber-700 border-amber-200", trigger: "Verify your business, or send 2,000 good-quality template messages in 30 days. Meta then reviews." },
+    { limit: "10,000 / day", label: "Level 2", color: "bg-blue-50 text-blue-700 border-blue-200", trigger: "Automatic: use half your limit in 7 days with high-quality messages" },
+    { limit: "100,000 / day", label: "Level 3", color: "bg-primary-50 text-primary-700 border-primary-200", trigger: "Automatic: same rule" },
+    { limit: "Unlimited", label: "Level 4", color: "bg-emerald-50 text-emerald-700 border-emerald-200", trigger: "Automatic: same rule" },
   ];
 
   return (
@@ -206,8 +204,9 @@ function TierGuide({
           <button
             type="button"
             onClick={handleManualDismiss}
-            className="p-1 rounded-lg hover:bg-primary-100 text-on-surface-muted hover:text-on-surface transition-colors ml-1"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg hover:bg-primary-100 text-on-surface-muted hover:text-on-surface transition-colors ml-1"
             title="Dismiss notice"
+            aria-label="Dismiss notice"
           >
             <X size={14} />
           </button>
@@ -298,7 +297,7 @@ function QualityNextSteps({ num, hasStandby }: { num: PhoneNumber; hasStandby: b
     "Pause cold or bulk Marketing broadcasts. Message only people who opted in or chatted with you recently.",
     "Keep templates relevant and add a “Stop” quick reply, so people opt out instead of blocking.",
     ...(isLow && !hasStandby
-      ? ["Add a standby number. When Meta flags a number Low, Anril moves sending to the standby."]
+      ? ["Add a backup number. When Meta flags a number Low, Anril moves sending to the backup number."]
       : []),
     isLow
       ? "Quality recovers as blocks stop. If it stays Low, Meta can lower your messaging limit."
@@ -401,10 +400,10 @@ type Incident = {
 const TYPE_LABELS: Record<string, string> = {
   quality_yellow: "Quality dropped to Medium — warning only, sending continues",
   quality_red: "Quality dropped to Low — number resting for 7 days, broadcasts stopped on it",
-  failover: "Standby promoted to primary sender",
+  failover: "Backup number promoted to main number",
   migration_sent: "Channel migration notice sent to recent leads",
   appeal_filed: "Meta policy appeal filed",
-  standby_promoted: "Standby number promoted to primary line",
+  standby_promoted: "Backup number promoted to main number",
   warm_up_complete: "Number warm-up completed — now fully active",
   number_recovered: "Number recovered — rested 7 days and Meta shows it Green",
   quality_snapshot: "Quality rating & tier synced from Meta",
@@ -428,7 +427,7 @@ const INCIDENTS_PAGE_SIZE = 50;
 
 function formatTimestamp(iso: string): string {
   const d = new Date(iso);
-  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" }) +
+  return formatDate(d, { short: true }) +
     ", " +
     d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true });
 }
@@ -521,7 +520,7 @@ function IncidentRow({ incident }: { incident: Incident }) {
 
 const numbersApi = {
   list: () =>
-    apiFetch<{ data: PhoneNumber[]; numbers_pool?: NumbersPool }>("/api/v1/numbers"),
+    apiFetch<{ data: PhoneNumber[]; numbers_pool?: NumbersPool; jobs?: NumberJobs }>("/api/v1/numbers"),
   create: (payload: {
     provider: string;
     number: string;
@@ -535,6 +534,11 @@ const numbersApi = {
     }),
   // display_name is deliberately absent: Meta owns it (verified_name), and sync
   // overwrites whatever is in the row, so a local rename would silently revert.
+  pickSender: (job: PickJob, numberId: string | null) =>
+    apiFetch<{ job: PickJob; number_id: string | null }>("/api/v1/numbers/senders", {
+      method: "PUT",
+      body: JSON.stringify({ job, number_id: numberId }),
+    }),
   update: (id: string, data: Partial<Pick<PhoneNumber, "role" | "status" | "paused_outbound">>) =>
     apiFetch<PhoneNumber>(`/api/v1/numbers/${id}`, {
       method: "PATCH",
@@ -564,6 +568,7 @@ function NumbersPageContent() {
 
   const [numbers, setNumbers] = useState<PhoneNumber[]>([]);
   const [numbersPool, setNumbersPool] = useState<NumbersPool | null>(null);
+  const [jobs, setJobs] = useState<NumberJobs | null>(null);
   const [loading, setLoading] = useState(true);
 
   // Search and filter state
@@ -596,6 +601,7 @@ function NumbersPageContent() {
     const res = await numbersApi.list();
     setNumbers(res.data ?? []);
     setNumbersPool(res.numbers_pool ?? null);
+    setJobs(res.jobs ?? null);
   }
 
   useEffect(() => {
@@ -603,6 +609,7 @@ function NumbersPageContent() {
     numbersApi.list().then((res) => {
       setNumbers(res.data ?? []);
       setNumbersPool(res.numbers_pool ?? null);
+      setJobs(res.jobs ?? null);
       setLoading(false);
     }).catch(() => setLoading(false));
   }, []);
@@ -723,7 +730,7 @@ function NumbersPageContent() {
     try {
       await numbersApi.update(id, { role: "primary" });
       await reload();
-      toast.success("Set as primary number");
+      toast.success("Set as main number");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Update failed");
     }
@@ -797,7 +804,7 @@ function NumbersPageContent() {
         <button
           onClick={() => handleTabChange("pool")}
           className={cn(
-            "px-5 py-2.5 rounded-xl font-label text-xs font-bold transition-all",
+            "h-8 px-3 rounded-xl font-label text-xs font-bold transition-all",
             activeTab === "pool"
               ? "bg-white text-primary shadow-sm"
               : "text-[#475569] hover:text-[#13284A]"
@@ -808,7 +815,7 @@ function NumbersPageContent() {
         <button
           onClick={() => handleTabChange("activity")}
           className={cn(
-            "px-5 py-2.5 rounded-xl font-label text-xs font-bold transition-all",
+            "h-8 px-3 rounded-xl font-label text-xs font-bold transition-all",
             activeTab === "activity"
               ? "bg-white text-primary shadow-sm"
               : "text-[#475569] hover:text-[#13284A]"
@@ -822,13 +829,27 @@ function NumbersPageContent() {
         {activeTab === "pool" ? (
           <>
           {/* ── KPI Overview Grid ───────────────────────────────────────────── */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="flex items-center gap-2 overflow-x-auto whitespace-nowrap rounded-xl border border-border/70 bg-white px-3 py-2 font-label text-xs text-on-surface md:hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {loading ? (
+              <span className="text-on-surface-muted">Loading…</span>
+            ) : (
+              <>
+                <span className="shrink-0"><strong>{totalPoolUsed}</strong>/{totalPoolLimit} numbers used</span>
+                <span className="shrink-0 text-on-surface-muted">·</span>
+                <span className="shrink-0"><strong>{totalDailySends.toLocaleString()}</strong>/{formatLimit(totalDailyCapacity)} sent today ({Math.round(totalSendPct)}%)</span>
+                <span className="shrink-0 text-on-surface-muted">·</span>
+                <span className="shrink-0"><strong>{healthyCount}</strong> healthy</span>
+                <span className="shrink-0 text-on-surface-muted">·</span>
+                <span className="shrink-0">Main number: <strong>{primaryNumber ? primaryNumber.display_name : "None set"}</strong></span>
+              </>
+            )}
+          </div>
+          <div className="hidden md:grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {/* KPI 1: Pool Utilization */}
             <KpiCard
-              label="Active Pool Capacity"
-              value={totalPoolUsed}
+              label="Your WhatsApp numbers"
+              value={`${totalPoolUsed} of ${totalPoolLimit}`}
               loading={loading}
-              suffix={`/ ${totalPoolLimit} Used`}
               edge="bg-primary"
               stacked
               badge={
@@ -875,10 +896,10 @@ function NumbersPageContent() {
 
             {/* KPI 3: Portfolio Health */}
             <KpiCard
-              label="Portfolio Health Status"
-              value={healthyCount}
+              label="Number health"
+              value={healthyCount >= visible.length ? "All numbers healthy" : `${visible.length - healthyCount} number${visible.length - healthyCount === 1 ? " needs" : "s need"} attention`}
+              valueClassName="!text-xl min-w-0 !shrink"
               loading={loading}
-              suffix="Healthy"
               edge="bg-emerald-500"
               stacked
               badge={
@@ -906,21 +927,21 @@ function NumbersPageContent() {
 
             {/* KPI 4: Primary Sender */}
             <KpiCard
-              label="Primary Sender"
+              label="Main number"
               value={primaryNumber ? primaryNumber.display_name : "None Set"}
-              hint={primaryNumber ? primaryNumber.number : "No primary selected"}
+              hint={primaryNumber ? primaryNumber.number : "No main number selected"}
               loading={loading}
               edge="bg-amber-400"
               stacked
               valueClassName="!text-xl min-w-0 !shrink truncate"
               badge={
                 <span className="font-label text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100/70 text-amber-800">
-                  Primary Routing
+                  Main number
                 </span>
               }
             >
               <div className="flex items-center justify-between text-[11px] font-body text-on-surface-muted">
-                <span>{loading ? "—" : `${standbyCount} standby failover${standbyCount === 1 ? "" : "s"}`}</span>
+                <span>{loading ? "—" : `${standbyCount} backup number${standbyCount === 1 ? "" : "s"}`}</span>
                 {loading ? null : broadcastsPaused ? (
                   <span className="text-amber-700 font-semibold">Broadcasts paused</span>
                 ) : (
@@ -940,13 +961,16 @@ function NumbersPageContent() {
             />
           )}
 
+          {/* Wide screens: numbers on the left, "Which number does what" on the right.
+              Narrower: the three dropdowns sit in one strip above the numbers. */}
+          <div className="grid gap-6 2xl:grid-cols-[minmax(0,1fr)_400px] 2xl:items-start">
           {/* ── Main Numbers Card ───────────────────────────────────────────── */}
           <div className="rounded-2xl bg-surface p-4 shadow-card ring-1 ring-[#c4c7c7]/15 md:rounded-card md:p-8 space-y-6">
-            {/* Control Bar: Title + Search + Filters + Sync */}
-            <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between pb-2 border-b border-border/70">
-              <div className="flex items-center gap-3">
-                <h2 className="font-display text-xl font-bold text-on-surface">Sender Numbers</h2>
-                <span className="font-label text-xs font-bold text-primary bg-primary/10 px-2.5 py-0.5 rounded-full">
+            {/* Control Bar: title, search, filters and Sync on one line (wraps on a phone) */}
+            <div className="flex flex-wrap items-center gap-3 border-b border-border/70 pb-4 lg:flex-nowrap">
+              <div className="flex shrink-0 items-center gap-2.5">
+                <h2 className="whitespace-nowrap font-display text-xl font-bold text-on-surface">Sender Numbers</h2>
+                <span className="whitespace-nowrap rounded-full bg-primary/10 px-2.5 py-0.5 font-label text-xs font-bold text-primary">
                   {visible.length} total
                 </span>
                 {!showTierGuide && (
@@ -955,72 +979,71 @@ function NumbersPageContent() {
                       setShowTierGuide(true);
                       setTierGuideOpen(true);
                     }}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-label font-bold text-primary bg-primary-50 hover:bg-primary-100 border border-primary-200/80 transition-colors"
-                    title="Re-open WhatsApp messaging limits and tier guide"
+                    aria-label="Limits guide"
+                    title="Limits guide: how WhatsApp's messaging limits work"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-primary-200/80 bg-primary-50 text-primary transition-colors hover:bg-primary-100"
                   >
-                    <Info size={12} />
-                    <span>Limits Guide</span>
+                    <Info size={14} />
                   </button>
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-3">
-                {/* Search Box */}
-                <div className="relative min-w-[220px]">
-                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-muted" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search name or number…"
-                    className="w-full pl-9 pr-8 py-2 bg-surface-low border border-border/80 rounded-xl font-body text-xs text-on-surface placeholder:text-on-surface-muted/60 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 transition-all"
-                  />
-                  {searchQuery && (
-                    <button
-                      onClick={() => setSearchQuery("")}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-on-surface-muted hover:text-on-surface text-xs"
-                    >
-                      <X size={13} />
-                    </button>
-                  )}
-                </div>
-
-                {/* Filter Pills */}
-                <div className="flex items-center gap-1 p-1 bg-surface-low rounded-xl border border-border/70">
-                  {[
-                    { key: "all", label: "All" },
-                    { key: "primary", label: "Primary" },
-                    { key: "standby", label: "Standby" },
-                    { key: "paused", label: "Paused" },
-                  ].map((tab) => (
-                    <button
-                      key={tab.key}
-                      onClick={() => setRoleFilter(tab.key as typeof roleFilter)}
-                      className={cn(
-                        "px-3 py-1 rounded-lg font-label text-xs font-bold transition-colors",
-                        roleFilter === tab.key
-                          ? "bg-white text-primary shadow-2xs"
-                          : "text-on-surface-muted hover:text-on-surface"
-                      )}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Sync from Meta CTA */}
-                {canManageNumbers && (
+              {/* Search Box */}
+              <div className="relative order-last w-full min-w-[140px] flex-1 lg:order-none lg:w-auto">
+                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-muted" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search name or number…"
+                  aria-label="Search numbers"
+                  className="h-10 w-full rounded-xl border border-border/80 bg-surface-low pl-9 pr-8 font-body text-[13px] text-on-surface transition-all placeholder:text-on-surface-muted/60 focus:border-primary/40 focus:outline-none focus:ring-2 focus:ring-primary/20"
+                />
+                {searchQuery && (
                   <button
-                    onClick={handleSyncAllMeta}
-                    disabled={syncingAll}
-                    className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-[var(--primary-950)] via-[var(--primary-800)] to-[var(--primary-600)] text-white hover:opacity-95 rounded-xl font-label text-xs font-bold shadow-sm transition-all disabled:opacity-50"
-                    title="Discover and sync all numbers from your connected Meta WhatsApp Business account"
+                    onClick={() => setSearchQuery("")}
+                    aria-label="Clear search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-on-surface-muted hover:text-on-surface"
                   >
-                    <RefreshCw size={13} className={syncingAll ? "animate-spin" : ""} />
-                    <span>{syncingAll ? "Syncing Meta…" : "Sync from Meta"}</span>
+                    <X size={13} />
                   </button>
                 )}
               </div>
+
+              {/* Filter Pills */}
+              <div className="flex h-10 shrink-0 items-center gap-0.5 rounded-xl border border-border/70 bg-surface-low p-1" role="group" aria-label="Show">
+                {[
+                  { key: "all", label: "All" },
+                  { key: "primary", label: "Primary" },
+                  { key: "standby", label: "Backup number" },
+                  { key: "paused", label: "Paused" },
+                ].map((tab) => (
+                  <button
+                    key={tab.key}
+                    onClick={() => setRoleFilter(tab.key as typeof roleFilter)}
+                    aria-pressed={roleFilter === tab.key}
+                    className={cn(
+                      "h-full whitespace-nowrap rounded-lg px-2.5 font-label text-xs font-bold transition-colors",
+                      roleFilter === tab.key ? "bg-white text-primary shadow-2xs" : "text-on-surface-muted hover:text-on-surface"
+                    )}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Sync from Meta */}
+              {canManageNumbers && (
+                <button
+                  onClick={handleSyncAllMeta}
+                  disabled={syncingAll}
+                  className="flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-primary px-4 font-label text-xs font-bold text-white shadow-sm transition-all hover:bg-primary-dark disabled:opacity-50"
+                  title="Sync from Meta: find and sync every number on your connected WhatsApp Business account"
+                >
+                  <RefreshCw size={13} className={syncingAll ? "animate-spin" : ""} />
+                  <span>{syncingAll ? "Syncing…" : "Sync"}</span>
+                </button>
+              )}
             </div>
 
             {/* List / Cards */}
@@ -1037,6 +1060,12 @@ function NumbersPageContent() {
                     Connect your WhatsApp Business Account in Settings, then click &quot;Sync from Meta&quot; to import your registered sender numbers.
                   </p>
                 </div>
+                <Link
+                  href="/dashboard/settings/connect-channels"
+                  className="inline-flex min-h-11 items-center justify-center gap-2 px-5 rounded-xl border border-primary-200 bg-primary-50 text-[var(--primary-800)] hover:bg-primary-100 font-label text-xs font-bold transition-all"
+                >
+                  Connect WhatsApp
+                </Link>
                 {canManageNumbers && (
                   <button
                     onClick={handleSyncAllMeta}
@@ -1068,7 +1097,7 @@ function NumbersPageContent() {
                   <div className="min-w-0">
                     <p className="font-display text-sm font-bold text-amber-900">Broadcasts paused</p>
                     <p className="font-body text-xs text-amber-900/80 leading-relaxed mt-0.5">
-                      Your primary number is Red and resting. It still replies to chats. Add a standby number so broadcasts can continue from it.
+                      Your main number is Red and resting. It still replies to chats. Add a backup number so broadcasts can continue from it.
                     </p>
                   </div>
                 </div>
@@ -1094,14 +1123,14 @@ function NumbersPageContent() {
                         num.locked ? "border-amber-300 bg-amber-50/20" : "border-border/80"
                       )}
                     >
-                      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
-                        {/* Left: Phone Avatar + Details + Badges */}
+                      <div className="flex flex-col gap-4">
+                        {/* Top: Phone Avatar + Details + Badges */}
                         <div className="flex items-start gap-4 min-w-0">
                           {/* WhatsApp Phone Icon */}
                           <div className={cn(
                             "w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 shadow-xs",
                             num.role === "primary"
-                              ? "bg-gradient-to-br from-primary-600 to-[var(--primary-950)] text-white ring-2 ring-primary/20"
+                              ? "bg-primary text-white ring-2 ring-primary/20"
                               : "bg-emerald-500/10 text-emerald-600 border border-emerald-500/20"
                           )}>
                             <Phone size={22} />
@@ -1109,7 +1138,7 @@ function NumbersPageContent() {
 
                           <div className="min-w-0 flex-1 space-y-1.5">
                             {/* Line 1: Meta-approved display name (read-only — changed in WhatsApp Manager, pulled in by Sync) */}
-                            <div className="flex flex-wrap items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 [&>span]:whitespace-nowrap">
                               <h3
                                 className="font-display text-base font-bold text-on-surface truncate min-w-0"
                                 title={`${num.display_name} — display name is set in Meta WhatsApp Manager and pulled in by Sync`}
@@ -1121,11 +1150,11 @@ function NumbersPageContent() {
                               {num.role === "primary" ? (
                                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-label text-[11px] font-bold bg-gradient-to-r from-primary-100 via-primary-50 to-primary-100 text-[var(--primary-800)] border border-primary-200/80 shadow-2xs">
                                   <Star size={11} className="fill-[var(--primary-800)] text-[var(--primary-800)]" />
-                                  Primary Sender
+                                  Main number
                                 </span>
                               ) : (
                                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-label text-[11px] font-semibold bg-surface-mid/80 text-on-surface-muted border border-border">
-                                  Standby Failover
+                                  Backup number
                                 </span>
                               )}
 
@@ -1167,7 +1196,7 @@ function NumbersPageContent() {
                               {num.health?.state === "warming" && (
                                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-label text-[11px] font-bold bg-sky-50 text-sky-700 border border-sky-200">
                                   <Sunrise size={11} />
-                                  Warming · day {num.health.warm_up_day} of {num.health.warm_up_days}
+                                  Warming up · day {num.health.warm_up_day} of {num.health.warm_up_days}
                                 </span>
                               )}
                               {num.health?.state === "active" && (
@@ -1187,40 +1216,39 @@ function NumbersPageContent() {
                             </div>
 
                             {/* Line 2: Phone number with copy button + Provider info */}
-                            <div className="flex flex-wrap items-center gap-3 text-xs text-on-surface-muted">
-                              <div className="flex items-center gap-1.5">
-                                <span className="font-mono font-bold text-on-surface">{num.number}</span>
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-on-surface-muted">
+                              <div className="flex items-center gap-1 whitespace-nowrap">
+                                <span className="font-mono text-[13px] font-bold text-on-surface">{formatPhone(num.number)}</span>
                                 <button
                                   onClick={() => handleCopyNumber(num.id, num.number)}
-                                  className="p-1 rounded hover:bg-surface-low text-on-surface-muted hover:text-on-surface transition-colors"
+                                  className="inline-flex h-8 w-8 items-center justify-center rounded hover:bg-surface-low text-on-surface-muted hover:text-on-surface transition-colors"
                                   title="Copy phone number"
+                                  aria-label="Copy number"
                                 >
                                   {copiedId === num.id ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
                                 </button>
                               </div>
 
-                              <span className="text-border">•</span>
-
-                              <span className="font-label text-[11px] text-on-surface-muted">
+                              <span className="whitespace-nowrap font-label text-[11px] text-on-surface-muted">
                                 {num.messaging_tier !== null ? getTierLabel(num.messaging_tier) : "Limit not reported yet"}
                               </span>
 
                               {num.meta_phone_number_id && (
-                                <>
-                                  <span className="text-border">•</span>
-                                  <span className="font-mono text-[10px] text-on-surface-muted/80 bg-surface-low px-1.5 py-0.5 rounded border border-border/60">
-                                    ID: {num.meta_phone_number_id}
+                                <details className="font-label text-[11px] text-on-surface-muted">
+                                  <summary className="cursor-pointer select-none">Details</summary>
+                                  <span className="mt-1 block whitespace-nowrap font-mono text-[10px] text-on-surface-muted/80 bg-surface-low px-1.5 py-0.5 rounded border border-border/60">
+                                    ID {num.meta_phone_number_id}
                                   </span>
-                                </>
+                                </details>
                               )}
                             </div>
                           </div>
                         </div>
 
                         {/* Center/Right: Capacity Meter + Action Toolbar */}
-                        <div className="flex flex-col sm:flex-row sm:items-center gap-5 shrink-0 pt-3 lg:pt-0 border-t lg:border-t-0 border-border/60">
+                        <div className="flex flex-col gap-4 border-t border-border/60 pt-4 sm:flex-row sm:items-center sm:justify-between">
                           {/* Send Meter */}
-                          <div className="min-w-[170px] space-y-1.5">
+                          <div className="w-full space-y-1.5 sm:max-w-[280px]">
                             <div className="flex items-center justify-between text-xs">
                               <span className="font-label text-[11px] font-bold text-on-surface-muted">
                                 {num.health?.state === "warming" ? "Warm-up limit" : "Daily Limit"}
@@ -1257,7 +1285,7 @@ function NumbersPageContent() {
                           </div>
 
                           {/* Action Buttons */}
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2 sm:justify-end [&>button]:whitespace-nowrap">
                             {/* Set as Primary button */}
                             {canManageNumbers && num.role !== "primary" && num.role !== "archived" && (
                               <button
@@ -1267,11 +1295,11 @@ function NumbersPageContent() {
                                 title={
                                   num.health?.state === "meta_pending"
                                     ? "Meta hasn't verified this number yet"
-                                    : "Set this line as the active primary sender"
+                                    : "Set this line as the main number"
                                 }
                               >
                                 <Star size={12} className="fill-primary-600/30" />
-                                <span>Set Primary</span>
+                                <span>Make main</span>
                               </button>
                             )}
 
@@ -1313,6 +1341,7 @@ function NumbersPageContent() {
                                 disabled={isSyncing}
                                 className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-border bg-white hover:bg-surface-low text-on-surface font-label text-xs font-semibold transition-all shadow-2xs disabled:opacity-50"
                                 title="Pull the latest status, quality and limit from Meta"
+                                aria-label="Sync"
                               >
                                 <RefreshCw size={12} className={isSyncing ? "animate-spin text-primary" : "text-on-surface-muted"} />
                                 <span className="hidden sm:inline">Sync</span>
@@ -1344,7 +1373,7 @@ function NumbersPageContent() {
                         <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50/60 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                           <div className="flex items-start gap-2 font-body text-xs text-rose-900 min-w-0">
                             <ShieldAlert size={13} className="text-rose-700 shrink-0 mt-0.5" />
-                            <span>Meta hasn&apos;t verified this number yet, so it can&apos;t send or take over as primary. Finish verification in WhatsApp Manager, then press Sync.</span>
+                            <span>Meta hasn&apos;t verified this number yet, so it can&apos;t send or take over as the main number. Finish verification in WhatsApp Manager, then press Sync.</span>
                           </div>
                           <a
                             href={WHATSAPP_MANAGER_URL}
@@ -1362,7 +1391,7 @@ function NumbersPageContent() {
                         <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 flex items-start gap-2 font-body text-xs text-amber-900">
                           <Hourglass size={13} className="text-amber-700 shrink-0 mt-0.5" />
                           <span>
-                            Resting after a Red rating: still replying to chats, but no broadcasts. After {num.health.rest_days} days, once Meta shows it Green, it becomes a standby again.
+                            Resting after a Red rating: still replying to chats, but no broadcasts. After {num.health.rest_days} days, once Meta shows it Green, it becomes a backup number again.
                           </span>
                         </div>
                       )}
@@ -1384,7 +1413,7 @@ function NumbersPageContent() {
                         <div className="mt-4 pt-3.5 border-t border-amber-200/80 flex flex-wrap items-center justify-between gap-3 bg-amber-50/80 -mx-5 -mb-5 px-5 py-3 rounded-b-2xl">
                           <div className="flex items-center gap-2 font-body text-xs text-amber-900">
                             <Lock size={13} className="text-amber-700 shrink-0" />
-                            <span>This number exceeds your current pool quota. Set it as primary to activate it, or upgrade your plan for additional slots.</span>
+                            <span>This number exceeds your current pool quota. Make it the main number to activate it, or upgrade your plan for additional slots.</span>
                           </div>
                           <a
                             href="/dashboard/subscriptions"
@@ -1401,6 +1430,27 @@ function NumbersPageContent() {
               </>
             )}
           </div>
+
+            {/* ── Which number does what: a number for Reach, OTP codes and alerts ── */}
+            {!loading && visible.length > 0 && (
+            <div className="order-first min-w-0 2xl:order-none 2xl:sticky 2xl:top-4">
+              <NumberJobsPanel
+                jobs={jobs}
+                numbers={visible}
+                canManage={canManageNumbers}
+                onPick={async (job, numberId) => {
+                  try {
+                    await numbersApi.pickSender(job, numberId);
+                    await reload();
+                    toast.success(numberId ? "Saved. That number sends this from now on." : "Saved. Back to Automatic.");
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Couldn't save the number");
+                  }
+                }}
+              />
+            </div>
+            )}
+          </div>
         </>
       ) : (
         /* ── Activity Log Tab ──────────────────────────────────────────────── */
@@ -1409,7 +1459,7 @@ function NumbersPageContent() {
             <div>
               <h2 className="font-display text-xl font-bold text-on-surface">Pool Activity & Incidents</h2>
               <p className="font-body text-xs text-on-surface-muted mt-0.5">
-                Audit trail of Meta quality adjustments, standby failovers, and tier changes.
+                Audit trail of Meta quality adjustments, backup number switches, and tier changes.
               </p>
             </div>
 

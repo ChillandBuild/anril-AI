@@ -1,9 +1,9 @@
 "use client";
 
 import { toast } from "sonner";
-import { Check, CheckCheck, Clock3, Hourglass, PackageCheck, Store, Truck, X } from "lucide-react";
-import { api, type OrderDeliveryState, type OrderMessageKind, type OrderMessageResult, type OrderPaymentState } from "@/lib/api";
-import { cn } from "@/lib/utils";
+import { Check, CheckCheck, Clock3, Hourglass, PackageCheck, ShoppingBag, Store, Truck, X } from "lucide-react";
+import { api, type OrderDeliveryState, type OrderMessageKind, type OrderMessageResult, type OrderPaymentState, type OrderShop } from "@/lib/api";
+import { cn, formatDate } from "@/lib/utils";
 
 /** ₹1,86,400 (Indian grouping); paise only when there are some. */
 export function rupees(paise: number | null | undefined): string {
@@ -21,7 +21,7 @@ export function whenShort(iso: string | null | undefined): string {
   const diff = Math.round((day(now) - day(at)) / 86400000);
   if (diff === 0) return `Today, ${at.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}`;
   if (diff === 1) return "Yesterday";
-  return at.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  return formatDate(at, { short: true });
 }
 
 export function dateTime(iso: string | null | undefined): string {
@@ -43,6 +43,37 @@ export function PaymentBadge({ state, className }: { state: OrderPaymentState; c
   return (
     <span className={cn("inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 font-label text-[11px] font-bold ring-1", p.tone, className)}>
       <Icon size={12} strokeWidth={2.5} /> {p.label}
+    </span>
+  );
+}
+
+/** "3:45 pm", always shop time (IST) whatever the staff phone's clock says. */
+export function istTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
+}
+
+/** The WhatsApp shop line on an order: how it is paid and, for cash on delivery, where confirming stands. */
+export function shopChip(shop: OrderShop, o: { open: boolean; paid_paise: number }): { text: string; tone: string } {
+  if (shop.payment === "online") {
+    return o.paid_paise > 0
+      ? { text: "Online shop · paid online", tone: "bg-emerald-50 text-emerald-700 ring-emerald-200" }
+      : { text: "Online shop · paying online, not paid yet", tone: "bg-amber-50 text-amber-800 ring-amber-200" };
+  }
+  if (shop.cod_confirmed_at) return { text: "Online shop · Cash on delivery · confirmed", tone: "bg-sky-50 text-sky-700 ring-sky-200" };
+  if (o.open && shop.cod_confirm_by) {
+    return {
+      text: `Online shop · Cash on delivery · waiting for the customer to confirm until ${istTime(shop.cod_confirm_by)} (IST)`,
+      tone: "bg-amber-50 text-amber-800 ring-amber-200",
+    };
+  }
+  return { text: "Online shop · Cash on delivery · not confirmed", tone: "bg-slate-100 text-slate-600 ring-slate-200" };
+}
+
+export function ShopChip({ shop, open, paidPaise }: { shop: OrderShop; open: boolean; paidPaise: number }) {
+  const c = shopChip(shop, { open, paid_paise: paidPaise });
+  return (
+    <span className={cn("inline-flex items-start gap-1.5 rounded-2xl px-2.5 py-1 font-label text-[11px] font-bold leading-4 ring-1", c.tone)}>
+      <ShoppingBag size={12} strokeWidth={2.5} className="mt-0.5 shrink-0" /> {c.text}
     </span>
   );
 }

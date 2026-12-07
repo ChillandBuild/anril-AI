@@ -137,7 +137,7 @@ export function PropertyForm({
       <label className="flex items-start gap-2 text-sm text-ink">
         <input type="checkbox" className="mt-1 h-4 w-4" checked={aiOn} onChange={(e) => setAiOn(e.target.checked)} />
         <span>
-          Let the AI agent talk about this property
+          Let Anril AI talk about this property
           <span className="block text-xs text-ink-muted">Switch off to keep it out of chats while you finish the details.</span>
         </span>
       </label>

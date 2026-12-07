@@ -1,46 +1,20 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import useSWR from "swr";
 import { toast } from "sonner";
 import {
-  ArrowLeft, Bot, Check, Download, ExternalLink, FileText, Loader2, MessageCircle, Send, Store, Truck, Undo2, User,
+  ArrowLeft, Bot, Check, Download, ExternalLink, FileText, Loader2, MapPin, MessageCircle, Phone, Send, Store, Truck, Undo2, User,
 } from "lucide-react";
 import { api, type OrderDetail } from "@/lib/api";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
-import { cn } from "@/lib/utils";
-import { DeliveryBadge, PaymentBadge, Ticks, dateTime, reportSend, rupees } from "../orderUi";
+import { cn, formatDate } from "@/lib/utils";
+import { DeliveryBadge, PaymentBadge, ShopChip, Ticks, dateTime, istTime, reportSend, rupees } from "../orderUi";
 import { RefundDialog } from "../RefundDialog";
+import { stepsFor } from "../orderSteps";
 import { advanceChangeText, type AdvanceChange } from "@/lib/billBrand";
-
-type Step = { key: string; label: string; at: string | null; done: boolean };
-
-function stepsFor(o: OrderDetail): Step[] {
-  const paidOrAdvance = o.payment === "paid" || o.payment === "advance";
-  if (o.handover === "taken") {
-    return [
-      { key: "billed", label: "Billed", at: o.created_at, done: true },
-      { key: "paid", label: o.payment === "paid" ? "Paid" : "Payment", at: o.won_at, done: o.payment === "paid" },
-      { key: "taken", label: "Taken in store", at: o.delivered_at, done: true },
-    ];
-  }
-  if (o.handover === "courier") {
-    return [
-      { key: "ordered", label: "Ordered", at: o.created_at, done: true },
-      { key: "ready", label: "Packed", at: o.ready_at, done: ["ready", "shipped", "delivered"].includes(o.delivery) },
-      { key: "shipped", label: "Shipped", at: o.shipped_at, done: ["shipped", "delivered"].includes(o.delivery) },
-      { key: "delivered", label: "Delivered", at: o.delivered_at, done: o.delivery === "delivered" },
-    ];
-  }
-  return [
-    { key: "ordered", label: paidOrAdvance && o.payment === "advance" ? "Advance paid" : "Ordered", at: o.created_at, done: true },
-    { key: "working", label: o.settings?.working_label || "Working on it", at: null, done: ["working", "ready", "delivered"].includes(o.delivery) },
-    { key: "ready", label: "Ready", at: o.ready_at, done: ["ready", "delivered"].includes(o.delivery) },
-    { key: "delivered", label: "Picked up", at: o.delivered_at, done: o.delivery === "delivered" },
-  ];
-}
 
 const KIND_TITLE: Record<string, string> = {
   bill: "Bill", confirmed: "Order confirmed", ready: "Ready", shipped: "On the way", delivered: "Delivered",
@@ -54,7 +28,7 @@ const UPCOMING_TITLE: Record<string, string> = {
 
 function dayOnly(iso: string | null | undefined): string {
   if (!iso) return "";
-  return new Date(`${String(iso).slice(0, 10)}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  return formatDate(new Date(`${String(iso).slice(0, 10)}T00:00:00`), { short: true });
 }
 
 function MoneyCard({ label, value, sub, tone }: { label: string; value: string; sub?: string | null; tone: string }) {
@@ -109,6 +83,15 @@ export default function OrderPage() {
   const [trackOpen, setTrackOpen] = useState(search.get("focus") === "tracking");
   const [courier, setCourier] = useState("");
   const [tracking, setTracking] = useState("");
+  const [codAsk, setCodAsk] = useState(false);
+  const [codError, setCodError] = useState<string | null>(null);
+
+  // Arriving with ?focus=payment: bring the Payments panel into view once the order has loaded.
+  const paymentsRef = useRef<HTMLDivElement>(null);
+  const orderLoaded = !!order;
+  useEffect(() => {
+    if (orderLoaded && search.get("focus") === "payment") paymentsRef.current?.scrollIntoView({ block: "start" });
+  }, [orderLoaded, search]);
 
   useEffect(() => {
     if (order && !payAmount) setPayAmount(String(order.balance_paise / 100));
@@ -140,6 +123,22 @@ export default function OrderPage() {
       toast.error(e instanceof Error ? e.message : "That didn't work. Try again.");
     } finally {
       setBusy(null);
+    }
+  }
+
+  async function confirmCod() {
+    setBusy("cod");
+    setCodError(null);
+    try {
+      await api.orders.codConfirm(o.id);
+      toast.success("Cash on delivery confirmed");
+      setCodAsk(false);
+    } catch (e) {
+      setCodError(e instanceof Error ? e.message : "That didn't work. Try again.");
+      setCodAsk(false);
+    } finally {
+      setBusy(null);
+      await mutate();
     }
   }
 
@@ -223,11 +222,60 @@ export default function OrderPage() {
               <div className="text-right">
                 <p className="text-[11px] text-on-surface-muted">Sold by</p>
                 <p className="inline-flex items-center gap-1 font-label text-xs font-bold text-[#0A1528]">
-                  {o.sold_by.ai ? <><Bot size={13} /> AI agent</> : o.sold_by.name ? <><User size={13} /> {o.sold_by.name}</> : "—"}
+                  {o.sold_by.ai ? <><Bot size={13} /> Anril AI</> : o.sold_by.name ? <><User size={13} /> {o.sold_by.name}</> : "—"}
                 </p>
               </div>
             </div>
           </Panel>
+
+          {o.shop && (() => {
+            const shop = o.shop;
+            const to = shop.ship_to;
+            const canConfirmCod = canManage && shop.payment === "cod" && !shop.cod_confirmed_at && !!shop.cod_confirm_by && o.stage === "awaiting_payment";
+            return (
+              <Panel title={<span className="inline-flex items-center gap-1.5"><MapPin size={15} /> Deliver to</span>}>
+                <ShopChip shop={shop} open={open} paidPaise={o.paid_paise} />
+                <address className="mt-3 min-w-0 break-words text-sm not-italic leading-6 text-[#334155]">
+                  {to.name && <p className="font-label font-bold text-[#0A1528]">{to.name}</p>}
+                  {to.phone && (
+                    <a href={`tel:${to.phone}`} className="inline-flex items-center gap-1 text-xs font-bold text-primary-700 hover:text-primary-900">
+                      <Phone size={12} /> {to.phone}
+                    </a>
+                  )}
+                  {to.line1 && <p>{to.line1}</p>}
+                  {to.line2 && <p>{to.line2}</p>}
+                  {(to.city || to.state || to.pincode) && (
+                    <p>{[to.city, to.state].filter(Boolean).join(", ")}{to.pincode ? `${to.city || to.state ? " – " : ""}${to.pincode}` : ""}</p>
+                  )}
+                </address>
+                {canConfirmCod && !codAsk && (
+                  <button type="button" disabled={!!busy} onClick={() => { setCodError(null); setCodAsk(true); }}
+                    className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#e2e8f0] bg-white px-4 py-2.5 font-label text-sm font-bold text-[#334155] shadow-sm hover:border-slate-300 disabled:opacity-50">
+                    <Check size={14} /> Mark COD confirmed
+                  </button>
+                )}
+                {canConfirmCod && codAsk && (
+                  <div className="mt-4 rounded-xl border border-[#e2e8f0] bg-[#f8fafc] p-3">
+                    <p className="font-label text-sm font-bold text-[#0A1528]">The customer said yes on the phone?</p>
+                    <p className="mt-0.5 text-xs text-on-surface-muted">
+                      This confirms the order now{shop.cod_confirm_by ? `, so it isn't cancelled at ${istTime(shop.cod_confirm_by)}` : ""}.
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button type="button" disabled={!!busy} onClick={confirmCod}
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-2 font-label text-xs font-bold text-white hover:bg-primary/90 disabled:opacity-50">
+                        {busy === "cod" ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />} Yes, mark confirmed
+                      </button>
+                      <button type="button" disabled={busy === "cod"} onClick={() => setCodAsk(false)}
+                        className="inline-flex flex-1 items-center justify-center rounded-lg border border-[#e2e8f0] bg-white px-3 py-2 font-label text-xs font-bold text-[#334155] disabled:opacity-50">
+                        Not yet
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {codError && <p role="alert" className="mt-3 text-xs font-semibold text-rose-600">{codError}</p>}
+              </Panel>
+            );
+          })()}
 
           {o.stage === "lost" ? (
             <Panel title="Cancelled" right={<PaymentBadge state="cancelled" />}>
@@ -235,7 +283,7 @@ export default function OrderPage() {
               {o.refunded_paise > 0 && <p className="mt-1 text-xs text-on-surface-muted">{rupees(o.refunded_paise)} given back. See the refund under Payments.</p>}
             </Panel>
           ) : o.stage === "quoted" ? (
-            <Panel title="Quote" right={<span className="text-[11px] text-on-surface-muted">{o.quote.valid_until ? `valid till ${dayOnly(o.quote.valid_until)}` : ""}</span>}>
+            <Panel title="Quote" right={<span className="text-[11px] text-on-surface-muted">{o.quote.valid_until ? `price offer · valid till ${dayOnly(o.quote.valid_until)}` : "price offer"}</span>}>
               <dl className="grid gap-2 text-sm sm:grid-cols-3">
                 <div><dt className="text-xs text-on-surface-muted">Sent</dt><dd className="font-label font-bold text-[#0A1528]">{o.quote.sent_at ? dateTime(o.quote.sent_at) : "Not yet (draft)"}</dd></div>
                 <div><dt className="text-xs text-on-surface-muted">Advance on Accept</dt><dd className="font-label font-bold text-[#0A1528]">{o.quote.advance_paise ? rupees(o.quote.advance_paise) : "None"}</dd></div>
@@ -342,6 +390,7 @@ export default function OrderPage() {
             </dl>
           </Panel>
 
+          <div ref={paymentsRef} className="scroll-mt-20">
           <Panel title="Payments">
             {o.payments.length === 0 ? (
               <p className="text-xs text-on-surface-muted">Nothing paid yet.</p>
@@ -405,7 +454,7 @@ export default function OrderPage() {
                       ))}
                     </div>
                     <button type="button" onClick={recordPayment} disabled={!!busy}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0A1528] px-3 py-1.5 font-label text-xs font-bold text-white disabled:opacity-50">
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-primary hover:bg-primary-dark px-3 py-1.5 font-label text-xs font-bold text-white disabled:opacity-50">
                       {busy === "pay" && <Loader2 size={12} className="animate-spin" />} Save
                     </button>
                   </div>
@@ -421,6 +470,7 @@ export default function OrderPage() {
               <p key={i} className="mt-1 text-xs text-on-surface-muted">{advanceChangeText(c)}</p>
             ))}
           </Panel>
+          </div>
 
           {(o.stage !== "lost" || o.refundable_paise > 0) && (
             <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#e2e8f0] bg-white px-4 py-3 text-xs">
@@ -455,7 +505,7 @@ export default function OrderPage() {
           )}
           {o.customer_full.lead_id && (o.payment === "advance" || o.payment === "paid") && (
             <section className="rounded-2xl border border-[#e2e8f0] bg-white p-4 text-xs leading-6 text-[#334155] shadow-sm">
-              <h2 className="font-label text-sm font-bold text-[#0A1528]">In Engage</h2>
+              <h2 className="font-label text-sm font-bold text-[#0A1528]">Customer status</h2>
               {o.payment === "advance" ? (
                 <p>{first} shows <span className="rounded-full bg-sky-50 px-2 py-0.5 font-bold text-sky-700">Advance paid · {rupees(o.paid_paise)}</span> until the balance is paid. Then they become <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-bold text-emerald-700">Came / Paid · {rupees(o.total_paise)}</span> by themselves.</p>
               ) : (

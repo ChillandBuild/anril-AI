@@ -1,6 +1,6 @@
 // Pure rules for the Bookings screens: grid placement, drag snapping, hours validation,
 // flags on a booking, phone checks. No React, so it is unit-tested.
-import type { Booking, BookingResource, BookingSettings, BookingStatus, FreeRanges, FreeTime, HoursBlock, WeekHours } from "@/lib/bookingsApi";
+import type { Booking, BookingResource, BookingSettings, BookingStatus, FreeRanges, FreeTime, HoursBlock, VisitOutcome, WeekHours } from "@/lib/bookingsApi";
 import { hhmmToMinutes, minutesOnDay, minutesToHhmm, weekdayIndex } from "./bookingsTime";
 
 export const STEP_MIN = 15;
@@ -97,6 +97,32 @@ export function bookingFlags(b: Pick<Booking, "status" | "phone_checked" | "adva
 export function canMarkVisit(b: Pick<Booking, "status" | "resource_id">, who: { canManage: boolean; myResourceId: string | null }): boolean {
   if (b.status !== "booked") return false;
   return who.canManage || (who.myResourceId !== null && who.myResourceId === b.resource_id);
+}
+
+// ── Site visit outcome (properties) ──────────────────────────────────────────
+
+export const SITE_VISIT_SERVICE = "Site visit";
+export const VISIT_OUTCOMES: { value: VisitOutcome; label: string }[] = [
+  { value: "liked_thinking", label: "Liked it, thinking" },
+  { value: "ready_to_book", label: "Ready to book" },
+  { value: "not_interested", label: "Not interested" },
+  { value: "token_paid", label: "Token paid" },
+];
+export const LOAN_HELP_LINE = "We'll WhatsApp them about home-loan help in 2 days.";
+
+export function isSiteVisit(b: Pick<Booking, "service_name">): boolean {
+  return (b.service_name ?? "").trim().toLowerCase() === SITE_VISIT_SERVICE.toLowerCase();
+}
+
+/** The outcome choice: a site visit already marked Came, for the same people who may mark Came. */
+export function canSetVisitOutcome(b: Pick<Booking, "status" | "resource_id" | "service_name">, who: { canManage: boolean; myResourceId: string | null }): boolean {
+  if (b.status !== "came" || !isSiteVisit(b)) return false;
+  return who.canManage || (who.myResourceId !== null && who.myResourceId === b.resource_id);
+}
+
+/** "Liked it, thinking" gets the loan-help promise line. */
+export function visitOutcomeNote(outcome: VisitOutcome | null | undefined): string | null {
+  return outcome === "liked_thinking" ? LOAN_HELP_LINE : null;
 }
 
 /** "Didn't come" only makes sense once the booking time has started. */
@@ -328,17 +354,20 @@ export interface DaySummary {
   total: number;
   came: number;
   noShow: number;
+  /** Booked or waiting for the advance, and the visit has not been marked yet. */
+  toCome: number;
   byResource: Record<string, number>;
 }
 
-/** Counts for the Week tab: live bookings per column, plus came / didn't come. */
+/** Counts for the Day and Week tabs: live bookings per column, plus came / to come / didn't come. */
 export function summariseDay(bookings: Pick<Booking, "status" | "resource_id">[]): DaySummary {
-  const s: DaySummary = { total: 0, came: 0, noShow: 0, byResource: {} };
+  const s: DaySummary = { total: 0, came: 0, noShow: 0, toCome: 0, byResource: {} };
   for (const b of bookings) {
     if (b.status === "no_show") s.noShow += 1;
     if (!isLive(b.status)) continue;
     s.total += 1;
     if (b.status === "came") s.came += 1;
+    else s.toCome += 1;
     s.byResource[b.resource_id] = (s.byResource[b.resource_id] ?? 0) + 1;
   }
   return s;
@@ -421,4 +450,10 @@ export function templateStatusText(state: string | null | undefined): { text: st
   if (s === "PENDING" || s === "IN_REVIEW") return { text: "Waiting for WhatsApp to approve", ready: false };
   if (s === "REJECTED") return { text: "WhatsApp said no — set up again", ready: false };
   return { text: "Not set up yet", ready: false };
+}
+
+/** "Free slots: 14 today" on today's board, "Free slots: 14" on any other day. */
+export function freeSlotsText(count: number, date: string, today: string): string {
+  const n = Math.max(0, Math.floor(count) || 0);
+  return `Free slots: ${n}${date === today ? " today" : ""}`;
 }

@@ -21,7 +21,7 @@ from urllib.parse import quote
 from app.db.supabase import get_supabase
 from app.services import deals as deals_service
 from app.services.bill_number_format import format_bill_number
-from app.services.deals import DealError, balance_paise, format_deal_number, _rupees
+from app.services.deals import DealError, balance_paise, order_code, _rupees
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +105,7 @@ def order_settings(tenant_id: str) -> dict:
         value = (saved or {}).get(key)
         if isinstance(value, str) and value.strip():
             out[key] = value.strip()
+    out["order_number_prefix"] = deals_service.order_prefix(tenant_id)
     return out
 
 
@@ -115,13 +116,25 @@ def save_order_settings(db, tenant_id: str, data: dict) -> dict:
     link = str(data.get("google_review_link") or "").strip()[:300]
     if link and not re.match(r"^https://[^\s]+$", link):
         raise OrderError("The review link must start with https://")
+    keep_prefix = data.get("order_number_prefix") is None
+    try:
+        prefix = (deals_service.order_prefix(tenant_id) if keep_prefix
+                  else deals_service.clean_order_prefix(data.get("order_number_prefix")))
+    except DealError as e:
+        raise OrderError(str(e))
     clean = {"working_label": label, "google_review_link": link}
     db.table("app_settings").upsert({
         "tenant_id": tenant_id, "key": SETTINGS_KEY, "value": json.dumps(clean), "is_secret": False,
         "updated_at": "now()",
     }, on_conflict="tenant_id,key").execute()
+    if not keep_prefix:  # its own plain key: the database stamps each new order's number from it (migration 371)
+        db.table("app_settings").upsert({
+            "tenant_id": tenant_id, "key": deals_service.ORDER_PREFIX_KEY, "value": prefix, "is_secret": False,
+            "updated_at": "now()",
+        }, on_conflict="tenant_id,key").execute()
     invalidate_cache(SETTINGS_KEY)
-    return clean
+    invalidate_cache(deals_service.ORDER_PREFIX_KEY)
+    return {**clean, "order_number_prefix": prefix}
 
 
 REMINDERS_KEY = "balance_reminders"  # app_settings: "off" = no automatic balance reminders; unset = on (as always)
@@ -173,7 +186,7 @@ def fiscal_year(at: datetime) -> str:
 
 
 def order_label(deal: dict) -> str:
-    return format_deal_number(int(deal.get("deal_number") or 0))
+    return order_code(deal)
 
 
 def bill_url(token: str | None) -> str | None:
@@ -183,8 +196,28 @@ def bill_url(token: str | None) -> str | None:
     return f"{base}/bill/{token}"
 
 
+_TITLES = frozenset({"mr", "mrs", "ms", "miss", "dr", "sri", "shri", "smt", "thiru", "tmt", "selvi", "prof", "adv", "capt"})
+
+
 def _first_name(name: str | None) -> str:
-    return ((name or "").strip().split(" ") or [""])[0] or "there"
+    """The name a message greets the customer by. Many names here start with an initial
+    ("R Karthik", "P. Sudha", "S P Anand"), so the first word alone would say "Vanakkam R".
+    Skipped: initials, bits with no letters (zero-width marks, emoji), and a word in capitals
+    before a normal-case name ("GK Vasanth", "TEST Priya"). A title stays: "Dr Anitha".
+    Booking, feedback, fee and comeback messages use this too."""
+    from app.services.booking_messages import clean_text  # drops zero-width and control characters
+    words = [w for w in clean_text(name, 40).split() if any(c.isalpha() for c in w)]
+    has_lower = any(not w.isupper() for w in words)
+    title = ""
+    for word in words:
+        if not title and word.rstrip(".").lower() in _TITLES:
+            title = word
+            continue
+        letters = sum(c.isalpha() for c in word)
+        if letters == 1 or (letters <= 3 and "." in word) or (has_lower and word.isupper()):
+            continue
+        return f"{title} {word}" if title else word
+    return "there"
 
 
 def _one_line(text: str) -> str:
@@ -603,6 +636,10 @@ def order_detail(db, tenant_id: str, deal_id: str) -> dict:
         "settings": {"working_label": order_settings(tenant_id)["working_label"]},
         "stage": deal.get("stage"),
         "source": deal.get("source"),
+        # WhatsApp shop orders: where to ship and the cash-on-delivery state (None for staff orders).
+        "shop": ({"payment": deal.get("shop_payment"), "ship_to": deal.get("ship_to"),
+                  "cod_confirm_by": deal.get("cod_confirm_by"), "cod_confirmed_at": deal.get("cod_confirmed_at")}
+                 if deal.get("shop_payment") else None),
         "items_full": items,
         "discount_paise": int(deal.get("discount_paise") or 0),
         "gst_paise": int(deal.get("gst_paise") or 0),
@@ -763,6 +800,9 @@ def compose(db, tenant_id: str, deal: dict, kind: str, *, pay_link: str | None =
         if 0 < due < int(deal["total_paise"]):
             text += f" (paid {_rupees(int(deal.get('paid_paise') or 0))}, balance {_rupees(due)})"
         text += f": {url}" if url else "."
+        previous = deal.get("previous_balance")  # P77: an older order's balance paid with this bill
+        if previous:
+            text += f"\nPrevious balance, order {previous['order_label']}: {_rupees(int(previous['paise']))} paid"
         return text, [first, shop, bill_no, _rupees(int(deal["total_paise"])), url or number]
     if kind == "ready":
         update = "it is ready for pickup" if deal.get("handover") != "courier" else "it is packed and ready to send"
@@ -1051,6 +1091,61 @@ async def send_pay_link(db, tenant_id: str, deal_id: str, *, user_id: str | None
     return {**sent, "payment_link": link}
 
 
+REMIND_ALL_CAP = 20          # one tap sends at most this many (each may make a Razorpay link)
+REMIND_ALL_GAP = timedelta(hours=24)
+
+
+async def remind_all(db, tenant_id: str, *, channel: str | None = None, days: int | None = 30, state: str = "all",
+                     user_id: str | None = None, sender: dict | None = None, dry_run: bool = False) -> dict:
+    """v9.2 screen 127: "Remind all" on Still to collect. Same channel + period as the table.
+    Skips anyone reminded in the last 24 hours, said stop, blocked or without a phone; at most 20 a tap
+    (tap again for the next 20, the ones just sent are then skipped as reminded)."""
+    since = _since(days)
+
+    def query():
+        q = (db.table("deals").select("id, stage, total_paise, paid_paise, refunded_paise, last_reminder_at, "
+                                      "leads(phone, opted_out, blocked_at)")
+             .eq("tenant_id", tenant_id).not_.in_("stage", ["won", "lost"]))
+        if channel in ("online", "store"):
+            q = q.eq("channel", channel)
+        if since:
+            q = q.gte("created_at", since.isoformat())
+        return q
+
+    from app.services.reports_common import paged
+    deals = paged(query, order_by="id")
+    now = _now()
+    ready, recent, cant = [], 0, 0
+    for d in deals:
+        wanted = (state,) if state in ("waiting", "advance") else ("waiting", "advance")  # the chip on screen
+        if payment_state(d) not in wanted or balance_paise(d) <= 0:
+            continue
+        lead = d.get("leads") or {}
+        if not lead.get("phone") or lead.get("opted_out") or lead.get("blocked_at"):
+            cant += 1
+            continue
+        last = d.get("last_reminder_at")
+        if last and now - datetime.fromisoformat(str(last).replace("Z", "+00:00")) < REMIND_ALL_GAP:
+            recent += 1
+            continue
+        ready.append(d["id"])
+    out = {"ready": len(ready), "will_send": min(len(ready), REMIND_ALL_CAP), "skipped_recent": recent,
+           "skipped_cant": cant, "sent": 0, "share_only": 0, "failed": 0, "left": max(0, len(ready) - REMIND_ALL_CAP)}
+    if dry_run:
+        return out
+    for deal_id in ready[:REMIND_ALL_CAP]:
+        try:
+            res = await send_pay_link(db, tenant_id, deal_id, user_id=user_id, kind="reminder", sender=sender)
+        except OrderError:
+            out["failed"] += 1
+            continue
+        if res.get("sent"):
+            out["sent"] += 1
+        else:
+            out["share_only"] += 1
+    return out
+
+
 def _mark_reminded(db, tenant_id: str, deal: dict) -> None:
     db.table("deals").update({
         "reminders_sent": int(deal.get("reminders_sent") or 0) + 1, "last_reminder_at": _now().isoformat(),
@@ -1094,6 +1189,9 @@ async def move_delivery(db, tenant_id: str, deal_id: str, action: str, *, handov
     if tell_customer and action in ("ready", "shipped", "delivered"):
         link = await _balance_link(db, tenant_id, {**deal, **patch}) if action == "ready" else None
         message = await notify(db, tenant_id, deal_id, action, user_id=user_id, pay_link=link, sender=sender)
+    if action == "delivered":
+        from app.services.auto_archive import archive_after_delivery
+        archive_after_delivery(db, tenant_id, deal.get("lead_id"), deal_id)
     return {"message": message}
 
 
@@ -1147,14 +1245,46 @@ def _staff_place(db, tenant_id: str, user_id: str | None) -> str | None:
     return place if isinstance(place, str) else None
 
 
-async def create_bill(db, tenant_id: str, data: dict, *, user_id: str | None = None, sender: dict | None = None) -> dict:
+LINK_NOT_SET_UP = "Payment links need Razorpay. Connect it in Settings › Payments, or pick Cash / UPI / Card."
+LINK_KEYS_REJECTED = ("Razorpay turned down this shop's keys, so no link was made. "
+                      "Check them in Settings › Payments, or pick Cash / UPI / Card.")
+LINK_FAILED = "Couldn't make a payment link. Check Razorpay in Settings › Payments, or pick Cash / UPI / Card."
+BILL_IN_PROGRESS = "This bill is still being saved from your last press. Wait a few seconds, then press again."
+
+
+def _link_problem(e: Exception) -> str:
+    """What staff read on New bill when the pay link couldn't be made."""
+    from app.services.payment_razorpay import RazorpayKeysRejected, RazorpayNotSetUp
+    if isinstance(e, RazorpayNotSetUp):
+        return LINK_NOT_SET_UP
+    if isinstance(e, RazorpayKeysRejected):
+        return LINK_KEYS_REJECTED
+    return LINK_FAILED
+
+
+def _drop_unsent_bill(db, tenant_id: str, deal_id: str) -> None:
+    """Take back a bill whose pay link failed (its items go too). Never raises: the link error is what staff see."""
+    try:
+        db.table("deal_items").delete().eq("deal_id", deal_id).eq("tenant_id", tenant_id).execute()
+        db.table("deals").delete().eq("id", deal_id).eq("tenant_id", tenant_id).execute()
+    except Exception as e:
+        logger.warning(f"Bill {deal_id}: couldn't take back the unsent order: {e}")
+
+
+async def create_bill(db, tenant_id: str, data: dict, *, user_id: str | None = None, sender: dict | None = None,
+                      may_change_advance: bool = True) -> dict:
     """The shop counter. data:
        mode "now" (customer takes it) | "later" (pickup or courier, maybe an advance)
        phone, name                   -- optional; no phone = walk-in, nothing is sent
        items [{catalog_item_id, variant_id?, qty, unit_price_paise?, name?}]
        discount_paise, bill_type "gst"|"simple", gstin, business (B2B)
        sold_by (caller id) | sold_by_ai
-       method "cash"|"upi"|"card"|"link", advance_paise (later only), handover, ready_by, notes"""
+       method "cash"|"upi"|"card"|"link", advance_paise (later only), handover, ready_by, notes
+       WhatsApp shop only (all optional, defaults keep every staff caller unchanged):
+       lead_id (trusted caller's customer), source "walk_in"|"whatsapp", channel "store"|"online",
+       ship_to (address dict), shop_payment "online"|"cod", return_url_base (the pay link sends the
+       browser to f"{return_url_base}/order/{bill_token}"), send_invoice_on_paid, send_message (False:
+       the customer is on the shop page, so no bill/pay-link WhatsApp message)"""
     from app.services.business_details import prices_include_gst
     mode = data.get("mode")
     if mode not in ("now", "later"):
@@ -1162,6 +1292,11 @@ async def create_bill(db, tenant_id: str, data: dict, *, user_id: str | None = N
     method = data.get("method")
     if method not in CARD_METHODS + ("link",):
         raise OrderError("Pick how they pay")
+    settle_id, settle_paise = data.get("settle_order_id") or None, data.get("settle_paise") or None
+    if bool(settle_id) != bool(settle_paise):
+        raise OrderError("Send the old order and its balance together")
+    if settle_id and (mode != "now" or method not in CARD_METHODS):
+        raise OrderError(PREVIOUS_ONLY_NOW)
     bill_type = data.get("bill_type") or "gst"
     from app.services.business_details import charges_gst
     if bill_type == "gst" and not charges_gst(tenant_id, db):
@@ -1175,7 +1310,13 @@ async def create_bill(db, tenant_id: str, data: dict, *, user_id: str | None = N
         caller = db.table("callers").select("id").eq("id", data["sold_by"]).eq("tenant_id", tenant_id).limit(1).execute().data
         if not caller:
             raise OrderError("That teammate isn't on your team")
-    lead_id = _find_or_make_customer(db, tenant_id, data.get("phone"), data.get("name"))
+    source, channel = data.get("source") or "walk_in", data.get("channel") or "store"
+    if source not in ("walk_in", "whatsapp") or channel not in ("store", "online"):
+        raise OrderError("Unknown order source")
+    shop_payment = data.get("shop_payment") or None
+    if shop_payment not in (None, "online", "cod"):
+        raise OrderError("Unknown shop payment")
+    lead_id = data.get("lead_id") or _find_or_make_customer(db, tenant_id, data.get("phone"), data.get("name"))
     if method == "link" and not lead_id:
         raise OrderError("A payment link needs the customer's phone number")
     try:
@@ -1195,7 +1336,10 @@ async def create_bill(db, tenant_id: str, data: dict, *, user_id: str | None = N
         from app.services.order_quotes import advance_rule, order_advance, rule_text
         rule = advance_rule(tenant_id)
         asked = order_advance(db, tenant_id, lines, total)  # each item's own rule, else the shop's (315)
-        if (rule["kind"] != "none" or asked) and advance != asked:
+        if (rule["kind"] != "none" or asked) and advance != asked and not shop_payment:  # shop: paid in full or COD
+            if not may_change_advance:
+                from app.services.order_quotes import LOCKED_ADVANCE
+                raise OrderError(LOCKED_ADVANCE)
             advance_note = (f"Advance rule {rule_text(rule)} ({_rupees(asked)}). "
                             f"Staff changed it to {_rupees(advance)} for this order.")
     ready_by = None
@@ -1205,10 +1349,22 @@ async def create_bill(db, tenant_id: str, data: dict, *, user_id: str | None = N
         except ValueError:
             raise OrderError("Pick a ready date")
     handover = "taken" if mode == "now" else (data.get("handover") if data.get("handover") in ("pickup", "courier") else "pickup")
+    client_ref = (data.get("client_ref") or "").strip() or None
+    if client_ref and (again := _bill_by_ref(db, tenant_id, client_ref)):
+        return await _again_with_previous(db, tenant_id, again, data, user_id=user_id)
+    old, skipped = None, None  # P77: the old order is checked before anything is written
+    if settle_id:
+        try:
+            old = check_previous_balance(db, tenant_id, lead_id, settle_id, int(settle_paise))
+        except OrderError as e:
+            if not data.get("queued"):
+                raise  # a live save: staff fix it on screen
+            # An offline bill sent later: the sale happened, so it is saved; the old balance is left out and said so.
+            skipped = _skipped_previous(settle_id, int(settle_paise), e)
     now = _now().isoformat()
     row = {
         "tenant_id": tenant_id, "lead_id": lead_id, "deal_number": deals_service._next_deal_number(db, tenant_id),
-        "stage": "quoted", "source": "walk_in", "channel": "store", "handover": handover,
+        "stage": "quoted", "source": source, "channel": channel, "handover": handover,
         "delivery_status": "delivered" if mode == "now" else "working",
         "delivered_at": now if mode == "now" else None,
         "total_paise": total, "discount_paise": bill["discount_paise"], "gst_paise": bill["gst_paise"],
@@ -1218,10 +1374,24 @@ async def create_bill(db, tenant_id: str, data: dict, *, user_id: str | None = N
         "created_by": user_id, "ready_by": ready_by, "notes": (data.get("notes") or "").strip()[:2000] or None,
         **({"place_id": staff_place} if (staff_place := _staff_place(db, tenant_id, user_id)) else {}),
         "bill_token": secrets.token_urlsafe(16), "advance_note": advance_note,
+        **({"client_ref": client_ref} if client_ref else {}),
+        **({"ship_to": data["ship_to"]} if data.get("ship_to") else {}),
+        **({"shop_payment": shop_payment} if shop_payment else {}),
+        **({"send_invoice_on_paid": True} if data.get("send_invoice_on_paid") else {}),
     }
-    deal = db.table("deals").insert(row).execute().data[0]
-    if advance_note:
-        log_advance_change(db, tenant_id, user_id, deal["id"], advance_note, from_paise=asked, to_paise=advance)
+    try:
+        deal = db.table("deals").insert(row).execute().data[0]
+    except Exception as e:
+        if client_ref and _is_duplicate_ref(e) and (again := _bill_by_ref(db, tenant_id, client_ref)):
+            # the same bill arrived twice at once: the other one made it
+            return await _again_with_previous(db, tenant_id, again, data, user_id=user_id)
+        if client_ref and "client_ref" in str(e):
+            # Migration 337 not applied yet: make the bill without the key (as before #74).
+            logger.warning("bill: client_ref column missing, saving without it")
+            row.pop("client_ref", None)
+            deal = db.table("deals").insert(row).execute().data[0]
+        else:
+            raise
     deals_service._insert_items(tenant_id, deal["id"], lines, db)
     stock_short = _check_stock(db, tenant_id, lines) if mode == "now" else []
 
@@ -1230,24 +1400,236 @@ async def create_bill(db, tenant_id: str, data: dict, *, user_id: str | None = N
     if method == "link":
         # No advance typed on a later order: the link is for the whole bill.
         try:
-            made = await deals_service.send_payment_link(tenant_id, deal["id"], send_whatsapp_message=False,
-                                                         amount_paise=advance or total, db=db)
+            back = data.get("return_url_base")
+            made = await deals_service.send_payment_link(
+                tenant_id, deal["id"], send_whatsapp_message=False, amount_paise=advance or total, db=db,
+                callback_url=f"{back}/order/{deal['bill_token']}" if back else None)
             link = made["payment_link"]
         except Exception as e:
             logger.warning(f"Bill {deal['id']}: payment link failed: {e}")
-            raise OrderError("Couldn't make a payment link. Check Razorpay in Settings, or pick Cash / UPI / Card.")
+            # Nothing is paid and no stock has moved yet: take the order back off, so a second press
+            # (same send-once key) starts fresh instead of finding a half-made quote.
+            _drop_unsent_bill(db, tenant_id, deal["id"])
+            raise OrderError(_link_problem(e))
     elif advance > 0:
         outcome = await take_payment(db, tenant_id, deal["id"], advance, method, user_id=user_id, caller_id=caller_id)
         warnings = outcome.get("stock_warnings") or []
     else:
         db.table("deals").update({"stage": "awaiting_payment"}).eq("id", deal["id"]).eq("tenant_id", tenant_id).execute()
+    # Logged once the bill stands, so a link that failed leaves no Activity log rows for an order that is gone.
+    if advance_note:
+        log_advance_change(db, tenant_id, user_id, deal["id"], advance_note, from_paise=asked, to_paise=advance)
+    log_discount(db, tenant_id, user_id, deal["id"], discount_paise=bill.get("discount_paise") or 0,
+                 subtotal_paise=bill.get("subtotal_paise") or 0, kind="bill")
+
+    previous = skipped
+    if old:
+        # The second write. If it fails, the bill above stands (its own money is recorded), the old
+        # order is left as it was, and the answer says so (status "failed" + reason); the bill
+        # message then leaves the old balance out. The same bill sent again (same client_ref)
+        # finishes it through _again_with_previous.
+        previous = await _settle_for_bill(db, tenant_id, old, int(settle_paise), method, bill=deal,
+                                          user_id=user_id, caller_id=caller_id)
 
     message = None
-    if lead_id:
+    if lead_id and data.get("send_message", True):
         kind = "pay_link" if method == "link" else "bill"
-        message = await notify(db, tenant_id, deal["id"], kind, user_id=user_id, pay_link=link, sender=sender)
+        paid_too = ({"extra": {"previous_balance": {"order_label": previous["order_label"], "paise": previous["paise"]}}}
+                    if previous and previous["status"] == "settled" else {})
+        message = await notify(db, tenant_id, deal["id"], kind, user_id=user_id, pay_link=link, sender=sender, **paid_too)
     return {"order": order_detail(db, tenant_id, deal["id"]), "message": message, "payment_link": link,
-            "stock_short": stock_short, "stock_warnings": warnings}
+            "stock_short": stock_short, "stock_warnings": warnings,
+            **({"previous_balance": previous} if previous else {})}
+
+
+# ─────────────────────────────────────────────────────────────── P77: previous balance on New bill
+
+PREVIOUS_ONLY_NOW = "Add the old balance only when they pay now."
+
+
+class PreviousBalanceError(OrderError):
+    """The customer's old order can't be paid with this bill. give_back: it can no longer take the
+    amount taken for it (paid some other way, cancelled, a quote, or less is left now), so that money
+    goes back; `why` is the first sentence staff read. Otherwise (more is left now) it is recorded by hand."""
+
+    def __init__(self, message: str, *, label: str, give_back: bool = False, why: str | None = None):
+        super().__init__(message)
+        self.label, self.give_back, self.why = label, give_back, why
+
+
+def _previous_note(bill_label: str) -> str:
+    """The note on the old order's payment, and its "send once" mark: one place, so every check reads the same."""
+    return f"Paid with bill {bill_label}"
+
+
+def _previous_reason(label: str, paise: int, *, give_back: bool, why: str | None = None) -> str:
+    """What staff read when the old balance was not recorded with a saved bill."""
+    if give_back:
+        return f"{why or f'{label} was already paid.'} You took {_rupees(paise)} for it on this bill: give it back."
+    return (f"The bill is saved, but the balance of {label} wasn't recorded. "
+            f"Open {label} and record the {_rupees(paise)} you took.")
+
+
+def _changed_balance(label: str, due: int, expected: int, message: str) -> PreviousBalanceError:
+    """Less left than was taken: give it back. More left: record what was taken by hand."""
+    return PreviousBalanceError(message, label=label, give_back=due < expected,
+                                why=f"The balance of {label} is now {_rupees(due)}.")
+
+
+def _paid_with(db, tenant_id: str, order_id: str, note: str) -> bool:
+    """This bill's balance payment is already on the old order (its note is the "send once" mark)."""
+    return bool((
+        db.table("deal_payments").select("id").eq("tenant_id", tenant_id).eq("deal_id", order_id)
+        .eq("note", note).limit(1).execute()
+    ).data)
+
+
+def _deal_row(db, tenant_id: str, order_id: str) -> dict | None:
+    return (db.table("deals").select("*").eq("id", order_id).eq("tenant_id", tenant_id).limit(1).execute().data
+            or [None])[0]
+
+
+def _customer_order(db, tenant_id: str, lead_id: str | None, order_id: str) -> dict:
+    row = _deal_row(db, tenant_id, order_id)
+    if not row or not lead_id or row.get("lead_id") != lead_id:
+        raise OrderError("That order isn't this customer's.")
+    return row
+
+
+def check_previous_balance(db, tenant_id: str, lead_id: str | None, order_id: str, expected_paise: int) -> dict:
+    """The older order a bill pays off: this tenant's, this customer's, still open, and its balance
+    exactly what the screen showed (full balance only). Returns that order."""
+    old = _customer_order(db, tenant_id, lead_id, order_id)
+    label = order_label(old)
+    if old.get("stage") == "lost":
+        raise PreviousBalanceError(f"{label} is cancelled. Take it off this bill.", label=label, give_back=True,
+                                   why=f"{label} is cancelled.")
+    if old.get("stage") == "won" or balance_paise(old) <= 0:
+        raise PreviousBalanceError(f"{label} is already paid. Take it off this bill.", label=label, give_back=True)
+    due = balance_paise(old)
+    if due != int(expected_paise):
+        raise _changed_balance(label, due, int(expected_paise),
+                               f"The balance of {label} is now {_rupees(due)}. Add it again to use the new amount.")
+    if payment_state(old) not in ("waiting", "advance"):
+        raise PreviousBalanceError(f"{label} is still a quote. Confirm it on the order first.", label=label,
+                                   give_back=True, why=f"{label} is still a quote.")
+    return old
+
+
+async def settle_previous_balance(db, tenant_id: str, order_id: str, amount_paise: int, method: str, *,
+                                  bill_label: str, user_id: str | None, caller_id: str | None) -> dict:
+    """Pay the whole balance of an older order with a New bill: one take_payment on the OLD order,
+    noted "Paid with bill D-1041". {"status": "settled"}, or {"status": "already"} when this bill's
+    payment is already there (a retried or doubled save). Never part of the balance, never the old
+    order's sold_by, nothing on the new bill (items, total, GST, stock). Raises PreviousBalanceError
+    when the order was paid some other way (give_back) or its balance changed."""
+    note = _previous_note(bill_label)
+    if _paid_with(db, tenant_id, order_id, note):
+        return {"status": "already"}
+    old = _deal_row(db, tenant_id, order_id)
+    if not old:
+        raise OrderError("That order isn't this customer's.")
+    label = order_label(old)
+    if old.get("stage") == "won":
+        raise PreviousBalanceError(f"{label} is already paid.", label=label, give_back=True)
+    if old.get("stage") == "lost":
+        raise PreviousBalanceError(f"{label} is cancelled.", label=label, give_back=True, why=f"{label} is cancelled.")
+    if balance_paise(old) != int(amount_paise):
+        raise _changed_balance(label, balance_paise(old), int(amount_paise),
+                               f"The balance of {label} is now {_rupees(balance_paise(old))}.")
+    try:
+        out = await take_payment(db, tenant_id, order_id, int(amount_paise), method, user_id=user_id,
+                                 caller_id=caller_id, note=note)
+    except OrderError as e:
+        if _paid_with(db, tenant_id, order_id, note):  # the same bill, saved twice at once, got there first
+            return {"status": "already"}
+        now = _deal_row(db, tenant_id, order_id) or {}
+        if now.get("stage") == "won":  # "more than what is left": another payment finished it first
+            raise PreviousBalanceError(f"{label} is already paid.", label=label, give_back=True) from e
+        raise
+    if not out.get("won"):  # can't happen with the full balance; never let it look settled
+        raise PreviousBalanceError(f"{label} isn't fully paid.", label=label)
+    return {"status": "settled"}
+
+
+async def _settle_for_bill(db, tenant_id: str, old: dict, amount_paise: int, method: str, *, bill: dict,
+                           user_id: str | None, caller_id: str | None) -> dict:
+    """settle_previous_balance for a bill that is already saved. Never raises: a failure comes back
+    in the answer (status "failed" + reason) instead of hiding the bill that was made."""
+    label = order_label(old)
+    out = {"order_id": old["id"], "order_label": label, "paise": int(amount_paise)}
+    try:
+        done = await settle_previous_balance(db, tenant_id, old["id"], int(amount_paise), method,
+                                             bill_label=order_label(bill), user_id=user_id, caller_id=caller_id)
+        return {**out, "status": done["status"]}
+    except Exception as e:
+        logger.error(f"Bill {bill.get('id')}: previous balance of order {old['id']} not recorded: {e}")
+        if not isinstance(e, OrderError):
+            # It broke part-way: the payment may have landed before the error. Look before saying no.
+            try:
+                now = _deal_row(db, tenant_id, old["id"]) or {}
+                if now.get("stage") == "won" and _paid_with(db, tenant_id, old["id"], _previous_note(order_label(bill))):
+                    return {**out, "status": "settled"}
+            except Exception:
+                pass
+        return {**out, "status": "failed",
+                "reason": _previous_reason(label, int(amount_paise), give_back=getattr(e, "give_back", False),
+                                           why=getattr(e, "why", None))}
+
+
+def _skipped_previous(order_id: str, amount_paise: int, e: OrderError) -> dict:
+    """A queued (offline) bill whose old balance can't be paid any more: the bill is saved without it."""
+    if isinstance(e, PreviousBalanceError):
+        reason = _previous_reason(e.label, amount_paise, give_back=e.give_back, why=e.why)
+        label = e.label
+    else:  # not this customer's order: its number is not shown
+        reason = f"{e} The bill is saved without it. You took {_rupees(amount_paise)} for it on this bill: give it back."
+        label = None
+    return {"order_id": order_id, "order_label": label, "paise": int(amount_paise), "status": "failed", "reason": reason}
+
+
+async def _again_with_previous(db, tenant_id: str, again: dict, data: dict, *, user_id: str | None) -> dict:
+    """A bill sent again with the same client_ref: nothing new is made or sent, but a previous
+    balance the first try didn't get to is finished now (or found already paid by this bill)."""
+    settle_id, settle_paise = data.get("settle_order_id"), data.get("settle_paise")
+    if not (settle_id and settle_paise):
+        return again
+    bill = _load(db, tenant_id, again["order"]["id"])
+    try:
+        old = _customer_order(db, tenant_id, bill.get("lead_id"), settle_id)
+        if _paid_with(db, tenant_id, settle_id, _previous_note(order_label(bill))):
+            return {**again, "previous_balance": {"order_id": settle_id, "order_label": order_label(old),
+                                                  "paise": int(settle_paise), "status": "already"}}
+        old = check_previous_balance(db, tenant_id, bill.get("lead_id"), settle_id, int(settle_paise))
+    except OrderError as e:
+        return {**again, "previous_balance": _skipped_previous(settle_id, int(settle_paise), e)}
+    previous = await _settle_for_bill(db, tenant_id, old, int(settle_paise), data.get("method"), bill=bill,
+                                      user_id=user_id, caller_id=data.get("sold_by") or None)
+    return {**again, "previous_balance": previous}
+
+
+def _is_duplicate_ref(e: Exception) -> bool:
+    text = str(e)
+    return "23505" in text or "duplicate key" in text.lower()
+
+
+def _bill_by_ref(db, tenant_id: str, client_ref: str) -> dict | None:
+    """The bill already made with this "send once" key, shaped like a fresh create_bill answer (nothing re-sent)."""
+    try:
+        rows = (db.table("deals").select("id, payment_link").eq("tenant_id", tenant_id).eq("client_ref", client_ref)
+                .limit(1).execute().data or [])
+    except Exception as e:  # migration 337 not applied yet
+        logger.info("bill by client_ref unavailable: %s", type(e).__name__)
+        return None
+    if not rows:
+        return None
+    order = order_detail(db, tenant_id, rows[0]["id"])
+    if order["payment"] == "quote":
+        # A saved bill is never left a quote: this is a press still making its pay link (staff may have
+        # switched to Cash meanwhile), which may yet take it back. Never answer "Bill saved" for it.
+        raise OrderError(BILL_IN_PROGRESS)
+    return {"order": order, "message": None,
+            "payment_link": rows[0].get("payment_link"), "stock_short": [], "stock_warnings": [], "repeated": True}
 
 
 def _audit(db, tenant_id: str, user_id: str | None, action: str, target_id: str, metadata: dict) -> None:
@@ -1281,6 +1663,21 @@ def log_advance_change(db, tenant_id: str, user_id: str | None, deal_id: str, no
         "note": note, "from_paise": int(from_paise), "to_paise": int(to_paise),
         "by_name": _actor_name(db, tenant_id, user_id),
     })
+
+
+def log_discount(db, tenant_id: str, user_id: str | None, deal_id: str, *, discount_paise: int, subtotal_paise: int,
+                 kind: str = "bill") -> None:
+    """A discount given on a bill or quote goes in the Activity log (a bill without a discount writes nothing).
+    Never raises: it runs while an order is being made."""
+    try:
+        if int(discount_paise or 0) <= 0:
+            return
+        _audit(db, tenant_id, user_id, "order.discount", deal_id, {
+            "discount_paise": int(discount_paise), "subtotal_paise": int(subtotal_paise or 0), "kind": kind,
+            "by_name": _actor_name(db, tenant_id, user_id),
+        })
+    except Exception as e:
+        logger.warning(f"Discount log for {deal_id} failed: {e}")
 
 
 def advance_changes(db, tenant_id: str, deal_id: str) -> list[dict]:
@@ -1325,6 +1722,7 @@ async def send_due_reminders(db=None, now: datetime | None = None, limit: int = 
         logger.warning(f"Purchase order reminders failed: {e}")
     rows = (
         db.table("deals").select("*").eq("stage", "awaiting_payment").not_.is_("reminders_from", "null")
+        .is_("shop_payment", "null")  # shop orders: an abandoned online one is cancelled at link expiry, COD is paid at the door
         .lt("reminders_sent", len(REMINDER_DAYS)).not_.is_("lead_id", "null").limit(limit).execute()
     ).data or []
     sent = 0

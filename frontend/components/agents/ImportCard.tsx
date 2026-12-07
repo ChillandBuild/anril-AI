@@ -6,7 +6,8 @@ import { UploadCancelledError, companionKbApi, type KbCollection, type KbLimits 
 import { KB_ACCEPT, KB_TYPE_CHIPS, fileSizeText } from "@/components/agents/knowledgeRows";
 import { CollectionPicker } from "@/components/agents/CollectionPicker";
 import { SalesPicker } from "@/components/agents/SalesPicker";
-import { BTN_PRIMARY, BTN_SECONDARY, CARD, ErrorNote, INPUT, LoadingRows } from "@/components/agents/ui";
+import { WebLinkRow } from "@/components/agents/WebLinkRow";
+import { BTN_PRIMARY, BTN_SECONDARY, CARD, ErrorNote, LoadingRows } from "@/components/agents/ui";
 import {
   CANCELLED_TEXT,
   DONE_LINGER_MS,
@@ -171,10 +172,14 @@ export function ImportCard({
     void runItem(item, { collectionId: item.collectionId, tier: item.tier });
   };
 
+  const askForCollection = () => {
+    setNeedCollection(true);
+    setPickerOpen(true);
+  };
+
   const openSales = () => {
     if (!selected) {
-      setNeedCollection(true);
-      setPickerOpen(true);
+      askForCollection();
       return;
     }
     setSalesOpen(true);
@@ -323,19 +328,7 @@ export function ImportCard({
         )}
       </div>
 
-      <div className={ROW}>
-        <div className="min-w-0 flex-1 basis-60">
-          <h3 className="text-sm font-semibold text-ink-secondary">
-            Add from the web <span className="ml-1 rounded-full bg-surface-mid px-2 py-0.5 text-[11px] font-medium text-ink-secondary">Later</span>
-          </h3>
-          <div className="mt-2 flex gap-2">
-            <input type="text" disabled placeholder="https://example.com/article" aria-label="Web address (coming later)" className={cn(INPUT, "min-w-0 flex-1 cursor-not-allowed bg-surface-mid")} />
-            <button type="button" disabled className={BTN_SECONDARY}>
-              Add
-            </button>
-          </div>
-        </div>
-      </div>
+      <WebLinkRow className={ROW} collection={selected} tier={tier} onNeedCollection={askForCollection} onAdded={onChanged} />
 
       <div className={ROW}>
         <div className="min-w-0 flex-1 basis-60">

@@ -1,0 +1,224 @@
+[
+ {
+  "id": "12.2",
+  "name": "salary hike",
+  "words": "சம்பள|salary|sambal|\\bhike\\b|increment",
+  "lords": [
+   11,
+   2
+  ],
+  "remedy": "வெள்ளிக்கிழமை மகாலட்சுமி வழிபாடு செய்யுங்க."
+ },
+ {
+  "id": "12.1",
+  "name": "promotion",
+  "words": "பதவி|promotion",
+  "lords": [
+   10
+  ],
+  "karakas": [
+   "சூரியன்"
+  ],
+  "in_houses": [
+   10
+  ],
+  "remedy": "ஞாயிற்றுக்கிழமை காலை சூரிய நமஸ்காரம், சூரிய பகவான் வழிபாடு செய்யுங்க."
+ },
+ {
+  "id": "2.5",
+  "name": "government job",
+  "words": "அரசு|govt|government|arasu",
+  "lords": [
+   10
+  ],
+  "karakas": [
+   "சூரியன்"
+  ],
+  "remedy": "ஞாயிற்றுக்கிழமை காலை சூரிய நமஸ்காரம், சூரிய பகவான் வழிபாடு செய்யுங்க."
+ },
+ {
+  "id": "2.3",
+  "name": "partnership business",
+  "words": "கூட்டு|partner|koottu",
+  "lords": [
+   7,
+   11
+  ]
+ },
+ {
+  "id": "2.1",
+  "name": "business profit",
+  "words": "லாப|laab|laap|labam|profit",
+  "lords": [
+   10,
+   11,
+   2
+  ],
+  "remedy": "புதன்கிழமை பெருமாள் வழிபாடும் வெள்ளிக்கிழமை மகாலட்சுமி வழிபாடும் செய்யுங்க."
+ },
+ {
+  "id": "3.1",
+  "name": "loan / debt",
+  "words": "கடன்|kadan|\\bloan|debt",
+  "lords": [
+   11
+  ],
+  "karakas": [
+   "குரு"
+  ],
+  "caution_lords": [
+   6
+  ],
+  "caution_note": "the 6th lord's period: debt grows, keep new loans small or put them off",
+  "remedy": "செவ்வாய்க்கிழமை முருகன் வழிபாடு செய்து ருண விமோசன அங்காரக ஸ்தோத்திரம் சொல்லுங்க."
+ },
+ {
+  "id": "3.2",
+  "name": "savings / gold / investment",
+  "words": "சேமி|saving|semi|தங்கம்|thangam|\\bgold|invest|முதலீ|muthalee",
+  "lords": [
+   2,
+   11
+  ],
+  "karakas": [
+   "குரு"
+  ],
+  "no_verdict": true,
+  "remedy": "வியாழக்கிழமை குரு வழிபாடு செய்யுங்க."
+ },
+ {
+  "id": "3.4",
+  "name": "money coming in",
+  "words": "பண வரவு|panam varum|pana varavu|income|வருமான|varumanam",
+  "lords": [
+   2,
+   11,
+   9
+  ],
+  "remedy": "வெள்ளிக்கிழமை மகாலட்சுமி வழிபாடு செய்யுங்க."
+ },
+ {
+  "id": "4.3",
+  "name": "higher studies / study abroad",
+  "words": "உயர் கல்வி|higher stud|masters|\\bMS\\b|\\bMBA\\b|\\bPhD\\b|வெளிநாட்டில் படி",
+  "lords": [
+   9,
+   12
+  ],
+  "karakas": [
+   "குரு"
+  ],
+  "remedy": "வியாழக்கிழமை தட்சிணாமூர்த்தி வழிபாடு செய்யுங்க."
+ },
+ {
+  "id": "5.1",
+  "name": "child",
+  "words": "குழந்தை|kuzhandh|kulandh|\\bchild|\\bbaby\\b|pregnan|santhana|சந்தான",
+  "lords": [
+   5
+  ],
+  "karakas": [
+   "குரு"
+  ],
+  "in_houses": [
+   5
+  ],
+  "remedy": "வியாழக்கிழமை குரு வழிபாடு செய்யுங்க."
+ },
+ {
+  "id": "8.2",
+  "name": "land",
+  "words": "நிலம்|nilam|\\bland\\b|\\bplot\\b",
+  "lords": [
+   4,
+   11
+  ]
+ },
+ {
+  "id": "8.3",
+  "name": "vehicle",
+  "words": "வாகன|vaagan|vahan|\\bcar\\b|\\bbike\\b|vandi|vehicle",
+  "lords": [
+   4
+  ],
+  "karakas": [
+   "சுக்கிரன்"
+  ],
+  "remedy": "வெள்ளிக்கிழமை மகாலட்சுமி வழிபாடு செய்யுங்க."
+ },
+ {
+  "id": "8.1",
+  "name": "own house",
+  "words": "வீடு|veedu|veetu|\\bhouse\\b|\\bhome\\b|\\bflat\\b",
+  "lords": [
+   4
+  ],
+  "karakas": [
+   "செவ்வாய்"
+  ],
+  "remedy": "செவ்வாய்க்கிழமை முருகன் அல்லது வராகி வழிபாடு செய்யுங்க."
+ },
+ {
+  "id": "9.1",
+  "name": "going abroad",
+  "words": "வெளிநாடு|velinaad|abroad|foreign|\\bvisa",
+  "lords": [
+   12,
+   9
+  ],
+  "karakas": [
+   "ராகு"
+  ],
+  "remedy": "விண்ணப்பிக்கும் முன் விநாயகர் வழிபாடு செய்யுங்க."
+ },
+ {
+  "id": "10.1",
+  "name": "relationship",
+  "words": "காதல்|kaadhal|kadhal|\\blove\\b|relationship",
+  "lords": [
+   5,
+   7
+  ],
+  "karakas": [
+   "சுக்கிரன்"
+  ],
+  "remedy": "வெள்ளிக்கிழமை மகாலட்சுமி வழிபாடு செய்யுங்க."
+ },
+ {
+  "id": "11.1",
+  "name": "court case",
+  "words": "வழக்கு|vazhakku|court|\\bcase\\b",
+  "lords": [
+   1
+  ],
+  "in_houses": [
+   6
+  ],
+  "malefic_only": true,
+  "remedy": "செவ்வாய்க்கிழமை முருகன் வழிபாடு செய்யுங்க."
+ },
+ {
+  "id": "1.1",
+  "name": "marriage",
+  "words": "கல்யாண|திருமண|வரன்|kalyan|thirumana|marriage",
+  "lords": [
+   7
+  ],
+  "karakas": [
+   "சுக்கிரன்"
+  ],
+  "in_houses": [
+   7
+  ],
+  "remedy": "வெள்ளிக்கிழமை சுக்கிர பகவான் வழிபாடும் வியாழக்கிழமை குரு வழிபாடும் செய்யுங்க."
+ },
+ {
+  "id": "staff",
+  "name": "staff / servants",
+  "words": "kitta velai paak|velai paakk?(?:u|ra|ura)vanga|வேலை பாக்க?(?:ு|ற|குற)வங்க|வேலை செய்ய(?:ற|ுற)வங்க|வேலையாள|பணியாளர்|\\bstaff\\b|servant|\\bemployees\\b",
+  "focus_houses": [
+   3
+  ],
+  "focus_note": "staff and servants (வேலையாள்) are read from the 3rd house and its lord (சாதக பாரிசாதம் p.10), not the 6th"
+ }
+]

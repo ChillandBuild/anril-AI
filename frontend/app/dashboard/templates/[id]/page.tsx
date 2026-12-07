@@ -1,7 +1,8 @@
 "use client";
 
+import { formatDate } from "@/lib/utils";
 import { useEffect, useMemo, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -42,6 +43,7 @@ import { useAuthRole } from "../../contexts/AuthRoleContext";
 export default function TemplateDetailsPage() {
   const params = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { role, permissions } = useAuthRole();
   const canManageTemplates = role === "owner" || permissions.includes("templates.manage");
   const templateId = params.id as string;
@@ -53,7 +55,7 @@ export default function TemplateDetailsPage() {
   const [deleting, setDeleting] = useState(false);
 
   // Edit Mode state
-  const [editMode, setEditMode] = useState(false);
+  const [editMode, setEditMode] = useState(searchParams.get("edit") === "1");
   const [saving, setSaving] = useState(false);
   const [bodyText, setBodyText] = useState("");
   const [headerType, setHeaderType] = useState<"NONE" | "TEXT" | "IMAGE" | "VIDEO" | "DOCUMENT">("NONE");
@@ -106,6 +108,8 @@ export default function TemplateDetailsPage() {
       const match = data.data.find((t: Template) => t.id === templateId);
       if (!match) throw new Error("Template not found");
       setTemplate(match);
+      // ?edit=1 opens straight in the editor, but only when Meta allows an edit right now.
+      if (match.status === "APPROVED" && match.edit_allowance && !match.edit_allowance.allowed) setEditMode(false);
 
       // Populate edit states
       setBodyText(match.body_text || "");
@@ -283,7 +287,7 @@ export default function TemplateDetailsPage() {
 
   if (loading) {
     return (
-      <div className="max-w-6xl mx-auto py-12 text-center">
+      <div className="w-full py-12 text-center">
         <RefreshCw size={32} className="animate-spin text-emerald-600 mx-auto mb-4" />
         <p className="font-body text-ink-muted">Loading template details...</p>
       </div>
@@ -292,7 +296,7 @@ export default function TemplateDetailsPage() {
 
   if (!template) {
     return (
-      <div className="max-w-6xl mx-auto py-12">
+      <div className="w-full py-12">
         <div className="p-4 bg-red-50 border border-red-200 rounded-xl text-red-700">
           Template not found or has been deleted.
         </div>
@@ -313,7 +317,7 @@ export default function TemplateDetailsPage() {
   const sc = STATUS_COLORS[template.status] || { bg: "bg-gray-100", text: "text-gray-600", dot: "bg-gray-400" };
 
   return (
-    <div className="max-w-6xl mx-auto pb-12">
+    <div className="w-full pb-12">
       {/* Back navigation & Quick status */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
         <div className="flex items-center gap-3">
@@ -656,7 +660,7 @@ export default function TemplateDetailsPage() {
                       {template.meta_template_id || "Not Linked"}
                     </p>
                   </div>
-                  <div>
+                  <div className="max-md:hidden">
                     <p className="font-body text-xs text-ink-muted">Local ID</p>
                     <p className="font-mono text-xs font-semibold text-ink truncate mt-0.5 select-all">
                       {template.id}
@@ -666,11 +670,7 @@ export default function TemplateDetailsPage() {
                     <p className="font-body text-xs text-ink-muted">Submitted Date</p>
                     <p className="font-body text-xs font-semibold text-ink mt-0.5">
                       {template.submitted_at
-                        ? new Date(template.submitted_at).toLocaleDateString("en-IN", {
-                            day: "numeric",
-                            month: "long",
-                            year: "numeric",
-                          })
+                        ? formatDate(template.submitted_at)
                         : "N/A"}
                     </p>
                   </div>
@@ -678,11 +678,7 @@ export default function TemplateDetailsPage() {
                     <p className="font-body text-xs text-ink-muted">Approved Date</p>
                     <p className="font-body text-xs font-semibold text-ink mt-0.5">
                       {template.approved_at
-                        ? new Date(template.approved_at).toLocaleDateString("en-IN", {
-                            day: "numeric",
-                            month: "long",
-                            year: "numeric",
-                          })
+                        ? formatDate(template.approved_at)
                         : "Not Approved Yet"}
                     </p>
                   </div>

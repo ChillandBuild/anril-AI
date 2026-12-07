@@ -6,12 +6,11 @@ import { AiraLoader } from "@/components/AiraLoader";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 
 /** The page frame every Call IQ report screen shares: title, one plain line, then the content. */
-export function CallIqPage({ title, intro, children }: { title: string; intro: string; children: ReactNode }) {
+export function CallIqPage({ intro, children }: { title: string; intro: string; children: ReactNode }) {
   return (
-    <div className="w-full min-w-0 max-w-[1400px] space-y-5 overflow-x-hidden px-4 py-4 pb-28 md:p-7">
+    <div className="w-full min-w-0 max-w-[1400px] space-y-5 overflow-x-hidden px-0 py-0 pb-4 md:p-7">
       <header>
-        <h1 className="font-display text-xl font-bold text-primary sm:text-2xl">{title}</h1>
-        <p className="mt-1 font-label text-sm text-ink-secondary">{intro}</p>
+        <p className="font-label text-sm text-ink-secondary">{intro}</p>
       </header>
       {children}
     </div>
@@ -74,12 +73,12 @@ export function Card({ children, className }: { children: ReactNode; className?:
   return <section className={cn("min-w-0 rounded-card bg-surface p-4 shadow-card ring-1 ring-[#c4c7c7]/15", className)}>{children}</section>;
 }
 
-export function Stat({ label, value, hint }: { label: string; value: ReactNode; hint?: string }) {
+export function Stat({ label, value, hint, hintClassName }: { label: string; value: ReactNode; hint?: string; hintClassName?: string }) {
   return (
     <div className="min-w-0">
       <p className="font-label text-xs font-bold uppercase tracking-wide text-ink-secondary">{label}</p>
       <p className="mt-0.5 font-display text-lg font-bold text-primary">{value}</p>
-      {hint ? <p className="font-label text-xs text-ink-secondary">{hint}</p> : null}
+      {hint ? <p className={cn("font-label text-xs text-ink-secondary", hintClassName)}>{hint}</p> : null}
     </div>
   );
 }

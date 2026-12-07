@@ -24,9 +24,11 @@ import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { useAllAdsTotalReach, useAllMetaAds, useMetaFieldCatalog, useReachByLevel } from "@/hooks/useApi";
 import { api } from "@/lib/api";
 import type { AllAdsParams, AllAdsRow, MetaField } from "@/lib/api";
-import { cn } from "@/lib/utils";
+import { Pagination, usePagedList } from "@/components/ui/Pagination";
+import { cn, formatDate } from "@/lib/utils";
 import { buildAllAdsCsv, computeTotals, fieldsToFetch, totalExplanation } from "./allAdsReport";
 import { HoverTip } from "./HoverTip";
+import { MobileRecordCard, MobileRecordField, MobileRecordGrid, MobileRecordHeader } from "@/components/MobileRecord";
 import { LeadsDownloadButton } from "./LeadsDownloadButton";
 import { fieldHelp } from "./metaFieldHelp";
 import {
@@ -99,7 +101,7 @@ function formatIsoDate(iso: string) {
   const parsed = new Date(`${iso.slice(0, 10)}T00:00:00`);
   return Number.isNaN(parsed.getTime())
     ? iso
-    : parsed.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+    : formatDate(parsed);
 }
 
 function typeOf(row: AllAdsRow) {
@@ -332,6 +334,7 @@ export function AllAdsTab() {
     () => groupRows(filteredRows, level, columnFields, levelReach?.reach),
     [filteredRows, level, columnFields, levelReach],
   );
+  const adPages = usePagedList(tableRows, `${search}|${typeFilter}|${campaignFilter}|${adsetFilter}|${adFilter}|${level}|${breakdown ?? ""}`);
   const groupCount = new Set(tableRows.map((row) => row.groupKey)).size;
   const reachShown = columnFields.some((field) => field.key === "reach" || field.key === "frequency");
   const showReachNote = reachShown && (totals.reachEstimated || tableRows.some((row) => row.reachEstimated));
@@ -446,7 +449,7 @@ export function AllAdsTab() {
     let previous = "";
     return (
       <tbody className="divide-y divide-[#f1f5f9]">
-        {tableRows.map((row) => {
+        {adPages.pageItems.map((row) => {
           // With a breakdown, one ad (or group) produces several rows; name it once.
           const isFirst = row.groupKey !== previous;
           previous = row.groupKey;
@@ -538,6 +541,79 @@ export function AllAdsTab() {
           })}
         </tr>
       </tfoot>
+    );
+  }
+
+  function renderPhoneCards() {
+    const spendField = CARD_FIELDS[0];
+    const clicksField = CARD_FIELDS[2];
+    const resultsField = CARD_FIELDS[3];
+    const costField = CARD_FIELDS[5];
+    if (!data) {
+      return (
+        <div className="space-y-2 p-3 md:hidden">
+          {Array.from({ length: 4 }, (_, index) => (
+            <div key={index} className="h-28 animate-pulse rounded-2xl bg-stone-200/70" />
+          ))}
+        </div>
+      );
+    }
+    const tiles = (values: Record<string, unknown>) => (
+      <MobileRecordGrid className="mt-3 gap-2">
+        <MobileRecordField label="Spent" value={cellValue(values.spend, spendField)} />
+        <MobileRecordField label="Results" value={cellValue(values.results, resultsField)} />
+        <MobileRecordField label="Link clicks" value={cellValue(values.inline_link_clicks, clicksField)} />
+        <MobileRecordField label="Cost per result" value={cellValue(values.cost_per_result, costField)} />
+      </MobileRecordGrid>
+    );
+    return (
+      <div className="space-y-2 p-3 md:hidden">
+        {adPages.pageItems.map((row) => {
+          const drills = row.level !== "ad";
+          const sub = [row.subtitle, row.breakdown ? `Breakdown: ${row.breakdown}` : null].filter(Boolean).join(" · ");
+          return (
+            <MobileRecordCard
+              key={row.key}
+              onClick={drills ? () => openRow(row) : undefined}
+              className={cn("p-3", drills && "cursor-pointer")}
+            >
+              <MobileRecordHeader
+                title={row.title}
+                subtitle={sub || undefined}
+                aside={
+                  <span className="flex items-center gap-1.5">
+                    {row.type && <AdTypeBadge type={row.type} />}
+                    {drills && <ChevronRight size={14} className="text-[#cbd5e1]" />}
+                  </span>
+                }
+              />
+              {tiles(row.values)}
+              {row.values.delivery != null && row.values.delivery !== "" && (
+                <div className="mt-2 font-body text-[11px] text-on-surface-muted">Delivery: {cellValue(row.values.delivery, { key: "delivery" } as MetaField)}</div>
+              )}
+              {hasFormLeads(row.values) && (
+                <div className="mt-2" onClick={(event) => event.stopPropagation()}>
+                  <LeadsDownloadButton
+                    label="Download these leads"
+                    download={() => api.instantForms.downloadAdLeads(row.adIds, { date_from: data.date_from, date_to: data.date_to })}
+                  />
+                </div>
+              )}
+            </MobileRecordCard>
+          );
+        })}
+        {filteredRows.length > 0 && (
+          <div className="rounded-2xl border border-[#e2e8f0] bg-[#f8fafc] p-3">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="font-label text-sm font-bold text-on-surface">Total</span>
+              <span className="font-body text-[11px] text-on-surface-muted">
+                {filteredAdIds.length} {filteredAdIds.length === 1 ? "ad" : "ads"}
+              </span>
+            </div>
+            {tiles(totals.values)}
+          </div>
+        )}
+      </div>
     );
   }
 
@@ -701,15 +777,21 @@ export function AllAdsTab() {
 
         <div className="overflow-hidden rounded-b-2xl">
           {emptyState ?? (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[960px]">
-                {renderHeader()}
-                {renderBody()}
-                {renderTotal()}
-              </table>
-            </div>
+            <>
+              {renderPhoneCards()}
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full min-w-[960px]">
+                  {renderHeader()}
+                  {renderBody()}
+                  {renderTotal()}
+                </table>
+              </div>
+            </>
           )}
         </div>
+        {!emptyState && (
+          <Pagination page={adPages.page} total={adPages.total} onPageChange={adPages.setPage} noun={plural} />
+        )}
       </section>
     </div>
   );

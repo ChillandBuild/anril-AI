@@ -1,22 +1,26 @@
 "use client";
 import { toast } from "sonner";
 import { useEffect, useRef, useState } from "react";
-import { api, Lead, Caller, CustomerGroup, GroupRule, BroadcastHistoryItem, WabaTemplate, getAuthHeaders, API_URL } from "@/lib/api";
-import { ArrowUp, Download, Pencil, X, RefreshCw, MessageSquare, UserPlus, ArrowLeftRight, Search, Info, FolderPlus, BellOff, Bookmark, Tag, PhoneForwarded } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { api, Lead, Caller, CustomerGroup, GroupRule, BroadcastHistoryItem } from "@/lib/api";
+import { ArrowUp, Check, ChevronDown, Phone, Download, Pencil, X, RefreshCw, MessageSquare, UserPlus, ArrowLeftRight, Search, Info, FolderPlus, BellOff, Bookmark, Tag, PhoneForwarded, Megaphone, Users, Upload, QrCode, SlidersHorizontal, User } from "lucide-react";
+import Link from "next/link";
+import { cn, formatDate } from "@/lib/utils";
+import { Pagination } from "@/components/ui/Pagination";
 import { timeAgo, formatPhone } from "@/lib/utils";
 import { useAuthRole } from "../contexts/AuthRoleContext";
 import { AssignButton } from "./AssignButton";
-import ReengagementBuilder from "./ReengagementBuilder";
 import {
   CAME_FROM_OPTIONS,
   ADD_CALLER_HREF,
   NO_CALLERS_TEXT,
   callingApi,
+  campaignHrefForGroup,
   describeCallingResult,
   describeTagResult,
   downloadLeadsCsv,
   parseTagInput,
+  rowAction,
+  savePickedPeopleAsGroup,
   tagsApi,
   useLeadsPageX,
   useLeadsSummaryX,
@@ -25,7 +29,7 @@ import {
   type TagCount,
 } from "@/lib/customersApi";
 import { useSearchParams, useRouter } from "next/navigation";
-import { MobileRecordCard, MobileRecordField, MobileRecordGrid, MobileRecordHeader } from "@/components/MobileRecord";
+import { MobileRecordField, MobileRecordGrid } from "@/components/MobileRecord";
 import { FilterMenu, FilterMenuOption } from "./FilterMenu";
 import { Select } from "@/components/ui/Select";
 import { CheckTick } from "@/components/ui/controls";
@@ -134,15 +138,23 @@ const STATUS_OPTIONS: FilterMenuOption[] = [
   { value: "buyers", label: "Buyers" },
 ];
 
-const STATUS_BY_OPTION: Record<string, StatusFilter> = { A: "A", B: "B", C: "C", D: "D", buyers: "BUYERS" };
+/** Phone list chips and avatar tints, one per interest level. */
+const PHONE_SEGMENT: Record<string, string> = {
+  A: "bg-rose-100 text-rose-800",
+  B: "bg-amber-100 text-amber-900",
+  C: "bg-slate-200 text-slate-700",
+  D: "bg-slate-100 text-slate-500",
+};
 
-const SOURCE_FILTERS: FilterMenuOption[] = [
-  { value: "ALL", label: "All" },
-  { value: "INBOUND", label: "Inbound" },
-  { value: "ORGANIC", label: "Organic" },
-  { value: "META_ADS", label: "Meta Ads" },
-  { value: "BROADCAST", label: "Broadcast" },
+const PHONE_CHIPS: { key: StatusFilter; label: string }[] = [
+  { key: "ALL", label: "All" },
+  { key: "A", label: "Hot" },
+  { key: "B", label: "Warm" },
+  { key: "C", label: "Cold" },
+  { key: "D", label: "Not interested" },
 ];
+
+const STATUS_BY_OPTION: Record<string, StatusFilter> = { A: "A", B: "B", C: "C", D: "D", buyers: "BUYERS" };
 
 const SOURCE_NAMES: Record<string, string> = {
   whatsapp: "WhatsApp", instagram: "Instagram", facebook: "Facebook", telegram: "Telegram", meta_form: "Instant form", qr: "QR",
@@ -211,6 +223,18 @@ function TagChips({ tags, onPick }: { tags?: string[]; onPick: (tag: string) => 
   );
 }
 
+/** ⛔ Said stop: they asked for no offers. Bills, order updates and replies still go. */
+function SaidStopMark() {
+  return (
+    <span
+      title="Said stop: no offers, follow-ups or calls. Bills, order updates and replies still go."
+      className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-bold text-red-600"
+    >
+      ⛔ Said stop
+    </span>
+  );
+}
+
 function GroupsCell({ lead }: { lead: Lead }) {
   const groups = lead.groups ?? [];
   if (groups.length === 0) return <span className="text-xs text-[#64748b]">—</span>;
@@ -238,17 +262,17 @@ function LeadStatCard({ emoji, label, value, hint, tone = "default", onClick, ac
   title?: string;
 }) {
   const className = cn(
-    "flex min-w-0 flex-col items-start gap-1 rounded-2xl border bg-white px-5 py-4 text-left",
+    "flex min-w-0 flex-col items-start gap-0.5 rounded-2xl border bg-white px-3 py-2 text-left max-sm:min-w-[116px] max-sm:shrink-0 sm:gap-1 sm:px-5 sm:py-4",
     active ? "border-primary bg-primary/5 ring-2 ring-primary/15" : "border-[#e2e8f0]",
   );
   const body = (
     <>
-      <div className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-[#334155]">
-        <span aria-hidden className="text-base leading-none">{emoji}</span>
+      <div className="flex min-w-0 max-w-full items-center gap-1.5 text-xs font-semibold text-[#334155] sm:text-sm">
+        <span aria-hidden className="text-sm leading-none sm:text-base">{emoji}</span>
         <span className="truncate">{label}</span>
       </div>
-      <div className={cn("font-display text-2xl font-bold sm:text-3xl", STAT_TONES[tone])}>{value}</div>
-      <div className="text-xs text-[#64748b]">{hint}</div>
+      <div className={cn("max-w-full font-display text-lg font-bold max-sm:truncate sm:text-3xl", STAT_TONES[tone])}>{value}</div>
+      <div className="max-w-full text-xs text-[#64748b] max-sm:hidden">{hint}</div>
     </>
   );
   if (!onClick) return <div className={className}>{body}</div>;
@@ -265,24 +289,60 @@ function LeadStatCard({ emoji, label, value, hint, tone = "default", onClick, ac
   );
 }
 
+// First day: no customers at all and nothing filtered. Says what shows here, why it is empty,
+// and gives the ways to fill it. Buttons only appear for people who may use those pages.
+function FirstDayEmpty({ canImport, canQr }: { canImport: boolean; canQr: boolean }) {
+  return (
+    <div className="flex flex-col items-center px-4 py-14 text-center">
+      <div className="flex h-16 w-16 items-center justify-center rounded-full bg-primary/10 text-primary">
+        <Users size={28} />
+      </div>
+      <h3 className="mt-4 font-display text-lg font-bold text-ink">No customers yet</h3>
+      <p className="mt-2 max-w-md font-body text-sm text-[#556274]">
+        Everyone who messages you, books, calls or buys shows here by themselves, one line per phone number. You don&apos;t have to type anyone in.
+      </p>
+      {(canImport || canQr) && (
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+          {canImport && (
+            <Link href="/dashboard/telecalling/upload" className="btn-primary">
+              <Upload size={14} /> Bring my old customer list (Excel)
+            </Link>
+          )}
+          {canQr && (
+            <Link href="/dashboard/qr-links" className="btn-secondary">
+              <QrCode size={14} /> Get my shop QR
+            </Link>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 const fmtCount = (n: number | undefined) => (n === undefined ? "—" : n.toLocaleString("en-IN"));
 
 export function LeadsClient() {
+  // Phone only: the full filter bar folds behind one "Filters" button so the list starts near the top.
+  const [phoneFiltersOpen, setPhoneFiltersOpen] = useState(false);
   const { role, permissions } = useAuthRole();
   const canManageLeads = role === "owner" || permissions.includes("leads.manage");
   // Sending a chat message needs the same right as replying in Conversations.
   const canReply = role === "owner" || permissions.includes("conversations.reply");
+  const canOpenChats = role === "owner" || permissions.includes("conversations.view") || permissions.includes("conversations.reply");
+  const canImportList = role === "owner" || permissions.includes("telecalling.upload");
+  const canGetQr = role === "owner" || permissions.includes("numbers.manage");
   const [refreshing, setRefreshing] = useState(false);
   const [callers, setCallers] = useState<Caller[]>([]);
   const [groups, setGroups] = useState<CustomerGroup[]>([]);
 
   // Filtering states
-  const [sourceFilter, setSourceFilter] = useState("ALL");
   const [selectedCampaignId, setSelectedCampaignId] = useState("");
   const [selectedBroadcastId, setSelectedBroadcastId] = useState("");
   const [campaigns, setCampaigns] = useState<{ id: string; campaign_name: string; platform: string; created_at?: string; meta_created_at?: string | null }[]>([]);
   const [broadcastHistory, setBroadcastHistory] = useState<BroadcastHistoryItem[]>([]);
   const [searchInput, setSearchInput] = useState("");
+  // Phone list: which row has its details open.
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const PAGE_SIZE = 25;
@@ -319,27 +379,38 @@ export function LeadsClient() {
   const [tagInput, setTagInput] = useState("");
   const [tagBusy, setTagBusy] = useState(false);
   const [callingBusy, setCallingBusy] = useState(false);
+  const [campaignBusy, setCampaignBusy] = useState(false);
 
   // Re-engagement states
-  const [wabaTemplates, setWabaTemplates] = useState<WabaTemplate[]>([]);
   const router = useRouter();
   const searchParams = useSearchParams();
   const rawTab = searchParams.get("tab");
   const headerView: HeaderView =
     rawTab === "groups" || rawTab === "said-stop" || rawTab === "feedback" ? rawTab : "people";
-  // Follow-ups is a header tab (old links say tab=reengagement).
-  const pageView: "leads" | "reengagement" = rawTab === "follow-ups" || rawTab === "reengagement" ? "reengagement" : "leads";
-  const listEnabled = headerView === "people" && pageView === "leads";
+  // Follow-ups moved to Auto-Messages › Follow-ups (v9.2); old links (tab=follow-ups / reengagement) land there.
+  const oldFollowUpsLink = rawTab === "follow-ups" || rawTab === "reengagement";
+  const listEnabled = headerView === "people" && !oldFollowUpsLink;
+  useEffect(() => {
+    if (!oldFollowUpsLink) return;
+    const keep = new URLSearchParams();
+    for (const k of ["group", "stops"]) {
+      const v = searchParams.get(k);
+      if (v) keep.set(k, v);
+    }
+    const query = keep.toString();
+    router.replace(`/dashboard/settings/follow-ups${query ? `?${query}` : ""}`);
+  }, [oldFollowUpsLink, searchParams, router]);
   const dateFrom = searchParams.get("date_from") ?? undefined;
   const dateTo = searchParams.get("date_to") ?? undefined;
   const groupId = searchParams.get("group_id") || undefined;
   // Repeat buyers / Not back in 90 days cards, as a filter (?bought=repeat|quiet).
   const rawBought = searchParams.get("bought");
   const bought = rawBought === "repeat" || rawBought === "quiet" ? rawBought : undefined;
-  // Leads only / Came from / Tag live in the URL too, so Reports and other pages can link straight to them.
-  const onlyLeads = searchParams.get("only") === "leads";
+  // Came from / Tag live in the URL too, so Reports and other pages can link straight to them.
   const cameFrom = searchParams.get("came_from") || undefined;
   const tagFilter = searchParams.get("tag") || undefined;
+  // Google Ads > Open: one campaign's people (cleared with the chip above the table).
+  const urlCampaign = searchParams.get("ad_campaign_id") || undefined;
   const setUrlParam = (key: string, value: string | undefined) =>
     replaceLeadsUrl((params) => {
       if (value) params.set(key, value);
@@ -358,7 +429,6 @@ export function LeadsClient() {
       ? "BUYERS"
       : "ALL";
   const segmentFilter = status === "ALL" || status === "BUYERS" ? undefined : status;
-  const [reengageTrigger, setReengageTrigger] = useState<"broadcast" | "inbound">("inbound");
 
   // Read tips dismiss state from localStorage
   useEffect(() => {
@@ -412,14 +482,12 @@ export function LeadsClient() {
     group_id: groupId,
     bought,
     search: search || undefined,
-    source_filter: sourceFilter !== "ALL" ? sourceFilter.toLowerCase() : undefined,
-    ad_campaign_id: sourceFilter === "META_ADS" && selectedCampaignId ? selectedCampaignId : undefined,
-    broadcast_id: sourceFilter === "BROADCAST" && selectedBroadcastId ? selectedBroadcastId : undefined,
+    ad_campaign_id: cameFrom === "meta_ad" && selectedCampaignId ? selectedCampaignId : urlCampaign,
+    broadcast_id: cameFrom === "broadcast" && selectedBroadcastId ? selectedBroadcastId : undefined,
     date_from: dateFrom,
     date_to: dateTo,
     assigned_to: assigned,
     reply_window: replyWindow,
-    only: onlyLeads ? "leads" : undefined,
     came_from: cameFrom,
     tag: tagFilter,
   };
@@ -439,10 +507,12 @@ export function LeadsClient() {
   const leads: LeadRow[] = pageData?.data ?? [];
   const totalLeads = pageData?.total ?? 0;
   const hasFilters = !!(
-    search || sourceFilter !== "ALL" || dateFrom || dateTo || assigned || replyWindow || status !== "ALL" || groupId || bought ||
-    onlyLeads || cameFrom || tagFilter
+    search || dateFrom || dateTo || assigned || replyWindow || status !== "ALL" || groupId || bought ||
+    cameFrom || tagFilter
   );
+  const firstDay = totalLeads === 0 && !hasFilters;
   const groupName = groups.find((g) => g.id === groupId)?.name ?? "Group";
+  const phoneFilterCount = [dateFrom || dateTo, assigned, replyWindow, groupId, bought, cameFrom, tagFilter].filter(Boolean).length;
   const statusValue = status === "ALL" ? "all" : status === "BUYERS" ? "buyers" : status;
   const statusOptions: FilterMenuOption[] =
     status === "D" ? [...STATUS_OPTIONS, { value: "D", label: "Not interested" }] : STATUS_OPTIONS;
@@ -462,7 +532,7 @@ export function LeadsClient() {
   useEffect(() => {
     setPage(1);
     setSelectedIds(new Set());
-  }, [search, sourceFilter, selectedCampaignId, selectedBroadcastId, dateFrom, dateTo, assigned, replyWindow, sort, status, groupId, bought, onlyLeads, cameFrom, tagFilter]);
+  }, [search, selectedCampaignId, selectedBroadcastId, dateFrom, dateTo, assigned, replyWindow, sort, status, groupId, bought, cameFrom, tagFilter]);
 
   // Search debounce effect
   useEffect(() => {
@@ -480,15 +550,6 @@ export function LeadsClient() {
     api.customerGroups.list().then(setGroups).catch(() => {});
     tagsApi.list().then(setTagCounts).catch(() => {});
 
-    // Fetch WABA templates
-    getAuthHeaders().then(auth => {
-      fetch(`${API_URL}/api/v1/templates`, { headers: auth })
-        .then(r => r.json())
-        .then((res: { data: WabaTemplate[] }) => {
-          setWabaTemplates((res.data || []).filter((t: WabaTemplate) => t.status === "APPROVED"));
-        })
-        .catch(() => {});
-    });
   }, []);
 
   // Close the add-to-group popover on an outside click.
@@ -552,8 +613,9 @@ export function LeadsClient() {
     callers: callers.map((c) => ({ id: c.id, name: c.name })),
     campaigns: campaigns.map((c) => ({ id: c.id, label: campaignLabel(c) })),
     broadcasts: broadcastHistory.flatMap((h) =>
-      h.broadcast_id ? [{ id: h.broadcast_id, label: `${h.template_name} · ${new Date(h.timestamp).toLocaleDateString()}` }] : [],
+      h.broadcast_id ? [{ id: h.broadcast_id, label: `${h.template_name} · ${formatDate(new Date(h.timestamp))}` }] : [],
     ),
+    tags: tagCounts.map((t) => t.tag),
   };
 
   // "Save as a group": the filters on screen become a group that fills itself. Rules use rolling
@@ -561,13 +623,14 @@ export function LeadsClient() {
   const savedRule: GroupRule = {
     ...(segmentFilter ? { segment: segmentFilter } : {}),
     ...(status === "BUYERS" ? { buyer: true as const } : {}),
-    ...(sourceFilter !== "ALL" ? { source_filter: sourceFilter.toLowerCase() as GroupRule["source_filter"] } : {}),
+    ...(cameFrom ? { came_from: cameFrom } : {}),
     ...(listFilters.broadcast_id ? { broadcast_id: listFilters.broadcast_id } : {}),
     ...(listFilters.ad_campaign_id ? { ad_campaign_id: listFilters.ad_campaign_id } : {}),
     ...({ today: { added_days: 1 }, "7d": { added_days: 7 }, "30d": { added_days: 30 } } as Record<string, GroupRule>)[getDatePreset()] ?? {},
     ...(assigned ? { assigned_to: assigned } : {}),
     ...(replyWindow ? { reply_window: replyWindow } : {}),
     ...(bought ? { bought } : {}),
+    ...(tagFilter ? { tag: tagFilter } : {}),
   };
   const canSaveAsGroup = canManageLeads && Object.keys(savedRule).length > 0;
   const [savingGroupOpen, setSavingGroupOpen] = useState(false);
@@ -578,7 +641,7 @@ export function LeadsClient() {
     if (!name) return;
     try {
       const group = await api.customerGroups.create(name, savedRule);
-      const left = [search && "the search", getDatePreset() === "custom" && "the custom dates", groupId && "the group filter", (onlyLeads || cameFrom || tagFilter) && "Leads only, Came from or Tag"].filter(Boolean);
+      const left = [search && "the search", getDatePreset() === "custom" && "the custom dates", groupId && "the group filter"].filter(Boolean);
       toast.success(
         `Saved "${group.name}": ${group.member_count} people today. It updates by itself.` +
           (left.length ? ` (${left.join(" and ")} isn't part of it.)` : ""),
@@ -690,6 +753,22 @@ export function LeadsClient() {
     }
   }
 
+  /** The ticked people become a fixed "Picked" group, then Reach opens with that group chosen.
+   *  Said-stop people in the group are left out by Reach itself. */
+  async function bulkSendCampaign() {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0 || campaignBusy) return;
+    setCampaignBusy(true);
+    try {
+      const group = await savePickedPeopleAsGroup(ids);
+      toast.success(`Saved ${ids.length} ${ids.length === 1 ? "person" : "people"} as "${group.name}"`);
+      router.push(campaignHrefForGroup(group.id));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not save the group");
+      setCampaignBusy(false);
+    }
+  }
+
   function getReplyWindowStatus(lead: Lead): { hours: number; minutes: number; isOpen: boolean; isUrgent: boolean } {
     if (!lead.last_inbound_at) {
       return { hours: 0, minutes: 0, isOpen: false, isUrgent: false };
@@ -736,8 +815,9 @@ export function LeadsClient() {
     );
   }
 
-  function getAvatarInitials(lead: Lead): { text: string; bgColor: string } {
-    if (lead.name) {
+  /** text is null when there is no real name to take letters from: the row then shows a plain person icon. */
+  function getAvatarInitials(lead: Lead): { text: string | null; bgColor: string } {
+    if (lead.name && !/^[+\d]/.test(lead.name.trim())) {
       const parts = lead.name.trim().split(" ");
       const initials = parts.map(p => p[0]).join("").toUpperCase().slice(0, 2);
       return { text: initials, bgColor: getInitialColor(lead.id) };
@@ -745,10 +825,7 @@ export function LeadsClient() {
     if (lead.source === "instagram") return { text: "IG", bgColor: getInitialColor(lead.id) };
     if (lead.source === "telegram") return { text: "TG", bgColor: getInitialColor(lead.id) };
     if (lead.source === "facebook") return { text: "FB", bgColor: getInitialColor(lead.id) };
-    if (lead.phone) {
-      return { text: lead.phone.replace(/\s/g, "").slice(0, 3), bgColor: getInitialColor(lead.id) };
-    }
-    return { text: "??", bgColor: getInitialColor(lead.id) };
+    return { text: null, bgColor: getInitialColor(lead.id) };
   }
 
   function getChannelDot(lead: Lead): { color: string; title: string } {
@@ -785,7 +862,7 @@ export function LeadsClient() {
   }
 
   const showsSourcePicker =
-    (sourceFilter === "META_ADS" && campaigns.length > 0) || (sourceFilter === "BROADCAST" && broadcastHistory.length > 0);
+    (cameFrom === "meta_ad" && campaigns.length > 0) || (cameFrom === "broadcast" && broadcastHistory.length > 0);
 
   // Meta allows two campaigns with the same name; add the month each was created in Meta so they can be told apart.
   // Until the next sync stores Meta's date, fall back to when Aira first saw the campaign.
@@ -799,13 +876,12 @@ export function LeadsClient() {
 
   function clearFilters() {
     setSearchInput("");
-    setSourceFilter("ALL");
     setSelectedCampaignId("");
     setSelectedBroadcastId("");
     setAssigned(undefined);
     setReplyWindow(undefined);
     replaceLeadsUrl((params) => {
-      for (const key of ["date_from", "date_to", "segment", "buyer", "group_id", "bought", "only", "came_from", "tag"]) params.delete(key);
+      for (const key of ["date_from", "date_to", "segment", "buyer", "group_id", "bought", "came_from", "tag"]) params.delete(key);
     });
   }
 
@@ -852,7 +928,7 @@ export function LeadsClient() {
         onClose={() => setConfirmSaidStop(false)}
         onConfirm={addSelectedToSaidStop}
         title={`Add ${selectedIds.size} to Said stop?`}
-        description="Offers, follow-ups, auto-messages and telecaller calls stop for them. The AI agent still answers if they message you, and payment messages still go. Only do this when they asked."
+        description="Offers, follow-ups, auto-messages and telecaller calls stop for them. Anril AI still answers if they message you, and payment messages still go. Only do this when they asked."
         tone="danger"
         confirmLabel="Add to said stop"
         loading={saidStopBusy}
@@ -865,56 +941,10 @@ export function LeadsClient() {
 
       {headerView === "feedback" && <FeedbackPanel />}
 
-      {headerView === "people" && pageView === "reengagement" && (
-        <div className="space-y-6">
-          <div className="flex gap-2">
-            <button
-              onClick={() => setReengageTrigger("inbound")}
-              className={`rounded-xl px-4 py-2 text-sm ${reengageTrigger === "inbound" ? "bg-on-surface text-surface" : "bg-on-surface/10 text-on-surface"}`}
-            >
-              Lead Reply Follow-up
-            </button>
-            <button
-              onClick={() => setReengageTrigger("broadcast")}
-              className={`rounded-xl px-4 py-2 text-sm ${reengageTrigger === "broadcast" ? "bg-on-surface text-surface" : "bg-on-surface/10 text-on-surface"}`}
-            >
-              Campaign Follow-up
-            </button>
-          </div>
-
-          {reengageTrigger === "broadcast" && (
-            <label className="block">
-              <span className="font-label text-xs uppercase tracking-widest text-on-surface-muted">Broadcast</span>
-              <Select
-                value={selectedBroadcastId}
-                onChange={setSelectedBroadcastId}
-                placeholder="Select a broadcast…"
-                className="mt-1 max-w-md"
-                options={broadcastHistory
-                  .flatMap((b) => (b.broadcast_id ? [{ ...b, broadcast_id: b.broadcast_id }] : []))
-                  .map((b) => ({
-                    value: b.broadcast_id,
-                    label: `${b.template_name} · ${new Date(b.timestamp).toLocaleString()}`,
-                  }))}
-              />
-            </label>
-          )}
-
-          <ReengagementBuilder
-            key={`${reengageTrigger}:${selectedBroadcastId ?? ""}`}
-            type={reengageTrigger}
-            broadcastId={reengageTrigger === "broadcast" ? selectedBroadcastId : undefined}
-            templates={wabaTemplates}
-            canManage={canManageLeads}
-            initialGroupId={searchParams.get("group") || undefined}
-          />
-        </div>
-      )}
-
-      {headerView === "people" && pageView === "leads" && (
+      {headerView === "people" && !oldFollowUpsLink && (
         <div className="space-y-4">
           {/* Customer summary cards: they follow the same filters as the table below. */}
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-2 max-sm:flex max-sm:overflow-x-auto max-sm:[scrollbar-width:none] max-sm:[&::-webkit-scrollbar]:hidden sm:gap-3 lg:grid-cols-5">
             <LeadStatCard
               emoji="👥"
               label="People"
@@ -956,13 +986,76 @@ export function LeadsClient() {
             />
           </div>
 
+          {urlCampaign && cameFrom !== "meta_ad" && (
+            <div className="flex items-center gap-2 rounded-xl border border-primary/20 bg-primary-light/40 px-3 py-2 text-sm text-ink">
+              Showing one ad campaign&apos;s people
+              <button type="button" onClick={() => setUrlParam("ad_campaign_id", undefined)} className="ml-auto text-xs font-bold text-primary hover:underline">
+                Show everyone ✕
+              </button>
+            </div>
+          )}
+
           {/* Main card with filters and table */}
           <div className="rounded-2xl border border-[#e2e8f0] bg-white shadow-sm">
-            {/* Filter bar: one line. It wraps (never overlaps) only when the card is too narrow for
+            {/* Phone: a big search box and wrapping interest chips. The filter bar below stays for everything else. */}
+            <div className="space-y-2 border-b border-[#e2e8f0] p-3 md:hidden">
+              <label className="relative block">
+                <span className="sr-only">Search customers</span>
+                <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-muted" />
+                <input
+                  type="search"
+                  inputMode="search"
+                  placeholder="Name, phone or what they asked for"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  className="h-10 w-full rounded-xl border border-border bg-white pl-10 pr-3 font-body text-base text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-primary/25"
+                />
+              </label>
+              <div className="flex items-center gap-1.5">
+              <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="group" aria-label="Interest">
+                {PHONE_CHIPS.map((chip) => {
+                  const on = status === chip.key;
+                  return (
+                    <button
+                      key={chip.key}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => setStatus(chip.key)}
+                      className={cn(
+                        "h-8 shrink-0 whitespace-nowrap rounded-full px-3 font-label text-[12.5px] font-bold transition-colors",
+                        on ? "bg-navy text-white" : "bg-surface-mid text-ink-secondary",
+                      )}
+                    >
+                      {chip.label}
+                    </button>
+                  );
+                })}
+              </div>
+                <button
+                  type="button"
+                  aria-label="Filters"
+                  aria-expanded={phoneFiltersOpen}
+                  onClick={() => setPhoneFiltersOpen((open) => !open)}
+                  className={cn(
+                    "relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full border",
+                    phoneFiltersOpen ? "border-navy bg-navy text-white" : "border-border bg-white text-ink",
+                  )}
+                >
+                  <SlidersHorizontal size={14} aria-hidden="true" />
+                  {phoneFilterCount > 0 && (
+                    <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 font-label text-[10px] font-bold text-white">
+                      {phoneFilterCount}
+                    </span>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Filter bar: one line. On a phone it opens from the Filters button above. It wraps (never overlaps) only when the card is too narrow for
                 every control, e.g. a small screen with the sidebar open and long filter values. */}
-            <div className="flex flex-wrap items-center gap-1.5 p-4 border-b border-[#e2e8f0]">
+            <div className={cn("flex-wrap items-center gap-1.5 p-4 border-b border-[#e2e8f0] md:flex", phoneFiltersOpen ? "flex" : "hidden")}>
               {/* Search input */}
-              <div className="relative min-w-[120px] flex-1">
+              <div className="relative hidden min-w-[120px] flex-1 md:block">
                 <Search size={14} className="absolute left-3 top-2.5 text-[#64748b]" />
                 <input
                   type="text"
@@ -981,54 +1074,6 @@ export function LeadsClient() {
                 onChange={(val) => setStatus(STATUS_BY_OPTION[val ?? ""] ?? "ALL")}
                 showValue={true}
               />
-
-              {/* With the picker beside it, "Meta Ads" / "Broadcast" alone says enough and saves room. */}
-              <FilterMenu
-                label={showsSourcePicker ? SOURCE_FILTERS.find((o) => o.value === sourceFilter)?.label ?? "Source" : "Source"}
-                options={SOURCE_FILTERS}
-                value={sourceFilter === "ALL" ? undefined : sourceFilter}
-                onChange={(val) => {
-                  setSourceFilter(val || "ALL");
-                  setSelectedCampaignId("");
-                  setSelectedBroadcastId("");
-                }}
-                showValue={!showsSourcePicker}
-              />
-
-              {/* Which campaign / broadcast, in the same row as the Source it narrows. It starts at 124px when
-                  the row decides line breaks, then grows only up to its text, so a long name truncates
-                  instead of pushing Refresh / Download to a second line. */}
-              {showsSourcePicker && sourceFilter === "META_ADS" && (
-                <Select
-                  size="sm"
-                  value={selectedCampaignId}
-                  onChange={setSelectedCampaignId}
-                  aria-label="Campaign"
-                  className="w-auto min-w-0 max-w-fit basis-[124px] grow gap-1.5 [&>span>span]:min-w-0 [&>span>span]:overflow-hidden pl-2.5 pr-2 text-xs font-bold text-[#0A1528]"
-                  options={[
-                    { value: "", label: "All campaigns" },
-                    ...campaigns.map((c) => ({ value: c.id, label: campaignLabel(c) })),
-                  ]}
-                />
-              )}
-
-              {showsSourcePicker && sourceFilter === "BROADCAST" && (
-                <Select
-                  size="sm"
-                  value={selectedBroadcastId}
-                  onChange={setSelectedBroadcastId}
-                  aria-label="Broadcast"
-                  className="w-auto min-w-0 max-w-fit basis-[124px] grow gap-1.5 [&>span>span]:min-w-0 [&>span>span]:overflow-hidden pl-2.5 pr-2 text-xs font-bold text-[#0A1528]"
-                  options={[
-                    { value: "", label: "All broadcasts" },
-                    ...broadcastHistory.flatMap((h) =>
-                      h.broadcast_id
-                        ? [{ value: h.broadcast_id, label: `${h.template_name} · ${new Date(h.timestamp).toLocaleDateString()}` }]
-                        : [],
-                    ),
-                  ]}
-                />
-              )}
 
               <FilterMenu
                 label="Added"
@@ -1070,7 +1115,7 @@ export function LeadsClient() {
                   options={[
                     { value: "all", label: "All" },
                     { value: "unassigned", label: "Unassigned" },
-                    { value: "ai_agent", label: "AI agent" },
+                    { value: "ai_agent", label: "Anril AI" },
                     ...callers.map((c) => ({ value: c.id, label: c.name })),
                   ]}
                   value={assigned}
@@ -1103,27 +1148,52 @@ export function LeadsClient() {
                 showValue={true}
               />
 
-              {/* Leads only: people who never bought. */}
-              <button
-                type="button"
-                aria-pressed={onlyLeads}
-                onClick={() => setUrlParam("only", onlyLeads ? undefined : "leads")}
-                title={onlyLeads ? "Showing people who never bought. Click to show everyone" : "Show only people who never bought"}
-                className={cn(
-                  "shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors",
-                  onlyLeads ? "bg-primary text-white" : "border border-[#e2e8f0] bg-white text-[#0A1528] hover:border-slate-300",
-                )}
-              >
-                Leads only
-              </button>
-
               <FilterMenu
-                label="Came from"
+                label={showsSourcePicker ? CAME_FROM_OPTIONS.find((o) => o.value === cameFrom)?.label ?? "Came from" : "Came from"}
                 options={CAME_FROM_OPTIONS}
                 value={cameFrom ?? "all"}
-                onChange={(val) => setUrlParam("came_from", val && val !== "all" ? val : undefined)}
-                showValue={true}
+                onChange={(val) => {
+                  setSelectedCampaignId("");
+                  setSelectedBroadcastId("");
+                  setUrlParam("came_from", val && val !== "all" ? val : undefined);
+                }}
+                showValue={!showsSourcePicker}
               />
+
+              {/* Which campaign / broadcast, in the same row as the Came from it narrows. It starts at 124px when
+                  the row decides line breaks, then grows only up to its text, so a long name truncates
+                  instead of pushing Refresh / Download to a second line. */}
+              {showsSourcePicker && cameFrom === "meta_ad" && (
+                <Select
+                  size="sm"
+                  value={selectedCampaignId}
+                  onChange={setSelectedCampaignId}
+                  aria-label="Campaign"
+                  className="w-auto min-w-0 max-w-fit basis-[124px] grow gap-1.5 [&>span>span]:min-w-0 [&>span>span]:overflow-hidden pl-2.5 pr-2 text-xs font-bold text-[#0A1528]"
+                  options={[
+                    { value: "", label: "All campaigns" },
+                    ...campaigns.map((c) => ({ value: c.id, label: campaignLabel(c) })),
+                  ]}
+                />
+              )}
+
+              {showsSourcePicker && cameFrom === "broadcast" && (
+                <Select
+                  size="sm"
+                  value={selectedBroadcastId}
+                  onChange={setSelectedBroadcastId}
+                  aria-label="Broadcast"
+                  className="w-auto min-w-0 max-w-fit basis-[124px] grow gap-1.5 [&>span>span]:min-w-0 [&>span>span]:overflow-hidden pl-2.5 pr-2 text-xs font-bold text-[#0A1528]"
+                  options={[
+                    { value: "", label: "All broadcasts" },
+                    ...broadcastHistory.flatMap((h) =>
+                      h.broadcast_id
+                        ? [{ value: h.broadcast_id, label: `${h.template_name} · ${formatDate(new Date(h.timestamp))}` }]
+                        : [],
+                    ),
+                  ]}
+                />
+              )}
 
               {(tagCounts.length > 0 || tagFilter) && (
                 <FilterMenu
@@ -1259,7 +1329,8 @@ export function LeadsClient() {
                       // ignore
                     }
                   }}
-                  className="text-primary hover:text-primary/70 shrink-0"
+                  aria-label="Close tip"
+                  className="text-primary hover:text-primary/70 shrink-0 max-md:-m-2 max-md:flex max-md:h-8 max-md:w-8 max-md:items-center max-md:justify-center"
                 >
                   <X size={14} />
                 </button>
@@ -1410,6 +1481,17 @@ export function LeadsClient() {
                 )}
                 {canManageLeads && (
                   <button
+                    onClick={bulkSendCampaign}
+                    disabled={campaignBusy}
+                    title="Saves these people as a group and opens Reach with it picked"
+                    className="rounded-lg bg-white/10 px-3 py-1.5 text-xs font-bold hover:bg-white/20 transition-colors flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Megaphone size={12} />
+                    {campaignBusy ? "Saving…" : "Send campaign"}
+                  </button>
+                )}
+                {canManageLeads && (
+                  <button
                     onClick={bulkSendToCalling}
                     disabled={callingBusy}
                     className="rounded-lg bg-white/10 px-3 py-1.5 text-xs font-bold hover:bg-white/20 transition-colors flex items-center gap-1.5 disabled:opacity-50"
@@ -1497,6 +1579,8 @@ export function LeadsClient() {
             <div className="hidden md:block overflow-x-auto">
               {isLoading && !leads.length ? (
                 <div className="p-8 text-center text-xs text-[#64748b]">Loading...</div>
+              ) : leads.length === 0 && firstDay ? (
+                <FirstDayEmpty canImport={canImportList} canQr={canGetQr} />
               ) : leads.length === 0 ? (
                 <div className="p-8 text-center text-xs text-[#64748b]">
                   <p>No leads match these filters</p>
@@ -1610,7 +1694,7 @@ export function LeadsClient() {
                                   className="h-9 w-9 rounded-full flex items-center justify-center text-white font-bold text-[11px]"
                                   style={{ backgroundColor: avatar.bgColor }}
                                 >
-                                  {avatar.text}
+                                  {avatar.text ?? <User size={16} aria-hidden="true" />}
                                 </div>
                                 <div
                                   className="h-3 w-3 rounded-full ring-2 ring-white absolute bottom-0 right-0"
@@ -1619,8 +1703,9 @@ export function LeadsClient() {
                                 />
                               </div>
                               <div className="min-w-0">
-                                <div className="whitespace-nowrap font-bold text-sm text-[#0A1528]">
+                                <div className="flex items-center gap-1.5 whitespace-nowrap font-bold text-sm text-[#0A1528]">
                                   {getPrimaryLine(lead)}
+                                  {lead.opted_out && <SaidStopMark />}
                                 </div>
                                 {getSecondaryLine(lead) && (
                                   <div className="whitespace-nowrap text-xs text-[#64748b]">{getSecondaryLine(lead)}</div>
@@ -1668,15 +1753,27 @@ export function LeadsClient() {
                             <GroupsCell lead={lead} />
                           </td>
                           <td className="px-4 py-3 text-right">
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSendTemplateLeadId(lead.id);
-                              }}
-                              className="whitespace-nowrap rounded-lg border border-primary px-3 py-1.5 text-xs font-bold text-primary hover:bg-primary/5"
-                            >
-                              Send template
-                            </button>
+                            {rowAction(lead, now) === "reply" ? (
+                              <Link
+                                href={`/dashboard/conversations?lead=${encodeURIComponent(lead.id)}`}
+                                onClick={(e) => e.stopPropagation()}
+                                className="inline-block whitespace-nowrap rounded-lg border border-primary px-3 py-1.5 text-xs font-bold text-primary hover:bg-primary/5"
+                              >
+                                Reply
+                              </Link>
+                            ) : (
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSendTemplateLeadId(lead.id);
+                                }}
+                                disabled={lead.opted_out}
+                                title={lead.opted_out ? "They said stop: no offers or campaign messages go to them" : undefined}
+                                className="whitespace-nowrap rounded-lg border border-primary px-3 py-1.5 text-xs font-bold text-primary hover:bg-primary/5 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-400 disabled:hover:bg-transparent"
+                              >
+                                Send template
+                              </button>
+                            )}
                           </td>
                         </tr>
                       );
@@ -1686,151 +1783,178 @@ export function LeadsClient() {
               )}
             </div>
 
-            {/* Mobile view */}
-            <div className="block md:hidden space-y-3 p-3">
+            {/* Mobile view: one slim row per person; "Details" opens everything the table shows. */}
+            <div className="block p-3 md:hidden">
               {isLoading && !leads.length ? (
                 <div className="p-8 text-center text-xs text-[#64748b]">Loading...</div>
+              ) : leads.length === 0 && firstDay ? (
+                <FirstDayEmpty canImport={canImportList} canQr={canGetQr} />
               ) : leads.length === 0 ? (
                 <div className="p-8 text-center text-xs text-[#64748b]">No leads match these filters</div>
               ) : (
-                leads.map((lead) => (
-                  <MobileRecordCard
-                    key={lead.id}
-                    onClick={() => router.push(`/dashboard/leads/${lead.id}`)}
-                    className="cursor-pointer"
-                  >
-                    <MobileRecordHeader
-                      title={getPrimaryLine(lead)}
-                      subtitle={getSecondaryLine(lead) as string | undefined}
+                <>
+                  <label className="mb-1 flex min-h-11 items-center gap-3 px-1 font-body text-sm font-semibold text-ink-secondary">
+                    <CheckTick
+                      checked={selectedIds.size === leads.length && leads.length > 0}
+                      indeterminate={selectedIds.size > 0 && selectedIds.size < leads.length}
+                      onChange={(next) => setSelectedIds(next ? new Set(leads.map((l) => l.id)) : new Set())}
+                      aria-label="Select all leads on this page"
                     />
-                    <MobileRecordGrid>
-                      <MobileRecordField label="Status" value={<StatusCell lead={lead} />} className="col-span-2" />
-                      <MobileRecordField
-                        label="Spent"
-                        value={lead.spent_paise ? `₹${(lead.spent_paise / 100).toLocaleString("en-IN")}` : "—"}
-                      />
-                      <MobileRecordField label="Came from" value={sourceLabel(lead.source)} />
-                      <MobileRecordField label="Last" value={lead.last_activity_at ? timeAgo(lead.last_activity_at) : "—"} />
-                      <MobileRecordField
-                        label="Reply window"
-                        value={(() => {
-                          const status = getReplyWindowStatus(lead);
-                          if (status.isOpen) {
-                            return status.isUrgent ? `⚠ ${status.minutes}m left` : `${status.hours}h ${status.minutes}m left`;
-                          }
-                          return "Closed";
-                        })()}
-                      />
-                      <MobileRecordField label="Assigned" value={lead.assigned_to ? callers.find((c) => c.id === lead.assigned_to)?.name || "Caller" : "Unassigned"} />
-                      <MobileRecordField label="Groups" value={<GroupsCell lead={lead} />} className="col-span-2" />
-                      {(lead.tags?.length ?? 0) > 0 && (
-                        <MobileRecordField label="Tags" value={<TagChips tags={lead.tags} onPick={(t) => setUrlParam("tag", t)} />} className="col-span-2" />
-                      )}
-                    </MobileRecordGrid>
-                    <div className="mt-4 flex items-center justify-between" onClick={(e) => e.stopPropagation()}>
-                      <div>
-                        {role === "owner" && (
-                          <AssignButton
-                            leadId={lead.id}
-                            currentAssignedTo={lead.assigned_to}
-                            callers={callers}
-                            onAssigned={() => mutateList()}
-                          />
-                        )}
-                      </div>
-                      <div>
-                        <button
-                          onClick={() => setSendTemplateLeadId(lead.id)}
-                          className="whitespace-nowrap rounded-lg border border-primary px-3 py-1.5 text-xs font-bold text-primary hover:bg-primary/5"
+                    Select all on this page
+                  </label>
+                  <ul className="space-y-2">
+                    {leads.map((lead) => {
+                      const seg = lead.broadcast_score?.segment ?? lead.segment;
+                      const tint = PHONE_SEGMENT[seg] ?? "bg-slate-100 text-slate-600";
+                      const name = lead.name || getPrimaryLine(lead);
+                      const isSelected = selectedIds.has(lead.id);
+                      const isOpen = expandedId === lead.id;
+                      const line = [
+                        sourceLabel(lead.source),
+                        lead.came_from || null,
+                        lead.last_activity_at ? timeAgo(lead.last_activity_at) : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ");
+                      return (
+                        <li
+                          key={lead.id}
+                          className={cn(
+                            "rounded-2xl border bg-white",
+                            isSelected ? "border-primary bg-primary-light/40" : "border-border",
+                          )}
                         >
-                          Send template
-                        </button>
-                      </div>
-                    </div>
-                  </MobileRecordCard>
-                ))
+                          <div className="flex items-center gap-3 p-3">
+                            <button
+                              type="button"
+                              aria-label={`Select ${name}`}
+                              aria-pressed={isSelected}
+                              onClick={() => {
+                                const next = new Set(selectedIds);
+                                if (isSelected) next.delete(lead.id);
+                                else next.add(lead.id);
+                                setSelectedIds(next);
+                              }}
+                              className={cn(
+                                "flex h-11 w-11 shrink-0 items-center justify-center rounded-full font-display text-sm font-bold",
+                                isSelected ? "bg-primary text-white" : tint,
+                              )}
+                            >
+                              {isSelected ? <Check size={18} aria-hidden="true" /> : (getAvatarInitials(lead).text ?? <User size={18} aria-hidden="true" />)}
+                            </button>
+                            <div className="min-w-0 flex-1">
+                              <button
+                                type="button"
+                                onClick={() => router.push(`/dashboard/leads/${lead.id}`)}
+                                className="block w-full min-w-0 text-left"
+                              >
+                                <span className="flex min-w-0 items-center gap-1.5">
+                                  <span className="min-w-0 truncate font-body text-sm font-bold text-ink">{name}</span>
+                                  <span className={cn("shrink-0 rounded-full px-2 py-0.5 font-label text-[10px] font-bold", tint)}>
+                                    {SEGMENT_LABELS[seg] ?? seg}
+                                  </span>
+                                </span>
+                                <span className="mt-0.5 block truncate font-body text-xs text-ink-muted">{line || "—"}</span>
+                              </button>
+                              <button
+                                type="button"
+                                aria-expanded={isOpen}
+                                onClick={() => setExpandedId(isOpen ? null : lead.id)}
+                                className="-ml-2 mt-0.5 inline-flex min-h-8 items-center gap-1 px-2 font-label text-xs font-bold text-primary"
+                              >
+                                {isOpen ? "Hide details" : "Details"}
+                                <ChevronDown size={14} aria-hidden="true" className={cn("transition-transform", isOpen && "rotate-180")} />
+                              </button>
+                            </div>
+                            {canOpenChats && (
+                              <Link
+                                href={`/dashboard/conversations?lead=${encodeURIComponent(lead.id)}`}
+                                aria-label={`Chat with ${name}`}
+                                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary text-white"
+                              >
+                                <MessageSquare size={18} aria-hidden="true" />
+                              </Link>
+                            )}
+                            {lead.phone && (
+                              <a
+                                href={`tel:${lead.phone.replace(/[\s()-]/g, "")}`}
+                                aria-label={`Call ${name}`}
+                                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary text-white"
+                              >
+                                <Phone size={18} aria-hidden="true" />
+                              </a>
+                            )}
+                          </div>
+                          {isOpen && (
+                            <div className="border-t border-border p-3">
+                              {lead.opted_out && <div className="mb-2"><SaidStopMark /></div>}
+                              <MobileRecordGrid className="mt-0">
+                                <MobileRecordField label="Status" value={<StatusCell lead={lead} />} className="col-span-2" />
+                                <MobileRecordField
+                                  label="Spent"
+                                  value={lead.spent_paise ? `₹${(lead.spent_paise / 100).toLocaleString("en-IN")}` : "—"}
+                                />
+                                <MobileRecordField label="Came from" value={sourceLabel(lead.source)} />
+                                <MobileRecordField label="Last" value={lead.last_activity_at ? timeAgo(lead.last_activity_at) : "—"} />
+                                <MobileRecordField
+                                  label="Reply window"
+                                  value={(() => {
+                                    const status = getReplyWindowStatus(lead);
+                                    if (status.isOpen) {
+                                      return status.isUrgent ? `⚠ ${status.minutes}m left` : `${status.hours}h ${status.minutes}m left`;
+                                    }
+                                    return "Closed";
+                                  })()}
+                                />
+                                <MobileRecordField label="Assigned" value={lead.assigned_to ? callers.find((c) => c.id === lead.assigned_to)?.name || "Caller" : "Unassigned"} />
+                                <MobileRecordField label="Groups" value={<GroupsCell lead={lead} />} className="col-span-2" />
+                                {(lead.tags?.length ?? 0) > 0 && (
+                                  <MobileRecordField label="Tags" value={<TagChips tags={lead.tags} onPick={(t) => setUrlParam("tag", t)} />} className="col-span-2" />
+                                )}
+                              </MobileRecordGrid>
+                              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  {role === "owner" && (
+                                    <AssignButton
+                                      leadId={lead.id}
+                                      currentAssignedTo={lead.assigned_to}
+                                      callers={callers}
+                                      onAssigned={() => mutateList()}
+                                    />
+                                  )}
+                                </div>
+                                {rowAction(lead, now) === "reply" ? (
+                                  <Link
+                                    href={`/dashboard/conversations?lead=${encodeURIComponent(lead.id)}`}
+                                    className="inline-flex min-h-11 items-center whitespace-nowrap rounded-xl border border-primary px-4 text-xs font-bold text-primary hover:bg-primary/5"
+                                  >
+                                    Reply
+                                  </Link>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setSendTemplateLeadId(lead.id)}
+                                    disabled={lead.opted_out}
+                                    title={lead.opted_out ? "They said stop: no offers or campaign messages go to them" : undefined}
+                                    className="min-h-11 whitespace-nowrap rounded-xl border border-primary px-4 text-xs font-bold text-primary hover:bg-primary/5 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-400"
+                                  >
+                                    Send template
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
               )}
             </div>
 
             {/* Pagination */}
             {!isLoading && leads.length > 0 && (
-              <div className="flex items-center justify-between border-t border-[#f1f5f9] px-4 py-3">
-                <div className="text-xs text-[#64748b]">
-                  Showing {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, totalLeads)} of {totalLeads} {listName}
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setPage(Math.max(1, page - 1))}
-                    disabled={page === 1}
-                    className="px-2 py-1.5 text-xs font-bold text-[#0A1528] hover:opacity-70 disabled:opacity-40"
-                  >
-                    ‹ Prev
-                  </button>
-                  <div className="flex gap-1">
-                    {(() => {
-                      const totalPages = Math.ceil(totalLeads / PAGE_SIZE);
-                      const maxPages = 5;
-                      const pages: (number | string)[] = [];
-                      const range = Math.ceil(maxPages / 2);
-
-                      // Always include page 1
-                      pages.push(1);
-
-                      // Add pages around current page
-                      for (let i = Math.max(2, page - range); i <= Math.min(totalPages - 1, page + range); i++) {
-                        pages.push(i);
-                      }
-
-                      // Always include last page
-                      if (totalPages > 1 && !pages.includes(totalPages)) {
-                        pages.push(totalPages);
-                      }
-
-                      // Add ellipsis where needed
-                      const renderedPages: (number | string)[] = [];
-                      for (let i = 0; i < pages.length; i++) {
-                        if (i > 0 && (pages[i] as number) - (pages[i - 1] as number) > 1) {
-                          if (renderedPages[renderedPages.length - 1] !== "...") {
-                            renderedPages.push("...");
-                          }
-                        }
-                        renderedPages.push(pages[i]);
-                      }
-
-                      return renderedPages.map((pageNum, idx) => {
-                        if (pageNum === "...") {
-                          return (
-                            <span key={`dots-${idx}`} className="px-1 text-[#64748b]">
-                              ...
-                            </span>
-                          );
-                        }
-                        return (
-                          <button
-                            key={pageNum}
-                            onClick={() => setPage(pageNum as number)}
-                            className={cn(
-                              "h-8 min-w-8 rounded-lg border text-xs font-bold transition-colors",
-                              pageNum === page
-                                ? "bg-primary text-white border-primary"
-                                : "border-[#e2e8f0] text-[#0A1528] hover:border-primary hover:text-primary"
-                            )}
-                          >
-                            {pageNum}
-                          </button>
-                        );
-                      });
-                    })()}
-                  </div>
-                  <button
-                    onClick={() => setPage(Math.min(Math.ceil(totalLeads / PAGE_SIZE), page + 1))}
-                    disabled={page === Math.ceil(totalLeads / PAGE_SIZE)}
-                    className="px-2 py-1.5 text-xs font-bold text-[#0A1528] hover:opacity-70 disabled:opacity-40"
-                  >
-                    Next ›
-                  </button>
-                </div>
-              </div>
+              <Pagination page={page} total={totalLeads} pageSize={PAGE_SIZE} onPageChange={setPage} noun={listName} className="max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11" />
             )}
           </div>
         </div>

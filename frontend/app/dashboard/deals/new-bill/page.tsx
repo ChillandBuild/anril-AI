@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import useSWR from "swr";
 import { toast } from "sonner";
@@ -11,8 +11,12 @@ import { api, type NewBillItem, type NewBillResult, type NewBillVariant, type Se
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { cn } from "@/lib/utils";
 import { computeBill } from "../orders/billMath";
+import { billPayTotal, isPreviousBalanceRefusal, previousBalanceProblem, previousBalanceText, unpaidHintAction, unpaidHintLine, type PreviousBalance } from "./unpaidHint";
+import { prefillSoldBy } from "./prefill";
 import { reportSend, rupees } from "../orders/orderUi";
 import { ScanBox } from "../../catalog/ScanBox";
+import { isConnectionError, newClientRef, queueBill } from "@/lib/offlineBills";
+import { WaitingBills } from "./WaitingBills";
 
 type Line = {
   key: string; item: NewBillItem; variant: NewBillVariant | null; qty: number;
@@ -70,6 +74,8 @@ export default function NewBillPage() {
   const canManage = role === "owner" || permissions.includes("deals.manage");
   const { data: options, error } = useSWR("new-bill-options", () => api.orders.billOptions(), { revalidateOnFocus: false });
   const { data: shopRule } = useSWR("orders-advance-rule", () => api.orders.advanceRule(), { revalidateOnFocus: false });
+  const { data: advanceOpts } = useSWR("orders-advance-options", () => api.orders.advanceOptions(), { revalidateOnFocus: false });
+  const advanceLocked = role !== "owner" && advanceOpts?.staff_can_change === false; // v9.2 screen 155
 
   const [mode, setMode] = useState<"now" | "later">("now");
   const [group, setGroup] = useState("all");
@@ -79,7 +85,11 @@ export default function NewBillPage() {
   const [lines, setLines] = useState<Line[]>([]);
   const [phone, setPhone] = useState("");
   const [name, setName] = useState("");
-  const [known, setKnown] = useState<{ name?: string | null; orders?: number } | null>(null);
+  const [known, setKnown] = useState<{ name?: string | null; orders?: number; unpaidOrders?: number; unpaidOrderId?: string | null;
+    unpaidBalancePaise?: number; unpaidOrderLabel?: string | null; handledBy?: string | null; spentPaise?: number } | null>(null);
+  // P77: an older order's whole balance added to this bill (paid on that order, outside this bill's GST).
+  const [previous, setPrevious] = useState<PreviousBalance | null>(null);
+  const [lookupTick, setLookupTick] = useState(0); // bumped to look the customer up again (a changed balance)
   const [b2b, setB2b] = useState(false);
   const [gstin, setGstin] = useState("");
   const [business, setBusiness] = useState("");
@@ -87,12 +97,21 @@ export default function NewBillPage() {
   const [editDiscount, setEditDiscount] = useState(false);
   const [billType, setBillType] = useState<"gst" | "simple">("gst");
   const [soldBy, setSoldBy] = useState<string>("");
+  // P72: once staff tap a "Handled by" pill, the chat suggestion never changes it again.
+  const soldByTouched = useRef(false);
   const [method, setMethod] = useState<Method>("cash");
   const [advanceText, setAdvanceText] = useState("");
   const [handover, setHandover] = useState<"pickup" | "courier">("pickup");
   const [readyBy, setReadyBy] = useState("");
   const [saving, setSaving] = useState(false);
   const [done, setDone] = useState<NewBillResult | null>(null);
+  // v9.2 #74: one "send once" key per bill, kept across retries of the same bill until it is saved or reset.
+  const clientRef = useRef<string | null>(null);
+  // Phone: the size/colour picker opens below the item grid, so bring it into view.
+  const pickerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (picking && typeof window !== "undefined" && window.innerWidth < 1024) pickerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [picking]);
   const [waitFor, setWaitFor] = useState<NewBillVariant | null>(null);
 
   // Who is this number? (so a returning customer's name fills in)
@@ -102,16 +121,33 @@ export default function NewBillPage() {
       setKnown(null);
       return;
     }
+    let live = true;  // an answer for a number staff have since changed is dropped (it would suggest the wrong Handled by)
     const t = setTimeout(() => {
       api.orders.findCustomer(phone).then((r) => {
-        setKnown(r.found ? { name: r.name, orders: r.orders } : null);
+        if (!live) return;
+        setKnown(r.found ? { name: r.name, orders: r.orders, unpaidOrders: r.unpaid_orders, unpaidOrderId: r.unpaid_order_id,
+          unpaidBalancePaise: r.unpaid_balance_paise ?? 0, unpaidOrderLabel: r.unpaid_order_label ?? null,
+          handledBy: r.handled_by ?? null, spentPaise: r.total_spent_paise ?? 0 } : null);
         if (r.found && r.name && !name) setName(r.name);
-      }).catch(() => setKnown(null));
+      }).catch(() => { if (live) setKnown(null); });
     }, 350);
-    return () => clearTimeout(t);
+    return () => { live = false; clearTimeout(t); };
     // name is only read to avoid overwriting what was typed
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phone]);
+  }, [phone, lookupTick]);
+
+  // P77: an added balance belongs to that customer's order: another number (or a changed balance) takes it off.
+  useEffect(() => {
+    setPrevious((p) => (p && known?.unpaidOrderId === p.orderId && known?.unpaidBalancePaise === p.paise ? p : null));
+  }, [known]);
+
+  // P72: "Handled by" suggested from whoever chatted with this customer (never the AI), until staff pick.
+  // Follows the customer: a new number replaces the suggestion, no number clears it.
+  const handledBy = known?.handledBy ?? null;
+  useEffect(() => {
+    if (soldByTouched.current || !options) return;
+    setSoldBy(prefillSoldBy("", handledBy, options.team.map((t) => t.id)));
+  }, [handledBy, options]);
 
   const items = useMemo(() => options?.items ?? [], [options]);
   const groups = useMemo(() => {
@@ -159,6 +195,9 @@ export default function NewBillPage() {
   })();
   const advance = mode === "later" ? Math.min(advanceText.trim() ? rupeesToPaise(advanceText) : ruleAdvance, totals.total_paise) : totals.total_paise;
   const hasPhone = phone.replace(/\D/g, "").length >= 10;
+  // P77: the old balance is only taken with money in hand now (not Deliver later, not a pay link).
+  const previousOn = previous && mode === "now" && method !== "link" ? previous : null;
+  const payNow = billPayTotal(totals.total_paise, previousOn);
   const gstRate = (() => {
     const rates = new Set(lines.map((l) => l.item.gst_rate || 0).filter(Boolean));
     return rates.size === 1 ? Array.from(rates)[0] : null;
@@ -199,7 +238,9 @@ export default function NewBillPage() {
   function reset() {
     setLines([]); setPhone(""); setName(""); setKnown(null); setB2b(false); setGstin(""); setBusiness("");
     setDiscountText(""); setEditDiscount(false); setBillType("gst"); setMethod("cash"); setAdvanceText("");
-    setHandover("pickup"); setReadyBy(""); setDone(null); setPicking(null);
+    setHandover("pickup"); setReadyBy(""); setDone(null); setPicking(null); setPrevious(null);
+    clientRef.current = null;
+    if (!soldBy) soldByTouched.current = false;  // a pick carries to the next bill; an empty one lets the suggestion fill again
   }
 
   async function save() {
@@ -216,8 +257,9 @@ export default function NewBillPage() {
       return;
     }
     setSaving(true);
-    try {
-      const out = await api.orders.createBill({
+    clientRef.current ??= newClientRef();
+    const body = {
+        client_ref: clientRef.current,
         mode,
         phone: hasPhone ? phone : undefined,
         name: name.trim() || undefined,
@@ -232,14 +274,36 @@ export default function NewBillPage() {
         advance_paise: mode === "later" ? advance : undefined,
         handover: mode === "later" ? handover : undefined,
         ready_by: mode === "later" && readyBy ? readyBy : undefined,
-      });
+        settle_order_id: previousOn ? previousOn.orderId : undefined,
+        settle_paise: previousOn ? previousOn.paise : undefined,
+    };
+    try {
+      const out = await api.orders.createBill(body);
+      clientRef.current = null;
       setDone(out);
       reportSend(out.order.id, method === "link" ? "pay_link" : "bill", out.message);
       if (out.stock_short.length) {
         toast.message(`Sold more than the shelf shows: ${out.stock_short.map((s) => `${s.name} (${s.available} left)`).join(", ")}. Check the stock.`);
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't save the bill");
+      if (isConnectionError(e) && method !== "link") {
+        // No internet: keep the bill on this device; it goes out (once) when the connection is back.
+        queueBill({ client_ref: body.client_ref, body, made_at: new Date().toISOString(),
+                    label: `${name.trim() || "Walk-in"} · ${rupees(payNow)}` });
+        toast.message("No internet. The bill is saved on this device and goes out when you're back online.");
+        reset();
+      } else if (isConnectionError(e)) {
+        toast.error("A payment link needs the internet. Take cash, UPI or card, or try again when you're back online.");
+      } else {
+        const msg = e instanceof Error ? e.message : "Couldn't save the bill";
+        if (previousOn && isPreviousBalanceRefusal(msg)) {
+          // P77: the old balance changed or was paid: take the row off and fetch the customer again,
+          // so "Add to this bill" offers what is really left.
+          setPrevious(null);
+          setLookupTick((n) => n + 1);
+        }
+        toast.error(msg);
+      }
     } finally {
       setSaving(false);
     }
@@ -275,6 +339,21 @@ export default function NewBillPage() {
             {o.invoice_number ? `Bill ${o.invoice_number}` : `Order ${o.label}`}
             {o.payment === "paid" ? " · paid" : o.payment === "advance" ? ` · ${rupees(o.balance_paise)} left to pay` : " · waiting for payment"}
           </p>
+          {done.previous_balance && done.previous_balance.status !== "failed" && (
+            <p className="mt-2 text-sm font-semibold text-emerald-700">
+              Previous balance of {done.previous_balance.order_label} · {rupees(done.previous_balance.paise)} paid
+            </p>
+          )}
+          {done.previous_balance && previousBalanceProblem(done.previous_balance) && (
+            <div role="alert" className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-left text-xs text-amber-900">
+              <p className="font-bold">{previousBalanceProblem(done.previous_balance)}</p>
+              {done.previous_balance.order_label && (
+                <Link href={`/dashboard/deals/orders/${done.previous_balance.order_id}`} className="mt-1 inline-block font-bold underline">
+                  Open {done.previous_balance.order_label}
+                </Link>
+              )}
+            </div>
+          )}
           {done.message?.sent && <p className="mt-3 text-xs font-bold text-emerald-700">Sent to {o.customer_full.name || "them"} on WhatsApp</p>}
           {done.message && !done.message.sent && done.message.share_url && (
             <a href={done.message.share_url} target="_blank" rel="noopener noreferrer"
@@ -294,11 +373,12 @@ export default function NewBillPage() {
 
   return (
     <div className="space-y-4 md:-mt-3">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 max-md:hidden">
         <Link href="/dashboard/deals" className="inline-flex items-center gap-1.5 rounded-xl border border-[#e2e8f0] bg-white px-3 py-2 font-label text-xs font-bold text-[#334155] shadow-sm hover:border-slate-300">
           <ArrowLeft size={14} /> Orders
         </Link>
       </div>
+      <WaitingBills />
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_400px]">
         {/* ── left: items ─────────────────────────────────── */}
         <div className="min-w-0 space-y-3">
@@ -355,14 +435,14 @@ export default function NewBillPage() {
                 const inCart = lines.filter((l) => l.item.id === item.id).reduce((a, l) => a + l.qty, 0);
                 return (
                   <button key={item.id} type="button" onClick={() => tapItem(item)}
-                    className={cn("flex flex-col gap-1 rounded-2xl border bg-white p-3.5 text-left shadow-sm transition-all hover:-translate-y-px hover:shadow",
+                    className={cn("flex flex-col gap-0.5 rounded-2xl border bg-white p-2.5 text-left shadow-sm transition-all md:gap-1 md:p-3.5 hover:-translate-y-px hover:shadow",
                       picking?.id === item.id ? "border-primary ring-2 ring-primary/15" : "border-[#e2e8f0]")}>
                     <span className="flex items-start justify-between gap-2">
                       <span className="font-label text-sm font-bold text-[#0A1528]">{item.name}</span>
                       {inCart > 0 && <span className="rounded-full bg-primary px-1.5 font-label text-[10px] font-bold text-white">{inCart}</span>}
                     </span>
                     {optionsText(item) && <span className="text-[11px] text-on-surface-muted">{optionsText(item)}</span>}
-                    <span className="mt-1 flex items-end justify-between">
+                    <span className="flex items-end justify-between md:mt-1">
                       <span className="font-display text-base font-bold tabular-nums text-[#0A1528]">{item.price_paise != null ? rupees(item.price_paise) : "No price"}</span>
                       {stock != null && item.kind !== "service" && (
                         <span className={cn("text-[11px] font-semibold", stock === 0 ? "text-rose-600" : stock <= 2 ? "text-amber-700" : "text-on-surface-muted")}>
@@ -377,7 +457,7 @@ export default function NewBillPage() {
           )}
 
           {picking && (
-            <div className="rounded-2xl border-2 border-primary bg-white p-4 shadow-lg">
+            <div ref={pickerRef} className="rounded-2xl border-2 border-primary bg-white p-4 shadow-lg">
               <div className="flex items-start justify-between">
                 <h2 className="font-label text-sm font-bold text-[#0A1528]">{picking.name} · pick {picking.variants.some((v) => v.colour) ? "colour and size" : "size"}</h2>
                 <button type="button" onClick={() => setPicking(null)} aria-label="Close" className="text-[#94a3b8] hover:text-[#0A1528]"><X size={16} /></button>
@@ -446,7 +526,22 @@ export default function NewBillPage() {
             <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" aria-label="Customer name"
               className="mt-2 h-9 w-full rounded-xl border border-[#e2e8f0] px-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary-200" />
           )}
-          {known && <p className="mt-1 text-[11px] text-emerald-700">Returning customer{known.orders ? ` · ${known.orders} ${known.orders === 1 ? "order" : "orders"} before` : ""}</p>}
+          {known && <p className="mt-1 text-[11px] text-emerald-700">Returning customer{known.orders ? ` · ${known.orders} ${known.orders === 1 ? "order" : "orders"} before` : ""}{known.spentPaise ? ` · ${rupees(known.spentPaise)} spent` : ""}</p>}
+          {known?.unpaidOrderId && (known.unpaidOrders ?? 0) > 0 && (
+            <p className="mt-1 text-[11px] text-amber-700">
+              {unpaidHintLine(known.unpaidOrders ?? 1, known.unpaidBalancePaise)} ·{" "}
+              {unpaidHintAction(known.unpaidOrders ?? 1, known.unpaidBalancePaise) === "add" ? (
+                previous ? <span className="font-bold">Added to this bill</span> : (
+                  <button type="button" className="font-bold underline"
+                    onClick={() => setPrevious({ orderId: known.unpaidOrderId!, label: known.unpaidOrderLabel || "", paise: known.unpaidBalancePaise ?? 0 })}>
+                    Add to this bill
+                  </button>
+                )
+              ) : (
+                <Link href={`/dashboard/deals/orders/${known.unpaidOrderId}`} className="font-bold underline">{(known.unpaidOrders ?? 1) === 1 ? "Open it" : "Open the latest"}</Link>
+              )}
+            </p>
+          )}
 
           <label className="mt-3 flex cursor-pointer items-center gap-2 text-xs">
             <input type="checkbox" checked={b2b} onChange={(e) => setB2b(e.target.checked)} className="h-4 w-4 accent-[var(--primary)]" />
@@ -488,9 +583,9 @@ export default function NewBillPage() {
                       ) : null)}
                     </span>
                     <span className="flex items-center rounded-lg border border-[#e2e8f0]">
-                      <button type="button" onClick={() => changeQty(l.key, -1)} aria-label="One less" className="px-1.5 py-1 text-[#475569]"><Minus size={12} /></button>
+                      <button type="button" onClick={() => changeQty(l.key, -1)} aria-label="One less" className="flex h-8 w-8 items-center justify-center text-[#475569]"><Minus size={14} /></button>
                       <span className="w-6 text-center text-xs font-bold tabular-nums">{l.qty}</span>
-                      <button type="button" onClick={() => changeQty(l.key, 1)} aria-label="One more" className="px-1.5 py-1 text-[#475569]"><Plus size={12} /></button>
+                      <button type="button" onClick={() => changeQty(l.key, 1)} aria-label="One more" className="flex h-8 w-8 items-center justify-center text-[#475569]"><Plus size={14} /></button>
                     </span>
                     <span className="w-20 text-right text-sm font-bold tabular-nums">{rupees(linePrice(l) * l.qty)}</span>
                   </li>
@@ -516,6 +611,29 @@ export default function NewBillPage() {
               <span className="font-display text-lg font-bold text-[#0A1528]">Total</span>
               <span className="font-display text-2xl font-extrabold tabular-nums text-[#0A1528]">{rupees(totals.total_paise)}</span>
             </div>
+            {previous && (
+              <>
+                <div className={cn("mt-2 flex items-center gap-2 rounded-xl border px-3 py-2",
+                  previousOn ? "border-amber-200 bg-amber-50" : "border-dashed border-[#e2e8f0] bg-[#f8fafc] opacity-70")}>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-label text-[13px] font-bold text-[#0A1528]">{previousBalanceText(previous)}</span>
+                    <span className="block text-[11px] text-on-surface-muted">
+                      {previousOn ? "No GST on this bill." : "Only when they pay now"}
+                    </span>
+                  </span>
+                  <button type="button" onClick={() => setPrevious(null)} aria-label="Take the previous balance off this bill"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#64748b] hover:bg-white hover:text-[#0A1528]">
+                    <X size={15} />
+                  </button>
+                </div>
+                {previousOn && (
+                  <div className="mt-2 flex items-baseline justify-between border-t border-[#eef2f6] pt-2">
+                    <span className="font-display text-base font-bold text-[#0A1528]">To pay now</span>
+                    <span className="font-display text-2xl font-extrabold tabular-nums text-[#0A1528]">{rupees(payNow)}</span>
+                  </div>
+                )}
+              </>
+            )}
           </div>
 
           <div className="mt-3 grid grid-cols-2 gap-2" role="group" aria-label="Bill type">
@@ -535,8 +653,8 @@ export default function NewBillPage() {
             <div className="mt-3">
               <p className="mb-1.5 font-label text-xs font-bold text-[#0A1528]">Handled by</p>
               <div className="flex flex-wrap gap-1.5">
-                {[...options.team.map((t) => ({ id: t.id, label: t.name })), { id: "ai", label: "AI agent" }].map((t) => (
-                  <button key={t.id} type="button" onClick={() => setSoldBy(soldBy === t.id ? "" : t.id)} aria-pressed={soldBy === t.id}
+                {[...options.team.map((t) => ({ id: t.id, label: t.name })), { id: "ai", label: "Anril AI" }].map((t) => (
+                  <button key={t.id} type="button" onClick={() => { soldByTouched.current = true; setSoldBy(soldBy === t.id ? "" : t.id); }} aria-pressed={soldBy === t.id}
                     className={cn("inline-flex items-center gap-1 rounded-full border px-3 py-1 font-label text-xs font-bold",
                       soldBy === t.id ? "border-primary bg-primary-50 text-primary-800" : "border-[#e2e8f0] text-[#334155]")}>
                     {t.id === "ai" && <Bot size={12} />} {t.label}
@@ -560,8 +678,9 @@ export default function NewBillPage() {
               <div className="grid grid-cols-2 gap-2">
                 <label className="text-[11px] font-bold text-[#334155]">Advance now
                   <input value={advanceText} onChange={(e) => setAdvanceText(e.target.value.replace(/[^\d.]/g, ""))} inputMode="decimal"
-                    placeholder={ruleAdvance ? `₹${ruleAdvance / 100} (shop rule)` : "₹0"}
-                    className="mt-1 h-9 w-full rounded-lg border border-[#e2e8f0] bg-white px-2 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-primary-200" />
+                    placeholder={ruleAdvance ? `₹${ruleAdvance / 100} (shop rule)` : "₹0"} disabled={advanceLocked}
+                    title={advanceLocked ? "The owner set one advance rule for every order" : undefined}
+                    className="mt-1 h-9 w-full rounded-lg border border-[#e2e8f0] bg-white px-2 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-primary-200 disabled:bg-[#f1f5f9] disabled:text-[#64748b]" />
                 </label>
                 <label className="text-[11px] font-bold text-[#334155]">Ready by
                   <input type="date" value={readyBy} onChange={(e) => setReadyBy(e.target.value)}
@@ -596,8 +715,8 @@ export default function NewBillPage() {
       {/* Phones: the bill is below the items, so keep the total in reach. */}
       {lines.length > 0 && (
         <a href="#the-bill"
-          className="fixed inset-x-4 bottom-4 z-30 flex items-center justify-between rounded-2xl bg-[#0A1528] px-4 py-3 font-label text-sm font-bold text-white shadow-xl lg:hidden">
-          <span>{lines.reduce((a, l) => a + l.qty, 0)} {lines.reduce((a, l) => a + l.qty, 0) === 1 ? "item" : "items"} · {rupees(totals.total_paise)}</span>
+          className="fixed inset-x-4 bottom-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom,0px)+0.5rem)] z-30 flex items-center justify-between rounded-2xl bg-primary px-4 py-3 font-label text-sm font-bold text-white shadow-xl lg:hidden">
+          <span>{lines.reduce((a, l) => a + l.qty, 0)} {lines.reduce((a, l) => a + l.qty, 0) === 1 ? "item" : "items"} · {rupees(payNow)}</span>
           <span>Go to bill ↓</span>
         </a>
       )}

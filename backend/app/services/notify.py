@@ -234,9 +234,12 @@ def notify_callback_claimable(
                 owner = _owner_user_id(db, tenant_id)
                 if owner:
                     recipients.add(owner)
+        # The [lead_id:] tag (hidden by the bell and the push) lets clear_pool_notifications_for_lead mark
+        # this alert read for everyone once someone claims the call-back.
+        tagged = f"{message} [lead_id:{lead_id}]"
         for uid in recipients - exclude:
             notify_user(
-                tenant_id, uid, "callback_claimable", title, message,
+                tenant_id, uid, "callback_claimable", title, tagged,
                 db=db, push_url="/dashboard/telecalling/scheduled",
             )
     except Exception as e:

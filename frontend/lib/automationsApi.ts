@@ -51,6 +51,9 @@ export type EveningSummary = {
   on: boolean;
   template_name: string;
   template_status: string | null;
+  v2_status?: string | null;
+  /** What 8 PM would actually send: the new (v2) summary, the old one, or nothing yet. */
+  sending?: "new" | "old" | null;
   waiting_for_approval: boolean;
   note: string | null;
   last_sent_on?: string | null;

@@ -8,11 +8,14 @@ import { toast } from "sonner";
 import { api, CatalogItemDetail, CatalogVariantGroup, StockWhy, type AdvanceRule } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Select } from "@/components/ui/Select";
+import { BusinessLineSelect, useBusinessLines } from "@/components/BusinessLineSelect";
+import { withBusinessLine } from "@/components/BusinessBadge";
 import { useAuthRole } from "../../../contexts/AuthRoleContext";
 import { ChipInput, SIZE_PRESETS, cellKey } from "../../VariantChips";
 import { StockHistoryDrawer } from "../../StockHistoryDrawer";
 import { DEFAULT_LOW_AT, GST_RATE_OPTIONS, formatPaise } from "../../money";
 import { costsHidden } from "@/lib/billBrand";
+import { shopSettingsApi } from "@/lib/shopSettingsApi";
 
 const ITEM_TYPES = ["product", "service", "property", "course", "other"];
 
@@ -29,6 +32,13 @@ type Saved = { id: string; stock: number };
 type Target = { variantId: string | null; label: string; current: number };
 
 const toPaise = (rupees: string) => (rupees.trim() === "" ? null : Math.round(Number(rupees) * 100));
+/** The item's other attributes stay as they are; only "category" changes (blank removes it). */
+function withCategory(attrs: Record<string, string> | undefined, category: string): Record<string, string> {
+  const { category: _old, ...rest } = attrs ?? {};
+  void _old;
+  const next = category.trim().replace(/\s+/g, " ");
+  return next ? { ...rest, category: next } : rest;
+}
 const toRupees = (paise: number | null | undefined) => (paise == null ? "" : String(paise / 100));
 const badNumber = (v: string) => v.trim() !== "" && (Number.isNaN(Number(v)) || Number(v) < 0);
 
@@ -83,11 +93,15 @@ export default function CatalogueItemPage() {
   const [cost, setCost] = useState("");
   const [lowAt, setLowAt] = useState("");
   const [description, setDescription] = useState("");
+  const [category, setCategory] = useState("");
+  const [lineId, setLineId] = useState<string | null>(null);
+  const biz = useBusinessLines();
+  const [categoryChoices, setCategoryChoices] = useState<string[]>([]);
   const [ready, setReady] = useState(true);
   const [batches, setBatches] = useState(false);
   // Barcodes: the maker's barcode (EAN) is typed here; Anril's own code is made when labels are printed.
   const [ean, setEan] = useState("");
-  // Advance payment and what the AI agent can tell customers (migration 315)
+  // Advance payment and what Anril AI can tell customers (migration 315)
   const [advMode, setAdvMode] = useState<"shop" | "own" | "none">("shop");
   const [advKind, setAdvKind] = useState<"percent" | "fixed">("fixed");
   const [advValue, setAdvValue] = useState("");
@@ -111,6 +125,7 @@ export default function CatalogueItemPage() {
   const [to, setTo] = useState(0);
   const [why, setWhy] = useState<StockWhy | null>(null);
   const [correcting, setCorrecting] = useState(false);
+  const [damagedPhoto, setDamagedPhoto] = useState<File | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -125,9 +140,9 @@ export default function CatalogueItemPage() {
   const isProduct = itemType === "product";
 
   const formState = useCallback(() => JSON.stringify({
-    name, itemType, groupId, price, priceNote, gst, hsn, cost, lowAt, description, ready, batches, ean, advMode, advKind, advValue, sharePrice,
+    name, itemType, groupId, price, priceNote, gst, hsn, cost, lowAt, description, category, lineId, ready, batches, ean, advMode, advKind, advValue, sharePrice,
     aiDiscount, openingStock, sizes, colours, rowPrice, newStock,
-  }), [name, itemType, groupId, price, priceNote, gst, hsn, cost, lowAt, description, ready, batches, ean, advMode, advKind, advValue,
+  }), [name, itemType, groupId, price, priceNote, gst, hsn, cost, lowAt, description, category, lineId, ready, batches, ean, advMode, advKind, advValue,
     sharePrice, aiDiscount, openingStock, sizes, colours, rowPrice, newStock]);
 
   const fill = useCallback((d: CatalogItemDetail) => {
@@ -142,6 +157,8 @@ export default function CatalogueItemPage() {
     setCost(toRupees(d.cost_price_paise));
     setLowAt(d.low_stock_at != null ? String(d.low_stock_at) : "");
     setDescription(d.description ?? "");
+    setCategory(d.attributes?.category ?? "");
+    setLineId(d.business_line_id ?? null);
     setReady(d.status === "ready");
     setBatches(d.tracks_batches === true);
     const rule = d.advance_rule;
@@ -166,6 +183,7 @@ export default function CatalogueItemPage() {
   useEffect(() => {
     api.catalog.listVariantGroups().then(setGroups).catch(() => setGroups([]));
     api.orders.advanceRule().then(setShopRule).catch(() => setShopRule(null));
+    shopSettingsApi.get().then((v) => setCategoryChoices(v.categories_available)).catch(() => setCategoryChoices([]));
     if (isNew) {
       snapshot.current = "";
       return;
@@ -227,10 +245,11 @@ export default function CatalogueItemPage() {
         setGroupId(created.id);
         setNewGroup(null);
       }
-      const payload = {
+      const payload = withBusinessLine({
         name: name.trim(),
         item_type: itemType,
         description: description.trim() || null,
+        attributes: withCategory(detail?.attributes, category),
         variant_group_id: group,
         price_paise: toPaise(price),
         price_note: priceNote.trim() || null,
@@ -244,7 +263,7 @@ export default function CatalogueItemPage() {
         ai_max_discount_pct: Math.max(0, Math.min(50, Math.round(Number(aiDiscount) || 0))),
         status: (ready ? "ready" : "draft") as "ready" | "draft",
         ...(isNew && isProduct && !useGrid && openingStock.trim() !== "" ? { stock_quantity: Math.round(Number(openingStock)) } : {}),
-      };
+      }, biz.shown, lineId);
       const item = isNew ? await api.catalog.createItem(payload) : await api.catalog.updateItem(id, payload);
       if (isNew && payload.status === "ready") await api.catalog.updateItem(item.id, { status: "ready" });
       if (useGrid || hadGrid) {
@@ -284,8 +303,12 @@ export default function CatalogueItemPage() {
     if (!detail || !target || !why) return;
     setCorrecting(true);
     try {
-      const updated = await api.catalog.correctStock(detail.id, { variant_id: target.variantId, to, why });
+      const photo = why === "damaged" && damagedPhoto ? await api.catalog.uploadStockPhoto(detail.id, damagedPhoto) : null;
+      const updated = await api.catalog.correctStock(detail.id, {
+        variant_id: target.variantId, to, why, ...(photo ? { photo_path: photo.path } : {}),
+      });
       setDetail(updated);
+      setDamagedPhoto(null);
       toast.success("Stock corrected and saved in the history");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Couldn't correct the stock");
@@ -306,6 +329,17 @@ export default function CatalogueItemPage() {
     } finally {
       setUploading(false);
       if (fileRef.current) fileRef.current.value = "";
+    }
+  }
+
+  async function setPhotoColour(mediaId: string, colour: string) {
+    if (!detail) return;
+    try {
+      const saved = await api.catalog.updateMedia(mediaId, { colour: colour || null });
+      const next = (saved as { colour?: string | null }).colour ?? null;
+      setDetail((d) => (d ? { ...d, photos: d.photos.map((x) => (x.id === mediaId ? { ...x, colour: next } : x)) } : d));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Couldn't save the colour");
     }
   }
 
@@ -364,14 +398,24 @@ export default function CatalogueItemPage() {
           <Card title="Basic">
             <div className="mb-4 flex flex-wrap items-center gap-2">
               {detail?.photos.map((p) => (
-                <div key={p.id} className="group relative h-20 w-20 overflow-hidden rounded-xl border border-border bg-surface-low">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={p.url} alt={p.label ?? name} className="h-full w-full object-cover" />
-                  {canManage && (
-                    <button type="button" onClick={() => removePhoto(p.id)} aria-label="Remove photo"
-                      className="absolute right-1 top-1 hidden rounded-full bg-black/60 p-0.5 text-white group-hover:block">
-                      <X size={12} />
-                    </button>
+                <div key={p.id} className="flex w-24 flex-col gap-1">
+                  <div className="group relative h-20 w-20 overflow-hidden rounded-xl border border-border bg-surface-low">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={p.url} alt={p.label ?? name} className="h-full w-full object-cover" />
+                    {canManage && (
+                      <button type="button" onClick={() => removePhoto(p.id)} aria-label="Remove photo"
+                        className="absolute right-1 top-1 rounded-full bg-black/60 p-0.5 text-white max-lg:block lg:hidden lg:group-hover:block">
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+                  {detail.colours.length > 0 && (canManage || p.colour) && (
+                    <select value={p.colour ?? ""} disabled={!canManage} onChange={(e) => void setPhotoColour(p.id, e.target.value)}
+                      aria-label="Colour in this photo" title="The AI will not send this photo when this colour is out of stock"
+                      className="w-24 rounded-md border border-border bg-white px-1 py-0.5 text-[11px] text-ink">
+                      <option value="">Any colour</option>
+                      {detail.colours.map((c) => <option key={c} value={c}>{c}</option>)}
+                    </select>
                   )}
                 </div>
               ))}
@@ -438,6 +482,18 @@ export default function CatalogueItemPage() {
               <textarea value={description} onChange={(e) => setDescription(e.target.value)} disabled={ro} rows={2}
                 className="w-full rounded-xl border border-border bg-white px-3 py-2 text-sm outline-none focus:border-primary" placeholder="Pure silk, zari border, 6.2 m with blouse" />
             </Field>
+            <Field label="Category" className="mt-3" hint="Groups items into tabs in your WhatsApp online shop, like Sarees or Kurtas.">
+              <input value={category} onChange={(e) => setCategory(e.target.value)} disabled={ro} maxLength={30} list="item-category-choices"
+                className={inputCls} placeholder="Sarees" />
+              <datalist id="item-category-choices">
+                {categoryChoices.map((c) => <option key={c} value={c} />)}
+              </datalist>
+            </Field>
+            {biz.shown && (
+              <Field label="Business" className="mt-3" hint="Which business this item belongs to. Shared means every business can offer it.">
+                <BusinessLineSelect value={lineId} onChange={setLineId} lines={biz.lines} enabled={biz.shown} disabled={ro} className="w-full" />
+              </Field>
+            )}
             <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-xl bg-surface-low px-3 py-2.5">
               <input type="checkbox" checked={ready} disabled={ro} onChange={(e) => setReady(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[var(--primary)]" />
               <span className="text-sm">
@@ -615,6 +671,18 @@ export default function CatalogueItemPage() {
                   </button>
                 ))}
               </div>
+              {why === "damaged" && (
+                <label className="mt-3 block text-sm">
+                  <span className="font-semibold text-ink">Photo of the damaged pieces <span className="font-normal text-ink-muted">(if you like)</span></span>
+                  <input type="file" accept="image/jpeg,image/png,image/webp" aria-label="Photo of the damaged pieces"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0] ?? null;
+                      if (f && f.size > 5 * 1024 * 1024) { toast.error("That picture is too big. Keep it under 5 MB."); e.target.value = ""; setDamagedPhoto(null); return; }
+                      setDamagedPhoto(f);
+                    }}
+                    className="mt-1 block w-full text-xs text-ink-muted file:mr-2 file:rounded-lg file:border file:border-border file:bg-white file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-ink" />
+                </label>
+              )}
               <button type="button" onClick={saveCorrection} disabled={!why || to === target.current || correcting}
                 className="btn-primary mt-3 inline-flex h-9 w-full items-center justify-center gap-1.5 !py-0 disabled:opacity-50">
                 {correcting && <Loader2 size={14} className="animate-spin" />} Save correction
@@ -650,7 +718,7 @@ export default function CatalogueItemPage() {
                   </label>
                 ))}
               </div>
-              <p className="mt-2 text-xs text-ink-muted">Bills, quotes and the AI agent&apos;s payment link ask for this. Staff can still change it on one order.</p>
+              <p className="mt-2 text-xs text-ink-muted">Bills, quotes and Anril AI&apos;s payment link ask for this. Staff can still change it on one order.</p>
             </Card>
           )}
 
@@ -715,7 +783,7 @@ function WhatsAppCard({ detail }: { detail: CatalogItemDetail }) {
 }
 
 
-/* What the AI agent can tell customers (migration 315): the two switches and an example reply built
+/* What Anril AI can tell customers (migration 315): the two switches and an example reply built
  * from this item. The AI writes its own words, in the customer's language; this shows what it may say. */
 function AiCard({ name, price, sizes, colours, stock, sharePrice, setSharePrice, discount, setDiscount, advance, ro }: {
   name: string; price: string; sizes: string[]; colours: string[]; stock: number | null; sharePrice: boolean;
@@ -731,7 +799,7 @@ function AiCard({ name, price, sizes, colours, stock, sharePrice, setSharePrice,
     ? `${title} ${price.trim() ? `₹${Number(price).toLocaleString("en-IN")} ` : ""}🙏${bits ? ` ${bits}.` : ""}${stock != null && stock > 0 && stock <= 3 ? ` Only ${stock} left!` : ""}${advance ? ` ${advance} advance-la book pannalam.` : ""} Photos anuppava?`
     : `${title} irukku 🙏${bits ? ` ${bits}.` : ""} Price-a namma team ungalukku message pannuvanga.`;
   return (
-    <Card title="What the AI agent can tell customers">
+    <Card title="What Anril AI can tell customers">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-ink">
           <input type="checkbox" checked={sharePrice} disabled={ro} onChange={(e) => setSharePrice(e.target.checked)} className="h-4 w-4 accent-[var(--primary)]" />

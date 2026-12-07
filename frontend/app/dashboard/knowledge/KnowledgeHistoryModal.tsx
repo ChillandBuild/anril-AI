@@ -24,7 +24,6 @@ const REASON_LABEL: Record<KnowledgeVersionReason, string> = {
   edit: "Edited by hand",
   upload: "From an uploaded file",
   delete_document: "A file was deleted",
-  resort: "From re-sorting a file",
   restore: "Restored an older version",
 };
 
@@ -133,7 +132,7 @@ export default function KnowledgeHistoryModal({ kind, documentId, title, canRest
                     )}
                   >
                     <span className="flex items-center gap-1.5 font-label text-xs font-semibold text-on-surface">
-                      {REASON_LABEL[v.reason] ?? v.reason}
+                      {REASON_LABEL[v.reason] ?? "An earlier change"}
                       {i === 0 && (
                         <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold uppercase text-emerald-700">
                           Now
@@ -170,7 +169,7 @@ export default function KnowledgeHistoryModal({ kind, documentId, title, canRest
                       <button
                         onClick={restore}
                         disabled={restoring}
-                        className="flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-1.5 font-label text-xs font-semibold text-white shadow-xs transition-colors hover:bg-primary/90 disabled:opacity-50"
+                        className="flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-1.5 font-label text-xs font-semibold text-white shadow-sm transition-colors hover:bg-primary/90 disabled:opacity-50"
                       >
                         {restoring ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />} Restore this version
                       </button>

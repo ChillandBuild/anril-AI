@@ -10,11 +10,15 @@ import type { DamagedAction, StockInResult, SupplierPayMethod } from "@/lib/api"
 import { cn } from "@/lib/utils";
 import { AiraLoader } from "@/components/AiraLoader";
 import { Select } from "@/components/ui/Select";
+import { MobileRecordCard } from "@/components/MobileRecord";
 import { usePurchaseOptions, usePurchaseOrder } from "@/hooks/useApi";
-import { Field, GST_RATES, ItemPicker, inputCls, lastCost, rupees, toPaise, todayIso, variantLabel } from "../shared";
+import { costTextOf, costsWereHidden, isAmount } from "@/lib/costPrivacy";
+import { useAuthRole } from "../../contexts/AuthRoleContext";
+import { CostsHiddenNote, Field, GST_RATES, ItemPicker, inputCls, lastCostText, rupees, toPaise, todayIso, variantLabel } from "../shared";
 import { ScanBox } from "../../catalog/ScanBox";
+import { expiryTone, type ExpiryTone } from "./expiry";
 
-/* Stock in: what came from a supplier. Opened with ?po=<id> it is "Goods came" for that purchase
+/* Stock in: what came from a supplier. Opened with ?po=<id> it is "Stock in" for that purchase
  * order: the lines are the order's, so staff only tick what arrived. */
 
 interface Line {
@@ -33,8 +37,31 @@ interface Line {
   /** Batches & expiry: only for items that track batches. */
   batch_no?: string;
   expiry?: string;
+  /** The batch no. / the expiry was read from the bill photo and not edited yet (one flag each). */
+  batchFromBill?: boolean;
+  expiryFromBill?: boolean;
   /** From the bill photo: a size/colour the item doesn't have yet (made on Save). */
   newVariant?: { size: string | null; colour: string | null } | null;
+}
+
+const TONE_NOTE: Record<ExpiryTone, { text: string; cls: string } | null> = {
+  empty: { text: "Add the expiry so Anril can warn you before it.", cls: "text-amber-700" },
+  expired: { text: "Already expired", cls: "font-semibold text-red-600" },
+  soon: { text: "Expires in less than 6 months", cls: "font-semibold text-orange-600" },
+  ok: null,
+};
+
+function ExpiryNote({ line }: { line: Line }) {
+  const note = TONE_NOTE[expiryTone(line.expiry ?? "", new Date())];
+  const readByAi = line.batchFromBill && line.expiryFromBill ? "read by AI"
+    : line.batchFromBill ? "batch read by AI" : line.expiryFromBill ? "expiry read by AI" : null;
+  if (!note && !readByAi) return null;
+  return (
+    <span className="flex w-full flex-wrap items-center gap-1.5 text-[11px]">
+      {readByAi && <span className="rounded-full bg-sky-50 px-2 py-0.5 font-semibold text-sky-700">{readByAi}</span>}
+      {note && <span className={note.cls}>{note.text}</span>}
+    </span>
+  );
 }
 
 const DAMAGED: { value: DamagedAction; label: string }[] = [
@@ -48,6 +75,10 @@ export default function StockInPage() {
   const poId = useSearchParams().get("po");
   const { data: opts, error } = usePurchaseOptions();
   const { data: po } = usePurchaseOrder(poId);
+  const { costsOwnerOnly } = useAuthRole();
+  // "Only I can see cost price and profit": saved costs don't come to this login, so each cost box
+  // starts empty and must be typed from the supplier's bill (an empty box would save ₹0 as the cost price).
+  const noCosts = costsOwnerOnly || costsWereHidden(opts) || costsWereHidden(po);
   const [supplierId, setSupplierId] = useState("");
   const [newSupplier, setNewSupplier] = useState("");
   const [billNo, setBillNo] = useState("");
@@ -79,7 +110,7 @@ export default function StockInPage() {
       return {
         key: li.id, catalog_item_id: li.catalog_item_id, variant_id: li.variant_id, po_line_id: li.id, label: li.label,
         ordered: li.qty_ordered, still, good: String(still), damaged: "0", action: null,
-        cost: String(li.unit_cost_paise / 100), gst_rate: Number(li.gst_rate),
+        cost: costTextOf(li.unit_cost_paise), gst_rate: Number(li.gst_rate),
       };
     }));
   }, [po]);
@@ -104,13 +135,14 @@ export default function StockInPage() {
   const addPicked = (item: (typeof opts.items)[number], variantId: string | null) => {
     setLines((ls) => [...ls, { key: `${item.id}:${variantId ?? ""}:${Date.now()}`, catalog_item_id: item.id, variant_id: variantId,
       po_line_id: null, label: variantLabel(item, variantId), ordered: null, still: null, good: "1", damaged: "0", action: null,
-      cost: String(lastCost(item, variantId) / 100), gst_rate: item.gst_rate }]);
+      cost: lastCostText(item, variantId, noCosts), gst_rate: item.gst_rate }]);
   };
   const update = (key: string, patch: Partial<Line>) => setLines((ls) => ls.map((li) => (li.key === key ? { ...li, ...patch } : li)));
   const needsAction = lines.some((li) => Number(li.damaged) > 0 && !li.action);
   const paidPaise = toPaise(paidText);
   const payBad = pay === "part" && !(paidPaise > 0 && paidPaise < totals.total);
-  const ready = lines.some((li) => (Number(li.good) || 0) + (Number(li.damaged) || 0) > 0) && !needsAction && !payBad
+  const costMissing = noCosts && lines.some((li) => (Number(li.good) || 0) + (Number(li.damaged) || 0) > 0 && !li.cost.trim());
+  const ready = lines.some((li) => (Number(li.good) || 0) + (Number(li.damaged) || 0) > 0) && !needsAction && !payBad && !costMissing
     && (pay === "later" || Boolean(supplierId || newSupplier.trim()));
   const short = lines.reduce((n, li) => n + (li.still != null ? Math.max(0, li.still - (Number(li.good) || 0)) : 0), 0);
   const damagedAside = lines.reduce((n, li) => n + (li.action && li.action !== "discount" ? Number(li.damaged) || 0 : 0), 0);
@@ -131,6 +163,7 @@ export default function StockInPage() {
         newVariant: li.variant_id ? null : li.new_variant ?? null,
         label: li.label!, ordered: null, still: null, good: String(li.qty_good), damaged: "0", action: null,
         cost: String(li.unit_cost_paise / 100), gst_rate: Number(li.gst_rate) || 0,
+        batch_no: li.batch_no || undefined, expiry: li.expiry || undefined, batchFromBill: Boolean(li.batch_no), expiryFromBill: Boolean(li.expiry),
       }))]);
       const missed = read.lines.length - matched.length;
       if (missed) toast.message(`Read ${matched.length} lines. ${missed} didn't match an item (${read.lines.filter((l) => !l.catalog_item_id).map((l) => l.read_name).join(", ")}): add them with “Add item”.`);
@@ -175,7 +208,7 @@ export default function StockInPage() {
         <p className="text-4xl" aria-hidden>📥</p>
         <h1 className="font-display text-xl font-bold text-ink">Stock +{done.pieces_in} saved</h1>
         <p className="text-sm text-ink-muted">
-          Bill {rupees(done.total_paise)}. Cost prices updated.{done.damaged_aside ? ` ${done.damaged_aside} damaged kept aside.` : ""}
+          {isAmount(done.total_paise) ? `Bill ${rupees(done.total_paise)}. ` : ""}{noCosts ? "" : "Cost prices updated."}{done.damaged_aside ? ` ${done.damaged_aside} damaged kept aside.` : ""}
         </p>
         {people > 0 && (
           <div className="rounded-card border border-primary/30 bg-primary-50/60 px-4 py-3 text-sm text-ink">
@@ -199,7 +232,7 @@ export default function StockInPage() {
           <ArrowLeft size={14} /> {poId ? "Purchase orders" : "Stock in"}
         </Link>
         <div className="flex items-center gap-2">
-          {po && <span className="text-sm font-semibold text-ink">Goods came · {po.po_number} from {po.supplier.name}</span>}
+          {po && <span className="text-sm font-semibold text-ink">Stock in · {po.po_number} from {po.supplier.name}</span>}
           <input ref={photo} type="file" hidden accept="image/jpeg,image/png,application/pdf" onChange={(e) => readBill(e.target.files?.[0])} />
           <button type="button" onClick={() => photo.current?.click()} disabled={reading}
             className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-white px-3 text-sm font-semibold text-ink hover:bg-surface-low disabled:opacity-60">
@@ -226,8 +259,87 @@ export default function StockInPage() {
             <Field label="Received by"><input className={inputCls} value={receivedBy} onChange={(e) => setReceivedBy(e.target.value)} placeholder="Meena" /></Field>
           </div>
 
-          <div className="overflow-x-auto rounded-card border border-border bg-white shadow-sm">
-            <table className="w-full min-w-[820px] text-sm">
+          <div className="md:overflow-x-auto md:rounded-card md:border md:border-border md:bg-white md:shadow-sm">
+            <div className="space-y-2 md:hidden">
+              {lines.length === 0 && (
+                <p className="rounded-2xl border border-surface-mid bg-white px-4 py-8 text-center text-sm text-ink-muted">Add what came, or take a photo of the supplier&apos;s bill.</p>
+              )}
+              {lines.map((li) => {
+                const damaged = Number(li.damaged) || 0;
+                const kept = (Number(li.good) || 0) + (li.action === "discount" ? damaged : 0);
+                const still = li.still != null ? Math.max(0, li.still - (Number(li.good) || 0)) : null;
+                return (
+                  <MobileRecordCard key={li.key} className="p-3">
+                    <p className="text-sm font-bold text-ink">
+                      {li.label}
+                      {li.newVariant && <span className="ml-1.5 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">new size/colour: added on Save</span>}
+                    </p>
+                    {poId && (
+                      <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-ink-muted">
+                        Ordered <span className="font-semibold text-ink">{li.ordered}</span>
+                        {" · "}Still to come{" "}
+                        {still ? <span className="rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-amber-800">{still} pcs</span>
+                          : <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700"><Check size={12} className="inline" /></span>}
+                      </p>
+                    )}
+                    {opts.items.find((it) => it.id === li.catalog_item_id)?.tracks_batches && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        <input value={li.batch_no ?? ""} maxLength={40} placeholder="Batch no." aria-label={`Batch no. of ${li.label}`}
+                          onChange={(e) => update(li.key, { batch_no: e.target.value, batchFromBill: false })}
+                          className="min-h-10 w-32 rounded-lg border border-border px-2 font-mono text-base uppercase" />
+                        <input type="date" value={li.expiry ?? ""} aria-label={`Expiry of ${li.label}`}
+                          onChange={(e) => update(li.key, { expiry: e.target.value, expiryFromBill: false })}
+                          className={cn("min-h-10 rounded-lg border px-2 text-base", li.expiry ? "border-border" : "border-amber-300")} />
+                        <ExpiryNote line={li} />
+                      </div>
+                    )}
+                    <div className="mt-3 grid grid-cols-2 gap-2">
+                      <label className="block min-w-0 space-y-1">
+                        <span className="font-label text-[10px] font-bold uppercase tracking-wider text-ink-muted">{poId ? "Good" : "Qty"}</span>
+                        <input value={li.good} inputMode="numeric" aria-label={`Good pieces of ${li.label}`}
+                          onChange={(e) => update(li.key, { good: e.target.value.replace(/\D/g, "") })}
+                          className="min-h-10 w-full rounded-lg border border-border px-2 text-base tabular-nums text-center font-bold text-emerald-700" />
+                      </label>
+                      <label className="block min-w-0 space-y-1">
+                        <span className="font-label text-[10px] font-bold uppercase tracking-wider text-ink-muted">Damaged</span>
+                        <input value={li.damaged} inputMode="numeric" aria-label={`Damaged pieces of ${li.label}`}
+                          onChange={(e) => update(li.key, { damaged: e.target.value.replace(/\D/g, "") })}
+                          className={cn("min-h-10 w-full rounded-lg border px-2 text-center text-base tabular-nums", damaged ? "border-rose-300 text-rose-700" : "border-border")} />
+                      </label>
+                      <label className="block min-w-0 space-y-1">
+                        <span className="font-label text-[10px] font-bold uppercase tracking-wider text-ink-muted">Cost each</span>
+                        <input value={li.cost} inputMode="decimal" aria-label={`Cost of ${li.label}`} onChange={(e) => update(li.key, { cost: e.target.value })}
+                          className="min-h-10 w-full rounded-lg border border-border px-2 text-base tabular-nums" />
+                      </label>
+                      <div className="block min-w-0 space-y-1">
+                        <span className="font-label text-[10px] font-bold uppercase tracking-wider text-ink-muted">GST</span>
+                        <Select size="md" value={String(li.gst_rate)} aria-label={`GST on ${li.label}`}
+                          onChange={(v) => update(li.key, { gst_rate: Number(v) })} options={GST_RATES.map((r) => ({ value: String(r), label: `${r}%` }))} />
+                      </div>
+                    </div>
+                    {damaged > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {DAMAGED.map((d) => (
+                          <button key={d.value} type="button" onClick={() => update(li.key, { action: d.value })}
+                            className={cn("min-h-8 rounded-lg border px-2 py-1 text-left text-xs font-semibold",
+                              li.action === d.value ? "border-primary bg-primary-50 text-primary-800" : "border-border text-ink-secondary hover:bg-surface-low")}>
+                            {d.label}{d.value === "less_on_bill" ? ` (${rupees(damaged * (toPaise(li.cost) || 0))})` : ""}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <div className="mt-3 flex items-center justify-between gap-2">
+                      <p className="text-[13px] text-ink-muted">Total <b className="tabular-nums text-ink">{rupees(kept * (toPaise(li.cost) || 0))}</b></p>
+                      {!li.po_line_id && (
+                        <button type="button" onClick={() => setLines((ls) => ls.filter((x) => x.key !== li.key))} aria-label={`Remove ${li.label}`}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted hover:bg-red-50 hover:text-red-600"><Trash2 size={15} /></button>
+                      )}
+                    </div>
+                  </MobileRecordCard>
+                );
+              })}
+            </div>
+            <table className="hidden w-full min-w-[820px] text-sm md:table">
               <thead>
                 <tr className="border-b border-border bg-surface-low text-left font-mono text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
                   <th className="px-4 py-3">Item</th>
@@ -257,12 +369,12 @@ export default function StockInPage() {
                         {opts.items.find((it) => it.id === li.catalog_item_id)?.tracks_batches && (
                           <div className="mt-1.5 flex flex-wrap gap-1.5 font-normal">
                             <input value={li.batch_no ?? ""} maxLength={40} placeholder="Batch no." aria-label={`Batch no. of ${li.label}`}
-                              onChange={(e) => update(li.key, { batch_no: e.target.value })}
+                              onChange={(e) => update(li.key, { batch_no: e.target.value, batchFromBill: false })}
                               className="h-8 w-28 rounded-lg border border-border px-2 font-mono text-xs uppercase" />
                             <input type="date" value={li.expiry ?? ""} aria-label={`Expiry of ${li.label}`}
-                              onChange={(e) => update(li.key, { expiry: e.target.value })}
+                              onChange={(e) => update(li.key, { expiry: e.target.value, expiryFromBill: false })}
                               className={cn("h-8 rounded-lg border px-2 text-xs", li.expiry ? "border-border" : "border-amber-300")} />
-                            {!li.expiry && <span className="w-full text-[11px] text-amber-700">Add the expiry so Anril can warn you before it.</span>}
+                            <ExpiryNote line={li} />
                           </div>
                         )}
                       </td>
@@ -314,7 +426,7 @@ export default function StockInPage() {
                 })}
               </tbody>
             </table>
-            <div className="flex flex-wrap items-center gap-3 border-t border-border px-4 py-3">
+            <div className="flex flex-wrap items-center gap-3 px-1 py-3 md:border-t md:border-border md:px-4">
               <ItemPicker items={opts.items} label="Add item" onPick={addPicked} />
               <span className="text-sm text-ink-muted">or</span>
               <ScanBox className="min-w-[220px] flex-1" placeholder="Scan barcode (each scan adds 1)" onFound={(found) => {
@@ -366,11 +478,15 @@ export default function StockInPage() {
           </div>
           <ul className="space-y-1 rounded-card border border-border bg-surface-low/60 px-4 py-3 text-sm text-ink">
             <li>✓ Stock goes up by <b>{totals.pieces}</b> {totals.pieces === 1 ? "piece" : "pieces"}{damagedAside ? ` (${damagedAside} damaged kept aside)` : ""}</li>
-            <li>✓ Cost price updated, so profit is real</li>
+            {!noCosts && <li>✓ Cost price updated, so profit is real</li>}
             {pay !== "paid" && totals.total > 0 && <li>✓ You owe the supplier {rupees(pay === "part" && paidPaise > 0 ? totals.total - paidPaise : totals.total)}</li>}
             {poId && short > 0 && <li>✓ {short} still to come is tracked on the order; on the expected date the supplier gets a reminder</li>}
           </ul>
           {needsAction && <p className="text-xs font-semibold text-amber-800">Pick what to do with the damaged pieces.</p>}
+          {noCosts && (
+            <CostsHiddenNote>Type each cost from the supplier&apos;s bill. You see it only while you type it.</CostsHiddenNote>
+          )}
+          {costMissing && <p className="text-xs font-semibold text-amber-800">Type the cost of each item from the bill.</p>}
           <button type="button" onClick={save} disabled={!ready || saving} className="btn-primary flex h-11 w-full items-center justify-center gap-2 disabled:opacity-50">
             {saving && <Loader2 size={16} className="animate-spin" />} Save stock in
           </button>

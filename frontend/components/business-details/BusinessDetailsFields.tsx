@@ -3,12 +3,26 @@
 import { useRef } from "react";
 import { ImagePlus, Trash2 } from "lucide-react";
 import { SwitchPill } from "@/components/ui/controls";
-import type { BrandImageKind, BusinessDetails, GstType } from "@/lib/businessDetailsApi";
-import { cleanPrefix, financialYear, previewBillNumber, stateCodeOf } from "./taxSplit";
-import type { FieldErrors } from "./validate";
+import type { BillNumbers, BillNumberSeries, BrandImageKind, BusinessDetails, GstType } from "@/lib/businessDetailsApi";
+import { fillFromGstin, readGstin } from "@/lib/gstin";
+import { cleanPrefix, financialYear, previewBillNumber, previewCreditNoteNumber, stateCodeOf } from "./taxSplit";
+import { nextNumberProblem, type FieldErrors } from "./validate";
 
+
+export type BusinessDetailsGroup = "name" | "contact" | "tax" | "paid" | "terms";
+
+/** The five cards of the Business details page, in order, each with its one-line hint. */
+export const BUSINESS_DETAILS_GROUPS: { id: BusinessDetailsGroup; title: string; hint: string }[] = [
+  { id: "name", title: "Name and address", hint: "Who the bill is from" },
+  { id: "contact", title: "Contact and logo", hint: "How customers reach you" },
+  { id: "tax", title: "Tax and GST", hint: "How GST and bill numbers show on bills" },
+  { id: "paid", title: "Getting paid", hint: "Printed so customers can pay you" },
+  { id: "terms", title: "Terms and signature", hint: "The fine print at the bottom" },
+];
 
 type Props = {
+  /** Which card's fields to draw. */
+  group: BusinessDetailsGroup;
   draft: BusinessDetails;
   onChange: (patch: Partial<BusinessDetails>) => void;
   errors: FieldErrors;
@@ -18,7 +32,17 @@ type Props = {
   busyImage: BrandImageKind | null;
   onPickImage: (kind: BrandImageKind, file: File) => void;
   onRemoveImage: (kind: BrandImageKind) => void;
+  /** The real next numbers from the server; null when they can't be read (or this person can't change them). */
+  billNumbers?: BillNumbers | null;
+  /** What is typed in the two Next number boxes. */
+  nextDraft?: Record<BillNumberSeries, string>;
+  nextErrors?: Partial<Record<BillNumberSeries, string>>;
+  canEditNumbers?: boolean;
+  onNextChange?: (series: BillNumberSeries, value: string) => void;
 };
+
+/** A jump this big leaves a gap the accountant will ask about. */
+const BIG_JUMP = 1000;
 
 const INPUT =
   "w-full rounded-xl border border-border bg-white px-3 py-2.5 font-body text-sm text-ink outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/15 disabled:cursor-not-allowed disabled:opacity-60";
@@ -40,7 +64,7 @@ function Field({
 }: {
   label: string;
   error?: string;
-  hint?: string;
+  hint?: React.ReactNode;
   className?: string;
   children: React.ReactNode;
 }) {
@@ -48,17 +72,8 @@ function Field({
     <label className={className}>
       <span className={LABEL}>{label}</span>
       {children}
-      {error ? <p className="mt-1 text-xs text-danger">{error}</p> : hint ? <p className={HINT}>{hint}</p> : null}
+      {error ? <p data-field-error className="mt-1 text-xs text-danger">{error}</p> : hint ? <p className={HINT}>{hint}</p> : null}
     </label>
-  );
-}
-
-function Group({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section className="space-y-3">
-      <h3 className="font-display text-sm font-bold text-ink">{title}</h3>
-      {children}
-    </section>
   );
 }
 
@@ -132,6 +147,7 @@ function PictureField({
 }
 
 export function BusinessDetailsFields({
+  group,
   draft,
   onChange,
   errors,
@@ -141,14 +157,67 @@ export function BusinessDetailsFields({
   busyImage,
   onPickImage,
   onRemoveImage,
+  billNumbers = null,
+  nextDraft = { bill: "", credit_note: "" },
+  nextErrors = {},
+  canEditNumbers = false,
+  onNextChange,
 }: Props) {
   const off = !canManage;
   const derivedState = stateCodeOf("", draft.gstin);
-  const sample = previewBillNumber(draft.bill_prefix, financialYear(new Date()), 1);
+  const gst = readGstin(draft.gstin);
+  const gstHint =
+    gst.status === "ok" ? (
+      gst.checkMatches ? (
+        <span className="text-success">✓ {gst.stateName} ({gst.stateCode}). State and PAN filled from it.</span>
+      ) : (
+        <span className="text-warning">The last character doesn&apos;t match. Check it for a typo. State and PAN are filled.</span>
+      )
+    ) : (
+      "Leave blank if you're not GST-registered. State and PAN fill in from it."
+    );
+  const fy = billNumbers?.fy ?? financialYear(new Date());
+  /** The next number as typed when it is a good one, else the server's; null when not known. */
+  const nextOf = (series: BillNumberSeries): number | null => {
+    if (!billNumbers) return null;
+    const known = billNumbers[series].next;
+    return nextNumberProblem(series, nextDraft[series], known) ? known : Number(nextDraft[series].trim());
+  };
+  const numberHint = (series: BillNumberSeries, label: string, sampleFor: (n: number) => string) => {
+    const next = nextOf(series);
+    if (next === null) return `Your ${label}s read like ${sampleFor(1)}.`;
+    const skipped = billNumbers ? next - billNumbers[series].next : 0;
+    return (
+      <>
+        Your next {label} reads <span className="font-mono">{sampleFor(next)}</span>.
+        {skipped > BIG_JUMP && (
+          <span className="mt-1 block text-warning">
+            This skips {skipped.toLocaleString("en-IN")} numbers. Your accountant will see the gap.
+          </span>
+        )}
+      </>
+    );
+  };
+  const billHint = numberHint("bill", "bill", (n) => previewBillNumber(draft.bill_prefix, fy, n));
+  const creditHint = numberHint("credit_note", "credit note", (n) => previewCreditNoteNumber(draft.credit_note_prefix, fy, n));
+  const numberBox = (series: BillNumberSeries, label: string) => (
+    <Field label="Next number" error={nextErrors[series]}>
+      <input
+        className={`${INPUT} font-mono`}
+        value={nextDraft[series]}
+        disabled={off || !canEditNumbers}
+        inputMode="numeric"
+        maxLength={6}
+        aria-label={`Next ${label} number`}
+        onChange={(e) => onNextChange?.(series, e.target.value.replace(/[^0-9]/g, ""))}
+      />
+    </Field>
+  );
 
   return (
-    <div className="space-y-7">
-      <Group title="Name and address">
+    <>
+      {group === "name" && (
+        <div className="space-y-4">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Legal business name" className="sm:col-span-2">
             <input
@@ -201,6 +270,13 @@ export function BusinessDetailsFields({
               onChange={(e) => onChange({ state_code: e.target.value.replace(/\D/g, "") })}
             />
           </Field>
+        </div>
+      </div>
+      )}
+
+      {group === "contact" && (
+        <div className="space-y-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Email">
             <input className={INPUT} value={draft.email} disabled={off} placeholder="billing@yourbusiness.com" onChange={(e) => onChange({ email: e.target.value })} />
           </Field>
@@ -218,9 +294,11 @@ export function BusinessDetailsFields({
             onRemove={onRemoveImage}
           />
         </div>
-      </Group>
+      </div>
+      )}
 
-      <Group title="GST">
+      {group === "tax" && (
+        <div className="space-y-4">
         <div role="radiogroup" aria-label="GST type" className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           {GST_OPTIONS.map((o) => {
             const on = draft.gst_type === o.value;
@@ -243,17 +321,20 @@ export function BusinessDetailsFields({
           })}
         </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label="GSTIN" error={errors.gstin} hint="Leave blank if you're not GST-registered.">
+          <Field label="GSTIN" error={errors.gstin ?? (gst.status === "bad" ? gst.message : undefined)} hint={gstHint}>
             <input
               className={`${INPUT} font-mono uppercase tracking-wide`}
               value={draft.gstin}
               disabled={off}
               maxLength={15}
               placeholder="e.g. 33AAAAA0000A1Z5"
-              onChange={(e) => onChange({ gstin: e.target.value.toUpperCase() })}
+              onChange={(e) => {
+                const gstin = e.target.value.replace(/\s/g, "").toUpperCase();
+                onChange({ gstin, ...(fillFromGstin(readGstin(gstin), draft) ?? {}) });
+              }}
             />
           </Field>
-          <Field label="PAN" error={errors.pan}>
+          <Field label={gst.status === "ok" ? "PAN (from GSTIN)" : "PAN"} error={errors.pan}>
             <input
               className={`${INPUT} font-mono uppercase tracking-wide`}
               value={draft.pan}
@@ -289,28 +370,57 @@ export function BusinessDetailsFields({
             aria-label="Prices include GST"
           />
         </div>
-      </Group>
-
-      <Group title="Bill numbers">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field
-            label="Bill prefix"
-            hint={`Optional, like DS. Your next bill reads ${sample}. The count starts again every April.`}
-          >
-            <input
-              className={`${INPUT} font-mono uppercase`}
-              value={draft.bill_prefix}
-              disabled={off}
-              maxLength={6}
-              placeholder="e.g. DS"
-              onChange={(e) => onChange({ bill_prefix: cleanPrefix(e.target.value) })}
-            />
-          </Field>
+        <div className="min-w-0 space-y-4 rounded-xl border border-border p-4">
+          <p className="font-label text-sm font-semibold text-ink">Bill numbers</p>
+          <div>
+            <p className="mb-2 font-label text-xs font-semibold text-ink">Bills</p>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Starts with" hint={billNumbers ? "Optional, like DS." : billHint}>
+                <input
+                  className={`${INPUT} font-mono uppercase`}
+                  value={draft.bill_prefix}
+                  disabled={off}
+                  maxLength={6}
+                  placeholder="e.g. DS"
+                  aria-label="Bills start with"
+                  onChange={(e) => onChange({ bill_prefix: cleanPrefix(e.target.value) })}
+                />
+              </Field>
+              {billNumbers && numberBox("bill", "bill")}
+            </div>
+            {billNumbers && <p className={`${HINT} break-words`}>{billHint}</p>}
+          </div>
+          <div>
+            <p className="mb-2 font-label text-xs font-semibold text-ink">Credit notes</p>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field
+                label="Starts with"
+                error={errors.credit_note_prefix}
+                hint={billNumbers ? "For refunds, like CN." : creditHint}
+              >
+                <input
+                  className={`${INPUT} font-mono uppercase`}
+                  value={draft.credit_note_prefix}
+                  disabled={off}
+                  maxLength={6}
+                  placeholder="CN"
+                  aria-label="Credit notes start with"
+                  onChange={(e) => onChange({ credit_note_prefix: cleanPrefix(e.target.value) })}
+                />
+              </Field>
+              {billNumbers && numberBox("credit_note", "credit note")}
+            </div>
+            {billNumbers && <p className={`${HINT} break-words`}>{creditHint}</p>}
+          </div>
+          <p className={HINT}>
+            Starts again at 1 every April. Bills and credit notes you have already given keep their numbers.
+          </p>
         </div>
-        <p className={HINT}>Bills you have already given keep their old numbers. Refund notes (CN) keep their own numbers.</p>
-      </Group>
+      </div>
+      )}
 
-      <Group title="Paying you">
+      {group === "paid" && (
+        <div className="space-y-4">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="UPI ID" error={errors.upi_id} hint="Printed on the bill so customers can pay.">
             <input
@@ -353,9 +463,11 @@ export function BusinessDetailsFields({
             />
           </Field>
         </div>
-      </Group>
+      </div>
+      )}
 
-      <Group title="Terms and signature">
+      {group === "terms" && (
+        <div className="space-y-4">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label={`Terms (${draft.terms.length}/1000)`} className="sm:col-span-2">
             <textarea
@@ -378,7 +490,8 @@ export function BusinessDetailsFields({
             onRemove={onRemoveImage}
           />
         </div>
-      </Group>
-    </div>
+      </div>
+      )}
+    </>
   );
 }

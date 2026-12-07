@@ -1,9 +1,11 @@
 "use client";
+import { formatDate } from "@/lib/utils";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CreditCard, Check, ExternalLink, Activity, AlertTriangle } from "lucide-react";
 import { API_URL, getAuthHeaders } from "@/lib/api";
 import { SkeletonCard } from "../components/skeleton";
+import { AgentRepliesCard } from "./agent-replies";
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const auth = await getAuthHeaders();
@@ -48,6 +50,7 @@ const METRIC_LABELS: Record<string, string> = {
   ai_call_scoring: "AI Call Scoring",
   ai_text_to_speech: "TTS",
   ai_speech_to_text: "STT",
+  agent_reply: "Agent Replies",
 };
 
 function UsageMeterRow({ item }: { item: UsageMetric }) {
@@ -158,7 +161,7 @@ export function EntitlementsView({ tenantId }: { tenantId: string }) {
             </p>
             {periodEnd && (
               <p className="mb-3 text-xs text-ink-muted">
-                Current cycle renews {new Date(periodEnd).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                Current cycle renews {formatDate(new Date(periodEnd))}
               </p>
             )}
             <div className="grid gap-1.5 md:grid-cols-2">
@@ -188,6 +191,8 @@ export function EntitlementsView({ tenantId }: { tenantId: string }) {
           <p className="py-2 text-sm text-ink-muted">No usage recorded this cycle.</p>
         )}
       </div>
+
+      <AgentRepliesCard tenantId={tenantId} />
 
       <button
         onClick={() => router.push(`/operator/subscription-requests?tenant_id=${tenantId}`)}

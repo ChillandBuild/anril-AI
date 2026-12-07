@@ -27,7 +27,7 @@ export interface SendDetailsViewProps {
   onCancelScheduled?: (id: string) => void;
 }
 
-const SEND = "flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 font-label text-xs font-bold text-white shadow-sm transition-all hover:bg-emerald-700 disabled:opacity-50";
+const SEND = "flex w-full items-center justify-center gap-1.5 rounded-xl bg-primary px-4 py-2 font-label text-xs font-bold text-white shadow-sm transition-all hover:bg-primary-dark disabled:opacity-50";
 
 /**
  * Presentational: a free message inside the 24 h window, or an approved template at any time.
@@ -212,7 +212,7 @@ export function SendDetailsView({
           </button>
         </div>
       )}
-      <p className="font-label text-[10px] text-[#94a3b8]">Sends from your business number and shows in Conversations.</p>
+      <p className="font-label text-[10px] text-[#94a3b8]">Sends from your business number and shows in Chats.</p>
     </div>
   );
 }
@@ -284,7 +284,7 @@ export default function SendDetailsCard({
     setSending(true);
     try {
       await api.leads.sendDetails(leadId, body);
-      toast.success("Sent on WhatsApp. It's in Conversations.");
+      toast.success("Sent on WhatsApp. It's in Chats.");
       load(true);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "WhatsApp didn't send it");

@@ -1,7 +1,11 @@
 """The 35 scheduled jobs as Procrastinate periodic tasks (SPEC.md M2). Each task calls its service
 function with no try/except, so a failure marks the job failed. Cron is UTC; IST is UTC+5:30."""
+import logging
+
 from app.queue.app import queue_app
 from app.services.scoring_rules import MORNING_SUMMARY_HOUR_IST
+
+logger = logging.getLogger(__name__)
 
 # A: a sweep, the next tick redoes it. B: idempotent daily, rescued and re-run once.
 # C: could double-send, never re-run, and never two copies at once (see _one_at_a_time).
@@ -25,10 +29,13 @@ RETRY_CLASS: dict[str, str] = {
     "sms-reconcile": "A",
     "sms-balance-sync": "A",
     "otp-sweep": "A",
+    "voice-campaign-dispatch": "A",
     "numbers-pool-sync": "B",
     "send-log-prune": "B",
     "password-help-prune": "B",
     "scheduler-runs-prune": "B",
+    "companion-app-data-prune": "B",
+    "companion-chips-prune": "B",
     "private-send-meta-reconcile": "B",
     "auto-archive-idle": "B",
     "crm-cutoff-sweep": "A",
@@ -39,21 +46,30 @@ RETRY_CLASS: dict[str, str] = {
     "companion-diary": "A",
     "companion-kb-ingest": "A",
     "companion-kb-learning": "A",
+    "companion-grade-sample": "B",
     "inbound-stopped-replying": "A",
+    "handover-stale-alert": "A",
     "unmarked-bookings": "C",
+    "campaign-morning-summary": "C",
     "batch-expiry": "C",
+    "alert-sweeps": "A",
     "expense-repeats": "A",
     "order-payment-reminders": "C",
     "meta-catalogue-sync": "A",
     "booking-release-holds": "C",
     "booking-reminders": "C",
     "booking-call-now": "C",
+    "shop-cod-timeout": "C",
     "feedback-ask": "C",
+    "visit-loan-followup": "C",
+    "course-waitlist-seats": "C",
     "reports-monthly-bells": "C",
     "call-break-limits": "C",
     "evening-summary": "C",
     "fee-reminders": "C",
     "comeback-offers": "C",
+    "razorpay-refund-check": "B",
+    "call-recordings-sweep": "B",
 }
 
 
@@ -129,7 +145,13 @@ def recycle_contacts(timestamp: int) -> None:
 @queue_app.task(name="callback-notifications", **_one_at_a_time("callback-notifications"), queue="messages")
 def callback_notifications(timestamp: int) -> None:
     from app.services.callback_notifications import process_callback_notifications
-    process_callback_notifications()
+    from app.services.interested_alerts import process_interested_alerts
+    try:
+        process_callback_notifications()
+    finally:
+        # Bulk Calls pressed-1 alerts run even when the call-back pass fails; that failure still
+        # propagates afterwards so the job is marked failed. process_interested_alerts never raises.
+        process_interested_alerts()
 
 
 @queue_app.periodic(cron="0 */4 * * *", periodic_id="number-quality-sync")
@@ -223,6 +245,16 @@ async def otp_sweep(timestamp: int) -> None:
     await sweep(get_supabase())
 
 
+@queue_app.periodic(cron="* * * * *", periodic_id="voice-campaign-dispatch")
+# Bulk Calls (migration 357). Class A: each call row is claimed queued -> dialing before Piopiy is asked,
+# so a re-run never phones anyone twice. Locked so two copies never count the 4 free lines at once.
+# Call reports also wake the dispatcher (routes/voice_campaign_hooks.py); this tick is the safety net.
+@queue_app.task(name="voice-campaign-dispatch", **_one_at_a_time("voice-campaign-dispatch"), queue="messages")
+async def voice_campaign_dispatch(timestamp: int) -> None:
+    from app.services.voice_campaign_dispatcher import dispatch_once
+    await dispatch_once()
+
+
 @queue_app.periodic(cron="30 0,12 * * *", periodic_id="numbers-pool-sync")  # 06:00 and 18:00 IST
 @queue_app.task(name="numbers-pool-sync", queue="maintenance")
 async def numbers_pool_sync(timestamp: int) -> None:
@@ -246,11 +278,36 @@ def password_help_prune(timestamp: int) -> None:
     prune_old(get_supabase())
 
 
+@queue_app.periodic(cron="20 22 * * *", periodic_id="call-recordings-sweep")  # 03:50 IST
+@queue_app.task(name="call-recordings-sweep", queue="maintenance")
+def call_recordings_sweep(timestamp: int) -> None:
+    """Remove call recordings whose call row is gone (lead cascades, operator clears, dashboard deletes)."""
+    from app.db.supabase import get_supabase
+    from app.services.call_recordings import sweep_orphan_recordings
+    sweep_orphan_recordings(get_supabase())
+
+
 @queue_app.periodic(cron="45 21 * * *", periodic_id="scheduler-runs-prune")  # 03:15 IST
 @queue_app.task(name="scheduler-runs-prune", queue="maintenance")
 async def scheduler_runs_prune(timestamp: int) -> None:
     from app import main
     await main._prune_scheduler_runs()
+
+
+@queue_app.periodic(cron="50 21 * * *", periodic_id="companion-app-data-prune")  # 03:20 IST
+@queue_app.task(name="companion-app-data-prune", queue="maintenance")
+async def companion_app_data_prune(timestamp: int) -> None:
+    """The app data each live reply was given is kept 7 days (companion_app_data_log, migration 351)."""
+    from app.companion.app_data_log import prune
+    await prune()
+
+
+@queue_app.periodic(cron="55 21 * * *", periodic_id="companion-chips-prune")  # 03:25 IST
+@queue_app.task(name="companion-chips-prune", queue="maintenance")
+async def companion_chips_prune(timestamp: int) -> None:
+    """The chips a person was shown are kept 30 days (companion_chips, migration 354); starter sets stay."""
+    from app.companion.chip_pair import prune
+    await prune()
 
 
 @queue_app.periodic(cron="30 22 * * *", periodic_id="auto-archive-idle")  # 04:00 IST
@@ -282,6 +339,16 @@ def call_alert_summary(timestamp: int) -> None:
     send_morning_summaries(get_supabase())
 
 
+# Class A: v9.2 #157. stale_alerted_at is claimed with "still null" before the owner is told, so a re-run or an
+# overlap never alerts the same handover twice.
+@queue_app.periodic(cron="*/5 * * * *", periodic_id="handover-stale-alert")
+@queue_app.task(name="handover-stale-alert", queue="maintenance")
+def handover_stale_alert(timestamp: int) -> None:
+    """A chat handed to a person 15 minutes ago and nobody replied: tell the owner once."""
+    from app.services.handover_alerts import sweep_stale_handovers
+    sweep_stale_handovers()
+
+
 # Class A: the update re-checks every condition, so a re-run or overlap marks nobody twice.
 @queue_app.periodic(cron="17 * * * *", periodic_id="inbound-stopped-replying")
 @queue_app.task(name="inbound-stopped-replying", queue="maintenance")
@@ -300,6 +367,14 @@ async def order_payment_reminders(timestamp: int) -> None:
 
 
 # Class C: one bell per owner per day (it checks for today's bell first), never two at once.
+@queue_app.periodic(cron=_daily_ist_as_utc_cron(9, 0), periodic_id="campaign-morning-summary")
+@queue_app.task(name="campaign-morning-summary", **_one_at_a_time("campaign-morning-summary"), queue="messages")
+def campaign_morning_summary(timestamp: int) -> None:
+    """9 AM IST: yesterday's campaigns (sent, read, replied) as a bell to the owner and admins."""
+    from app.services.campaign_morning_summary import send_morning_summaries
+    send_morning_summaries()
+
+
 @queue_app.periodic(cron=_daily_ist_as_utc_cron(20, 0), periodic_id="unmarked-bookings")
 @queue_app.task(name="unmarked-bookings", **_one_at_a_time("unmarked-bookings"), queue="messages")
 def unmarked_bookings(timestamp: int) -> None:
@@ -314,6 +389,16 @@ def batch_expiry(timestamp: int) -> None:
     """Batches & expiry: owners hear about expired and soon-expiring batches at 9:30 AM IST."""
     from app.services.stock_batches import ring_expiry_bells
     ring_expiry_bells()
+
+
+# Class A: a sweep. "Hot customer waiting 30 minutes" claims a per-lead-per-day row (alert_fired) before it rings,
+# so a re-run or an overlap never rings the same lead twice.
+@queue_app.periodic(cron="*/5 * * * *", periodic_id="alert-sweeps")
+@queue_app.task(name="alert-sweeps", queue="messages")
+def alert_sweeps(timestamp: int) -> None:
+    """Settings > Alerts: a Hot chat nobody has answered for 30 minutes."""
+    from app.services.alert_events import sweep_hot_leads
+    sweep_hot_leads()
 
 
 # Class A: each repeat is added once a month (unique index), so a re-run adds nothing twice.
@@ -379,6 +464,24 @@ async def companion_kb_learning(timestamp: int) -> None:
     await learning.run_nightly()
 
 
+@queue_app.periodic(cron=_daily_ist_as_utc_cron(3, 30), periodic_id="companion-grade-sample")
+@queue_app.task(name="companion-grade-sample", **_one_at_a_time("companion-grade-sample"), queue="companion")
+async def companion_grade_sample(timestamp: int) -> None:
+    """Grade a 10% sample of yesterday's companion replies offline (03:30 IST).
+    At most 200 grades a night, each about 2k tokens in on the grader model."""
+    from datetime import datetime, timedelta
+    from app.companion import reply_grader
+
+    import os
+    # Paid grader calls: off until Prem turns it on (Render env COMPANION_GRADE_SAMPLE=on) after migration 376.
+    if os.getenv("COMPANION_GRADE_SAMPLE", "").strip().lower() != "on":
+        logger.info("companion-grade-sample: off (set COMPANION_GRADE_SAMPLE=on to grade)")
+        return
+    yesterday = (datetime.now(reply_grader.IST) - timedelta(days=1)).date()
+    counts = await reply_grader.grade_day(yesterday)
+    logger.info("companion-grade-sample %s: %s", yesterday.isoformat(), counts)
+
+
 @queue_app.periodic(cron="* * * * *", periodic_id="rescue-stalled")
 @queue_app.task(name="rescue-stalled", queue="maintenance", pass_context=True)
 async def rescue_stalled(context, timestamp: int) -> None:
@@ -410,6 +513,14 @@ async def booking_release_holds(timestamp: int) -> None:
     await release_holds()
 
 
+@queue_app.periodic(cron="*/5 * * * *", periodic_id="shop-cod-timeout")
+@queue_app.task(name="shop-cod-timeout", **_one_at_a_time("shop-cod-timeout"), queue="messages")
+async def shop_cod_timeout(timestamp: int) -> None:
+    """WhatsApp shop: a cash-on-delivery order not confirmed within 2 hours is cancelled."""
+    from app.services.shop_cod import cancel_unconfirmed
+    await cancel_unconfirmed()
+
+
 @queue_app.periodic(cron="*/5 * * * *", periodic_id="booking-reminders")
 @queue_app.task(name="booking-reminders", **_one_at_a_time("booking-reminders"), queue="messages")
 async def booking_reminders(timestamp: int) -> None:
@@ -426,8 +537,24 @@ def booking_call_now(timestamp: int) -> None:
     flag_call_now()
 
 
+@queue_app.periodic(cron="*/15 * * * *", periodic_id="visit-loan-followup")
+@queue_app.task(name="visit-loan-followup", **_one_at_a_time("visit-loan-followup"), queue="messages")
+async def visit_loan_followup(timestamp: int) -> None:
+    """Property site visits marked "Liked it, thinking": the home-loan help message 2 days later (10 AM-8 PM IST)."""
+    from app.services.property_visit_messages import send_loan_followups
+    await send_loan_followups()
+
+
+@queue_app.periodic(cron="*/15 * * * *", periodic_id="course-waitlist-seats")
+@queue_app.task(name="course-waitlist-seats", **_one_at_a_time("course-waitlist-seats"), queue="messages")
+async def course_waitlist_seats(timestamp: int) -> None:
+    """v9.2 #216: a course seat freed: tell the next person on that batch's waiting list (9 AM-8 PM IST)."""
+    from app.services.courses import tell_waitlists
+    await tell_waitlists()
+
+
 # Customers › Feedback (v9.2 #17). Class C: it messages customers; the row is written before the send and
-# a unique index per order/booking means a re-run never asks twice. Only 10 AM-8 PM IST (checked inside).
+# a unique index per order/booking means a re-run never asks twice. Only inside each business's message hours (checked inside).
 @queue_app.periodic(cron="*/15 * * * *", periodic_id="feedback-ask")
 @queue_app.task(name="feedback-ask", **_one_at_a_time("feedback-ask"), queue="messages")
 async def feedback_ask(timestamp: int) -> None:
@@ -479,10 +606,19 @@ async def fee_reminders(timestamp: int) -> None:
     await send_fee_reminders()
 
 
-@queue_app.periodic(cron=_daily_ist_as_utc_cron(11, 0), periodic_id="comeback-offers")
+@queue_app.periodic(cron="0 * * * *", periodic_id="comeback-offers")
 @queue_app.task(name="comeback-offers", **_one_at_a_time("comeback-offers"), queue="messages")
 def comeback_offers(timestamp: int) -> None:
-    """11 AM IST: the come-back offer to customers who bought before but not in 60 days (at most once a month)."""
+    """Hourly: the come-back offer to customers who bought before but not in 60 days (at most once a month), only in each business's message hours, at most 100 a business a day."""
     from app.db.supabase import get_supabase
     from app.services.comeback_offer import send_comeback_offers
     send_comeback_offers(get_supabase())
+
+
+# Razorpay refunds (migration 364). Class B: a refund only moves from pending once, so a re-run is harmless.
+@queue_app.periodic(cron=_daily_ist_as_utc_cron(7, 0), periodic_id="razorpay-refund-check")
+@queue_app.task(name="razorpay-refund-check", queue="maintenance")
+async def razorpay_refund_check(timestamp: int) -> None:
+    """7 AM IST: ask Razorpay about refunds still pending, and forget webhook event ids older than a week."""
+    from app.services.order_refunds import check_pending_razorpay_refunds
+    await check_pending_razorpay_refunds()

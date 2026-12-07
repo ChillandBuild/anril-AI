@@ -13,30 +13,44 @@ import {
   followUpHrefForGroup,
   isDontCallRow,
   lastDaysRange,
+  looksLikePhone,
   normalizeTagList,
   parseTagInput,
   percentText,
+  pickedGroupName,
   refundMethodWords,
+  rowAction,
   starsText,
   telHref,
 } from "./customersApi";
 
 describe("buildLeadsQuery", () => {
-  it("keeps every old filter and adds only, came_from and tag", () => {
+  it("keeps every old filter and adds came_from and tag", () => {
     const qs = buildLeadsQuery({
-      segment: "A", buyer: true, bought: "repeat", search: "priya", only: "leads", came_from: "qr", tag: " VIP ",
+      segment: "A", buyer: true, bought: "repeat", search: "priya", came_from: "qr", tag: " VIP ",
       page: 2, limit: 25, sort: "urgent",
     });
     expect(qs.get("segment")).toBe("A");
     expect(qs.get("buyer")).toBe("true");
     expect(qs.get("bought")).toBe("repeat");
     expect(qs.get("search")).toBe("priya");
-    expect(qs.get("only")).toBe("leads");
+    expect(qs.has("only")).toBe(false);
     expect(qs.get("came_from")).toBe("qr");
     expect(qs.get("tag")).toBe("VIP");
     expect(qs.get("page")).toBe("2");
     expect(qs.get("limit")).toBe("25");
     expect(qs.get("sort")).toBe("urgent");
+  });
+
+  it("sends a Meta ad campaign / broadcast pick with came_from, never source_filter", () => {
+    const meta = buildLeadsQuery({ came_from: "meta_ad", ad_campaign_id: "c1", source_filter: "meta_ads" });
+    expect(meta.get("came_from")).toBe("meta_ad");
+    expect(meta.get("ad_campaign_id")).toBe("c1");
+    expect(meta.has("source_filter")).toBe(false);
+    const bc = buildLeadsQuery({ came_from: "broadcast", broadcast_id: "b1" });
+    expect(bc.get("came_from")).toBe("broadcast");
+    expect(bc.get("broadcast_id")).toBe("b1");
+    expect(bc.has("source_filter")).toBe(false);
   });
 
   it("leaves out empty filters and 'all' for came_from", () => {
@@ -100,7 +114,7 @@ describe("send to calling", () => {
 describe("links to other screens", () => {
   it("opens Reach and the follow-up builder with the group picked", () => {
     expect(campaignHrefForGroup("g 1")).toBe("/dashboard/outbound-leads?group=g%201");
-    expect(followUpHrefForGroup("abc")).toBe("/dashboard/leads?tab=follow-ups&group=abc");
+    expect(followUpHrefForGroup("abc")).toBe("/dashboard/settings/follow-ups?group=abc");
   });
 });
 
@@ -170,5 +184,52 @@ describe("customer page events", () => {
     expect(refundMethodWords(null)).toBeNull();
     expect(bookingStatusWords("no_show")).toBe("didn't come");
     expect(bookingStatusWords("x")).toBeNull();
+  });
+});
+
+describe("Picked people become a group", () => {
+  it("names the group by India time and varies the name when it is taken", () => {
+    const at = new Date("2026-11-23T10:15:30Z"); // 3:45:30 pm IST
+    expect(pickedGroupName(at, 0)).toBe("Picked · 23 Nov, 3:45 pm");
+    expect(pickedGroupName(at, 1)).toBe("Picked · 23 Nov, 3:45:30 pm");
+    expect(pickedGroupName(at, 2)).toMatch(/^Picked · 23 Nov, 3:45:30 pm .+$/);
+    expect(pickedGroupName(at, 0).length).toBeLessThanOrEqual(80);
+  });
+});
+
+describe("looksLikePhone", () => {
+  it("accepts numbers however they are typed and rejects words and short digits", () => {
+    expect(looksLikePhone("98765 43210")).toBe(true);
+    expect(looksLikePhone("+91 98765-43210")).toBe(true);
+    expect(looksLikePhone("(044) 2345 6789")).toBe(true);
+    expect(looksLikePhone("priya")).toBe(false);
+    expect(looksLikePhone("12345")).toBe(false);
+    expect(looksLikePhone("98765abc43210")).toBe(false);
+  });
+});
+
+describe("rowAction", () => {
+  const now = new Date("2026-12-07T12:00:00Z");
+  const ago = (h: number, m = 0) => new Date(now.getTime() - (h * 60 + m) * 60_000).toISOString();
+  const base = { source: "whatsapp", opted_out: false };
+
+  it("replies when the 24 hour window is still open", () => {
+    expect(rowAction({ ...base, last_inbound_at: ago(23, 59) }, now)).toBe("reply");
+  });
+  it("sends a template once the window has closed", () => {
+    expect(rowAction({ ...base, last_inbound_at: ago(24, 1) }, now)).toBe("template");
+  });
+  it("sends a template when they never messaged", () => {
+    expect(rowAction({ ...base, last_inbound_at: null }, now)).toBe("template");
+    expect(rowAction({ ...base }, now)).toBe("template");
+  });
+  it("shows no action for someone who said stop", () => {
+    expect(rowAction({ ...base, opted_out: true, last_inbound_at: ago(1) }, now)).toBe("none");
+  });
+  it("always replies on channels with no 24 hour window", () => {
+    for (const source of ["telegram", "instagram", "facebook"]) {
+      expect(rowAction({ source, opted_out: false, last_inbound_at: null }, now)).toBe("reply");
+      expect(rowAction({ source, opted_out: false, last_inbound_at: ago(72) }, now)).toBe("reply");
+    }
   });
 });

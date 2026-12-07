@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Columns3, RotateCcw, Search, SlidersHorizontal } from "lucide-react";
 import type { MetaBreakdown, MetaField } from "@/lib/api";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { Select } from "@/components/ui/Select";
 import { TickMark } from "@/components/ui/controls";
 import { fieldHelp } from "./metaFieldHelp";
@@ -99,7 +99,7 @@ export function formatMetaValue(value: unknown, format: MetaField["format"]): Re
       const parsed = new Date(`${String(value).slice(0, 10)}T00:00:00`);
       return Number.isNaN(parsed.getTime())
         ? String(value)
-        : parsed.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+        : formatDate(parsed);
     }
     case "image":
       return (

@@ -31,10 +31,25 @@ const KNOWN = [
   "purchase_order", "supplier_message", "unmarked_bookings", "brain_digest", "scheduled_template_failed",
   "intake_trigger_failed", "system_error", "handover_new", "deal_double_payment", "intake_double_payment",
   "intake_paid", "intake_bridge_auth_failed", "intake_astro_push_failed", "intake_reply_undelivered", "lead_hot",
-  "booking_new", "booking_cancelled", "booking_call_now",
+  "booking_new", "booking_cancelled", "booking_call_now", "hot_lead_waiting", "refund_done", "stock_low", "course_seat_free",
+  "call_tip", "shop_order",
 ];
 
 describe("alertKindFor", () => {
+  it("files a WhatsApp shop order under Money and opens that order", () => {
+    const k = alertKindFor("shop_order");
+    expect([k.category, k.icon, k.module]).toEqual(["money", "money", "Online shop"]);
+    expect(alertHref(mk("shop_order", { url: "/dashboard/deals/orders/d1" }))).toBe("/dashboard/deals/orders/d1");
+    expect(alertHref(mk("shop_order"))).toBe("/dashboard/deals");
+    expect(canSeeAlert({ type: "shop_order" }, { isOwner: false, permissions: [] })).toBe(false);
+  });
+
+  it("files a shared call tip under Calls and opens the customer it was about", () => {
+    expect(alertKindFor("call_tip").category).toBe("calls");
+    expect(alertHref(mk("call_tip", { url: "/dashboard/telecalling?lead_id=abc" }))).toBe("/dashboard/telecalling?lead_id=abc");
+    expect(alertHref(mk("call_tip"))).toBe("/dashboard/telecalling");
+  });
+
   it("knows every type in use (none fall to the unknown bucket by accident)", () => {
     for (const t of KNOWN) {
       const k = alertKindFor(t);
@@ -154,7 +169,7 @@ describe("alertHref fallback order", () => {
   });
 
   it("call_alert_<x> opens the needs-attention list", () => {
-    expect(alertHref(mk("call_alert_no_answer"))).toBe("/dashboard/telecalling#needs-attention");
+    expect(alertHref(mk("call_alert_no_answer"))).toBe("/dashboard/call-iq/evaluation#needs-attention");
   });
 });
 
@@ -165,10 +180,10 @@ describe("chips", () => {
     expect(chipCounts(items)).toEqual({ all: 5, needs_you: 2, money: 1, stock: 0, calls: 1 });
   });
 
-  it("hides a chip with nothing in the last 7 days", () => {
+  it("always shows All and Needs you; hides the others with nothing in the last 7 days", () => {
     expect(visibleChips(items).map((c) => c.key)).toEqual(["all", "needs_you", "money", "calls"]);
-    expect(visibleChips([]).map((c) => c.key)).toEqual(["all"]);
-    expect(visibleChips([mk("batch_expiry")]).map((c) => c.key)).toEqual(["all", "stock"]);
+    expect(visibleChips([]).map((c) => c.key)).toEqual(["all", "needs_you"]);
+    expect(visibleChips([mk("batch_expiry")]).map((c) => c.key)).toEqual(["all", "needs_you", "stock"]);
   });
 
   it("filters by chip", () => {

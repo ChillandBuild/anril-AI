@@ -50,6 +50,11 @@ export function printCss(size: PrintSize): string {
   ].join("\n");
 }
 
+/** The Branch picker only helps a business with 2 or more places; options include an archived place an existing QR still uses. */
+export function showBranchPicker(options: readonly unknown[]): boolean {
+  return options.length >= 2;
+}
+
 export function defaultFirstMessage(placeName: string): string {
   const name = placeName.trim();
   return name ? `Hi, I'm at ${name}` : "Hi";

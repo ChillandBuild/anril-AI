@@ -89,14 +89,14 @@ def test_plan_skips_when_there_is_no_line():
 
 
 def test_plan_stops_when_the_cap_would_be_passed_and_never_trims():
-    long_description = "ABOUT US\n" + ("word " * 695)
+    long_description = "ABOUT US\n" + ("word " * 995)
     plan = mig.plan_tenant(T1, long_description, "Call us today for any help you need.")
-    assert plan.action == mig.STOP and "700" in plan.reason
+    assert plan.action == mig.STOP and "1000" in plan.reason
     assert plan.new_description == ""  # nothing to write
 
 
 def test_plan_allows_a_description_that_lands_exactly_on_the_cap():
-    plan = mig.plan_tenant(T1, "ABOUT US\n" + ("word " * 695), "one two three four five")
+    plan = mig.plan_tenant(T1, "ABOUT US\n" + ("word " * 995), "one two three four five")
     assert plan.action == mig.MIGRATE
 
 
@@ -158,7 +158,7 @@ def test_apply_skips_a_tenant_that_already_has_the_heading_and_keeps_its_text(db
 
 
 def test_apply_stops_for_an_over_cap_tenant_and_still_migrates_the_others(db):
-    big = "ABOUT US\n" + ("word " * 698)
+    big = "ABOUT US\n" + ("word " * 998)
     _seed(db, T1, handover="Call us today for any help.", description=big)
     _seed(db, T2, handover=LINE, description=DESCRIPTION)
     lines: list[str] = []
@@ -194,7 +194,7 @@ def test_old_setting_is_kept_when_the_write_does_not_read_back(db, monkeypatch):
 
 
 def test_main_reports_failure_through_the_exit_code(db, monkeypatch):
-    _seed(db, T1, handover="Call us today for any help.", description="ABOUT US\n" + ("word " * 698))
+    _seed(db, T1, handover="Call us today for any help.", description="ABOUT US\n" + ("word " * 998))
     import sys
     monkeypatch.setattr(sys, "argv", ["migrate"])
     monkeypatch.setattr("app.db.supabase.get_supabase", lambda: db)

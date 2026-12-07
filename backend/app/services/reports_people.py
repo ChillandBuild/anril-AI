@@ -2,6 +2,8 @@
 
 Each metric returns the same people the number counted, as [{lead_id, name, phone, detail}], at most 500.
 """
+import io
+
 from fastapi import HTTPException
 
 from app.services.reports_common import Period, chunks, paged, safe
@@ -10,10 +12,15 @@ from app.services.reports_data import LEAD_COLUMNS, buyers_split, is_hot, new_ch
 MAX_PEOPLE = 500
 
 METRICS = ("new_chats", "hot", "paid", "repeat", "bought_new", "funnel_paid", "came_from", "campaign_replied",
-           "campaign_paid", "feedback_unhappy", "unmarked_chats", "ad_chats")
+           "campaign_paid", "feedback_unhappy", "unmarked_chats", "ad_chats", "warm", "cold", "lost_reason", "gone_quiet")
 # The count of people who paid is not a rupee figure, so it is open to anyone who sees reports; only the
 # "paid N rupees" detail line needs the rupee permission.
-NEEDS_ID = {"campaign_replied", "campaign_paid", "ad_chats", "came_from"}
+NEEDS_ID = {"campaign_replied", "campaign_paid", "ad_chats", "came_from", "lost_reason"}
+
+
+def _now():
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc)
 
 
 def _row(lead: dict, detail: str = "") -> dict:
@@ -43,6 +50,20 @@ def people(db, tenant_id: str, metric: str, period: Period, item_id: str | None 
         return _capped([_row(c, c.get("source") or "") for c in new_chats(db, tenant_id, period)])
     if metric == "hot":
         return _capped([_row(c, "Hot") for c in new_chats(db, tenant_id, period) if is_hot(c)])
+    if metric in ("warm", "cold"):
+        seg = "B" if metric == "warm" else "C"
+        return _capped([_row(c, metric.capitalize()) for c in new_chats(db, tenant_id, period) if (c.get("segment") or "").upper() == seg])
+    if metric == "lost_reason":
+        # Only the group (a preset reason or "Other"): typed reasons are free text and can hold anything.
+        from app.services import lost_reasons as chips_mod
+        chips = chips_mod.choices(db, tenant_id)
+        return _capped([_row(l, reports_customers.reason_group(l.get("lost_reason"), chips))
+                        for l in reports_customers.lost_reason_leads(db, tenant_id, period, item_id)])
+    if metric == "gone_quiet":
+        now = _now()
+        quiet = reports_customers.quiet_with_dates(db, tenant_id, now)
+        leads = _leads_by_id(db, tenant_id, list(quiet))
+        return _capped([_row(leads[i], f"Last bought {(now - at).days} days ago") for i, at in quiet.items() if i in leads])
     if metric == "unmarked_chats":
         ids = reports_overview.unmarked_lead_ids(db, tenant_id, period)
         leads = _leads_by_id(db, tenant_id, ids)
@@ -94,3 +115,56 @@ def people(db, tenant_id: str, metric: str, period: Period, item_id: str | None 
     ids = reports_campaigns.paid_lead_ids(db, tenant_id, item_id)
     leads = _leads_by_id(db, tenant_id, ids)
     return _capped([_row(leads[i], "Paid within 7 days") for i in ids if i in leads])
+
+
+# ── the Excel of a people list ────────────────────────────────────────────────
+
+def people_file(db, tenant_id: str, rows: list[dict], sees_money: bool) -> bytes:
+    """The people list as Excel: Name, Phone, Bought (paid orders, all time), Paid (rupees, all time, less
+    refunds; left out without the rupee permission), Came from, Handled by (the assigned person).
+
+    `rows` are the people as the viewer may see them: already cut to a telecaller's own and with numbers
+    masked, so the file never holds more than the screen. Every cell is written as text, never a formula."""
+    from openpyxl import Workbook
+
+    from app.services.reports_common import phone_cell, safe_cell
+    from app.services.reports_customers import CAME_FROM_LABELS, came_from_key, campaign_platforms
+    from app.services.reports_money import _fill
+
+    ids = sorted({str(r["lead_id"]) for r in rows if r.get("lead_id")})
+    bought: dict[str, int] = {}
+    paid: dict[str, int] = {}
+    leads: dict[str, dict] = {}
+    for part in chunks(ids):
+        for d in paged(lambda part=part: db.table("deals").select("id,lead_id,paid_paise,refunded_paise")
+                       .eq("tenant_id", tenant_id).eq("stage", "won").in_("lead_id", part)):
+            lid = str(d.get("lead_id"))
+            bought[lid] = bought.get(lid, 0) + 1
+            paid[lid] = paid.get(lid, 0) + max(0, int(d.get("paid_paise") or 0) - int(d.get("refunded_paise") or 0))
+        for lead in paged(lambda part=part: db.table("leads").select("id,source,ad_campaign_id,qr_link_id,assigned_to")
+                          .eq("tenant_id", tenant_id).in_("id", part)):
+            leads[str(lead["id"])] = lead
+    callers = {str(c["id"]): c.get("name") for c in paged(lambda: db.table("callers").select("id,name").eq("tenant_id", tenant_id))} \
+        if any(lead.get("assigned_to") for lead in leads.values()) else {}
+    platforms = campaign_platforms(db, tenant_id) if leads else {}
+
+    header = ["Name", "Phone", "Orders, all time"] + (["Paid, all time (₹)"] if sees_money else []) + ["Came from", "Handled by"]
+    out = []
+    for r in rows:
+        lid = str(r.get("lead_id") or "")
+        lead = leads.get(lid)
+        key = came_from_key(lead, platforms) if lead else None
+        line = [safe_cell(r.get("name")), phone_cell(r.get("phone")), bought.get(lid, 0)]
+        if sees_money:
+            line.append(paid.get(lid, 0) / 100)
+        line += [safe_cell(CAME_FROM_LABELS.get(key, key)) if key else None,
+                 safe_cell(callers.get(str(lead.get("assigned_to")))) if lead and lead.get("assigned_to") else None]
+        out.append(line)
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "People"
+    _fill(ws, header, out)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()

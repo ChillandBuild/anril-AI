@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from app.db.supabase import get_supabase
 from app.services.actor import actor_name
+from app.services.handover_counts import pending_handover_count
 from app.dependencies.tenant import get_tenant_and_role, require_permission
 
 logger = logging.getLogger(__name__)
@@ -23,15 +24,26 @@ def _ist_today_start_utc() -> datetime:
 
 
 @router.get("/")
-def list_handovers(ctx: dict = Depends(require_conversations_view)):
+def list_handovers(
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    ctx: dict = Depends(require_conversations_view),
+):
+    """One page of the pending pool, newest first, plus `total` (every pending
+    handover) so the Chats "Needs you" tab can load them all and show the full
+    count. One pending row per lead is guaranteed by the single insert path in
+    ai_reply.py (it returns early when the lead already has one open)."""
     db = get_supabase()
     query = (
         db.table("chat_handovers")
-        .select("id, lead_id, assigned_to, reason, status, opened_at, leads(name, phone, segment, source, tg_username, ig_user_id, fb_user_id)")
+        .select(
+            "id, lead_id, assigned_to, reason, status, opened_at, leads(name, phone, segment, source, tg_username, ig_user_id, fb_user_id)",
+            count="exact",
+        )
         .eq("tenant_id", ctx["tenant_id"])
         .eq("status", "pending")
         .order("opened_at", desc=True)
-        .limit(50)
+        .range(offset, offset + limit - 1)
     )
     # Shared escalation pool: all tenant users (admin + every telecaller) see all
     # pending handovers, so whoever is free can pick one up and resolve it.
@@ -39,9 +51,12 @@ def list_handovers(ctx: dict = Depends(require_conversations_view)):
         rows = query.execute()
     except Exception as e:
         logger.warning(f"chat_handovers list failed (transient?): {e}")
-        return {"data": []}
+        # An error, not an empty page: the Chats tab keeps its last good list
+        # instead of showing "0 need you" on a flaky connection.
+        raise HTTPException(status_code=503, detail="Couldn't load handovers, try again")
 
     handovers = rows.data or []
+    total = rows.count if rows.count is not None else len(handovers)
 
     # Attach caller names in one batch lookup
     caller_ids = list({h["assigned_to"] for h in handovers if h.get("assigned_to")})
@@ -55,7 +70,7 @@ def list_handovers(ctx: dict = Depends(require_conversations_view)):
     for h in handovers:
         h["caller_name"] = caller_map.get(h.get("assigned_to")) if h.get("assigned_to") else None
 
-    return {"data": handovers}
+    return {"data": handovers, "total": total}
 
 
 @router.get("/count")
@@ -72,18 +87,17 @@ def handover_count(
     for the dashboard home "Escalations" card, which sits alongside other
     same-day KPIs and shouldn't include the all-time backlog."""
     db = get_supabase()
-    query = (
-        db.table("chat_handovers")
-        .select("id", count="exact")
-        .eq("tenant_id", ctx["tenant_id"])
-        .eq("status", "pending")
-    )
-    # Shared escalation pool: all tenant users (admin + every telecaller) see all
-    # pending handovers, so whoever is free can pick one up and resolve it.
-    if today_only:
-        query = query.gte("opened_at", _ist_today_start_utc().isoformat())
     try:
-        result = query.execute()
+        if not today_only:
+            return {"count": pending_handover_count(db, ctx["tenant_id"])}
+        result = (
+            db.table("chat_handovers")
+            .select("id", count="exact")
+            .eq("tenant_id", ctx["tenant_id"])
+            .eq("status", "pending")
+            .gte("opened_at", _ist_today_start_utc().isoformat())
+            .execute()
+        )
     except Exception as e:
         logger.warning(f"chat_handovers count failed (transient?): {e}")
         return {"count": 0}

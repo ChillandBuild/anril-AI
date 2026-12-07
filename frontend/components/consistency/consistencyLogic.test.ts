@@ -2,18 +2,21 @@ import { describe, expect, it } from "vitest";
 import {
   NEEDS_MANAGE,
   OWNER_ONLY,
+  PROFILE_OWNER_ONLY,
   bulkBlockedReason,
   bulkLabel,
   bulkTargets,
   chunkIds,
   dismissedSourceLabel,
   fixBlockedReason,
+  keepBlockedReason,
   mergeDismissResults,
   mergeFixResults,
   parseDismissResult,
   parseFixResult,
   parseRestoreResult,
   predictedSkip,
+  sideLabel,
   sourceLabel,
   summarizeDismiss,
   summarizeFix,
@@ -40,12 +43,12 @@ function issue(patch: Partial<Issue> = {}): Issue {
 }
 
 describe("sourceLabel", () => {
-  it("names the Description section", () => {
-    expect(sourceLabel(issue())).toBe("Description > How customers buy");
+  it("names the Profile section", () => {
+    expect(sourceLabel(issue())).toBe("Profile > How customers buy");
   });
-  it("says plain Description when no section was found", () => {
-    expect(sourceLabel(issue({ section: null, section_label: null }))).toBe("Description");
-    expect(sourceLabel(issue({ section_label: undefined }))).toBe("Description");
+  it("says plain Profile when no section was found", () => {
+    expect(sourceLabel(issue({ section: null, section_label: null }))).toBe("Profile");
+    expect(sourceLabel(issue({ section_label: undefined }))).toBe("Profile");
   });
   it("names the knowledge file", () => {
     expect(sourceLabel(issue({ where: "knowledge", document_name: "Diwali price list.pdf", section_label: null }))).toBe(
@@ -61,7 +64,7 @@ describe("dismissedSourceLabel", () => {
   it("uses the same wording as a live row", () => {
     expect(
       dismissedSourceLabel({ where: "description", document_name: null, section_label: "How customers buy" }),
-    ).toBe("Description > How customers buy");
+    ).toBe("Profile > How customers buy");
   });
 });
 
@@ -96,8 +99,11 @@ describe("predictedSkip", () => {
   it("warns about an item with no suggested wording", () => {
     expect(predictedSkip(issue({ proposed: null }), "fix", owner)).toMatch(/no suggested wording/i);
   });
-  it("warns about a file that is not sorted", () => {
-    expect(predictedSkip(issue({ where: "knowledge", editable: false }), "fix", owner)).toMatch(/not sorted/i);
+  it("warns about an item that cannot be fixed here", () => {
+    expect(predictedSkip(issue({ where: "knowledge", editable: false }), "fix", owner)).toMatch(/can't be fixed here/i);
+  });
+  it("warns that a pair issue needs a pick", () => {
+    expect(predictedSkip(issue({ kind: "pair", where: "pair", pick: true, proposed: null }), "fix", owner)).toMatch(/pick a line/i);
   });
   it("never warns on dismiss", () => {
     expect(predictedSkip(issue({ proposed: null }), "dismiss", { canManage: true, isOwner: false })).toBeNull();
@@ -224,5 +230,26 @@ describe("summarizeDismiss and summarizeRestore", () => {
     expect(summarizeRestore({ restored: [], skipped: [{ id: "1", reason: "x", code: "not_dismissed" }] })).toBe(
       "Nothing was restored. Skipped 1 (not dismissed).",
     );
+  });
+});
+
+describe("pair issues", () => {
+  const pair = {
+    a: { where: "description" as const, document_name: null, quote: "We open at 9" },
+    b: { where: "knowledge" as const, document_name: "Rules.pdf", quote: "We open at 10" },
+  };
+  it("names each side", () => {
+    expect(sideLabel(pair.a)).toBe("Profile");
+    expect(sideLabel(pair.b)).toBe("Knowledge > Rules.pdf");
+    expect(sideLabel({ where: "situation", document_name: "Customer asks for a discount" })).toBe("Situations > Customer asks for a discount");
+  });
+  it("blocks a manager from rewriting the Profile, in either direction", () => {
+    const manager = { canManage: true, isOwner: false };
+    expect(keepBlockedReason(pair, "b", manager)).toBe(PROFILE_OWNER_ONLY);
+    expect(keepBlockedReason(pair, "a", manager)).toBeNull();
+  });
+  it("lets an owner keep either side, and blocks someone without manage access", () => {
+    expect(keepBlockedReason(pair, "b", { canManage: true, isOwner: true })).toBeNull();
+    expect(keepBlockedReason(pair, "a", { canManage: false, isOwner: false })).toBe(NEEDS_MANAGE);
   });
 });

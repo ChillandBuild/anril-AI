@@ -7,9 +7,12 @@ import { ChatThread } from "@/components/chat-thread";
 import { LeadDetailsPanel } from "@/components/lead-details-panel";
 import { EscalationPanel } from "@/components/escalation-panel";
 import { ChatsFolderPanel } from "@/components/chats/ChatsFolderPanel";
+import { ReasonDialog, type ReasonKind } from "@/components/chats/ReasonDialog";
+import { formatPhone } from "@/lib/utils";
 import { GROUPS_PAGE, fromChatsBody, saveChatsAsGroup, savedGroupMessage } from "@/components/chats/saveAsGroup";
 import { createClient } from "@/lib/supabase/client";
 import { usePolling } from "@/hooks/usePolling";
+import { useIsPhone } from "@/hooks/useIsPhone";
 import { toast } from "sonner";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import {
@@ -83,9 +86,7 @@ function SharedInboxEmpty() {
           <div className="h-7 w-3/4 rounded-lg bg-primary/10" />
         </div>
       </div>
-      <h2 className="font-display text-2xl font-bold text-primary mb-2">Shared Inbox</h2>
-      <p className="font-body text-sm font-semibold text-on-surface mb-1">Connect Multiple Platforms &ndash; all in one inbox!</p>
-      <p className="font-body text-sm text-on-surface-muted">Easily manage messages from multiple platforms in a single inbox.</p>
+      <h2 className="font-display text-2xl font-bold text-primary mb-2">Pick a chat on the left.</h2>
     </div>
   );
 }
@@ -93,14 +94,14 @@ function SharedInboxEmpty() {
 export default function ConversationsPage() {
   const { callerId, role, permissions } = useAuthRole();
   const canReplyToConversations = role === "owner" || permissions.includes("conversations.reply");
-  // Save as a group puts people into Customers > Groups, so it needs the same permission as making a group there.
-  const canSaveAsGroup = role === "owner" || permissions.includes("leads.manage");
+  // Save as a group and Delete both change Customers, so they need the same permission as Customers does.
+  const canManageLeads = role === "owner" || permissions.includes("leads.manage");
   const router = useRouter();
   const [leads, setLeads] = useState<Lead[]>([]);
   const [selected, setSelected] = useState<Lead | null>(null);
   const [error, setError] = useState(false);
   const [view, setView] = useState<InboxView>("inbox");
-  // The full-width pages (Needs you, Archived, Blocked) have no list of their own: the list behind them stays Inbox.
+  // The full-width pages (Needs you, Archived & blocked) have no list of their own: the list behind them stays Inbox.
   const listView: ListView = view === "ai_handling" ? "ai_handling" : "inbox";
   const [escalationCount, setEscalationCount] = useState(0);
   const [channel, setChannel] = useState<InboxChannel>("all");
@@ -137,6 +138,10 @@ export default function ConversationsPage() {
   // "lead_id" too: WhatsApp alerts already sent to owners (template_fields.chat_link) and push links use it.
   const deepLinkLeadId = searchParams.get("lead") ?? searchParams.get("lead_id");
   const deepLinked = useRef(false);
+  const isPhone = useIsPhone();
+  // True while the open chat is tied to a ?lead= URL; pushedRef: this page added that history entry.
+  const urlOpenRef = useRef(false);
+  const pushedRef = useRef(false);
 
   const fetchEscalationCount = useCallback(async () => {
     try {
@@ -240,8 +245,35 @@ export default function ConversationsPage() {
   useEffect(() => {
     if (!deepLinkLeadId || deepLinked.current) return;
     deepLinked.current = true;
+    urlOpenRef.current = true;
     selectLeadById(deepLinkLeadId);
   }, [deepLinkLeadId, selectLeadById]);
+
+  // Phone back gesture: an open chat has a ?lead= history entry, so Back returns to the list.
+  // When the param goes away (Back pressed), close the chat.
+  // Only reacts when the param goes from set to missing, so the render between pushState and the
+  // param arriving never closes a chat that was just opened.
+  const prevParamRef = useRef<string | null>(null);
+  useEffect(() => {
+    const hadParam = prevParamRef.current !== null;
+    prevParamRef.current = deepLinkLeadId;
+    if (hadParam && isPhone && selected && urlOpenRef.current && !deepLinkLeadId) {
+      urlOpenRef.current = false;
+      pushedRef.current = false;
+      setSelected(null);
+    }
+  }, [isPhone, selected, deepLinkLeadId]);
+
+  // Leaves the open chat. Uses Back when this page pushed the entry, else just clears ?lead=.
+  function closeChat() {
+    if (isPhone && pushedRef.current) {
+      router.back();
+    } else if (isPhone && urlOpenRef.current) {
+      window.history.replaceState(null, "", window.location.pathname);
+    } else {
+      setSelected(null);
+    }
+  }
 
   useEffect(() => {
     localStorage.setItem("lead_details_open", String(detailsOpen));
@@ -258,6 +290,14 @@ export default function ConversationsPage() {
   }
 
   function handleSelect(lead: Lead) {
+    if (isPhone && !selected) {
+      // Native pushState: Next 14.1+ syncs it into useSearchParams without a reload or a server fetch.
+      const params = new URLSearchParams(window.location.search);
+      params.set("lead", lead.id);
+      window.history.pushState(null, "", `${window.location.pathname}?${params.toString()}`);
+      urlOpenRef.current = true;
+      pushedRef.current = true;
+    }
     setSelected(lead);
     markSeen(lead);
   }
@@ -277,22 +317,37 @@ export default function ConversationsPage() {
 
   // Archiving/blocking changes which tab a lead belongs to, so it leaves the
   // current list. Optimistically remove; reload on failure.
+  // Both ask "Why?" first (optional), then act.
+  const [askWhy, setAskWhy] = useState<{ kind: ReasonKind; id: string; name: string } | null>(null);
+  const whoIs = (id: string) => {
+    const l = leads.find((x) => x.id === id);
+    return l?.name || formatPhone(l?.phone ?? "") || "this person";
+  };
+
   function handleArchive(id: string) {
     if (!canReplyToConversations) return;
-    setLeads((prev) => prev.filter((l) => l.id !== id));
-    if (selected?.id === id) setSelected(null);
-    api.leads.archive(id)
-      .then(() => toast.success("Chat archived"))
-      .catch(() => { toast.error("Failed to archive"); load(); });
+    setAskWhy({ kind: "archive", id, name: whoIs(id) });
   }
 
   function handleBlock(id: string) {
+    setAskWhy({ kind: "block", id, name: whoIs(id) });
+  }
+
+  function confirmWhy(reason: string) {
+    if (!askWhy) return;
+    const { kind, id } = askWhy;
+    setAskWhy(null);
     setLeads((prev) => prev.filter((l) => l.id !== id));
     if (selected?.id === id) setSelected(null);
-    api.leads.block(id)
-      .then(() => toast.success("Contact blocked"))
-      .catch(() => { toast.error("Failed to block"); load(); });
+    const call = kind === "archive" ? api.leads.archive(id, reason) : api.leads.block(id, reason);
+    call
+      .then(() => toast.success(kind === "archive" ? "Chat archived" : "Contact blocked"))
+      .catch(() => { toast.error(kind === "archive" ? "Failed to archive" : "Failed to block"); load(); });
   }
+
+  const whyDialog = askWhy && (
+    <ReasonDialog kind={askWhy.kind} name={askWhy.name} onCancel={() => setAskWhy(null)} onConfirm={confirmWhy} />
+  );
 
   // Reply from the Needs you page: open that chat in the Inbox.
   function handleEscalationReply(leadId: string) {
@@ -332,16 +387,18 @@ export default function ConversationsPage() {
     onPin: handlePin,
     onArchive: handleArchive,
     canArchive: canReplyToConversations,
+    canDelete: canManageLeads,
     onBlock: handleBlock,
     escalationCount,
-    onSaveAsGroup: canSaveAsGroup ? handleSaveAsGroup : undefined,
+    onSaveAsGroup: canManageLeads ? handleSaveAsGroup : undefined,
     matchTotal: total,
   };
 
-  if (view === "needs_you" || view === "archived" || view === "blocked") {
+  if (view === "needs_you" || view === "archived") {
     return (
-      <div className="flex h-[calc(100dvh-5.25rem)] overflow-hidden bg-background lg:h-screen lg:pl-[var(--shell-left)]">
-        {/* Needs you, Archived and Blocked take the whole page width, with the Conversations tabs above. */}
+      <div className="flex h-[calc(100dvh-var(--mobile-nav-h)-env(safe-area-inset-bottom))] overflow-hidden bg-background lg:h-screen lg:pl-[var(--shell-left)]">
+        {whyDialog}
+        {/* Needs you and Archived & blocked take the whole page width, with the Conversations tabs above. */}
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           <ConversationList
             {...listProps}
@@ -358,8 +415,6 @@ export default function ConversationsPage() {
                 />
               ) : (
                 <ChatsFolderPanel
-                  key={view}
-                  mode={view}
                   onOpenChat={handleEscalationReply}
                   canReply={canReplyToConversations}
                   canExport={role === "owner"}
@@ -373,7 +428,8 @@ export default function ConversationsPage() {
   }
 
   return (
-    <div className="flex h-[calc(100dvh-5.25rem)] overflow-hidden bg-background lg:h-screen lg:pl-[var(--shell-left)]">
+    <div className="flex h-[calc(100dvh-var(--mobile-nav-h)-env(safe-area-inset-bottom))] overflow-hidden bg-background lg:h-screen lg:pl-[var(--shell-left)]">
+      {whyDialog}
       {/* ── Conversation list ── */}
       <div className={`relative w-full flex-shrink-0 md:block md:w-[380px] md:max-w-[38vw] ${selected ? "hidden" : "block"}`}>
         <ConversationList
@@ -399,14 +455,24 @@ export default function ConversationsPage() {
         <ChatThread
           lead={selected}
           team={team}
-          onBack={() => setSelected(null)}
+          onBack={closeChat}
           onDeleted={(id) => {
             setLeads((prev) => prev.filter((l) => l.id !== id));
-            setSelected(null);
+            closeChat();
           }}
           onLeadUpdate={handleLeadUpdate}
           detailsOpen={detailsOpen}
           onToggleDetails={() => setDetailsOpen((open) => !open)}
+          phoneDetails={
+            isPhone ? (
+              <LeadDetailsPanel
+                lead={selected}
+                team={team}
+                onCollapse={() => {}}
+                onLeadUpdate={handleLeadUpdate}
+              />
+            ) : undefined
+          }
         />
       ) : (
         <div className="hidden flex-1 md:flex">

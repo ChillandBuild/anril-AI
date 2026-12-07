@@ -69,6 +69,15 @@ class LeadActionTests(_Base):
         self.assertEqual(self.lead()["lost_reason"], "Bought elsewhere")
         self.assertIsNone(self.lead()["booked_at"])
 
+    def test_not_buying_reason_in_own_words_is_trimmed_and_capped(self):
+        res = self.client.put(f"/api/v1/chats/{self.LEAD}/not-buying", json={"reason": "  Wants   a   cheaper\n option  "})
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(self.lead()["lost_reason"], "Wants a cheaper option")
+        self.client.put(f"/api/v1/chats/{self.LEAD}/not-buying", json={"reason": "x" * 500})
+        self.assertEqual(self.lead()["lost_reason"], "x" * 120)
+        self.assertEqual(self.client.put(f"/api/v1/chats/{self.LEAD}/not-buying", json={"reason": "   "}).status_code, 422)
+        self.assertEqual(self.lead()["lost_reason"], "x" * 120)  # a blank one saved nothing
+
     def test_another_business_chat_is_not_found(self):
         res = self.client.put(f"/api/v1/chats/{self.OTHER_TENANT_LEAD}/not-buying", json={"reason": "x"})
         self.assertEqual(res.status_code, 404)
@@ -115,32 +124,6 @@ class TeachTests(_Base):
         with patch("app.services.ai_reply._llm_chat", llm):
             got = asyncio.run(teach.suggest("Discount?", "5% discount tharom", tenant_id="t1"))
         self.assertEqual(got, {"when": "someone asks for a discount", "say": "5% discount irukku"})
-
-    def test_saving_adds_one_line_under_your_job_until_migration_311_is_applied(self):
-        """Old path, kept as the fallback while ai_teach_items does not exist yet."""
-        saved = {}
-        desc = "ABOUT US\nWe sell sarees.\n\nYOUR JOB IN EVERY CONVERSATION\n- Be warm."
-        with patch.object(ai_teach, "save_item", side_effect=ai_teach.TableMissing()), \
-             patch.object(teach, "get_setting", return_value=desc), \
-             patch.object(chat_actions, "save_description", side_effect=lambda db, t, text, reason, uid: saved.update(text=text, reason=reason)), \
-             patch("app.routes.ai_tune.queue_rubric_for_description"), \
-             patch("app.services.consistency.run_check_safely"):
-            res = self.client.post("/api/v1/chats/teach", json={
-                "when": "someone asks for a discount on bridal sarees.", "say": "Bridal sarees-ku  5% discount irukku"})
-        self.assertEqual(res.status_code, 200, res.text)
-        self.assertEqual(saved["reason"], "edit")
-        self.assertIn("YOUR JOB IN EVERY CONVERSATION\n- Be warm.\n- When someone asks for a discount on bridal sarees, "
-                      "say: Bridal sarees-ku 5% discount irukku", saved["text"])
-        self.assertIn("ABOUT US\nWe sell sarees.", saved["text"])
-
-    def test_a_full_description_refuses_instead_of_overflowing(self):
-        full = "YOUR JOB IN EVERY CONVERSATION\n" + "word " * 699
-        with patch.object(ai_teach, "save_item", side_effect=ai_teach.TableMissing()), \
-             patch.object(teach, "get_setting", return_value=full), \
-             patch.object(chat_actions, "save_description") as save:
-            res = self.client.post("/api/v1/chats/teach", json={"when": "someone asks a thing", "say": "answer here"})
-        self.assertEqual(res.status_code, 422)
-        save.assert_not_called()
 
 
 class RecordPaymentLineTests(unittest.TestCase):

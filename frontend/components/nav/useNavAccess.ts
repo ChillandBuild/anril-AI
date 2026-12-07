@@ -8,6 +8,10 @@ export interface NavAccessInput {
   permissions: string[];
   enabledFeatures: string[];
   subStatus: string;
+  /** "Do you keep stock of goods?" from /team/me. Unset counts as on (see NavAccess.keepsStock). */
+  keepsStock?: boolean;
+  /** An active booking service exists, from /team/me. Unset counts as on. */
+  hasBookingServices?: boolean;
 }
 
 export interface NavAccessState {
@@ -20,7 +24,7 @@ export interface NavAccessState {
 }
 
 /** Pure form of useNavAccess, so the rules can be tested without React. */
-export function buildNavAccess({ role, permissions, enabledFeatures, subStatus }: NavAccessInput): NavAccessState {
+export function buildNavAccess({ role, permissions, enabledFeatures, subStatus, keepsStock, hasBookingServices }: NavAccessInput): NavAccessState {
   const waEnabled = enabledFeatures.includes("whatsapp");
   const outboundOn = enabledFeatures.includes("outbound_messaging");
   const inboundOn = enabledFeatures.includes("inbound_messaging");
@@ -66,9 +70,12 @@ export function buildNavAccess({ role, permissions, enabledFeatures, subStatus }
     brainGate,
     telecallingVisible: isSubscribed && telecallingOn && tcGroupItems.length > 0,
     telecallingPages: tcGroupItems.map((item) => item.href),
+    bulkCallsOn: enabledFeatures.includes("bulk_calls"),
     can,
     canAny,
     isCaller: role === "caller",
+    keepsStock,
+    hasBookingServices,
   };
 
   return { access, tcGroupItems, waEnabled, telecallingOn, canManageTeam };
@@ -79,10 +86,10 @@ export function buildNavAccess({ role, permissions, enabledFeatures, subStatus }
  * chips so both follow the exact same rules. Call it before any early return.
  */
 export function useNavAccess(): NavAccessState & { roleLoading: boolean; purchasedFeatures: string[]; claudeOn: boolean } {
-  const { role, permissions, enabledFeatures, loading: roleLoading } = useAuthRole();
+  const { role, permissions, enabledFeatures, keepsStock, hasBookingServices, loading: roleLoading } = useAuthRole();
   const { status: subStatus, purchasedFeatures } = useSubscription();
   return {
-    ...buildNavAccess({ role, permissions, enabledFeatures, subStatus }),
+    ...buildNavAccess({ role, permissions, enabledFeatures, subStatus, keepsStock, hasBookingServices }),
     roleLoading,
     purchasedFeatures,
     claudeOn: claudeSettingsOn(role, enabledFeatures),

@@ -1,3 +1,4 @@
+import { formatDate } from "@/lib/utils";
 import type { Batch, FeePart, PartBody, ReminderState } from "@/lib/coursesApi";
 
 /** 500000 -> "₹5,000"; 500050 -> "₹5,000.50". */
@@ -72,8 +73,11 @@ export function partLabel(p: Pick<FeePart, "paid" | "late" | "due_on"> & { on_or
 /** One line for the fee reminders card. */
 export function reminderHelp(state: ReminderState | undefined): string {
   if (!state) return "";
-  if (state.enabled) return "On. Parents and students get a WhatsApp 3 days before, on the day and 3 days after a part is due.";
-  if (state.template === "APPROVED") return "Off. Switch it on to remind about unpaid parts.";
+  const withLink = state.link_template === "APPROVED"
+    ? " With a pay link for that part when Razorpay is connected."
+    : state.link_template === "PENDING" ? " The version with a pay link is still with WhatsApp for checking." : "";
+  if (state.enabled) return `On. Parents and students get a WhatsApp 3 days before, on the day and 3 days after a part is due.${withLink}`;
+  if (state.template === "APPROVED" || state.link_template === "APPROVED") return `Off. Switch it on to remind about unpaid parts.${withLink}`;
   if (state.template === "PENDING") return "Off. WhatsApp is still checking the reminder message. You can switch it on once it is approved.";
   if (state.template === "REJECTED") return "Off. WhatsApp turned the message down. Send it again.";
   return "Off. First send the reminder message to WhatsApp for approval.";
@@ -83,4 +87,29 @@ export function reminderHelp(state: ReminderState | undefined): string {
 export function dropNotice(r: { order_cancelled: boolean; paid_paise: number }): string {
   if (r.order_cancelled || !(r.paid_paise > 0)) return "";
   return `Order kept: this student has paid ${rupees(r.paid_paise)}. Refund it from the order if needed.`;
+}
+
+/** v9.2 #216: the small line under a waiting-list person. */
+export function waitlistNote(w: { source?: string; told_at?: string | null; told_via?: string | null }): string {
+  const bits: string[] = [];
+  if (w.source === "ai") bits.push("Added by Anril AI");
+  if (w.told_at) {
+    const d = new Date(w.told_at);
+    const day = Number.isNaN(d.getTime()) ? "" : ` on ${formatDate(d, { short: true })}`;
+    bits.push(w.told_via === "staff" ? `Seat free${day}: please call them` : `Told a seat is free${day}, held 2 days`);
+  }
+  return bits.join(" · ");
+}
+
+/** What the "a seat is free" WhatsApp message needs, in plain words. */
+export function seatTemplateHelp(status: string | null | undefined): { text: string; canSend: boolean } {
+  const s = (status || "").toUpperCase();
+  if (s === "APPROVED") return { text: "When a seat frees, the next person is told on WhatsApp by itself.", canSend: false };
+  if (s === "PENDING" || s === "IN_APPEAL") return { text: "When a seat frees, the next person is told on WhatsApp. The message for people who haven't chatted in 24 hours is waiting for WhatsApp's approval.", canSend: false };
+  return {
+    text: s === "REJECTED"
+      ? "WhatsApp turned down the seat message. Send it again; until then people who haven't chatted in 24 hours get a call from you (we ring the bell)."
+      : "When a seat frees, the next person is told on WhatsApp if they chatted in the last 24 hours; otherwise we ring the bell so you can call. Send the seat message for approval to reach everyone.",
+    canSend: true,
+  };
 }

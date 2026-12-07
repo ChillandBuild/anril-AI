@@ -1,4 +1,5 @@
 "use client";
+import { formatDate } from "@/lib/utils";
 import { useEffect, useState } from "react";
 import { AlertTriangle, CreditCard, Activity, ArrowRight } from "lucide-react";
 import { API_URL, getAuthHeaders } from "@/lib/api";
@@ -19,18 +20,21 @@ interface MeResponse {
   latest_request: { status: string; total_amount: number; submitted_at: string; rejection_reason: string | null } | null;
 }
 
-function formatDate(iso: string) {
-  return new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
-}
-
 const METRIC_LABELS: Record<string, string> = {
-  message_sent: "Outbound Messages", ai_reply: "AI Replies", call_minute: "Call Minutes",
+  message_sent: "Outbound Messages", ai_reply: "AI replies to customers", call_minute: "Call Minutes",
   team_seat_active: "Telecaller Seats", phone_number: "Phone Numbers",
   storage_gb: "Storage (GB)", ai_call_summary: "AI Call Summaries", ai_call_scoring: "AI Call Scoring",
+  agent_reply: "AI agent replies", ai_speech_to_text: "Voice notes understood", ai_text_to_speech: "Voice replies",
+};
+
+const METRIC_HINTS: Record<string, string> = {
+  ai_reply: "Answers Anril sends on WhatsApp, Instagram and other chats",
+  agent_reply: "Answers from your AI agents (chat characters)",
 };
 
 function UsageMeterRow({ item }: { item: UsageMetric }) {
   const label = METRIC_LABELS[item.metric] ?? item.metric;
+  const hint = METRIC_HINTS[item.metric];
   const unlimited = item.included <= 0;
   const pct = unlimited ? 0 : (item.used / item.included) * 100;
   const clamped = Math.min(100, Math.max(0, pct));
@@ -42,7 +46,10 @@ function UsageMeterRow({ item }: { item: UsageMetric }) {
     <div className="py-3.5 first:pt-0 last:pb-0">
       <div className="mb-2 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="text-sm font-medium text-ink truncate">{label}</span>
+          <div className="min-w-0">
+            <span className="block text-sm font-medium text-ink truncate">{label}</span>
+            {hint && <span className="block text-[11px] text-ink-muted">{hint}</span>}
+          </div>
           {nearCap && (
             <span className="inline-flex items-center gap-1 rounded-full bg-warning/10 px-2 py-0.5 text-[11px] font-medium text-warning">
               <AlertTriangle size={11} /> Near cap
@@ -96,7 +103,7 @@ export default function SubscriptionPage() {
   if (me.status === "none" || me.status === "pending_approval") {
     const isInitialPending = me.status === "pending_approval";
     return (
-      <div className="mx-auto max-w-3xl space-y-6 animate-slide-up">
+      <div className="w-full space-y-6 animate-slide-up">
         <div>
           <h1 className="font-display text-2xl font-bold text-ink">Choose your plan</h1>
           <p className="text-sm text-ink-muted">Pick the features you need — your account unlocks once an admin approves your request.</p>
@@ -121,11 +128,12 @@ export default function SubscriptionPage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
-      <div>
-        <h1 className="font-display text-2xl font-bold text-ink">Subscription</h1>
-        <p className="text-sm text-ink-muted">Your plan, usage, and add-ons.</p>
-      </div>
+    <div className="w-full space-y-6">
+      {!isPending && !showAddon && (
+        <button onClick={() => setShowAddon(true)} disabled={!canManageSubscription} title={canManageSubscription ? "Request additional capacity" : "Read-only role: subscription requests are disabled"} className="btn-primary flex min-h-11 w-full items-center justify-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-40 disabled:blur-[0.5px] md:hidden">
+          Request more <ArrowRight size={14} />
+        </button>
+      )}
 
       <div className="rounded-3xl border border-border bg-gradient-to-br from-primary-light to-white p-6 shadow-sm">
         <div className="mb-4 flex items-center justify-between">
@@ -189,7 +197,7 @@ export default function SubscriptionPage() {
           />
         </div>
       ) : (
-        <button onClick={() => setShowAddon(true)} disabled={!canManageSubscription} title={canManageSubscription ? "Request additional capacity" : "Read-only role: subscription requests are disabled"} className="btn-primary flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-40 disabled:blur-[0.5px]">
+        <button onClick={() => setShowAddon(true)} disabled={!canManageSubscription} title={canManageSubscription ? "Request additional capacity" : "Read-only role: subscription requests are disabled"} className="btn-primary flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-40 disabled:blur-[0.5px] max-md:hidden">
           Request more <ArrowRight size={14} />
         </button>
       )}

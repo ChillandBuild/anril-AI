@@ -1,16 +1,18 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import useSWR from "swr";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { bookingsApi, type Booking, type BookingResource, type BookingSetup } from "@/lib/bookingsApi";
-import { FLAG_CLASS, HELD_HATCH_STYLE, STATUS_CLASS, STATUS_LABEL, bookingFlags, customerLabel, isOpen, sortByStart } from "./bookingsLogic";
-import { addDays, dayLabel, formatDay, formatTime, todayIst } from "./bookingsTime";
+import { bookingsApi, type BookingResource, type BookingSetup } from "@/lib/bookingsApi";
+import { customerLabel, sortByStart, summariseDay, freeSlotsText } from "./bookingsLogic";
+import { addDays, dayLabel, formatDay, formatTime, istOf, todayIst } from "./bookingsTime";
 import { BookingSheet } from "./BookingSheet";
 import { DayTimeline, type MoveRequest } from "./DayTimeline";
+import { DayList, DayTiles, EmptyDay } from "./DayList";
 import { NewBookingDialog, type NewBookingPrefill } from "./NewBookingDialog";
-import { BTN_PRIMARY, BTN_SECONDARY, ConfirmSheet, Notice, errorText } from "./bookingsUi";
+import { BTN_PRIMARY, BTN_SECONDARY, ConfirmSheet, DownloadListButton, Notice, errorText } from "./bookingsUi";
 
 export function DayTab({
   setup,
@@ -20,6 +22,8 @@ export function DayTab({
   onOpenId,
   canManage,
   canSeeMoney,
+  canDownload,
+  toolbarSlot,
 }: {
   setup: BookingSetup;
   date: string;
@@ -28,6 +32,8 @@ export function DayTab({
   onOpenId: (id: string | null) => void;
   canManage: boolean;
   canSeeMoney: boolean;
+  canDownload: boolean;
+  toolbarSlot: HTMLElement | null;
 }) {
   const { data, error, mutate } = useSWR(["bookings/day", date], () => bookingsApi.day(date), {
     refreshInterval: 60_000,
@@ -38,12 +44,15 @@ export function DayTab({
   const [moving, setMoving] = useState<MoveRequest | null>(null);
   const [moveBusy, setMoveBusy] = useState(false);
   const [sheetMode, setSheetMode] = useState<"view" | "move">("view");
+  const [layout, setLayout] = useState<"list" | "timeline">("list");
   const today = todayIst();
 
   // keepPreviousData shows yesterday's bookings while today's load. Only draw data that is for this date.
   const view = data && data.date === date ? data : undefined;
   const resources: BookingResource[] = view?.resources ?? [];
   const bookings = useMemo(() => sortByStart(view?.bookings ?? []), [view]);
+  // A late booking from the night before can spill into this day's board; count only bookings that start today.
+  const counts = useMemo(() => summariseDay(bookings.filter((b) => istOf(b.start_at)?.date === date)), [bookings, date]);
   const opened = openId ? bookings.find((b) => b.id === openId) ?? null : null;
   const hasServices = setup.services.some((s) => s.active);
 
@@ -69,37 +78,78 @@ export function DayTab({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5">
-          <button type="button" aria-label="Previous day" className={cn(BTN_SECONDARY, "px-2.5")} onClick={() => onDate(addDays(date, -1))}>
-            <ChevronLeft size={16} />
-          </button>
-          <button type="button" className={BTN_SECONDARY} onClick={() => onDate(today)} disabled={date === today}>
-            Today
-          </button>
-          <button type="button" aria-label="Next day" className={cn(BTN_SECONDARY, "px-2.5")} onClick={() => onDate(addDays(date, 1))}>
-            <ChevronRight size={16} />
-          </button>
-          <h2 className="ml-2 font-display text-lg font-bold text-ink">
-            {dayLabel(date, today)}
-            {dayLabel(date, today) !== formatDay(date) && <span className="ml-2 text-sm font-semibold text-ink-muted">{formatDay(date)}</span>}
-          </h2>
-        </div>
-        {canManage && (
-          <button type="button" className={BTN_PRIMARY} onClick={() => setCreating({})} disabled={!hasServices} title={hasServices ? undefined : "Add a service first"}>
-            <Plus size={16} aria-hidden /> New booking
-          </button>
+      {toolbarSlot &&
+        createPortal(
+          <>
+            <button type="button" aria-label="Previous day" className={cn(BTN_SECONDARY, "px-2.5 max-md:h-8 max-md:min-h-8")} onClick={() => onDate(addDays(date, -1))}>
+              <ChevronLeft size={16} />
+            </button>
+            <button type="button" className={cn(BTN_SECONDARY, "max-md:h-8 max-md:min-h-8 max-md:px-3 max-md:py-0")} onClick={() => onDate(today)} disabled={date === today}>
+              Today
+            </button>
+            <button type="button" aria-label="Next day" className={cn(BTN_SECONDARY, "px-2.5 max-md:h-8 max-md:min-h-8")} onClick={() => onDate(addDays(date, 1))}>
+              <ChevronRight size={16} />
+            </button>
+            {canDownload && <DownloadListButton start={date} disabled={!view || bookings.length === 0} />}
+            {canManage && (
+              <button type="button" className={BTN_PRIMARY} onClick={() => setCreating({})} disabled={!hasServices} title={hasServices ? undefined : "Add a service first"}>
+                <Plus size={16} aria-hidden /> New booking
+              </button>
+            )}
+          </>,
+          toolbarSlot,
+        )}
+
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 className="font-display text-lg font-bold text-ink">
+          {dayLabel(date, today)}
+          {dayLabel(date, today) !== formatDay(date) && <span className="ml-2 text-sm font-semibold text-ink-muted">{formatDay(date)}</span>}
+        </h2>
+        {view && resources.length > 0 && view.free_slots != null && (
+          <span className="text-sm font-semibold text-ink-secondary" data-testid="free-slots">
+            {freeSlotsText(view.free_slots, date, today)}
+          </span>
         )}
       </div>
+
+      {view && counts.total + counts.noShow > 0 && <DayTiles bookings={bookings.filter((b) => istOf(b.start_at)?.date === date)} />}
 
       {canManage && !hasServices && <Notice tone="amber">Add a service in the Services &amp; timings tab before taking bookings.</Notice>}
       {error && !view && <Notice tone="red">Could not load this day. Try again in a moment.</Notice>}
 
       {view && resources.length === 0 && <Notice>No staff or chairs are set up yet. Add one in the By staff / chair tab.</Notice>}
 
-      {view && resources.length > 0 && (
+      {view && resources.length > 0 && bookings.length === 0 && (
+        <EmptyDay onNextDay={() => onDate(addDays(date, 1))} canManage={canManage && hasServices} onNew={() => setCreating({})} />
+      )}
+
+      {view && resources.length > 0 && bookings.length > 0 && (
         <>
-          <div className="hidden md:block">
+          <div className="flex justify-end">
+            <div role="tablist" aria-label="Day view" className="hidden rounded-xl border border-border bg-white p-0.5 md:inline-flex">
+              {(["list", "timeline"] as const).map((v) => (
+                <button key={v} type="button" role="tab" aria-selected={layout === v} onClick={() => setLayout(v)}
+                  className={cn("rounded-lg px-3 py-1 text-xs font-bold", layout === v ? "bg-ink text-white" : "text-ink-secondary hover:text-ink")}>
+                  {v === "list" ? "List" : "By staff"}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className={layout === "list" ? "" : "md:hidden"}>
+            <DayList
+              bookings={bookings}
+              resources={resources}
+              who={{ canManage, myResourceId: setup.my_resource_id }}
+              isToday={date === today}
+              canSeeMoney={canSeeMoney}
+              onOpen={(b) => {
+                setSheetMode("view");
+                onOpenId(b.id);
+              }}
+              onChanged={() => void mutate()}
+            />
+          </div>
+          <div className={layout === "timeline" ? "hidden md:block" : "hidden"}>
             <DayTimeline
               date={date}
               resources={resources}
@@ -112,21 +162,6 @@ export function DayTab({
               }}
               onNewAt={(r, startAt) => setCreating({ resourceId: r.id, startAt })}
               onMove={setMoving}
-            />
-          </div>
-          <div className="md:hidden">
-            <PhoneList
-              bookings={bookings}
-              resources={resources}
-              canManage={canManage}
-              onOpen={(b) => {
-                setSheetMode("view");
-                onOpenId(b.id);
-              }}
-              onMove={(b) => {
-                setSheetMode("move");
-                onOpenId(b.id);
-              }}
             />
           </div>
         </>
@@ -174,64 +209,3 @@ export function DayTab({
   );
 }
 
-function PhoneList({
-  bookings,
-  resources,
-  canManage,
-  onOpen,
-  onMove,
-}: {
-  bookings: Booking[];
-  resources: BookingResource[];
-  canManage: boolean;
-  onOpen: (b: Booking) => void;
-  onMove: (b: Booking) => void;
-}) {
-  if (bookings.length === 0) return <Notice>No bookings this day.</Notice>;
-  return (
-    <ul className="space-y-2">
-      {bookings.map((b) => {
-        const flags = bookingFlags(b);
-        const col = resources.find((r) => r.id === b.resource_id)?.name;
-        return (
-          <li
-            key={b.id}
-            className={cn("rounded-xl border bg-white p-3 shadow-sm", b.status === "cancelled" && "opacity-60", b.status === "held" && "opacity-80")}
-            style={b.status === "held" ? HELD_HATCH_STYLE : undefined}
-          >
-            <button type="button" onClick={() => onOpen(b)} className="block w-full text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-bold text-ink">
-                    {formatTime(b.start_at)} · {customerLabel(b)}
-                  </p>
-                  <p className="truncate text-sm text-ink-secondary">
-                    {b.service_name}
-                    {col ? ` · ${col}` : ""}
-                  </p>
-                </div>
-                <span className={cn("shrink-0 rounded-full border px-2 py-0.5 text-xs font-bold", STATUS_CLASS[b.status])}>{STATUS_LABEL[b.status]}</span>
-              </div>
-              {flags.length > 0 && (
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {flags.map((f) => (
-                    <span key={f.key} className={cn("rounded-full px-2 py-0.5 text-xs font-bold", FLAG_CLASS[f.tone])}>
-                      {f.label}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </button>
-            {canManage && isOpen(b.status) && (
-              <div className="mt-2">
-                <button type="button" className={cn(BTN_SECONDARY, "min-h-9 py-1.5")} onClick={() => onMove(b)}>
-                  Move
-                </button>
-              </div>
-            )}
-          </li>
-        );
-      })}
-    </ul>
-  );
-}

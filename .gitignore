@@ -1,6 +1,5 @@
-# Graphify knowledge graph (generated, including the wiki — regenerable from code via `make wiki-refresh`).
-# Kept local-only so the ~130-file wiki refresh after every code change never pollutes git history.
-# A fresh clone rebuilds it with one `/wiki` run.
+# Graphify output. The tool was removed from the workflow on 2026-11-28 (see .agents/decisions/log.md);
+# the ignore stays so a stray local build never gets committed.
 graphify-out/
 
 # Environment variables
@@ -66,7 +65,10 @@ backend/evals/scoring/golden_real.json
 backend/evals/scoring/results_*.json
 SCORING_LABELS_REVIEW.md
 backend/evals/replies/golden_real.json
+backend/evals/replies/golden_kelirsm.json
 backend/evals/replies/results_*.json
+# eval_companion.py output (lands wherever it is run from)
+backend/eval_*.json
 PROFILES_REVIEW.md
 
 # UI test account credentials (local only, never commit)
@@ -82,3 +84,6 @@ videos/*/capture/app-raw/
 /videos/
 output
 # Playwright CLI output (may contain credentials)
+
+# Local chart sample (not committed)
+/Chart.json

@@ -19,6 +19,7 @@ import {
   editableMonths,
   effectiveTarget,
   formatRupees,
+  missingCostLabel,
   monthLabel,
   paiseToText,
   prettyRupeesText,
@@ -47,6 +48,8 @@ export default function TargetPage() {
   const [draft, setDraft] = useState<TargetDraft | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [saving, setSaving] = useState(false);
+  // "Only I can see cost price and profit": the switch only marks the page Unsaved; Save sends it.
+  const [costsOn, setCostsOn] = useState(false);
 
   const load = useCallback(async () => {
     setState("loading");
@@ -54,6 +57,7 @@ export default function TargetPage() {
       const o = await myBusinessApi.target();
       setData(o);
       setDraft(draftFromSaved(savedOf(o), o.this_month.month));
+      setCostsOn(o.costs_owner_only === true);
       setState("ready");
     } catch {
       setState("error");
@@ -67,7 +71,8 @@ export default function TargetPage() {
   const currentKey = data?.this_month.month ?? "";
   const error = draft && data ? draftError(draft, currentKey) : null;
   const body = useMemo(() => (draft && data && !error ? buildBody(draft, savedOf(data), currentKey) : null), [draft, data, error, currentKey]);
-  const dirty = !!(body && data && !sameBody(body, savedOf(data)));
+  const costsDirty = !!data && costsOn !== (data.costs_owner_only === true);
+  const dirty = !!(body && data && (!sameBody(body, savedOf(data)) || costsDirty));
 
   function patch(change: Partial<TargetDraft>) {
     setDraft((d) => (d ? { ...d, ...change } : d));
@@ -77,10 +82,11 @@ export default function TargetPage() {
     if (!body) return;
     setSaving(true);
     try {
-      const o = await myBusinessApi.saveTarget(body);
+      const o = await myBusinessApi.saveTarget(costsDirty ? { ...body, costs_owner_only: costsOn } : body);
       setData(o);
       setDraft(draftFromSaved(savedOf(o), o.this_month.month));
-      toast.success("Target saved");
+      setCostsOn(o.costs_owner_only === true);
+      toast.success("Saved");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not save the target");
     } finally {
@@ -93,9 +99,13 @@ export default function TargetPage() {
   const thisTarget = data ? effectiveTarget(savedOf(data), data.this_month.month) : null;
   const pct = data?.this_month.pct ?? null;
   const coverage = costCoverageLine(data?.cost_coverage);
+  const missingCosts = missingCostLabel(data?.cost_coverage);
+  const coveredPct = data?.cost_coverage && data.cost_coverage.total > 0
+    ? Math.round((data.cost_coverage.with_cost * 100) / data.cost_coverage.total)
+    : null;
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-4 pb-10">
+    <div className="w-full space-y-4 pb-10">
       <PageHeader icon={Target} title="Target & profit" subtitle="Set what you want to sell each month, and see how you are doing." />
 
       {state === "loading" ? <AiraLoader inline className="min-h-[200px]" /> : null}
@@ -207,12 +217,46 @@ export default function TargetPage() {
           </Card>
 
           <Card id="profit-heading" title="Profit">
-            <p className="text-sm text-ink">Profit will show once each sale keeps what the item cost. Coming with Reports.</p>
-            {coverage ? <p className="mt-2 text-sm font-semibold text-ink">{coverage}</p> : null}
-            <p className="mt-1 text-sm text-ink-muted">
-              Add a cost price to your items in the{" "}
-              <Link href="/dashboard/catalog" className="font-semibold text-primary underline">Catalogue</Link>.
-            </p>
+            <p className="text-sm text-ink">Profit shows in Reports only when an item has a cost price.</p>
+            {coverage ? (
+              <div className="mt-3">
+                <p className="text-sm font-semibold text-ink">{coverage}</p>
+                {coveredPct != null ? (
+                  <div className="mt-1.5 h-2 w-full max-w-xs overflow-hidden rounded-full bg-surface-mid" aria-hidden>
+                    <div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${coveredPct}%` }} />
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            {missingCosts ? (
+              <Link
+                href="/dashboard/catalog"
+                className="mt-3 inline-flex min-h-11 items-center rounded-xl border border-border bg-white px-3 text-sm font-semibold text-primary hover:bg-surface-mid focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+              >
+                {missingCosts}
+              </Link>
+            ) : null}
+
+            <div className="mt-4 flex items-start justify-between gap-4 border-t border-border/70 pt-4">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-ink">Only I can see cost price and profit</p>
+                <p className="mt-0.5 text-sm text-ink-muted">When on, only you see cost prices, profit and expenses.</p>
+                {!isOwner ? <p className="mt-1 text-sm text-ink-muted">Only the owner can change this.</p> : null}
+              </div>
+              <SwitchPill on={costsOn} onChange={setCostsOn} disabled={!isOwner || saving} aria-label="Only I can see cost price and profit" />
+            </div>
+
+            {isOwner && costsDirty ? (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                <p className={cn("text-sm font-semibold", error ? "text-danger" : "text-ink")} role={error ? "alert" : undefined}>
+                  {error ?? "Unsaved changes"}
+                </p>
+                <button type="button" onClick={() => void save()} disabled={!dirty || !!error || saving} className="btn-primary min-h-11">
+                  {saving ? <Loader2 size={14} className="animate-spin" aria-hidden /> : null}
+                  {saving ? "Saving…" : "Save"}
+                </button>
+              </div>
+            ) : null}
           </Card>
         </>
       ) : null}

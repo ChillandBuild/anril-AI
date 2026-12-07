@@ -15,12 +15,19 @@ Every number comes from the same code the linked page uses, so Home never disagr
   feedback_week / todays_feedback              -> customer_feedback rows (Customers > Feedback)
 
 Each source runs on its own: one that fails is logged and left out, never a 500.
+The sources run side by side (see _together): each one only waits on the database, and one after
+another they took about 6 seconds for a client with every module on.
 Who sees what: _has_permission AND "the client uses it" (see _gates).
 """
+import contextvars
 import logging
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 from app.dependencies.tenant import _has_permission
+from app.services.cost_privacy import costs_locked
+from app.services.handover_counts import pending_handover_count
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +40,8 @@ BOX_KEYS = (
 LIST_KEYS = ("waiting", "low_stock", "todays_bookings", "todays_feedback")
 MAX_BOXES = 12
 DEFAULT_COUNT = 6
+# Still sent in `boxes` (Home's one money line reads them) but never suggested as tiles: the cards live on Orders.
+MONEY_LINE_KEYS = ("money_in_today", "to_collect")
 
 HREF = {
     "money_in_today": "/dashboard/deals", "to_collect": "/dashboard/deals",
@@ -57,6 +66,23 @@ def _safe(name: str, fn, default=_FAILED):
         return default
 
 
+# How many sources wait on the database at once, per Home request. A client with every module on has
+# about 14, so they all start together.
+_WORKERS = 16
+
+
+def _together(jobs: dict) -> dict:
+    """Run every job at the same time: name -> its result. The whole set then takes about as long as
+    the slowest job instead of the sum of them. A job must not raise: wrap it in _safe."""
+    if len(jobs) < 2:
+        return {name: fn() for name, fn in jobs.items()}
+    with ThreadPoolExecutor(max_workers=min(_WORKERS, len(jobs)), thread_name_prefix="home-today") as pool:
+        # Each job gets its own copy of the context: that is what carries the read-only guard
+        # (app.db.supabase.read_only) into the worker thread.
+        futures = {name: pool.submit(contextvars.copy_context().run, fn) for name, fn in jobs.items()}
+        return {name: f.result() for name, f in futures.items()}
+
+
 def _plural(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
@@ -73,6 +99,66 @@ def _times(now: datetime) -> dict:
         "tomorrow": today + timedelta(days=1),
         "month": today.replace(day=1),
     }
+
+
+# ───────────────────────────────────────────────────────────── 7-day series (sparklines)
+
+SERIES_DAYS = 7
+
+
+def _series_start(t: dict) -> datetime:
+    """IST midnight of the oldest of the 7 days (today included as the last one)."""
+    return t["today"] - timedelta(days=SERIES_DAYS - 1)
+
+
+def _day_counts(stamps, t: dict) -> list[int]:
+    """7 per-IST-day counts, oldest first, last = today. Stamps outside the 7 days are ignored."""
+    from app.services.customer_feedback import _parse
+    from app.services.orders import IST
+    start = _series_start(t).date()
+    out = [0] * SERIES_DAYS
+    for ts in stamps:
+        moment = _parse(ts)
+        if not moment:
+            continue
+        i = (moment.astimezone(IST).date() - start).days
+        if 0 <= i < SERIES_DAYS:
+            out[i] += 1
+    return out
+
+
+def _paged_stamps(make_query, column: str) -> list:
+    """Every `column` value of a query a page at a time (Supabase caps a response at 1000 rows)."""
+    from app.services.sales_target import _paged
+    return [r.get(column) for r in _paged(make_query, column)]
+
+
+# Home polls every 2 min per tab; a sparkline does not need that freshness, so each series is reused for a while.
+SERIES_TTL_SECONDS = 600
+_SERIES_CACHE: dict[tuple, tuple[float, list[int]]] = {}
+
+
+def _with_series(box: dict, name: str, fn, tenant_id: str | None = None, day=None) -> dict:
+    """Adds box["series"] when it can be worked out; a failure is logged and the box stays as it was."""
+    key = (tenant_id, name, str(day)) if tenant_id else None
+    hit = _SERIES_CACHE.get(key) if key else None
+    if hit and time.monotonic() - hit[0] < SERIES_TTL_SECONDS:
+        box["series"] = list(hit[1])
+        return box
+    got = _safe(name, fn, None)
+    if got is not None:
+        box["series"] = got
+        if key:
+            _SERIES_CACHE[key] = (time.monotonic(), list(got))
+    return box
+
+
+def _money_series(db, tenant_id: str, t: dict) -> list[int]:
+    """Money in per IST day (payments received less refunds given), the target box's own rule."""
+    from app.services.sales_target import money_in_by_day
+    by_day = money_in_by_day(db, tenant_id, _series_start(t), t["tomorrow"])
+    start = _series_start(t).date()
+    return [by_day.get((start + timedelta(days=i)).isoformat(), 0) for i in range(SERIES_DAYS)]
 
 
 # ───────────────────────────────────────────────────────────── gates (allowed AND used)
@@ -102,12 +188,12 @@ def _callbacks_feature_on(features: set) -> bool:
 def _gates(db, ctx: dict, tenant_id: str) -> dict:
     """box key -> True when this person may see it AND the client uses it."""
     gates: dict[str, bool] = {k: False for k in BOX_KEYS}
+    scheduled_ok = _has_permission(ctx, "telecalling.scheduled.view") or _has_permission(ctx, "telecalling.scheduled")
 
+    # "Does the client use it": one database question per module this person may see, asked side by side.
+    checks: dict = {}
     if _has_permission(ctx, "deals.view"):
-        has_deals = _safe("gate deals", lambda: _count_one(db, "deals", tenant_id), False)
-        for k in ("money_in_today", "to_collect", "orders_pending", "quotes_open"):
-            gates[k] = bool(has_deals)
-
+        checks["deals"] = lambda: _count_one(db, "deals", tenant_id)
     if _has_permission(ctx, "catalog.view"):
         def low_set():
             rows = (
@@ -115,36 +201,44 @@ def _gates(db, ctx: dict, tenant_id: str) -> dict:
                 .not_.is_("low_stock_at", "null").limit(1).execute().data
             )
             return bool(rows)
-        gates["low_stock"] = bool(_safe("gate catalog", low_set, False))
+        checks["catalog"] = low_set
+    if _has_permission(ctx, "inbound_leads.view") or scheduled_ok:
+        checks["features"] = lambda: _tenant_features(db, tenant_id)
+    if _has_permission(ctx, "bookings.view"):
+        # the client uses bookings once it has set up a service people can book
+        checks["bookings"] = lambda: _count_one(db, "booking_services", tenant_id, active=True)
+    # "Only I can see cost price and profit" (read fresh, only for someone who could see them at all)
+    sees_costs = _has_permission(ctx, "purchases.view") and not costs_locked(ctx, db)
+    if sees_costs:
+        # the shop has written down at least one expense (a missing table reads as "no")
+        checks["expenses"] = lambda: _count_one(db, "cash_expenses", tenant_id)
+    if _has_permission(ctx, "leads.view"):
+        # Customers > Feedback is switched on for this shop
+        from app.services import customer_feedback as fb
+        checks["feedback"] = lambda: fb.is_on(tenant_id)
+    # A check that fails reads as "no"; features reads as "unknown" (None).
+    found = _together({
+        name: (lambda name=name, fn=fn: _safe(f"gate {name}", fn, None if name == "features" else False))
+        for name, fn in checks.items()
+    })
 
-    needs_features = _has_permission(ctx, "inbound_leads.view") or (
-        _has_permission(ctx, "telecalling.scheduled.view") or _has_permission(ctx, "telecalling.scheduled")
-    )
-    features = _safe("gate features", lambda: _tenant_features(db, tenant_id), None) if needs_features else None
+    has_deals = bool(found.get("deals"))
+    for k in ("money_in_today", "to_collect", "orders_pending", "quotes_open"):
+        gates[k] = has_deals
+    gates["low_stock"] = bool(found.get("catalog"))
+
+    features = found.get("features")
     if features is not None:
         if _has_permission(ctx, "inbound_leads.view") and "inbound_messaging" in features:
             gates["new_enquiries_today"] = gates["won_month"] = True
-        scheduled_ok = _has_permission(ctx, "telecalling.scheduled.view") or _has_permission(ctx, "telecalling.scheduled")
         if scheduled_ok and _callbacks_feature_on(features):
             gates["callbacks_today"] = True
 
-    if _has_permission(ctx, "bookings.view"):
-        # the client uses bookings once it has set up a service people can book
-        gates["bookings_today"] = bool(_safe(
-            "gate bookings", lambda: _count_one(db, "booking_services", tenant_id, active=True), False))
-
-    # Profit: the Reports > Money rule (see orders AND see purchases), and the shop has sold something.
-    if _has_permission(ctx, "deals.view") and _has_permission(ctx, "purchases.view"):
-        gates["profit_month"] = bool(_safe("gate profit", lambda: _count_one(db, "deals", tenant_id), False))
-
-    # Expenses: the shop has written down at least one expense (a missing table reads as "no").
-    if _has_permission(ctx, "purchases.view"):
-        gates["expenses_today"] = bool(_safe("gate expenses", lambda: _count_one(db, "cash_expenses", tenant_id), False))
-
-    # Feedback: Customers > Feedback is switched on for this shop.
-    if _has_permission(ctx, "leads.view"):
-        from app.services import customer_feedback as fb
-        gates["feedback_week"] = bool(_safe("gate feedback", lambda: fb.is_on(tenant_id), False))
+    gates["bookings_today"] = bool(found.get("bookings"))
+    # Profit: the Reports > Money rule (see orders AND see purchases, and the cost switch), and the shop has sold something.
+    gates["profit_month"] = has_deals and sees_costs
+    gates["expenses_today"] = bool(found.get("expenses"))
+    gates["feedback_week"] = bool(found.get("feedback"))
 
     if _has_permission(ctx, "conversations.view"):
         gates["hot_waiting"] = True
@@ -209,9 +303,19 @@ def _inbound_counts(db, tenant_id: str, t: dict) -> tuple[int, int]:
     )
 
 
+def _new_enquiries_series(db, tenant_id: str, t: dict) -> list[int]:
+    """The same filters as today's count, one IST day each for the last 7 days."""
+    from app.routes.inbound_leads import InboundFilters, _leads_query
+    since = _series_start(t).isoformat()
+    stamps = _paged_stamps(
+        lambda: _leads_query(db, "id, created_at", tenant_id, InboundFilters(date_from=since)), "created_at")
+    return _day_counts(stamps, t)
+
+
 def _box_new_enquiries(db, tenant_id: str, t: dict) -> dict:
     total, hot = _inbound_counts(db, tenant_id, t)
-    return {"value": total, "unit": "count", "sub": f"{hot} Hot"}
+    box = {"value": total, "unit": "count", "sub": f"{hot} Hot"}
+    return _with_series(box, "new enquiries series", lambda: _new_enquiries_series(db, tenant_id, t), tenant_id, t["today"])
 
 
 def _box_won_month(db, tenant_id: str, t: dict) -> dict:
@@ -221,7 +325,18 @@ def _box_won_month(db, tenant_id: str, t: dict) -> dict:
         _leads_query(db, "id", tenant_id, InboundFilters(), count="exact")
         .gte("converted_at", t["month"].isoformat()).limit(1).execute()
     )
-    return {"value": res.count or 0, "unit": "count", "sub": "bought this month"}
+    box = {"value": res.count or 0, "unit": "count", "sub": "bought this month"}
+    return _with_series(box, "won series", lambda: _won_series(db, tenant_id, t), tenant_id, t["today"])
+
+
+def _won_series(db, tenant_id: str, t: dict) -> list[int]:
+    """Leads marked converted on each of the last 7 IST days (a daily count, not month to date)."""
+    from app.routes.inbound_leads import InboundFilters, _leads_query
+    since = _series_start(t).isoformat()
+    stamps = _paged_stamps(
+        lambda: _leads_query(db, "id, converted_at", tenant_id, InboundFilters()).gte("converted_at", since),
+        "converted_at")
+    return _day_counts(stamps, t)
 
 
 def _box_callbacks(db, tenant_id: str, t: dict) -> dict:
@@ -232,7 +347,20 @@ def _box_callbacks(db, tenant_id: str, t: dict) -> dict:
         .gte("scheduled_for", t["today"].isoformat()).lt("scheduled_for", t["tomorrow"].isoformat())
         .limit(1).execute()
     )
-    return {"value": res.count or 0, "unit": "count", "sub": "calls to make today"}
+    box = {"value": res.count or 0, "unit": "count", "sub": "calls to make today"}
+    return _with_series(box, "callbacks series", lambda: _callbacks_series(db, tenant_id, t), tenant_id, t["today"])
+
+
+def _callbacks_series(db, tenant_id: str, t: dict) -> list[int]:
+    """Call-backs scheduled for each of the last 7 IST days, any status (pending or done)."""
+    stamps = _paged_stamps(
+        lambda: (
+            db.table("follow_up_jobs").select("id, scheduled_for").eq("tenant_id", tenant_id)
+            .eq("cadence", "callback")
+            .gte("scheduled_for", _series_start(t).isoformat()).lt("scheduled_for", t["tomorrow"].isoformat())
+        ),
+        "scheduled_for")
+    return _day_counts(stamps, t)
 
 
 def _box_ads(db, tenant_id: str) -> dict | None:
@@ -293,10 +421,36 @@ def _needs_you_count(db, ctx: dict, segments: str | None = None) -> int:
     return int(data.get("needs_you") or 0)
 
 
+def _waiting_rows(db, ctx: dict, limit: int) -> list[dict]:
+    """The longest-waiting pending handovers (the same rows pending_handover_count counts), with the
+    customer's name and last message. One meaning of "needs you" for Home's list and its total."""
+    tid = ctx["tenant_id"]
+    hand = (db.table("chat_handovers").select("lead_id, opened_at").eq("tenant_id", tid).eq("status", "pending")
+            .order("opened_at").limit(limit).execute().data or [])
+    ids = [x["lead_id"] for x in hand if x.get("lead_id")]
+    if not ids:
+        return []
+    leads = {l["id"]: l for l in (db.table("leads").select("id, name, phone, segment").in_("id", ids)
+                                  .eq("tenant_id", tid).is_("deleted_at", "null").execute().data or [])}
+    last: dict[str, str] = {}
+    for m in (db.table("messages").select("lead_id, content, created_at").eq("tenant_id", tid).in_("lead_id", ids)
+              .eq("direction", "inbound").order("created_at", desc=True).limit(200).execute().data or []):
+        last.setdefault(m["lead_id"], m.get("content") or "")
+    out = []
+    for x in hand:
+        lead = leads.get(x.get("lead_id"))
+        if not lead:
+            continue
+        out.append({"lead_id": x["lead_id"], "name": lead.get("name") or lead.get("phone"),
+                    "segment": lead.get("segment"), "last_message": (last.get(x["lead_id"]) or "")[:140] or None,
+                    "waiting_since": x.get("opened_at")})
+    return out
+
+
 def _waiting_list(db, ctx: dict) -> dict:
-    items = _needs_you_rows(db, ctx, 3)
+    items = _waiting_rows(db, ctx, 6)
     return {
-        "total": _needs_you_count(db, ctx),
+        "total": pending_handover_count(db, ctx["tenant_id"]),
         "items": [{k: i[k] for k in ("lead_id", "name", "segment", "last_message", "waiting_since")} for i in items],
     }
 
@@ -447,27 +601,23 @@ def _in_day(ts, start: datetime, end: datetime) -> bool:
 
 # ───────────────────────────────────────────────────────────── the whole answer
 
+def _target_box(db, ctx: dict, t: dict) -> dict | None:
+    """Target box: its own rule (who may see money vs only a %), decided in sales_target.home_box."""
+    from app.services import sales_target
+    tenant_id = ctx["tenant_id"]
+    box = sales_target.home_box(db, ctx, t["now"])
+    # a trend line only for people who see rupees (unit paise); the % view and "set a target" get none
+    if box is not None and box.get("unit") == "paise":
+        _with_series(box, "target series", lambda: _money_series(db, tenant_id, t), tenant_id, t["today"])
+    return box
+
+
 def compute_today(db, ctx: dict, now: datetime | None = None) -> dict:
     """available / defaults / boxes / hot_bar / waiting / low_stock / todays_bookings / todays_feedback for this person."""
     from app.services.orders import _now
     tenant_id = ctx["tenant_id"]
     t = _times(now or _now())
     gates = _gates(db, ctx, tenant_id)
-    boxes: dict[str, dict] = {}
-    hot_bar = waiting = low_stock = todays_feedback = None
-
-    cards = None
-    if any(gates[k] for k in ("money_in_today", "to_collect", "orders_pending")):
-        got = _safe("orders cards", lambda: _orders_cards(db, tenant_id, t))
-        cards = None if got is _FAILED else got
-    if cards is not None:
-        if gates["money_in_today"]:
-            boxes["money_in_today"] = _box_money_in(cards)
-        if gates["to_collect"]:
-            boxes["to_collect"] = _box_to_collect(cards)
-        if gates["orders_pending"]:
-            boxes["orders_pending"] = _box_orders_pending(cards)
-
     singles = {
         "quotes_open": lambda: _box_quotes_open(db, tenant_id, t),
         "new_enquiries_today": lambda: _box_new_enquiries(db, tenant_id, t),
@@ -477,52 +627,76 @@ def compute_today(db, ctx: dict, now: datetime | None = None) -> dict:
         "profit_month": lambda: _box_profit(db, ctx, t),
         "expenses_today": lambda: _box_expenses_today(db, tenant_id, t),
     }
-    for key, fn in singles.items():
-        if gates[key]:
-            box = _safe(key, fn)
-            if box is not _FAILED and box is not None:
-                boxes[key] = box
 
+    # Every source this person gets. None needs another's answer, so they all run side by side.
+    jobs: dict = {key: fn for key, fn in singles.items() if gates[key]}
+    if any(gates[k] for k in ("money_in_today", "to_collect", "orders_pending")):
+        jobs["orders cards"] = lambda: _orders_cards(db, tenant_id, t)
     if _has_permission(ctx, "conversations.view"):
-        got = _safe("waiting list", lambda: _waiting_list(db, ctx))
-        waiting = None if got is _FAILED else got
-        got = _safe("hot chats", lambda: _hot(db, ctx))
-        if got is not _FAILED:
-            hot_count, hot_bar = got
-            if gates["hot_waiting"]:
-                boxes["hot_waiting"] = {"value": hot_count, "unit": "count", "sub": "waiting for your reply"}
+        jobs["waiting list"] = lambda: _waiting_list(db, ctx)
+        jobs["hot chats"] = lambda: _hot(db, ctx)
+    jobs["target"] = lambda: _target_box(db, ctx, t)
+    if gates["bookings_today"]:
+        jobs["bookings"] = lambda: _bookings_today(db, ctx, t)
+    if gates["feedback_week"]:
+        jobs["feedback"] = lambda: _feedback(db, ctx, t)
+    if gates["low_stock"]:
+        jobs["low stock"] = lambda: _low_stock(db, tenant_id)
+    got = _together({name: (lambda name=name, fn=fn: _safe(name, fn)) for name, fn in jobs.items()})
 
-    # Target box: its own rule (who may see money vs only a %), decided in sales_target.home_box.
-    from app.services import sales_target
-    box = _safe("target", lambda: sales_target.home_box(db, ctx, t["now"]))
-    if box is not _FAILED and box is not None:
+    def result(name: str):
+        """That source's answer, or None when it was not asked for, failed, or had nothing."""
+        value = got.get(name, _FAILED)
+        return None if value is _FAILED else value
+
+    boxes: dict[str, dict] = {}
+    cards = result("orders cards")
+    if cards is not None:
+        if gates["money_in_today"]:
+            boxes["money_in_today"] = _box_money_in(cards)
+        if gates["to_collect"]:
+            boxes["to_collect"] = _box_to_collect(cards)
+        if gates["orders_pending"]:
+            boxes["orders_pending"] = _box_orders_pending(cards)
+
+    for key in singles:
+        box = result(key)
+        if box is not None:
+            boxes[key] = box
+
+    waiting = result("waiting list")
+    hot_bar = None
+    hot = result("hot chats")
+    if hot is not None:
+        hot_count, hot_bar = hot
+        if gates["hot_waiting"]:
+            boxes["hot_waiting"] = {"value": hot_count, "unit": "count", "sub": "waiting for your reply"}
+
+    box = result("target")
+    if box is not None:
         boxes["target_month"] = box
 
-    todays_bookings = None
-    if gates["bookings_today"]:
-        got = _safe("bookings", lambda: _bookings_today(db, ctx, t))
-        if got is not _FAILED:
-            boxes["bookings_today"] = got["box"]
-            todays_bookings = got["list"]
+    todays_bookings = todays_feedback = None
+    bookings = result("bookings")
+    if bookings is not None:
+        boxes["bookings_today"] = bookings["box"]
+        todays_bookings = bookings["list"]
 
-    if gates["feedback_week"]:
-        got = _safe("feedback", lambda: _feedback(db, ctx, t))
-        if got is not _FAILED:
-            boxes["feedback_week"] = got["box"]
-            todays_feedback = got["list"]
+    feedback = result("feedback")
+    if feedback is not None:
+        boxes["feedback_week"] = feedback["box"]
+        todays_feedback = feedback["list"]
 
-    if gates["low_stock"]:
-        got = _safe("low stock", lambda: _low_stock(db, tenant_id))
-        if got is not _FAILED:
-            low_stock = got
-            boxes["low_stock"] = _box_low_stock(got)
+    low_stock = result("low stock")
+    if low_stock is not None:
+        boxes["low_stock"] = _box_low_stock(low_stock)
 
     available = [k for k in BOX_KEYS if k in boxes]
     for k in available:
         boxes[k].setdefault("href", HREF[k])
     return {
         "available": available,
-        "defaults": available[:DEFAULT_COUNT],
+        "defaults": [k for k in available if k not in MONEY_LINE_KEYS][:DEFAULT_COUNT],
         "boxes": boxes,
         "hot_bar": hot_bar,
         "waiting": waiting,

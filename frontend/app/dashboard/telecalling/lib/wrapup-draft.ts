@@ -1,5 +1,5 @@
 /** The wrap-up form's state and rules, kept pure so they are unit-tested and mirror the server. */
-import type { CallConnect, CallResult, OutcomeReason, PreferredLanguage, WrapupContext, WrapupPayload } from "@/lib/api";
+import type { AiSuggestion, CallConnect, CallResult, OutcomeReason, PreferredLanguage, WrapupContext, WrapupPayload } from "@/lib/api";
 import { resultOption } from "@/lib/call-wrapup";
 
 export interface SaleLine {
@@ -24,6 +24,16 @@ export interface WrapupDraft {
   saleMode: "products" | "amount";
   products: SaleLine[];
   amountRupees: string;
+  /** "Next step booked": a real booking to make when the wrap-up is saved (only when Bookings is set up). */
+  booking: DraftBooking | null;
+}
+
+export interface DraftBooking {
+  serviceId: string;
+  /** The visit time (ISO). Also the next-step time of the wrap-up. */
+  startAt: string;
+  /** "Haircut, Tomorrow 11:00 AM": what the telecaller sees after picking. */
+  label: string;
 }
 
 const PAST_TOLERANCE_MS = 5 * 60_000;
@@ -35,6 +45,7 @@ export function emptyDraft(): WrapupDraft {
   return {
     manualStatus: null, outcome: null, notes: "", nextActionAt: null, retrySuggested: false, reason: null,
     preferredLanguage: null, stopMessages: false, saleMode: "products", products: [], amountRupees: "",
+    booking: null,
   };
 }
 
@@ -42,7 +53,7 @@ export function selectConnect(draft: WrapupDraft, value: CallConnect, context: W
   if (value === "connected") return { ...draft, manualStatus: value, nextActionAt: null, retrySuggested: false };
   return {
     ...draft, manualStatus: value, outcome: null, reason: null, preferredLanguage: null, stopMessages: false,
-    nextActionAt: context?.retry_suggestions[value] ?? null, retrySuggested: true,
+    nextActionAt: context?.retry_suggestions[value] ?? null, retrySuggested: true, booking: null,
   };
 }
 
@@ -50,7 +61,13 @@ export function selectOutcome(draft: WrapupDraft, value: CallResult): WrapupDraf
   return {
     ...draft, outcome: value, reason: null, preferredLanguage: null, stopMessages: false,
     nextActionAt: resultOption(value).time ? draft.nextActionAt : null,
+    booking: value === "interested_booked" ? draft.booking : null,
   };
+}
+
+/** Pick (or clear) the visit to book. The visit time doubles as the wrap-up's next-step time. */
+export function setBooking(draft: WrapupDraft, booking: DraftBooking | null): WrapupDraft {
+  return { ...draft, booking, nextActionAt: booking ? booking.startAt : null, retrySuggested: false };
 }
 
 /**
@@ -71,6 +88,27 @@ export function applyContext(draft: WrapupDraft, context: WrapupContext): Wrapup
     return { ...draft, nextActionAt: context.retry_suggestions[draft.manualStatus] };
   }
   return draft;
+}
+
+/**
+ * Pre-fill the form from the AI's suggestion so Save is one tap. Never touches a form the
+ * telecaller has already started, and never sets `booking` (a booking messages the customer:
+ * BookVisit offers it, the telecaller's Save creates it). The time is a plain next-step time.
+ */
+export function applySuggestion(draft: WrapupDraft, s: AiSuggestion | null | undefined): WrapupDraft {
+  // "Connected" alone (e.g. the cloud pre-fill) isn't a pick of the telecaller's own.
+  const picked = draft.outcome !== null || (draft.manualStatus !== null && draft.manualStatus !== "connected");
+  if (!s || !s.outcome || picked) return draft;
+  const option = resultOption(s.outcome);
+  const startAt = s.visit?.wanted ? s.visit.start_at : null;
+  return {
+    ...draft,
+    manualStatus: "connected",
+    outcome: s.outcome,
+    nextActionAt: option.time && startAt ? startAt : null,
+    retrySuggested: false,
+    // Notes stay the telecaller's own words (they earn CRM-update credit); the story shows in the blue note only.
+  };
 }
 
 export function amountPaise(rupees: string): number | null {
@@ -129,5 +167,8 @@ export function draftToPayload(draft: WrapupDraft): WrapupPayload {
       ? draft.products.map((p) => ({ catalog_item_id: p.catalogItemId, qty: p.qty }))
       : [],
     amount_paise: sale && draft.saleMode === "amount" ? amountPaise(draft.amountRupees) : null,
+    booking: connected && draft.outcome === "interested_booked" && draft.booking
+      ? { service_id: draft.booking.serviceId, resource_id: "any", start_at: draft.booking.startAt }
+      : null,
   };
 }

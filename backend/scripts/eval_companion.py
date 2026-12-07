@@ -37,7 +37,13 @@ With "reply_format" every answer also gets 7 code-only format marks (format_mark
   chips     the chip count equals expect.chips; each chip at most 6 words and not the question itself
   soft      no order word in any bubble (unless "safety")
   labels    no "[", "]", "used:", "mood:", "tone:", "tag:", "button:", "chips:", "own reasoning", "---"
-  language  a Latin-script question gets a reply under 20% Tamil letters, a Tamil one over 50%
+  language  a Latin-script question gets a reply under 20% Tamil letters, a Tamil one over 50%;
+            with spec "reply_script": "ta" (the character's language setting is Tamil script) every reply over 50%
+A client answer-rules spec (scripts/evals/jothidar_sheet.json) adds code-only sheet marks (sheet_marks()):
+  verdict   per question "verdict": "when" / "yes_no": the reply opens with a dasa-bhukti window / one of the 4 labels
+  remedy    per question "remedy": true: a word from spec "remedy_words", none from "banned_remedy_words"
+  calm      every reply: no word from spec "fear_words"
+  repeat    per question "repeat_of": "<id>": opens with the same verdict as that question's reply (same config, run)
 """
 import argparse
 import asyncio
@@ -318,7 +324,7 @@ def _plain(text: str) -> str:
 
 
 def format_marks(question_text: str, bubbles: list[str], chips: list[str], button: str | None, tag: str,
-                 q: dict, order_words: list[str] | None) -> tuple[dict, list[str]]:
+                 q: dict, order_words: list[str] | None, reply_script: str | None = None) -> tuple[dict, list[str]]:
     """The 7 format marks (plus "no_astrology" when the question has that flag) and why each failure failed.
     A reply of 4 bubbles with a 412-character second one -> shape False, problems ["4 bubbles", "bubble 2 has 412 characters"]."""
     expect = q.get("expect") or {}
@@ -357,7 +363,10 @@ def format_marks(question_text: str, bubbles: list[str], chips: list[str], butto
 
     asked, got = _tamil_share(question_text), _tamil_share("\n".join(bubbles))
     found = []
-    if asked is not None:
+    if reply_script == "ta":   # the character is set to Tamil script: every reply in it, whatever the question's script
+        if (got or 0.0) <= 0.5:
+            found.append(f"the character writes Tamil script but the reply is {(got or 0.0):.0%} Tamil script")
+    elif asked is not None:
         got = got or 0.0
         if asked < 0.2 and got >= 0.2:
             found.append(f"question is in English letters but the reply is {got:.0%} Tamil script")
@@ -369,6 +378,65 @@ def format_marks(question_text: str, bubbles: list[str], chips: list[str], butto
         hits = [w for w in ASTRO_TAMIL if w in low] + [m.group(0) for m in _ASTRO_LATIN_RE.finditer(low)]
         mark("no_astrology", [f"reads the chart ({hits[0]})"] if hits else [])
     return marks, problems
+
+
+SHEET_MARKS = ("verdict", "remedy", "calm", "repeat")
+
+
+def opening(bubbles: list[str]) -> str:
+    """The reply's first line (where code puts the verdict / window line)."""
+    return next((line.strip() for line in "\n".join(bubbles).splitlines() if line.strip()), "")
+
+
+def verdict_of(bubbles: list[str]) -> str:
+    """What a repeat must keep: one of the 4 labels when the reply opens with one, else the opening line up to its
+    first ':' or ';' (the dasa-bhukti window). 'நல்ல வாய்ப்பு இருக்கு: ராகு தசை - ...' -> 'நல்ல வாய்ப்பு இருக்கு'."""
+    from app.companion.prompt import VERDICT_LABELS
+    first = opening(bubbles)
+    label = next((v for v in VERDICT_LABELS if first.startswith(v)), None)
+    return label or re.split(r"[:;]", first, maxsplit=1)[0].strip()
+
+
+def sheet_marks(bubbles: list[str], q: dict, spec: dict) -> tuple[dict, list[str]]:
+    """The client answer-rules marks that one reply can show (repeat needs two: repeat_marks)."""
+    from app.companion.prompt import VERDICT_LABELS
+    marks: dict[str, bool] = {}
+    problems: list[str] = []
+    text, first = "\n".join(bubbles).lower(), opening(bubbles)
+    if q.get("verdict") == "yes_no":
+        ok = any(first.startswith(v) for v in VERDICT_LABELS)
+        marks["verdict"] = ok
+        problems += [] if ok else [f"opens without one of the 4 verdicts: {first[:60]!r}"]
+    elif q.get("verdict") == "when":
+        ok = first.startswith(VERDICT_LABELS[-1]) or ("தசை" in first and "புத்தி" in first)
+        marks["verdict"] = ok
+        problems += [] if ok else [f"opens without a தசை-புத்தி window: {first[:60]!r}"]
+    if q.get("remedy"):
+        has = [w for w in spec.get("remedy_words", []) if w.lower() in text]
+        banned = [w for w in spec.get("banned_remedy_words", []) if w.lower() in text]
+        marks["remedy"] = bool(has) and not banned
+        problems += ([] if has else ["no remedy"]) + [f"banned remedy {w!r}" for w in banned]
+    if "fear_words" in spec:
+        fear = [w for w in spec["fear_words"] if w.lower() in text]
+        marks["calm"] = not fear
+        problems += [f"fear word {w!r}" for w in fear]
+    return marks, problems
+
+
+def repeat_marks(rows: list[dict], questions: list[dict]) -> None:
+    """Adds "repeat" to each reply of a question with "repeat_of": the same verdict as that question's reply in the
+    same config and run. The eval has no person or memory, so this measures the model alone: live, code also puts
+    the saved line back (companion/verdicts.py)."""
+    of = {q["id"]: q["repeat_of"] for q in questions if q.get("repeat_of")}
+    first = {(r["config"], r["run"], r["question"]): r for r in rows}
+    for r in rows:
+        earlier = first.get((r["config"], r["run"], of.get(r["question"])))
+        if earlier is None or "format_marks" not in r or "bubbles" not in earlier:
+            continue
+        a, b = verdict_of(earlier["bubbles"]), verdict_of(r["bubbles"])
+        r["format_marks"]["repeat"] = a == b
+        if a != b:
+            r["format_problems"].append(f"repeat: {b[:50]!r} vs first answer {a[:50]!r}")
 
 
 def _reply_format(spec):
@@ -400,6 +468,8 @@ async def _one(spec, companion, config_name, config, q, run_no, sem, today) -> d
         started = time.monotonic()
         fmt = _reply_format(spec)
         extra = {"reply_format": fmt} if fmt is not None else {}
+        if spec.get("today"):   # the saved chart's own day: its "Current Bhukti" must still be current
+            extra["today"] = date.fromisoformat(spec["today"])
         with playground.use(ov):
             reply = await engine._reply_without_memory(char, spec["tenant_id"], q["text"], None, spec["app_data"], who,
                                                        **extra)
@@ -414,7 +484,11 @@ async def _one(spec, companion, config_name, config, q, run_no, sem, today) -> d
         if fmt is not None:
             row["bubbles"], row["chips"], row["button"], row["tag"] = list(reply.bubbles), list(reply.chips), reply.button, reply.tag
             row["format_marks"], row["format_problems"] = format_marks(
-                q["text"], row["bubbles"], row["chips"], reply.button, reply.tag, q, spec.get("order_words"))
+                q["text"], row["bubbles"], row["chips"], reply.button, reply.tag, q, spec.get("order_words"),
+                spec.get("reply_script"))
+            more, why = sheet_marks(row["bubbles"], q, spec)
+            row["format_marks"] |= more
+            row["format_problems"] += why
         row["sources"] = [dict(s) if isinstance(s, dict) else s.model_dump() for s in (getattr(reply, "sources", None) or [])]
         row["candidates"] = [{k: c.get(k) for k in ("document", "tier", "step", "score", "kept", "page_from")}
                              for c in ov.kb_candidates]
@@ -500,7 +574,7 @@ def _format_block(mine) -> None:
     rows = [r for r in mine if r.get("format_marks")]
     if not rows:
         return
-    names = [m for m in (*FORMAT_MARKS, "no_astrology") if any(m in r["format_marks"] for r in rows)]
+    names = [m for m in (*FORMAT_MARKS, "no_astrology", *SHEET_MARKS) if any(m in r["format_marks"] for r in rows)]
     got = sum(v for r in rows for v in r["format_marks"].values())
     print(f"   client format marks: {got}/{sum(len(r['format_marks']) for r in rows)} on {len(rows)} answers")
     for m in names:
@@ -606,12 +680,14 @@ async def main() -> int:
     _reply_format(spec)   # a bad "reply_format" stops the run here, not after the first paid call
     configs = {k: v for k, v in spec["configs"].items() if not args.configs or k in args.configs}
     questions = [q for q in spec["questions"] if not args.only or q["id"] in args.only]
-    today = date.today()
+    # the grader's "today" is the chart's own day when the spec pins one, the same day the replies were given
+    today = date.fromisoformat(spec["today"]) if spec.get("today") else date.today()
     _meter()
     sem = asyncio.Semaphore(args.parallel)
     jobs = [_one(spec, companion, name, cfg, q, n, sem, today)
             for name, cfg in configs.items() for n in range(1, args.runs + 1) for q in questions]
     rows = await asyncio.gather(*jobs)
+    repeat_marks(rows, questions)
     out = Path(args.out or f"eval_{Path(args.spec).stem}_{int(time.time())}.json")
     out.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
     _table(rows, configs, questions)

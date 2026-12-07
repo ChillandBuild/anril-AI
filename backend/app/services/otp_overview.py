@@ -25,7 +25,7 @@ CACHE_SECONDS = 60
 _cache: dict[str, tuple[float, dict]] = {}
 
 _ORIGIN_LABELS = {
-    "dashboard": "Test codes from the dashboard",
+    "dashboard": "Test codes (sent by you)",
     "api": "Your website or app",
     "bot": "The WhatsApp bot",
     "telecaller": "Telecallers",
@@ -244,7 +244,7 @@ def _unused_health(month_rows: list[dict], now: datetime) -> dict:
     label = "Codes not used this month"
     anril = [r for r in month_rows if r.get("source") == "anril"]
     if not anril:
-        return _health_item("unused_codes", label, None, "No codes made by Anril yet")
+        return _health_item("unused_codes", label, None, "No customer codes sent yet.")
     unused = 0
     for r in anril:
         if r.get("status") == "expired":
@@ -264,13 +264,26 @@ def in_short(month: dict, available: bool = True) -> str:
     sent = month["sent"]
     if not sent:
         return "No codes were sent this month yet."
-    head = f"This month {indian(sent)} code{' was' if sent == 1 else 's were'} sent"
+    head = f"{indian(sent)} code{' was' if sent == 1 else 's were'} sent this month"
+    text = head + _channel_split(month, sent) + "."
     if month["used_pct"] is not None:
-        head += f" and {month['used_pct']}% were used"
-    text = head + "."
-    if month["by_sms"]:
-        text += f" {indian(month['by_sms'])} went by SMS."
+        text += f" {month['used_pct']}% were used."
     return text
+
+
+def _channel_split(month: dict, sent: int) -> str:
+    """How the month's codes travelled, from the real counts: by_whatsapp and by_sms are codes that
+    went on that channel, backups are the WhatsApp codes that also got an SMS after no reply."""
+    wa, sms, backups = month.get("by_whatsapp", 0), month.get("by_sms", 0), month.get("backups", 0)
+    if wa and not sms:
+        return ": all on WhatsApp" if wa >= sent else f": {indian(wa)} on WhatsApp"
+    if sms and not wa:
+        return ": all by SMS" if sms >= sent else f": {indian(sms)} by SMS"
+    if wa and sms:
+        if wa >= sent and backups:
+            return f": all on WhatsApp, {indian(backups)} also as SMS backup"
+        return f": {indian(wa)} on WhatsApp, {indian(sms)} by SMS"
+    return ""
 
 
 def overview(db, tenant_id: str, now: datetime | None = None) -> dict:

@@ -144,7 +144,7 @@ def seed() -> FakeSupabase:
            deleted_at=None, created_at=RECENT)
     db.add("call_logs", id="call-a", tenant_id=A, lead_id=LEAD_A, caller_id="caller-a", created_at=RECENT,
            status="completed", duration_seconds=90, score=72, score_status="scored", provider="sim_basic",
-           recording_url="https://store.example/rec.mp3?token=SECRET-RECORDING",
+           recording_url="SECRET-RECORDING.mp3",  # the private bucket path: the tool says has_recording, never the path or a link
            ai_summary="Asked for a quote", transcript="Hello\nbudget?\nthanks")
     db.add("call_logs", id="call-b", tenant_id=B, lead_id=LEAD_B, caller_id="caller-b", created_at=RECENT,
            status="completed", duration_seconds=50, score=50, score_status="scored", provider="telecmi",

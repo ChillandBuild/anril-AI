@@ -2,16 +2,20 @@ import csv
 import io
 import json
 import logging
+import re
 from datetime import date, datetime, timezone, timedelta
 from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from app.config import settings
 from app.db.supabase import get_supabase
 from app.services.actor import actor_name, sender_fields
+from app.services.outbound_router import reply_number_for
 from app.services.call_evaluation import strip_evaluation
+from app.services.reports_common import phone_cell
+from app.services.template_params import body_parameters, render_body
 from app.services.call_transcript import mask_transcripts
 from app.dependencies.tenant import get_tenant_id, get_tenant_and_role, get_owner_tenant_id, require_permission
 from app.models.schemas import Lead, LeadUpdate, LeadWithMessages, Message, PaginatedResponse
@@ -24,7 +28,7 @@ from app.services.assignment import get_telecalling_config, record_assignment_ev
 from app.services.call_teams import assert_can_move_lead, assign_scope
 from app.services.segmentation import new_lead_score_and_segment
 from app.services.share_product import ShareProductError, share_product
-from app.services import group_rules, scheduled_templates
+from app.services import group_rules, interested_in, scheduled_templates
 from app.services.call_details_share import ShareError, _whatsapp_ready, compose_templates, prepare_template, send_approved_template
 
 logger = logging.getLogger(__name__)
@@ -52,6 +56,7 @@ require_conversations_reply = require_permission("conversations.reply")
 router = APIRouter()
 
 
+from app.services.call_recordings import sign_recordings
 from app.services.gemini_client import gemini_chat_completion_json
 
 
@@ -100,13 +105,23 @@ class LeadFilters(BaseModel):
     # The clickable KPI cards: "repeat" = 2+ won deals, "quiet" = bought before but not
     # in the last BUYER_QUIET_DAYS days.
     bought: str | None = Field(None, pattern="^(repeat|quiet)$")
-    # "leads" = people who have never bought (no paid mark, no won deal). The mirror of buyer=true.
-    only: str | None = Field(None, pattern="^leads$")
     # Where the person first came from: qr, google_ads, meta_ad, instant_form, website, inbound,
     # organic, broadcast, or a plain source (upload, manual, whatsapp, ...). See _CAME_FROM_SOURCES.
     came_from: str | None = Field(None, max_length=30)
     # A tag (customers > tags), matched ignoring upper / lower case.
     tag: str | None = Field(None, max_length=30)
+    # Total spend in paise (paid minus refunded, migration 333). Set only by a saved Group rule
+    # (services/group_rules.apply_rule, which skips validation), never by a request body: the
+    # rupee figure needs deals.view, so a client cannot probe it through a preview or broadcast.
+    spend_min_paise: int | None = None
+    spend_max_paise: int | None = None
+
+    @field_validator("spend_min_paise", "spend_max_paise", mode="before")
+    @classmethod
+    def _spend_not_from_clients(cls, v):
+        if v is not None:
+            raise ValueError("Spend filters are only available inside a group rule")
+        return v
 
 
 class CustomBroadcastRequest(LeadFilters):
@@ -378,12 +393,14 @@ def _apply_came_from(db, tenant_id: str, query, came_from: str, memo: dict):
 
 
 def _filtered_leads_query(db, ctx: dict, f: LeadFilters, columns: str = "*", count: str | None = None,
-                          memo: dict | None = None, opted_out_only: bool = False):
+                          memo: dict | None = None, opted_out_only: bool = False,
+                          include_opted_out: bool = False):
     """Leads matching the Segments filters, or None when nothing can match.
 
     memo: pass one dict per request when the same filters are run again (paging); it keeps
     the lookups from being repeated. opted_out_only: the said-stop people instead of the
-    rest (same filters otherwise)."""
+    rest (same filters otherwise). include_opted_out: both (Customers > All only, which marks the
+    said-stop rows; never a broadcast, group or bulk action, so it is not a LeadFilters field)."""
     tenant_id = ctx["tenant_id"]
     memo = {} if memo is None else memo
     # NULL-safe "IS NOT TRUE": a bare .neq("col", True) compiles to `col <> true`,
@@ -418,12 +435,14 @@ def _filtered_leads_query(db, ctx: dict, f: LeadFilters, columns: str = "*", cou
             group_id = None
         else:
             embeds.append("customer_group_members!inner()")
-    broadcast_id = f.broadcast_id if f.source_filter == "broadcast" and f.broadcast_id else None
+    # "Came from > Campaign" with one picked (broadcast_id), or a group rule's source_filter "broadcast".
+    broadcast_id = f.broadcast_id if "broadcast" in (f.source_filter, f.came_from) and f.broadcast_id else None
     if broadcast_id:
         embeds.append("broadcast_recipients!inner()")
     if f.came_from and f.came_from not in _CAME_FROM_SPECIAL and f.came_from not in _CAME_FROM_SOURCES:
         raise HTTPException(status_code=400, detail="Pick one of the 'came from' choices on the list")
-    any_broadcast = f.came_from == "broadcast" and not broadcast_id
+    # "Broadcast" with no broadcast picked = anyone who was sent any broadcast (list and group rules alike).
+    any_broadcast = "broadcast" in (f.source_filter, f.came_from) and not broadcast_id
     if any_broadcast:
         embeds.append("broadcast_recipients!inner()")
     tag_spellings = None
@@ -451,7 +470,7 @@ def _filtered_leads_query(db, ctx: dict, f: LeadFilters, columns: str = "*", cou
                  else query.in_("lead_tags.tag", tag_spellings))
     if opted_out_only:
         query = query.eq("opted_out", True)
-    else:
+    elif not include_opted_out:
         query = query.or_("opted_out.is.null,opted_out.eq.false")
     query = query.or_("whatsapp_undeliverable.is.null,whatsapp_undeliverable.eq.false")
     if f.date_from:
@@ -504,9 +523,10 @@ def _filtered_leads_query(db, ctx: dict, f: LeadFilters, columns: str = "*", cou
     elif f.bought == "quiet":
         quiet_since = (datetime.now(timezone.utc) - timedelta(days=BUYER_QUIET_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
         query = query.eq("is_buyer", True).lt("last_purchase_at", quiet_since)
-    if f.only == "leads":
-        # Never bought: not marked paid and no won deal (won_deal_count is the computed field above).
-        query = query.is_("converted_at", "null").eq("won_deal_count", 0)
+    if f.spend_min_paise is not None:
+        query = query.gte("total_spent_paise", int(f.spend_min_paise))
+    if f.spend_max_paise is not None:
+        query = query.lte("total_spent_paise", int(f.spend_max_paise))
     if f.came_from:
         query = _apply_came_from(db, tenant_id, query, f.came_from, memo)
         if query is None:
@@ -525,6 +545,15 @@ def _filtered_leads_query(db, ctx: dict, f: LeadFilters, columns: str = "*", cou
             from app.services.ad_performance import campaign_ids_with_placeholders
 
             query = query.in_("ad_campaign_id", campaign_ids_with_placeholders(db, tenant_id, f.ad_campaign_id))
+    if f.ad_campaign_id and f.source_filter != "meta_ads":
+        if f.came_from == "meta_ad":
+            # "Came from > Meta ad" with one campaign picked: fold in its placeholder rows too.
+            from app.services.ad_performance import campaign_ids_with_placeholders
+
+            query = query.in_("ad_campaign_id", campaign_ids_with_placeholders(db, tenant_id, f.ad_campaign_id))
+        else:
+            # One campaign of any kind (Google Ads > Open lists that campaign's people).
+            query = query.eq("ad_campaign_id", f.ad_campaign_id)
 
     if f.reply_window:
         cutoff_iso = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -548,7 +577,6 @@ def _lead_filters(
     buyer: bool | None = Query(None),
     group_id: str | None = Query(None, max_length=64),
     bought: str | None = Query(None, pattern="^(repeat|quiet)$"),
-    only: str | None = Query(None, pattern="^leads$"),
     came_from: str | None = Query(None, max_length=30),
     tag: str | None = Query(None, max_length=30),
 ) -> LeadFilters:
@@ -557,7 +585,7 @@ def _lead_filters(
         segment=segment, assigned_to=assigned_to, source_filter=source_filter, broadcast_id=broadcast_id,
         ad_campaign_id=ad_campaign_id, date_from=date_from, date_to=date_to, search=search,
         reply_window=reply_window, buyer=buyer, group_id=group_id, bought=bought,
-        only=only, came_from=came_from, tag=tag,
+        came_from=came_from, tag=tag,
     )
 
 
@@ -589,13 +617,14 @@ async def list_leads(
     page: int = Query(1, ge=1),
     limit: int = Query(50, ge=1, le=200),
     filters: LeadFilters = Depends(_lead_filters),
+    with_said_stop: bool = Query(False),
     ctx: dict = Depends(require_leads_view),
 ):
     db = get_supabase()
     tenant_id = ctx["tenant_id"]
     offset = (page - 1) * limit
     source_filter, broadcast_id = filters.source_filter, filters.broadcast_id
-    query = _filtered_leads_query(db, ctx, filters, count="exact")
+    query = _filtered_leads_query(db, ctx, filters, count="exact", include_opted_out=with_said_stop)
     if query is None:
         return PaginatedResponse(data=[], total=0, page=page, limit=limit)
 
@@ -631,7 +660,7 @@ async def list_leads(
 
         # 2. Fetch broadcast sent time if filtered by broadcast
         br_time_by_lead = {}
-        if source_filter == "broadcast" and broadcast_id:
+        if "broadcast" in (source_filter, filters.came_from) and broadcast_id:
             br_times = (
                 db.table("broadcast_recipients")
                 .select("lead_id,created_at")
@@ -1025,10 +1054,12 @@ async def bulk_assign(
             
     return {"success": True, "count": len(leads)}
 
-def _matching_rows(db, ctx: dict, f: LeadFilters, columns: str, memo: dict, opted_out_only: bool = False) -> list[dict]:
+def _matching_rows(db, ctx: dict, f: LeadFilters, columns: str, memo: dict, opted_out_only: bool = False,
+                   include_opted_out: bool = False) -> list[dict]:
     """Every lead row the filters match, paged. [] when nothing can match."""
     def build():
-        return _filtered_leads_query(db, ctx, f, columns=columns, memo=memo, opted_out_only=opted_out_only)
+        return _filtered_leads_query(db, ctx, f, columns=columns, memo=memo, opted_out_only=opted_out_only,
+                                     include_opted_out=include_opted_out)
 
     if build() is None:
         return []
@@ -1036,13 +1067,15 @@ def _matching_rows(db, ctx: dict, f: LeadFilters, columns: str, memo: dict, opte
 
 
 @router.get("/summary")
-async def leads_summary(f: LeadFilters = Depends(_lead_filters), ctx: dict = Depends(require_leads_view)):
+async def leads_summary(f: LeadFilters = Depends(_lead_filters), with_said_stop: bool = Query(False),
+                        ctx: dict = Depends(require_leads_view)):
     """Headline numbers for the Customers page, over the leads these filters match.
+    with_said_stop: People counts the said-stop people too, like the list beside it.
     Declared before the /{lead_id} routes so "summary" is not read as an id."""
     db = get_supabase()
     tenant_id = ctx["tenant_id"]
     memo: dict = {}
-    ids = {r["id"] for r in _matching_rows(db, ctx, f, "id", memo)}
+    ids = {r["id"] for r in _matching_rows(db, ctx, f, "id", memo, include_opted_out=with_said_stop)}
 
     said_stop = 0
     stop_query = _filtered_leads_query(db, ctx, f, columns="id", count="exact", memo=memo, opted_out_only=True)
@@ -1082,11 +1115,13 @@ INTEREST_LABELS = {"A": "Hot", "B": "Warm", "C": "Cold", "D": "Not interested"}
 @router.get("/export")
 async def export_leads(
     f: LeadFilters = Depends(_lead_filters),
+    with_said_stop: bool = Query(False),
     tenant_id: str = Depends(get_owner_tenant_id),
 ):
     db = get_supabase()
     ctx = {"tenant_id": tenant_id, "role": "owner"}
-    leads = _matching_rows(db, ctx, f, "id,phone,name,source,ad_name,segment,assigned_to,created_at,last_inbound_at", {})
+    leads = _matching_rows(db, ctx, f, "id,phone,name,source,ad_name,segment,assigned_to,created_at,last_inbound_at,opted_out",
+                           {}, include_opted_out=with_said_stop)
 
     # Exclude leads that appear only in failed broadcasts (never successfully sent to)
     any_br_ids: set[str] = set()
@@ -1110,7 +1145,7 @@ async def export_leads(
             caller_names[str(c["id"])] = c.get("name") or ""
 
     fieldnames = ["Name", "Phone", "Status", "Interest", "Came from", "Ad", "Assigned to",
-                  "Spent", "Groups", "Added", "Last message"]
+                  "Spent", "Groups", "Added", "Last message", "Said stop"]
     _hide_numbers_for_caller(db, tenant_id, ctx, leads)  # the file follows the same rule as the screen
     rows = []
     for l in leads:
@@ -1118,7 +1153,7 @@ async def export_leads(
         spent = (facts["per_lead"].get(lead_id) or {}).get("spent_paise", 0)
         rows.append({
             "Name": l.get("name") or "",
-            "Phone": l.get("phone") or "",
+            "Phone": phone_cell(l.get("phone")),
             "Status": "Buyer" if lead_id in facts["buyers"] else "Lead",
             "Interest": INTEREST_LABELS.get(l.get("segment"), ""),
             "Came from": l.get("source") or "",
@@ -1128,6 +1163,7 @@ async def export_leads(
             "Groups": "; ".join(g["name"] for g in groups.get(lead_id, [])),
             "Added": l.get("created_at") or "",
             "Last message": l.get("last_inbound_at") or "",
+            "Said stop": "Yes" if l.get("opted_out") else "",
         })
 
     output = io.StringIO()
@@ -1135,7 +1171,7 @@ async def export_leads(
     writer.writeheader()
     writer.writerows(rows)
 
-    filename = f"leads_{f.segment or 'all'}.csv"
+    filename = "leads_" + {"A": "hot", "B": "warm", "C": "cold", "D": "not_interested"}.get(f.segment or "", "all") + ".csv"
     return StreamingResponse(
         io.BytesIO(output.getvalue().encode()),
         media_type="text/csv",
@@ -1210,7 +1246,7 @@ async def export_assigned_leads(
         
         rows.append({
             "name": l.get("name") or "",
-            "phone": l.get("phone") or "",
+            "phone": phone_cell(l.get("phone")),
             "type": lead_type,
             "broadcast_id": broadcast_id,
             "template_name": template_name,
@@ -1218,12 +1254,12 @@ async def export_assigned_leads(
             "channel": channel,
             "tag": tag_name,
             "score": l.get("score", 5),
-            "segment": l.get("segment", "C"),
+            "interest": INTEREST_LABELS.get(l.get("segment") or "C", ""),
             "assigned_at": l.get("assigned_at") or ""
         })
         
     output = io.StringIO()
-    writer = csv.DictWriter(output, fieldnames=["name", "phone", "type", "broadcast_id", "template_name", "ad_campaign", "channel", "tag", "score", "segment", "assigned_at"])
+    writer = csv.DictWriter(output, fieldnames=["name", "phone", "type", "broadcast_id", "template_name", "ad_campaign", "channel", "tag", "score", "interest", "assigned_at"])
     writer.writeheader()
     writer.writerows(rows)
     
@@ -1234,11 +1270,40 @@ async def export_assigned_leads(
         headers={"Content-Disposition": f"attachment; filename={filename}"},
     )
 
+_TEMPLATE_MARKER = re.compile(r"^\[Template(?: Broadcast)?: (.+)\]$")
+
+
+def _fill_template_text(db, tenant_id: str, lead_id: str, messages: list[dict], lead_name: str | None = None) -> list[dict]:
+    """Older template sends only stored "[Template: name]". Show the template's words instead,
+    {{1}} = the customer's name (what a send without column mapping used). Rows sent since
+    migration 350 already carry the exact words; a template deleted since keeps its marker."""
+    todo = [(m, mt.group(1)) for m in messages
+            if not m.get("template_text") and (mt := _TEMPLATE_MARKER.match((m.get("content") or "").strip()))]
+    if not todo:
+        return messages
+    try:
+        if lead_name is None:
+            rows = db.table("leads").select("name").eq("id", lead_id).eq("tenant_id", tenant_id).limit(1).execute().data or []
+            lead_name = (rows[0].get("name") if rows else None) or None
+        names = sorted({name for _, name in todo})
+        bodies = {t["name"]: t.get("body_text") or "" for t in (
+            db.table("message_templates").select("name,body_text").eq("tenant_id", tenant_id).in_("name", names).execute().data or []
+        )}
+        for m, name in todo:
+            body = bodies.get(name)
+            if body:
+                m["template_text"] = render_body(body, body_parameters(body, None, None, lead_name))
+    except Exception as e:  # the words are a nicety; the chat must still load
+        logger.warning("template text fill failed for lead %s: %s", lead_id, e)
+    return messages
+
+
 @router.get("/{lead_id}/messages", response_model=list[Message])
 async def get_lead_messages(lead_id: UUID, tenant_id: str = Depends(get_tenant_id)):
     db = get_supabase()
     result = db.table("messages").select("*").eq("lead_id", str(lead_id)).eq("tenant_id", tenant_id).order("created_at").execute()
-    return result.data or []
+    from app.services.sent_cards import attach_cards
+    return attach_cards(db, tenant_id, _fill_template_text(db, tenant_id, str(lead_id), result.data or []))
 
 @router.get("/{lead_id}", response_model=LeadWithMessages)
 async def get_lead(lead_id: UUID, ctx: dict = Depends(get_tenant_and_role)):
@@ -1249,7 +1314,9 @@ async def get_lead(lead_id: UUID, ctx: dict = Depends(get_tenant_and_role)):
         raise HTTPException(status_code=404, detail="Lead not found")
     msgs_result = db.table("messages").select("*").eq("lead_id", str(lead_id)).eq("tenant_id", tenant_id).order("created_at").execute()
     lead = lead_result.data
-    lead["messages"] = msgs_result.data or []
+    from app.services.sent_cards import attach_cards
+    lead["messages"] = attach_cards(db, tenant_id, _fill_template_text(db, tenant_id, str(lead_id), msgs_result.data or [],
+                                                                        lead.get("name") or ""))
     
     # Enrichment
     lead["broadcast_id"] = None
@@ -1336,6 +1403,81 @@ async def update_lead(lead_id: UUID, updates: LeadUpdate, tenant_id: str = Depen
     )
     return updated
 
+class InterestedInBody(BaseModel):
+    item_ids: list[UUID] = Field(default_factory=list, max_length=interested_in.MAX_ITEMS)  # not a UUID: 422
+
+
+def _lead_for_interest(db, ctx: dict, lead_id: UUID) -> None:
+    """404 unless the lead is this business's and (for a telecaller) assigned to them."""
+    rows = (db.table("leads").select("id,assigned_to").eq("id", str(lead_id))
+            .eq("tenant_id", ctx["tenant_id"]).is_("deleted_at", "null").limit(1).execute()).data or []
+    if not rows:
+        raise HTTPException(status_code=404, detail="Lead not found")
+    if ctx.get("role") == "caller" and ctx.get("caller_id") and rows[0].get("assigned_to") != ctx["caller_id"]:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+
+@router.get("/{lead_id}/interested-in")
+async def get_interested_in(lead_id: UUID, ctx: dict = Depends(require_leads_view)):
+    """The Catalogue items this person is interested in: {items: [{id, name}]}."""
+    db = get_supabase()
+    _lead_for_interest(db, ctx, lead_id)
+    return {"items": await run_in_threadpool(interested_in.items_for, db, ctx["tenant_id"], str(lead_id))}
+
+
+@router.put("/{lead_id}/interested-in")
+async def put_interested_in(lead_id: UUID, body: InterestedInBody, ctx: dict = Depends(require_leads_manage)):
+    """Replace the list. Only Catalogue items of this business are kept."""
+    db = get_supabase()
+    _lead_for_interest(db, ctx, lead_id)
+    try:
+        items = await run_in_threadpool(interested_in.set_items, db, ctx["tenant_id"], str(lead_id), [str(i) for i in body.item_ids])
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("interested-in save failed")
+        raise HTTPException(status_code=503, detail="Could not save yet. Try again soon.")
+    return {"items": items}
+
+
+class LeadDetailBody(BaseModel):
+    key: str = Field(..., min_length=1, max_length=80)
+    value: str = Field("", max_length=400)
+
+
+def _details_call(fn):
+    from app.services import lead_details
+    try:
+        return fn()
+    except lead_details.DetailError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from None
+
+
+@router.get("/{lead_id}/details")
+async def get_lead_details(lead_id: UUID, ctx: dict = Depends(require_leads_view)):
+    """The About panel's details: what the AI saved from the chat, form answers and team edits."""
+    from app.services import lead_details
+    db = get_supabase()
+    _lead_for_interest(db, ctx, lead_id)
+    return await run_in_threadpool(_details_call, lambda: lead_details.view(db, ctx["tenant_id"], str(lead_id)))
+
+
+@router.patch("/{lead_id}/details")
+async def set_lead_detail(lead_id: UUID, body: LeadDetailBody, ctx: dict = Depends(require_leads_manage)):
+    """A team member sets or clears one detail. The AI never writes over it after this."""
+    from app.services import lead_details
+    from app.services.audit_log import record_audit_event
+    db = get_supabase()
+    _lead_for_interest(db, ctx, lead_id)
+    name = await run_in_threadpool(actor_name, db, ctx)
+    out = await run_in_threadpool(_details_call, lambda: lead_details.staff_set(
+        db, ctx["tenant_id"], str(lead_id), body.key, body.value, name=name))
+    record_audit_event(db, tenant_id=ctx["tenant_id"], actor_user_id=ctx.get("user_id"), actor_role=ctx.get("role"),
+                       action="lead.detail_changed", target_type="lead", target_id=str(lead_id),
+                       metadata={"key": body.key, "cleared": not body.value.strip()})
+    return out
+
+
 @router.post("/{lead_id}/convert", response_model=Lead)
 async def mark_converted(lead_id: UUID, payload: ConvertPayload | None = None, tenant_id: str = Depends(get_tenant_id)):
     db = get_supabase()
@@ -1421,23 +1563,34 @@ async def toggle_pin(lead_id: UUID, tenant_id: str = Depends(get_tenant_id)):
     return result.data[0]
 
 
+class ReasonBody(BaseModel):
+    """The typed "Why" for Archive or Block (optional; a chip or the teammate's own words)."""
+    reason: str | None = Field(None, max_length=120)
+
+
+def _clean_reason(body: "ReasonBody | None") -> str | None:
+    text = " ".join(((body.reason if body else None) or "").split())
+    return text[:120] or None
+
+
 @router.patch("/{lead_id}/archive")
-async def toggle_archive(lead_id: UUID, ctx: dict = Depends(require_conversations_reply)):
-    """Toggle a conversation's archived state (inbox tidy — does not stop AI)."""
+async def toggle_archive(lead_id: UUID, ctx: dict = Depends(require_conversations_reply), body: ReasonBody | None = None):
+    """Toggle a conversation's archived state (inbox tidy — does not stop AI). Archiving keeps the typed Why."""
     db = get_supabase()
     tenant_id = ctx["tenant_id"]
     cur = db.table("leads").select("archived_at").eq("id", str(lead_id)).eq("tenant_id", tenant_id).maybe_single().execute()
     if not cur.data:
         raise HTTPException(status_code=404, detail="Lead not found")
     new_val = None if cur.data.get("archived_at") else datetime.now(timezone.utc).isoformat()
-    patch = {"archived_at": new_val, "archived_by_name": actor_name(db, ctx) if new_val else None, "archived_reason": None}
+    patch = {"archived_at": new_val, "archived_by_name": actor_name(db, ctx) if new_val else None,
+             "archived_reason": _clean_reason(body) if new_val else None}
     res = db.table("leads").update(patch).eq("id", str(lead_id)).eq("tenant_id", tenant_id).execute()
     return res.data[0] if res.data else patch
 
 
 @router.patch("/{lead_id}/block")
-async def toggle_block(lead_id: UUID, ctx: dict = Depends(get_tenant_and_role)):
-    """Toggle a contact's blocked state — hides from active inbox and stops AI auto-reply."""
+async def toggle_block(lead_id: UUID, ctx: dict = Depends(get_tenant_and_role), body: ReasonBody | None = None):
+    """Toggle a contact's blocked state — hides from active inbox and stops AI auto-reply. Blocking keeps the reason."""
     db = get_supabase()
     tenant_id = ctx["tenant_id"]
     cur = db.table("leads").select("blocked_at").eq("id", str(lead_id)).eq("tenant_id", tenant_id).maybe_single().execute()
@@ -1447,6 +1600,7 @@ async def toggle_block(lead_id: UUID, ctx: dict = Depends(get_tenant_and_role)):
     update: dict = {
         "blocked_at": datetime.now(timezone.utc).isoformat() if blocking else None,
         "blocked_by_name": actor_name(db, ctx) if blocking else None,
+        "blocked_reason": _clean_reason(body) if blocking else None,
     }
     if blocking:
         update["ai_enabled"] = False  # blocked contacts must not get auto-replies
@@ -1461,8 +1615,8 @@ async def toggle_block(lead_id: UUID, ctx: dict = Depends(get_tenant_and_role)):
 
 
 def _close_handovers_for_blocked(db, ctx: dict, tenant_id: str, lead_id: str) -> None:
-    """A blocked person must not sit in the Needs you tab, the sidebar count or the team's
-    claim banner: close their open handovers. Never fails the block itself."""
+    """A blocked (or deleted) person must not sit in the Needs you tab, the sidebar count or the team's
+    claim banner: close their open handovers. Never fails the block or delete itself."""
     try:
         done = db.table("chat_handovers").update({
             "status": "resolved",
@@ -1491,7 +1645,7 @@ async def send_human_message(
         raise HTTPException(status_code=400, detail="Message is empty")
 
     db = get_supabase()
-    lead = db.table("leads").select("phone,source,ig_user_id,tg_user_id,fb_user_id,blocked_at").eq("id", str(lead_id)).eq("tenant_id", tenant_id).maybe_single().execute()
+    lead = db.table("leads").select("phone,source,ig_user_id,tg_user_id,fb_user_id,blocked_at,last_inbound_phone_number_id").eq("id", str(lead_id)).eq("tenant_id", tenant_id).maybe_single().execute()
     if not lead.data:
         raise HTTPException(status_code=404, detail="Lead not found")
     if lead.data.get("blocked_at"):
@@ -1526,7 +1680,9 @@ async def send_human_message(
         phone = lead.data.get("phone")
         if not phone:
             raise HTTPException(status_code=400, detail="Lead has no phone number")
-        sid = await send_whatsapp(phone, content, tenant_id=tenant_id)
+        # Same number the customer wrote to (their chat, their 24-hour window); else the primary.
+        from_number = reply_number_for(db, tenant_id, lead.data.get("last_inbound_phone_number_id"))
+        sid = await send_whatsapp(phone, content, tenant_id=tenant_id, phone_number_id=from_number)
 
     if not sid:
         meta_err = get_last_send_error() or "unknown error"
@@ -1667,7 +1823,9 @@ async def compose_new_message(
         except ShareError as e:
             raise HTTPException(status_code=400, detail=str(e))
     else:
-        sid = await send_whatsapp(phone, content, tenant_id=tenant_id)
+        known = db.table("leads").select("last_inbound_phone_number_id").eq("id", lead_id).eq("tenant_id", tenant_id).limit(1).execute().data or []
+        from_number = reply_number_for(db, tenant_id, (known[0] if known else {}).get("last_inbound_phone_number_id"))
+        sid = await send_whatsapp(phone, content, tenant_id=tenant_id, phone_number_id=from_number)
     if not sid:
         meta_err = get_last_send_error() or "unknown error"
         # Note: outside 24h window, freeform text fails — Meta requires templates
@@ -1713,13 +1871,17 @@ async def clear_data(lead_id: UUID, tenant_id: str = Depends(get_owner_tenant_id
 
 
 @router.delete("/{lead_id}")
-async def delete_lead(lead_id: UUID, tenant_id: str = Depends(get_tenant_id)):
+async def delete_lead(lead_id: UUID, ctx: dict = Depends(require_leads_manage)):
+    """Soft delete (deleted_at): orders, bills and messages stay, and their next message brings them back."""
+    tenant_id = ctx["tenant_id"]
     db = get_supabase()
     now = datetime.now(timezone.utc).isoformat()
     result = db.table("leads").update({"deleted_at": now, "ai_enabled": False}).eq("id", str(lead_id)).eq("tenant_id", tenant_id).execute()
     if not result.data:
         raise HTTPException(status_code=404, detail="Lead not found")
     db.table("follow_up_jobs").update({"status": "skipped", "skip_reason": "Lead deleted."}).eq("lead_id", str(lead_id)).eq("status", "pending").execute()
+    # Like a block: a deleted chat can't be opened, so it must not stay in Needs you or its count.
+    _close_handovers_for_blocked(db, ctx, tenant_id, str(lead_id))
     return {"success": True, "message": "Lead deleted"}
 
 @router.post("/{lead_id}/pre-call-brief", response_model=PreCallBriefResponse)
@@ -1886,7 +2048,7 @@ async def get_lead_call_logs(lead_id: UUID, tenant_id: str = Depends(get_tenant_
         .execute()
     )
     is_sim = get_telecalling_config(tenant_id, db=db).get("calling_provider", "telecmi") == "sim_basic"
-    return {"data": strip_evaluation(mask_transcripts(result.data), is_sim)}
+    return {"data": sign_recordings(db, strip_evaluation(mask_transcripts(result.data), is_sim))}
 
 
 @router.post("/{lead_id}/compact")
@@ -1966,7 +2128,7 @@ async def takeover_lead(lead_id: UUID, ctx: dict = Depends(get_tenant_and_role))
     # 2. Fetch pending callback details
     job_res = (
         db.table("follow_up_jobs")
-        .select("id,scheduled_for")
+        .select("id,scheduled_for,voice_campaign_id")
         .eq("lead_id", str(lead_id))
         .eq("tenant_id", tenant_id)
         .eq("cadence", "callback")
@@ -1996,8 +2158,23 @@ async def takeover_lead(lead_id: UUID, ctx: dict = Depends(get_tenant_and_role))
             prev_caller_name = caller_res.data.get("name") or "Unknown"
             prev_caller_user_id = caller_res.data.get("user_id")
 
-    # Claimable purely on time: 15 minutes past the scheduled slot, regardless of status.
-    if now < scheduled_for + timedelta(minutes=15):
+    # A Bulk Calls "pressed 1" row: once the owner has called this person since the slot, the call is theirs
+    # (they may be mid-call right now), so it cannot be taken out from under them.
+    if job_data.get("voice_campaign_id") and assigned_to:
+        owner_call = (
+            db.table("call_logs").select("id").eq("tenant_id", tenant_id).eq("lead_id", str(lead_id))
+            .eq("caller_id", assigned_to).gte("created_at", scheduled_for.isoformat()).limit(1).execute()
+        )
+        if owner_call.data:
+            raise HTTPException(status_code=409, detail=f"{prev_caller_name} already called this person")
+
+    # Claimable purely on time, regardless of status. With an owner: 15 minutes past the slot (the owner
+    # gets first chance). With no owner (a Bulk Calls press of 1 nobody was given): as soon as it is due,
+    # never before, because a claim moves the call-back to "now".
+    if assigned_to is None:
+        if now < scheduled_for:
+            raise HTTPException(status_code=400, detail="Cannot claim yet: callback is not due")
+    elif now < scheduled_for + timedelta(minutes=15):
         raise HTTPException(
             status_code=400,
             detail="Cannot claim yet: callback is not 15 minutes overdue",
@@ -2015,11 +2192,27 @@ async def takeover_lead(lead_id: UUID, ctx: dict = Depends(get_tenant_and_role))
         update_query = update_query.eq("assigned_to", assigned_to)
     update_result = update_query.execute()
     if not update_result.data:
-        raise HTTPException(status_code=409, detail="Lead already claimed by another caller")
+        # Lost the race (two telecallers tapped Take in the same second): say who won.
+        winner = db.table("leads").select("assigned_to").eq("id", str(lead_id)).eq("tenant_id", tenant_id).maybe_single().execute()
+        winner_id = winner.data.get("assigned_to") if winner and winner.data else None
+        winner_row = db.table("callers").select("name").eq("id", winner_id).eq("tenant_id", tenant_id).maybe_single().execute() if winner_id else None
+        winner_name = winner_row.data.get("name") if winner_row and winner_row.data else None
+        raise HTTPException(
+            status_code=409,
+            detail=f"Already taken by {winner_name}" if winner_name else "Lead already claimed by another caller",
+        )
 
-    # Update callback scheduled_for to now (so it shows as due now for the claiming caller)
+    # Update callback scheduled_for to now (so it shows as due now for the claiming caller). Both alerts count
+    # as sent: the claimer needs no "due now" push about a call-back they just took, nor others an "open to claim".
+    rearm = {}
+    if job_data.get("voice_campaign_id"):
+        # Bulk Calls pressed-1 row: a new owner gets a fresh 15 min, then others are told again (interested_alerts).
+        rearm = {"reminder_notified_at": None, "late_alerted_at": None}
     db.table("follow_up_jobs").update({
         "scheduled_for": now.isoformat(),
+        "due_notified_at": now.isoformat(),
+        "claimable_notified_at": now.isoformat(),
+        **rearm,
     }).eq("id", job_data["id"]).eq("tenant_id", tenant_id).execute()
 
     # Get claiming caller's name
@@ -2033,13 +2226,13 @@ async def takeover_lead(lead_id: UUID, ctx: dict = Depends(get_tenant_and_role))
         segment=lead_data.get("segment"),
         caller_id=caller_id,
         caller_name=me_name,
-        reason="caller_unavailable",
+        reason="caller_unavailable" if assigned_to else "pool_claim",
         method="takeover",
         score=lead_data.get("score"),
         matched_segments=[lead_data.get("segment")] if lead_data.get("segment") else [],
         prev_caller_id=assigned_to,
         prev_caller_name=prev_caller_name,
-        event_type="reassigned",
+        event_type="reassigned" if assigned_to else "assigned",
         db=db,
     )
 

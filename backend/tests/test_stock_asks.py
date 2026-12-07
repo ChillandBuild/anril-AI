@@ -149,6 +149,13 @@ class TestAi:
         assert "sizes/colours in stock: Red · M (3); OUT now: Red · XL" in text
         assert "note_out_of_stock_request" in [t["function"]["name"] for t in tools]
 
+    def test_out_of_stock_tool_only_when_keeps_stock(self):
+        text, tools, _, _ = ai_reply.catalog_prompt(self._items(), "", {}, keeps_stock=False)
+        assert "note_out_of_stock_request" not in [t["function"]["name"] for t in tools]
+        assert "note_out_of_stock_request" not in text
+        _, tools_on, _, _ = ai_reply.catalog_prompt(self._items(), "", {}, keeps_stock=True)
+        assert "note_out_of_stock_request" in [t["function"]["name"] for t in tools_on]
+
     def test_no_tool_when_nothing_is_out(self):
         items = self._items()
         items[0]["variants"] = items[0]["variants"][1:]

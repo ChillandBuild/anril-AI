@@ -278,3 +278,58 @@ def test_one_old_spec_passes_no_reply_format_and_adds_no_format_keys(monkeypatch
     row = _call_one({"tenant_id": "t", "app_data": ""}, {"id": "s", "text": "hi", "small_talk": True})
     assert "reply_format" not in seen and "format_marks" not in row and "bubbles" not in row
     assert "no_prediction" in row["marks"]
+
+
+# --- scripts/eval_chips.py: the repeat-chip eval's own code (no AI) --------------------------------
+
+def test_eval_chips_builds_25_cases_and_reads_the_graders_marks():
+    from scripts import eval_chips
+    cases = eval_chips.build_cases(27)
+    assert len(cases) == 25 and cases == eval_chips.build_cases(27)             # same seed, same cases
+    assert all(c["message"] not in c["asked"] and len(set(c["asked"])) == len(c["asked"]) for c in cases)
+    assert {len(c["asked"]) for c in cases} == {5, 15, 29}
+    marks = eval_chips.parse_marks('```json\n{"1": "same", "1_line": "Velai eppo?", "2": "NEW", "2_line": null}\n```')
+    assert marks == {"1": "SAME", "2": "NEW", "1_line": "Velai eppo?", "2_line": None}
+    assert eval_chips.parse_marks("no json") == {} and eval_chips.parse_marks('{"1": "MAYBE", "2": "NEW"}') == {}
+
+
+# --- AstroTamil's answer rules sheet (3 Dec 2026): code-only marks --------------------------------------------------
+SHEET = {"remedy_words": ["தீபம்", "வழிபாடு"], "banned_remedy_words": ["ஹோமம்"], "fear_words": ["மரணம்"]}
+YES = "நல்ல வாய்ப்பு இருக்கு: ராகு தசை - குரு புத்தி, மார்ச் 2027 - ஜூன் 2028\nகுரு உங்க 11ம் இடத்துல இருக்கார்."
+WHEN = "ராகு தசை - குரு புத்தி, மார்ச் 2027 - ஜூன் 2028: கல்யாணத்துக்கு வாய்ப்பு அதிகம்\n7ம் அதிபதி பலமா இருக்கார்."
+
+
+def test_a_yes_no_reply_must_open_with_one_of_the_four_verdicts():
+    assert ev.sheet_marks([YES], {"verdict": "yes_no"}, SHEET)[0]["verdict"]
+    marks, why = ev.sheet_marks(["7ம் இடம் களத்திர ஸ்தானம்.\n" + YES], {"verdict": "yes_no"}, SHEET)
+    assert not marks["verdict"] and "4 verdicts" in why[0]
+
+
+def test_a_when_reply_must_open_with_a_dasa_bhukti_window():
+    assert ev.sheet_marks([WHEN], {"verdict": "when"}, SHEET)[0]["verdict"]
+    assert ev.sheet_marks(["இப்போ தெளிவான அறிகுறி இல்ல; next: ..."], {"verdict": "when"}, SHEET)[0]["verdict"]
+    assert not ev.sheet_marks(["7ம் அதிபதி பலம்."], {"verdict": "when"}, SHEET)[0]["verdict"]
+
+
+def test_remedy_needs_a_remedy_word_and_no_banned_one_and_calm_has_no_fear_word():
+    assert ev.sheet_marks([WHEN + "\nவியாழன் தீபம் ஏத்துங்க."], {"remedy": True}, SHEET)[0] == {"remedy": True, "calm": True}
+    marks, why = ev.sheet_marks([WHEN + "\nஒரு ஹோமம் பண்ணுங்க, மரணம்."], {"remedy": True}, SHEET)
+    assert marks == {"remedy": False, "calm": False}
+    assert why == ["no remedy", "banned remedy 'ஹோமம்'", "fear word 'மரணம்'"]
+
+
+def test_a_repeat_must_keep_the_first_verdict():
+    rows = [{"config": "c", "run": 1, "question": "a", "bubbles": [YES], "format_marks": {}, "format_problems": []},
+            {"config": "c", "run": 1, "question": "b", "bubbles": [YES.replace("நல்ல வாய்ப்பு இருக்கு", "வாய்ப்பு அதிகம்")],
+             "format_marks": {}, "format_problems": []},
+            {"config": "c", "run": 1, "question": "c", "bubbles": [YES], "format_marks": {}, "format_problems": []}]
+    ev.repeat_marks(rows, [{"id": "a"}, {"id": "b", "repeat_of": "a"}, {"id": "c", "repeat_of": "a"}])
+    assert rows[1]["format_marks"] == {"repeat": False} and "repeat:" in rows[1]["format_problems"][0]
+    assert rows[2]["format_marks"] == {"repeat": True} and "repeat" not in rows[0]["format_marks"]
+
+
+def test_a_tamil_script_character_is_marked_on_tamil_script_for_every_question():
+    marks, _ = format_marks(TANGLISH_Q, ["உங்க 7ம் இடம் பலமா இருக்கு."], [], None, "counted", {}, ORDER, "ta")
+    assert marks["language"]
+    marks, why = format_marks(TAMIL_Q, GOOD, [], None, "counted", {}, ORDER, "ta")
+    assert not marks["language"] and "writes Tamil script" in why[0]

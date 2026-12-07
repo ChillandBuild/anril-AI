@@ -26,7 +26,7 @@ GST_TYPES = ("regular", "composition", "none")
 # New in v9.2 (Business details & bills). Same JSON blob, so no new table.
 BILL_FIELDS = (
     "bill_name", "state_code", "gst_type", "pan", "bill_prefix", "licence_number", "terms", "upi_id",
-    "bank_account_name", "bank_name", "bank_ifsc", "bank_account_number",
+    "bank_account_name", "bank_name", "bank_ifsc", "bank_account_number", "credit_note_prefix",
 )
 # Set only by the picture upload routes, never by the save form.
 IMAGE_FIELDS = ("logo_path", "signature_path")
@@ -35,6 +35,7 @@ EDITABLE_FIELDS = TEXT_FIELDS + BILL_FIELDS + ("prices_include_gst",)
 MAX_LEN = {
     "legal_name": 200, "address": 400, "city": 100, "state": 100, "pincode": 12, "email": 200, "phone": 32,
     "bill_name": 120, "licence_number": 60, "terms": 1000, "bank_account_name": 120, "bank_name": 120,
+    "credit_note_prefix": 6,
 }
 
 
@@ -47,6 +48,7 @@ def _defaults(tenant_id: str, db) -> dict:
     Business details still gets their own name on the export."""
     profile = {field: "" for field in TEXT_FIELDS + BILL_FIELDS + IMAGE_FIELDS}
     profile["gst_type"] = "regular"
+    profile["credit_note_prefix"] = "CN"
     profile["prices_include_gst"] = True
     try:
         tenant = (
@@ -147,6 +149,17 @@ def clean_update(existing: dict, incoming: dict) -> dict:
         merged["bill_prefix"] = clean_prefix(merged["bill_prefix"])
     except ValueError as e:
         raise BusinessDetailsError(str(e)) from None
+    try:
+        # A credit note always has a prefix, so its number can never read like a bill's.
+        merged["credit_note_prefix"] = clean_prefix(merged.get("credit_note_prefix")) or "CN"
+    except ValueError:
+        raise BusinessDetailsError(
+            "Credit note prefix can have only letters and numbers, up to 6 characters (for example CN)"
+        ) from None
+    touched = (merged["bill_prefix"], merged["credit_note_prefix"]) != (
+        existing.get("bill_prefix"), existing.get("credit_note_prefix"))
+    if touched and merged["bill_prefix"] and merged["credit_note_prefix"] == merged["bill_prefix"]:
+        raise BusinessDetailsError("Credit notes need a different prefix from bills")
     return merged
 
 

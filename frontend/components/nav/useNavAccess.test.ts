@@ -31,7 +31,7 @@ describe("buildNavAccess", () => {
     const ok = buildNavAccess({ ...base, enabledFeatures: features, permissions: ["telecalling.dialer"] });
     expect(ok.access.telecallingVisible).toBe(true);
     expect(ok.tcGroupItems.map((i) => i.href)).toEqual(["/dashboard/telecalling"]);
-    // The Call IQ rows read the allowed pages from here: Dial a number follows the Dialer page's entry.
+    // The Call IQ rows read the allowed pages from here.
     expect(ok.access.telecallingPages).toEqual(["/dashboard/telecalling"]);
     expect(buildNavAccess({ ...base, enabledFeatures: features, permissions: [] }).access.telecallingVisible).toBe(false);
     expect(buildNavAccess({ ...base, enabledFeatures: [], permissions: ["telecalling.dialer"] }).access.telecallingVisible).toBe(false);
@@ -41,13 +41,13 @@ describe("buildNavAccess", () => {
     const features = ["telecalling_sim", "telecalling.upload", "telecalling.dialer", "telecalling.scheduled", "telecalling.notes"];
     const owner = buildNavAccess({ ...base, role: "owner", enabledFeatures: features }).access;
     expect(owner.telecallingPages).toEqual([
-      "/dashboard/telecalling/upload", "/dashboard/telecalling", "/dashboard/telecalling/scheduled", "/dashboard/notes",
+      "/dashboard/telecalling/upload", "/dashboard/telecalling", "/dashboard/telecalling/scheduled", "/dashboard/call-reviews",
     ]);
     // A page the tenant did not buy drops out even with its permission.
     const partial = buildNavAccess({ ...base, enabledFeatures: ["telecalling_sim", "telecalling.dialer"], permissions: ["telecalling.dialer", "telecalling.upload"] }).access;
     expect(partial.telecallingPages).toEqual(["/dashboard/telecalling"]);
     // No bundle sub-features at all: every page is on, narrowed only by permissions.
     const legacy = buildNavAccess({ ...base, enabledFeatures: ["telecalling_sim"], permissions: ["telecalling.notes"] }).access;
-    expect(legacy.telecallingPages).toEqual(["/dashboard/notes"]);
+    expect(legacy.telecallingPages).toEqual(["/dashboard/call-reviews"]);
   });
 });

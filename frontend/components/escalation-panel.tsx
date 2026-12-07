@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AlertTriangle, CheckCircle2, Download, Loader2, MessageSquare, Search, UserCog, X } from "lucide-react";
 import { toast } from "sonner";
-import { cn, formatDuration, secondsSince } from "@/lib/utils";
+import { cn, formatDuration, secondsSince, formatDate } from "@/lib/utils";
+import { phoneCell } from "@/lib/csvPhone";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { usePolling } from "@/hooks/usePolling";
 import {
@@ -16,18 +17,19 @@ import {
   resolveHandover,
   severityForWait,
   EMPTY_HISTORY_STATS,
-  TRIGGERS,
   type Caller,
   type Handover,
   type HistoryStats,
   type ResolvedHandover,
   type Severity,
 } from "@/lib/escalations";
+import { handoverReasonLabel } from "@/lib/handoverReason";
 import { CheckTick } from "@/components/ui/controls";
 import { channelLabel, downloadCsv, istDateTime, segmentLabel, today, type CsvColumn } from "@/components/chats/exportCsv";
 import { Select } from "@/components/ui/Select";
 import { StatCards, type StatItem } from "@/components/escalations/stat-cards";
 import { HistoryTab } from "@/components/escalations/history-tab";
+import { MobileRecordCard, MobileRecordHeader } from "@/components/MobileRecord";
 import { ChannelCell, DurationCell, LeadCell, PersonCell, TableEmpty, TableSkeleton, TriggerChip } from "@/components/escalations/atoms";
 
 type Tab = "active" | "history";
@@ -89,17 +91,10 @@ export function EscalationPanel({
     setHistoryTotal(total);
   }, []);
 
-  const visibleHandovers = useMemo(
-    () =>
-      role === "owner"
-        ? handovers
-        : handovers.filter((h) => !h.assigned_to || h.assigned_to === currentCallerId),
-    [handovers, role, currentCallerId]
-  );
-
+  // Shared pool: everyone who can see chats sees every pending handover (Prem, 2026-12-06).
   const filteredHandovers = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
-    return visibleHandovers.filter((h) => {
+    return handovers.filter((h) => {
       if (quickFilter === "unassigned" && h.assigned_to) return false;
       if (quickFilter === "mine" && h.assigned_to !== currentCallerId) return false;
       if (quickFilter === "breaching" && (secondsSince(h.opened_at) ?? 0) < DAY) return false;
@@ -117,13 +112,17 @@ export function EscalationPanel({
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(q));
     });
-  }, [visibleHandovers, searchQuery, quickFilter, currentCallerId]);
+  }, [handovers, searchQuery, quickFilter, currentCallerId]);
 
   const load = useCallback(async () => {
-    const [hs, cs] = await Promise.all([fetchHandovers(), fetchCallers()]);
-    setHandovers(hs);
-    setCallers(cs);
-    setLoading(false);
+    try {
+      const [hs, cs] = await Promise.all([fetchHandovers(), fetchCallers()]);
+      setHandovers(hs);
+      setCallers(cs);
+      setLoading(false);
+    } catch {
+      // Keep the last good list on a failed poll, so the count never drops to 0 by mistake.
+    }
   }, []);
 
   useEffect(() => {
@@ -132,8 +131,8 @@ export function EscalationPanel({
   usePolling(load, 15000);
 
   useEffect(() => {
-    if (!loading) onCountChange(visibleHandovers.length);
-  }, [visibleHandovers.length, loading, onCountChange]);
+    if (!loading) onCountChange(handovers.length);
+  }, [handovers.length, loading, onCountChange]);
 
   useEffect(() => {
     function handleClick(e: MouseEvent) {
@@ -160,17 +159,17 @@ export function EscalationPanel({
 
   // ── stats for the KPI row ──
   const stats = useMemo(() => {
-    const waits = visibleHandovers
+    const waits = handovers
       .map((h) => secondsSince(h.opened_at))
       .filter((s): s is number => s !== null);
     return {
-      open: visibleHandovers.length,
-      unassigned: visibleHandovers.filter((h) => !h.assigned_to).length,
-      mine: visibleHandovers.filter((h) => h.assigned_to === currentCallerId).length,
+      open: handovers.length,
+      unassigned: handovers.filter((h) => !h.assigned_to).length,
+      mine: handovers.filter((h) => h.assigned_to === currentCallerId).length,
       breaching: waits.filter((s) => s >= DAY).length,
       longest: waits.length ? Math.max(...waits) : null,
     };
-  }, [visibleHandovers, currentCallerId]);
+  }, [handovers, currentCallerId]);
 
   const activeStats: StatItem[] = useMemo(
     () => [
@@ -224,7 +223,7 @@ export function EscalationPanel({
       },
       {
         label: "Most common trigger",
-        value: historyStats.top_reason ? (TRIGGERS[historyStats.top_reason]?.label ?? historyStats.top_reason) : "—",
+        value: historyStats.top_reason ? (handoverReasonLabel(historyStats.top_reason)) : "—",
         detail: historyStats.top_reason ? "Why the AI hands over most often" : "No triggers recorded yet",
       },
     ],
@@ -296,7 +295,7 @@ export function EscalationPanel({
 
   const ACTIVE_COLUMNS: CsvColumn<Handover>[] = [
     { header: "Name", value: (h) => h.leads?.name },
-    { header: "Phone", value: (h) => h.leads?.phone },
+    { header: "Phone", value: (h) => phoneCell(h.leads?.phone) },
     { header: "Channel", value: (h) => channelLabel(h.leads?.source) },
     { header: "Interest", value: (h) => segmentLabel(h.leads?.segment) },
     { header: "Why it needs you", value: (h) => h.reason },
@@ -305,7 +304,7 @@ export function EscalationPanel({
   ];
   const HISTORY_COLUMNS: CsvColumn<ResolvedHandover>[] = [
     { header: "Name", value: (h) => h.leads?.name },
-    { header: "Phone", value: (h) => h.leads?.phone },
+    { header: "Phone", value: (h) => phoneCell(h.leads?.phone) },
     { header: "Channel", value: (h) => channelLabel(h.leads?.source) },
     { header: "Interest", value: (h) => segmentLabel(h.leads?.segment) },
     { header: "Why it needed you", value: (h) => h.reason },
@@ -373,7 +372,7 @@ export function EscalationPanel({
   return (
     <div className="flex flex-1 flex-col overflow-hidden bg-background">
       {/* ── header + tabs ── */}
-      <div className="flex-shrink-0 px-6 pt-6">
+      <div className="flex-shrink-0 px-3 pt-6 md:px-6">
         <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4">
           <div className="min-w-0 flex-shrink-0">
             <div className="flex items-center gap-3">
@@ -391,10 +390,10 @@ export function EscalationPanel({
           {!loading && <StatCards items={tab === "active" ? activeStats : historyCards} />}
         </div>
 
-        <div className="-mx-6 mt-5 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-border/80 px-6 pb-2.5">
+        <div className="-mx-3 mt-5 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-border/80 px-3 pb-2.5 md:-mx-6 md:px-6">
           <div className="flex items-center p-1 rounded-xl bg-primary-50/60 border border-primary-100/80 gap-1" role="tablist" aria-label="Escalation views">
             {([
-              { key: "active", label: "Active", count: visibleHandovers.length },
+              { key: "active", label: "Active", count: handovers.length },
               { key: "history", label: "History", count: null },
             ] as const).map((t) => (
               <button
@@ -425,8 +424,8 @@ export function EscalationPanel({
           </div>
 
           {/* Search + filters */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative h-8 w-[220px]">
+          <div className="flex w-full flex-wrap items-center gap-2 md:w-auto">
+            <div className="relative h-8 w-full md:w-[220px]">
               <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
               <input
                 type="text"
@@ -456,7 +455,7 @@ export function EscalationPanel({
                   className={cn(
                     "inline-flex h-8 items-center rounded-xl border px-3 font-label text-xs font-semibold transition-all shadow-xs",
                     quickFilter === f.key
-                      ? "bg-gradient-to-r from-[#3b0f79] via-[var(--primary-800)] to-[var(--primary-600)] text-white border-transparent"
+                      ? "bg-primary hover:bg-primary-dark text-white border-transparent"
                       : "border-primary-100/80 bg-white text-gray-600 hover:border-primary-200 hover:bg-primary-50/50"
                   )}
                 >
@@ -479,7 +478,7 @@ export function EscalationPanel({
                   className="w-auto"
                   value={historyReason}
                   onChange={setHistoryReason}
-                  options={[{ value: "", label: "Any reason" }, ...historyStats.reasons.map((r) => ({ value: r, label: TRIGGERS[r]?.label ?? r }))]}
+                  options={[{ value: "", label: "Any reason" }, ...historyStats.reasons.map((r) => ({ value: r, label: handoverReasonLabel(r) }))]}
                 />
               </>
             )}
@@ -517,8 +516,8 @@ export function EscalationPanel({
       ) : (
         <div className="flex flex-1 flex-col overflow-hidden">
           {/* ── list ── */}
-          <div className="flex-1 overflow-y-auto px-6 py-4">
-          {!loading && visibleHandovers.length === 0 ? (
+          <div className="flex-1 overflow-y-auto px-3 py-4 md:px-6">
+          {!loading && handovers.length === 0 ? (
             <TableEmpty
               icon={<CheckCircle2 size={26} className="text-success" />}
               title="All caught up"
@@ -532,7 +531,7 @@ export function EscalationPanel({
             />
           ) : (
             <div className="rounded-2xl border border-border/80 bg-surface shadow-card overflow-hidden">
-              <div className="overflow-x-auto">
+              <div className="hidden overflow-x-auto md:block">
                 <table className="w-full min-w-[920px] border-collapse">
                   <thead>
                     <tr className="border-b border-border/70 bg-slate-50/70">
@@ -606,7 +605,7 @@ export function EscalationPanel({
                               <DurationCell
                                 text={formatDuration(waited)}
                                 severity={severity}
-                                sub={new Date(h.opened_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}
+                                sub={formatDate(new Date(h.opened_at), { short: true })}
                               />
                             </td>
                             <td className="px-4 py-3 text-left align-middle">
@@ -692,6 +691,115 @@ export function EscalationPanel({
                     </tbody>
                   )}
                 </table>
+              </div>
+              <div className="space-y-3 p-3 md:hidden">
+                {loading ? (
+                  [0, 1, 2].map((i) => <div key={i} className="h-32 animate-pulse rounded-2xl bg-slate-100" />)
+                ) : (
+                  filteredHandovers.map((h) => {
+                    const waited = secondsSince(h.opened_at);
+                    const severity = severityForWait(waited);
+                    const isMine = h.assigned_to === currentCallerId;
+                    return (
+                      <MobileRecordCard key={h.id} className="p-3">
+                        <div className="flex items-start gap-2">
+                          {canExport && (
+                            <div className="pt-1">
+                              <CheckTick size="sm" checked={pickedActive.has(h.id)} onChange={() => toggleActive(h.id)} aria-label="Select this lead" />
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <MobileRecordHeader
+                              title={<LeadCell lead={h.leads} />}
+                              subtitle={<TriggerChip reason={h.reason} />}
+                              aside={
+                                <DurationCell
+                                  text={formatDuration(waited)}
+                                  severity={severity}
+                                  sub={formatDate(new Date(h.opened_at), { short: true })}
+                                />
+                              }
+                            />
+                          </div>
+                        </div>
+                        <p className="mt-2 text-[13px] text-on-surface-muted">
+                          {h.assigned_to ? `Assigned to ${h.caller_name ?? "a teammate"}` : "Unassigned"}
+                        </p>
+                        <div className="mt-3 flex items-center gap-2">
+                          {role === "owner" || isMine ? (
+                            <>
+                              <button
+                                onClick={() => canReplyToConversations && onReply(h.lead_id)}
+                                disabled={!canReplyToConversations}
+                                title={readOnlyTitle}
+                                className="inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border border-primary bg-primary text-[13px] font-bold text-white transition-colors hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-40"
+                              >
+                                <MessageSquare size={14} /> Reply
+                              </button>
+                              <button
+                                onClick={() => handleResolve(h)}
+                                disabled={!canReplyToConversations}
+                                title={readOnlyTitle}
+                                className="inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-surface text-[13px] font-bold text-success transition-colors hover:border-success hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-40"
+                              >
+                                <CheckCircle2 size={14} /> Resolve
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              onClick={() => handleClaim(h)}
+                              disabled={!canReplyToConversations || !currentCallerId}
+                              title={
+                                !canReplyToConversations
+                                  ? readOnlyTitle
+                                  : !currentCallerId
+                                    ? "A telecaller profile is required to pick up an escalation"
+                                    : undefined
+                              }
+                              className="inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border border-primary bg-primary text-[13px] font-bold text-white transition-colors hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              <MessageSquare size={14} /> Pick up
+                            </button>
+                          )}
+                          {role === "owner" && (
+                            <div className="relative" ref={assigningId === h.id ? dropdownRef : null}>
+                              <button
+                                onClick={() => setAssigningId(assigningId === h.id ? null : h.id)}
+                                disabled={!canReplyToConversations}
+                                title={canReplyToConversations ? "Assign to a telecaller" : readOnlyTitle}
+                                aria-label="Assign to a telecaller"
+                                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-surface text-ink transition-colors hover:border-ink-muted disabled:cursor-not-allowed disabled:opacity-40"
+                              >
+                                <UserCog size={14} />
+                              </button>
+                              {assigningId === h.id && (
+                                <div className="absolute bottom-full right-0 z-30 mb-1.5 min-w-[180px] rounded-xl border border-border bg-surface py-1 text-left shadow-card-hover">
+                                  <p className="px-3 py-1 font-heading text-[10px] font-semibold uppercase tracking-[0.09em] text-ink-muted">
+                                    Assign to
+                                  </p>
+                                  <div className="my-0.5 border-t border-border-subtle" />
+                                  {callers.length === 0 ? (
+                                    <p className="px-3 py-2 font-body text-xs text-ink-muted">No active callers</p>
+                                  ) : (
+                                    callers.map((c) => (
+                                      <button
+                                        key={c.id}
+                                        onClick={() => handleAssign(h.id, c.id, c.name)}
+                                        className="w-full px-3 py-2 text-left font-body text-xs text-ink transition-colors hover:bg-primary-light hover:text-primary"
+                                      >
+                                        {c.name}
+                                      </button>
+                                    ))
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </MobileRecordCard>
+                    );
+                  })
+                )}
               </div>
             </div>
           )}

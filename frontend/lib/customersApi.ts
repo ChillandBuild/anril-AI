@@ -1,8 +1,8 @@
 import useSWR from "swr";
-import { API_URL, apiFetch, getAuthHeaders, type Lead, type LeadFilters, type LeadsSummary } from "@/lib/api";
+import { API_URL, api, apiFetch, getAuthHeaders, type CustomerGroup, type GroupRule, type Lead, type LeadFilters, type LeadsSummary } from "@/lib/api";
 
 /**
- * Customers screens (Batch H, #17): tags, "Came from" / "Leads only" filters, Send to calling, Feedback.
+ * Customers screens (Batch H, #17): tags, "Came from" filter, Send to calling, Feedback.
  * lib/api.ts is not touched: the extra list filters and the new calls live here and use the same apiFetch.
  * Shapes follow the CB1 (tags, filters, calling) and CB2 (feedback) backend contracts; anything the backend may
  * leave out is optional so an older backend never crashes a screen.
@@ -16,8 +16,6 @@ import { API_URL, apiFetch, getAuthHeaders, type Lead, type LeadFilters, type Le
 export type LeadRow = Lead & { tags?: string[] };
 
 export interface LeadFiltersX extends LeadFilters {
-  /** "leads" = people who never bought. */
-  only?: "leads";
   /** One of CAME_FROM_OPTIONS (qr, google_ads, ...). */
   came_from?: string;
   tag?: string;
@@ -49,13 +47,11 @@ export function buildLeadsQuery(
   if (params.bought) qs.set("bought", params.bought);
   if (params.search) qs.set("search", params.search);
   if (params.assigned_to) qs.set("assigned_to", params.assigned_to);
-  if (params.source_filter) qs.set("source_filter", params.source_filter);
   if (params.broadcast_id) qs.set("broadcast_id", params.broadcast_id);
   if (params.ad_campaign_id) qs.set("ad_campaign_id", params.ad_campaign_id);
   if (params.date_from) qs.set("date_from", params.date_from);
   if (params.date_to) qs.set("date_to", params.date_to);
   if (params.reply_window) qs.set("reply_window", params.reply_window);
-  if (params.only) qs.set("only", params.only);
   if (params.came_from && params.came_from !== "all") qs.set("came_from", params.came_from);
   if (params.tag && params.tag.trim()) qs.set("tag", params.tag.trim());
   if (params.sort) qs.set("sort", params.sort);
@@ -66,26 +62,51 @@ export function buildLeadsQuery(
   return qs;
 }
 
+export type RowAction = "reply" | "template" | "none";
+
+/** Channels with no 24 hour reply window (same set as the backend's _NO_WINDOW_CHANNELS and the chat screen). */
+const NO_WINDOW_SOURCES = ["telegram", "instagram", "facebook"];
+const REPLY_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** The button on a Customers row: Reply (opens the chat) while the WhatsApp window is open,
+ *  Send template once it is closed, nothing for someone who said stop. */
+export function rowAction(
+  lead: { source?: string | null; opted_out?: boolean; last_inbound_at?: string | null },
+  now: Date = new Date(),
+): RowAction {
+  if (lead.opted_out) return "none";
+  if (NO_WINDOW_SOURCES.includes(lead.source ?? "")) return "reply";
+  if (!lead.last_inbound_at) return "template";
+  const last = new Date(lead.last_inbound_at).getTime();
+  return Number.isFinite(last) && now.getTime() - last <= REPLY_WINDOW_MS ? "reply" : "template";
+}
+
+/** Customers > All lists everyone, the people who said stop too (marked on their row). */
+function withSaidStop(qs: URLSearchParams): URLSearchParams {
+  qs.set("with_said_stop", "true");
+  return qs;
+}
+
 export async function fetchLeadsPage(
   params: LeadFiltersX & { page?: number; limit?: number; sort?: "newest" | "oldest" | "urgent" },
 ): Promise<{ data: LeadRow[]; total: number }> {
-  const res = await apiFetch<{ data: LeadRow[]; total: number }>(`/api/v1/leads/?${buildLeadsQuery(params)}`);
+  const res = await apiFetch<{ data: LeadRow[]; total: number }>(`/api/v1/leads/?${withSaidStop(buildLeadsQuery(params))}`);
   return { data: res.data || [], total: res.total ?? 0 };
 }
 
 export function fetchLeadsSummary(params: LeadFiltersX = {}): Promise<LeadsSummary> {
-  return apiFetch<LeadsSummary>(`/api/v1/leads/summary?${buildLeadsQuery(params)}`);
+  return apiFetch<LeadsSummary>(`/api/v1/leads/summary?${withSaidStop(buildLeadsQuery(params))}`);
 }
 
 export async function downloadLeadsCsv(params: LeadFiltersX = {}): Promise<void> {
   const headers = await getAuthHeaders();
-  const res = await fetch(`${API_URL}/api/v1/leads/export?${buildLeadsQuery(params)}`, { headers });
+  const res = await fetch(`${API_URL}/api/v1/leads/export?${withSaidStop(buildLeadsQuery(params))}`, { headers });
   if (!res.ok) throw new Error(`Export failed: ${res.status} ${res.statusText}`);
   const blob = await res.blob();
   const url = window.URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `leads_${params.segment || "all"}.csv`;
+  a.download = `leads_${{ A: "hot", B: "warm", C: "cold", D: "not_interested" }[params.segment ?? ""] ?? "all"}.csv`;
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -226,9 +247,94 @@ export function campaignHrefForGroup(groupId: string): string {
   return `/dashboard/outbound-leads?group=${encodeURIComponent(groupId)}`;
 }
 
-/** Follow-ups tab with a group already picked in the builder. */
+/** Auto-Messages › Follow-ups, with a group already picked in the builder. */
 export function followUpHrefForGroup(groupId: string): string {
-  return `/dashboard/leads?tab=follow-ups&group=${encodeURIComponent(groupId)}`;
+  return `/dashboard/settings/follow-ups?group=${encodeURIComponent(groupId)}`;
+}
+
+/* ------------------------------------------------------------------ *
+ * Picked people -> a fixed "Picked" group (Follow-ups, Send campaign)
+ * ------------------------------------------------------------------ */
+
+const MEMBERS_PER_CALL = 1000;
+
+/** "Picked · 23 Nov, 3:45 pm" (India time). Group names are unique, so a retry adds the seconds, then a few letters. */
+export function pickedGroupName(at: Date = new Date(), attempt = 0): string {
+  const day = at.toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
+  const clock = at
+    .toLocaleTimeString("en-IN", {
+      hour: "numeric", minute: "2-digit", ...(attempt >= 1 ? { second: "2-digit" } : {}), hour12: true, timeZone: "Asia/Kolkata",
+    })
+    .toLowerCase();
+  const tail = attempt >= 2 ? ` ${Math.random().toString(36).slice(2, 5)}` : "";
+  return `Picked · ${day}, ${clock}${tail}`;
+}
+
+/** Makes a group; when the name is taken, tries "<name> 2", then "<name> 3". The base is trimmed to 78 letters
+ *  so the number still fits the 80-letter limit. With no name, `fallbackName(attempt)` supplies each try. */
+export async function createGroupAvoidingNameClash(
+  name: string | undefined, rule?: GroupRule, fallbackName?: (attempt: number) => string,
+): Promise<CustomerGroup> {
+  const base = name?.trim().slice(0, 78).trim();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const tryName = base ? (attempt === 0 ? base : `${base} ${attempt + 1}`) : (fallbackName?.(attempt) ?? `Group ${attempt + 1}`);
+      return await (rule ? api.customerGroups.create(tryName, rule) : api.customerGroups.create(tryName));
+    } catch (err) {
+      const taken = err instanceof Error && /already exists/i.test(err.message);
+      if (!taken || attempt === 2) throw err;
+    }
+  }
+  throw new Error("Could not save the group. Try again.");
+}
+
+/** The people ticked on a list become a fixed group, the same kind Chats > Save as a group makes
+ *  (POST customer-groups, then members). Returns the group so the caller can open Follow-ups or Reach with it. */
+export async function savePickedPeopleAsGroup(
+  leadIds: string[], now: Date = new Date(), name?: string,
+): Promise<CustomerGroup> {
+  const ids = Array.from(new Set(leadIds));
+  if (ids.length === 0) throw new Error("Pick at least one person first");
+  const group = await createGroupAvoidingNameClash(
+    name?.trim() || undefined, undefined, (attempt) => pickedGroupName(now, attempt),
+  );
+  try {
+    for (let i = 0; i < ids.length; i += MEMBERS_PER_CALL) {
+      await api.customerGroups.addMembers(group.id, ids.slice(i, i + MEMBERS_PER_CALL));
+    }
+  } catch (err) {
+    // No half-filled group left behind.
+    try { await api.customerGroups.remove(group.id); } catch { /* the group stays; the owner can delete it in Groups */ }
+    throw err;
+  }
+  return group;
+}
+
+/* ------------------------------------------------------------------ *
+ * Said stop: add a number that may never have messaged you
+ * ------------------------------------------------------------------ */
+
+export interface AddNumberResult {
+  added: number;
+  /** True when the number was new and a bare Said-stop record was made for it. */
+  created: boolean;
+  already_on_list: boolean;
+}
+
+export const saidStopApi = {
+  addNumber: (phone: string, name?: string) =>
+    apiFetch<AddNumberResult>("/api/v1/said-stop/add-number", {
+      method: "POST",
+      body: JSON.stringify(name?.trim() ? { phone: phone.trim(), name: name.trim() } : { phone: phone.trim() }),
+    }),
+};
+
+/** True when the text looks like a phone number: 8 to 15 digits once spaces, dashes and a leading + are ignored. */
+export function looksLikePhone(text: string): boolean {
+  const t = text.trim();
+  if (!/^\+?[\d\s\-().]+$/.test(t)) return false;
+  const digits = t.replace(/\D/g, "");
+  return digits.length >= 8 && digits.length <= 15;
 }
 
 /* ------------------------------------------------------------------ *
@@ -267,6 +373,9 @@ export interface FeedbackRow {
   asked_at: string | null;
   answered_at?: string | null;
   status?: string | null;
+  fixed_by_name?: string | null;
+  /** The 4-5 star thank-you carried the Google review link. */
+  review_link_sent?: boolean;
 }
 
 export interface FeedbackReport {
@@ -276,6 +385,12 @@ export interface FeedbackReport {
   answered: number;
   unhappy_open: FeedbackRow[];
   reasons: { text: string; count: number }[];
+  /** 1-3 star answers in the period (fixed ones too). */
+  unhappy?: number;
+  /** Thank-yous that carried the Google review link. */
+  google_reviews?: number;
+  /** Why people were unhappy: word groups over the 1-3 star reasons. */
+  unhappy_reasons?: { text: string; count: number }[];
   by_staff: { staff_name: string | null; avg: number | null; count: number }[];
   recent: FeedbackRow[];
 }

@@ -210,6 +210,10 @@ def _check_period(c: Chart, cl: dict) -> tuple[str, str]:
             if planet != c.dasa.planet:
                 return "wrong", f"running dasa is {c.dasa.planet} தசை, not {planet} தசை"
             period = c.dasa
+        elif when == "next" and c.dasa and planet == c.dasa.planet:
+            # "next: செவ்வாய் தசை - சுக்கிரன் புத்தி" names the next புத்தி inside the running தசை (prompt.WINDOW_RULE's
+            # own format), not a next தசை (eval review 7 Dec 2026: two right answers were marked wrong).
+            period = c.dasa
         elif when == "next" and c.next_dasa and planet != c.next_dasa.planet:
             return "wrong", f"next dasa is {c.next_dasa.planet} தசை, not {planet} தசை"
         elif c.next_dasa and planet == c.next_dasa.planet:
@@ -222,7 +226,7 @@ def _check_period(c: Chart, cl: dict) -> tuple[str, str]:
                 return "unchecked", "no bhukti in chart"
             if planet != c.bhuktis[0].planet:
                 return "wrong", f"running bhukti is {c.bhuktis[0].planet} புத்தி, not {planet} புத்தி"
-        found = [b for b in c.bhuktis if b.planet == planet]
+        found = [c.bhuktis[0]] if when == "current" else [b for b in c.bhuktis if b.planet == planet]
         if not found:
             listed_to = c.bhuktis[-1].end if c.bhuktis else None
             first = start or (window[0] if window else None)
@@ -230,7 +234,13 @@ def _check_period(c: Chart, cl: dict) -> tuple[str, str]:
                                         else _n(*first) < _n(listed_to.year, listed_to.month)):
                 return "wrong", f"no {planet} புத்தி before {listed_to:%m-%Y}"
             return "unchecked", f"{planet} புத்தி is not in the chart's list"
-        period = found[0]
+        results = [_against(period, planet, word, start, end, window) for period in found]
+        return next((r for r in results if r[0] == "ok"), results[0])   # right about either Mars புத்தி = right
+    return _against(period, planet, word, start, end, window)
+
+
+def _against(period: "Period", planet: str, word: str, start, end, window) -> tuple[str, str]:
+    """A claim's start, end and window months against one listed period."""
     if start and not _near(start, period.start):
         return "wrong", f"{planet} {word} starts {period.start:%m-%Y}, not {_show(start)}"
     if end and period.end and not _near(end, period.end):
@@ -324,6 +334,11 @@ _MON = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "j
 def _loose_date(value) -> date | None:
     """'23 Jun 2026' / 'Jun 2044' / '2026' / '23-06-2026' -> a date (missing day/month = 1)."""
     v = str(value or "").strip().lower()
+    if m := re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})(?:t.*)?", v):   # ISO, as AstroTamil sends: "2008-12-10"
+        try:
+            return date(int(m[1]), int(m[2]), int(m[3]))
+        except ValueError:
+            return None
     if m := re.fullmatch(r"(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})", v):
         return date(int(m[3]), int(m[2]), int(m[1]))
     if m := re.fullmatch(r"(?:(\d{1,2})\s+)?([a-z]{3})[a-z]*\.?\s+(\d{4})", v):
@@ -350,6 +365,9 @@ def _positions(rows) -> dict[str, str]:
     return out
 
 
+_LAGNA_ROW = re.compile(r"லக்னம்|லக்கினம்|லக்னா|lagn(?:a|am)?|ascendant|asc", re.I)
+
+
 def parse_chart_json(data: dict) -> Chart:
     c = Chart()
     ov = _get(data, "overview", "summary") or data
@@ -363,13 +381,17 @@ def parse_chart_json(data: dict) -> Chart:
                 if isinstance(v, str) and planet_name(k) and sign_name(v)}
     elif isinstance(nav, list):
         c.d9 = _positions(nav)
+        # [{"planet": "Lagnam", "rasi": "Magaram"}, {"planet": "Sun", ...}]: the lagnam row is the navamsa lagnam
+        for row in nav:
+            if _LAGNA_ROW.fullmatch(str(_get(row, "planet", "name", "graha") or "").strip()):
+                c.d9_lagna = sign_name(_get(row, "rasi", "sign", "rashi")) or c.d9_lagna
     goch = _get(data, "gocharam", "transit", "transits")
     if isinstance(goch, dict):
         c.transit = _positions(_get(goch, "planets_today", "planets", "today"))
         readings = _get(_get(goch, "month_readings") or {}, "readings") or []
         for r in readings if isinstance(readings, list) else []:
             p = planet_name(_get(r, "planet"))
-            for move in _get(r, "moves_this_year") or []:
+            for move in _get(r, "moves_this_year", "moves", "upcoming_moves") or []:
                 for name in re.findall(r"[A-Za-z஀-௿]+", str(move)):
                     if p and sign_name(name):
                         c.moves.setdefault(p, set()).add(sign_name(name))
@@ -387,6 +409,16 @@ def parse_chart_json(data: dict) -> Chart:
         c.next_dasa = later[0] if later else None
     if (b := planet_name(_get(now, "bhukti"))) and (bs := _loose_date(_get(now, "bhukti_from"))):
         c.bhuktis.append(Period(b, bs, _loose_date(_get(now, "bhukti_to"))))
+        # the next ones, when the app lists them: "next_bhukti": [p, from, to] and/or
+        # "bhuktis_of_this_dasa" / "bhuktis_of_next_dasa": [[p, from, to], ...] (the past ones are left out).
+        # A planet can be listed twice (each dasa has all 9 bhuktis): _check_period tries each.
+        rows = [_get(dasa, "next_bhukti")] + list(_get(dasa, "bhuktis_of_this_dasa", "bhuktis") or []) \
+            + list(_get(dasa, "bhuktis_of_next_dasa") or [])
+        for row in rows:
+            if isinstance(row, (list, tuple)) and len(row) >= 3 and (p := planet_name(row[0])) \
+                    and (start := _loose_date(row[1])) and start > bs \
+                    and not any(x.planet == p and x.start == start for x in c.bhuktis):
+                c.bhuktis.append(Period(p, start, _loose_date(row[2])))
     return c
 
 
@@ -419,8 +451,22 @@ _LORD = re.compile(r"அதிபதி|athipathi|adhipathi|\blord\b|\bruler\b",
 # A lord word that names the planet as lord ("7ம் அதிபதி சந்திரன்", "Sani is the 6th lord"), not
 # "10ம் அதிபதியுடன்" (with the 10th lord).
 _LORD_EXACT = re.compile(r"^(?:அதிபதி|அதிபதியான|அதிபதியாக|அதிபதியாகிய|athipathi|adhipathi|lord|ruler)$", re.I)
+_OWNER = re.compile(r"\S*(?:குரிய|உரிய)$")    # "7ம் இடத்துக்குரிய செவ்வாய்": Mars owns the 7th, it does not sit there
+_IN_LAGNA = re.compile(r"லக்னத்(?:துல|தில்|திலே|திலேயே|துலயே|துலேயே)|lagnath(?:ula|il|ile)", re.I)
+_FROM = re.compile(r"இருந்து|இருந்த|லிருந்து|irundh?u|irunth?u|from", re.I)   # "லக்னத்தில் இருந்து 7ம்": a count
+_LORD_OF = re.compile(r"\b(?:lord|ruler)\b|அதிபதி|athipathi|adhipathi|குரிய|உரிய|நாதன்|நாதர்", re.I)
 _ITS = re.compile(r"அதோட|அதன்|அதனுடைய|அதற்கு|\b(?:its|athoda|adhoda|athan|adhan)\b", re.I)
 _NAVAMSA = re.compile(r"நவாம்ச|navams|navamsam|\bd9\b", re.I)
+# "7ம் இடத்துல எந்த கிரகமும் இல்ல" / "the 7th house is empty"; cond = a conditional ("...இல்லைன்னா")
+_EMPTY = re.compile(
+    r"(?:எந்த\s*(?:ஒரு\s*)?கிரகமும்|கிரகம்\s*எதுவும்|ஒரு\s*கிரகமும்)\s*(?:இல்லை|இல்ல|கிடையாது)(?P<cond>ன்னா|யென்றால்|யெனில்|ன்னாலும்|என்றால்)?|"
+    r"காலியா|காலியாக|வெறுமையா|\bno\s+planets?\b|\bempty\b|\bvacant\b|\bunoccupied\b", re.I)
+_BEING = re.compile(r"இருப்பது|அமர்வது|நிற்பது|\b(?:irukkuradh?u|irupp?adh?u)\b", re.I)
+# Words that end a navamsa topic: the birth chart named again, today's sky, or the dasa (read in the birth chart)
+_NOT_NAVAMSA = re.compile(
+    r"ராசி\s*(?:க்)?\s*கட்ட|ஜனன|ஜாதக|பிறந்த|பிறப்பு|கோசார|கோச்சார|பெயர்ச்சி|தசை|தசா|புத்தி|"
+    r"\b(?:birth|rasi\s+chart|rasi\s+kattam|d1|jathag\w*|jaathag\w*|horoscope|gochar\w*|transit\w*|"
+    r"dasa\w*|dasha\w*|bhukti|bukthi|puthi|dosh\w*|mangal\w*|manglik|kuja)\b|தோஷ", re.I)   # dosham: always the birth chart
 _YOUR = re.compile(r"\b(?:your|unga|ungal|ungaloda|unnoda|un)\b|உங்கள்|உங்க|உன்|உனது|தங்கள்", re.I)
 _RASI_WORD = re.compile(r"^(?:ராசி|rasi|raasi|rashi|moon\s*sign)", re.I)
 _LAGNA_WORD = re.compile(r"^(?:லக்ன|lagn|ascendant)", re.I)
@@ -464,23 +510,51 @@ def _mentions(clause: str) -> list[tuple[str, object, str]]:
         elif (s := sign_name(w)) and (re.search(r"(?:க்கு|ukku|kku)$", w)
                                      or re.match(r"(?:ராசிக்கு|லக்னத்துக்கு|லக்னத்திற்கு|rasikku|raasikku|lagnathukku)", nxt, re.I)):
             continue   # "சிம்ம ராசிக்கு 8ல் சனி": the sign is where the count starts, not where சனி sits
+        elif s and i > 0 and sign_name(words[i - 1]) == s:
+            continue   # "மகரம் (Capricorn)": the same sign again, in brackets
         elif s:
-            # "சிம்ம ராசி" (word after) or "your rasi is Kanni" (word before, maybe with "is" between)
+            # "சிம்ம ராசி" (word after) or "your rasi is Kanni" (word before, maybe with "is" between). The word
+            # before wins: "lagnam Magaram, rasi Simmam" is a Magaram lagnam, not a Magaram rasi (live 24 Nov:
+            # the guard threw away a right answer twice and sent the handoff line).
             before = ([x for x in words[max(0, i - 2):i] if x.lower() not in ("is", "=", "-")][-1:] or [""])[0]
             bare = re.fullmatch(r"(?:ராசி|rasi|raasi|rashi|லக்னம்|lagnam|lagna)", nxt, re.I)
-            if _RASI_WORD.fullmatch(before) or (bare and _RASI_WORD.match(nxt)):
+            lagna_before = re.fullmatch(r"(?:லக்னம்|lagnam|lagna|ascendant)", before, re.I)
+            if _RASI_WORD.fullmatch(before) or (bare and _RASI_WORD.match(nxt) and not lagna_before):
                 out.append(("R", s, w))
-            elif re.fullmatch(r"(?:லக்னம்|lagnam|lagna|ascendant)", before, re.I) or (bare and _LAGNA_WORD.match(nxt)):
+            elif lagna_before or (bare and _LAGNA_WORD.match(nxt)):
                 out.append(("L", s, w))
             else:
                 out.append(("s", s, w))
-        elif (_LORD_EXACT.match(nxt) or (_HOUSE_WORD.match(nxt) and i + 2 < len(words) and _LORD_EXACT.match(words[i + 2]))) \
+        elif (_LORD_EXACT.match(nxt) or _OWNER.match(nxt)
+              or (_HOUSE_WORD.match(nxt) and i + 2 < len(words) and _LORD_EXACT.match(words[i + 2]))) \
                 and (_NUM.fullmatch(w) or w.lower() in _ORD_WORDS):
             n = int(_NUM.fullmatch(w)[1]) if _NUM.fullmatch(w) else _ORD_WORDS[w.lower()]
             if 1 <= n <= 12:
                 out.append(("H", n, w))           # "7ம் அதிபதி": the 7th lord
         elif (h := _house(w, nxt)) is not None:
             out.append(("h", h, w))
+        elif (_IN_LAGNA.fullmatch(w) or (re.fullmatch(r"lagnam?|ascendant", w, re.I) and "in" in
+                                          [x.lower() for x in words[max(0, i - 2):i]])) and not _FROM.match(nxt):
+            out.append(("h", 1, w))               # "செவ்வாய் லக்னத்துல இருக்கார்" / "Mars sits in your lagna"
+    return out
+
+
+def _dignity_where(c: Chart, clause: str, ms) -> list[tuple[str, str]]:
+    """"சனி 6ம் இடத்துலயே ஆட்சி பலத்தோட": the dignity of the one planet named, where the chart puts it (birth or
+    today). Only a clause naming one planet, no sign, and a house or "your"."""
+    planets = [m[1] for m in ms if m[0] == "p"]
+    if not (len(set(planets)) == 1 and not any(m[0] in "sRL" for m in ms) and planets[0] in EXALTED
+            and (any(m[0] == "h" for m in ms) or _YOUR.search(clause))):
+        return []
+    p = planets[0]
+    where = {x for x in (c.d1.get(p), c.transit.get(p)) if x}
+    out = []
+    for dignity, pat in _DIGNITY.items():
+        if re.search(pat, clause, re.I) and where:
+            results = [check_claim(Chart(d1={p: sg}), {"kind": "dignity", "planet": p, "dignity": dignity})
+                       for sg in sorted(where)]
+            out.append(("ok", "") if any(r[0] == "ok" for r in results) else
+                       ("wrong", f"{p} is not {dignity}: the chart has it in {' / '.join(sorted(where))}"))
     return out
 
 
@@ -492,17 +566,13 @@ def _rule_checks(c: Chart, clause: str, ms) -> list[tuple[str, str]]:
     planets = [m[1] for m in ms if m[0] == "p"]
     signs = [m[1] for m in ms if m[0] in "sRL"]
     exact_lord = any(_LORD_EXACT.match(w) for w in _WORD_SPLIT.split(clause))
-    if (len(set(planets)) == 1 and not signs and planets[0] in EXALTED
-            and (any(m[0] == "h" for m in ms) or _YOUR.search(clause))):
-        # "சனி 6ம் இடத்துலயே ஆட்சி பலத்தோட": the dignity of the planet where the chart puts it (birth or today)
-        p = planets[0]
-        where = {x for x in (c.d1.get(p), c.transit.get(p)) if x}
-        for dignity, pat in _DIGNITY.items():
-            if re.search(pat, clause, re.I) and where:
-                results = [check_claim(Chart(d1={p: sg}), {"kind": "dignity", "planet": p, "dignity": dignity})
-                           for sg in sorted(where)]
-                out.append(("ok", "") if any(r[0] == "ok" for r in results) else
-                           ("wrong", f"{p} is not {dignity}: the chart has it in {' / '.join(sorted(where))}"))
+    out += _dignity_where(c, clause, ms)
+    if len(set(planets)) > 1:
+        # "...புதன் புத்தி, ... குரு 6ம் இடத்துல இருந்தாலும், புதன் லக்னத்துல ஆட்சி பலத்தோட": three planets hid the
+        # claim (eval 7 Dec); the comma piece holding the dignity word is checked on its own
+        for piece in clause.split(","):
+            if any(re.search(pat, piece, re.I) for pat in _DIGNITY.values()):
+                out += _dignity_where(c, piece, _mentions(piece))
     if len(set(planets)) == 1 and signs:
         p = planets[0]
         for dignity, pat in _DIGNITY.items():
@@ -559,13 +629,18 @@ def _allowed_houses(c: Chart, p: str) -> set[int]:
 
 def _period_checks(c: Chart, clause: str, ms) -> list[tuple[str, str]]:
     out = []
+    # "இப்போ நடக்குற ராகு தசை ... முடியுது, அதன்பிறகு குரு தசை": a clause that names the running period is
+    # right about "now"; the other period in it is the next one, not a wrong "now".
+    said = {(k, p) for k, p, _ in ms}
     for kind, p, _ in ms:
-        if kind == "d" and _NOW.search(clause) and c.dasa:
-            out.append(("ok", "") if p == c.dasa.planet else
-                       ("wrong", f"the running dasa is {c.dasa.planet} தசை, not {p} தசை"))
-        if kind == "b" and _NOW.search(clause) and c.bhuktis:
-            out.append(("ok", "") if p == c.bhuktis[0].planet else
-                       ("wrong", f"the running bhukti is {c.bhuktis[0].planet} புத்தி, not {p} புத்தி"))
+        if kind == "d" and _NOW.search(clause) and c.dasa and ("d", c.dasa.planet) not in said:
+            out.append(("wrong", f"the running dasa is {c.dasa.planet} தசை, not {p} தசை"))
+        elif kind == "d" and _NOW.search(clause) and c.dasa:
+            out.append(("ok", ""))
+        if kind == "b" and _NOW.search(clause) and c.bhuktis and ("b", c.bhuktis[0].planet) not in said:
+            out.append(("wrong", f"the running bhukti is {c.bhuktis[0].planet} புத்தி, not {p} புத்தி"))
+        elif kind == "b" and _NOW.search(clause) and c.bhuktis:
+            out.append(("ok", ""))
     years = [int(y) for y in re.findall(r"(?<!\d)((?:19|20|21)\d{2})(?!\d)", clause)]
     periods = []
     for kind, p, _ in ms:
@@ -617,12 +692,20 @@ def find_claims(c: Chart, text: str) -> list[tuple[str, str]]:
     """Every chart claim the code can read in a reply -> [("ok" | "wrong", reason)]. Empty chart -> []."""
     if c.empty() or not text:
         return []
-    out, last_house, your_before = [], None, False
+    out, last_house, your_before, nav_before = [], None, False, False
     for clause in _CLAUSE_SPLIT.split(text):
         ms = _mentions(clause)
         # "உங்கள் ஜாதகத்தில் லக்னம் மேஷம். ராசி ரிஷபம்." -> the second clause is still about "your" chart
         your = bool(_YOUR.search(clause)) or (your_before and bool(ms) and ms[0][0] in "RL")
         your_before = your
+        # "நவாம்சத்துல லக்னம் ரிஷபம். ஆனா 7ம் இடத்துல கேது" -> the second clause is still the navamsa, until the
+        # birth chart, today's sky or the dasa is named. A new paragraph does not end it: live 24 Nov, a navamsa
+        # paragraph was followed by "ஆனா, 7ம் இடத்துல கேது..." (still the navamsa). Needs the navamsa lagnam:
+        # without it a house can only be a birth-chart house.
+        named = bool(_NAVAMSA.search(clause))
+        carried = (not named and nav_before and bool(c.d9_lagna) and not _NOT_NAVAMSA.search(clause)
+                   and not _names_birth_lagna(c, clause))
+        navamsa = nav_before = named or carried
         if not ms:
             continue
         # "6ம் இடம் மிதுனத்தில். அதோட அதிபதி சனி" -> "its lord" is the 6th lord
@@ -639,13 +722,20 @@ def find_claims(c: Chart, text: str) -> list[tuple[str, str]]:
             # planet and any lagnam stay the person's ("லக்னம் மேஷம், அதன் அதிபதி செவ்வாய்").
             first_p = next(i for i, m in enumerate(ms) if m[0] == "p")
             ms = [("s", m[1], m[2]) if m[0] == "R" and i > first_p else m for i, m in enumerate(ms)]
-        skip = bool(_SKIP.search(clause))
+        # "நவாம்ச 7ம் இடத்தில் கேது இருப்பது சவால்": "being in" is a general rule only when the clause is about
+        # no one; about "your" chart or the navamsa it is a claim (live 24 Nov, 1 of 4 runs got through)
+        skip = bool(_SKIP.search(_BEING.sub(" ", clause) if your or navamsa else clause))
+        view = _navamsa_view(c) if navamsa else c   # houses, house signs and lords counted in the navamsa
+        if (n := _empty_house(clause, ms)) is not None and not (navamsa and not c.d9_lagna):
+            out.append(_check_empty(c, view, navamsa, n))   # live 24 Nov: "navamsa 7th has no planet" (Venus is)
         if not skip:
-            out += _rule_checks(c, clause, ms)
+            out += _rule_checks(view, clause, ms)
             out += _period_checks(c, clause, ms)
         if skip:
             continue
-        navamsa = bool(_NAVAMSA.search(clause))
+        if navamsa and not c.d9_lagna and any(m[0] in "hH" for m in ms):
+            out.append(("wrong", "the chart has no navamsa lagnam, so no navamsa house, house sign or house lord "
+                                 "can be named"))
         if not navamsa:
             out += _lagna_rasi_lord(c, clause)
         # "your rasi is Simmam" / "உங்கள் மகர லக்னம்"; checked even when the clause goes on to its lord
@@ -653,11 +743,16 @@ def find_claims(c: Chart, text: str) -> list[tuple[str, str]]:
         if your:
             for kind, s, _ in ms:
                 actual = c.rasi if kind == "R" else (c.d9_lagna if navamsa else c.lagna) if kind == "L" else None
+                # a lagnam in a carried clause may be either lagnam: "லக்னம் கும்பம்" restates the birth one
                 if kind in "RL" and actual:
-                    out.append(("ok", "") if s == actual else
+                    out.append(("ok", "") if s == actual or (carried and kind == "L" and s == c.lagna) else
                                ("wrong", f"the {'rasi' if kind == 'R' else 'lagnam'} is {actual}, not {s}"))
-        if _LORD.search(clause) or any(re.search(p, clause, re.I) for p in _DIGNITY.values()):
+        if any(re.search(p, clause, re.I) for p in _DIGNITY.values()):
             continue
+        if _LORD.search(clause) or _OWNER.search(clause):
+            # "7ம் அதிபதி செவ்வாய் 1ம் இடத்துல" was never checked: any lord word skipped the clause. Now only the
+            # house or sign the lord word belongs to is left out ("கடக ராசிக்கு அதிபதி சந்திரன்" is not சந்திரன் in கடகம்)
+            ms = _without_lord_places(clause, ms)
         # planet groups: "Sun, Mercury and Venus in Viruchigam" -> one group of 3
         dative = any(k == "p" and _DATIVE.search(w) for k, _, w in ms)
         groups, i = [], 0
@@ -673,26 +768,146 @@ def find_claims(c: Chart, text: str) -> list[tuple[str, str]]:
         used = set()
         for gi, (a, b) in enumerate(groups):
             target = None
-            if b + 1 < len(ms) and ms[b + 1][0] in "sh" and b + 1 not in used:
+            if b + 1 < len(ms) and ms[b + 1][0] in "sh" and b + 1 not in used and not _listed(clause, ms[b], ms[b + 1]):
                 target = b + 1
-            elif a > 0 and ms[a - 1][0] in "sh" and a - 1 not in used:
+            elif a > 0 and ms[a - 1][0] in "sh" and a - 1 not in used and not _listed(clause, ms[a - 1], ms[a]):
                 target = a - 1
             if target is None:
                 continue
             used.add(target)
-            kind, value, _ = ms[target]
-            for _, p, w in ms[a:b + 1]:
-                if _DATIVE.search(w):
-                    continue
-                if kind == "s":
-                    allowed = _allowed_signs(c, p, navamsa)
-                    if allowed:
-                        out.append(("ok", "") if value in allowed else ("wrong", _where(c, p, f"{p} in {value}")))
-                elif not navamsa and not dative and len({m[1] for m in ms if m[0] == "p"}) == 1:
-                    allowed = _allowed_houses(c, p)
-                    if allowed:
-                        out.append(("ok", "") if value in allowed else ("wrong", _where(c, p, f"{p} in house {value}")))
+            targets = [target]
+            # "நவாம்சத்துல 7ம் இடத்துல ... சனி கும்ப ராசியில": in the navamsa, the house before the planet too
+            if navamsa and target == b + 1 and a > 0 and ms[a - 1][0] == "h" and a - 1 not in used:
+                used.add(a - 1)
+                targets.append(a - 1)
+            for t in targets:
+                kind, value, _ = ms[t]
+                for _, p, w in ms[a:b + 1]:
+                    if _DATIVE.search(w):
+                        continue
+                    if kind == "s":
+                        allowed = _allowed_signs(c, p, navamsa)
+                        if allowed:
+                            out.append(("ok", "") if value in allowed else ("wrong", _where(c, p, f"{p} in {value}")))
+                    elif not dative and len({m[1] for m in ms if m[0] == "p"}) == 1:
+                        allowed = _allowed_houses(view, p)
+                        if allowed:
+                            out.append(("ok", "") if value in allowed else
+                                       ("wrong", f"reply says {p} in navamsa house {value}; the navamsa has {p} in "
+                                                 f"{c.d9[p]}, house {view.house_of(c.d9[p])} from the navamsa lagnam "
+                                                 f"{c.d9_lagna}") if navamsa else
+                                       ("wrong", _where(c, p, f"{p} in house {value}")))
     return out
+
+
+def _names_birth_lagna(c: Chart, clause: str) -> bool:
+    """ "கும்ப லக்னத்துக்கு 2ம் இடம்" / "Kumbam lagnam": the birth lagnam named by its sign, so the clause is back in the
+    birth chart (live 24 Nov: after "not in navamsa", the lagnam reason was read as a navamsa house)."""
+    if not c.lagna or c.lagna == c.d9_lagna:
+        return False
+    words = [w for w in _WORD_SPLIT.split(clause) if w]
+    return any(sign_name(w) == c.lagna and ((i + 1 < len(words) and _LAGNA_WORD.match(words[i + 1]))
+                                            or (i > 0 and _LAGNA_WORD.match(words[i - 1])))
+               for i, w in enumerate(words))
+
+
+_AND = re.compile(r"(?:^|\s)(?:மற்றும்|and|matrum|marrum|mattrum|&)(?=\s|$)", re.I)
+
+
+_WITH = re.compile(r"(?:ோட|ோடு|ோடே|ோடும்|ுடன்|உடன்)$")   # "இடத்தோட", "இடத்துடன்": with the house
+_WITH_WORD = re.compile(r"\bwith\b", re.I)
+
+
+def _listed(clause: str, first, second) -> bool:
+    """True when the two mentions are not a planet placed in a house or sign:
+    - an "and" between them: two things to look at. "10ம் இடம் மற்றும் சூரியனின் நிலையை வைத்து பார்க்கலாம்" (live
+      30 Nov, read as "Sun in the 10th" and the whole answer became the handoff line);
+    - the house is what the planet goes WITH: "சூரியன் 10ம் இடத்தோட தொடர்பு வேணும்" (replay 30 Nov), "a link with
+      your 10th house". "10ம் இடத்தில் சூரியன்" -> False (a placement, checked)."""
+    i = clause.find(first[2])
+    j = clause.find(second[2], i + len(first[2])) if i >= 0 else -1
+    if j < 0:
+        return False
+    between = clause[i + len(first[2]):j]
+    if _AND.search(between) or _WITH_WORD.search(between):
+        return True
+    place = first if first[0] in "sh" else second
+    k = clause.find(place[2])
+    words = clause[k + len(place[2]):].split(None, 1) if k >= 0 else []
+    return bool(_WITH.search(place[2]) or (words and _WITH.search(words[0].rstrip(",."))))
+
+
+def _spans(clause: str, ms) -> list[tuple[int, int]]:
+    """Where each mention's word sits in the clause, in order."""
+    spans, pos = [], 0
+    for m in ms:
+        at = clause.find(m[2], pos)
+        at = pos if at < 0 else at
+        spans.append((at, at + len(m[2])))
+        pos = spans[-1][1]
+    return spans
+
+
+def _empty_house(clause: str, ms) -> int | None:
+    """The house a reply calls empty ("7ம் இடத்துல எந்த கிரகமும் இல்ல", "no planet in the 7th house"): the house
+    mention right before the phrase, or right after it, with no planet in between. None for a general or
+    conditional clause ("...இல்லைன்னா", "if there is no planet...")."""
+    m = _EMPTY.search(clause)
+    if not m or m.group("cond") or _SKIP.search(clause[:m.start()] + " " + clause[m.end():]):
+        return None
+    spans = _spans(clause, ms)
+    clear = lambda a, b: not any(x[0] == "p" and a <= sp[0] < b for x, sp in zip(ms, spans))
+    hs = [i for i, x in enumerate(ms) if x[0] == "h"]
+    before = [i for i in hs if spans[i][1] <= m.start()]
+    after = [i for i in hs if spans[i][0] >= m.end()]
+    if before and clear(spans[before[-1]][1], m.start()):
+        return ms[before[-1]][1]
+    if after and clear(m.end(), spans[after[0]][0]):
+        return ms[after[0]][1]
+    return None
+
+
+def _check_empty(c: Chart, view: Chart, navamsa: bool, n: int) -> tuple[str, str]:
+    """An "empty house" claim. Navamsa: from the navamsa lagnam. Birth chart: it passes if the house is empty
+    counted from the lagnam, from the rasi, or in today's sky from the rasi (as the house checks do)."""
+    on = lambda table, sign: [p for p, s in table.items() if s == sign]
+    if navamsa:
+        sign = view.house_sign(n)
+        who = on(c.d9, sign) if sign else []
+        return ("ok", "") if not who else (
+            "wrong", f"reply says navamsa house {n} has no planet; the navamsa has {', '.join(who)} there "
+                     f"({sign}, house {n} from the navamsa lagnam {c.d9_lagna})")
+    options = []
+    if c.lagna:
+        options.append(on(c.d1, c.house_sign(n)))
+    if c.rasi:
+        options += [on(c.d1, c.house_sign(n, "rasi")), on(c.transit, c.house_sign(n, "rasi"))]
+    if not options or not all(options):
+        return ("ok", "")
+    return ("wrong", f"reply says house {n} has no planet; the chart has {', '.join(options[0])} in house {n} "
+                     f"from lagnam ({c.house_sign(n)})")
+
+
+def _without_lord_places(clause: str, ms):
+    """Drop a house or sign that a lord word belongs to: one with a lord word between it and the next planet
+    ("7ம் இடமான கடக ராசிக்கு அதிபதி சந்திரன்"), or right after "lord of" ("lord of the 7th house, Venus")."""
+    spans = _spans(clause, ms)
+    keep = []
+    for i, m in enumerate(ms):
+        if m[0] in "hs":
+            j = next((k for k in range(i + 1, len(ms)) if ms[k][0] == "p"), None)
+            after = clause[spans[i][1]:spans[j][0]] if j is not None else ""
+            before = clause[spans[i - 1][1] if i else 0:spans[i][0]]
+            if _LORD_OF.search(after) or re.search(r"\blord\s+of\b", before, re.I):
+                continue
+        keep.append(m)
+    return keep
+
+
+def _navamsa_view(c: Chart) -> Chart:
+    """The navamsa as a chart of its own: houses counted from the navamsa lagnam (no lagnam -> no houses),
+    so the house checks read "7ம் இடம்" in a navamsa sentence as the navamsa 7th."""
+    return Chart(lagna=c.d9_lagna, rasi=c.d9_lagna, d1=dict(c.d9))
 
 
 def _where(c: Chart, p: str, said: str) -> str:
@@ -716,9 +931,85 @@ def is_chart_fact(text: str | None) -> bool:
     return False
 
 
-def find_wrong(c: Chart, text: str) -> list[str]:
-    """Reasons for every claim in the reply that the chart contradicts (unique, in order)."""
-    return list(dict.fromkeys(r for status, r in find_claims(c, text) if status == "wrong"))
+# A chart lookup ("What is my lagnam?", "என் லக்னம் கன்னி தானே?", "இப்போ என்ன தசை?"): a chart word and no life topic.
+# Its answer is a fact from the chart, not a reading, so it gets no astrologer button (live 24 Nov: 5 of 6 did).
+_CHART_WORD = re.compile(r"லக்ன|லக்கின|ராசி|நட்சத்திர|நட்சத்ர|தசை|திசை|புத்தி|புக்தி|நவாம்ச|"
+                         r"\b(?:lagn|rasi|raasi|rashi|nakshat|natchat|natchathir|dasa|dasha|dhasa|thasai|bhukti|bukthi|"
+                         r"navams|ascendant|moon\s*sign|birth\s*star)", re.I)
+_LIFE_TOPIC = re.compile(r"கல்யாண|திருமண|வேலை|தொழில்|பணம்|பண\s|உடல்|ஆரோக்கிய|குழந்தை|வீடு|படிப்பு|தோஷ|பலன்|எப்ப|எப்போ|"
+                         r"நல்லதா|நல்லா|கெட்ட|பரிகார|எதிர்கால|"
+                         r"\b(?:marri|wedding|spouse|wife|husband|career|job|work|money|wealth|health|child|kid|house|home|"
+                         r"business|study|studies|exam|dosh|when|future|predict|good|bad|lucky|remed|parikar|"
+                         r"kalyan|kalyaan|velai|thozhil|panam|eppo|epo|palan|nallatha|nalla)", re.I)
+
+
+def is_chart_lookup(question: str | None) -> bool:
+    """True for a question that only asks what the chart says: "What is my lagnam and rasi?" -> True;
+    "When will I get married?" -> False; "Rahu dasa nalla irukuma?" -> False (asks for a reading)."""
+    q = question or ""
+    return bool(_CHART_WORD.search(q)) and not _LIFE_TOPIC.search(q)
+
+
+_YEAR = re.compile(r"(?<!\d)((?:19|20|21)\d{2})(?!\d)")
+
+
+def _period_pool(c: Chart, kind: str) -> list[Period]:
+    """The chart's listed dasas (for 'd') or bhuktis (for 'b')."""
+    if kind == "d":
+        return c.dasas or [x for x in (c.dasa, c.next_dasa) if x]
+    return c.bhuktis
+
+
+def _undated_periods(c: Chart, text: str, earlier: str | None) -> list[str]:
+    """Every non-running dasa/bhukti mention without a valid year in text or earlier -> [reason].
+    The running period may be named freely; any other period must belong to the chart's period list
+    and sit alongside a year in its start–end range (±1) in text or earlier.
+    Example: chart running குரு bhukti, 'சனி புத்தி காலம் நல்லது.' -> ['சனி புத்தி is named without its dates']."""
+    if c.empty() or not text:
+        return []
+    clauses = _CLAUSE_SPLIT.split(text)
+    all_clauses = clauses + (_CLAUSE_SPLIT.split(earlier) if earlier else [])
+    years_for: dict[tuple[str, str], set[int]] = {}
+    for clause in all_clauses:
+        ys = [int(y) for y in _YEAR.findall(clause)]
+        if not ys:
+            continue
+        for kind, p, _ in _mentions(clause):
+            if kind in ("d", "b"):
+                years_for.setdefault((kind, p), set()).update(ys)
+
+    out = []
+    for clause in clauses:
+        for kind, p, _ in _mentions(clause):
+            if kind == "b":
+                if not c.bhuktis or p == c.bhuktis[0].planet:
+                    continue
+                label = "புத்தி"
+            elif kind == "d":
+                if not c.dasa or p == c.dasa.planet:
+                    continue
+                label = "தசை"
+            else:
+                continue
+            matches = [x for x in _period_pool(c, kind) if x.planet == p]
+            if not matches:
+                # Only reject an unlisted planet when the chart actually supplied more than the running period.
+                has_list = len(c.bhuktis) > 1 if kind == "b" else (bool(c.dasas) or c.next_dasa is not None)
+                if has_list:
+                    out.append(f"{p} {label} is not in this person's period list")
+                continue
+            if not any(x.start.year - 1 <= y <= (x.end.year if x.end else 9999) + 1
+                       for x in matches for y in years_for.get((kind, p), set())):
+                out.append(f"{p} {label} is named without its dates")
+    return out
+
+
+def find_wrong(c: Chart, text: str, earlier: str | None = None) -> list[str]:
+    """Reasons for every claim in the reply that the chart contradicts (unique, in order).
+    Example: 'சனி புத்தி காலம் நல்லது' when குரு bhukti is running -> ['சனி புத்தி is named without its dates']."""
+    reasons = [r for status, r in find_claims(c, text) if status == "wrong"]
+    reasons += _undated_periods(c, text, earlier)
+    return list(dict.fromkeys(reasons))
 
 
 def redo_note(wrong: list[str]) -> str:
@@ -726,4 +1017,6 @@ def redo_note(wrong: list[str]) -> str:
     lines = "\n".join(f"- {w}" for w in wrong[:6])
     return ("Your last draft stated chart facts that are not in APP DATA:\n" + lines +
             "\nWrite the reply again. Use only the positions, houses and periods written in APP DATA. "
-            "If APP DATA does not give a fact, say you don't have it. Keep the same friendly tone.")
+            "If APP DATA does not give a fact, say you don't have it. Keep the same friendly tone.\n"
+            "The person never saw that draft: write as if answering for the first time. No sorry, no \"I missed\", "
+            "no mention of a correction or a mistake.")

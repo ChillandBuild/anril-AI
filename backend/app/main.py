@@ -14,10 +14,11 @@ import os
 from app.config import settings
 from app.db.supabase import current_route
 from app.routes import chat_actions
-from app.routes import webhook, leads, messages, analytics, upload, segments, calls, callers, ai_tune, knowledge, system, follow_ups, numbers, incidents, lead_notes, voice_numbers, app_settings, templates, onboarding, team, media, todos, conversations, operator, chat_handovers, telegram, instagram, facebook, tags, inbound_leads, reengagement, notifications, assignment_log, call_scripts, telecalling_upload, assignment_offers, push, subscriptions, catalog, rbac, feedback, ask, consistency
+from app.routes import webhook, leads, messages, analytics, upload, segments, calls, callers, ai_tune, knowledge, system, follow_ups, numbers, incidents, lead_notes, voice_numbers, app_settings, templates, onboarding, team, media, todos, conversations, operator, chat_handovers, telegram, instagram, facebook, tags, inbound_leads, reengagement, lead_reply_followups, campaign_followups, notifications, assignment_log, call_scripts, telecalling_upload, assignment_offers, push, subscriptions, catalog, rbac, feedback, ask, consistency
 from app.routes.calls import public_router as calls_public_router
 from app.routes.intake import public_router as intake_public_router
 from app.routes import intake
+from app.routes import voice_campaigns, voice_campaign_hooks, voice_ai
 from app.routes import call_review
 from app.routes import call_translate
 from app.routes import call_teams
@@ -50,6 +51,7 @@ from app.routes import auto_messages
 from app.routes import auto_messages_sent
 from app.routes import private_send, private_send_keys
 from app.routes import ai_teach as ai_teach_routes
+from app.routes import situations as situations_routes
 from app.routes import otp_overview, connections_overview, my_business
 from app.routes import global_search
 from app.routes import bookings as bookings_routes, qr_links, google_ads
@@ -255,7 +257,7 @@ async def lifespan(app: FastAPI):
     else:
         _scheduler_started_at = datetime.now(timezone.utc)
         _queue_worker = asyncio.create_task(_run_queue_worker())
-        logger.info("Schedulers started (procrastinate): 26 queue tasks + rescue-stalled(1m) + queue-cleanup(03:45 IST) on queues messages, calls, maintenance, companion")
+        logger.info("Schedulers started (procrastinate): 27 queue tasks + rescue-stalled(1m) + queue-cleanup(03:45 IST) on queues messages, calls, maintenance, companion")
 
     lag_watchdog = asyncio.create_task(_watch_event_loop_lag())
 
@@ -298,6 +300,8 @@ def _rate_limit_key(request: Request) -> str:
     reads request.client.host, which uvicorn on Render fills from the caller-typed X-Forwarded-For.
     The prefixes keep the two kinds of key from ever colliding."""
     ip_key = f"ip:{_client_ip(request)}"
+    if request.scope.get("path", "").startswith(voice_ai.PREFIX) and voice_ai.secret_ok(request.headers.get("authorization")):
+        return "voice-ai:worker"  # our AI program: its own bucket, never shared with others on Render's address
     scheme, _, token = (request.headers.get("authorization") or "").partition(" ")
     if scheme.lower() == "bearer":
         user_id = rate_limit_user_id(token.strip())
@@ -318,17 +322,19 @@ async def _rate_limit_handler(request: Request, exc: RateLimitExceeded):
 
 app.add_exception_handler(RateLimitExceeded, _rate_limit_handler)
 app.add_middleware(SlowAPIASGIMiddleware)
+app.add_middleware(voice_ai.VoiceAiGate)  # outermost of the two: a wrong secret is refused before rate counting
 
 
 @app.middleware("http")
 async def server_error_json_middleware(request: Request, call_next):
-    current_route.set(f"{request.method} {request.url.path}")
+    safe_path = voice_campaign_hooks.hide_secret(request.url.path)  # that path carries a secret word
+    current_route.set(f"{request.method} {safe_path}")
     try:
         return await call_next(request)
     except RateLimitExceeded:
         raise
     except Exception:
-        logger.exception("Unhandled request error: %s %s", request.method, request.url.path)
+        logger.exception("Unhandled request error: %s %s", request.method, safe_path)
         return JSONResponse(
             status_code=500,
             content={"detail": "Internal server error"},
@@ -450,6 +456,12 @@ app.include_router(instagram.router, prefix="/webhook/instagram", tags=["instagr
 app.include_router(facebook.router, prefix="/webhook/facebook", tags=["facebook-webhook"])
 app.include_router(calls_public_router, prefix="/api/v1/calls", tags=["calls-telecmi"])
 app.include_router(intake_public_router, prefix="/api/v1/intake", tags=["intake-webhook"])
+# Bulk Calls. The hooks are public (TeleCMI Piopiy cannot sign in; a secret word in the path guards them).
+# No clash with the signed-in routes below: hooks paths have three parts after the prefix, theirs at most two.
+app.include_router(voice_campaign_hooks.router, prefix="/api/v1/voice-campaigns/hooks", tags=["voice-campaigns-webhook"])
+# The AI agent program's door: no sign-in, a bearer secret (VOICE_AI_SECRET) checked in routes/voice_ai.py.
+app.include_router(voice_ai.router, prefix="/api/v1/voice-ai", tags=["voice-ai"])
+app.include_router(voice_campaigns.router, prefix="/api/v1/voice-campaigns", tags=["voice-campaigns"], dependencies=_auth)
 app.include_router(intake.router, prefix="/api/v1/intake", tags=["intake"], dependencies=_auth)
 # Authed router MUST come first: its POST /{provider}/token would otherwise be
 # swallowed by the public POST /{provider}/{ingest_token}, which reads "token"
@@ -497,6 +509,17 @@ app.include_router(automations.router, prefix="/api/v1/automations", tags=["auto
 # PUBLIC on purpose (the person cannot sign in): rate-limited inside the route, stores a request for the Anril team.
 app.include_router(password_help.router, prefix="/api/v1/password-help", tags=["password-help"])
 app.include_router(first_setup.router, prefix="/api/v1/first-setup", tags=["first-setup"], dependencies=_auth)
+# v9.2 batch 3: "Let the Anril team do it" (+ the operator's list), the knowledge website link and Undo, the after-hours
+# message, the WhatsApp-disconnected banner's state, and the error page's report to Anril support.
+from app.routes import setup_help as setup_help_routes, knowledge_extras, reply_settings, connection_status, client_errors
+app.include_router(setup_help_routes.router, prefix="/api/v1/setup-help", tags=["setup-help"], dependencies=_auth)
+app.include_router(setup_help_routes.operator_router, prefix="/api/v1/operator", tags=["operator"])
+app.include_router(knowledge_extras.router, prefix="/api/v1/knowledge", tags=["knowledge"], dependencies=_auth)
+app.include_router(reply_settings.router, prefix="/api/v1/reply-settings", tags=["reply-settings"], dependencies=_auth)
+from app.routes import business_lines as business_lines_routes
+app.include_router(business_lines_routes.router, prefix="/api/v1/business-lines", tags=["business-lines"], dependencies=_auth)
+app.include_router(connection_status.router, prefix="/api/v1/connection-status", tags=["connection-status"], dependencies=_auth)
+app.include_router(client_errors.router, prefix="/api/v1/client-errors", tags=["client-errors"], dependencies=_auth)
 app.include_router(properties_routes.router, prefix="/api/v1/properties", tags=["properties"], dependencies=_auth)
 app.include_router(courses_routes.router, prefix="/api/v1/courses", tags=["courses"], dependencies=_auth)
 app.include_router(messages.router, prefix="/api/v1/messages", tags=["messages"], dependencies=_auth)
@@ -526,6 +549,10 @@ app.include_router(stock_counts_routes.router, prefix="/api/v1/stock", tags=["st
 from app.routes import expenses as expenses_routes  # noqa: E402
 app.include_router(expenses_routes.router, prefix="/api/v1/expenses", tags=["expenses"], dependencies=_auth)
 app.include_router(catalog.public_router, prefix="/api/v1/public/items", tags=["items-public"])
+from app.routes import shop_public as shop_public_routes  # noqa: E402
+app.include_router(shop_public_routes.public_router, prefix="/api/v1/public/shop", tags=["shop-public"])
+from app.routes import shop as shop_routes  # noqa: E402
+app.include_router(shop_routes.router, prefix="/api/v1/shop", tags=["shop"], dependencies=_auth)
 app.include_router(system.router, prefix="/api/v1/system", tags=["system"], dependencies=_auth)
 app.include_router(follow_ups.router, prefix="/api/v1/follow-ups", tags=["follow-ups"], dependencies=_auth)
 app.include_router(numbers.router, prefix="/api/v1/numbers", tags=["numbers"], dependencies=_auth)
@@ -546,6 +573,7 @@ app.include_router(todos.router, prefix="/api/v1/todos", tags=["todos"], depende
 app.include_router(conversations.router, prefix="/api/v1/conversations", tags=["conversations"], dependencies=_auth)
 app.include_router(chat_actions.router, prefix="/api/v1/chats", tags=["chats"], dependencies=_auth)
 app.include_router(ai_teach_routes.router, prefix="/api/v1/ai-teach", tags=["ai-teach"], dependencies=_auth)
+app.include_router(situations_routes.router, prefix="/api/v1/situations", tags=["situations"], dependencies=_auth)
 app.include_router(operator.router, prefix="/api/v1/operator", tags=["operator"])
 app.include_router(operator_brain.router, prefix="/api/v1/operator", tags=["operator"])
 app.include_router(operator_sms.router, prefix="/api/v1/operator", tags=["operator-sms"])
@@ -567,8 +595,12 @@ app.include_router(instant_forms.router, prefix="/api/v1/instant-forms", tags=["
 app.include_router(whatsapp_form_designs.router, prefix="/api/v1/whatsapp-forms", tags=["whatsapp-forms"], dependencies=_auth)
 app.include_router(whatsapp_form_designs.public_router, prefix="/api/v1/whatsapp-forms/data", tags=["whatsapp-forms-live"])
 app.include_router(reengagement.router, prefix="/api/v1/reengagement", tags=["reengagement"], dependencies=_auth)
+app.include_router(lead_reply_followups.router, prefix="/api/v1/lead-reply-followups", tags=["lead-reply-followups"], dependencies=_auth)
+app.include_router(campaign_followups.router, prefix="/api/v1/campaign-followups", tags=["campaign-followups"], dependencies=_auth)
 app.include_router(notifications.router, prefix="/api/v1/notifications", tags=["notifications"], dependencies=_auth)
 app.include_router(assignment_log.router, prefix="/api/v1/assignment-log", tags=["assignment-log"], dependencies=_auth)
+from app.routes import dial_lookup as dial_lookup_routes  # v9.2 #231: Dial a number > matching customers
+app.include_router(dial_lookup_routes.router, prefix="/api/v1/dial", tags=["dial"], dependencies=_auth)
 app.include_router(push.public_router, prefix="/api/v1/push", tags=["push-public"])
 app.include_router(push.router, prefix="/api/v1/push", tags=["push"], dependencies=_auth)
 app.include_router(call_scripts.router, prefix="/api/v1/call-scripts", tags=["call-scripts"], dependencies=_auth)

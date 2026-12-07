@@ -19,18 +19,22 @@ import {
   PhoneCall,
   Activity,
   Award,
-  Sparkles
+  Sparkles,
+  Plus,
+  CalendarClock
 } from "lucide-react";
 import { api, CallbackBoardItem, CallLog } from "@/lib/api";
 import { TONE_CHIP, callResultKey, callResultLabel, callResultTone } from "@/lib/call-wrapup";
 import { formatPhone, timeAgo } from "@/lib/utils";
 import { fetchAllNotes, markCallbackDone } from "../lib/notes-api";
-import { isMobileDialSurface, openNativeDialer } from "../lib/sim-dialer";
+import { canClaim } from "../lib/claimRule";
 import type { Note } from "../types";
 import { usePolling } from "@/hooks/usePolling";
-import { useActiveCall } from "../../contexts/ActiveCallContext";
 import { useAuthRole } from "../../contexts/AuthRoleContext";
 import { AiraLoader } from "@/components/AiraLoader";
+import { keptDetail, keptHeadline, type KeptOnTime } from "./keptOnTime";
+import { MoveCallModal, ScheduleCallModal } from "./ScheduleModals";
+import { CallInDialerLink } from "./CallInDialerLink";
 
 type GroupedCallbacks = {
   overdue: CallbackBoardItem[];
@@ -66,9 +70,7 @@ export default function ScheduledCallsPage() {
   const [callbacks, setCallbacks] = useState<CallbackBoardItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [markingDone, setMarkingDone] = useState<string | null>(null);
-  const [callingProvider, setCallingProvider] = useState<"telecmi" | "sim_basic">("telecmi");
-  const { setActiveCall: setActiveCallCtx } = useActiveCall();
-  const { role, callerId } = useAuthRole();
+  const { role, callerId, permissions } = useAuthRole();
 
   // Context Handoff Modal State
   const [handoffCallback, setHandoffCallback] = useState<CallbackBoardItem | null>(null);
@@ -76,15 +78,15 @@ export default function ScheduledCallsPage() {
   const [callLogs, setCallLogs] = useState<CallLog[]>([]);
   const [loadingHandoff, setLoadingHandoff] = useState(false);
   const [takeoverLoading, setTakeoverLoading] = useState(false);
+  const [kept, setKept] = useState<KeptOnTime | null>(null);
+  const [scheduling, setScheduling] = useState(false);
+  const [moving, setMoving] = useState<CallbackBoardItem | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [res, assignmentMode] = await Promise.all([
-        api.followUps.callbacksBoard(),
-        api.calls.assignmentMode().catch(() => null),
-      ]);
+      const res = await api.followUps.callbacksBoard();
       setCallbacks(Array.isArray(res?.data) ? res.data : []);
-      setCallingProvider(assignmentMode?.calling_provider ?? "telecmi");
+      api.followUps.callbacksStats().then(setKept).catch(() => undefined);
     } catch {
       toast.error("Failed to load scheduled calls");
     } finally {
@@ -109,43 +111,6 @@ export default function ScheduledCallsPage() {
       toast.error(err instanceof Error ? err.message : "Failed to mark done");
     } finally {
       setMarkingDone(null);
-    }
-  }
-
-  async function handleCallLead(cb: CallbackBoardItem) {
-    if (!callerId) {
-      toast.error("No caller profile found");
-      return;
-    }
-    const phone = cb.lead.phone ?? "";
-    const openedNativeDialer = callingProvider === "sim_basic" && isMobileDialSurface()
-      ? openNativeDialer(phone)
-      : false;
-
-    if (callingProvider === "sim_basic" && isMobileDialSurface() && !openedNativeDialer) {
-      toast.error("This lead has no callable phone number.");
-      return;
-    }
-
-    try {
-      const res = await api.calls.initiate({ leadId: cb.lead_id, callbackJobId: cb.id }, callerId);
-      setActiveCallCtx({
-        leadId: res.lead_id ?? cb.lead_id,
-        name: res.lead_name ?? cb.lead.name ?? null,
-        phone,
-        callLogId: res.call_log_id ?? null,
-      });
-      if (res.provider === "sim_basic") {
-        if (!openedNativeDialer && !openNativeDialer(phone)) {
-          toast.error("This lead has no callable phone number.");
-          return;
-        }
-        toast.success(`Opening phone dialer for ${cb.lead.name || phone}...`);
-      } else {
-        toast.success(`Calling ${cb.lead.name || phone}...`);
-      }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Call failed");
     }
   }
 
@@ -196,13 +161,9 @@ export default function ScheduledCallsPage() {
   }
 
   function checkTakeoverEligible(cb: CallbackBoardItem) {
-    // Claimable purely on time: 15 minutes past the scheduled slot, regardless of
-    // anyone's status. Anyone with a caller profile (incl. the admin) can claim.
-    if (!callerId) return false;
-    if (cb.lead.assigned_to === callerId) return false;
-    const scheduledTime = new Date(cb.scheduled_for).getTime();
-    const fifteenMinInMs = 15 * 60 * 1000;
-    return Date.now() >= scheduledTime + fifteenMinInMs;
+    // Claimable purely on time, regardless of anyone's status. Anyone with a caller profile (incl. the
+    // admin) can claim. The rule (owner: 15 min past the slot; no owner: once due) lives in claimRule.ts.
+    return canClaim({ assignedTo: cb.lead.assigned_to, scheduledFor: cb.scheduled_for, callerId });
   }
 
   function renderCallerStatus(cb: CallbackBoardItem) {
@@ -245,7 +206,7 @@ export default function ScheduledCallsPage() {
   ];
 
   return (
-    <div className="max-w-4xl mx-auto px-4 pb-12">
+    <div className="w-full px-4 pb-12">
       {/* Custom Keyframe Animations */}
       <style dangerouslySetInnerHTML={{__html: `
         @keyframes fadeIn {
@@ -265,6 +226,19 @@ export default function ScheduledCallsPage() {
       `}} />
 
 
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-[#e2e8f0]/60 bg-white p-4 shadow-sm">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-primary-light text-primary"><CalendarClock size={18} /></span>
+          <div>
+            <p className="font-display text-xl font-black text-[#13284A]">{keptHeadline(kept)} <span className="font-label text-[10px] font-bold uppercase tracking-wider text-[#94a3b8]">kept on time</span></p>
+            <p className="font-body text-[11px] text-[#94a3b8]">{keptDetail(kept)}</p>
+          </div>
+        </div>
+        <button type="button" onClick={() => setScheduling(true)} className="flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 font-label text-[11px] font-bold text-white hover:opacity-90">
+          <Plus size={13} /> Schedule a call
+        </button>
+      </div>
+
       {loading ? (
         <AiraLoader inline />
       ) : callbacks.length === 0 ? (
@@ -274,7 +248,7 @@ export default function ScheduledCallsPage() {
           </div>
           <h3 className="font-display text-lg font-bold text-[#1e293b]">No scheduled callbacks</h3>
           <p className="font-body text-sm text-[#94a3b8] mt-1 max-w-sm mx-auto">
-            Schedule callbacks from the Dialer workspace to view them on the shared board.
+            Call-backs booked in the dialer, and people who pressed 1 on a Bulk Calls campaign, show up here.
           </p>
         </div>
       ) : (
@@ -361,11 +335,12 @@ export default function ScheduledCallsPage() {
                                     ? `Scheduled by ${cb.scheduled_by.name}`
                                     : "Auto-scheduled"}
                             </span>
-                            {cb.message_preview && (
-                              <span className="font-label text-[10px] text-[#475569] bg-[#f8fafc] border border-[#f1f5f9] px-2 py-0.5 rounded-lg truncate max-w-[240px]">
-                                {cb.message_preview}
-                              </span>
-                            )}
+                            <span
+                              title={cb.message_preview || undefined}
+                              className="font-label text-[10px] text-[#475569] bg-[#f8fafc] border border-[#f1f5f9] px-2 py-0.5 rounded-lg truncate max-w-[280px]"
+                            >
+                              <span className="font-bold text-[#94a3b8]">Why: </span>{cb.message_preview || "—"}
+                            </span>
                           </div>
                         </div>
 
@@ -376,18 +351,21 @@ export default function ScheduledCallsPage() {
 
                         {/* Right Actions Column */}
                         <div className="flex items-center gap-2 shrink-0 justify-end">
+                          {(isAssignedToMe || role === "owner" || permissions.includes("team.view")) && (
+                            <button
+                              onClick={() => setMoving(cb)}
+                              className="flex items-center gap-1.5 px-4 py-2 max-md:min-h-9 max-md:text-xs bg-white border border-[#e2e8f0] text-[#334155] rounded-xl font-label text-[10px] font-bold hover:bg-[#f8fafc] transition-all"
+                            >
+                              <CalendarClock size={12} /> Move
+                            </button>
+                          )}
                           {isAssignedToMe && (
                             <>
-                              <button
-                                onClick={() => handleCallLead(cb)}
-                                className="flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-emerald-500 to-teal-600 text-white rounded-xl font-label text-[10px] font-bold hover:from-emerald-600 hover:to-teal-700 transition-all shadow-sm hover:shadow-md hover:scale-[1.02] active:scale-[0.98]"
-                              >
-                                <Phone size={12} className="fill-white text-white" /> Call
-                              </button>
+                              <CallInDialerLink callback={cb} />
                               <button
                                 onClick={() => handleMarkDone(cb.id)}
                                 disabled={markingDone === cb.id}
-                                className="flex items-center gap-1.5 px-4 py-2 bg-[#f1f5f9] text-[#334155] rounded-xl font-label text-[10px] font-bold hover:bg-[#e2e8f0] transition-all disabled:opacity-50"
+                                className="flex items-center gap-1.5 px-4 py-2 max-md:min-h-9 max-md:text-xs bg-[#f1f5f9] text-[#334155] rounded-xl font-label text-[10px] font-bold hover:bg-[#e2e8f0] transition-all disabled:opacity-50"
                               >
                                 {markingDone === cb.id ? <RefreshCw size={12} className="animate-spin" /> : <Check size={12} />}
                                 Done
@@ -398,7 +376,7 @@ export default function ScheduledCallsPage() {
                           {!isAssignedToMe && isTakeoverEligible && (
                             <button
                               onClick={() => handleOpenTakeoverHandoff(cb)}
-                              className="flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-primary to-primary-600 text-white rounded-xl font-label text-[10px] font-bold hover:from-primary-dark hover:to-primary-700 transition-all shadow-md hover:shadow-lg hover:scale-[1.02] active:scale-[0.98]"
+                              className="flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary-dark text-white rounded-xl font-label text-[10px] font-bold transition-all shadow-md hover:shadow-lg hover:scale-[1.02] active:scale-[0.98]"
                             >
                               <Zap size={12} className="fill-white text-white" /> Claim
                             </button>
@@ -415,7 +393,7 @@ export default function ScheduledCallsPage() {
                             <button
                               onClick={() => handleMarkDone(cb.id)}
                               disabled={markingDone === cb.id}
-                              className="flex items-center gap-1.5 px-4 py-2 bg-[#f1f5f9] text-[#334155] rounded-xl font-label text-[10px] font-bold hover:bg-[#e2e8f0] transition-all disabled:opacity-50"
+                              className="flex items-center gap-1.5 px-4 py-2 max-md:min-h-9 max-md:text-xs bg-[#f1f5f9] text-[#334155] rounded-xl font-label text-[10px] font-bold hover:bg-[#e2e8f0] transition-all disabled:opacity-50"
                             >
                               {markingDone === cb.id ? <RefreshCw size={12} className="animate-spin" /> : <Check size={12} />}
                               Done (Admin)
@@ -448,7 +426,9 @@ export default function ScheduledCallsPage() {
                   </h2>
                 </div>
                 <p className="font-body text-xs text-[#475569] mt-1">
-                  Claim this overdue callback. Once claimed, the lead is assigned to you.
+                  {handoffCallback.lead.assigned_to
+                    ? "Claim this overdue callback. Once claimed, the lead is assigned to you."
+                    : "Nobody has this callback yet. Once claimed, the lead is assigned to you."}
                 </p>
               </div>
               <button
@@ -622,7 +602,7 @@ export default function ScheduledCallsPage() {
               <button
                 onClick={() => handleConfirmTakeover(handoffCallback)}
                 disabled={takeoverLoading}
-                className="flex items-center gap-1.5 px-5 py-2 bg-gradient-to-r from-primary to-primary-600 text-white hover:from-primary-dark hover:to-primary-700 rounded-xl font-label text-[11px] font-bold transition-all shadow-md hover:shadow-lg disabled:opacity-50"
+                className="flex items-center gap-1.5 px-5 py-2 bg-primary hover:bg-primary-dark text-white rounded-xl font-label text-[11px] font-bold transition-all shadow-md hover:shadow-lg disabled:opacity-50"
               >
                 {takeoverLoading ? (
                   <RefreshCw size={12} className="animate-spin" />
@@ -635,6 +615,8 @@ export default function ScheduledCallsPage() {
           </div>
         </div>
       )}
+      {scheduling && <ScheduleCallModal onClose={() => setScheduling(false)} onSaved={load} />}
+      {moving && <MoveCallModal jobId={moving.id} name={moving.lead.name || "this customer"} onClose={() => setMoving(null)} onSaved={load} />}
     </div>
   );
 }

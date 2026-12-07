@@ -40,9 +40,10 @@ def test_only_the_companion_engine_passes_a_model_to_the_llm():
     for path in APP.rglob("*.py"):
         for node in _calls(path, LLM_FUNCS):
             # engine.py: the Playground's model picker. memory_card.py: the note-writer's fixed model
-            # (NOTE_MODEL, never a value from a request).
+            # (NOTE_MODEL, never a value from a request). reply_grader.py: the nightly offline grader's fixed
+            # model (GRADER_MODEL, phase 5; it never answers a person).
             if _passes(node, "model") and path.relative_to(APP).as_posix() not in (
-                    "companion/engine.py", "companion/memory_card.py"):
+                    "companion/engine.py", "companion/memory_card.py", "companion/reply_grader.py"):
                 offenders.append(f"{path.relative_to(APP)}:{node.lineno}")
     assert offenders == [], f"model passed to the LLM outside the Playground path: {offenders}"
 
@@ -55,7 +56,7 @@ def test_generate_reply_path_never_passes_a_model():
 
 def test_public_companion_routes_never_pass_model_or_use_memory():
     calls = list(_calls(APP / "routes" / "companion_public.py", {"reply", "continue_reply"}))
-    assert len(calls) == 4
+    assert len(calls) == 3   # /chat and /widget/chat share _reply
     for node in calls:
         assert not _passes(node, "model") and not _passes(node, "use_memory"), node.lineno
 

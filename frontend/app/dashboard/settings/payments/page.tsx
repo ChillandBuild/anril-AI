@@ -7,11 +7,12 @@ import { toast } from "sonner";
 import { AiraLoader } from "@/components/AiraLoader";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { balanceRemindersApi, remindersLine } from "@/lib/balanceRemindersApi";
-import { myBusinessApi, type AdvanceRuleBody, type PaymentsOverview } from "@/lib/myBusinessApi";
+import { myBusinessApi, type AdvanceOptions, type AdvanceRuleBody, type PaymentsOverview } from "@/lib/myBusinessApi";
 import { cn } from "@/lib/utils";
 import {
   belowMinLine,
   cleanNumberText,
+  customerPreview,
   draftError,
   draftFromRule,
   exampleLine,
@@ -21,6 +22,7 @@ import {
   type AdvanceKind,
 } from "./advanceText";
 import { Card, ErrorBox, PageHeader, StatusDot } from "./MyBusinessUi";
+import { optionsChanged, remindersChanged } from "./paymentsDraft";
 
 const KINDS: { kind: AdvanceKind; label: string; hint: string }[] = [
   { kind: "none", label: "No advance", hint: "The customer pays when they collect." },
@@ -42,7 +44,9 @@ export default function PaymentsPage() {
   const [saving, setSaving] = useState(false);
   // null = could not read it (no Orders access, or the server said no): the card shows the plain text only.
   const [remindersOn, setRemindersOn] = useState<boolean | null>(null);
-  const [remindersSaving, setRemindersSaving] = useState(false);
+  const [remindersDraft, setRemindersDraft] = useState<boolean | null>(null);
+  const [options, setOptions] = useState<AdvanceOptions | null>(null);
+  const [optionsDraft, setOptionsDraft] = useState<AdvanceOptions | null>(null);
 
   const load = useCallback(async () => {
     setState("loading");
@@ -56,7 +60,8 @@ export default function PaymentsPage() {
         ),
       ]);
       setOverview(ov);
-      balanceRemindersApi.get().then((r) => setRemindersOn(r.on), () => setRemindersOn(null));
+      balanceRemindersApi.get().then((r) => { setRemindersOn(r.on); setRemindersDraft(r.on); }, () => { setRemindersOn(null); setRemindersDraft(null); });
+      myBusinessApi.advanceOptions().then((o) => { setOptions(o); setOptionsDraft(o); }, () => { setOptions(null); setOptionsDraft(null); });
       if (ruleResult.ok) {
         setRule(ruleResult.r);
         setDraft(draftFromRule(ruleResult.r));
@@ -77,40 +82,51 @@ export default function PaymentsPage() {
 
   const error = draftError(draft);
   const draftRule = useMemo(() => ruleFromDraft(draft), [draft]);
-  const dirty = rule != null && !sameRule(draftRule, rule);
+  const ruleDirty = rule != null && !sameRule(draftRule, rule);
+  const optsDirty = optionsChanged(options, optionsDraft);
+  const remDirty = remindersChanged(remindersOn, remindersDraft);
+  const dirty = ruleDirty || optsDirty || remDirty;
 
+  function undo() {
+    if (rule) setDraft(draftFromRule(rule));
+    setOptionsDraft(options);
+    setRemindersDraft(remindersOn);
+  }
+
+  // One Save for everything on this page; each part still calls its own API.
   async function save() {
-    if (!rule || error) return;
+    if (error || saving) return;
     setSaving(true);
     try {
-      const saved = await myBusinessApi.saveAdvanceRule(draftRule);
-      setRule(saved);
-      setDraft(draftFromRule(saved));
-      toast.success("Advance rule saved");
+      if (ruleDirty && rule) {
+        const saved = await myBusinessApi.saveAdvanceRule(draftRule);
+        setRule(saved);
+        setDraft(draftFromRule(saved));
+      }
+      if (optsDirty && optionsDraft) {
+        const o = await myBusinessApi.saveAdvanceOptions(optionsDraft);
+        setOptions(o);
+        setOptionsDraft(o);
+      }
+      if (remDirty && remindersDraft != null) {
+        const r = await balanceRemindersApi.set(remindersDraft);
+        setRemindersOn(r.on);
+        setRemindersDraft(r.on);
+      }
+      toast.success("Saved");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not save the advance rule");
+      toast.error(e instanceof Error ? e.message : "Could not save");
     } finally {
       setSaving(false);
     }
   }
 
-  async function toggleReminders() {
-    if (remindersOn == null) return;
-    const next = !remindersOn;
-    setRemindersSaving(true);
-    try {
-      const r = await balanceRemindersApi.set(next);
-      setRemindersOn(r.on);
-      toast.success(r.on ? "Balance reminders are on" : "Balance reminders are off");
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not change balance reminders");
-    } finally {
-      setRemindersSaving(false);
-    }
+  function toggleOption(key: keyof AdvanceOptions) {
+    setOptionsDraft((o) => (o ? { ...o, [key]: !o[key] } : o));
   }
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-4 pb-10">
+    <div className="w-full space-y-4 pb-24">
       <PageHeader icon={Wallet} title="Payments & advance" subtitle="How you ask for money on orders, and what happens around it." />
 
       {state === "loading" ? <AiraLoader inline className="min-h-[200px]" /> : null}
@@ -118,7 +134,7 @@ export default function PaymentsPage() {
 
       {state === "ready" && overview ? (
         <>
-          <Card id="advance-heading" title="Ask for an advance on orders?" hint="This is the advance a new order starts with. Staff can change it on one order.">
+          <Card id="advance-heading" title="Ask for an advance on orders?" hint="This is the advance a new order starts with.">
             {ruleHidden === "forbidden" ? (
               <p className="text-sm text-ink-muted">The advance rule is shown to people who can see Orders. Ask the owner to change it.</p>
             ) : ruleHidden === "failed" ? (
@@ -200,35 +216,54 @@ export default function PaymentsPage() {
                 <p className="text-sm text-ink-muted">
                   {isOwner ? "Orders › Settings changes the same rule." : "Only the owner can change this."}
                 </p>
-                {isOwner ? (
-                  <button type="button" onClick={() => void save()} disabled={!dirty || !!error || saving} className="btn-primary min-h-11">
-                    {saving ? <Loader2 size={14} className="animate-spin" aria-hidden /> : null}
-                    {saving ? "Saving…" : "Save"}
-                  </button>
-                ) : null}
               </div>
             ) : null}
           </Card>
 
+          {!ruleHidden && rule ? (
+            <Card id="advance-options-heading" title="Who can change it, and what the customer sees">
+              {options && optionsDraft ? (
+                <div className="divide-y divide-border/70">
+                  <OptionSwitch id="opt-staff" on={optionsDraft.staff_can_change} busy={saving} disabled={!isOwner}
+                    onToggle={() => toggleOption("staff_can_change")}
+                    title="Staff can change the advance on one order"
+                    text={optionsDraft.staff_can_change ? "On New bill and New quote, staff can type a different advance. Each change is logged." : "Only you can change an order's advance. Staff get the rule above."} />
+                  <OptionSwitch id="opt-payfull" on={optionsDraft.ai_pay_full} busy={saving} disabled={!isOwner}
+                    onToggle={() => toggleOption("ai_pay_full")}
+                    title="Anril lets a customer pay the full amount"
+                    text={optionsDraft.ai_pay_full ? "When a customer asks to pay it all now, the AI sends one link for the whole amount." : "The AI always sends the advance link first."} />
+                </div>
+              ) : (
+                <p className="text-sm text-ink-muted">Couldn&apos;t load these switches.</p>
+              )}
+              {!isOwner ? <p className="mt-1 text-sm text-ink-muted">Only the owner can change these.</p> : null}
+              <p className="mt-4 text-sm font-semibold text-ink">What the customer gets on WhatsApp</p>
+              <div className="mt-2 max-w-sm rounded-2xl rounded-tl-sm bg-primary-50 px-3.5 py-2.5 shadow-sm ring-1 ring-primary-100">
+                <p className="whitespace-pre-line font-body text-sm leading-5 text-[#0A1528]">{customerPreview(error ? rule : draftRule)}</p>
+              </div>
+              <p className="mt-1.5 text-xs text-ink-muted">An example order. The real message has their items and a working pay link.</p>
+            </Card>
+          ) : null}
+
           <Card id="reminders-heading" title="Balance reminders" hint="When an order still has money to pay, the customer gets a gentle reminder by WhatsApp.">
-            {remindersOn == null ? (
+            {remindersDraft == null ? (
               <p className="text-sm font-semibold text-ink">{overview.balance_reminders}</p>
             ) : (
               <div className="flex items-start justify-between gap-4">
-                <p id="reminders-switch-label" className="text-sm font-semibold text-ink">{remindersLine(remindersOn)}</p>
+                <p id="reminders-switch-label" className="text-sm font-semibold text-ink">{remindersLine(remindersDraft)}</p>
                 <button
                   type="button"
                   role="switch"
-                  aria-checked={remindersOn}
+                  aria-checked={remindersDraft}
                   aria-labelledby="reminders-switch-label"
-                  disabled={!isOwner || remindersSaving}
-                  onClick={() => void toggleReminders()}
+                  disabled={!isOwner || saving}
+                  onClick={() => setRemindersDraft((v) => (v == null ? v : !v))}
                   className={cn(
                     "relative inline-flex h-11 w-14 shrink-0 items-center justify-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-default disabled:opacity-60",
                   )}
                 >
-                  <span aria-hidden className={cn("flex h-7 w-12 items-center rounded-full px-1 transition-colors", remindersOn ? "bg-primary" : "bg-slate-400")}>
-                    <span className={cn("h-5 w-5 rounded-full bg-white shadow transition-transform", remindersOn ? "translate-x-5" : "translate-x-0")} />
+                  <span aria-hidden className={cn("flex h-7 w-12 items-center rounded-full px-1 transition-colors", remindersDraft ? "bg-primary" : "bg-slate-400")}>
+                    <span className={cn("h-5 w-5 rounded-full bg-white shadow transition-transform", remindersDraft ? "translate-x-5" : "translate-x-0")} />
                   </span>
                 </button>
               </div>
@@ -276,6 +311,38 @@ export default function PaymentsPage() {
 
         </>
       ) : null}
+
+      {state === "ready" && isOwner && dirty ? (
+        <div className="sticky bottom-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom,0px)+0.5rem)] z-10 flex items-center justify-between gap-3 rounded-2xl border border-border bg-white p-3 shadow-lg lg:bottom-3">
+          <p className="text-sm font-semibold text-ink">{error ? error : "Unsaved changes"}</p>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={undo} disabled={saving} className="btn-secondary min-h-10">Undo</button>
+            <button type="button" onClick={() => void save()} disabled={!!error || saving} className="btn-primary min-h-11">
+              {saving ? <Loader2 size={14} className="animate-spin" aria-hidden /> : null}
+              {saving ? "Saving…" : "Save"}
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function OptionSwitch({ id, on, busy, disabled, onToggle, title, text }: {
+  id: string; on: boolean; busy: boolean; disabled: boolean; onToggle: () => void; title: string; text: string;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-4 py-3 first:pt-0">
+      <div className="min-w-0">
+        <p id={`${id}-label`} className="text-sm font-semibold text-ink">{title}</p>
+        <p className="text-sm text-ink-muted">{text}</p>
+      </div>
+      <button type="button" role="switch" aria-checked={on} aria-labelledby={`${id}-label`} disabled={disabled || busy} onClick={onToggle}
+        className="relative inline-flex h-11 w-14 shrink-0 items-center justify-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-default disabled:opacity-60">
+        <span aria-hidden className={cn("flex h-7 w-12 items-center rounded-full px-1 transition-colors", on ? "bg-primary" : "bg-slate-400")}>
+          <span className={cn("h-5 w-5 rounded-full bg-white shadow transition-transform", on ? "translate-x-5" : "translate-x-0")} />
+        </span>
+      </button>
     </div>
   );
 }

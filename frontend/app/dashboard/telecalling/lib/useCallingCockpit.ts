@@ -4,10 +4,11 @@ import { toast } from "sonner";
 import { api, Lead, CallLog, Message, TelecallingConfig, type CatalogItem, type WrapupContext } from "@/lib/api";
 import type { NotesResponse, CallbackJob } from "../types";
 import { useActiveCall } from "../../contexts/ActiveCallContext";
+import { pickCallbackJobId, type PinnedCallbackJob } from "./pickCallbackJobId";
 import { fetchNotes, fetchTodayCallbacks, saveNote, createCallback } from "./notes-api";
 import { isMobileDialSurface, openNativeDialer } from "./sim-dialer";
 import { formatIstWhen, fromIstInputs, toIstInputs } from "@/lib/call-wrapup";
-import { applyContext, draftError, draftToPayload, emptyDraft, type WrapupDraft } from "./wrapup-draft";
+import { applyContext, applySuggestion, draftError, draftToPayload, emptyDraft, type WrapupDraft } from "./wrapup-draft";
 import type { LeadDetailPanelProps } from "../components/LeadDetailPanel";
 
 interface UseCallingCockpitArgs {
@@ -44,6 +45,8 @@ export function useCallingCockpit({ callerId, blockingWrapups, refreshQueue }: U
   const [briefLoading, setBriefLoading] = useState(false);
   const [selectedLeadLoading, setSelectedLeadLoading] = useState(false);
   const [selectedCallbackJobId, setSelectedCallbackJobId] = useState<string | null>(null);
+  // A callback job the Interested page linked to a lead (tagged rows are not in today's callbacks).
+  const [pinnedCallbackJob, setPinnedCallbackJob] = useState<PinnedCallbackJob | null>(null);
   const [activeProfileTab, setActiveProfileTab] = useState<"overview" | "notes" | "attribution" | "script">("overview");
 
   // Callbacks (auto-link + queue counts)
@@ -342,7 +345,8 @@ export function useCallingCockpit({ callerId, blockingWrapups, refreshQueue }: U
       .then((ctx) => {
         if (cancelled) return;
         setWrapupContext(ctx);
-        setWrapupDraft((draft) => applyContext(draft, ctx));
+        // Suggestion first: it only fills an untouched form, then the context's checks still apply.
+        setWrapupDraft((draft) => applyContext(applySuggestion(draft, ctx.ai_suggestion), ctx));
       })
       .catch(() => {
         if (!cancelled) setWrapupContext(null);
@@ -396,13 +400,12 @@ export function useCallingCockpit({ callerId, blockingWrapups, refreshQueue }: U
 
   // Auto-link a pending callback job for the selected lead
   useEffect(() => {
-    if (selectedLeadId && todayCallbacks.length > 0) {
-      const cb = todayCallbacks.find((c) => c.lead.id === selectedLeadId && c.status === "pending");
-      setSelectedCallbackJobId(cb ? cb.id : null);
-    } else {
-      setSelectedCallbackJobId(null);
-    }
-  }, [selectedLeadId, todayCallbacks]);
+    setSelectedCallbackJobId(pickCallbackJobId(selectedLeadId, pinnedCallbackJob, todayCallbacks));
+  }, [selectedLeadId, pinnedCallbackJob, todayCallbacks]);
+
+  const pinCallbackJob = useCallback((leadId: string, jobId: string) => {
+    setPinnedCallbackJob((prev) => (prev && prev.leadId === leadId && prev.jobId === jobId ? prev : { leadId, jobId }));
+  }, []);
 
   function composeNoteContent() {
     const title = quickNoteTitle.trim();
@@ -687,6 +690,7 @@ export function useCallingCockpit({ callerId, blockingWrapups, refreshQueue }: U
         manual_started_at: isSim ? inputToIso(wrapupStartedAt) : undefined,
         manual_ended_at: isSim ? inputToIso(wrapupEndedAt) : undefined,
       });
+      setPinnedCallbackJob(null); // the Interested page's row is closed now; a later call links normally
       const notes = wrapupDraft.notes.trim();
       let noteFailed = false;
       if (notes && activeCallCtx.leadId) {
@@ -773,6 +777,7 @@ export function useCallingCockpit({ callerId, blockingWrapups, refreshQueue }: U
     // selection
     selectedLeadId,
     setSelectedLeadId,
+    pinCallbackJob,
     selectedLead,
     // queue helpers
     todayCallbacks,

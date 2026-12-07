@@ -1,3 +1,4 @@
+import { ALTERNATIVE_PAGES } from "./alternative-pages";
 import type { FaqEntry } from "./schema";
 
 // Copy for the product pages (/whatsapp-chatbot ...). The industry pages live in industry-pages.ts.
@@ -30,25 +31,25 @@ export const PRODUCT_PAGES: readonly Landing[] = [
     path: "/whatsapp-chatbot",
     kicker: "Engage",
     label: "WhatsApp AI agent",
-    title: "WhatsApp AI Agent in Tanglish for Business | Anril AI",
+    title: "WhatsApp AI Chatbot for Business (Tamil & English) | Anril AI",
     description:
-      "Anril's WhatsApp AI agent replies to every enquiry in seconds, day and night, in Tanglish or any language, and scores leads Hot, Warm or Cold. From ₹999.",
+      "Anril's WhatsApp AI agent replies to every enquiry in seconds, day and night, in each customer's own language, and scores leads Hot, Warm or Cold. From ₹999.",
     h1: "WhatsApp AI agent that replies to every enquiry",
     opening:
-      "Anril's WhatsApp AI agent answers customer enquiries on WhatsApp, Instagram and Facebook in seconds, using your own business information. It replies in Tanglish by default, understands voice notes, scores each lead Hot, Warm or Cold, and hands over to your team when needed.",
+      "Anril's WhatsApp AI agent answers customer enquiries on WhatsApp, Instagram and Facebook in seconds, using your own business information. It replies in each customer's own language, understands voice notes, scores each lead Hot, Warm or Cold, and hands over to your team when needed.",
     sections: [
       {
         h: "What can Anril's AI agent answer?",
         p: [
           "It answers from the information you give it about your business: your services, prices, timings, locations, policies and the questions your customers ask most. You keep that information in a knowledge base, and the AI agent uses it for every reply.",
-          "The AI agent can also send photos and price lists in the chat. It cannot read images that customers send to it.",
+          "The AI agent can also send photos and price lists in the chat, and it reads the photos and short PDFs customers send.",
           "Because it answers every enquiry as soon as it arrives, customers who message at night, on a Sunday or on a holiday get a reply in seconds instead of waiting for the morning.",
         ],
       },
       {
         h: "Does it reply in Tamil and Tanglish?",
         p: [
-          "Yes. Anril replies in Tanglish, Tamil written in English letters, by default, because that is how many customers in Tamil Nadu type on WhatsApp. It can also reply in any other language your customers use. It understands voice notes too, so a customer who records a message instead of typing still gets an answer.",
+          "Yes. Anril replies in the language each customer writes in: Tamil, English, or Tanglish (Tamil written in English letters, as many customers in Tamil Nadu type on WhatsApp). It can also reply in any other language your customers use. It understands voice notes too, so a customer who records a message instead of typing still gets an answer.",
         ],
       },
       {
@@ -73,7 +74,7 @@ export const PRODUCT_PAGES: readonly Landing[] = [
     ],
     faqs: [
       { q: "Does the AI agent work at night and on holidays?", a: "Yes. It replies to every enquiry as soon as it arrives." },
-      { q: "Can it send photos and price lists?", a: "Yes, it can send photos and price lists. It can't read images that customers send." },
+      { q: "Can it send photos and price lists?", a: "Yes, it can send photos and price lists. It also reads photos and PDFs of up to 3 pages that customers send, and passes anything meant for your team to them." },
       { q: "Will customers know it's an AI?", a: "If a customer asks, it says it's an AI assistant." },
       { q: "Can I change what it says?", a: "Yes. You edit your knowledge base anytime, and the change works instantly." },
       { q: "How much does it cost?", a: "Plans start from ₹999 a month (plus GST). Only AI replies are counted, not customer messages." },
@@ -85,7 +86,7 @@ export const PRODUCT_PAGES: readonly Landing[] = [
     path: "/bulk-whatsapp-sender",
     kicker: "Reach",
     label: "Bulk WhatsApp sender",
-    title: "Bulk WhatsApp Sender (Official API) | Anril AI",
+    title: "Bulk WhatsApp Sender & Marketing (Official API) | Anril AI",
     description:
       "Send WhatsApp offers and updates to your whole customer list with approved templates, scheduling and delivery reports. Official WhatsApp API. From ₹999/month.",
     h1: "Bulk WhatsApp marketing, the safe and official way",
@@ -145,7 +146,7 @@ export const PRODUCT_PAGES: readonly Landing[] = [
       "Every WhatsApp, Instagram and Facebook enquiry in one list, scored Hot, Warm or Cold, with follow-ups and handover. Know who to call first. From ₹999.",
     h1: "WhatsApp CRM that tells you who to call first",
     opening:
-      "Anril puts every enquiry from WhatsApp, Instagram and Facebook into one lead list. The AI scores each lead Hot, Warm or Cold based on the conversation, follows up automatically, and passes hot leads to the right person on your team.",
+      "Anril is WhatsApp enquiry management software: it puts every enquiry from WhatsApp, Instagram and Facebook into one lead list. The AI scores each lead Hot, Warm or Cold based on the conversation, follows up automatically, and passes hot leads to the right person on your team.",
     sections: [
       {
         h: "What is a WhatsApp CRM?",
@@ -174,6 +175,7 @@ export const PRODUCT_PAGES: readonly Landing[] = [
       },
     ],
     faqs: [
+      { q: "What is WhatsApp enquiry management?", a: "WhatsApp enquiry management means every enquiry that arrives on WhatsApp is recorded as a lead, answered, scored and followed up, so none is missed. Anril does this for WhatsApp, Instagram and Facebook enquiries in one list." },
       { q: "Do I need a separate CRM?", a: "No. Leads, conversations, payments and orders are kept together in Anril." },
       { q: "Can I see my team's performance?", a: "Yes. Anril shows conversation and team reports." },
       { q: "Does it work on mobile?", a: "It runs in the browser. A mobile app is also available with limited features." },
@@ -186,9 +188,9 @@ export const PRODUCT_PAGES: readonly Landing[] = [
     path: "/telecaller-software",
     kicker: "CallIQ",
     label: "Telecaller software",
-    title: "Telecaller Software with Tamil Call Analysis | Anril CallIQ",
+    title: "AI Telecalling Software with Call Recording | Anril CallIQ",
     description:
-      "Record every sales call, understand Tamil conversations and measure each telecaller's performance. Unlimited calls and recording. Built in Coimbatore.",
+      "Record every sales call, understand Tamil conversations and measure each telecaller's performance. Unlimited calls and recording.",
     h1: "Telecaller software that understands Tamil calls",
     opening:
       "Anril CallIQ records your team's sales calls, understands Tamil conversations, and shows how each telecaller is performing. Hot leads from WhatsApp go straight to a telecaller, so your team calls the right people first.",
@@ -267,7 +269,7 @@ export const PRODUCT_PAGES: readonly Landing[] = [
     label: "Social media and ads",
     title: "Done-for-You Social Media & Ads with Leads | Anril Attract",
     description:
-      "We run your Instagram and Facebook posts plus Meta and Google ads, and every lead goes straight into Anril's AI chat. Built in Coimbatore.",
+      "We run your Instagram and Facebook posts plus Meta and Google ads, and every lead goes straight into Anril's AI chat.",
     h1: "We bring the leads. Anril answers them.",
     opening:
       "Anril Attract is a done-for-you service: we create and post your Instagram and Facebook content and run your Meta and Google ads. Every lead lands in Anril's AI chat, which replies instantly and tells you who's ready to buy.",
@@ -281,7 +283,7 @@ export const PRODUCT_PAGES: readonly Landing[] = [
       {
         h: "What happens to the leads?",
         p: [
-          "Every enquiry that comes from your posts and ads lands in Anril's AI chat. It replies in seconds, in Tanglish or any language, scores the lead Hot, Warm or Cold, and passes hot leads to your team. You see which enquiries are ready to buy instead of a long list of unanswered messages.",
+          "Every enquiry that comes from your posts and ads lands in Anril's AI chat. It replies in seconds, in the customer's own language, scores the lead Hot, Warm or Cold, and passes hot leads to your team. You see which enquiries are ready to buy instead of a long list of unanswered messages.",
         ],
       },
       {
@@ -311,10 +313,13 @@ export const READ_MORE: Record<string, readonly string[]> = {
   "telecaller-software": ["how-to-track-telecaller-performance"],
   "whatsapp-payments": ["whatsapp-business-api-pricing-india"],
   "social-media-ads": ["instagram-auto-dm-reply-automatically"],
+  "wati-alternative": ["wati-vs-interakt-vs-aisensy-vs-anril", "how-to-choose-a-whatsapp-business-tool"],
+  "interakt-alternative": ["wati-vs-interakt-vs-aisensy-vs-anril", "how-to-choose-a-whatsapp-business-tool"],
+  "aisensy-alternative": ["wati-vs-interakt-vs-aisensy-vs-anril", "how-to-choose-a-whatsapp-business-tool"],
 };
 
-/** Product pages. The industry pages have their own layout and data (industry-pages.ts). */
-export const ALL_LANDINGS: readonly Landing[] = PRODUCT_PAGES;
+/** Product and "[competitor] alternative" pages. The industry pages have their own layout and data (industry-pages.ts). */
+export const ALL_LANDINGS: readonly Landing[] = [...PRODUCT_PAGES, ...ALTERNATIVE_PAGES];
 
 export function findLanding(list: readonly Landing[], slug: string): Landing | undefined {
   return list.find((l) => l.slug === slug);

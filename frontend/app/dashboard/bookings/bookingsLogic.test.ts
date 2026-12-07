@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Booking, WeekHours } from "@/lib/bookingsApi";
 import {
-  addBlock, bookingFlags, canMarkNoShow, canMarkVisit, rupees, sameInstant, clickMinutes, columnAt, copyDayToAll, defaultHours, dropMinutes, freeBands, gridRange,
+  addBlock, bookingFlags, canMarkNoShow, canMarkVisit, canSetVisitOutcome, isSiteVisit, visitOutcomeNote, LOAN_HELP_LINE, rupees, sameInstant, clickMinutes, columnAt, copyDayToAll, defaultHours, dropMinutes, freeBands, gridRange,
   historyNote, hoursSummary, normaliseHours, parsePhone, placeBooking, resourcesForService, snapMinutes, summariseDay, timesByPart, validateDay,
   minutesInWords, paiseToRupeesText, rupeesTextToPaise, templateStatusText, validateRules,
-  validateHours,
+  validateHours, freeSlotsText,
 } from "./bookingsLogic";
 import { addDays, clock, dayLabel, formatDateTime, formatDay, istOf, mondayOf, toIso, todayIst, weekdayIndex } from "./bookingsTime";
 
@@ -216,7 +216,7 @@ describe("summaries", () => {
       { status: "booked", resource_id: "r1" }, { status: "came", resource_id: "r1" }, { status: "held", resource_id: "r2" },
       { status: "cancelled", resource_id: "r2" }, { status: "no_show", resource_id: "r2" },
     ]);
-    expect(s).toEqual({ total: 3, came: 1, noShow: 1, byResource: { r1: 2, r2: 1 } });
+    expect(s).toEqual({ total: 3, came: 1, noShow: 1, toCome: 2, byResource: { r1: 2, r2: 1 } });
   });
   it("lists the columns that do a service", () => {
     const r = (id: string, active: boolean, ids: string[]) => ({ id, active, service_ids: ids }) as never;
@@ -332,5 +332,36 @@ describe("held link bookings", () => {
   });
   it("once the number is confirmed the waiting flag goes", () => {
     expect(bookingFlags({ ...base, phone_checked: true }).map((f) => f.label)).toEqual(["Advance due"]);
+  });
+});
+
+describe("site visit outcome", () => {
+  const b = { status: "came" as const, resource_id: "r1", service_name: "Site visit" };
+  it("knows a site visit by its service name", () => {
+    expect(isSiteVisit({ service_name: " site visit " })).toBe(true);
+    expect(isSiteVisit({ service_name: "Haircut" })).toBe(false);
+  });
+  it("only after Came, only on a site visit, for the same people as Came", () => {
+    expect(canSetVisitOutcome(b, { canManage: true, myResourceId: null })).toBe(true);
+    expect(canSetVisitOutcome(b, { canManage: false, myResourceId: "r1" })).toBe(true);
+    expect(canSetVisitOutcome(b, { canManage: false, myResourceId: "r2" })).toBe(false);
+    expect(canSetVisitOutcome({ ...b, status: "booked" }, { canManage: true, myResourceId: null })).toBe(false);
+    expect(canSetVisitOutcome({ ...b, service_name: "Haircut" }, { canManage: true, myResourceId: null })).toBe(false);
+  });
+  it("only liked-thinking promises the loan message", () => {
+    expect(visitOutcomeNote("liked_thinking")).toBe(LOAN_HELP_LINE);
+    expect(visitOutcomeNote("ready_to_book")).toBeNull();
+    expect(visitOutcomeNote(null)).toBeNull();
+  });
+});
+
+describe("freeSlotsText", () => {
+  it("adds 'today' only on today's board", () => {
+    expect(freeSlotsText(14, "2026-11-26", "2026-11-26")).toBe("Free slots: 14 today");
+    expect(freeSlotsText(14, "2026-11-27", "2026-11-26")).toBe("Free slots: 14");
+  });
+  it("shows 0, never blank or negative", () => {
+    expect(freeSlotsText(0, "2026-11-26", "2026-11-26")).toBe("Free slots: 0 today");
+    expect(freeSlotsText(-3, "2026-11-27", "2026-11-26")).toBe("Free slots: 0");
   });
 });

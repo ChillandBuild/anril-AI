@@ -6,14 +6,14 @@ Separate from reengagement_service by design: that engine dedups per
 lull". See docs/superpowers/specs/2026-08-23-silence-nudge-design.md.
 """
 import logging
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 from app.config_dynamic import get_setting
 from app.db.supabase import get_supabase
 from app.services.ai_reply import generate_silence_nudge, get_last_send_error, send_whatsapp
 from app.services.automation_guards import ai_replies_allowed, lead_blocks_automated_outbound
 from app.services.entitlements import check_quota, meter
-from app.services.growth import IST_OFFSET
+from app.services.message_hours import get_message_hours, may_send_now, next_send_time
 from app.services.send_reasons import plain_reason
 
 logger = logging.getLogger(__name__)
@@ -24,8 +24,6 @@ MAX_RUNGS = 3
 MIN_DELAY_MINUTES = 1
 MAX_DELAY_MINUTES = 1440
 MAX_CAP = 10
-DEFAULT_QUIET_START = time(21, 0)
-DEFAULT_QUIET_END = time(9, 0)
 SILENCE_NUDGE_FALLBACK = "Hey, can I help you with anything further?"
 
 
@@ -73,38 +71,6 @@ def _parse_cap(raw: str | None) -> int:
     except ValueError:
         return DEFAULT_CAP
     return val if 1 <= val <= MAX_CAP else DEFAULT_CAP
-
-
-def _parse_time(raw: str | None, fallback: time) -> time:
-    try:
-        hh, mm = (raw or "").strip().split(":")
-        return time(int(hh), int(mm))
-    except (ValueError, AttributeError):
-        return fallback
-
-
-def _in_quiet_window(now_ist: time, start: time, end: time) -> bool:
-    if start == end:
-        return False
-    if start < end:
-        return start <= now_ist < end
-    return now_ist >= start or now_ist < end  # wraps midnight
-
-
-def _next_window_end(now_utc: datetime, end: time) -> datetime:
-    """The next moment the quiet window closes, in UTC."""
-    now_ist = now_utc + IST_OFFSET
-    candidate = now_ist.replace(hour=end.hour, minute=end.minute, second=0, microsecond=0)
-    if candidate <= now_ist:
-        candidate += timedelta(days=1)
-    return candidate - IST_OFFSET
-
-
-def _quiet_window(tenant_id: str) -> tuple[time, time]:
-    return (
-        _parse_time(get_setting("silence_nudge_quiet_start", tenant_id=tenant_id), DEFAULT_QUIET_START),
-        _parse_time(get_setting("silence_nudge_quiet_end", tenant_id=tenant_id), DEFAULT_QUIET_END),
-    )
 
 
 def _delays_for(tenant_id: str) -> list[int]:
@@ -311,7 +277,7 @@ def _window_open(lead: dict) -> bool:
     return (_now() - last_inbound) <= timedelta(hours=24)
 
 
-async def _process_job(db, job: dict) -> bool:
+async def _process_job(db, job: dict, hours_cache: dict | None = None) -> bool:
     tenant_id = job["tenant_id"]
     lead = _fetch_lead(db, job)
     if not lead:
@@ -326,13 +292,15 @@ async def _process_job(db, job: dict) -> bool:
         return False
 
     # Gate 8: the first rung always fires — the lead messaged minutes ago and
-    # is demonstrably awake. Later rungs defer out of the quiet window.
+    # is demonstrably awake. Later rungs wait for the business's message hours.
     now = _now()
     if job["step_index"] > 0:
-        quiet_start, quiet_end = _quiet_window(tenant_id)
-        if _in_quiet_window((now + IST_OFFSET).time(), quiet_start, quiet_end):
+        cache = hours_cache if hours_cache is not None else {}
+        if tenant_id not in cache:   # read once per tenant per run
+            cache[tenant_id] = get_message_hours(db, tenant_id)
+        if not may_send_now(cache[tenant_id], now):
             db.table("silence_nudge_jobs").update(
-                {"fire_at": _next_window_end(now, quiet_end).isoformat()}
+                {"fire_at": next_send_time(cache[tenant_id], now).isoformat()}
             ).eq("id", job["id"]).execute()
             return False
 
@@ -388,9 +356,10 @@ async def drain_due_nudges(limit: int = 100) -> int:
     ) or []
 
     sent = 0
+    hours_cache: dict[str, dict] = {}
     for job in jobs:
         try:
-            if await _process_job(db, job):
+            if await _process_job(db, job, hours_cache):
                 sent += 1
         except Exception:
             logger.exception("Silence nudge job %s failed", job.get("id"))

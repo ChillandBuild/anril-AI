@@ -12,9 +12,9 @@ import { CalendarPanel } from "@/components/CalendarPanel";
 import { SessionTracker } from "@/components/SessionTracker";
 import { AppHeader } from "@/components/AppHeader";
 import { ClaimBanner } from "@/components/ClaimBanner";
+import { WhatsAppDisconnectedBanner } from "@/components/WhatsAppDisconnectedBanner";
 import { WaitingLeadsPrompt } from "@/components/WaitingLeadsPrompt";
 import { MobileDashboardNav } from "@/components/MobileDashboardNav";
-import { MoreMenu } from "@/components/MoreMenu";
 import { API_URL, getAuthHeaders } from "@/lib/api";
 import { useAuthRole } from "./contexts/AuthRoleContext";
 import { AiraLoader } from "@/components/AiraLoader";
@@ -70,10 +70,8 @@ export function ClientLayout({ children }: { children: React.ReactNode }) {
   const [purchasedFeatures, setPurchasedFeatures] = useState<string[]>([]);
   const pathname = usePathname();
   const isMetaAds = pathname?.startsWith("/dashboard/meta-ads") ?? false;
-  // Customers keeps the standard side padding but uses Meta Ads' tighter gap under the header.
-  const isCustomers = pathname?.startsWith("/dashboard/leads") ?? false;
   // Call Review fills the whole pane (its filter bar and KPIs lock to the top); NotesGate pads the telecaller view itself.
-  const isCallReviewPage = pathname === "/dashboard/notes";
+  const isCallReviewPage = pathname === "/dashboard/call-reviews";
   // The conversations route renders its own thin inbox rail (Bulkwise-style) and
   // fills the viewport, so we suppress the labeled sidebar + app header there.
   const isInbox = pathname?.startsWith("/dashboard/conversations") ?? false;
@@ -136,15 +134,12 @@ export function ClientLayout({ children }: { children: React.ReactNode }) {
             <NotificationProvider>
               <SessionTracker />
               <DashboardAuthGuard>
-                <div className="h-screen bg-background overflow-hidden relative">
+                <div className="relative h-[100dvh] overflow-hidden bg-background">
                   {/* Collapsed Dashboard Rail (md+) */}
                   <div className="hidden lg:block">
                     <Sidebar />
                   </div>
                   {children}
-                  <div className="fixed top-[calc(0.75rem+env(safe-area-inset-top))] left-3 z-[65] lg:hidden">
-                    <MoreMenu />
-                  </div>
                   <MobileDashboardNav />
                 </div>
                 <CalendarPanel isOpen={isCalendarOpen} onClose={() => setIsCalendarOpen(false)} />
@@ -163,24 +158,25 @@ export function ClientLayout({ children }: { children: React.ReactNode }) {
           <NotificationProvider>
             <SessionTracker />
             <DashboardAuthGuard>
-              <div className="flex min-h-screen overflow-x-clip bg-background">
+              <div className="flex min-h-[100dvh] overflow-x-clip bg-background">
                 <div className="hidden lg:block">
                   {isAgents ? <AgentsSidebar /> : <Sidebar />}
                 </div>
 
-                <main className="flex min-h-screen min-w-0 flex-1 flex-col pt-14 lg:ml-[var(--shell-left)] md:pt-16">
+                <main className="flex min-h-[100dvh] min-w-0 flex-1 flex-col pt-14 lg:ml-[var(--shell-left)] md:pt-16">
                   <Suspense fallback={<div className="fixed inset-x-0 top-0 z-40 h-14 border-b border-[#e2e8f0] bg-background lg:left-[var(--shell-left)] md:h-16" />}>
                     <AppHeader onOpenCalendar={() => setIsCalendarOpen(true)} />
                   </Suspense>
                   <ClaimBanner />
+                  <WhatsAppDisconnectedBanner />
                   <WaitingLeadsPrompt />
                   <div className={isCallReviewPage
                     ? "w-full min-w-0 max-w-none"
                     : isMetaAds
-                    ? "w-full min-w-0 max-w-none overflow-x-clip px-3 py-4 pb-28 sm:px-4 md:px-5 md:py-5"
-                    : isCustomers
-                    ? "w-full min-w-0 max-w-none overflow-x-clip px-3 py-4 pb-28 sm:px-4 md:px-7 md:py-5"
-                    : "w-full min-w-0 max-w-none overflow-x-clip px-3 py-4 pb-28 sm:px-4 md:p-7"}>
+                    ? "w-full min-w-0 max-w-none overflow-x-clip px-3 py-4 pb-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+1.5rem)] sm:px-4 lg:pb-28 md:px-5 md:pt-5"
+                    // Every page uses the Customers spacing: 20px under the header, 28px at the sides.
+                    // md:pt-5, not md:py-5: the phone bar shows until lg, so the bottom padding has to clear it until lg:pb-28.
+                    : "w-full min-w-0 max-w-none overflow-x-clip px-3 py-4 pb-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+1.5rem)] sm:px-4 lg:pb-28 md:px-7 md:pt-5"}>
                     {children}
                   </div>
                 </main>

@@ -15,6 +15,27 @@ def _clear_brain_headline_cache():
 
 
 @pytest.fixture(autouse=True)
+def _clear_embed_query_cache():
+    """embed_query caches per (tenant, text) for a minute in-process; tests reuse tenant ids and texts
+    with different fakes, so each test starts and ends with an empty cache."""
+    from app.services import embeddings
+
+    embeddings.clear_query_cache()
+    yield
+    embeddings.clear_query_cache()
+
+
+@pytest.fixture(autouse=True)
+def _clear_home_series_cache():
+    """Home sparklines are cached per tenant and day in-process; tests reuse tenant ids."""
+    from app.services import home_today
+
+    home_today._SERIES_CACHE.clear()
+    yield
+    home_today._SERIES_CACHE.clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_live_astro_settings(monkeypatch):
     """"Is this tenant connected to AstroTamil?" is a settings read, which would reach the real
     database from any test that runs the deal flow. Default every test to "not connected"; a test
@@ -22,6 +43,22 @@ def _no_live_astro_settings(monkeypatch):
     from app.services import astro_bridge
 
     monkeypatch.setattr(astro_bridge, "get_setting", lambda key, fallback=None, tenant_id=None: fallback)
+
+
+@pytest.fixture(autouse=True)
+def _no_live_sms_sender_list(monkeypatch):
+    """Every SMS route and send reads the client's allowed senders, a settings read that would
+    reach the real database. Default every test to "no list" (all senders); other keys still go
+    through, and a test about the list patches sms_campaigns.get_setting itself."""
+    from app.services import sms_campaigns
+
+    real = sms_campaigns.get_setting
+
+    def get_setting(key, fallback=None, tenant_id=None):
+        if key == sms_campaigns.ALLOWED_SENDERS_SETTING:
+            return fallback
+        return real(key, fallback, tenant_id=tenant_id)
+    monkeypatch.setattr(sms_campaigns, "get_setting", get_setting)
 
 
 def fake_embedding(text: str) -> list[float]:
@@ -55,6 +92,15 @@ def _no_shared_rewrite(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_chip_starter_sets(monkeypatch):
+    """A reply short of chips asks for the character's starter set: a model call in the background, which would
+    take the next scripted LLM answer. Off by default; test_companion_chip_pair.py tests it."""
+    from app.companion import chip_pair
+
+    monkeypatch.setattr(chip_pair, "_schedule_seed", lambda *a, **k: None)
+
+
+@pytest.fixture(autouse=True)
 def _kb_helper_inline(monkeypatch):
     """The knowledge base reads PDFs in a helper process. Tests fake those reads with closures,
     which cannot cross to another process, so the helper runs inline (in a thread) by default;
@@ -79,3 +125,26 @@ def _no_live_blocked_lookup(monkeypatch):
     yield
     blocked_guard.invalidate()
     blocked_guard._number_cache.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_network(monkeypatch):
+    """Tests never leave the machine. A call nobody faked (301 tests on 2026-11-26 read app_settings
+    through the real client) is refused at once, the way an unreachable database fails, with no retry wait: on
+    CI those reads retried against an address that does not exist and the run took 4.5 hours, and
+    on a laptop they reached the live database. test_supabase_retry.py is unaffected: it hands the
+    retry code its own fake transport. Seeing this error in a new test means: fake that call."""
+    import httpx
+
+    def refuse(self, request):
+        raise httpx.ConnectError("tests never reach the network: fake this call", request=request)
+
+    async def refuse_async(self, request):
+        raise httpx.ConnectError("tests never reach the network: fake this call", request=request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", refuse)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", refuse_async)
+    monkeypatch.setattr("app.db.supabase._BACKOFF_SECONDS", 0)
+    # postgrest 2.34+ (what CI installs; requirements.txt has no upper pin) also retries a failed GET
+    # itself, sleeping 1 s, 2 s, 4 s: 14 s per settings read. Its arguments changed between versions.
+    monkeypatch.setattr("postgrest._sync.request_builder.get_retry_delay", lambda *a, **k: 0, raising=False)

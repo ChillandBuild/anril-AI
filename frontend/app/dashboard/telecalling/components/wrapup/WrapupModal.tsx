@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Check, PhoneCall, PhoneMissed, PhoneOff, Power, RefreshCw } from "lucide-react";
+import { Check, PhoneCall, PhoneMissed, PhoneOff, Power, RefreshCw, Sparkles } from "lucide-react";
 import type { CallConnect, CatalogItem, WrapupContext } from "@/lib/api";
 import {
   CONNECT_OPTIONS, DISQUALIFIED_REASONS, LANGUAGE_OPTIONS, NOT_INTERESTED_REASONS, RESULT_OPTIONS, TONE_CHIP, resultOption,
@@ -9,14 +9,15 @@ import { TickMark } from "@/components/ui/controls";
 import { draftError, selectConnect, selectOutcome, type WrapupDraft } from "../../lib/wrapup-draft";
 import QuickTimePicker from "./QuickTimePicker";
 import SalePicker from "./SalePicker";
+import BookVisit from "./BookVisit";
 
 const CONNECT_ICON: Record<CallConnect, typeof PhoneCall> = {
   connected: PhoneCall, not_picked: PhoneMissed, busy: PhoneOff, switched_off: Power,
 };
-const LABEL = "font-label text-[10px] text-[#94a3b8] uppercase tracking-wider font-extrabold block mb-2";
+const LABEL = "font-label text-[11px] text-[#94a3b8] uppercase tracking-wider font-extrabold block mb-2";
 
 function chip(selected: boolean): string {
-  return `px-3 py-1.5 rounded-full border font-label text-[11px] font-bold transition-all ${
+  return `px-3 h-9 sm:h-auto sm:py-1.5 text-xs sm:text-[11px] rounded-full border font-label font-bold transition-all ${
     selected ? "bg-primary border-primary text-white shadow-sm" : "bg-[#f8fafc] border-[#e2e8f0] text-[#334155] hover:border-primary-muted hover:text-primary"
   }`;
 }
@@ -55,6 +56,7 @@ function simSeconds(t: SimTiming): number | null {
 export default function WrapupModal({
   callee, provider, context, draft, onChange, saving, onSubmit, catalogItems, simTiming, now,
 }: WrapupModalProps) {
+  const [editTiming, setEditTiming] = useState(false);
   const [clock, setClock] = useState(() => now ?? new Date());
   useEffect(() => {
     if (now) return; // a fixed value was supplied (tests/previews): never tick
@@ -79,7 +81,7 @@ export default function WrapupModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="wrapup-title"
-        className="flex max-h-[88vh] w-full max-w-lg flex-col rounded-t-3xl border border-[#e2e8f0] bg-white shadow-2xl animate-in fade-in slide-in-from-bottom-4 sm:max-h-[92vh] sm:rounded-3xl sm:zoom-in-95"
+        className="flex max-h-[88dvh] w-full max-w-lg flex-col rounded-t-3xl border border-[#e2e8f0] bg-white shadow-2xl animate-in fade-in slide-in-from-bottom-4 sm:max-h-[92dvh] sm:rounded-3xl sm:zoom-in-95"
       >
         <div className="border-b border-[#f1f5f9] px-5 pb-4 pt-5 sm:px-7 sm:pt-6">
           <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 font-label text-[10px] font-black uppercase tracking-wider text-amber-700">
@@ -92,21 +94,44 @@ export default function WrapupModal({
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5 sm:px-7">
+          {context?.ai_suggestion?.outcome && (
+            <section className="rounded-2xl border border-sky-200 bg-sky-50/70 p-3">
+              <p className="flex items-center gap-1.5 font-label text-xs font-bold text-sky-800">
+                <Sparkles size={13} className="shrink-0" />
+                <span className="min-w-0">
+                  Anril filled this in from the call. Check it and tap Save.
+                  {draft.booking && context.ai_suggestion.visit?.start_at ? " Saving books the visit and tells the customer." : ""}
+                </span>
+              </p>
+              {context.ai_suggestion.story && (
+                <p className="mt-1 min-w-0 break-words font-body text-[11px] text-sky-900/80">{context.ai_suggestion.story}</p>
+              )}
+            </section>
+          )}
+
           {simTiming && (
             <section className="rounded-2xl border border-primary-muted bg-primary-light/40 p-4">
-              <div className="mb-3 flex items-center justify-between gap-3">
+              <div className="flex items-center justify-between gap-3">
                 <div>
-                  <p className="font-label text-[10px] font-black uppercase tracking-wider text-primary">Call timing</p>
+                  <p className="font-label text-[11px] font-black tracking-wider text-primary">
+                    Call lasted {seconds !== null ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : "0m"}
+                  </p>
                   <p className="mt-0.5 font-body text-[11px] text-[#475569]">Anril can&apos;t read SIM call time, so check it before saving.</p>
                 </div>
-                <span className="whitespace-nowrap rounded-xl bg-white px-3 py-1.5 font-mono text-xs font-bold text-[#13284A]">
-                  {seconds !== null ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : "0m"}
-                </span>
+                <button
+                  type="button"
+                  aria-expanded={editTiming}
+                  onClick={() => setEditTiming((v) => !v)}
+                  className="inline-flex min-h-8 shrink-0 items-center px-2 font-label text-xs font-bold text-primary underline"
+                >
+                  {editTiming ? "Done" : "Edit"}
+                </button>
               </div>
-              <div className="grid gap-2 sm:grid-cols-2">
+              {editTiming && (
+                <div className="mt-3 grid gap-2 sm:grid-cols-2">
                 {([["Started", simTiming.startedAt, simTiming.setStartedAt], ["Ended", simTiming.endedAt, simTiming.setEndedAt]] as const).map(([label, value, set]) => (
                   <label key={label} className="block">
-                    <span className="mb-1 block font-label text-[9px] font-black uppercase tracking-wider text-[#94a3b8]">{label}</span>
+                    <span className="mb-1 block font-label text-[11px] font-black uppercase tracking-wider text-[#94a3b8]">{label}</span>
                     <input
                       type="datetime-local"
                       value={value}
@@ -116,6 +141,7 @@ export default function WrapupModal({
                   </label>
                 ))}
               </div>
+              )}
             </section>
           )}
 
@@ -187,7 +213,9 @@ export default function WrapupModal({
             </section>
           )}
 
-          {option?.time && (
+          {draft.outcome === "interested_booked" && <BookVisit draft={draft} onChange={onChange} suggestion={context?.ai_suggestion} />}
+
+          {option?.time && !draft.booking && (
             <section>
               <p className={LABEL}>{option.timeLabel}{option.time === "required" ? " *" : ""}</p>
               <QuickTimePicker value={draft.nextActionAt} onChange={setTime} now={clock} optional={option.time === "optional"} />
@@ -256,7 +284,7 @@ export default function WrapupModal({
               placeholder="What did the customer say? Need, budget, next step…"
               rows={3}
               maxLength={2000}
-              className="w-full resize-none rounded-2xl border border-[#e2e8f0] bg-[#f8fafc] px-4 py-3 font-body text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-primary"
+              className="w-full resize-none rounded-2xl border border-[#e2e8f0] bg-[#f8fafc] px-4 py-3 font-body text-base sm:text-xs shadow-inner focus:outline-none focus:ring-2 focus:ring-primary"
             />
           </section>
         </div>
@@ -267,7 +295,7 @@ export default function WrapupModal({
             type="button"
             onClick={onSubmit}
             disabled={saving || !!problem}
-            className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-primary py-3 font-label text-xs font-black text-white shadow-md transition-all hover:scale-[1.01] hover:bg-primary-dark active:scale-[0.99] disabled:opacity-50"
+            className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-primary h-12 sm:h-auto sm:py-3 font-label text-sm sm:text-xs font-black text-white shadow-md transition-all hover:scale-[1.01] hover:bg-primary-dark active:scale-[0.99] disabled:opacity-50"
           >
             {saving ? <RefreshCw size={14} className="animate-spin" /> : <Check size={14} />}
             <span>Save wrap-up</span>

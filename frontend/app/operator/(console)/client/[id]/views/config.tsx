@@ -7,6 +7,7 @@ import { Select } from "@/components/ui/Select";
 import { SmsConnectionPanel } from "./SmsConnectionPanel";
 import { SkeletonCard } from "../components/skeleton";
 import { OperatorToggle } from "../../../components/operator-toggle";
+import { BulkCallsView } from "./bulk-calls";
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const auth = await getAuthHeaders();
@@ -37,9 +38,10 @@ type AiProviderKey = "gemini" | "jina";
 // Replies run on Gemini only; Jina does knowledge-base and catalog search. Each needs its
 // own API key per client -- there is no platform-wide fallback key. (Same model list as
 // REPLY_MODELS in backend/app/services/ai_reply.py.)
-const AI_PROVIDERS: { key: AiProviderKey; label: string; credKey: string; settingKey: string }[] = [
+const AI_PROVIDERS: { key: AiProviderKey; label: string; credKey: string; settingKey: string; note?: string }[] = [
   { key: "gemini", label: "Gemini", credKey: "ai_gemini", settingKey: "gemini_api_key" },
-  { key: "jina", label: "Jina", credKey: "ai_jina", settingKey: "jina_api_key" },
+  { key: "jina", label: "Jina", credKey: "ai_jina", settingKey: "jina_api_key",
+    note: "Used for knowledge-base and catalog search embeddings — no reply model choice for this provider." },
 ];
 
 const REPLY_MODELS: { id: ReplyModelId; label: string; provider: AiProviderKey; desc: string }[] = [
@@ -758,6 +760,8 @@ export function ConfigView({ tenantId }: { tenantId: string }) {
         </div>
       </div>
 
+      <BulkCallsView tenantId={tenantId} />
+
       {pendingProvider && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
           <div className="w-full max-w-md rounded-card bg-white p-6 shadow-xl">
@@ -1119,7 +1123,7 @@ export function ConfigView({ tenantId }: { tenantId: string }) {
           AI Integrations
         </h3>
         <p className="mb-4 text-xs leading-relaxed text-ink-muted">
-          Replies run on Gemini, with this client&apos;s own API key — there is no shared platform key. The highlighted model generates auto-replies, reengagement messages, and product-recommendation replies. If Google fails on that model, the same message is tried once on the other one.
+          Replies run on Gemini, with this client&apos;s own API key — there is no shared platform key. The highlighted model generates auto-replies, reengagement messages, and product-recommendation replies. The same key also writes template drafts (Write with AI in Create Template). If Google fails on that model, the same message is tried once on the other one.
         </p>
         <div className="flex flex-col gap-5">
           {AI_PROVIDERS.map((providerMeta) => {
@@ -1163,9 +1167,7 @@ export function ConfigView({ tenantId }: { tenantId: string }) {
                   </p>
                 )}
                 {models.length === 0 ? (
-                  <p className="text-xs leading-relaxed text-ink-muted">
-                    Used for knowledge-base and catalog search embeddings — no reply model choice for this provider.
-                  </p>
+                  <p className="text-xs leading-relaxed text-ink-muted">{providerMeta.note}</p>
                 ) : (
                 <div className="grid gap-3 md:grid-cols-2">
                   {models.map((option) => {

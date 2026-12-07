@@ -9,6 +9,8 @@ import ManualDialPanel from "./components/ManualDialPanel";
 import RecentCallsTab from "./components/RecentCallsTab";
 import LeadDetailPanel from "./components/LeadDetailPanel";
 import CockpitModals from "./components/CockpitModals";
+import DialChecks from "./components/DialChecks";
+import { useDialCheck } from "./lib/dialCheck";
 import { useCallingCockpit } from "./lib/useCallingCockpit";
 import { getLeadQueueSection, sortLeadsForCallQueue, type LeadQueueSection } from "./lib/queue-priority";
 import { useSearchParams } from "next/navigation";
@@ -16,10 +18,13 @@ import { SegmentBadge } from "@/components/segment-badge";
 import { isClosedLeadStatus, isWorkingLeadStatus } from "@/lib/call-wrapup";
 import { AiraLoader } from "@/components/AiraLoader";
 import { KpiCard } from "@/components/kpi-card";
+import PhoneCallerView from "./PhoneCallerView";
+import { useIsPhone } from "@/hooks/useIsPhone";
 
 export default function CallerView({ callerId, readOnly = false }: { callerId: string | null; readOnly?: boolean }) {
   const searchParams = useSearchParams();
   // caller profile + my assigned queue
+  const [myName, setMyName] = useState<string | null>(null);
   const [myStatus, setMyStatus] = useState<"active" | "break" | "logged_out">("active");
   const [myLeads, setMyLeads] = useState<Lead[]>([]);
   // True until the first queue fetch settles, so we never show "0 leads" / the empty state early.
@@ -40,6 +45,7 @@ export default function CallerView({ callerId, readOnly = false }: { callerId: s
       const callers = Array.isArray(rawCallers) ? rawCallers : (rawCallers?.data ?? []);
       const leads = Array.isArray(rawLeads) ? rawLeads : [];
       const me = callers.find((c: Caller) => c.id === callerId) || null;
+      if (me) setMyName(me.name || null);
       if (me) setMyStatus((me.status as "active" | "break" | "logged_out") || "active");
 
       const dialable = leads.filter((l: Lead) => l != null && l.phone && l.phone.trim() !== "");
@@ -59,12 +65,18 @@ export default function CallerView({ callerId, readOnly = false }: { callerId: s
   useEffect(() => { loadQueue(); }, [loadQueue]);
 
   const cockpit = useCallingCockpit({ callerId, blockingWrapups: true, refreshQueue: loadQueue });
+  const dialCheck = useDialCheck(cockpit.manualPhone, callerId, cockpit.manualDialing);
+  // Phone and desktop layouts each hold a lead panel that fetches: mount only the one on screen.
+  const isPhone = useIsPhone();
 
   const lastProcessedLeadId = useRef<string | null>(null);
 
   useEffect(() => {
     const leadId = searchParams.get("lead_id");
     if (leadId && leadId !== lastProcessedLeadId.current) {
+      // From the Interested page: keep that row linked so the wrap-up closes it.
+      const jobId = searchParams.get("callback_job_id");
+      if (jobId) cockpit.pinCallbackJob(leadId, jobId);
       cockpit.setSelectedLeadId(leadId);
       const lead = myLeads.find((l) => l.id === leadId);
       if (lead) {
@@ -80,7 +92,7 @@ export default function CallerView({ callerId, readOnly = false }: { callerId: s
         }
       }
     }
-  }, [searchParams, cockpit.setSelectedLeadId, myLeads]);
+  }, [searchParams, cockpit.setSelectedLeadId, cockpit.pinCallbackJob, myLeads]);
 
   async function handleDownloadCSV() {
     setExporting(true);
@@ -132,15 +144,38 @@ export default function CallerView({ callerId, readOnly = false }: { callerId: s
     upload: `${uploadQueueCount} CSV lead${uploadQueueCount === 1 ? "" : "s"}`,
   };
 
+  const phoneQueueLeads = [...newLeads, ...workingLeads];
+
   return (
-    <div className="flex min-h-[calc(100vh-8rem)] flex-col bg-transparent xl:-my-4 xl:h-[calc(100vh-5.5rem)] xl:min-h-0 xl:overflow-hidden">
+    <>
+      {isPhone && <PhoneCallerView
+        cockpit={cockpit}
+        callerId={callerId}
+        dialCheck={dialCheck}
+        myName={myName}
+        readOnly={readOnly}
+        myStatus={myStatus}
+        onStatusChange={setMyStatus}
+        queueLoading={queueLoading}
+        queueLeads={phoneQueueLeads}
+        scheduledLeads={callbackLeads}
+        doneLeads={closedLeads}
+        allLeads={myLeads}
+        lastCalledMap={lastCalledMap}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        setHistoryLead={setHistoryLead}
+        onExportCsv={handleDownloadCSV}
+        exporting={exporting}
+      />}
+    <div className="hidden min-h-[calc(100vh-8rem)] flex-col bg-transparent lg:flex xl:-mt-4 xl:-mb-28 xl:h-[calc(100vh-5.5rem)] xl:min-h-0 xl:overflow-hidden">
       <div className="grid flex-1 grid-cols-1 gap-4 pb-4 xl:grid-cols-12 xl:min-h-0 xl:pb-0">
         {/* Left Side: Lead List (4/12) */}
         <div className="flex flex-col gap-5 pr-0 xl:col-span-4 xl:min-h-0 xl:pr-1">
           <div className="flex flex-1 flex-col rounded-3xl border border-[#e2e8f0] bg-[#f8fafc] p-4 shadow-sm xl:min-h-0 xl:p-5">
             <div className="flex items-center justify-between mb-4 shrink-0">
               <div>
-                <h2 className="font-display text-xl font-extrabold text-[#0A1528] tracking-tight">Lead Queue</h2>
+                <h2 className="font-display text-xl font-extrabold text-[#0A1528] tracking-tight">Calling</h2>
                 <p className="font-body text-xs text-[#475569] mt-0.5">{queueLoading ? "—" : myLeads.length} leads assigned</p>
               </div>
               <div className="flex items-center gap-2">
@@ -156,7 +191,7 @@ export default function CallerView({ callerId, readOnly = false }: { callerId: s
                 <button
                   onClick={cockpit.handleCallNext}
                   disabled={readOnly || cockpit.dialingNext || myStatus !== "active"}
-                  className="flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-primary to-primary-dark text-white rounded-2xl font-label text-xs font-bold transition-all shadow-sm hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
+                  className="flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary-dark text-white rounded-2xl font-label text-xs font-bold transition-all shadow-sm hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
                   title="Call next hot lead in queue"
                 >
                   {cockpit.dialingNext ? <RefreshCw size={12} className="animate-spin mr-1" /> : <Sparkles size={12} className="mr-1 fill-white text-white" />}
@@ -205,7 +240,7 @@ export default function CallerView({ callerId, readOnly = false }: { callerId: s
             {queueSubTab === "recent" ? (
               <RecentCallsTab callerId={callerId} onSelectLead={cockpit.setSelectedLeadId} />
             ) : queueSubTab === "dialer" ? (
-              <ManualDialPanel cockpit={cockpit} readOnly={readOnly} />
+              <ManualDialPanel cockpit={cockpit} readOnly={readOnly} dialCheck={dialCheck} yourName={myName} />
             ) : queueLoading ? (
               <AiraLoader inline className="min-h-[200px] flex-1" />
             ) : myLeads.length === 0 ? (
@@ -317,7 +352,11 @@ export default function CallerView({ callerId, readOnly = false }: { callerId: s
         {/* Right Side: Lead Profile (8/12) */}
         <div className="hidden min-h-[380px] flex-col overflow-hidden rounded-3xl border border-[#e2e8f0] bg-[#f8fafc] shadow-sm xl:col-span-8 xl:flex xl:min-h-0">
           <div className="flex-1 overflow-y-auto">
-            {!cockpit.selectedLeadId ? (
+            {!cockpit.selectedLeadId && queueSubTab === "dialer" ? (
+              <div className="p-5">
+                <DialChecks phone={cockpit.manualPhone} dial={dialCheck} yourName={myName} />
+              </div>
+            ) : !cockpit.selectedLeadId ? (
               <div className="min-h-full flex flex-col items-center justify-center p-12 text-center bg-gradient-to-br from-[#f8fafc]/40 to-primary-light/10">
                 <div className="relative mb-6">
                   <div className="absolute inset-0 bg-primary/5 blur-2xl rounded-full scale-150 animate-pulse" />
@@ -325,24 +364,22 @@ export default function CallerView({ callerId, readOnly = false }: { callerId: s
                     <Sparkles size={38} className="text-primary" />
                   </div>
                 </div>
-                <h3 className="font-display text-xl font-extrabold text-[#0A1528] tracking-tight">Lead Profile Workspace</h3>
-                <p className="font-body text-sm text-[#475569] max-w-md mt-2 leading-relaxed">
-                  Choose a lead from your active queue on the left to review campaign source attribution details, previous calls history, and log feedback notes.
-                </p>
+                <p className="font-display text-xl font-extrabold text-[#0A1528] tracking-tight">Pick someone on the left to call.</p>
                 <div className="grid grid-cols-2 gap-4 mt-8 w-full max-w-xs">
                   <KpiCard stacked label="Total Queue" value={myLeads.length} loading={queueLoading} edge="bg-blue-600" />
                   <KpiCard stacked label="Today Callbacks" value={cockpit.todayCallbacks.length} edge="bg-amber-400" />
                 </div>
               </div>
-            ) : (
+            ) : !isPhone ? (
               <LeadDetailPanel {...cockpit.leadDetailProps} setHistoryLead={setHistoryLead} readOnly={readOnly} />
-            )}
+            ) : null}
           </div>
         </div>
       </div>
 
+    </div>
       {historyLead && <NotesHistoryModal lead={historyLead} onClose={() => setHistoryLead(null)} />}
       <CockpitModals cockpit={cockpit} />
-    </div>
+    </>
   );
 }

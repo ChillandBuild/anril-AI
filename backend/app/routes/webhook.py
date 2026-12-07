@@ -25,22 +25,24 @@ router = APIRouter()
 # test_opt_out_keywords.py's documented gap on decorated forms) so a false positive
 # here -- silently killing re-engagement for a lead who typed something else -- stays
 # effectively impossible.
-_STOP_WORDS = frozenset({"stop", "unsubscribe", "ஆர்வம் இல்லை"})
+_STOP_WORDS = frozenset({
+    "stop", "unsubscribe", "ஆர்வம் இல்லை",
+    # Added 2026-11-25 (owner's list). Still whole-message matches only.
+    "stop please", "please stop", "stop sending", "stop messages", "not interested",
+    "unsubscribe me", "no more messages", "don't message", "dont message", "remove me",
+    "வேண்டாம்", "நிறுத்து", "நிறுத்துங்கள்", "ஆர்வமில்லை", "venam", "vendam", "niruthu",
+})
 
-# Sent for an image/document/video/sticker with no caption -- there is nothing
-# to read (unlike audio, which is transcribed) and total silence was the prior
-# behaviour. Deduped per lead so a burst of uncaptioned photos gets one reply.
-_MEDIA_ACK_TEXT = (
-    "We can't read files or photos on this chat — please type your reply as a message.\n"
-    "இந்த சாட்டில் படங்கள்/கோப்புகளை படிக்க முடியாது — தயவுசெய்து உங்கள் பதிலை தட்டச்சு செய்யவும்."
-)
-_MEDIA_ACK_DEDUPE_HOURS = 6
+# What the business sends from the WhatsApp Business phone app (coexistence) that the chat shows.
+# media_placeholder (history media older than 14 days) has no file left to show and stays skipped.
+_ECHO_TYPES = ("text", "image", "video", "audio", "document", "sticker")
 # Phones per leads lookup when a coexistence contact sync arrives (keeps the URL short).
 _CONTACT_SYNC_CHUNK = 200
 
 
 def _is_opt_out(body: str) -> bool:
-    normalized = body.lower().strip()
+    # Phone keyboards type a curly apostrophe ("don’t"), and spaces can double up.
+    normalized = " ".join(body.replace("’", "'").lower().split())
     return normalized in _STOP_WORDS
 
 
@@ -164,22 +166,21 @@ async def _record_per_broadcast_opt_out(lead_id: str, phone: str, tenant_id: str
         logger.error(f"Per-broadcast opt-out: recipient lookup failed for {phone}: {e}")
 
     if recipient_row:
+        # opted_out_at is what Broadcast history counts as "said stop". send_status stays 'sent':
+        # the message really went out, so it keeps counting as sent / delivered / opened (and for
+        # "paid within 7 days"). If the full write fails (e.g. the fail_reason column is missing,
+        # as it was in prod until 2026-11-25), retry without fail_reason so the stop still shows.
+        stamp = {"opted_out_at": datetime.now(timezone.utc).isoformat()}
         try:
-            db.table("broadcast_recipients").update({
-                "send_status": "opted_out_skip",
-                "opted_out_at": datetime.now(timezone.utc).isoformat(),
-                "fail_reason": "opted_out",
-            }).eq("id", recipient_row["id"]).eq("tenant_id", tenant_id).execute()
+            db.table("broadcast_recipients").update({**stamp, "fail_reason": "opted_out"}) \
+                .eq("id", recipient_row["id"]).eq("tenant_id", tenant_id).execute()
         except Exception as e:
-            logger.warning(f"Per-broadcast opt-out: opted_out_at update failed (migration 085?): {e}")
+            logger.warning(f"Per-broadcast opt-out: full update failed for {phone}, retrying without fail_reason: {e}")
             try:
-                db.table("broadcast_recipients").update({
-                    "send_status": "opted_out_skip",
-                    "fail_reason": "opted_out",
-                }).eq("id", recipient_row["id"]).eq("tenant_id", tenant_id).execute()
-                logger.info(f"Per-broadcast opt-out: fell back to send_status-only update for {phone}")
+                db.table("broadcast_recipients").update(stamp) \
+                    .eq("id", recipient_row["id"]).eq("tenant_id", tenant_id).execute()
             except Exception as e2:
-                logger.error(f"Per-broadcast opt-out: send_status update also failed for {phone}: {e2}")
+                logger.error(f"Per-broadcast opt-out: stop NOT recorded on broadcast row for {phone}: {e2}")
 
     try:
         if tag_id:
@@ -326,6 +327,13 @@ async def _transcribe_whatsapp_audio(media_id: str, tenant_id: str) -> tuple[str
     from app.services.gemini_client import gemini_speech_to_text
 
     audio_bytes, mime_type, _media_url = await download_media_from_meta(media_id, tenant_id=tenant_id)
+    # WhatsApp keeps a customer's voice note only about a week: keep our own copy for Play (best effort).
+    try:
+        from app.db.supabase import get_supabase
+        from app.services import media_store
+        await asyncio.to_thread(media_store.save, get_supabase(), tenant_id, media_id, audio_bytes, mime_type, "audio")
+    except Exception as e:
+        logger.warning(f"Voice note copy skipped for media {media_id}: {type(e).__name__}")
     transcript = await gemini_speech_to_text(
         audio_bytes=audio_bytes,
         mime_type=mime_type,
@@ -384,6 +392,65 @@ async def _handle_feedback_message(db, tenant_id: str, lead_id: str, phone: str,
     return False
 
 
+async def _handle_business_line_message(db, tenant_id: str, lead_id: str, phone: str, msg_type: str, body: str,
+                                        interactive_id: str, phone_number_id: str) -> tuple[str, str | None]:
+    """Businesses on one number: ("stop", None) = the "which business?" picker went out (saved in the chat,
+    NOT passed to the AI or the shop welcome); ("reply", text) = a picker tap was saved and the AI should now
+    answer `text` (the lead's earlier question, else the business's name); ("pass", None) = untouched.
+    Only typed text and taps: a voice note or photo is never swallowed by the picker. Never raises."""
+    try:
+        from app.services import business_lines
+        if not business_lines.feature_on(tenant_id):
+            return "pass", None
+        is_tap = msg_type in ("button", "interactive") and (interactive_id or "").startswith(business_lines.PICK_PREFIX)
+        # Only typed text and our own picker taps. Every other tap (Accept quote, PO Confirm, a menu
+        # choice, the shop buttons) and every form, photo or voice note goes on to its own handler.
+        if msg_type != "text" and not is_tap:
+            return "pass", None
+        route = business_lines.route_inbound(db, tenant_id, lead_id, body, interactive_id if is_tap else None)
+        if route.action == "picked":
+            return "reply", route.replay_text or route.line["name"]
+        if route.action == "send_picker":
+            # The picker is an automatic reply: same rules as the shop welcome (Auto-Reply off,
+            # staff took over the chat, and the business's own suppliers get nothing automatic).
+            from app.services.shop_chat import _automatic_allowed
+            if not _automatic_allowed(db, tenant_id, lead_id, phone):
+                return "pass", None
+            from app.services.business_line_picker import send_picker
+            return ("stop", None) if await send_picker(db, tenant_id, lead_id, phone, phone_number_id) else ("pass", None)
+    except Exception as e:
+        logger.error(f"business line handling failed tenant={tenant_id}: {type(e).__name__}: {e}")
+    return "pass", None
+
+
+async def _handle_shop_message(db, tenant_id: str, lead_id: str, phone: str, msg_type: str, msg: dict, body: str,
+                               new_customer: bool) -> bool:
+    """WhatsApp shop: the welcome on a brand-new customer's first message, the shop / My orders / Talk to us
+    buttons and words, and the COD Confirm / Cancel taps. True = handled (already saved in the chat;
+    NOT passed to the AI). Only typed text and button taps: a voice note, photo or file is saved and
+    answered by the background task, so it must never be swallowed here. Never raises."""
+    try:
+        from app.services import shop_chat
+        if msg_type not in ("text", "button", "interactive"):
+            return False
+        payload = _button_payload(msg_type, msg)
+        if payload.startswith(("shop:", "cod_yes:", "cod_no:")) or msg_type == "text":
+            # The 24-hour window (COD confirm buttons, the shop's replies) reads leads.last_inbound_at, which
+            # otherwise only the AI path stamps; a message the shop answers never reaches it.
+            try:
+                stamp = {"last_inbound_at": datetime.now(timezone.utc).isoformat()}
+                db.table("leads").update(stamp).eq("id", lead_id).eq("tenant_id", tenant_id).execute()
+            except Exception as stamp_err:
+                logger.warning(f"shop: last_inbound_at not stamped for lead {lead_id}: {stamp_err}")
+        if msg_type in ("button", "interactive") and not payload.startswith(("shop:", "cod_yes:", "cod_no:")):
+            return False
+        text = body if msg_type == "text" else ""
+        return bool(await shop_chat.handle(db, tenant_id, lead_id, phone, payload, text, new_customer))
+    except Exception as e:
+        logger.error(f"shop message handling failed tenant={tenant_id}: {type(e).__name__}: {e}")
+    return False
+
+
 async def _process_inbound_message_background(
     lead_id: str,
     tenant_id: str,
@@ -401,6 +468,11 @@ async def _process_inbound_message_background(
     from app.db.supabase import get_supabase
     db = get_supabase()
     try:
+        # Keep our own copy of a photo / video / document / sticker: WhatsApp deletes it after about a
+        # week (voice notes are kept by _transcribe_whatsapp_audio). Best effort.
+        kept = None
+        if msg_type in ("image", "video", "document", "sticker") and meta_media_id:
+            kept = await _keep_whatsapp_media(db, tenant_id, meta_media_id, msg_type, meta_message_id)
         if msg_type == "audio" and not body and meta_media_id:
             try:
                 body, media_mime_type = await _transcribe_whatsapp_audio(meta_media_id, tenant_id)
@@ -443,7 +515,7 @@ async def _process_inbound_message_background(
 
         # Update conversation state counters
         from app.services.conversation_state import get_or_create_state
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timezone
         conv_state = get_or_create_state(lead_id, tenant_id, db)
         new_count = (conv_state.get("message_count") or 0) + 1
 
@@ -460,13 +532,37 @@ async def _process_inbound_message_background(
             except Exception as compact_err:
                 logger.error(f"Compaction failed for lead {lead_id}: {compact_err}")
 
-        # Route text-like inbound content, including transcribed audio, a
-        # captioned image/document/video (caption as body), and a location pin
-        # (synthesized to text in the webhook loop above) into the reply engine.
-        # Uncaptioned media and every sticker fall through to the ack branch below
-        # instead -- `body` is empty for those, so this condition already excludes them.
-        # Settings > Auto-Reply off = nothing automatic reaches the customer: no
-        # typing indicator, no media ack (generate_reply checks it for the reply itself).
+        # A photo / video / document / sticker, captioned or not (services/inbound_media.py): read
+        # and answered, handed to the team, or the video line. Only a file the AI read as a question
+        # goes on to the reply engine below, as its caption plus "[Photo: what the AI saw]".
+        if msg_type in ("image", "video", "document", "sticker"):
+            from app.services import purchases as purchases_service
+            try:
+                supplier = purchases_service.supplier_by_phone(db, tenant_id, phone)
+            except Exception:
+                supplier = None
+            if supplier:  # the business's own supplier: never read, never answered
+                purchases_service.note_supplier_message(db, tenant_id, lead_id, supplier)
+                return
+            from app.services import inbound_media
+            from app.services.ai_reply import send_whatsapp
+
+            async def send_text(text: str) -> str | None:
+                return await send_whatsapp(phone, text, tenant_id=tenant_id, phone_number_id=meta_phone_number_id or None)
+
+            data, mime = kept or (None, None)
+            note_line = await inbound_media.handle(
+                db, tenant_id=tenant_id, lead_id=lead_id, channel="whatsapp", message_id=meta_message_id,
+                media_type=msg_type, mime=mime, data=data, caption=body, send_text=send_text,
+            )
+            if not note_line:
+                return
+            body = f"{body}\n{note_line}" if body else note_line
+
+        # Route text-like inbound content, including transcribed audio, a photo / PDF the AI read
+        # (above), and a location pin (synthesized to text in the webhook loop above) into the
+        # reply engine. Settings > Auto-Reply off = nothing automatic reaches the customer: no
+        # typing indicator (generate_reply checks it for the reply itself).
         from app.services.automation_guards import ai_replies_allowed_for_lead
         auto_reply_on = ai_replies_allowed_for_lead(db, tenant_id, "whatsapp", lead_id)
         if msg_type in ("text", "button", "interactive", "audio", "image", "document", "video", "location") and body:
@@ -581,42 +677,22 @@ async def _process_inbound_message_background(
                     )
                 except Exception:
                     logger.exception("Form after reply failed for lead %s", lead_id)
-        elif msg_type in ("image", "document", "video", "sticker"):
-            # No caption to route as text and no transcript to produce (unlike
-            # audio) -- we genuinely cannot read this. One canned line beats the
-            # total silence this used to be. Deduped to once per lead per window
-            # so a lead sending ten photos in a row gets one reply, not ten.
-            # Still a lead message: it restarts their open deal's idle clock (D3). Text-like
-            # messages do the same inside generate_reply.
-            from app.services.intake import note_lead_message
-            note_lead_message(db, tenant_id, lead_id)
-            if not auto_reply_on:
-                logger.info(f"Media ack skipped for lead {lead_id}: AI auto-reply is off")
-                return
-            try:
-                cutoff = (datetime.now(timezone.utc) - timedelta(hours=_MEDIA_ACK_DEDUPE_HOURS)).isoformat()
-                recent = (
-                    db.table("messages")
-                    .select("id")
-                    .eq("lead_id", lead_id)
-                    .eq("direction", "outbound")
-                    .eq("content", _MEDIA_ACK_TEXT)
-                    .gte("created_at", cutoff)
-                    .limit(1)
-                    .execute()
-                )
-                if not (recent and recent.data):
-                    from app.services.ai_reply import send_whatsapp
-                    mid = await send_whatsapp(phone, _MEDIA_ACK_TEXT, tenant_id=tenant_id, phone_number_id=meta_phone_number_id or None)
-                    db.table("messages").insert({
-                        "lead_id": lead_id, "tenant_id": tenant_id, "direction": "outbound",
-                        "channel": "whatsapp", "content": _MEDIA_ACK_TEXT, "is_ai_generated": False,
-                        "meta_message_id": mid, "reply_source": "automation",
-                    }).execute()
-            except Exception as e:
-                logger.error(f"Media ack failed for lead {lead_id}: {e}")
     except Exception as err:
         logger.error(f"Background inbound message processing failed for lead {lead_id}: {err}")
+
+
+async def _keep_whatsapp_media(db, tenant_id: str, media_id: str, media_type: str,
+                               message_id: str) -> tuple[bytes, str] | None:
+    """Save the file to chat-media and note its size on the message (the document card shows it)."""
+    from app.services import media_store
+    kept = await media_store.keep_from_meta(db, tenant_id, media_id, media_type)
+    if kept and message_id:
+        try:
+            db.table("messages").update({"media_size_bytes": len(kept[0])}).eq("meta_message_id", message_id) \
+                .eq("tenant_id", tenant_id).execute()
+        except Exception:
+            logger.warning("File size not noted for message %s", message_id)
+    return kept
 
 
 def _pause_or_resume_automations(tenant_id: str | None, value: dict) -> None:
@@ -948,13 +1024,18 @@ async def whatsapp_webhook(
                 for echo in value.get("message_echoes", []):
                     echo_type = echo.get("type")
                     echo_id = echo.get("id", "")
-                    if echo_type != "text":
+                    if echo_type not in _ECHO_TYPES:
                         logger.info(f"smb_message_echoes: skipping unsupported type={echo_type}")
                         continue
-                    body = (echo.get("text") or {}).get("body", "").strip()
+                    echo_media = (echo.get(echo_type) or {}) if echo_type != "text" else {}
+                    echo_media_id = str(echo_media.get("id") or "").strip()
+                    if echo_type == "text":
+                        body = (echo.get("text") or {}).get("body", "").strip()
+                    else:
+                        body = str(echo_media.get("caption") or "").strip() or f"[{echo_type}]"
                     wa_id = echo.get("to", "")
                     phone = f"+{wa_id}" if wa_id and not wa_id.startswith("+") else wa_id
-                    if not phone or not body or not echo_id:
+                    if not phone or not body or not echo_id or (echo_type != "text" and not echo_media_id):
                         continue
 
                     already = db.table("messages").select("id").eq("meta_message_id", echo_id).eq("tenant_id", tenant_id).limit(1).execute()
@@ -967,7 +1048,7 @@ async def whatsapp_webhook(
                         continue
                     lead_id = lead.data[0]["id"]
 
-                    db.table("messages").insert({
+                    echo_row = {
                         "lead_id": lead_id,
                         "tenant_id": tenant_id,
                         "direction": "outbound",
@@ -975,8 +1056,23 @@ async def whatsapp_webhook(
                         "content": body,
                         "is_ai_generated": False,
                         "meta_message_id": echo_id,
-                    }).execute()
-                    logger.info(f"smb_message_echoes: recorded phone-app message for lead {lead_id}")
+                    }
+                    if echo_media_id:
+                        echo_row.update({
+                            "media_url": f"meta:{echo_media_id}",
+                            "media_type": echo_type,
+                            "media_mime_type": str(echo_media.get("mime_type") or ""),
+                        })
+                        if echo_media.get("filename"):
+                            echo_row["media_filename"] = str(echo_media["filename"]).strip()[:255]
+                    db.table("messages").insert(echo_row).execute()
+                    if echo_media_id:
+                        if echo_type == "audio":
+                            from app.services import media_store
+                            background_tasks.add_task(media_store.keep_from_meta, db, tenant_id, echo_media_id, "audio")
+                        else:
+                            background_tasks.add_task(_keep_whatsapp_media, db, tenant_id, echo_media_id, echo_type, echo_id)
+                    logger.info(f"smb_message_echoes: recorded phone-app {echo_type} for lead {lead_id}")
 
             elif field == "messages":
                 meta_phone_number_id = value.get("metadata", {}).get("phone_number_id", "")
@@ -1008,10 +1104,9 @@ async def whatsapp_webhook(
                         except Exception as e:
                             logger.error(f"otp not-requested handling failed tenant={tenant_id}: {type(e).__name__}")
                         continue
-                    # image/document/video/sticker: persisted and, if captioned,
-                    # routed through the normal text pipeline using the caption;
-                    # uncaptioned (every sticker included) gets one canned ack
-                    # instead of silence (see the media-ack block below).
+                    # image/document/video/sticker: persisted, kept, and handled by
+                    # services/inbound_media.py (read and answered, or handed to the
+                    # team) in the background, captioned or not.
                     # location: converted to text on the spot, same shape as a
                     # transcribed voice note, so it flows through unchanged --
                     # including mid-intake, where it can answer a field like
@@ -1039,6 +1134,7 @@ async def whatsapp_webhook(
                     phone = f"+{wa_id}" if wa_id and not wa_id.startswith("+") else wa_id
                     media_id = ""
                     media_mime_type = ""
+                    media_filename = ""
                     interactive_id = ""
                     form_response = ""
                     is_media_type = msg_type in ("audio", "image", "document", "video", "sticker")
@@ -1072,6 +1168,7 @@ async def whatsapp_webhook(
                         media_obj = msg.get(msg_type) or {}
                         media_id = (media_obj.get("id") or "").strip()
                         media_mime_type = media_obj.get("mime_type", "")
+                        media_filename = str(media_obj.get("filename") or "").strip()[:255]
                         body = (media_obj.get("caption") or "").strip()
                     elif msg_type == "sticker":
                         media_obj = msg.get("sticker") or {}
@@ -1351,6 +1448,8 @@ async def whatsapp_webhook(
                             insert_row["media_url"] = f"meta:{media_id}"
                             insert_row["media_type"] = msg_type
                             insert_row["media_mime_type"] = media_mime_type
+                            if media_filename:
+                                insert_row["media_filename"] = media_filename
                         if interactive_id:
                             insert_row["interactive_id"] = interactive_id
                         db.table("messages").insert(insert_row).execute()
@@ -1384,6 +1483,23 @@ async def whatsapp_webhook(
                         continue
                     if lead_id and await _handle_feedback_message(db, tenant_id, lead_id, phone, msg_type, msg, body):
                         continue
+                    # Businesses on one number: the "which business?" picker goes before the shop welcome.
+                    line_action, line_text = ("pass", None)
+                    if lead_id:
+                        line_action, line_text = await _handle_business_line_message(
+                            db, tenant_id, lead_id, phone, msg_type, body, interactive_id, meta_phone_number_id)
+                    if line_action == "stop":
+                        continue
+                    if line_action == "reply":
+                        # The tap is saved; the AI now answers what the lead asked before the picker.
+                        body, msg_type, interactive_id = line_text, "text", ""
+                    else:
+                        # The welcome is for a customer the shop never had: a new lead writing first, not one
+                        # who got a broadcast or form message before, and not an ad click (its own form/AI answer).
+                        shop_new_customer = is_first_message and not existing.data and not ad_attributed
+                        if lead_id and await _handle_shop_message(db, tenant_id, lead_id, phone, msg_type, msg, body,
+                                                                  shop_new_customer):
+                            continue
 
                     # Delegate state tracking, compaction, and reply to background task to avoid Meta timeout
                     background_tasks.add_task(

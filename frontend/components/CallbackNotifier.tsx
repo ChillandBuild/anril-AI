@@ -108,7 +108,7 @@ export function CallbackNotifier() {
   if (dueCallbacks.length === 0) return null;
 
   return (
-    <div className="fixed bottom-6 left-6 z-[9999] space-y-3 max-w-md w-full pointer-events-none">
+    <div className="pointer-events-none fixed inset-x-3 bottom-[calc(var(--mobile-nav-h)+env(safe-area-inset-bottom)+0.75rem)] z-[9999] max-w-md space-y-3 lg:inset-x-auto lg:bottom-6 lg:left-6 lg:w-full">
       {dueCallbacks.map((cb) => {
         const timeStr = new Date(cb.scheduled_for).toLocaleTimeString([], {
           hour: "2-digit",
@@ -161,7 +161,7 @@ export function CallbackNotifier() {
               <button
                 onClick={() => handleCall(cb)}
                 disabled={callingId === cb.id}
-                className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 active:scale-[0.98] text-white font-label text-xs font-bold rounded-xl transition-all shadow-md shadow-emerald-950/20 disabled:opacity-50"
+                className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-primary hover:bg-primary-dark active:scale-[0.98] text-white font-label text-xs font-bold rounded-xl transition-all shadow-md shadow-primary/30 disabled:opacity-50"
               >
                 <Phone size={13} className={callingId === cb.id ? "animate-bounce" : ""} />
                 {callingId === cb.id ? "Connecting..." : "Call Now"}

@@ -69,8 +69,6 @@ def build_db() -> FakeSupabase:
     db.add("knowledge_chunks", id="ch-a1", tenant_id=A, document_id="doc-a")
     db.add("knowledge_chunks", id="ch-a2", tenant_id=A, document_id="doc-a")
     db.add("knowledge_chunks", id="ch-b1", tenant_id=B, document_id="doc-b")
-    db.add("knowledge_reviews", id="rev-a", tenant_id=A, document_id="doc-a", status="pending",
-           created_at="2026-01-05T00:00:00Z")
     db.add("private_send_keys", id="key-a", tenant_id=A, key_prefix="SECRET-KEY-PREFIX", key_hash="SECRET-KEY-HASH",
            status="active", created_at="2026-03-01", last_seen_at="2026-03-02", plugin_version="1.0", revoked_at=None)
     db.add("private_send_keys", id="key-b", tenant_id=B, key_prefix="BETA-PREFIX", key_hash="BETA-HASH",
@@ -236,15 +234,12 @@ class PlatformToolTests(GapToolsBase):
         self.assertEqual([r["model"] for r in out["configured"]], ["flash"])
         self.assertEqual(out["missing"], [{"provider": "sarvam", "model": "m1"}])
 
-    def test_clients_waiting_counts_each_client_separately(self):
+    def test_clients_waiting_lists_only_clients_with_something_waiting(self):
         out, _ = self.run_tool("clients_waiting")
         by_client = {r["client"]: r for r in out["data"]}
-        self.assertEqual(by_client["Alpha Astro"]["pending_reviews"], 1)
-        self.assertEqual(by_client["Alpha Astro"]["waiting_count"], 1)
+        self.assertNotIn("Alpha Astro", by_client)
         self.assertEqual(by_client["Beta Bakery"]["waiting_count"], 1)  # its failed file
-        self.assertEqual(by_client["Beta Bakery"]["pending_reviews"], 0)
-        self.assertEqual(out["clients_waiting"], 2)
-        self.assertTrue(any(a["tenant_id"] == A for a in out["alerts"]))  # pending since January
+        self.assertEqual(out["clients_waiting"], 1)
 
 
 class NoWriteTests(GapToolsBase):

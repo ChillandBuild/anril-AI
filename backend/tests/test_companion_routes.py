@@ -95,3 +95,41 @@ def test_router_is_mounted_in_the_app():
     from app.main import app
     # Without a login the real app answers 401/403 (auth runs), never 404 (route missing).
     assert TestClient(app).get(BASE).status_code in (401, 403)
+
+
+def test_rules_update_schedules_tagging(env, monkeypatch):
+    from app.companion import rule_tagger
+
+    scheduled = []
+    monkeypatch.setattr(rule_tagger, "schedule_tagging", lambda tid, cid, rules: scheduled.append((tid, cid, rules)))
+    jid = env.client.post(BASE, json={"name": "Jothidar AI"}).json()["id"]
+    assert scheduled == []
+
+    env.client.patch(f"{BASE}/{jid}", json={"status": "live"})
+    assert scheduled == []
+
+    # topic_rules off (the default): saving rules makes no paid tagging call (review 7 Dec 2026)
+    env.client.patch(f"{BASE}/{jid}", json={"rules": ["Be warm.", "Check marriage timing."]})
+    assert scheduled == []
+
+    # turning topic_rules on tags the current rules; a later rules change while on tags again
+    env.client.patch(f"{BASE}/{jid}", json={"topic_rules": True})
+    assert scheduled == [("t1", jid, ["Be warm.", "Check marriage timing."])]
+    env.client.patch(f"{BASE}/{jid}", json={"rules": ["Be warm."]})
+    assert scheduled[-1] == ("t1", jid, ["Be warm."])
+
+
+def test_update_accepts_topic_rules_and_rejects_rule_tags(env):
+    created = env.client.post(BASE, json={"name": "Jothidar AI"})
+    assert created.status_code == 201
+    assert created.json()["topic_rules"] is False
+    assert created.json()["kb_judge_off"] is False
+    jid = created.json()["id"]
+
+    patched = env.client.patch(f"{BASE}/{jid}", json={"topic_rules": True, "kb_judge_off": True})
+    assert patched.status_code == 200
+    assert patched.json()["topic_rules"] is True
+    assert patched.json()["kb_judge_off"] is True
+
+    assert env.client.patch(f"{BASE}/{jid}", json={"rule_tags": []}).status_code == 422
+    assert env.client.post(BASE, json={"name": "X", "rule_tags": []}).status_code == 422

@@ -1,4 +1,5 @@
 "use client";
+import { formatDate } from "@/lib/utils";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -6,8 +7,10 @@ import { Archive, Plus, RotateCcw, Trash2, UserRound } from "lucide-react";
 import { companionsApi, type Companion } from "@/lib/api";
 import { LANGUAGE_LABEL, nextDraftName } from "@/components/agents/characterForm";
 import { CharacterDeleteDialog, type DeleteChoice } from "@/components/agents/CharacterDeleteDialog";
+import { MobileRecordCard, MobileRecordHeader } from "@/components/MobileRecord";
 import { Tabs } from "@/components/agents/collectionUi";
 import { BTN_PRIMARY, BTN_ROW_DANGER, BTN_SECONDARY, CARD, ErrorNote, LoadingRows, StatusPill } from "@/components/agents/ui";
+import { Pagination, usePagedList } from "@/components/ui/Pagination";
 
 type View = "active" | "archived";
 const VIEWS: { id: View; label: string }[] = [
@@ -38,6 +41,7 @@ function Characters() {
   const [target, setTarget] = useState<Companion | null>(null);
   const [restoring, setRestoring] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
+  const characterPages = usePagedList(characters ?? [], view);
 
   const load = useCallback(() => {
     setError("");
@@ -131,7 +135,50 @@ function Characters() {
                   )}
                 </div>
               ) : characters ? (
-                <div className="overflow-x-auto">
+                <>
+                <div className="space-y-3 md:hidden">
+                  {characterPages.pageItems.map((c) => (
+                    <MobileRecordCard key={c.id} className="p-3">
+                      <MobileRecordHeader
+                        title={
+                          <Link href={`/dashboard/agents/characters/${c.id}`} className="hover:text-primary hover:underline">
+                            {c.name}
+                          </Link>
+                        }
+                        subtitle={c.role || undefined}
+                        aside={
+                          archivedView ? (
+                            <span className="text-xs text-ink-secondary">{c.archived_at ? formatDate(new Date(c.archived_at)) : "—"}</span>
+                          ) : (
+                            <StatusPill status={c.status} />
+                          )
+                        }
+                      />
+                      <div className="mt-2 text-[13px] text-ink-secondary">
+                        {LANGUAGE_LABEL[c.language] ?? c.language} · Memory level {c.memory_level}
+                      </div>
+                      <div className="mt-3 flex justify-end gap-2">
+                        {archivedView ? (
+                          <>
+                            <button type="button" onClick={() => restore(c)} disabled={restoring === c.id} className={BTN_SECONDARY}>
+                              <RotateCcw size={14} aria-hidden="true" />
+                              {restoring === c.id ? "Restoring…" : "Restore"}
+                            </button>
+                            <button type="button" onClick={() => setTarget(c)} className={BTN_ROW_DANGER}>
+                              Delete permanently
+                            </button>
+                          </>
+                        ) : (
+                          <button type="button" onClick={() => setTarget(c)} aria-label={`Delete ${c.name}`} className={BTN_ROW_DANGER}>
+                            <Trash2 size={14} aria-hidden="true" />
+                            Delete
+                          </button>
+                        )}
+                      </div>
+                    </MobileRecordCard>
+                  ))}
+                </div>
+                <div className="hidden overflow-x-auto md:block">
                   <table className="w-full min-w-[560px] text-left text-sm">
                     <thead className="border-b border-border-subtle text-xs uppercase tracking-wide text-ink-muted">
                       <tr>
@@ -143,7 +190,7 @@ function Characters() {
                       </tr>
                     </thead>
                     <tbody>
-                      {characters.map((c) => (
+                      {characterPages.pageItems.map((c) => (
                         <tr key={c.id} className="border-b border-border-subtle last:border-0 hover:bg-surface-mid/60">
                           <td className="px-3 py-3">
                             <Link href={`/dashboard/agents/characters/${c.id}`} className="font-medium text-ink hover:text-primary hover:underline">
@@ -153,7 +200,7 @@ function Characters() {
                           </td>
                           <td className="px-3 py-3">
                             {archivedView ? (
-                              <span className="text-ink-secondary">{c.archived_at ? new Date(c.archived_at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—"}</span>
+                              <span className="text-ink-secondary">{c.archived_at ? formatDate(new Date(c.archived_at)) : "—"}</span>
                             ) : (
                               <StatusPill status={c.status} />
                             )}
@@ -188,7 +235,9 @@ function Characters() {
                     </tbody>
                   </table>
                 </div>
+                </>
               ) : null}
+              <Pagination page={characterPages.page} total={characterPages.total} onPageChange={characterPages.setPage} noun="characters" className="-mx-4 -mb-4" />
             </div>
           )}
         </Tabs>

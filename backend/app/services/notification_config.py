@@ -17,6 +17,7 @@ QUIET_TIME_DEFAULT: dict = {"enabled": True, "start_hour": 21, "end_hour": 9}
 QUIET_TIME_ALLOWED_TYPES: frozenset[str] = frozenset({
     "intake_paid", "intake_double_payment", "deal_double_payment", "payment_received",
     "refund_done", "refund_issued",
+    "shop_order",  # a WhatsApp shop order that needs a person: a COD order auto-cancels 2 h after placing
     "handover_new",
     "number_disconnected", "whatsapp_disconnected",
 })
@@ -45,6 +46,7 @@ _NOTIFICATION_CONFIG_DEFAULT: dict = {
         "lead_assigned": True,
         "lead_replied": True,
         "handover_new": True,
+        "handover_unanswered": True,
         "intake_trigger_failed": True,
         # v9.2 #26: the other alerts listed on Settings > Alerts. All on until the owner turns one off.
         "intake_paid": True,
@@ -54,6 +56,11 @@ _NOTIFICATION_CONFIG_DEFAULT: dict = {
         "purchase_order": True,
         "day_closing": True,
         "batch_expiry": True,
+        "course_seat_free": True,
+        "stock_low": True,
+        "hot_lead_waiting": True,
+        "refund_done": True,
+        "shop_order": True,
         "sms_low_balance": True,
         "booking_new": True,
         "booking_cancelled": True,
@@ -62,6 +69,8 @@ _NOTIFICATION_CONFIG_DEFAULT: dict = {
         "scheduled_template_failed": True,
         "number_disconnected": True,
         "template_paused": True,
+        "template_approved": True,
+        "campaign_paused": True,
     },
     "claimable_threshold_minutes": 15,
     "claimable_audience": "telecallers_and_admin",

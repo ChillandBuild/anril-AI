@@ -84,6 +84,9 @@ export interface WaitlistEntry {
   name: string | null;
   phone: string;
   created_at: string | null;
+  source?: "staff" | "ai";
+  told_at?: string | null; // v9.2 #216: when we told them a seat is free
+  told_via?: "text" | "template" | "staff" | null;
 }
 
 export interface BatchDetail {
@@ -91,6 +94,7 @@ export interface BatchDetail {
   students: Student[];
   waitlist: WaitlistEntry[];
   next_open_batch: Batch | null;
+  seat_template?: string | null; // batch_seat_free: APPROVED | PENDING | REJECTED | null (never sent)
 }
 
 export interface Receipt {
@@ -116,6 +120,9 @@ export interface ReminderState {
   /** APPROVED | PENDING | REJECTED, or null when it was never sent to WhatsApp. */
   template: string | null;
   template_body: string;
+  /** v9.2 #217: the same reminder with a Razorpay pay link for the part; status as above. */
+  link_template?: string | null;
+  link_template_body?: string;
 }
 
 export interface BatchBody {
@@ -151,8 +158,45 @@ const json = (method: string, body?: unknown): RequestInit => ({
 });
 const id = encodeURIComponent;
 
+/** Courses & batches tiles (GET /courses/summary). Money only for people who may see it. */
+export interface CoursesSummary {
+  students: number;
+  batches: number;
+  seats_left_this_month: number;
+  waitlist: number;
+  full_batches: string[];
+  demo_week: number;
+  demo_joined: number;
+  fees_due_students: number;
+  fees_due_paise?: number;
+}
+
+/** One student on Fee instalments. */
+export interface FeeInstalment {
+  plan_id: string;
+  deal_id: string;
+  enrolment_id: string;
+  lead_id: string | null;
+  student_name: string | null;
+  phone: string | null;
+  course_name: string | null;
+  batch_name: string | null;
+  parts: number;
+  total_paise: number;
+  paid_paise: number;
+  next_index: number | null;
+  next_due: string | null;
+  next_paise: number;
+  status: "paid" | "late" | "due_soon" | "on_track";
+  days_late: number;
+}
+
 export const coursesApi = {
   list: () => apiFetch<CourseList>(BASE),
+  summary: () => apiFetch<CoursesSummary>(`${BASE}/summary`),
+  feeInstalments: () => apiFetch<{ rows: FeeInstalment[] }>(`${BASE}/fee-instalments`),
+  partPayLink: (planId: string, partIndex: number) =>
+    apiFetch<{ url: string }>(`${BASE}/fee-plans/${id(planId)}/parts/${partIndex}/pay-link`, json("POST")),
   createCourse: (body: { name: string; description?: string; price_paise?: number }) =>
     apiFetch<{ id: string; name: string }>(BASE, json("POST", body)),
   updateCourse: (courseId: string, body: { name?: string; description?: string | null; price_paise?: number }) =>
@@ -169,6 +213,7 @@ export const coursesApi = {
     apiFetch<{ dropped: boolean; order_cancelled: boolean; paid_paise: number }>(`${BASE}/enrolments/${id(enrolmentId)}/drop`, json("POST")),
   joinWaitlist: (batchId: string, body: { phone: string; name?: string }) =>
     apiFetch<{ id: string }>(`${BASE}/batches/${id(batchId)}/waitlist`, json("POST", body)),
+  submitSeatTemplate: () => apiFetch<{ seat_template: string | null }>(`${BASE}/seat-template`, json("POST")),
   leaveWaitlist: (waitlistId: string) => apiFetch<{ ok: boolean }>(`${BASE}/waitlist/${id(waitlistId)}`, json("DELETE")),
   saveFeePlan: (enrolmentId: string, parts: PartBody[]) =>
     apiFetch<FeePlan>(`${BASE}/enrolments/${id(enrolmentId)}/fee-plan`, json("PUT", { parts })),

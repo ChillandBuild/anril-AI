@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import useSWR from "swr";
 import { ClipboardPaste, Plus, Search, Upload } from "lucide-react";
@@ -9,15 +10,16 @@ import { ConfirmModal } from "@/components/ConfirmModal";
 import { CheckTick } from "@/components/ui/controls";
 import { Select } from "@/components/ui/Select";
 import { api, type SmsContactGroup } from "@/lib/api";
+import { Pagination } from "@/components/ui/Pagination";
+import { PAGE_SIZE } from "@/lib/pagination";
 import { cn } from "@/lib/utils";
-import { Pager } from "./CampaignDetail";
+import { MobileRecordCard, MobileRecordHeader } from "@/components/MobileRecord";
 import { AddContactPanel, PastePanel, UploadPanel } from "./ContactPanels";
 import { GroupsPanel } from "./GroupsPanel";
 import { SEND_PREFILL_KEY, formatCount, friendlyError, parseContactsSub } from "./helpers";
 import { Badge, Btn, Card, Empty, Field, LoadError, Modal, Skeleton, TableWrap, inputCls, tdCls, thCls } from "./ui";
 import { usePerm } from "./usePerm";
 
-const PAGE = 50;
 const API_CHUNK = 1000;
 
 function chunks<T>(items: T[]): T[][] {
@@ -33,33 +35,37 @@ export function ContactsTab() {
   // The inner tab lives in the URL (?tab=contacts|groups) so links can open the right one.
   const sub = parseContactsSub(params.get("tab"));
   const setSub = (next: "contacts" | "groups") => router.replace(`${pathname}?tab=${next}`, { scroll: false });
+  const [toolbarSlot, setToolbarSlot] = useState<HTMLDivElement | null>(null);
   return (
     <div className="space-y-4">
-      <div role="tablist" aria-label="Contacts" className="flex gap-2">
-        {(["contacts", "groups"] as const).map((k) => (
-          <button
-            key={k}
-            type="button"
-            role="tab"
-            aria-selected={sub === k}
-            onClick={() => setSub(k)}
-            className={cn(
-              "h-9 rounded-full border px-4 text-sm font-bold",
-              sub === k ? "border-primary bg-primary/5 text-primary" : "border-[#e2e8f0] text-[#64748b] hover:border-slate-300",
-            )}
-          >
-            {k === "contacts" ? "Contacts" : "Groups"}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <div role="tablist" aria-label="Contacts" className="flex gap-2">
+          {(["contacts", "groups"] as const).map((k) => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={sub === k}
+              onClick={() => setSub(k)}
+              className={cn(
+                "h-9 rounded-full border px-4 text-sm font-bold",
+                sub === k ? "border-primary bg-primary/5 text-primary" : "border-[#e2e8f0] text-[#64748b] hover:border-slate-300",
+              )}
+            >
+              {k === "contacts" ? "Contacts" : "Groups"}
+            </button>
+          ))}
+        </div>
+        <div ref={setToolbarSlot} className="flex min-w-0 flex-wrap items-center gap-2" />
       </div>
-      {sub === "contacts" ? <ContactsPanel /> : <GroupsPanel />}
+      {sub === "contacts" ? <ContactsPanel toolbarSlot={toolbarSlot} /> : <GroupsPanel />}
     </div>
   );
 }
 
 type GroupAction = "add" | "remove";
 
-function ContactsPanel() {
+function ContactsPanel({ toolbarSlot }: { toolbarSlot: HTMLElement | null }) {
   const router = useRouter();
   const { canManage } = usePerm();
   const [searchInput, setSearchInput] = useState("");
@@ -78,7 +84,7 @@ function ContactsPanel() {
   const groups = useSWR("sms:contact-groups", () => api.sms.contactGroups(), { revalidateOnFocus: false });
   const contacts = useSWR(
     ["sms:contacts", query, groupId, offset],
-    () => api.sms.contacts({ search: query || undefined, group_id: groupId || undefined, limit: PAGE, offset }),
+    () => api.sms.contacts({ search: query || undefined, group_id: groupId || undefined, limit: PAGE_SIZE, offset }),
     { keepPreviousData: true, revalidateOnFocus: false },
   );
 
@@ -152,8 +158,8 @@ function ContactsPanel() {
 
   return (
     <Card>
-      {canManage && (
-        <div className="flex flex-wrap justify-end gap-2 border-b border-[#f1f5f9] px-4 py-3 sm:px-5">
+      {canManage && toolbarSlot && createPortal(
+        <>
           <Btn variant="outline" onClick={() => setPanel("add")}>
             <Plus size={15} /> Add contact
           </Btn>
@@ -163,7 +169,8 @@ function ContactsPanel() {
           <Btn onClick={() => setPanel("upload")}>
             <Upload size={15} /> Add multiple contacts
           </Btn>
-        </div>
+        </>,
+        toolbarSlot,
       )}
       {/* Mounted only while open, so each popup starts empty (no consent tick or group left from last time). */}
       {panel === "add" && <AddContactPanel open groups={groupList} onClose={() => setPanel(null)} onDone={refresh} />}
@@ -243,6 +250,39 @@ function ContactsPanel() {
         />
       ) : (
         <>
+          <div className="space-y-3 md:hidden">
+            {rows.map((c) => (
+              <MobileRecordCard key={c.id} className="p-3">
+                <div className="flex items-start gap-3">
+                  {canManage && (
+                    <div className="pt-0.5">
+                      <CheckTick checked={selected.has(c.id)} onChange={() => {
+                          remember([c]);
+                          toggle(c.id);
+                        }} aria-label={`Select ${c.name || c.phone}`} />
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <MobileRecordHeader
+                      title={c.name || c.phone}
+                      subtitle={c.name ? <span className="tabular-nums">{c.phone}</span> : undefined}
+                      aside={c.promo_consent ? <Badge tone="success">Promo OK</Badge> : undefined}
+                    />
+                    {c.group_ids.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {c.group_ids.map((id) => (
+                          <Badge key={id} tone="info">
+                            {groupName.get(id) ?? "Group"}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </MobileRecordCard>
+            ))}
+          </div>
+          <div className="hidden md:block">
           <TableWrap>
             <table className="w-full min-w-[640px]">
               <thead>
@@ -290,7 +330,8 @@ function ContactsPanel() {
               </tbody>
             </table>
           </TableWrap>
-          <Pager offset={offset} limit={PAGE} total={total} onOffset={setOffset} />
+          </div>
+          <Pagination page={Math.floor(offset / PAGE_SIZE) + 1} total={total} onPageChange={(p) => setOffset((p - 1) * PAGE_SIZE)} noun="contacts" />
         </>
       )}
 

@@ -1,20 +1,5 @@
 import { AnalyticsOverview } from "@/lib/api";
-
-const CHANNEL_LABELS: Record<string, string> = {
-  whatsapp: "WhatsApp",
-  instagram: "Instagram",
-  facebook: "Facebook",
-  meta_form: "Instant form",
-  telegram: "Telegram",
-  upload: "Upload",
-  manual: "Manual",
-  indiamart: "IndiaMART",
-  justdial: "JustDial",
-  website: "Website form",
-  api: "App / API",
-  store: "Shop counter",
-  qr: "QR",
-};
+import { CHANNEL_LABELS } from "@/lib/leadSources";
 
 export function LeadSourceSection({ overview }: { overview: AnalyticsOverview }) {
   const breakdown = overview.channel_breakdown_today;

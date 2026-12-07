@@ -7,8 +7,9 @@ counts (the three biggest, zeros skipped); no AI is involved.
 from datetime import datetime, timedelta, timezone
 
 from app.services.reports_common import Flags, Period, build_report, chunks, count_phrase, finish, money, paged, plural, safe, sentence
+from app.services import reports_money
 from app.services.reports_data import (
-    booking_count, buyers_split, call_numbers, is_hot, modules_in_use, new_chats, won_deals, sales_before_gst,
+    booking_count, bookings_still_today, buyers_split, call_numbers, is_hot, modules_in_use, new_chats, won_deals, sales_before_gst,
 )
 
 UNHAPPY_MAX = 3  # same line as services/customer_feedback.UNHAPPY_MAX
@@ -36,7 +37,18 @@ def compute(db, tenant_id: str, period: Period, flags: Flags) -> tuple[dict, dic
         if ad.get("spend_paise"):
             numbers["ad_spend_paise"] = ad["spend_paise"]
             numbers["cost_per_chat_paise"] = ad.get("cost_per_chat_paise")
-    return numbers, {}
+            numbers["money_back"] = ad.get("money_back")
+    if flags.sees_profit:  # purchases.view AND deals.view: the Reports > Money formula, so both pages agree
+        got = safe(lambda: reports_money.profit_for(db, tenant_id, period, numbers["sales_paise"]), None, "profit")
+        if got is not None:
+            numbers["profit_paise"] = got
+    extras: dict = {}
+    if flags.sees_money and deals:
+        from app.services import reports_items
+        top, _ = safe(lambda: reports_items.top_items(db, tenant_id, [d["id"] for d in deals], limit=1), ([], 0), "top seller")
+        if top:
+            extras["top_seller"] = {"name": top[0]["name"], "qty": top[0]["qty"], "sales_paise": top[0]["sales_paise"]}
+    return numbers, extras
 
 
 # ── the cards ─────────────────────────────────────────────────────────────────
@@ -55,6 +67,9 @@ def build_cards(numbers: dict, before: dict | None, modules: dict, flags: Flags)
     wanted: list[dict | None] = []
     if modules.get("orders") and flags.sees_money:
         wanted.append(_card("sales_paise", "Sales", numbers, before, "paise", href="/dashboard/analytics?tab=money"))
+    if modules.get("orders") and flags.sees_profit:
+        # An estimate: sales less refunds, the catalogue cost price of what sold, and expenses.
+        wanted.append(_card("profit_paise", "Estimated profit", numbers, before, "paise", href="/dashboard/analytics?tab=money", estimate=True))
     if modules.get("orders"):
         wanted.append(_card("paid", "People who paid", numbers, before, people={"metric": "paid"}))
     wanted.append(_card("first_chats", "New chats", numbers, before, people={"metric": "new_chats"}))
@@ -66,7 +81,8 @@ def build_cards(numbers: dict, before: dict | None, modules: dict, flags: Flags)
     if modules.get("bookings"):
         wanted.append(_card("bookings", "Bookings", numbers, before, href="/dashboard/bookings"))
     wanted.append(_card("new_buyers", "New customers", numbers, before, people={"metric": "bought_new"}))
-    return [c for c in wanted if c][:6]
+    cards = [c for c in wanted if c]
+    return cards[:7] if any(c["key"] == "profit_paise" for c in cards) else cards[:6]
 
 
 # ── things to do (as of now) ──────────────────────────────────────────────────
@@ -109,13 +125,13 @@ def unmarked_lead_ids(db, tenant_id: str, period: Period) -> list[str]:
     return [c["id"] for c in chats if c["id"] not in paid]
 
 
-def todo_items(db, tenant_id: str, flags: Flags, now: datetime) -> list[dict]:
+def todo_items(db, tenant_id: str, flags: Flags, now: datetime, waiting: tuple[int, int] | None = None) -> list[dict]:
     from app.services import reports_items
     candidates: list[dict] = []
     n = safe(lambda: hot_not_called(db, tenant_id, now), 0, "hot chats")
     if n:
         candidates.append({"text": f"{plural(n, 'hot chat')} not called in the last 24 hours", "count": n, "href": "/dashboard/telecalling"})
-    count, left = safe(lambda: waiting_for_payment(db, tenant_id), (0, 0), "orders waiting")
+    count, left = waiting if waiting is not None else safe(lambda: waiting_for_payment(db, tenant_id), (0, 0), "orders waiting")
     if count:
         text = f"{plural(count, 'order')} waiting for payment"
         if flags.sees_money and left:
@@ -130,22 +146,67 @@ def todo_items(db, tenant_id: str, flags: Flags, now: datetime) -> list[dict]:
     return sorted(candidates, key=lambda c: -c["count"])[:3]
 
 
+def _profit_this_month(db, tenant_id: str, period: Period, numbers: dict, now: datetime) -> dict | None:
+    """The estimated profit of this IST month so far, next to the target (same formula as Home's profit box).
+    When the picked days already are the 1st to today, the figure computed for them is reused."""
+    from app.services.reports_common import IST, resolve_period
+    today = now.astimezone(IST).date()
+    first = today.replace(day=1)
+    if period.start == first and period.end == today and numbers.get("profit_paise") is not None:
+        profit = int(numbers["profit_paise"])
+    else:
+        month = resolve_period(first.isoformat(), today.isoformat())
+        sales = sum(sales_before_gst(d) for d in won_deals(db, tenant_id, month))
+        profit = reports_money.profit_for(db, tenant_id, month, sales)
+    return {"profit_paise": profit, "month": today.strftime("%Y-%m")}
+
+
 def report(db, tenant_id: str, period: Period, compare: bool, flags: Flags, now: datetime | None = None) -> dict:
     from app.services import sales_target
     now = now or datetime.now(timezone.utc)
     payload = build_report(compute, db, tenant_id, period, compare, flags)
     modules = modules_in_use(db, tenant_id)
     payload["cards"] = build_cards(payload["period"], payload["before"], modules, flags)
-    payload["todo"] = todo_items(db, tenant_id, flags, now)
+    waiting = safe(lambda: waiting_for_payment(db, tenant_id), (0, 0), "orders waiting")
+    payload["todo"] = todo_items(db, tenant_id, flags, now, waiting)
+    top_seller = payload.pop("top_seller", None)
+    bookings_left = safe(lambda: bookings_still_today(db, tenant_id, now), None, "bookings today") if modules.get("bookings") else None
+    payload["highlights"] = build_highlights(payload["period"], payload["before"], modules, flags, top_seller, waiting, bookings_left)
     payload["target"] = safe(lambda: sales_target.overview(db, tenant_id, now, sees_money=flags.sees_money), None, "target")
     if payload["target"]:  # the page needs only this month and the cost-price count
         payload["target"] = {"this_month": payload["target"]["this_month"], "cost_coverage": payload["target"].get("cost_coverage")}
+        if flags.sees_profit:
+            payload["target"]["profit_this_month"] = safe(lambda: _profit_this_month(db, tenant_id, period, payload["period"], now), None, "month profit")
     unmarked = safe(lambda: len(unmarked_lead_ids(db, tenant_id, period)), 0, "unmarked chats")
     payload["unmarked_chats"] = {"count": unmarked, "href": "/dashboard/inbound-leads?result=none"}
     payload["period"]["unmarked_chats"] = unmarked
     payload = finish(payload, flags)
     payload["in_short"] = in_short(payload["period"], payload["before"])
     return payload
+
+
+def build_highlights(numbers: dict, before: dict | None, modules: dict, flags: Flags, top_seller: dict | None,
+                     waiting: tuple[int, int], bookings_left: int | None) -> list[dict]:
+    """The "Right now" tiles. Each is shown only to the login that may see its tab (rupees need deals.view)."""
+    out: list[dict] = []
+    if modules.get("orders") and flags.sees_money and top_seller:
+        out.append({"key": "top_seller", "label": "Top seller", "kind": "text", "value": top_seller["name"],
+                    "qty": top_seller["qty"], "sales_paise": top_seller["sales_paise"], "href": "/dashboard/analytics?tab=items"})
+    back = numbers.get("money_back")
+    if modules.get("ads") and flags.sees_money and numbers.get("ad_spend_paise") and back is not None:
+        tile = {"key": "money_back", "label": "Money back per ₹1 on ads", "kind": "ratio", "value": back, "href": "/dashboard/analytics?tab=ads"}
+        if before is not None:
+            tile["before"] = before.get("money_back")
+        out.append(tile)
+    count, left = waiting
+    if modules.get("orders") and count > 0:
+        tile = {"key": "orders_waiting", "label": "Orders waiting for payment", "kind": "count", "value": count, "href": "/dashboard/deals"}
+        if flags.sees_money:
+            tile["to_collect_paise"] = left
+        out.append(tile)
+    if modules.get("bookings") and bookings_left is not None:
+        out.append({"key": "bookings_today", "label": "Bookings still to come today", "kind": "count", "value": bookings_left, "href": "/dashboard/bookings"})
+    return out
 
 
 def in_short(numbers: dict, before: dict | None) -> str:

@@ -673,12 +673,15 @@ def list_sends(
 
     template_ids = list({r["template_id"] for r in rows if r.get("template_id")})
     templates = {
-        t["id"]: t["name"] for t in (
-            db.table("message_templates").select("id, name").eq("tenant_id", tenant_id).in_("id", template_ids).execute().data or []
+        t["id"]: t for t in (
+            db.table("message_templates").select("id, name, category, language").eq("tenant_id", tenant_id).in_("id", template_ids).execute().data or []
         )
     } if template_ids else {}
     for r in rows:
-        r["template_name"] = templates.get(r.get("template_id"))
+        t = templates.get(r.get("template_id")) or {}
+        r["template_name"] = t.get("name")
+        r["template_category"] = t.get("category")
+        r["template_language"] = t.get("language")
     return {"sends": rows, "has_more": has_more}
 
 

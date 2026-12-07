@@ -5,8 +5,8 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 import httpx
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-from pydantic import BaseModel
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException
+from pydantic import BaseModel, Field
 from app.db.supabase import get_supabase
 from app.config import settings as env_settings
 from app.dependencies.auth import get_current_user
@@ -19,7 +19,7 @@ from app.services.assignment import (
     _INBOX_CONFIG_DEFAULT, _TELECALLING_CONFIG_DEFAULT,
 )
 from app.services.assignment_rules import get_channel_rules, legacy_fields, validate_channel_rules
-from app.services import astro_bridge, razorpay_oauth
+from app.services import astro_bridge, cost_privacy, razorpay_oauth
 from app.services.intake import get_intake_config, save_intake_config
 from app.services.numbers_pool import normalize_phone_number
 
@@ -43,6 +43,10 @@ OPERATOR_ONLY_PREFIXES = ("sms_", "bulk9_")
 
 def _operator_only(key: str) -> bool:
     return key.startswith(OPERATOR_ONLY_PREFIXES)
+
+
+# Keys that have their own owner-only route and must never be written through PATCH /settings/.
+_OWN_ROUTE_ONLY_KEYS = frozenset({cost_privacy.SETTING_KEY})
 
 
 # The handover wording is the 8th Description section now (owner-only, edited through
@@ -120,6 +124,10 @@ class InboxConfigUpdate(BaseModel):
     segments: list[str] | None = None
     channels: list[str] | None = None
     triggers: list[str] | None = None
+    # v9.2: "Order above" amount for trigger H, and who gets a handover (named person + backup).
+    order_above_paise: int | None = Field(None, ge=100, le=100_000_000_00)
+    handover_to: str | None = Field(None, max_length=64)
+    backup_to: str | None = Field(None, max_length=64)
 
 
 
@@ -149,6 +157,8 @@ class IntakePackageUpdate(BaseModel):
     button_label: str | None = None
     options: list["IntakePackageUpdate"] | None = None
     addons: list[IntakeAddonUpdate] | None = None
+    # Businesses on one number: only top-level packages carry a label (None / missing = Shared).
+    business_line_id: str | None = None
 
 
 IntakePackageUpdate.model_rebuild()
@@ -474,6 +484,10 @@ async def update_settings(
         raise HTTPException(status_code=400, detail="Razorpay connection details are set by Connect with Razorpay only.")
     if any(_operator_only(k) for k in payload.updates):
         raise HTTPException(status_code=403, detail="SMS settings are managed by Anril")
+    if any(k in _OWN_ROUTE_ONLY_KEYS for k in payload.updates):
+        # "Only I can see cost price and profit": owner only, saved by PUT /my-business/target alone, so
+        # settings.manage staff can't switch it off (or delete it) here. Blocked for the owner too.
+        raise HTTPException(status_code=403, detail="Only the owner can change this, in Settings > Target & profit.")
     if "ai_reply_model" in payload.updates:
         from app.services.ai_reply import REPLY_MODELS
         if payload.updates["ai_reply_model"] not in REPLY_MODELS:
@@ -704,6 +718,7 @@ async def activate_channel(
             "meta_ads_currency": data.get("currency"),
             "meta_ads_timezone": data.get("timezone_name"),
             "meta_ads_status": "live",
+            "meta_ads_token_expired": "",  # a fresh connect clears the "connection expired" banner
         }
         for key, value in saved_values.items():
             if value is None:
@@ -2047,7 +2062,17 @@ async def patch_inbox_config(payload: InboxConfigUpdate, ctx: dict = Depends(req
         bad = [c for c in patch["channels"] if c not in valid_ch]
         if bad:
             raise HTTPException(status_code=400, detail=f"Invalid channels: {bad}")
-    valid_tr = {"A", "B", "C", "D", "F"}
+    valid_tr = {"A", "B", "C", "D", "F", "G", "H", "I"}
+    # Named person and backup: an active teammate of this business, or "" to clear.
+    for key in ("handover_to", "backup_to"):
+        if key in patch and patch[key]:
+            from app.db.supabase import get_supabase as _db
+            found = (_db().table("callers").select("id").eq("tenant_id", tenant_id).eq("id", patch[key])
+                     .limit(1).execute().data or [])
+            if not found:
+                raise HTTPException(status_code=400, detail="That teammate isn't on your team")
+        elif key in patch:
+            patch[key] = None
     if "triggers" in patch:
         bad = [t for t in patch["triggers"] if t not in valid_tr]
         if bad:
@@ -2055,6 +2080,56 @@ async def patch_inbox_config(payload: InboxConfigUpdate, ctx: dict = Depends(req
     merged = {**current, **patch}
     save_inbox_config(tenant_id, merged)
     return merged
+
+
+@router.get("/message-hours")
+async def get_message_hours_route(ctx: dict = Depends(require_settings_read)):
+    """When automatic messages (follow-ups, reminders, offers) may go out. See services/message_hours.py."""
+    from app.services.message_hours import get_message_hours
+    return get_message_hours(get_supabase(), ctx["tenant_id"])
+
+
+@router.put("/message-hours")
+async def put_message_hours_route(body: dict = Body(...), ctx: dict = Depends(require_settings_manage)):
+    import json
+    from app.services.message_hours import SETTING_KEY, normalize, validate_message_hours
+    problem = validate_message_hours(body)
+    if problem:
+        raise HTTPException(status_code=422, detail=problem)
+    saved = normalize(body)
+    get_supabase().table("app_settings").upsert({
+        "tenant_id": ctx["tenant_id"],
+        "key": SETTING_KEY,
+        "value": json.dumps(saved),
+        "is_secret": False,
+        "updated_at": "now()",
+    }, on_conflict="tenant_id,key").execute()
+    return saved
+
+
+@router.get("/keeps-stock")
+async def get_keeps_stock_route(ctx: dict = Depends(require_settings_read)):
+    """"Do you keep stock of goods?" See services/keeps_stock.py."""
+    from app.services.keeps_stock import keeps_stock
+    return {"keeps_stock": keeps_stock(ctx["tenant_id"])}
+
+
+@router.put("/keeps-stock")
+async def put_keeps_stock_route(body: dict = Body(...), ctx: dict = Depends(require_settings_manage)):
+    from app.config_dynamic import invalidate_cache
+    from app.services.keeps_stock import SETTING_KEY
+    value = body.get("keeps_stock")
+    if not isinstance(value, bool):
+        raise HTTPException(status_code=422, detail="'keeps_stock' must be true or false")
+    get_supabase().table("app_settings").upsert({
+        "tenant_id": ctx["tenant_id"],
+        "key": SETTING_KEY,
+        "value": "true" if value else "false",
+        "is_secret": False,
+        "updated_at": "now()",
+    }, on_conflict="tenant_id,key").execute()
+    invalidate_cache(SETTING_KEY)
+    return {"keeps_stock": value}
 
 
 @router.get("/ai-auto-reply")
@@ -2144,6 +2219,30 @@ def _validate_packages(packages: list[dict]) -> None:
         raise HTTPException(status_code=400, detail="Duplicate package or addon keys")
 
 
+def _check_package_lines(db, tenant_id: str, packages: list[dict], stored: list[dict] | None = None) -> None:
+    """The business label lives on top-level packages only (business_lines.filter_packages reads
+    it there): each must be an active business of this tenant (else 400); a label on a nested
+    option is dropped. No label = Shared. A package (same key) that already carries an archived
+    business keeps it on save; choosing an archived business anew is still a 400."""
+    from app.services.business_lines import active_line_id_or_400
+
+    def drop_nested(nodes: list[dict]) -> None:
+        for n in nodes:
+            for child in n.get("options") or []:
+                child.pop("business_line_id", None)
+            drop_nested(n.get("options") or [])
+
+    drop_nested(packages)
+    stored_lines = {n.get("key"): n.get("business_line_id") for n in stored or [] if isinstance(n, dict)}
+    for node in packages:
+        line_id = active_line_id_or_400(db, tenant_id, node.get("business_line_id"),
+                                        stored=lambda key=node.get("key"): stored_lines.get(key))
+        if line_id:
+            node["business_line_id"] = line_id
+        else:
+            node.pop("business_line_id", None)
+
+
 def _has_active_package(packages: list[dict]) -> bool:
     """At least one leaf package the AI could actually offer and sell -- an
     enabled tenant with every package switched off would show WhatsApp buttons
@@ -2210,6 +2309,7 @@ async def patch_intake_config(
             raise HTTPException(status_code=400, detail="Duplicate field keys")
     if "packages" in patch:
         _validate_packages(patch["packages"])
+        _check_package_lines(get_supabase(), tenant_id, patch["packages"], current.get("packages"))
     if patch.get("enabled"):
         # Trigger description / offer message are dead fields (only the bypassed
         # legacy route_intake ever read them) -- enabling only ever needs a real,
@@ -2247,4 +2347,5 @@ async def patch_intake_config(
         # Published Meta forms can't be edited: a changed package, price or detail publishes a
         # new form version in the background (no-op when nothing the form shows changed).
         background_tasks.add_task(whatsapp_forms.sync_intake_form_safely, tenant_id)
-    return merged
+    from app.services.intake import _with_gst_gate
+    return _with_gst_gate(tenant_id, {k: v for k, v in merged.items() if k != "gst_blocked"}, get_supabase())

@@ -1,0 +1,937 @@
+{
+ "accountant.pdf": {
+  "body": "25504446",
+  "status": 200
+ },
+ "accountant.xlsx": {
+  "body": "786c7378",
+  "status": 200
+ },
+ "ask money": {
+  "body": {
+   "answer": "Here it is.",
+   "chart": {
+    "kind": "bar",
+    "labels": [
+     "Sales",
+     "Refunds",
+     "Cost of items",
+     "Expenses",
+     "Profit"
+    ],
+    "values": [
+     1500.0,
+     50.0,
+     400.0,
+     570.0,
+     480.0
+    ]
+   },
+   "data": {
+    "before": null,
+    "cost_coverage": {
+     "total": 4,
+     "with_cost": 2
+    },
+    "has_cost_prices": true,
+    "in_short": "₹1,500 sales; ₹480 profit; ₹200 still to collect.",
+    "payment_split": [
+     {
+      "label": "Cash",
+      "method": "cash",
+      "net_paise": 50000,
+      "paid_back_paise": 0,
+      "received_paise": 50000
+     },
+     {
+      "label": "UPI",
+      "method": "upi",
+      "net_paise": 113000,
+      "paid_back_paise": 5000,
+      "received_paise": 118000
+     }
+    ],
+    "period": {
+     "avg_bill_paise": 75000,
+     "cash_short_paise": 2500,
+     "cost_paise": 40000,
+     "discounted_orders": 0,
+     "discounts_paise": 0,
+     "expenses_paise": 57000,
+     "gst_collected_paise": 18000,
+     "gst_paid_paise": 9000,
+     "gst_to_pay_paise": 9000,
+     "orders": 2,
+     "owed_to_suppliers_paise": 40000,
+     "profit_paise": 48000,
+     "refunds_paise": 5000,
+     "sales_paise": 150000,
+     "still_to_collect_paise": 20000
+    },
+    "scope": "range",
+    "scope_label": "10 Oct 2026 to 16 Oct 2026",
+    "scope_note": "For picked days the plan fee and stock loss are not counted; pick whole months to include them."
+   },
+   "links": [
+    {
+     "href": "/dashboard/deals",
+     "label": "See these orders"
+    },
+    {
+     "href": "/dashboard/analytics?tab=money",
+     "label": "Open Money report"
+    }
+   ],
+   "source": "money_summary"
+  },
+  "status": 200
+ },
+ "batches": {
+  "body": {
+   "batches": [
+    {
+     "bucket": "soon",
+     "cost_paise": 19000,
+     "id": "bt1",
+     "item": "Rice 5kg",
+     "quantity": 3,
+     "value_at": "cost",
+     "value_paise": 57000
+    }
+   ],
+   "cards": {
+    "expired": {
+     "batches": 0,
+     "value_paise": 0
+    },
+    "soon": {
+     "batches": 1,
+     "value_paise": 57000
+    }
+   }
+  },
+  "status": 200
+ },
+ "catalog edit": {
+  "body": {
+   "cost_price_paise": 620000,
+   "created_at": "2026-10-01T00:00:00+00:00",
+   "id": "11111111-1111-1111-1111-111111111111",
+   "item_type": "product",
+   "name": "Kanchi pattu",
+   "price_paise": 1050000,
+   "status": "ready",
+   "stock_quantity": null,
+   "tenant_id": "t1",
+   "updated_at": "2026-10-16T05:30:00+00:00"
+  },
+  "status": 200
+ },
+ "catalog item": {
+  "body": {
+   "colours": [],
+   "cost_price_paise": 620000,
+   "created_at": "2026-10-01T00:00:00+00:00",
+   "embedding": false,
+   "group_name": null,
+   "held_quantity": 0,
+   "id": "11111111-1111-1111-1111-111111111111",
+   "item_type": "product",
+   "name": "Kanchi pattu",
+   "photos": [],
+   "price_paise": 1050000,
+   "public_url": "https://www.anrilaitech.com/item/11111111-1111-1111-1111-111111111111",
+   "sizes": [],
+   "sold_this_month": 0,
+   "status": "ready",
+   "stock_quantity": null,
+   "tenant_id": "t1",
+   "variants": [],
+   "waiting": 0
+  },
+  "status": 200
+ },
+ "catalog list": {
+  "body": {
+   "data": [
+    {
+     "colours": [],
+     "cost_price_paise": 620000,
+     "created_at": "2026-10-01T00:00:00+00:00",
+     "embedding": false,
+     "held_quantity": 0,
+     "id": "11111111-1111-1111-1111-111111111111",
+     "item_type": "product",
+     "low_variants": [],
+     "name": "Kanchi pattu",
+     "out_variants": [],
+     "price_paise": 1050000,
+     "sizes": [],
+     "sold_30d": 0,
+     "status": "ready",
+     "stock_quantity": null,
+     "tenant_id": "t1",
+     "thumbnail_url": null,
+     "waiting": 0
+    },
+    {
+     "colours": [],
+     "cost_price_paise": null,
+     "created_at": "2026-01-01T00:00:000000000027",
+     "embedding": false,
+     "held_quantity": 0,
+     "id": "i3",
+     "low_variants": [],
+     "name": "Ghee",
+     "out_variants": [],
+     "sizes": [],
+     "sold_30d": 0,
+     "stock_quantity": 100,
+     "tenant_id": "t1",
+     "thumbnail_url": null,
+     "waiting": 0
+    },
+    {
+     "colours": [],
+     "cost_price_paise": null,
+     "created_at": "2026-01-01T00:00:000000000026",
+     "embedding": false,
+     "held_quantity": 0,
+     "id": "i2",
+     "low_variants": [],
+     "name": "Salt",
+     "out_variants": [],
+     "sizes": [],
+     "sold_30d": 0,
+     "stock_quantity": 1,
+     "tenant_id": "t1",
+     "thumbnail_url": null,
+     "waiting": 0
+    },
+    {
+     "colours": [],
+     "cost_price_paise": 20000,
+     "created_at": "2026-01-01T00:00:000000000025",
+     "embedding": false,
+     "held_quantity": 0,
+     "id": "i1",
+     "low_variants": [],
+     "name": "Rice 5kg",
+     "out_variants": [],
+     "sizes": [],
+     "sold_30d": 2,
+     "stock_quantity": 2,
+     "tenant_id": "t1",
+     "thumbnail_url": null,
+     "waiting": 0
+    }
+   ]
+  },
+  "status": 200
+ },
+ "expense bill": {
+  "body": {
+   "url": "https://files.example/bill.jpg"
+  },
+  "status": 200
+ },
+ "expenses": {
+  "body": {
+   "auto": [
+    {
+     "amount_paise": 50000,
+     "in_profit": true,
+     "key": "meta_ads",
+     "label": "Meta ads",
+     "note": "from your ad account"
+    }
+   ],
+   "by_category": {
+    "food": 7000,
+    "rent": 0
+   },
+   "expenses": [
+    {
+     "amount_paise": 7000,
+     "category": "food",
+     "category_label": "Tea & food",
+     "day": "2026-10-13",
+     "has_bill": true,
+     "id": "e1",
+     "label": "Tea",
+     "method": "cash",
+     "method_label": "Cash"
+    }
+   ],
+   "is_current": true,
+   "month": "2026-10",
+   "month_label": "October 2026",
+   "profit": {
+    "cogs_paise": 40000,
+    "expenses_paise": 57000,
+    "profit_paise": 48000,
+    "refunds_paise": 5000,
+    "sales_paise": 150000
+   },
+   "repeats": [
+    {
+     "amount_paise": 1500000,
+     "day_of_month": 5,
+     "id": "r1",
+     "label": "Rent"
+    }
+   ]
+  },
+  "status": 200
+ },
+ "expenses excel": {
+  "body": "786c7378",
+  "status": 200
+ },
+ "home today": {
+  "body": {
+   "available": [
+    "money_in_today",
+    "to_collect",
+    "orders_pending",
+    "ads_today",
+    "quotes_open",
+    "profit_month",
+    "expenses_today"
+   ],
+   "boxes": {
+    "ads_today": {
+     "href": "/dashboard/meta-ads",
+     "sub": "leads from ads, 2 campaigns",
+     "unit": "count",
+     "value": 0
+    },
+    "expenses_today": {
+     "href": "/dashboard/expenses",
+     "sub": "0 expenses",
+     "unit": "paise",
+     "value": 0
+    },
+    "money_in_today": {
+     "href": "/dashboard/deals",
+     "sub": "0 orders paid",
+     "unit": "paise",
+     "value": 0
+    },
+    "orders_pending": {
+     "href": "/dashboard/deals",
+     "sub": "to pack or ship",
+     "unit": "count",
+     "value": 0
+    },
+    "profit_month": {
+     "href": "/dashboard/analytics?tab=money",
+     "sub": "Oct so far",
+     "unit": "paise",
+     "value": 68000
+    },
+    "quotes_open": {
+     "href": "/dashboard/deals",
+     "sub": "none waiting",
+     "unit": "count",
+     "value": 0
+    },
+    "to_collect": {
+     "href": "/dashboard/deals",
+     "sub": "from 0 orders",
+     "unit": "paise",
+     "value": 0
+    }
+   },
+   "defaults": [
+    "orders_pending",
+    "ads_today",
+    "quotes_open",
+    "profit_month",
+    "expenses_today"
+   ],
+   "hot_bar": null,
+   "low_stock": null,
+   "todays_bookings": null,
+   "todays_feedback": null,
+   "waiting": null
+  },
+  "status": 200
+ },
+ "item batches": {
+  "body": {
+   "data": [
+    {
+     "batch_no": "B7",
+     "bucket": "fine",
+     "cost_paise": 19000,
+     "expiry_date": null,
+     "id": "bt1",
+     "label": "B7",
+     "quantity": 3,
+     "status": "active",
+     "value_at": "cost",
+     "value_paise": 57000,
+     "variant_id": null
+    }
+   ]
+  },
+  "status": 200
+ },
+ "purchase options": {
+  "body": {
+   "items": [
+    {
+     "cost_price_paise": 20000,
+     "gst_rate": 5.0,
+     "id": "i1",
+     "name": "Rice 5kg",
+     "stock": 2,
+     "tracks_batches": false,
+     "variants": [
+      {
+       "cost_price_paise": 19000,
+       "id": "v1",
+       "label": "M",
+       "stock": 1
+      }
+     ]
+    }
+   ],
+   "places": [
+    {
+     "id": "pl1",
+     "name": "Shop"
+    }
+   ],
+   "suppliers": [
+    {
+     "id": "s1",
+     "name": "Wholesale Co"
+    }
+   ]
+  },
+  "status": 200
+ },
+ "purchase order": {
+  "body": {
+   "gst_paise": 2000,
+   "id": "p1",
+   "items_paise": 40000,
+   "lines": [
+    {
+     "label": "Rice 5kg",
+     "qty_ordered": 2,
+     "qty_received": 0,
+     "unit_cost_paise": 20000
+    }
+   ],
+   "message": {
+    "text": "Vanakkam Wholesale, purchase order PO-0001:\n• Rice 5kg × 2",
+    "values": [
+     "a"
+    ]
+   },
+   "number": 1,
+   "po_number": "PO-0001",
+   "status": "sent",
+   "supplier": {
+    "id": "s1",
+    "name": "Wholesale Co",
+    "phone": "919800000001"
+   },
+   "total_paise": 42000
+  },
+  "status": 200
+ },
+ "purchase order pdf": {
+  "body": "25504446",
+  "status": 200
+ },
+ "purchase order remind": {
+  "body": {
+   "share_url": "https://wa.me/919800000001?text=Vanakkam%2C%20a%20reminder%20about%20PO-0001.%20When%20can%20we%20expect%20it%3F%0A%0AVanakkam%20Wholesale%2C%20purchase%20order%20PO-0001%3A%0A%E2%80%A2%20Rice%205kg%20%C3%97%202",
+   "text": "Vanakkam, a reminder about PO-0001. When can we expect it?\n\nVanakkam Wholesale, purchase order PO-0001:\n• Rice 5kg × 2"
+  },
+  "status": 200
+ },
+ "purchase orders": {
+  "body": {
+   "coming_this_week": {
+    "count": 0,
+    "suppliers": []
+   },
+   "late": {
+    "count": 0,
+    "first": null
+   },
+   "open": {
+    "count": 1,
+    "paise": 42000
+   },
+   "orders": [
+    {
+     "gst_paise": 2000,
+     "id": "p1",
+     "items_paise": 40000,
+     "items_text": "Rice 5kg 2",
+     "late_days": 0,
+     "number": 1,
+     "ordered": 2,
+     "po_number": "PO-0001",
+     "received": 0,
+     "status": "sent",
+     "supplier_name": "Wholesale Co",
+     "total_paise": 42000
+    }
+   ],
+   "short_or_damaged": {
+    "claim_paise": 20000,
+    "pieces": 1
+   },
+   "template_status": "APPROVED",
+   "to_reorder": {
+    "count": 1,
+    "names": [
+     "Rice 5kg"
+    ]
+   }
+  },
+  "status": 200
+ },
+ "purchase register": {
+  "body": "﻿Bill date,Supplier,Supplier GSTIN,Bill no.,Taxable value,GST paid,Bill total\r\n",
+  "status": 200
+ },
+ "reorder suggestions": {
+  "body": {
+   "data": [
+    {
+     "catalog_item_id": "i1",
+     "gst_rate": 5.0,
+     "last_cost_paise": 20000,
+     "name": "Rice 5kg",
+     "on_order": 0,
+     "sold_30d": 9,
+     "stock": 2,
+     "suggested": 7,
+     "variant_id": null,
+     "variant_label": null
+    }
+   ]
+  },
+  "status": 200
+ },
+ "reports ads.csv": {
+  "body": "In short,\"₹7,500 spent on ads; 2 chats from ads, up 2 from before; ₹3,750 per chat; 1 paid.\"\r\n\r\nNumber,These days,Days before\r\nSpend (rupees),7500.0,7000.0\r\nChats,2,0\r\nHot,1,0\r\nSales,1,0\r\nEarned (rupees),1180.0,0.0\r\nCost per chat (rupees),3750.0,\r\nCost per hot (rupees),7500.0,\r\nCost per sale (rupees),7500.0,\r\nMoney back,0.16,0.0\r\n\r\nRows\r\nId,Name,Platform,Spend (rupees),Chats,Hot,Sales,Earned (rupees),Cost per chat (rupees),Cost per hot (rupees),Cost per sale (rupees),Money back\r\ncamp-m,Diwali Meta,meta,500.0,1,1,1,1180.0,500.0,500.0,500.0,2.36\r\ncamp-g,Search Google,google,7000.0,1,0,0,0.0,7000.0,,,0.0\r\n",
+  "status": 200
+ },
+ "reports campaigns.csv": {
+  "body": "In short,No campaigns were sent in these days.\r\n\r\nNumber,These days,Days before\r\nCampaigns,0,0\r\nSent,0,0\r\nDelivered,0,0\r\nRead,0,0\r\nReplied,0,0\r\nSaid stop,0,0\r\nPaid,0,0\r\nPaid (rupees),0.0,0.0\r\n",
+  "status": 200
+ },
+ "reports customers.csv": {
+  "body": "In short,\"4 new chats, up 3 from before; 2 hot; 2 persons paid (1 came back).\"\r\n\r\nNumber,These days,Days before\r\nFirst chats,4,1\r\nHot,2,0\r\nPaid,2,1\r\nNew buyers,1,1\r\nRepeat buyers,1,0\r\nWarm,1,0\r\nCold,1,1\r\n\r\nFunnel\r\nKey,Label,Count\r\nfirst_chats,First chat,4\r\nhot,Turned hot,2\r\npaid,Paid,1\r\n\r\nWhere people came from\r\nKey,Label,Count\r\ninstant_form,Instant form,1\r\nmeta_ad,Meta ad,1\r\norganic,Chatted with you directly,1\r\nqr,QR code,1\r\nupload,Uploaded list,1\r\n",
+  "status": 200
+ },
+ "reports items": {
+  "body": {
+   "before": {
+    "items_sold": 0,
+    "orders": 1,
+    "orders_lost": 0,
+    "sales_paise": 20000
+   },
+   "in_short": "2 orders paid, ₹1,500; 3 items sold.",
+   "low_stock": [
+    {
+     "left": 1,
+     "name": "Salt"
+    },
+    {
+     "left": 2,
+     "name": "Rice 5kg"
+    }
+   ],
+   "orders_by_stage": [
+    {
+     "count": 1,
+     "label": "Quote sent",
+     "stage": "quoted",
+     "total_paise": 7000
+    },
+    {
+     "count": 1,
+     "label": "Waiting for payment",
+     "stage": "awaiting_payment",
+     "total_paise": 30000
+    },
+    {
+     "count": 2,
+     "label": "Paid",
+     "stage": "won",
+     "total_paise": 168000
+    },
+    {
+     "count": 1,
+     "label": "Lost",
+     "stage": "lost",
+     "total_paise": 10000
+    }
+   ],
+   "period": {
+    "items_sold": 3,
+    "orders": 2,
+    "orders_lost": 1,
+    "sales_paise": 150000
+   },
+   "top_items": [
+    {
+     "name": "Rice 5kg",
+     "qty": 2,
+     "sales_paise": 118000
+    },
+    {
+     "name": "Oil",
+     "qty": 1,
+     "sales_paise": 50000
+    }
+   ]
+  },
+  "status": 200
+ },
+ "reports items.csv": {
+  "body": "In short,\"2 orders paid, ₹1,500; 3 items sold.\"\r\n\r\nNumber,These days,Days before\r\nOrders,2,1\r\nItems sold,3,0\r\nSales (rupees),1500.0,200.0\r\nOrders lost,1,0\r\n\r\nTop items\r\nName,Qty,Sales (rupees)\r\nRice 5kg,2,1180.0\r\nOil,1,500.0\r\n\r\nRunning low\r\nName,Left\r\nSalt,1\r\nRice 5kg,2\r\n\r\nOrders by stage\r\nStage,Label,Count,Total (rupees)\r\nquoted,Quote sent,1,70.0\r\nawaiting_payment,Waiting for payment,1,300.0\r\nwon,Paid,2,1680.0\r\nlost,Lost,1,100.0\r\n",
+  "status": 200
+ },
+ "reports money": {
+  "body": {
+   "before": {
+    "avg_bill_paise": 20000,
+    "cash_short_paise": 0,
+    "cost_paise": 0,
+    "discounted_orders": 0,
+    "discounts_paise": 0,
+    "expenses_paise": 0,
+    "gst_collected_paise": 0,
+    "gst_paid_paise": 0,
+    "gst_to_pay_paise": 0,
+    "orders": 1,
+    "owed_to_suppliers_paise": null,
+    "profit_paise": 20000,
+    "refunds_paise": 0,
+    "sales_paise": 20000,
+    "still_to_collect_paise": null
+   },
+   "cost_coverage": {
+    "total": 4,
+    "with_cost": 2
+   },
+   "has_cost_prices": true,
+   "in_short": "₹1,500 sales, up ₹1,300 from before; ₹480 profit; ₹200 still to collect.",
+   "payment_split": [
+    {
+     "label": "Cash",
+     "method": "cash",
+     "net_paise": 50000,
+     "paid_back_paise": 0,
+     "received_paise": 50000
+    },
+    {
+     "label": "UPI",
+     "method": "upi",
+     "net_paise": 113000,
+     "paid_back_paise": 5000,
+     "received_paise": 118000
+    }
+   ],
+   "period": {
+    "avg_bill_paise": 75000,
+    "cash_short_paise": 2500,
+    "cost_paise": 40000,
+    "discounted_orders": 0,
+    "discounts_paise": 0,
+    "expenses_paise": 57000,
+    "gst_collected_paise": 18000,
+    "gst_paid_paise": 9000,
+    "gst_to_pay_paise": 9000,
+    "orders": 2,
+    "owed_to_suppliers_paise": 40000,
+    "profit_paise": 48000,
+    "refunds_paise": 5000,
+    "sales_paise": 150000,
+    "still_to_collect_paise": 20000
+   },
+   "scope": "range",
+   "scope_label": "10 Oct 2026 to 16 Oct 2026",
+   "scope_note": "For picked days the plan fee and stock loss are not counted; pick whole months to include them."
+  },
+  "status": 200
+ },
+ "reports overview": {
+  "body": {
+   "before": {
+    "ad_spend_paise": 700000,
+    "bookings": 0,
+    "calls": 0,
+    "connected_calls": 0,
+    "cost_per_chat_paise": null,
+    "first_chats": 1,
+    "hot": 0,
+    "money_back": 0.0,
+    "new_buyers": 1,
+    "orders": 1,
+    "paid": 1,
+    "profit_paise": 20000,
+    "sales_paise": 20000
+   },
+   "cards": [
+    {
+     "before": 20000,
+     "href": "/dashboard/analytics?tab=money",
+     "key": "sales_paise",
+     "kind": "paise",
+     "label": "Sales",
+     "value": 150000
+    },
+    {
+     "before": 20000,
+     "estimate": true,
+     "href": "/dashboard/analytics?tab=money",
+     "key": "profit_paise",
+     "kind": "paise",
+     "label": "Estimated profit",
+     "value": 48000
+    },
+    {
+     "before": 1,
+     "key": "paid",
+     "kind": "count",
+     "label": "People who paid",
+     "people": {
+      "metric": "paid"
+     },
+     "value": 2
+    },
+    {
+     "before": 1,
+     "key": "first_chats",
+     "kind": "count",
+     "label": "New chats",
+     "people": {
+      "metric": "new_chats"
+     },
+     "value": 4
+    },
+    {
+     "before": 0,
+     "key": "hot",
+     "kind": "count",
+     "label": "Hot chats",
+     "people": {
+      "metric": "hot"
+     },
+     "value": 2
+    },
+    {
+     "before": null,
+     "href": "/dashboard/analytics?tab=ads",
+     "key": "cost_per_chat_paise",
+     "kind": "paise",
+     "label": "Ad cost per chat",
+     "value": 375000
+    },
+    {
+     "before": 1,
+     "key": "new_buyers",
+     "kind": "count",
+     "label": "New customers",
+     "people": {
+      "metric": "bought_new"
+     },
+     "value": 1
+    }
+   ],
+   "highlights": [
+    {
+     "href": "/dashboard/analytics?tab=items",
+     "key": "top_seller",
+     "kind": "text",
+     "label": "Top seller",
+     "qty": 2,
+     "sales_paise": 118000,
+     "value": "Rice 5kg"
+    },
+    {
+     "before": 0.0,
+     "href": "/dashboard/analytics?tab=ads",
+     "key": "money_back",
+     "kind": "ratio",
+     "label": "Money back per ₹1 on ads",
+     "value": 0.16
+    },
+    {
+     "href": "/dashboard/deals",
+     "key": "orders_waiting",
+     "kind": "count",
+     "label": "Orders waiting for payment",
+     "to_collect_paise": 20000,
+     "value": 1
+    }
+   ],
+   "in_short": "4 new chats, up 3 from before; 2 people paid, ₹1,500.",
+   "period": {
+    "ad_spend_paise": 750000,
+    "bookings": 0,
+    "calls": 0,
+    "connected_calls": 0,
+    "cost_per_chat_paise": 375000,
+    "first_chats": 4,
+    "hot": 2,
+    "money_back": 0.16,
+    "new_buyers": 1,
+    "orders": 2,
+    "paid": 2,
+    "profit_paise": 48000,
+    "sales_paise": 150000,
+    "unmarked_chats": 3
+   },
+   "target": {
+    "cost_coverage": {
+     "total": 4,
+     "with_cost": 2
+    },
+    "profit_this_month": {
+     "month": "2026-10",
+     "profit_paise": 68000
+    },
+    "this_month": {
+     "money_in_paise": 163000,
+     "month": "2026-10",
+     "pct": null,
+     "target_paise": null
+    }
+   },
+   "todo": [
+    {
+     "count": 2,
+     "href": "/dashboard/telecalling",
+     "text": "2 hot chats not called in the last 24 hours"
+    },
+    {
+     "count": 2,
+     "href": "/dashboard/catalog",
+     "text": "2 items running low"
+    },
+    {
+     "count": 1,
+     "href": "/dashboard/deals",
+     "text": "1 order waiting for payment, ₹200 to collect"
+    }
+   ],
+   "unmarked_chats": {
+    "count": 3,
+    "href": "/dashboard/inbound-leads?result=none"
+   }
+  },
+  "status": 200
+ },
+ "reports overview.csv": {
+  "body": "In short,\"4 new chats, up 3 from before; 2 people paid, ₹1,500.\"\r\n\r\nNumber,These days,Days before\r\nFirst chats,4,1\r\nHot,2,0\r\nOrders,2,1\r\nPaid,2,1\r\nNew buyers,1,1\r\nSales (rupees),1500.0,200.0\r\nCalls,0,0\r\nConnected calls,0,0\r\nBookings,0,0\r\nAd spend (rupees),7500.0,7000.0\r\nCost per chat (rupees),3750.0,\r\nMoney back,0.16,0.0\r\nProfit (rupees),480.0,200.0\r\nUnmarked chats,3,\r\n\r\nCards\r\nKey,Label,Value,Before\r\nsales_paise,Sales,150000,20000\r\nprofit_paise,Estimated profit,48000,20000\r\npaid,People who paid,2,1\r\nfirst_chats,New chats,4,1\r\nhot,Hot chats,2,0\r\ncost_per_chat_paise,Ad cost per chat,375000,\r\nnew_buyers,New customers,1,1\r\n\r\nTo do\r\nText,Count\r\n2 hot chats not called in the last 24 hours,2\r\n2 items running low,2\r\n\"1 order waiting for payment, ₹200 to collect\",1\r\n",
+  "status": 200
+ },
+ "reports team.csv": {
+  "body": "In short,Anril AI handled 4 of 4 new chats alone.\r\n\r\nNumber,These days,Days before\r\nChats,4,1\r\nHandled by ai alone,4,1\r\nPassed to person,0,0\r\nAi reply p50 (seconds),,\r\nStaff reply p50 (seconds),,\r\nOrders,2,1\r\nAverage stars,,\r\nStars given,0,0\r\nCalls,0,0\r\nConnected calls,0,0\r\n\r\nSales by person\r\nName,Count,Sales (rupees)\r\nAnril AI,1,1000.0\r\nNot recorded,1,500.0\r\n",
+  "status": 200
+ },
+ "stock counts": {
+  "body": {
+   "count": {
+    "cards": {
+     "less": {
+      "items": 1,
+      "pieces": 1,
+      "value_paise": 20000
+     },
+     "more": {
+      "items": 0,
+      "pieces": 0,
+      "value_paise": 0
+     }
+    },
+    "id": "c1",
+    "lines": [
+     {
+      "difference": -1,
+      "name": "Rice 5kg",
+      "value_paise": -20000
+     }
+    ],
+    "value_paise": 1000
+   },
+   "finished": [
+    {
+     "gain_paise": 500,
+     "id": "c0",
+     "loss_paise": 2000
+    }
+   ],
+   "open": [
+    {
+     "id": "c1",
+     "status": "open",
+     "value_paise": 1000
+    }
+   ]
+  },
+  "status": 200
+ },
+ "stock-in history": {
+  "body": {
+   "data": [
+    {
+     "bill_date": "2026-10-11",
+     "bill_no": "77",
+     "gst_paise": 9000,
+     "id": "b1",
+     "items_paise": 51000,
+     "paid_paise": 20000,
+     "supplier_id": "s1",
+     "supplier_name": "Wholesale Co",
+     "total_paise": 60000
+    }
+   ]
+  },
+  "status": 200
+ },
+ "supplier reorder": {
+  "body": {
+   "items": 1,
+   "share_url": "https://wa.me/919800000001?text=Vanakkam%20Wholesale%2C%20we%20need%20these%3A%0A%E2%80%A2%20Rice%205kg%20%C3%97%207",
+   "text": "Vanakkam Wholesale, we need these:\n• Rice 5kg × 7"
+  },
+  "status": 200
+ },
+ "suppliers": {
+  "body": {
+   "bought_from": 1,
+   "bought_this_month_paise": 60000,
+   "low_stock": 1,
+   "owe_paise": 40000,
+   "owe_to": 1,
+   "stock_value_paise": 123000,
+   "suppliers": [
+    {
+     "bought_this_month_paise": 60000,
+     "due_date": "2026-10-20",
+     "id": "s1",
+     "name": "Wholesale Co",
+     "overdue_days": 0,
+     "owe_paise": 40000,
+     "phone": "919800000001"
+    }
+   ]
+  },
+  "status": 200
+ }
+}

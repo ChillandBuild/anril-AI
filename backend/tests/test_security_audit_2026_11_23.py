@@ -241,7 +241,7 @@ class OwnerOnlyRoutes(unittest.TestCase):
         from app.routes import onboarding
 
         for fn in (onboarding.apply_starter, onboarding.interview_draft, onboarding.interview_apply):
-            self.assertIn(get_owner_tenant_id, _deps(fn), fn.__name__)
+            self.assertIn(require_owner, _deps(fn), fn.__name__)
 
     def test_voice_number_writes_are_owner_only(self):
         from app.routes import voice_numbers

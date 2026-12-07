@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { SegmentBadge } from "@/components/segment-badge";
 import { cn, formatPhone } from "@/lib/utils";
+import { handoverReasonLabel } from "@/lib/handoverReason";
 import {
   TRIGGERS,
   channelOf,
@@ -53,7 +54,7 @@ export function TriggerChip({ reason }: { reason: string | null }) {
       )}
     >
       <Icon size={12} className="shrink-0 opacity-80" />
-      <span className="truncate">{known?.label ?? reason}</span>
+      <span className="truncate">{handoverReasonLabel(reason)}</span>
     </span>
   );
 }

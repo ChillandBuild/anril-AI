@@ -58,6 +58,8 @@ PERMISSION_CATALOG: list[dict] = [
     {"key": "telecalling.scheduled", "label": "Scheduled calls", "group": "Telecalling"},
     {"key": "telecalling.notes.view", "label": "View call notes", "group": "Telecalling"},
     {"key": "telecalling.notes", "label": "Call notes", "group": "Telecalling"},
+    {"key": "bulk_calls.view", "label": "View bulk calls", "group": "Telecalling"},
+    {"key": "bulk_calls.manage", "label": "Run bulk calls", "group": "Telecalling"},
     {"key": "sms.view", "label": "View SMS campaigns and reports", "group": "SMS"},
     {"key": "sms.manage", "label": "Send SMS and manage SMS templates", "group": "SMS"},
 ]

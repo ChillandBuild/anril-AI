@@ -4,6 +4,7 @@ Uses the service-role client (RLS bypassed), so EVERY query filters on tenant_id
 Sync supabase calls run in a thread so they don't block the event loop.
 """
 import asyncio
+import logging
 import re
 import unicodedata
 from datetime import datetime, timedelta, timezone
@@ -11,6 +12,8 @@ from datetime import datetime, timedelta, timezone
 from app.companion.models import CompanionSettings
 from app.db.supabase import get_supabase
 from app.services.pagination import fetch_all_rows
+
+logger = logging.getLogger(__name__)
 
 
 class DuplicateCompanionName(Exception):
@@ -159,6 +162,28 @@ async def find_or_create_end_user(tenant_id: str, external_user_id: str, display
     return (await asyncio.to_thread(_q))[0]
 
 
+async def set_crisis_until(tenant_id: str, end_user_id: str, until: str) -> None:
+    """Lock this person's companion_end_users row until `until` (ISO timestamp) after distress words.
+    Example: set_crisis_until('t1', 'u1', '2026-12-07T12:00:00+00:00') updates crisis_until for that row."""
+    def _q():
+        (
+            get_supabase().table("companion_end_users").update({"crisis_until": until})
+            .eq("tenant_id", tenant_id).eq("id", end_user_id).execute()
+        )
+    await asyncio.to_thread(_q)
+
+
+async def set_chat_facts(tenant_id: str, end_user_id: str, facts: dict) -> None:
+    """Save this person's merged life-fact record on companion_end_users.chat_facts.
+    Example: set_chat_facts('t1', 'u1', {'marital_status': {'value': 'married', ...}})."""
+    def _q():
+        (
+            get_supabase().table("companion_end_users").update({"chat_facts": facts})
+            .eq("tenant_id", tenant_id).eq("id", end_user_id).execute()
+        )
+    await asyncio.to_thread(_q)
+
+
 async def open_conversation(tenant_id: str, companion_id: str, end_user_id: str, default_mood: str) -> dict:
     """The live conversation for this (character, person), or a new one after 24 h of silence.
     A new one starts in the previous conversation's mood."""
@@ -187,8 +212,10 @@ async def open_conversation(tenant_id: str, companion_id: str, end_user_id: str,
 
 async def save_message(tenant_id: str, conversation: dict, role: str, content: str,
                        *, mood: str | None = None, tool_calls: list[dict] | None = None,
-                       basis: str | None = None, sources: list[dict] | None = None) -> dict:
+                       basis: str | None = None, sources: list[dict] | None = None,
+                       code_note: str | None = None) -> dict:
     """basis / sources: where an assistant reply came from ("book", [{"document": "Book 7", ...}]).
+    code_note: short reason why code wrote or changed an assistant reply (left out when None).
     Left out of the row when empty, so a character with no collection writes the same row as before."""
     row = {
         "tenant_id": tenant_id, "companion_id": conversation["companion_id"],
@@ -198,6 +225,8 @@ async def save_message(tenant_id: str, conversation: dict, role: str, content: s
     if basis:
         row["basis"] = basis
         row["sources"] = sources or []
+    if code_note:
+        row["code_note"] = code_note[:300]
     count = conversation["message_count"] + 1  # read-modify-write: fine for v1, not atomic
     now = _now()
 
@@ -230,13 +259,29 @@ async def recent_messages(tenant_id: str, companion_id: str, end_user_id: str, l
     `after` (companion_end_users.chat_read_after): nothing sent at or before it is returned, so the
     character never re-reads the chat from before an owner deleted a memory."""
     def _q():
-        q = (get_supabase().table("companion_messages").select("role, content, mood, created_at")
+        q = (get_supabase().table("companion_messages").select("role, content, mood, created_at, code_note")
              .eq("tenant_id", tenant_id).eq("companion_id", companion_id).eq("end_user_id", end_user_id))
         if after:
             q = q.gt("created_at", after)
         return q.order("created_at", desc=True).limit(limit).execute().data
     rows = await asyncio.to_thread(_q) or []
     return list(reversed(rows))
+
+
+async def asked_questions(tenant_id: str, companion_id: str, end_user_id: str, *, since: str, limit: int,
+                          after: str | None = None) -> list[str]:
+    """What this person asked this character after `since` (their own messages, secrets already hidden), the
+    newest `limit`, oldest first: the questions a follow-up chip must not repeat (chip_repeats.py).
+    Example: ["kalyanam eppo", "Velai kidaikuma?"]. `after`: as in recent_messages."""
+    def _q():
+        q = (get_supabase().table("companion_messages").select("content, created_at")
+             .eq("tenant_id", tenant_id).eq("companion_id", companion_id).eq("end_user_id", end_user_id)
+             .eq("role", "user").gt("created_at", since))
+        if after:
+            q = q.gt("created_at", after)
+        return q.order("created_at", desc=True).limit(limit).execute().data
+    rows = await asyncio.to_thread(_q) or []
+    return [r["content"] for r in reversed(rows) if r.get("content")]
 
 
 CHAT_SHOWN = 50   # Playground: how many saved messages come back on screen when the page opens
@@ -578,6 +623,14 @@ async def forget_end_user(tenant_id: str, end_user_id: str) -> None:
             (db.table("companion_pending_turns").delete()
              .eq("tenant_id", tenant_id).in_("conversation_id", conv_ids).execute())
         db.table("companion_messages").delete().eq("tenant_id", tenant_id).eq("end_user_id", end_user_id).execute()
+        try:   # the chips they were shown (migration 354, maybe not applied yet): must not stop the forget
+            db.table("companion_chips").delete().eq("tenant_id", tenant_id).eq("end_user_id", end_user_id).execute()
+        except Exception as exc:
+            logger.warning("companion forget: chips not deleted (%s)", type(exc).__name__)
+        try:   # their saved verdicts (migration 366, maybe not applied yet): must not stop the forget
+            db.table("companion_verdicts").delete().eq("tenant_id", tenant_id).eq("end_user_id", end_user_id).execute()
+        except Exception as exc:
+            logger.warning("companion forget: verdicts not deleted (%s)", type(exc).__name__)
         (db.table("companion_conversations").delete()
          .eq("tenant_id", tenant_id).eq("end_user_id", end_user_id).execute())
         (db.table("companion_end_users").update({"display_name": None, "profile_name": None, "forgotten_at": _now()})
@@ -693,6 +746,241 @@ async def log_request(row: dict) -> None:
     def _q():
         get_supabase().table("companion_request_log").insert(row).execute()
     await asyncio.to_thread(_q)
+
+
+async def save_reply_trace(row: dict) -> None:
+    """One saved live reply: what went into it (trace.py). Numbers and fixed words only, never text."""
+    def _q():
+        get_supabase().table("companion_reply_trace").insert(row).execute()
+    await asyncio.to_thread(_q)
+
+
+async def save_app_data_log(row: dict) -> None:
+    """The app data (birth details removed) one live reply was given (app_data_log.py, migration 351)."""
+    def _q():
+        get_supabase().table("companion_app_data_log").insert(row).execute()
+    await asyncio.to_thread(_q)
+
+
+async def prune_app_data_log(cutoff_iso: str) -> None:
+    """Deletes the app data log rows created before cutoff_iso (all businesses: a 7-day keep rule)."""
+    def _q():
+        get_supabase().table("companion_app_data_log").delete().lt("created_at", cutoff_iso).execute()
+    await asyncio.to_thread(_q)
+
+
+async def shown_chips(tenant_id: str, companion_id: str, end_user_id: str, limit: int) -> list[str]:
+    """The chips this person was shown by this character, newest first, each once (chip_pair.py, migration 354).
+    The first 2 are their last reply's."""
+    def _q():
+        return (get_supabase().table("companion_chips").select("text, created_at")
+                .eq("tenant_id", tenant_id).eq("companion_id", companion_id).eq("end_user_id", end_user_id)
+                .eq("source", "shown").order("created_at", desc=True).limit(limit * 2).execute().data)
+    rows = await asyncio.to_thread(_q) or []
+    return list(dict.fromkeys(r["text"] for r in rows if r.get("text")))[:limit]
+
+
+async def seed_chips(tenant_id: str, companion_id: str, language: str) -> list[str]:
+    """The character's starter chips in one language (chip_pair.py)."""
+    def _q():
+        return (get_supabase().table("companion_chips").select("text")
+                .eq("tenant_id", tenant_id).eq("companion_id", companion_id).eq("language", language)
+                .eq("source", "seed").limit(200).execute().data)
+    rows = await asyncio.to_thread(_q) or []
+    return list(dict.fromkeys(r["text"] for r in rows if r.get("text")))
+
+
+async def save_chips(rows: list[dict]) -> None:
+    def _q():
+        get_supabase().table("companion_chips").insert(rows).execute()
+    await asyncio.to_thread(_q)
+
+
+async def earlier_verdict(tenant_id: str, companion_id: str, end_user_id: str, topic: str, kind: str,
+                          period: str, after: str | None = None) -> dict | None:
+    """The lines this character already gave this person for this topic, kind and dasa-bhukti (verdicts.py,
+    migration 366): {"line": "இப்போ தெளிவான அறிகுறி இல்ல; next: சனி தசை - புதன் புத்தி, டிசம்பர் 2029",
+    "remedy": "சனிக்கிழமை சனி பகவான் வழிபாடு" or None}; None = first time.
+    `after` (companion_end_users.chat_read_after): a verdict saved at or before an owner delete is not returned."""
+    def _q():
+        q = (get_supabase().table("companion_verdicts").select("line,remedy")
+             .eq("tenant_id", tenant_id).eq("companion_id", companion_id).eq("end_user_id", end_user_id)
+             .eq("topic", topic).eq("kind", kind).eq("period", period))
+        if after:
+            q = q.gt("created_at", after)
+        return q.limit(1).execute().data
+    rows = await asyncio.to_thread(_q) or []
+    return rows[0] if rows and rows[0].get("line") else None
+
+
+async def person_verdicts(tenant_id: str, companion_id: str, end_user_id: str,
+                          after: str | None = None) -> list[dict]:
+    """Newest 5 saved verdicts ({topic, line}) for this person with this character, respecting chat_read_after.
+    Fails soft ([]) if the companion_verdicts table does not exist yet or errors.
+    Example: [{'topic': 'marriage', 'line': '...'}]."""
+    def _q():
+        q = (get_supabase().table("companion_verdicts").select("topic, line")
+             .eq("tenant_id", tenant_id).eq("companion_id", companion_id).eq("end_user_id", end_user_id))
+        if after:
+            q = q.gt("created_at", after)
+        return q.order("created_at", desc=True).limit(5).execute().data
+    try:
+        rows = await asyncio.to_thread(_q) or []
+    except Exception:
+        return []
+    return [{"topic": r.get("topic"), "line": r.get("line")} for r in rows if r.get("topic") and r.get("line")]
+
+
+async def withdraw_verdicts(tenant_id: str, companion_id: str, end_user_id: str, topics: list[str]) -> int:
+    """Delete saved verdicts matching any topic in `topics` (exact or substring like 'job+marriage').
+    Why: when a person corrects a life fact, earlier predictions built on the losing assumption must go.
+    Example: withdraw_verdicts('t1', 'c1', 'u1', ['marriage']) -> 2."""
+    if not topics:
+        return 0
+
+    def _q():
+        db = get_supabase()
+        deleted = 0
+        for topic in topics:
+            rows = (
+                db.table("companion_verdicts").delete()
+                .eq("tenant_id", tenant_id).eq("companion_id", companion_id).eq("end_user_id", end_user_id)
+                .ilike("topic", f"%{topic}%").execute().data
+            )
+            deleted += len(rows or [])
+        return deleted
+
+    try:
+        return await asyncio.to_thread(_q)
+    except Exception:
+        return 0
+
+
+async def save_verdict(row: dict) -> None:
+    """Keeps the FIRST line per person, topic, kind and period: a second save of the same key changes nothing."""
+    def _q():
+        (get_supabase().table("companion_verdicts")
+         .upsert(row, on_conflict="companion_id,end_user_id,topic,kind,period", ignore_duplicates=True).execute())
+    await asyncio.to_thread(_q)
+
+
+async def set_verdict_remedy(companion_id: str, end_user_id: str, topic: str, kind: str, period: str,
+                             remedy: str) -> None:
+    """Fills the remedy of a saved verdict that has none (verdicts.remember); one that has a remedy is not changed."""
+    def _q():
+        (get_supabase().table("companion_verdicts").update({"remedy": remedy})
+         .eq("companion_id", companion_id).eq("end_user_id", end_user_id).eq("topic", topic).eq("kind", kind)
+         .eq("period", period).is_("remedy", "null").execute())
+    await asyncio.to_thread(_q)
+
+
+async def prune_shown_chips(cutoff_iso: str) -> None:
+    """Deletes the shown chips created before cutoff_iso (all businesses). Starter sets stay."""
+    def _q():
+        (get_supabase().table("companion_chips").delete().eq("source", "shown")
+         .lt("created_at", cutoff_iso).execute())
+    await asyncio.to_thread(_q)
+
+
+FEEDBACK_RATINGS = {"up": 1, "down": -1}
+QUALITY_DOWN_PAGE = 50       # newest thumbs-down replies listed with their trace
+
+
+async def find_reply_for_feedback(tenant_id: str, message_id: str, end_user_id: str) -> dict | None:
+    """The reply a person may rate: an assistant message of this business, in THIS person's own chat.
+    Anything else (a user message, another person's reply, another business's id) is None."""
+    def _q():
+        return (get_supabase().table("companion_messages").select("id, companion_id, end_user_id, role")
+                .eq("tenant_id", tenant_id).eq("id", message_id).eq("end_user_id", end_user_id)
+                .eq("role", "assistant").limit(1).execute().data)
+    rows = await asyncio.to_thread(_q)
+    return rows[0] if rows else None
+
+
+async def set_reply_feedback(tenant_id: str, message: dict, rating: str) -> None:
+    """Karthik taps thumbs-down on a reply -> one row (message, -1). Tapping again changes that row;
+    "none" removes it. One row per reply, never any text."""
+    def _q():
+        db = get_supabase()
+        if rating == "none":
+            (db.table("companion_reply_feedback").delete()
+             .eq("tenant_id", tenant_id).eq("message_id", message["id"]).execute())
+            return
+        db.table("companion_reply_feedback").upsert({
+            "tenant_id": tenant_id, "companion_id": message["companion_id"], "message_id": message["id"],
+            "end_user_id": message["end_user_id"], "rating": FEEDBACK_RATINGS[rating], "updated_at": _now(),
+        }, on_conflict="message_id").execute()
+    await asyncio.to_thread(_q)
+
+
+async def reply_quality(tenant_id: str, companion_id: str, days: int = 7) -> dict:
+    """One character's quality numbers for the last `days` days. No message text anywhere.
+    Example -> {"days": 7, "replies": 240, "up": 31, "down": 9, "down_share": 0.225,
+                "down_replies": [{"message_id": "...", "rated_at": "...", "basis": "own", "llm_ms": 1900,
+                                  "total_ms": 2400, "model": "...", "detail": {"hits": 0, "passages": 3}}]}
+    replies = live replies traced; down_share = down / (up + down), None when nobody rated.
+    down_replies: the newest 50 thumbs-down, each with what went into that reply (None when not traced)."""
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+
+    def _q():
+        db = get_supabase()
+        traced = (db.table("companion_reply_trace").select("id", count="exact")
+                  .eq("tenant_id", tenant_id).eq("companion_id", companion_id).gte("created_at", since)
+                  .limit(1).execute())
+        rated = (db.table("companion_reply_feedback").select("message_id, rating, updated_at")
+                 .eq("tenant_id", tenant_id).eq("companion_id", companion_id).gte("updated_at", since)
+                 .order("updated_at", desc=True).limit(REQUEST_LOG_SCAN).execute().data or [])
+        down_ids = [r["message_id"] for r in rated if r["rating"] < 0][:QUALITY_DOWN_PAGE]
+        traces = []
+        if down_ids:
+            traces = (db.table("companion_reply_trace")
+                      .select("message_id, basis, model, llm_ms, total_ms, detail")
+                      .eq("tenant_id", tenant_id).in_("message_id", down_ids).execute().data or [])
+        return traced.count or 0, rated, traces
+    replies, rated, traces = await asyncio.to_thread(_q)
+
+    by_message = {t["message_id"]: t for t in traces}
+    up = sum(r["rating"] > 0 for r in rated)
+    down_rows = [r for r in rated if r["rating"] < 0]
+    blank = {"basis": None, "model": None, "llm_ms": None, "total_ms": None, "detail": None}
+    return {
+        "days": days, "replies": replies, "up": up, "down": len(down_rows),
+        "down_share": round(len(down_rows) / (up + len(down_rows)), 3) if rated else None,
+        "down_replies": [{"message_id": r["message_id"], "rated_at": r["updated_at"],
+                          **{k: by_message.get(r["message_id"], blank).get(k) for k in blank}}
+                         for r in down_rows[:QUALITY_DOWN_PAGE]],
+    }
+
+
+AGENT_REPLY_METRIC = "agent_reply"   # tenant_usage_counters metric (migration 342)
+
+
+async def count_agent_reply(tenant_id: str) -> None:
+    """+1 agent reply on the business's monthly counter (Agents -> Usage). Never raises."""
+    from app.services import entitlements
+    await asyncio.to_thread(entitlements.add_usage, get_supabase(), tenant_id, AGENT_REPLY_METRIC)
+
+
+REPLY_LOG_KINDS = ("chat", "chat_continue", "widget_chat", "widget_continue")
+
+
+async def replies_by_day(tenant_id: str, since: str) -> dict:
+    """Agents -> Usage chart: answered calls (status 200) per UTC day and character since `since`
+    ("2026-11-05"). From the request log, so a tool pause shows as its own row there.
+    -> {"daily": [{"date": "2026-11-23", "count": 2, "by_companion": {"<id>": 2}}], "capped": False}"""
+    def _q():
+        return (get_supabase().table("companion_request_log").select("companion_id, created_at")
+                .eq("tenant_id", tenant_id).eq("status", 200).in_("kind", list(REPLY_LOG_KINDS))
+                .gte("created_at", since).order("created_at", desc=True).limit(REQUEST_LOG_SCAN)
+                .execute().data or [])
+    rows = await asyncio.to_thread(_q)
+    daily: dict[str, dict] = {}
+    for r in rows:
+        day = daily.setdefault(str(r["created_at"])[:10], {"count": 0, "by_companion": {}})
+        day["count"] += 1
+        cid = r.get("companion_id") or "unknown"
+        day["by_companion"][cid] = day["by_companion"].get(cid, 0) + 1
+    return {"daily": [{"date": d, **daily[d]} for d in sorted(daily)], "capped": len(rows) >= REQUEST_LOG_SCAN}
 
 
 async def request_log(tenant_id: str, *, kind: str | None = None, status: str | None = None,
@@ -1134,7 +1422,7 @@ async def level2_companions() -> list[dict]:
     def _q():
         return (
             get_supabase().table("companions")
-            .select("id, tenant_id, language, memory_level, memory_engine, timezone, history_messages")
+            .select("id, tenant_id, language, memory_level, memory_engine, timezone, history_messages, chart_guard")
             .eq("memory_level", 2).order("created_at").execute().data
         )
     return await asyncio.to_thread(_q) or []
@@ -1566,3 +1854,83 @@ async def pairs_with_skipped(tenant_id: str) -> list[dict]:
                 .select("companion_id, end_user_id, skipped")
                 .eq("tenant_id", tenant_id).not_.is_("skipped", "null").limit(500).execute().data)
     return await asyncio.to_thread(_q) or []
+
+
+# --- offline reply grading (migration 376): nightly sample + watchman flags ---------------------
+
+async def chart_guard_companion_ids() -> list[str]:
+    """Every character with chart_guard enabled (across tenants), ordered by created_at.
+    Example: ['comp-1', 'comp-2']."""
+    def _q():
+        return (
+            get_supabase().table("companions").select("id")
+            .eq("chart_guard", True).order("created_at").execute().data
+        )
+    rows = await asyncio.to_thread(_q) or []
+    return [r["id"] for r in rows if r.get("id")]
+
+
+async def assistant_messages_on(day_start_utc: str, day_end_utc: str, companion_ids: list[str]) -> list[dict]:
+    """Assistant replies across `companion_ids` with day_start_utc <= created_at < day_end_utc, oldest first.
+    Selects code_note so the offline grader knows when code wrote or changed the reply on purpose."""
+    if not companion_ids:
+        return []
+    return await fetch_all_rows(lambda: (
+        get_supabase().table("companion_messages")
+        .select("id, tenant_id, companion_id, end_user_id, content, code_note, created_at")
+        .eq("role", "assistant")
+        .in_("companion_id", companion_ids)
+        .gte("created_at", day_start_utc)
+        .lt("created_at", day_end_utc)
+        .order("created_at")
+        .order("id")
+    ))
+
+
+async def transcript_before(tenant_id: str, companion_id: str, end_user_id: str, before: str,
+                            limit: int = 6) -> list[dict]:
+    """Up to `limit` messages of this pair strictly before `before`, oldest first.
+    Example: [{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hello"}]."""
+    def _q():
+        return (
+            get_supabase().table("companion_messages")
+            .select("role, content, created_at")
+            .eq("tenant_id", tenant_id)
+            .eq("companion_id", companion_id)
+            .eq("end_user_id", end_user_id)
+            .lt("created_at", before)
+            .order("created_at", desc=True)
+            .limit(limit)
+            .execute().data
+        )
+    return list(reversed(await asyncio.to_thread(_q) or []))
+
+
+async def graded_message_ids(message_ids: list[str]) -> set[str]:
+    """Subset of `message_ids` that already have a grade row in companion_reply_grades."""
+    if not message_ids:
+        return set()
+
+    def _q():
+        db = get_supabase()
+        found: set[str] = set()
+        for i in range(0, len(message_ids), 200):   # keeps each in.(...) filter well under URL limits
+            rows = (
+                db.table("companion_reply_grades").select("message_id")
+                .in_("message_id", message_ids[i:i + 200]).execute().data or []
+            )
+            found.update(r["message_id"] for r in rows if r.get("message_id"))
+        return found
+
+    return await asyncio.to_thread(_q)
+
+
+async def save_reply_grade(row: dict) -> None:
+    """Store or update one offline reply grade, keyed by message_id."""
+    payload = {**row}
+    payload.setdefault("graded_at", _now())
+
+    def _q():
+        (get_supabase().table("companion_reply_grades")
+         .upsert(payload, on_conflict="message_id").execute())
+    await asyncio.to_thread(_q)

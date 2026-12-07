@@ -111,8 +111,8 @@ async def test_facebook_webhook_new_lead():
 
 
 @pytest.mark.asyncio
-async def test_facebook_webhook_ignores_echo():
-    """Echo messages (is_echo=True) should be silently skipped."""
+async def test_facebook_webhook_hands_echo_to_record_echo():
+    """An echo (sent from the Page inbox, or Anril's own send) is recorded later, never answered."""
     mock_payload = {
         "object": "page",
         "entry": [
@@ -144,5 +144,9 @@ async def test_facebook_webhook_ignores_echo():
             background_tasks=mock_background_tasks,
         )
         assert response == {"status": "ok"}
-        # DB should NOT be touched for lead/message inserts
-        mock_background_tasks.add_task.assert_not_called()
+        from app.services import social_media_messages as social
+        mock_background_tasks.add_task.assert_called_once()
+        task = mock_background_tasks.add_task.call_args.args
+        assert task[0] is social.record_echo
+        assert task[2:5] == ("tenant-123", "facebook", "fb-user-888")
+        mock_db.table.return_value.insert.assert_not_called()

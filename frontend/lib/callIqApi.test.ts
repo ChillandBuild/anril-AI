@@ -1,9 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
   callReviewHref,
+  canManageBulkCalls,
+  canOpenBulkCalls,
   canOpenLive,
   canOpenTeamReports,
+  canDownloadCalls,
+  canSeeCallCharts,
+  periodDates,
+  sortResults,
+  talkText,
   countByState,
+  dueText,
   hasView,
   minutesText,
   pickedUpText,
@@ -14,6 +22,7 @@ import {
   sortLive,
   stateLabel,
   type LivePerson,
+  type ResultsPerson,
   type ResultsResponse,
 } from "./callIqApi";
 
@@ -77,8 +86,8 @@ describe("evaluation", () => {
   });
 
   it("links a low call to the call review page", () => {
-    expect(callReviewHref("abc-123")).toBe("/dashboard/notes?call=abc-123");
-    expect(callReviewHref("a b")).toBe("/dashboard/notes?call=a%20b");
+    expect(callReviewHref("abc-123")).toBe("/dashboard/call-reviews?call=abc-123");
+    expect(callReviewHref("a b")).toBe("/dashboard/call-reviews?call=a%20b");
   });
 });
 
@@ -110,11 +119,80 @@ describe("who may open what", () => {
     expect(canOpenTeamReports("caller", ["telecalling.view"])).toBe(false);
   });
 
+  it("opens Bulk Calls only with its own permission", () => {
+    expect(canOpenBulkCalls("owner", [])).toBe(true);
+    expect(canOpenBulkCalls("caller", ["bulk_calls.view"])).toBe(true);
+    expect(canOpenBulkCalls("caller", ["bulk_calls.manage"])).toBe(true);
+    expect(canOpenBulkCalls("caller", ["outbound_leads.manage", "telecalling.upload"])).toBe(false);
+  });
+
   it("counts a manage permission as view", () => {
     expect(hasView("caller", ["team.manage"], "team.view")).toBe(true);
     expect(hasView("caller", ["team.view"], "team.manage")).toBe(false);
     expect(canOpenLive("caller", ["team.view"])).toBe(true);
     expect(canOpenLive("caller", ["deals.view"])).toBe(false);
     expect(canOpenLive(null, [])).toBe(false);
+  });
+});
+
+describe("callbacks due now", () => {
+  const now = new Date("2026-11-22T07:00:00Z");
+  it("says how far the scheduled time is, in plain words", () => {
+    expect(dueText("2026-11-22T07:10:00Z", now)).toBe("due in 10 min");
+    expect(dueText("2026-11-22T07:00:00Z", now)).toBe("due now");
+    expect(dueText("2026-11-22T06:40:00Z", now)).toBe("20 min late");
+    expect(dueText("not a date", now)).toBe("");
+  });
+});
+
+describe("results table", () => {
+  const row = (name: string, calls: number, orders: number, talk?: number): ResultsPerson => ({
+    caller_id: name, name, calls, connected: 0, orders, talk_seconds: talk,
+  });
+
+  it("sorts by a number column, ties by name", () => {
+    const rows = [row("Bala", 5, 1), row("Anitha", 5, 3), row("Chitra", 9, 0)];
+    expect(sortResults(rows, "calls", "desc").map((r) => r.name)).toEqual(["Chitra", "Anitha", "Bala"]);
+    expect(sortResults(rows, "orders", "asc").map((r) => r.name)).toEqual(["Chitra", "Bala", "Anitha"]);
+    expect(sortResults(rows, "name", "asc").map((r) => r.name)).toEqual(["Anitha", "Bala", "Chitra"]);
+  });
+
+  it("treats a missing talk time as zero", () => {
+    const rows = [row("Bala", 1, 0, 120), row("Anitha", 1, 0)];
+    expect(sortResults(rows, "talk_seconds", "desc").map((r) => r.name)).toEqual(["Bala", "Anitha"]);
+  });
+
+  it("writes talk time in plain words", () => {
+    expect(talkText(undefined)).toBe("0 min");
+    expect(talkText(40)).toBe("40 s");
+    expect(talkText(720)).toBe("12 min");
+    expect(talkText(3900)).toBe("1 h 5 min");
+  });
+
+  it("turns a period into the same India-time days the server counts", () => {
+    expect(periodDates("today", "2026-11-23")).toEqual({ from: "2026-11-23", to: "2026-11-23" });
+    expect(periodDates("7d", "2026-11-23")).toEqual({ from: "2026-11-17", to: "2026-11-23" });
+    expect(periodDates("30d", "2026-03-01")).toEqual({ from: "2026-01-31", to: "2026-03-01" });
+    expect(periodDates("month", "2026-11-23")).toEqual({ from: "2026-11-01", to: "2026-11-23" });
+  });
+
+  it("shows charts to the owner, Reports access or a Team leader; the download needs Reports and lead download", () => {
+    expect(canSeeCallCharts("owner", [], null)).toBe(true);
+    expect(canSeeCallCharts("manager", ["team.view", "analytics.view"], null)).toBe(true);
+    expect(canSeeCallCharts("manager", ["team.view"], "team_leader")).toBe(true);
+    expect(canSeeCallCharts("manager", ["team.view"], null)).toBe(false);
+    expect(canDownloadCalls("owner", [])).toBe(true);
+    expect(canDownloadCalls("manager", ["analytics.view", "leads.download"])).toBe(true);
+    expect(canDownloadCalls("manager", ["leads.download"])).toBe(false);
+    expect(canDownloadCalls("manager", ["analytics.view"])).toBe(false);
+  });
+});
+
+describe("who may start, stop and change bulk calls", () => {
+  it("is the owner or someone with Manage, never view-only", () => {
+    expect(canManageBulkCalls("owner", [])).toBe(true);
+    expect(canManageBulkCalls("caller", ["bulk_calls.manage"])).toBe(true);
+    expect(canManageBulkCalls("caller", ["bulk_calls.view"])).toBe(false);
+    expect(canManageBulkCalls(null, [])).toBe(false);
   });
 });

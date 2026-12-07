@@ -4,6 +4,8 @@ from app.db.supabase import get_supabase
 from app.dependencies.tenant import require_owner
 
 logger = logging.getLogger(__name__)
+# Rows the retired sort gate already wrote still sit in this table; they stay out of the client feed.
+RETIRED_SORT_INCIDENT = "knowledge_sort_blocked"
 router = APIRouter(dependencies=[Depends(require_owner)])
 
 
@@ -16,6 +18,8 @@ async def list_incidents(limit: int = 50, offset: int = 0, ctx: dict = Depends(r
         db.table("incidents")
         .select("*")
         .eq("tenant_id", tenant_id)
+        # Written for the operator bell: it names an exception class and talks about deploys.
+        .neq("type", RETIRED_SORT_INCIDENT)
         .order("created_at", desc=True)
         .range(offset, offset + limit - 1)
         .execute()

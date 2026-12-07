@@ -1,4 +1,5 @@
 "use client";
+import { formatDate } from "@/lib/utils";
 import { useEffect, useState } from "react";
 import { Fingerprint, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -86,7 +87,7 @@ export function PasskeySettings() {
                   {pk.friendly_name || "Passkey"}
                 </p>
                 <p className="font-label text-xs text-on-surface-muted">
-                  Added {new Date(pk.created_at).toLocaleDateString()}
+                  Added {formatDate(new Date(pk.created_at))}
                 </p>
               </div>
               <button

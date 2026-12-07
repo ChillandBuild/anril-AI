@@ -82,6 +82,12 @@ class Message(MessageBase):
     delivery_error_title: Optional[str] = None
     sent_by_user_id: Optional[UUID] = None
     sent_by_name: Optional[str] = None
+    # A sent template's words; content keeps the "[Template: name]" marker (migration 350).
+    template_text: Optional[str] = None
+    # Migration 368: the file's size, what the AI read in it, and the buttons / banner Anril sent.
+    media_size_bytes: Optional[int] = None
+    media_note: Optional[str] = None
+    card: Optional[dict] = None
     model_config = {"from_attributes": True}
 
 # --- Conversation Models ---

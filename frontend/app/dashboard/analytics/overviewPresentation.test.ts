@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildFunnel, buildOverviewCards, buildTrend } from "./overviewPresentation";
+import { buildFunnel, buildOverviewCards, buildTrend, highlightText } from "./overviewPresentation";
 
 describe("overview presentation — buildFunnel", () => {
   it("returns three steps with correct counts", () => {
@@ -14,9 +14,9 @@ describe("overview presentation — buildFunnel", () => {
     });
 
     expect(funnel).toEqual([
-      { label: "New leads", count: 10 },
-      { label: "Hot", count: 3 },
-      { label: "Converted", count: 2 },
+      { label: "New", count: 10 },
+      { label: "Became Hot", count: 3 },
+      { label: "Became customers", count: 2 },
     ]);
   });
 
@@ -24,9 +24,9 @@ describe("overview presentation — buildFunnel", () => {
     const funnel = buildFunnel({});
 
     expect(funnel).toEqual([
-      { label: "New leads", count: 0 },
-      { label: "Hot", count: 0 },
-      { label: "Converted", count: 0 },
+      { label: "New", count: 0 },
+      { label: "Became Hot", count: 0 },
+      { label: "Became customers", count: 0 },
     ]);
   });
 
@@ -34,9 +34,9 @@ describe("overview presentation — buildFunnel", () => {
     const funnel = buildFunnel({ new_leads: 5 });
 
     expect(funnel).toEqual([
-      { label: "New leads", count: 5 },
-      { label: "Hot", count: 0 },
-      { label: "Converted", count: 0 },
+      { label: "New", count: 5 },
+      { label: "Became Hot", count: 0 },
+      { label: "Became customers", count: 0 },
     ]);
   });
 });
@@ -56,7 +56,7 @@ describe("overview presentation — buildOverviewCards", () => {
       { label: "New leads", value: "10", delta: null },
       { label: "Conversions", value: "2", delta: null },
       { label: "Cost per lead", value: "—", delta: null },
-      { label: "Median reply time", value: "—", delta: null },
+      { label: "Usual reply time", value: "—", delta: null },
     ]);
   });
 
@@ -111,5 +111,21 @@ describe("overview presentation — buildTrend", () => {
 
   it("returns an empty array when there's no daily segment mix", () => {
     expect(buildTrend({ summary: {}, money: {}, response: {} })).toEqual([]);
+  });
+});
+
+describe("overview presentation — highlightText", () => {
+  it("shows the ratio as money back per rupee", () => {
+    expect(highlightText({ key: "money_back", label: "Money back per ₹1 on ads", kind: "ratio", value: 2.4, href: "/x" }).value).toBe("₹2.40 back per ₹1");
+  });
+  it("top seller shows rupees only when sent", () => {
+    const base = { key: "top_seller" as const, label: "Top seller", kind: "text" as const, value: "Rice", href: "/x", qty: 4 };
+    expect(highlightText({ ...base, sales_paise: 450000 })).toEqual({ title: "Top seller", value: "Rice", sub: "4 sold · ₹4,500" });
+    expect(highlightText(base).sub).toBe("4 sold");
+  });
+  it("orders waiting shows to-collect only when sent", () => {
+    const base = { key: "orders_waiting" as const, label: "Orders waiting for payment", kind: "count" as const, value: 3, href: "/x" };
+    expect(highlightText({ ...base, to_collect_paise: 450000 })).toMatchObject({ value: "3", sub: "₹4,500 to collect" });
+    expect(highlightText(base).sub).toBeUndefined();
   });
 });

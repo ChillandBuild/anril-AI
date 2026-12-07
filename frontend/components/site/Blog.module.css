@@ -9,7 +9,7 @@
 .article { display: flex; flex-direction: column; gap: 14px; max-width: 66ch; }
 .article h2 { font: 400 clamp(1.5rem, 2.6vw, 2rem) var(--serif); line-height: 1.15; margin-top: 18px; color: var(--navy); }
 .article p, .article li { color: var(--body); font-size: 1.05rem; line-height: 1.65; }
-.article ul { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 8px; }
+.article ul, .article ol { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 8px; }
 .cta { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
 @media (prefers-reduced-motion: reduce) { .card { transition: none; } }
 @media (max-width: 640px) {

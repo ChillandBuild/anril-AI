@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MetaCharges } from "@/lib/connectionsApi";
-import { barTone, barWidth, dailyLimitText, formatCount, formatMoney, inShort } from "./chargesText";
+import { barTone, barWidth, formatCount, formatMoney, inShort, reachLimitProblem } from "./chargesText";
 
 const charges = (cost: number, currency = "INR"): MetaCharges => ({
   available: true,
@@ -65,7 +65,11 @@ describe("inShort", () => {
   });
 });
 
-describe("dailyLimitText", () => {
-  it("shows the number", () => expect(dailyLimitText(10000)).toBe("Up to 10,000 different customers a day"));
-  it("says so when unknown", () => expect(dailyLimitText(null)).toBe("Meta hasn't told us your limit yet."));
+describe("reachLimitProblem", () => {
+  it("accepts a whole number in range", () => expect(reachLimitProblem("5", 1, 50)).toBeNull());
+  it("rejects anything else", () => {
+    for (const t of ["0", "51", "2.5", "", "abc"]) {
+      expect(reachLimitProblem(t, 1, 50)).toBe("Enter a whole number from 1 to 50.");
+    }
+  });
 });

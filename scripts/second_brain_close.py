@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -86,10 +87,37 @@ def check_generated_artifact_churn():
     return issues
 
 
+def _checkout_roots() -> list[Path]:
+    """This checkout, plus the main one when this is a git worktree: worktrees share .git/hooks,
+    and those hooks run the main checkout's node_modules tools (a worktree has no node_modules)."""
+    roots = [ROOT]
+    common = run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"]).strip()
+    if common:
+        main = Path(common).parent
+        if main.resolve() != ROOT.resolve():
+            roots.append(main)
+    return roots
+
+
+def find_tool(name: str) -> str | None:
+    """A tool on PATH, else where this repo's hooks actually find it: node_modules/.bin (lefthook,
+    which the .git/hooks scripts call; in a worktree, the main checkout's) and winget's folders on
+    Windows (gitleaks, as scripts/hooks/secret-scan.sh does). Without this the check reported
+    working tools as missing."""
+    found = shutil.which(name)
+    if found:
+        return found
+    candidates = [root / "node_modules" / ".bin" / f"{name}{ext}" for root in _checkout_roots() for ext in ("", ".cmd")]
+    local = Path.home() / "AppData" / "Local" / "Microsoft" / "WinGet"
+    candidates += [local / "Links" / f"{name}.exe"]
+    candidates += [d / f"{name}.exe" for d in local.glob(f"Packages/*{name.capitalize()}*")] if local.exists() else []
+    return next((str(c) for c in candidates if c.is_file()), None)
+
+
 def check_hook_liveness():
     issues = []
     if (ROOT / "lefthook.yml").exists() or (ROOT / ".lefthook.yml").exists():
-        if not shutil.which("lefthook"):
+        if not find_tool("lefthook"):
             issues.append("lefthook.yml present but `lefthook` binary not on PATH — hooks are silently no-op'ing")
     return issues
 
@@ -126,7 +154,8 @@ def check_credential_patterns():
     if not files:
         return []
 
-    if not shutil.which("gitleaks"):
+    gitleaks = find_tool("gitleaks")
+    if not gitleaks:
         return [
             "gitleaks not installed — only 4 narrow fallback patterns checked, NOT full coverage. "
             "Install: brew install gitleaks (or see https://github.com/gitleaks/gitleaks)."
@@ -145,7 +174,7 @@ def check_credential_patterns():
             report_path = Path(tmp) / "gitleaks-report.json"
             try:
                 subprocess.run(
-                    ["gitleaks", "detect", "--no-git", "--source", str(p),
+                    [gitleaks, "detect", "--no-git", "--source", str(p),
                      "--report-format", "json", "--report-path", str(report_path)],
                     cwd=ROOT, capture_output=True, timeout=15,
                 )
@@ -197,6 +226,13 @@ def _dependency_names():
     return names
 
 
+def _gitignored(path: str) -> bool:
+    try:
+        return subprocess.run(["git", "check-ignore", "-q", path], cwd=ROOT, timeout=15).returncode == 0
+    except Exception:
+        return False
+
+
 def check_stale_claims():
     """Best-effort: file paths quoted in .agents/ notes that no longer exist anywhere.
     Notes commonly abbreviate paths with an implied prefix (e.g. `services/x.py` for
@@ -236,12 +272,102 @@ def check_stale_claims():
                 continue
             if ref.split("/")[0].lower().replace("-", "_") in deps:
                 continue
+            if _gitignored(ref):  # local-only by design (backend/.env): a worktree never has it
+                continue
             line_start = text.rfind("\n", 0, m.start()) + 1
             line_end = text.find("\n", m.end())
             line = text[line_start:line_end if line_end != -1 else len(text)]
             if _REMOVAL_MARKERS.search(line):
                 continue
             issues.append(f"{source}: references `{ref}` — no longer found in the repo")
+    return issues
+
+
+# A log section larger than this costs too much context to read as one slice. Measured
+# 2026-11-28: after the heading repair the largest real section was 15,933 chars; before
+# it, one heading had swallowed three months of entries and reached 193,869.
+LOG_SECTION_MAX_CHARS = 20_000
+# Notes blocks are read whole, so they must be smaller. Measured 2026-11-28: past sessions read
+# 7,169 chars per lookup by guessing line ranges; blocks of about 3,000 cut that by roughly 60%.
+NOTES_BLOCK_MAX_CHARS = 8_000
+
+_INDEX_HEADING = "## DB Migrations Index"
+_INDEX_ROW = re.compile(r"^\| \*\*(\d{3})\*\* \|")
+
+
+def migration_index_gap(log_text, migration_numbers):
+    """Issue if a committed migration has no row in the index table in log.md.
+    Only rows inside the index section count — dated entries further down can hold
+    tables of their own. `migration_numbers` is every 3-digit prefix of a committed file."""
+    lines = log_text.split("\n")
+    start = next((i for i, x in enumerate(lines) if x.startswith(_INDEX_HEADING)), None)
+    if start is None:
+        return [f"decisions/log.md: no '{_INDEX_HEADING}' section — CLAUDE.md points agents at it"]
+    indexed = Counter()
+    for line in lines[start + 1:]:
+        if line.startswith("## "):
+            break
+        m = _INDEX_ROW.match(line)
+        if m:
+            indexed[int(m.group(1))] += 1
+    # One row per file, so compare counts: two files can share a number, and a lower
+    # number can land after a higher one. Numbers below the table's first row belong
+    # to the separate historical index.
+    first, last = min(indexed, default=0), max(indexed, default=0)
+    missing = Counter(n for n in migration_numbers if n >= first) - indexed
+    if missing:
+        return [
+            f"decisions/log.md: migration index (rows {first}–{last}) is missing {sum(missing.values())} "
+            f"committed file(s): {', '.join(map(str, sorted(missing)[:10]))} — regenerate the table "
+            "from `git ls-files backend/supabase/migrations`"
+        ]
+    return []
+
+
+def oversized_sections(text, limit=LOG_SECTION_MAX_CHARS, levels=("## ",), label="decisions/log.md"):
+    """One issue per heading block of `text` that is longer than `limit` characters.
+    A block runs from a heading line up to (not including) the next heading line. `levels`
+    says which prefixes start a block: only '## ' in the log (one dated entry each), '## ' and
+    '### ' in the notes file, where sub-headings are what keeps a topic cheap to read."""
+    blocks = []  # [heading text, char count]; text before the first heading is not a block
+    for line in text.split("\n"):
+        if line.startswith(levels):
+            blocks.append([line.lstrip("# ").strip(), 0])
+        if blocks:
+            blocks[-1][1] += len(line) + 1
+    advice = (
+        "group its bullets under '### ' sub-headings"
+        if "### " in levels
+        else "split it under more '## ' headings (one per dated entry, or one per month for a list)"
+    )
+    return [
+        f"{label}: section '{heading[:70]}' is {size:,} chars (limit {limit:,}) — {advice}"
+        for heading, size in blocks
+        if size > limit
+    ]
+
+
+def check_log_health():
+    """decisions/log.md and subsystem-notes.md stay cheap to search: no oversized heading
+    blocks, and the migration index is current."""
+    issues = []
+    notes = ROOT / ".agents" / "context" / "subsystem-notes.md"
+    if notes.is_file():
+        issues += oversized_sections(
+            notes.read_text(errors="ignore"),
+            limit=NOTES_BLOCK_MAX_CHARS,
+            levels=("## ", "### "),
+            label="context/subsystem-notes.md",
+        )
+    log = ROOT / ".agents" / "decisions" / "log.md"
+    if log.is_file():
+        text = log.read_text(errors="ignore")
+        numbers = [
+            int(m.group(1))
+            for m in re.finditer(r"^backend/supabase/migrations/(\d{3})_[^/]+\.sql$",
+                                 run(["git", "ls-files", "backend/supabase/migrations"]), re.M)
+        ]
+        issues += oversized_sections(text) + migration_index_gap(text, numbers)
     return issues
 
 
@@ -256,6 +382,7 @@ def main():
         "Git hook liveness": check_hook_liveness(),
         "Credential patterns (recent changes)": check_credential_patterns(),
         "Stale claims in .agents/": check_stale_claims(),
+        "Log and notes size health": check_log_health(),
     }
 
     total = sum(len(v) for v in sections.values())
@@ -277,7 +404,6 @@ def main():
     print(f"\n{total} total issue(s) found. Read-only — nothing was changed.")
     print("Still manual (not automatable): route this session's new knowledge —")
     print("project facts into .agents/*, personal/working-style into your personal memory.")
-    print("If code changed this session, run this project's wiki-refresh target now.")
 
     sys.exit(1 if total else 0)
 

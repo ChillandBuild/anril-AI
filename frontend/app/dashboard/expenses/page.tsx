@@ -6,9 +6,12 @@ import { Camera, Download, Loader2, Paperclip, Plus, Repeat, Trash2, X } from "l
 import { toast } from "sonner";
 import { API_URL, api, getAuthHeaders } from "@/lib/api";
 import type { ExpenseCategory, ExpenseMethod, ExpenseRepeat, ExpensesMonth } from "@/lib/api";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import { Select } from "@/components/ui/Select";
+import { MobileRecordCard, MobileRecordHeader } from "@/components/MobileRecord";
+import { Pagination, usePagedList } from "@/components/ui/Pagination";
 import { useAuthRole } from "../contexts/AuthRoleContext";
+import { COSTS_HIDDEN_NOTE, OWNER_ONLY_TEXT, costsWereHidden, downloadErrorText, isAmount } from "@/lib/costPrivacy";
 
 /* Expenses (backend services/expenses.py, migration 313): what the business spends, so profit is real.
  * Rent and salary repeat by themselves; purchases, Meta ads, the Anril plan and stock loss are added by themselves. */
@@ -28,7 +31,9 @@ const METHODS: { value: ExpenseMethod; label: string }[] = [
   { value: "cash", label: "Cash" }, { value: "upi", label: "UPI" }, { value: "bank", label: "Bank" }, { value: "card", label: "Card" },
 ];
 
-function rupees(paise: number) {
+/** "—" when the amount was left out ("Only I can see cost price and profit"), never ₹NaN. */
+function rupees(paise: number | null | undefined) {
+  if (!isAmount(paise)) return "—";
   return `${paise < 0 ? "−" : ""}₹${Math.round(Math.abs(paise) / 100).toLocaleString("en-IN")}`;
 }
 function toPaise(text: string) {
@@ -36,7 +41,7 @@ function toPaise(text: string) {
   return Number.isFinite(n) ? Math.round(n * 100) : 0;
 }
 function shortDay(iso: string) {
-  return new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  return formatDate(new Date(`${iso}T00:00:00`), { short: true });
 }
 function thisMonth() {
   const d = new Date();
@@ -44,7 +49,7 @@ function thisMonth() {
 }
 
 export default function ExpensesPage() {
-  const { role, permissions } = useAuthRole();
+  const { role, permissions, costsOwnerOnly } = useAuthRole();
   const canView = role === "owner" || permissions.includes("purchases.view") || permissions.includes("purchases.manage");
   const canAdd = role === "owner" || permissions.includes("purchases.manage") || permissions.includes("deals.manage");
   const canManage = role === "owner" || permissions.includes("purchases.manage");
@@ -57,7 +62,10 @@ export default function ExpensesPage() {
     setDownloading(true);
     try {
       const res = await fetch(`${API_URL}${api.expenses.excelPath(month)}`, { headers: await getAuthHeaders() });
-      if (!res.ok) throw new Error("Couldn't make the file. Try again.");
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        throw new Error(downloadErrorText(res.status, body?.detail, "Couldn't make the file. Try again."));
+      }
       const url = URL.createObjectURL(await res.blob());
       const link = document.createElement("a");
       link.href = url;
@@ -92,22 +100,29 @@ export default function ExpensesPage() {
         <div className="flex items-center justify-center gap-2 rounded-card border border-border bg-white py-16 text-sm text-ink-muted"><Loader2 size={16} className="animate-spin" /> Loading…</div>
       ) : (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
-          <div className="space-y-3">
+          <div className="min-w-0 space-y-3">
             {canAdd && data.is_current && <QuickAdd onAdded={() => mutate()} />}
             <ExpenseTable data={data} canAdd={canAdd} onChanged={() => mutate()} onEditRepeat={canManage ? (r) => setRepeat(r) : undefined} />
             <p className="text-sm text-ink-muted">
-              Purchases come from Stock in, Meta ad money from your ad account, the Anril plan from Plan &amp; bills, and stock loss from
+              Purchases come from Stock in, Meta ad money from your ad account, the Anril plan from Plans &amp; subscription, and stock loss from
               stock counts. You only type the rest. Rent and salary set under <b>Every month</b> are added by themselves on their day.
             </p>
           </div>
-          <div className="space-y-3">
+          <div className="min-w-0 space-y-3">
             <Profit data={data} />
+            {costsWereHidden(data) && (
+              <p className="rounded-card border border-border bg-surface-low px-4 py-2.5 text-sm text-ink-muted">
+                <span aria-hidden>🔒 </span>{COSTS_HIDDEN_NOTE} You can still add what you spend; you see the amount while you type it.
+              </p>
+            )}
             <p className="rounded-card border border-primary/20 bg-primary-50/60 px-4 py-3 text-sm leading-relaxed text-ink">
               Purchases are not counted twice: stock you bought becomes &ldquo;cost of items sold&rdquo; when it sells (at its cost price).
             </p>
-            <button type="button" onClick={download} disabled={downloading}
-              className="flex h-11 w-full items-center justify-center gap-2 rounded-card border border-border bg-white text-sm font-bold text-ink shadow-sm hover:bg-surface-low disabled:opacity-60">
-              {downloading ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />} Send month to accountant (Excel)
+            <button type="button" onClick={download} disabled={downloading || costsOwnerOnly}
+              title={costsOwnerOnly ? OWNER_ONLY_TEXT : undefined}
+              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-card border border-border bg-white px-3 text-center text-sm font-bold text-ink shadow-sm enabled:hover:bg-surface-low disabled:opacity-60">
+              {downloading ? <Loader2 size={15} className="shrink-0 animate-spin" /> : <Download size={15} className="shrink-0" />}
+              <span className="min-w-0">{costsOwnerOnly ? `Month for the accountant · ${OWNER_ONLY_TEXT}` : "Send month to accountant (Excel)"}</span>
             </button>
           </div>
         </div>
@@ -137,7 +152,8 @@ function QuickAdd({ onAdded }: { onAdded: () => void }) {
           toast.error(`Saved, but the bill photo didn't upload: ${err instanceof Error ? err.message : "try again"}`);
         }
       }
-      toast.success(`${rupees(row.amount_paise)} ${row.category_label ?? ""} saved.`);
+      // The answer leaves the amount out while costs are owner-only, so say what was typed.
+      toast.success(`${rupees(isAmount(row.amount_paise) ? row.amount_paise : toPaise(amount))} ${row.category_label ?? ""} saved.`);
       setAmount(""); setLabel(""); setBill(null);
       if (file.current) file.current.value = "";
       onAdded();
@@ -150,32 +166,34 @@ function QuickAdd({ onAdded }: { onAdded: () => void }) {
 
   return (
     <section className="rounded-card border border-border bg-white p-3 shadow-sm">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="px-1 font-display text-sm font-bold text-ink">Quick add</span>
-        <label className="relative">
+      <div className="flex flex-wrap items-center gap-2 max-md:contents">
+        <span className="px-1 font-display text-sm font-bold text-ink max-md:hidden">Quick add</span>
+        <label className="relative max-md:order-1 max-md:min-w-0 max-md:flex-1">
           <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-ink-muted">₹</span>
           <input value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} inputMode="decimal" placeholder="1,200" aria-label="Amount"
             onKeyDown={(e) => { if (e.key === "Enter" && toPaise(amount) > 0) save(); }}
-            className="h-10 w-28 rounded-xl border border-border pl-7 pr-2 text-sm tabular-nums outline-none focus:border-primary" />
+            className="h-10 w-28 rounded-xl border border-border pl-7 pr-2 text-sm tabular-nums max-md:w-full outline-none focus:border-primary" />
         </label>
+        <div className="contents max-md:order-3 max-md:flex max-md:w-full max-md:flex-nowrap max-md:gap-2 max-md:overflow-x-auto max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden">
         {CATEGORIES.map((c) => (
           <button key={c.value} type="button" onClick={() => setCategory(c.value)} aria-pressed={category === c.value}
-            className={cn("h-9 rounded-xl border px-3 text-sm font-semibold", category === c.value ? "border-primary bg-primary-50 text-primary-800" : "border-border text-ink hover:bg-surface-low")}>
+            className={cn("h-9 rounded-xl border px-3 text-sm font-semibold max-md:h-8 max-md:shrink-0 max-md:whitespace-nowrap max-md:text-xs", category === c.value ? "border-primary bg-primary-50 text-primary-800" : "border-border text-ink hover:bg-surface-low")}>
             {c.label}
           </button>
         ))}
+        </div>
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
+      <div className="mt-2 flex flex-wrap items-center gap-2 max-md:contents">
         <input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={80} placeholder="What for (optional), e.g. Auto to godown"
-          className="h-10 min-w-[200px] flex-1 rounded-xl border border-border px-3 text-sm outline-none focus:border-primary" />
-        <Select value={method} onChange={(v) => setMethod(v as ExpenseMethod)} options={METHODS} className="w-28" aria-label="Paid by" />
+          className="h-10 min-w-[200px] flex-1 rounded-xl border border-border px-3 text-sm outline-none focus:border-primary max-md:order-4 max-md:w-full" />
+        <Select value={method} onChange={(v) => setMethod(v as ExpenseMethod)} options={METHODS} className="w-28 max-md:order-5" aria-label="Paid by" />
         <input ref={file} type="file" hidden accept="image/jpeg,image/png,application/pdf" onChange={(e) => setBill(e.target.files?.[0] ?? null)} />
         <button type="button" onClick={() => file.current?.click()}
-          className={cn("inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-sm font-semibold", bill ? "border-primary bg-primary-50 text-primary-800" : "border-border text-ink hover:bg-surface-low")}>
+          className={cn("inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-sm font-semibold max-md:order-5", bill ? "border-primary bg-primary-50 text-primary-800" : "border-border text-ink hover:bg-surface-low")}>
           <Camera size={15} /> {bill ? "Bill added" : "Bill"}
         </button>
         <button type="button" onClick={save} disabled={busy || toPaise(amount) <= 0}
-          className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-primary px-5 text-sm font-bold text-white hover:bg-primary-dark disabled:opacity-50">
+          className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-primary px-5 text-sm font-bold text-white hover:bg-primary-dark disabled:opacity-50 max-md:order-2 max-md:min-h-11">
           {busy && <Loader2 size={14} className="animate-spin" />} Save
         </button>
       </div>
@@ -188,6 +206,7 @@ function ExpenseTable({ data, canAdd, onChanged, onEditRepeat }: {
 }) {
   const [confirm, setConfirm] = useState<string | null>(null);
   const repeats = new Map(data.repeats.map((r) => [r.id, r]));
+  const expenseRows = usePagedList(data.expenses, data.month_label);
 
   async function remove(id: string) {
     try {
@@ -211,7 +230,8 @@ function ExpenseTable({ data, canAdd, onChanged, onEditRepeat }: {
 
   const empty = data.expenses.length === 0 && data.auto.length === 0;
   return (
-    <div className="overflow-x-auto rounded-card border border-border bg-white shadow-sm">
+    <div className="rounded-card border border-border bg-white shadow-sm md:overflow-x-auto">
+      <div className="hidden md:block">
       <table className="w-full min-w-[640px] text-sm">
         <thead>
           <tr className="border-b border-border bg-surface-low text-left font-mono text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
@@ -225,7 +245,7 @@ function ExpenseTable({ data, canAdd, onChanged, onEditRepeat }: {
         </thead>
         <tbody>
           {empty && <tr><td colSpan={6} className="px-4 py-10 text-center text-ink-muted">Nothing spent in {data.month_label} yet.</td></tr>}
-          {data.expenses.map((e) => {
+          {expenseRows.pageItems.map((e) => {
             const rep = e.repeat_id ? repeats.get(e.repeat_id) : undefined;
             return (
               <tr key={e.id} className="border-b border-border-subtle last:border-b-0">
@@ -251,7 +271,7 @@ function ExpenseTable({ data, canAdd, onChanged, onEditRepeat }: {
                       <button type="button" onClick={() => setConfirm(null)} className="text-ink-muted">Keep</button>
                     </span>
                   ) : (
-                    <button type="button" onClick={() => setConfirm(e.id)} aria-label="Delete" className="text-ink-muted hover:text-danger"><Trash2 size={14} /></button>
+                    <button type="button" onClick={() => setConfirm(e.id)} aria-label="Delete" className="inline-flex h-8 w-8 items-center justify-center text-ink-muted hover:text-danger"><Trash2 size={14} /></button>
                   ))}
                 </td>
               </tr>
@@ -269,13 +289,65 @@ function ExpenseTable({ data, canAdd, onChanged, onEditRepeat }: {
           ))}
         </tbody>
       </table>
+      </div>
+      <div className="space-y-3 p-3 md:hidden">
+        {empty && <p className="px-1 py-6 text-center text-sm text-ink-muted">Nothing spent in {data.month_label} yet.</p>}
+        {expenseRows.pageItems.map((e) => {
+          const rep = e.repeat_id ? repeats.get(e.repeat_id) : undefined;
+          return (
+            <MobileRecordCard key={e.id} className="p-3">
+              <MobileRecordHeader
+                title={<><span aria-hidden>{ICON[e.category] ?? "🧾"}</span> {e.label}</>}
+                subtitle={<>{e.label !== e.category_label ? `${e.category_label} · ` : ""}{shortDay(e.day)} · {e.method_label}</>}
+                aside={<span className="text-sm font-bold tabular-nums text-ink">{rupees(e.amount_paise)}</span>}
+              />
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                {e.repeat_id && (
+                  <button type="button" disabled={!rep || !onEditRepeat} onClick={() => rep && onEditRepeat?.(rep)}
+                    className="rounded-full bg-surface-low px-2 py-0.5 text-xs text-ink-muted enabled:hover:text-ink">every month</button>
+                )}
+                {e.has_bill && (
+                  <button type="button" onClick={() => openBill(e.id)} aria-label="Open the bill"
+                    className="inline-flex min-h-8 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-primary"><Paperclip size={13} /> Bill</button>
+                )}
+                {canAdd && (
+                  <span className="ml-auto">
+                    {confirm === e.id ? (
+                      <span className="inline-flex items-center gap-3 text-[13px]">
+                        <button type="button" onClick={() => remove(e.id)} className="min-h-8 font-semibold text-danger">Delete</button>
+                        <button type="button" onClick={() => setConfirm(null)} className="min-h-8 text-ink-muted">Keep</button>
+                      </span>
+                    ) : (
+                      <button type="button" onClick={() => setConfirm(e.id)} aria-label="Delete"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted hover:text-danger"><Trash2 size={16} /></button>
+                    )}
+                  </span>
+                )}
+              </div>
+            </MobileRecordCard>
+          );
+        })}
+        {data.auto.map((a) => (
+          <MobileRecordCard key={a.key} className="bg-surface-low/40 p-3">
+            <MobileRecordHeader
+              title={<><span aria-hidden>{AUTO_ICON[a.key] ?? "🧾"}</span> {a.label}</>}
+              subtitle={`${a.note} · this month`}
+              aside={<span className="text-sm font-bold tabular-nums text-ink">{rupees(a.amount_paise)}</span>}
+            />
+            <span className="mt-2 inline-block rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-semibold text-sky-700">added by itself</span>
+          </MobileRecordCard>
+        ))}
+      </div>
+      <Pagination page={expenseRows.page} total={expenseRows.total} onPageChange={expenseRows.setPage} noun="expenses" />
     </div>
   );
 }
 
 function Profit({ data }: { data: ExpensesMonth }) {
   const p = data.profit;
-  const row = (label: string, paise: number, tone?: string) => (
+  // Left out while "Only I can see cost price and profit" is on: the box is not shown at all.
+  if (!p || !isAmount(p.profit_paise)) return null;
+  const row = (label: string, paise: number | undefined, tone?: string) => (
     <div className="flex justify-between text-sm"><span className={cn("text-ink", tone)}>{label}</span><span className={cn("font-semibold tabular-nums text-ink", tone)}>{rupees(paise)}</span></div>
   );
   return (
@@ -353,7 +425,9 @@ function RepeatDialog({ value, onClose, onSaved }: { value: Partial<ExpenseRepea
           <p className="text-xs text-ink-muted">Added by itself on that day every month (the last day in shorter months). You can delete or change a month&apos;s entry.</p>
         </div>
         <div className="flex items-center justify-between gap-2 border-t border-border px-5 py-3">
-          {value.id ? <button type="button" onClick={() => save(false)} disabled={busy} className="text-sm font-semibold text-danger">Stop repeating</button> : <span />}
+          {value.id && !isAmount(value.amount_paise)
+            ? <p className="text-sm text-ink-muted">Ask the owner to stop this.</p>
+            : value.id ? <button type="button" onClick={() => save(false)} disabled={busy} className="text-sm font-semibold text-danger">Stop repeating</button> : <span />}
           <div className="flex gap-2">
             <button type="button" onClick={onClose} className="h-10 rounded-xl border border-border px-4 text-sm font-semibold text-ink">Cancel</button>
             <button type="button" onClick={() => save(true)} disabled={busy || toPaise(amount) <= 0 || !(Number(day) >= 1 && Number(day) <= 31)}

@@ -314,6 +314,33 @@ class InitiateCallTests(unittest.TestCase):
         self.assertEqual(res.json()["status"], "sim_started")
         mock_click.assert_not_called()
 
+    def test_hidden_number_caller_cannot_send_a_lead_to_mobile(self):
+        app.dependency_overrides[get_tenant_and_role] = lambda: {
+            "tenant_id": TENANT_ID, "role": "caller", "caller_id": CALLER_ID, "user_id": "u1", "permissions": ["telecalling.dialer"],
+        }
+        db = FakeDB({"leads": {"id": LEAD_ID, "phone": "+919342012824", "name": None}})
+        with patch("app.routes.calls.get_supabase", return_value=db),              patch("app.routes.calls.hides_numbers", return_value=True),              patch("app.services.notify.notify_user") as push:
+            res = self.client.post("/api/v1/calls/send-to-mobile", json={"lead_id": LEAD_ID})
+        self.assertEqual(res.status_code, 403)
+        self.assertEqual(res.json()["detail"], "Your business hides numbers, so your calls go through the office number.")
+        self.assertNotIn("9342012824", res.text)
+        push.assert_not_called()
+
+    def test_owner_cannot_hand_a_lead_to_a_hidden_number_caller(self):
+        db = FakeDB({"leads": {"id": LEAD_ID, "phone": "+919342012824", "name": None}, "callers": {"user_id": "u2"}})
+        seen = []
+
+        def hides(_db, _tenant, who):
+            seen.append(who)
+            return who.get("caller_id") == CALLER_ID
+
+        with patch("app.routes.calls.get_supabase", return_value=db),              patch("app.routes.calls.hides_numbers", side_effect=hides),              patch("app.services.notify.notify_user") as push:
+            res = self.client.post("/api/v1/calls/send-to-mobile", json={"lead_id": LEAD_ID, "caller_id": CALLER_ID})
+        self.assertEqual(res.status_code, 403)
+        self.assertNotIn("9342012824", res.text)
+        push.assert_not_called()
+        self.assertEqual(seen[-1], {"role": "caller", "caller_id": CALLER_ID})
+
 
 if __name__ == "__main__":
     unittest.main()

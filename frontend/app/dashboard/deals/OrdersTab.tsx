@@ -1,16 +1,18 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import useSWR from "swr";
 import { toast } from "sonner";
 import { CalendarCheck, ChevronRight, Download, Hourglass, IndianRupee, Loader2, MessageCircle, Package, ReceiptText, Search, Settings2 } from "lucide-react";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { OrderSettingsDialog } from "./orders/OrderSettingsDialog";
-import { api, type OrderChip, type OrderRow, type OrdersPage } from "@/lib/api";
+import { api, type OrderChip, type OrderRow, type OrdersPage, type RemindAllResult } from "@/lib/api";
 import { Select } from "@/components/ui/Select";
+import { Pagination, usePagedList } from "@/components/ui/Pagination";
 import { cn } from "@/lib/utils";
+import { MobileRecordCard, MobileRecordHeader } from "@/components/MobileRecord";
 import { DeliveryBadge, PaymentBadge, reportSend, rupees, whenShort } from "./orders/orderUi";
 
 const CHIPS: { key: OrderChip; label: string }[] = [
@@ -55,7 +57,7 @@ function Card({ icon: Icon, tint, label, value, lines, onSee }: {
   lines: { text: string; tone?: string }[]; onSee?: () => void;
 }) {
   return (
-    <div className="flex min-w-0 flex-col gap-1 rounded-2xl border border-[#e8edf2] bg-white px-4 py-3.5 shadow-sm sm:px-[18px]">
+    <div className="flex min-w-0 flex-col gap-1 rounded-2xl border border-[#e8edf2] bg-white p-3 shadow-sm sm:px-[18px] sm:py-3.5">
       <span className="flex items-center gap-2">
         <span className={cn("flex h-7 w-7 shrink-0 items-center justify-center rounded-[9px]", tint)} aria-hidden>
           <Icon size={15} />
@@ -64,7 +66,7 @@ function Card({ icon: Icon, tint, label, value, lines, onSee }: {
       </span>
       <span className="mt-1 font-display text-2xl font-extrabold leading-none tracking-tight text-[#0A1528] tabular-nums">{value}</span>
       {lines.map((line) => (
-        <span key={line.text} className={cn("truncate font-label text-xs font-semibold text-[#64748b]", line.tone)}>{line.text}</span>
+        <span key={line.text} className={cn("truncate font-label max-md:hidden text-xs font-semibold text-[#64748b]", line.tone)}>{line.text}</span>
       ))}
       {onSee && (
         <button type="button" onClick={onSee} className="mt-0.5 w-fit font-label text-xs font-bold text-primary-700 hover:text-primary-900">
@@ -82,7 +84,8 @@ export function OrdersTab({ canManage }: { canManage: boolean }) {
   const [days, setDays] = useState("30");
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  // /dashboard/deals?tab=orders&orderSettings=1 opens the order settings straight away (linked from Feedback).
+  const [settingsOpen, setSettingsOpen] = useState(useSearchParams().get("orderSettings") === "1");
   const { role } = useAuthRole();
 
   const query = { chip, channel, days: Number(days), q: search.trim() || undefined };
@@ -95,13 +98,41 @@ export function OrdersTab({ canManage }: { canManage: boolean }) {
     revalidateOnFocus: false,
   });
   const [submitting, setSubmitting] = useState(false);
+  const [bulk, setBulk] = useState<RemindAllResult | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  useEffect(() => setBulk(null), [chip, channel, days]); // counts belong to the filters they were made for
 
   const rows = data?.data ?? [];
+  const orderPages = usePagedList(rows, `${chip}|${channel}|${days}|${search.trim()}`);
   const counts = data?.counts;
   const cards = data?.cards;
   const period = periodText(days);
   const missing = useMemo(() => (setup?.templates ?? []).filter((t) => t.status === "MISSING" || t.status === "REJECTED"), [setup]);
   const pending = (setup?.templates ?? []).filter((t) => t.status === "PENDING");
+
+  // v9.2 screen 127: "Remind all" on Still to collect. First a dry run for the counts, then send.
+  async function remindAll(send: boolean) {
+    setBulkBusy(true);
+    try {
+      const out = await api.orders.remindAll({ channel, days: Number(days), state: chip === "advance" ? "advance" : "waiting", dry_run: !send });
+      if (!send) {
+        if (!out.will_send) toast.info(out.skipped_recent ? "Everyone here was reminded in the last day." : "Nobody to remind.");
+        setBulk(out.will_send ? out : null);
+        return;
+      }
+      setBulk(null);
+      const parts = [`Reminded ${out.sent}`];
+      if (out.share_only) parts.push(`${out.share_only} need Share on WhatsApp (open each order)`);
+      if (out.failed) parts.push(`${out.failed} couldn't get a pay link (is Razorpay connected in Settings › Payments?)`);
+      if (out.left) parts.push(`${out.left} more left: tap Remind all again`);
+      toast.success(parts.join(" · "));
+      await mutate();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Couldn't send the reminders");
+    } finally {
+      setBulkBusy(false);
+    }
+  }
 
   async function rowAction(row: OrderRow) {
     if (row.next_action === "remind") {
@@ -150,7 +181,7 @@ export function OrdersTab({ canManage }: { canManage: boolean }) {
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 sm:gap-3 xl:grid-cols-4">
         <Card icon={IndianRupee} tint="bg-emerald-50 text-emerald-700" label="Money in"
           value={cards ? rupees(cards.money_in.paise) : "—"}
           lines={[
@@ -202,35 +233,61 @@ export function OrdersTab({ canManage }: { canManage: boolean }) {
 
       <section className="rounded-2xl border border-[#e2e8f0] bg-white shadow-sm">
         <div className="flex flex-wrap items-center gap-2 border-b border-[#eef2f6] p-3.5">
-          <div className="flex min-w-0 flex-1 flex-wrap gap-1.5" role="group" aria-label="Show orders">
+          <div className="flex min-w-0 flex-1 flex-nowrap gap-1.5 overflow-x-auto max-md:w-full max-md:flex-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:flex-wrap" role="group" aria-label="Show orders">
             {CHIPS.map((c) => (
               <button key={c.key} type="button" onClick={() => setChip(c.key)} aria-pressed={chip === c.key}
                 className={cn(
-                  "whitespace-nowrap rounded-full border px-3 py-1.5 font-label text-xs font-bold transition-colors",
-                  chip === c.key ? "border-[#0A1528] bg-[#0A1528] text-white" : "border-[#e2e8f0] bg-white text-[#334155] hover:border-slate-300",
+                  "shrink-0 whitespace-nowrap rounded-full border px-3 py-1.5 max-md:h-8 max-md:py-0 font-label text-xs font-bold transition-colors",
+                  chip === c.key ? "border-primary bg-primary text-white" : "border-[#e2e8f0] bg-white text-[#334155] hover:border-slate-300",
                 )}>
                 {c.label}{counts ? <span className={cn("ml-1.5 tabular-nums", chip === c.key ? "text-white/80" : "text-[#94a3b8]")}>{counts[c.key]}</span> : null}
               </button>
             ))}
           </div>
-          <label className="relative w-full sm:w-52">
+          <label className="relative w-full max-md:order-1 sm:w-52">
             <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#64748b]" />
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Name, phone, order or item"
               aria-label="Search orders" type="search"
               className="h-9 w-full rounded-xl border border-[#e2e8f0] bg-[#f8fafc] pl-9 pr-3 text-xs text-[#0A1528] focus:outline-none focus:ring-2 focus:ring-primary-200" />
           </label>
+          <div className="flex items-center gap-2 max-md:order-2 max-md:w-full max-md:overflow-x-auto max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden max-md:[&>*]:h-8 max-md:[&>*]:shrink-0 md:contents">
           <Select size="sm" value={channel} onChange={(v) => setChannel(v as typeof channel)} options={CHANNELS} aria-label="Online or store"
             className="w-auto text-xs font-bold" />
           <Select size="sm" value={days} onChange={setDays} options={DAYS} aria-label="Period" className="w-auto text-xs font-bold" />
+          {canManage && (chip === "waiting" || chip === "advance") && (
+            <button type="button" onClick={() => remindAll(false)} disabled={bulkBusy}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 font-label text-xs font-bold text-amber-800 hover:border-amber-300 disabled:opacity-50">
+              {bulkBusy ? <Loader2 size={13} className="animate-spin" /> : <MessageCircle size={13} />} Remind all
+            </button>
+          )}
           <Link href="/dashboard/deals/day-closing" title="Check today's money against the cash drawer"
             className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#e2e8f0] bg-white px-3 font-label text-xs font-bold text-[#334155] hover:border-slate-300">
-            <CalendarCheck size={13} /> Day closing
+            <CalendarCheck size={13} /> Close today&apos;s cash
           </Link>
           <button type="button" onClick={() => setSettingsOpen(true)} aria-label="Order settings" title="Order settings"
             className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#e2e8f0] bg-white text-[#334155] hover:border-slate-300">
             <Settings2 size={14} />
           </button>
+          </div>
         </div>
+
+        {bulk && (
+          <div role="alertdialog" aria-label="Remind all" className="flex flex-wrap items-center gap-3 border-b border-amber-100 bg-amber-50/60 px-4 py-3">
+            <p className="min-w-0 flex-1 font-body text-xs leading-5 text-[#0A1528]">
+              <span className="font-bold">Send a payment reminder to {bulk.will_send} {bulk.will_send === 1 ? "customer" : "customers"}?</span>{" "}
+              Each gets their pay link on WhatsApp.
+              {bulk.left ? ` ${bulk.left} more after this (at most 20 a tap).` : ""}
+              {bulk.skipped_recent ? ` Skipped: ${bulk.skipped_recent} reminded in the last day.` : ""}
+              {bulk.skipped_cant ? ` ${bulk.skipped_cant} said stop, are blocked or have no phone.` : ""}
+            </p>
+            <button type="button" onClick={() => setBulk(null)} disabled={bulkBusy}
+              className="rounded-xl border border-[#e2e8f0] bg-white px-3 py-1.5 font-label text-xs font-bold text-[#334155]">Cancel</button>
+            <button type="button" onClick={() => remindAll(true)} disabled={bulkBusy}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-1.5 font-label text-xs font-bold text-white hover:bg-primary/90 disabled:opacity-50">
+              {bulkBusy && <Loader2 size={13} className="animate-spin" />} Send {bulk.will_send}
+            </button>
+          </div>
+        )}
 
         {isLoading && !data ? (
           <div className="flex min-h-[260px] items-center justify-center"><Loader2 className="animate-spin text-primary" /></div>
@@ -251,7 +308,8 @@ export function OrdersTab({ canManage }: { canManage: boolean }) {
             )}
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full min-w-[960px]">
               <thead>
                 <tr className="border-b border-[#eef2f6] text-left font-label text-[10px] font-bold uppercase tracking-wider text-on-surface-muted">
@@ -265,7 +323,7 @@ export function OrdersTab({ canManage }: { canManage: boolean }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#f1f5f9]">
-                {rows.map((row) => (
+                {orderPages.pageItems.map((row) => (
                   <tr key={row.id} onClick={() => router.push(`/dashboard/deals/orders/${row.id}`)}
                     className={cn("group cursor-pointer transition-colors hover:bg-[#f8fafc]", row.payment === "waiting" && "bg-amber-50/40")}>
                     <td className="px-4 py-3">
@@ -299,12 +357,39 @@ export function OrdersTab({ canManage }: { canManage: boolean }) {
               </tbody>
             </table>
           </div>
+          <div className="space-y-3 p-3 md:hidden">
+            {orderPages.pageItems.map((row) => (
+              <MobileRecordCard key={row.id} className={cn("p-3", row.payment === "waiting" && "bg-amber-50/40")}
+                onClick={() => router.push(`/dashboard/deals/orders/${row.id}`)}>
+                <MobileRecordHeader
+                  title={row.customer.name || row.customer.phone || "Walk-in"}
+                  subtitle={`${row.label} · ${whenShort(row.created_at)}`}
+                  aside={<PaymentBadge state={row.payment} />}
+                />
+                <p className="mt-2 text-[13px] tabular-nums text-on-surface">
+                  {rupees(row.total_paise)} · paid {rupees(row.paid_paise)} · due {rupees(row.balance_paise)}
+                </p>
+                {row.items && <p className="mt-1 truncate text-xs text-on-surface-muted">{row.items}</p>}
+                {(canManage || row.next_action === "open") && (
+                  <button type="button" onClick={(e) => { e.stopPropagation(); rowAction(row); }} disabled={busy === row.id}
+                    className="mt-3 inline-flex min-h-9 w-full items-center justify-center gap-1 rounded-xl border border-primary-200 bg-primary-50 px-3 text-[13px] font-bold text-primary-700 disabled:opacity-50">
+                    {busy === row.id && <Loader2 size={12} className="animate-spin" />}
+                    {ACTION_LABEL[row.next_action]}{row.next_action === "open" && <ChevronRight size={13} />}
+                  </button>
+                )}
+              </MobileRecordCard>
+            ))}
+          </div>
+          </>
+        )}
+        {rows.length > 0 && (
+          <Pagination page={orderPages.page} total={orderPages.total} onPageChange={orderPages.setPage} noun="orders" />
         )}
         {rows.length > 0 && (
           <div className="flex items-center justify-between gap-2 border-t border-[#eef2f6] px-4 py-2.5 text-[11px] text-[#64748b]">
-            <span>Showing {rows.length} {rows.length === 1 ? "order" : "orders"} · {period}</span>
+            <span>{period}</span>
             <Link href="/dashboard/deals?tab=insights" className="inline-flex items-center gap-1 font-bold text-primary-700 hover:text-primary-900">
-              <Download size={12} /> Monthly file for your auditor: Insights
+              <Download size={12} /> Download monthly GST file
             </Link>
           </div>
         )}

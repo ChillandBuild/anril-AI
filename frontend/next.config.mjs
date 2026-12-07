@@ -47,8 +47,8 @@ const nextConfig = {
         { source: "/blog", destination: "/new/blog" },
         { source: "/blog/:slug", destination: "/new/blog/:slug" },
         { source: "/website-development", destination: "/new/website-development" },
-        // The six product pages (app/new/[slug]); keep in step with PRODUCT_PAGES in landing-content.ts.
-        ...["whatsapp-chatbot", "bulk-whatsapp-sender", "whatsapp-crm", "telecaller-software", "whatsapp-payments", "social-media-ads"].map(
+        // The six product pages and three "alternative" pages (app/new/[slug]); keep in step with ALL_LANDINGS in landing-content.ts.
+        ...["whatsapp-chatbot", "bulk-whatsapp-sender", "whatsapp-crm", "telecaller-software", "whatsapp-payments", "social-media-ads", "wati-alternative", "interakt-alternative", "aisensy-alternative"].map(
           (slug) => ({ source: `/${slug}`, destination: `/new/${slug}` }),
         ),
       ],

@@ -122,9 +122,35 @@ def test_delivered_message_thanks_and_asks_for_a_review_when_the_link_is_set(db)
 def test_settings_keep_the_review_link_https_only(db):
     with pytest.raises(orders.OrderError):
         orders.save_order_settings(db, T, {"working_label": "Stitching", "google_review_link": "javascript:alert(1)"})
-    with patch("app.config_dynamic.invalidate_cache"):
+    with patch("app.config_dynamic.invalidate_cache"), patch("app.config_dynamic.get_setting", return_value=None):
         saved = orders.save_order_settings(db, T, {"working_label": "  Stitching ", "google_review_link": "https://g.page/r/x"})
-    assert saved == {"working_label": "Stitching", "google_review_link": "https://g.page/r/x"}
+    assert saved == {"working_label": "Stitching", "google_review_link": "https://g.page/r/x", "order_number_prefix": "D-"}
+
+
+def _prefix_rows(db):
+    return [r for r in db.rows("app_settings") if r.get("key") == "order_number_prefix"]
+
+
+def test_order_number_prefix_is_cleaned_saved_and_kept(db):
+    with patch("app.config_dynamic.invalidate_cache"), patch("app.config_dynamic.get_setting", return_value="AST-"):
+        saved = orders.save_order_settings(db, T, {"working_label": "Stitching", "order_number_prefix": " ast- "})
+        assert saved["order_number_prefix"] == "AST-"
+        # A save from a screen that doesn't send the field keeps the saved prefix and writes no new one.
+        before = len(_prefix_rows(db))
+        kept = orders.save_order_settings(db, T, {"working_label": "Stitching"})
+        assert kept["order_number_prefix"] == "AST-" and len(_prefix_rows(db)) == before
+    for bad in ("A B", "-AST", "TOOLONGPREFIX", "AST#"):
+        with pytest.raises(orders.OrderError):
+            orders.save_order_settings(db, T, {"working_label": "x", "order_number_prefix": bad})
+
+
+def test_order_code_uses_the_saved_number_else_the_old_format():
+    from app.services import deals
+    assert deals.order_code({"deal_number": 11, "order_code": "AST-0011"}) == "AST-0011"
+    assert deals.order_code({"deal_number": 7}) == "D-0007"
+    assert deals.order_code({"deal_number": 7, "order_code": "  "}) == "D-0007"
+    assert deals.format_deal_number(12, "INV/") == "INV/0012"
+    assert deals.clean_order_prefix("") == "D-"
 
 
 def test_goes_out_next_lists_the_step_messages_then_reminders():
@@ -170,3 +196,69 @@ def test_new_bill_notes_when_staff_change_the_shop_advance(db):
     assert out["order"]["advance_note"] == "Advance rule 30% (₹1,950). Staff changed it to ₹1,000 for this order."
     assert same["order"]["advance_note"] is None
     assert any(a.get("action") == "order.advance_changed" for a in db.rows("app_audit_logs"))
+
+
+def test_new_bill_refuses_a_changed_advance_when_the_owner_locked_it(db):
+    rule = {"kind": "percent", "value": 30, "min_total_paise": 0}
+    bill = {"mode": "later", "phone": "9840011111", "items": [{"catalog_item_id": "kurti", "qty": 10}], "method": "cash"}
+    with patch("app.services.order_quotes.advance_rule", return_value=rule), \
+         patch.object(orders, "notify", AsyncMock(return_value={"sent": False})), \
+         patch("app.services.inbound_lead.create_inbound_lead", return_value="L1"):
+        with pytest.raises(orders.OrderError, match="owner set one advance rule"):
+            run(orders.create_bill(db, T, {**bill, "advance_paise": 100000}, user_id="u1", may_change_advance=False))
+        ok = run(orders.create_bill(db, T, {**bill, "advance_paise": 195000}, user_id="u1", may_change_advance=False))
+    assert ok["order"]["advance_note"] is None
+
+
+# ── P119: "Only I can see cost price and profit" on the day closing ─────────────
+
+def _day_routes(db, monkeypatch, role, on):
+    import json as _json
+
+    from app.routes import orders as orders_routes
+    monkeypatch.setattr(orders_routes, "get_supabase", lambda: db)
+    if on is not None:
+        db.rows("app_settings").append({"tenant_id": T, "key": "cost_privacy", "value": _json.dumps({"owner_only": on}),
+                                        "is_secret": False})
+    ctx = {"tenant_id": T, "user_id": "u1", "role": role, "caller_id": None, "permissions": ["deals.view", "deals.manage"]}
+    return orders_routes, ctx
+
+
+@pytest.mark.parametrize("on", [None, False])
+def test_day_closing_switch_off_is_unchanged(db, monkeypatch, on):
+    _today_money(db)
+    dc.add_expense(db, T, TODAY, "Tea & food", 35000, "Meena", "u1")
+    routes, ctx = _day_routes(db, monkeypatch, "manager", on)
+    assert routes.day_closing(day=None, ctx=ctx) == dc.summary(db, T, TODAY)
+    assert routes.export_day_closing(day=None, ctx=ctx).body.decode("utf-8-sig") == dc.export_csv(db, T, TODAY)
+
+
+def test_day_closing_switch_on_hides_each_expense_amount_but_keeps_the_totals(db, monkeypatch):
+    _today_money(db)
+    dc.add_expense(db, T, TODAY, "Tea & food", 35000, "Meena", "u1")
+    dc.add_expense(db, T, TODAY, "Transport", 120000, "Bala", "u1")
+    full = dc.summary(db, T, TODAY)
+    routes, ctx = _day_routes(db, monkeypatch, "manager", True)
+    s = routes.day_closing(day=None, ctx=ctx)
+    assert s["costs_hidden"] is True
+    assert [e["label"] for e in s["expenses"]["items"]] == ["Tea & food", "Transport"]
+    assert all("amount_paise" not in e for e in s["expenses"]["items"])
+    assert s["drawer"] == full["drawer"] and s["drawer"]["cash_expenses_paise"] == 155000  # staff still count the cash
+    after_add = routes.add_cash_expense(routes.CashExpenseIn(label="Milk", amount_paise=2000), ctx=ctx)
+    assert all("amount_paise" not in e for e in after_add["expenses"]["items"]) and after_add["costs_hidden"] is True
+    csv_text = routes.export_day_closing(day=None, ctx=ctx).body.decode("utf-8-sig")
+    assert "350.0" not in csv_text and "1200.0" not in csv_text and "Tea & food" in csv_text
+    # the owner sees every amount
+    owner = {**ctx, "role": "owner"}
+    assert routes.day_closing(day=None, ctx=owner) == dc.summary(db, T, TODAY)
+
+
+def test_close_day_switch_on_hides_each_expense_amount(db, monkeypatch):
+    _today_money(db)
+    dc.add_expense(db, T, TODAY, "Tea & food", 35000, "Meena", "u1")
+    routes, ctx = _day_routes(db, monkeypatch, "manager", True)
+    out = routes.close_day(routes.CloseDayIn(opening_paise=200000, counted_paise=980000), ctx=ctx)
+    assert out["costs_hidden"] is True
+    assert [e["label"] for e in out["expenses"]["items"]] == ["Tea & food"]
+    assert all("amount_paise" not in e for e in out["expenses"]["items"])
+    assert "difference_paise" in out  # the drawer result stays: staff counted it

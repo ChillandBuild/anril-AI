@@ -11,6 +11,7 @@ import {
   SETTINGS_ITEMS,
   settingsItemsFor,
   settingsItemsForMember,
+  settingsHomeItemsFor,
 } from "./settingsNavigation";
 
 describe("getVisibleSettingsItems", () => {
@@ -38,8 +39,8 @@ describe("getVisibleSettingsItems", () => {
     const noEntitlements = getVisibleSettingsItems([]).map((item) => item.label);
     const simOnly = getVisibleSettingsItems(["telecalling_sim"]).map((item) => item.label);
 
-    expect(noEntitlements).toContain("Business details");
-    expect(simOnly).toContain("Business details");
+    expect(noEntitlements).toContain("Business details & bills");
+    expect(simOnly).toContain("Business details & bills");
   });
 });
 
@@ -94,8 +95,10 @@ describe("the Settings list", () => {
   it("has the 4 groups in order and one link after them, with the new labels and the same addresses", () => {
     expect(SETTINGS_GROUP_ORDER).toEqual(["My business", "Connections", "Team & roles", "Alerts & automations"]);
     expect(SETTINGS_ITEMS.map((item) => [item.group, item.label, item.href])).toEqual([
-      ["My business", "Business details", "/dashboard/settings/account"],
-      ["My business", "Anril AI for Claude", "/dashboard/settings/claude"],
+      ["My business", "Your account", "/dashboard/settings/your-account"],
+      ["My business", "Business details & bills", "/dashboard/settings/account"],
+      ["My business", "Open hours", "/dashboard/settings/business-hours"],
+      ["My business", "Businesses on this number", "/dashboard/settings/businesses"],
       ["My business", "Payments & advance", "/dashboard/settings/payments"],
       ["My business", "Target & profit", "/dashboard/settings/target"],
       ["My business", "Text size", "/dashboard/settings/display"],
@@ -103,6 +106,7 @@ describe("the Settings list", () => {
       ["Connections", "Calling", "/dashboard/settings/telecalling-behavior"],
       ["Connections", "Calling rules", "/dashboard/settings/calling-rules"],
       ["Connections", "Limits & Meta charges", "/dashboard/settings/meta-charges"],
+      ["Connections", "Anril AI for Claude", "/dashboard/settings/claude"],
       ["Team & roles", "Team & roles", "/dashboard/roles"],
       ["Alerts & automations", "Alerts", "/dashboard/settings/alerts"],
       ["Alerts & automations", "Push & lead claims", "/dashboard/settings/notifications"],
@@ -114,7 +118,7 @@ describe("the Settings list", () => {
   it("groups the items for rendering, with Plans & subscription left loose", () => {
     const { groups, loose } = groupSettingsItems(getVisibleSettingsItems([], false));
     expect(groups.map((g) => [g.group, g.items.map((i) => i.label)])).toEqual([
-      ["My business", ["Business details", "Payments & advance", "Target & profit", "Text size"]],
+      ["My business", ["Your account", "Business details & bills", "Open hours", "Businesses on this number", "Payments & advance", "Target & profit", "Text size"]],
       ["Connections", ["Channels", "Calling", "Calling rules", "Limits & Meta charges"]],
       ["Team & roles", ["Team & roles"]],
       ["Alerts & automations", ["Alerts", "Push & lead claims", "Automations"]],
@@ -137,8 +141,8 @@ describe("per-item gates (desktop)", () => {
 
   it("an active owner sees everything (with Claude switched on)", () => {
     expect(labels(access("owner", []))).toEqual([
-      "Business details", "Anril AI for Claude", "Payments & advance", "Target & profit", "Text size",
-      "Channels", "Calling", "Calling rules", "Limits & Meta charges", "Team & roles", "Alerts", "Push & lead claims", "Automations", "Plans & subscription",
+      "Your account", "Business details & bills", "Open hours", "Businesses on this number", "Payments & advance", "Target & profit", "Text size",
+      "Channels", "Calling", "Calling rules", "Limits & Meta charges", "Anril AI for Claude", "Team & roles", "Alerts", "Push & lead claims", "Automations", "Plans & subscription",
     ]);
   });
 
@@ -149,14 +153,14 @@ describe("per-item gates (desktop)", () => {
 
   it("a settings-only member sees the settings pages but not Team & roles or Plans", () => {
     expect(labels(access("caller", ["settings.view"]))).toEqual([
-      "Business details", "Anril AI for Claude", "Payments & advance", "Target & profit", "Text size",
-      "Channels", "Calling", "Calling rules", "Limits & Meta charges", "Alerts", "Push & lead claims", "Automations",
+      "Your account", "Business details & bills", "Open hours", "Businesses on this number", "Payments & advance", "Target & profit", "Text size",
+      "Channels", "Calling", "Calling rules", "Limits & Meta charges", "Anril AI for Claude", "Alerts", "Push & lead claims", "Automations",
     ]);
   });
 
   it("a roles-only subscribed member sees only Team & roles", () => {
-    expect(labels(access("caller", ["roles.view"]))).toEqual(["Text size", "Team & roles"]);
-    expect(labels(access("caller", ["roles.manage"]))).toEqual(["Text size", "Team & roles"]);
+    expect(labels(access("caller", ["roles.view"]))).toEqual(["Your account", "Text size", "Team & roles"]);
+    expect(labels(access("caller", ["roles.manage"]))).toEqual(["Your account", "Text size", "Team & roles"]);
   });
 
   it("Team & roles needs a subscription even with roles.manage", () => {
@@ -168,9 +172,9 @@ describe("per-item gates (desktop)", () => {
     expect(labels(access("caller", ["subscription.manage"], "expired"))).toEqual(["Plans & subscription"]);
   });
 
-  it("a telecaller with no settings permissions still sees Text size, and nothing else", () => {
-    expect(labels(access("caller", ["leads.view"]))).toEqual(["Text size"]);
-    expect(labels(access("caller", []))).toEqual(["Text size"]);
+  it("a telecaller with no settings permissions still sees Your account and Text size, and nothing else", () => {
+    expect(labels(access("caller", ["leads.view"]))).toEqual(["Your account", "Text size"]);
+    expect(labels(access("caller", []))).toEqual(["Your account", "Text size"]);
   });
 
   it("Text size still follows the subscription rule", () => {
@@ -178,13 +182,13 @@ describe("per-item gates (desktop)", () => {
     expect(labels(access("caller", ["leads.view"], "expired"))).toEqual([]);
   });
 
-  it("only Text size is open to all; every other row keeps a permission", () => {
-    expect(SETTINGS_ITEMS.filter((item) => item.openToAll).map((item) => item.label)).toEqual(["Text size"]);
+  it("only Your account and Text size are open to all; every other row keeps a permission", () => {
+    expect(SETTINGS_ITEMS.filter((item) => item.openToAll).map((item) => item.label)).toEqual(["Your account", "Text size"]);
     expect(SETTINGS_ITEMS.filter((item) => !item.openToAll).every((item) => item.permissionAny.length > 0)).toBe(true);
   });
 
   it("the My business card describes its new rows", () => {
-    expect(SETTINGS_GROUP_INFO["My business"].description).toBe("Business details, payments, your target and text size.");
+    expect(SETTINGS_GROUP_INFO["My business"].description).toBe("Business details, open hours, businesses on this number, payments, your target and text size.");
   });
 
   it("Alerts still needs the notifications entitlement", () => {
@@ -199,18 +203,38 @@ describe("per-item gates (phone drawer: permissions only, no subscription check,
 
   it("owner sees every row", () => {
     expect(labels("owner", [])).toEqual([
-      "Business details", "Payments & advance", "Target & profit", "Text size",
+      "Your account", "Business details & bills", "Open hours", "Businesses on this number", "Payments & advance", "Target & profit", "Text size",
       "Channels", "Calling", "Calling rules", "Limits & Meta charges", "Team & roles", "Alerts", "Push & lead claims", "Automations", "Plans & subscription",
     ]);
   });
 
   it("each row keeps its own permission", () => {
     expect(labels("agent", ["settings.manage"])).toEqual([
-      "Business details", "Payments & advance", "Target & profit", "Text size", "Channels", "Calling", "Calling rules", "Limits & Meta charges", "Alerts", "Push & lead claims", "Automations",
+      "Your account", "Business details & bills", "Open hours", "Businesses on this number", "Payments & advance", "Target & profit", "Text size", "Channels", "Calling", "Calling rules", "Limits & Meta charges", "Alerts", "Push & lead claims", "Automations",
     ]);
-    expect(labels("agent", ["roles.view"])).toEqual(["Text size", "Team & roles"]);
-    expect(labels("agent", ["subscription.manage"])).toEqual(["Text size", "Plans & subscription"]);
-    expect(labels("agent", ["leads.view"])).toEqual(["Text size"]);
-    expect(labels(null, [])).toEqual(["Text size"]);
+    expect(labels("agent", ["roles.view"])).toEqual(["Your account", "Text size", "Team & roles"]);
+    expect(labels("agent", ["subscription.manage"])).toEqual(["Your account", "Text size", "Plans & subscription"]);
+    expect(labels("agent", ["leads.view"])).toEqual(["Your account", "Text size"]);
+    expect(labels(null, [])).toEqual(["Your account", "Text size"]);
+  });
+});
+
+describe("Settings home extras", () => {
+  const nav = (role: string, permissions: string[]) => ({
+    role, permissions, isSubscribed: true,
+    canAny: (p: string[]) => role === "owner" || p.some((x) => permissions.includes(x)),
+  }) as unknown as Parameters<typeof settingsHomeItemsFor>[0];
+
+  it("shows Auto-reply & handover on the home cards, before Automations, for people who may open it", () => {
+    const labels = settingsHomeItemsFor(nav("owner", []), [], false).map((i) => i.label);
+    const at = labels.indexOf("Auto-reply & handover");
+    expect(at).toBeGreaterThan(-1);
+    expect(labels[at + 1]).toBe("Automations");
+    expect(settingsHomeItemsFor(nav("caller", ["roles.view"]), [], false).map((i) => i.label)).not.toContain("Auto-reply & handover");
+  });
+
+  it("keeps it out of the Settings list itself, so the sidebar and phone menu are unchanged", () => {
+    expect(SETTINGS_ITEMS.map((i) => i.href)).not.toContain("/dashboard/settings/auto-reply");
+    expect(isSettingsPath("/dashboard/settings/auto-reply")).toBe(false);
   });
 });

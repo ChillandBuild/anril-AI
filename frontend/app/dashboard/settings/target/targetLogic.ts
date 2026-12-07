@@ -130,3 +130,10 @@ export function costCoverageLine(c: { with_cost: number; total: number } | null 
   if (!c) return null;
   return `Items with a cost price: ${c.with_cost.toLocaleString("en-IN")} of ${c.total.toLocaleString("en-IN")}`;
 }
+
+/** "Add 4 missing in Catalogue" when some items have no cost price yet; null when none are missing. */
+export function missingCostLabel(c: { with_cost: number; total: number } | null | undefined): string | null {
+  if (!c) return null;
+  const missing = c.total - c.with_cost;
+  return missing > 0 ? `Add ${missing.toLocaleString("en-IN")} missing in Catalogue` : null;
+}

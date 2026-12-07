@@ -1,23 +1,17 @@
-import { createClient } from "@/lib/supabase/server";
-import { serverFetchJson } from "@/lib/serverApi";
-import { NotesGate } from "./NotesGate";
-import type { Lead } from "@/lib/api";
+import { redirect } from "next/navigation";
 
-interface LeadsWithActivityResponse {
-  data: Lead[];
-}
-
-export default async function NotesPage() {
-  const supabase = await createClient();
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
-  const token = session?.access_token;
-
-  const seed = await serverFetchJson<LeadsWithActivityResponse>(
-    "/api/v1/lead-notes/leads-with-activity",
-    token,
-  );
-
-  return <NotesGate fallbackLeads={seed} />;
+// Call reviews moved to /dashboard/call-reviews; old links and bookmarks keep working, query string included.
+export default function NotesRedirect({
+  searchParams,
+}: {
+  searchParams: Record<string, string | string[] | undefined>;
+}) {
+  const params = searchParams;
+  const qs = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (Array.isArray(value)) value.forEach((v) => qs.append(key, v));
+    else if (value !== undefined) qs.set(key, value);
+  }
+  const suffix = qs.toString();
+  redirect(suffix ? `/dashboard/call-reviews?${suffix}` : "/dashboard/call-reviews");
 }

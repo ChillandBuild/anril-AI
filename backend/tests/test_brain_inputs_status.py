@@ -40,14 +40,14 @@ class TestInputs:
         settings[(T1, "business_description")] = _full_description()
         row = inputs.description_row(T1, "owner")
         assert [s["key"] for s in row["sections"]] == [s.key for s in business_profile.SECTIONS]
-        assert row["state"] == "ok" and row["label"] == f"Description ({len(business_profile.SECTIONS)} sections)"
+        assert row["state"] == "ok" and row["label"] == f"About your business ({len(business_profile.SECTIONS)} parts)"
 
         grown = [*business_profile.SECTIONS, business_profile.Section("extra", "EXTRA PART", "Extra part", "", 10)]
         monkeypatch.setattr(business_profile, "SECTIONS", grown)
         row = inputs.description_row(T1, "owner")
         assert len(row["sections"]) == len(grown)
         assert row["sections"][-1] == {"key": "extra", "label": "Extra part", "filled": False}
-        assert row["state"] == "attention" and row["label"] == f"Description ({len(grown)} sections)"
+        assert row["state"] == "attention" and row["label"] == f"About your business ({len(grown)} parts)"
 
     def test_description_reports_filled_and_empty_per_section(self, settings):
         first = business_profile.SECTIONS[0]

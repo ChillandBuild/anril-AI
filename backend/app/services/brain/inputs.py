@@ -41,15 +41,15 @@ def description_row(tenant_id: str, role: str | None) -> dict:
     done = sum(1 for s in sections if s["filled"])
     total = len(sections)
     if done == total:
-        state, detail = "ok", f"All {total} sections filled"
+        state, detail = "ok", f"All {total} parts filled"
     elif done:
-        state, detail = "attention", f"{done} of {total} sections filled"
+        state, detail = "attention", f"{done} of {total} parts filled"
     elif text:
-        state, detail = "attention", "Not in sections yet"
+        state, detail = "attention", "Not in parts yet"
     else:
         state, detail = "missing", "Not written yet"
     row = _row(
-        "description", f"Description ({total} sections)", state, detail,
+        "description", f"About your business ({total} parts)", state, detail,
         "/dashboard/knowledge?tab=description", role == OWNER_ROLE, OWNER_ONLY,
     )
     return {**row, "sections": sections}
@@ -71,7 +71,7 @@ def services_row(tenant_id: str, db, can_edit: bool) -> dict:
     elif packages:
         state, detail = "off", "Switched off"
     else:
-        state, detail = "missing", "Not set up"
+        state, detail = "missing", "No services in your catalogue yet"
     return _row("services", "Services", state, detail, "/dashboard/services", can_edit, NEEDS_MANAGE)
 
 
@@ -79,8 +79,8 @@ def products_row(db, tenant_id: str, can_edit: bool) -> dict:
     """Only ready items reach Anril; draft ones are a flag on this row, not their own card."""
     ready = _count(db, "catalog_items", tenant_id, status="ready")
     drafts = _count(db, "catalog_items", tenant_id, status="draft")
-    state, detail = ("ok", f"{ready} ready") if ready else ("missing", "No ready products")
-    row = _row("products", "Products and AI rules", state, detail, "/dashboard/catalog", can_edit, NEEDS_MANAGE)
+    state, detail = ("ok", f"{ready} item{'s' if ready != 1 else ''} in your catalogue") if ready else ("missing", "No items in your catalogue yet")
+    row = _row("products", "Products", state, detail, "/dashboard/catalog", can_edit, NEEDS_MANAGE)
     flag = f"{drafts} draft product{'s' if drafts != 1 else ''} Anril can't see yet" if drafts else None
     return {**row, "flag": flag}
 

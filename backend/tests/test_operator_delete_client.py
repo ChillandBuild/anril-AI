@@ -26,6 +26,7 @@ BLOCKING_TABLES = {
     "voice_numbers", "ad_campaigns", "bot_flows", "broadcast_failed_contacts",
     "caller_status_logs", "meta_templates", "whatsapp_insights_snapshots",
     "conversations", "knowledge_versions", "knowledge_reviews",
+    "campaign_followup_sends", "campaign_followups",
 }
 
 
@@ -86,6 +87,12 @@ class OperatorDeleteClientTests(unittest.TestCase):
         db.table.side_effect = table
         mock_get_db.return_value = db
         return db, cleared
+
+    def test_campaign_follow_up_tables_are_cleared_before_reengagement(self):
+        from app.routes.operator import _ALL_TENANT_TABLES
+        t = list(_ALL_TENANT_TABLES)
+        self.assertLess(t.index("campaign_followup_sends"), t.index("campaign_followups"))
+        self.assertLess(t.index("campaign_followups"), t.index("reengagement_logs"))
 
     @patch("app.routes.operator.get_supabase")
     def test_delete_clears_every_blocking_table_and_succeeds(self, mock_get_db):

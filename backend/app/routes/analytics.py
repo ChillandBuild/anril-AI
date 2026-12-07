@@ -17,10 +17,12 @@ from fastapi.responses import Response, StreamingResponse
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import get_tenant_and_role
 from app.services.pagination import fetch_all_rows
+from app.services.reports_common import phone_cell
 from app.services.inbound_leads_logic import INBOUND_SOURCES, aggregate_inbound
 from app.services.assignment import get_telecalling_config
 from app.services.call_evaluation import strip_evaluation
 from app.services.call_teams import assert_caller_in_scope, caller_scope
+from app.services.call_recordings import sign_recordings
 from app.services.call_wrapup import CONNECTS, OUTCOMES, connect_rate as wrapup_connect_rate
 from app.services.analytics_compare import (
     CSV_FIELDNAMES,
@@ -218,6 +220,17 @@ def _ist_today_start_utc() -> datetime:
     now_ist = now_utc + IST_OFFSET
     midnight_ist = now_ist.replace(hour=0, minute=0, second=0, microsecond=0)
     return midnight_ist - IST_OFFSET
+
+
+def _before(iso_ts: str | None, cutoff: datetime) -> bool:
+    """True when the timestamp is earlier than cutoff; an unreadable one counts as earlier (whole day kept)."""
+    try:
+        ts = datetime.fromisoformat(str(iso_ts).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return True
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    return ts < cutoff
 
 
 def _to_ist_date(iso_ts: str | None) -> str:
@@ -682,6 +695,8 @@ async def telecalling_analytics(
             "caller_id": cid,
             "name": c.get("name"),
             "calls_today": c_calls_count,
+            # the team-wide connected_calls rule (manual_status "connected"), for this caller
+            "connected_today": sum(1 for l in caller_calls if l.get("manual_status") == "connected"),
             "total_minutes_today": c_talk_minutes_today,
             "conversion_rate": conv_rate,
             "connect_rate": c_connect_rate,
@@ -844,7 +859,7 @@ async def qa_queue(
     res = await asyncio.to_thread(
         query.order("score").order("created_at", desc=True).range(offset, offset + limit - 1).execute
     )
-    return {"data": mask_transcripts(res.data), "total": res.count or 0, "page": page, "limit": limit}
+    return {"data": sign_recordings(db, mask_transcripts(res.data)), "total": res.count or 0, "page": page, "limit": limit}
 
 
 @router.get("/caller-timeline")
@@ -962,7 +977,7 @@ async def export_telecalling(
     fieldnames = [
         "call_log_id", "created_at", "caller_id", "caller_name",
         "lead_id", "lead_name", "lead_phone", "duration_seconds",
-        "outcome", "disposition", "manual_status", "status", "provider", "feedback_source", "recording_url",
+        "outcome", "disposition", "manual_status", "status", "provider", "feedback_source", "has_recording",
     ]
     # SIM clients get no evaluation at all: no score columns in the export either.
     if not is_sim:
@@ -979,7 +994,7 @@ async def export_telecalling(
             "caller_name": (row.get("callers") or {}).get("name") or "",
             "lead_id": row.get("lead_id") or "",
             "lead_name": (row.get("leads") or {}).get("name") or "",
-            "lead_phone": (row.get("leads") or {}).get("phone") or "",
+            "lead_phone": phone_cell((row.get("leads") or {}).get("phone")),
             "duration_seconds": row.get("duration_seconds") or 0,
             "outcome": row.get("outcome") or "",
             "disposition": row.get("disposition") or "",
@@ -987,7 +1002,8 @@ async def export_telecalling(
             "status": row.get("status") or "",
             "provider": row.get("provider") or "",
             "feedback_source": row.get("feedback_source") or "",
-            "recording_url": row.get("recording_url") or "",
+            # yes/no, never the link: a link in a file would play for whoever gets the file.
+            "has_recording": "yes" if row.get("recording_url") else "no",
         }
         if not is_sim:
             record["score"] = row.get("score") if row.get("score") is not None else ""
@@ -1088,6 +1104,11 @@ async def funnel_analytics(tenant_id: str = Depends(get_analytics_tenant_id)):
     }
 
 
+def _utcnow() -> datetime:
+    """The overview's clock (tests pin it)."""
+    return datetime.now(timezone.utc)
+
+
 def _pct_trend(current: int, prior: int) -> float | None:
     """None when there's no meaningful baseline (prior window had zero
     activity) -- going from 0 to any activity isn't a "% increase," it's new,
@@ -1097,6 +1118,23 @@ def _pct_trend(current: int, prior: int) -> float | None:
     return round((current - prior) / prior * 100)
 
 
+async def _couldnt_answer_today(db, tenant_id: str) -> int:
+    """Chats today (IST) handed to a person because the AI had no answer: the AI report card's own
+    "couldn't answer" count (ai_report_card_counts, knowledge_gaps), for today's range. The database function only:
+    its server-side fallback reads every message of the day, which the overview never does. 0 when it can't be counted."""
+    from app.services import ai_setup_report as report
+
+    def count() -> int:
+        counted = report._counts_in_database(db, tenant_id, report.period_for(1))
+        return int((counted or {}).get("knowledge_gaps") or 0)
+
+    try:
+        return await asyncio.to_thread(count)
+    except Exception as exc:
+        logger.warning("overview: couldn't-answer count unavailable: %s", exc)
+        return 0
+
+
 @router.get("/overview")
 async def overview_analytics(
     tenant_id: str = Depends(get_dashboard_analytics_tenant_id),
@@ -1104,12 +1142,13 @@ async def overview_analytics(
 ):
     """Dashboard root — KPIs and N-day series."""
     db = get_supabase()
-    now = datetime.now(timezone.utc)
+    now = _utcnow()
     today_start = _ist_today_start_utc()
     today_ist_date = (now + IST_OFFSET).date()
     today_iso_date = today_ist_date.isoformat()
 
     window_start_dt, _ = _range_params(range)
+    # converted_7d keeps the rolling window; the new-lead trend below uses IST days.
     window_span = now - window_start_dt
     prior_window_start_dt = window_start_dt - window_span
 
@@ -1123,6 +1162,16 @@ async def overview_analytics(
     while _cursor <= today_ist_date:
         days_iso_ist.append(_cursor.isoformat())
         _cursor += timedelta(days=1)
+    # The same number of whole IST days immediately before the shown ones (a 7-day
+    # view compares days -6..0 with days -13..-7), so both sides are full days.
+    prior_days_iso_ist = [
+        (date.fromisoformat(d) - timedelta(days=_day_count)).isoformat() for d in days_iso_ist
+    ]
+    # Today is only partly over, so the previous window's last day is cut at the same clock time:
+    # at 9 am a week-so-far is compared with a week-so-far, not with 7 full days (a false morning drop).
+    prior_cutoff = now - timedelta(days=_day_count)
+    prior_last_day = prior_days_iso_ist[-1]
+    today_elapsed_share = ((now + IST_OFFSET) - datetime.combine(today_ist_date, datetime.min.time(), (now + IST_OFFSET).tzinfo)).total_seconds() / 86400
 
     leads_rows = await fetch_all_rows(
         lambda: db.table("leads")
@@ -1131,16 +1180,9 @@ async def overview_analytics(
         .is_("deleted_at", "null")
     )
 
-    prior_leads_rows = await fetch_all_rows(
-        lambda: db.table("leads")
-        .select("id,created_at,converted_at,segment")
-        .eq("tenant_id", tenant_id)
-        .is_("deleted_at", "null")
-        .gte("created_at", prior_window_start_dt.isoformat())
-        .lt("created_at", window_start_dt.isoformat())
-    )
-
     daily_leads_map = {d: 0 for d in days_iso_ist}
+    prior_daily_leads_map = {d: 0 for d in prior_days_iso_ist}
+    prior_hot_among_new = 0
     # Leads created within the window whose *current* segment is Hot (A) --
     # not a count of hot-segment scoring events, which double-counts a lead
     # every time they get rescored while already Hot. Reflects "of today's
@@ -1160,6 +1202,9 @@ async def overview_analytics(
         "indiamart": 0, "justdial": 0,
         "website": 0, "api": 0, "store": 0, "meta_form": 0,
     }
+    # Leads created in the last 7 IST days (today included), same shape as the two above.
+    channel_breakdown_7d = {k: 0 for k in channel_breakdown}
+    week_first_iso_date = (today_ist_date - timedelta(days=6)).isoformat()
     converted_7d = 0
     converted_today = 0
     funnel_inquiries = 0
@@ -1175,6 +1220,10 @@ async def overview_analytics(
         is_today = created == today_iso_date
         if created in daily_leads_map:
             daily_leads_map[created] += 1
+        elif created in prior_daily_leads_map and (created != prior_last_day or _before(lead.get("created_at"), prior_cutoff)):
+            prior_daily_leads_map[created] += 1
+            if lead.get("segment") == "A":
+                prior_hot_among_new += 1
         converted_at = lead.get("converted_at")
         if converted_at:
             funnel_converted += 1
@@ -1194,6 +1243,8 @@ async def overview_analytics(
             channel_breakdown[src] += 1
             if is_today:
                 channel_breakdown_today[src] += 1
+            if week_first_iso_date <= created <= today_iso_date:
+                channel_breakdown_7d[src] += 1
         if lead.get("ad_campaign_id"):
             ad_attributed_leads += 1
             if is_today:
@@ -1206,11 +1257,12 @@ async def overview_analytics(
 
     total_leads = len(leads_rows)
 
-    prior_new_leads = len(prior_leads_rows)
+    # The trend counts the same thing as the number Home shows: new leads plus
+    # returning ad leads (added below once the returning counts are fetched).
+    prior_new_leads = sum(prior_daily_leads_map.values())
     current_new_leads = sum(daily_leads_map.values())
-    daily_leads_trend_pct = _pct_trend(current_new_leads, prior_new_leads)
 
-    # Scans the full leads_rows population, not prior_leads_rows -- a lead's
+    # Scans the full leads_rows population, not just leads created in the prior window -- a lead's
     # created_at and converted_at can fall in different windows (created 3
     # weeks ago, converted this week), so filtering by created_at would miss
     # it. Bounded above by window_start_dt so conversions already counted in
@@ -1223,7 +1275,6 @@ async def overview_analytics(
     converted_7d_trend_pct = _pct_trend(converted_7d, prior_converted_7d)
 
     new_hot_leads_7d = sum(hot_among_new_daily_map.values())
-    prior_hot_among_new = sum(1 for lead in prior_leads_rows if lead.get("segment") == "A")
     new_hot_leads_7d_trend_pct = _pct_trend(new_hot_leads_7d, prior_hot_among_new)
 
     # Aggregate in SQL, never by pulling raw rows: PostgREST caps result sets
@@ -1314,12 +1365,12 @@ async def overview_analytics(
     # series is a whole IST day, matching the buckets it is merged into.
     returning_window_start = (
         datetime.combine(
-            date.fromisoformat(days_iso_ist[0]), datetime.min.time(), timezone.utc
+            date.fromisoformat(prior_days_iso_ist[0]), datetime.min.time(), timezone.utc
         )
         - IST_OFFSET
     )
 
-    money_res, response_res, returning_res = await asyncio.gather(
+    money_res, response_res, returning_res, couldnt_answer_today = await asyncio.gather(
         execute_with_retry_async(
             db.rpc("analytics_period_money", {
                 "p_tenant_id": tenant_id,
@@ -1342,15 +1393,25 @@ async def overview_analytics(
                 "p_timezone": "Asia/Kolkata",
             })
         ),
+        _couldnt_answer_today(db, tenant_id),
     )
     money_rows = money_res.data or []
     response_rows = response_res.data or []
 
     returning_ad_leads_map = {d: 0 for d in days_iso_ist}
+    prior_returning_total = 0
     for row in (returning_res.data or []):
         day = str(row.get("day") or "")
         if day in returning_ad_leads_map:
             returning_ad_leads_map[day] = int(row.get("returning_leads") or 0)
+        elif day == prior_last_day:   # daily buckets only: take the elapsed share of that day
+            prior_returning_total += round(int(row.get("returning_leads") or 0) * today_elapsed_share)
+        elif day in prior_daily_leads_map:
+            prior_returning_total += int(row.get("returning_leads") or 0)
+    daily_leads_trend_pct = _pct_trend(
+        current_new_leads + sum(returning_ad_leads_map.values()),
+        prior_new_leads + prior_returning_total,
+    )
 
     return {
         "money": money_rows[0] if money_rows else {},
@@ -1386,6 +1447,8 @@ async def overview_analytics(
         "by_segment_today": by_segment_today,
         "channel_breakdown": channel_breakdown,
         "channel_breakdown_today": channel_breakdown_today,
+        "channel_breakdown_7d": channel_breakdown_7d,
+        "couldnt_answer_today": couldnt_answer_today,
         "total_leads": total_leads,
         "ad_attributed_leads": ad_attributed_leads,
         "ad_attributed_leads_today": ad_attributed_leads_today,

@@ -109,7 +109,8 @@ class ReturningAdLeadsOverviewTests(unittest.TestCase):
         params = self.rpc_calls["analytics_daily_returning_ad_leads"]
         self.assertEqual(params["p_timezone"], "Asia/Kolkata")
         start = datetime.fromisoformat(params["p_start"])
-        oldest_ist_day = (datetime.now(timezone.utc) + IST_OFFSET).date() - timedelta(days=6)
+        # 13 days back: the shown 7 IST days plus the 7 before them, which the trend compares against.
+        oldest_ist_day = (datetime.now(timezone.utc) + IST_OFFSET).date() - timedelta(days=13)
         self.assertEqual((start + IST_OFFSET).date(), oldest_ist_day)
         self.assertEqual((start + IST_OFFSET).time(), datetime.min.time())
 

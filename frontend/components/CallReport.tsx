@@ -1,12 +1,13 @@
 "use client";
 
-import type { ReactNode } from "react";
-import { AlertTriangle } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { AlertTriangle, Check, Send } from "lucide-react";
+import { api } from "@/lib/api";
 import type { CallLog, CallReport as ReportData, ReportMoment } from "@/lib/api";
 import { CallScorePill } from "@/components/CallAi";
 import { TONE_CHIP, TONE_DOT, formatIstWhen, type Tone } from "@/lib/call-wrapup";
 import {
-  directionLabel, directionTone, formatSeconds, handlingLabel, handlingTone, hasReportContent, hasVerdict,
+  directionLabel, directionTone, formatSeconds, handlingLabel, handlingTone, hasReportContent, hasVerdict, inShortOf,
   moodLabel, moodTone, temperatureLabel, temperatureTone,
 } from "@/lib/call-report";
 
@@ -16,7 +17,7 @@ const CARD = "rounded-xl border border-[#f1f5f9] bg-white px-3 py-2.5";
 const HEADING = "font-label text-[9px] uppercase tracking-widest font-extrabold text-primary mb-1.5";
 const BODY = "font-body text-[11px] leading-relaxed text-[#1e293b] break-words";
 const MUTED = "font-label text-[10px] text-[#475569] break-words";
-const CHIP = "shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-label text-[9px] font-bold";
+const CHIP = "shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-label text-[9px] max-md:text-xs font-bold";
 
 function Chip({ tone, children }: { tone: Tone; children: ReactNode }) {
   return <span className={`${CHIP} ${TONE_CHIP[tone]}`}>{children}</span>;
@@ -40,6 +41,27 @@ function Time({ moment, onSeek }: { moment: Pick<ReportMoment, "time" | "start">
 
 function Quote({ text }: { text: string }) {
   return text ? <p className={`${BODY} italic`}>&ldquo;{text}&rdquo;</p> : null;
+}
+
+function InShort({ log }: { log: CallLog }) {
+  const s = inShortOf(log);
+  if (!s) return null;
+  return (
+    <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 py-2.5">
+      <p className={HEADING}>In short</p>
+      {s.story && <p className={`${BODY} font-bold text-[#13284A]`}>{s.story}</p>}
+      {s.chips.length > 0 && (
+        <div className="mt-1.5 flex min-w-0 flex-wrap gap-1.5">
+          {s.chips.map((c) => (
+            <Chip key={c.label} tone={c.tone}>
+              <span className="max-w-[12rem] truncate">{c.label}</span>
+            </Chip>
+          ))}
+        </div>
+      )}
+      <p className={`${MUTED} mt-1.5`}>{s.note}</p>
+    </div>
+  );
 }
 
 function Verdict({ log }: { log: CallLog }) {
@@ -79,7 +101,7 @@ function Mood({ items, onSeek }: { items: ReportData["mood"]; onSeek: Seek }) {
               <span>{moodLabel(m.mood)}</span>
             </>
           );
-          const cls = `inline-flex items-center gap-1 px-2 py-1 rounded-full border font-label text-[10px] font-bold ${TONE_CHIP[moodTone(m.mood)]}`;
+          const cls = `inline-flex items-center gap-1 px-2 py-1 rounded-full border font-label text-[10px] max-md:text-xs font-bold ${TONE_CHIP[moodTone(m.mood)]}`;
           return (
             <li key={`${m.start}-${i}`}>
               {onSeek ? (
@@ -158,7 +180,51 @@ function Promises({ items, onSeek }: { items: ReportData["promises"]; onSeek: Se
   );
 }
 
-function Coach({ coach, onSeek }: { coach: ReportData["coach"]; onSeek: Seek }) {
+type ShareState = { kind: "idle" | "sending" } | { kind: "done"; text: string } | { kind: "error"; text: string };
+
+/** Sends the tip to the telecaller's bell (inside Anril only). The server makes sure it goes once per call. */
+function ShareTip({ callId, alreadyShared }: { callId: string; alreadyShared: boolean }) {
+  const [state, setState] = useState<ShareState>(
+    alreadyShared ? { kind: "done", text: "Already shared" } : { kind: "idle" },
+  );
+  async function share() {
+    setState({ kind: "sending" });
+    try {
+      const res = await api.callReview.shareTip(callId);
+      setState({ kind: "done", text: res.already ? "Already shared" : `Shared with ${res.to}` });
+    } catch (e) {
+      setState({ kind: "error", text: e instanceof Error && e.message ? e.message : "Could not share the tip. Try again." });
+    }
+  }
+  if (state.kind === "done") {
+    return (
+      <p className="mt-2 inline-flex min-w-0 items-center gap-1 font-label text-[10px] max-md:text-xs font-bold text-emerald-700">
+        <Check size={12} aria-hidden /> <span className="truncate">{state.text}</span>
+      </p>
+    );
+  }
+  return (
+    <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2">
+      <button
+        type="button"
+        onClick={share}
+        disabled={state.kind === "sending"}
+        className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3 font-label text-[11px] font-bold text-white hover:brightness-110 disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+      >
+        <Send size={12} aria-hidden /> {state.kind === "sending" ? "Sharing…" : "Share tip"}
+      </button>
+      {state.kind === "error" ? (
+        <p role="alert" className="min-w-0 font-label text-[10px] max-md:text-xs text-red-700 break-words">{state.text}</p>
+      ) : (
+        <p className={MUTED}>Goes to the telecaller&apos;s bell in Anril.</p>
+      )}
+    </div>
+  );
+}
+
+function Coach({
+  coach, onSeek, shareCallId, tipShared,
+}: { coach: ReportData["coach"]; onSeek: Seek; shareCallId?: string; tipShared: boolean }) {
   if (!coach) return null;
   return (
     <div className="rounded-xl border border-primary-muted bg-primary-light px-3 py-2.5">
@@ -168,6 +234,9 @@ function Coach({ coach, onSeek }: { coach: ReportData["coach"]; onSeek: Seek }) 
         <p className={`${BODY} font-bold text-[#13284A]`}>{coach.tip}</p>
       </div>
       {coach.quote && <div className="mt-1"><Quote text={coach.quote} /></div>}
+      {shareCallId && coach.tip?.trim() && (
+        <ShareTip key={shareCallId} callId={shareCallId} alreadyShared={tipShared} />
+      )}
     </div>
   );
 }
@@ -195,19 +264,23 @@ function Talk({ log }: { log: CallLog }) {
   );
 }
 
-/** Manager-only Call Report: verdict, mood, turning point, objections, promises, coach, talk. */
-export function CallReport({ log, onSeek }: { log: CallLog; onSeek?: (seconds: number) => void }) {
+/** Manager-only Call Report: in short, verdict, mood, turning point, objections, promises, coach, talk.
+ *  `canShareTip` shows the coach's "Share tip" button (the server still checks permission and team). */
+export function CallReport({
+  log, onSeek, canShareTip = false,
+}: { log: CallLog; onSeek?: (seconds: number) => void; canShareTip?: boolean }) {
   const report = log.evaluation?.report;
   // No report (old, early-exit or failed calls) -> nothing, so those calls look exactly as before.
   if (!hasReportContent(report)) return null;
   return (
-    <section aria-label="Call report" className="flex flex-col gap-2.5">
+    <section aria-label="Call report" className="flex min-w-0 flex-col gap-2.5">
+      <InShort log={log} />
       {hasVerdict(log) && <Verdict log={log} />}
       <Mood items={report?.mood} onSeek={onSeek} />
       <TurningPoint point={report?.turning_point} onSeek={onSeek} />
       <Objections items={report?.objections} onSeek={onSeek} />
       <Promises items={report?.promises} onSeek={onSeek} />
-      <Coach coach={report?.coach} onSeek={onSeek} />
+      <Coach coach={report?.coach} onSeek={onSeek} shareCallId={canShareTip ? log.id : undefined} tipShared={Boolean(log.tip_shared)} />
       <Talk log={log} />
     </section>
   );

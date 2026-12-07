@@ -25,6 +25,7 @@ from collections import deque
 from app.db.supabase import get_supabase
 from app.services import ai_reply
 from app.services import knowledge_service
+from app.services import situations
 
 logger = logging.getLogger(__name__)
 
@@ -164,6 +165,16 @@ async def _knowledge_for(tenant_id: str, query: str) -> str:
         return ""
 
 
+async def _situations_for(tenant_id: str, query: str) -> dict:
+    """The Situations cards a real reply would get for this message (no business line here, so
+    Shared cards and all businesses' cards, like _knowledge_for). A failure means none."""
+    try:
+        return await situations.situations_for(get_supabase(), tenant_id, query, None)
+    except Exception:
+        logger.warning("Test Anril: situations fetch failed for tenant %s", tenant_id, exc_info=True)
+        return {"text": "", "cards": [], "mode": "all"}
+
+
 async def _catalog_for(tenant_id: str, query: str) -> str:
     """The CATALOG block a real reply gets (ready items, prices, the client's AI rules),
     built by the same function generate_reply uses. It only reads (selects plus the
@@ -179,7 +190,9 @@ async def _catalog_for(tenant_id: str, query: str) -> str:
     return catalog_context
 
 
-def _build_messages(tenant_id: str, turns: list[dict], context_text: str, catalog_context: str) -> list[dict]:
+def _build_messages(
+    tenant_id: str, turns: list[dict], context_text: str, catalog_context: str, situations_text: str = ""
+) -> list[dict]:
     latest = turns[-1]["content"]
     system_prompt, _mode, _intake = ai_reply.build_reply_system_prompt(
         get_supabase(),
@@ -189,6 +202,7 @@ def _build_messages(tenant_id: str, turns: list[dict], context_text: str, catalo
         latest,
         "whatsapp",
         context_text=context_text,
+        situations_text=situations_text,
         catalog_context=catalog_context,
         include_intake_context=False,
         persist=False,
@@ -199,7 +213,7 @@ def _build_messages(tenant_id: str, turns: list[dict], context_text: str, catalo
 async def run_sandbox(tenant_id: str, messages: list[dict], *, source: str = "client") -> dict:
     """Answer the last user message of `messages` (already validated by the route: 1 to 20
     turns, user/assistant roles, last is user). Returns
-    {reply, knowledge_used, model, note}. Raises a SandboxError subclass."""
+    {reply, knowledge_used, situations, situations_mode, model, note}. Raises a SandboxError subclass."""
     if not is_enabled():
         raise SandboxSwitchedOff()
     model = _resolve_model(tenant_id)
@@ -208,8 +222,9 @@ async def run_sandbox(tenant_id: str, messages: list[dict], *, source: str = "cl
 
     turns = [{"role": m["role"], "content": m["content"]} for m in messages]
     context_text = await _knowledge_for(tenant_id, turns[-1]["content"])
+    matched = await _situations_for(tenant_id, turns[-1]["content"])
     catalog_context = await _catalog_for(tenant_id, turns[-1]["content"])
-    chat_messages = _build_messages(tenant_id, turns, context_text, catalog_context)
+    chat_messages = _build_messages(tenant_id, turns, context_text, catalog_context, matched["text"])
     try:
         reply = await ai_reply._llm_chat(
             chat_messages,
@@ -225,4 +240,11 @@ async def run_sandbox(tenant_id: str, messages: list[dict], *, source: str = "cl
     reply = (reply or "").strip()
     if not reply:
         raise SandboxProviderFailed()
-    return {"reply": reply, "knowledge_used": bool(context_text), "model": model, "note": NOTE}
+    return {
+        "reply": reply,
+        "knowledge_used": bool(context_text),
+        "situations": matched["cards"],
+        "situations_mode": matched["mode"],
+        "model": model,
+        "note": NOTE,
+    }

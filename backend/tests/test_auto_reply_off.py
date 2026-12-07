@@ -128,13 +128,13 @@ def test_every_source_has_at_least_one_switch_and_a_unique_key():
     assert all(s.ai or s.template for s in guards.SOURCES)
 
 
-# ── WhatsApp media with no caption: no canned ack, no typing indicator ───────────
+# ── WhatsApp files: no fixed line and no typing indicator when off ────────────────
 
 
 def _no_recent_ack_db() -> MagicMock:
-    """The media-ack dedupe lookup finds nothing, so only the switch can stop the ack."""
+    """The fixed-line dedupe lookup finds nothing, so only the switch can stop the line."""
     db = MagicMock()
-    db.table.return_value.select.return_value.eq.return_value.eq.return_value.eq.return_value \
+    db.table.return_value.select.return_value.eq.return_value.eq.return_value.eq.return_value.eq.return_value \
         .gte.return_value.limit.return_value.execute.return_value.data = []
     # The lead read (source + blocked_at): a normal WhatsApp lead who is not blocked.
     db.table.return_value.select.return_value.eq.return_value.eq.return_value \
@@ -145,7 +145,8 @@ def _no_recent_ack_db() -> MagicMock:
 async def _inbound(msg_type: str, body: str, send: AsyncMock, typing: AsyncMock) -> None:
     with patch("app.db.supabase.get_supabase", return_value=_no_recent_ack_db()), \
          patch("app.services.conversation_state.get_or_create_state", return_value={"message_count": 0}), \
-         patch("app.services.intake.note_lead_message"), \
+         patch("app.services.inbound_media.note_lead_message"), \
+         patch("app.services.purchases.supplier_by_phone", return_value=None), \
          patch("app.services.ai_reply.send_whatsapp", send), \
          patch("app.services.meta_cloud.send_typing_indicator", typing), \
          patch("app.services.context_builder.build_scorer_context", return_value=""), \
@@ -175,11 +176,14 @@ async def test_uncaptioned_media_gets_no_ack_when_whatsapp_row_off():
 
 
 @pytest.mark.asyncio
-async def test_uncaptioned_media_still_gets_ack_when_on():
+async def test_unread_photo_still_gets_the_handover_line_when_on():
+    # No kept copy (no media id here), so the AI can't read it: the team takes it, with one line.
+    from app.services.media_reader import HANDOVER_TEXT
     send, typing = AsyncMock(return_value="wamid.out"), AsyncMock()
-    with ALL_ON:
+    with ALL_ON, patch("app.services.inbound_media.get_inbox_config", return_value={}):
         await _inbound("image", "", send, typing)
     send.assert_awaited_once()
+    assert send.await_args.args[1] == HANDOVER_TEXT
 
 
 @pytest.mark.asyncio
@@ -324,6 +328,7 @@ EXEMPT = {
     "services/deals.py": "payment link / payment messages (owner: keep going)",
     "services/orders.py": "manual: bill / ready / pay link from Orders; reminders are payment messages (owner: keep going)",
     "services/booking_messages.py": "the customer's own booking: confirmation, reminder, cancel/move notice (owner: keep going, like payment messages)",
+    "services/shop_cod.py": "the customer's own WhatsApp shop order: COD confirm / cancel / timeout notice, like booking messages",
     "services/order_quotes.py": "manual: staff send the quote; Accept is the customer's own payment step (owner: keep going)",
     "services/stock_asks.py": "manual: the team presses Mark back in stock",
     "services/catalog_files.py": "only runs inside generate_reply, after its switch check",

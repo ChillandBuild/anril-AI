@@ -15,7 +15,7 @@ from app.db.supabase import get_supabase
 from app.dependencies.tenant import require_permission
 from app.services import deals as deals_service
 from app.services import deals_reports
-from app.services.deals import DealError, format_deal_number
+from app.services.deals import DealError, order_code
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -24,6 +24,7 @@ require_deals_manage = require_permission("deals.manage")
 
 DEAL_SELECT = "*, leads(id, name, phone), deal_items(id, catalog_item_id, name, qty, unit_price_paise, gst_rate, line_total_paise), intake_sessions(last_activity_at, refund_needed)"
 DEAL_NUMBER_RE = re.compile(r"^(?:d-?)?0*(\d+)$", re.IGNORECASE)
+ORDER_CODE_RE = re.compile(r"^[A-Za-z0-9/-]*\d[A-Za-z0-9/-]*$")
 
 
 def _csv(value: str | None, allowed: list[str] | None, label: str) -> list[str]:
@@ -73,6 +74,8 @@ def _filtered(db, tenant_id: str, *, source=None, q=None, created_from=None, cre
         number_match = DEAL_NUMBER_RE.match(q.strip())
         if number_match:
             query = query.eq("deal_number", int(number_match.group(1)))
+        elif ORDER_CODE_RE.match(q.strip()):  # the client's own format, as on the bill: AST-0011
+            query = query.ilike("order_code", q.strip())
         else:
             lead_ids = _lead_ids_matching(db, tenant_id, q.strip())
             if not lead_ids:
@@ -177,7 +180,7 @@ def _summary(row: dict) -> dict:
     return {
         "id": row["id"],
         "deal_number": row["deal_number"],
-        "deal_label": format_deal_number(row["deal_number"]),
+        "deal_label": order_code(row),
         "stage": row["stage"],
         "source": row["source"],
         "total_paise": row["total_paise"],
@@ -418,7 +421,7 @@ def deals_for_lead(lead_id: str, ctx: dict = Depends(require_deals_view)):
 def record_payment_options(lead_id: str, ctx: dict = Depends(require_deals_manage)):
     """What the Record payment pop-up needs besides the catalogue and the team: the GST
     setup, and the products this customer was already quoted (suggested first)."""
-    from app.services.business_details import get_business_details, prices_include_gst
+    from app.services.business_details import charges_gst, get_business_details, prices_include_gst
     db = get_supabase()
     tenant_id = ctx["tenant_id"]
     quoted = (
@@ -439,8 +442,21 @@ def record_payment_options(lead_id: str, ctx: dict = Depends(require_deals_manag
     return {
         "prices_include_gst": prices_include_gst(tenant_id, db),
         "gstin_set": bool((details.get("gstin") or "").strip()),
+        # Only a shop registered for GST (not composition / none) can send a GST invoice.
+        "gst_registered": bool(charges_gst(tenant_id, db)),
         "suggested_item_ids": suggested[:3],
+        # What this order will most likely be called (the counter is only taken on save).
+        "next_order_label": _next_order_label(db, tenant_id),
     }
+
+
+def _next_order_label(db, tenant_id: str) -> str | None:
+    try:
+        row = (db.table("deal_counters").select("last_number").eq("tenant_id", tenant_id).limit(1).execute()).data or []
+        return deals_service.format_deal_number(int((row[0].get("last_number") if row else 0) or 0) + 1,
+                                                deals_service.order_prefix(tenant_id))
+    except Exception:
+        return None
 
 
 class RecordPaymentIn(BaseModel):
@@ -449,6 +465,8 @@ class RecordPaymentIn(BaseModel):
     amount_paise: int = Field(..., ge=100, le=10_000_000_00)
     item_ids: list[str] = Field(default_factory=list, max_length=10)
     sold_by: str | None = Field(None, max_length=64)
+    # After a paid-now record, send the order's bill/invoice on WhatsApp (same as Orders > Send bill).
+    send_gst_invoice: bool = False
 
 
 def record_payment_lines(amount_paise: int, items: list[dict]) -> list[dict]:
@@ -497,6 +515,10 @@ async def record_payment(payload: RecordPaymentIn, ctx: dict = Depends(require_d
         items = [by_id[i] for i in ids]
     lines = record_payment_lines(payload.amount_paise, items)
     paid_now = payload.method != "link"
+    if payload.send_gst_invoice:
+        from app.services.business_details import charges_gst
+        if not charges_gst(tenant_id, db):
+            raise HTTPException(status_code=400, detail="Your shop doesn't charge GST, so there is no GST invoice to send.")
     try:
         result = await deals_service.create_deal(
             tenant_id, payload.lead_id, lines,
@@ -510,13 +532,36 @@ async def record_payment(payload: RecordPaymentIn, ctx: dict = Depends(require_d
     deal_id = result["deal"]["id"]
     if payload.sold_by:
         db.table("deals").update({"sold_by": payload.sold_by}).eq("id", deal_id).eq("tenant_id", tenant_id).execute()
+    invoice = None
+    if payload.send_gst_invoice and paid_now:
+        invoice = await _send_paid_invoice(db, tenant_id, deal_id, result["deal"], payload.method, ctx)
+    elif payload.send_gst_invoice:
+        # A link order: the Razorpay paid webhook sends the bill once the customer pays.
+        db.table("deals").update({"send_invoice_on_paid": True}).eq("id", deal_id).eq("tenant_id", tenant_id).execute()
+        invoice = {"sent": False, "reason": "on_paid"}
     deal = _full(_load_deal(db, tenant_id, deal_id), db, tenant_id)
     return {
         "deal": deal,
         "payment_link": result["payment_link"],
         "message_sent": result["message_sent"],
         "stock_warnings": result["stock_warnings"],
+        "invoice": invoice,
     }
+
+
+async def _send_paid_invoice(db, tenant_id: str, deal_id: str, deal: dict, method: str, ctx: dict) -> dict:
+    """Give the just-paid order its invoice number, then send its bill the way Orders > Send bill does
+    (orders.notify, kind "bill"). create_deal already wrote the payment row. Never raises: the payment
+    is already saved. Returns {"sent": bool, "reason": str | None}."""
+    from app.services import orders as orders_service
+    try:
+        orders_service.ensure_invoice(db, tenant_id, deal_id)
+        sender = {"sent_by_user_id": ctx["user_id"]} if ctx.get("user_id") else {}
+        out = await orders_service.notify(db, tenant_id, deal_id, "bill", user_id=ctx.get("user_id"), sender=sender)
+        return {"sent": bool(out.get("sent")), "reason": out.get("reason")}
+    except Exception as e:
+        logger.warning(f"Record payment: invoice for deal {deal_id} didn't go: {e}")
+        return {"sent": False, "reason": "send_failed"}
 
 
 @router.get("/{deal_id}")

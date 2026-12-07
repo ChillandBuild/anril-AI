@@ -6,11 +6,12 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import require_owner, require_permission
 from app.services import orders as orders_service
+from app.services import shop_cod
 from app.services.orders import OrderError
 
 logger = logging.getLogger(__name__)
@@ -74,7 +75,13 @@ def find_customer(phone: str = Query(..., min_length=6, max_length=20), ctx: dic
     orders = (
         db.table("deals").select("id").eq("tenant_id", ctx["tenant_id"]).eq("lead_id", rows[0]["id"]).neq("stage", "lost").execute()
     ).data or []
-    return {"found": True, "lead_id": rows[0]["id"], "name": rows[0].get("name"), "orders": len(orders)}
+    from app.services.order_unpaid import unpaid_for_lead  # the "1 unpaid order · Open it" hint
+    from app.services.customer_summary import handled_by_for_lead, total_spent_paise
+    lead_id = rows[0]["id"]
+    return {"found": True, "lead_id": lead_id, "name": rows[0].get("name"), "orders": len(orders),
+            **unpaid_for_lead(db, ctx["tenant_id"], lead_id),
+            "handled_by": handled_by_for_lead(db, ctx["tenant_id"], lead_id),  # a suggestion; staff can change it
+            "total_spent_paise": total_spent_paise(db, ctx["tenant_id"], lead_id)}
 
 
 class BillLine(BaseModel):
@@ -101,14 +108,29 @@ class NewBillIn(BaseModel):
     handover: Literal["pickup", "courier"] | None = None
     ready_by: str | None = Field(None, max_length=10)
     notes: str | None = Field(None, max_length=2000)
+    # v9.2 #74: "send once" key made on the device, so a bill saved offline and retried is never made twice.
+    client_ref: str | None = Field(None, min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    # v9.2 P77 "Add to this bill": the customer's older order and its whole balance, paid with this bill.
+    settle_order_id: str | None = Field(None, max_length=64,
+                                        pattern=r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+    settle_paise: int | None = Field(None, gt=0, le=10_000_000_00)
+    queued: bool = False  # sent later from the offline queue: an old balance that can't be paid is reported, not refused
+
+    @model_validator(mode="after")
+    def _settle_both_or_neither(self):
+        if (self.settle_order_id is None) != (self.settle_paise is None):
+            raise ValueError("Send the old order and its balance together")
+        return self
 
 
 @router.post("/bills")
 async def create_bill(payload: NewBillIn, ctx: dict = Depends(require_deals_manage)):
     db = get_supabase()
     try:
+        from app.services.order_quotes import staff_may_change_advance
         return await orders_service.create_bill(db, ctx["tenant_id"], payload.model_dump(),
-                                                user_id=ctx.get("user_id"), sender=_sender(ctx))
+                                                user_id=ctx.get("user_id"), sender=_sender(ctx),
+                                                may_change_advance=staff_may_change_advance(ctx["tenant_id"], ctx.get("role")))
     except OrderError as e:
         raise _bad(e)
 
@@ -154,6 +176,24 @@ def put_advance_rule(payload: AdvanceRuleIn, ctx: dict = Depends(require_owner))
         raise _bad(e)
 
 
+class AdvanceOptionsIn(BaseModel):
+    staff_can_change: bool
+    ai_pay_full: bool
+
+
+@router.get("/advance-options")
+def get_advance_options(ctx: dict = Depends(require_deals_view)):
+    from app.services.order_quotes import advance_options
+    return advance_options(ctx["tenant_id"])
+
+
+@router.put("/advance-options")
+def put_advance_options(payload: AdvanceOptionsIn, ctx: dict = Depends(require_owner)):
+    """Owner only (v9.2 screen 155): may staff change one order's advance; may the AI send a pay-full link."""
+    from app.services.order_quotes import save_advance_options
+    return save_advance_options(get_supabase(), ctx["tenant_id"], payload.model_dump())
+
+
 class QuoteLine(BaseModel):
     catalog_item_id: str | None = Field(None, max_length=64)
     variant_id: str | None = Field(None, max_length=64)
@@ -183,10 +223,11 @@ class NewQuoteIn(BaseModel):
 
 @router.post("/quotes")
 async def create_quote(payload: NewQuoteIn, ctx: dict = Depends(require_deals_manage)):
-    from app.services.order_quotes import create_quote as make
+    from app.services.order_quotes import create_quote as make, staff_may_change_advance
     try:
         return await make(get_supabase(), ctx["tenant_id"], payload.model_dump(), user_id=ctx.get("user_id"),
-                          send=payload.send, sender=_sender(ctx))
+                          send=payload.send, sender=_sender(ctx),
+                          may_change_advance=staff_may_change_advance(ctx["tenant_id"], ctx.get("role")))
     except OrderError as e:
         raise _bad(e)
 
@@ -201,6 +242,7 @@ def get_order_settings(ctx: dict = Depends(require_deals_view)):
 class OrderSettingsIn(BaseModel):
     working_label: str = Field("Working on it", max_length=30)
     google_review_link: str = Field("", max_length=300)
+    order_number_prefix: str | None = Field(None, max_length=8)  # None: keep the saved one
 
 
 @router.put("/settings")
@@ -229,11 +271,20 @@ def put_balance_reminders(payload: RemindersIn, ctx: dict = Depends(require_owne
 
 # ── Day closing ───────────────────────────────────────────────────────────────
 
+def _day_for(db, ctx: dict, summary: dict) -> dict:
+    """P119: with "Only I can see cost price and profit" on, a non-owner sees each cash expense without its
+    amount (label kept); the drawer totals stay so the cash can still be counted."""
+    from app.services import day_closing as dc
+    from app.services.cost_privacy import costs_locked
+    return dc.without_expense_amounts(summary) if costs_locked(ctx, db) else summary
+
+
 @router.get("/day-closing")
 def day_closing(day: str | None = Query(None, max_length=10), ctx: dict = Depends(require_deals_view)):
     from app.services import day_closing as dc
+    db = get_supabase()
     try:
-        return dc.summary(get_supabase(), ctx["tenant_id"], dc.parse_day(day))
+        return _day_for(db, ctx, dc.summary(db, ctx["tenant_id"], dc.parse_day(day)))
     except OrderError as e:
         raise _bad(e)
 
@@ -252,7 +303,7 @@ def add_cash_expense(payload: CashExpenseIn, ctx: dict = Depends(require_deals_m
     try:
         day = dc.parse_day(payload.day)
         dc.add_expense(db, ctx["tenant_id"], day, payload.label, payload.amount_paise, payload.spent_by, ctx.get("user_id"))
-        return dc.summary(db, ctx["tenant_id"], day)
+        return _day_for(db, ctx, dc.summary(db, ctx["tenant_id"], day))
     except OrderError as e:
         raise _bad(e)
 
@@ -264,7 +315,7 @@ def delete_cash_expense(expense_id: str, day: str | None = Query(None, max_lengt
     try:
         d = dc.parse_day(day)
         dc.delete_expense(db, ctx["tenant_id"], expense_id)
-        return dc.summary(db, ctx["tenant_id"], d)
+        return _day_for(db, ctx, dc.summary(db, ctx["tenant_id"], d))
     except OrderError as e:
         raise _bad(e)
 
@@ -279,10 +330,11 @@ class CloseDayIn(BaseModel):
 @router.post("/day-closing/close")
 def close_day(payload: CloseDayIn, ctx: dict = Depends(require_deals_manage)):
     from app.services import day_closing as dc
+    db = get_supabase()
     try:
-        return dc.close_day(get_supabase(), ctx["tenant_id"], dc.parse_day(payload.day), opening_paise=payload.opening_paise,
-                            counted_paise=payload.counted_paise, note=payload.note, user_id=ctx.get("user_id"),
-                            user_role=ctx.get("role"))
+        return _day_for(db, ctx, dc.close_day(db, ctx["tenant_id"], dc.parse_day(payload.day),
+                                              opening_paise=payload.opening_paise, counted_paise=payload.counted_paise,
+                                              note=payload.note, user_id=ctx.get("user_id"), user_role=ctx.get("role")))
     except OrderError as e:
         raise _bad(e)
 
@@ -295,7 +347,9 @@ def export_day_closing(day: str | None = Query(None, max_length=10), ctx: dict =
         d = dc.parse_day(day)
     except OrderError as e:
         raise _bad(e)
-    content = dc.export_csv(get_supabase(), ctx["tenant_id"], d)
+    from app.services.cost_privacy import costs_locked
+    db = get_supabase()
+    content = dc.export_csv(db, ctx["tenant_id"], d, hide_expense_amounts=costs_locked(ctx, db))
     return Response(content="\ufeff" + content, media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="day-closing-{d.isoformat()}.csv"'})
 
@@ -414,6 +468,23 @@ async def pay_link(deal_id: str, ctx: dict = Depends(require_deals_manage)):
     return {**out, "order": orders_service.order_detail(db, ctx["tenant_id"], deal_id)}
 
 
+class RemindAllIn(BaseModel):
+    channel: Literal["all", "online", "store"] = "all"
+    days: int = Field(30, ge=0, le=3660)
+    state: Literal["all", "waiting", "advance"] = "all"   # the chip on screen: only the people it lists
+    dry_run: bool = True
+
+
+@router.post("/remind-all")
+async def remind_all(payload: RemindAllIn, ctx: dict = Depends(require_deals_manage)):
+    """Screen 127: dry_run gives the counts for the confirm box; dry_run false sends (at most 20 a tap)."""
+    return await orders_service.remind_all(
+        get_supabase(), ctx["tenant_id"], channel=None if payload.channel == "all" else payload.channel,
+        days=payload.days or None, state=payload.state, user_id=ctx.get("user_id"), sender=_sender(ctx),
+        dry_run=payload.dry_run,
+    )
+
+
 @router.post("/{deal_id}/remind")
 async def remind(deal_id: str, ctx: dict = Depends(require_deals_manage)):
     db = get_supabase()
@@ -423,6 +494,14 @@ async def remind(deal_id: str, ctx: dict = Depends(require_deals_manage)):
     except OrderError as e:
         raise _bad(e)
     return {**out, "order": orders_service.order_detail(db, ctx["tenant_id"], deal_id)}
+
+
+@router.post("/{deal_id}/cod-confirm")
+def cod_confirm(deal_id: str, ctx: dict = Depends(require_deals_manage)):
+    """WhatsApp shop COD order: staff phoned the customer and they said yes. Same claim as the customer's tap."""
+    if not shop_cod.staff_confirm(get_supabase(), ctx["tenant_id"], deal_id):
+        raise HTTPException(status_code=409, detail="This order can't be confirmed now (already confirmed, cancelled or timed out).")
+    return {"confirmed": True}
 
 
 class DeliveryIn(BaseModel):

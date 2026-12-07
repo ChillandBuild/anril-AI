@@ -108,7 +108,8 @@ def clean_text(value: str | None, limit: int = 120) -> str:
 
 
 def _first_name(name: str | None) -> str:
-    return (clean_text(name, 40).split(" ") or [""])[0] or "there"
+    from app.services.orders import _first_name as greeting_name  # one rule for every message
+    return greeting_name(name)
 
 
 def _one_line(text: str) -> str:
@@ -173,6 +174,8 @@ async def submit_templates(db, tenant_id: str, ctx: dict | None = None) -> dict:
         except Exception as e:
             logger.warning("booking templates: %s did not submit: %s", spec["name"], e)
             problems.append(f"{spec['name']}: could not be sent to WhatsApp")
+    from app.services import property_visit_messages as pvm
+    await pvm.submit_templates(db, tenant_id, ctx, problems)  # property businesses only
     return {"templates": templates_status(db, tenant_id), "problems": problems}
 
 
@@ -288,7 +291,8 @@ async def _send_template(db, tenant_id: str, phone: str, key: str, values: list[
     from app.services.call_details_share import _approved_templates, render_template
     from app.services.meta_cloud import send_template_message
 
-    wanted = BOOKING_TEMPLATES[key]["name"]
+    # key: a BOOKING_TEMPLATES key, or the name of a site-visit template (services/property_visit_messages.py)
+    wanted = BOOKING_TEMPLATES[key]["name"] if key in BOOKING_TEMPLATES else key
     approved = await _io(_approved_templates, db, tenant_id)
     template = next((t for t in approved if t.get("name") == wanted), None)
     if not template:
@@ -818,12 +822,21 @@ def two_hour_due(b: dict, now: datetime) -> bool:
 async def _send_reminder(db, tenant_id: str, b: dict, label: str) -> tuple[str | None, str]:
     full = await _io(_decorate, db, tenant_id, dict(b))
     name = _first_name(full.get("customer_name"))
+    values = [name, full["service_name"], label, full["resource_name"]]
+    template_key = "reminder"
+    contact_line = ""
+    from app.services import property_visit_messages as pvm
+    visit = await _io(pvm.reminder_plan, db, tenant_id, full, label, name)
+    if visit:  # a property site visit: the executive's phone is in the reminder
+        if visit["contact"]:
+            contact_line = f" {visit['contact']} if you need directions."
+        if visit["template"]:  # Meta approved it; until then the booking reminder goes out as before
+            template_key, values = visit["template"], visit["values"]
     text = (f"Reminder: {name}, your {full['service_name']} booking is {label} "
-            f"with {full['resource_name']}. Will you be there?")
+            f"with {full['resource_name']}.{contact_line} Will you be there?")
     payloads = [f"{YES_PREFIX}{b['id']}", f"{CANCEL_PREFIX}{b['id']}"]
     buttons = [{"id": payloads[0], "title": YES_TITLE}, {"id": payloads[1], "title": CANCEL_TITLE}]
-    values = [name, full["service_name"], label, full["resource_name"]]
-    sid, why = await _deliver(db, tenant_id, full, text=text, template_key="reminder", values=values,
+    sid, why = await _deliver(db, tenant_id, full, text=text, template_key=template_key, values=values,
                               buttons=buttons, payloads=payloads)
     if not sid:
         logger.info("booking %s: reminder not sent (%s)", b["id"], why)
@@ -918,3 +931,34 @@ def flag_call_now(db=None, now: datetime | None = None) -> int:
         except Exception as e:
             logger.warning("booking %s: flag call-now failed: %s", b.get("id"), e)
     return flagged
+
+
+# ───────────────────────────────────────────── didn't come: the rebook message (v9.2)
+
+def rebook_text(b: dict, link: str | None) -> str:
+    name = _first_name(b.get("customer_name"))
+    text = f"Hi {name}, we missed you for your {b.get('service_name') or 'booking'} today. Would you like another time?"
+    return text + (f" Pick one here: {link}" if link else " Reply here and we'll book it.")
+
+
+async def send_rebook(db, tenant_id: str, booking_id: str) -> dict:
+    """After Didn't come: "we missed you, pick another time" as plain text inside WhatsApp's 24-hour window.
+    {"sent": bool, "reason": str}. Never raises."""
+    try:
+        b = await _io(_load, db, tenant_id, booking_id)
+        if not b:
+            return {"sent": False, "reason": "not_found"}
+        if b.get("status") != "no_show":
+            return {"sent": False, "reason": "not_no_show"}
+        link = None
+        rows = (await _io(lambda: db.table("booking_settings").select("link_token, link_on").eq("tenant_id", tenant_id)
+                          .limit(1).execute())).data or []
+        if rows and rows[0].get("link_on") and rows[0].get("link_token"):
+            from app.services.booking_ai import booking_link_url
+            link = booking_link_url(rows[0]["link_token"])
+        sid, reason = await _deliver(db, tenant_id, b, text=rebook_text(b, link), template_key="update",
+                                     values=[], text_only=True)
+        return {"sent": bool(sid), "reason": reason}
+    except Exception as e:  # noqa: BLE001
+        logger.warning("booking %s: rebook message failed: %s", booking_id, e)
+        return {"sent": False, "reason": "send_failed"}

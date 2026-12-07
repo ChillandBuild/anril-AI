@@ -31,6 +31,13 @@ export interface SawCall {
   summary: string | null;
 }
 
+/** The situation cards (WHEN -> DO) that went into the prompt. cards is null until retrieval runs. */
+export interface SawSituations {
+  cards: { when: string; do: string }[] | null;
+  mode: "all" | "semantic" | "keyword" | null;
+  note: string | null;
+}
+
 export interface WhatAiraSaw {
   reconstructed: true;
   generated_at: string;
@@ -45,6 +52,8 @@ export interface WhatAiraSaw {
   gates: SawGate[];
   would_reply: boolean;
   knowledge: { text: string | null; note: string | null };
+  /** Absent on an older server. */
+  situations?: SawSituations;
   system_prompt: string | null;
   reply_language_mode: string | null;
   intake_active: boolean | null;

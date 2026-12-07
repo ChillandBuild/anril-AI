@@ -12,86 +12,29 @@ import Link from "next/link";
 import { useAuthRole } from "./contexts/AuthRoleContext";
 import { useSubscription } from "./contexts/SubscriptionContext";
 import { AiraLoader } from "@/components/AiraLoader";
-import { PipelinePulse } from "@/components/dashboard/PipelinePulse";
-import { AiWorkloadSection } from "@/components/dashboard/AiWorkloadSection";
-import { LeadSourceSection } from "@/components/dashboard/LeadSourceSection";
-import { TeamCallsSection } from "@/components/dashboard/TeamCallsSection";
-import { AdSpendSection } from "@/components/dashboard/AdSpendSection";
 import { isSmsOnly } from "@/lib/utils";
-import { KpiCard } from "@/components/kpi-card";
 import { TodayBlock } from "./home/TodayBlock";
+import { MoreDetails } from "./home/MoreDetails";
+import { useHomeGate } from "./home/useHomeData";
 import { FinishSetupCard } from "@/components/first-setup/FinishSetupCard";
+import { useCurrentUser } from "@/hooks/useCurrentUser";
+import { useIsPhone } from "@/hooks/useIsPhone";
 
-const SEGMENT_CONFIG: Record<"A" | "B" | "C" | "D", { label: string; bar: string }> = {
-  A: { label: "Hot", bar: "bg-emerald-500" },
-  B: { label: "Warm", bar: "bg-amber-500" },
-  C: { label: "Cold", bar: "bg-stone-400" },
-  D: { label: "Not Interested", bar: "bg-rose-400" },
-};
-
-function PipelineBar({ by_segment }: { by_segment: Record<"A" | "B" | "C" | "D", number> }) {
-  const counts = (["A", "B", "C", "D"] as const).map((s) => ({
-    seg: s,
-    count: by_segment?.[s] ?? 0,
-  }));
-  const total = counts.reduce((acc, c) => acc + c.count, 0);
-  // Matches the backend's UTC calendar day used to build by_segment_today,
-  // so the leads list this links to shows exactly what the card counted.
-  const today = new Date().toISOString().slice(0, 10);
-
+/** Phone only: today's date and a hello, above the "Needs you" card. Time of day is India time. */
+function PhoneGreeting() {
+  const { fullName } = useCurrentUser();
+  const now = new Date();
+  const hour = Number(now.toLocaleString("en-IN", { hour: "numeric", hour12: false, timeZone: "Asia/Kolkata" }));
+  const part = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const date = now.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
+  const first = fullName.split(" ")[0];
   return (
-    <div className="card rounded-xl p-6 md:p-7">
-      <div className="flex items-center justify-between mb-5">
-        <div>
-          <h2 className="font-display font-bold text-ink text-[18px]">
-            Pipeline Activity
-          </h2>
-          <p className="font-body text-xs text-ink-muted mt-1">
-            {total === 0 ? "No leads yet today" : `${total} leads categorized today`}
-          </p>
-        </div>
-      </div>
-
-      {total === 0 ? (
-        <div className="py-8 text-center font-body text-sm text-ink-muted">
-          No new leads today yet.
-        </div>
-      ) : (
-        <>
-          {/* Stacked bar chart */}
-          <div className="h-3 rounded-full overflow-hidden flex bg-surface-mid mb-6">
-            {counts.map(({ seg, count }) =>
-              count > 0 ? (
-                <div
-                  key={seg}
-                  className={SEGMENT_CONFIG[seg].bar}
-                  style={{ width: `${(count / total) * 100}%` }}
-                  title={`${SEGMENT_CONFIG[seg].label}: ${count}`}
-                />
-              ) : null,
-            )}
-          </div>
-
-          {/* Table list */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            {counts.map(({ seg, count }) => {
-              const cfg = SEGMENT_CONFIG[seg];
-              const pct = total ? Math.round((count / total) * 100) : 0;
-              return (
-                <KpiCard
-                  key={seg}
-                  href={`/dashboard/leads?segment=${seg}&date_from=${today}&date_to=${today}`}
-                  stacked
-                  label={cfg.label}
-                  value={count}
-                  hint={`${pct}% of today's leads`}
-                  edge={cfg.bar}
-                />
-              );
-            })}
-          </div>
-        </>
-      )}
+    <div className="px-1 lg:hidden">
+      <p suppressHydrationWarning className="font-label text-[13px] font-bold text-ink-secondary">{date}</p>
+      <p suppressHydrationWarning className="font-display text-2xl font-extrabold leading-tight text-ink">
+        {part}
+        {first ? `, ${first}` : ""}
+      </p>
     </div>
   );
 }
@@ -100,6 +43,8 @@ export function DashboardClient({ fallbackOverview }: { fallbackOverview: Analyt
   const { role, permissions, enabledFeatures, loading: roleLoading } = useAuthRole();
   const router = useRouter();
   const { status: subStatus } = useSubscription();
+  // The greeting is phone-only and asks Supabase for the name: mount it only on a phone.
+  const isPhone = useIsPhone();
 
   // Seeded from the server for owners (instant paint); callers get null and are
   // redirected below. Enable the SWR key when role confirms owner OR we already
@@ -127,6 +72,18 @@ export function DashboardClient({ fallbackOverview }: { fallbackOverview: Analyt
     if (smsHome) router.replace("/dashboard/sms");
   }, [smsHome, router]);
 
+  // Home opens whole: the loader stays up until its own data is in (the rule is homeIsReady), so the lists,
+  // numbers and cards appear together instead of one after another. Off for people being sent elsewhere.
+  const telecalling = enabledFeatures.includes("telecalling");
+  const showsHome =
+    !roleLoading &&
+    !smsHome &&
+    !overviewError &&
+    subStatus !== "none" &&
+    subStatus !== "pending_approval" &&
+    !(role === "caller" && !permissions.includes("dashboard.view"));
+  const homeOpen = useHomeGate(showsHome, telecalling);
+
   if (roleLoading || smsHome) {
     return <AiraLoader />;
   }
@@ -134,7 +91,7 @@ export function DashboardClient({ fallbackOverview }: { fallbackOverview: Analyt
   if (subStatus === "none" || subStatus === "pending_approval") {
     const isPending = subStatus === "pending_approval";
     return (
-      <div className="animate-slide-up space-y-6 max-w-4xl">
+      <div className="animate-slide-up space-y-6">
         <div className="card rounded-xl p-6 md:p-7 border border-border bg-gradient-to-br from-primary-light to-white shadow-sm">
           <div className="mb-6 flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-primary">
             <Sparkles size={24} />
@@ -174,7 +131,7 @@ export function DashboardClient({ fallbackOverview }: { fallbackOverview: Analyt
     const status = (overviewError as { status?: number }).status;
     const message =
       status === 403
-        ? "This role can open the dashboard, but the analytics overview is not allowed yet. Ask an admin to add Dashboard access or Analytics access."
+        ? "This role can open the dashboard, but the analytics overview is not allowed yet. Ask an admin to add Dashboard access or Reports access."
         : overviewError instanceof Error
           ? overviewError.message
           : "Dashboard analytics could not be loaded.";
@@ -196,30 +153,16 @@ export function DashboardClient({ fallbackOverview }: { fallbackOverview: Analyt
     );
   }
 
-  if (!overview) {
+  if (!overview || !homeOpen) {
     return <AiraLoader showRetryAfterMs={15000} onRetry={() => window.location.reload()} />;
   }
 
   return (
-    <div className="dashboard-swiss space-y-8">
+    <div className="dashboard-swiss space-y-5">
+      {isPhone && <PhoneGreeting />}
       <FinishSetupCard />
       <TodayBlock />
-
-      <div className="space-y-8">
-        <h2 className="font-display text-[18px] font-bold text-ink">More details</h2>
-
-        <PipelinePulse overview={overview} />
-
-        <AiWorkloadSection overview={overview} />
-
-        <PipelineBar by_segment={overview.by_segment_today ?? { A: 0, B: 0, C: 0, D: 0 }} />
-
-        <LeadSourceSection overview={overview} />
-
-        {enabledFeatures.includes("telecalling") && <TeamCallsSection />}
-
-        <AdSpendSection />
-      </div>
+      <MoreDetails overview={overview} telecalling={telecalling} />
     </div>
   );
 }

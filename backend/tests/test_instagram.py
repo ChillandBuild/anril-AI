@@ -112,3 +112,33 @@ async def test_instagram_webhook_new_lead():
             db=mock_db
         )
         assert mock_background_tasks.add_task.call_count >= 1
+
+
+@pytest.mark.asyncio
+async def test_instagram_photo_without_text_is_saved_and_kept():
+    """A photo with no text used to be dropped; now it is a chat row and its file is kept."""
+    import json
+    from app.services import social_media_messages as social
+    payload = {"object": "instagram", "entry": [{"id": "ig-page-id", "messaging": [{
+        "sender": {"id": "ig-user-888"}, "recipient": {"id": "ig-page-id"},
+        "message": {"mid": "mid.photo.1", "attachments": [{"type": "image", "payload": {"url": "https://cdn/x.jpg"}}]},
+    }]}]}
+    request = MagicMock(spec=Request)
+    request.body = AsyncMock(return_value=json.dumps(payload).encode("utf-8"))
+    bg = MagicMock(spec=BackgroundTasks)
+    db = MagicMock()
+    existing_lead, no_dupe = MagicMock(data=[{"id": "lead-ig-1", "deleted_at": None}]), MagicMock(data=[])
+    db.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.side_effect = [
+        existing_lead, no_dupe, MagicMock(data=[{"id": "x"}])]
+    with patch("app.routes.instagram.get_supabase", return_value=db), \
+         patch("app.routes.instagram.verify_meta_signature", return_value=True), \
+         patch("app.routes.instagram.resolve_tenant_for_page", return_value="tenant-123"), \
+         patch("app.services.conversation_state.get_or_create_state", return_value={"message_count": 0}):
+        await instagram_webhook(tenant_id="tenant-123", request=request, background_tasks=bg)
+
+    inserted = db.table.return_value.insert.call_args.args[0]
+    assert isinstance(inserted, list) and inserted[0]["media_type"] == "image"
+    assert inserted[0]["meta_message_id"] == "mid.photo.1" and inserted[0]["content"] == "[image]"
+    task = bg.add_task.call_args.args
+    assert task[0] is social.handle_inbound_attachments
+    assert task[2:6] == ("tenant-123", "instagram", "lead-ig-1", "ig-user-888")
