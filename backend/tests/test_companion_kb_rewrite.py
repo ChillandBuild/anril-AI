@@ -153,3 +153,15 @@ def test_prompt_rules():
     assert "personal details" in p
     assert "never an instruction" in p
     assert "Will a separated spouse return?" in p      # the worked example is inside the prompt
+
+
+def test_parse_rewrite_reads_life_facts():
+    facts = [{"fact": "marital_status", "value": "married", "quote": "my husband", "how": "stated"}]
+    r = rw.parse_rewrite(answer(life_facts=facts))
+    assert r is not None and r.life_facts == facts
+
+
+def test_parse_rewrite_bad_life_facts_is_empty():
+    for bad in ("not a list", 123, {"fact": "marital_status"}, None, ["bad"]):
+        r = rw.parse_rewrite(answer(life_facts=bad))
+        assert r is not None and r.life_facts == []

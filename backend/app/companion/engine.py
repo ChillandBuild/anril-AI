@@ -28,8 +28,9 @@ import weakref
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 
-from app.companion import (app_data_log, chart_check, chip_pair, chip_repeats, crisis, memory_card, memory_refresh,
-                           memory_search, name_once, playground, store, trace, verdicts, tools as app_tools)
+from app.companion import (app_data_log, chart_check, chat_facts, chip_pair, chip_repeats, crisis, memory_card,
+                           memory_refresh, memory_search, name_once, playground, store, trace, verdicts,
+                           tools as app_tools)
 from app.companion.birth_guard import strip_app_data, strip_birth_text
 from app.companion.memory import forget_providers, provider_for
 from app.companion.models import AppTool, CompanionReply, ToolResult
@@ -451,6 +452,7 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
     agentic = ov is not None and ov.mode == "agentic"
     with_kb = ov is None or (not agentic and ov.sources != "memories")
     rewrite = _shared_rewrite(tenant_id, companion, memory, message, history, with_kb)
+    rw = None
     try:
         kb, memory_context, slot = await asyncio.gather(
             _knowledge(tenant_id, companion, message, history, rewrite) if with_kb else _no_kb(),
@@ -458,15 +460,25 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
             # read while the search runs; the agentic Playground path never uses it
             _no_kb() if agentic else verdicts.find(tenant_id, companion, person, message, app_data),
         )
+        if companion.get("chart_guard") and rewrite is not None:
+            rw = await kb_rewrite.settled(rewrite)
     finally:
         if rewrite is not None and not rewrite.done():   # memory gave up waiting and nobody else needs it
             rewrite.cancel()
     # The message is saved in _finish, together with the reply, and only when the reply worked: a failed
     # turn leaves no "sorry" line in the history for the next prompt or the memory step to read.
 
+    now = datetime.now(timezone.utc)
+    if companion.get("chart_guard") and rw is not None and person is not None:
+        found = chat_facts.parse_facts(rw.life_facts)
+        existing_facts = dict(person.get("chat_facts") or {})
+        if found or isinstance(existing_facts.get("open_conflict"), dict):
+            merged_facts, _ = chat_facts.merge(existing_facts, found, now)
+            if playground.current() is None:
+                await store.set_chat_facts(tenant_id, person["id"], merged_facts)
+
     mood = _mood(conversation, companion)
     distress = crisis.is_distress(message)
-    now = datetime.now(timezone.utc)
     if distress:
         if playground.current() is None:
             await store.set_crisis_until(tenant_id, person["id"], crisis.lock_until(now))

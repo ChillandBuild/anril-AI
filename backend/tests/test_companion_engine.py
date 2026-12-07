@@ -733,3 +733,62 @@ def test_handoff_saves_code_note(env):
     msgs = env.db.rows("companion_messages")
     assert "code_note" not in msgs[-2]
     assert msgs[-1]["code_note"] == "handoff line: the chart facts in the draft were wrong twice"
+
+
+def test_life_fact_saved_to_person(env, monkeypatch):
+    from app.companion.kb.rewrite import Rewrite
+
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["chart_guard"] = True
+    rw = Rewrite(
+        needs_docs=True,
+        english_query="When will I get married?",
+        tamil_query="எனக்கு கல்யாணம் எப்போ?",
+        topic_query="Marriage timing",
+        key_terms=["marriage"],
+        life_facts=[{"fact": "marital_status", "value": "unmarried", "quote": "Enaku marriage epo nadakum", "how": "assumed"}],
+    )
+
+    async def ready():
+        return rw
+
+    monkeypatch.setattr(engine, "_shared_rewrite", lambda *a, **k: asyncio.ensure_future(ready()))
+    saved = []
+    real_set = store.set_chat_facts
+
+    async def spy_set(tenant_id, end_user_id, facts):
+        saved.append((tenant_id, end_user_id, facts))
+        await real_set(tenant_id, end_user_id, facts)
+
+    monkeypatch.setattr(store, "set_chat_facts", spy_set)
+    env.state["replies"] = ["[mood: warm] [used: none] Paarkalaam."]
+    reply(env.jothidar["id"], "Enaku marriage epo nadakum")
+    assert len(saved) == 1
+    assert saved[0][2]["marital_status"]["value"] == "unmarried"
+    assert env.db.rows("companion_end_users")[0]["chat_facts"]["marital_status"]["quote"] == "Enaku marriage epo nadakum"
+
+
+def test_no_facts_without_chart_guard(env, monkeypatch):
+    from app.companion.kb.rewrite import Rewrite
+
+    rw = Rewrite(
+        needs_docs=True,
+        english_query="When will I get married?",
+        tamil_query="எனக்கு கல்யாணம் எப்போ?",
+        topic_query="Marriage timing",
+        key_terms=["marriage"],
+        life_facts=[{"fact": "marital_status", "value": "unmarried", "quote": "Enaku marriage epo nadakum", "how": "assumed"}],
+    )
+
+    async def ready():
+        return rw
+
+    monkeypatch.setattr(engine, "_shared_rewrite", lambda *a, **k: asyncio.ensure_future(ready()))
+    called = []
+
+    async def spy_set(*a, **kw):
+        called.append(a)
+
+    monkeypatch.setattr(store, "set_chat_facts", spy_set)
+    env.state["replies"] = ["[mood: warm] [used: none] Paarkalaam."]
+    reply(env.jothidar["id"], "Enaku marriage epo nadakum")
+    assert called == []

@@ -173,6 +173,17 @@ async def set_crisis_until(tenant_id: str, end_user_id: str, until: str) -> None
     await asyncio.to_thread(_q)
 
 
+async def set_chat_facts(tenant_id: str, end_user_id: str, facts: dict) -> None:
+    """Save this person's merged life-fact record on companion_end_users.chat_facts.
+    Example: set_chat_facts('t1', 'u1', {'marital_status': {'value': 'married', ...}})."""
+    def _q():
+        (
+            get_supabase().table("companion_end_users").update({"chat_facts": facts})
+            .eq("tenant_id", tenant_id).eq("id", end_user_id).execute()
+        )
+    await asyncio.to_thread(_q)
+
+
 async def open_conversation(tenant_id: str, companion_id: str, end_user_id: str, default_mood: str) -> dict:
     """The live conversation for this (character, person), or a new one after 24 h of silence.
     A new one starts in the previous conversation's mood."""
