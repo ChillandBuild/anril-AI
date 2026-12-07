@@ -173,6 +173,31 @@ class CatalogMediaTests(unittest.TestCase):
         db.storage.from_.return_value.upload.assert_called_once()
 
     @patch("app.routes.catalog.get_supabase")
+    def test_upload_media_storage_key_is_ascii(self, mock_get_db):
+        """Supabase Storage rejects some non-ASCII keys (the same bug as knowledge uploads, 2026-12-06):
+        "புடவை – red.jpg" must be stored under an ASCII key inside the tenant and item folder."""
+        db = MagicMock()
+
+        def table(name):
+            tbl = MagicMock()
+            if name == "catalog_items":
+                tbl.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data = [{"id": "item-1"}]
+            elif name == "catalog_media":
+                tbl.insert.return_value.execute.return_value.data = [{"id": "media-1", "catalog_item_id": "item-1", "storage_path": "x"}]
+            return tbl
+
+        db.table.side_effect = table
+        mock_get_db.return_value = db
+        item = "11111111-1111-1111-1111-111111111111"
+        res = self.client.post(f"/api/v1/catalog/items/{item}/media",
+                               files={"file": ("புடவை – red.jpg", b"fake-bytes", "image/jpeg")})
+        self.assertEqual(res.status_code, 200)
+        key = db.storage.from_.return_value.upload.call_args.args[0]
+        self.assertTrue(key.isascii(), key)
+        self.assertTrue(key.startswith(f"tenant-1/{item}/"), key)
+        self.assertTrue(key.endswith("_red.jpg"), key)
+
+    @patch("app.routes.catalog.get_supabase")
     def test_list_media_joins_item_names(self, mock_get_db):
         db = MagicMock()
 
