@@ -439,6 +439,7 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **381** | `keeps_stock` (2026-12-07, applied live as 374_keeps_stock): seeds `app_settings.keeps_stock='true'` for businesses with stock activity (0 rows live) |
 | **382** | `bulk_calls_call_again` (2026-12-07, applied live): `voice_campaigns.hidden_at`; `voice_campaign_calls.replaced_at`/`replaces_id`; one CURRENT row per phone; RPC `voice_campaign_call_again`; restore trigger |
 | **383** | `bulk_calls_delete_campaigns` (2026-12-07, applied live): `voice_campaigns.deleted_at` (soft delete, calls kept for billing); check: a deleted campaign is always `stopped` |
+| **384** | `close_secret_tables` (applied live by hand in the SQL editor 2026-12-08, so NOT in Supabase's migration list): `anon`/`authenticated` have no grant and no permissive rule on `app_settings`, `callers`, `phone_numbers`; only the server's key works. Why: any team member could read saved keys and passwords over Supabase REST, including the shared Meta app secret. Trap: a screen that reads these directly from the browser gets "permission denied" — go through the API |
 
 ---
 
