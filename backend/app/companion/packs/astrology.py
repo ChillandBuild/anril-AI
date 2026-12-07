@@ -38,3 +38,41 @@ def no_partner_line(language: str | None) -> str:
     """Ask the person to add their partner's profile before checking porutham; unknown language -> 'en'.
     Example: no_partner_line('xx') -> NO_PARTNER_LINES['en']."""
     return NO_PARTNER_LINES.get(language or "en", NO_PARTNER_LINES["en"])
+
+
+# Kept in sync with prompt.VERDICT_LABELS so bad labels ("வாய்ப்பு குறைவு") are caught in code before send.
+VERDICT_LABELS = (
+    "இப்போ தெளிவான அறிகுறி இல்ல",
+    "கொஞ்சம் பொறுத்து, கவனமா இருங்க",
+    "நல்ல வாய்ப்பு இருக்கு",
+    "வாய்ப்பு அதிகம்",
+)
+
+_MONTH = (
+    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|"
+    r"sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|"
+    r"ஜனவரி|பிப்ரவரி|மார்ச்|ஏப்ரல்|மே|ஜூன்|ஜூலை|ஆகஸ்ட்|செப்டம்பர்|அக்டோபர்|நவம்பர்|டிசம்பர்|"
+    r"சித்திரை|வைகாசி|ஆனி|ஆடி|ஆவணி|புரட்டாசி|ஐப்பசி|கார்த்திகை|மார்கழி|தை|மாசி|பங்குனி)"
+)
+_DAY = r"(?<!\d)\d{1,2}(?:st|nd|rd|th)?(?!\d)"
+# Lookbehind/ahead avoids matching a Tamil month syllable like "மே" or "தை" inside another Tamil word.
+_BOUND_LEFT = r"(?:^|(?<=[\s,./\-:(]))"
+_BOUND_RIGHT = r"(?=$|[\s,./\-):])"
+_DAY_AND_MONTH = re.compile(
+    rf"{_BOUND_LEFT}(?:{_DAY}(?:\s+|[-/]){_MONTH}|{_MONTH}(?:\s+|[-/]){_DAY}){_BOUND_RIGHT}",
+    re.I,
+)
+
+
+def window_problem(line: str, kind: str) -> str | None:
+    """Return why a [window: ...] line violates the reply window contract, or None if valid.
+    Example: window_problem('வாய்ப்பு குறைவு, குரு தசை - சனி புத்தி', 'VERDICT')
+             -> 'the verdict label must be one of the 4'."""
+    text = (line or "").strip()
+    if kind == "VERDICT" and not any(text.startswith(label) for label in VERDICT_LABELS):
+        return "the verdict label must be one of the 4"
+    if "தசை" not in text or "புத்தி" not in text:
+        return "the line must name the தசை - புத்தி"
+    if _DAY_AND_MONTH.search(text):
+        return "month and year only, never a day"
+    return None

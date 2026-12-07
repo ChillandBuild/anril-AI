@@ -42,7 +42,7 @@ from app.companion.kb.types import KbResult
 from app.companion.prompt import (build_messages, hide_pasted_chart, label_reply, parse_mood, parse_used, said_talk,
                                   split_working, who_block, window_kind, with_reply_language)
 from app.companion.reply_format import (ASKED_DAYS, ASKED_MAX, ReplyFormat, drop_code_notes, drop_window, finalize,
-                                        place_lines, read_format, strip_tags)
+                                        place_lines, read_format, strip_tags, window_of)
 from app.services import ai_reply
 
 logger = logging.getLogger(__name__)
@@ -420,7 +420,8 @@ async def _reply_without_memory(companion: dict, tenant_id: str, message: str,
     except Exception as exc:
         logger.warning("companion %s: LLM call failed without memory (%s)", companion["id"], type(exc).__name__)
         playground.problem(ai_reply.describe_llm_error(exc))
-    raw, chart_failed = await _chart_guard(companion, tenant_id, prompt, raw, app_data, kb, mood, model, reply_format)
+    raw, chart_failed = await _chart_guard(companion, tenant_id, prompt, raw, app_data, kb, mood, model, reply_format,
+                                           user_message=message)
     text, new_mood, basis, sources = _read_reply(raw, mood, kb, companion, reply_format, chart_failed)
     text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, message)
     logger.info("companion %s: reply without memory done (total %dms)", companion["id"],
@@ -859,7 +860,8 @@ async def _run_rounds(companion: dict, provider: str, tenant_id: str, conversati
             tool_calls=[c for c in calls if c["name"] in known],
         )
     raw, chart_failed = await _chart_guard(companion, tenant_id, prompt, raw, app_data, kb,
-                                           _mood(conversation, companion), model, reply_format)
+                                           _mood(conversation, companion), model, reply_format,
+                                           user_message=user_message)
     return await _finish(companion, tenant_id, conversation, user_message, raw, tool_log, started, llm_ms, kb,
                          reply_format, chart_failed, app_data=app_data, distress=distress,
                          no_window=no_window, clarify=clarify)
@@ -867,22 +869,35 @@ async def _run_rounds(companion: dict, provider: str, tenant_id: str, conversati
 
 async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw: str | None,
                        app_data: str | None, kb: KbResult | None, mood: str, model: str | None,
-                       reply_format: ReplyFormat | None) -> tuple[str | None, bool]:
+                       reply_format: ReplyFormat | None, user_message: str | None = None) -> tuple[str | None, bool]:
     """Chart guard, part 2: (raw reply to use, handed off?). Checks every reply for chart_guard characters
-    with a chart in app_data, except the fallback and handoff lines (neither holds a chart fact).
+    against the chart (when present) and the [window: ...] shape (when a window/verdict question is asked),
+    except the fallback and handoff lines.
     Example: draft "Guru is in your 7th house" (chart: Guru in Simmam, house 8; today house 1 from rasi)
-    -> one redo with that fact listed -> "Guru is in Simmam, your 8th house..." -> sent. A redo that is
-    still wrong (or fails) -> (draft, True): the person gets the handoff line, not the wrong fact."""
-    if not companion.get("chart_guard") or not app_data or not _has_text(raw):
+    -> one redo with that fact listed -> "Guru is in Simmam, your 8th house..." -> sent. A redo whose
+    window shape is still invalid drops the [window: ...] tag; a redo whose chart fact is still wrong
+    (or fails) cuts bad sentences or returns (draft, True) for the handoff line."""
+    if not companion.get("chart_guard") or not _has_text(raw):
         return raw, False
-    chart = chart_check.parse_app_data(app_data)
-    if chart.empty():
+    chart = chart_check.parse_app_data(app_data) if app_data else None
+    if chart is not None and chart.empty():
+        chart = None
+    kind = window_kind(companion, user_message, is_small_talk(kb)) if user_message else None
+    if chart is None and not kind:
         return raw, False
     basis = _read_reply(raw, mood, kb, companion, reply_format)[2]
     if basis is None or _handed_off(basis, companion):   # fallback "sorry" line, or already the handoff line
         return raw, False
     earlier = next((m.get("content") for m in reversed(prompt) if m.get("role") == "assistant"), None)
-    wrong = chart_check.find_wrong(chart, _visible(raw), earlier=earlier)
+
+    def _problems(draft: str | None) -> list[str]:
+        found = chart_check.find_wrong(chart, _visible(draft), earlier=earlier) if chart is not None else []
+        if kind and (win := window_of(draft)):
+            if prob := astrology.window_problem(win, kind):
+                found = [*found, f"[window: {win}]: {prob}"]
+        return found
+
+    wrong = _problems(raw)
     if not wrong:
         return raw, False
     ov = playground.current()
@@ -894,8 +909,17 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
             {"role": "assistant", "content": raw}, {"role": "user", "content": chart_check.redo_note(wrong)}], model, kb)
     except Exception as exc:
         logger.warning("companion %s: chart redo failed (%s)", companion["id"], type(exc).__name__)
-    still = chart_check.find_wrong(chart, _visible(redo), earlier=earlier) if _has_text(redo) else wrong
-    trimmed = _drop_wrong(chart, redo if _has_text(redo) else raw, earlier=earlier) if still else None
+    candidate = redo if _has_text(redo) else raw
+    still = _problems(redo) if _has_text(redo) else wrong
+    trimmed = None
+    if still:
+        still_win = bool(kind and (win := window_of(candidate)) and astrology.window_problem(win, kind))
+        base = drop_window(candidate) if still_win else candidate
+        if chart is not None and chart_check.find_wrong(chart, _visible(base), earlier=earlier):
+            trimmed = _drop_wrong(chart, base, earlier=earlier)
+        else:
+            words = re.sub(r"(?m)^[ \t]*-{3,}[ \t]*$", "", _visible(base))
+            trimmed = base if words.strip() and _has_text(base, with_format=True) else None
     outcome = "ok" if not still else "trimmed" if trimmed else "handoff"
     logger.info("companion %s: chart check wrong=%d redo=%s", companion["id"], len(wrong), outcome)
     trace.note(chart_wrong=len(wrong), chart_redo=outcome)
