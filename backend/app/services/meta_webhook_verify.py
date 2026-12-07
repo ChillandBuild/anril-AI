@@ -110,6 +110,14 @@ def resolve_tenants_from_payload(payload: dict, channel: str) -> list[str]:
     return tenants
 
 
+def verify_token_matches(token: str | None, expected: str | None) -> bool:
+    """Constant-time check of a webhook token or secret; never true when either side is empty.
+    Compared as bytes: compare_digest raises on a non-ASCII str."""
+    if not token or not expected:
+        return False
+    return hmac.compare_digest(str(token).encode(), str(expected).encode())
+
+
 def matches_any_tenant_verify_token(token: str | None) -> bool:
     """True when `token` matches any tenant's verify token, or the env fallback.
 
@@ -130,12 +138,10 @@ def matches_any_tenant_verify_token(token: str | None) -> bool:
             .execute()
         )
         for row in (rows.data or []):
-            stored = row.get("value")
-            if stored and hmac.compare_digest(stored, token):
+            if verify_token_matches(token, row.get("value")):
                 return True
     except Exception as e:
         logger.error(f"matches_any_tenant_verify_token lookup failed: {e}")
 
     from app.config import settings as env_settings
-    env_token = getattr(env_settings, "meta_verify_token", None)
-    return bool(env_token and hmac.compare_digest(env_token, token))
+    return verify_token_matches(token, getattr(env_settings, "meta_verify_token", None))

@@ -354,11 +354,10 @@ _allowed = [
 _frontend_url = os.environ.get("FRONTEND_URL", "")
 if _frontend_url:
     _allowed.append(_frontend_url)
-# Allow all *.vercel.app subdomains for preview deployments
+# No *.vercel.app pattern: anyone can register a project under a matching name.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_allowed,
-    allow_origin_regex=r"https://aira-ai-.*\.vercel\.app",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

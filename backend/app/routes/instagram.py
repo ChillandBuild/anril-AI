@@ -11,6 +11,7 @@ from app.services.meta_webhook_verify import (
     resolve_tenant_for_page,
     resolve_tenants_from_payload,
     matches_any_tenant_verify_token,
+    verify_token_matches,
 )
 from app.services.segmentation import new_lead_score_and_segment
 from app.services import social_media_messages as social
@@ -88,11 +89,11 @@ async def verify_instagram_webhook(tenant_id: str, request: Request):
 
     verify_token = get_setting("meta_webhook_verify_token", tenant_id=tenant_id)
 
-    if mode == "subscribe" and token == verify_token:
+    if mode == "subscribe" and verify_token_matches(token, verify_token):
         logger.info(f"Instagram webhook verified successfully for tenant {tenant_id}")
         return Response(content=challenge, media_type="text/plain")
 
-    logger.warning(f"Instagram webhook verification failed for tenant {tenant_id} — token mismatch. received={token}")
+    logger.warning(f"Instagram webhook verification failed for tenant {tenant_id} — token mismatch")
     return Response(content="Forbidden", status_code=403)
 
 

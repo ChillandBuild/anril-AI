@@ -5,6 +5,7 @@ from app.db.supabase import get_supabase
 from app.config_dynamic import get_setting
 from app.services.growth import record_stage_event
 from app.services.ai_reply import generate_reply
+from app.services.meta_webhook_verify import verify_token_matches
 from app.services.segmentation import new_lead_score_and_segment
 
 logger = logging.getLogger(__name__)
@@ -21,7 +22,7 @@ async def telegram_webhook(tenant_id: str, request: Request, background_tasks: B
         return Response(content="Forbidden", status_code=403)
 
     received_secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token")
-    if received_secret != expected_secret:
+    if not verify_token_matches(received_secret, expected_secret):
         logger.warning(f"Telegram webhook secret mismatch for tenant {tenant_id}")
         return Response(content="Forbidden", status_code=403)
 
