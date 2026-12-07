@@ -845,3 +845,36 @@ class TestPhoneFlagOnlyThroughTheReport:
     def test_a_phone_issue_does_not_make_the_report_incomplete(self):
         phone = consistency.phone_issues(_src(description="Call us on 9876543210"))[0]
         assert consistency._needs_wording(phone) is False
+
+
+class TestProfileFixKeepsTheWordCap:
+    """A one-click fix must not push the Profile past HARD_WORD_LIMIT (three-drawers final review,
+    2026-12-07). A fix that does not make an over-cap Profile longer still goes through."""
+
+    NEAR_CAP = " ".join(["word"] * 995) + "\nWe refund within 3 days."
+    LONG_FIX = "We refund within three working days after the delivery reaches you, counted from the delivery date."
+
+    def _issue(self, proposed):
+        return {"id": "p", "kind": "other", "where": "description", "quote": "We refund within 3 days.",
+                "proposed": proposed, "editable": True, "document_id": None}
+
+    def test_single_fix_that_crosses_the_cap_is_refused(self, monkeypatch):
+        w = World(monkeypatch, [self._issue(self.LONG_FIX)])
+        w.description = self.NEAR_CAP
+        with pytest.raises(consistency.FixError) as e:
+            consistency.apply_fix(w.db, T, "p", user_id="u1", is_owner=True)
+        assert e.value.status == 422 and "1,000" in str(e.value)
+        assert w.profile_saves == []
+
+    def test_bulk_fix_that_crosses_the_cap_is_skipped(self, monkeypatch):
+        w = World(monkeypatch, [self._issue(self.LONG_FIX)])
+        w.description = self.NEAR_CAP
+        result = consistency.apply_fixes(w.db, T, ["p"], "c1", user_id="u1", is_owner=True)
+        assert result["applied"] == [] and result["skipped"][0]["code"] == "too_long"
+        assert w.profile_saves == []
+
+    def test_a_fix_that_does_not_lengthen_an_over_cap_profile_still_applies(self, monkeypatch):
+        w = World(monkeypatch, [self._issue("We refund within a week.")])
+        w.description = " ".join(["word"] * 1100) + "\nWe refund within 3 days."
+        consistency.apply_fix(w.db, T, "p", user_id="u1", is_owner=True)
+        assert w.profile_saves and w.profile_saves[0].endswith("We refund within a week.")

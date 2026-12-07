@@ -1007,6 +1007,16 @@ def _save_situation_do(db, tenant_id: str, card_id: str, do: str, user_id: str |
         raise FixError(str(e) or "Could not save the change.", getattr(e, "status", 400)) from e
 
 
+def _profile_cap_error(current: str, new_text: str) -> str | None:
+    """Why a Profile fix may not be saved, or None. The Profile is capped at HARD_WORD_LIMIT words; a fix
+    that does not make an over-cap Profile longer still goes through (it never makes things worse)."""
+    words = business_profile.word_count(new_text)
+    if words <= business_profile.HARD_WORD_LIMIT or words <= business_profile.word_count(current):
+        return None
+    return (f"This change would make your Profile {words:,} words; the most is "
+            f"{business_profile.HARD_WORD_LIMIT:,}. Shorten the Profile first, then fix this.")
+
+
 def _write_line(db, tenant_id: str, target: dict, proposed: str, *, user_id: str | None, is_owner: bool) -> dict:
     """Replace target's quoted line with proposed, in the Profile, a Situation or a file, and say
     what was written. The Profile is owner-only."""
@@ -1017,6 +1027,9 @@ def _write_line(db, tenant_id: str, target: dict, proposed: str, *, user_id: str
             raise FixError(OWNER_ONLY_MESSAGE, 403)
         current = kv.current_description(tenant_id)
         new_text = _replace_line(current, target["quote"], proposed)
+        too_long = _profile_cap_error(current, new_text)
+        if too_long:
+            raise FixError(too_long, 422)
         kv.save_description(db, tenant_id, new_text, "edit", user_id)  # knowledge_versions_reason_check allows only its fixed reasons
         return {"where": "description", "description": new_text}
     if target["where"] == "situation":
@@ -1141,7 +1154,11 @@ class _FixBatch:
         if not self.is_owner:
             raise _Outcome("skipped", "owner_only", OWNER_ONLY_MESSAGE)
         current = self.description if self.description is not None else kv.current_description(self.tenant_id)
-        self.description = _chained_replace(current, issue["quote"], proposed)
+        new_text = _chained_replace(current, issue["quote"], proposed)
+        too_long = _profile_cap_error(current, new_text)
+        if too_long:
+            raise _Outcome("skipped", "too_long", too_long)
+        self.description = new_text
         self.description_ids.append(issue["id"])
 
     def _plan_file(self, issue: dict, proposed: str) -> None:
