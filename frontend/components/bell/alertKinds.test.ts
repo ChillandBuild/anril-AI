@@ -180,10 +180,10 @@ describe("chips", () => {
     expect(chipCounts(items)).toEqual({ all: 5, needs_you: 2, money: 1, stock: 0, calls: 1 });
   });
 
-  it("hides a chip with nothing in the last 7 days", () => {
+  it("always shows All and Needs you; hides the others with nothing in the last 7 days", () => {
     expect(visibleChips(items).map((c) => c.key)).toEqual(["all", "needs_you", "money", "calls"]);
-    expect(visibleChips([]).map((c) => c.key)).toEqual(["all"]);
-    expect(visibleChips([mk("batch_expiry")]).map((c) => c.key)).toEqual(["all", "stock"]);
+    expect(visibleChips([]).map((c) => c.key)).toEqual(["all", "needs_you"]);
+    expect(visibleChips([mk("batch_expiry")]).map((c) => c.key)).toEqual(["all", "needs_you", "stock"]);
   });
 
   it("filters by chip", () => {

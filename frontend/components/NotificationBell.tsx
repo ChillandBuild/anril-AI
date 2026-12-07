@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { Bell, X, Clock, AlertCircle, Info, CheckCircle2, CheckSquare, Smartphone, MessageCircle, Phone, IndianRupee, Package, MessageSquare } from "lucide-react";
+import { Bell, X, Clock, AlertCircle, Info, CheckCircle2, CheckCheck, Smartphone, MessageCircle, Phone, IndianRupee, Package, MessageSquare } from "lucide-react";
 import { useNotifications } from "@/hooks/useNotifications";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { useRouter } from "next/navigation";
@@ -19,6 +19,7 @@ import {
   type BellAlert,
   type ChipKey,
 } from "@/components/bell/alertKinds";
+import { groupByDay, severityFor } from "@/components/bell/alertGroups";
 import { isPushSupported, requestAndSyncPushSubscription } from "@/lib/push";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
@@ -106,6 +107,7 @@ export function NotificationBell() {
   const shownAlerts = filterByChip(allAlerts, activeChip);
   const unreadAlerts = notifications.filter((n) => canSeeAlert(n, who));
   const showCallbacks = callbacks.length > 0 && (activeChip === "all" || activeChip === "calls");
+  const dayGroups = groupByDay(shownAlerts, new Date());
   const [pushPermission, setPushPermission] = useState<NotificationPermission | "unsupported">("unsupported");
 
   useEffect(() => {
@@ -163,6 +165,76 @@ export function NotificationBell() {
     }
   };
 
+  const renderAlert = (n: BellAlert) => {
+    const kind = alertKindFor(n.type);
+    const urgent = severityFor(n) === "urgent";
+    const href = alertHref(n);
+    const style = CATEGORY_STYLE[kind.category];
+    const iconBg = urgent && !n.is_read ? "bg-red-100 text-danger" : style.iconBg;
+    const showOpenChat = urgent && kind.action?.label === "Open chat" && !!href;
+    return (
+      <div
+        key={n.id}
+        role={href ? "button" : undefined}
+        tabIndex={href ? 0 : undefined}
+        onClick={href ? () => handleAction(n, href) : undefined}
+        onKeyDown={
+          href
+            ? (e) => {
+                if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                  e.preventDefault();
+                  handleAction(n, href);
+                }
+              }
+            : undefined
+        }
+        className={`group relative flex gap-2.5 rounded-xl px-2.5 py-2.5 transition-colors ${
+          urgent && !n.is_read ? "bg-danger/5 hover:bg-danger/10" : "hover:bg-[#f8fafc]"
+        } ${href ? "cursor-pointer" : ""}`}
+      >
+        <span className="flex w-2 shrink-0 justify-center pt-3" aria-hidden="true">
+          {!n.is_read && <span className="h-[7px] w-[7px] rounded-full bg-primary" />}
+        </span>
+        <div className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${iconBg}`}>
+          {ICONS[kind.icon]}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className={`font-display text-sm break-words ${n.is_read ? "font-normal text-[#64748b]" : "font-medium text-[#13284A]"}`}>
+            {n.title}
+          </p>
+          <p className={`mt-0.5 font-body text-xs leading-relaxed break-words ${n.is_read ? "text-[#64748b]" : "text-[#334155]"}`}>
+            {cleanMessage(n.message)}
+          </p>
+          <p className="mt-1 font-body text-xs text-[#64748b]">
+            {kind.module} · {timeAgo(n.created_at)}
+          </p>
+          {showOpenChat && href && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleAction(n, href);
+              }}
+              className="mt-2 inline-flex min-h-[32px] items-center rounded-lg border border-[#cbd5e1] bg-white px-3 py-1 text-xs font-bold text-[#13284A] transition-colors hover:bg-[#f1f5f9]"
+            >
+              Open chat
+            </button>
+          )}
+        </div>
+        {!n.is_read && (
+          <button
+            onClick={(e) => handleMarkRead(n.id, e)}
+            className="shrink-0 self-start rounded-lg p-1.5 text-[#94a3b8] opacity-100 transition-all hover:bg-white hover:text-primary focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100"
+            title="Mark as read"
+            aria-label="Mark as read"
+          >
+            <CheckCircle2 size={16} />
+          </button>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="relative">
       {/* Bell Button */}
@@ -176,7 +248,7 @@ export function NotificationBell() {
       >
         <Bell size={16} className="text-primary" />
         {totalUnread > 0 && (
-          <span className="absolute -top-1.5 -right-1.5 min-w-[22px] h-[22px] px-1.5 bg-[#f0643f] text-white text-[10px] font-black rounded-full flex items-center justify-center ring-4 ring-white shadow-sm animate-bounce-short">
+          <span className="absolute -top-1.5 -right-1.5 min-w-[22px] h-[22px] px-1.5 bg-[#f0643f] text-white text-[10px] font-black rounded-full flex items-center justify-center ring-4 ring-white shadow-sm">
             {totalUnread > 99 ? "99+" : totalUnread}
           </span>
         )}
@@ -191,24 +263,25 @@ export function NotificationBell() {
             className="fixed inset-x-3 top-[calc(4.5rem+env(safe-area-inset-top))] bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-50 flex flex-col overflow-hidden rounded-3xl border border-[#e2e8f0]/60 bg-white/95 shadow-2xl backdrop-blur-xl animate-in fade-in slide-in-from-top-4 duration-200 md:inset-auto md:max-h-[80vh] md:w-96"
           >
             {/* Header */}
-            <div className="px-5 py-4 bg-gradient-to-br from-primary-light/65 to-primary-50/65 border-b border-[#f1f5f9] flex items-center justify-between">
-              <h3 className="font-display text-sm font-black text-[#13284A]">
-                Alerts{totalUnread > 0 ? ` · ${totalUnread} new` : ""}
-              </h3>
-              <div className="flex items-center gap-2">
+            <div className="flex items-center justify-between gap-2 border-b border-[#f1f5f9] px-5 py-3.5">
+              <div className="flex items-baseline gap-2">
+                <h3 className="font-display text-sm font-black text-[#13284A]">Alerts</h3>
+                {totalUnread > 0 && <span className="font-body text-xs text-[#64748b]">{totalUnread} new</span>}
+              </div>
+              <div className="flex items-center gap-1">
                 {unreadAlerts.length > 0 && (
                   <button
                     onClick={handleMarkAllRead}
-                    className="p-1.5 text-xs text-primary hover:text-primary-dark hover:bg-primary-light/50 rounded-xl transition-all flex items-center gap-1 font-bold"
+                    className="flex items-center gap-1 rounded-xl p-1.5 text-xs font-bold text-primary transition-all hover:bg-primary-light/50 hover:text-primary-dark"
                     title="Mark all as read"
                   >
-                    <CheckSquare size={13} />
+                    <CheckCheck size={14} />
                     Mark all read
                   </button>
                 )}
                 <button
                   onClick={() => setIsOpen(false)}
-                  className="p-1.5 text-[#94a3b8] hover:text-[#1e293b] rounded-xl hover:bg-[#f1f5f9]/50 transition-colors"
+                  className="rounded-xl p-1.5 text-[#94a3b8] transition-colors hover:bg-[#f1f5f9]/50 hover:text-[#1e293b]"
                   aria-label="Close alerts"
                 >
                   <X size={16} />
@@ -237,148 +310,90 @@ export function NotificationBell() {
               </div>
             )}
 
-            {/* Combined Content List */}
-            <div className="overflow-y-auto flex-1 p-3.5 space-y-3">
-              {canEnablePush && (
+            {/* Phone alerts: a slim row pinned above the list */}
+            {canEnablePush && (
+              <div className="flex items-center gap-2.5 border-b border-[#f1f5f9] bg-primary-light/40 px-4 py-2">
+                <Smartphone size={14} className="shrink-0 text-primary" />
+                <p className="flex-1 font-body text-xs text-[#334155]">
+                  <span className="font-bold text-[#13284A]">Enable phone alerts</span> for new leads while Anril is in the background
+                </p>
                 <button
                   type="button"
                   onClick={handleEnablePush}
-                  className="w-full rounded-2xl border border-primary-muted bg-primary-light/60 p-3 text-left transition hover:bg-primary-light"
+                  className="shrink-0 rounded-lg border border-primary-muted bg-white px-2.5 py-1 text-xs font-bold text-primary transition-colors hover:bg-primary-light"
                 >
-                  <div className="flex items-start gap-3">
-                    <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white text-primary">
-                      <Smartphone size={16} />
-                    </div>
-                    <div>
-                      <p className="font-display text-xs font-black text-[#13284A]">Enable phone alerts</p>
-                      <p className="mt-0.5 font-body text-xs leading-relaxed text-[#334155]">
-                        Get notified when a new lead is assigned while Anril is in the background.
-                      </p>
-                    </div>
-                  </div>
+                  Turn on
                 </button>
-              )}
-              {shownAlerts.length === 0 && !showCallbacks ? (
-                <div className="py-16 text-center text-sm text-[#94a3b8] font-body flex flex-col items-center gap-2">
+              </div>
+            )}
+
+            {/* List grouped by day */}
+            <div className="flex-1 overflow-y-auto px-2.5 py-2">
+              {dayGroups.length === 0 && !showCallbacks ? (
+                <div className="flex flex-col items-center gap-2 py-16 text-center font-body text-sm text-[#94a3b8]">
                   <CheckCircle2 size={32} className="text-[#d6cfc9]" />
                   {activeChip === "all" ? "All caught up!" : "Nothing here right now."}
                 </div>
               ) : (
-                <div className="space-y-3.5">
-                  {/* Section 1: Due Callbacks */}
-                  {showCallbacks && (
-                    <div className="space-y-2">
-                      <div className="px-1.5 text-xs font-black uppercase tracking-widest text-amber-600 flex items-center gap-1.5">
-                        <Clock size={11} />
-                        Due Callbacks ({callbacks.length})
-                      </div>
-                      <div className="space-y-2">
-                        {callbacks.map((cb) => (
-                          <div
-                            key={cb.id}
-                            onClick={handleCallbackClick}
-                            className="p-3.5 bg-[#f8fafc]/65 hover:bg-[#f1f5f9]/65 border border-[#e2e8f0]/50 border-l-4 border-l-amber-500 rounded-2xl transition-all flex gap-3 cursor-pointer group"
-                          >
-                            <div className="mt-0.5 shrink-0">
-                              <div className="w-7 h-7 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center">
-                                <Clock size={13} />
-                              </div>
+                <div className="space-y-3">
+                  {(["Today", "Yesterday", "Earlier this week"] as const).map((label) => {
+                    const group = dayGroups.find((g) => g.label === label);
+                    const withCallbacks = label === "Today" && showCallbacks;
+                    if (!group && !withCallbacks) return null;
+                    return (
+                      <section key={label} aria-label={label}>
+                        <h4 className="px-2.5 pb-1 text-[11px] font-bold uppercase tracking-widest text-[#94a3b8]">{label}</h4>
+                        {withCallbacks && (
+                          <div className="mb-1.5">
+                            <div className="flex items-center gap-1.5 px-2.5 pb-1 text-xs font-bold text-amber-600">
+                              <Clock size={11} />
+                              Due callbacks ({callbacks.length})
                             </div>
-                            <div className="flex-1 min-w-0">
-                              <p className="font-display text-xs font-black text-[#13284A] truncate">
-                                {cb.lead?.name || "Unnamed Lead"}
-                              </p>
-                              <p className="font-body text-xs text-[#475569] mt-0.5 truncate">
-                                {cb.lead?.phone || "No phone"}
-                              </p>
-                              {cb.message_preview && (
-                                <p className="font-body text-xs text-[#475569]/80 mt-1 italic line-clamp-1">
-                                  &quot;{cb.message_preview}&quot;
-                                </p>
-                              )}
-                            </div>
-                            <button
-                              onClick={handleCallbackClick}
-                              className="shrink-0 self-center px-3 py-1 bg-amber-500 hover:bg-amber-600 text-white font-label text-xs font-bold rounded-lg transition-colors shadow-xs"
-                            >
-                              Call
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Separator Line */}
-                  {showCallbacks && shownAlerts.length > 0 && (
-                    <div className="flex items-center py-1.5 px-1">
-                      <span className="text-xs font-black uppercase tracking-widest text-[#94a3b8] mr-2 shrink-0">
-                        Other Alerts
-                      </span>
-                      <div className="h-[1px] bg-[#f1f5f9] flex-1" />
-                    </div>
-                  )}
-
-                  {/* Section 2: Alerts */}
-                  {shownAlerts.length > 0 && (
-                    <div className="space-y-2">
-                      <div className="space-y-2">
-                        {shownAlerts.map((n) => {
-                          const kind = alertKindFor(n.type);
-                          const style = CATEGORY_STYLE[kind.category];
-                          const href = alertHref(n);
-                          return (
-                            <div
-                              key={n.id}
-                              onClick={href ? () => handleAction(n, href) : undefined}
-                              className={`p-3.5 border border-[#e2e8f0]/50 border-l-4 ${style.border} rounded-2xl transition-all flex gap-3 group relative bg-[#f8fafc]/65 hover:bg-[#f1f5f9]/65 ${
-                                href ? "cursor-pointer" : ""
-                              } ${n.is_read ? "opacity-60" : ""}`}
-                            >
-                              <div className="mt-0.5 shrink-0">
-                                <div className={`w-7 h-7 rounded-full flex items-center justify-center ${style.iconBg}`}>
-                                  {ICONS[kind.icon]}
+                            {callbacks.map((cb) => (
+                              <div
+                                key={cb.id}
+                                role="button"
+                                tabIndex={0}
+                                onClick={handleCallbackClick}
+                                onKeyDown={(e) => {
+                                  if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                                    e.preventDefault();
+                                    handleCallbackClick();
+                                  }
+                                }}
+                                className="group flex cursor-pointer gap-2.5 rounded-xl px-2.5 py-2.5 transition-colors hover:bg-[#f8fafc]"
+                              >
+                                <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-600">
+                                  <Clock size={13} />
                                 </div>
-                              </div>
-                              <div className="flex-1 min-w-0">
-                                <p className="font-display text-sm font-black text-[#13284A] break-words">
-                                  {n.title}
-                                </p>
-                                <p className="font-body text-xs mt-0.5 leading-relaxed text-[#334155] break-words">
-                                  {cleanMessage(n.message)}
-                                </p>
-                                <p className="font-body text-xs text-[#64748b] mt-1">
-                                  {kind.module} · {timeAgo(n.created_at)}
-                                </p>
-                                {kind.action && href && (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleAction(n, href);
-                                    }}
-                                    className="mt-2 inline-flex min-h-[32px] items-center rounded-lg bg-[#13284A] px-3 py-1 text-xs font-bold text-white transition-colors hover:bg-[#1e3a6b]"
-                                  >
-                                    {kind.action.label} ›
-                                  </button>
-                                )}
-                              </div>
-                              {!n.is_read && (
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate font-display text-sm font-medium text-[#13284A]">
+                                    {cb.lead?.name || "Unnamed Lead"}
+                                  </p>
+                                  <p className="mt-0.5 truncate font-body text-xs text-[#334155]">{cb.lead?.phone || "No phone"}</p>
+                                  {cb.message_preview && (
+                                    <p className="mt-1 line-clamp-1 font-body text-xs italic text-[#64748b]">
+                                      &quot;{cb.message_preview}&quot;
+                                    </p>
+                                  )}
+                                </div>
                                 <button
-                                  onClick={(e) => handleMarkRead(n.id, e)}
-                                  className="shrink-0 self-start p-1.5 text-[#94a3b8] hover:text-primary hover:bg-white rounded-lg opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 transition-all shadow-xs"
-                                  title="Dismiss"
-                                  aria-label="Mark as read"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleCallbackClick();
+                                  }}
+                                  className="shrink-0 self-center rounded-lg bg-amber-500 px-3 py-1 font-label text-xs font-bold text-white transition-colors hover:bg-amber-600"
                                 >
-                                  <CheckCircle2 size={16} />
+                                  Call
                                 </button>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {group?.items.map(renderAlert)}
+                      </section>
+                    );
+                  })}
                 </div>
               )}
             </div>

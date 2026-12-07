@@ -201,10 +201,10 @@ export function chipCounts(items: Pick<BellAlert, "type">[]): Record<ChipKey, nu
   return counts;
 }
 
-/** Chips to show: All always, the others only when something from the last 7 days belongs to them. */
+/** Chips to show: All and Needs you always, the others only when something from the last 7 days belongs to them. */
 export function visibleChips(items: Pick<BellAlert, "type">[]): { key: ChipKey; label: string; count: number }[] {
   const counts = chipCounts(items);
-  return CHIPS.filter((c) => c.key === "all" || counts[c.key] > 0).map((c) => ({ ...c, count: counts[c.key] }));
+  return CHIPS.filter((c) => c.key === "all" || c.key === "needs_you" || counts[c.key] > 0).map((c) => ({ ...c, count: counts[c.key] }));
 }
 
 export function filterByChip<T extends Pick<BellAlert, "type">>(items: T[], chip: ChipKey): T[] {
