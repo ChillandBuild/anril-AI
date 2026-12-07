@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 # The only keys a trace may carry. A key missing here is dropped.
 NUMBERS = frozenset({
     "card_lines", "facts_left_out", "hits", "dropped_earlier_today", "dropped_old_chats",
-    "dropped_recent_days", "passages", "chart_wrong", "rounds", "tool_calls", "prep_ms",
+    "dropped_recent_days", "passages", "chart_wrong", "rounds", "tool_calls", "prep_ms", "rules_sent",
 })
 FLAGS = frozenset({"small_talk", "memory_cleaning", "kb_failed", "kb_small_talk", "shortcut_hit"})
 WORDS = {"chart_redo": frozenset({"ok", "trimmed", "handoff"})}

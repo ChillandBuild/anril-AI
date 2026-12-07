@@ -261,3 +261,31 @@ def test_build_messages_puts_record_before_message():
     rec = "[CHAT RECORD]\nCHARTS: own chart only\n[END CHAT RECORD]"
     msgs = build_messages(JOTHIDAR, "calm", None, "", [], "En velai eppo?", record=rec)
     assert msgs[-1] == {"role": "user", "content": rec + "\n\nEn velai eppo?"}
+
+
+def test_topic_rules_off_sends_all():
+    rules = ["Always warm.", "Always kind.", "Marriage rule.", "Health rule."]
+    tags = [
+        {"rule": rules[0], "tags": ["always"]},
+        {"rule": rules[1], "tags": ["always"]},
+        {"rule": rules[2], "tags": ["marriage"]},
+        {"rule": rules[3], "tags": ["health"]},
+    ]
+    card = {**JOTHIDAR, "rules": rules, "rule_tags": tags, "topic_rules": False}
+    text = system(build_messages(card, "calm", None, "", [], "kalyanam eppo?", topics={"marriage"}))
+    for r in rules:
+        assert r in text
+
+
+def test_topic_rules_on_marriage_message():
+    rules = ["Always warm.", "Always kind.", "Marriage rule.", "Health rule."]
+    tags = [
+        {"rule": rules[0], "tags": ["always"]},
+        {"rule": rules[1], "tags": ["always"]},
+        {"rule": rules[2], "tags": ["marriage"]},
+        {"rule": rules[3], "tags": ["health"]},
+    ]
+    card = {**JOTHIDAR, "rules": rules, "rule_tags": tags, "topic_rules": True}
+    text = system(build_messages(card, "calm", None, "", [], "kalyanam eppo?", topics={"marriage"}))
+    assert rules[0] in text and rules[1] in text and rules[2] in text
+    assert rules[3] not in text

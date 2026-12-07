@@ -29,7 +29,7 @@ from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 
 from app.companion import (app_data_log, chart_check, chat_facts, chip_pair, chip_repeats, crisis, memory_card,
-                           memory_refresh, memory_search, name_once, playground, store, trace, verdicts,
+                           memory_refresh, memory_search, name_once, playground, rule_router, store, trace, verdicts,
                            tools as app_tools)
 from app.companion.birth_guard import strip_app_data, strip_birth_text
 from app.companion.memory import forget_providers, provider_for
@@ -407,7 +407,7 @@ async def _reply_without_memory(companion: dict, tenant_id: str, message: str,
     kb = await _knowledge(tenant_id, companion, message, [])
     mood = companion.get("default_mood") or "calm"
     prompt = build_messages(companion, mood, kb, "", [], message, app_data=app_data, who=who,
-                            reply_format=reply_format)
+                            reply_format=reply_format, topics=chip_repeats.topics(message))
     _steady(companion, message, kb)
     _prefetch_asked(tenant_id, reply_format, message)
     raw = None
@@ -581,6 +581,7 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
     if facts_dirty and playground.current() is None and person is not None:
         await store.set_chat_facts(tenant_id, person["id"], facts_record)
 
+    msg_topics = chip_repeats.topics(message)
     if agentic:
         return await _agentic(companion, provider, tenant_id, conversation, person, message, history,
                               memory_context, mood, tools, started, model, ov, app_data, who, reply_format,
@@ -591,12 +592,15 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
     prompt = build_messages(companion, mood, kb, memory_context, history, message, _person_today(companion, person),
                             app_data=app_data, who=who, reply_format=reply_format,
                             earlier=slot.earlier if slot else None, earlier_remedy=slot.remedy if slot else None,
-                            record=record)
+                            record=record, topics=msg_topics)
     _steady(companion, message, kb)
+    raw_rules = [r for r in (companion.get("rules") or []) if r.strip()]
+    rules_sent = (len(rule_router.select_rules(raw_rules, companion.get("rule_tags") or [], msg_topics, is_small_talk(kb)))
+                  if companion.get("topic_rules") else len(raw_rules))
     prep_ms = int((time.monotonic() - started) * 1000)
     logger.info("companion %s: prompt ready (prep %dms)", companion_id, prep_ms)
     trace.note(prep_ms=prep_ms, passages=len(kb.passages) if kb else 0, kb_failed=bool(kb and kb.failed),
-               kb_small_talk=is_small_talk(kb), shortcut_hit=bool(kb and kb.shortcut_hit))
+               kb_small_talk=is_small_talk(kb), shortcut_hit=bool(kb and kb.shortcut_hit), rules_sent=rules_sent)
     result = await _run_rounds(companion, provider, tenant_id, conversation, message, prompt, tools, 1, [], started,
                                model=model, kb=kb, reply_format=reply_format, app_data=app_data,
                                distress=distress, no_window=no_window, clarify=clarify)
@@ -717,10 +721,11 @@ async def _agentic(companion: dict, provider: str, tenant_id: str, conversation:
                if ov.sources == "all" or (ov.sources == "memories") == (t is SEARCH_MEMORY)]
     if not companion.get("knowledge_collection_id"):
         offered = [t for t in offered if t is not SEARCH_KNOWLEDGE]
+    msg_topics = chip_repeats.topics(message)
     if not offered:   # nothing to search (e.g. knowledge only, no collection): the normal reply path
         ov.note("Agentic: no search tool to offer, replied as usual")
         prompt = build_messages(companion, mood, None, memory_context, history, message, _person_today(companion, person),
-                                app_data=app_data, who=who, reply_format=reply_format)
+                                app_data=app_data, who=who, reply_format=reply_format, topics=msg_topics)
         return await _run_rounds(companion, provider, tenant_id, conversation, message, prompt, tools, 1, [],
                                  started, model=model, reply_format=reply_format, distress=distress,
                                  no_window=no_window, clarify=clarify)
@@ -729,7 +734,7 @@ async def _agentic(companion: dict, provider: str, tenant_id: str, conversation:
     # run in round 1: round 2 offers the app tools again, after any searches, through the normal pause path.
     app_offered = [t for t in tools if t.name not in search_names]
     prompt = build_messages(companion, mood, None, memory_context, history, message, _person_today(companion, person),
-                            app_data=app_data, who=who, reply_format=reply_format)
+                            app_data=app_data, who=who, reply_format=reply_format, topics=msg_topics)
     prompt[0] = {**prompt[0], "content": prompt[0]["content"] + AGENTIC_NOTE}
     llm_started = time.monotonic()
     raw, calls, wants_app = None, [], False
@@ -765,7 +770,7 @@ async def _agentic(companion: dict, provider: str, tenant_id: str, conversation:
         log.append({"name": call["name"], "args": call["args"], "ok": True})
     context = "\n".join(part for part in [memory_context] + found if part)
     prompt = build_messages(companion, mood, kb, context, history, message, _person_today(companion, person),
-                            app_data=app_data, who=who, reply_format=reply_format)
+                            app_data=app_data, who=who, reply_format=reply_format, topics=msg_topics)
     reply = await _run_rounds(companion, provider, tenant_id, conversation, message, prompt, tools, 2, log, started,
                               model=model, kb=kb, reply_format=reply_format, distress=distress,
                               no_window=no_window, clarify=clarify)

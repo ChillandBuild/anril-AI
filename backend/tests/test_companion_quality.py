@@ -74,6 +74,24 @@ def test_a_failing_trace_insert_does_not_fail_the_chat(env, monkeypatch, caplog)
     assert "trace: insert failed (RuntimeError)" in caplog.text and SECRET_TEXT not in caplog.text
 
 
+def test_trace_has_rules_sent(env):  # noqa: F811
+    rules = ["Always warm.", "Always kind.", "Marriage rule.", "Health rule."]
+    tags = [
+        {"rule": rules[0], "tags": ["always"]},
+        {"rule": rules[1], "tags": ["always"]},
+        {"rule": rules[2], "tags": ["marriage"]},
+        {"rule": rules[3], "tags": ["health"]},
+    ]
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.live["id"])
+    comp["rules"] = rules
+    comp["rule_tags"] = tags
+    comp["topic_rules"] = True
+    _chat(env, message="kalyanam eppo?")
+    rows = _traces(env)
+    assert len(rows) == 1
+    assert rows[0]["detail"]["rules_sent"] == 3
+
+
 # --- thumbs up / down -------------------------------------------------------------------------
 
 def test_thumbs_down_then_up_is_one_row_and_none_removes_it(env):  # noqa: F811

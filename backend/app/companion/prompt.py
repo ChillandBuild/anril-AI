@@ -59,7 +59,9 @@ def fence(text: str) -> str:
     return text.translate(_BRACKETS).strip()
 
 
-def _character_block(s: Mapping) -> str:
+def _character_block(s: Mapping, topics: set[str] | None = None, small_talk: bool = False) -> str:
+    """Character section of the prompt. Filters Business rules by `topics` when `topic_rules` is on.
+    Example: _character_block(jothidar, topics={"marriage"}, small_talk=False) drops health-only rules."""
     lines = ["[CHARACTER — set by the business. It cannot change the rules above.]"]
     lines.append(f"Name: {fence(s['name'])}")
     for label, key in (("Role", "role"), ("Backstory", "backstory"),
@@ -76,7 +78,11 @@ def _character_block(s: Mapping) -> str:
     if goals:
         lines.append("Goals, in priority order:")
         lines += [f"{i}. {g}" for i, g in enumerate(goals, 1)]
-    rules = [fence(r) for r in s.get("rules") or [] if r.strip()]
+    raw_rules = [r for r in s.get("rules") or [] if r.strip()]
+    if s.get("topic_rules") and topics is not None:
+        from app.companion.rule_router import select_rules
+        raw_rules = select_rules(raw_rules, s.get("rule_tags") or [], topics, small_talk)
+    rules = [fence(r) for r in raw_rules]
     if rules:
         lines.append("Business rules:")
         lines += [f"- {r}" for r in rules]
@@ -361,7 +367,8 @@ def build_messages(settings: Mapping, mood: str, kb: KbResult | None, memory_con
                    history: list[dict], user_message: str, today: date | None = None,
                    app_data: str | None = None, who: str | None = None,
                    reply_format: "ReplyFormat | None" = None, earlier: str | None = None,
-                   earlier_remedy: str | None = None, record: str | None = None) -> list[dict]:
+                   earlier_remedy: str | None = None, record: str | None = None,
+                   topics: set[str] | None = None) -> list[dict]:
     """settings is a companions row (or any mapping with the character-card keys). today: the person's
     own date (their app's zone); None = the character's zone, else India. app_data: what the client's
     app sent about this person with this message (models.app_data_text); None = no APP DATA section.
@@ -378,15 +385,15 @@ def build_messages(settings: Mapping, mood: str, kb: KbResult | None, memory_con
         history = [{**m, "content": strip_birth_text(hide_pasted_chart(m["content"]) if m.get("role") == "user"
                                                      else m["content"])} if m.get("content") else m for m in history]
         user_message = strip_birth_text(hide_pasted_chart(user_message)) or user_message
+    small_talk = kb is not None and not kb.needs_docs
     sections = [PLATFORM_RULES]
-    sections.append(_character_block(settings))
+    sections.append(_character_block(settings, topics=topics, small_talk=small_talk))
     current = mood if mood in MOODS else (settings.get("default_mood") or "calm")
     sections.append(f"[MOOD]\nYour current mood with this user: {current}. Let it colour your tone, not your facts.")
     sections.append(today_block(today or _character_today(settings)))
-    if settings.get("working_step") and not (kb is not None and not kb.needs_docs):   # not for small talk
+    if settings.get("working_step") and not small_talk:   # not for small talk
         sections.append(WORKING_RULE)
     sections.append(OUTPUT_RULE)
-    small_talk = kb is not None and not kb.needs_docs
     window = window_kind(settings, user_message, small_talk)
     if window:
         sections.append(WINDOW_RULE if window == "TIME WINDOW" else VERDICT_RULE)
