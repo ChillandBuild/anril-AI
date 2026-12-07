@@ -65,6 +65,7 @@ backend/evals/scoring/golden_real.json
 backend/evals/scoring/results_*.json
 SCORING_LABELS_REVIEW.md
 backend/evals/replies/golden_real.json
+backend/evals/replies/golden_kelirsm.json
 backend/evals/replies/results_*.json
 # eval_companion.py output (lands wherever it is run from)
 backend/eval_*.json
