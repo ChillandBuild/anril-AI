@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile, File
 from app.config_dynamic import get_setting
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import _has_permission, get_tenant_and_role, get_tenant_id, require_permission
+from app.routes.knowledge import storage_key
 from app.services.audit_log import record_audit_event
 from app.services.business_lines import active_line_id_or_400
 from app.services.catalog_retrieval import embed_and_store_catalog_item, reindex_catalog_items
@@ -400,7 +401,8 @@ async def upload_item_media(
     next_sort_order = (existing_res.data[0]["sort_order"] + 1) if existing_res.data else 0
 
     content = await file.read()
-    storage_path = f"{tenant_id}/{item_id}/{uuid4()}_{file.filename}"
+    # ASCII-only key (Supabase Storage rejects some non-ASCII names); same helper as knowledge uploads.
+    storage_path = storage_key(f"{tenant_id}/{item_id}", file.filename or "")
     db.storage.from_("catalog-media").upload(
         storage_path, content, {"content-type": file.content_type or "application/octet-stream"}
     )
