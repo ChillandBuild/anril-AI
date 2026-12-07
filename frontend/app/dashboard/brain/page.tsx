@@ -147,20 +147,22 @@ export default function AiraBrainPage() {
 
   return (
     <div ref={pageRef} className="flex w-full min-w-0 flex-col gap-4">
-      <BrainHeader
-        aiOn={data.status.auto_reply === "on"}
-        canSwitch={canManageSettings}
-        canUndo={canManage}
-        onChanged={() => { retry(); overview.retry(); }}
-        onRefresh={() => { retry(); overview.retry(); }}
-        refreshing={isRetrying}
-      />
       {refreshError && <p role="alert" className="font-body text-sm text-danger">{refreshError} Showing the last loaded status; try refreshing again.</p>}
       <BrainStatusLine brain={data} onSelect={setActiveSection} canManageSettings={canManageSettings} />
       <div ref={workspaceRef} className="min-w-0 scroll-mt-20">
         <BrainTabs
           activeId={activeSection}
           onSelect={setActiveSection}
+          actions={
+            <BrainHeader
+              aiOn={data.status.auto_reply === "on"}
+              canSwitch={canManageSettings}
+              canUndo={canManage}
+              onChanged={() => { retry(); overview.retry(); }}
+              onRefresh={() => { retry(); overview.retry(); }}
+              refreshing={isRetrying}
+            />
+          }
           sections={[
             {
               id: "overview",

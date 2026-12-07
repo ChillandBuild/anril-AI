@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { nextTabIndex, type TabKey } from "./brainTabNav";
 import type { BrainSection } from "./BrainWorkspace";
@@ -10,10 +10,12 @@ import type { BrainSection } from "./BrainWorkspace";
  * panels stay mounted once visited so a half-typed test chat survives switching tabs. The page scrolls,
  * not each panel.
  */
-export function BrainTabs({ sections, activeId, onSelect }: {
+export function BrainTabs({ sections, activeId, onSelect, actions }: {
   sections: BrainSection[];
   activeId: string;
   onSelect: (id: string) => void;
+  /** Page controls shown on the tabs row from xl up (above the tabs on narrower screens). */
+  actions?: ReactNode;
 }) {
   const instanceId = useId();
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -35,7 +37,11 @@ export function BrainTabs({ sections, activeId, onSelect }: {
 
   return (
     <div className="min-w-0">
-      <div role="tablist" aria-label="Anril Brain sections" className="flex flex-nowrap gap-1 overflow-x-auto border-b border-border-subtle [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="flex flex-col gap-2 xl:flex-row xl:items-stretch xl:gap-0">
+      {actions && (
+        <div className="flex shrink-0 items-center justify-end xl:order-last xl:border-b xl:border-border-subtle xl:pl-4">{actions}</div>
+      )}
+      <div role="tablist" aria-label="Anril Brain sections" className="flex min-w-0 flex-1 flex-nowrap gap-1 overflow-x-auto border-b border-border-subtle [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {sections.map((section, index) => {
           const selected = section.id === active.id;
           return (
@@ -62,6 +68,7 @@ export function BrainTabs({ sections, activeId, onSelect }: {
             </button>
           );
         })}
+      </div>
       </div>
       <div className="pt-4">
         {sections.map((section) => (
