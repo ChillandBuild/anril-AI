@@ -6012,7 +6012,7 @@ export type KbDocument = {
   tier: 1 | 2;
   page_count: number;
   status: KbDocStatus;
-  source: "upload" | "sales_copy" | "owner_answers";
+  source: "upload" | "sales_copy" | "owner_answers" | "web";
   error: string | null;
   pages_ok: number;
   pages_failed: number;
@@ -6130,6 +6130,9 @@ export const companionKbApi = {
   listSalesDocuments: () => apiFetch<KbSalesDocument[]>(`${COMPANION_KB}/sales-documents`),
   addFromSales: (body: { sales_document_id: string; collection_id: string; tier: 1 | 2 }) =>
     apiFetch<KbDocument>(`${COMPANION_KB}/documents/from-sales`, { method: "POST", body: JSON.stringify(body) }),
+  /** Reads one public web page and adds its text to the collection as a file. */
+  addFromWeb: (body: { url: string; collection_id: string; tier: 1 | 2 }) =>
+    apiFetch<KbDocument>(`${COMPANION_KB}/documents/from-web`, { method: "POST", body: JSON.stringify(body) }),
 
   listShortcuts: (collectionId: string) =>
     apiFetch<KbShortcut[]>(`${COMPANION_KB}/collections/${collectionId}/shortcuts`),

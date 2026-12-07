@@ -191,7 +191,7 @@ async def delete_collection(tenant_id: str, collection_id: str) -> bool:
 async def create_document(tenant_id: str, collection_id: str, *, title: str, file_type: str,
                           size_bytes: int = 0, tier: int = 2, storage_path: str | None = None,
                           source: str = "upload", source_document_id: str | None = None,
-                          document_id: str | None = None) -> dict:
+                          source_url: str | None = None, document_id: str | None = None) -> dict:
     """Register a book (status processing, no pages yet). Raises CollectionNotFound when the
     collection is not this business's, DocumentExists when the id is already a book.
     document_id may be chosen first, so the file can be uploaded to its folder before the row
@@ -210,6 +210,8 @@ async def create_document(tenant_id: str, collection_id: str, *, title: str, fil
     }
     if document_id:
         row["id"] = document_id
+    if source_url:  # only web books carry it, so other inserts never depend on migration 377
+        row["source_url"] = source_url
     try:
         return (await _run(lambda: get_supabase().table(_DOCUMENTS).insert(row)))[0]
     except Exception as exc:  # the same draft registered twice at once: the primary key decides
@@ -565,14 +567,18 @@ async def remove_file(path: str) -> bool:
 # --- added for ingest ---
 
 async def find_document_by_source(tenant_id: str, collection_id: str, source: str, *,
-                                  source_document_id: str | None = None) -> dict | None:
+                                  source_document_id: str | None = None,
+                                  source_url: str | None = None) -> dict | None:
     """The oldest book of one collection with this source ("owner_answers" has one per collection).
-    With source_document_id: the copy of that one Anril Sales document, if the collection has it."""
+    With source_document_id: the copy of that one Anril Sales document, if the collection has it.
+    With source_url: that one web page, if the collection has it."""
     def build():
         query = (get_supabase().table(_DOCUMENTS).select("*").eq("tenant_id", tenant_id)
                  .eq("collection_id", collection_id).eq("source", source))
         if source_document_id:
             query = query.eq("source_document_id", source_document_id)
+        if source_url:
+            query = query.eq("source_url", source_url)
         return query.order("created_at").limit(1)
 
     rows = await _run(build)

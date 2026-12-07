@@ -28,6 +28,7 @@ import tempfile
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
@@ -35,7 +36,7 @@ from app.companion import memory_embed
 from app.companion.kb import chunking, filetypes, helper, ocr, pages, store
 from app.config_dynamic import require_tenant_setting
 from app.db.supabase import get_supabase
-from app.services import ai_reply
+from app.services import ai_reply, web_fetch
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +110,10 @@ class SalesFileTooBig(Exception):
 
 class AlreadyCopied(Exception):
     """This collection already has a copy of that Anril Sales document. str(exc) is for the owner."""
+
+
+class AlreadyAdded(Exception):
+    """This collection already has that web page. str(exc) is for the owner."""
 
 
 def _has_key(tenant_id: str) -> bool:
@@ -787,6 +792,62 @@ async def copy_from_sales(tenant_id: str, sales_document_id: str, collection_id:
             size_bytes=len(data), tier=tier, storage_path=path, source="sales_copy",
             source_document_id=rows[0]["id"], document_id=document_id)
     except Exception:
+        await store.remove_file(path)
+        raise
+    schedule(tenant_id, document_id)
+    return document
+
+
+# --- one public web page ("Add from the web") --------------------------------------------------------
+
+def _page_name(url: str) -> str:
+    """"astrotamil.com/about" for https://astrotamil.com/about/: the name Anril Sales gives a link too."""
+    parts = urlsplit(url)
+    return f"{parts.hostname}{parts.path.rstrip('/')}"[:120]
+
+
+def _same_page_key(url: str) -> str:
+    """One spelling per page, so "https://AstroTamil.com/about/" and "https://astrotamil.com/about#x"
+    are the same book. The query stays: ?lang=ta can be a different page."""
+    parts = urlsplit(url)
+    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/"), parts.query, ""))
+
+
+def _shown_address(url: str) -> str:
+    """The address written into the book's text, without its query: a ?token=... must never become
+    something a character can quote to a customer."""
+    parts = urlsplit(url)
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+
+
+async def add_from_web(tenant_id: str, url: str, collection_id: str, tier: int) -> dict:
+    """Read ONE public web page and add its text to a collection as a .txt book, then start reading
+    it. The page is fetched by web_fetch, the same safe reader Anril Sales uses (public addresses
+    only, size and time limits). Raises web_fetch.WebFetchError with a plain reason,
+    store.CollectionNotFound for a collection that is not this business's, and AlreadyAdded when
+    the collection already has this page (checked before anything is fetched, and again by the
+    database's unique index when two adds of one page race)."""
+    clean, _host, _port = web_fetch.check_url(url)
+    if not await store.collection_belongs_to_tenant(tenant_id, collection_id):
+        raise store.CollectionNotFound("Collection not found")
+    name, key = _page_name(clean), _same_page_key(clean)
+    already = AlreadyAdded(f'"{name}" is already in this collection.')
+    if await store.find_document_by_source(tenant_id, collection_id, "web", source_url=key):
+        raise already
+    clean, title, text = await web_fetch.fetch_page_text(clean)
+    header = f"Source: {_shown_address(clean)}\n" + (f"Page title: {title}\n" if title else "")
+    data = (header + "\n" + text).encode("utf-8")
+    document_id = str(uuid.uuid4())
+    path = store.storage_path(tenant_id, document_id, "txt")
+    await store.upload_file(path, data, "text/plain; charset=utf-8")
+    try:
+        document = await store.create_document(
+            tenant_id, collection_id, title=name, file_type="txt", size_bytes=len(data), tier=tier,
+            storage_path=path, source="web", source_url=key, document_id=document_id)
+    except store.DocumentExists:
+        await store.remove_file(path)
+        raise already from None
+    except BaseException:       # BaseException: a cancelled request must not leave the file behind
         await store.remove_file(path)
         raise
     schedule(tenant_id, document_id)

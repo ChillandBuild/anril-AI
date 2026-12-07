@@ -93,6 +93,7 @@ export function tierLabel(tier: 1 | 2): string {
 export function sourceLabel(source: KbDocument["source"]): string {
   if (source === "sales_copy") return "Copied from Anril Sales";
   if (source === "owner_answers") return "Owner answers";
+  if (source === "web") return "From the web";
   return "Uploaded";
 }
 
