@@ -55,6 +55,14 @@ class OnboardingProfileWritesAreOwnerOnly(unittest.TestCase):
         self.assertEqual(res.status_code, 403)
         mock_save.assert_not_called()
 
+    @patch("app.services.ai_reply._llm_chat")
+    def test_member_cannot_draft_a_description(self, mock_llm):
+        self._as("manager")
+        res = self.client.post("/api/v1/onboarding/interview/draft",
+                               json={"answers": [{"question_id": "what_you_sell", "answer": "Sarees"}]})
+        self.assertEqual(res.status_code, 403)
+        mock_llm.assert_not_called()
+
     @patch("app.routes.onboarding.get_setting", return_value=None)
     @patch("app.routes.onboarding.save_description")
     @patch("app.routes.onboarding.get_supabase")

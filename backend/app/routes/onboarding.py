@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from app.config_dynamic import get_setting
 from app.db.supabase import get_supabase
 from app.dependencies.auth import get_current_user
-from app.dependencies.tenant import get_tenant_id, require_owner
+from app.dependencies.tenant import get_owner_tenant_id, get_tenant_id, require_owner
 from app.services.business_profile import HARD_WORD_LIMIT, word_count
 from app.services.knowledge_versions import save_description
 
@@ -233,7 +233,7 @@ do not invent products, promises, or policies they did not mention."""
 
 
 @router.post("/interview/draft")
-async def interview_draft(payload: InterviewDraftPayload, tenant_id: str = Depends(get_tenant_id)):
+async def interview_draft(payload: InterviewDraftPayload, tenant_id: str = Depends(get_owner_tenant_id)):
     """Runs on the tenant's OWN Gemini key -- never a shared platform key (see
     _resolve_provider's docstring). A tenant with no key yet gets a clear 400, not a 500."""
     if not payload.answers:
