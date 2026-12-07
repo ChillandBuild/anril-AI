@@ -103,6 +103,17 @@ def window_problem(line: str, kind: str) -> str | None:
     return None
 
 
+# Chart talk has no place in a crisis reply (the sheet: "Talk of ending their life: stop astrology"):
+# reply_format.crisis_bubbles drops these sentences first.
+_CHART_TALK = re.compile(r"ஜாதக|தசை|புத்தி|ராசி|லக்ன|கிரக|ம் இட|ஸ்தான|jathag|\bdasa|bhukti|\brasi|lagna|horoscope|\bchart",
+                         re.I)
+
+
+def is_chart_talk(sentence: str) -> bool:
+    """'உங்க ஜாதகத்துல சனி 6ம் இடத்துல இருக்கார்.' -> True; 'நீங்க தனியா இல்ல.' -> False."""
+    return bool(_CHART_TALK.search(sentence or ""))
+
+
 # --- linked periods (companions.period_rules) ---------------------------------------------------------------
 # Code works out which தசை-புத்தி answers a timing question from the business's own rule book, so the model
 # only explains it. Eval 7 Dec 2026: with Rule Book 2.1 ("profit in the 2nd, 10th or 11th lord's period") in hand,

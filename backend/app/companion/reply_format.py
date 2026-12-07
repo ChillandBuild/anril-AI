@@ -38,6 +38,8 @@ MAX_BUBBLES = 3
 # Their answer rules (3 Dec): 2-3 bubbles, one fuller of 5-7 lines, the others 4-5 lines.
 BUBBLE_CHARS = 260         # 7 lines: the fuller bubble, and the cap code packs to
 SHORT_BUBBLE_CHARS = 170   # 4-5 lines: the shorter bubbles (asked for in the prompt, not enforced)
+MAX_BUBBLE_CHARS = 300     # the hard cap (Prem, 7 Dec 2026): too much text loses middle sentences, never the first or last
+CRISIS_CHARS = 220         # a crisis reply: one short care bubble, then the helpline in its own bubble
 CHIPS = 2
 MAX_BUTTONS = 6
 MAX_CHIP_CHARS = 80
@@ -327,7 +329,49 @@ def _bubbles(text: str) -> list[str]:
     if len(bubbles) > MAX_BUBBLES:
         merged = bubbles[:MAX_BUBBLES - 1] + ["\n".join(bubbles[MAX_BUBBLES - 1:])]
         bubbles = merged if len(merged[-1]) <= BUBBLE_CHARS else _balanced("\n".join(parts))
+    if len(bubbles) > MAX_BUBBLES or any(len(b) > MAX_BUBBLE_CHARS for b in bubbles):
+        bubbles = _capped("\n".join(parts))
     return bubbles
+
+
+def _fits(sentences: list[tuple[str, str]], limit: int = MAX_BUBBLE_CHARS) -> bool:
+    return len(_pack([_join(sentences)], limit)) <= MAX_BUBBLES
+
+
+def _join(sentences: list[tuple[str, str]]) -> str:
+    return "".join(s + gap for s, gap in sentences).strip()
+
+
+def _capped(text: str) -> list[str]:
+    """Too much for MAX_BUBBLES bubbles of MAX_BUBBLE_CHARS (eval 7 Dec: 367, 343 and 301): the longest middle
+    sentences go, one at a time, until it fits. The first two (the answer and its reason) and the last (the remedy,
+    placed last by place_remedy) always stay. Then spread evenly as _balanced does. A single sentence longer than
+    the cap still stays whole (cutting inside a sentence reads worse)."""
+    sentences = _sentences(text)
+    while not _fits(sentences) and len(sentences) > 3:
+        middle = range(2, len(sentences) - 1)
+        drop = max(middle, key=lambda i: len(sentences[i][0]))
+        sentences = sentences[:drop] + sentences[drop + 1:]
+    return _balanced(_join(sentences))
+
+
+def crisis_bubbles(text: str, drop=None) -> list[str]:
+    """A crisis reply's own shape: one care bubble of at most CRISIS_CHARS (its first sentences), then the
+    helpline sentence(s) in a bubble of their own. drop: a test for sentences that don't belong in a crisis
+    (the astrology pack passes its chart-talk test), dropped first.
+    Example: 'நீங்க தனியா இல்ல. உங்க ஜாதகத்துல சனி... Tele-MANAS 14416-க்கு அழையுங்க.' ->
+    ['நீங்க தனியா இல்ல.', 'Tele-MANAS 14416-க்கு அழையுங்க.']."""
+    sentences = [s.strip() for s, _ in _sentences(text or "") if s.strip()]
+    helpline = [s for s in sentences if "14416" in s]
+    care, size = [], 0
+    for s in sentences:
+        if s in helpline or (drop is not None and drop(s)):
+            continue
+        if care and size + 1 + len(s) > CRISIS_CHARS:
+            break
+        care.append(s)
+        size += len(s) + (1 if care[:-1] else 0)
+    return [b for b in (" ".join(care), " ".join(helpline)) if b]
 
 
 def _balanced(text: str) -> list[str]:
@@ -383,8 +427,10 @@ def finalize(shaped: Shaped, fmt: ReplyFormat, *, small_talk: bool, handed_off: 
         return Shaped([fallback_text], shaped.chips, target, target or "handoff")
     if small_talk:   # "Ok", thanks, hi: one bubble and never the astrologer button (live 30 Nov, item 3b)
         handoff = {b.id for b in fmt.buttons if b.handoff}
-        shaped = shaped._replace(bubbles=["\n".join(shaped.bubbles)],
-                                 button=None if shaped.button in handoff else shaped.button)
+        joined = "\n".join(shaped.bubbles)
+        # "I feel very sad" counts as small talk too (no book answers it): never merged past the cap (eval 7 Dec)
+        bubbles = [joined] if len(joined) <= MAX_BUBBLE_CHARS else _bubbles("\n---\n".join(shaped.bubbles))
+        shaped = shaped._replace(bubbles=bubbles, button=None if shaped.button in handoff else shaped.button)
     tag = shaped.tag or ("greeting" if small_talk else "counted")
     if shaped.button and tag != "counted":
         tag = shaped.button   # "[tag: ask_back] [button: helpline]" is a helpline reply: the button names its kind

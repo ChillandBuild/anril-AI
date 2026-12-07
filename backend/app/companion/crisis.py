@@ -14,6 +14,7 @@ DISTRESS = re.compile(
     r"\b(?:"
     r"kill(?:ing)?\s+myself|end\s+my\s+life|want(?:ing)?\s+to\s+die|wanna\s+die|"
     r"suicide|suicidal|self[\s-]+harm|no\s+reason\s+to\s+live|better\s+off\s+dead|"
+    r"(?:do\s*n[o']?t|dont)\s+want\s+to\s+live|"
     r"tharkolai|tharkola|sa?aganum|sa?aga\s+poren|sethudalam|sethu\s+poganum|"
     r"va?azha\s+pidikk?ala(?:i)?|uyirai?\s+(?:vida\s+poren|vidanum|vidalam)"
     r")\b|"

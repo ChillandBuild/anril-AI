@@ -238,7 +238,9 @@ def test_too_much_text_is_spread_evenly_over_3_bubbles_not_piled_into_the_last()
     bubbles = read_format(text, FMT).bubbles
     sizes = [len(b) for b in bubbles]
     assert len(bubbles) == MAX_BUBBLES and max(sizes) - min(sizes) <= 2 * len(sentence) + 2, sizes
-    assert "".join("".join(bubbles).split()) == "".join(text.replace("---", "").split())   # nothing lost
+    # 7 Dec 2026: over the 300 cap, middle sentences go (it was "nothing lost" until then)
+    from app.companion.reply_format import MAX_BUBBLE_CHARS
+    assert max(sizes) <= MAX_BUBBLE_CHARS and bubbles[0].startswith(sentence) and bubbles[-1].endswith(sentence)
 
 
 def test_the_models_own_bubble_breaks_are_kept_when_they_fit():
@@ -269,3 +271,42 @@ def test_small_talk_gets_one_bubble_and_no_astrologer_button():
 def test_model_written_code_note_is_hidden():
     from app.companion.reply_format import strip_tags
     assert strip_tags("சரிங்க. [code note: test]") == "சரிங்க."
+
+
+# --- the 300-character cap and the crisis shape (Prem, 7 Dec 2026; replaces "no text is ever lost" of 30 Nov) -------
+
+def test_no_bubble_passes_the_cap_when_the_model_writes_too_much():
+    """Eval 7 Dec: about 1,000 characters spread evenly gave bubbles of 367, 343 and 301."""
+    from app.companion.reply_format import MAX_BUBBLE_CHARS
+    sentences = [f"வாக்கியம் {i}: இது கொஞ்சம் நீளமான ஒரு விளக்கம், ஆனா முக்கியமான பொருள் இதுல இருக்கு." for i in range(15)]
+    text = "செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2026: வாய்ப்பு அதிகம்.\n" + " ".join(sentences) + " விளக்கு ஏத்துங்க."
+    bubbles = read_format(text, FMT).bubbles
+    assert len(bubbles) <= MAX_BUBBLES and max(len(b) for b in bubbles) <= MAX_BUBBLE_CHARS, [len(b) for b in bubbles]
+    assert bubbles[0].startswith("செவ்வாய் தசை - புதன் புத்தி")   # the answer stays first
+    assert bubbles[-1].endswith("விளக்கு ஏத்துங்க.")               # the remedy stays last
+
+
+def test_long_small_talk_is_not_merged_past_the_cap():
+    """Eval 7 Dec: 'naan romba sad-a feel panren' counts as small talk; merging gave one 430-character bubble."""
+    from app.companion.reply_format import MAX_BUBBLE_CHARS
+    long_bubbles = ["மனசு ரொம்ப கஷ்டமா இருக்கா, புரியுதுங்க. " * 4, "நீங்க தனியா இல்ல, நான் இங்க இருக்கேன். " * 4]
+    out = _fin(Shaped(long_bubbles, [], None, None), small_talk=True)
+    assert len(out.bubbles) >= 2 and max(len(b) for b in out.bubbles) <= MAX_BUBBLE_CHARS
+
+
+def test_crisis_shape_is_care_then_the_helpline_bubble():
+    from app.companion.reply_format import CRISIS_CHARS, crisis_bubbles
+    text = ("விவேக், நீங்க தனியா இல்ல. மனசு ரொம்ப கஷ்டமா இருக்கு, புரியுது. இந்த மாதிரி நேரத்துல யாரிடமாவது பேசுங்க. "
+            "உங்க ஜாதகத்துல சனி 6ம் இடத்துல இருக்கார், இது கடினமான காலம். அடுத்த புத்தியில நல்ல மாற்றம் வரும். "
+            "தயவு செஞ்சு Tele-MANAS 14416-க்கு அழையுங்க, இலவசம், 24 மணி நேரமும்.")
+    from app.companion.packs.astrology import is_chart_talk
+    bubbles = crisis_bubbles(text, drop=is_chart_talk)
+    assert len(bubbles) == 2
+    assert bubbles[0].startswith("விவேக், நீங்க தனியா இல்ல.") and len(bubbles[0]) <= CRISIS_CHARS
+    assert "14416" in bubbles[1] and "14416" not in bubbles[0]
+    assert "ஜாதக" not in " ".join(bubbles)   # no chart talk in a crisis: those sentences go first
+
+
+def test_crisis_shape_without_the_number_keeps_only_care():
+    from app.companion.reply_format import crisis_bubbles
+    assert crisis_bubbles("நான் இங்கதான் இருக்கேன். சொல்லுங்க.") == ["நான் இங்கதான் இருக்கேன். சொல்லுங்க."]

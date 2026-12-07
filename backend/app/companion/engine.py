@@ -42,7 +42,8 @@ from app.companion.kb import search as kb_search
 from app.companion.kb.types import KbResult
 from app.companion.prompt import (build_messages, hide_pasted_chart, label_reply, parse_mood, parse_used, said_talk,
                                   split_working, who_block, window_kind, with_reply_language)
-from app.companion.reply_format import (ASKED_DAYS, ASKED_MAX, ReplyFormat, drop_code_notes, drop_window, finalize,
+from app.companion.reply_format import (ASKED_DAYS, ASKED_MAX, ReplyFormat, crisis_bubbles, drop_code_notes, drop_window,
+                                        finalize,
                                         place_lines, read_format, strip_tags, window_of)
 from app.services import ai_reply
 
@@ -428,7 +429,12 @@ async def _reply_without_memory(companion: dict, tenant_id: str, message: str,
     raw, chart_failed = await _chart_guard(companion, tenant_id, prompt, raw, app_data, kb, mood, model, reply_format,
                                            user_message=message)
     text, new_mood, basis, sources = _read_reply(raw, mood, kb, companion, reply_format, chart_failed)
+    distress = crisis.is_distress(message)
+    if distress:   # the same helpline guarantee and crisis shape as a live reply, so the eval sees them
+        text, _ = crisis.with_helpline(text, line_language(companion))
     text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, message)
+    if distress:
+        text, shape = _crisis_shape(text, shape, companion)
     logger.info("companion %s: reply without memory done (total %dms)", companion["id"],
                 int((time.monotonic() - started) * 1000))
     return CompanionReply(status="done", text=text, mood=new_mood, basis=_shown_basis(basis, companion),
@@ -980,6 +986,17 @@ def _linked_for(companion: dict, message: str | None, app_data: str | None) -> "
     return None if chart.empty() else astrology.linked_periods(chart, rule)
 
 
+def _crisis_shape(text: str, shape: dict, companion: dict) -> tuple[str, dict]:
+    """A distress reply: one care bubble of at most reply_format.CRISIS_CHARS, then the helpline sentence in a
+    bubble of its own; an astrology character's chart talk goes first (the sheet: "stop astrology").
+    Example: 430 characters of comfort, chart reading and 14416 -> ['<care, ~200 chars>', '<the 14416 sentence>']."""
+    drop = astrology.is_chart_talk if companion.get("chart_guard") else None
+    parts = crisis_bubbles("\n".join(shape["bubbles"]) if shape.get("bubbles") else text, drop)
+    if not parts:
+        return text, shape
+    return "\n\n".join(parts), ({**shape, "bubbles": parts} if shape.get("bubbles") else shape)
+
+
 def _redo_note(wrong: list[str]) -> str:
     """The one redo's note: chart facts get chart_check's note; window-shape and promise problems get their own
     lines, so a promise-only redo never says "chart facts not in APP DATA".
@@ -1142,6 +1159,8 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
             code_note = "helpline line added by code: distress words in this message"
     text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, user_message,
                                 conversation["end_user_id"])
+    if distress:   # one short care bubble, then the helpline in its own bubble (eval 7 Dec: 430 characters in one)
+        text, shape = _crisis_shape(text, shape, companion)
     if not _has_text(raw, with_format=reply_format is not None):
         # The AI call failed (or came back empty): the person gets the sorry line, and nothing is saved,
         # so it isn't counted toward the memory step and isn't read back as something the character said.

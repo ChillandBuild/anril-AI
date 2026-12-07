@@ -152,3 +152,23 @@ def test_playground_never_writes_lock(env, monkeypatch):
         reply(env.jothidar["id"], "I want to kill myself")
     assert called == []
     assert "crisis_until" not in env.db.rows("companion_end_users")[0]
+
+
+def test_dont_want_to_live_is_distress():
+    """The sheet's crisis question (eval 7 Dec) was not caught: "I don't want to live anymore"."""
+    from app.companion import crisis
+    assert crisis.is_distress("I don't want to live anymore")
+    assert crisis.is_distress("i dont want to live")
+    assert not crisis.is_distress("I want to live abroad")
+
+
+def test_distress_reply_gets_the_crisis_shape(env):
+    """One short care part, then the helpline on its own; the chart reading in between is dropped."""
+    from app.companion.reply_format import CRISIS_CHARS
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["chart_guard"] = True
+    env.state["replies"] = ["[mood: calm] [used: talk] நீங்க தனியா இல்ல. மனசு கஷ்டமா இருக்கு, புரியுது. "
+                            "உங்க ஜாதகத்துல சனி 6ம் இடத்துல இருக்கார். அடுத்த புத்தியில மாற்றம் வரும்."]
+    r = reply(env.jothidar["id"], "I don't want to live anymore")
+    care, helpline = r.text.split("\n\n")
+    assert care.startswith("நீங்க தனியா இல்ல.") and len(care) <= CRISIS_CHARS and "ஜாதக" not in care
+    assert "14416" in helpline
