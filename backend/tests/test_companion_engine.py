@@ -926,3 +926,32 @@ def test_married_marriage_when_has_no_window(env, monkeypatch):
     ]
     r = reply(env.jothidar["id"], "Kalyanam eppo?")
     assert "வாய்ப்பு அதிகம்" not in r.text
+
+
+def test_porutham_without_partner_no_model_call(env):
+    from app.companion.packs import astrology
+
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
+    comp["chart_guard"] = True
+    comp["language"] = "ta"
+    r = reply(env.jothidar["id"], "en porutham eppadi?")
+    assert env.state["llm"] == []
+    assert r.text == astrology.NO_PARTNER_LINES["ta"]
+    saved = env.db.rows("companion_messages")[-1]
+    assert saved["content"] == astrology.NO_PARTNER_LINES["ta"]
+    assert saved["code_note"] == "porutham: no partner chart in APP DATA; no poruthams given"
+
+
+def test_porutham_word_in_other_sense_not_caught(env):
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["chart_guard"] = True
+    env.state["replies"] = ["[mood: warm] [used: none] ஆமாம், நல்ல நேரம்."]
+    r = reply(env.jothidar["id"], "இந்த நேரம் பொருத்தமான நேரமா?")
+    assert len(env.state["llm"]) == 1
+    assert r.text == "ஆமாம், நல்ல நேரம்."
+
+
+def test_non_chart_guard_character_unchanged(env):
+    env.state["replies"] = ["[mood: warm] [used: none] Solren."]
+    r = reply(env.jothidar["id"], "en porutham eppadi?")
+    assert len(env.state["llm"]) == 1
+    assert r.text == "Solren."

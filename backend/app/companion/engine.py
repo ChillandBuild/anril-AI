@@ -34,6 +34,7 @@ from app.companion import (app_data_log, chart_check, chat_facts, chip_pair, chi
 from app.companion.birth_guard import strip_app_data, strip_birth_text
 from app.companion.memory import forget_providers, provider_for
 from app.companion.models import AppTool, CompanionReply, ToolResult
+from app.companion.packs import astrology
 from app.companion.kb import learning as kb_learning
 from app.companion.kb import rewrite as kb_rewrite
 from app.companion.kb import search as kb_search
@@ -528,6 +529,18 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
             f"[mood: {mood}] [used: talk] {crisis.hold_line(line_language(companion))}",
             [], started, 0, kb, reply_format,
             code_note="crisis hold: distress words earlier in this chat; no prediction until the lock ends",
+        )
+
+    if (companion.get("chart_guard") and astrology.is_porutham(message)
+            and not astrology.has_partner_chart(app_data) and not is_small_talk(kb)):
+        if facts_dirty and playground.current() is None and person is not None:
+            await store.set_chat_facts(tenant_id, person["id"], facts_record)
+        _VERDICT.set(None)
+        return await _finish(
+            companion, tenant_id, conversation, message,
+            f"[mood: {mood}] [used: talk] {astrology.no_partner_line(line_language(companion))}",
+            [], started, 0, kb, reply_format,
+            code_note="porutham: no partner chart in APP DATA; no poruthams given",
         )
 
     if conflict and conflict.sensitive:
