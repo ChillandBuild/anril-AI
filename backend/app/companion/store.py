@@ -1854,3 +1854,83 @@ async def pairs_with_skipped(tenant_id: str) -> list[dict]:
                 .select("companion_id, end_user_id, skipped")
                 .eq("tenant_id", tenant_id).not_.is_("skipped", "null").limit(500).execute().data)
     return await asyncio.to_thread(_q) or []
+
+
+# --- offline reply grading (migration 376): nightly sample + watchman flags ---------------------
+
+async def chart_guard_companion_ids() -> list[str]:
+    """Every character with chart_guard enabled (across tenants), ordered by created_at.
+    Example: ['comp-1', 'comp-2']."""
+    def _q():
+        return (
+            get_supabase().table("companions").select("id")
+            .eq("chart_guard", True).order("created_at").execute().data
+        )
+    rows = await asyncio.to_thread(_q) or []
+    return [r["id"] for r in rows if r.get("id")]
+
+
+async def assistant_messages_on(day_start_utc: str, day_end_utc: str, companion_ids: list[str]) -> list[dict]:
+    """Assistant replies across `companion_ids` with day_start_utc <= created_at < day_end_utc, oldest first.
+    Selects code_note so the offline grader knows when code wrote or changed the reply on purpose."""
+    if not companion_ids:
+        return []
+    return await fetch_all_rows(lambda: (
+        get_supabase().table("companion_messages")
+        .select("id, tenant_id, companion_id, end_user_id, content, code_note, created_at")
+        .eq("role", "assistant")
+        .in_("companion_id", companion_ids)
+        .gte("created_at", day_start_utc)
+        .lt("created_at", day_end_utc)
+        .order("created_at")
+        .order("id")
+    ))
+
+
+async def transcript_before(tenant_id: str, companion_id: str, end_user_id: str, before: str,
+                            limit: int = 6) -> list[dict]:
+    """Up to `limit` messages of this pair strictly before `before`, oldest first.
+    Example: [{"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hello"}]."""
+    def _q():
+        return (
+            get_supabase().table("companion_messages")
+            .select("role, content, created_at")
+            .eq("tenant_id", tenant_id)
+            .eq("companion_id", companion_id)
+            .eq("end_user_id", end_user_id)
+            .lt("created_at", before)
+            .order("created_at", desc=True)
+            .limit(limit)
+            .execute().data
+        )
+    return list(reversed(await asyncio.to_thread(_q) or []))
+
+
+async def graded_message_ids(message_ids: list[str]) -> set[str]:
+    """Subset of `message_ids` that already have a grade row in companion_reply_grades."""
+    if not message_ids:
+        return set()
+
+    def _q():
+        db = get_supabase()
+        found: set[str] = set()
+        for i in range(0, len(message_ids), 200):   # keeps each in.(...) filter well under URL limits
+            rows = (
+                db.table("companion_reply_grades").select("message_id")
+                .in_("message_id", message_ids[i:i + 200]).execute().data or []
+            )
+            found.update(r["message_id"] for r in rows if r.get("message_id"))
+        return found
+
+    return await asyncio.to_thread(_q)
+
+
+async def save_reply_grade(row: dict) -> None:
+    """Store or update one offline reply grade, keyed by message_id."""
+    payload = {**row}
+    payload.setdefault("graded_at", _now())
+
+    def _q():
+        (get_supabase().table("companion_reply_grades")
+         .upsert(payload, on_conflict="message_id").execute())
+    await asyncio.to_thread(_q)
