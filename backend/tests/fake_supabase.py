@@ -4,7 +4,9 @@ order, limit, execute. Rows get sequential created_at values so "newest first"
 ordering is deterministic, and deleting a knowledge_documents row cascades the way the
 real foreign keys do."""
 import itertools
+import operator
 import uuid
+from datetime import datetime
 from urllib.parse import unquote, urlsplit
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -85,6 +87,29 @@ def _like_regex(pattern: str):
     import re
     body = "".join(".*" if ch in "%*" else "." if ch == "_" else re.escape(ch) for ch in pattern)
     return re.compile("^" + body + "$", re.S | re.I)
+
+
+_OR_ORDER_OPS = {"gte": operator.ge, "lte": operator.le, "lt": operator.lt}
+
+
+def _moment(value) -> datetime | None:
+    """A timestamp that says which time zone it is in, or None for anything else."""
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else None
+
+
+def _comparable(actual, wanted) -> tuple:
+    """The pair to put through < <= > >=, ordered as Postgres would: numbers as numbers, timestamps
+    as moments (00:00+05:30 on the 8th is earlier than 19:00+00:00 on the 7th), the rest as text."""
+    if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (actual, wanted)):
+        return actual, wanted
+    moments = _moment(actual), _moment(wanted)
+    if None not in moments:
+        return moments
+    return str(actual), str(wanted)
 
 
 class FakeSupabase:
@@ -322,52 +347,24 @@ class _Query:
         # Through _add_filter so `.not_.is_(col, "null")` means IS NOT NULL, as in PostgREST.
         return self._add_filter(lambda r: self._value(r, column) is None)
 
-    def lt(self, column, value):
-        def compare(r, col=column, v=value):
-            actual = self._value(r, col)
-            if actual is None:
-                return False
-            # Numeric comparison when both are numbers (but not booleans)
-            if isinstance(actual, (int, float)) and not isinstance(actual, bool) and isinstance(v, (int, float)) and not isinstance(v, bool):
-                return actual < v
-            return str(actual) < str(v)
+    def _ordered(self, column, value, op):
+        def compare(r):
+            actual = self._value(r, column)
+            return actual is not None and op(*_comparable(actual, value))
         self.filters.append(compare)
         return self
+
+    def lt(self, column, value):
+        return self._ordered(column, value, operator.lt)
 
     def gt(self, column, value):
-        def compare(r, col=column, v=value):
-            actual = self._value(r, col)
-            if actual is None:
-                return False
-            if isinstance(actual, (int, float)) and not isinstance(actual, bool) and isinstance(v, (int, float)) and not isinstance(v, bool):
-                return actual > v
-            return str(actual) > str(v)
-        self.filters.append(compare)
-        return self
+        return self._ordered(column, value, operator.gt)
 
     def gte(self, column, value):
-        def compare(r, col=column, v=value):
-            actual = self._value(r, col)
-            if actual is None:
-                return False
-            # Numeric comparison when both are numbers (but not booleans)
-            if isinstance(actual, (int, float)) and not isinstance(actual, bool) and isinstance(v, (int, float)) and not isinstance(v, bool):
-                return actual >= v
-            return str(actual) >= str(v)
-        self.filters.append(compare)
-        return self
+        return self._ordered(column, value, operator.ge)
 
     def lte(self, column, value):
-        def compare(r, col=column, v=value):
-            actual = self._value(r, col)
-            if actual is None:
-                return False
-            # Numeric comparison when both are numbers (but not booleans)
-            if isinstance(actual, (int, float)) and not isinstance(actual, bool) and isinstance(v, (int, float)) and not isinstance(v, bool):
-                return actual <= v
-            return str(actual) <= str(v)
-        self.filters.append(compare)
-        return self
+        return self._ordered(column, value, operator.le)
 
     def maybe_single(self):
         self._single = True
@@ -423,14 +420,9 @@ class _Query:
                     # "col.not.is.null" -> IS NOT NULL
                     if value == "is.null" and actual is not None:
                         return True
-                elif op == "gte":
-                    if actual is not None and (actual >= int(value) if isinstance(actual, int) else str(actual) >= value):
-                        return True
-                elif op == "lte":
-                    if actual is not None and str(actual) <= value:
-                        return True
-                elif op == "lt":
-                    if actual is not None and str(actual) < value:
+                elif op in _OR_ORDER_OPS:
+                    wanted = int(value) if op == "gte" and isinstance(actual, int) else value
+                    if actual is not None and _OR_ORDER_OPS[op](*_comparable(actual, wanted)):
                         return True
                 else:
                     raise AssertionError(f"fake or_ doesn't support op {op!r}")

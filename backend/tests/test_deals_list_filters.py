@@ -123,7 +123,8 @@ def test_created_date_window(db_with_deals, monkeypatch):
     """created_from/created_to filters by date range (IST)."""
     monkeypatch.setattr(deals, "get_supabase", lambda: db_with_deals)
 
-    today = datetime.now(timezone.utc).date()
+    # The filter reads these as India dates, which are a day ahead of UTC from 00:00 to 05:30 IST.
+    today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
     two_days_ago = (today - timedelta(days=2)).isoformat()
 
     # Only deals created in the last 2 days
