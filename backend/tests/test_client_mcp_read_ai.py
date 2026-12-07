@@ -188,7 +188,7 @@ def test_knowledge_base_lists_own_files_without_storage_path():
     out = run(t.knowledge_base, seeded())
     assert [d["name"] for d in out["documents"]] == ["Prices A"]
     assert out["documents"][0]["searchable"] is True
-    assert "storage_path" not in out["documents"][0] and len(out["readiness"]) == 10
+    assert "storage_path" not in out["documents"][0] and len(out["readiness"]) == 8
     clean(out)
 
 

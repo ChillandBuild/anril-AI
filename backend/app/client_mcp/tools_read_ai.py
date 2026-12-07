@@ -76,7 +76,7 @@ def _pick(row: dict, fields) -> dict:
 @client_tool(title="Knowledge Base")
 def knowledge_base() -> dict:
     """The files in your Knowledge Base (newest first, at most 50) with whether each is ready for Anril
-    to search, plus which of the 10 Business Kit parts Anril already has (readiness)."""
+    to search, plus which of the 8 Business Kit headings Anril already has (readiness)."""
     tenant = tenant_id()
     docs = _run(knowledge_routes.list_documents(tenant_id=tenant)).get("data") or []
     readiness = _run(knowledge_routes.get_readiness(tenant_id=tenant)).get("data") or []
