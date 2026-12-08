@@ -6,6 +6,7 @@ metering must NEVER block, cap, delay, or break the AI call it instruments.
 record_tokens() must swallow any exception raised while calling the
 increment_token_usage RPC and must no-op when tenant_id is empty.
 """
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -179,6 +180,92 @@ class EmbedPrefixIsReservedTests(unittest.TestCase):
             if re.search(r"""(purpose|PURPOSE)\s*[=:]\s*["']embed_|record_tokens\([^)]*["']embed_""", src):
                 offenders.append(str(f.relative_to(app_dir)))
         self.assertEqual(offenders, [])
+
+
+class ProductOfTests(unittest.TestCase):
+    """The AI Spend page splits LLM usage into Anril Sales, Anril Agents and the team's own Testing."""
+
+    def test_companion_purposes_are_agents(self):
+        for p in ("companion_reply", "companion_kb_judge", "companion_chip_seed"):
+            self.assertEqual(token_meter.product_of(p), "agents", p)
+
+    def test_eval_and_sim_purposes_are_testing(self):
+        for p in ("eval_grader", "eval_judge", "eval_owner_brain", "sim_judge", "sim_persona"):
+            self.assertEqual(token_meter.product_of(p), "testing", p)
+
+    def test_everything_else_is_sales(self):
+        for p in ("ai_reply", "scoring", "sandbox", "knowledge_sort", "unknown", "", None):
+            self.assertEqual(token_meter.product_of(p), "sales", p)
+
+
+# A purpose literal: purpose="x", LLM_PURPOSE = "x", purpose: "x", {"purpose": "x"},
+# or record_tokens(tenant_id, "x", ...).
+_PURPOSE_LITERAL = re.compile(
+    r"""(?:(?:purpose|PURPOSE)["']?\s*[=:]\s*|record_tokens\(\s*[^,()]+,\s*)["']([A-Za-z0-9_]+)["']""")
+
+
+def _non_agents_purposes(src: str) -> list[str]:
+    return [p for p in _PURPOSE_LITERAL.findall(src) if not p.startswith(("companion_", "embed_"))]
+
+
+class CompanionPurposePrefixTests(unittest.TestCase):
+    def test_companion_code_uses_companion_prefix(self):
+        """Anril Agents usage is told apart by the "companion_" prefix. A companion feature metered
+        under any other name would be counted as Anril Sales on the AI Spend page."""
+        companion_dir = Path(__file__).resolve().parents[1] / "app" / "companion"
+        offenders = {}
+        for f in companion_dir.rglob("*.py"):
+            bad = _non_agents_purposes(f.read_text(encoding="utf-8", errors="ignore"))
+            if bad:
+                offenders[str(f.relative_to(companion_dir))] = bad
+        self.assertEqual(offenders, {})
+
+    def test_guard_catches_an_unprefixed_purpose(self):
+        src = ('LLM_PURPOSE = "chip_writer"\npurpose="companion_x"\n'
+               '{"purpose": "dict_one"}\nrecord_tokens(tenant_id, "positional_one", "gemini", "m", 1, 1)')
+        self.assertEqual(_non_agents_purposes(src), ["chip_writer", "dict_one", "positional_one"])
+
+
+class TestingRunTests(unittest.TestCase):
+    """Eval and simulation scripts drive the real reply code against a real client. Their spend must
+    land in Testing on the AI Spend page, not in that client's Sales or Agents spend."""
+
+    def tearDown(self):
+        token_meter._testing_run = False
+
+    def _recorded_purpose(self, purpose):
+        mock_db = MagicMock()
+        with patch("app.db.supabase.get_supabase", return_value=mock_db):
+            token_meter.record_tokens("tenant-1", purpose, "gemini", "m", 10, 5)
+        return mock_db.rpc.call_args[0][1]["p_purpose"]
+
+    def test_a_testing_run_files_every_call_under_eval(self):
+        token_meter.mark_process_as_testing()
+        self.assertEqual(self._recorded_purpose("companion_reply"), "eval_companion_reply")
+        self.assertEqual(self._recorded_purpose("ai_reply"), "eval_ai_reply")
+        self.assertEqual(self._recorded_purpose("eval_grader"), "eval_grader")   # already testing
+        self.assertEqual(self._recorded_purpose("sim_judge"), "sim_judge")
+        self.assertEqual(token_meter.product_of(self._recorded_purpose("companion_reply")), "testing")
+
+    def test_a_normal_process_records_the_purpose_unchanged(self):
+        self.assertEqual(self._recorded_purpose("companion_reply"), "companion_reply")
+
+    def test_every_eval_script_marks_itself_as_testing(self):
+        """Each eval/simulation entry point must call mark_process_as_testing() under __main__,
+        never at import (tests import some of these modules)."""
+        backend = Path(__file__).resolve().parents[1]
+        scripts = (sorted(backend.glob("evals/**/run*.py")) + sorted(backend.glob("scripts/eval_*.py"))
+                   + [backend / "scripts" / "release_check.py", backend / "scripts" / "sim" / "run.py"])
+        missing = []
+        for f in scripts:
+            src = f.read_text(encoding="utf-8", errors="ignore")
+            main = src.split('if __name__ == "__main__":', 1)
+            if len(main) < 2:
+                continue   # not an entry point (e.g. scripts/eval_chart.py only re-exports code)
+            if "mark_process_as_testing()" not in main[1]:
+                missing.append(str(f.relative_to(backend)))
+        self.assertGreaterEqual(len(scripts), 10)
+        self.assertEqual(missing, [])
 
 
 if __name__ == "__main__":

@@ -25,6 +25,38 @@ def is_embedding(purpose: str | None) -> bool:
     return bool(purpose) and purpose.startswith(EMBED_PURPOSE_PREFIX)
 
 
+PRODUCTS = ("sales", "agents", "testing")
+
+
+def product_of(purpose: str | None) -> str:
+    """Which product an LLM purpose belongs to, for the AI Spend page: Anril Agents (the companion
+    characters, every purpose "companion_*"), the team's own eval and simulation runs ("eval_*",
+    "sim_*"), or Anril Sales (everything else)."""
+    p = purpose or ""
+    if p.startswith("companion_"):
+        return "agents"
+    if p.startswith(("eval_", "sim_")):
+        return "testing"
+    return "sales"
+
+
+_testing_run = False
+
+
+def mark_process_as_testing() -> None:
+    """Called under __main__ by the eval and simulation scripts. They drive the real reply code against
+    a real client, so without this their spend would show as that client's Sales or Agents use. From
+    now on every LLM call in this process is metered as "eval_<purpose>" (Testing on AI Spend)."""
+    global _testing_run
+    _testing_run = True
+
+
+def _metered_purpose(purpose: str | None) -> str | None:
+    if _testing_run and product_of(purpose) != "testing":
+        return f"eval_{purpose or 'unknown'}"
+    return purpose
+
+
 def record_tokens(
     tenant_id: str | None,
     purpose: str,
@@ -48,7 +80,7 @@ def record_tokens(
             "increment_token_usage",
             {
                 "p_tenant_id": tenant_id,
-                "p_purpose": purpose,
+                "p_purpose": _metered_purpose(purpose),
                 "p_provider": provider,
                 "p_model": model,
                 "p_input_tokens": int(input_tokens or 0),

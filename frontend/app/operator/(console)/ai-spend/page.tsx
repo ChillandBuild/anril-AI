@@ -56,7 +56,31 @@ interface LeaderboardRow {
   embed_tokens?: number;
   embed_cost?: number;
   embed_has_unrated?: boolean;
+  by_product?: Record<Product, ProductCell>;   // optional: an older backend omits it
 }
+
+/** LLM usage split by product: Anril Sales, Anril Agents (companion) and the team's own test runs. */
+type Product = "sales" | "agents" | "testing";
+
+interface ProductCell {
+  tokens: number;
+  estimated_cost: number;
+  has_unrated: boolean;
+}
+
+interface ProductTotals extends ProductCell {
+  calls: number;
+  clients: number;
+  share_of_cost: number;
+  /** Rupees vs the previous window of the same length. */
+  trend_pct: number | null;
+}
+
+const PRODUCTS: { key: Product; label: string; hint: string }[] = [
+  { key: "sales", label: "Anril Sales", hint: "Anril Sales: WhatsApp replies, lead scoring, calls" },
+  { key: "agents", label: "Anril Agents", hint: "Anril Agents: companion characters" },
+  { key: "testing", label: "Testing", hint: "Your own evals and simulations" },
+];
 
 /** Embedding calls (search indexing), kept out of every LLM number on this page. */
 interface EmbeddingUsage {
@@ -74,6 +98,7 @@ interface FleetData {
   daily: DailyUsage[];
   leaderboard: LeaderboardRow[];
   embeddings?: EmbeddingUsage;  // optional: an older backend omits it
+  by_product?: Record<Product, ProductTotals>;
 }
 
 const PURPOSE_LABELS: Record<string, string> = {
@@ -150,6 +175,9 @@ export default function AiSpendPage() {
   const totals = data?.totals ?? { calls: 0, input_tokens: 0, output_tokens: 0, estimated_cost: 0, has_unrated: false, trend_pct: null, token_trend_pct: null };
   const totalTokens = totals.input_tokens + totals.output_tokens;
   const providersPresent = PROVIDER_ORDER.filter(p => (data?.by_provider ?? []).some(row => row.provider === p));
+  // Products shown in the card and the client list: none from an older backend; Testing only when there were test runs.
+  const byProduct = data?.by_product;
+  const shownProducts = byProduct ? PRODUCTS.filter(p => p.key !== "testing" || (byProduct.testing?.calls ?? 0) > 0) : [];
   const maxFeatureTotal = Math.max(0, ...(data?.by_feature ?? []).map(f => f.input_tokens + f.output_tokens));
 
   return (
@@ -246,6 +274,8 @@ export default function AiSpendPage() {
             </div>
           </div>
 
+          {byProduct && <ProductCard products={byProduct} shown={shownProducts} overall={totals.estimated_cost} overallUnrated={totals.has_unrated} />}
+
           <div className="mb-5 grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
             <div className="rounded-card border border-border bg-white p-5 shadow-sm">
               <p className="mb-3 text-[11px] font-bold uppercase tracking-wide text-ink-muted">Fleet tokens by day, by provider</p>
@@ -331,8 +361,11 @@ export default function AiSpendPage() {
                       <th className="pb-2">Client</th>
                       <th className="pb-2 text-right">Tokens</th>
                       <th className="pb-2 text-right">Est. cost</th>
+                      {shownProducts.map(p => (
+                        <th key={p.key} className="pb-2 pl-3 text-right" title={p.hint}>{p.label.replace("Anril ", "")}</th>
+                      ))}
                       <th className="pb-2 text-right" title="Embedding tokens, not counted in Tokens or Share">Embeddings</th>
-                      <th className="pb-2 pl-3">Share</th>
+                      <th className="pb-2 pl-3" title="Share of the fleet's LLM tokens">Token share</th>
                       <th className="pb-2 text-right" title="Tokens vs the previous window">Token trend</th>
                       <th className="pb-2"></th>
                     </tr>
@@ -346,8 +379,13 @@ export default function AiSpendPage() {
                         <td className="py-2 pr-3 font-sans font-semibold text-ink">{row.tenant_name}</td>
                         <td className="py-2 text-right text-ink-secondary">{row.calls > 0 ? fmt(row.input_tokens + row.output_tokens) : "—"}</td>
                         <td className="py-2 text-right text-ink-secondary">
-                          {row.calls === 0 ? "—" : row.has_unrated ? <span className="text-ink-muted">partial</span> : fmtCost(row.estimated_cost)}
+                          {row.calls === 0 ? "—" : <ProductCost cost={row.estimated_cost} unrated={row.has_unrated} />}
                         </td>
+                        {shownProducts.map(p => (
+                          <td key={p.key} className="py-2 pl-3 text-right text-ink-secondary">
+                            <ProductCellView cell={row.by_product?.[p.key]} />
+                          </td>
+                        ))}
                         <td className="py-2 text-right text-ink-muted">
                           {(row.embed_tokens ?? 0) > 0 ? (
                             <>
@@ -409,6 +447,70 @@ export default function AiSpendPage() {
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/** A product's cost, with an orange * when some of its models have no rate yet. */
+function ProductCost({ cost, unrated }: { cost: number; unrated: boolean }) {
+  if (unrated && cost === 0) return <span className="text-ink-muted">no rate</span>;
+  return (
+    <>
+      {fmtCost(cost)}
+      {unrated && <span className="ml-0.5 text-warning" title="Some models have no cost rate yet">*</span>}
+    </>
+  );
+}
+
+function ProductCellView({ cell }: { cell?: ProductCell }) {
+  if (!cell || cell.tokens === 0) return <span className="text-ink-muted">—</span>;
+  return (
+    <>
+      <ProductCost cost={cell.estimated_cost} unrated={cell.has_unrated} />
+      <span className="block text-[10px] text-ink-muted">{fmt(cell.tokens)}</span>
+    </>
+  );
+}
+
+function ProductCard({ products, shown, overall, overallUnrated }: {
+  products: Record<Product, ProductTotals>; shown: typeof PRODUCTS; overall: number; overallUnrated: boolean;
+}) {
+  return (
+    <div className="mb-5 rounded-card border border-border bg-white p-5 shadow-sm">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <p className="text-[11px] font-bold uppercase tracking-wide text-ink-muted">Cost by product</p>
+        <span className="text-xs text-ink-muted">
+          Overall{" "}
+          <span className="font-mono text-sm font-bold text-ink">
+            {fmtCost(overall)}{overallUnrated && <span className="ml-0.5 text-warning">*</span>}
+          </span>
+        </span>
+      </div>
+      <div className="divide-y divide-border-subtle">
+        {shown.map(({ key, label, hint }) => {
+          const t = products[key];
+          const pct = Math.round(t.share_of_cost * 100);
+          const pctLabel = pct === 0 && t.share_of_cost > 0 ? "<1%" : `${pct}%`;   // never "0%" for real spend
+          return (
+            <div key={key} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 py-2.5 md:grid-cols-[140px_130px_minmax(0,1fr)_minmax(0,200px)_64px]">
+              <span className="text-sm font-semibold text-ink" title={hint}>{label}</span>
+              <span className="text-right font-mono text-sm font-bold text-ink md:text-left">
+                <ProductCost cost={t.estimated_cost} unrated={t.has_unrated} />
+              </span>
+              <div className="col-span-2 flex items-center gap-2 md:col-span-1">
+                <div className="h-2.5 flex-1 rounded bg-surface-mid">
+                  <div className="h-full rounded bg-primary" style={{ width: `${t.estimated_cost > 0 ? Math.max(2, pct) : 0}%` }} />
+                </div>
+                <span className="w-9 text-right font-mono text-xs text-ink-secondary" title={t.has_unrated ? "Share of the rated cost: some models here have no rate yet" : "Share of the overall cost"}>{pctLabel}</span>
+              </div>
+              <span className="text-[11px] text-ink-muted">
+                {fmt(t.tokens)} tokens · {t.clients} client{t.clients === 1 ? "" : "s"}
+              </span>
+              <span className="text-right text-xs" title="Cost vs the prior period"><TrendBadge pct={t.trend_pct} /></span>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

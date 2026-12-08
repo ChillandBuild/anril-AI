@@ -36,7 +36,7 @@ from app.services.voice_campaign_common import (
 )
 from app.services.voice_inbound import tenants_for_caller_id
 from app.services.token_pricing import estimate_cost, get_rates, upsert_rate
-from app.services.token_meter import is_embedding
+from app.services.token_meter import PRODUCTS, is_embedding, product_of
 from app.services.reports_common import today_ist
 from app.services.subscription_requests import approve_request, reject_request
 from app.services.rbac import ensure_default_roles, is_telecaller_role, normalize_permissions
@@ -1293,6 +1293,20 @@ def _split_aggregate(rollup: dict, rates: dict) -> dict:
     return {k: _aggregate_token_rows(v["groups"], rates, v["daily"]) for k, v in _partition(rollup).items()}
 
 
+def _by_product(rollup: dict, rates: dict) -> dict[str, dict]:
+    """LLM usage aggregated per product (Anril Sales, Anril Agents, Testing; token_meter.product_of).
+    Embeddings are left out, so the products add up to the LLM totals."""
+    groups: dict[str, list] = {p: [] for p in PRODUCTS}
+    for r in rollup["groups"]:
+        if not is_embedding(r["purpose"]):
+            groups[product_of(r["purpose"])].append(r)
+    return {p: _aggregate_token_rows(g, rates) for p, g in groups.items()}
+
+
+def _product_cell(bucket: dict) -> dict:
+    return {"tokens": _tokens(bucket), "estimated_cost": bucket["estimated_cost"], "has_unrated": bucket["has_unrated"]}
+
+
 _IN_CHUNK = 200   # ids per tenants lookup: 1,000+ UUIDs in one ?id=in.(...) URL is ~40 KB and gets refused
 
 
@@ -1346,15 +1360,16 @@ def get_fleet_token_usage(
         window_days = (to_d - from_d).days + 1
         rows = fetch(from_d.isoformat(), (to_d + timedelta(days=1)).isoformat())
         prior_from = from_d - timedelta(days=window_days)
-        prior = _split_aggregate(fetch(prior_from.isoformat(), from_d.isoformat(), daily=False), rates)
+        prior_rows = fetch(prior_from.isoformat(), from_d.isoformat(), daily=False)
     elif all_time:
         rows = fetch(None)
-        prior = None
+        prior_rows = None   # no prior window -> every trend is None
     else:
         cutoff = today_ist() - timedelta(days=range_days)   # usage_date is an IST day
         prior_cutoff = cutoff - timedelta(days=range_days)
         rows = fetch(cutoff.isoformat())
-        prior = _split_aggregate(fetch(prior_cutoff.isoformat(), cutoff.isoformat(), daily=False), rates)
+        prior_rows = fetch(prior_cutoff.isoformat(), cutoff.isoformat(), daily=False)
+    prior = _split_aggregate(prior_rows, rates) if prior_rows is not None else None
 
     # Embedding rows (purpose "embed_*") get their own block and never enter the LLM numbers.
     cur = _split_aggregate(rows, rates)
@@ -1369,6 +1384,8 @@ def get_fleet_token_usage(
     total_clients = total_clients_row.count or 0
 
     cur_total_tokens = _tokens(current["totals"])
+    products = _by_product(rows, rates)
+    prior_products = _by_product(prior_rows, rates) if prior_rows is not None else None
     leaderboard = []
     for tid in tenant_ids:
         c = current["by_client"].get(tid, _EMPTY_BUCKET)
@@ -1387,6 +1404,7 @@ def get_fleet_token_usage(
             "embed_tokens": _tokens(e),
             "embed_cost": e["estimated_cost"],
             "embed_has_unrated": e["has_unrated"],
+            "by_product": {p: _product_cell(agg["by_client"].get(tid, _EMPTY_BUCKET)) for p, agg in products.items()},
         })
     leaderboard.sort(key=lambda x: (x["input_tokens"] + x["output_tokens"], x["embed_tokens"]), reverse=True)
 
@@ -1405,6 +1423,20 @@ def get_fleet_token_usage(
                 },
                 "by_purpose": _ranked(current_emb["by_feature"], "purpose"),
                 "by_provider": _ranked(current_emb["by_provider"], "provider"),
+            },
+            "by_product": {
+                p: {
+                    "calls": agg["totals"]["calls"],
+                    "tokens": _tokens(agg["totals"]),
+                    "estimated_cost": agg["totals"]["estimated_cost"],
+                    "has_unrated": agg["totals"]["has_unrated"],
+                    "clients": len(agg["by_client"]),
+                    "share_of_cost": (agg["totals"]["estimated_cost"] / current["totals"]["estimated_cost"])
+                    if current["totals"]["estimated_cost"] > 0 else 0.0,
+                    "trend_pct": _pct_trend(agg["totals"]["estimated_cost"],
+                                            prior_products[p]["totals"]["estimated_cost"]) if prior_products else None,
+                }
+                for p, agg in products.items()
             },
             "active_clients": len(tenant_ids),
             "total_clients": total_clients,
