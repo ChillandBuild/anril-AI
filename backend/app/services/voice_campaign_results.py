@@ -41,7 +41,8 @@ from app.services.segmentation import new_lead_score_and_segment
 from app.services.voice_campaign_common import (
     CALL_DONE, CALLS, CAMPAIGNS, CONNECT_ANSWERED, CONNECT_MISSED, CONNECT_NONE_FREE, CONNECT_RINGING, DIALING,
     INTERESTED, KEY_AI, KEY_CALLBACK, KEY_CONNECT, KEY_STOP, LIVE_ENDED, LIVE_ORDER, LIVE_RINGING, NO_ANSWER, NOT_INTERESTED,
-    PHONE_RE, get_bulk_calls_config, key_action, month_start_utc, normalize_phone, phone_forms,
+    CALLED_BACK, PHONE_RE, PRESSED_ONE, get_bulk_calls_config, key_action, month_start_utc, normalize_phone,
+    phone_forms,
 )
 from app.services.voice_campaign_connect import pick_free_telecaller
 
@@ -54,6 +55,7 @@ PIOPIY_ERROR = "piopiy_error"  # hangup_reason when Piopiy itself ended an answe
 _ROW_FIELDS = ("id, campaign_id, tenant_id, lead_id, phone, name, status, result, digits, hangup_reason, "
                "connect_status, connect_phone, connect_call_id, live_status, piopiy_call_id, ai_verdict, call_kind")
 _CAMPAIGN_FIELDS = "on_interested, caller_id, key_actions"
+_AUTO_NOTES = (PRESSED_ONE, CALLED_BACK)
 
 
 def classify(report_status: str | None, digits: str | None, campaign: dict | None = None,
@@ -333,12 +335,14 @@ def dropped_by_piopiy(payload: dict, *, row_id: str) -> bool:
     return True
 
 
-def put_in_callback_list(db, row: dict) -> None:
+def put_in_callback_list(db, row: dict, *, calls_table: str = CALLS, event: str = PRESSED_ONE) -> None:
     """Put this person in the client's telecaller call-back list (the same follow_up_jobs row a
-    telecaller's own "call back later" makes). Never raises: the call result is already saved."""
+    telecaller's own "call back later" makes). Never raises: the call result is already saved.
+    calls_table: where the row lives (an incoming call's row is in voice_inbound_calls); event: the note's start.
+    Example: Ravi rang back -> note "Called back on the bulk call: Pongal offer"."""
     tenant_id = row["tenant_id"]
     try:
-        lead_id = row.get("lead_id") or _find_or_create_lead(db, row)
+        lead_id = row.get("lead_id") or _find_or_create_lead(db, row, calls_table)
         if not lead_id:
             return
         campaign = (
@@ -350,7 +354,7 @@ def put_in_callback_list(db, row: dict) -> None:
         now = datetime.now(timezone.utc).isoformat()
         tag = {
             "voice_campaign_id": row["campaign_id"], "pressed_one_at": now, "scheduled_for": now,
-            "message_preview": f"Pressed 1 on the bulk call: {name or 'campaign'}"[:200],
+            "message_preview": f"{event} on the bulk call: {name or 'campaign'}"[:200],
         }
         pending = (
             db.table("follow_up_jobs").select("id, message_preview")
@@ -360,7 +364,7 @@ def put_in_callback_list(db, row: dict) -> None:
         if pending.data:
             # An older call-back already waits: this press pulls it to now (and rearms its alerts), no second row.
             old_note = pending.data[0].get("message_preview") or ""
-            if old_note and not old_note.startswith("Pressed 1"):  # keep the telecaller's own note
+            if old_note and not old_note.startswith(_AUTO_NOTES):  # keep the telecaller's own note
                 tag["message_preview"] = f"{tag['message_preview']} · {old_note}"[:200]
             db.table("follow_up_jobs").update({
                 **tag, "due_notified_at": None, "claimable_notified_at": None, "late_alerted_at": None,
@@ -380,9 +384,9 @@ def put_in_callback_list(db, row: dict) -> None:
         # Only the CAMPAIGN decides (never the client's general auto-assign switch): "shared" leaves
         # them in the pool for any telecaller; "auto" gives them to a free one, or leaves them waiting.
         if found and not found.get("assigned_to") and found_campaign.get("interested_assign") == "auto":
-            _give_to_free_telecaller(db, row, lead_id, found, name)
+            _give_to_free_telecaller(db, row, lead_id, found, name, event)
         elif found and found.get("assigned_to"):
-            _tell_owner(db, row, lead_id, found, name)  # Ravi is already Kumar's: Kumar hears it at once
+            _tell_owner(db, row, lead_id, found, name, event)  # Ravi is already Kumar's: Kumar hears it at once
         # A call-back now really exists, so the lead says so. The same rule as a telecaller's own
         # "call back later" (routes/follow_ups.py): a closed or converted customer keeps their status.
         # Last on purpose: the label is the least important write here, so it must not block the others.
@@ -394,7 +398,8 @@ def put_in_callback_list(db, row: dict) -> None:
         logger.warning("bulk call %s: could not create the call-back for tenant %s: %s", row["id"], tenant_id, exc)
 
 
-def _give_to_free_telecaller(db, row: dict, lead_id: str, lead: dict, campaign_name: str | None) -> None:
+def _give_to_free_telecaller(db, row: dict, lead_id: str, lead: dict, campaign_name: str | None,
+                             event: str = PRESSED_ONE) -> None:
     """Campaign set to "give automatically": hand Ravi to a free telecaller and tell them. Nobody free
     (night, everyone on break or busy) -> nothing happens and he waits in the pool. Never raises."""
     tenant_id = row["tenant_id"]
@@ -405,12 +410,12 @@ def _give_to_free_telecaller(db, row: dict, lead_id: str, lead: dict, campaign_n
         if not _assign_to(db, lead_id, tenant_id, telecaller, reason="bulk_call_interested",
                           method="free_now", notify=False):
             return  # someone else got him first
-        _notify_pressed_one(db, row, lead_id, lead, telecaller.get("user_id"), campaign_name)
+        _notify_pressed_one(db, row, lead_id, lead, telecaller.get("user_id"), campaign_name, event)
     except Exception as exc:
         logger.warning("bulk call %s: could not give the interested lead to a telecaller: %s", row["id"], exc)
 
 
-def _tell_owner(db, row: dict, lead_id: str, lead: dict, campaign_name: str | None) -> None:
+def _tell_owner(db, row: dict, lead_id: str, lead: dict, campaign_name: str | None, event: str = PRESSED_ONE) -> None:
     """Ravi already belongs to Kumar (any campaign setting): the pool alerts skip owned people, so Kumar is
     told here, at once. Never raises."""
     try:
@@ -418,24 +423,28 @@ def _tell_owner(db, row: dict, lead_id: str, lead: dict, campaign_name: str | No
             db.table("callers").select("user_id").eq("id", lead["assigned_to"])
             .eq("tenant_id", row["tenant_id"]).maybe_single().execute()
         )
-        _notify_pressed_one(db, row, lead_id, lead, ((caller.data if caller else None) or {}).get("user_id"), campaign_name)
+        _notify_pressed_one(db, row, lead_id, lead, ((caller.data if caller else None) or {}).get("user_id"),
+                            campaign_name, event)
     except Exception as exc:
         logger.warning("bulk call %s: could not tell the owner about the press of 1: %s", row["id"], exc)
 
 
-def _notify_pressed_one(db, row: dict, lead_id: str, lead: dict, user_id: str | None, campaign_name: str | None) -> None:
-    """Bell + push to the telecaller who now owns Ravi. A blocked person never alerts the team (same as _assign_to)."""
+def _notify_pressed_one(db, row: dict, lead_id: str, lead: dict, user_id: str | None, campaign_name: str | None,
+                        event: str = PRESSED_ONE) -> None:
+    """Bell + push to the telecaller who now owns Ravi. A blocked person never alerts the team (same as _assign_to).
+    Example: "Ravi pressed 1 on Pongal offer. Call now." / "Ravi called back on Pongal offer. Call now." """
     if lead.get("blocked_at") or not user_id:
         return
     who = row.get("name") or "A customer"
+    did = event[0].lower() + event[1:]
     notify_user(
-        row["tenant_id"], user_id, "bulk_interested_assigned", f"{who} pressed 1",
-        f"{who} pressed 1 on {campaign_name or 'a bulk call'}. Call now. [lead_id:{lead_id}]",
+        row["tenant_id"], user_id, "bulk_interested_assigned", f"{who} {did}",
+        f"{who} {did} on {campaign_name or 'a bulk call'}. Call now. [lead_id:{lead_id}]",
         db=db, push_url="/dashboard/call-iq/bulk-calls/interested",
     )
 
 
-def _find_or_create_lead(db, row: dict) -> str | None:
+def _find_or_create_lead(db, row: dict, calls_table: str = CALLS) -> str | None:
     """A person from an uploaded file may not be a lead yet. Only this tenant's leads are looked at.
     Leads are stored as '+919840011223' (routes/upload.py); our row holds '919840011223'."""
     tenant_id, phone = row["tenant_id"], row["phone"]
@@ -454,7 +463,7 @@ def _find_or_create_lead(db, row: dict) -> str | None:
         created = db.table("leads").insert(new).execute()
         lead_id = created.data[0]["id"] if created.data else None
     if lead_id:
-        db.table(CALLS).update({"lead_id": lead_id}).eq("id", row["id"]).eq("tenant_id", tenant_id).execute()
+        db.table(calls_table).update({"lead_id": lead_id}).eq("id", row["id"]).eq("tenant_id", tenant_id).execute()
     return lead_id
 
 
@@ -465,13 +474,13 @@ def _campaign_of(db, row: dict) -> dict:
     return (found.data if found else None) or {}
 
 
-def mark_do_not_call(db, row: dict) -> None:
+def mark_do_not_call(db, row: dict, calls_table: str = CALLS) -> None:
     """The person pressed the campaign's "stop calling me" key. Sets the lead's do_not_call flag, the one
     every calling screen already obeys (is_blocked), so no campaign, telecaller or follow-up phones them again.
     Someone from an uploaded file who is not a lead yet becomes one first, or the block would have nowhere
     to live. Never raises: the call result is saved either way."""
     try:
-        lead_id = row.get("lead_id") or _find_or_create_lead(db, row)
+        lead_id = row.get("lead_id") or _find_or_create_lead(db, row, calls_table)
         if lead_id:
             db.table("leads").update({"do_not_call": True}).eq("id", lead_id).eq("tenant_id", row["tenant_id"]).execute()
     except Exception as exc:

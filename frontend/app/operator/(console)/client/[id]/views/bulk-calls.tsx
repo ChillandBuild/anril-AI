@@ -67,7 +67,7 @@ export function BulkCallsView({ tenantId }: { tenantId: string }) {
     setSaving(true);
     setSaveError(null);
     try {
-      await api.operator.updateOperatorBulkCalls(tenantId, {
+      const saved = await api.operator.updateOperatorBulkCalls(tenantId, {
         enabled,
         caller_id: callerId.trim() || null,
         monthly_answered_cap: cap,
@@ -75,6 +75,12 @@ export function BulkCallsView({ tenantId }: { tenantId: string }) {
         ai_monthly_minutes_cap: minutes,
       });
       toast.success("Bulk Calls settings saved");
+      if (saved.other_clients_on_number > 0) {
+        toast.warning(
+          `${saved.other_clients_on_number} other client${saved.other_clients_on_number === 1 ? " uses" : "s use"} this caller id. ` +
+            "When someone calls it back, only people one of them already called can be matched; others hear nothing.",
+        );
+      }
       await load();
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : "Could not save Bulk Calls settings");

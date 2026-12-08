@@ -10,12 +10,13 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from app.services import call_rules
+from app.services.voice_campaign_common import CALLED_BACK
 
 OWNER_FIRST = timedelta(minutes=15)   # the owner gets this long before anyone else may take the person
 LIST_CAP = 200
 _FETCH_CAP = 1000
 _CHUNK = 100
-_JOB_COLUMNS = "id,lead_id,status,scheduled_for,pressed_one_at,voice_campaign_id,updated_at"
+_JOB_COLUMNS = "id,lead_id,status,scheduled_for,pressed_one_at,voice_campaign_id,updated_at,message_preview"
 _CALL_COLUMNS = "id,status,outcome,manual_status,created_at,caller_id,lead_id,follow_up_job_id"
 
 
@@ -103,6 +104,8 @@ def _item(job, lead, owner_name, campaign_name, calls, ctx, hide, now, bucket) -
     return {
         "job_id": job["id"], "lead_id": job["lead_id"], "name": lead.get("name"), "phone": phone,
         "campaign_name": campaign_name, "pressed_one_at": job.get("pressed_one_at"),
+        # Rang the Bulk Calls number back (migration 387) rather than pressing 1 on our call.
+        "called_back": str(job.get("message_preview") or "").startswith(CALLED_BACK),
         "owner_caller_id": owner_id, "owner_name": owner_name,
         "can_take": can_take, "take_over_at": take_at.isoformat() if take_at else None,
         "called": called,

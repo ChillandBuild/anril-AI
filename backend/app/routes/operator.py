@@ -34,6 +34,7 @@ from app.services.voice_campaign_common import (
     get_bulk_calls_config,
     month_start_utc,
 )
+from app.services.voice_inbound import tenants_for_caller_id
 from app.services.token_pricing import estimate_cost, get_rates, upsert_rate
 from app.services.subscription_requests import approve_request, reject_request
 from app.services.rbac import ensure_default_roles, is_telecaller_role, normalize_permissions
@@ -905,7 +906,19 @@ def update_bulk_calls(
         target_id=tenant_id,
         metadata={"old": old, "new": new},
     )
-    return {"tenant_id": tenant_id, **new}
+    return {"tenant_id": tenant_id, **new, "other_clients_on_number": _other_clients_on(db, tenant_id, new)}
+
+
+def _other_clients_on(db, tenant_id: str, saved: dict) -> int:
+    """How many OTHER clients have Bulk Calls on with this caller id (migration 387). A customer ringing a shared
+    number back can only be matched to a client that called them first; strangers hear nothing. 0 when unknown."""
+    if not saved["enabled"] or not saved["caller_id"]:
+        return 0
+    try:
+        return len([t for t in tenants_for_caller_id(db, saved["caller_id"]) if t != tenant_id])
+    except Exception:
+        logger.warning("operator bulk-calls: shared-number check failed for tenant %s", tenant_id, exc_info=True)
+        return 0
 
 
 # ---------------------------------------------------------------- private send

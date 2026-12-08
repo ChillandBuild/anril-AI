@@ -19,7 +19,7 @@ const summary = (over: Partial<CampaignSummary> = {}): CampaignSummary => ({
 
 const rec = (id: string): VoiceRecording => ({
   id, name: "anril", audio_url: "https://x/a.wav", audio_seconds: 7, file_name: "a.wav",
-  created_at: "2026-12-02T04:30:00Z", used_count: 1,
+  created_at: "2026-12-02T04:30:00Z", callback_greeting: false, used_count: 1,
 });
 
 describe("wizardFromCampaign", () => {

@@ -1553,6 +1553,13 @@ Why: `decisions/log.md` § "Bulk Calls: add numbers to a campaign". Traps the co
 - **Name search:** PostgREST also reads `*` as a wildcard and has no escape for it, so `_contains()` drops it.
 - **Hiding buttons from view-only staff is cosmetic**; `require_manage` is the guard. A new Bulk Calls button that changes anything uses `useCanManageBulkCalls`. "Download is owner-only" is also screen-only (it reads the view routes).
 
+### Bulk Calls: when a customer calls the number back (2026-12-09, migration 387)
+- **Flow:** Piopiy's app "Answer URL" = `…/hooks/<secret>/answer` → `services/voice_inbound.answer`. The client comes from the DIALLED number (app_settings bulk_calls caller_id, switch on), never from the message. The recording = the newest campaign that rang this person from that number (not the newest campaign); nobody rang them → that client's newest; a number two clients share + a stranger → hang up. Reply: param vc_in, record step (flag), the client's call-back greeting (`voice_recordings.callback_greeting`, one per client), play_get_input.
+- **Own table `voice_inbound_calls`**, not campaign rows: those mean "people we called", one per (campaign, phone). The call-back is made at answer time (after the reply, background task), note "Called back on the bulk call: …" → Interested shows a "Called back" tag (prefix match, `CALLED_BACK`). Do-not-call people hear it, get no job.
+- **Keys mean what they meant on the campaign** (`key_action`): connect rings a free telecaller (not marked busy for outbound calls: a rare double ring), stop = do-not-call + that call-back `canceled` (one l: follow_up_jobs check), 1 on callback/AI = hang up.
+- **Money:** `voice_campaign_month_usage` rupees include inbound; `answered` (the monthly cap) does not.
+- **Unproven on 9 Dec:** (1) a separate `play` step before the prompt never played on 30 Nov (before activation) — the 9 Dec test decides; if it still fails, join greeting + recording into one file. (2) whether Piopiy echoes `param` into the inbound report's `variables`; if not, rows keep no cost and the call-back is unaffected.
+
 ## WhatsApp shop (step 1, 2026-12)
 Spec `docs/superpowers/specs/2026-12-02-whatsapp-shop-step1-design.md`, plan `docs/superpowers/plans/2026-12-03-whatsapp-shop-step1.md`. Our own shop page, not Meta's catalogue (no catalogue approval; the `meta_catalog` sync stays unwired).
 - **Token is the only credential.** `shop_links` (migration 364): one random token per customer, 30 days, re-issuing pushes expiry. Every `/api/v1/public/shop/{token}/…` route resolves tenant + lead from it (`shop_public._open`) — never from a body/query. Shop off → 410, unknown/expired → 404 "This link has expired".

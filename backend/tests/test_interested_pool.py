@@ -161,3 +161,12 @@ def test_an_old_call_linked_to_a_pulled_forward_row_does_not_count_as_called():
            follow_up_job_id="j3", created_at=_iso(300))
     arun = _list(db)["others"][0]
     assert arun["called"] is False and arun["take_over_at"] is not None
+
+
+def test_a_call_back_from_an_incoming_call_is_tagged_called_back():
+    """Migration 387: Ravi rang the Bulk Calls number back; his row says so, a press of 1 does not."""
+    db = _world()
+    db.rows("follow_up_jobs")[0]["message_preview"] = "Called back on the bulk call: Pongal offer"
+    db.rows("follow_up_jobs")[1]["message_preview"] = "Pressed 1 on the bulk call: Pongal offer"
+    out = _list(db)
+    assert out["waiting"][0]["called_back"] is True and out["mine"][0]["called_back"] is False

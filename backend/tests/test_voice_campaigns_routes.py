@@ -914,7 +914,8 @@ def test_recordings_list_newest_first_own_live_ones_with_used_count(env):
     body = res.json()
     assert [r["name"] for r in body] == ["New", "Old"]
     assert [r["used_count"] for r in body] == [2, 1]
-    assert set(body[0]) == {"id", "name", "audio_url", "audio_seconds", "file_name", "created_at", "used_count"}
+    assert set(body[0]) == {"id", "name", "audio_url", "audio_seconds", "file_name", "created_at", "callback_greeting",
+                            "used_count"}
 
 
 def _save(env, file_name="offer.wav", data=None, ctype="audio/wav", **form):
@@ -1367,3 +1368,44 @@ def test_again_campaign_batch_kind_is_again(env):
     body = env.client.post(f"/vc/{camp['id']}/call-no-answers-again").json()
     b = [x for x in env.db.tables[BATCHES] if x["campaign_id"] == body["id"]][0]
     assert (b["source_kind"], b["source_name"], b["added_count"]) == ("again", "New year offer", 1)
+
+
+# ── migration 387: the call-back greeting ──────────────────────────────────────
+
+def test_recording_marked_as_greeting_clears_the_old_one(env):
+    old, new = _rec(name="Old hello", callback_greeting=True), _rec(name="New hello", callback_greeting=False)
+    env.db.tables[RECORDINGS] = [old, new]
+    res = env.client.put(f"/vc/recordings/{new['id']}/callback-greeting")
+    assert res.status_code == 200 and res.json()["callback_greeting"] is True
+    assert [r["callback_greeting"] for r in env.db.tables[RECORDINGS]] == [False, True]
+    listed = {r["name"]: r["callback_greeting"] for r in env.client.get("/vc/recordings").json()}
+    assert listed == {"Old hello": False, "New hello": True}
+
+
+def test_greeting_can_be_turned_off(env):
+    mine = _rec(callback_greeting=True)
+    theirs = _rec(tenant=OTHER, name="Theirs", callback_greeting=True)
+    env.db.tables[RECORDINGS] = [mine, theirs]
+    assert env.client.delete("/vc/recordings/callback-greeting").json() == {"ok": True}
+    assert env.db.tables[RECORDINGS][0]["callback_greeting"] is False
+    assert env.db.tables[RECORDINGS][1]["callback_greeting"] is True       # another client's is untouched
+
+
+def test_greeting_route_rejects_another_clients_recording(env):
+    theirs = _rec(tenant=OTHER, name="Theirs")
+    gone = _rec(deleted_at="2026-11-25T00:00:00+00:00")
+    mine = _rec(callback_greeting=True)
+    env.db.tables[RECORDINGS] = [theirs, gone, mine]
+    for rid in (theirs["id"], gone["id"], "not-a-uuid"):
+        res = env.client.put(f"/vc/recordings/{rid}/callback-greeting")
+        assert (res.status_code, res.json()["detail"]) == (404, "Recording not found.")
+    assert [r.get("callback_greeting") for r in env.db.tables[RECORDINGS]] == [None, None, True]
+
+
+def test_a_failed_greeting_change_keeps_the_old_greeting(env, monkeypatch):
+    old, new = _rec(name="Old hello", callback_greeting=True), _rec(name="New hello")
+    env.db.tables[RECORDINGS] = [old, new]
+    ghost = {**new, "id": str(uuid.uuid4())}          # deleted in the blink between the check and the write
+    monkeypatch.setattr(vc, "_live_recording", lambda _db, _t, _rid: ghost)
+    assert env.client.put(f"/vc/recordings/{new['id']}/callback-greeting").status_code == 404
+    assert env.db.tables[RECORDINGS][0]["callback_greeting"] is True

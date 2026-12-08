@@ -61,19 +61,20 @@ def hook_url(kind: str) -> str:
     return f"{(settings.public_base_url or '').rstrip('/')}{HOOKS_PATH}/{settings.piopiy_webhook_secret}/{kind}"
 
 
-def build_connect_step(*, caller_id: str, to_number: str, call_row_id: str) -> dict:
+def build_connect_step(*, caller_id: str, to_number: str, call_row_id: str, tag: str = "vc_row") -> dict:
     """The step that rings a telecaller's mobile and joins the live call to it. Sent as the reply to the
     key-press message (proven on real calls, 1 Dec 2026: the second phone rings about 1.5 s later).
     Piopiy treats the telecaller's side as a second call ("leg b") with its own report; whatever is in
     `metadata` comes back as that report's `variables`, which is how the report finds our row.
-    Example: Ravi pressed 1 -> ring Lakshmi on 919840011223 for 20 s, showing AstroTamil's number."""
+    Example: Ravi pressed 1 -> ring Lakshmi on 919840011223 for 20 s, showing AstroTamil's number.
+    tag "vc_in" instead of "vc_row": the call is one a customer made to us (voice_inbound, migration 387)."""
     return {
         "action": "connect",
         "params": {
             "caller_id": caller_id,
             "strategy": "sequential",
             "options": {"ring_timeout_sec": CONNECT_RING_SECONDS},
-            "metadata": {"vc_row": call_row_id, "vc_leg": "b"},
+            "metadata": {tag: call_row_id, "vc_leg": "b"},
         },
         "endpoints": [{"type": "pstn", "number": to_number}],
     }
@@ -111,6 +112,29 @@ def build_call_body(*, caller_id: str, to_number: str, audio_url: str, call_row_
         "options": _call_options(max_seconds),
         "variables": {**(clean_contact_values(values) or {}), "vc_row": call_row_id},
     }
+
+
+def build_inbound_steps(*, audio_url: str, row_id: str | None, greeting_url: str | None) -> list[dict]:
+    """What Piopiy plays when a customer calls a Bulk Calls number back (the reply to the Answer URL, migration 387).
+    param tags the call so its report finds our row; then the record step (when PIOPIY_RECORD_CALLS is on),
+    the client's call-back greeting, and the campaign recording waiting for one key.
+    Example: Ravi rings back -> [param vc_in=<row>, play "thanks-for-calling.mp3", play_get_input "pongal.mp3"].
+    No row (a caller we cannot save, a landline) -> no param, and the key-press address carries no row.
+    Unproven (8 Dec 2026): a separate play step before the prompt never played on 30 Nov, before the account was
+    activated. The 9 Dec test call decides; if it still does not play, the two files are joined instead."""
+    keypress = f"{hook_url('inbound-keypress')}?row={row_id}" if row_id else hook_url("inbound-keypress")
+    steps = [{"action": "param", "data": {"vc_in": row_id}}] if row_id else []
+    steps += _recorded(
+        ([{"action": "play", "file_name": greeting_url}] if greeting_url else [])
+        + [{
+            "action": "play_get_input",
+            "prompt": {"type": "file", "file_name": audio_url},
+            "input": ["dtmf"],
+            "dtmf": {"max_digits": 1, "first_digit_timeout": WAIT_FOR_KEY_SECONDS},
+            "retries": {"max": 1},
+            "on_result": {"type": "url", "url": keypress},
+        }])
+    return steps
 
 
 async def start_call(*, caller_id: str, to_number: str, audio_url: str, call_row_id: str,

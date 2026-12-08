@@ -4098,7 +4098,7 @@ export const api = {
     getOperatorBulkCalls: (tenantId: string) =>
       apiFetch<OperatorBulkCalls>(`/api/v1/operator/clients/${tenantId}/bulk-calls`),
     updateOperatorBulkCalls: (tenantId: string, settings: OperatorBulkCallsSettings) =>
-      apiFetch<OperatorBulkCallsSettings & { tenant_id: string }>(
+      apiFetch<OperatorBulkCallsSettings & { tenant_id: string; other_clients_on_number: number }>(
         `/api/v1/operator/clients/${tenantId}/bulk-calls`,
         { method: "PATCH", body: JSON.stringify(settings) }
       ),

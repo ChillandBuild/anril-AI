@@ -513,7 +513,7 @@ async def upload_audio(file: UploadFile = File(...), ctx: dict = Depends(require
 
 # ── the recordings library: upload once, pick in any campaign ─────────────────
 
-_RECORDING_COLUMNS = "id,name,audio_url,audio_seconds,file_name,created_at"
+_RECORDING_COLUMNS = "id,name,audio_url,audio_seconds,file_name,created_at,callback_greeting"
 
 
 class RecordingRename(BaseModel):
@@ -521,7 +521,8 @@ class RecordingRename(BaseModel):
 
 
 def _recording_view(row: dict, used_count: int) -> dict:
-    return {**{k: row.get(k) for k in _RECORDING_COLUMNS.split(",")}, "used_count": used_count}
+    return {**{k: row.get(k) for k in _RECORDING_COLUMNS.split(",")}, "callback_greeting": bool(row.get("callback_greeting")),
+            "used_count": used_count}
 
 
 def _used_counts(db, tenant_id: str, recording_ids: list[str]) -> dict[str, int]:
@@ -579,6 +580,40 @@ async def save_recording(file: UploadFile = File(...), name: str | None = Form(d
         logger.exception("bulk calls: saving a recording row failed for tenant %s", tenant_id)
         raise _bad("We could not save your recording. Please try again in a minute.", 502)
     return _recording_view(saved, 0)
+
+
+@router.delete("/recordings/callback-greeting")
+def stop_callback_greeting(ctx: dict = Depends(require_manage)):
+    """No greeting: someone who calls back hears only the campaign recording. Must stay above the
+    /recordings/{recording_id} routes, or "callback-greeting" would be read as a recording id."""
+    tenant_id = ctx["tenant_id"]
+    get_supabase().table(RECORDINGS).update({"callback_greeting": False}).eq("tenant_id", tenant_id) \
+        .eq("callback_greeting", True).execute()
+    return {"ok": True}
+
+
+@router.put("/recordings/{recording_id}/callback-greeting")
+def use_as_callback_greeting(recording_id: str, ctx: dict = Depends(require_manage)):
+    """This recording plays first when someone calls the Bulk Calls number back (migration 387). One per client:
+    the old one is cleared first, because the database allows only one (unique index).
+    Example: Astro Tamil marks "Thanks for calling" -> Ravi rings back and hears it before the Pongal recording."""
+    tenant_id = ctx["tenant_id"]
+    db = get_supabase()
+    row = _live_recording(db, tenant_id, recording_id)
+    old = (db.table(RECORDINGS).update({"callback_greeting": False}).eq("tenant_id", tenant_id)
+           .eq("callback_greeting", True).execute().data or [])
+    try:
+        won = (db.table(RECORDINGS).update({"callback_greeting": True}).eq("id", row["id"]).eq("tenant_id", tenant_id)
+               .is_("deleted_at", "null").execute().data)
+    except Exception:  # two people chose at the same moment: the other one's choice stands
+        logger.warning("bulk calls: greeting not saved for tenant %s", tenant_id, exc_info=True)
+        raise _bad("Someone else just chose a greeting. Please refresh and try again.", 409)
+    if not won:  # deleted in the meantime: put the old greeting back rather than leave none
+        for r in old:
+            db.table(RECORDINGS).update({"callback_greeting": True}).eq("id", r["id"]).eq("tenant_id", tenant_id) \
+                .is_("deleted_at", "null").execute()
+        raise _bad("Recording not found.", 404)
+    return _recording_view({**row, "callback_greeting": True}, _used_counts(db, tenant_id, [row["id"]])[row["id"]])
 
 
 @router.patch("/recordings/{recording_id}")

@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { Loader2 } from "lucide-react";
+import { Loader2, PhoneIncoming } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { INDIA_TIME_ZONE, type InterestedItem } from "@/lib/voiceCampaigns";
 
@@ -63,7 +63,7 @@ export function InterestedCard({ item, tab, nowMs, busy, onTake }: {
       </button>
     );
   } else if (tab === "mine") {
-    chips = <span className="rounded-full bg-primary-light px-2.5 py-0.5 font-body text-xs font-bold text-primary-900">Yours · pressed 1 {minsText(wait)} ago</span>;
+    chips = <span className="rounded-full bg-primary-light px-2.5 py-0.5 font-body text-xs font-bold text-primary-900">Yours · {item.called_back ? "called back" : "pressed 1"} {minsText(wait)} ago</span>;
     action = <Link href={callHref} className={cn(BTN, "bg-green-600 text-white hover:bg-green-700")}>Call</Link>;
   } else if (tab === "others") {
     chips = (
@@ -99,6 +99,11 @@ export function InterestedCard({ item, tab, nowMs, busy, onTake }: {
         </div>
         <div className="mt-1.5 flex flex-wrap gap-1.5">
           {chips}
+          {item.called_back && tab !== "mine" && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-primary-light px-2.5 py-0.5 font-body text-xs font-bold text-primary-900">
+              <PhoneIncoming size={12} aria-hidden /> Called back
+            </span>
+          )}
           {item.campaign_name && <span className={CHIP}>{item.campaign_name}</span>}
         </div>
       </div>

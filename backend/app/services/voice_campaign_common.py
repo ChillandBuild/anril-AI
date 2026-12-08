@@ -58,6 +58,10 @@ CONNECT_MAX_CALL_SECONDS = 900     # whole call on a 'connect' campaign: recordi
 # Migration 361. Tables next to the two above.
 RECORDINGS = "voice_recordings"        # a client's saved recordings (upload once, pick in any campaign)
 HEALTH = "voice_dispatch_health"       # ONE row for the whole account: are calls going out?
+INBOUND_CALLS = "voice_inbound_calls"  # migration 387: calls a customer made TO a Bulk Calls number
+# How a call-back started: the front of its note (follow_up_jobs.message_preview) on the Interested page.
+PRESSED_ONE = "Pressed 1"     # pressed 1 on a call we placed
+CALLED_BACK = "Called back"   # rang the Bulk Calls number back (voice_inbound, migration 387)
 # voice_campaigns.key_actions: what keys OTHER than 1 do. Key 1 always follows on_interested.
 # Example: {"2": "callback", "9": "stop"} -> Meena presses 2: call-back list. Arun presses 9: never phoned again.
 KEY_CONNECT, KEY_CALLBACK, KEY_STOP = "connect", "callback", "stop"
@@ -69,7 +73,7 @@ LIVE_ORDER = {None: 0, LIVE_RINGING: 1, LIVE_ANSWERED: 2, LIVE_ENDED: 3}
 ENDED_NO_REPORT_AFTER = timedelta(minutes=2)
 MAX_CONTACT_VALUES = 5                 # extra columns kept per person from an uploaded file
 _VALUE_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,29}$")  # Piopiy's rule for a variable name, capped at 30
-RESERVED_VALUE_KEYS = ("vc_row", "vc_leg")  # our own tags on a call: a file column may not replace them
+RESERVED_VALUE_KEYS = ("vc_row", "vc_leg", "vc_in")  # our own tags on a call: a file column may not replace them
 
 # Migration 362: the AI agent. voice_campaigns.mode: how a call starts. on_interested 'ai': press 1 hands the
 # person to the AI. Example: "Pongal offer" (mode ai) talks from the first second; "New year offer" (mode

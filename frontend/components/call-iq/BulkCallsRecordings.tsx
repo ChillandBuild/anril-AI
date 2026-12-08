@@ -1,7 +1,7 @@
 "use client";
 import { formatDate } from "@/lib/utils";
 import { useEffect, useRef, useState } from "react";
-import { Loader2, Pause, Play, Upload } from "lucide-react";
+import { Loader2, Pause, PhoneIncoming, Play, Upload } from "lucide-react";
 import { voiceCampaigns, type VoiceRecording } from "@/lib/voiceCampaigns";
 import { useCanManageBulkCalls } from "./bulkCallsHooks";
 
@@ -137,6 +137,20 @@ export function BulkCallsRecordings({ onUse, onCount }: {
     }
   }
 
+  async function setGreeting(r: VoiceRecording, on: boolean) {
+    setBusyId(r.id);
+    setRowError(null);
+    try {
+      if (on) await voiceCampaigns.useAsCallbackGreeting(r.id);
+      else await voiceCampaigns.stopCallbackGreeting();
+      setRows((cur) => (cur ?? []).map((x) => ({ ...x, callback_greeting: on && x.id === r.id })));
+    } catch (err) {
+      setRowError({ id: r.id, text: errText(err) });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   function row(r: VoiceRecording) {
     const playing = playingId === r.id;
     const busy = busyId === r.id;
@@ -175,7 +189,14 @@ export function BulkCallsRecordings({ onUse, onCount }: {
               </div>
             ) : (
               <>
-                <p className="truncate font-body text-sm font-semibold text-on-surface">{r.name}</p>
+                <p className="flex min-w-0 items-center gap-2">
+                  <span className="truncate font-body text-sm font-semibold text-on-surface">{r.name}</span>
+                  {r.callback_greeting && (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary-50 px-2 py-0.5 font-label text-[11px] font-semibold text-primary-700">
+                      <PhoneIncoming size={11} /> Call-back greeting
+                    </span>
+                  )}
+                </p>
                 <p className="font-body text-xs text-on-surface-muted">
                   {[len, `uploaded ${date}`, usedText(r.used_count)].filter(Boolean).join(" · ")}
                 </p>
@@ -183,8 +204,12 @@ export function BulkCallsRecordings({ onUse, onCount }: {
             )}
           </div>
           {canManage && renamingId !== r.id && confirmId !== r.id && (
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button type="button" onClick={() => onUse(r)} className={SMALL_BTN}>Use in a campaign</button>
+              <button type="button" onClick={() => void setGreeting(r, !r.callback_greeting)} disabled={busy} className={SMALL_BTN}
+                aria-label={r.callback_greeting ? `Stop using ${r.name} as the call-back greeting` : `Use ${r.name} as the call-back greeting`}>
+                {busy ? "Saving…" : r.callback_greeting ? "Stop using as greeting" : "Use as call-back greeting"}
+              </button>
               <button type="button" onClick={() => { setRenamingId(r.id); setRenameDraft(r.name); setConfirmId(null); setRowError(null); }} className={SMALL_BTN} aria-label={`Rename ${r.name}`}>Rename</button>
               <button type="button" onClick={() => { setConfirmId(r.id); setRowError(null); }} className={SMALL_BTN} aria-label={`Delete ${r.name}`}>Delete</button>
             </div>
@@ -232,6 +257,9 @@ export function BulkCallsRecordings({ onUse, onCount }: {
         />
       </div>
       <p className="mt-1 font-body text-xs text-on-surface-muted">.wav or .mp3, up to 5 MB and 2 minutes. Upload once, use in any campaign.</p>
+      <p className="mt-1 font-body text-xs text-on-surface-muted">
+        Your call-back greeting plays first when someone calls your Bulk Calls number back, before the campaign they missed.
+      </p>
       <p aria-live="polite" className={uploadMsg ? `mt-2 font-body text-sm ${uploadMsg.ok ? "text-green-700" : "text-red-600"}` : "sr-only"}>
         {uploadMsg?.text ?? ""}
       </p>

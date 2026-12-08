@@ -69,6 +69,8 @@ export type VoiceRecording = {
   audio_seconds: number | null;
   file_name: string;
   created_at: string;
+  /** Plays first when someone calls the Bulk Calls number back (one per business). */
+  callback_greeting: boolean;
   used_count: number;
 };
 
@@ -271,6 +273,8 @@ export type InterestedItem = {
   phone: string;
   campaign_name: string | null;
   pressed_one_at: string | null;
+  /** They rang the Bulk Calls number back, instead of pressing 1 on our call. */
+  called_back: boolean;
   owner_caller_id: string | null;
   owner_name: string | null;
   can_take: boolean;
@@ -312,6 +316,11 @@ export const voiceCampaigns = {
     call<VoiceRecording>(`/recordings/${id}`, { method: "PATCH" }, { name }),
 
   deleteRecording: (id: string) => call<{ ok: boolean }>(`/recordings/${id}`, { method: "DELETE" }),
+
+  useAsCallbackGreeting: (id: string) =>
+    call<VoiceRecording>(`/recordings/${id}/callback-greeting`, { method: "PUT" }),
+
+  stopCallbackGreeting: () => call<{ ok: boolean }>("/recordings/callback-greeting", { method: "DELETE" }),
 
   preview: (audience: VoiceAudience) => call<VoicePreview>("/preview", { method: "POST" }, audience),
 

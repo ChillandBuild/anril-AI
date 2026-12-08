@@ -218,3 +218,12 @@ def test_patch_failed_write_is_502_with_no_audit_and_no_cache_change(env):
 def test_patch_unknown_tenant_is_404(env):
     env["db"].tenant_exists = False
     assert TestClient(app).patch(URL, json=_body()).status_code == 404
+
+
+def test_patch_warns_when_another_client_uses_the_same_number(env, monkeypatch):
+    """Migration 387: a customer who rings a shared number back can only be matched if one of them called first."""
+    monkeypatch.setattr(operator, "tenants_for_caller_id", lambda _db, number: [TENANT, "kelir-tenant"])
+    res = TestClient(app).patch(URL, json=_body())
+    assert res.status_code == 200 and res.json()["other_clients_on_number"] == 1
+    monkeypatch.setattr(operator, "tenants_for_caller_id", lambda _db, number: [TENANT])
+    assert TestClient(app).patch(URL, json=_body()).json()["other_clients_on_number"] == 0

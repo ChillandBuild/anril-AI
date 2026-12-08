@@ -5,6 +5,8 @@
        a call joined to a telecaller sends TWO reports: the person's side and the telecaller's side ("leg b")
   POST /api/v1/voice-campaigns/hooks/<secret>/notify                           ringing / answered / ended (live state)
   POST /api/v1/voice-campaigns/hooks/<secret>/debug                            Piopiy's own error details (log only)
+  POST /api/v1/voice-campaigns/hooks/<secret>/answer                           a customer calls a Bulk Calls number
+  POST /api/v1/voice-campaigns/hooks/<secret>/inbound-keypress?row=<row id>    ...and presses a key (migration 387)
 
 Piopiy signs nothing and sends no secret header (measured 30 Nov 2026), so the long random word in
 the path (env PIOPIY_WEBHOOK_SECRET) is the only proof a message is from Piopiy. A wrong word gets a
@@ -13,8 +15,8 @@ services/voice_campaign_results drops a message whose phone number does not matc
 
 The cdr and notify addresses are set once, account-wide, in the Piopiy dashboard
 (Settings > Developer > Webhooks, types "Call Report" and "Call Notification"; on 7 Dec 2026 only
-Call Report was set). The debug address goes in the Piopiy app's "Debug URL". The keypress address
-travels inside each call request (services/piopiy_client.py).
+Call Report was set). The debug address goes in the Piopiy app's "Debug URL", the answer address in its
+"Answer URL". The keypress addresses travel inside each call's steps (services/piopiy_client.py).
 """
 from __future__ import annotations
 
@@ -28,7 +30,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from app.config import settings
-from app.services import piopiy_client, voice_campaign_results
+from app.services import piopiy_client, voice_campaign_results, voice_inbound
 
 logger = logging.getLogger(__name__)
 
@@ -134,12 +136,48 @@ def report_recording_hint(payload: dict) -> dict:
     return hint
 
 
+@router.post("/{secret}/answer")
+async def piopiy_answer(secret: str, request: Request, background_tasks: BackgroundTasks):
+    """Someone rang a Bulk Calls number (Piopiy's "Answer URL"). The reply is what they hear: the client's
+    greeting and a campaign recording (services/voice_inbound.py). Whatever goes wrong on our side: hang up."""
+    _check_secret(secret)
+    payload = await _read_object(request)
+    steps = None
+    try:
+        steps = await run_in_threadpool(voice_inbound.answer, payload, later=background_tasks.add_task)
+    except Exception as exc:
+        # The type only: a database error message can quote the whole row, phone numbers included.
+        logger.warning("bulk calls: incoming call not answered: %s", type(exc).__name__)
+    return JSONResponse(steps or HANG_UP, background=background_tasks)
+
+
+@router.post("/{secret}/inbound-keypress")
+async def piopiy_inbound_keypress(secret: str, request: Request, background_tasks: BackgroundTasks):
+    """A key pressed during an incoming call: ring a telecaller, or hang up."""
+    _check_secret(secret)
+    payload = await _read_object(request)
+    row_id = request.query_params.get("row") or ""
+    steps = None
+    if _UUID_RE.fullmatch(row_id):
+        try:
+            steps = await run_in_threadpool(voice_inbound.handle_keypress, row_id, payload,
+                                            later=background_tasks.add_task)
+        except Exception as exc:
+            logger.warning("bulk calls: incoming call %s, key press not saved: %s", row_id, type(exc).__name__)
+    return JSONResponse(steps or HANG_UP, background=background_tasks)
+
+
 @router.post("/{secret}/cdr")
 async def piopiy_call_report(secret: str, request: Request, background_tasks: BackgroundTasks):
     """A call ended. Reports for calls that are not ours (no row id in the tag) are accepted and ignored."""
     _check_secret(secret)
     payload = await _read_object(request)
     variables = payload.get("variables")
+    inbound_id = str(variables.get("vc_in") or "") if isinstance(variables, dict) else ""
+    if _UUID_RE.fullmatch(inbound_id):  # a call a customer made to us (migration 387), either side
+        saved = await run_in_threadpool(voice_inbound.record_report, inbound_id, payload)
+        logger.info("bulk calls: incoming call %s report leg=%s saved=%s", inbound_id, payload.get("leg"), saved)
+        return {"ok": True}
     row_id = str(variables.get("vc_row") or "") if isinstance(variables, dict) else ""
     if not _UUID_RE.fullmatch(row_id):
         return {"ok": True}
@@ -186,7 +224,7 @@ _DEBUG_VALUE_CHARS = 200
 _DEBUG_MAX_DEPTH = 8
 _HIDDEN = "[hidden]"
 _PERSONAL_KEYS = {"variables", "contact_values", "metadata"}  # only our two tags are shown from these
-_OUR_TAGS = {"vc_row", "vc_leg"}
+_OUR_TAGS = {"vc_row", "vc_leg", "vc_in"}
 _SECRET_KEY_RE = re.compile(r"token|secret|authorization|password|api_?key|cookie", re.I)
 _PHONE_LIKE_RE = re.compile(r"\d{7,}|\d{5}[ -]\d{5}|\d{3}[ -]\d{3}[ -]\d{4}")
 _PERSONAL_WORD_RE = re.compile("|".join(_PERSONAL_KEYS), re.I)
