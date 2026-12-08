@@ -232,7 +232,7 @@ class PlatformToolTests(GapToolsBase):
     def test_provider_rates_uses_only_the_read_only_rpc(self):
         out, _ = self.run_tool("provider_rates")
         self.assertEqual([r["model"] for r in out["configured"]], ["flash"])
-        self.assertEqual(out["missing"], [{"provider": "sarvam", "model": "m1"}])
+        self.assertEqual(out["missing"], [{"provider": "sarvam", "model": "m1", "embedding": False}])
 
     def test_clients_waiting_lists_only_clients_with_something_waiting(self):
         out, _ = self.run_tool("clients_waiting")

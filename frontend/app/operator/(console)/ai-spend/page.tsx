@@ -6,6 +6,7 @@ import { Cpu, TrendingUp, TrendingDown } from "lucide-react";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts";
 import { operatorFetch } from "@/lib/operator";
 import { RateManagementPanel } from "./RateManagementPanel";
+import { fmt, fmtCost, isoDaysAgo, PROVIDER_LABELS } from "./format";
 
 interface FleetTotals {
   calls: number;
@@ -13,7 +14,10 @@ interface FleetTotals {
   output_tokens: number;
   estimated_cost: number;
   has_unrated: boolean;
+  /** Rupees vs the previous window of the same length. */
   trend_pct: number | null;
+  /** Tokens vs the previous window of the same length. */
+  token_trend_pct: number | null;
 }
 
 interface ProviderUsage {
@@ -49,6 +53,16 @@ interface LeaderboardRow {
   has_unrated: boolean;
   share_of_fleet: number;
   trend_pct: number | null;
+  embed_tokens?: number;
+  embed_cost?: number;
+  embed_has_unrated?: boolean;
+}
+
+/** Embedding calls (search indexing), kept out of every LLM number on this page. */
+interface EmbeddingUsage {
+  totals: Omit<FleetTotals, "token_trend_pct">;
+  by_purpose: FeatureUsage[];
+  by_provider: ProviderUsage[];
 }
 
 interface FleetData {
@@ -59,6 +73,7 @@ interface FleetData {
   by_feature: FeatureUsage[];
   daily: DailyUsage[];
   leaderboard: LeaderboardRow[];
+  embeddings?: EmbeddingUsage;  // optional: an older backend omits it
 }
 
 const PURPOSE_LABELS: Record<string, string> = {
@@ -76,6 +91,11 @@ const PURPOSE_LABELS: Record<string, string> = {
   voice_reply_tts: "Voice Reply (TTS)",
 };
 
+const EMBED_PURPOSE_LABELS: Record<string, string> = {
+  embed_knowledge: "Knowledge & catalog search",
+  embed_companion: "Companion memory & knowledge",
+};
+
 // Fixed categorical order — validated for CVD-safe separation and contrast
 // against the console's white/cream surface (never reuse success/warning/danger).
 const PROVIDER_ORDER = ["groq", "gemini", "openai", "sarvam"] as const;
@@ -85,33 +105,9 @@ const PROVIDER_COLORS: Record<string, string> = {
   openai: "#c2650a",
   sarvam: "#a1276b",
 };
-const PROVIDER_LABELS: Record<string, string> = {
-  groq: "Groq",
-  gemini: "Google",
-  openai: "OpenAI",
-  sarvam: "Sarvam",
-};
-
 type Range = "30" | "90" | "all" | "custom";
 
 const MIN_BAR_WIDTH = 28;
-
-function isoDaysAgo(days: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - days);
-  return d.toISOString().slice(0, 10);
-}
-
-function fmt(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString("en-IN");
-}
-
-function fmtCost(n: number): string {
-  if (n >= 100_000) return `₹${(n / 100_000).toFixed(2)}L`;
-  return `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
-}
 
 function TrendBadge({ pct }: { pct: number | null }) {
   if (pct === null) return <span className="text-ink-muted">—</span>;
@@ -151,7 +147,7 @@ export default function AiSpendPage() {
 
   useEffect(() => { load(); }, [load, ratesVersion]);
 
-  const totals = data?.totals ?? { calls: 0, input_tokens: 0, output_tokens: 0, estimated_cost: 0, has_unrated: false, trend_pct: null };
+  const totals = data?.totals ?? { calls: 0, input_tokens: 0, output_tokens: 0, estimated_cost: 0, has_unrated: false, trend_pct: null, token_trend_pct: null };
   const totalTokens = totals.input_tokens + totals.output_tokens;
   const providersPresent = PROVIDER_ORDER.filter(p => (data?.by_provider ?? []).some(row => row.provider === p));
   const maxFeatureTotal = Math.max(0, ...(data?.by_feature ?? []).map(f => f.input_tokens + f.output_tokens));
@@ -228,12 +224,14 @@ export default function AiSpendPage() {
               <p className="mt-1 font-mono text-2xl font-bold text-ink">
                 {fmtCost(totals.estimated_cost)}{totals.has_unrated && <span className="ml-1 text-base font-semibold text-warning">*</span>}
               </p>
-              <p className="mt-0.5 text-xs text-ink-muted"><TrendBadge pct={totals.trend_pct} /> vs prior period</p>
+              <p className="mt-0.5 text-xs text-ink-muted"><TrendBadge pct={totals.trend_pct} /> cost vs prior period</p>
             </div>
             <div className="rounded-xl border border-border bg-white p-3.5 shadow-sm">
               <p className="text-[11px] font-bold uppercase tracking-wide text-ink-muted">Total tokens</p>
               <p className="mt-1 font-mono text-2xl font-bold text-ink">{fmt(totalTokens)}</p>
-              <p className="mt-0.5 text-xs text-ink-muted">across {providersPresent.length} provider{providersPresent.length === 1 ? "" : "s"}</p>
+              <p className="mt-0.5 text-xs text-ink-muted">
+                <TrendBadge pct={totals.token_trend_pct} /> vs prior · {providersPresent.length} provider{providersPresent.length === 1 ? "" : "s"}
+              </p>
             </div>
             <div className="rounded-xl border border-border bg-white p-3.5 shadow-sm">
               <p className="text-[11px] font-bold uppercase tracking-wide text-ink-muted">Total LLM calls</p>
@@ -248,7 +246,7 @@ export default function AiSpendPage() {
             </div>
           </div>
 
-          <div className="mb-5 grid grid-cols-1 gap-5 lg:grid-cols-[1.6fr_1fr]">
+          <div className="mb-5 grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
             <div className="rounded-card border border-border bg-white p-5 shadow-sm">
               <p className="mb-3 text-[11px] font-bold uppercase tracking-wide text-ink-muted">Fleet tokens by day, by provider</p>
               {data.daily.length > 0 ? (
@@ -291,7 +289,7 @@ export default function AiSpendPage() {
             </div>
 
             <div className="rounded-card border border-border bg-white p-5 shadow-sm">
-              <p className="mb-3 text-[11px] font-bold uppercase tracking-wide text-ink-muted">Spend by provider</p>
+              <p className="mb-3 text-[11px] font-bold uppercase tracking-wide text-ink-muted">Tokens by provider</p>
               {data.by_provider.length > 0 ? (
                 <div className="space-y-2.5">
                   {data.by_provider.map(p => {
@@ -317,6 +315,8 @@ export default function AiSpendPage() {
             </div>
           </div>
 
+          {data.embeddings && <EmbeddingsCard emb={data.embeddings} />}
+
           <div className="mb-5 rounded-card border border-border bg-white p-5 shadow-sm">
             <div className="mb-3 flex items-center justify-between">
               <p className="text-[11px] font-bold uppercase tracking-wide text-ink-muted">Clients by spend</p>
@@ -331,8 +331,9 @@ export default function AiSpendPage() {
                       <th className="pb-2">Client</th>
                       <th className="pb-2 text-right">Tokens</th>
                       <th className="pb-2 text-right">Est. cost</th>
+                      <th className="pb-2 text-right" title="Embedding tokens, not counted in Tokens or Share">Embeddings</th>
                       <th className="pb-2 pl-3">Share</th>
-                      <th className="pb-2 text-right">Trend</th>
+                      <th className="pb-2 text-right" title="Tokens vs the previous window">Token trend</th>
                       <th className="pb-2"></th>
                     </tr>
                   </thead>
@@ -343,9 +344,17 @@ export default function AiSpendPage() {
                           <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-surface-mid text-[11px] font-bold text-ink-secondary">{i + 1}</span>
                         </td>
                         <td className="py-2 pr-3 font-sans font-semibold text-ink">{row.tenant_name}</td>
-                        <td className="py-2 text-right text-ink-secondary">{fmt(row.input_tokens + row.output_tokens)}</td>
+                        <td className="py-2 text-right text-ink-secondary">{row.calls > 0 ? fmt(row.input_tokens + row.output_tokens) : "—"}</td>
                         <td className="py-2 text-right text-ink-secondary">
-                          {row.has_unrated ? <span className="text-ink-muted">partial</span> : fmtCost(row.estimated_cost)}
+                          {row.calls === 0 ? "—" : row.has_unrated ? <span className="text-ink-muted">partial</span> : fmtCost(row.estimated_cost)}
+                        </td>
+                        <td className="py-2 text-right text-ink-muted">
+                          {(row.embed_tokens ?? 0) > 0 ? (
+                            <>
+                              {fmt(row.embed_tokens ?? 0)}
+                              <span className="block text-[10px]">{row.embed_has_unrated ? "no rate" : fmtCost(row.embed_cost ?? 0)}</span>
+                            </>
+                          ) : "—"}
                         </td>
                         <td className="py-2 pl-3">
                           <div className="flex items-center gap-2">
@@ -399,6 +408,57 @@ export default function AiSpendPage() {
             <RateManagementPanel onSaved={() => setRatesVersion(v => v + 1)} />
           </div>
         </>
+      )}
+    </div>
+  );
+}
+
+function EmbeddingsCard({ emb }: { emb: EmbeddingUsage }) {
+  const t = emb.totals;
+  const maxUse = Math.max(0, ...emb.by_purpose.map(f => f.input_tokens));
+  return (
+    <div className="mb-5 rounded-card border border-border bg-white p-5 shadow-sm">
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <p className="text-[11px] font-bold uppercase tracking-wide text-ink-muted">Embeddings</p>
+        <span className="text-xs text-ink-muted">Search indexing — not included in the totals above</span>
+      </div>
+      {t.calls > 0 ? (
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <p className="text-[11px] font-semibold text-ink-muted">Tokens</p>
+              <p className="mt-0.5 font-mono text-lg font-bold text-ink">{fmt(t.input_tokens)}</p>
+            </div>
+            <div>
+              <p className="text-[11px] font-semibold text-ink-muted">Calls</p>
+              <p className="mt-0.5 font-mono text-lg font-bold text-ink">{t.calls.toLocaleString("en-IN")}</p>
+            </div>
+            <div>
+              <p className="text-[11px] font-semibold text-ink-muted">Est. cost</p>
+              <p className="mt-0.5 font-mono text-lg font-bold text-ink">
+                {fmtCost(t.estimated_cost)}{t.has_unrated && <span className="ml-1 text-sm font-semibold text-warning" title="Some embedding models have no cost rate yet">*</span>}
+              </p>
+              <p className="text-[11px] text-ink-muted"><TrendBadge pct={t.trend_pct} /> vs prior</p>
+            </div>
+          </div>
+          <div className="divide-y divide-border-subtle">
+            {emb.by_purpose.map(f => {
+              const pct = maxUse > 0 ? Math.max(3, Math.round((f.input_tokens / maxUse) * 100)) : 0;
+              return (
+                <div key={f.purpose} className="grid grid-cols-[minmax(0,190px)_1fr_64px] items-center gap-3 py-1.5">
+                  <span className="truncate text-sm font-medium text-ink">{EMBED_PURPOSE_LABELS[f.purpose] || f.purpose}</span>
+                  <div className="h-2.5 rounded bg-surface-mid"><div className="h-full rounded bg-primary/60" style={{ width: `${pct}%` }} /></div>
+                  <span className="text-right font-mono text-xs text-ink-secondary">{fmt(f.input_tokens)}</span>
+                </div>
+              );
+            })}
+            <p className="pt-2 text-[11px] text-ink-muted">
+              {emb.by_provider.map(p => `${PROVIDER_LABELS[p.provider] || p.provider} ${fmt(p.input_tokens)}`).join(" · ")}
+            </p>
+          </div>
+        </div>
+      ) : (
+        <p className="py-4 text-center text-sm text-ink-muted">No embedding calls in this window.</p>
       )}
     </div>
   );

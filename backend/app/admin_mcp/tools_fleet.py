@@ -44,7 +44,7 @@ def system_health() -> dict:
 
 @admin_tool(title="Fleet AI spend")
 def fleet_ai_spend(range_days: int = 90, all_time: bool = False, from_date: str = "", to_date: str = "") -> dict:
-    """AI token use and estimated cost across all clients: totals, by provider, by feature, daily, and a per-client leaderboard with trend. Give range_days (default 90), or all_time, or both from_date and to_date as YYYY-MM-DD."""
+    """AI token use and estimated cost across all clients: LLM totals, by provider, by feature, daily, and a per-client leaderboard. totals.trend_pct compares rupees with the previous window of the same length, totals.token_trend_pct compares tokens; the leaderboard trend is tokens. Embedding calls (search indexing) are NOT in those numbers: they are in "embeddings" (totals, by_purpose, by_provider) and in each leaderboard row's embed_tokens / embed_cost. Days are IST. Give range_days (default 90), or all_time, or both from_date and to_date as YYYY-MM-DD."""
     return operator.get_fleet_token_usage(
         range_days=range_days,
         all_time=all_time,

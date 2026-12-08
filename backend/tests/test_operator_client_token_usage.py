@@ -28,16 +28,16 @@ class OperatorClientTokenUsageTests(unittest.TestCase):
         def table(name):
             if name not in tables:
                 tbl = MagicMock()
-                if name == "tenant_token_usage":
-                    tbl.select.return_value.eq.return_value.execute.return_value.data = usage_rows
-                    tbl.select.return_value.eq.return_value.gte.return_value.execute.return_value.data = usage_rows
-                    tbl.select.return_value.eq.return_value.gte.return_value.lt.return_value.execute.return_value.data = usage_rows
-                elif name == "provider_model_rates":
+                if name == "provider_model_rates":
                     tbl.select.return_value.execute.return_value.data = rate_rows or []
                 tables[name] = tbl
             return tables[name]
 
         db.table.side_effect = table
+        # token_usage_rollup (migration 385); raw rows stand in for "groups" and "daily".
+        # Real groups always carry tenant_id (the RPC groups by it).
+        rows = [{"tenant_id": "tenant-1", **r} for r in usage_rows]
+        db.rpc.return_value.execute.return_value.data = {"groups": rows, "daily": rows}
         mock_get_db.return_value = db
         return db, tables
 
@@ -94,8 +94,8 @@ class OperatorClientTokenUsageTests(unittest.TestCase):
         res = self.client.get("/api/v1/operator/clients/tenant-1/token-usage?all_time=true")
         self.assertEqual(res.status_code, 200)
         self.assertIsNone(res.json()["range_days"])
-        # no .gte() call should have been made on the usage query chain
-        tables["tenant_token_usage"].select.return_value.eq.return_value.gte.assert_not_called()
+        # open window on both ends, this client only
+        db.rpc.assert_called_once_with("token_usage_rollup", {"p_from": None, "p_to": None, "p_tenant_id": "tenant-1", "p_daily": True})
 
     @patch("app.routes.operator.get_supabase")
     def test_default_range_days_is_30(self, mock_get_db):
@@ -153,6 +153,34 @@ class OperatorClientTokenUsageTests(unittest.TestCase):
 
         res = self.client.get("/api/v1/operator/clients/tenant-1/token-usage?from_date=07-01-2026&to_date=2026-07-15")
         self.assertEqual(res.status_code, 400)
+
+    @patch("app.routes.operator.get_supabase")
+    def test_client_embedding_rows_reported_separately(self, mock_get_db):
+        rows = [
+            {"usage_date": "2026-07-18", "purpose": "ai_reply", "provider": "gemini", "model": "g", "calls": 2, "input_tokens": 100, "output_tokens": 20},
+            {"usage_date": "2026-07-18", "purpose": "embed_companion", "provider": "gemini", "model": "gemini-embedding-2", "calls": 3, "input_tokens": 900, "output_tokens": 0},
+            {"usage_date": "2026-07-19", "purpose": "embed_knowledge", "provider": "jina", "model": "jina-embeddings-v3", "calls": 1, "input_tokens": 50, "output_tokens": 0},
+        ]
+        rates = [
+            {"provider": "gemini", "model": "g", "input_rate_per_1k_inr": 1.0, "output_rate_per_1k_inr": 1.0},
+            {"provider": "gemini", "model": "gemini-embedding-2", "input_rate_per_1k_inr": 0.02, "output_rate_per_1k_inr": 0},
+        ]
+        self._mock_db(mock_get_db, rows, rate_rows=rates)
+        data = self.client.get("/api/v1/operator/clients/tenant-1/token-usage").json()["data"]
+
+        self.assertEqual(data["totals"]["calls"], 2)
+        self.assertEqual(data["totals"]["input_tokens"], 100)
+        self.assertFalse(data["totals"]["has_unrated"])
+        self.assertEqual(data["unrated_models"], [])
+        self.assertEqual({f["purpose"] for f in data["by_feature"]}, {"ai_reply"})
+        self.assertEqual({m["model"] for m in data["by_model"]}, {"g"})
+        self.assertEqual(sum(d["input_tokens"] for d in data["daily"]), 100)
+
+        emb = data["embeddings"]
+        self.assertEqual(emb["calls"], 4)
+        self.assertEqual(emb["input_tokens"], 950)
+        self.assertAlmostEqual(emb["estimated_cost"], 0.018)
+        self.assertTrue(emb["has_unrated"])
 
 
 if __name__ == "__main__":

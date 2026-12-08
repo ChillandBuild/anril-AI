@@ -9,9 +9,20 @@ never raise, block, cap, or break the AI call it is metering. Callers must not
 branch on it. Called from inside the provider client wrappers
 (gemini_client.py) so call sites keep their signatures.
 """
+import atexit
 import logging
+import threading
+import time
 
 logger = logging.getLogger(__name__)
+
+# Embedding calls share tenant_token_usage but every purpose starts with this,
+# so the AI Spend page keeps them out of the LLM totals and shows them apart.
+EMBED_PURPOSE_PREFIX = "embed_"
+
+
+def is_embedding(purpose: str | None) -> bool:
+    return bool(purpose) and purpose.startswith(EMBED_PURPOSE_PREFIX)
 
 
 def record_tokens(
@@ -49,3 +60,101 @@ def record_tokens(
             f"token metering failed (tenant={tenant_id}, purpose={purpose}, "
             f"provider={provider}, model={model}): {e}"
         )
+
+
+def record_embedding_tokens(
+    tenant_id: str | None,
+    purpose: str,
+    provider: str,
+    model: str,
+    tokens: int | None,
+) -> None:
+    """Meter one embedding request (input tokens only; embeddings have no output).
+
+    Never touches the database here: calls are added up in memory per (client, IST day,
+    purpose, provider, model) and a background thread writes them every few seconds with
+    add_token_usage_batch (migration 385). Embeddings run on every reply and in large backfills, so
+    one write per call would queue thousands of DB round trips and rewrite one hot row per
+    client. The IST day is taken now, at call time. Never raises."""
+    if not tenant_id:
+        logger.warning(f"embedding call not metered: no tenant (purpose={purpose}, model={model})")
+        return
+    try:
+        if not is_embedding(purpose):
+            purpose = EMBED_PURPOSE_PREFIX + purpose
+        key = (tenant_id, _ist_today(), purpose, provider, model)
+        with _lock:
+            bucket = _pending.setdefault(key, [0, 0])
+            bucket[0] += 1
+            bucket[1] += int(tokens or 0)
+        _ensure_flusher()
+    except Exception as e:
+        logger.warning(f"embedding metering failed (tenant={tenant_id}, purpose={purpose}): {e}")
+
+
+_FLUSH_SECONDS = 5.0
+_MAX_PENDING_KEYS = 50_000          # a failing DB must not grow memory forever
+_WRITE_BATCH = 500                  # rows per add_token_usage_batch call
+_pending: dict[tuple[str, str, str, str, str], list[int]] = {}
+_lock = threading.Lock()
+_flusher: threading.Thread | None = None
+
+
+def _ist_today() -> str:
+    from app.services.reports_common import today_ist   # lazy: reports_common pulls in FastAPI deps
+
+    return today_ist().isoformat()
+
+
+def flush_embedding_usage() -> int:
+    """Write everything added up so far, _WRITE_BATCH rows per add_token_usage_batch call; returns
+    how many rows were sent. A failed call's rows go back into the pending sums (up to
+    _MAX_PENDING_KEYS) so the next flush retries them."""
+    with _lock:
+        batch = list(_pending.items())
+        _pending.clear()
+    if not batch:
+        return 0
+    from app.db.supabase import get_supabase
+
+    db = get_supabase()
+    for i in range(0, len(batch), _WRITE_BATCH):
+        chunk = batch[i:i + _WRITE_BATCH]
+        rows = [{"tenant_id": t, "usage_date": d, "purpose": pu, "provider": pr, "model": m,
+                 "calls": calls, "input_tokens": tokens, "output_tokens": 0}
+                for (t, d, pu, pr, m), (calls, tokens) in chunk]
+        try:
+            db.rpc("add_token_usage_batch", {"p_rows": rows}).execute()
+        except Exception as e:
+            logger.warning(f"embedding metering write failed for {len(rows)} row(s): {e}")
+            with _lock:
+                for key, (calls, tokens) in chunk:
+                    if key in _pending or len(_pending) < _MAX_PENDING_KEYS:
+                        bucket = _pending.setdefault(key, [0, 0])
+                        bucket[0] += calls
+                        bucket[1] += tokens
+    return len(batch)
+
+
+def _flush_forever() -> None:
+    while True:
+        time.sleep(_FLUSH_SECONDS)
+        try:
+            flush_embedding_usage()
+        except Exception as e:  # the thread must never die
+            logger.warning(f"embedding metering flush failed: {e}")
+
+
+def _ensure_flusher() -> None:
+    global _flusher
+    if _flusher is not None and _flusher.is_alive():
+        return
+    with _lock:
+        if _flusher is not None and _flusher.is_alive():
+            return
+        _flusher = threading.Thread(target=_flush_forever, name="embedding-meter", daemon=True)
+        _flusher.start()
+
+
+# A deploy stops the process with SIGTERM; uvicorn exits normally, so this writes what is left.
+atexit.register(flush_embedding_usage)

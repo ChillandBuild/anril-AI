@@ -22,6 +22,7 @@ VETTED = {
     "analytics_segment_movement",
     "get_telecalling_all_time_stats",
     "template_performance_range",
+    "token_usage_rollup",
 }
 
 
