@@ -219,9 +219,11 @@ def record_block(facts: dict, *, charts: str | None, safety: str,
             continue
         quote = str(entry.get("quote") or "").translate(_FENCE)
         person_parts.append(f'{name}={entry["value"]} ("{quote}")' if quote else f'{name}={entry["value"]}')
+    oc = (facts or {}).get("open_conflict")
     if person_parts:
         lines.append("PERSON: " + " · ".join(person_parts))
-    oc = (facts or {}).get("open_conflict")
+        if not isinstance(oc, dict):   # full eval 9 Dec: married + no child read as a clash ("இதுல எது சரிங்க?")
+            lines.append("NO QUESTION: these facts fit together. Answer with them; don't ask which is true.")
     if isinstance(oc, dict):
         old_q = str(oc.get("old_quote") or "").translate(_FENCE)
         new_q = str(oc.get("new_quote") or "").translate(_FENCE)

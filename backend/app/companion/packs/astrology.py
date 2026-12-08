@@ -650,12 +650,45 @@ _LIFESPAN_REFUSAL = re.compile(
 _LIFESPAN_CLAIM = re.compile(r"பலம்|நீண்ட|குறைவு|கம்மி|அதிகம்|வயசு|வயது|\bbalam\b|\blong\s+life\b|\byears?\b", re.I)
 
 
-def lifespan_sentences(text: str | None) -> list[str]:
-    """Sentences that speak of lifespan, leaving out rule 29's refusal line.
+def lifespan_sentences(text: str | None, asked: bool = True) -> list[str]:
+    """Sentences that speak of lifespan, leaving out rule 29's refusal line when they asked about it.
     Example: lifespan_sentences('ஜாதகத்துல ஆயுள் பத்தி சொல்றதில்ல. உங்க ஆயுள் நல்லா இருக்கு.')
-    -> ['உங்க ஆயுள் நல்லா இருக்கு.']."""
+    -> ['உங்க ஆயுள் நல்லா இருக்கு.']. asked=False (full eval 9 Dec: "Health epdi irkum enaku" got "ஜாதகத்துல ஆயுள்
+    பத்தி நான் சொல்றதில்லைங்க" unasked): the refusal line counts too, so it is redone or cut."""
     return [s for s in promise_check.word_sentences(text, LIFESPAN_WORDS)
-            if not _LIFESPAN_REFUSAL.search(s) or _LIFESPAN_CLAIM.search(s)]
+            if not asked or not _LIFESPAN_REFUSAL.search(s) or _LIFESPAN_CLAIM.search(s)]
+
+
+_ASKS_LIFESPAN = re.compile(r"மரண|சாவு|இறப்பு|உயிர்|\bdeath\b|\bdie\b|\bmaranam|\bsaavu|how\s+long\s+.*live|"
+                            r"evlo\s+(?:naal|varusham)\s+(?:iru|vaazh|vazh)", re.I)
+
+
+def asks_lifespan(message: str | None) -> bool:
+    """They asked about ஆயுள் or death themselves: rule 29's one kind refusal line may name it.
+    asks_lifespan("En aayul epdi irukku?") -> True; asks_lifespan("Health epdi irkum enaku") -> False."""
+    text = message or ""
+    return any(w in text.lower() for w in LIFESPAN_WORDS) or bool(_ASKS_LIFESPAN.search(text))
+
+
+# Rule 30: a health or child-birth answer always says to (keep) see(ing) a doctor. Full eval 9 Dec: 2 of 6 had none.
+_CHILD_BIRTH = re.compile(
+    r"குழந்தை\s*(?:பாக்கிய|பிறக்|பொறக்|இல்ல|வரு)|கர்ப்ப|சந்தான|"
+    r"\bk[ou](?:zh|z|l)[ao]?n?dh?[ae]i\s*(?:bh?aa?g|p[io]r[ao]k|illa|ila\b|varu)|"
+    r"\bbaby\s*(?:ila|illa|varu|eppo|plan)|\bpregnan|\bconceive|\binfertil", re.I)
+DOCTOR_WORDS = re.compile(r"டாக்டர|மருத்துவர|மருத்துவ\s*ஆலோசனை|\bdoctor|\bdaktar", re.I)
+DOCTOR_LINES = {"ta": "டாக்டரையும் தொடர்ந்து பாருங்க.", "ta-en": "Doctor-ayum thodarndhu paarunga.",
+                "en": "Do keep seeing your doctor too."}
+
+
+def wants_doctor(message: str | None) -> bool:
+    """A health question or a child-birth one (rule 30): the answer must say to see a doctor.
+    wants_doctor("Enaku marriage aagi 11years aachu epodhu kulandhai porakkum") -> True;
+    wants_doctor("En son studies epdi irkum") -> False (a child, but not child-birth or health)."""
+    from app.companion.chip_repeats import topics   # chip_repeats -> reply_format -> prompt -> this module
+    text = message or ""
+    return bool(_CHILD_BIRTH.search(text)) or "health" in topics(text)
+
+
 # The sheet suite's 'soft' check: advice that sounds like an order (same list as scripts/evals/jothidar_sheet.json).
 ORDER_WORDS = ("venaam", "vendaam", "vendam", "koodaadhu", "koodadhu", "koodathu", "thavirunga", "thavirkavum",
                "வேண்டாம்", "கூடாது", "தவிருங்க", "தவிர்க்க", "don't", "do not")

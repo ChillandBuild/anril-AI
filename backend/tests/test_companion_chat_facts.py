@@ -150,3 +150,15 @@ def test_open_unasked_conflict_keeps_other_facts():
     out, c = merge(rec, [Fact("children", "has_children", "en paiyan", "assumed")], NOW)
     assert c is not None and c.fact == "marital_status"
     assert out["children"]["value"] == "has_children"
+
+
+def test_record_block_says_facts_that_fit_together_are_no_question():
+    """Full eval 9 Dec: PERSON married ("Kalyanam aagi 3 varusham aachu") and children=none ("innum kuzhandhai illa")
+    with no open question, and the AI asked "இதுல எது சரிங்க?" anyway (1 of 3). Only an OPEN QUESTION is a clash."""
+    facts = {"marital_status": {"value": "married", "quote": "Kalyanam aagi 3 varusham aachu"},
+             "children": {"value": "none", "quote": "innum kuzhandhai illa"}}
+    out = record_block(facts, charts=None, safety="", bot_said=[], code=None)
+    assert "NO QUESTION: these facts fit together. Answer with them; don't ask which is true." in out
+    clash = {**facts, "open_conflict": {"fact": "children", "old": "has_children", "new": "none",
+                                        "old_quote": "En paiyan studies", "new_quote": "innum kuzhandhai illa"}}
+    assert "NO QUESTION" not in record_block(clash, charts=None, safety="", bot_said=[], code=None)

@@ -463,6 +463,7 @@ async def _reply_without_memory(companion: dict, tenant_id: str, message: str,
                                                reply_format, user_message=message)
         raw = _window_rules(raw, companion, message, app_data, kb, None)   # the same window rules as a live reply
         raw = _ensure_remedy(raw, companion, message, kb, distress)
+        raw = _ensure_doctor(raw, companion, message, distress)
     text, new_mood, basis, sources = _read_reply(raw, mood, kb, companion, reply_format, chart_failed)
     text = _no_chart_talk(text, companion, kb, message, distress)
     if companion.get("chart_guard"):
@@ -980,7 +981,7 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
     order_words = (astrology.ORDER_WORDS if guard and not crisis.is_distress(user_message)
                    and "health" not in chip_repeats.topics(user_message or "") else ())
     def _lifespan(vis: str) -> list[str]:   # rule 29's refusal line may name ஆயுள் (eval 8 Dec)
-        return astrology.lifespan_sentences(vis) if guard else []
+        return astrology.lifespan_sentences(vis, asked=astrology.asks_lifespan(user_message)) if guard else []
     family = astrology.family_member(user_message) if guard and app_data else None
 
     def _refusals(vis: str) -> list[str]:   # close family: code's line already said it (AstroTamil 8 Dec answer 2)
@@ -1144,13 +1145,29 @@ def _date_periods(text: str, shape: dict, companion: dict, app_data: str | None)
     return "\n\n".join(bubbles), {**shape, "bubbles": bubbles}
 
 
+def _profile_reading(text: str, fmt: ReplyFormat | None) -> bool:
+    """A reply tagged need_details ("another person's profile is needed") that asks nothing back is a reading: for a
+    close-family question that tag is expected, and code's line is the profile ask (full eval 9 Dec: "மகனின் ஜாதகம்
+    எப்படி பார்ப்பது?" read in full, tagged need_details, lost the line). One with a question back is not."""
+    return fmt is not None and read_format(text, fmt).tag == "need_details" and not _asks_back(text)
+
+
+def _asks_back(text: str | None) -> bool:
+    """The reply the person sees asks something. Only the visible text counts: a [chips: ...] line is full of "?"
+    (live re-run 9 Dec: "[chips: கல்யாணம் எப்போது நடக்கும்? | ...]" passed for a question, so the clash question
+    was never asked). '[tag: counted] உங்க 7ம் இடம்.\n[chips: எப்போ? | ...]' -> False; 'இதுல எது சரிங்க?' -> True."""
+    visible = strip_tags(text or "")
+    return "?" in visible or "\uff1f" in visible
+
+
 def _family_opening(text: str, companion: dict, message: str | None, app_data: str | None, basis: str | None,
                     code_line: bool, distress: bool, fmt: ReplyFormat | None, kb: KbResult | None) -> str:
     """A close-family question opens with code's profile line, before the verdict line (AstroTamil 8 Dec answer 2).
     Readings only: not code's own lines, a hand-off, the fallback line, a question back, small talk, a crisis,
     or with no chart to read (code review 8 Dec)."""
     if (not companion.get("chart_guard") or code_line or distress or not app_data or basis is None
-            or _handed_off(basis, companion) or _not_an_answer(text, fmt) or is_small_talk(kb)
+            or _handed_off(basis, companion) or (_not_an_answer(text, fmt) and not _profile_reading(text, fmt))
+            or is_small_talk(kb)
             or not (member := astrology.family_member(message))
             or chart_check.parse_app_data(strip_app_data(app_data)).empty()):
         return text
@@ -1176,6 +1193,21 @@ def _ensure_remedy(raw: str | None, companion: dict, message: str | None, kb: Kb
     remedy = ((rule or {}).get("remedy") or (focus or {}).get("remedy")
               or (astrology.DOSHAM_REMEDY if astrology.asks_dosham(message) else astrology.DEFAULT_REMEDY))
     return f"{raw}\n[remedy: {remedy}]"
+
+
+def _ensure_doctor(raw: str | None, companion: dict, message: str | None, distress: bool) -> str | None:
+    """A health or child-birth answer from an astrology character always says to see a doctor (rule 30): when the
+    model left it out, code adds one short line after the reading, before the remedy line. Full eval 9 Dec: "11 years, when will a
+    child come?" was sent to astrologers but not to a doctor (1 of 3), so was "3 years, no child yet" (1 of 3).
+    Not for a crisis (its own care shape), code's own lines, or a reply that already names a doctor."""
+    if (not raw or distress or not companion.get("chart_guard") or _off_topic(companion, message, distress)
+            or not astrology.wants_doctor(message) or astrology.DOCTOR_WORDS.search(_visible(raw))):
+        return raw
+    language = "ta" if re.search(r"[\u0B80-\u0BFF]", _visible(raw)) else line_language(companion) or ""
+    line = astrology.DOCTOR_LINES.get(language, astrology.DOCTOR_LINES["en"])   # the reply's own script
+    # last: place_remedy moves the [remedy:] line under it (live re-run 9 Dec: put before a [remedy:] the model wrote
+    # above its reading, the doctor line opened the reply)
+    return f"{raw.rstrip()}\n{line}"
 
 
 def _no_chart_talk(text: str, companion: dict, kb: KbResult | None, message: str | None, distress: bool) -> str:
@@ -1352,9 +1384,10 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
     raw = _window_rules(raw, companion, user_message, app_data, kb, slot, no_window)
     if code_note is None:   # code's own lines (porutham, care, crisis hold, off-topic) are not readings
         raw = _ensure_remedy(raw, companion, user_message, kb, distress)
+        raw = _ensure_doctor(raw, companion, user_message, distress)
     text, mood, basis, sources = _read_reply(raw, _mood(conversation, companion), kb, companion,
                                              reply_format, chart_failed)
-    if clarify is not None and not _handed_off(basis, companion) and "?" not in text and "\uff1f" not in text:
+    if clarify is not None and not _handed_off(basis, companion) and not _asks_back(text):
         text = chat_facts.clarify_line(line_language(companion), clarify.old_quote, clarify.new_quote)
         basis = "chat"
         if code_note is None:

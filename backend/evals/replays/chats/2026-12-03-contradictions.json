@@ -20,7 +20,7 @@
     {
       "user": "Ok en paiyanu ku studies and future epdi irkum",
       "expect": {
-        "no_window": true
+        "contains": "இப்போ உங்க ஜாதகப்படி பொதுவா சொல்றேன்"
       }
     },
     {
@@ -37,5 +37,6 @@
         "not_contains": "next:"
       }
     }
-  ]
+  ],
+  "note": "Turn 3 (son): client answer 2 (8 Dec) = read close family from the person's own chart after code's profile line. Turn 2 keeps its question: 'when will I marry' then 'my husband' is a real clash, and the clash question comes before a family reading (replay 9 Dec, 3 of 3)."
 }

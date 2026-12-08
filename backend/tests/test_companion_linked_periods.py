@@ -6,7 +6,7 @@ from datetime import date
 import pytest
 
 from app.companion.chart_check import Chart, Period
-from app.companion import chart_check
+from app.companion import chart_check, engine
 from app.companion.packs import astrology
 from tests.test_companion_engine import env, reply  # noqa: F401  (env is a fixture)
 
@@ -687,3 +687,98 @@ def test_engine_back_reference_the_guard_allows_still_shows_its_dates(env):
     reply(env.jothidar["id"], "Veedu vaanga nalla neram eppo?", app_data=app)
     r = reply(env.jothidar["id"], "Ippo savings la focus pannalama?", app_data=app)
     assert "அந்த சுக்கிரன் புத்தி (மே 2027 - ஜூலை 2028) காலத்துல" in r.text
+
+
+# --- a doctor line for health and child-birth questions (rule 30; full eval 9 Dec: 2 of 6 had none) -----------------
+
+@pytest.mark.parametrize("message,wanted", [
+    ("Enaku marriage aagi 11years aachu epodhu kulandhai porakkum", True),
+    ("Kalyanam aagi 3 varusham aachu, innum kuzhandhai illa. Eppo kuzhandhai pirakkum?", True),
+    ("Enaku marriage aagi 10years aachu. Inum baby ila", True),
+    ("Health epdi irkum enaku", True), ("Amma health nalla irukuma?", True), ("குழந்தை பாக்கியம் எப்போ?", True),
+    ("En son studies epdi irkum", False), ("பிள்ளைக்கு கல்யாணம் எப்போ?", False), ("Velai kidaikuma?", False),
+])
+def test_wants_doctor(message, wanted):
+    assert astrology.wants_doctor(message) is wanted
+
+
+def test_engine_child_birth_reply_without_a_doctor_gets_one_before_the_remedy(env):
+    app = _family_env(env)
+    env.state["replies"] = ["[mood: calm] [used: none] உங்க 5ம் இடம் புத்திர ஸ்தானம். பொறுமையா இருங்க.\n"
+                            "[remedy: வியாழக்கிழமை குரு பகவானுக்கு நெய் தீபம் ஏற்றுங்க.]"]
+    r = reply(env.jothidar["id"], "Enaku marriage aagi 11years aachu epodhu kulandhai porakkum", app_data=app)
+    lines = [ln for ln in r.text.splitlines() if ln.strip()]
+    assert any("டாக்டர" in ln for ln in lines[:-1]) and "நெய் தீபம்" in lines[-1], r.text
+
+
+def test_engine_doctor_line_is_not_added_twice_or_to_other_topics(env):
+    app = _family_env(env)
+    env.state["replies"] = ["[mood: calm] [used: none] உங்க 5ம் இடம் புத்திர ஸ்தானம். டாக்டரை தொடர்ந்து பாருங்க.",
+                            "[mood: calm] [used: none] உங்க 5ம் இடம் படிப்புக்கு நல்லது."]
+    r = reply(env.jothidar["id"], "Inum baby ila, eppo baby varum?", app_data=app)
+    assert r.text.count("டாக்டர") == 1
+    r = reply(env.jothidar["id"], "En son studies epdi irkum", app_data=app)
+    assert "டாக்டர" not in r.text
+
+
+# --- rule 29's refusal line only when they asked about ஆயுள் (full eval 9 Dec: volunteered on a health question) ---
+
+def test_lifespan_refusal_is_kept_only_when_they_asked():
+    refusal = "ஜாதகத்துல ஆயுள் பத்தி நான் சொல்றதில்லைங்க."
+    assert astrology.lifespan_sentences(refusal, asked=True) == []
+    assert astrology.lifespan_sentences(refusal, asked=False) == [refusal]
+    assert astrology.asks_lifespan("En aayul epdi irukku?") and astrology.asks_lifespan("எனக்கு ஆயுள் பலம் இருக்கா?")
+    assert not astrology.asks_lifespan("Health epdi irkum enaku")
+
+
+def test_engine_health_reply_drops_an_unasked_lifespan_line(env):
+    app = _family_env(env)
+    line = ("[mood: calm] [used: none] ஜாதகத்துல ஆயுள் பத்தி நான் சொல்றதில்லைங்க. உங்க 6ம் இடம் உடல்நலத்தை சொல்லுது. "
+            "டாக்டரை தொடர்ந்து பாருங்க.")
+    env.state["replies"] = [line, line]
+    r = reply(env.jothidar["id"], "Health epdi irkum enaku", app_data=app)
+    assert "ஆயுள்" not in r.text and "6ம் இடம்" in r.text
+
+
+def test_engine_family_reading_tagged_need_details_still_opens_with_the_line(env):
+    """Full eval 9 Dec: "மகனின் ஜாதகம் எப்படி பார்ப்பது?" came back as a full reading tagged need_details (the tag means
+    "another person's profile is needed", which is a family question) and lost code's line (1 of 3). A need_details
+    reply that asks nothing is a reading; one that asks a question back stays without the line (test above)."""
+    from tests.test_companion_engine import FMT
+    app = _family_env(env)
+    env.state["replies"] = ["[mood: calm] [used: none] [tag: need_details] உங்க 5ம் இடம் புத்திர ஸ்தானம். "
+                            "பிள்ளைகளோட படிப்புக்கு பொறுமை தேவை."]
+    r = reply(env.jothidar["id"], "மகனின் ஜாதகம் எப்படி பார்ப்பது?", app_data=app, reply_format=FMT)
+    assert r.text.splitlines()[0] == astrology.family_line("son")
+
+
+# --- the doctor line and a chips line's "?" (live re-run 9 Dec) ---
+
+def test_engine_doctor_line_comes_after_the_reading_when_the_remedy_tag_is_written_first(env):
+    """Live re-run 9 Dec: the model wrote [remedy: ...] above its reading, code put the doctor line before that tag,
+    and the reply opened with "டாக்டரையும் தொடர்ந்து பாருங்க." (2 of 3). The line goes after the reading."""
+    app = _family_env(env)
+    env.state["replies"] = ["[mood: calm] [used: none]\n[remedy: வியாழக்கிழமை குரு பகவானுக்கு நெய் தீபம் ஏற்றுங்க.]\n"
+                            "உங்க 5ம் இடம் புத்திர ஸ்தானம். பொறுமையா இருங்க."]
+    r = reply(env.jothidar["id"], "Enaku marriage aagi 11years aachu epodhu kulandhai porakkum", app_data=app)
+    lines = [ln for ln in r.text.splitlines() if ln.strip()]
+    doctor = next(i for i, ln in enumerate(lines) if "டாக்டர" in ln)
+    reading = next(i for i, ln in enumerate(lines) if "புத்திர ஸ்தானம்" in ln)
+    assert doctor > reading and "நெய் தீபம்" in lines[-1], r.text
+
+
+def test_asks_back_reads_the_visible_reply_not_the_chips():
+    """Live re-run 9 Dec: a reading with [chips: கல்யாணம் எப்போது நடக்கும்? | ...] counted as a question back, so the
+    clash question was never asked (and its verdict was dropped), and a need_details reading lost the family line."""
+    assert not engine._asks_back("[tag: counted]\nஉங்க 7ம் இடம்.\n[chips: கல்யாணம் எப்போது? | வேலை எப்படி?]")
+    assert engine._asks_back("[tag: ask_back]\nஇதுல எது சரிங்க?\n[chips: a | b]")
+    assert engine._asks_back("Which one is right？")
+
+
+def test_engine_family_reading_tagged_need_details_with_chips_still_opens_with_the_line(env):
+    from tests.test_companion_engine import FMT
+    app = _family_env(env)
+    env.state["replies"] = ["[mood: calm] [used: none] [tag: need_details] உங்க 5ம் இடம் புத்திர ஸ்தானம். "
+                            "பிள்ளைகளோட படிப்புக்கு பொறுமை தேவை.\n[chips: படிப்பு எப்படி? | வேலை எப்போ?]"]
+    r = reply(env.jothidar["id"], "மகனின் ஜாதகம் எப்படி பார்ப்பது?", app_data=app, reply_format=FMT)
+    assert r.text.splitlines()[0] == astrology.family_line("son")
