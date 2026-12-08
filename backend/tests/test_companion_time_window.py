@@ -189,6 +189,27 @@ def test_yes_no_new_forms_get_a_verdict(q):
     assert window_kind({"chart_guard": True}, q) == "VERDICT", q
 
 
+GOLD = {"id": "3.2", "name": "savings / gold / investment", "lords": [2, 11], "words": "தங்கம்|\\bgold|invest"}
+
+
+@pytest.mark.parametrize("q", [
+    "Karungali maalai potta nalladha?",        # is an item good: no life event to time (Manjari eval, 8 Dec)
+    "கருங்காலி மாலை போடுறது நல்லதா?",
+    "en appa amma ku naladhu nadakuma",        # their parents' lives: no chart for them (rule 13)
+    "Amma health nalla irukuma?",
+])
+def test_no_verdict_for_an_item_or_someone_elses_life(q):
+    from app.companion.prompt import window_kind
+    assert window_kind({"chart_guard": True, "period_rules": [GOLD]}, q) is None, q
+
+
+@pytest.mark.parametrize("q", ["Gold vaanga nalladha?", "Enaku job transfer irkuma", "Nalla kaalam varuma?",
+                               "En appa sothu enakku kidaikuma, veedu vaangalama?"])
+def test_own_life_questions_keep_their_verdict(q):
+    from app.companion.prompt import window_kind
+    assert window_kind({"chart_guard": True, "period_rules": [GOLD]}, q) == "VERDICT", q
+
+
 @pytest.mark.parametrize("q", ["நன்றி ஐயா", "trauma", "Ok", "Thanks a lot", "அது எனக்கு தெரியும்"])
 def test_yes_no_still_rejects_non_questions(q):
     from app.companion.prompt import window_kind

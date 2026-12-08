@@ -264,10 +264,12 @@ def wants_verdict(settings: Mapping, message: str | None) -> bool:
     wants_verdict(jothidar, "Business panlama") -> True; "Is my rasi Simmam?" -> False (a lookup)."""
     from app.companion.chart_check import is_chart_lookup
     from app.companion.chip_repeats import kinds
+    from app.companion.packs.astrology import verdict_fits
     if not settings.get("chart_guard") or not _YES_NO.search(message or ""):
         return False
     # a remedy question ("pariharam iruka") wants the remedy, not a verdict (replay 30 Nov: it got "no clear sign")
-    return not kinds(message or "") & {"when", "advice"} and not is_chart_lookup(message)
+    return (not kinds(message or "") & {"when", "advice"} and not is_chart_lookup(message)
+            and verdict_fits(message, settings.get("period_rules")))
 
 
 def window_kind(settings: Mapping, message: str | None, small_talk: bool = False) -> str | None:

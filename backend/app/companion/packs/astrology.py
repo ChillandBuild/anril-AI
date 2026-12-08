@@ -182,6 +182,29 @@ def match_period_rule(message: str | None, rules: list[dict] | None) -> dict | N
     return None
 
 
+# "Is X good?" ("Karungali maalai potta nalladha?"): a verdict only when X is a life event the chart can time.
+_GOOD_TO = re.compile(r"\bnall?a(?:dh|th)aa?\b|நல்லதா(?=[\s?!.,]|$)", re.I)
+# The person asks about themselves: "En appa sothu enakku kidaikuma" and "Enaala en appa amma ku naladhalu nadakuma"
+# (because of me, live 30 Nov) are their own questions; "Amma health nalla irukuma?" is not.
+_SELF = re.compile(r"எனக்கு|என்னோட|என்னால|நான்|\benakk?u\b|\bennoda\b|\benn?aa?la\b|\bnaan\b|\bnan\b|\bmy\b|\bI\b",
+                   re.I)
+
+
+def verdict_fits(message: str | None, period_rules: list[dict] | None) -> bool:
+    """A yes/no question gets a verdict from this person's chart only when it is about their own life (Manjari eval,
+    8 Dec). verdict_fits("Karungali maalai potta nalladha?", rules) -> False (an item, no event);
+    verdict_fits("en appa amma ku naladhu nadakuma", rules) -> False (their parents: no chart for them, rule 13);
+    verdict_fits("Gold vaanga nalladha?", [rule 3.2]) -> True; verdict_fits("Nalla kaalam varuma?", []) -> True."""
+    from app.companion.chip_repeats import topics   # chip_repeats -> reply_format -> prompt -> this module
+    text = message or ""
+    if match_period_rule(text, period_rules) is not None:
+        return True
+    found = topics(text)
+    if "parents" in found and not _SELF.search(text):
+        return False
+    return bool(found) or not _GOOD_TO.search(text)
+
+
 def _lord(c: Chart, house: int) -> str | None:
     sign = c.house_sign(house)
     return SIGN_LORD.get(sign) if sign else None
