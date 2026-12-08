@@ -37,7 +37,7 @@ def env(monkeypatch):
             raise nxt
         return nxt
 
-    async def fake_kb(tenant_id, collection_id, message, history=None, *, companion_id=None, rewrite=None):
+    async def fake_kb(tenant_id, collection_id, message, history=None, *, companion_id=None, rewrite=None, **kw):
         state["kb"].append({"tenant_id": tenant_id, "collection_id": collection_id, "query": message,
                             "history": history, "companion_id": companion_id})
         if state.get("kb_error"):

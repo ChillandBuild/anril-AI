@@ -110,6 +110,14 @@ def test_small_talk_makes_no_embed_no_sql_and_no_judge_call(fx):
     assert fx.embed_calls == [] and fx.tiers == [] and fx.judge_calls == []
 
 
+def test_a_question_code_knows_is_searched_even_when_the_rewrite_says_small_talk(fx):
+    """Eval 8 Dec: the rewrite called "பெற்றோர் உடல்நலம் எப்படி?" small talk. reading=True (the engine's word checks
+    know it is a real question) searches anyway, with the message as typed when the rewrite left no query."""
+    fx.rewrite_result = SMALL_TALK
+    found = ask("பெற்றோர் உடல்நலம் எப்படி?", reading=True)
+    assert found.needs_docs and fx.embed_calls
+
+
 def test_a_rewrite_the_engine_already_started_is_used_and_no_second_call_is_made(fx):
     """The engine starts one rewrite per reply and shares it with memory search (kb/rewrite.py)."""
     async def ready():

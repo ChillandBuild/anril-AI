@@ -23,6 +23,7 @@ search() never raises: a broken embedding or judge call gives KbResult(failed=Tr
 Only counts are logged here, never the message, the queries or the topic.
 """
 import asyncio
+import dataclasses
 import logging
 
 from app.companion import memory_embed, playground
@@ -201,7 +202,7 @@ async def whole_main(tenant_id: str, collection_id: str) -> list[Passage] | None
 
 async def _search(tenant_id: str, collection_id: str, message: str, history: list[dict] | None,
                   companion_id: str | None, rewrite=None, full_main: bool = False,
-                  skip_judge: bool = False) -> KbResult:
+                  skip_judge: bool = False, reading: bool = False) -> KbResult:
     ov = playground.current()
     if ov is not None and not ov.rewrite:
         rw = kb_rewrite.fallback_rewrite(message)
@@ -213,9 +214,13 @@ async def _search(tenant_id: str, collection_id: str, message: str, history: lis
         ov.rewritten = None if not ov.rewrite else {
             "english": rw.english_query, "tamil": rw.tamil_query, "terms": list(rw.key_terms),
             "needs_docs": rw.needs_docs}
-    if not rw.needs_docs:
+    if not rw.needs_docs and not reading:
         playground.note("Knowledge: small talk, nothing searched")
         return KbResult(needs_docs=False)
+    if not rw.needs_docs:   # the caller's own checks say it is a real question (eval 8 Dec): search anyway
+        playground.note("Knowledge: the rewrite said small talk, but it is a real question: searched")
+        rw = (dataclasses.replace(rw, needs_docs=True) if rw.english_query or rw.tamil_query
+              else kb_rewrite.fallback_rewrite(message))
 
     vectors = await _embed(tenant_id, rw)
     english, tamil, topic_vector = vectors
@@ -281,7 +286,7 @@ async def _search(tenant_id: str, collection_id: str, message: str, history: lis
 
 async def search(tenant_id: str, collection_id: str, message: str, history: list[dict] | None = None,
                  *, companion_id: str | None = None, rewrite=None, full_main: bool = False,
-                 skip_judge: bool = False) -> KbResult:
+                 skip_judge: bool = False, reading: bool = False) -> KbResult:
     """The passages that answer `message` from one collection of one business. Never raises.
     companion_id switches on the learned shortcuts of that character.
     rewrite: a rewrite task the caller already started for this message (the engine shares one with
@@ -289,10 +294,13 @@ async def search(tenant_id: str, collection_id: str, message: str, history: list
     full_main: send the main resource whole (whole_main) for every question that needs the books, plus the
     other books' best pieces; small talk still searches nothing.
     skip_judge: skip the LLM judge and keep the top 2 candidates by score when True.
+    reading: the caller's own word checks know this is a real question, so a rewrite that calls it small talk
+    is overruled and the books are searched ("பெற்றோர் உடல்நலம் எப்படி?", eval 8 Dec).
     Slower than SEARCH_TIMEOUT_SECONDS counts as a failure: the reply goes on without passages."""
     try:
         return await asyncio.wait_for(_search(tenant_id, collection_id, message, history, companion_id, rewrite,
-                                              full_main, skip_judge=skip_judge), SEARCH_TIMEOUT_SECONDS)
+                                              full_main, skip_judge=skip_judge, reading=reading),
+                                      SEARCH_TIMEOUT_SECONDS)
     except Exception as exc:        # includes TimeoutError
         logger.warning("companion kb: search failed tenant=%s collection=%s (%s)",
                        tenant_id, collection_id, type(exc).__name__)

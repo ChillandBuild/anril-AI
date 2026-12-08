@@ -385,11 +385,25 @@ async def _knowledge(tenant_id: str, companion: dict, message: str, history: lis
             opts["full_main"] = True   # only when switched on
         if companion.get("topic_rules") and companion.get("kb_judge_off"):
             opts["skip_judge"] = True
+        if _code_reading(companion, message):
+            opts["reading"] = True
         return await kb_search.search(tenant_id, collection_id, message, history, companion_id=companion["id"],
                                       rewrite=rewrite, **opts)
     except Exception as exc:
         logger.warning("companion %s: knowledge search failed (%s)", companion["id"], type(exc).__name__)
         return KbResult(failed=True)
+
+
+def _code_reading(companion: dict, message: str | None) -> bool:
+    """True when code's own word checks know the message asks for a reading, so the rewrite's "no books needed"
+    must not turn it into small talk (eval 8 Dec: "பெற்றோர் உடல்நலம் எப்படி?" was small talk 5 of 5 times and lost
+    the close-family line). Narrow on purpose: a close-family question, or a when / yes-no question that names a life
+    topic. Either half alone is not enough: "நல்லா இருக்கீங்களா?" is a yes/no question and "Nandri, en velai
+    kidaichiduchu" names a topic, and both are small talk.
+    _code_reading(jothidar, "பெற்றோர் உடல்நலம் எப்படி?") -> True; "Velai kidaikuma?" -> True; "நன்றி" -> False."""
+    return bool(companion.get("chart_guard") and message
+                and (astrology.family_member(message)
+                     or (window_kind(companion, message) and chip_repeats.topics(message))))
 
 
 def _shared_rewrite(tenant_id: str, companion: dict, memory, message: str, history: list[dict],

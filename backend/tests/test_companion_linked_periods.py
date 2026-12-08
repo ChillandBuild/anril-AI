@@ -561,3 +561,81 @@ def test_lucky_number_to_win_with_a_gambling_rule_goes_to_the_money_period():
     assert _off_topic(without, "lottery ku lucky number sollunga", False)
     assert _off_topic(with_rule, "nalaiku ennoda lucky number enna", False)   # no win: still the polite line
     assert not _off_topic(with_rule, "Lottery adikkuma?", False)               # no lucky number: never off-topic
+
+
+def test_engine_family_question_the_rewrite_calls_small_talk_still_opens_with_the_line(env, monkeypatch):
+    """Eval 8 Dec: "பெற்றோர் உடல்நலம் எப்படி?" (their own starter chip) as a chat's first message: the rewrite said
+    "no books needed" 5 of 5 times, the reply went down the small-talk path and lost code's profile line. Code knows
+    it is a reading (a close-family question), so the books are searched anyway and the line opens the reply."""
+    from app.companion import engine
+    from app.companion.kb.types import KbResult
+    app = _family_env(env)
+    seen = []
+
+    async def rewrite_says_small_talk(tenant_id, collection_id, message, history=None, *, companion_id=None,
+                                      rewrite=None, reading=False, **kw):
+        seen.append(reading)
+        return KbResult() if reading else KbResult(needs_docs=False)
+    monkeypatch.setattr(engine.kb_search, "search", rewrite_says_small_talk)
+    env.state["replies"] = ["[mood: calm] [used: none] உங்க ஜாதகத்துல 9ம் இடம் தந்தை ஸ்தானம், 4ம் இடம் தாய் "
+                            "ஸ்தானம். அவங்க உடம்பை கவனிக்க சொல்லுங்க."]
+    r = reply(env.jothidar["id"], "பெற்றோர் உடல்நலம் எப்படி?", app_data=app)
+    assert seen == [True]
+    assert r.text.splitlines()[0] == astrology.family_line("parents")
+
+
+def test_engine_thanks_stays_small_talk(env, monkeypatch):
+    """The other side: "நன்றி" is not a reading, so the rewrite's "no books needed" still stands."""
+    from app.companion import engine
+    from app.companion.kb.types import KbResult
+    app = _family_env(env)
+    seen = []
+
+    async def rewrite_says_small_talk(tenant_id, collection_id, message, history=None, *, companion_id=None,
+                                      rewrite=None, reading=False, **kw):
+        seen.append(reading)
+        return KbResult() if reading else KbResult(needs_docs=False)
+    monkeypatch.setattr(engine.kb_search, "search", rewrite_says_small_talk)
+    env.state["replies"] = ["[mood: warm] [used: talk] சந்தோஷம்!"]
+    reply(env.jothidar["id"], "நன்றி", app_data=app)
+    assert seen == [False]
+
+
+@pytest.mark.parametrize("sentence", [
+    "பெற்றோரின் உடல்நலம் குறித்து துல்லியமாக அறிய, அவர்களின் ஜாதகத்தை ஆப்-ல் தனித்தனியாகச் சேர்த்துப் பார்ப்பதுதான் "
+    "சரியாக இருக்கும்.",                                             # eval 8 Dec, run 3: the AI's own profile line
+    "உங்க அப்பா அம்மாவோட ஜாதகம் இருந்தா இன்னும் தெளிவா சொல்லலாம்.",   # eval 8 Dec, runs 1 and 2: the ask again
+    "அவங்க ஜாதகம் இருந்தால் இன்னும் துல்லியமா சொல்ல முடியும்.",
+    "அவர்களின் ஜாதகத்தை தனியாகப் பதிவேற்றிப் பார்ப்பது சரியாக இருக்கும்.",   # eval 8 Dec, diagnostic run
+    "பெற்றோரின் உடல்நலம் குறித்த துல்லியமான கணிப்புக்கு, அவர்களின் ஜாதகத்தை தனியாகப் பார்ப்பதுதான் சரியாக இருக்கும்.",
+    "அவர்களின் ஜாதகத்தை தனித்தனியாக ஆப்-ல் பதிவேற்றிப் பார்ப்பது சிறப்பாக இருக்கும்.",   # after the fix, 9 Dec
+    "அவங்க தனிப்பட்ட ஜாதகம் பார்த்தா இன்னும் தெளிவா தெரியும்.",
+])
+def test_family_refusals_catch_a_second_profile_ask(sentence):
+    assert astrology.family_refusals(sentence)
+
+
+@pytest.mark.parametrize("sentence", [
+    "உங்க ஜாதகத்துல 9ம் இடம் தந்தை ஸ்தானம், 4ம் இடம் தாய் ஸ்தானம்.",
+    "உங்க ஜாதகம் இருந்தா போதும், அதை வச்சு சொல்றேன்.",
+    "உங்களின் ஜாதகம் இருந்தால் போதும்.",
+    "என்னோட ஜாதகம் இருந்தா கேட்கலாமா?",
+    "அவங்க ஆரோக்கியத்துல கவனம் தேவை, கவலைப்படாதீங்க.",
+    "உங்கள் ஜாதகத்தில் 4-ம் இடத்திற்குரிய செவ்வாய், 12-ம் இடத்தில் குரு மற்றும் சுக்கிரனுடன் இணைந்துள்ளார்.",
+    "உங்கள் ஜாதகத்தின்படி, தந்தை ஸ்தானமான 9-ம் இடத்தையும் வைத்துப் பார்க்கும்போது பெரிய பாதிப்பு இல்லை.",
+])
+def test_family_refusals_leave_a_reading_alone(sentence):
+    assert not astrology.family_refusals(sentence)
+
+
+@pytest.mark.parametrize("message,reading", [
+    ("பெற்றோர் உடல்நலம் எப்படி?", True), ("Velai kidaikuma?", True), ("Kalyanam eppo?", True),
+    ("Business panlama", True),
+    ("நல்லா இருக்கீங்களா?", False), ("சாப்டீங்களா?", False), ("Do you speak English?", False),
+    ("Eppo reply pannuveenga?", False), ("Thanks, en velai kidaichiduchu", False), ("நன்றி", False),
+])
+def test_code_reading_overrules_small_talk_only_for_a_real_question(message, reading):
+    """A friendly yes/no question must stay small talk: overruling it would give "are you well?" a verdict line."""
+    from app.companion import engine
+    assert engine._code_reading({"chart_guard": True, "period_rules": []}, message) is reading
+    assert engine._code_reading({"chart_guard": False}, message) is False

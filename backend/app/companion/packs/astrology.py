@@ -280,9 +280,12 @@ def family_block(member: str) -> str:
 
 
 # A refusal after code's family line contradicts it (live 3 Dec: "உங்க கணவர் ஜாதகம் என்கிட்ட இல்லைங்க").
+# Any sentence about THEIR chart ("அவர்களின் ஜாதகத்தை தனியாகப் பார்ப்பது…", eval 8 Dec) is the profile ask again
+# or a reading code can't give: only this person's own chart (உங்க ஜாதகம்) is read.
 _FAMILY_REFUSAL = re.compile(
     r"ஜாதகம்\s*(?:என்கிட்ட|என்னிடம்|எங்கிட்ட)\s*இல்ல|ஜாதகம்\s*இல்லாம|சொல்றது\s*முறை\s*இல்ல|சொல்ல\s*முடியாது|"
-    r"சொல்ல\s*இயலாது|profile|ப்ரொபைல்|ப்ரோஃபைல்|ப்ரோபைல்|தனியா\s*(?:ஒரு\s*)?(?:ப்ரொ|சேர்)|"
+    r"சொல்ல\s*இயலாது|profile|ப்ரொபைல்|ப்ரோஃபைல்|ப்ரோபைல்|தனி(?:த்தனி)?யா(?:க(?:ச்|ப்)?)?\s*(?:ஒரு\s*)?(?:ப்ரொ|சேர்|பதிவ)|"
+    r"(?<!\S)(?!உங்|என்|எங்)\S*(?:அவ\S*|ஓட|வோட|டைய|ின்)\s+(?:தனிப்பட்ட\s+)?ஜாதக|"
     r"\bdon'?t\s+have\s+(?:their|his|her|your\s+\w+'?s?)\s+(?:chart|horoscope)|\bcan'?t\s+(?:say|tell|predict)|"
     r"jathagam\s+(?:en\s*kitta\s+)?illa", re.I)
 
