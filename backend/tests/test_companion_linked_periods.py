@@ -6,6 +6,7 @@ from datetime import date
 import pytest
 
 from app.companion.chart_check import Chart, Period
+from app.companion import chart_check
 from app.companion.packs import astrology
 from tests.test_companion_engine import env, reply  # noqa: F401  (env is a fixture)
 
@@ -639,3 +640,50 @@ def test_code_reading_overrules_small_talk_only_for_a_real_question(message, rea
     from app.companion import engine
     assert engine._code_reading({"chart_guard": True, "period_rules": []}, message) is reading
     assert engine._code_reading({"chart_guard": False}, message) is False
+
+
+# --- a புத்தி the final reply names without its dates (full eval 9 Dec: 9 of 450) --------------------------------
+
+def test_undated_periods_lists_a_back_reference_without_dates():
+    """'நான் சொன்ன அந்த சுக்கிரன் புத்தி' with no year in the reply: undated. The running புத்தி is free to name."""
+    c = _chart()
+    assert chart_check.undated_periods(c, "நான் சொன்ன அந்த சுக்கிரன் புத்தி காலத்துல முயற்சி பண்ணுங்க.") == [
+        ("b", "சுக்கிரன்")]
+    assert chart_check.undated_periods(c, "சுக்கிரன் புத்தி, மே 2027 - ஜூலை 2028 நல்ல காலம்.") == []
+    assert chart_check.undated_periods(c, "இப்போ நடக்குற செவ்வாய் தசை - புதன் புத்தி பொறுமையா இருங்க.") == []
+
+
+def test_add_period_dates_puts_the_dates_after_the_first_mention_only():
+    c = _chart()
+    text = ("இப்போ செவ்வாய் தசை - புதன் புத்தி நடக்குது. நான் சொன்ன அந்த சுக்கிரன் புத்தி காலத்துல வீடு வாங்கலாம். "
+            "சுக்கிரன் புத்தி நல்ல காலம்.")
+    todo = chart_check.undated_periods(c, text)
+    out = astrology.add_period_dates(c, text, todo)
+    assert out.count("(மே 2027 - ஜூலை 2028)") == 1
+    assert "அந்த சுக்கிரன் புத்தி (மே 2027 - ஜூலை 2028) காலத்துல" in out
+    assert "புதன் புத்தி நடக்குது" in out          # the running புத்தி is left as it is
+    assert todo == []                                 # what was dated is taken off the list
+    assert not chart_check.find_wrong(c, out)
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("அடுத்து சுக்ரன் புக்தி வரும்போது முயற்சி பண்ணுங்க.", "சுக்ரன் புக்தி (மே 2027 - ஜூலை 2028) வரும்போது"),
+    ("நல்ல காலம் சுக்கிரன் புத்தி.", "சுக்கிரன் புத்தி (மே 2027 - ஜூலை 2028)."),
+    ("அந்த சுக்கிரன் புத்தியில் வீடு வாங்கலாம்.", "சுக்கிரன் புத்தியில் (மே 2027 - ஜூலை 2028) வீடு"),
+])
+def test_add_period_dates_reads_every_spelling_and_keeps_the_full_stop(text, expected):
+    c = _chart()
+    assert expected in astrology.add_period_dates(c, text, chart_check.undated_periods(c, text))
+
+
+def test_engine_back_reference_the_guard_allows_still_shows_its_dates(env):
+    """Full eval 9 Dec: the guard lets "நான் சொன்ன அந்த சுக்கிரன் புத்தி" through when the previous reply dated it (or
+    the bubble cap cut the dated sentence after the guard), so the person saw a புத்தி with no dates. Code adds them."""
+    app = _family_env(env)
+    env.state["replies"] = [
+        "[mood: calm] [used: none] உங்க 4ம் இடம் சொத்து இடம். சுக்கிரன் புத்தி, மே 2027 - ஜூலை 2028 வீட்டுக்கு நல்ல காலம்.",
+        "[mood: calm] [used: none] இப்போதைக்கு சேமிப்புல கவனம் செலுத்துங்க. நான் சொன்ன அந்த சுக்கிரன் புத்தி "
+        "காலத்துல வீடு வாங்க முயற்சி பண்ணுங்க."]
+    reply(env.jothidar["id"], "Veedu vaanga nalla neram eppo?", app_data=app)
+    r = reply(env.jothidar["id"], "Ippo savings la focus pannalama?", app_data=app)
+    assert "அந்த சுக்கிரன் புத்தி (மே 2027 - ஜூலை 2028) காலத்துல" in r.text

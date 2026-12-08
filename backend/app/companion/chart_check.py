@@ -954,7 +954,12 @@ def is_chart_lookup(question: str | None) -> bool:
 _YEAR = re.compile(r"(?<!\d)((?:19|20|21)\d{2})(?!\d)")
 
 
-def _period_pool(c: Chart, kind: str) -> list[Period]:
+def period_kind(word: str) -> str | None:
+    """"b" when the word says புத்தி (any spelling the checker reads: புக்தி, bhukti...), "d" for தசை, else None."""
+    return "b" if _BHUKTI_WORD.match(word) else "d" if _DASA_WORD.match(word) else None
+
+
+def period_pool(c: Chart, kind: str) -> list[Period]:
     """The chart's listed dasas (for 'd') or bhuktis (for 'b')."""
     if kind == "d":
         return c.dasas or [x for x in (c.dasa, c.next_dasa) if x]
@@ -966,6 +971,22 @@ def _undated_periods(c: Chart, text: str, earlier: str | None) -> list[str]:
     The running period may be named freely; any other period must belong to the chart's period list
     and sit alongside a year in its start–end range (±1) in text or earlier.
     Example: chart running குரு bhukti, 'சனி புத்தி காலம் நல்லது.' -> ['சனி புத்தி is named without its dates']."""
+    label = {"b": "புத்தி", "d": "தசை"}
+    return [f"{p} {label[kind]} " + ("is named without its dates" if listed else "is not in this person's period list")
+            for kind, p, listed in _period_problems(c, text, earlier)]
+
+
+def undated_periods(c: Chart, text: str | None, earlier: str | None = None) -> list[tuple[str, str]]:
+    """The chart's own periods the text names without their dates: [("b" or "d", planet)], unique, in order.
+    Code can add those dates itself (astrology.add_period_dates). A period not in the chart's list is left out:
+    there are no dates to add. Example: chart running புதன் புத்தி, 'நான் சொன்ன அந்த சுக்கிரன் புத்தி காலத்துல'
+    -> [("b", "சுக்கிரன்")]."""
+    return list(dict.fromkeys((kind, p) for kind, p, listed in _period_problems(c, text or "", earlier) if listed))
+
+
+def _period_problems(c: Chart, text: str, earlier: str | None) -> list[tuple[str, str, bool]]:
+    """(kind, planet, listed) for each non-running period mention that fails: listed=True -> in the chart's list
+    but with no year from its range nearby; False -> not in the list at all."""
     if c.empty() or not text:
         return []
     clauses = _CLAUSE_SPLIT.split(text)
@@ -985,23 +1006,21 @@ def _undated_periods(c: Chart, text: str, earlier: str | None) -> list[str]:
             if kind == "b":
                 if not c.bhuktis or p == c.bhuktis[0].planet:
                     continue
-                label = "புத்தி"
             elif kind == "d":
                 if not c.dasa or p == c.dasa.planet:
                     continue
-                label = "தசை"
             else:
                 continue
-            matches = [x for x in _period_pool(c, kind) if x.planet == p]
+            matches = [x for x in period_pool(c, kind) if x.planet == p]
             if not matches:
                 # Only reject an unlisted planet when the chart actually supplied more than the running period.
                 has_list = len(c.bhuktis) > 1 if kind == "b" else (bool(c.dasas) or c.next_dasa is not None)
                 if has_list:
-                    out.append(f"{p} {label} is not in this person's period list")
+                    out.append((kind, p, False))
                 continue
             if not any(x.start.year - 1 <= y <= (x.end.year if x.end else 9999) + 1
                        for x in matches for y in years_for.get((kind, p), set())):
-                out.append(f"{p} {label} is named without its dates")
+                out.append((kind, p, True))
     return out
 
 

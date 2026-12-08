@@ -472,6 +472,7 @@ async def _reply_without_memory(companion: dict, tenant_id: str, message: str,
     if distress:   # the same helpline guarantee and crisis shape as a live reply, so the eval sees them
         text, _ = crisis.with_helpline(text, line_language(companion))
     text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, message)
+    text, shape = _date_periods(text, shape, companion, app_data)
     if distress:
         text, shape = _crisis_shape(text, shape, companion)
     logger.info("companion %s: reply without memory done (total %dms)", companion["id"],
@@ -1127,6 +1128,22 @@ def _timing_rule(companion: dict, message: str | None) -> dict | None:
     return astrology.match_period_rule(message, rules)
 
 
+def _date_periods(text: str, shape: dict, companion: dict, app_data: str | None) -> tuple[str, dict]:
+    """The last word on dates: a புத்தி / தசை the reply the person sees names without its dates gets them from the
+    chart (astrology.add_period_dates), at its first mention across the bubbles. Runs after shaping, because the
+    bubble cap can cut a dated sentence after the chart guard passed the reply (full eval 9 Dec)."""
+    if not companion.get("chart_guard") or not app_data or not text:
+        return text, shape
+    chart = chart_check.parse_app_data(strip_app_data(app_data))
+    todo = [] if chart.empty() else chart_check.undated_periods(chart, text)
+    if not todo:
+        return text, shape
+    if not shape.get("bubbles"):
+        return astrology.add_period_dates(chart, text, todo), shape
+    bubbles = [astrology.add_period_dates(chart, b, todo) for b in shape["bubbles"]]
+    return "\n\n".join(bubbles), {**shape, "bubbles": bubbles}
+
+
 def _family_opening(text: str, companion: dict, message: str | None, app_data: str | None, basis: str | None,
                     code_line: bool, distress: bool, fmt: ReplyFormat | None, kb: KbResult | None) -> str:
     """A close-family question opens with code's profile line, before the verdict line (AstroTamil 8 Dec answer 2).
@@ -1359,6 +1376,7 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
             code_note = "helpline line added by code: distress words in this message"
     text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, user_message,
                                 conversation["end_user_id"])
+    text, shape = _date_periods(text, shape, companion, app_data)
     if distress:   # one short care bubble, then the helpline in its own bubble (eval 7 Dec: 430 characters in one)
         text, shape = _crisis_shape(text, shape, companion)
     if not _has_text(raw, with_format=reply_format is not None):

@@ -125,7 +125,8 @@ from dataclasses import dataclass   # noqa: E402
 from datetime import date   # noqa: E402
 
 from app.companion import promise_check   # noqa: E402
-from app.companion.chart_check import SIGN_LORD, Chart, Period, planet_name   # noqa: E402
+from app.companion.chart_check import SIGN_LORD, Chart, Period, period_kind, period_pool, planet_name   # noqa: E402
+_PERIOD_WORD = re.compile(r"[^\s\-–—:;,.!?()]+")
 
 _MALEFICS = ("சூரியன்", "செவ்வாய்", "சனி", "ராகு", "கேது")
 _TAMIL_MONTHS = ("ஜனவரி", "பிப்ரவரி", "மார்ச்", "ஏப்ரல்", "மே", "ஜூன்", "ஜூலை", "ஆகஸ்ட்", "செப்டம்பர்", "அக்டோபர்",
@@ -366,6 +367,29 @@ def linked_periods(c: Chart, rule: dict, today: date | None = None) -> Linked | 
 
 def _month(d) -> str:
     return f"{_TAMIL_MONTHS[d.month - 1]} {d.year}"
+
+
+def add_period_dates(c: Chart, text: str, todo: list[tuple[str, str]]) -> str:
+    """Code says the dates of a புத்தி / தசை the reply named without them (chart_check.undated_periods), after its
+    first mention: 'நான் சொன்ன அந்த சுக்கிரன் புத்தி காலத்துல' -> 'நான் சொன்ன அந்த சுக்கிரன் புத்தி (மே 2027 - ஜூலை 2028)
+    காலத்துல'. Any spelling the checker reads counts ('சுக்ரன் புக்தி', 'Sukran bhukti'). Full eval 9 Dec: 9 of 450
+    replies named one with no dates (the guard reads the previous reply as dating it, or the bubble cap cut the dated
+    sentence after the guard). todo: what is still to date, across the bubbles of one reply; each one dated here is
+    taken off it, so a later bubble is left alone."""
+    words = list(_PERIOD_WORD.finditer(text))
+    found: dict[tuple[str, str], re.Match] = {}
+    for first, second in zip(words, words[1:]):
+        key = (period_kind(second.group(0)), planet_name(first.group(0)))
+        if key in todo and key not in found and not text[first.end():second.start()].strip():
+            found[key] = second
+    for key, word in sorted(found.items(), key=lambda kv: -kv[1].end()):   # from the end: positions stay valid
+        period = next((x for x in period_pool(c, key[0]) if x.planet == key[1]), None)
+        if period is None:
+            continue
+        span = f"{_month(period.start)} - {_month(period.end)}" if period.end else f"{_month(period.start)} முதல்"
+        text = f"{text[:word.end()]} ({span}){text[word.end():]}"
+        todo.remove(key)
+    return text
 
 
 def _named(linked: Linked, p: Period) -> str:
