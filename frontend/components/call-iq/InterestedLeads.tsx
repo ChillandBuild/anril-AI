@@ -31,7 +31,7 @@ const TABS: { key: InterestedTab; label: string; hint: string; empty: string }[]
     key: "waiting",
     label: "Waiting",
     hint: "Oldest first. Tap Take: the first person to tap gets it. The full number shows once it is yours.",
-    empty: "Nobody is waiting. When someone presses 1 on a bulk call, they show up here.",
+    empty: "Nobody is waiting. When someone presses 1 on a bulk call or calls your number back, they show up here.",
   },
   {
     key: "mine",
@@ -111,7 +111,7 @@ export function InterestedLeads() {
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-gray-100 bg-white px-4 py-3.5 shadow-sm">
         <span className="font-headline text-3xl font-extrabold leading-none text-on-surface">{waiting.length}</span>
         <span className="font-body text-sm text-on-surface-muted">
-          {waiting.length === 1 ? "person pressed 1 and is waiting" : "people pressed 1 and are waiting"} for a call
+          {waiting.length === 1 ? "person is waiting" : "people are waiting"} for a call
           {data.mine.length > 0 && ` · ${data.mine.length} ${data.mine.length === 1 ? "is" : "are"} yours`}
         </span>
         {waiting.length > 0 && (
