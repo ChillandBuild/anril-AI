@@ -313,6 +313,23 @@ tenant at once:
    stale value and every inbound webhook fails signature verification until the rows are updated.
    One `UPDATE app_settings SET value = … WHERE key = 'meta_app_secret'` covers it.
 
+## Direct database access — three open security items (2026-12-08)
+The database has its own public web address, so a signed-in account can ask it for rows without going through
+the app. Migration 384 closed `app_settings`, `callers` and `phone_numbers` to everything but the server. Left:
+
+1. **Self-serve sign-up is open** (live setting checked 2026-12-07). Any new account can create a workspace and
+   becomes its owner (`routes/onboarding.py`, `create_tenant`). 384 closed the known way from there to the Meta
+   app secret; blocking sign-up would be a second lock. Prem's call, not decided.
+2. **Teammates can read link tokens**: `deals.bill_token` and `whatsapp_form_responses.flow_token`. Both tables
+   still have a team-member read rule (checked live 2026-12-08). Found by searching column names only, so a
+   secret kept under another name would be missed.
+3. **Other tables still answer direct reads**: 107 of 225 public tables have a rule letting a signed-in account
+   read them (counted live 2026-12-08). The website queries no table directly and live updates use only
+   `messages` and `chat_handovers` (checked 2026-12-07), so most could be closed. Needs its own plan.
+
+The Meta app secret was also readable this way until 384, and logs cannot show whether it was copied: one more
+reason for the rotation above.
+
 ## Per-channel Embedded Signup configurations — not created yet (2026-09-01)
 The popup forces the client to grant Instagram, Pages, Catalogs **and** Ads before "Next" enables,
 because `META_UNIFIED_CONFIG_ID` (`2026693308738446`) requests all of them. Config IDs are what
