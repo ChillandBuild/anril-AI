@@ -544,6 +544,25 @@ _SPOKEN = [
 ]
 
 
+_ISO_DATE = re.compile(r"(?<![\d/-])(\d{4})-(\d{2})-(\d{2})(?![\d/-])")
+_DMY_DATE = re.compile(r"(?<![\d/-])(\d{2})[-/](\d{2})[-/](\d{4})(?![\d/-])")
+_TAMIL_SCRIPT = re.compile(r"[\u0B80-\u0BFF]")
+
+
+def month_year_dates(text: str | None) -> str | None:
+    """The app's raw dates said the way the window line says them, month and year (pre-push eval 8 Dec: 7 of ~510
+    replies copied "2029-12-02" from APP DATA). A reply with no Tamil script is left alone.
+    'சனி தசை - புதன் புத்தி, 2029-12-02' -> 'சனி தசை - புதன் புத்தி, டிசம்பர் 2029'."""
+    if not text or not _TAMIL_SCRIPT.search(text):
+        return text
+
+    def said(year: str, month: str, whole: str) -> str:
+        return f"{_TAMIL_MONTHS[int(month) - 1]} {year}" if 1 <= int(month) <= 12 else whole
+
+    text = _ISO_DATE.sub(lambda m: said(m[1], m[2], m[0]), text)
+    return _DMY_DATE.sub(lambda m: said(m[3], m[2], m[0]), text)
+
+
 def spoken_tamil(text: str | None) -> str | None:
     """Common written-Tamil verb endings in their spoken form, as a jothidar talks on WhatsApp.
     'குரு 7ம் இடத்தில் இருக்கிறார், இது நல்ல காலத்தைக் குறிக்கிறது.' -> '...இருக்கார், ...குறிக்குது.'"""

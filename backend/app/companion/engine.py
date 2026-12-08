@@ -1229,11 +1229,12 @@ def _has_text(raw: str | None, with_format: bool = False) -> bool:
 
 def _finish_wording(text: str, app_data: str | None) -> str:
     """An astrology reply's last wording fixes: the running தசை never alone (rule 40), spoken Tamil and spelling,
-    and the no-sign line worded unlike this chat's earlier replies (AstroTamil 8 Dec items 1 and 3)."""
+    dates as month and year, and the no-sign line worded unlike this chat's earlier replies (AstroTamil 8 Dec)."""
     if app_data and "தசை" in text:   # most replies name no dasa: skip the parse
         chart = chart_check.parse_app_data(app_data)
         text = chart_check.add_running_bhukti(None if chart.empty() else chart, text)
-    return astrology.vary_no_sign(astrology.spoken_tamil(text), _EARLIER_REPLIES.get())
+    text = astrology.month_year_dates(astrology.spoken_tamil(text))   # never the app's raw "2029-12-02"
+    return astrology.vary_no_sign(text, _EARLIER_REPLIES.get())
 
 
 def _shape(text: str, raw: str | None, basis: str | None, kb: KbResult | None, companion: dict,

@@ -65,3 +65,20 @@ def test_spoken_tamil_fixes_planet_and_bhukti_spelling():
 def test_unvary_gives_back_the_canonical_line():
     for i in range(4):
         assert astrology.unvary_no_sign(vary_no_sign(CANON, [_opener(j) for j in range(i)])) == CANON
+
+
+def test_raw_dates_become_tamil_month_and_year():
+    """Pre-push eval 8 Dec: 7 of ~510 replies showed the app's raw date ("சனி தசை - புதன் புத்தி, 2029-12-02")."""
+    assert astrology.month_year_dates("நல்ல வாய்ப்பு இருக்கு: சனி தசை - சனி புத்தி, 2026-12-08 - 2029-12-02") == (
+        "நல்ல வாய்ப்பு இருக்கு: சனி தசை - சனி புத்தி, டிசம்பர் 2026 - டிசம்பர் 2029")
+    assert astrology.month_year_dates("அடுத்த நல்ல காலம்: சனி தசை - புதன் புத்தி, 2029-12-02") == (
+        "அடுத்த நல்ல காலம்: சனி தசை - புதன் புத்தி, டிசம்பர் 2029")
+    assert astrology.month_year_dates("கேது புத்தி 06-12-2026 முதல், 03/05/2027 வரை") == "கேது புத்தி டிசம்பர் 2026 முதல், மே 2027 வரை"
+    assert astrology.month_year_dates("Call 1800-123-4567 or 14416.") == "Call 1800-123-4567 or 14416."   # not a date
+    assert astrology.month_year_dates("Your Ketu bhukti starts 2026-12-06.") == "Your Ketu bhukti starts 2026-12-06."   # no Tamil: left
+
+
+def test_finished_reply_has_no_raw_date():
+    from app.companion.engine import _finish_wording
+    out = _finish_wording("இப்போ தெளிவான அறிகுறி இல்ல; next: சனி தசை - புதன் புத்தி, 2029-12-02\nஉங்க ஜாதகப்படி…", None)
+    assert "2029-12-02" not in out and "டிசம்பர் 2029" in out
