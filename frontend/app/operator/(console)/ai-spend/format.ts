@@ -20,8 +20,7 @@ export function fmt(n: number): string {
   return n.toLocaleString("en-IN");
 }
 
+/** Always rupees and paise (₹1,00,100.20): embeddings cost paise, so rounding would show ₹0 for real spend. */
 export function fmtCost(n: number): string {
-  if (n > 0 && n < 10) return `₹${n.toFixed(2)}`;   // embeddings cost paise; never show ₹0 for real spend
-  if (n >= 100_000) return `₹${(n / 100_000).toFixed(2)}L`;
-  return `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+  return `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
