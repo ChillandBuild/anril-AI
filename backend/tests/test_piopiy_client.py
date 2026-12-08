@@ -262,13 +262,15 @@ def test_record_off_keeps_the_body_exactly_as_before(monkeypatch):
     assert body["options"]["record"] is False
 
 
-def test_record_on_asks_with_the_call_option_and_adds_no_step(monkeypatch):
-    # Piopiy's SDK examples ask with options.record = true. A separate "record" step recorded nothing, and
-    # with the app's own Call Recording switch on, Piopiy rejected the call (INVALID_PCMO_SCHEMA, 7 Dec 2026).
+def test_record_on_puts_the_record_step_first(monkeypatch):
+    # Piopiy's docs (pcmo-actions/record): recording starts at the record step and runs until hang-up, so as
+    # the FIRST step ONE file holds the message, the key press and any live talk after a press of 1.
+    # options.record = true (8 Dec 2026) was accepted but recorded nothing: it is not a documented field.
     monkeypatch.setattr(settings, "piopiy_record_calls", True)
     body = piopiy_client.build_call_body(**ARGS)
-    assert [s["action"] for s in body["pipeline"]] == ["play_get_input"]
-    assert body["options"]["record"] is True
+    assert body["pipeline"][0] == piopiy_client.RECORD_STEP == {"action": "record", "format": "mp3", "channels": "dual"}
+    assert body["pipeline"][1]["action"] == "play_get_input"
+    assert "record" not in body["options"]  # the step alone, so a test shows what the step does
 
 
 def test_telecaller_call_records_too_when_on(monkeypatch):
@@ -278,4 +280,4 @@ def test_telecaller_call_records_too_when_on(monkeypatch):
     assert [s["action"] for s in off["pipeline"]] == ["connect"] and off["options"]["record"] is False
     monkeypatch.setattr(settings, "piopiy_record_calls", True)
     on = piopiy_client.build_telecaller_call_body(**kwargs)
-    assert [s["action"] for s in on["pipeline"]] == ["connect"] and on["options"]["record"] is True
+    assert [s["action"] for s in on["pipeline"]] == ["record", "connect"] and "record" not in on["options"]
