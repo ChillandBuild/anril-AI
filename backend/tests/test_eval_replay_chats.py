@@ -55,3 +55,25 @@ def test_replay_runner_dry(tmp_path, monkeypatch, capsys):
     assert data["rows"][0]["checks"]["no_window"] is True
     assert data["rows"][1]["checks"]["no_model_call"] is True
     assert len(llm_calls) == 1
+
+
+def test_replay_runs_on_real_time_so_once_a_day_rules_fire(monkeypatch):
+    """The fake DB stamped every row 2026-01-01, so "answered today" never fired in a replay: the greeting and the
+    name were never dropped there, unlike live (pre-push eval 8 Dec, the second fake-clock miss that day)."""
+    import asyncio
+    monkeypatch.setattr(engine.ai_reply, "_resolve_provider", lambda tenant_id: ("groq", "llama"))
+    monkeypatch.setattr(engine.ai_reply, "_provider_for", lambda tenant_id, model=None: ("groq", "llama"))
+
+    async def fake_llm(messages, max_tokens=300, tenant_id=None, *, purpose="ai_reply", temperature=0.4, **kw):
+        return "[mood: calm] [used: talk] வணக்கம். உங்க 9-ம் இடம் பாக்கிய ஸ்தானம்."
+
+    async def fake_kb(*a, **kw):
+        return KbResult(topic="study", passages=())
+
+    monkeypatch.setattr(engine.ai_reply, "_llm_chat", fake_llm)
+    monkeypatch.setattr(engine.kb_search, "search", fake_kb)
+    spec = {"id": "greet", "tenant_id": "t1", "companion_id": "c1", "app_data": None,
+            "turns": [{"user": "Nan ME padikalama"}, {"user": "Business panlama"}]}
+    rows = asyncio.run(eval_replay_chats._run_all(spec, 1))
+    assert rows[0]["reply"].startswith("வணக்கம்.")
+    assert rows[1]["reply"].startswith("உங்க 9-ம் இடம்"), rows[1]["reply"]

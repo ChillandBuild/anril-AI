@@ -8,8 +8,10 @@ Stops with a planned call count unless --yes is passed.
 import argparse
 import asyncio
 import contextvars
+import itertools
 import json
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from app.companion import app_data_log, engine, memory_refresh, store, trace
@@ -119,6 +121,10 @@ async def _run_all(spec: dict, runs: int) -> list[dict]:
 
         for run_no in range(1, runs + 1):
             fake = FakeSupabase()
+            # real times, as live: the fake's 2026-01-01 stamps made "answered today" (name and greeting once) and
+            # "asked in the last 7 days" (chips) never fire in a replay (pre-push eval 8 Dec, twice)
+            start, tick = datetime.now(timezone.utc), itertools.count(1)
+            fake._stamp = lambda _s=start, _t=tick: (_s + timedelta(milliseconds=next(_t))).isoformat()
             _seed_store(fake, spec)
             store.get_supabase = lambda _f=fake: _f
             user_id = f"replay-user-{run_no}"

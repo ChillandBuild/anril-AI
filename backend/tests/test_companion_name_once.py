@@ -124,3 +124,35 @@ def test_two_lines_opening_with_the_name_leave_no_marker_and_keep_the_line_break
 def test_a_name_after_the_format_tags_is_dropped_and_the_tags_stay():
     assert drop_name("[tag: counted] [button: none] Manjari, unga 4th house.", ["Manjari"]) == (
         "[tag: counted] [button: none] Unga 4th house.")
+
+
+# --- the greeting opens only the day's first reply too (rule 8; pre-push eval 8 Dec: "வணக்கம்." in 10 of 12 later
+# replies of a 5-question chat, the model copying its own first reply) ----------------------------------------
+
+@pytest.mark.parametrize("reply, expected", [
+    ("வணக்கம். தொழில் தொடங்குவது பற்றி கேட்டுருக்கீங்க.", "தொழில் தொடங்குவது பற்றி கேட்டுருக்கீங்க."),
+    ("வணக்கம், வேற ஏதாவது தெரிஞ்சுக்கணுமா?", "வேற ஏதாவது தெரிஞ்சுக்கணுமா?"),
+    ("வணக்கம்ங்க! சொல்லுங்க.", "சொல்லுங்க."),
+    ("[window: நல்ல வாய்ப்பு இருக்கு: சனி புத்தி]\nவணக்கம். சோலோ ட்ரிப் பத்தி.", "[window: நல்ல வாய்ப்பு இருக்கு: சனி புத்தி]\nசோலோ ட்ரிப் பத்தி."),
+    ("Hello! your 10th house is strong.", "Your 10th house is strong."),
+])
+def test_an_opening_greeting_is_dropped(reply, expected):
+    from app.companion.name_once import drop_greeting
+    assert drop_greeting(reply) == expected
+
+
+@pytest.mark.parametrize("reply", ["வணக்கம்!", "உங்க 4-ம் இடம். வணக்கம் சொல்லுங்க.", "Hilarious chart."])
+def test_a_greeting_alone_or_mid_sentence_stays(reply):
+    from app.companion.name_once import drop_greeting
+    assert drop_greeting(reply) == reply
+
+
+def test_the_greeting_opens_the_days_first_reply_only_unless_they_greet(env, real_clock):  # noqa: F811
+    env.state["replies"] = ["[mood: calm] [used: none] வணக்கம். உங்க 9-ம் இடம் பாக்கிய ஸ்தானம்.",
+                            "[mood: calm] [used: none] வணக்கம். 4-ம் இடம் சுக ஸ்தானம்.",
+                            "[mood: calm] [used: none] வணக்கம்! சொல்லுங்க, என்ன தெரிஞ்சுக்கணும்?"]
+    first = reply(env.jothidar["id"], "Nan ME padikalama again")
+    second = reply(env.jothidar["id"], "Sari next new house vangalama")
+    third = reply(env.jothidar["id"], "Vanakkam")   # they greet: greeting back is fine
+    assert first.text.startswith("வணக்கம்.") and second.text == "4-ம் இடம் சுக ஸ்தானம்."
+    assert third.text.startswith("வணக்கம்!")

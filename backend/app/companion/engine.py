@@ -69,6 +69,8 @@ ERROR_CHIPS_SECONDS = 2.5   # longest a 503 waits for its 2 chips (error_chips)
 # The person's names to take off the start of a line: set by _reply once the character has answered them today
 # (name_once.py, AstroTamil item 5); empty on every other path. Reset when reply() returns.
 _DROP_NAMES: ContextVar[tuple[str, ...]] = ContextVar("companion_drop_names", default=())
+# True once the person had a reply today and didn't greet now: an opening greeting is cut (rule 8, eval 8 Dec)
+_DROP_GREETING: ContextVar[bool] = ContextVar("companion_drop_greeting", default=False)
 # This chat's earlier replies, oldest first: set by _reply from the history so the no-sign line is never worded like
 # an earlier one (astrology.vary_no_sign, AstroTamil 8 Dec item 3); empty on every other path. Reset when reply() returns.
 _EARLIER_REPLIES: ContextVar[tuple[str, ...]] = ContextVar("companion_earlier_replies", default=())
@@ -311,7 +313,7 @@ async def reply(
     companion = with_reply_language(companion, reply_language)
     sem = await _take_slot(companion_id)
     names_token, verdict_token, heat_token = _DROP_NAMES.set(()), _VERDICT.set(None), _TEMPERATURE.set(LLM_TEMPERATURE)
-    today_token, earlier_token = _TODAY.set(None), _EARLIER_REPLIES.set(())
+    today_token, earlier_token, greet_token = _TODAY.set(None), _EARLIER_REPLIES.set(()), _DROP_GREETING.set(False)
     try:
         if not use_memory:
             return await _reply_without_memory(companion, tenant_id, message, model, app_data,
@@ -320,6 +322,7 @@ async def reply(
                             model, timezone_name, app_data, profile_name, reply_format)
     finally:
         _DROP_NAMES.reset(names_token)
+        _DROP_GREETING.reset(greet_token)
         _VERDICT.reset(verdict_token)
         _TEMPERATURE.reset(heat_token)
         _TODAY.reset(today_token)
@@ -503,6 +506,7 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
     if name_once.answered_today(history, memory_card.zone_for(companion, person.get("timezone")),
                                 _person_today(companion, person)):   # the name opened today's first reply
         _DROP_NAMES.set(tuple(n for n in (person.get("profile_name"), person.get("display_name")) if n))
+        _DROP_GREETING.set(not name_once.is_greeting(message))
     ov = playground.current()   # None on the live path
     agentic = ov is not None and ov.mode == "agentic"
     with_kb = ov is None or (not agentic and ov.sources != "memories")
@@ -1297,6 +1301,8 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
         code_note = ("handoff line: the chart facts in the draft were wrong twice" if basis == "handoff"
                      else "handoff line: no book passage answered this and own reasoning is off")
     text = name_once.drop_name(text, _DROP_NAMES.get())   # the name opens only the day's first reply
+    if _DROP_GREETING.get():   # so does a greeting, unless they greeted
+        text = name_once.drop_greeting(text)
     text = _no_chart_talk(text, companion, kb, user_message, distress)
     if companion.get("chart_guard"):
         text = _finish_wording(text, app_data)

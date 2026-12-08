@@ -80,6 +80,26 @@ def drop_name(text: str, names) -> str:
     return out if out.strip() else text
 
 
+# A line that opens (after any [tag: ...] slots) with a greeting and a comma, "!" or ".", text following it on the
+# line: "வணக்கம். தொழில் தொடங்குவது…". The greeting alone ("வணக்கம்!") is a whole reply and stays.
+_GREETING_OPENING = re.compile(rf"^(?P<tags>(?:\[[^\]\n]*\][ \t]*)*){_GREETING}(?:ங்க)?[ \t]*[,!.]+[ \t]*(?P<next>\S)",
+                               re.IGNORECASE | re.MULTILINE)
+
+
+def drop_greeting(text: str) -> str:
+    """The first line that opens with a greeting, without it (rule 8: greet only in the day's first reply; pre-push
+    eval 8 Dec: the model copied its first reply's "வணக்கம்." into 10 of 12 later ones).
+    drop_greeting("வணக்கம். தொழில் பத்தி…") -> "தொழில் பத்தி…"; drop_greeting("வணக்கம்!") -> unchanged."""
+    if not text:
+        return text
+    return _GREETING_OPENING.sub(lambda m: m.group("tags") + m.group("next").upper(), text, count=1)
+
+
+def is_greeting(message: str | None) -> bool:
+    """The person greets ("Vanakkam", "Hi ji"): a greeting back is fine even later in the day."""
+    return bool(re.match(rf"\s*{_GREETING}\b", message or "", re.IGNORECASE))
+
+
 def answered_today(history: list[dict], zone: ZoneInfo, today: date) -> bool:
     """The character already replied to this person on their local day: [{"role": "assistant",
     "created_at": "2026-11-30T09:43:16+00:00"}] with India's zone and 30 Nov -> True."""
