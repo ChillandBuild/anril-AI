@@ -251,7 +251,9 @@ VERDICT_RULE = (
 # kudupangala", "அரசு வேலை வாய்ப்பு உண்டா?"), or an English one that starts with a helper verb and ends with "?".
 # Stricter than chip_repeats.kinds "whether": "நன்றி ஐயா" ends in ா and "trauma" ends in uma (review 30 Nov).
 _YES_NO = re.compile(
-    r"[bcdfghjklmnpqrstvwxyz]umaa?\b|(?:lama|laama|lamaa|angala|ngalaa|unda|undaa|rukka|rkka|kkaa)\b"
+    r"[bcdfghjklmnpqrstvwxyz]umaa?\b|iy?umaa?\b|(?:lama|laama|lamaa|angala|ngalaa|unda|undaa|rukka|ruka|rkka|kkaa)\b"
+    # 8 Dec eval (the client's own chats): "vanga mudiuma", "chance iruka", "win panvena", "நல்ல நேரமா?"
+    r"|\b\w+(?:vena|vaena)\b|\bnalla\s*(?:neram|kaalam)aa?\b|நல்ல\s*(?:நேர|கால)மா"
     r"|(?:லாமா|குமா|ருமா|டுமா|யுமா|ண்டா|ருக்கா|ங்களா|லமா|ணுமா|னுமா|றுமா|லுமா|ல்லதா)(?=[\s?!.,]|$)"
     r"|\bnall?a(?:dh|th)aa?\b"   # 8 Dec: வேணுமா, மாறுமா, நல்லதா, "nalladha" ("time ah?" is already a when question)
     r"|^\s*(?:will|would|is|are|am|can|could|should|shall|do|does|did)\b.*\?\s*$", re.IGNORECASE)

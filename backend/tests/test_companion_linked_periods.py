@@ -153,6 +153,21 @@ def test_code_window_line_for_each_case():
     assert marriage == "இப்போ தெளிவான அறிகுறி இல்ல; next: செவ்வாய் தசை - சுக்கிரன் புத்தி, மே 2027 - ஜூலை 2028"
 
 
+NINTH = {"id": "9.9", "name": "ninth lord only", "words": "ninth", "lords": [9]}   # சனி: no listed புத்தி links
+
+
+def test_no_linked_period_ahead_still_ends_the_line():
+    """Pre-push eval 8 Dec: house/travel questions got the bare opener, saying nothing of what comes, and the model
+    then offered its own undated புதன் புத்தி. Say there is none in this dasa, or at least end the line."""
+    whole = astrology.linked_periods(_chart(), NINTH)   # the listed புத்திகள் run to the dasa's end
+    for kind in ("VERDICT", "TIME WINDOW"):
+        assert astrology.code_window_line(whole, kind) == "இப்போ தெளிவான அறிகுறி இல்ல; இந்த தசையில அடுத்த சாதகமான புத்தி இல்ல"
+    assert astrology.neutral_window_line(whole).endswith("இந்த தசையில அடுத்த சாதகமான புத்தி இல்ல")
+    short = _chart()
+    short.bhuktis = short.bhuktis[:3]   # the list stops before the dasa's end: "none later" isn't known
+    assert astrology.code_window_line(astrology.linked_periods(short, NINTH), "VERDICT") == "இப்போ தெளிவான அறிகுறி இல்ல."
+
+
 def test_loan_verdict_must_name_the_caution_period():
     linked = astrology.linked_periods(_chart(), RULES[1])
     assert astrology.needs_caution("இப்போ தெளிவான அறிகுறி இல்ல", linked, "VERDICT")
@@ -220,6 +235,17 @@ def test_engine_order_word_gets_a_redo(env):
     r = reply(env.jothidar["id"], "business pannalama?", app_data=APP_DATA)
     assert "வேண்டாம்" not in r.text
     assert any("gentle advice" in m["content"] for m in env.state["llm"][-1]["messages"] if m["role"] == "user")
+
+
+def test_engine_lifespan_word_gets_a_redo_and_never_goes_out(env):
+    """Rules 7 and 29 forbid ஆயுள், yet the pre-push eval 8 Dec found it in 4 of 366 replies: code holds it now."""
+    from tests.test_companion_chart_guard import APP_DATA, _guard
+    _guard(env)
+    env.state["replies"] = ["[mood: calm] [used: none] உங்க ஆயுள் நல்லா இருக்கு. உடல் நலத்தை கவனிங்க.",
+                            "[mood: calm] [used: none] உங்க ஆயுள் பத்தி சொல்றேன். உடல் நலத்தை கவனிங்க."]
+    r = reply(env.jothidar["id"], "Health epdi irukum?", app_data=APP_DATA)
+    assert "ஆயுள்" not in r.text and "உடல் நலத்தை" in r.text   # the redo still said it: that sentence is cut
+    assert any("lifespan" in m["content"] for m in env.state["llm"][-1]["messages"] if m["role"] == "user")
 
 
 def test_engine_sad_small_talk_gets_no_chart_reading(env, monkeypatch):

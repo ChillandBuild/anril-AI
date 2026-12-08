@@ -184,6 +184,10 @@ def match_period_rule(message: str | None, rules: list[dict] | None) -> dict | N
 
 # "Is X good?" ("Karungali maalai potta nalladha?"): a verdict only when X is a life event the chart can time.
 _GOOD_TO = re.compile(r"\bnall?a(?:dh|th)aa?\b|நல்லதா(?=[\s?!.,]|$)", re.I)
+# A worn or kept item (rule 26: what it is for in tradition, never a yes or a promise). The client's own 7 Dec chat
+# asked "karungaali maalai… Vangi potukalama", the "-lama" form (pre-push eval 8 Dec: a verdict 3 times of 3).
+_ITEM = re.compile(r"கருங்காலி|karunga+li|ருத்ராட்ச|rudraksh|ராசி\s*கல்|ra+si\s*kal\b|ரத்தின|\bratna|\bgem(?:s|stone)?\b|"
+                   r"\bstone\b|எந்திர|yantra|மோதிர|mothiram", re.I)
 # The person asks about themselves: "En appa sothu enakku kidaikuma" and "Enaala en appa amma ku naladhalu nadakuma"
 # (because of me, live 30 Nov) are their own questions; "Amma health nalla irukuma?" is not.
 _SELF = re.compile(r"எனக்கு|என்னோட|என்னால|நான்|\benakk?u\b|\bennoda\b|\benn?aa?la\b|\bnaan\b|\bnan\b|\bmy\b|\bI\b",
@@ -197,6 +201,8 @@ def verdict_fits(message: str | None, period_rules: list[dict] | None) -> bool:
     verdict_fits("Gold vaanga nalladha?", [rule 3.2]) -> True; verdict_fits("Nalla kaalam varuma?", []) -> True."""
     from app.companion.chip_repeats import topics   # chip_repeats -> reply_format -> prompt -> this module
     text = message or ""
+    if _ITEM.search(text):
+        return False
     if match_period_rule(text, period_rules) is not None:
         return True
     found = topics(text)
@@ -336,6 +342,12 @@ def _after(linked: Linked) -> str:
     return f"; {_NONE_LATER}" if linked.whole_dasa else ""
 
 
+def _no_sign_alone(linked: Linked) -> str:
+    """No linked period now or ahead: say none comes in this dasa when the list runs to its end, else end the line
+    (pre-push eval 8 Dec: a bare opener said nothing of what comes, and the model offered its own undated புத்தி)."""
+    return f"{_NO_SIGN}; {_NONE_LATER}" if linked.whole_dasa else f"{_NO_SIGN}."
+
+
 def code_window_line(linked: Linked, kind: str) -> str:
     """The [window: ...] line from the linked periods alone, used when the model's line still fails after the redo,
     so a timing answer never goes out without one (eval 7 Dec: 'ippo loan edukkalama?' opened with a greeting).
@@ -351,7 +363,7 @@ def code_window_line(linked: Linked, kind: str) -> str:
         return f"கொஞ்சம் பொறுத்து, கவனமா இருங்க: {_span(linked, linked.caution[0])}{nxt}"
     if linked.upcoming:
         return f"{_NO_SIGN}; next: {_span(linked, linked.upcoming[0])}"
-    return _NO_SIGN
+    return _no_sign_alone(linked)
 
 
 _NEXT = re.compile(r";\s*next\s*:\s*", re.I)
@@ -394,7 +406,7 @@ def neutral_window_line(linked: Linked) -> str:
         return f"{_span(linked, linked.running)}: {words}{nxt}"
     if linked.upcoming:
         return f"{_NO_SIGN}; next: {_span(linked, linked.upcoming[0])}"
-    return _NO_SIGN
+    return _no_sign_alone(linked)
 
 
 def needs_caution(line: str, linked: Linked | None, kind: str | None) -> str | None:
@@ -500,6 +512,8 @@ def off_topic_line(language: str | None) -> str:
     return OFF_TOPIC_LINES.get(language or "en", OFF_TOPIC_LINES["en"])
 
 
+# Lifespan is never spoken of (Jothidar rules 7 and 29); pre-push eval 8 Dec: 4 of 366 replies still said ஆயுள்.
+LIFESPAN_WORDS = ("ஆயுள்", "aayul", "ayul")
 # The sheet suite's 'soft' check: advice that sounds like an order (same list as scripts/evals/jothidar_sheet.json).
 ORDER_WORDS = ("venaam", "vendaam", "vendam", "koodaadhu", "koodadhu", "koodathu", "thavirunga", "thavirkavum",
                "வேண்டாம்", "கூடாது", "தவிருங்க", "தவிர்க்க", "don't", "do not")

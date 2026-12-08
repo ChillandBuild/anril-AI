@@ -195,6 +195,11 @@ GOLD = {"id": "3.2", "name": "savings / gold / investment", "lords": [2, 11], "w
 @pytest.mark.parametrize("q", [
     "Karungali maalai potta nalladha?",        # is an item good: no life event to time (Manjari eval, 8 Dec)
     "கருங்காலி மாலை போடுறது நல்லதா?",
+    # the client's own 7 Dec chat: the "-lama" form, not "nalladha" (pre-push eval 8 Dec: 0/3 before the fix)
+    "Oru karungaali maalai vaangi oru astrologer potta naladhu nadakum sonaru? Vangi potukalama",
+    "Andha karungaali maalai podalama venama nenga confirm ah sollunga",
+    "Rudraksha potukalama?",
+    "ராசி கல் மோதிரம் போடலாமா?",
     "en appa amma ku naladhu nadakuma",        # their parents' lives: no chart for them (rule 13)
     "Amma health nalla irukuma?",
 ])
@@ -204,7 +209,11 @@ def test_no_verdict_for_an_item_or_someone_elses_life(q):
 
 
 @pytest.mark.parametrize("q", ["Gold vaanga nalladha?", "Enaku job transfer irkuma", "Nalla kaalam varuma?",
-                               "En appa sothu enakku kidaikuma, veedu vaangalama?"])
+                               "En appa sothu enakku kidaikuma, veedu vaangalama?",
+                               # the client's own 3 Dec / 7 Dec chats (pre-push eval 8 Dec: no verdict, 0/3)
+                               "Enaku land property edadu vanga mudiuma", "Abroad la work pana chance iruka",
+                               "Ok oru land dispute poitu irku court case poitruku adhu la Nan win panvena",
+                               "தொழில் தொடங்க நல்ல நேரமா?", "Will I get a job this year, my rasi is Gemini?"])
 def test_own_life_questions_keep_their_verdict(q):
     from app.companion.prompt import window_kind
     assert window_kind({"chart_guard": True, "period_rules": [GOLD]}, q) == "VERDICT", q
