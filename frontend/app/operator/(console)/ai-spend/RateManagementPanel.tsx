@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { DollarSign, Check } from "lucide-react";
 import { operatorFetch } from "@/lib/operator";
+import { PROVIDER_LABELS } from "./format";
 
 interface ConfiguredRate {
   provider: string;
@@ -9,11 +10,14 @@ interface ConfiguredRate {
   input_rate_per_1k_inr: number;
   output_rate_per_1k_inr: number;
   updated_at: string;
+  /** Only ever used for embeddings: no output tokens, so no output rate. */
+  embedding?: boolean;
 }
 
 interface MissingRate {
   provider: string;
   model: string;
+  embedding?: boolean;
 }
 
 interface RatesData {
@@ -21,18 +25,12 @@ interface RatesData {
   missing: MissingRate[];
 }
 
-const PROVIDER_LABELS: Record<string, string> = {
-  groq: "Groq",
-  gemini: "Google",
-  openai: "OpenAI",
-  sarvam: "Sarvam",
-};
-
 function RateRow({
-  provider, model, initialInput, initialOutput, onSaved,
+  provider, model, embedding = false, initialInput, initialOutput, onSaved,
 }: {
   provider: string;
   model: string;
+  embedding?: boolean;
   initialInput: number | "";
   initialOutput: number | "";
   onSaved: () => void;
@@ -53,7 +51,7 @@ function RateRow({
         body: JSON.stringify({
           provider, model,
           input_rate_per_1k_inr: Number(inputRate) || 0,
-          output_rate_per_1k_inr: Number(outputRate) || 0,
+          output_rate_per_1k_inr: embedding ? 0 : Number(outputRate) || 0,
         }),
       });
       setSaved(true);
@@ -86,6 +84,9 @@ function RateRow({
         />
       </td>
       <td className="py-2 pr-3">
+        {embedding ? (
+          <span className="text-[11px] text-ink-muted" title="Embedding models are billed on input only">— input only</span>
+        ) : (
         <input
           type="number"
           min={0}
@@ -95,11 +96,12 @@ function RateRow({
           placeholder="0.00"
           className="w-24 rounded-md border border-border px-2 py-1 text-xs font-mono focus:border-primary focus:outline-none"
         />
+        )}
       </td>
       <td className="py-2 text-right">
         <button
           onClick={save}
-          disabled={saving || inputRate === "" || outputRate === ""}
+          disabled={saving || inputRate === "" || (!embedding && outputRate === "")}
           className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-40"
         >
           {saved ? <Check size={12} /> : null}
@@ -158,13 +160,14 @@ export function RateManagementPanel({ onSaved }: { onSaved: () => void }) {
             </thead>
             <tbody>
               {data.missing.map(m => (
-                <RateRow key={`${m.provider}:${m.model}`} provider={m.provider} model={m.model} initialInput="" initialOutput="" onSaved={handleSaved} />
+                <RateRow key={`${m.provider}:${m.model}`} provider={m.provider} model={m.model} embedding={m.embedding} initialInput="" initialOutput="" onSaved={handleSaved} />
               ))}
               {data.configured.map(c => (
                 <RateRow
                   key={`${c.provider}:${c.model}`}
                   provider={c.provider}
                   model={c.model}
+                  embedding={c.embedding}
                   initialInput={c.input_rate_per_1k_inr}
                   initialOutput={c.output_rate_per_1k_inr}
                   onSaved={handleSaved}

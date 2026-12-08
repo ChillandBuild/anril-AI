@@ -5,6 +5,7 @@ import time
 import httpx
 
 from app.config_dynamic import require_tenant_setting
+from app.services.token_meter import record_embedding_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -12,6 +13,7 @@ _JINA_URL = "https://api.jina.ai/v1/embeddings"
 _MODEL = "jina-embeddings-v3"
 EMBED_DIM = 512  # Matryoshka-truncated; matches knowledge_chunks.embedding vector(512)
 _MAX_BATCH = 100
+_METER_PURPOSE = "embed_knowledge"  # AI Spend page: knowledge, situations and catalog search
 
 # Jina task types tune the embedding for its role (asymmetric retrieval).
 _TASK_DOCUMENT = "retrieval.passage"
@@ -65,7 +67,9 @@ async def _call_jina(inputs: list[str], task: str, tenant_id: str | None) -> lis
     resp = await _post_with_retry(headers, payload)
     if resp.status_code != 200:
         raise EmbeddingError(f"Jina {resp.status_code}: {resp.text[:300]}")
-    rows = (resp.json() or {}).get("data") or []
+    body = resp.json() or {}
+    record_embedding_tokens(tenant_id, _METER_PURPOSE, "jina", _MODEL, (body.get("usage") or {}).get("total_tokens"))
+    rows = body.get("data") or []
     ordered = sorted(rows, key=lambda r: r.get("index", 0))
     vectors = [r["embedding"] for r in ordered]
     if len(vectors) != len(inputs):

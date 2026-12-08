@@ -39,8 +39,22 @@ class ProviderRatesTests(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         body = res.json()["data"]
         self.assertEqual(len(body["configured"]), 1)
-        self.assertEqual(body["missing"], [{"provider": "gemini", "model": "gemini-3.1-flash-lite"}])
+        self.assertEqual(body["missing"], [{"provider": "gemini", "model": "gemini-3.1-flash-lite", "embedding": False}])
+        self.assertFalse(body["configured"][0]["embedding"])
         db.rpc.assert_called_once_with("distinct_token_usage_pairs", {})
+
+    @patch("app.routes.operator.get_supabase")
+    def test_embedding_models_are_flagged_for_an_input_only_rate(self, mock_get_db):
+        db = MagicMock()
+        db.table.return_value.select.return_value.execute.return_value.data = []
+        db.rpc.return_value.execute.return_value.data = [
+            {"provider": "jina", "model": "jina-embeddings-v3", "embedding": True},
+            {"provider": "gemini", "model": "gemini-3.1-flash-lite", "embedding": False},
+        ]
+        mock_get_db.return_value = db
+        missing = self.client.get("/api/v1/operator/provider-rates").json()["data"]["missing"]
+        self.assertEqual({m["model"]: m["embedding"] for m in missing},
+                         {"jina-embeddings-v3": True, "gemini-3.1-flash-lite": False})
 
     @patch("app.routes.operator.get_supabase")
     def test_put_upserts_a_rate(self, mock_get_db):

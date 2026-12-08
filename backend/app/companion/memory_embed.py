@@ -14,6 +14,7 @@ import logging
 import httpx
 
 from app.config_dynamic import require_tenant_setting
+from app.services.token_meter import record_embedding_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +25,7 @@ _GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{_GEMINI
 _JINA_MODEL = "jina-embeddings-v5-text-small"
 _JINA_URL = "https://api.jina.ai/v1/embeddings"
 _BATCH = 50
+_METER_PURPOSE = "embed_companion"  # AI Spend page: companion memory and knowledge
 _RETRY_DELAYS = (0.0, 1.0, 3.0)
 _slots = asyncio.Semaphore(4)   # per process, so a backfill can't starve the reply path's queries
 
@@ -57,6 +59,8 @@ async def _gemini(texts: list[str], kind: str, tenant_id: str, retries: bool = T
                              "content": {"parts": [{"text": _gemini_text(t, kind)}]},
                              "outputDimensionality": DIM} for t in texts]}
     data = await _post(_GEMINI_URL, {"x-goog-api-key": key, "Content-Type": "application/json"}, payload, retries)
+    record_embedding_tokens(tenant_id, _METER_PURPOSE, "gemini", _GEMINI_MODEL,
+                            (data.get("usageMetadata") or {}).get("promptTokenCount"))
     return [e.get("values") or [] for e in data.get("embeddings") or []]
 
 
@@ -66,6 +70,7 @@ async def _jina(texts: list[str], kind: str, tenant_id: str, retries: bool = Tru
                "dimensions": DIM, "input": texts}
     data = await _post(_JINA_URL, {"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
                        payload, retries)
+    record_embedding_tokens(tenant_id, _METER_PURPOSE, "jina", _JINA_MODEL, (data.get("usage") or {}).get("total_tokens"))
     return [r.get("embedding") or [] for r in sorted(data.get("data") or [], key=lambda r: r.get("index", 0))]
 
 

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Cpu } from "lucide-react";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts";
 import { API_URL, getAuthHeaders } from "@/lib/api";
+import { fmt, fmtCost, isoDaysAgo, PROVIDER_LABELS } from "../../../ai-spend/format";
 
 async function apiFetch<T>(path: string): Promise<T> {
   const auth = await getAuthHeaders();
@@ -44,8 +45,17 @@ interface UnratedModel {
   model: string;
 }
 
+/** Embedding calls (search indexing): input tokens only, kept out of every LLM number above. */
+interface EmbeddingUsage {
+  calls: number;
+  input_tokens: number;
+  estimated_cost: number;
+  has_unrated: boolean;
+}
+
 interface TokenUsageData {
   totals: TokenTotals;
+  embeddings?: EmbeddingUsage;
   by_feature: FeatureUsage[];
   by_model: ModelUsage[];
   daily: DailyUsage[];
@@ -67,32 +77,9 @@ const PURPOSE_LABELS: Record<string, string> = {
   voice_reply_tts: "Voice Reply (TTS)",
 };
 
-const PROVIDER_LABELS: Record<string, string> = {
-  groq: "Groq",
-  gemini: "Google",
-  openai: "OpenAI",
-  sarvam: "Sarvam",
-};
-
 type Range = "30" | "90" | "all" | "custom";
 
 const MIN_BAR_WIDTH = 28;
-
-function isoDaysAgo(days: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - days);
-  return d.toISOString().slice(0, 10);
-}
-
-function fmt(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return n.toLocaleString("en-IN");
-}
-
-function fmtCost(n: number): string {
-  return `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
-}
 
 function FeatureBar({ item, maxTotal }: { item: FeatureUsage; maxTotal: number }) {
   const total = item.input_tokens + item.output_tokens;
@@ -134,6 +121,7 @@ export function TokenUsageCard({ tenantId }: { tenantId: string }) {
 
   const totals = data?.totals ?? { calls: 0, input_tokens: 0, output_tokens: 0, estimated_cost: 0, has_unrated: false };
   const totalTokens = totals.input_tokens + totals.output_tokens;
+  const emb = data?.embeddings;   // absent from an older backend
   const avgPerCall = totals.calls > 0 ? Math.round(totalTokens / totals.calls) : 0;
   const maxFeatureTotal = Math.max(0, ...(data?.by_feature ?? []).map(f => f.input_tokens + f.output_tokens));
 
@@ -191,7 +179,7 @@ export function TokenUsageCard({ tenantId }: { tenantId: string }) {
       {!error && loading && <p className="py-6 text-center text-sm text-ink-muted">Loading…</p>}
 
       {!error && !loading && totalTokens === 0 && (
-        <p className="py-6 text-center text-sm text-ink-muted">No AI usage recorded in this window.</p>
+        <p className="py-6 text-center text-sm text-ink-muted">No LLM usage recorded in this window.</p>
       )}
 
       {!error && !loading && !!data && totals.has_unrated && (
@@ -313,6 +301,19 @@ export function TokenUsageCard({ tenantId }: { tenantId: string }) {
             Estimated cost is computed from admin-set rates and may not exactly match your provider invoice.
           </p>
         </>
+      )}
+
+      {!error && !loading && emb && emb.calls > 0 && (
+        <div className="mt-4 flex flex-wrap items-baseline gap-x-4 gap-y-1 rounded-xl border border-border-subtle bg-background px-3 py-2.5 text-xs">
+          <span className="font-bold uppercase tracking-wide text-ink-muted">Embeddings</span>
+          <span className="font-mono text-ink">{fmt(emb.input_tokens)} tokens</span>
+          <span className="font-mono text-ink">{emb.calls.toLocaleString("en-IN")} calls</span>
+          <span className="font-mono text-ink">
+            {emb.estimated_cost > 0 || !emb.has_unrated ? fmtCost(emb.estimated_cost) : <span className="text-ink-muted">no rate set</span>}
+            {emb.has_unrated && emb.estimated_cost > 0 && <span className="ml-0.5 text-warning" title="Some embedding models have no cost rate yet">*</span>}
+          </span>
+          <span className="text-ink-muted">search indexing, not in the totals above</span>
+        </div>
       )}
     </div>
   );

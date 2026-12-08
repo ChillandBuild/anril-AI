@@ -36,6 +36,8 @@ from app.services.voice_campaign_common import (
 )
 from app.services.voice_inbound import tenants_for_caller_id
 from app.services.token_pricing import estimate_cost, get_rates, upsert_rate
+from app.services.token_meter import is_embedding
+from app.services.reports_common import today_ist
 from app.services.subscription_requests import approve_request, reject_request
 from app.services.rbac import ensure_default_roles, is_telecaller_role, normalize_permissions
 from app.utils.db_retry import execute_with_retry
@@ -1091,10 +1093,8 @@ def get_client_token_usage(
     contract as the fleet endpoint's custom range."""
     db = get_supabase()
 
-    query = db.table("tenant_token_usage").select(
-        "usage_date, purpose, provider, model, calls, input_tokens, output_tokens"
-    ).eq("tenant_id", tenant_id)
-
+    p_from: str | None = None
+    p_to: str | None = None
     if from_date and to_date:
         try:
             from_d = datetime.fromisoformat(from_date).date()
@@ -1103,13 +1103,15 @@ def get_client_token_usage(
             raise HTTPException(status_code=400, detail="from_date/to_date must be YYYY-MM-DD")
         if to_d < from_d:
             raise HTTPException(status_code=400, detail="to_date must be on or after from_date")
-        query = query.gte("usage_date", from_d.isoformat()).lt("usage_date", (to_d + timedelta(days=1)).isoformat())
+        p_from, p_to = from_d.isoformat(), (to_d + timedelta(days=1)).isoformat()
     elif not all_time:
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=range_days)).date().isoformat()
-        query = query.gte("usage_date", cutoff)
+        p_from = (today_ist() - timedelta(days=range_days)).isoformat()
 
-    rows = query.execute().data or []
     rates = get_rates(db)
+    # Embedding usage ("embed_*" purposes) is reported apart and never enters the LLM numbers below.
+    split = _partition(_rollup(db, p_from, p_to, tenant_id))
+    rows = split["llm"]["groups"]
+    embeddings = _aggregate_token_rows(split["emb"]["groups"], rates)["totals"]
 
     totals = {"calls": 0, "input_tokens": 0, "output_tokens": 0, "estimated_cost": 0.0}
     by_feature: dict[str, dict] = {}
@@ -1150,9 +1152,10 @@ def get_client_token_usage(
         else:
             model_row["has_unrated"] = True
 
+    for r in split["llm"]["daily"]:
         day = by_day.setdefault(r["usage_date"], {"date": r["usage_date"], "input_tokens": 0, "output_tokens": 0})
-        day["input_tokens"] += in_tok
-        day["output_tokens"] += out_tok
+        day["input_tokens"] += r["input_tokens"]
+        day["output_tokens"] += r["output_tokens"]
 
     return {
         "data": {
@@ -1161,9 +1164,29 @@ def get_client_token_usage(
             "by_model": sorted(by_model.values(), key=lambda x: x["input_tokens"] + x["output_tokens"], reverse=True),
             "daily": sorted(by_day.values(), key=lambda x: x["date"]),
             "unrated_models": [{"provider": p, "model": m} for p, m in sorted(unrated_models)],
+            "embeddings": embeddings,
         },
         "range_days": None if (all_time or (from_date and to_date)) else range_days,
     }
+
+
+def _rollup(db, p_from: str | None, p_to: str | None, tenant_id: str | None = None, daily: bool = True) -> dict:
+    """Usage summed in Postgres (migration 385), returned as one jsonb value -- never raw rows,
+    which REST would silently cut at 1,000. p_from inclusive, p_to exclusive, None = open.
+    {"groups": [{tenant_id, purpose, provider, model, calls, input_tokens, output_tokens}],
+     "daily":  [{usage_date, purpose, provider, model, calls, input_tokens, output_tokens}]}"""
+    params = {"p_from": p_from, "p_to": p_to, "p_tenant_id": tenant_id, "p_daily": daily}
+    data = db.rpc("token_usage_rollup", params).execute().data or {}
+    return {"groups": data.get("groups") or [], "daily": data.get("daily") or []}
+
+
+def _partition(rollup: dict) -> dict[str, dict]:
+    """Split a rollup once into LLM usage and embedding usage ("embed_*" purposes)."""
+    out = {"llm": {"groups": [], "daily": []}, "emb": {"groups": [], "daily": []}}
+    for part in ("groups", "daily"):
+        for r in rollup[part]:
+            out["emb" if is_embedding(r["purpose"]) else "llm"][part].append(r)
+    return out
 
 
 class ProviderRateUpsert(BaseModel):
@@ -1187,12 +1210,15 @@ def list_provider_rates(_admin: dict = Depends(get_system_admin)):
     configured_keys = {(r["provider"], r["model"]) for r in configured}
 
     seen = db.rpc("distinct_token_usage_pairs", {}).execute().data or []
-    missing = sorted({(r["provider"], r["model"]) for r in seen} - configured_keys)
+    # "embedding": every recorded row of the model is an embedding call (migration 385), so the
+    # form asks for an input rate only. Missing before 385 is applied -> treated as False.
+    embedding = {(r["provider"], r["model"]): bool(r.get("embedding")) for r in seen}
+    missing = sorted(set(embedding) - configured_keys)
 
     return {
         "data": {
-            "configured": configured,
-            "missing": [{"provider": p, "model": m} for p, m in missing],
+            "configured": [{**r, "embedding": embedding.get((r["provider"], r["model"]), False)} for r in configured],
+            "missing": [{"provider": p, "model": m, "embedding": embedding[(p, m)]} for p, m in missing],
         }
     }
 
@@ -1204,9 +1230,10 @@ def set_provider_rate(payload: ProviderRateUpsert, _admin: dict = Depends(get_sy
     return {"data": {"status": "ok"}}
 
 
-def _aggregate_token_rows(rows: list[dict], rates: dict) -> dict:
+def _aggregate_token_rows(rows: list[dict], rates: dict, daily: list[dict] = ()) -> dict:
     """Shared aggregation core for the fleet endpoint -- run once on the
-    current window and once on the prior window (for trend deltas)."""
+    current window and once on the prior window (for trend deltas).
+    rows: token_usage_rollup "groups" (per client/purpose/model); daily: its "daily" list."""
     totals = {"calls": 0, "input_tokens": 0, "output_tokens": 0, "estimated_cost": 0.0, "has_unrated": False}
     by_provider: dict[str, dict] = {}
     by_feature: dict[str, dict] = {}
@@ -1235,8 +1262,9 @@ def _aggregate_token_rows(rows: list[dict], rates: dict) -> dict:
             else:
                 entry["has_unrated"] = True
 
+    for r in daily:
         day = by_day.setdefault(r["usage_date"], {"date": r["usage_date"]})
-        day[r["provider"]] = day.get(r["provider"], 0) + in_tok + out_tok
+        day[r["provider"]] = day.get(r["provider"], 0) + r["input_tokens"] + r["output_tokens"]
 
     return {
         "totals": totals,
@@ -1247,7 +1275,36 @@ def _aggregate_token_rows(rows: list[dict], rates: dict) -> dict:
     }
 
 
-def _pct_trend(current: int, prior: int) -> float | None:
+_EMPTY_BUCKET = {"calls": 0, "input_tokens": 0, "output_tokens": 0, "estimated_cost": 0.0, "has_unrated": False}
+_EMPTY_AGG = {"totals": _EMPTY_BUCKET, "by_client": {}}
+
+
+def _tokens(bucket: dict) -> int:
+    return bucket["input_tokens"] + bucket["output_tokens"]
+
+
+def _ranked(groups: dict[str, dict], key_name: str) -> list[dict]:
+    """{"gemini": {...}} -> [{"provider": "gemini", ...}], most tokens first."""
+    return sorted(({key_name: k, **v} for k, v in groups.items()), key=_tokens, reverse=True)
+
+
+def _split_aggregate(rollup: dict, rates: dict) -> dict:
+    """LLM usage and embedding usage ("embed_*" purposes) aggregated apart."""
+    return {k: _aggregate_token_rows(v["groups"], rates, v["daily"]) for k, v in _partition(rollup).items()}
+
+
+_IN_CHUNK = 200   # ids per tenants lookup: 1,000+ UUIDs in one ?id=in.(...) URL is ~40 KB and gets refused
+
+
+def _tenant_names(db, tenant_ids: list[str]) -> dict[str, str]:
+    names: dict[str, str] = {}
+    for i in range(0, len(tenant_ids), _IN_CHUNK):
+        rows = db.table("tenants").select("id, name").in_("id", tenant_ids[i:i + _IN_CHUNK]).execute().data or []
+        names.update({t["id"]: t["name"] for t in rows})
+    return names
+
+
+def _pct_trend(current: float, prior: float) -> float | None:
     """None when there's no meaningful baseline (all-time view, or the prior
     window had zero activity) -- a client that went from 0 to any usage isn't
     a "% increase," it's new, and dividing by zero would misrepresent that."""
@@ -1275,15 +1332,8 @@ def get_fleet_token_usage(
     db = get_supabase()
     rates = get_rates(db)
 
-    def fetch(gte_date: str | None, lt_date: str | None = None) -> list[dict]:
-        q = db.table("tenant_token_usage").select(
-            "tenant_id, usage_date, purpose, provider, model, calls, input_tokens, output_tokens"
-        )
-        if gte_date is not None:
-            q = q.gte("usage_date", gte_date)
-        if lt_date is not None:
-            q = q.lt("usage_date", lt_date)
-        return q.execute().data or []
+    def fetch(gte_date: str | None, lt_date: str | None = None, daily: bool = True) -> dict:
+        return _rollup(db, gte_date, lt_date, daily=daily)
 
     if from_date and to_date:
         try:
@@ -1296,36 +1346,34 @@ def get_fleet_token_usage(
         window_days = (to_d - from_d).days + 1
         rows = fetch(from_d.isoformat(), (to_d + timedelta(days=1)).isoformat())
         prior_from = from_d - timedelta(days=window_days)
-        prior = _aggregate_token_rows(fetch(prior_from.isoformat(), from_d.isoformat()), rates)
+        prior = _split_aggregate(fetch(prior_from.isoformat(), from_d.isoformat(), daily=False), rates)
     elif all_time:
         rows = fetch(None)
         prior = None
     else:
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=range_days)).date()
+        cutoff = today_ist() - timedelta(days=range_days)   # usage_date is an IST day
         prior_cutoff = cutoff - timedelta(days=range_days)
         rows = fetch(cutoff.isoformat())
-        prior = _aggregate_token_rows(fetch(prior_cutoff.isoformat(), cutoff.isoformat()), rates)
+        prior = _split_aggregate(fetch(prior_cutoff.isoformat(), cutoff.isoformat(), daily=False), rates)
 
-    current = _aggregate_token_rows(rows, rates)
+    # Embedding rows (purpose "embed_*") get their own block and never enter the LLM numbers.
+    cur = _split_aggregate(rows, rates)
+    current, current_emb = cur["llm"], cur["emb"]
+    prior_llm = prior["llm"] if prior else _EMPTY_AGG   # all time: no prior window -> every trend is None
+    prior_emb = prior["emb"] if prior else _EMPTY_AGG
 
-    tenant_ids = list(current["by_client"].keys())
-    tenant_names: dict[str, str] = {}
-    if tenant_ids:
-        trows = db.table("tenants").select("id, name").in_("id", tenant_ids).execute().data or []
-        tenant_names = {t["id"]: t["name"] for t in trows}
+    tenant_ids = list(current["by_client"].keys() | current_emb["by_client"].keys())
+    tenant_names = _tenant_names(db, tenant_ids)
 
     total_clients_row = db.table("tenants").select("id", count="exact").execute()
     total_clients = total_clients_row.count or 0
 
-    cur_total_tokens = current["totals"]["input_tokens"] + current["totals"]["output_tokens"]
-    prior_total_tokens = (prior["totals"]["input_tokens"] + prior["totals"]["output_tokens"]) if prior else 0
-    fleet_trend_pct = None if all_time else _pct_trend(cur_total_tokens, prior_total_tokens)
-
+    cur_total_tokens = _tokens(current["totals"])
     leaderboard = []
-    for tid, c in current["by_client"].items():
-        cur_tok = c["input_tokens"] + c["output_tokens"]
-        prior_c = prior["by_client"].get(tid) if prior else None
-        prior_tok = (prior_c["input_tokens"] + prior_c["output_tokens"]) if prior_c else 0
+    for tid in tenant_ids:
+        c = current["by_client"].get(tid, _EMPTY_BUCKET)
+        e = current_emb["by_client"].get(tid, _EMPTY_BUCKET)
+        cur_tok = _tokens(c)
         leaderboard.append({
             "tenant_id": tid,
             "tenant_name": tenant_names.get(tid, tid),
@@ -1335,23 +1383,33 @@ def get_fleet_token_usage(
             "estimated_cost": c["estimated_cost"],
             "has_unrated": c["has_unrated"],
             "share_of_fleet": (cur_tok / cur_total_tokens) if cur_total_tokens > 0 else 0.0,
-            "trend_pct": None if all_time else _pct_trend(cur_tok, prior_tok),
+            "trend_pct": _pct_trend(cur_tok, _tokens(prior_llm["by_client"].get(tid, _EMPTY_BUCKET))),
+            "embed_tokens": _tokens(e),
+            "embed_cost": e["estimated_cost"],
+            "embed_has_unrated": e["has_unrated"],
         })
-    leaderboard.sort(key=lambda x: x["input_tokens"] + x["output_tokens"], reverse=True)
+    leaderboard.sort(key=lambda x: (x["input_tokens"] + x["output_tokens"], x["embed_tokens"]), reverse=True)
 
     return {
         "data": {
-            "totals": {**current["totals"], "trend_pct": fleet_trend_pct},
-            "active_clients": len(current["by_client"]),
+            "totals": {
+                **current["totals"],
+                # The cost card compares rupees; the tokens card compares tokens.
+                "trend_pct": _pct_trend(current["totals"]["estimated_cost"], prior_llm["totals"]["estimated_cost"]),
+                "token_trend_pct": _pct_trend(cur_total_tokens, _tokens(prior_llm["totals"])),
+            },
+            "embeddings": {
+                "totals": {
+                    **current_emb["totals"],
+                    "trend_pct": _pct_trend(current_emb["totals"]["estimated_cost"], prior_emb["totals"]["estimated_cost"]),
+                },
+                "by_purpose": _ranked(current_emb["by_feature"], "purpose"),
+                "by_provider": _ranked(current_emb["by_provider"], "provider"),
+            },
+            "active_clients": len(tenant_ids),
             "total_clients": total_clients,
-            "by_provider": sorted(
-                [{"provider": p, **v} for p, v in current["by_provider"].items()],
-                key=lambda x: x["input_tokens"] + x["output_tokens"], reverse=True,
-            ),
-            "by_feature": sorted(
-                [{"purpose": p, **v} for p, v in current["by_feature"].items()],
-                key=lambda x: x["input_tokens"] + x["output_tokens"], reverse=True,
-            ),
+            "by_provider": _ranked(current["by_provider"], "provider"),
+            "by_feature": _ranked(current["by_feature"], "purpose"),
             "daily": sorted(current["by_day"].values(), key=lambda x: x["date"]),
             "leaderboard": leaderboard,
         },
