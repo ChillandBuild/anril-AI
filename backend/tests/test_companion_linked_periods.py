@@ -274,6 +274,83 @@ def test_lifespan_sentences_let_only_the_refusal_through(text, held):
     assert bool(astrology.lifespan_sentences(text)) is held
 
 
+# --- close family (AstroTamil 8 Dec, answer 2): code's profile line, then the verdict, then the reading ---------
+
+RISHABAM = {
+    "overview": {"lagnam": "Rishabam (Taurus)", "rasi": "Kadagam (Cancer)"},
+    "planets": [{"planet": "Venus", "rasi": "Mithunam", "house_from_lagnam": 2}],
+    "dasa": {"now": {"dasa": "Mars", "from": "2022-06-10", "to": "2029-06-10", "bhukti": "Mercury",
+                     "bhukti_from": "2025-12-09", "bhukti_to": "2026-12-06"},
+             "bhuktis_of_this_dasa": [["Mercury", "2025-12-09", "2026-12-06"], ["Ketu", "2026-12-06", "2027-05-03"],
+                                      ["Venus", "2027-05-03", "2028-07-03"]]},
+}
+
+
+def _family_env(env):
+    import json
+    from tests.test_companion_chart_guard import _guard
+    _guard(env)
+    return json.dumps(RISHABAM)
+
+
+def test_engine_family_question_opens_with_profile_line_then_verdict(env):
+    """Ok en husband health pathi solria (3 Dec chat): code's line, then the verdict from her 7th lord (செவ்வாய்:
+    not the running புதன் புத்தி, none later in the list), then the reading from her own chart."""
+    app = _family_env(env)
+    env.state["replies"] = ["[mood: calm] [used: none] உங்க 7ம் இடத்தோட அதிபதி செவ்வாய் பொறுமையை சொல்றார். "
+                            "அவர் உடம்பை கவனிக்க சொல்லுங்க, டாக்டரை பாருங்க."]
+    r = reply(env.jothidar["id"], "Ok en husband health pathi solria", app_data=app)
+    lines = r.text.splitlines()
+    assert lines[0] == astrology.family_line("husband")
+    assert lines[1].startswith(tuple(o for o, _ in astrology.NO_SIGN_LINES))
+    assert "7ம் இடத்தோட அதிபதி" in r.text
+    prompt = env.state["llm"][0]["messages"][-1]["content"]
+    assert "[CLOSE FAMILY" in prompt and "house 7" in prompt
+
+
+def test_engine_family_refusal_after_the_line_is_cut(env):
+    """Live 3 Dec: "உங்க கணவர் ஜாதகம் என்கிட்ட இல்லைங்க" after code's line would contradict it: redo, then cut."""
+    app = _family_env(env)
+    refusal = ("[mood: calm] [used: none] உங்க கணவர் ஜாதகம் என்கிட்ட இல்லைங்க. "
+               "உங்க 7ம் இடம் பொறுமையை சொல்லுது.")
+    env.state["replies"] = [refusal, refusal]
+    r = reply(env.jothidar["id"], "Ok en husband health pathi solria", app_data=app)
+    assert "என்கிட்ட இல்லை" not in r.text and "7ம் இடம் பொறுமையை" in r.text
+    assert r.text.startswith(astrology.family_line("husband"))
+    assert any("close family" in m["content"] for m in env.state["llm"][-1]["messages"] if m["role"] == "user")
+
+
+def test_engine_friend_question_has_no_family_line(env):
+    app = _family_env(env)
+    env.state["replies"] = ["[mood: calm] [used: none] உங்க friend ஜாதகம் என்கிட்ட இல்லைங்க. Profile சேர்த்து கேளுங்க."]
+    r = reply(env.jothidar["id"], "En friend ku job kidaikuma?", app_data=app)
+    assert "துல்லியமா சொல்ல" not in r.text and "என்கிட்ட இல்லைங்க" in r.text   # rule 13 stays
+
+
+def test_engine_no_family_line_without_a_chart_or_on_a_question_back(env):
+    """Code review 8 Dec: the line needs a chart to read, and goes on readings only."""
+    import json
+    from tests.test_companion_chart_guard import _guard
+    from tests.test_companion_engine import FMT
+    _guard(env)
+    env.state["replies"] = ["[mood: calm] [used: none] உங்க ஜாதக விவரம் வரல."]
+    r = reply(env.jothidar["id"], "Ok en husband health pathi solria", app_data=json.dumps({"overview": {}}))
+    assert "துல்லியமா சொல்ல" not in r.text
+    env.state["replies"] = ["[mood: calm] [used: none] [tag: need_details] அவருக்கு என்ன பிரச்சனைன்னு சொல்லுங்க?"]
+    r = reply(env.jothidar["id"], "Ok en husband health pathi solria", app_data=_family_env(env), reply_format=FMT)
+    assert "துல்லியமா சொல்ல" not in r.text
+
+
+def test_a_family_verdict_is_kept_apart_from_her_own(env):
+    """A saved verdict for her husband's job is never reused for her own job question."""
+    from app.companion import verdicts
+    app = _family_env(env)
+    card = {"chart_guard": True, "period_rules": []}
+    own = verdicts.key_of(card, "Enaku velai kidaikuma", app)
+    husband = verdicts.key_of(card, "En husband ku velai kidaikuma", app)
+    assert own and husband and own[0] != husband[0] and "husband" in husband[0]
+
+
 def test_engine_sad_small_talk_gets_no_chart_reading(env, monkeypatch):
     """'naan romba sad-a feel panren' counts as small talk with no life topic: care, no chart reading."""
     from app.companion import engine

@@ -86,11 +86,31 @@ def _seed_store(fake: FakeSupabase, spec: dict) -> None:
         goals=[],
         rules=[],
     )
+    for chip in spec.get("starter_chips") or []:
+        fake.add("companion_chips", tenant_id=spec["tenant_id"], companion_id=spec["companion_id"], end_user_id=None,
+                 text=chip["text"], language=chip["language"], source="seed")
+
+
+def _live_starters(spec: dict, db) -> list[dict]:
+    """The character's starter chips from the live DB (read only), so a replay's chip ladder matches live: without
+    them a replay went straight to the FLOOR lines (pre-push eval 8 Dec). Any read error -> [] (the replay runs)."""
+    try:
+        rows = (db.table("companion_chips").select("text,language").eq("tenant_id", spec["tenant_id"])
+                .eq("companion_id", spec["companion_id"]).eq("source", "seed").limit(500).execute().data)
+    except Exception as exc:
+        print(f"starter chips not read ({type(exc).__name__}): the replay runs without them")
+        return []
+    return [{"text": r["text"], "language": r["language"]} for r in rows or [] if r.get("text")]
 
 
 async def _run_all(spec: dict, runs: int) -> list[dict]:
     rows: list[dict] = []
     real_supabase = store.get_supabase
+    if "starter_chips" not in spec:
+        try:
+            spec = {**spec, "starter_chips": _live_starters(spec, real_supabase())}
+        except Exception as exc:   # no DB settings (tests, a laptop without keys): run without them
+            print(f"starter chips not read ({type(exc).__name__}): the replay runs without them")
     real_llm = ai_reply._llm_chat
     real_llm_tools = ai_reply._llm_chat_with_tools
     real_kb_log = kb_learning.schedule_log

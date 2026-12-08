@@ -19,6 +19,7 @@ from typing import NamedTuple
 from app.companion import store
 from app.companion.chart_check import parse_app_data
 from app.companion.chip_repeats import topics
+from app.companion.packs.astrology import family_member
 from app.companion.prompt import window_kind
 from app.companion.reply_format import remedy_of, window_of, with_remedy, with_window
 
@@ -48,10 +49,12 @@ def period_of(app_data) -> str | None:
 
 def key_of(companion: dict, message: str, app_data) -> tuple[str, str, str] | None:
     """(topic, kind, period), or None when this reply carries no verdict worth keeping.
-    key_of(jothidar, "En husband velai eppo kidaikum", chart) -> ("job+marriage", "when", "ராகு-ராகு").
+    key_of(jothidar, "En husband velai eppo kidaikum", chart) -> ("husband+job+marriage", "when", "ராகு-ராகு").
     Small talk is not known yet here (the search runs alongside): the engine drops a "verdict" slot for it."""
     kind = KINDS.get(window_kind(companion, message))
     found = topics(message) if kind else set()
+    if found and (member := family_member(message)):   # her husband's job is not her own job (AstroTamil 8 Dec)
+        found = found | {member}
     period = period_of(app_data) if found else None
     if not period:
         return None

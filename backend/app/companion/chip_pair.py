@@ -1,4 +1,5 @@
-"""Every reply with a reply_format shows exactly 2 follow-up chips (Prem, 30 Nov 2026). Neither chip is on a
+"""Every reply with a reply_format shows 2 follow-up chips, or fewer once this person has used up every candidate:
+never a repeat (AstroTamil 8 Dec answer 1; until then 2 always, Prem 30 Nov 2026). Neither chip is on a
 topic the person asked (or tapped: a tap comes back as their message) in the last 7 days, this message included,
 in any script (chip_repeats.py; AstroTamil item 2, 30 Nov: until then chip 1 went on with this reply's topic).
 
@@ -6,16 +7,16 @@ The pair comes down a ladder, each step only when the one above left it short:
   1. the model's own ideas for this reply (4 of them; reply_format.format_block)
   2. the character's starter set in this language: written once by the model from the character's own settings
      (no customer text), in the background the first time step 2 is needed
-  3. FLOOR: 4 plain lines per language about the chat itself, for a character with no starter set yet.
-     Only exactly_two() adds them, to make the count: they never compete for chip 2 (eval 30 Nov: in the
-     ladder, "இது எப்படி வேலை செய்கிறது?" won chip 2 in 7 of 50 replies over the model's own ideas).
-exactly_two() is the last word: whatever came back, the reply leaves with 2.
+  3. FLOOR: 4 plain lines per language about the chat itself, only for a character with no starter set in this
+     language yet, and only after steps 1-2 left the pair short: they never compete for chip 2 (eval 30 Nov: in
+     the ladder, "இது எப்படி வேலை செய்கிறது?" won chip 2 in 7 of 50 replies over the model's own ideas).
+Nothing left -> 1 chip or none. up_to_two() is the last word: at most 2, and FLOOR lines only if the ladder failed.
 
 A chip this person was already shown (their last SHOWN_MAX shown chips, kept KEEP_DAYS) is dropped from every step
-above (text compared after strip(), case aside), the model's own ideas included. The old step "reuse the chips
-this person was shown before" is gone. FLOOR lines are the one exception: they are never remembered, so a person
-who has used up every other candidate may see one again (acceptable: 2 chips always beat 1).
-Reason: AstroTamil 8 Dec: a chip already shown never comes back (7 Dec: 37 of 50 shown chips had been shown before).
+above (text compared after strip(), case aside), the model's own ideas and FLOOR lines included. The old step
+"reuse the chips this person was shown before" is gone.
+Reason: AstroTamil 8 Dec: a chip already shown never comes back (7 Dec: 37 of 50 shown chips had been shown before);
+their answer 1 (8 Dec evening): when their 30 general questions are used up, 1 chip or none.
 
 Example, the hardest case: Karthik's very first message "வேலை எப்போ கிடைக்கும்?" and the AI call fails.
   1. no ideas  2. Jothidar AI's Tamil starter set: "அரசு வேலை கிடைக்குமா?" (most like his
@@ -59,7 +60,6 @@ FLOOR = {
 _TAMIL = re.compile(r"[\u0B80-\u0BFF]")
 _ENGLISH = re.compile(r"\b(what|when|will|how|is|are|my|the|can|should|do|does|i|which|why|me)\b", re.IGNORECASE)
 
-_FLOOR_LINES = frozenset(line for lines in FLOOR.values() for line in lines)
 _seeding: dict[tuple[str, str], float] = {}   # (companion_id, language) -> when a starter set was last asked for
 _tasks: set[asyncio.Task] = set()
 
@@ -132,20 +132,15 @@ def pair(tiers: list[list[tuple[str, object]]], asked: list[tuple[str, object]],
     return [first[0], second[0]] if second else [first[0]]
 
 
-def exactly_two(chips: list[str] | None, language: str, asked: list[str]) -> list[str]:
-    """The final count check, on every reply_format reply: 2 chips, whatever came before. Short -> FLOOR lines
-    that copy nothing shown or asked; if even those are all used up, FLOOR lines anyway (logged). FLOOR lines are
-    the one thing allowed to repeat to this person: they are never remembered as shown (AstroTamil 8 Dec)."""
-    out = [c for c in (chips or []) if c][:CHIPS]
-    if len(out) == CHIPS:
-        return out
-    floor = FLOOR.get(language) or FLOOR["en"]
-    used = {copy_key(t) for t in out + list(asked)}
-    out += [line for line in floor if copy_key(line) not in used][:CHIPS - len(out)]
-    if len(out) < CHIPS:
-        logger.warning("chip pair: every floor line was used; showing one again")
-        out += [line for line in floor if line not in out][:CHIPS - len(out)]
-    return out
+def up_to_two(chips: list[str] | None, language: str, asked: list[str]) -> list[str]:
+    """The final check, on every reply_format reply: at most 2 chips, no doubles. None (the ladder failed: nothing
+    could be read) -> FLOOR lines that copy nothing asked, so an outage still leaves something to tap.
+    up_to_two([], "en", []) -> [] (everything used up: none, never a repeat; AstroTamil 8 Dec answer 1)."""
+    if chips is None:
+        floor = FLOOR.get(language) or FLOOR["en"]
+        used = {copy_key(t) for t in asked}
+        return [line for line in floor if copy_key(line) not in used][:CHIPS]
+    return list(dict.fromkeys(c for c in chips if c))[:CHIPS]
 
 
 async def _read(coro) -> list[str]:
@@ -177,10 +172,10 @@ async def _seeds(tenant_id: str, companion: dict, language: str, may_seed: bool)
 
 
 async def two(tenant_id: str, companion: dict, person_id: str | None, ideas: list[str], asked: list[str],
-              language: str, *, may_seed: bool = True) -> list[str]:
+              language: str, *, may_seed: bool = True) -> list[str] | None:
     """The ladder (module docstring). asked: the person's questions, cleaned, the newest message last.
     language: chip_language(). may_seed=False: never start a starter-set call (a 503: the server is busy, or
-    has no AI key). Usually 2 chips; exactly_two() makes sure. Never raises."""
+    has no AI key). 2 chips, fewer once every candidate was used; None when the ladder failed. Never raises."""
     seed_task = shown_task = None
     try:
         shown_task = asyncio.ensure_future(_shown_keys(tenant_id, companion, person_id))
@@ -200,13 +195,18 @@ async def two(tenant_id: str, companion: dict, person_id: str | None, ideas: lis
         seeds = await (seed_task or _seeds(tenant_id, companion, language, may_seed))
         texts = list(dict.fromkeys(t for t in seeds if _norm(t) not in shown))
         fill = list(zip(texts, await chip_repeats.vectors(tenant_id, texts)))
-        return pair(top + [fill], asked_pairs, question_vector, strict=False)
+        chips = pair(top + [fill], asked_pairs, question_vector, strict=False)
+        if len(chips) < CHIPS and not seeds:   # no starter set yet: FLOOR fills, each line once per person
+            used = {copy_key(t) for t in chips + asked}
+            chips += [line for line in FLOOR.get(language) or FLOOR["en"]
+                      if _norm(line) not in shown and copy_key(line) not in used][:CHIPS - len(chips)]
+        return chips
     except Exception as exc:
         logger.warning("chip pair: ladder failed (%s)", type(exc).__name__)
         for task in (seed_task, shown_task):
             if task is not None:
                 task.cancel()
-        return []
+        return None
 
 
 # ---- remembering what was shown, and the starter set ---------------------------------------------------
@@ -222,11 +222,11 @@ def _background(coro) -> None:
 
 
 def remember(tenant_id: str, companion_id: str, person_id: str | None, chips: list[str], language: str) -> None:
-    """Keeps the pair this person was shown, so it never comes back (two()). FLOOR lines are not kept. Background."""
+    """Keeps the pair this person was shown, FLOOR lines included, so it never comes back (two()). Background."""
     if not person_id:
         return
     rows = [{"tenant_id": tenant_id, "companion_id": companion_id, "end_user_id": person_id, "text": c,
-             "language": language, "source": "shown"} for c in chips if c not in _FLOOR_LINES]
+             "language": language, "source": "shown"} for c in chips]
     if rows:
         _background(_save(rows))
 

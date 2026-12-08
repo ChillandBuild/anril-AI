@@ -419,9 +419,9 @@ async def _last_followups(tenant_id: str, companion_id: str, user_id: str, profi
         raise ApiError(503, "busy", "Couldn't read the follow-ups. Try again in a few seconds.",
                        {"Retry-After": "5"}) from exc
     chips = (row or {}).get("chips") or []
-    if len(chips) < 2:
+    if not chips:   # 1 chip is fine: a reply ends with 1 once everything else was used (AstroTamil 8 Dec answer 1)
         return {"fu1": None, "fu2": None, "message_id": None}
-    return {"fu1": chips[0], "fu2": chips[1], "message_id": row["id"]}
+    return {"fu1": chips[0], "fu2": chips[1] if len(chips) > 1 else None, "message_id": row["id"]}
 
 
 async def _rate_reply(tenant_id: str, user_id: str, profile_id: str | None, message_id: UUID, rating: str,

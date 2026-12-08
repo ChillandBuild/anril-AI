@@ -226,6 +226,14 @@ def test_followups_come_from_the_last_real_answer_never_a_greeting(env):  # noqa
     assert r.json() == {"fu1": first["chips"][0], "fu2": first["chips"][1], "message_id": first["message_id"]}
 
 
+def test_followups_card_shows_one_when_the_answer_had_one_chip(env):  # noqa: F811
+    """AstroTamil 8 Dec answer 1: a reply can end with 1 chip once everything else was used."""
+    body = _chat(env, reply_format=FORMAT)
+    row = next(m for m in env.db.rows("companion_messages") if m["id"] == body["message_id"])
+    row["chips"] = ["வெளிநாடு யோகம் இருக்கா?"]
+    assert _followups(env).json() == {"fu1": "வெளிநாடு யோகம் இருக்கா?", "fu2": None, "message_id": body["message_id"]}
+
+
 def test_followups_empty_for_someone_with_no_answer(env):  # noqa: F811
     _chat(env, reply_format=FORMAT)
     empty = {"fu1": None, "fu2": None, "message_id": None}

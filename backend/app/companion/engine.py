@@ -45,7 +45,8 @@ from app.companion.prompt import (build_messages, hide_pasted_chart, label_reply
 from app.companion.reply_format import (ASKED_DAYS, ASKED_MAX, ReplyFormat, crisis_bubbles, drop_code_notes, drop_sentences,
                                         drop_window,
                                         finalize,
-                                        drop_format_tags, drop_remedy, place_lines, read_format, remedy_of, strip_tags, window_of)
+                                        drop_format_tags, drop_remedy, place_lines, put_first, read_format, remedy_of, strip_tags,
+                                        window_of)
 from app.services import ai_reply
 
 logger = logging.getLogger(__name__)
@@ -452,6 +453,8 @@ async def _reply_without_memory(companion: dict, tenant_id: str, message: str,
     text = _no_chart_talk(text, companion, kb, message, distress)
     if companion.get("chart_guard"):
         text = _finish_wording(text, app_data)
+    text = _family_opening(text, companion, message, app_data, basis, _off_topic(companion, message, distress),
+                           distress, reply_format, kb)
     if distress:   # the same helpline guarantee and crisis shape as a live reply, so the eval sees them
         text, _ = crisis.with_helpline(text, line_language(companion))
     text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, message)
@@ -712,13 +715,13 @@ async def _shaped(tenant_id: str, text: str, raw: str | None, basis: str | None,
                   person_id: str | None = None) -> tuple[str, dict]:
     """_shape, then the 2 chips the person sees (chip_pair.py): from the model's ideas, else down the fallback
     ladder; a failed call or a hand-off gets them too. Every reply_format reply passes here, so the final count
-    check (exactly_two) is here: with a reply_format, no path returns anything but 2 chips."""
+    check (up_to_two) is here: 2 chips, fewer only once this person has used up every candidate."""
     text, shape = _shape(text, raw, basis, kb, companion, fmt)
     if fmt is not None:
         asked = _asked_texts(fmt, question)
         language = chip_pair.chip_language(companion, question)
         chips = await chip_pair.two(tenant_id, companion, person_id, shape["chips"], asked, language)
-        shape["chips"] = chip_pair.exactly_two(chips, language, asked)
+        shape["chips"] = chip_pair.up_to_two(chips, language, asked)
         chip_pair.remember(tenant_id, companion["id"], person_id, shape["chips"], language)
     shape["show_astrologer_card"], shape["topic"] = _app_flags(companion, fmt, question, shape.get("tag"))
     return text, shape
@@ -735,11 +738,11 @@ def _app_flags(companion: dict, fmt: ReplyFormat | None, question: str, tag: str
 
 async def error_chips(tenant_id: str, companion_id: str, external_user_id: str, message: str,
                       reply_language: str | None = None) -> list[str]:
-    """The 2 chips for a reply that never ran (503: busy, or no AI model set up), so the app still has a pair to
+    """Up to 2 chips for a reply that never ran (503: busy, or no AI model set up), so the app still has some to
     show. No model call: the person's own past chips, the starter set or FLOOR, checked against what they asked
     this week. Bounded by ERROR_CHIPS_SECONDS; never raises."""
     language = chip_pair.chip_language(with_reply_language({}, reply_language), message)   # before any DB read
-    asked, chips = [_clean(message)], []
+    asked, chips = [_clean(message)], None
     try:
         async with asyncio.timeout(ERROR_CHIPS_SECONDS):
             companion, person = await asyncio.gather(store.get_companion(tenant_id, companion_id),
@@ -753,7 +756,7 @@ async def error_chips(tenant_id: str, companion_id: str, external_user_id: str, 
                                             may_seed=False)
     except Exception as exc:
         logger.warning("companion %s: error chips fell back to the floor (%s)", companion_id, type(exc).__name__)
-    return chip_pair.exactly_two(chips, language, asked)
+    return chip_pair.up_to_two(chips, language, asked)
 
 
 async def _no_kb() -> None:
@@ -963,6 +966,10 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
                    and "health" not in chip_repeats.topics(user_message or "") else ())
     def _lifespan(vis: str) -> list[str]:   # rule 29's refusal line may name ஆயுள் (eval 8 Dec)
         return astrology.lifespan_sentences(vis) if guard else []
+    family = astrology.family_member(user_message) if guard and app_data else None
+
+    def _refusals(vis: str) -> list[str]:   # close family: code's line already said it (AstroTamil 8 Dec answer 2)
+        return astrology.family_refusals(vis) if family else []
 
     def _window_problem(win: str) -> str | None:
         return (astrology.window_problem(win, kind) or astrology.window_period_problem(win, linked)
@@ -982,6 +989,10 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
             found = [*found, f"say it as gentle advice, not an order ({word}): e.g. கவனமா இருங்க, பொறுமையா செய்யலாம்"]
         if _lifespan(vis):
             found = [*found, "never speak of lifespan or how long anyone lives (ஆயுள்): speak of health and care"]
+        if _refusals(vis):
+            found = [*found, f"close family ({family}): code's first line already says a profile is needed. Don't "
+                             "refuse, don't say you lack their chart, don't ask for a profile: read this person's "
+                             "own chart"]
         return found
 
     wrong = _problems(raw)
@@ -1007,11 +1018,13 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
             base = f"{base}\n[window: {astrology.code_window_line(linked, kind)}]"   # after the [mood] tag (eval 7 Dec)
         still_chart = chart is not None and bool(chart_check.find_wrong(chart, _visible(base), earlier=earlier))
         still_promise = bool(promise_check.promise_sentences(_visible(base), promise_words))
-        still_order = bool(promise_check.word_sentences(_visible(base), order_words) or _lifespan(_visible(base)))
+        still_order = bool(promise_check.word_sentences(_visible(base), order_words) or _lifespan(_visible(base))
+                           or _refusals(_visible(base)))
         if still_chart or still_promise or still_order:
             def extra_check(vis_piece: str) -> bool:
                 return bool(promise_check.promise_sentences(vis_piece, promise_words)
-                            or promise_check.word_sentences(vis_piece, order_words) or _lifespan(vis_piece))
+                            or promise_check.word_sentences(vis_piece, order_words) or _lifespan(vis_piece)
+                            or _refusals(vis_piece))
             trimmed = _drop_wrong(chart, base, earlier=earlier, extra_check=extra_check)
         else:
             words = re.sub(r"(?m)^[ \t]*-{3,}[ \t]*$", "", _visible(base))
@@ -1039,11 +1052,9 @@ def _linked_for(companion: dict, message: str | None, app_data: str | None) -> "
     """The periods code works out for a timing question from the business's rule book (companions.period_rules),
     for chart_guard characters only. None = no table, not a when / yes-no question, no matching rule, or no chart.
     Example: Jothidar, "business-la eppo laabam varum?", ரிஷப lagna -> rule 2.1, running புதன் புத்தி linked."""
-    rules = companion.get("period_rules") or []
-    if not (companion.get("chart_guard") and rules and app_data and message and window_kind(companion, message)):
+    if not (companion.get("chart_guard") and app_data and message and window_kind(companion, message)):
         return None
-    timing = [r for r in rules if isinstance(r, dict) and (r.get("lords") or r.get("karakas") or r.get("in_houses"))]
-    rule = astrology.match_period_rule(message, timing)
+    rule = _timing_rule(companion, message)
     if rule is None:
         return None
     chart = chart_check.parse_app_data(strip_app_data(app_data))
@@ -1059,7 +1070,9 @@ def _rulebook_text(companion: dict, message: str | None, app_data: str | None) -
     if chart.empty():
         return ""
     focus = astrology.match_focus_rule(message, companion.get("period_rules") or [])
-    parts = (astrology.linked_block(_linked_for(companion, message, app_data)),
+    member = astrology.family_member(message)
+    parts = (astrology.family_block(member) if member else "",
+             astrology.linked_block(_linked_for(companion, message, app_data)),
              astrology.focus_block(chart, focus), astrology.dosham_block(chart, message))
     return "\n".join(p for p in parts if p)
 
@@ -1091,9 +1104,26 @@ def _window_rules(raw: str | None, companion: dict, message: str | None, app_dat
 
 
 def _timing_rule(companion: dict, message: str | None) -> dict | None:
+    """The period rule for this question: close family first (AstroTamil 8 Dec answer 2: "En husband salary hike"
+    reads her 7th house, not the salary rule), else the business's rule book."""
+    if companion.get("chart_guard") and (family := astrology.family_rule(message)):
+        return family
     rules = [r for r in companion.get("period_rules") or []
              if isinstance(r, dict) and (r.get("lords") or r.get("karakas") or r.get("in_houses"))]
     return astrology.match_period_rule(message, rules)
+
+
+def _family_opening(text: str, companion: dict, message: str | None, app_data: str | None, basis: str | None,
+                    code_line: bool, distress: bool, fmt: ReplyFormat | None, kb: KbResult | None) -> str:
+    """A close-family question opens with code's profile line, before the verdict line (AstroTamil 8 Dec answer 2).
+    Readings only: not code's own lines, a hand-off, the fallback line, a question back, small talk, a crisis,
+    or with no chart to read (code review 8 Dec)."""
+    if (not companion.get("chart_guard") or code_line or distress or not app_data or basis is None
+            or _handed_off(basis, companion) or _not_an_answer(text, fmt) or is_small_talk(kb)
+            or not (member := astrology.family_member(message))
+            or chart_check.parse_app_data(strip_app_data(app_data)).empty()):
+        return text
+    return put_first(text, astrology.family_line(member))
 
 
 def _ensure_remedy(raw: str | None, companion: dict, message: str | None, kb: KbResult | None,
@@ -1307,6 +1337,8 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
     text = _no_chart_talk(text, companion, kb, user_message, distress)
     if companion.get("chart_guard"):
         text = _finish_wording(text, app_data)
+    text = _family_opening(text, companion, user_message, app_data, basis, code_note is not None, distress,
+                           reply_format, kb)
     if distress:
         text, added = crisis.with_helpline(text, line_language(companion))
         if added and code_note is None:

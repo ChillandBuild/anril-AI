@@ -179,12 +179,40 @@ def test_starter_lines_already_shown_are_dropped_too(env):  # noqa: F811
     assert sorted(r.chips) == sorted(["வீடு வாங்கலாமா?", "பணம் எப்போ வரும்?"])
 
 
-def test_still_two_chips_when_all_candidates_seen(env):  # noqa: F811
+def test_no_chip_when_every_candidate_was_seen(env):  # noqa: F811
+    """AstroTamil 8 Dec answer 1: with a starter set, no FLOOR line; everything used up -> no chip, never a repeat."""
     _shown(env, MARRY, "வீடு வாங்கலாமா?", "உடல் நலம் எப்படி?")
     _seeds(env, "வீடு வாங்கலாமா?", MARRY)
     env.state["replies"] = [model("counted", f"{MARRY} | உடல் நலம் எப்படி?")]
     r = ask(env, TAMIL_JOB, reply_format=FMT)
-    assert len(r.chips) == 2 and set(r.chips) <= set(chip_pair.FLOOR["ta"])   # the FLOOR may repeat
+    assert r.chips == []
+
+
+def test_one_chip_when_one_starter_is_left(env):  # noqa: F811
+    _shown(env, MARRY, "உடல் நலம் எப்படி?")
+    _seeds(env, "வீடு வாங்கலாமா?", MARRY)
+    env.state["replies"] = [model("counted", f"{MARRY} | உடல் நலம் எப்படி?")]
+    assert ask(env, TAMIL_JOB, reply_format=FMT).chips == ["வீடு வாங்கலாமா?"]
+
+
+def test_starters_skip_a_topic_asked_in_this_chat_and_a_chip_shown(env, monkeypatch):  # noqa: F811
+    """Their 30 fill the pair: "கல்யாணம் எப்போ?" (marriage: asked) and "வீடு வாங்கும் நேரமா?" (shown) are skipped."""
+    monkeypatch.setattr(engine, "_asked_since", lambda: "2000-01-01T00:00:00+00:00")   # the fake DB stamps Jan 2026
+    _shown(env, "வீடு வாங்கும் நேரமா?")
+    _seeds(env, "கல்யாணம் எப்போ?", "வீடு வாங்கும் நேரமா?", "வெளிநாடு யோகம் இருக்கா?", "கடன் சீக்கிரம் அடையுமா?")
+    env.state["replies"] = [model("counted", "தசை எப்படி இருக்கு? | குரு பெயர்ச்சி பலன் என்ன?"), model("counted", "none")]
+    assert len(ask(env, "எனக்கு கல்யாணம் எப்போ நடக்கும்?", reply_format=FMT).chips) == 2   # the AI's own ideas
+    r = ask(env, "சரி வேலை பத்தி சொல்லுங்க", reply_format=FMT)
+    assert sorted(r.chips) == sorted(["வெளிநாடு யோகம் இருக்கா?", "கடன் சீக்கிரம் அடையுமா?"])
+
+
+def test_a_floor_line_is_never_shown_twice(env):  # noqa: F811
+    """A character with no starter set yet fills from FLOOR, but each FLOOR line once per person: then none."""
+    env.state["kb_result"] = KbResult(needs_docs=False)
+    env.state["replies"] = ["[mood: warm] [used: talk] Vanakkam! [chips: none]"] * 3
+    first, second, third = (ask(env, m, reply_format=FMT).chips for m in ("hi", "hello", "hey"))
+    assert len(first) == 2 and len(second) == 2 and not set(first) & set(second)
+    assert set(first + second) == set(chip_pair.FLOOR["ta-en"]) and third == []
 
 
 # ---- the ladder's rules ------------------------------------------------------------------------------------
@@ -220,14 +248,14 @@ def test_the_apps_reply_language_wins_over_the_messages_script(env):  # noqa: F8
     assert set(r.chips) <= set(chip_pair.FLOOR["en"])
 
 
-def test_shown_chips_are_kept_for_the_person_and_floor_lines_are_not(env):  # noqa: F811
+def test_shown_chips_are_kept_for_the_person_floor_lines_too(env):  # noqa: F811
     env.state["replies"] = ["[mood: warm] [used: talk] Vanakkam! [chips: none]", SHAPED]
-    assert set(ask(env, "hi", reply_format=FMT).chips) <= set(chip_pair.FLOOR["ta-en"])
-    assert env.db.rows("companion_chips") == []
+    floor = ask(env, "hi", reply_format=FMT).chips
+    assert set(floor) <= set(chip_pair.FLOOR["ta-en"])
     ask(env, "Guru 7th house?", reply_format=FMT)
     rows = env.db.rows("companion_chips")
     assert [(r["text"], r["source"], r["language"]) for r in rows] == [
-        ("Eppo kalyanam?", "shown", "ta-en"), ("Velai eppadi?", "shown", "ta-en")]
+        *((f, "shown", "ta-en") for f in floor), ("Eppo kalyanam?", "shown", "ta-en"), ("Velai eppadi?", "shown", "ta-en")]
     assert rows[0]["end_user_id"] == env.db.rows("companion_end_users")[0]["id"]
 
 
@@ -259,12 +287,13 @@ def test_chip_language_follows_the_message(message, language):
     assert chip_pair.chip_language({"language": "ta-en"}, message) == language
 
 
-def test_exactly_two_pads_from_the_floor_without_copying_and_trims():
-    assert chip_pair.exactly_two(["A?", "B?", "C?"], "en", []) == ["A?", "B?"]
-    assert chip_pair.exactly_two([], "en", ["What can you help me with?"]) == ["What else can I ask?",
-                                                                               "How does this work?"]
-    assert chip_pair.exactly_two(None, "xx", []) == chip_pair.FLOOR["en"][:2]
-    assert len(chip_pair.exactly_two([], "en", chip_pair.FLOOR["en"])) == 2   # all used: shown anyway
+def test_up_to_two_trims_and_pads_only_when_the_ladder_failed():
+    assert chip_pair.up_to_two(["A?", "B?", "C?"], "en", []) == ["A?", "B?"]
+    assert chip_pair.up_to_two(["A?", "A?"], "en", []) == ["A?"]
+    assert chip_pair.up_to_two([], "en", []) == []                        # everything used up: none, never a repeat
+    assert chip_pair.up_to_two(None, "en", ["What can you help me with?"]) == ["What else can I ask?",
+                                                                             "How does this work?"]   # ladder failed
+    assert chip_pair.up_to_two(None, "xx", []) == chip_pair.FLOOR["en"][:2]
 
 
 def test_parse_seed_keeps_clean_questions_in_the_right_script():

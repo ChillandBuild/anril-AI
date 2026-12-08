@@ -189,27 +189,126 @@ _GOOD_TO = re.compile(r"\bnall?a(?:dh|th)aa?\b|நல்லதா(?=[\s?!.,]|$)"
 # asked "karungaali maalai… Vangi potukalama", the "-lama" form (pre-push eval 8 Dec: a verdict 3 times of 3).
 _ITEM = re.compile(r"கருங்காலி|karunga+li|ருத்ராட்ச|rudraksh|ராசி\s*கல்|ra+si\s*kal\b|ரத்தின|\bratna|\bgem(?:s|stone)?\b|"
                    r"\bstone\b|எந்திர|yantra|மோதிர|mothiram", re.I)
-# The person asks about themselves: "En appa sothu enakku kidaikuma" and "Enaala en appa amma ku naladhalu nadakuma"
-# (because of me, live 30 Nov) are their own questions; "Amma health nalla irukuma?" is not.
-_SELF = re.compile(r"எனக்கு|என்னோட|என்னால|நான்|\benakk?u\b|\bennoda\b|\benn?aa?la\b|\bnaan\b|\bnan\b|\bmy\b|\bI\b",
-                   re.I)
+# Close family (AstroTamil 8 Dec, answer 2): a question about a parent, the husband or wife, or a child gets code's
+# profile line, then a verdict from the user's OWN chart (9th house father, 4th mother, 7th spouse, 5th children).
+# "amma" / "appa" alone is often said TO the astrologer ("Sollunga amma, en velai eppo?", "Nandri amma"): they count
+# only with "my" before them or their own marker or topic after them ("en appa", "amma ku", "Amma health").
+_MINE = r"(?:\b(?:en|enga|engal|ennoda|my|our)\s+|(?:என்|எங்க|எங்கள்|என்னோட|எங்களோட)\s*)"
+# Only markers that can't be a topic of the person's own ("Amma velai eppo?" is said TO the astrologer: their job).
+_AFTER = (r"(?:\s*(?:ku|kku|vukku|ukku|oda|voda|udaya|in)\b|\s+(?:health|udambu|udal|pathi|patthi)|"
+          r"(?:வுக்கு|வோட|வின்|க்கு|களுக்கு|களோட)|\s+(?:உடம்பு|உடல்|ஆரோக்கிய|பற்றி|பத்தி|நலம்|படிப்பு))")
+
+
+def _family_word(tamil: str, latin: str) -> str:
+    """A family word said to the astrologer or of the person's own future counts only as "my X" or "X's":
+    "en appa", "amma ku", "பிள்ளைக்கு"; not "Sollunga amma", "Pillai eppo pirakkum?" (their own child birth)."""
+    return (rf"{_MINE}(?:{tamil}|\b{latin}\b)|(?:{tamil}|\b{latin})(?={_AFTER})")
+
+
+_FAMILY_WORDS = {
+    "father": _family_word("அப்பா(?!டா)", "appa") + r"|தந்தை|\bfather|\bdad\b|thandhai",
+    "mother": _family_word("அம்மா", "amma") + r"|தாய்(?!மொழி)|\bmother(?!\s*tongue)|\bmom\b|\bthaai\b",
+    "parents": r"பெற்றோர்|\bparents?\b|petror",
+    "husband": r"கணவ|\bhusband|\bhubby\b|kanavar|புருஷன்|purushan|வீட்டுக்காரர்",
+    "wife": r"மனைவி|\bwife\b|manaivi|பொண்டாட்டி|pondatti",
+    "son": r"மக(?:ன்|னு|னை|னி|னோ)|\bson\b|\bmagan|பையன(?:்|ு|ை|ோ)|\bpaiyan",   # மகனுக்கு: the pulli goes
+    "daughter": r"மக(?:ள்|ளு|ளை|ளி|ளோ)|daughter|\bmagal",
+    "children": _family_word("பிள்ளை(?!யார்)", "pillai") + r"|பிள்ளைகள்|\bkids?\b|children",
+}
+# A spouse to come is the person's own marriage ("Husband eppo kidaipaar", "Future husband epdi irupar").
+_SPOUSE_TO_BE = re.compile(r"\bfuture\b|varapo|varungal|வரப்போ|வருங்கால|kidaip|kidaikkum\s+husband|கிடைப்ப", re.I)
+# Grief ("என் அப்பா இறந்துட்டார்"): care, never a reading or a profile line.
+_GRIEF = re.compile(r"இறந்த|இறந்து|இறந்துட்ட|மறைந்த|தவறிட்ட|காலமான|\birand(?:h)?u|\birandh|\bpassed\s+away|\bdied\b|"
+                    r"\bdeath\b|\bthavari(?:tt)?a", re.I)
+_FAMILY = {member: re.compile(words, re.I) for member, words in _FAMILY_WORDS.items()}
+# The person receives it ("En appa sothu ENAKKU kidaikuma", "ENAKU husband eppo kidaipaar?"): their own question.
+# "Enaala" (because of me) does not count: "Enaala en appa amma ku naladhalu nadakuma" is about the parents.
+# English: "Will I get…" is theirs, "tell me about my father" is not (code review 8 Dec).
+_SELF = re.compile(r"எனக்கு|நான்|\benakk?u\b|\bnaan\b|\bnan\b|"
+                   r"\bI\s+(?:get|will|have|am|can|should|go|marry|buy)\b|\b(?:for|to)\s+me\b", re.I)
+# Anyone else (rule 13: no chart, no reading). Not siblings: "anna" / "akka" are also said to the astrologer, so a
+# sibling question keeps today's handling until AstroTamil answers (8 Dec, question a).
+_OTHER_PERSON = re.compile(r"\bfriend|நண்ப|தோழி|\bnanban|\bthozhi|colleague|சக\s*ஊழிய", re.I)
+FAMILY_HOUSES = {"father": (9,), "mother": (4,), "parents": (9, 4), "husband": (7,), "wife": (7,),
+                 "son": (5,), "daughter": (5,), "children": (5,)}
+_FAMILY_WHO = {   # (who, pronoun, "to them") for the profile line
+    "father": ("அப்பா", "அவர்", "அவருக்கு"), "mother": ("அம்மா", "அவங்க", "அவங்களுக்கு"),
+    "parents": ("அப்பா அம்மா", "அவங்க", "அவங்களுக்கு"), "husband": ("கணவர்", "அவர்", "அவருக்கு"),
+    "wife": ("மனைவி", "அவங்க", "அவங்களுக்கு"), "son": ("மகன்", "அவங்க", "அவங்களுக்கு"),
+    "daughter": ("மகள்", "அவங்க", "அவங்களுக்கு"), "children": ("பிள்ளைகள்", "அவங்க", "அவங்களுக்கு"),
+}
+
+
+def family_member(message: str | None) -> str | None:
+    """Whose life a question is about, when it is close family's: "father", "mother", "parents", "husband", "wife",
+    "son", "daughter", "children"; None for the person's own life or anyone else (rule 13).
+    family_member("en appa amma ku naladhu nadakuma") -> "parents"; ("En appa sothu enakku kidaikuma") -> None (theirs);
+    ("கணவன் மனைவி ஒற்றுமை கூடுமா?") -> None (the couple: their own marriage)."""
+    text = message or ""
+    if _SELF.search(text) or _OTHER_PERSON.search(text) or _GRIEF.search(text):
+        return None
+    found = [m for m, pattern in _FAMILY.items() if pattern.search(text)]
+    if {"husband", "wife"} <= set(found) or ({"husband", "wife"} & set(found) and _SPOUSE_TO_BE.search(text)):
+        return None
+    if {"father", "mother"} <= set(found) or "parents" in found:
+        return "parents"
+    return found[0] if found else None
+
+
+def family_rule(message: str | None) -> dict | None:
+    """A period rule for a close-family question, from their answer's houses: family_rule("En son studies epdi irkum")
+    -> {"id": "family.son", "name": "son", "lords": [5]}. None when it is not close family."""
+    member = family_member(message)
+    return {"id": f"family.{member}", "name": member, "lords": list(FAMILY_HOUSES[member])} if member else None
+
+
+def family_line(member: str) -> str:
+    """Code's opening line for a close-family question (their answer 2; the parents line is theirs word for word).
+    family_line("husband") -> "கணவர் பற்றி துல்லியமா சொல்ல அவர் ஜாதகம் வேணும். …பொதுவா சொல்றேன்:"."""
+    who, they, to_them = _FAMILY_WHO[member]
+    return (f"{who} பற்றி துல்லியமா சொல்ல {they} ஜாதகம் வேணும். விரிவா தெரிஞ்சுக்க {to_them} ஒரு புது profile "
+            "உருவாக்கி கேளுங்க. இப்போ உங்க ஜாதகப்படி பொதுவா சொல்றேன்:")
+
+
+def family_block(member: str) -> str:
+    """The prompt note for a close-family question: read it from this person's chart, never refuse."""
+    houses = " and ".join(f"house {h}" for h in FAMILY_HOUSES[member])
+    return (f"[CLOSE FAMILY — this question is about their {member}]\nCode opens the reply with one line saying an "
+            "exact reading needs their own chart and a new profile. Do not say that again, do not say you lack "
+            "their chart, do not refuse and do not tell them to add a profile. Give a general reading from THIS "
+            f"person's own chart: {houses} and the running தசை - புத்தி. No death, no serious illness, no fear words.")
+
+
+# A refusal after code's family line contradicts it (live 3 Dec: "உங்க கணவர் ஜாதகம் என்கிட்ட இல்லைங்க").
+_FAMILY_REFUSAL = re.compile(
+    r"ஜாதகம்\s*(?:என்கிட்ட|என்னிடம்|எங்கிட்ட)\s*இல்ல|ஜாதகம்\s*இல்லாம|சொல்றது\s*முறை\s*இல்ல|சொல்ல\s*முடியாது|"
+    r"சொல்ல\s*இயலாது|profile|ப்ரொபைல்|ப்ரோஃபைல்|ப்ரோபைல்|தனியா\s*(?:ஒரு\s*)?(?:ப்ரொ|சேர்)|"
+    r"\bdon'?t\s+have\s+(?:their|his|her|your\s+\w+'?s?)\s+(?:chart|horoscope)|\bcan'?t\s+(?:say|tell|predict)|"
+    r"jathagam\s+(?:en\s*kitta\s+)?illa", re.I)
+
+
+def family_refusals(text: str | None) -> list[str]:
+    """Sentences of a close-family reply that refuse or send them to add a profile (code's line already did)."""
+    return [sent for sent in re.split(r"(?<=[.!?\n])\s*", text or "") if sent.strip() and _FAMILY_REFUSAL.search(sent)]
 
 
 def verdict_fits(message: str | None, period_rules: list[dict] | None) -> bool:
     """A yes/no question gets a verdict from this person's chart only when it is about their own life (Manjari eval,
     8 Dec). verdict_fits("Karungali maalai potta nalladha?", rules) -> False (an item, no event);
-    verdict_fits("en appa amma ku naladhu nadakuma", rules) -> False (their parents: no chart for them, rule 13);
+    verdict_fits("en appa amma ku naladhu nadakuma", rules) -> True (close family: their own chart, 8 Dec answer 2);
+    verdict_fits("En friend ku job kidaikuma?", rules) -> False (anyone else: rule 13);
     verdict_fits("Gold vaanga nalladha?", [rule 3.2]) -> True; verdict_fits("Nalla kaalam varuma?", []) -> True."""
     from app.companion.chip_repeats import topics   # chip_repeats -> reply_format -> prompt -> this module
     text = message or ""
     if _ITEM.search(text):
         return False
+    if family_member(text):   # close family: a reading from their own chart (AstroTamil 8 Dec, answer 2)
+        return True
+    if _OTHER_PERSON.search(text) and not _SELF.search(text):   # a friend, a sister: rule 13, no reading
+        return False
     if match_period_rule(text, period_rules) is not None:
         return True
-    found = topics(text)
-    if "parents" in found and not _SELF.search(text):
-        return False
-    return bool(found) or not _GOOD_TO.search(text)
+    return bool(topics(text)) or not _GOOD_TO.search(text)
 
 
 def _lord(c: Chart, house: int) -> str | None:

@@ -220,6 +220,15 @@ def place_window(text: str | None) -> str | None:
     return "\n".join(lines[:first] + [line] + lines[first:]) if line else "\n".join(lines)
 
 
+def put_first(text: str, line: str) -> str:
+    """A line code writes to open the reply, before the window line, after any leading tags:
+    put_first('[tag: counted]\nவாய்ப்பு அதிகம்\nஉங்க 7ம் இடம்…', 'கணவர் பற்றி…')
+    -> '[tag: counted]\nகணவர் பற்றி…\nவாய்ப்பு அதிகம்\nஉங்க 7ம் இடம்…'."""
+    lines = (text or "").split("\n")
+    first = next((i for i, row in enumerate(lines) if strip_tags(row) and not _SEPARATOR.match(row)), len(lines))
+    return "\n".join(lines[:first] + [line] + lines[first:])
+
+
 def drop_window(text: str | None) -> str | None:
     """Remove every [window: ...] tag when the question is not a when/yes-no prediction, leaving
     everything else (including [remedy: ...]).

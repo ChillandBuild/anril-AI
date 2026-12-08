@@ -143,7 +143,7 @@ def test_when_beats_whether_and_open_questions_and_chart_lookups_get_no_verdict(
     def system(q):
         return build_messages(card, "calm", None, "", [], q, app_data=APP_DATA)[0]["content"]
     assert WINDOW_RULE in system("Kalyanam thaamadham aaguma?") and VERDICT_RULE not in system("Kalyanam thaamadham aaguma?")
-    for q in ["Health epdi irkum enaku", "En son studies epdi irkum", "Is my rasi Simmam?", "En lagnam Kanni ah?",
+    for q in ["Health epdi irkum enaku", "Is my rasi Simmam?", "En lagnam Kanni ah?",   # son: 8 Dec answer 2
               "Enga akka kalyanam pathi sollunga", "Enaku inum elame smooth ah nala iruka edadu pariharam iruka"]:
         assert VERDICT_RULE not in system(q), q
     assert VERDICT_RULE not in build_messages({**card, "chart_guard": False}, "calm", None, "", [], "Business panlama",
@@ -200,8 +200,7 @@ GOLD = {"id": "3.2", "name": "savings / gold / investment", "lords": [2, 11], "w
     "Andha karungaali maalai podalama venama nenga confirm ah sollunga",
     "Rudraksha potukalama?",
     "ராசி கல் மோதிரம் போடலாமா?",
-    "en appa amma ku naladhu nadakuma",        # their parents' lives: no chart for them (rule 13)
-    "Amma health nalla irukuma?",
+    "En friend ku job kidaikuma?",             # outside close family: rule 13, no reading (AstroTamil 8 Dec)
 ])
 def test_no_verdict_for_an_item_or_someone_elses_life(q):
     from app.companion.prompt import window_kind
@@ -213,7 +212,8 @@ def test_no_verdict_for_an_item_or_someone_elses_life(q):
                                # the client's own 3 Dec / 7 Dec chats (pre-push eval 8 Dec: no verdict, 0/3)
                                "Enaku land property edadu vanga mudiuma", "Abroad la work pana chance iruka",
                                "Ok oru land dispute poitu irku court case poitruku adhu la Nan win panvena",
-                               "தொழில் தொடங்க நல்ல நேரமா?", "Will I get a job this year, my rasi is Gemini?"])
+                               "தொழில் தொடங்க நல்ல நேரமா?", "Will I get a job this year, my rasi is Gemini?",
+                               "Anna, velai kidaikuma?", "Sollunga amma, business panlama?"])   # said to the astrologer
 def test_own_life_questions_keep_their_verdict(q):
     from app.companion.prompt import window_kind
     assert window_kind({"chart_guard": True, "period_rules": [GOLD]}, q) == "VERDICT", q
@@ -228,3 +228,63 @@ def test_yes_no_still_rejects_non_questions(q):
 def test_time_ah_opens_with_its_window():
     from app.companion.prompt import window_kind
     assert window_kind({"chart_guard": True}, "Marriage time ah?") == "TIME WINDOW"
+
+
+# --- close family: a reading from the user's own chart, verdict first (AstroTamil 8 Dec, answer 2) -----------
+
+@pytest.mark.parametrize("q, member", [
+    ("en appa amma ku naladhu nadakuma", "parents"),
+    ("Enaala en appa amma ku naladhalu nadakuma means en horoscope vechu avangaluku konjam favour ah irkaanu", "parents"),
+    ("Ila unkitaye pesikren thaai thandhai sthaanam paarkalame paathu aollu", "parents"),
+    ("பெற்றோர் உடல்நலம் எப்படி?", "parents"),
+    ("Amma health nalla irukuma?", "mother"),
+    ("En appa business nalla pogumaa?", "father"),
+    ("Ok en husband health pathi solria", "husband"),
+    ("Ok apram en husband work epdi irkum? Avar health epdi irkum", "husband"),
+    ("General en horoscope vechu husband ku sollu", "husband"),
+    ("Yen husband sthaanam enudhula paathu sola mudiaadhq", "husband"),
+    ("கணவர் ஆரோக்கியம் மேம்பட என்ன செய்யலாம்?", "husband"),
+    ("En wife ku job kidaikuma", "wife"),
+    ("En son studies epdi irkum", "son"),
+    ("மகள் கல்யாணம் எப்போ?", "daughter"),
+    ("பிள்ளைக்கு கல்யாணம் எப்போ?", "children"),
+    ("En appa sothu enakku kidaikuma", None),                    # my inheritance
+    ("Kalyanam aagi 3 varusham aachu, innum kuzhandhai illa. Eppo kuzhandhai pirakkum?", None),   # my child birth
+    ("குழந்தை பாக்கியம் எப்போ?", None),
+    ("Enaku marriage epo nadakum", None),
+    ("Enaku husband eppo kidaipaar?", None),                    # my marriage
+    ("கணவன் மனைவி ஒற்றுமை கூடுமா?", None),                      # the couple: my own marriage
+    ("En friend ku job kidaikuma?", None),                       # outside close family: rule 13
+    ("Akka kalyanam eppo?", None),                               # siblings: rule 13 until AstroTamil says (8 Dec)
+    ("Sollunga amma, en velai eppo kidaikum?", None),            # "amma" / "appa" said to the astrologer
+    ("Nandri amma", None),
+    ("சொல்லுங்க அம்மா, என் வேலை எப்போ?", None),
+    ("Appa, romba kashtama irukku, velai kidaikuma?", None),
+    # code review 8 Dec: own child birth, a future spouse, Tamil suffixes, English, words said to the astrologer
+    ("Pillai eppo pirakkum?", None), ("Pillai bhagyam irukka", None),
+    ("Husband eppo kidaipaar", None), ("Future husband epdi irupar", None),
+    ("என் மகளுக்கு திருமணம் எப்போ", "daughter"), ("மகனுக்கு வேலை கிடைக்குமா?", "son"), ("பையனுக்கு வேலை எப்போ?", "son"),
+    ("Tell me about my father's health", "father"), ("Do I need to worry about my mother's health", "mother"),
+    ("Can you tell me when my son will get a job", "son"), ("Will I get a job this year? My father is worried", None),
+    ("Amma velai eppo kidaikum", None), ("Amma business nalla irukuma", None), ("Amma kalyanam eppo nadakum?", None),
+    ("My mother tongue is Tamil", None),
+    ("என் அப்பா இறந்துட்டார்", None), ("En appa irandhu poitaru, romba kashtama irukku", None),   # grief: care
+])
+def test_family_member(q, member):
+    from app.companion.packs import astrology
+    assert astrology.family_member(q) == member, q
+
+
+@pytest.mark.parametrize("q", ["en appa amma ku naladhu nadakuma", "Amma health nalla irukuma?",
+                               "Ok en husband health pathi solria", "En son studies epdi irkum"])
+def test_close_family_questions_open_with_a_verdict(q):
+    """Their answer: verdict first, even for "epdi irkum"."""
+    from app.companion.prompt import window_kind
+    assert window_kind({"chart_guard": True, "period_rules": [GOLD]}, q) == "VERDICT", q
+
+
+def test_close_family_when_question_keeps_its_time_window_and_advice_gets_none():
+    from app.companion.prompt import window_kind
+    card = {"chart_guard": True, "period_rules": [GOLD]}
+    assert window_kind(card, "பிள்ளைக்கு கல்யாணம் எப்போ?") == "TIME WINDOW"
+    assert window_kind(card, "கணவர் ஆரோக்கியம் மேம்பட என்ன செய்யலாம்?") is None   # a remedy question

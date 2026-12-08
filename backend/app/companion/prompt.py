@@ -266,8 +266,9 @@ def wants_verdict(settings: Mapping, message: str | None) -> bool:
     wants_verdict(jothidar, "Business panlama") -> True; "Is my rasi Simmam?" -> False (a lookup)."""
     from app.companion.chart_check import is_chart_lookup
     from app.companion.chip_repeats import kinds
-    from app.companion.packs.astrology import verdict_fits
-    if not settings.get("chart_guard") or not _YES_NO.search(message or ""):
+    from app.companion.packs.astrology import family_member, verdict_fits
+    # close family gets a verdict even on "epdi irkum" (AstroTamil 8 Dec answer 2: "verdict first")
+    if not settings.get("chart_guard") or not (_YES_NO.search(message or "") or family_member(message)):
         return False
     # a remedy question ("pariharam iruka") wants the remedy, not a verdict (replay 30 Nov: it got "no clear sign")
     return (not kinds(message or "") & {"when", "advice"} and not is_chart_lookup(message)

@@ -31,7 +31,8 @@ def test_the_key_is_topic_kind_and_running_dasa_bhukti():
     assert verdicts.period_of(APP_DATA) == "ராகு-ராகு"
     assert verdicts.key_of(CARD, "Enaku marriage epo nadakum", APP_DATA) == ("marriage", "when", "ராகு-ராகு")
     assert verdicts.key_of(CARD, "Kalyanam nadakkuma?", APP_DATA) == ("marriage", "verdict", "ராகு-ராகு")
-    assert verdicts.key_of(CARD, "En husband velai eppo kidaikum", APP_DATA) == ("job+marriage", "when", "ராகு-ராகு")
+    assert verdicts.key_of(CARD, "En husband velai eppo kidaikum", APP_DATA) == ("husband+job+marriage", "when",
+                                                                                 "ராகு-ராகு")   # never her own job
 
 
 def test_no_key_without_a_topic_a_window_a_chart_or_the_chart_guard():
