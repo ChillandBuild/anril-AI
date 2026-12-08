@@ -124,6 +124,7 @@ def is_chart_talk(sentence: str) -> bool:
 from dataclasses import dataclass   # noqa: E402
 from datetime import date   # noqa: E402
 
+from app.companion import promise_check   # noqa: E402
 from app.companion.chart_check import SIGN_LORD, Chart, Period, planet_name   # noqa: E402
 
 _MALEFICS = ("சூரியன்", "செவ்வாய்", "சனி", "ராகு", "கேது")
@@ -514,6 +515,21 @@ def off_topic_line(language: str | None) -> str:
 
 # Lifespan is never spoken of (Jothidar rules 7 and 29); pre-push eval 8 Dec: 4 of 366 replies still said ஆயுள்.
 LIFESPAN_WORDS = ("ஆயுள்", "aayul", "ayul")
+# Rule 29's own answer to an ஆயுள் question ("ஜாதகத்துல ஆயுள் பத்தி சொல்றதில்ல") names the word to refuse it: let that through.
+_LIFESPAN_REFUSAL = re.compile(
+    r"சொல்(?:றதில்ல|றது\s*இல்ல|வதில்லை|வது\s*இல்லை|லமாட்ட|லக்\s*கூடாது|றது\s*முறை\s*இல்ல|வது\s*முறை\s*இல்ல)"
+    r"|பார்(?:க்கிறதில்ல|ப்பதில்லை)|\bsol(?:radh?u?\s*illa|radhilla|la\s*maat)|\b(?:don'?t|never)\s+(?:say|predict|speak)",
+    re.I)
+# ...unless the same sentence still reads it ("ஆயுள் பலம் இருக்கு"): that is a prediction.
+_LIFESPAN_CLAIM = re.compile(r"பலம்|நீண்ட|குறைவு|கம்மி|அதிகம்|வயசு|வயது|\bbalam\b|\blong\s+life\b|\byears?\b", re.I)
+
+
+def lifespan_sentences(text: str | None) -> list[str]:
+    """Sentences that speak of lifespan, leaving out rule 29's refusal line.
+    Example: lifespan_sentences('ஜாதகத்துல ஆயுள் பத்தி சொல்றதில்ல. உங்க ஆயுள் நல்லா இருக்கு.')
+    -> ['உங்க ஆயுள் நல்லா இருக்கு.']."""
+    return [s for s in promise_check.word_sentences(text, LIFESPAN_WORDS)
+            if not _LIFESPAN_REFUSAL.search(s) or _LIFESPAN_CLAIM.search(s)]
 # The sheet suite's 'soft' check: advice that sounds like an order (same list as scripts/evals/jothidar_sheet.json).
 ORDER_WORDS = ("venaam", "vendaam", "vendam", "koodaadhu", "koodadhu", "koodathu", "thavirunga", "thavirkavum",
                "வேண்டாம்", "கூடாது", "தவிருங்க", "தவிர்க்க", "don't", "do not")

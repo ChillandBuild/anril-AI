@@ -3,6 +3,8 @@
 still named சுக்கிரன் புத்தி for business profit on a ரிஷப lagna (lords of 2, 10, 11 = புதன், சனி, குரு)."""
 from datetime import date
 
+import pytest
+
 from app.companion.chart_check import Chart, Period
 from app.companion.packs import astrology
 from tests.test_companion_engine import env, reply  # noqa: F401  (env is a fixture)
@@ -246,6 +248,30 @@ def test_engine_lifespan_word_gets_a_redo_and_never_goes_out(env):
     r = reply(env.jothidar["id"], "Health epdi irukum?", app_data=APP_DATA)
     assert "ஆயுள்" not in r.text and "உடல் நலத்தை" in r.text   # the redo still said it: that sentence is cut
     assert any("lifespan" in m["content"] for m in env.state["llm"][-1]["messages"] if m["role"] == "user")
+
+
+def test_engine_lifespan_refusal_line_goes_out_untouched(env):
+    """Rule 29 itself asks for 'ஜாதகத்துல ஆயுள் பத்தி சொல்றதில்ல' when asked about ஆயுள்: no redo, nothing cut."""
+    from tests.test_companion_chart_guard import APP_DATA, _guard
+    _guard(env)
+    env.state["replies"] = ["[mood: calm] [used: none] ஜாதகத்துல ஆயுள் பத்தி சொல்றதில்லைங்க. "
+                            "நல்ல தூக்கம், நடை, சரியான சாப்பாடு உடம்புக்கு பலம்."]
+    r = reply(env.jothidar["id"], "En aayul evlo?", app_data=APP_DATA)
+    assert "ஆயுள் பத்தி சொல்றதில்லைங்க" in r.text
+    assert len(env.state["llm"]) == 1 or not any(
+        "lifespan" in m["content"] for m in env.state["llm"][-1]["messages"] if m["role"] == "user")
+
+
+@pytest.mark.parametrize("text, held", [
+    ("ஜாதகத்துல ஆயுள் பத்தி சொல்றதில்ல.", False),
+    ("உங்க ஜாதகத்துல ஆயுள் பத்தி நான் சொல்றது முறை இல்லைங்க.", False),
+    ("Aayul pathi jathagathula solradhilla.", False),
+    ("உங்க ஆயுள் நல்லா இருக்கு.", True),
+    ("ஆயுள் பலம் நல்லா இருக்கு.", True),
+    ("ஆயுள் பத்தி சொல்றதில்ல, ஆனா ஆயுள் பலம் இருக்கு.", True),   # a refusal that still predicts is held
+])
+def test_lifespan_sentences_let_only_the_refusal_through(text, held):
+    assert bool(astrology.lifespan_sentences(text)) is held
 
 
 def test_engine_sad_small_talk_gets_no_chart_reading(env, monkeypatch):

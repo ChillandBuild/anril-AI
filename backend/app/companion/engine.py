@@ -961,7 +961,8 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
     # the sheet's 'soft' check: advice, not orders; a crisis or a health answer may say "don't" (safety)
     order_words = (astrology.ORDER_WORDS if guard and not crisis.is_distress(user_message)
                    and "health" not in chip_repeats.topics(user_message or "") else ())
-    lifespan_words = astrology.LIFESPAN_WORDS if guard else ()
+    def _lifespan(vis: str) -> list[str]:   # rule 29's refusal line may name ஆயுள் (eval 8 Dec)
+        return astrology.lifespan_sentences(vis) if guard else []
 
     def _window_problem(win: str) -> str | None:
         return (astrology.window_problem(win, kind) or astrology.window_period_problem(win, linked)
@@ -979,7 +980,7 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
         for sent in promise_check.word_sentences(vis, order_words):
             word = promise_check.first_promise_word(sent, order_words)
             found = [*found, f"say it as gentle advice, not an order ({word}): e.g. கவனமா இருங்க, பொறுமையா செய்யலாம்"]
-        if promise_check.word_sentences(vis, lifespan_words):
+        if _lifespan(vis):
             found = [*found, "never speak of lifespan or how long anyone lives (ஆயுள்): speak of health and care"]
         return found
 
@@ -1006,11 +1007,11 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
             base = f"{base}\n[window: {astrology.code_window_line(linked, kind)}]"   # after the [mood] tag (eval 7 Dec)
         still_chart = chart is not None and bool(chart_check.find_wrong(chart, _visible(base), earlier=earlier))
         still_promise = bool(promise_check.promise_sentences(_visible(base), promise_words))
-        still_order = bool(promise_check.word_sentences(_visible(base), (*order_words, *lifespan_words)))
+        still_order = bool(promise_check.word_sentences(_visible(base), order_words) or _lifespan(_visible(base)))
         if still_chart or still_promise or still_order:
             def extra_check(vis_piece: str) -> bool:
                 return bool(promise_check.promise_sentences(vis_piece, promise_words)
-                            or promise_check.word_sentences(vis_piece, (*order_words, *lifespan_words)))
+                            or promise_check.word_sentences(vis_piece, order_words) or _lifespan(vis_piece))
             trimmed = _drop_wrong(chart, base, earlier=earlier, extra_check=extra_check)
         else:
             words = re.sub(r"(?m)^[ \t]*-{3,}[ \t]*$", "", _visible(base))
