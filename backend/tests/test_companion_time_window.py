@@ -4,6 +4,8 @@ The model writes the window in a [window: ...] slot; code puts it first. Rules a
 (3 of 10 timing answers, three wordings tried, 28 Nov 2026)."""
 import json
 
+import pytest
+
 from app.companion.packs.astrology import DEFAULT_REMEDY  # code adds it when the model gives none (7 Dec)
 from app.companion.chip_repeats import kinds
 from app.companion.prompt import WINDOW_RULE, build_messages, wants_window
@@ -176,3 +178,23 @@ def test_thanks_and_statements_get_no_verdict():
     card = {"name": "Jothidar", "rules": [], "chart_guard": True}
     for q in ["நன்றி ஐயா", "Do you know astrology", "புரியுது ஆனா நல்லா", "trauma pathi sollunga"]:
         assert VERDICT_RULE not in build_messages(card, "calm", None, "", [], q, app_data=APP_DATA)[0]["content"], q
+
+
+# --- AstroTamil 8 Dec item 2: more yes/no word forms open with a verdict ------------------------------------------
+
+@pytest.mark.parametrize("q", ["வேலை மாறுமா?", "இப்போ வீடு வாங்கறது நல்லதா?", "கார் வாங்க வேணுமா?",
+                               "Velai maaruma", "Veedu vaangaradhu nalladha?"])
+def test_yes_no_new_forms_get_a_verdict(q):
+    from app.companion.prompt import window_kind
+    assert window_kind({"chart_guard": True}, q) == "VERDICT", q
+
+
+@pytest.mark.parametrize("q", ["நன்றி ஐயா", "trauma", "Ok", "Thanks a lot", "அது எனக்கு தெரியும்"])
+def test_yes_no_still_rejects_non_questions(q):
+    from app.companion.prompt import window_kind
+    assert window_kind({"chart_guard": True}, q) is None, q
+
+
+def test_time_ah_opens_with_its_window():
+    from app.companion.prompt import window_kind
+    assert window_kind({"chart_guard": True}, "Marriage time ah?") == "TIME WINDOW"

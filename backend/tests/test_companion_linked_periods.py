@@ -364,3 +364,71 @@ def test_the_engine_passes_the_replys_today_to_the_linked_periods(env):
     finally:
         engine._TODAY.reset(token)
     assert engine._linked_for(comp, "business-la eppo laabam varum?", app).days_left is None
+
+
+# --- AstroTamil 8 Dec: a low chance is said gently, with the next better period ----------------------------------
+
+def test_caution_line_names_next_better_period():
+    rule = {"id": "t", "name": "test", "lords": [3], "caution_lords": [6]}   # caution சுக்கிரன், later சந்திரன்
+    line = astrology.code_window_line(astrology.linked_periods(_chart(), rule), "VERDICT")
+    assert line == ("கொஞ்சம் பொறுத்து, கவனமா இருங்க: செவ்வாய் தசை - சுக்கிரன் புத்தி, மே 2027 - ஜூலை 2028; "
+                    "next: செவ்வாய் தசை - சந்திரன் புத்தி, நவம்பர் 2028 - ஜூன் 2029")
+    assert astrology.needs_caution(line, astrology.linked_periods(_chart(), rule), "VERDICT") is None
+
+
+def test_caution_line_without_a_later_good_period_is_unchanged():
+    line = astrology.code_window_line(astrology.linked_periods(_chart(), RULES[1]), "VERDICT")
+    assert line == "கொஞ்சம் பொறுத்து, கவனமா இருங்க: செவ்வாய் தசை - சுக்கிரன் புத்தி, மே 2027 - ஜூலை 2028"
+
+
+# --- AstroTamil 8 Dec: rule 31 split. Investment gets a verdict; gambling-type questions get only the money period --
+
+INVEST = {"id": "3.2", "name": "savings / gold / investment", "lords": [2, 11], "karakas": ["குரு"],
+          "words": "சேமி|saving|தங்கம்|\\bgold|invest|முதலீ|mutual\\s*fund|\\bSIP\\b|property"}
+GAMBLE = {"id": "3.5", "name": "lottery / betting", "lords": [2, 11], "no_verdict": True,
+          "words": "லாட்டரி|lottery|betting|\\bbet\\b|rummy|online\\s*game|intraday|lucky\\s*number",
+          "neutral": "பணத்துக்கான பொதுவான காலம்; லாட்டரி, பந்தயம் மாதிரி விஷயங்களுக்கு ஆம், இல்லைனு சொல்றது இல்லைங்க"}
+
+
+def test_investment_question_gets_a_verdict():
+    q = "முதலீடு செய்ய நல்ல காலமா?"
+    assert astrology.match_period_rule(q, [GAMBLE, INVEST]) is INVEST
+    line = astrology.code_window_line(astrology.linked_periods(_chart(), INVEST), "VERDICT")
+    assert line.startswith(astrology.VERDICT_LABELS), line
+
+
+def test_gambling_question_gets_the_rules_own_neutral_line():
+    q = "Lottery adikkuma?"
+    assert astrology.match_period_rule(q, [GAMBLE, INVEST]) is GAMBLE
+    linked = astrology.linked_periods(_chart(), GAMBLE)
+    assert linked.no_verdict
+    line = astrology.neutral_window_line(linked)
+    assert GAMBLE["neutral"] in line and not line.startswith(astrology.VERDICT_LABELS)
+
+
+def test_lucky_number_to_win_is_a_money_question_not_off_topic():
+    assert not astrology.is_off_topic("lottery ku lucky number sollunga", money_rule_answers=True)
+    assert not astrology.is_off_topic("jeyikka lucky number enna?", money_rule_answers=True)
+    assert astrology.is_off_topic("lottery ku lucky number sollunga")                        # no rule: polite line
+    assert astrology.is_off_topic("nalaiku ennoda lucky number enna", money_rule_answers=True)   # no win: off-topic
+
+
+def test_lucky_number_to_win_without_a_gambling_rule_still_gets_codes_line(env):
+    """Until the business adds a no-verdict gambling rule, "to win" questions keep the polite off-topic line:
+    the model never gets a lucky-number question unguarded (review, 8 Dec)."""
+    from tests.test_companion_chart_guard import _guard
+    _guard(env)
+    assert not any(isinstance(r, dict) and r.get("no_verdict") for r in env.jothidar.get("period_rules") or [])
+    r = reply(env.jothidar["id"], "lottery ku lucky number sollunga")
+    assert all(c.get("purpose") != "companion_reply" for c in env.state["llm"])
+    assert "lucky number" in r.text.lower() or "அதிர்ஷ்ட" in r.text
+
+
+def test_lucky_number_to_win_with_a_gambling_rule_goes_to_the_money_period():
+    from app.companion.engine import _off_topic
+    with_rule = {"chart_guard": True, "period_rules": [GAMBLE, INVEST]}
+    without = {"chart_guard": True, "period_rules": [INVEST]}
+    assert not _off_topic(with_rule, "lottery ku lucky number sollunga", False)
+    assert _off_topic(without, "lottery ku lucky number sollunga", False)
+    assert _off_topic(with_rule, "nalaiku ennoda lucky number enna", False)   # no win: still the polite line
+    assert not _off_topic(with_rule, "Lottery adikkuma?", False)               # no lucky number: never off-topic

@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from app.companion.chart_check import (Chart, check_claim, find_claims, find_wrong, parse_app_data, planet_name, redo_note,
+from app.companion.chart_check import (Chart, add_running_bhukti, check_claim, find_claims, find_wrong, parse_app_data, planet_name, redo_note,
                                        sign_name)
 
 CHART = {
@@ -455,3 +455,57 @@ def test_own_sign_claim_in_a_clause_naming_several_planets_is_still_checked():
     assert "புதன் is not ஆட்சி: the chart has it in ரிஷபம்" in find_wrong(c, text)
     ok = text.replace("ஆட்சி பலத்தோட", "பலத்தோட")
     assert not any("ஆட்சி" in r for r in find_wrong(c, ok))
+
+
+# --- AstroTamil 8 Dec item 1: a year must sit inside the period (was ±1: "2028" passed for a Dec 2029 bhukti) ------
+
+def test_year_just_before_a_period_is_wrong(chart):
+    wrong = find_wrong(chart, "Guru dasa-la 2043-la kalyanam nadakkum.")
+    assert wrong and "2043 is outside குரு 2044-2060" in wrong[0], wrong
+
+
+def test_year_just_after_a_period_is_wrong(chart):
+    wrong = find_wrong(chart, "Rahu bhukti 2030 varai nalla kaalam.")
+    assert wrong and "2030 is outside" in wrong[0], wrong
+
+
+def test_years_inside_the_period_are_fine(chart):
+    assert find_wrong(chart, "Guru dasa 2044-la start aagum.") == []
+    assert find_wrong(chart, "Rahu bhukti 2029 varai nalla kaalam.") == []
+
+
+# --- AstroTamil 8 Dec item 1 / rule 40: the running dasa is never named alone ----------------------------------
+
+@pytest.mark.parametrize("text,want", [
+    ("இப்போ ராகு தசை நடக்குது.", "இப்போ ராகு தசை - ராகு புத்தி நடக்குது."),
+    ("ராகு தசை - ராகு புத்தி, மார்ச் 2029 வரை.", "ராகு தசை - ராகு புத்தி, மார்ச் 2029 வரை."),   # already both
+    ("குரு தசை 2044-ல வரும்.", "குரு தசை 2044-ல வரும்."),                                           # not running
+    ("ராகு தசையில நல்லது நடக்கும்.", "ராகு தசையில நல்லது நடக்கும்."),                                # a suffix: left
+    ("ராகு தசை நடக்குது. ராகு புத்தி மார்ச் 2029 வரை.", "ராகு தசை - ராகு புத்தி நடக்குது. ராகு புத்தி மார்ச் 2029 வரை."),
+])
+def test_running_dasa_gets_its_bhukti(chart, text, want):
+    assert add_running_bhukti(chart, text) == want
+
+
+@pytest.mark.parametrize("text", [
+    "ராகு தசை 2044 வரை, அதுவரை பொறுமை.",           # the dasa's own end: a bhukti there would end in 2044
+    "ராகு தசை 2026ல ஆரம்பிச்சது.",                 # the dasa's own start
+    "ராகு தசை முடிஞ்சதும் குரு தசை வரும்.",          # another dasa in the same sentence
+    "Rahu dasa runs until 2044.",
+])
+def test_a_sentence_about_the_dasa_itself_is_left(chart, text):
+    assert add_running_bhukti(chart, text) == text
+
+
+def test_a_decimal_does_not_split_the_sentence(chart):
+    text = "இப்போ ராகு தசை 2.5 வருஷமா நடக்குது, ராகு புத்தி மார்ச் 2029 வரை."
+    assert add_running_bhukti(chart, text) == text
+
+
+def test_no_chart_no_change():
+    assert add_running_bhukti(None, "இப்போ ராகு தசை நடக்குது.") == "இப்போ ராகு தசை நடக்குது."
+
+
+def test_running_bhukti_keeps_every_character(chart):
+    text = "சரி... ராகு தசை நடக்குது!!\n\nNalla kaalam?"
+    assert add_running_bhukti(chart, text) == "சரி... ராகு தசை - ராகு புத்தி நடக்குது!!\n\nNalla kaalam?"

@@ -213,8 +213,10 @@ async def open_conversation(tenant_id: str, companion_id: str, end_user_id: str,
 async def save_message(tenant_id: str, conversation: dict, role: str, content: str,
                        *, mood: str | None = None, tool_calls: list[dict] | None = None,
                        basis: str | None = None, sources: list[dict] | None = None,
-                       code_note: str | None = None) -> dict:
+                       code_note: str | None = None, chips: list[str] | None = None,
+                       reply_tag: str | None = None) -> dict:
     """basis / sources: where an assistant reply came from ("book", [{"document": "Book 7", ...}]).
+    chips / reply_tag: a reply_format reply's 2 chips and tag (migration 385; the Home AI card's FU1, FU2).
     code_note: short reason why code wrote or changed an assistant reply (left out when None).
     Left out of the row when empty, so a character with no collection writes the same row as before."""
     row = {
@@ -227,6 +229,10 @@ async def save_message(tenant_id: str, conversation: dict, role: str, content: s
         row["sources"] = sources or []
     if code_note:
         row["code_note"] = code_note[:300]
+    if chips:
+        row["chips"] = list(chips)
+    if reply_tag:
+        row["reply_tag"] = reply_tag
     count = conversation["message_count"] + 1  # read-modify-write: fine for v1, not atomic
     now = _now()
 
@@ -748,6 +754,18 @@ async def log_request(row: dict) -> None:
     await asyncio.to_thread(_q)
 
 
+async def last_answer_chips(tenant_id: str, companion_id: str, end_user_id: str) -> dict | None:
+    """This person's newest real answer (reply_tag "counted") with this character: {"id", "chips"}, or None.
+    A greeting, a hand-off or a question back is never it (AstroTamil 8 Dec: the Home AI card's FU1, FU2)."""
+    def _q():
+        rows = (get_supabase().table("companion_messages").select("id, chips")
+                .eq("tenant_id", tenant_id).eq("companion_id", companion_id).eq("end_user_id", end_user_id)
+                .eq("role", "assistant").eq("reply_tag", "counted")
+                .order("created_at", desc=True).limit(1).execute().data)
+        return rows[0] if rows else None
+    return await asyncio.to_thread(_q)
+
+
 async def save_reply_trace(row: dict) -> None:
     """One saved live reply: what went into it (trace.py). Numbers and fixed words only, never text."""
     def _q():
@@ -770,14 +788,14 @@ async def prune_app_data_log(cutoff_iso: str) -> None:
 
 
 async def shown_chips(tenant_id: str, companion_id: str, end_user_id: str, limit: int) -> list[str]:
-    """The chips this person was shown by this character, newest first, each once (chip_pair.py, migration 354).
-    The first 2 are their last reply's."""
+    """The texts of this person's last `limit` shown chips from this character, newest first, each once
+    (chip_pair.py, migration 354)."""
     def _q():
-        return (get_supabase().table("companion_chips").select("text, created_at")
+        return (get_supabase().table("companion_chips").select("text")
                 .eq("tenant_id", tenant_id).eq("companion_id", companion_id).eq("end_user_id", end_user_id)
-                .eq("source", "shown").order("created_at", desc=True).limit(limit * 2).execute().data)
+                .eq("source", "shown").order("created_at", desc=True).limit(limit).execute().data)
     rows = await asyncio.to_thread(_q) or []
-    return list(dict.fromkeys(r["text"] for r in rows if r.get("text")))[:limit]
+    return list(dict.fromkeys(r["text"] for r in rows if r.get("text")))
 
 
 async def seed_chips(tenant_id: str, companion_id: str, language: str) -> list[str]:

@@ -1062,3 +1062,47 @@ def test_record_shows_for_chart_guard_character(env):
     env.state["replies"] = ["[mood: calm] [used: talk] Sure."]
     reply(env.jothidar["id"], "what else?")
     assert "[CHAT RECORD" in env.state["llm"][-1]["messages"][-1]["content"]
+
+
+# --- AstroTamil 8 Dec: astrologer card flag, topic tag, no-sign line worded differently each time ----------------
+
+def _chart_guard_on(env):
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["chart_guard"] = True
+
+
+def test_reply_has_card_and_topic_fields(env):
+    _chart_guard_on(env)
+    env.state["replies"] = ["[mood: calm] [used: none] [tag: counted]\nRendu jathagamum paakkanum.\n[chips: none]",
+                            "[mood: calm] [used: none] [tag: counted]\nOru pooja nallathu.\n[chips: none]"]
+    r = reply(env.jothidar["id"], "இந்த வரன் பொருத்தமா?", reply_format=FMT)
+    assert (r.topic, r.show_astrologer_card) == ("marriage_matching", False)
+    r = reply(env.jothidar["id"], "pooja pannanum, astrologer kitta pesanum", reply_format=FMT)
+    assert r.show_astrologer_card is True
+
+
+def test_card_and_topic_are_none_without_chart_guard_or_format(env):
+    env.state["replies"] = ["[mood: calm] [used: none] [tag: counted]\nSari.\n[chips: none]", "[mood: calm] Sari."]
+    r = reply(env.jothidar["id"], "இந்த வரன் பொருத்தமா?", reply_format=FMT)
+    assert (r.topic, r.show_astrologer_card) == (None, None)
+    _chart_guard_on(env)
+    r = reply(env.jothidar["id"], "இந்த வரன் பொருத்தமா?")
+    assert (r.topic, r.show_astrologer_card) == (None, None)
+
+
+def test_no_sign_line_is_worded_differently_on_the_next_reply(env):
+    _chart_guard_on(env)
+    line = "இப்போ தெளிவான அறிகுறி இல்ல; next: சனி தசை - புதன் புத்தி, டிசம்பர் 2029 - ஆகஸ்ட் 2032"
+    env.state["replies"] = [f"[mood: calm] [used: none]\n{line}\nசனி 6-ம் இடத்துல இருக்கார்."] * 2
+    first = reply(env.jothidar["id"], "என் குணம் எப்படி இருக்கும்?").text
+    second = reply(env.jothidar["id"], "என் வேலை எப்படி இருக்கும்?").text
+    assert "next:" not in first and "next:" not in second
+    assert first.split(";")[0] != second.split(";")[0]
+
+
+def test_running_dasa_named_alone_gets_its_bhukti_in_the_reply(env):
+    import json
+    from tests.test_chart_check import CHART   # ராகு தசை - ராகு புத்தி running
+    _chart_guard_on(env)
+    env.state["replies"] = ["[mood: calm] [used: none] இப்போ ராகு தசை நடக்குது. பொறுமையா இருங்க."]
+    r = reply(env.jothidar["id"], "En nilamai eppadi?", app_data=json.dumps(CHART))
+    assert "ராகு தசை - ராகு புத்தி நடக்குது" in r.text

@@ -651,7 +651,8 @@ def _period_checks(c: Chart, clause: str, ms) -> list[tuple[str, str]]:
         periods += found
     if periods and years:
         for y in years:
-            if not any(x.start.year - 1 <= y <= (x.end.year if x.end else 9999) + 1 for x in periods):
+            # inside the period's own years (AstroTamil 8 Dec: ±1 let "2028" through for a bhukti from Dec 2029)
+            if not any(x.start.year <= y <= (x.end.year if x.end else 9999) for x in periods):
                 names = ", ".join(f"{x.planet} {x.start:%Y}-{x.end:%Y}" if x.end else f"{x.planet} from {x.start:%Y}"
                                   for x in periods)
                 out.append(("wrong", f"{y} is outside {names}"))
@@ -1002,6 +1003,31 @@ def _undated_periods(c: Chart, text: str, earlier: str | None) -> list[str]:
                        for x in matches for y in years_for.get((kind, p), set())):
                 out.append(f"{p} {label} is named without its dates")
     return out
+
+
+# The pieces always join back to the whole text. "2.5" stays inside its sentence.
+_SENTENCE = re.compile(r"(?:\d\.\d|[^.!?\n])*[.!?\n]+|(?:\d\.\d|[^.!?\n])+")
+# A sentence about the dasa's own start or end ("ராகு தசை 2044 வரை"): a புத்தி added there would take those dates.
+_DASA_DATES = re.compile(_YEAR.pattern + r"|வரை|முடி|ஆரம்ப|தொடங்")
+
+
+def add_running_bhukti(c: Chart | None, text: str | None) -> str | None:
+    """The running தசை is never named alone (AstroTamil rule 40, 8 Dec item 1): in a sentence that names it with no
+    புத்தி, code adds the running புத்தி after it. 'இப்போ ராகு தசை நடக்குது.' -> 'இப்போ ராகு தசை - ராகு புத்தி நடக்குது.'
+    A sentence that names any புத்தி, another தசை, the dasa's own dates ('ராகு தசை 2044 வரை') or the dasa with a
+    suffix ('ராகு தசையில') is left as it is."""
+    if c is None or not text or c.dasa is None or not c.bhuktis:
+        return text
+    out = []
+    for sentence in _SENTENCE.findall(text):
+        ms = _mentions(sentence)
+        raw = next((w for k, p, w in ms if k == "d" and p == c.dasa.planet), None)
+        other_period = any(k == "b" or (k == "d" and p != c.dasa.planet) for k, p, _ in ms)
+        if raw and not other_period and "புத்தி" not in sentence and not _DASA_DATES.search(sentence):
+            sentence = re.sub(rf"(?<![\u0B80-\u0BFF]){re.escape(raw)}\s+தசை(?![\u0B80-\u0BFF])",
+                              lambda m: f"{m.group(0)} - {c.bhuktis[0].planet} புத்தி", sentence, count=1)
+        out.append(sentence)
+    return "".join(out)
 
 
 def find_wrong(c: Chart, text: str, earlier: str | None = None) -> list[str]:

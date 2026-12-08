@@ -195,6 +195,12 @@ class CompanionReply(BaseModel):
     chips: list[str] | None = None
     button: str | None = None
     tag: str | None = None
+    # Astrology characters (chart_guard) with a reply_format only; None otherwise (AstroTamil 8 Dec items 5, 6).
+    # show_astrologer_card: the app shows its "ask a real astrologer" card only when True (a hand-off, or the person
+    # asks for a human, a pooja or a secret question). topic: "marriage_matching" for porutham asks (the app's
+    # matching card), else the question's life topic ("job", "marriage", ...), or None.
+    show_astrologer_card: bool | None = None
+    topic: str | None = None
 
 
 class MemoryFact(BaseModel):

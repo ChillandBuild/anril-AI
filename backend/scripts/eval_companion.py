@@ -384,8 +384,10 @@ SHEET_MARKS = ("verdict", "remedy", "calm", "repeat")
 
 
 def opening(bubbles: list[str]) -> str:
-    """The reply's first line (where code puts the verdict / window line)."""
-    return next((line.strip() for line in "\n".join(bubbles).splitlines() if line.strip()), "")
+    """The reply's first line (where code puts the verdict / window line), with a varied no-sign wording read back as
+    the canonical one (astrology.vary_no_sign, 8 Dec): the same verdict said another way still marks as that verdict."""
+    from app.companion.packs.astrology import unvary_no_sign
+    return unvary_no_sign(next((line.strip() for line in "\n".join(bubbles).splitlines() if line.strip()), ""))
 
 
 def verdict_of(bubbles: list[str]) -> str:

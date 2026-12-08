@@ -94,12 +94,14 @@ def test_row_failed_call_uses_the_starter_set_when_there_is_one(env):  # noqa: F
     assert sorted(r.chips) == sorted(["வீடு வாங்கலாமா?", "கல்யாணம் எப்போ நடக்கும்?"])
 
 
-def test_row_failed_call_later_reuses_the_untapped_chip_never_the_tapped_one(env):  # noqa: F811
+def test_row_failed_call_later_never_brings_back_a_shown_chip(env):  # noqa: F811
+    """AstroTamil 8 Dec: a chip already shown never comes back (it used to: step 2 reused the untapped one)."""
     env.state["replies"] = [model("counted", "Veedu eppo vaangalam? | Dasa eppadi?"), RuntimeError("gemini 503")]
     assert ask(env, "Kalyanam eppo?", reply_format=FMT).chips == ["Veedu eppo vaangalam?", "Dasa eppadi?"]
     r = ask(env, "Dasa eppadi?", reply_format=FMT)      # he tapped chip 2; the call fails
     assert r.tag == "failed" and len(r.chips) == 2
-    assert "Veedu eppo vaangalam?" in r.chips and "Dasa eppadi?" not in r.chips
+    assert not {"Veedu eppo vaangalam?", "Dasa eppadi?"} & set(r.chips)
+    assert set(r.chips) <= set(chip_pair.FLOOR["ta-en"])
 
 
 def test_row_distressed_customer_still_gets_2(env):  # noqa: F811
@@ -126,6 +128,63 @@ def test_row_dedup_leaves_fewer_than_two(env):  # noqa: F811
     env.state["replies"] = [model("counted", "eppo vaangalam sontha veedu | sontha veedu eppo vaangalam")]
     r = ask(env, "Sontha veedu eppo vaangalam", reply_format=FMT)
     assert len(r.chips) == 2 and not any("veedu" in c for c in r.chips)
+
+
+# ---- a chip already shown never comes back (AstroTamil 8 Dec 2026) ---------------------------------------
+
+MARRY = "கல்யாணம் எப்போ நடக்கும்?"
+
+
+def _shown(env, *texts, language="ta"):  # noqa: F811
+    person = asyncio.run(store.find_or_create_end_user("t1", "48213"))
+    for text in texts:
+        env.db.add("companion_chips", tenant_id="t1", companion_id=env.jothidar["id"], end_user_id=person["id"],
+                   text=text, language=language, source="shown")
+
+
+def _seeds(env, *texts, language="ta"):  # noqa: F811
+    for text in texts:
+        env.db.add("companion_chips", tenant_id="t1", companion_id=env.jothidar["id"], end_user_id=None,
+                   text=text, language=language, source="seed")
+
+
+def test_shown_chip_never_offered_again(env):  # noqa: F811
+    _shown(env, MARRY)
+    env.state["replies"] = [model("counted", f"{MARRY} | வீடு வாங்கலாமா? | உடல் நலம் எப்படி? | வெளிநாடு போக முடியுமா?")]
+    r = ask(env, TAMIL_JOB, reply_format=FMT)
+    assert len(r.chips) == 2 and MARRY not in r.chips
+    assert set(r.chips) <= {"வீடு வாங்கலாமா?", "உடல் நலம் எப்படி?", "வெளிநாடு போக முடியுமா?"}
+
+
+def test_shown_check_ignores_case_and_edge_spaces(env):  # noqa: F811
+    _shown(env, "Kalyanam Eppo Nadakkum?", language="ta-en")
+    env.state["replies"] = [model("counted", "  kalyanam eppo nadakkum?  | Dasa eppo maarum | Veedu vaangalama")]
+    r = ask(env, "Velai eppo kidaikkum", reply_format=FMT)
+    assert len(r.chips) == 2 and not any("nadakkum" in c.lower() for c in r.chips)
+
+
+def test_past_chips_no_longer_fill_the_pair(env):  # noqa: F811
+    _shown(env, "உடல் நலம் எப்படி?", "வெளிநாடு போக முடியுமா?", "பணம் எப்போ வரும்?")
+    _seeds(env, "வீடு வாங்கலாமா?", MARRY)
+    env.state["replies"] = ["[mood: warm] [used: talk] Vanakkam! [chips: none]"]
+    r = ask(env, TAMIL_JOB, reply_format=FMT)
+    assert sorted(r.chips) == sorted(["வீடு வாங்கலாமா?", MARRY])
+
+
+def test_starter_lines_already_shown_are_dropped_too(env):  # noqa: F811
+    _shown(env, MARRY)
+    _seeds(env, "வீடு வாங்கலாமா?", MARRY, "பணம் எப்போ வரும்?")
+    env.state["replies"] = [RuntimeError("gemini 503")]
+    r = ask(env, TAMIL_JOB, reply_format=FMT)
+    assert sorted(r.chips) == sorted(["வீடு வாங்கலாமா?", "பணம் எப்போ வரும்?"])
+
+
+def test_still_two_chips_when_all_candidates_seen(env):  # noqa: F811
+    _shown(env, MARRY, "வீடு வாங்கலாமா?", "உடல் நலம் எப்படி?")
+    _seeds(env, "வீடு வாங்கலாமா?", MARRY)
+    env.state["replies"] = [model("counted", f"{MARRY} | உடல் நலம் எப்படி?")]
+    r = ask(env, TAMIL_JOB, reply_format=FMT)
+    assert len(r.chips) == 2 and set(r.chips) <= set(chip_pair.FLOOR["ta"])   # the FLOOR may repeat
 
 
 # ---- the ladder's rules ------------------------------------------------------------------------------------

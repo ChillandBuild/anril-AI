@@ -94,7 +94,7 @@ def window_problem(line: str, kind: str) -> str | None:
     Example: window_problem('வாய்ப்பு குறைவு, குரு தசை - சனி புத்தி', 'VERDICT')
              -> 'the verdict label must be one of the 4'."""
     text = (line or "").strip()
-    if kind == "VERDICT" and not any(text.startswith(label) for label in VERDICT_LABELS):
+    if kind == "VERDICT" and not any(text.startswith(label) for label in (*VERDICT_LABELS, *_NO_SIGN_OPENERS)):
         return "the verdict label must be one of the 4"
     if "தசை" not in text or "புத்தி" not in text:
         return "the line must name the தசை - புத்தி"
@@ -131,9 +131,19 @@ _TAMIL_MONTHS = ("ஜனவரி", "பிப்ரவரி", "மார்ச
                  "நவம்பர்", "டிசம்பர்")
 _BHUKTI_NAME = re.compile(r"([^\s\-–—:;,]+)\s*புத்தி")
 _NO_SIGN = "இப்போ தெளிவான அறிகுறி இல்ல"
+# AstroTamil 8 Dec item 3: the line above went out word for word (7 of 26 replies on 7 Dec) and with English "next:".
+# Code keeps writing and checking the one canonical line; vary_no_sign rewords it as the reply leaves.
+# (opener, what introduces the next better period)
+NO_SIGN_LINES = (
+    (_NO_SIGN, "அடுத்த நல்ல காலம்"),
+    ("இப்போதைக்கு ஜாதகத்துல இதுக்கு தெளிவான அமைப்பு தெரியல", "வாய்ப்பு கூடும் காலம்"),
+    ("இந்த காலத்துல இதுக்கு வலுவான அறிகுறி இல்லைங்க", "அடுத்து பார்க்க வேண்டிய காலம்"),
+    ("இப்போ நடக்குற காலம் இதுக்கு நேரடியா பேசல", "அடுத்த சாதகமான காலம்"),
+)
 MAX_UPCOMING = 2
 NEAR_END_DAYS = 30   # a good period ending this soon also says what comes next (Prem, 7 Dec)
 _NONE_LATER = "இந்த தசையில அடுத்த சாதகமான புத்தி இல்ல"
+_NO_SIGN_OPENERS = tuple(opener for opener, _ in NO_SIGN_LINES)
 
 
 @dataclass(frozen=True)
@@ -151,6 +161,7 @@ class Linked:
     now: Period | None = None         # the chart's running புத்தி, linked or not (for "until" dates)
     days_left: int | None = None      # days until the running linked புத்தி ends (None: no today given, or not linked)
     whole_dasa: bool = False          # the listed புத்திகள் run to the dasa's end, so "none later" is a fact
+    neutral: str = ""                 # a no-verdict rule's own words after the period (rule row "neutral"; 8 Dec)
 
     @property
     def ends_soon(self) -> bool:
@@ -214,6 +225,7 @@ def linked_periods(c: Chart, rule: dict, today: date | None = None) -> Linked | 
         caution_note=str(rule.get("caution_note") or ""),
         has_later=bool(later),
         no_verdict=bool(rule.get("no_verdict")),
+        neutral=str(rule.get("neutral") or "").strip(),
         now=running,
         days_left=days_left,
         whole_dasa=whole_dasa,
@@ -263,7 +275,7 @@ def window_period_problem(line: str, linked: Linked | None) -> str | None:
     if linked is None or not linked.planets or not line:
         return None
     allowed = {p.planet for p in (linked.running, *linked.upcoming, *linked.caution) if p is not None}
-    if line.strip().startswith(_NO_SIGN):
+    if line.strip().startswith(_NO_SIGN_OPENERS):   # the model may copy an earlier reply's wording
         if linked.running is not None:
             return (f"the running {linked.running.planet} புத்தி is a linked period: give it as the answer, "
                     f"not '{_NO_SIGN}'")
@@ -310,10 +322,44 @@ def code_window_line(linked: Linked, kind: str) -> str:
         return (f"நல்ல வாய்ப்பு இருக்கு: {_span(linked, linked.running)}{_after(linked)}" if kind == "VERDICT"
                 else f"{_span(linked, linked.running)}: வாய்ப்பு அதிகம்{_after(linked)}")
     if kind == "VERDICT" and linked.caution:
-        return f"கொஞ்சம் பொறுத்து, கவனமா இருங்க: {_span(linked, linked.caution[0])}"
+        # AstroTamil 8 Dec: a low chance is said gently AND gives the next better period from the bhukti list
+        later = [p for p in linked.upcoming if p.start >= linked.caution[0].start]
+        nxt = f"; next: {_span(linked, later[0])}" if later else ""
+        return f"கொஞ்சம் பொறுத்து, கவனமா இருங்க: {_span(linked, linked.caution[0])}{nxt}"
     if linked.upcoming:
         return f"{_NO_SIGN}; next: {_span(linked, linked.upcoming[0])}"
     return _NO_SIGN
+
+
+_NEXT = re.compile(r";\s*next\s*:\s*", re.I)
+
+
+def vary_no_sign(text: str | None, earlier: list[str] | tuple[str, ...]) -> str | None:
+    """The canonical no-sign line and every '; next: ' reworded with the NO_SIGN_LINES pair used longest ago in
+    earlier (this chat's replies, oldest first), so two replies never open alike and no English "next:" is left.
+    'இப்போ தெளிவான அறிகுறி இல்ல; next: X' after a reply that used pair 1 -> 'இப்போதைக்கு ஜாதகத்துல …; வாய்ப்பு கூடும் காலம்: X'."""
+    if not text or (_NO_SIGN not in text and not _NEXT.search(text)):
+        return text
+
+    def last_use(i: int) -> int:
+        opener, nxt = NO_SIGN_LINES[i]
+        return max((n for n, reply in enumerate(earlier or ()) if opener in reply or nxt in reply), default=-1)
+
+    opener, nxt = NO_SIGN_LINES[min(range(len(NO_SIGN_LINES)), key=lambda i: (last_use(i), i))]
+    return _NEXT.sub(f"; {nxt}: ", text.replace(_NO_SIGN, opener, 1))
+
+
+def unvary_no_sign(text: str | None) -> str | None:
+    """vary_no_sign undone, for checks that compare verdicts (evals, tests): any wording back to the canonical
+    '<_NO_SIGN>; next: <span>'. The same verdict and period, said another way, compare equal."""
+    if not text:
+        return text
+    for opener, nxt in NO_SIGN_LINES:
+        text = text.replace(f"; {nxt}: ", "; next: ").replace(opener, _NO_SIGN)
+    return text
+
+
+_NEUTRAL = "சேமிப்புக்கான பொதுவான காலம்; முடிவும் தொகையும் உங்களுடையது"
 
 
 def neutral_window_line(linked: Linked) -> str:
@@ -321,7 +367,8 @@ def neutral_window_line(linked: Linked) -> str:
     'செவ்வாய் தசை - புதன் புத்தி, டிசம்பர் 2026 வரை: சேமிப்புக்கான பொதுவான காலம்; முடிவும் தொகையும் உங்களுடையது'."""
     if linked.running is not None:
         nxt = _after(linked) if linked.upcoming else ""   # never "no good period": this topic gets no verdict
-        return f"{_span(linked, linked.running)}: சேமிப்புக்கான பொதுவான காலம்; முடிவும் தொகையும் உங்களுடையது{nxt}"
+        words = linked.neutral or _NEUTRAL   # the rule row's own words: gambling says no yes/no (AstroTamil 8 Dec)
+        return f"{_span(linked, linked.running)}: {words}{nxt}"
     if linked.upcoming:
         return f"{_NO_SIGN}; next: {_span(linked, linked.upcoming[0])}"
     return _NO_SIGN
@@ -415,9 +462,15 @@ OFF_TOPIC_LINES = {
 }
 
 
-def is_off_topic(message: str | None) -> bool:
-    """'nalaiku ennoda lucky number enna' -> True; 'naalaiku enakku naal eppadi irukkum?' -> True."""
-    return bool(message and OFF_TOPIC.search(message))
+# A lucky number "to win" is a gambling-type money question (AstroTamil 8 Dec, rule 31): the money period, no number.
+_TO_WIN = re.compile(r"லாட்டரி|lottery|ஜெயிக்க|jeyikk|jeik|\bwin\b|betting|\bbet\b|rummy|சூதா", re.I)
+
+
+def is_off_topic(message: str | None, money_rule_answers: bool = False) -> bool:
+    """'nalaiku ennoda lucky number enna' -> True; 'naalaiku enakku naal eppadi irukkum?' -> True.
+    'lottery ku lucky number sollunga' is a money question: False when a no-verdict money rule matches it
+    (money_rule_answers), else True, so the model never gets a lucky-number question unguarded."""
+    return bool(message and OFF_TOPIC.search(message) and not (money_rule_answers and _TO_WIN.search(message)))
 
 
 def off_topic_line(language: str | None) -> str:
@@ -449,6 +502,8 @@ _SPOKEN = [
     (re.compile(r"காட்டுகிறது"), "காட்டுது"), (re.compile(r"போகிறது"), "போகுது"), (re.compile(r"ஆகிறது"), "ஆகுது"),
     (re.compile(r"சொல்கிறேன்"), "சொல்றேன்"), (re.compile(r"செய்கிறது"), "செய்யுது"),
     (re.compile(r"க்கிறது"), "க்குது"), (re.compile(r"க்கிறார்"), "க்கார்"), (re.compile(r"க்கிறேன்"), "க்கறேன்"),
+    # spelling (AstroTamil 8 Dec item 1): சுக்கிரன் never சக்கிரன், புத்தி never புக்தி
+    (re.compile(r"(?<![஀-௿])சக்கிர"), "சுக்கிர"), (re.compile(r"புக்தி"), "புத்தி"),
 ]
 
 

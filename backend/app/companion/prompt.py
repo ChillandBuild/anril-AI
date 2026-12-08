@@ -252,7 +252,8 @@ VERDICT_RULE = (
 # Stricter than chip_repeats.kinds "whether": "நன்றி ஐயா" ends in ா and "trauma" ends in uma (review 30 Nov).
 _YES_NO = re.compile(
     r"[bcdfghjklmnpqrstvwxyz]umaa?\b|(?:lama|laama|lamaa|angala|ngalaa|unda|undaa|rukka|rkka|kkaa)\b"
-    r"|(?:லாமா|குமா|ருமா|டுமா|யுமா|ண்டா|ருக்கா|ங்களா|லமா)(?=[\s?!.,]|$)"
+    r"|(?:லாமா|குமா|ருமா|டுமா|யுமா|ண்டா|ருக்கா|ங்களா|லமா|ணுமா|னுமா|றுமா|லுமா|ல்லதா)(?=[\s?!.,]|$)"
+    r"|\bnall?a(?:dh|th)aa?\b"   # 8 Dec: வேணுமா, மாறுமா, நல்லதா, "nalladha" ("time ah?" is already a when question)
     r"|^\s*(?:will|would|is|are|am|can|could|should|shall|do|does|did)\b.*\?\s*$", re.IGNORECASE)
 
 

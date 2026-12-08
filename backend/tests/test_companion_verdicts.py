@@ -2,6 +2,7 @@
 
 Users said the verdict changed when they asked again. The first [window: ...] line per person, topic, kind of
 question and running dasa-bhukti is saved; a repeat shows it to the model and code puts it back word for word."""
+from app.companion.packs.astrology import unvary_no_sign   # 8 Dec: same verdict, varied wording
 import asyncio
 import json
 
@@ -57,12 +58,12 @@ def test_a_repeat_on_another_day_gets_the_first_verdict_word_for_word(env):  # n
     _guard(env)
     env.state["replies"] = [_answer(FIRST), _answer(OTHER, "Your chart period has not changed. Try a matrimony site.")]
     first = reply(env.jothidar["id"], "Enaku marriage epo nadakum", app_data=APP_DATA)
-    assert first.text.startswith(FIRST)
+    assert unvary_no_sign(first.text).startswith(FIRST)
     saved = env.db.rows("companion_verdicts")
     assert [(r["topic"], r["kind"], r["period"], r["line"]) for r in saved] == [("marriage", "when", "ராகு-ராகு", FIRST)]
 
     again = reply(env.jothidar["id"], "Kalyanam eppo nadakkum?", app_data=APP_DATA)   # reworded
-    assert again.text.startswith(FIRST) and OTHER not in again.text
+    assert unvary_no_sign(again.text).startswith(FIRST) and OTHER not in again.text
     assert "Try a matrimony site." in again.text
     system = env.state["llm"][-1]["messages"][0]["content"]
     assert "[EARLIER ANSWER]" in system and FIRST in system
@@ -134,7 +135,7 @@ def test_a_repeat_gets_the_first_remedy_back_word_for_word(env):  # noqa: F811
     assert first.text.endswith(REMEDY)
     assert env.db.rows("companion_verdicts")[0]["remedy"] == REMEDY
     again = reply(env.jothidar["id"], "Kalyanam eppo nadakkum?", app_data=APP_DATA)
-    assert again.text.startswith(FIRST) and again.text.endswith(REMEDY) and "சனி வழிபாடு" not in again.text
+    assert unvary_no_sign(again.text).startswith(FIRST) and again.text.endswith(REMEDY) and "சனி வழிபாடு" not in again.text
     assert f"[remedy: {REMEDY}]" in env.state["llm"][-1]["messages"][0]["content"]
 
 
@@ -148,7 +149,7 @@ def test_a_first_answer_without_a_remedy_gets_codes_remedy_and_keeps_it(env):  #
     assert first.text.endswith(DEFAULT_REMEDY)
     assert env.db.rows("companion_verdicts")[0]["remedy"] == DEFAULT_REMEDY
     again = reply(env.jothidar["id"], "Kalyanam eppo nadakkum?", app_data=APP_DATA)
-    assert again.text.startswith(FIRST) and again.text.endswith(DEFAULT_REMEDY) and REMEDY not in again.text
+    assert unvary_no_sign(again.text).startswith(FIRST) and again.text.endswith(DEFAULT_REMEDY) and REMEDY not in again.text
 
 
 def test_a_wrong_chart_fact_in_the_remedy_line_is_caught_by_the_chart_guard(env):  # noqa: F811

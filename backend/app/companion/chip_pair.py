@@ -4,17 +4,21 @@ in any script (chip_repeats.py; AstroTamil item 2, 30 Nov: until then chip 1 wen
 
 The pair comes down a ladder, each step only when the one above left it short:
   1. the model's own ideas for this reply (4 of them; reply_format.format_block)
-  2. the 2 chips this person was shown with their last reply, then their older ones (a chip shown but never
-     tapped may come back; another customer's chips never do: a chip can carry a chart's name)
-  3. the character's starter set in this language: written once by the model from the character's own settings
-     (no customer text), in the background the first time step 3 is needed
-  4. FLOOR: 4 plain lines per language about the chat itself, for a character with no starter set yet.
+  2. the character's starter set in this language: written once by the model from the character's own settings
+     (no customer text), in the background the first time step 2 is needed
+  3. FLOOR: 4 plain lines per language about the chat itself, for a character with no starter set yet.
      Only exactly_two() adds them, to make the count: they never compete for chip 2 (eval 30 Nov: in the
      ladder, "இது எப்படி வேலை செய்கிறது?" won chip 2 in 7 of 50 replies over the model's own ideas).
 exactly_two() is the last word: whatever came back, the reply leaves with 2.
 
+A chip this person was already shown (their last SHOWN_MAX shown chips, kept KEEP_DAYS) is dropped from every step
+above (text compared after strip(), case aside), the model's own ideas included. The old step "reuse the chips
+this person was shown before" is gone. FLOOR lines are the one exception: they are never remembered, so a person
+who has used up every other candidate may see one again (acceptable: 2 chips always beat 1).
+Reason: AstroTamil 8 Dec: a chip already shown never comes back (7 Dec: 37 of 50 shown chips had been shown before).
+
 Example, the hardest case: Karthik's very first message "வேலை எப்போ கிடைக்கும்?" and the AI call fails.
-  1. no ideas  2. no past chips  3. Jothidar AI's Tamil starter set: "அரசு வேலை கிடைக்குமா?" (most like his
+  1. no ideas  2. Jothidar AI's Tamil starter set: "அரசு வேலை கிடைக்குமா?" (most like his
   question, but asks whether, not when: no repeat) and "கல்யாணம் எப்போ நடக்கும்?" (least like it: chip 2).
 
 Chip 2 is the candidate LEAST like chip 1 and everything asked this week, among those under
@@ -37,7 +41,7 @@ from app.services import ai_reply
 
 logger = logging.getLogger(__name__)
 
-OWN_MAX = 20          # the person's own past chips read (newest first; the first 2 are their last reply's)
+SHOWN_MAX = 200       # the person's past shown chips read (newest first) to keep them from coming back
 KEEP_DAYS = 30        # shown chips kept this long (chip_pair.prune, nightly)
 SEED_COUNT = 30       # questions in a starter set
 SEED_MIN = 10         # fewer starter chips than this in a language -> write a set (background)
@@ -130,7 +134,8 @@ def pair(tiers: list[list[tuple[str, object]]], asked: list[tuple[str, object]],
 
 def exactly_two(chips: list[str] | None, language: str, asked: list[str]) -> list[str]:
     """The final count check, on every reply_format reply: 2 chips, whatever came before. Short -> FLOOR lines
-    that copy nothing shown or asked; if even those are all used up, FLOOR lines anyway (logged)."""
+    that copy nothing shown or asked; if even those are all used up, FLOOR lines anyway (logged). FLOOR lines are
+    the one thing allowed to repeat to this person: they are never remembered as shown (AstroTamil 8 Dec)."""
     out = [c for c in (chips or []) if c][:CHIPS]
     if len(out) == CHIPS:
         return out
@@ -143,25 +148,32 @@ def exactly_two(chips: list[str] | None, language: str, asked: list[str]) -> lis
     return out
 
 
-async def _lower_tiers(tenant_id: str, companion: dict, person_id: str | None, language: str,
-                       may_seed: bool) -> list[list[str]]:
-    """Steps 2 and 3 of the ladder. A failed or slow read costs that step, never the reply."""
-    async def read(coro) -> list[str]:
-        try:
-            return await asyncio.wait_for(coro, READ_SECONDS)
-        except Exception as exc:
-            logger.warning("chip pair: fallback read failed (%s)", type(exc).__name__)
-            return []
-    own = store.shown_chips(tenant_id, companion["id"], person_id, OWN_MAX) if person_id else _none()
-    own_chips, seeds = await asyncio.gather(read(own), read(store.seed_chips(tenant_id, companion["id"], language)))
+async def _read(coro) -> list[str]:
+    """A failed or slow read costs that step, never the reply."""
+    try:
+        return await asyncio.wait_for(coro, READ_SECONDS)
+    except Exception as exc:
+        logger.warning("chip pair: fallback read failed (%s)", type(exc).__name__)
+        return []
+
+
+def _norm(text: str) -> str:
+    return (text or "").strip().casefold()
+
+
+async def _shown_keys(tenant_id: str, companion: dict, person_id: str | None) -> set[str]:
+    """What this person was already shown by this character, normalised (_norm). Nothing known -> empty."""
+    if not person_id:
+        return set()
+    return {_norm(t) for t in await _read(store.shown_chips(tenant_id, companion["id"], person_id, SHOWN_MAX))}
+
+
+async def _seeds(tenant_id: str, companion: dict, language: str, may_seed: bool) -> list[str]:
+    """Step 2 of the ladder: the starter set (only the lines in the right script)."""
+    seeds = await _read(store.seed_chips(tenant_id, companion["id"], language))
     if may_seed and len(seeds) < SEED_MIN:
         _schedule_seed(tenant_id, companion, language)
-    own_chips = [c for c in own_chips if _fits(c, language)]
-    return [own_chips[:CHIPS], own_chips[CHIPS:], [c for c in seeds if _fits(c, language)]]
-
-
-async def _none() -> list[str]:
-    return []
+    return [c for c in seeds if _fits(c, language)]
 
 
 async def two(tenant_id: str, companion: dict, person_id: str | None, ideas: list[str], asked: list[str],
@@ -169,26 +181,31 @@ async def two(tenant_id: str, companion: dict, person_id: str | None, ideas: lis
     """The ladder (module docstring). asked: the person's questions, cleaned, the newest message last.
     language: chip_language(). may_seed=False: never start a starter-set call (a 503: the server is busy, or
     has no AI key). Usually 2 chips; exactly_two() makes sure. Never raises."""
-    lower_task = None
+    seed_task = shown_task = None
     try:
+        shown_task = asyncio.ensure_future(_shown_keys(tenant_id, companion, person_id))
         if len(ideas) < CHIPS:   # sure to need the fallback: read it while the ideas are embedded
-            lower_task = asyncio.ensure_future(_lower_tiers(tenant_id, companion, person_id, language, may_seed))
+            seed_task = asyncio.ensure_future(_seeds(tenant_id, companion, language, may_seed))
         vectors = await chip_repeats.vectors(tenant_id, asked + ideas)
+        shown = await shown_task
+
+        def unseen(pairs):
+            return [c for c in pairs if _norm(c[0]) not in shown]
         asked_pairs = list(zip(asked, vectors[:len(asked)]))
         question_vector = vectors[len(asked) - 1] if asked else None
-        top = [list(zip(ideas, vectors[len(asked):]))]
+        top = [unseen(zip(ideas, vectors[len(asked):]))]
         chips = pair(top, asked_pairs, question_vector, strict=True)
         if len(chips) == CHIPS:
             return chips
-        lower = await (lower_task or _lower_tiers(tenant_id, companion, person_id, language, may_seed))
-        texts = list(dict.fromkeys(t for tier in lower for t in tier))
-        by_text = dict(zip(texts, await chip_repeats.vectors(tenant_id, texts)))
-        return pair(top + [[(t, by_text[t]) for t in tier] for tier in lower], asked_pairs, question_vector,
-                    strict=False)
+        seeds = await (seed_task or _seeds(tenant_id, companion, language, may_seed))
+        texts = list(dict.fromkeys(t for t in seeds if _norm(t) not in shown))
+        fill = list(zip(texts, await chip_repeats.vectors(tenant_id, texts)))
+        return pair(top + [fill], asked_pairs, question_vector, strict=False)
     except Exception as exc:
         logger.warning("chip pair: ladder failed (%s)", type(exc).__name__)
-        if lower_task is not None:
-            lower_task.cancel()
+        for task in (seed_task, shown_task):
+            if task is not None:
+                task.cancel()
         return []
 
 
@@ -205,7 +222,7 @@ def _background(coro) -> None:
 
 
 def remember(tenant_id: str, companion_id: str, person_id: str | None, chips: list[str], language: str) -> None:
-    """Keeps the pair this person was shown (step 2 next time). FLOOR lines are not kept. Background."""
+    """Keeps the pair this person was shown, so it never comes back (two()). FLOOR lines are not kept. Background."""
     if not person_id:
         return
     rows = [{"tenant_id": tenant_id, "companion_id": companion_id, "end_user_id": person_id, "text": c,

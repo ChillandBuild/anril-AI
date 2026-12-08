@@ -150,6 +150,12 @@ class ServerFeedbackIn(_Body):
     rating: Rating
 
 
+class ServerFollowupsIn(_Body):
+    companion_id: UUID
+    user_id: str = UserId
+    profile_id: str | None = ProfileId
+
+
 class WidgetAuthIn(_Body):
     companion_id: UUID
     user_id: str = UserId
@@ -326,7 +332,8 @@ async def server_chat(body: ServerChatIn, request: Request):
     """{"companion_id", "user_id", "message", "display_name"?, "profile_id"?, "profile_name"?, "timezone"?,
     "tools"?, "app_data"?, "reply_format"?} → the reply,
     or status "tool_call" with a turn_id: run the tools and POST /chat/continue. app_data rides with every
-    message (e.g. AstroTamil's chart for this user) and is never stored.
+    message (e.g. AstroTamil's chart for this user); a live reply keeps it 7 days with birth date, time and
+    place removed (app_data_log.py), to check a wrong answer.
     reply_format {"buttons"?: [{"id", "when", "handoff"?}] (0-6), "questions_left"?}: the reply also carries
     "bubbles" (1-3 short texts), "chips" (always exactly 2 follow-up questions: the first goes on with this
     reply's topic, the second opens another; none repeats what this person asked or tapped in the last 7 days),
@@ -386,6 +393,35 @@ async def server_forget(body: ServerForgetIn, request: Request):
             _audit_api_forget(tenant_id, person["id"], key)
         return {"forgotten": bool(people)}
     return await _run(call, "forget", log)
+
+
+@public_router.post("/followups")
+async def server_followups(body: ServerFollowupsIn, request: Request):
+    """{"companion_id", "user_id", "profile_id"?} → {"fu1", "fu2", "message_id"}: the 2 follow-up chips of this person's
+    newest real answer with this character (reply tag "counted"), never a greeting's, for a home-screen card.
+    All three null when they have no such answer yet, or it was not with this business. Server door only, read-only,
+    not written to the request log; rate-limited with thumbs feedback."""
+    async def call():
+        tenant_id = await _server_tenant(request)
+        return await _last_followups(tenant_id, str(body.companion_id), body.user_id, body.profile_id)
+    return await _run(call, "followups", {})
+
+
+async def _last_followups(tenant_id: str, companion_id: str, user_id: str, profile_id: str | None) -> dict:
+    person_key = _valid_person(user_id, profile_id)
+    if not _feedback_limiter.allow(f"{tenant_id}:{user_id}") or not _tenant_limiter.allow(tenant_id):
+        raise _RATE
+    try:
+        person = await store.find_end_user(tenant_id, person_key)
+        row = person and await store.last_answer_chips(tenant_id, companion_id, person["id"])
+    except Exception as exc:
+        logger.warning("companion public api: followups failed (%s)", type(exc).__name__)
+        raise ApiError(503, "busy", "Couldn't read the follow-ups. Try again in a few seconds.",
+                       {"Retry-After": "5"}) from exc
+    chips = (row or {}).get("chips") or []
+    if len(chips) < 2:
+        return {"fu1": None, "fu2": None, "message_id": None}
+    return {"fu1": chips[0], "fu2": chips[1], "message_id": row["id"]}
 
 
 async def _rate_reply(tenant_id: str, user_id: str, profile_id: str | None, message_id: UUID, rating: str,

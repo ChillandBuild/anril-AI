@@ -14,6 +14,7 @@ from pathlib import Path
 
 from app.companion import app_data_log, engine, memory_refresh, store, trace
 from app.companion.kb import learning as kb_learning
+from app.companion.packs.astrology import unvary_no_sign
 from app.companion.prompt import VERDICT_LABELS
 from app.companion.reply_format import window_of
 from app.services import ai_reply, gemini_client
@@ -51,6 +52,7 @@ def check_expect(expect: dict, text: str, model_calls: int) -> dict[str, bool]:
     -> {'contains': True, 'no_window': True}."""
     checks: dict[str, bool] = {}
     if expect.get("no_window"):
+        text = unvary_no_sign(text) or text   # a varied no-sign wording is still a verdict (8 Dec)
         first_line = text.splitlines()[0] if text else ""
         has_verdict = any(label in text for label in VERDICT_LABELS)
         checks["no_window"] = not has_verdict and window_of(text) is None and "next:" not in first_line

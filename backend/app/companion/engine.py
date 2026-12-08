@@ -35,7 +35,7 @@ from app.companion import (app_data_log, chart_check, chat_facts, chip_pair, chi
 from app.companion.birth_guard import strip_app_data, strip_birth_text
 from app.companion.memory import forget_providers, provider_for
 from app.companion.models import AppTool, CompanionReply, ToolResult
-from app.companion.packs import astrology
+from app.companion.packs import astrology, reply_flags
 from app.companion.kb import learning as kb_learning
 from app.companion.kb import rewrite as kb_rewrite
 from app.companion.kb import search as kb_search
@@ -69,6 +69,9 @@ ERROR_CHIPS_SECONDS = 2.5   # longest a 503 waits for its 2 chips (error_chips)
 # The person's names to take off the start of a line: set by _reply once the character has answered them today
 # (name_once.py, AstroTamil item 5); empty on every other path. Reset when reply() returns.
 _DROP_NAMES: ContextVar[tuple[str, ...]] = ContextVar("companion_drop_names", default=())
+# This chat's earlier replies, oldest first: set by _reply from the history so the no-sign line is never worded like
+# an earlier one (astrology.vary_no_sign, AstroTamil 8 Dec item 3); empty on every other path. Reset when reply() returns.
+_EARLIER_REPLIES: ContextVar[tuple[str, ...]] = ContextVar("companion_earlier_replies", default=())
 # This reply's saved-verdict slot (verdicts.py): set by _reply for a when / yes-no question with a topic and a chart;
 # None on every other path. Reset when reply() returns.
 _VERDICT: ContextVar["verdicts.Slot | None"] = ContextVar("companion_verdict", default=None)
@@ -308,7 +311,7 @@ async def reply(
     companion = with_reply_language(companion, reply_language)
     sem = await _take_slot(companion_id)
     names_token, verdict_token, heat_token = _DROP_NAMES.set(()), _VERDICT.set(None), _TEMPERATURE.set(LLM_TEMPERATURE)
-    today_token = _TODAY.set(None)
+    today_token, earlier_token = _TODAY.set(None), _EARLIER_REPLIES.set(())
     try:
         if not use_memory:
             return await _reply_without_memory(companion, tenant_id, message, model, app_data,
@@ -320,6 +323,7 @@ async def reply(
         _VERDICT.reset(verdict_token)
         _TEMPERATURE.reset(heat_token)
         _TODAY.reset(today_token)
+        _EARLIER_REPLIES.reset(earlier_token)
         sem.release()
 
 
@@ -444,7 +448,7 @@ async def _reply_without_memory(companion: dict, tenant_id: str, message: str,
     text, new_mood, basis, sources = _read_reply(raw, mood, kb, companion, reply_format, chart_failed)
     text = _no_chart_talk(text, companion, kb, message, distress)
     if companion.get("chart_guard"):
-        text = astrology.spoken_tamil(text)
+        text = _finish_wording(text, app_data)
     if distress:   # the same helpline guarantee and crisis shape as a live reply, so the eval sees them
         text, _ = crisis.with_helpline(text, line_language(companion))
     text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, message)
@@ -495,6 +499,7 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
         _with_asked(reply_format, tenant_id, companion_id, person))
     _prefetch_asked(tenant_id, reply_format, message)
     _TODAY.set(_person_today(companion, person))
+    _EARLIER_REPLIES.set(tuple(m.get("content") or "" for m in history if m.get("role") == "assistant"))
     if name_once.answered_today(history, memory_card.zone_for(companion, person.get("timezone")),
                                 _person_today(companion, person)):   # the name opened today's first reply
         _DROP_NAMES.set(tuple(n for n in (person.get("profile_name"), person.get("display_name")) if n))
@@ -711,7 +716,17 @@ async def _shaped(tenant_id: str, text: str, raw: str | None, basis: str | None,
         chips = await chip_pair.two(tenant_id, companion, person_id, shape["chips"], asked, language)
         shape["chips"] = chip_pair.exactly_two(chips, language, asked)
         chip_pair.remember(tenant_id, companion["id"], person_id, shape["chips"], language)
+    shape["show_astrologer_card"], shape["topic"] = _app_flags(companion, fmt, question, shape.get("tag"))
     return text, shape
+
+
+def _app_flags(companion: dict, fmt: ReplyFormat | None, question: str, tag: str | None) -> tuple[bool | None, str | None]:
+    """(show_astrologer_card, topic) for an astrology character's reply_format reply, else (None, None).
+    "இந்த வரன் பொருத்தமா?" -> (False, "marriage_matching"); a hand-off -> (True, ...)."""
+    if fmt is None or not companion.get("chart_guard"):
+        return None, None
+    handoff = next((b.id for b in fmt.buttons if b.handoff), None)
+    return reply_flags.astrologer_card(question, tag, handoff), reply_flags.reply_topic(question)
 
 
 async def error_chips(tenant_id: str, companion_id: str, external_user_id: str, message: str,
@@ -1044,7 +1059,9 @@ def _rulebook_text(companion: dict, message: str | None, app_data: str | None) -
 def _off_topic(companion: dict, message: str | None, distress: bool) -> bool:
     """A daily prediction or lucky number for an astrology character: code's one polite line (the sheet suite's
     off_topic tag; eval 7 Dec: 'naalaiku enakku naal eppadi irukkum?' got a full reading)."""
-    return bool(companion.get("chart_guard") and not distress and astrology.is_off_topic(message))
+    if not companion.get("chart_guard") or distress:
+        return False
+    return astrology.is_off_topic(message, bool((_timing_rule(companion, message) or {}).get("no_verdict")))
 
 
 def _window_rules(raw: str | None, companion: dict, message: str | None, app_data: str | None,
@@ -1076,7 +1093,7 @@ def _ensure_remedy(raw: str | None, companion: dict, message: str | None, kb: Kb
     """A real reading from an astrology character always carries one simple remedy (the sheet, rule 3): when the
     model gave none, code adds the rule book's பரிகாரம் for the topic (else a lamp on Thursday or Saturday).
     Not for small talk, a crisis, or code's own lines (porutham, care, off-topic)."""
-    if not raw or distress or not companion.get("chart_guard") or is_small_talk(kb) or astrology.is_off_topic(message):
+    if not raw or distress or not companion.get("chart_guard") or is_small_talk(kb) or _off_topic(companion, message, distress):
         return raw
     focus = astrology.match_focus_rule(message, companion.get("period_rules") or [])
     reading = (window_kind(companion, message) or chip_repeats.topics(message or "") or astrology.asks_dosham(message)
@@ -1207,6 +1224,15 @@ def _has_text(raw: str | None, with_format: bool = False) -> bool:
     return bool((strip_tags(text) if with_format else text).strip())
 
 
+def _finish_wording(text: str, app_data: str | None) -> str:
+    """An astrology reply's last wording fixes: the running தசை never alone (rule 40), spoken Tamil and spelling,
+    and the no-sign line worded unlike this chat's earlier replies (AstroTamil 8 Dec items 1 and 3)."""
+    if app_data and "தசை" in text:   # most replies name no dasa: skip the parse
+        chart = chart_check.parse_app_data(app_data)
+        text = chart_check.add_running_bhukti(None if chart.empty() else chart, text)
+    return astrology.vary_no_sign(astrology.spoken_tamil(text), _EARLIER_REPLIES.get())
+
+
 def _shape(text: str, raw: str | None, basis: str | None, kb: KbResult | None, companion: dict,
            fmt: ReplyFormat | None) -> tuple[str, dict]:
     """(text for CompanionReply.text and the saved chat, the four reply_format fields). No format: text without its tag,
@@ -1269,7 +1295,7 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
     text = name_once.drop_name(text, _DROP_NAMES.get())   # the name opens only the day's first reply
     text = _no_chart_talk(text, companion, kb, user_message, distress)
     if companion.get("chart_guard"):
-        text = astrology.spoken_tamil(text)
+        text = _finish_wording(text, app_data)
     if distress:
         text, added = crisis.with_helpline(text, line_language(companion))
         if added and code_note is None:
@@ -1288,7 +1314,8 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
     await store.save_message(tenant_id, conversation, "user", memory_card.mask_secrets(user_message))
     shown = _shown_basis(basis, companion)
     saved = await store.save_message(tenant_id, conversation, "assistant", memory_card.mask_secrets(text), mood=mood,
-                                     tool_calls=tool_log or None, basis=shown, sources=sources, code_note=code_note)
+                                     tool_calls=tool_log or None, basis=shown, sources=sources, code_note=code_note,
+                                     chips=shape.get("chips"), reply_tag=shape.get("tag"))
     if mood != conversation.get("mood"):
         await store.set_conversation_mood(tenant_id, conversation["id"], mood)
     if not chart_failed and basis != "handoff":   # a window the chart guard rejected twice is not one to repeat

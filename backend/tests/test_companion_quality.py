@@ -198,3 +198,43 @@ def test_quality_page_is_empty_before_any_rating_and_404_for_a_foreign_character
     assert body == {"days": 30, "replies": 0, "up": 0, "down": 0, "down_share": None, "down_replies": []}
     assert env.client.get(f"{DASH}/{env.other['id']}/quality").status_code == 404
     assert env.client.get(f"{DASH}/{env.live['id']}/quality?days=99").status_code == 422
+
+
+# --- AstroTamil 8 Dec item 8: the 2 chips are saved with each answer; the Home AI card reads the last real answer's --
+
+FORMAT = {"buttons": [{"id": "astrologer", "when": "very personal questions", "handoff": True}], "questions_left": 4}
+
+
+def _followups(env, user="48213", key=None, **extra):  # noqa: F811
+    return env.client.post(f"{PUB}/followups", headers=bearer(key or env.key),
+                           json={"companion_id": env.live["id"], "user_id": user, **extra})
+
+
+def test_each_answer_saves_its_two_chips_and_tag(env):  # noqa: F811
+    body = _chat(env, reply_format=FORMAT)
+    row = next(m for m in env.db.rows("companion_messages") if m["id"] == body["message_id"])
+    assert (row["chips"], row["reply_tag"]) == (body["chips"], "counted")
+
+
+def test_followups_come_from_the_last_real_answer_never_a_greeting(env):  # noqa: F811
+    first = _chat(env, reply_format=FORMAT)
+    second = _chat(env, reply_format=FORMAT)
+    row = next(m for m in env.db.rows("companion_messages") if m["id"] == second["message_id"])
+    row["reply_tag"], row["chips"] = "greeting", ["Vanakkam?", "Eppadi irukeenga?"]
+    r = _followups(env)
+    assert r.status_code == 200
+    assert r.json() == {"fu1": first["chips"][0], "fu2": first["chips"][1], "message_id": first["message_id"]}
+
+
+def test_followups_empty_for_someone_with_no_answer(env):  # noqa: F811
+    _chat(env, reply_format=FORMAT)
+    empty = {"fu1": None, "fu2": None, "message_id": None}
+    assert _followups(env, user="99999").json() == empty          # never chatted
+    assert _followups(env, profile_id="p7").json() == empty       # another profile of the same user
+    assert _followups(env, key=env.t2_key).json() == empty        # another business's key
+
+
+def test_followups_need_a_key_and_a_valid_body(env):  # noqa: F811
+    assert _followups(env, key="acs_live_wrong").status_code == 401
+    assert _followups(env, tenant_id="t2").status_code == 422
+    assert env.client.post(f"{PUB}/followups", headers=bearer(env.key), json={"user_id": "48213"}).status_code == 422
