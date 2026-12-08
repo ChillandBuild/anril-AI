@@ -216,7 +216,7 @@ async def save_message(tenant_id: str, conversation: dict, role: str, content: s
                        code_note: str | None = None, chips: list[str] | None = None,
                        reply_tag: str | None = None) -> dict:
     """basis / sources: where an assistant reply came from ("book", [{"document": "Book 7", ...}]).
-    chips / reply_tag: a reply_format reply's 2 chips and tag (migration 385; the Home AI card's FU1, FU2).
+    chips / reply_tag: a reply_format reply's 2 chips and tag (migration 386, recorded live as 385_companion_message_chips; the Home AI card's FU1, FU2).
     code_note: short reason why code wrote or changed an assistant reply (left out when None).
     Left out of the row when empty, so a character with no collection writes the same row as before."""
     row = {
