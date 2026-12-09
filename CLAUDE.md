@@ -91,3 +91,8 @@ Read ONLY the file your task's scope points to:
 ## Agent skills
 - Issues: GitHub Issues for `ChillandBuild/anril-AI` via the `gh` CLI. See `docs/agents/issue-tracker.md`.
 - Domain docs: single-context layout — `CONTEXT.md` + `docs/adr/` at the repo root (created lazily). See `docs/agents/domain.md`.
+
+## Applied learning
+- When something fails twice, or Prem has to repeat a correction: if code can detect it, write a test that fails
+  on it; otherwise add one line below, without asking, and say so.
+- One line each, under ~150 characters, newest last. Delete a line once a test or the code enforces it.
