@@ -9,24 +9,31 @@ Two kinds of audience feed the SAME template pipeline (routes/upload.py bulk_sen
   - an uploaded list (the CSV people the page already sends),
   - a Customers group (resolve_group below: a picked group's members, or a rule group's filters).
 
-Two send-time rules apply to both:
-  - blocked people (leads.blocked_at) are skipped and shown as "blocked";
-  - the weekly limit: a person who already got the client's number of Reach campaigns (setting
-    reach_weekly_limit, default 2, 1-50) in the current IST week (Sunday 00:00 to Saturday 23:59)
-    is skipped and shown as "skipped: weekly limit", unless the sender chose "send anyway" for them.
-    ONLY Reach campaign sends count: broadcast_recipients rows with send_status 'sent'. Bills,
-    order updates, reminders, Auto-Messages, replies and OTP never write those rows.
+One skip rule applies to every Reach send (the confirm step, Send now, scheduled and drip runs):
+each person gets at most ONE reason, checked in this order (audience_flags + first_skip below):
+  1. blocked (leads.blocked_at) -- never sent, whatever was picked;
+  2. said stop: leads.opted_out ("all") or a tag opt-out for this campaign's tag or every tag ("tag");
+  3. said no to an earlier offer (leads.broadcast_negative_reply_at);
+  4. no reply to their last NO_REPLY_AFTER messages (leads.outbound_no_reply_count);
+  5. the weekly limit: already got the client's number of Reach campaigns (setting reach_weekly_limit,
+     default 2, 1-50) in the current IST week (Sunday 00:00 to Saturday 23:59). ONLY Reach campaign sends
+     count: broadcast_recipients rows with send_status 'sent'. Bills, order updates, reminders,
+     Auto-Messages, replies and OTP never write those rows.
+Reasons 2-5 can be picked on Confirm ("send anyway"). The server stores, on the picked person's lead row,
+the reasons they had at that moment (BulkLeadItem.send_anyway); a pick passes over only those, so someone
+picked for "said no" who says stop before a scheduled send fires is still skipped.
 
 A skipped person is stored as a broadcast_recipients row with send_status 'opted_out_skip'
-(the send_status CHECK has no "skipped" value) and fail_reason 'weekly_limit' or 'blocked'.
-The classifier in routes/upload.py reads that fail_reason and counts them as skipped, not
-as failed and not as opt-outs.
+(the send_status CHECK has no "skipped" value) and fail_reason 'blocked', 'globally_opted_out',
+'tag_opted_out', 'said_no', 'no_reply' or 'weekly_limit'. The classifier in routes/upload.py reads that
+fail_reason: said stop counts as an opt-out, the rest as skipped, never as failed.
 
 Phones are compared as digits with the country code (a bare 10-digit number is Indian), so
 "+91 98765 43210", "919876543210" and "09876543210" are the same person.
 """
 import logging
 import re
+import time
 from datetime import datetime, timedelta, timezone
 
 from app.config import settings
@@ -41,7 +48,17 @@ LIMIT_SETTING_KEY = "reach_weekly_limit"   # app_settings row, per tenant
 SKIP_WEEKLY = "weekly_limit"
 SKIP_MONTHLY = "monthly_limit"             # only READ: older recipient rows carry it
 SKIP_BLOCKED = "blocked"
-SKIP_REASONS = frozenset({SKIP_WEEKLY, SKIP_MONTHLY, SKIP_BLOCKED})
+SKIP_SAID_NO = "said_no"
+SKIP_NO_REPLY = "no_reply"
+SKIP_STOP_ALL = "globally_opted_out"
+SKIP_STOP_TAG = "tag_opted_out"
+# Skipped on purpose, not an attempt: never failed, never an opt-out. (Said stop is counted as an opt-out.)
+SKIP_REASONS = frozenset({SKIP_WEEKLY, SKIP_MONTHLY, SKIP_BLOCKED, SKIP_SAID_NO, SKIP_NO_REPLY})
+NOT_PICKED = frozenset({SKIP_SAID_NO, SKIP_NO_REPLY})   # History: "skipped: said no or not replying (not picked)"
+# The reasons a sender can pick past on Confirm, in the order they are checked (after blocked).
+STOP = "said_stop"
+PICKABLE = (STOP, SKIP_SAID_NO, SKIP_NO_REPLY, SKIP_WEEKLY)
+NO_REPLY_AFTER = 3   # unanswered Reach / follow-up messages in a row (leads.outbound_no_reply_count)
 # A group send is labelled with this in the history's file-name slot (no schema change needed).
 GROUP_LABEL_PREFIX = "Group: "
 
@@ -225,13 +242,13 @@ def save_weekly_limit(db, tenant_id: str, value: int) -> int:
 # ── who is blocked, who said stop, who is on a tag opt-out ───────────────────
 
 def _lead_flags(db, tenant_id: str, keys) -> dict[str, dict]:
-    """phone key -> the lead's name / blocked_at / opted_out / negative-reply flags (tenant's own, not deleted)."""
+    """phone key -> the lead's name / blocked_at / opted_out / negative-reply / no-reply flags (tenant's own, not deleted)."""
     flags: dict[str, dict] = {}
     for chunk in _chunks(sorted(set(keys))):
         forms = _spellings(chunk)
 
         def build(forms=forms):
-            return (db.table("leads").select("id,phone,name,opted_out,blocked_at,broadcast_negative_reply_at")
+            return (db.table("leads").select("id,phone,name,opted_out,blocked_at,broadcast_negative_reply_at,outbound_no_reply_count")
                     .eq("tenant_id", tenant_id).is_("deleted_at", "null").in_("phone", forms))
 
         for row in _paged(build):
@@ -242,50 +259,111 @@ def _lead_flags(db, tenant_id: str, keys) -> dict[str, dict]:
 
 
 def _tag_opted_out_keys(db, tenant_id: str, keys, tag_id: str | None) -> set[str]:
-    """People who opted out of this broadcast tag (or of every tag). Best effort, like the sender."""
+    """People who opted out of this broadcast tag (or of every tag). Raises on a lookup error (fails closed, like
+    the said-stop lookup): a database blip must never send to someone who opted out."""
     out: set[str] = set()
     for chunk in _chunks(sorted(set(keys))):
         forms = _spellings(chunk)
-        try:
-            if tag_id:
-                rows = (db.table("lead_tag_opt_outs").select("leads!inner(phone)")
-                        .eq("tenant_id", tenant_id).eq("tag_id", tag_id).in_("leads.phone", forms).execute().data or [])
-                out.update(k for r in rows if r.get("leads") and (k := phone_key(r["leads"].get("phone"))))
+        if tag_id:
             rows = (db.table("lead_tag_opt_outs").select("leads!inner(phone)")
-                    .eq("tenant_id", tenant_id).is_("tag_id", "null").in_("leads.phone", forms).execute().data or [])
+                    .eq("tenant_id", tenant_id).eq("tag_id", tag_id).in_("leads.phone", forms).execute().data or [])
             out.update(k for r in rows if r.get("leads") and (k := phone_key(r["leads"].get("phone"))))
-        except Exception as exc:
-            logger.warning("Reach: tag opt-out lookup failed: %s", exc)
+        rows = (db.table("lead_tag_opt_outs").select("leads!inner(phone)")
+                .eq("tenant_id", tenant_id).is_("tag_id", "null").in_("leads.phone", forms).execute().data or [])
+        out.update(k for r in rows if r.get("leads") and (k := phone_key(r["leads"].get("phone"))))
     return out
 
 
-def send_time_skips(db, tenant_id: str, phones, *, now: datetime | None = None,
-                    exclude_broadcast_id: str | None = None,
-                    send_anyway=frozenset()) -> tuple[set[str], set[str]]:
-    """(blocked keys, over-the-weekly-limit keys) among `phones`. Read ONCE when a campaign starts.
-    People in `send_anyway` (phone keys) are never reported as over the limit.
+def audience_flags(db, tenant_id: str, keys, *, tag_id: str | None = None, now: datetime | None = None,
+                   exclude_broadcast_id: str | None = None) -> dict[str, dict]:
+    """phone key -> {"name", "blocked", "reasons"} for each of `keys`. "reasons" holds every pickable reason the
+    person has right now, in check order (PICKABLE), each with what the confirm step shows: said_stop "all" or
+    "tag", said_no the time they said no, no_reply the unanswered count, weekly_limit this week's count.
 
-    Fails OPEN: if a lookup errors, a warning is logged and that rule is not applied, so a
-    database blip never stops a whole campaign. (A blocked person is still stopped by the central
-    guard in services/blocked_guard.py; only the "skipped: blocked" label would be missing.)
-    Two campaigns that start at the same moment can each see the old count, so a person could
-    end the week with 3; that is accepted."""
-    keys = {k for k in (phone_key(p) for p in phones) if k}
+    The lead lookup fails CLOSED (it raises): nobody who said stop is ever sent to because a read failed.
+    The weekly-limit lookup fails open (a warning, and that rule is not applied), as before. Two campaigns
+    that start at the same moment can each see the old weekly count; that is accepted."""
+    keys = set(keys)
     if not keys:
-        return set(), set()
-    blocked: set[str] = set()
-    over: set[str] = set()
-    try:
-        blocked = {k for k, row in _lead_flags(db, tenant_id, keys).items() if row.get("blocked_at")}
-    except Exception as exc:
-        logger.warning("Reach: blocked lookup failed, sending without the blocked label: %s", exc)
+        return {}
+    flags = _lead_flags(db, tenant_id, keys)
+    tag_stop = _tag_opted_out_keys(db, tenant_id, keys, tag_id)
+    blocked = {k for k in keys if (flags.get(k) or {}).get("blocked_at")}
+    limit, counts = None, {}
     try:
         limit = weekly_limit(db, tenant_id)
-        counts = weekly_counts(db, tenant_id, keys - blocked, now=now, exclude_broadcast_id=exclude_broadcast_id)
-        over = {k for k, n in counts.items() if n >= limit and k not in send_anyway}
+        if keys - blocked:
+            counts = weekly_counts(db, tenant_id, keys - blocked, now=now, exclude_broadcast_id=exclude_broadcast_id)
     except Exception as exc:
         logger.warning("Reach: weekly-limit lookup failed, sending without the limit: %s", exc)
-    return blocked, over
+        limit = None
+    out: dict[str, dict] = {}
+    for key in keys:
+        lead = flags.get(key) or {}
+        reasons: dict = {}
+        if lead.get("opted_out") or key in tag_stop:
+            reasons[STOP] = "all" if lead.get("opted_out") else "tag"
+        if lead.get("broadcast_negative_reply_at"):
+            reasons[SKIP_SAID_NO] = lead["broadcast_negative_reply_at"]
+        if (lead.get("outbound_no_reply_count") or 0) >= NO_REPLY_AFTER:
+            reasons[SKIP_NO_REPLY] = lead["outbound_no_reply_count"]
+        if limit is not None and counts.get(key, 0) >= limit:
+            reasons[SKIP_WEEKLY] = counts[key]
+        out[key] = {"name": lead.get("name"), "blocked": key in blocked, "reasons": reasons}
+    return out
+
+
+def first_skip(flag: dict, picked=frozenset()) -> str | None:
+    """The fail_reason this person is skipped for, or None to send. Blocked always wins; picked reasons are passed over."""
+    if flag["blocked"]:
+        return SKIP_BLOCKED
+    for reason, detail in flag["reasons"].items():
+        if reason not in picked:
+            if reason == STOP:
+                return SKIP_STOP_ALL if detail == "all" else SKIP_STOP_TAG
+            return reason
+    return None
+
+
+def send_time_skips(db, tenant_id: str, phones, *, tag_id: str | None = None, send_anyway: dict | None = None,
+                    now: datetime | None = None, exclude_broadcast_id: str | None = None) -> dict[str, str]:
+    """phone key -> fail_reason, for the people among `phones` who must be skipped. Read ONCE when a campaign starts.
+    send_anyway: phone key -> the reasons picked on Confirm for that person (stored_picks)."""
+    keys = {k for k in (phone_key(p) for p in phones) if k}
+    picks = send_anyway or {}
+    try:
+        flags = audience_flags(db, tenant_id, keys, tag_id=tag_id, now=now, exclude_broadcast_id=exclude_broadcast_id)
+    except Exception as exc:
+        # One retry: a single database blip must not fail a whole scheduled campaign. A second error raises.
+        logger.warning("Reach: skip lookup failed, retrying once: %s", exc)
+        time.sleep(1)
+        flags = audience_flags(db, tenant_id, keys, tag_id=tag_id, now=now, exclude_broadcast_id=exclude_broadcast_id)
+    return {k: reason for k, f in flags.items() if (reason := first_skip(f, picks.get(k, ())))}
+
+
+def skip_counter(fail_reason: str) -> str:
+    """Which campaign result counter a skip adds to: skipped_blocked, opted_out_skipped (said stop),
+    skipped_not_picked (said no / not replying) or skipped_weekly_limit."""
+    if fail_reason == SKIP_BLOCKED:
+        return "skipped_blocked"
+    if fail_reason in (SKIP_STOP_ALL, SKIP_STOP_TAG):
+        return "opted_out_skipped"
+    return "skipped_not_picked" if fail_reason in NOT_PICKED else "skipped_weekly_limit"
+
+
+def stored_picks(leads) -> dict[str, set[str]]:
+    """phone key -> the reasons picked on Confirm, from campaign rows (dicts or BulkLeadItem). Rows stored before
+    2026-12 carry send_over_limit instead, which was a weekly-limit pick."""
+    out: dict[str, set[str]] = {}
+    for lead in leads:
+        row = lead if isinstance(lead, dict) else lead.model_dump()
+        picks = set(row.get("send_anyway") or [])
+        if row.get("send_over_limit"):
+            picks.add(SKIP_WEEKLY)
+        key = phone_key(row.get("phone"))
+        if key and picks:
+            out[key] = picks
+    return out
 
 
 # ── the confirm step ─────────────────────────────────────────────────────────
@@ -298,13 +376,13 @@ def cost_for(count: int) -> dict:
 
 
 def classify_people(db, tenant_id: str, people: list[dict], *, tag_id: str | None = None,
-                    include_opted_out: bool = False, exclude_negative_replies: bool = False,
                     now: datetime | None = None) -> dict:
     """Sort people into who will get the campaign and why the rest will not.
 
-    people: [{"phone": raw, "opted_in": bool, "name": optional}]. Each person lands in ONE bucket, checked in this
-    order: no_opt_in, said_stop, negative_reply, blocked, over_cap, else will_get. Numbers that are
-    not phones are `invalid`; repeated phones count once.
+    people: [{"phone": raw, "opted_in": bool, "name": optional}]. Each person lands in ONE bucket: no_opt_in, then the
+    skip rule's first reason (blocked, said_stop, negative_reply, no_reply, over_cap), else will_get. Numbers that are
+    not phones are `invalid`; repeated phones count once. left_out_people lists everyone who can be picked (one row per
+    person, every reason they have), first reason first.
     """
     seen: dict[str, bool] = {}
     names: dict[str, str | None] = {}
@@ -316,33 +394,26 @@ def classify_people(db, tenant_id: str, people: list[dict], *, tag_id: str | Non
         elif key not in seen:
             seen[key] = bool(p.get("opted_in"))
             names[key] = p.get("name")
-    keys = set(seen)
-    flags = _lead_flags(db, tenant_id, keys) if keys else {}
-    tag_stop = _tag_opted_out_keys(db, tenant_id, keys, tag_id) if keys else set()
-    blocked = {k for k in keys if (flags.get(k) or {}).get("blocked_at")}
-    limit = weekly_limit(db, tenant_id)
-    counts = weekly_counts(db, tenant_id, keys - blocked, now=now) if keys else {}
-
-    out = {"total": len(keys), "invalid": invalid, "no_opt_in": 0, "said_stop": 0,
-           "negative_reply": 0, "blocked": 0, "over_cap": 0, "will_get": 0,
-           "over_limit_people": [], "weekly_limit": limit}
+    flags = audience_flags(db, tenant_id, {k for k, ok in seen.items() if ok}, tag_id=tag_id, now=now)
+    bucket = {STOP: "said_stop", SKIP_SAID_NO: "negative_reply", SKIP_NO_REPLY: "no_reply", SKIP_WEEKLY: "over_cap"}
+    out = {"total": len(seen), "invalid": invalid, "no_opt_in": 0, "blocked": 0, "said_stop": 0,
+           "negative_reply": 0, "no_reply": 0, "over_cap": 0, "will_get": 0,
+           "left_out_people": [], "weekly_limit": weekly_limit(db, tenant_id)}
     for key, opted_in in seen.items():
-        lead = flags.get(key) or {}
         if not opted_in:
             out["no_opt_in"] += 1
-        elif not include_opted_out and (lead.get("opted_out") or key in tag_stop):
-            out["said_stop"] += 1
-        elif exclude_negative_replies and lead.get("broadcast_negative_reply_at"):
-            out["negative_reply"] += 1
-        elif key in blocked:
+            continue
+        flag = flags[key]
+        if flag["blocked"]:
             out["blocked"] += 1
-        elif counts.get(key, 0) >= limit:
-            out["over_cap"] += 1
-            out["over_limit_people"].append({"phone": key, "name": lead.get("name") or names.get(key) or None,
-                                             "this_week": counts[key]})
-        else:
+        elif not flag["reasons"]:
             out["will_get"] += 1
-    out["over_limit_people"].sort(key=lambda p: (-p["this_week"], p["phone"]))
+        else:
+            out[bucket[next(iter(flag["reasons"]))]] += 1
+            out["left_out_people"].append({"phone": key, "name": flag["name"] or names.get(key) or None,
+                                           "reasons": flag["reasons"]})
+    order = {reason: i for i, reason in enumerate(PICKABLE)}
+    out["left_out_people"].sort(key=lambda p: (order[next(iter(p["reasons"]))], p["phone"]))
     return out
 
 
@@ -360,20 +431,20 @@ class GroupNotFound(Exception):
     """The group does not exist for this tenant (another tenant's group reads as missing)."""
 
 
-def resolve_group(db, ctx: dict, group_id: str, with_phones: bool = False) -> dict:
+def resolve_group(db, ctx: dict, group_id: str, with_phones: bool = False, include_stopped: bool = False) -> dict:
     """The people of one Customers group, ready for the Reach pipeline.
 
     Members come from the SAME code the Customers page uses (routes/leads.py _filtered_leads_query):
     a picked group's members, or a rule group's saved filters (services/group_rules.py).
     Already left out there: deleted leads and WhatsApp-undeliverable numbers.
-    Said-stop people (leads.opted_out) are counted but not returned.
+    Said-stop people (leads.opted_out) are counted but not returned -- unless include_stopped (Reach, where the
+    sender can pick them on Confirm): then they are ordinary people and "stopped" is 0.
 
     Returns {"group": {id, name, kind}, "members": N, "stopped": N, "no_whatsapp": N,
              "people": [{lead_id, phone, name, source, opt_in_source, opted_in}]}.
     "members" = everyone the Groups table counts (the people plus said-stop plus those with no number).
-    with_phones=True (a group plus a list, v9.2 P63) also returns "stopped_phones" and "no_whatsapp_phones":
-    the raw phones of the members who said stop / have no WhatsApp number, so a repeat in a list is counted
-    once and never re-saved as an upload.
+    with_phones=True (a group plus a list, v9.2 P63) also returns "no_whatsapp_phones": the raw phones of the
+    members with no WhatsApp number, so a repeat in a list is counted once and never re-saved as an upload.
     """
     from app.routes.leads import LeadFilters, _fetch_all, _filtered_leads_query  # local: routes import services
 
@@ -386,16 +457,13 @@ def resolve_group(db, ctx: dict, group_id: str, with_phones: bool = False) -> di
     filters = LeadFilters(group_id=str(group["id"]))
     columns = "id,name,phone,source,opt_in_source"
     memo: dict = {}
-    live_query = _filtered_leads_query(db, ctx, filters, columns=columns, memo=memo)
-    live = _fetch_all(lambda: _filtered_leads_query(db, ctx, filters, columns=columns, memo=memo),
+    live_query = _filtered_leads_query(db, ctx, filters, columns=columns, memo=memo, include_opted_out=include_stopped)
+    live = _fetch_all(lambda: _filtered_leads_query(db, ctx, filters, columns=columns, memo=memo,
+                                                    include_opted_out=include_stopped),
                       order_by=("created_at", "id")) if live_query is not None else []
-    stop_query = _filtered_leads_query(db, ctx, filters, columns="id", count="exact", memo=memo, opted_out_only=True)
+    stop_query = None if include_stopped else _filtered_leads_query(
+        db, ctx, filters, columns="id", count="exact", memo=memo, opted_out_only=True)
     stopped = (stop_query.limit(1).execute().count or 0) if stop_query is not None else 0
-    stopped_phones: list[str] = []
-    if with_phones and stop_query is not None:
-        stopped_phones = [r["phone"] for r in _fetch_all(
-            lambda: _filtered_leads_query(db, ctx, filters, columns="id,phone", memo=memo, opted_out_only=True),
-            order_by=("created_at", "id")) if r.get("phone")]
 
     people: list[dict] = []
     no_whatsapp = 0
@@ -418,6 +486,5 @@ def resolve_group(db, ctx: dict, group_id: str, with_phones: bool = False) -> di
         "members": len(live) + stopped, "stopped": stopped, "no_whatsapp": no_whatsapp, "people": people,
     }
     if with_phones:
-        out["stopped_phones"] = stopped_phones
         out["no_whatsapp_phones"] = no_whatsapp_phones
     return out

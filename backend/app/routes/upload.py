@@ -322,9 +322,10 @@ class BulkLeadItem(BaseModel):
     name: Optional[str] = None
     opt_in_source: Optional[str] = None
     extra_cols: dict[str, str] = {}  # all CSV columns keyed by header name
-    # Picked on Confirm to get this campaign although they are over the weekly limit. Set ONLY by the
-    # server in bulk_send (from BulkSendRequest.over_limit_picks); a value sent by the browser is overwritten.
-    send_over_limit: bool = False
+    # The skip reasons this person had when they were picked on Confirm ("send anyway"): said_stop, said_no,
+    # no_reply, weekly_limit (services/reach_audience.py). Set ONLY by the server in bulk_send from
+    # BulkSendRequest.picks; a value sent by the browser is overwritten.
+    send_anyway: list[str] = []
 
 
 class ReachOffer(BaseModel):
@@ -346,8 +347,6 @@ class BulkSendRequest(BaseModel):
     csv_file_name: Optional[str] = None
     variable_mapping: list[str] = []  # ordered CSV column names for {{1}}, {{2}}, ...
     tag_id: Optional[str] = None  # broadcast tag for per-product interest tracking
-    exclude_negative_replies: bool = False  # skip leads who previously rejected a broadcast
-    include_opted_out: bool = False  # send to opted-out leads if True
     # A Customers group as the audience (Reach "Customers group"). Its people are read from the group here,
     # never trusted from the browser. With `leads` too (v9.2: one campaign from a group + an uploaded list)
     # both are sent, each with its own consent: the group's from Customers, the list's from step 2.
@@ -355,8 +354,8 @@ class BulkSendRequest(BaseModel):
     # Unset = exactly the old flow. Set = after a successful send/schedule Anril AI is told about
     # this offer until its end date (Teach & offers, ai_offers source 'reach').
     offer: Optional[ReachOffer] = None
-    # People picked on Confirm to send to although they are over the weekly limit (any phone spelling).
-    over_limit_picks: list[str] = []
+    # People picked on Confirm to send to anyway, despite every pickable skip reason they have (any phone spelling).
+    picks: list[str] = []
 
 
 class ReachPreviewRequest(BaseModel):
@@ -364,8 +363,6 @@ class ReachPreviewRequest(BaseModel):
     group_id: Optional[str] = None
     leads: list[BulkLeadItem] = []          # the uploaded list (with or without a group)
     tag_id: Optional[str] = None
-    exclude_negative_replies: bool = False
-    include_opted_out: bool = False
 
 
 class RiskAuditRequest(BaseModel):
@@ -619,95 +616,6 @@ async def get_csv_signed_url(
     return {"url": signed_url, "expires_in": 300}
 
 
-@router.post("/risk-audit")
-async def risk_audit(body: RiskAuditRequest, tenant_id: str = Depends(get_tenant_id)):
-    """Return risk counts for a set of leads before a broadcast is confirmed."""
-    db = get_supabase()
-    all_phones = [_normalize_phone(l.phone or "") for l in body.leads if _normalize_phone(l.phone or "")]
-
-    negative_reply_count = 0
-    high_no_reply_count = 0
-    opted_out_count = 0
-    tag_opted_out_count = 0
-
-    if all_phones:
-        neg_rows = (
-            db.table("leads")
-            .select("phone")
-            .in_("phone", all_phones)
-            .eq("tenant_id", tenant_id)
-            .not_.is_("broadcast_negative_reply_at", "null")
-            .execute()
-        )
-        negative_reply_count = len(neg_rows.data or [])
-
-        no_reply_rows = (
-            db.table("leads")
-            .select("phone")
-            .in_("phone", all_phones)
-            .eq("tenant_id", tenant_id)
-            .gte("outbound_no_reply_count", 2)
-            .is_("broadcast_negative_reply_at", "null")
-            .execute()
-        )
-        high_no_reply_count = len(no_reply_rows.data or [])
-
-        opt_rows = (
-            db.table("leads")
-            .select("phone")
-            .in_("phone", all_phones)
-            .eq("tenant_id", tenant_id)
-            .eq("opted_out", True)
-            .execute()
-        )
-        globally_opted_out_phones: set[str] = {r["phone"] for r in (opt_rows.data or []) if r.get("phone")}
-        opted_out_count = len(globally_opted_out_phones)
-
-        tag_opted_out_phones: set[str] = set()
-        try:
-            if body.tag_id:
-                tag_rows = (
-                    db.table("lead_tag_opt_outs")
-                    .select("leads!inner(phone)")
-                    .eq("tenant_id", tenant_id)
-                    .eq("tag_id", body.tag_id)
-                    .in_("leads.phone", all_phones)
-                    .execute()
-                )
-                tag_opted_out_phones = {r["leads"]["phone"] for r in (tag_rows.data or []) if r.get("leads")}
-            glob_rows = (
-                db.table("lead_tag_opt_outs")
-                .select("leads!inner(phone)")
-                .eq("tenant_id", tenant_id)
-                .is_("tag_id", "null")
-                .in_("leads.phone", all_phones)
-                .execute()
-            )
-            for r in (glob_rows.data or []):
-                if r.get("leads"):
-                    tag_opted_out_phones.add(r["leads"]["phone"])
-        except Exception as e:
-            logger.warning(f"risk_audit per-tag opt-out lookup failed: {e}")
-        tag_opted_out_count = len(tag_opted_out_phones)
-
-        total_opted_out_count = len(tag_opted_out_phones | globally_opted_out_phones)
-    else:
-        total_opted_out_count = 0
-
-    total = len(all_phones)
-    safe_count = total - negative_reply_count - high_no_reply_count - total_opted_out_count
-
-    return {
-        "total": total,
-        "negative_reply_count": negative_reply_count,
-        "high_no_reply_count": high_no_reply_count,
-        "opted_out_count": opted_out_count,
-        "tag_opted_out_count": tag_opted_out_count,
-        "total_opted_out_count": total_opted_out_count,
-        "safe_count": max(0, safe_count),
-    }
-
-
 def _resolve_group_or_http(db, ctx: dict, group_id: str, with_phones: bool = False) -> dict:
     """A Customers group's people for Reach, or a plain 403 / 404. Reading a group needs the same
     access as the Customers page (leads.view); another tenant's group reads as missing."""
@@ -718,7 +626,7 @@ def _resolve_group_or_http(db, ctx: dict, group_id: str, with_phones: bool = Fal
     except ValueError:
         raise HTTPException(status_code=404, detail="Group not found")
     try:
-        return reach_audience.resolve_group(db, ctx, group_id, with_phones=with_phones)
+        return reach_audience.resolve_group(db, ctx, group_id, with_phones=with_phones, include_stopped=True)
     except reach_audience.GroupNotFound:
         raise HTTPException(status_code=404, detail="Group not found")
 
@@ -753,10 +661,9 @@ def _normalized(phones) -> set[str]:
 
 
 def _group_member_phones(resolved: dict) -> set[str]:
-    """Every member of a resolved group by the send key: the people, those who said stop, those with no
-    WhatsApp number (the last two only when resolved with_phones)."""
+    """Every member of a resolved group by the send key: the people (said-stop members included, Reach resolves
+    with include_stopped) and those with no WhatsApp number (only when resolved with_phones)."""
     return (_normalized(p["phone"] for p in resolved["people"])
-            | _normalized(resolved.get("stopped_phones") or [])
             | _normalized(resolved.get("no_whatsapp_phones") or []))
 
 
@@ -771,7 +678,6 @@ def _merge_group_into(body: "BulkSendRequest", resolved: dict) -> None:
         blockers = [BulkLeadItem(phone=p["phone"], name=p.get("name"), opt_in_source=p["opt_in_source"])
                     for p in resolved["people"] if not p["opted_in"] and _normalize_phone(p["phone"]) in listed]
     body.leads = _group_leads(resolved) + blockers + uploaded
-    body.include_opted_out = False
     label = f"{reach_audience.GROUP_LABEL_PREFIX}{resolved['group']['name']}"
     if uploaded:
         body.csv_file_name = f"{label} + {body.csv_file_name or 'uploaded list'}"[:200]
@@ -787,31 +693,21 @@ async def reach_preview(body: ReachPreviewRequest, ctx: dict = Depends(require_o
     db = get_supabase()
     tenant_id = ctx["tenant_id"]
     group = None
-    stopped_in_group = 0
     no_number = 0
     group_rows: list[BulkLeadItem] = []
     if body.group_id:
         resolved = await asyncio.to_thread(_resolve_group_or_http, db, ctx, body.group_id, bool(body.leads))
         group = {**resolved["group"], "members": resolved["members"]}
-        stopped_in_group = resolved["stopped"]
         no_number = resolved["no_whatsapp"]
         group_rows = [BulkLeadItem(phone=p["phone"], name=p.get("name"), opt_in_source=p["opt_in_source"])
                       for p in resolved["people"]]
-        # People who said stop are never sent to, whatever the include_opted_out switch says.
-        include_opted_out = False
-    else:
-        include_opted_out = body.include_opted_out
     # The uploaded list(s), alone or added to the group. Joined lists keep the stricter consent per number,
     # exactly like bulk_send; repeats are counted once below.
     list_rows = list(body.leads)
-    stopped_keys: set[str] = set()
     no_wa_repeats = 0
     if group is not None and list_rows:
-        # A list row repeating a group member who said stop is that member: counted once, in "said stop".
-        # One repeating a member with no WhatsApp number can still be sent from the list, so it leaves
-        # "no number" and is counted once in the audience.
-        stopped_keys = _normalized(resolved.get("stopped_phones") or [])
-        list_rows = [l for l in list_rows if _normalize_phone(l.phone or "") not in stopped_keys]
+        # A list row repeating a group member with no WhatsApp number can still be sent from the list, so it
+        # leaves "no number" and is counted once in the audience.
         people_keys = _normalized(l.phone for l in group_rows)
         no_wa_keys = _normalized(resolved.get("no_whatsapp_phones") or []) - people_keys
         no_wa_repeats = len(no_wa_keys & _normalized(l.phone for l in list_rows))
@@ -825,11 +721,8 @@ async def reach_preview(body: ReachPreviewRequest, ctx: dict = Depends(require_o
     else:
         people = [{"phone": l.phone, "opted_in": reach_audience.can_message(l.opt_in_source), "name": l.name} for l in rows]
     nums = await asyncio.to_thread(
-        lambda: reach_audience.preview_numbers(
-            db, tenant_id, people, tag_id=body.tag_id, include_opted_out=include_opted_out,
-            exclude_negative_replies=body.exclude_negative_replies))
+        lambda: reach_audience.preview_numbers(db, tenant_id, people, tag_id=body.tag_id))
     no_number += nums["invalid"] - no_wa_repeats
-    said_stop = nums["said_stop"] + stopped_in_group
     if group and body.leads:
         # Everyone in the group, plus the list's people who are not already in it (each once).
         group_keys = {reach_audience.phone_key(l.phone) for l in group_rows} - {None}
@@ -841,17 +734,18 @@ async def reach_preview(body: ReachPreviewRequest, ctx: dict = Depends(require_o
         "from_list": len(body.leads),
         "group": group,
         "in_audience": in_audience,
-        "said_stop": said_stop,
+        "said_stop": nums["said_stop"],
         "no_opt_in": nums["no_opt_in"],
         "no_number": no_number,
         "blocked": nums["blocked"],
         "negative_reply": nums["negative_reply"],
+        "no_reply": nums["no_reply"],
         "over_cap": nums["over_cap"],
         "will_get": nums["will_get"],
         "weekly_limit": nums["weekly_limit"],
         "week_start": nums["week_start"],
         "week_end": nums["week_end"],
-        "over_limit_people": nums["over_limit_people"],
+        "left_out_people": nums["left_out_people"],
         "rate_inr": nums["rate_inr"],
         "cost_inr": nums["cost_inr"],
     }
@@ -869,16 +763,11 @@ async def _execute_immediate_send(
     all_phones: list,
     phone_to_lead_id: dict,
     phone_to_lead_name: dict,
-    all_opted_out_phones: set,
-    tag_opted_out_phones: set,
-    globally_opted_out_phones: set,
-    negative_reply_phones: set,
     tpl_body: str,
     tpl_lang: str,
     tpl_header: dict,
     _has_fail_reason: bool,
-    blocked_keys: frozenset | set = frozenset(),
-    weekly_limit_keys: frozenset | set = frozenset(),
+    skip_reasons: dict | None = None,
     combined: bool = False,
 ) -> None:
     """Background worker for an immediate 'Send Now' broadcast. bulk_send() has already
@@ -887,9 +776,9 @@ async def _execute_immediate_send(
     db = get_supabase()
     sent = 0
     failed = 0
-    opted_out_skipped = 0
-    skipped_weekly = 0    # already got the weekly number of Reach campaigns this IST week (and not picked)
-    skipped_blocked = 0   # blocked people (leads.blocked_at)
+    # phone key -> fail_reason, from reach_audience.send_time_skips (the same rule the scheduled runner uses).
+    skip_reasons = skip_reasons or {}
+    skips = {"skipped_weekly_limit": 0, "skipped_blocked": 0, "opted_out_skipped": 0, "skipped_not_picked": 0}
     recipient_rows = []
     aborted = False
     deferred_leads: list = []
@@ -916,9 +805,7 @@ async def _execute_immediate_send(
                         break
                     db.table("scheduled_broadcasts").update({
                         "result": json.dumps({
-                            "sent": sent, "failed": failed,
-                            "opted_out_skipped": opted_out_skipped, "total": len(eligible),
-                            "skipped_weekly_limit": skipped_weekly, "skipped_blocked": skipped_blocked,
+                            "sent": sent, "failed": failed, "total": len(eligible), **skips,
                         }),
                     }).eq("id", broadcast_id).execute()
                 except Exception:
@@ -931,58 +818,12 @@ async def _execute_immediate_send(
             lead_id = phone_to_lead_id.get(phone)
             lead_name = phone_to_lead_name.get(phone)
 
-            if phone in all_opted_out_phones and not body.include_opted_out:
-                opted_out_skipped += 1
-                row = {
-                    "tenant_id": tenant_id,
-                    "broadcast_id": broadcast_id,
-                    "lead_id": lead_id,
-                    "phone": phone,
-                    "name": lead_name,
-                    "send_status": "opted_out_skip",
-                    "tag_id": body.tag_id,
-                }
-                if _has_fail_reason:
-                    if phone in tag_opted_out_phones and phone not in globally_opted_out_phones:
-                        row["fail_reason"] = "tag_opted_out"
-                    elif phone in globally_opted_out_phones and phone not in tag_opted_out_phones:
-                        row["fail_reason"] = "globally_opted_out"
-                    else:
-                        row["fail_reason"] = "opted_out"
-                recipient_rows.append(row)
-                if phone in globally_opted_out_phones:
-                    logger.info(f"Bulk-send skipped globally-opted-out lead (id={lead_id})")
-                else:
-                    logger.info(f"Bulk-send skipped tag-opted-out lead (id={lead_id}) for tag {body.tag_id}")
-                continue
-
-            if phone in negative_reply_phones:
-                failed += 1
-                row = {
-                    "tenant_id": tenant_id,
-                    "broadcast_id": broadcast_id,
-                    "lead_id": lead_id,
-                    "phone": phone,
-                    "name": lead_name,
-                    "send_status": "opted_out_skip",
-                    "tag_id": body.tag_id,
-                }
-                if _has_fail_reason:
-                    row["fail_reason"] = "negative_reply_excluded"
-                recipient_rows.append(row)
-                logger.info(f"Bulk-send skipped negative-reply lead {phone}")
-                continue
-
-            # Blocked people and the weekly limit (services/reach_audience.py). Kept as
-            # opted_out_skip rows with a fail_reason: the send_status CHECK has no "skipped" value.
-            skip_key = reach_audience.phone_key(phone)
-            skip_reason = (reach_audience.SKIP_BLOCKED if skip_key in blocked_keys
-                           else reach_audience.SKIP_WEEKLY if skip_key in weekly_limit_keys else None)
+            # Skipped on purpose (services/reach_audience.py: blocked, said stop, said no, not replying, weekly
+            # limit, each unless picked). Kept as opted_out_skip rows with a fail_reason: the send_status CHECK
+            # has no "skipped" value.
+            skip_reason = skip_reasons.get(reach_audience.phone_key(phone))
             if skip_reason:
-                if skip_reason == reach_audience.SKIP_BLOCKED:
-                    skipped_blocked += 1
-                else:
-                    skipped_weekly += 1
+                skips[reach_audience.skip_counter(skip_reason)] += 1
                 row = {
                     "tenant_id": tenant_id,
                     "broadcast_id": broadcast_id,
@@ -1266,8 +1107,7 @@ async def _execute_immediate_send(
                 "csv_file_path": body.csv_file_path,
                 "csv_file_name": body.csv_file_name,
                 "tag_id": body.tag_id,
-                "skipped_weekly_limit": skipped_weekly,
-                "skipped_blocked": skipped_blocked,
+                **skips,
             })
             history = history[:50]
 
@@ -1286,12 +1126,10 @@ async def _execute_immediate_send(
             "result": json.dumps({
                 "sent": sent,
                 "failed": total_failed,
-                "opted_out_skipped": opted_out_skipped,
                 "number_used": picker.numbers_used_label(),
                 "total": len(eligible),
                 "deferred_to_tomorrow": len(deferred_leads),
-                "skipped_weekly_limit": skipped_weekly,
-                "skipped_blocked": skipped_blocked,
+                **skips,
                 **({"note": "stopped_pushback"} if pushback_stopped else {}),
             }),
         }).eq("id", broadcast_id).execute()
@@ -1365,12 +1203,24 @@ async def bulk_send(
             deduped.append(lead)
     eligible = deduped
 
-    # Picked on Confirm: over the weekly limit but sent anyway. Set here, from the top-level list only,
-    # for every person, so a flag sent by the browser on a single lead is ignored.
-    picked = {reach_audience.phone_key(p) for p in body.over_limit_picks}
-    picked.discard(None)
+    db = get_supabase()
+
+    # Picked on Confirm ("send anyway"): each picked person gets the skip reasons they have RIGHT NOW, read here on
+    # the server, so a pick passes over only those (someone who says stop later is still skipped). Set for every
+    # person from the top-level list only, so a value sent by the browser on a single lead is ignored.
+    picked = {reach_audience.phone_key(p) for p in body.picks} - {None}
+    picked_flags: dict = {}
+    if picked:
+        try:
+            picked_flags = await asyncio.to_thread(
+                lambda: reach_audience.audience_flags(
+                    db, tenant_id, picked & {reach_audience.phone_key(l.phone) for l in eligible}, tag_id=body.tag_id))
+        except Exception as e:
+            logger.error(f"Bulk-send picks lookup failed, nothing sent: {e}")
+            raise HTTPException(status_code=503, detail="Couldn't check the people you picked. Nothing was sent. Try again.")
     for lead in eligible:
-        lead.send_over_limit = reach_audience.phone_key(lead.phone) in picked
+        flag = picked_flags.get(reach_audience.phone_key(lead.phone))
+        lead.send_anyway = list(flag["reasons"]) if flag else []
 
     if not eligible:
         raise HTTPException(
@@ -1378,25 +1228,6 @@ async def bulk_send(
             detail=("Nobody in this group can be messaged right now (said stop, no opt-in, or no WhatsApp number)."
                     if group_resolved else "No eligible leads"),
         )
-
-    db = get_supabase()
-
-    # ── Exclude leads who previously rejected a broadcast ────────────────────
-    if body.exclude_negative_replies:
-        _all_phones_pre = [_normalize_phone(l.phone or "") for l in eligible if _normalize_phone(l.phone or "")]
-        if _all_phones_pre:
-            _neg = (
-                db.table("leads")
-                .select("phone")
-                .in_("phone", _all_phones_pre)
-                .eq("tenant_id", tenant_id)
-                .not_.is_("broadcast_negative_reply_at", "null")
-                .execute()
-            )
-            _neg_phones = {r["phone"] for r in (_neg.data or [])}
-            eligible = [l for l in eligible if _normalize_phone(l.phone or "") not in _neg_phones]
-        if not eligible:
-            raise HTTPException(status_code=400, detail="No eligible leads after negative-reply exclusion")
 
     # ── Scheduled / Drip: store and return early ─────────────────────────────
     if body.schedule_type in ("scheduled", "drip"):
@@ -1491,27 +1322,14 @@ async def bulk_send(
             detail="No number can send broadcasts right now: today's limit is used up, or your primary is Red. Add a standby number, or schedule this for tomorrow.",
         )
 
-    # Who said stop (leads.opted_out), read BEFORE anything is saved or uploaded. Fails closed for every
-    # campaign: if the lookup errors, nothing is sent and nothing is changed.
-    globally_opted_out_phones: set[str] = set()
+    # Who is skipped and why (services/reach_audience.py: blocked, said stop, said no, not replying, weekly limit,
+    # each unless picked), read BEFORE anything is saved or uploaded. Fails closed for every campaign: if the
+    # lookup errors, nothing is sent and nothing is changed. The scheduled runner reads the same rule at fire time.
     listed_flags: dict[str, dict] = {}   # send key -> lead row, for list rows beside a group
     pre_phones = [p for p in (_normalize_phone(l.phone or "") for l in eligible + rejected) if p]
     try:
-        if group_resolved is None:
-            if pre_phones:
-                rows = (
-                    db.table("leads")
-                    .select("phone")
-                    .in_("phone", pre_phones)
-                    .eq("tenant_id", tenant_id)
-                    .eq("opted_out", True)
-                    .execute()
-                )
-                globally_opted_out_phones = {r["phone"] for r in (rows.data or []) if r.get("phone")}
-        else:
-            # A group plus a list: members who said stop are known from the group; the list's other people
-            # are looked up like an uploaded list.
-            globally_opted_out_phones = _normalized(group_resolved.get("stopped_phones") or []) & set(pre_phones)
+        if group_resolved is not None:
+            # A group plus a list: the list's people who are not in the group, for their lead ids below.
             norm_by_key = {reach_audience.phone_key(p): p for p in pre_phones}
             norm_by_key.pop(None, None)
             others = set(norm_by_key) - {reach_audience.phone_key(p["phone"]) for p in group_resolved["people"]}
@@ -1521,10 +1339,12 @@ async def bulk_send(
                     phone = norm_by_key.get(key)
                     if phone:
                         listed_flags[phone] = row
-                        if row.get("opted_out"):
-                            globally_opted_out_phones.add(phone)
+        skip_reasons = await asyncio.to_thread(
+            lambda: reach_audience.send_time_skips(
+                db, tenant_id, pre_phones, tag_id=body.tag_id, send_anyway=reach_audience.stored_picks(eligible),
+                exclude_broadcast_id=broadcast_id))
     except Exception as e:
-        logger.error(f"Bulk-send said-stop lookup failed, nothing sent: {e}")
+        logger.error(f"Bulk-send skip lookup failed, nothing sent: {e}")
         raise HTTPException(status_code=503, detail="Couldn't check who said stop. Nothing was sent. Try again.")
 
     # Download original CSV, add broadcast_id column, re-upload
@@ -1646,57 +1466,6 @@ async def bulk_send(
         phone_to_lead_id = {r["phone"]: r["id"] for r in (lead_rows.data or [])}
         phone_to_lead_name = {r["phone"]: r.get("name") for r in (lead_rows.data or [])}
 
-    tag_opted_out_phones: set[str] = set()
-    if group_resolved is not None:
-        # Chunked lookups for a big group. Said-stop people are already out of a group, so only tag opt-outs remain.
-        tag_opted_out_phones = {
-            f"+{k}" for k in reach_audience._tag_opted_out_keys(
-                db, tenant_id, {reach_audience.phone_key(ph) for ph in all_phones} - {None}, body.tag_id)
-        }
-    if all_phones and body.tag_id and group_resolved is None:
-        try:
-            rows = (
-                db.table("lead_tag_opt_outs")
-                .select("leads!inner(phone)")
-                .eq("tenant_id", tenant_id)
-                .eq("tag_id", body.tag_id)
-                .in_("leads.phone", all_phones)
-                .execute()
-            )
-            tag_opted_out_phones = {r["leads"]["phone"] for r in (rows.data or []) if r.get("leads")}
-        except Exception as e:
-            logger.warning(f"Per-tag opt-out lookup failed: {e}")
-
-    if all_phones and group_resolved is None:
-        try:
-            rows = (
-                db.table("lead_tag_opt_outs")
-                .select("leads!inner(phone)")
-                .eq("tenant_id", tenant_id)
-                .is_("tag_id", "null")
-                .in_("leads.phone", all_phones)
-                .execute()
-            )
-            for r in (rows.data or []):
-                if r.get("leads"):
-                    tag_opted_out_phones.add(r["leads"]["phone"])
-        except Exception as e:
-            logger.warning(f"Global tag opt-out lookup failed: {e}")
-
-    all_opted_out_phones = tag_opted_out_phones | globally_opted_out_phones
-
-    negative_reply_phones: set[str] = set()
-    if all_phones and body.exclude_negative_replies:
-        neg_rows = (
-            db.table("leads")
-            .select("phone")
-            .in_("phone", all_phones)
-            .eq("tenant_id", tenant_id)
-            .not_.is_("broadcast_negative_reply_at", "null")
-            .execute()
-        )
-        negative_reply_phones = {r["phone"] for r in (neg_rows.data or [])}
-
     # Fetch template metadata
     tpl_lang = "en"
     tpl_body = ""
@@ -1745,13 +1514,6 @@ async def bulk_send(
     except Exception as sb_err:
         logger.error(f"scheduled_broadcasts tracking row insert failed: {sb_err}")
 
-    # The weekly limit and the blocked list are read once, now; the send loop only checks the sets.
-    # People picked on Confirm are left out of the over-the-limit set.
-    send_anyway = {reach_audience.phone_key(l.phone) for l in eligible if l.send_over_limit}
-    blocked_keys, weekly_limit_keys = await asyncio.to_thread(
-        lambda: reach_audience.send_time_skips(
-            db, tenant_id, all_phones, exclude_broadcast_id=broadcast_id, send_anyway=send_anyway))
-
     asyncio.create_task(_execute_immediate_send(
         tenant_id=tenant_id,
         broadcast_id=broadcast_id,
@@ -1763,16 +1525,11 @@ async def bulk_send(
         all_phones=all_phones,
         phone_to_lead_id=phone_to_lead_id,
         phone_to_lead_name=phone_to_lead_name,
-        all_opted_out_phones=all_opted_out_phones,
-        tag_opted_out_phones=tag_opted_out_phones,
-        globally_opted_out_phones=globally_opted_out_phones,
-        negative_reply_phones=negative_reply_phones,
         tpl_body=tpl_body,
         tpl_lang=tpl_lang,
         tpl_header=tpl_header,
         _has_fail_reason=_has_fail_reason,
-        blocked_keys=blocked_keys,
-        weekly_limit_keys=weekly_limit_keys,
+        skip_reasons=skip_reasons,
         combined=combined,
     ))
 
@@ -2236,7 +1993,8 @@ def _classify_broadcast_outcomes(
         return {
             "found": False,
             "counts": {"sent": 0, "delivered": 0, "opened": 0, "failed": 0, "total": 0,
-                       "skipped_weekly_limit": 0, "skipped_monthly_limit": 0, "skipped_blocked": 0},
+                       "skipped_weekly_limit": 0, "skipped_monthly_limit": 0, "skipped_blocked": 0,
+                       "skipped_not_picked": 0},
             "failures": [],
         }
 
@@ -2340,7 +2098,7 @@ def _classify_broadcast_outcomes(
         logger.warning(f"Classifier delivery-status lookup failed: {e}")
 
     sent = delivered = opened = failed = opted_out = 0
-    skipped_weekly = skipped_monthly = skipped_blocked = 0
+    skipped_weekly = skipped_monthly = skipped_blocked = skipped_not_picked = 0
     failures: list[dict] = []
     seen_phones: set[str] = set()
     reached: list[dict] = []  # everyone counted as delivered (opened ones included), for the Delivered/Opened CSVs
@@ -2351,13 +2109,16 @@ def _classify_broadcast_outcomes(
         send_status = r.get("send_status") or ""
         lead_id = r.get("lead_id")
 
-        # Skipped on purpose at send time (weekly limit / blocked): neither failed nor an opt-out.
-        # Older rows say monthly_limit (the rule before the weekly one): counted apart, never failed.
+        # Skipped on purpose at send time (weekly limit / blocked / said no or not replying and not picked):
+        # neither failed nor an opt-out. Older rows say monthly_limit (the rule before the weekly one).
         if send_status == "opted_out_skip" and r.get("fail_reason") in reach_audience.SKIP_REASONS:
-            if r.get("fail_reason") == reach_audience.SKIP_WEEKLY:
+            why = r.get("fail_reason")
+            if why == reach_audience.SKIP_WEEKLY:
                 skipped_weekly += 1
-            elif r.get("fail_reason") == reach_audience.SKIP_MONTHLY:
+            elif why == reach_audience.SKIP_MONTHLY:
                 skipped_monthly += 1
+            elif why in reach_audience.NOT_PICKED:
+                skipped_not_picked += 1
             else:
                 skipped_blocked += 1
             continue
@@ -2441,7 +2202,8 @@ def _classify_broadcast_outcomes(
         "found": True,
         "counts": {"sent": sent, "delivered": delivered, "opened": opened, "failed": failed, "opted_out": opted_out,
                    "skipped_weekly_limit": skipped_weekly, "skipped_monthly_limit": skipped_monthly,
-                   "skipped_blocked": skipped_blocked, "total": len(recipients)},
+                   "skipped_blocked": skipped_blocked, "skipped_not_picked": skipped_not_picked,
+                   "total": len(recipients)},
         "failures": failures,
         "reached": reached,
     }
@@ -2960,6 +2722,7 @@ async def refresh_broadcast_metrics(
                     record["skipped_weekly_limit"] = counts.get("skipped_weekly_limit", 0)
                     record["skipped_monthly_limit"] = counts.get("skipped_monthly_limit", 0)
                     record["skipped_blocked"] = counts.get("skipped_blocked", 0)
+                    record["skipped_not_picked"] = counts.get("skipped_not_picked", 0)
                 else:
                     # broadcast_id exists but no recipients yet — fallback to time-window
                     _refresh_delivered_opened_timewindow(db, record, tenant_id, window_start, window_end)

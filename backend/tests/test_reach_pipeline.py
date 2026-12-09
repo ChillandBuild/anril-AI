@@ -112,11 +112,13 @@ class PreviewTests(ReachBase):
         self.assertNotIn("monthly_limit", b)
         self.assertRegex(b["week_start"], r"^\d{4}-\d{2}-\d{2}$")
         self.assertRegex(b["week_end"], r"^\d{4}-\d{2}-\d{2}$")
-        self.assertEqual(b["over_limit_people"], [{"phone": "919000000005", "name": "eli", "this_week": 2}])
+        # Said-stop bob is now a person the sender can pick (first), then eli over the weekly limit.
+        self.assertEqual(b["left_out_people"], [{"phone": "919000000002", "name": "bob", "reasons": {"said_stop": "all"}},
+                                                {"phone": "919000000005", "name": "eli", "reasons": {"weekly_limit": 2}}])
         self.assertEqual((b["rate_inr"], b["cost_inr"]), (0.8631, round(2 * 0.8631, 2)))
         # Every person is in exactly one bucket.
         self.assertEqual(b["in_audience"], sum(b[k] for k in
-                         ("said_stop", "no_opt_in", "no_number", "blocked", "negative_reply", "over_cap", "will_get")))
+                         ("said_stop", "no_opt_in", "no_number", "blocked", "negative_reply", "no_reply", "over_cap", "will_get")))
 
     def test_uploaded_list_preview_applies_the_same_cap_and_blocked_rules(self):
         leads = [{"phone": p, "opt_in_source": "website"} for p in ("+919000000005", "+919000000004", "+919777777777")]
@@ -129,7 +131,7 @@ class PreviewTests(ReachBase):
         b = self.post({"group_id": self.group}).json()
         self.assertEqual(b["weekly_limit"], 3)
         self.assertEqual(b["over_cap"], 0)
-        self.assertEqual(b["over_limit_people"], [])
+        self.assertEqual([p["phone"] for p in b["left_out_people"]], ["919000000002"])   # only said-stop bob
 
     def test_uploaded_contact_over_the_limit_is_listed_with_the_csv_name(self):
         for bid in ("b1", "b2"):
@@ -138,8 +140,8 @@ class PreviewTests(ReachBase):
                 "send_status": "sent", "created_at": now_iso(seconds=-5)})
         leads = [{"phone": "+919888888888", "name": "Zed From Csv", "opt_in_source": "website"}]
         b = self.post({"leads": leads}).json()
-        self.assertEqual(b["over_limit_people"],
-                         [{"phone": "919888888888", "name": "Zed From Csv", "this_week": 2}])
+        self.assertEqual(b["left_out_people"],
+                         [{"phone": "919888888888", "name": "Zed From Csv", "reasons": {"weekly_limit": 2}}])
 
     def test_another_tenants_group_is_not_found(self):
         self.assertEqual(self.post({"group_id": U("theirs")}).status_code, 404)
@@ -167,15 +169,15 @@ class GroupSendTests(ReachBase):
         res, run = self.send()
         self.assertEqual(res.status_code, 200, res.text)
         kw = run.call_args.kwargs
-        # Opted in only (ann, dev, eli, fay); said-stop bob and no-opt-in cat are left out up front.
+        # Opted in only (ann, bob, dev, eli, fay); no-opt-in cat is left out up front. Said-stop bob stays in so
+        # he can be picked, and is skipped by the send-time rule unless he is.
         self.assertEqual({l.phone for l in kw["eligible"]},
-                         {"+919000000001", "+919000000004", "+919000000005", "+919000000006"})
+                         {"+919000000001", "+919000000002", "+919000000004", "+919000000005", "+919000000006"})
         self.assertEqual(kw["rejected"], [])
         self.assertEqual(kw["phone_to_lead_id"]["+919000000001"], U("ann"))
-        self.assertEqual(kw["blocked_keys"], {"919000000004"})
-        self.assertEqual(kw["weekly_limit_keys"], {"919000000005"})
+        self.assertEqual(kw["skip_reasons"], {"919000000002": "globally_opted_out", "919000000004": "blocked",
+                                              "919000000005": "weekly_limit"})
         self.assertEqual(kw["body"].csv_file_name, "Group: Insta Hot")
-        self.assertFalse(kw["body"].include_opted_out)
         # Customers keep their source, name and score: nothing was re-saved as an "upload".
         self.assertEqual(json.dumps(self.db.rows("leads"), sort_keys=True), before)
 
@@ -188,7 +190,15 @@ class GroupSendTests(ReachBase):
         sent = {l.phone for l in run.call_args.kwargs["eligible"]}
         self.assertIn("+919888888888", sent)
         self.assertNotIn("+919777777777", sent)
-        self.assertEqual(len(sent), 5)  # the group's 4 people, read on the server, plus the one consented row
+        self.assertEqual(len(sent), 6)  # the group's 5 people, read on the server, plus the one consented row
+
+    def test_a_said_stop_group_member_can_be_picked(self):
+        res, run = self.send(picks=["+91 90000 00002"])
+        self.assertEqual(res.status_code, 200, res.text)
+        kw = run.call_args.kwargs
+        bob = next(l for l in kw["eligible"] if l.phone == "+919000000002")
+        self.assertEqual(bob.send_anyway, ["said_stop"])
+        self.assertNotIn("919000000002", kw["skip_reasons"])
 
     def test_another_tenants_group_is_refused(self):
         res, run = self.send(group_id=U("theirs"))
@@ -200,14 +210,15 @@ class GroupSendTests(ReachBase):
         self.assertEqual(res.status_code, 200, res.text)
         row = self.db.rows("scheduled_broadcasts")[0]
         self.assertEqual(row["csv_file_name"], "Group: Insta Hot")
-        self.assertEqual(len(row["leads_json"]), 4)
+        self.assertEqual(len(row["leads_json"]), 5)
 
 
 class SendLoopTests(ReachBase):
     def run_send(self, leads):
         body = upload.BulkSendRequest(leads=leads, template_name="diwali", schedule_type="now")
         phones = [l.phone for l in leads]
-        blocked, over = upload.reach_audience.send_time_skips(self.db, T1, phones, exclude_broadcast_id="live")
+        skips = upload.reach_audience.send_time_skips(self.db, T1, phones, exclude_broadcast_id="live",
+                                                      send_anyway=upload.reach_audience.stored_picks(leads))
         self.db.rows("scheduled_broadcasts").append({"id": "live", "tenant_id": T1, "status": "running"})
         send = AsyncMock(return_value={"messages": [{"id": "wamid.1"}]})
         with patch("app.routes.upload.send_template_message", new=send), \
@@ -217,9 +228,7 @@ class SendLoopTests(ReachBase):
                 tenant_id=T1, broadcast_id="live", broadcast_timestamp=datetime.now(timezone.utc), body=body,
                 eligible=leads, rejected=[], invalid_leads=[], all_phones=phones,
                 phone_to_lead_id={l.phone: None for l in leads}, phone_to_lead_name={},
-                all_opted_out_phones=set(), tag_opted_out_phones=set(), globally_opted_out_phones=set(),
-                negative_reply_phones=set(), tpl_body="", tpl_lang="en", tpl_header={}, _has_fail_reason=True,
-                blocked_keys=blocked, weekly_limit_keys=over))
+                tpl_body="", tpl_lang="en", tpl_header={}, _has_fail_reason=True, skip_reasons=skips))
         return send
 
     def test_capped_and_blocked_people_are_skipped_not_sent_and_not_failed(self):
@@ -288,7 +297,7 @@ class PicksTests(ReachBase):
     def post(self, phones, picks, lead_extra=None, run_loop=True, **extra):
         """The real bulk_send; the send loop runs for real (Meta call faked) unless run_loop is False."""
         body = {"leads": [{"phone": p, "opt_in_source": "website", **(lead_extra or {})} for p in phones],
-                "template_name": "diwali", "schedule_type": "now", "over_limit_picks": picks, **extra}
+                "template_name": "diwali", "schedule_type": "now", "picks": picks, **extra}
         send = AsyncMock(return_value={"messages": [{"id": "wamid.1"}]})
         held = {}
         with patch("app.routes.upload.template_status", return_value="APPROVED"), \
@@ -324,20 +333,42 @@ class PicksTests(ReachBase):
 
     def test_a_browser_sent_per_person_flag_is_ignored(self):
         phones = self.over_people(1)
-        _, send = self.post(phones, [], lead_extra={"send_over_limit": True})
+        _, send = self.post(phones, [], lead_extra={"send_anyway": ["weekly_limit"]})
         self.assertEqual(send.await_count, 0)
 
     def test_scheduled_leads_json_carries_the_pick(self):
         phones = self.over_people(2)
         self.post(phones, [phones[1]], run_loop=False, schedule_type="scheduled", schedule_at=day_time_iso(1))
-        flags = {l["phone"]: l["send_over_limit"] for l in self.db.rows("scheduled_broadcasts")[0]["leads_json"]}
-        self.assertEqual(flags, {phones[0]: False, phones[1]: True})
+        flags = {l["phone"]: l["send_anyway"] for l in self.db.rows("scheduled_broadcasts")[0]["leads_json"]}
+        self.assertEqual(flags, {phones[0]: [], phones[1]: ["weekly_limit"]})
+
+    def test_a_pick_stores_every_reason_the_person_has_now(self):
+        self.db.rows("leads").append({"id": "nz", "tenant_id": T1, "phone": "+919000000301", "deleted_at": None,
+                                      "broadcast_negative_reply_at": "2026-11-01T00:00:00+00:00",
+                                      "outbound_no_reply_count": 4})
+        self.post(["+919000000301"], ["+919000000301"], run_loop=False, schedule_type="scheduled",
+                  schedule_at=day_time_iso(1))
+        self.assertEqual(self.db.rows("scheduled_broadcasts")[0]["leads_json"][0]["send_anyway"],
+                         ["said_no", "no_reply"])
+
+    def test_said_no_and_not_replying_people_are_skipped_on_send_now_unless_picked(self):
+        for phone, extra in (("+919000000311", {"broadcast_negative_reply_at": "2026-11-01T00:00:00+00:00"}),
+                             ("+919000000312", {"outbound_no_reply_count": 3}),
+                             ("+919000000313", {"outbound_no_reply_count": 5})):
+            self.db.rows("leads").append({"id": phone, "tenant_id": T1, "phone": phone, "deleted_at": None, **extra})
+        out, send = self.post(["+919000000311", "+919000000312", "+919000000313"], ["+919000000313"])
+        self.assertEqual([c.kwargs["to_number"] for c in send.call_args_list], ["+919000000313"])
+        rows = {r["phone"]: r["fail_reason"] for r in self.db.rows("broadcast_recipients")
+                if r["broadcast_id"] == out["broadcast_id"] and r["send_status"] == "opted_out_skip"}
+        self.assertEqual(rows, {"+919000000311": "said_no", "+919000000312": "no_reply"})
+        result = json.loads(next(r for r in self.db.rows("scheduled_broadcasts") if r["id"] == out["broadcast_id"])["result"])
+        self.assertEqual((result["sent"], result["failed"], result["skipped_not_picked"]), (1, 0, 2))
 
     def test_deferred_leads_keep_the_pick(self):
         class _Empty(_Picker):
             def next(self):
                 return None
-        leads = [upload.BulkLeadItem(phone="+919000000101", opt_in_source="website", send_over_limit=True)]
+        leads = [upload.BulkLeadItem(phone="+919000000101", opt_in_source="website", send_anyway=["weekly_limit"])]
         body = upload.BulkSendRequest(leads=leads, template_name="diwali", schedule_type="now")
         self.db.rows("scheduled_broadcasts").append({"id": "live", "tenant_id": T1, "status": "running"})
         with patch("app.routes.upload.SenderPicker", _Empty), \
@@ -346,12 +377,11 @@ class PicksTests(ReachBase):
             asyncio.run(upload._execute_immediate_send(
                 tenant_id=T1, broadcast_id="live", broadcast_timestamp=datetime.now(timezone.utc), body=body,
                 eligible=leads, rejected=[], invalid_leads=[], all_phones=["+919000000101"],
-                phone_to_lead_id={}, phone_to_lead_name={}, all_opted_out_phones=set(),
-                tag_opted_out_phones=set(), globally_opted_out_phones=set(), negative_reply_phones=set(),
+                phone_to_lead_id={}, phone_to_lead_name={},
                 tpl_body="", tpl_lang="en", tpl_header={}, _has_fail_reason=True))
         later = [r for r in self.db.rows("scheduled_broadcasts") if r["id"] != "live"]
         self.assertEqual(len(later), 1)
-        self.assertTrue(later[0]["leads_json"][0]["send_over_limit"])
+        self.assertEqual(later[0]["leads_json"][0]["send_anyway"], ["weekly_limit"])
 
 
 class SendNowPushbackTests(ReachBase):

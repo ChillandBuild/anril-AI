@@ -157,9 +157,9 @@ class SendTimeSkipTests(unittest.TestCase):
         sent(self.db, "+919000000001", "b1", utc(2026, 11, 16))
         sent(self.db, "+919000000001", "b2", utc(2026, 11, 17))
         sent(self.db, "+919000000002", "b1", utc(2026, 11, 16))
-        blocked, over = ra.send_time_skips(self.db, T1, ["+919000000001", "+919000000002", "+919000000003"], now=NOW)
-        self.assertEqual(over, {"919000000001"})
-        self.assertEqual(blocked, {"919000000003"})  # tenant-2's block on 0001 does not leak
+        out = ra.send_time_skips(self.db, T1, ["+919000000001", "+919000000002", "+919000000003"], now=NOW)
+        # tenant-2's block on 0001 does not leak
+        self.assertEqual(out, {"919000000001": "weekly_limit", "919000000003": "blocked"})
 
     def test_the_clients_own_number_is_the_limit(self):
         set_limit(self.db, "3")
@@ -167,21 +167,22 @@ class SendTimeSkipTests(unittest.TestCase):
             sent(self.db, "+919000000001", b, utc(2026, 11, 16))
         for b in ("b1", "b2"):
             sent(self.db, "+919000000002", b, utc(2026, 11, 16))
-        _, over = ra.send_time_skips(self.db, T1, ["+919000000001", "+919000000002"], now=NOW)
-        self.assertEqual(over, {"919000000001"})
+        out = ra.send_time_skips(self.db, T1, ["+919000000001", "+919000000002"], now=NOW)
+        self.assertEqual(out, {"919000000001": "weekly_limit"})
 
     def test_send_anyway_removes_a_person_from_over(self):
         set_limit(self.db, "3")
         for b in ("b1", "b2", "b3"):
             sent(self.db, "+919000000001", b, utc(2026, 11, 16))
-        _, over = ra.send_time_skips(self.db, T1, ["+919000000001"], now=NOW,
-                                     send_anyway=frozenset({"919000000001"}))
-        self.assertEqual(over, set())
+        out = ra.send_time_skips(self.db, T1, ["+919000000001"], now=NOW,
+                                 send_anyway={"919000000001": {"weekly_limit"}})
+        self.assertEqual(out, {})
 
-    def test_a_lookup_error_fails_open_not_closed(self):
-        with patch.object(ra, "_lead_flags", side_effect=RuntimeError("db down")), \
-                patch.object(ra, "weekly_counts", side_effect=RuntimeError("db down")):
-            self.assertEqual(ra.send_time_skips(self.db, T1, ["+919000000001"], now=NOW), (set(), set()))
+    def test_a_weekly_lookup_error_fails_open_but_blocked_still_applies(self):
+        # (The lead lookup itself fails closed: test_reach_skip_pickers.py.)
+        with patch.object(ra, "weekly_counts", side_effect=RuntimeError("db down")):
+            out = ra.send_time_skips(self.db, T1, ["+919000000001", "+919000000003"], now=NOW)
+        self.assertEqual(out, {"919000000003": "blocked"})
 
 
 class CostLineTests(unittest.TestCase):
@@ -212,7 +213,7 @@ class ClassifyTests(unittest.TestCase):
         lead("+919000000001", opted_out=True)
         lead("+919000000002", blocked_at="2026-11-01")
         lead("+919000000003")
-        lead("+919000000004", opted_out=True, blocked_at="2026-11-01")   # stopped AND blocked: counted once, as stop
+        lead("+919000000004", opted_out=True, blocked_at="2026-11-01")   # stopped AND blocked: counted once, as blocked
         for b in ("b1", "b2"):
             sent(db, "+919000000003", b, utc(2026, 11, 16))
         sent(db, "+919000000002", "b1", utc(2026, 11, 16))
@@ -222,7 +223,7 @@ class ClassifyTests(unittest.TestCase):
         out = ra.classify_people(db, T1, people, now=NOW)
         self.assertEqual(
             {k: out[k] for k in ("total", "invalid", "no_opt_in", "said_stop", "blocked", "over_cap", "will_get")},
-            {"total": 6, "invalid": 1, "no_opt_in": 1, "said_stop": 2, "blocked": 1, "over_cap": 1, "will_get": 1})
+            {"total": 6, "invalid": 1, "no_opt_in": 1, "said_stop": 1, "blocked": 2, "over_cap": 1, "will_get": 1})
 
     def test_cap_applies_to_an_uploaded_contact_who_is_not_a_lead_yet(self):
         db = FakeSupabase()
@@ -231,7 +232,7 @@ class ClassifyTests(unittest.TestCase):
         out = ra.classify_people(db, T1, [{"phone": "91111 11111", "opted_in": True}], now=NOW)
         self.assertEqual((out["over_cap"], out["will_get"]), (1, 0))
 
-    def test_over_limit_people_lists_who_and_how_many_most_first(self):
+    def test_left_out_people_list_who_and_how_many(self):
         db = FakeSupabase()
         db.rows("leads").append({"id": "a", "tenant_id": T1, "phone": "+919876543210", "name": "Asha", "deleted_at": None})
         for b in ("b1", "b2"):
@@ -241,9 +242,9 @@ class ClassifyTests(unittest.TestCase):
         people = [{"phone": "+919876543210", "opted_in": True},
                   {"phone": "+919111111111", "opted_in": True, "name": "Ravi"}]
         out = ra.classify_people(db, T1, people, now=NOW)
-        self.assertEqual(out["over_limit_people"], [
-            {"phone": "919111111111", "name": "Ravi", "this_week": 3},
-            {"phone": "919876543210", "name": "Asha", "this_week": 2}])
+        self.assertEqual(out["left_out_people"], [
+            {"phone": "919111111111", "name": "Ravi", "reasons": {"weekly_limit": 3}},
+            {"phone": "919876543210", "name": "Asha", "reasons": {"weekly_limit": 2}}])
 
     def test_preview_numbers_carry_the_limit_and_the_week(self):
         db = FakeSupabase()
@@ -252,11 +253,12 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual((out["weekly_limit"], out["week_start"], out["week_end"]), (4, "2026-11-15", "2026-11-21"))
         self.assertNotIn("monthly_limit", out)
 
-    def test_include_opted_out_lets_stopped_people_through(self):
+    def test_a_said_stop_person_is_listed_to_pick(self):
         db = FakeSupabase()
         db.rows("leads").append({"id": "a", "tenant_id": T1, "phone": "+919000000001", "opted_out": True, "deleted_at": None})
-        out = ra.classify_people(db, T1, [{"phone": "+919000000001", "opted_in": True}], include_opted_out=True, now=NOW)
-        self.assertEqual((out["said_stop"], out["will_get"]), (0, 1))
+        out = ra.classify_people(db, T1, [{"phone": "+919000000001", "opted_in": True}], now=NOW)
+        self.assertEqual((out["said_stop"], out["will_get"]), (1, 0))
+        self.assertEqual(out["left_out_people"][0]["reasons"], {"said_stop": "all"})
 
 
 class GroupAudienceTests(unittest.TestCase):

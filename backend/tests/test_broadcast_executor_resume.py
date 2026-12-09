@@ -88,6 +88,9 @@ class _Query:
     def order(self, *_a, **_k):
         return self
 
+    def range(self, *_a, **_k):   # reach_audience pages its lookups
+        return self
+
     def limit(self, *_a, **_k):
         return self
 
@@ -105,8 +108,8 @@ class _Query:
                 if self.filters.get("opted_out") is True:
                     return _Result([r for r in self.store.leads if r["phone"] in self.store.opted_out_phones])
                 if self.saw_gte or self.saw_is:
-                    # suppressed (outbound_no_reply_count) / negative-reply
-                    # lookups -- none of the test's leads match either.
+                    # The skip-rule lookup (reach_audience._lead_flags): none of the
+                    # test's leads are blocked, said stop / no, or stopped replying.
                     return _Result([])
                 # The one remaining select is the "id,phone,name" lookup that
                 # builds phone_to_lead_id -- the only one that wants every lead.

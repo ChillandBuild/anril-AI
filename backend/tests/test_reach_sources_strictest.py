@@ -211,7 +211,6 @@ class MergeSendTests(Base):
                               {"phone": NEW1, "opt_in_source": "website_form"}], group_id=self.group)
         self.assertEqual(res.status_code, 200, res.text)
         kw = run.call_args.kwargs
-        self.assertFalse(kw["body"].include_opted_out)
         sent = self.really_run(kw)
         self.assertNotIn(BOB, sent)
         self.assertIn(NEW1, sent)
@@ -266,12 +265,14 @@ class SingleSourceUnchangedTests(Base):
 
     def test_one_group_takes_the_old_path(self):
         with patch.object(reach_audience, "strictest_per_number", side_effect=AssertionError("merged")), \
-                patch.object(reach_audience, "strictest_source", side_effect=AssertionError("merged")), \
-                patch.object(reach_audience, "_lead_flags", side_effect=AssertionError("extra lookup")):
+                patch.object(reach_audience, "strictest_source", side_effect=AssertionError("merged")):
             res, run = self.send([], group_id=self.group)
         self.assertEqual(res.status_code, 200, res.text)
         kw = run.call_args.kwargs
-        self.assertEqual([l.phone for l in kw["eligible"]], [ANN, DEV])
+        # Said-stop bob stays in the group's people so he can be picked; unpicked, the send-time rule skips him.
+        self.assertEqual(sorted(l.phone for l in kw["eligible"]), sorted([ANN, BOB, DEV]))
+        self.assertEqual(kw["eligible"][0].phone, ANN)
+        self.assertEqual(kw["skip_reasons"], {reach_audience.phone_key(BOB): "globally_opted_out"})
         self.assertEqual(kw["rejected"], [])
         row = next(r for r in self.db.rows("scheduled_broadcasts") if r["id"] == kw["broadcast_id"])
         self.assertEqual(row["opt_in_source"], "previous_enquiry")  # the first person's, as before
@@ -289,14 +290,7 @@ class FailClosedTests(Base):
     """Fix round 1 ruling: the Send-now said-stop lookup fails closed for EVERY campaign, before any side effect."""
 
     def _broken_said_stop_lookup(self):
-        from tests import fake_supabase
-        real_eq = fake_supabase._Query.eq
-
-        def eq(q, column, value):
-            if q.name == "leads" and column == "opted_out":
-                raise RuntimeError("database blip")
-            return real_eq(q, column, value)
-        return patch.object(fake_supabase._Query, "eq", eq)
+        return patch.object(reach_audience, "_lead_flags", side_effect=RuntimeError("database blip"))
 
     def _assert_refused(self, leads, **extra):
         before = json.dumps(self.db.rows("leads"), sort_keys=True)
@@ -341,7 +335,7 @@ class GroupMemberRepeatTests(Base):
         # 5 members (ann, bob, cat, dev, eve) + NEW1 = 6 people, each counted once.
         self.assertEqual((b["in_audience"], b["said_stop"], b["no_number"], b["no_opt_in"], b["will_get"]), (6, 1, 0, 1, 4))
         self.assertEqual(b["in_audience"], sum(b[k] for k in
-                         ("said_stop", "no_opt_in", "no_number", "blocked", "negative_reply", "over_cap", "will_get")))
+                         ("said_stop", "no_opt_in", "no_number", "blocked", "negative_reply", "no_reply", "over_cap", "will_get")))
 
     def test_said_stop_or_no_whatsapp_member_in_a_list_is_not_resaved(self):
         eve = self.add_insta_member()
@@ -352,7 +346,7 @@ class GroupMemberRepeatTests(Base):
         after = {r["phone"]: r for r in self.db.rows("leads")}
         self.assertEqual(after[BOB], before[BOB])
         self.assertEqual(after[eve], before[eve])
-        self.assertIn(BOB, run.call_args.kwargs["all_opted_out_phones"])
+        self.assertEqual(run.call_args.kwargs["skip_reasons"].get(reach_audience.phone_key(BOB)), "globally_opted_out")
 
     def test_messy_phone_matches_like_the_send(self):
         # "90000 00003 (mob)" is cat (in the group, no consent): the file row must not reach her.
@@ -380,10 +374,10 @@ class PreviewMergeTests(Base):
             seen["people"] = people
             keys = {reach_audience.phone_key(p["phone"]) for p in people}
             return {"total": len(keys), "invalid": 0, "no_opt_in": sum(1 for p in people if not p["opted_in"]),
-                    "said_stop": 1, "negative_reply": 0, "blocked": 0, "over_cap": 0,
+                    "said_stop": 1, "negative_reply": 0, "no_reply": 0, "blocked": 0, "over_cap": 0,
                     "will_get": sum(1 for p in people if p["opted_in"]) - 1,
                     "weekly_limit": 2, "week_start": "2026-11-29", "week_end": "2026-12-05",
-                    "over_limit_people": [], "rate_inr": 0.86, "cost_inr": 0.0}
+                    "left_out_people": [], "rate_inr": 0.86, "cost_inr": 0.0}
 
         leads = [{"phone": "9800000002", "opt_in_source": "website_form"},     # repeat of Meena
                  {"phone": "+919800000009", "opt_in_source": "offline_event"},

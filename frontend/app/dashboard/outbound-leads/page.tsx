@@ -14,15 +14,15 @@ import { cn, formatDate } from "@/lib/utils";
 import { usePolling } from "@/hooks/usePolling";
 import { useAuthRole } from "../contexts/AuthRoleContext";
 import { Loader2 } from "lucide-react";
-import { CheckTick, TickMark } from "@/components/ui/controls";
+import { CheckTick } from "@/components/ui/controls";
 import { downloadCsv, type CsvColumn } from "@/components/chats/exportCsv";
 import { phoneCell } from "@/lib/csvPhone";
 import { Select } from "@/components/ui/Select";
 import { NO_REACH_OFFER, ReachOfferBox, reachOfferPayload, reachOfferProblem, type ReachOfferDraft } from "./ReachOfferBox";
 import { Pagination, usePagedList } from "@/components/ui/Pagination";
 import { CampaignResultsDrawer } from "./CampaignResultsDrawer";
-import { OverLimitPicker } from "./OverLimitPicker";
-import { keepKnown, type OverLimitPerson } from "./overLimit";
+import { LeftOutPicker } from "./LeftOutPicker";
+import { keepKnown, type LeftOutPerson } from "./leftOut";
 import { SCHEDULE_HOURS_NOTE, dripTimeProblem, scheduleChoices, scheduleProblem } from "./reachSchedule";
 import { campaignFileName, combineSources, consentKind, differentNumbers, listVariableProblem, selectedLine, type BulkLeadItem } from "./reachSources";
 
@@ -50,6 +50,8 @@ type SendResult = {
   skipped_weekly_limit?: number;
   skipped_monthly_limit?: number;
   skipped_blocked?: number;
+  // Said no to an earlier offer, or didn't reply to their last 3 messages, and not ticked to send anyway.
+  skipped_not_picked?: number;
 };
 
 // Who a campaign would reach, from POST /upload/reach-preview.
@@ -62,12 +64,14 @@ type ReachPreview = {
   no_number: number;
   blocked: number;
   negative_reply: number;
+  no_reply: number;
   over_cap: number;
   will_get: number;
   weekly_limit: number;
   week_start: string;
   week_end: string;
-  over_limit_people: OverLimitPerson[];
+  // Everyone above who can still be ticked to send to anyway (said stop, said no, not replying, weekly limit).
+  left_out_people: LeftOutPerson[];
   rate_inr: number;
   cost_inr: number;
 };
@@ -114,6 +118,7 @@ type BroadcastHistoryItem = {
   skipped_weekly_limit?: number;
   skipped_monthly_limit?: number;
   skipped_blocked?: number;
+  skipped_not_picked?: number;
   // Paid within 7 days of the send. paid_amount_inr is missing without the deals.view permission.
   paid_count?: number | null;
   paid_amount_inr?: number | null;
@@ -928,15 +933,15 @@ export default function OutboundLeadsPage() {
   const sourceNames = [hasGroup && "group", hasNotebook && "notebook", hasFile && "file"].filter(Boolean).join(" + ");
   // The confirm step's numbers: who is left out and why, who will get it, and Meta's charge.
   const [reachPreview, setReachPreview] = useState<ReachPreview | null>(null);
-  // People over this week's limit whom the client ticked to still get this campaign (phones).
-  const [overLimitPicked, setOverLimitPicked] = useState<Set<string>>(new Set());
+  // People left out of this send whom the client ticked to still get it (phones).
+  const [leftOutPicked, setLeftOutPicked] = useState<Set<string>>(new Set());
   const [reachLoading, setReachLoading] = useState(false);
   const [reachError, setReachError] = useState<string | null>(null);
   const reachRequestRef = useRef(0);
   // How many people the confirm step is about (a group: those who will get it; a list: its rows),
   // and how many different numbers that is.
-  // will_get plus the over-limit people the client ticked; one value for every number shown next to the picker.
-  const willGetWithPicks = reachPreview ? reachPreview.will_get + overLimitPicked.size : null;
+  // will_get plus the left-out people the client ticked; one value for every number shown next to the picker.
+  const willGetWithPicks = reachPreview ? reachPreview.will_get + leftOutPicked.size : null;
   const audienceTotal = isGroup ? (willGetWithPicks ?? selectedGroup?.member_count ?? 0)
     : (hasGroup || hasNotebook) ? (willGetWithPicks ?? selectedTotal)
     : (parsedData?.total_rows ?? 0);
@@ -972,7 +977,7 @@ export default function OutboundLeadsPage() {
         const auth = await getAuthHeaders();
         const res = await fetch(`${API_URL}/api/v1/upload/broadcast/${activeBroadcastId}/progress`, { headers: auth });
         if (!res.ok || cancelled) return;
-        const data: { status: string; sent?: number; failed?: number; opted_out_skipped?: number; number_used?: string; total?: number; skipped_weekly_limit?: number; skipped_monthly_limit?: number; skipped_blocked?: number; note?: string } = await res.json();
+        const data: { status: string; sent?: number; failed?: number; opted_out_skipped?: number; number_used?: string; total?: number; skipped_weekly_limit?: number; skipped_monthly_limit?: number; skipped_blocked?: number; skipped_not_picked?: number; note?: string } = await res.json();
         const sentSoFar = data.sent ?? 0;
         const failedSoFar = data.failed ?? 0;
         setSendingIndex((i) => Math.max(i, Math.min(sentSoFar + failedSoFar, sendingNames.length - 1)));
@@ -986,6 +991,7 @@ export default function OutboundLeadsPage() {
             skipped_weekly_limit: data.skipped_weekly_limit ?? 0,
             skipped_monthly_limit: data.skipped_monthly_limit ?? 0,
             skipped_blocked: data.skipped_blocked ?? 0,
+            skipped_not_picked: data.skipped_not_picked ?? 0,
           });
           setSendLoading(false);
           setAborting(false);
@@ -1079,26 +1085,13 @@ export default function OutboundLeadsPage() {
         ? "Meta hasn't verified your primary number yet, so it can't send."
         : "Today's sending limit is used up. Schedule this for tomorrow, or it will wait until tomorrow morning.";
 
-  const [riskSummary, setRiskSummary] = useState<{
-    total: number;
-    negative_reply_count: number;
-    high_no_reply_count: number;
-    opted_out_count: number;
-    tag_opted_out_count: number;
-    total_opted_out_count: number;
-    safe_count: number;
-  } | null>(null);
-  const [riskLoading, setRiskLoading] = useState(false);
-  const [excludeNegativeReplies, setExcludeNegativeReplies] = useState(false);
-  const [includeOptedOut, setIncludeOptedOut] = useState(false);
-
-  // The confirm step asks the server who this would reach. It asks again when a switch on that
-  // step, any source or any list's answer changes who is included.
+  // The confirm step asks the server who this would reach. It asks again when the tag,
+  // any source or any list's answer changes who is included.
   useEffect(() => {
     if (currentStep !== 5) return;
     fetchReachPreview();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentStep, excludeNegativeReplies, includeOptedOut, selectedTag, groupId, csvFile, parsedData, notebookRows, fileOptIn, notebookOptIn]);
+  }, [currentStep, selectedTag, groupId, csvFile, parsedData, notebookRows, fileOptIn, notebookOptIn]);
 
   // Step 3 counts the rows and the different numbers across the lists (the server sends each number once).
   useEffect(() => {
@@ -1535,13 +1528,9 @@ export default function OutboundLeadsPage() {
     setTemplatesLoading(false);
     setTemplatesError(false);
     setPoolNumbers(null);
-    setRiskSummary(null);
-    setRiskLoading(false);
-    setExcludeNegativeReplies(false);
-    setIncludeOptedOut(false);
     setGroupId("");
     setReachPreview(null);
-    setOverLimitPicked(new Set());
+    setLeftOutPicked(new Set());
     setReachError(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
     if (notebookInputRef.current) notebookInputRef.current.value = "";
@@ -1652,7 +1641,7 @@ export default function OutboundLeadsPage() {
     setCsvFileName(null);
     setFileOptIn("");
     setReachPreview(null);
-    setOverLimitPicked(new Set());
+    setLeftOutPicked(new Set());
     if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
@@ -1661,7 +1650,7 @@ export default function OutboundLeadsPage() {
     setScanError(null);
     setScanLoading(true);
     setReachPreview(null);
-    setOverLimitPicked(new Set());
+    setLeftOutPicked(new Set());
     try {
       for (const photo of photos) {
         const scanned = await convertScanToCsv(photo);
@@ -1684,13 +1673,13 @@ export default function OutboundLeadsPage() {
     setNotebookOptIn("");
     setScanError(null);
     setReachPreview(null);
-    setOverLimitPicked(new Set());
+    setLeftOutPicked(new Set());
   }
 
   function pickGroup(id: string) {
     setGroupId(id);
     setReachPreview(null);
-    setOverLimitPicked(new Set());
+    setLeftOutPicked(new Set());
     setReachError(null);
   }
 
@@ -1786,26 +1775,6 @@ export default function OutboundLeadsPage() {
     ]).leads;
   }
 
-  async function fetchRiskAudit() {
-    if (!hasList) return;
-    setRiskLoading(true);
-    setRiskSummary(null);
-    try {
-      const leads = await buildListLeads();
-      const auth = await getAuthHeaders();
-      const res = await fetch(`${API_URL}/api/v1/upload/risk-audit`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...auth },
-        body: JSON.stringify({ leads, tag_id: selectedTag || undefined }),
-      });
-      if (res.ok) setRiskSummary(await res.json());
-    } catch {
-      // risk audit is best-effort; don't block the flow
-    } finally {
-      setRiskLoading(false);
-    }
-  }
-
   // Who this campaign would reach and what Meta charges for it. Only the latest answer is kept.
   async function fetchReachPreview() {
     const mine = ++reachRequestRef.current;
@@ -1822,20 +1791,18 @@ export default function OutboundLeadsPage() {
           group_id: groupId || undefined,
           leads,
           tag_id: selectedTag || undefined,
-          exclude_negative_replies: isGroup ? false : excludeNegativeReplies,
-          include_opted_out: isGroup ? false : includeOptedOut,
         }),
       });
       if (!res.ok) throw new Error(res.status === 404 ? "This group no longer exists." : "Could not work out who this will reach.");
       const data: ReachPreview = await res.json();
       if (mine === reachRequestRef.current) {
         setReachPreview(data);
-        setOverLimitPicked((prev) => keepKnown(prev, data.over_limit_people ?? []));
+        setLeftOutPicked((prev) => keepKnown(prev, data.left_out_people ?? []));
       }
     } catch (err) {
       if (mine === reachRequestRef.current) {
         setReachPreview(null);
-        setOverLimitPicked(new Set());
+        setLeftOutPicked(new Set());
         setReachError(err instanceof Error ? err.message : "Could not work out who this will reach.");
       }
     } finally {
@@ -1918,10 +1885,8 @@ export default function OutboundLeadsPage() {
         csv_file_name: isGroup ? null : campaignFileName(hasFile ? csvFileName : null, notebookRows.length),
         variable_mapping: isGroup ? [] : variableMapping,
         tag_id: selectedTag || undefined,
-        exclude_negative_replies: isGroup ? false : excludeNegativeReplies,
-        include_opted_out: isGroup ? false : includeOptedOut,
         offer: reachOfferPayload(reachOffer),
-        over_limit_picks: Array.from(overLimitPicked),
+        picks: Array.from(leftOutPicked),
       };
 
       const auth = await getAuthHeaders();
@@ -2551,7 +2516,7 @@ export default function OutboundLeadsPage() {
                     Back
                   </button>
                   <button
-                    onClick={async () => { setReachPreview(null); setCurrentStep(5); if (!isGroup) await fetchRiskAudit(); }}
+                    onClick={() => { setReachPreview(null); setCurrentStep(5); }}
                     disabled={!templateName.trim() || !sender || !!variableProblem || (scheduleType === "scheduled" && !!scheduleProblem(scheduleAt)) || (scheduleType === "drip" && !!dripTimeProblem(dripSendTime))}
                     title={!sender ? "No number can send broadcasts right now" : undefined}
                     className="flex items-center gap-2 px-5 py-2.5 bg-primary text-white rounded-xl font-label text-sm font-semibold hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-sm"
@@ -2852,13 +2817,15 @@ export default function OutboundLeadsPage() {
                 {reachPreview && (() => {
                   const r = reachPreview;
                   const parts: string[] = [`${r.in_audience.toLocaleString()} in ${r.audience === "group" ? "group" : r.audience === "group+list" ? "group and lists" : "list"}`];
-                  if (r.said_stop > 0) parts.push(`${r.said_stop.toLocaleString()} said stop`);
+                  if (r.said_stop > 0) parts.push(`${r.said_stop.toLocaleString()} opted out`);
                   if (r.no_opt_in > 0) parts.push(`${r.no_opt_in.toLocaleString()} never agreed to messages`);
                   if (r.no_number > 0) parts.push(`${r.no_number.toLocaleString()} with no usable number`);
                   if (r.blocked > 0) parts.push(`${r.blocked.toLocaleString()} blocked`);
                   if (r.negative_reply > 0) parts.push(`${r.negative_reply.toLocaleString()} said no to an earlier offer`);
-                  const picks = overLimitPicked.size;
-                  if (r.over_cap > 0) parts.push(`${r.over_cap.toLocaleString()} over this week's limit (${picks.toLocaleString()} picked)`);
+                  if (r.no_reply > 0) parts.push(`${r.no_reply.toLocaleString()} not replying`);
+                  if (r.over_cap > 0) parts.push(`${r.over_cap.toLocaleString()} over this week's limit`);
+                  const picks = leftOutPicked.size;
+                  if (picks > 0) parts.push(`${picks.toLocaleString()} picked to send anyway`);
                   const total = r.will_get + picks;
                   const cost = total * r.rate_inr;
                   return (
@@ -2875,113 +2842,17 @@ export default function OutboundLeadsPage() {
                           Each person gets at most {r.weekly_limit} {r.weekly_limit === 1 ? "broadcast" : "broadcasts"} a week (Sunday to Saturday). You can change this in Settings › Limits &amp; Meta charges. It&apos;s checked again when the message goes out.
                         </p>
                       </div>
-                      <OverLimitPicker
-                        people={r.over_limit_people ?? []}
-                        limit={r.weekly_limit}
+                      <LeftOutPicker
+                        people={r.left_out_people ?? []}
+                        weeklyLimit={r.weekly_limit}
                         weekStart={r.week_start}
                         weekEnd={r.week_end}
-                        picked={overLimitPicked}
-                        onChange={setOverLimitPicked}
+                        picked={leftOutPicked}
+                        onChange={setLeftOutPicked}
                       />
                     </>
                   );
                 })()}
-
-                {/* Risk Audit Card */}
-                {riskLoading && (
-                  <div className="flex items-center gap-2 p-3.5 bg-surface-low rounded-xl border border-surface-mid font-body text-sm text-on-surface-muted">
-                    <div className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-                    Checking audience health…
-                  </div>
-                )}
-                {!isGroup && !riskLoading && riskSummary && (riskSummary.negative_reply_count > 0 || riskSummary.high_no_reply_count > 0 || riskSummary.opted_out_count > 0 || riskSummary.tag_opted_out_count > 0) && (
-                  <div className="rounded-2xl border border-amber-300/80 bg-gradient-to-br from-amber-50 via-orange-50 to-white p-4 shadow-sm space-y-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-start gap-2.5">
-                        <div className="w-7 h-7 rounded-full bg-amber-100 border border-amber-200 flex items-center justify-center shrink-0 mt-0.5">
-                          <AlertTriangle size={14} className="text-amber-700" />
-                        </div>
-                        <div>
-                          <p className="font-label text-sm font-semibold text-amber-900">Audience Risk Summary</p>
-                          <p className="font-body text-xs text-amber-700/90 mt-0.5">Review risky contacts before dispatching this broadcast.</p>
-                        </div>
-                      </div>
-                      <span className="px-2.5 py-1 rounded-full bg-white/80 border border-amber-200 text-[10px] font-label font-semibold uppercase tracking-wide text-amber-700">
-                        Pre-send Check
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-2 md:grid-cols-5 gap-2 text-center">
-                      <div className="p-2.5 bg-white/95 rounded-xl border border-red-100">
-                        <p className="font-display text-xl font-bold text-red-600">{riskSummary.negative_reply_count}</p>
-                        <p className="font-label text-[9px] text-on-surface-muted uppercase font-bold mt-0.5">Said No</p>
-                      </div>
-                      <div className="p-2.5 bg-white/95 rounded-xl border border-amber-100">
-                        <p className="font-display text-xl font-bold text-amber-600">{riskSummary.high_no_reply_count}</p>
-                        <p className="font-label text-[9px] text-on-surface-muted uppercase font-bold mt-0.5">Silent 2+</p>
-                      </div>
-                      <div className="p-2.5 bg-white/95 rounded-xl border border-[#e2e8f0]">
-                        <p className="font-display text-xl font-bold text-[#334155]">{riskSummary.opted_out_count}</p>
-                        <p className="font-label text-[9px] text-on-surface-muted uppercase font-bold mt-0.5">Opted Out</p>
-                      </div>
-                      <div className="p-2.5 bg-white/95 rounded-xl border border-[#e2e8f0]">
-                        <p className="font-display text-xl font-bold text-[#334155]">{riskSummary.tag_opted_out_count}</p>
-                        <p className="font-label text-[9px] text-on-surface-muted uppercase font-bold mt-0.5">Tag Opt-Out</p>
-                      </div>
-                      <div className="p-2.5 bg-white/95 rounded-xl border border-green-100">
-                        <p className="font-display text-xl font-bold text-green-600">{riskSummary.safe_count}</p>
-                        <p className="font-label text-[9px] text-on-surface-muted uppercase font-bold mt-0.5">Safe</p>
-                      </div>
-                    </div>
-
-                    {riskSummary.negative_reply_count > 0 && (
-                      <div className="rounded-xl border border-amber-200 bg-white/80 p-3">
-                        <button
-                          type="button"
-                          role="checkbox"
-                          aria-checked={excludeNegativeReplies}
-                          onClick={() => setExcludeNegativeReplies(!excludeNegativeReplies)}
-                          className="flex select-none items-center gap-2.5 text-left"
-                        >
-                          <TickMark checked={excludeNegativeReplies} size="sm" />
-                          <span className="font-body text-sm text-amber-900">
-                            Exclude {riskSummary.negative_reply_count} lead{riskSummary.negative_reply_count !== 1 ? "s" : ""} who previously said no
-                          </span>
-                        </button>
-                      </div>
-                    )}
-
-                    {(riskSummary.total_opted_out_count ?? riskSummary.tag_opted_out_count ?? 0) > 0 && (
-                      <div className="rounded-xl border border-orange-200 bg-orange-50/70 p-3 space-y-2">
-                        <div className="flex items-center gap-2 text-orange-900 font-body text-sm">
-                          <AlertTriangle size={14} className="shrink-0" />
-                          {(() => {
-                            const n = riskSummary.total_opted_out_count ?? riskSummary.tag_opted_out_count ?? 0;
-                            const tagOnly = (riskSummary.tag_opted_out_count ?? 0) > 0 && (riskSummary.opted_out_count ?? 0) === 0;
-                            const globalOnly = (riskSummary.opted_out_count ?? 0) > 0 && (riskSummary.tag_opted_out_count ?? 0) === 0;
-                            const suffix = globalOnly ? " globally" : tagOnly ? " of this tag" : " of this tag or globally";
-                            return `${n} contact${n !== 1 ? "s" : ""} opted out${suffix}.`;
-                          })()}
-                        </div>
-                        <button
-                          type="button"
-                          role="checkbox"
-                          aria-checked={includeOptedOut}
-                          onClick={() => setIncludeOptedOut(!includeOptedOut)}
-                          className="flex select-none items-center gap-2.5 text-left"
-                        >
-                          <TickMark checked={includeOptedOut} size="sm" />
-                          <span className="font-body text-sm text-orange-900">
-                            {(() => {
-                              const n = riskSummary.total_opted_out_count ?? riskSummary.tag_opted_out_count ?? 0;
-                              return `Send to opted-out contact${n !== 1 ? "s" : ""} anyway`;
-                            })()}
-                          </span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
 
                 {canManageOutbound && canTeachAi && (
                   <ReachOfferBox templateName={templateName} value={reachOffer} onChange={setReachOffer} />
@@ -3212,7 +3083,7 @@ export default function OutboundLeadsPage() {
                 </div>
               </div>
 
-              {((sendResult.skipped_weekly_limit ?? 0) > 0 || (sendResult.skipped_monthly_limit ?? 0) > 0 || (sendResult.skipped_blocked ?? 0) > 0) && (
+              {((sendResult.skipped_weekly_limit ?? 0) > 0 || (sendResult.skipped_monthly_limit ?? 0) > 0 || (sendResult.skipped_blocked ?? 0) > 0 || (sendResult.skipped_not_picked ?? 0) > 0) && (
                 <div className="rounded-xl border border-surface-mid bg-surface-low p-4 space-y-1 font-body text-sm text-on-surface">
                   {(sendResult.skipped_weekly_limit ?? 0) > 0 && (
                     <p><strong>{sendResult.skipped_weekly_limit!.toLocaleString()}</strong> skipped: weekly limit (they already had this week&apos;s broadcasts)</p>
@@ -3222,6 +3093,9 @@ export default function OutboundLeadsPage() {
                   )}
                   {(sendResult.skipped_blocked ?? 0) > 0 && (
                     <p><strong>{sendResult.skipped_blocked!.toLocaleString()}</strong> skipped: blocked</p>
+                  )}
+                  {(sendResult.skipped_not_picked ?? 0) > 0 && (
+                    <p><strong>{sendResult.skipped_not_picked!.toLocaleString()}</strong> skipped: said no or not replying (not picked)</p>
                   )}
                 </div>
               )}
@@ -4019,6 +3893,8 @@ export default function OutboundLeadsPage() {
                     <span key="monthly" className={cn(chip, "bg-gray-50 border-gray-200 text-gray-700")}>{item.skipped_monthly_limit!.toLocaleString()} skipped: monthly limit</span>);
                   if ((item.skipped_blocked ?? 0) > 0) chips.push(
                     <span key="blocked" className={cn(chip, "bg-gray-50 border-gray-200 text-gray-700")}>{item.skipped_blocked!.toLocaleString()} skipped: blocked</span>);
+                  if ((item.skipped_not_picked ?? 0) > 0) chips.push(
+                    <span key="notpicked" className={cn(chip, "bg-gray-50 border-gray-200 text-gray-700")} title="Said no to an earlier offer, or didn't reply to their last 3 messages, and not picked to send anyway.">{item.skipped_not_picked!.toLocaleString()} skipped: said no or not replying</span>);
                   if ((item.replied_positive ?? 0) > 0) chips.push(
                     <span key="pos" className={cn(chip, "bg-green-50 border-green-200 text-green-700")}>
                       <span className="w-1.5 h-1.5 rounded-full bg-green-500" />{item.replied_positive} positive repl{item.replied_positive === 1 ? "y" : "ies"}

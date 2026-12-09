@@ -24,7 +24,7 @@ def body(**kw):
 
 class MergeTests(unittest.TestCase):
     def test_group_plus_list_keeps_each_consent_and_names_both(self):
-        b = body(group_id="g1", csv_file_name="expo.xlsx", csv_file_path="t1/expo.xlsx", include_opted_out=True,
+        b = body(group_id="g1", csv_file_name="expo.xlsx", csv_file_path="t1/expo.xlsx",
                  leads=[{"phone": "+919800000009", "name": "Suresh", "opt_in_source": "expo_signup"},
                         {"phone": "+919800000002", "name": "Meena again", "opt_in_source": "manual"}])
         routes._merge_group_into(b, GROUP)
@@ -32,7 +32,6 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(b.leads[2].opt_in_source, "expo_signup")
         self.assertEqual(b.csv_file_name, "Group: Bought in 90 days + expo.xlsx")
         self.assertEqual(b.csv_file_path, "t1/expo.xlsx")  # the uploaded file stays downloadable
-        self.assertFalse(b.include_opted_out)  # said-stop people are never sent to
 
     def test_group_alone_is_unchanged(self):
         b = body(group_id="g1", csv_file_name="x.csv", csv_file_path="p")
@@ -55,9 +54,9 @@ class PreviewTests(unittest.TestCase):
 
         def numbers(db, tenant_id, people, **kw):
             seen["people"] = people
-            return {"total": 3, "invalid": 0, "no_opt_in": 0, "said_stop": 0, "negative_reply": 0, "blocked": 0,
-                    "over_cap": 0, "will_get": 3, "weekly_limit": 2, "week_start": "2026-11-22", "week_end": "2026-11-28",
-                    "over_limit_people": [], "rate_inr": 0.86, "cost_inr": 2.58}
+            return {"total": 3, "invalid": 0, "no_opt_in": 0, "said_stop": 0, "negative_reply": 0, "no_reply": 0,
+                    "blocked": 0, "over_cap": 0, "will_get": 3, "weekly_limit": 2, "week_start": "2026-11-22",
+                    "week_end": "2026-11-28", "left_out_people": [], "rate_inr": 0.86, "cost_inr": 2.58}
 
         with patch.object(routes, "_resolve_group_or_http", return_value=GROUP), \
              patch.object(routes.reach_audience, "preview_numbers", side_effect=numbers), \

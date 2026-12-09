@@ -149,31 +149,7 @@ async def execute_broadcast(row: dict) -> dict:
                 sib_body = sib_row.data[0].get("body_text") or ""
                 template_pool.append((sibling_name, sib_lang, sib_body, sib_row.data[0]))
 
-        # Opted-out phones
         all_phones = [_normalize_phone(l.get("phone", "")) for l in leads_raw if _normalize_phone(l.get("phone", ""))]
-        opted_out_phones: set[str] = set()
-        if all_phones:
-            rows = db.table("leads").select("phone").in_("phone", all_phones).eq("tenant_id", tenant_id).eq("opted_out", True).execute()
-            opted_out_phones = {r["phone"] for r in (rows.data or [])}
-
-        # Suppress leads with 3+ consecutive unreplied outbound messages
-        suppressed_phones: set[str] = set()
-        if all_phones:
-            supp_rows = db.table("leads").select("phone").in_("phone", all_phones).eq("tenant_id", tenant_id).gte("outbound_no_reply_count", 3).execute()
-            suppressed_phones = {r["phone"] for r in (supp_rows.data or [])}
-
-        # Suppress leads who previously replied negatively to any broadcast
-        negative_reply_phones: set[str] = set()
-        if all_phones:
-            neg_rows = (
-                db.table("leads")
-                .select("phone")
-                .in_("phone", all_phones)
-                .eq("tenant_id", tenant_id)
-                .not_.is_("broadcast_negative_reply_at", "null")
-                .execute()
-            )
-            negative_reply_phones = {r["phone"] for r in (neg_rows.data or [])}
 
         lead_rows = db.table("leads").select("id,phone,name").in_("phone", all_phones).eq("tenant_id", tenant_id).execute()
         phone_to_lead_id = {r["phone"]: r["id"] for r in (lead_rows.data or [])}
@@ -205,13 +181,14 @@ async def execute_broadcast(row: dict) -> dict:
         )
         already_recorded_phones = {r["phone"] for r in already_recorded if r.get("phone")}
 
-        # Blocked people and the weekly limit, read once for this run (services/reach_audience.py).
-        # People picked on Confirm (send_over_limit on their stored row) are left out of the over set.
-        send_anyway = {reach_audience.phone_key(l.get("phone")) for l in leads_raw if l.get("send_over_limit")}
-        blocked_keys, weekly_limit_keys = reach_audience.send_time_skips(
-            db, tenant_id, all_phones, exclude_broadcast_id=broadcast_id, send_anyway=send_anyway)
-        skipped_weekly = 0
-        skipped_blocked = 0
+        # Who is skipped and why, read once for this run with the SAME rule Send now uses
+        # (services/reach_audience.py): blocked, said stop, said no, not replying, weekly limit -- each
+        # passed over only for the reasons picked on Confirm (send_anyway on the stored row).
+        # The lead lookup fails closed: an error here fails the run and nothing is sent.
+        skip_reasons = reach_audience.send_time_skips(
+            db, tenant_id, all_phones, tag_id=tag_id, send_anyway=reach_audience.stored_picks(leads_raw),
+            exclude_broadcast_id=broadcast_id)
+        skips = {"skipped_weekly_limit": 0, "skipped_blocked": 0, "opted_out_skipped": 0, "skipped_not_picked": 0}
 
         def _record_recipient(row: dict) -> None:
             recipient_rows.append(row)
@@ -242,7 +219,7 @@ async def execute_broadcast(row: dict) -> dict:
                 # this phone already has a recipient row from before the crash.
                 continue
 
-            if not phone or phone in opted_out_phones or phone in suppressed_phones or phone in negative_reply_phones:
+            if not phone:
                 failed += 1
                 _record_recipient({
                     "tenant_id": tenant_id,
@@ -259,16 +236,11 @@ async def execute_broadcast(row: dict) -> dict:
             lead_name = _clean_text(lead.get("name"))
             extra_cols: dict = lead.get("extra_cols") or {}
 
-            skip_key = reach_audience.phone_key(phone)
-            skip_reason = (reach_audience.SKIP_BLOCKED if skip_key in blocked_keys
-                           else reach_audience.SKIP_WEEKLY if skip_key in weekly_limit_keys else None)
+            skip_reason = skip_reasons.get(reach_audience.phone_key(phone))
             if skip_reason:
                 # Not failed: skipped on purpose. Stored as opted_out_skip + fail_reason (the send_status
                 # CHECK has no "skipped"); the History tab reads the reason (routes/upload.py classifier).
-                if skip_reason == reach_audience.SKIP_BLOCKED:
-                    skipped_blocked += 1
-                else:
-                    skipped_weekly += 1
+                skips[reach_audience.skip_counter(skip_reason)] += 1
                 _record_recipient({
                     "tenant_id": tenant_id,
                     "broadcast_id": broadcast_id,
@@ -472,8 +444,7 @@ async def execute_broadcast(row: dict) -> dict:
             except Exception as lti_err:
                 logger.warning(f"lead_tag_interest broadcast_count update failed: {lti_err}")
 
-        result = {"sent": sent, "failed": failed, "broadcast_id": broadcast_id,
-                  "skipped_weekly_limit": skipped_weekly, "skipped_blocked": skipped_blocked}
+        result = {"sent": sent, "failed": failed, "broadcast_id": broadcast_id, **skips}
         if pushback_stopped:
             result["note"] = "stopped_pushback"
         if deferred:
@@ -488,7 +459,7 @@ async def execute_broadcast(row: dict) -> dict:
             db, tenant_id, broadcast_id, template_name, opt_in_source,
             sent, failed, len(leads_raw), picker.numbers_used_label(),
             row.get("csv_file_url"), row.get("csv_file_path"), row.get("csv_file_name"), tag_id,
-            skipped_weekly_limit=skipped_weekly, skipped_blocked=skipped_blocked,
+            skips=skips,
         )
         logger.info(f"Scheduled broadcast {row_id}: sent={sent} failed={failed} aborted={aborted}")
         return result
@@ -508,7 +479,7 @@ def _write_broadcast_history(
     db, tenant_id: str, broadcast_id: str, template_name: str, opt_in_source: str,
     sent: int, failed: int, total_leads: int, number_used: str | None,
     csv_file_url: str | None, csv_file_path: str | None, csv_file_name: str | None,
-    tag_id: str | None, skipped_weekly_limit: int = 0, skipped_blocked: int = 0,
+    tag_id: str | None, skips: dict | None = None,
 ) -> None:
     """Append a broadcast_history entry so fired scheduled/drip/retry broadcasts show
     up in the History tab, the same as immediate 'Send Now' broadcasts already do."""
@@ -577,8 +548,8 @@ def _write_broadcast_history(
             "csv_file_path": csv_file_path,
             "csv_file_name": csv_file_name,
             "tag_id": tag_id,
-            "skipped_weekly_limit": skipped_weekly_limit,
-            "skipped_blocked": skipped_blocked,
+            "skipped_weekly_limit": 0, "skipped_blocked": 0, "opted_out_skipped": 0, "skipped_not_picked": 0,
+            **(skips or {}),
         })
         history = history[:50]
 
