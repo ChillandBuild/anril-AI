@@ -167,12 +167,13 @@ def test_a_short_webhook_secret_counts_as_not_configured(monkeypatch):
 
 # ---- live connect (migration 360) ----
 def test_connect_step_is_the_shape_that_rang_the_second_phone():
-    # The exact step a real call accepted on 1 Dec 2026 (second phone rang about 1.5 s later).
+    # The step a real call accepted on 1 Dec 2026 (second phone rang about 1.5 s later), plus the bridge's own
+    # recording switch off: on 9 Dec the same step without it ended the call ~1 s after press 1, 6 tries of 6.
     step = piopiy_client.build_connect_step(caller_id="917948568665", to_number="919840011223", call_row_id=ROW)
     assert step == {
         "action": "connect",
         "params": {"caller_id": "917948568665", "strategy": "sequential",
-                   "options": {"ring_timeout_sec": 20},
+                   "options": {"ring_timeout_sec": 20, "recording": {"enabled": False}},
                    "metadata": {"vc_row": ROW, "vc_leg": "b"}},   # comes back as the telecaller report's `variables`
         "endpoints": [{"type": "pstn", "number": "919840011223"}],
     }

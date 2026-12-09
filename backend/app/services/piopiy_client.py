@@ -70,13 +70,17 @@ def build_connect_step(*, caller_id: str, to_number: str, call_row_id: str, tag:
     Piopiy treats the telecaller's side as a second call ("leg b") with its own report; whatever is in
     `metadata` comes back as that report's `variables`, which is how the report finds our row.
     Example: Ravi pressed 1 -> ring Lakshmi on 919840011223 for 20 s, showing AstroTamil's number.
-    tag "vc_in" instead of "vc_row": the call is one a customer made to us (voice_inbound, migration 387)."""
+    tag "vc_in" instead of "vc_row": the call is one a customer made to us (voice_inbound, migration 387).
+    "recording" is the bridge's own switch (doc.piopiy.com connect action, options.recording). Off, because on
+    9 Dec 2026 the same step without it ended the call ~1 s after press 1 and the telecaller never rang (6 of 6,
+    any numbers, call-wide "record": false and the app switch off made no difference); the account has no
+    recording enabled. When TeleCMI enables recording, {"enabled": True, "channels": "dual", "format": "mp3"}."""
     return {
         "action": "connect",
         "params": {
             "caller_id": caller_id,
             "strategy": "sequential",
-            "options": {"ring_timeout_sec": CONNECT_RING_SECONDS},
+            "options": {"ring_timeout_sec": CONNECT_RING_SECONDS, "recording": {"enabled": False}},
             "metadata": {tag: call_row_id, "vc_leg": "b"},
         },
         "endpoints": [{"type": "pstn", "number": to_number}],

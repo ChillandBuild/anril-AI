@@ -685,7 +685,8 @@ def test_press_1_on_a_connect_campaign_rings_the_free_telecaller(connect_db):
     assert reply == [{
         "action": "connect",
         "params": {"caller_id": "917948568665", "strategy": "sequential",
-                   "options": {"ring_timeout_sec": 20}, "metadata": {"vc_row": ROW, "vc_leg": "b"}},
+                   "options": {"ring_timeout_sec": 20, "recording": {"enabled": False}},
+                   "metadata": {"vc_row": ROW, "vc_leg": "b"}},
         "endpoints": [{"type": "pstn", "number": TELECALLER_PHONE}],
     }]
     call = _call(connect_db)
