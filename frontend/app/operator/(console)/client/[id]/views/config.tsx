@@ -632,8 +632,8 @@ export function ConfigView({ tenantId }: { tenantId: string }) {
       setConfig(refreshed);
       toast.success("Partner integration field saved.");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to save astro bridge field");
-      toast.error("Failed to save astro bridge field.");
+      setError(e instanceof Error ? e.message : "Failed to save partner app field");
+      toast.error("Failed to save partner app field.");
     } finally {
       setAstroBridgeSaving(null);
     }
@@ -1237,7 +1237,7 @@ export function ConfigView({ tenantId }: { tenantId: string }) {
                       type={field.secret ? "password" : "text"}
                       value={draft}
                       onChange={(e) => setAstroBridgeDrafts((prev) => ({ ...prev, [field.key]: e.target.value }))}
-                      placeholder={field.secret ? "Enter a new value to set or replace" : "https://astro.example.com"}
+                      placeholder={field.secret ? "Enter a new value to set or replace" : "https://app.example.com"}
                       disabled={saving}
                       className="w-full rounded-xl border border-border bg-white px-3 py-2 text-sm text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary disabled:opacity-60"
                     />
