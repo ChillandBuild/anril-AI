@@ -237,6 +237,29 @@ def test_preview_shows_who_would_get_it_and_sends_nothing():
     assert db.rows("scheduled_broadcasts") == [] and client_claude.sent_today(db, A) == 0
 
 
+def test_preview_leaves_out_who_the_scheduled_run_would_skip():
+    """The preview counts by the app's own skip rule (reach_audience), so "2 will get it" is what the
+    scheduled run sends: said no, not replying and over the weekly limit are left out, with reasons."""
+    db = october_shop()
+    october = "2026-10-08T05:00:00+00:00"
+    db.add("leads", id="77777777-7777-7777-7777-000000000001", tenant_id=A, name="Said no", phone="919000000005",
+           opt_in_source="whatsapp", opted_out=False, deleted_at=None, created_at=october,
+           broadcast_negative_reply_at="2026-11-01T05:00:00+00:00")
+    db.add("leads", id="77777777-7777-7777-7777-000000000002", tenant_id=A, name="Quiet", phone="919000000006",
+           opt_in_source="whatsapp", opted_out=False, deleted_at=None, created_at=october, outbound_no_reply_count=3)
+    db.add("leads", id="77777777-7777-7777-7777-000000000003", tenant_id=A, name="Busy week", phone="919000000007",
+           opt_in_source="whatsapp", opted_out=False, deleted_at=None, created_at=october)
+    for broadcast in ("earlier-1", "earlier-2"):   # two campaigns this week: at the default weekly limit of 2
+        db.add("broadcast_recipients", tenant_id=A, broadcast_id=broadcast, phone="+919000000007", send_status="sent",
+               created_at=(NOON_IST - timedelta(hours=2)).isoformat())
+    out = call(tools_send.preview_broadcast, db, **BROADCAST)
+    assert out["recipients"] == 2 and out["matched_leads"] == 5
+    assert out["left_out"] == {"said_no_to_broadcasts": 1, "not_replying_to_broadcasts": 1, "weekly_limit_reached": 1}
+    sent = call(tools_send.send_broadcast, db, preview_token=out["preview_token"], **BROADCAST)
+    assert sent["recipients"] == 2
+    assert sorted(l["phone"] for l in db.rows("scheduled_broadcasts")[0]["leads_json"]) == ["919000000001", "919000000002"]
+
+
 def test_a_previewed_broadcast_is_scheduled_once_for_own_leads():
     db = october_shop()
     out = call(tools_send.send_broadcast, db, preview_token=_token(db), **BROADCAST)

@@ -151,8 +151,11 @@ async def execute_broadcast(row: dict) -> dict:
 
         all_phones = [_normalize_phone(l.get("phone", "")) for l in leads_raw if _normalize_phone(l.get("phone", ""))]
 
-        lead_rows = db.table("leads").select("id,phone,name").in_("phone", all_phones).eq("tenant_id", tenant_id).execute()
-        phone_to_lead_id = {r["phone"]: r["id"] for r in (lead_rows.data or [])}
+        # In chunks and paged: one request answers at most 1000 rows, and a very long phone list is too long a URL.
+        phone_to_lead_id: dict[str, str] = {}
+        for chunk in reach_audience._chunks(sorted(set(all_phones))):
+            phone_to_lead_id.update((r["phone"], r["id"]) for r in reach_audience._paged(
+                lambda chunk=chunk: db.table("leads").select("id,phone").in_("phone", chunk).eq("tenant_id", tenant_id)))
 
         sent = 0
         failed = 0
@@ -170,15 +173,10 @@ async def execute_broadcast(row: dict) -> dict:
         # each row is now written right after it's decided (see
         # _record_recipient below), and a phone already recorded for THIS
         # broadcast_id is skipped so a resume never double-sends.
-        already_recorded = (
-            db.table("broadcast_recipients")
-            .select("phone")
-            .eq("broadcast_id", broadcast_id)
-            .eq("tenant_id", tenant_id)
-            .execute()
-            .data
-            or []
-        )
+        # Paged: past 1000 rows (a run resumed the next day under the daily limit) one answer would miss people.
+        already_recorded = reach_audience._paged(
+            lambda: db.table("broadcast_recipients").select("id,phone")
+            .eq("broadcast_id", broadcast_id).eq("tenant_id", tenant_id))
         already_recorded_phones = {r["phone"] for r in already_recorded if r.get("phone")}
 
         # Who is skipped and why, read once for this run with the SAME rule Send now uses

@@ -25,7 +25,7 @@ from app.config import settings
 from app.db.supabase import get_supabase
 from app.routes import upload
 from app.services import call_details_share as share
-from app.services import client_claude
+from app.services import client_claude, reach_audience
 from app.services.actor import sender_fields
 
 _IST = timezone(timedelta(hours=5, minutes=30))
@@ -38,6 +38,15 @@ PREVIEW_MINUTES = 10            # a broadcast must be sent within this long of i
 MIN_SEARCH_CHARS = 3            # a broadcast's search must be at least this specific
 MAX_TEXT_CHARS = 4096
 SAMPLE = 5
+# The app's skip reasons (reach_audience.first_skip), under the name a preview's left_out shows.
+_APP_SKIPS = {
+    reach_audience.SKIP_BLOCKED: "opted_out_or_blocked",
+    reach_audience.SKIP_STOP_ALL: "opted_out_or_blocked",
+    reach_audience.SKIP_STOP_TAG: "opted_out_or_blocked",
+    reach_audience.SKIP_SAID_NO: "said_no_to_broadcasts",
+    reach_audience.SKIP_NO_REPLY: "not_replying_to_broadcasts",
+    reach_audience.SKIP_WEEKLY: "weekly_limit_reached",
+}
 
 
 def _now() -> datetime:
@@ -219,18 +228,27 @@ def _audience(db, tenant: str, template: dict, variables: list[str], name_fallba
                 "That is every lead you have. A broadcast to everyone must be sent from Anril itself. "
                 "Narrow it down (segment, source, dates), or list the leads with lead_ids."
             )
-    skipped = {"opted_out_or_blocked": 0, "no_phone_or_undeliverable": 0, "no_recorded_opt_in": 0, "no_name_for_blank": 0, "same_phone_twice": 0}
+    skipped = {"opted_out_or_blocked": 0, "no_phone_or_undeliverable": 0, "no_recorded_opt_in": 0,
+               "said_no_to_broadcasts": 0, "not_replying_to_broadcasts": 0, "weekly_limit_reached": 0,
+               "no_name_for_blank": 0, "same_phone_twice": 0}
+    # The scheduled run skips by the app's own rule (reach_audience, the same as Send now; this broadcast
+    # carries no tag and nobody is picked past a reason), so the preview counts by it too.
+    flags = reach_audience.audience_flags(
+        db, tenant, {k for lead in found if (k := reach_audience.phone_key(lead.get("phone")))}, now=_now())
     seen: set[str] = set()
     people: list[dict] = []
     for lead in found:
         phone = upload._normalize_phone(lead.get("phone") or "")
         source = (lead.get("opt_in_source") or "").strip().lower()
+        flag = flags.get(reach_audience.phone_key(lead.get("phone")))
         if lead.get("opted_out") or lead.get("blocked_at"):
             skipped["opted_out_or_blocked"] += 1
         elif not phone or lead.get("whatsapp_undeliverable"):
             skipped["no_phone_or_undeliverable"] += 1
         elif not source or source == "manual":
             skipped["no_recorded_opt_in"] += 1
+        elif flag and (reason := reach_audience.first_skip(flag)):
+            skipped[_APP_SKIPS[reason]] += 1
         elif phone in seen:
             skipped["same_phone_twice"] += 1
         else:
