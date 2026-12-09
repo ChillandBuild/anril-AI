@@ -40,6 +40,10 @@ MIN_SECRET_CHARS = 32      # same floor as routes/voice_campaign_hooks.py checks
 RING_SECONDS = 30          # how long the phone rings before "no answer"
 MAX_CALL_SECONDS = 180     # a 2-minute recording, one replay, and time to press the key
 WAIT_FOR_KEY_SECONDS = 8   # silence after the recording before it is replayed once
+# Temporary (9 Dec 2026 test): calls to the Bulk Calls number dropped after one ring with no reason from Piopiy.
+# Off = the call-back reply has no param tag step, to see whether param is the step Piopiy refuses. Its cost: that
+# call's end report does not name our row, so its talk time is not saved. Back to True once the test is read.
+INBOUND_TAG_STEP = False
 # Piopiy's "record" step (doc.piopiy.com/piopiy-voice/docs/pcmo-actions/record): recording starts here and runs
 # until hang-up, so as the FIRST step it catches the message, the key press and any live talk after a press of 1.
 # Dual = the two sides on separate channels, which the call AI needs to tell the telecaller from the lead.
@@ -123,7 +127,7 @@ def build_inbound_steps(*, audio_url: str, row_id: str | None, greeting_url: str
     Unproven (8 Dec 2026): a separate play step before the prompt never played on 30 Nov, before the account was
     activated. The 9 Dec test call decides; if it still does not play, the two files are joined instead."""
     keypress = f"{hook_url('inbound-keypress')}?row={row_id}" if row_id else hook_url("inbound-keypress")
-    steps = [{"action": "param", "data": {"vc_in": row_id}}] if row_id else []
+    steps = [{"action": "param", "data": {"vc_in": row_id}}] if row_id and INBOUND_TAG_STEP else []
     steps += _recorded(
         ([{"action": "play", "file_name": greeting_url}] if greeting_url else [])
         + [{

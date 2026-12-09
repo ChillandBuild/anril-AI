@@ -75,6 +75,7 @@ def db(monkeypatch):
     monkeypatch.setattr(settings, "public_base_url", BASE)
     monkeypatch.setattr(settings, "piopiy_webhook_secret", SECRET)
     monkeypatch.setattr(settings, "piopiy_record_calls", False)
+    monkeypatch.setattr(piopiy_client, "INBOUND_TAG_STEP", True)  # the design; the 9 Dec test turns it off
     return fake
 
 
@@ -183,6 +184,17 @@ def test_callback_work_can_wait_until_after_the_reply(db):
     assert steps and _jobs(db) == [] and len(later) == 1
     later[0]()
     assert len(_jobs(db)) == 1
+
+
+def test_tag_step_switched_off_keeps_the_row_on_the_key_press_address(db, monkeypatch):
+    """9 Dec 2026 test: calls to 917948568665 dropped after one ring. Without the tag step the reply is
+    [record, play_get_input]; Ravi's key press still finds his row through ?row= on the address."""
+    monkeypatch.setattr(piopiy_client, "INBOUND_TAG_STEP", False)
+    monkeypatch.setattr(settings, "piopiy_record_calls", True)
+    steps = voice_inbound.answer(_answer_payload())
+    (row,) = _rows(db)
+    assert [s["action"] for s in steps] == ["record", "play", "play_get_input"]
+    assert _prompt(steps)["on_result"]["url"].endswith(f"inbound-keypress?row={row['id']}")
 
 
 def test_a_landline_caller_hears_the_recording_but_no_row_or_job_is_made(db):
