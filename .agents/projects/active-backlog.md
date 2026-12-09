@@ -692,13 +692,13 @@ Not checked logged in yet (tests/tsc/lint only). Leftovers:
   https://claude.ai/artifact/PZTUr9bMGCAed7Ng4DhDXi). Waves 1–2 shipped in `7a514ed1`
   (plan `docs/superpowers/plans/2026-11-25-phone-ux-fixes.md`): Save bars above the bottom nav,
   z-dialog sweep, phone tab strip (`components/nav/headerTabs.ts`), `AppToaster`, chat Customer sheet.
-- **Wave 3 done 2026-11-25 (built, not yet committed when written):** ~35 desktop tables show as
+- **Wave 3 shipped in `7cea9bb4` (2026-11-25):** ~35 desktop tables show as
   `components/MobileRecord.tsx` cards below `md` (plan `docs/superpowers/plans/2026-11-25-phone-ux-wave3-cards.md`);
   Roles permissions are "Can see / Can change" chips; the shared Reports `DataTable` renders cards itself;
   Needs-you stat tiles are one compact line on phones (`components/escalations/stat-cards.tsx`). Left as
   tables on purpose: Reports' 4-column metric comparison (fits 360px) and the Intake table (only its first
   column stays pinned below md).
-- **Wave 4 done 2026-11-26 (built, not yet committed when written):** sizes and words on phones
+- **Wave 4 shipped in `743d7b62` (2026-11-26):** sizes and words on phones
   (plan `docs/superpowers/plans/2026-11-25-phone-ux-wave4-sizes-words.md`). Shared: `SwitchPill` and
   `CheckTick` carry invisible `before:` tap areas; `KpiCard` hides its hint below md. Alerts and three
   Payments switches now apply on Save (draft helpers `settings/alerts/alertsDraft.ts`,
@@ -708,7 +708,7 @@ Not checked logged in yet (tests/tsc/lint only). Leftovers:
   pop-over positioned inside such a row gets clipped — render it `max-md:fixed` as a bottom sheet.
 - **Open (features, not fixes):** add/import/edit a customer on phones; "Didn't get it" list in Reach results;
   Save & call next (SIM dialer must open from the tap); Calendar & notes and call Scripts on phones; install
-  prompt; customer photos/PDFs in chats (backend); keyboard viewport (`interactiveWidget`, needs a real
+  prompt; keyboard viewport (`interactiveWidget`, needs a real
   Android phone). Owner's call: AstroTamil "adminweb" line in templates/page.tsx, the chat list's "Select
   chats" mode that does nothing, the Brain header's instant AI switch.
 - `CallbackNotifier` is dead code (not mounted).
