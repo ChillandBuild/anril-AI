@@ -74,8 +74,6 @@ def db(monkeypatch):
     monkeypatch.setattr(voice_campaign_results, "new_lead_score_and_segment", lambda _t: (0, "C"))
     monkeypatch.setattr(settings, "public_base_url", BASE)
     monkeypatch.setattr(settings, "piopiy_webhook_secret", SECRET)
-    monkeypatch.setattr(settings, "piopiy_record_calls", False)
-    monkeypatch.setattr(piopiy_client, "INBOUND_TAG_STEP", True)  # the design; the 9 Dec test turns it off
     return fake
 
 
@@ -125,11 +123,11 @@ def test_another_clients_greeting_is_never_played(db):
     assert "play" not in [s["action"] for s in voice_inbound.answer(_answer_payload())]
 
 
-def test_record_step_added_when_flag_on(db, monkeypatch):
-    monkeypatch.setattr(settings, "piopiy_record_calls", True)
+def test_the_reply_never_asks_piopiy_to_record(db):
+    """9 Dec 2026: a reply holding the record step dropped every call-back after one ring (INVALID_PCMO_SCHEMA).
+    Recording is the Piopiy app's own setting; the reply is only the tag, the greeting and the campaign."""
     steps = voice_inbound.answer(_answer_payload())
-    assert [s["action"] for s in steps] == ["param", "record", "play", "play_get_input"]
-    assert steps[1] == piopiy_client.RECORD_STEP
+    assert [s["action"] for s in steps] == ["param", "play", "play_get_input"]
 
 
 def test_unknown_caller_hears_the_latest_campaign_and_becomes_a_lead(db):
@@ -184,17 +182,6 @@ def test_callback_work_can_wait_until_after_the_reply(db):
     assert steps and _jobs(db) == [] and len(later) == 1
     later[0]()
     assert len(_jobs(db)) == 1
-
-
-def test_tag_step_switched_off_keeps_the_row_on_the_key_press_address(db, monkeypatch):
-    """9 Dec 2026 test: calls to 917948568665 dropped after one ring. Without the tag step the reply is
-    [record, play_get_input]; Ravi's key press still finds his row through ?row= on the address."""
-    monkeypatch.setattr(piopiy_client, "INBOUND_TAG_STEP", False)
-    monkeypatch.setattr(settings, "piopiy_record_calls", True)
-    steps = voice_inbound.answer(_answer_payload())
-    (row,) = _rows(db)
-    assert [s["action"] for s in steps] == ["record", "play", "play_get_input"]
-    assert _prompt(steps)["on_result"]["url"].endswith(f"inbound-keypress?row={row['id']}")
 
 
 def test_a_landline_caller_hears_the_recording_but_no_row_or_job_is_made(db):
@@ -380,6 +367,15 @@ def test_cdr_route_sends_vc_in_reports_to_the_inbound_row(client, db):
     row = _answered(db)
     assert client.post(f"/hooks/{SECRET}/cdr", json=_report(row)).json() == {"ok": True}
     assert _rows(db)[0]["cost_inr"] == 0.39
+
+
+def test_call_back_report_logs_the_recording_hint(client, db, caplog):
+    """Recording is the Piopiy app's own setting: a call-back's report may carry the link too."""
+    import logging
+    caplog.set_level(logging.INFO, logger="app.routes.voice_campaign_hooks")
+    row = _answered(db)
+    client.post(f"/hooks/{SECRET}/cdr", json={**_report(row), "record_url": "https://p.example/in.mp3"})
+    assert "recording hint" in caplog.text and "https://p.example/in.mp3" in caplog.text
 
 
 def test_campaign_report_path_unchanged(client, monkeypatch):

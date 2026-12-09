@@ -177,6 +177,8 @@ async def piopiy_call_report(secret: str, request: Request, background_tasks: Ba
     if _UUID_RE.fullmatch(inbound_id):  # a call a customer made to us (migration 387), either side
         saved = await run_in_threadpool(voice_inbound.record_report, inbound_id, payload)
         logger.info("bulk calls: incoming call %s report leg=%s saved=%s", inbound_id, payload.get("leg"), saved)
+        logger.info("bulk calls: incoming call %s recording hint %s", inbound_id,
+                    json.dumps(report_recording_hint(payload)))
         return {"ok": True}
     row_id = str(variables.get("vc_row") or "") if isinstance(variables, dict) else ""
     if not _UUID_RE.fullmatch(row_id):
@@ -189,10 +191,9 @@ async def piopiy_call_report(secret: str, request: Request, background_tasks: Ba
     saved = await run_in_threadpool(record, row_id, payload)
     logger.info("bulk call %s: report side=%s status=%s saved=%s", row_id,
                 "telecaller" if telecaller_side else "person", payload.get("status"), saved)
-    if settings.piopiy_record_calls:
-        # Temporary (plan Task 1, removed in Task 2): Piopiy's docs don't name the report's recording field,
-        # so the first recorded test call shows us where the link is.
-        logger.info("bulk call %s: recording hint %s", row_id, json.dumps(report_recording_hint(payload)))
+    # Recording is the Piopiy app's own setting, so any report may carry the link; Piopiy's docs don't name the
+    # field, so the first report that has one shows where it is.
+    logger.info("bulk call %s: recording hint %s", row_id, json.dumps(report_recording_hint(payload)))
     if saved:
         background_tasks.add_task(_kick_dispatcher)
     return {"ok": True}

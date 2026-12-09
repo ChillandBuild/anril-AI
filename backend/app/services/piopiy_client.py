@@ -40,14 +40,11 @@ MIN_SECRET_CHARS = 32      # same floor as routes/voice_campaign_hooks.py checks
 RING_SECONDS = 30          # how long the phone rings before "no answer"
 MAX_CALL_SECONDS = 180     # a 2-minute recording, one replay, and time to press the key
 WAIT_FOR_KEY_SECONDS = 8   # silence after the recording before it is replayed once
-# Temporary (9 Dec 2026 test): calls to the Bulk Calls number dropped after one ring with no reason from Piopiy.
-# Off = the call-back reply has no param tag step, to see whether param is the step Piopiy refuses. Its cost: that
-# call's end report does not name our row, so its talk time is not saved. Back to True once the test is read.
-INBOUND_TAG_STEP = False
-# Piopiy's "record" step (doc.piopiy.com/piopiy-voice/docs/pcmo-actions/record): recording starts here and runs
-# until hang-up, so as the FIRST step it catches the message, the key press and any live talk after a press of 1.
-# Dual = the two sides on separate channels, which the call AI needs to tell the telecaller from the lead.
-RECORD_STEP = {"action": "record", "format": "mp3", "channels": "dual"}
+# No call asks Piopiy to record (Prem, 9 Dec 2026): recording is the Piopiy app's own "Call Recording" setting.
+# The documented record step was refused with INVALID_PCMO_SCHEMA on real calls (7 and 9 Dec 2026): outbound calls
+# were cut at 0 s and a call-back reply holding it dropped after one ring, because a refused step stops the call.
+# "record": false is not sent either, so it cannot override the app's setting. A report that carries a recording
+# link shows it in the "recording hint" log (routes/voice_campaign_hooks.py).
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 
 
@@ -84,16 +81,9 @@ def build_connect_step(*, caller_id: str, to_number: str, call_row_id: str, tag:
     }
 
 
-def _recorded(pipeline: list[dict]) -> list[dict]:
-    """The call's steps, with the record step in front when PIOPIY_RECORD_CALLS is on."""
-    return [RECORD_STEP, *pipeline] if settings.piopiy_record_calls else pipeline
-
-
 def _call_options(max_seconds: int) -> dict:
-    """Off: "record": False exactly as before. On: no "record" option at all, so only the documented record
-    step asks. options.record = true (8 Dec 2026) was accepted and recorded nothing: it is not in the docs."""
-    options = {"max_duration_sec": max_seconds, "ring_timeout_sec": RING_SECONDS}
-    return options if settings.piopiy_record_calls else {**options, "record": False}
+    """How long the call may last and ring. Nothing about recording: the Piopiy app's setting decides."""
+    return {"max_duration_sec": max_seconds, "ring_timeout_sec": RING_SECONDS}
 
 
 def build_call_body(*, caller_id: str, to_number: str, audio_url: str, call_row_id: str,
@@ -105,14 +95,14 @@ def build_call_body(*, caller_id: str, to_number: str, audio_url: str, call_row_
         "caller_id": caller_id,
         "to_number": to_number,
         "app_id": settings.piopiy_app_id,
-        "pipeline": _recorded([{
+        "pipeline": [{
             "action": "play_get_input",
             "prompt": {"type": "file", "file_name": audio_url},
             "input": ["dtmf"],
             "dtmf": {"max_digits": 1, "first_digit_timeout": WAIT_FOR_KEY_SECONDS},
             "retries": {"max": 1},
             "on_result": {"type": "url", "url": f"{hook_url('keypress')}?row={call_row_id}"},
-        }]),
+        }],
         "options": _call_options(max_seconds),
         "variables": {**(clean_contact_values(values) or {}), "vc_row": call_row_id},
     }
@@ -120,24 +110,24 @@ def build_call_body(*, caller_id: str, to_number: str, audio_url: str, call_row_
 
 def build_inbound_steps(*, audio_url: str, row_id: str | None, greeting_url: str | None) -> list[dict]:
     """What Piopiy plays when a customer calls a Bulk Calls number back (the reply to the Answer URL, migration 387).
-    param tags the call so its report finds our row; then the record step (when PIOPIY_RECORD_CALLS is on),
-    the client's call-back greeting, and the campaign recording waiting for one key.
+    param tags the call so its report finds our row; then the client's call-back greeting and the campaign
+    recording waiting for one key. No record step: see the recording note by the constants.
     Example: Ravi rings back -> [param vc_in=<row>, play "thanks-for-calling.mp3", play_get_input "pongal.mp3"].
     No row (a caller we cannot save, a landline) -> no param, and the key-press address carries no row.
     Unproven (8 Dec 2026): a separate play step before the prompt never played on 30 Nov, before the account was
     activated. The 9 Dec test call decides; if it still does not play, the two files are joined instead."""
     keypress = f"{hook_url('inbound-keypress')}?row={row_id}" if row_id else hook_url("inbound-keypress")
-    steps = [{"action": "param", "data": {"vc_in": row_id}}] if row_id and INBOUND_TAG_STEP else []
-    steps += _recorded(
-        ([{"action": "play", "file_name": greeting_url}] if greeting_url else [])
-        + [{
-            "action": "play_get_input",
-            "prompt": {"type": "file", "file_name": audio_url},
-            "input": ["dtmf"],
-            "dtmf": {"max_digits": 1, "first_digit_timeout": WAIT_FOR_KEY_SECONDS},
-            "retries": {"max": 1},
-            "on_result": {"type": "url", "url": keypress},
-        }])
+    steps = [{"action": "param", "data": {"vc_in": row_id}}] if row_id else []
+    if greeting_url:
+        steps.append({"action": "play", "file_name": greeting_url})
+    steps.append({
+        "action": "play_get_input",
+        "prompt": {"type": "file", "file_name": audio_url},
+        "input": ["dtmf"],
+        "dtmf": {"max_digits": 1, "first_digit_timeout": WAIT_FOR_KEY_SECONDS},
+        "retries": {"max": 1},
+        "on_result": {"type": "url", "url": keypress},
+    })
     return steps
 
 
@@ -194,8 +184,7 @@ def build_telecaller_call_body(*, caller_id: str, to_number: str, telecaller_num
         "caller_id": caller_id,
         "to_number": to_number,
         "app_id": settings.piopiy_app_id,
-        "pipeline": _recorded([build_connect_step(caller_id=caller_id, to_number=telecaller_number,
-                                                  call_row_id=call_row_id)]),
+        "pipeline": [build_connect_step(caller_id=caller_id, to_number=telecaller_number, call_row_id=call_row_id)],
         "options": _call_options(CONNECT_MAX_CALL_SECONDS),
         "variables": {**(clean_contact_values(values) or {}), "vc_row": call_row_id},
     }

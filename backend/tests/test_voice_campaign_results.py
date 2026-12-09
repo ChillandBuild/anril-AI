@@ -1134,13 +1134,9 @@ def test_recording_hint_lists_every_key_and_only_record_or_file_values():
     assert "to" not in hint and "call_id" not in hint  # phone numbers never reach the log
 
 
-def test_report_logs_the_recording_hint_only_when_recording_is_on(client, db, monkeypatch, caplog):
+def test_every_report_logs_the_recording_hint(client, db, caplog):
+    """Recording is the Piopiy app's own setting, so any report may carry a link: the hint is always logged."""
     import logging
     caplog.set_level(logging.INFO, logger="app.routes.voice_campaign_hooks")
-    report = {**REPORT_ANSWERED, "record_url": "https://p.example/1.mp3"}
-    monkeypatch.setattr(settings, "piopiy_record_calls", False)
-    client.post(f"{BASE}/{SECRET}/cdr", json=report)
-    assert "recording hint" not in caplog.text
-    monkeypatch.setattr(settings, "piopiy_record_calls", True)
-    client.post(f"{BASE}/{SECRET}/cdr", json=report)
+    client.post(f"{BASE}/{SECRET}/cdr", json={**REPORT_ANSWERED, "record_url": "https://p.example/1.mp3"})
     assert "recording hint" in caplog.text and "https://p.example/1.mp3" in caplog.text
