@@ -79,8 +79,10 @@ def reply_options(lead_id: str) -> dict:
             {
                 "template_id": t["id"], "name": t["name"], "text": t.get("body_text") or "",
                 "blanks": share.template_variables(t["name"], t.get("body_text"), facts),
+                # IMAGE/VIDEO/DOCUMENT: the template's own file goes with it; nothing to fill in.
+                "picture": t.get("header_media_type"),
             }
-            for t in share._approved_templates(db, tenant)
+            for t in share._approved_templates(db, tenant, with_media=True)
         ],
     }
 

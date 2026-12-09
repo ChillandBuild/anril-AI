@@ -26,8 +26,8 @@ class SendApprovedTemplateTests(_Base):
         self.assertEqual(self.send_template.await_args.args, ("+919811112222", "promo", "en"))
         self.assertEqual((sid, content), ("wamid.2", "Hi Ravi see you soon"))
 
-    async def test_unapproved_or_media_templates_are_refused(self):
-        for template_id in ("tpl-3", "tpl-4", "tpl-5"):
+    async def test_unapproved_or_pictureless_media_templates_are_refused(self):
+        for template_id in ("tpl-3", "tpl-4", "tpl-6"):
             with self.assertRaises(share.ShareError):
                 await share.send_approved_template(self.db, "t1", "+919811112222", template_id, [])
         self.send_template.assert_not_awaited()
@@ -39,7 +39,7 @@ class SendApprovedTemplateTests(_Base):
 
     def test_compose_templates_lists_only_sendable_ones_with_business_prefilled(self):
         rows = share.compose_templates(self.db, "t1")
-        self.assertEqual([t["name"] for t in rows], ["call_details_share", "promo"])
+        self.assertEqual([t["name"] for t in rows], ["call_details_share", "promo", "with_image"])
         roles = {v["role"]: v["value"] for v in rows[0]["variables"] if v["role"]}
         self.assertEqual(roles.get("business_name"), "Astro Tamil")
         self.assertEqual(roles.get("customer_name"), "")

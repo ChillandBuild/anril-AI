@@ -516,6 +516,9 @@ export interface SendDetailsTemplate {
   language: string;
   body_text: string;
   variables: SendDetailsVariable[];
+  /** IMAGE, VIDEO or DOCUMENT when the template opens with media; it goes out with the saved file. */
+  header_media_type?: string | null;
+  header_media_url?: string | null;
 }
 
 /** A template waiting to go out (or one that was not sent, kept visible for two days). */

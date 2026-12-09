@@ -29,6 +29,8 @@ PACKAGES = [
 ]
 SETTINGS = {"meta_phone_number_id": "pn-1", "meta_access_token": "tok", "meta_waba_id": "waba-1"}
 SHARE_BODY = "Hi {{1}}, thanks for calling {{2}}. Details: {{3}}"
+# A template picture we host (template_media copies Meta's example link, which expires).
+OUR_IMAGE = "https://db.example/storage/v1/object/public/template-media/t1/offer.jpg"
 
 
 class _Base(unittest.IsolatedAsyncioTestCase):
@@ -48,7 +50,15 @@ class _Base(unittest.IsolatedAsyncioTestCase):
         self.db.add("message_templates", id="tpl-4", tenant_id="t1", name="old_waba", language="en", body_text="x",
                     status="APPROVED", meta_waba_id="waba-0", header_media_type=None)
         self.db.add("message_templates", id="tpl-5", tenant_id="t1", name="with_image", language="en", body_text="x",
-                    status="APPROVED", meta_waba_id="waba-1", header_media_type="IMAGE")
+                    status="APPROVED", meta_waba_id="waba-1", header_media_type="IMAGE",
+                    header_media_url=OUR_IMAGE)
+        # Approved with an image header but no saved picture: Meta refuses it without one, so it never shows.
+        self.db.add("message_templates", id="tpl-6", tenant_id="t1", name="image_no_link", language="en", body_text="x",
+                    status="APPROVED", meta_waba_id="waba-1", header_media_type="IMAGE", header_media_url=None)
+        # Sync could not copy Meta's example picture, so only Meta's expiring link is saved: not sendable either.
+        self.db.add("message_templates", id="tpl-7", tenant_id="t1", name="image_meta_link", language="en", body_text="x",
+                    status="APPROVED", meta_waba_id="waba-1", header_media_type="IMAGE",
+                    header_media_url="https://scontent.whatsapp.net/v/t61/example.jpg")
         self.settings = dict(SETTINGS)
         self.send_text = AsyncMock(return_value="wamid.1")
         self.send_template = AsyncMock(return_value={"messages": [{"id": "wamid.2"}]})
@@ -91,9 +101,12 @@ class ContextTests(_Base):
             "Next step on Friday at 11 AM."
         ))
 
-    async def test_only_approved_text_templates_on_the_current_number(self):
+    async def test_only_approved_sendable_templates_on_the_current_number(self):
         ctx = share.share_context(self.db, "t1", "lead-1", now=NOW)
-        self.assertEqual([t["name"] for t in ctx["templates"]], ["call_details_share", "promo"])
+        self.assertEqual([t["name"] for t in ctx["templates"]], ["call_details_share", "promo", "with_image"])
+        self.assertEqual(ctx["templates"][2]["header_media_type"], "IMAGE")
+        self.assertEqual(ctx["templates"][2]["header_media_url"], OUR_IMAGE)
+        self.assertIsNone(ctx["templates"][0]["header_media_type"])
         self.assertEqual(ctx["templates"][0]["variables"], [
             {"key": "1", "role": "customer_name", "value": "Priya Raman"},
             {"key": "2", "role": "business_name", "value": "Astro Tamil"},
@@ -138,7 +151,7 @@ class ContextTests(_Base):
         started = time.monotonic()
         ctx = share.share_context(self.db, "t1", "lead-1", now=NOW)
         self.assertLess(time.monotonic() - started, 0.5)
-        self.assertEqual([t["name"] for t in ctx["templates"]], ["call_details_share", "promo"])
+        self.assertEqual([t["name"] for t in ctx["templates"]], ["call_details_share", "promo", "with_image"])
         self.assertIn("Astro Tamil", ctx["free_text"])
 
     def test_route_does_not_block_the_event_loop(self):
@@ -170,6 +183,23 @@ class SendTests(_Base):
         self.assertEqual(self.send_template.await_args.args, ("+919800000001", "call_details_share", "en"))
         self.assertEqual(row["content"], "Hi Priya, thanks for calling Astro Tamil. Details: Basic ₹49 Premium ₹99")
         self.assertEqual(row["meta_message_id"], "wamid.2")
+
+    async def test_image_template_goes_out_with_its_picture(self):
+        # Regression: chats hid approved image templates (Anril AI Tech's cold_leads_reengagement, 9 Dec).
+        await share.send_details(self.db, "t1", "lead-1", text=None, template_id="tpl-5", variables=[], now=NOW)
+        self.assertEqual(self.send_template.await_args.kwargs["components"], [
+            {"type": "header", "parameters": [{"type": "image", "image": {"link": OUR_IMAGE}}]},
+        ])
+
+    async def test_image_template_without_a_picture_we_host_is_refused(self):
+        for template_id in ("tpl-6", "tpl-7"):
+            with self.subTest(template_id), self.assertRaises(share.ShareError):
+                await share.send_details(self.db, "t1", "lead-1", text=None, template_id=template_id, variables=[], now=NOW)
+        self.send_template.assert_not_awaited()
+
+    def test_other_features_still_get_text_only_templates(self):
+        # Orders, bookings, comeback offers etc. build their own body-only send, so they must not see image templates.
+        self.assertEqual([t["name"] for t in share._approved_templates(self.db, "t1")], ["call_details_share", "promo"])
 
     async def test_every_blank_must_be_filled(self):
         with self.assertRaises(share.ShareError) as err:

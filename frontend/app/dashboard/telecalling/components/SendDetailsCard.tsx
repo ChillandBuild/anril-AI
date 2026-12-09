@@ -10,6 +10,7 @@ import { WhenToSend } from "@/components/schedule/WhenToSend";
 import { ScheduledRows } from "@/components/schedule/scheduled-messages";
 import { defaultWhen, formatSendTime, resolveWhen, type WhenValue } from "@/lib/schedule-time";
 import { VARIABLE_LABEL, blankVariables, renderTemplate, templateLabel } from "../lib/send-details";
+import { TemplateHeaderMedia } from "./TemplateHeaderMedia";
 
 type ReadyContext = Extract<SendDetailsContext, { available: true }>;
 type SendAs = "free" | "template";
@@ -196,6 +197,7 @@ export function SendDetailsView({
             ))}
           {template && (
             <div className="whitespace-pre-wrap rounded-xl border border-primary-100 bg-primary-50 px-3 py-2.5 font-body text-[11px] leading-[1.55] text-[#13284A]">
+              <TemplateHeaderMedia template={template} />
               {renderTemplate(template.body_text, values)}
             </div>
           )}

@@ -336,3 +336,15 @@ def test_an_unapproved_or_foreign_or_media_template_cannot_be_broadcast():
     db.add("message_templates", id="t-b", tenant_id=B, name="b_only", status="APPROVED", body_text="x")
     with pytest.raises(ToolError, match='No template called "b_only"'):
         call(tools_send.preview_broadcast, db, template_name="b_only", segment="A")
+
+
+def test_reply_options_offer_an_image_template_the_send_can_use():
+    # send_reply sends image templates (with their picture), so reply_options must list them too.
+    db = shop()
+    db.add("message_templates", id="t-img", tenant_id=A, name="offer_poster", status="APPROVED", language="en",
+           body_text="Hi, see our offer.", meta_waba_id="waba-a", header_media_type="IMAGE",
+           header_media_url="https://db.example/storage/v1/object/public/template-media/a/poster.jpg")
+    options = call(tools_send.reply_options, db, lead_id=LEAD_A)["templates"]
+    poster = next(t for t in options if t["name"] == "offer_poster")
+    assert poster["picture"] == "IMAGE"
+    assert next(t for t in options if t["name"] == "diwali_offer")["picture"] is None

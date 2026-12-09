@@ -321,17 +321,29 @@ def _resolve(spec: dict | None, ctx: dict, default_source: str) -> str:
     return value or _clean(spec.get("fallback")) or "-"
 
 
+MEDIA_HEADERS = ("IMAGE", "VIDEO", "DOCUMENT")
+
+
+def media_header(template: dict) -> dict | None:
+    """The header component that sends a template's saved image/video/document,
+    or None when it has no media header or no saved link (Meta refuses that send)."""
+    media_type = (template.get("header_media_type") or "").upper()
+    link = template.get("header_media_url")
+    if media_type not in MEDIA_HEADERS or not link:
+        return None
+    kind = media_type.lower()
+    return {"type": "header", "parameters": [{"type": kind, kind: {"link": link}}]}
+
+
 def build_components(template: dict, rule: dict, ctx: dict) -> list[dict]:
     """Body variables in {{n}} order from rule.variables (default: first name),
     the template's own image/video/document header, a {{1}} header text (the
     customer's first name), and the suffix of a dynamic URL button."""
     components: list[dict] = []
 
-    media_type = (template.get("header_media_type") or "").upper()
-    if media_type in ("IMAGE", "VIDEO", "DOCUMENT"):
-        link = template.get("header_media_url")
-        if link:
-            components.append({"type": "header", "parameters": [{"type": media_type.lower(), media_type.lower(): {"link": link}}]})
+    if (template.get("header_media_type") or "").upper() in MEDIA_HEADERS:
+        if header := media_header(template):
+            components.append(header)
     elif VAR_RE.search(template.get("header_text") or ""):
         text = _resolve({"source": "first_name", "fallback": "there"}, ctx, "first_name")
         components.append({"type": "header", "parameters": [{"type": "text", "text": text}]})

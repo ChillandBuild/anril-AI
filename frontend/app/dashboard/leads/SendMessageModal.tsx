@@ -9,6 +9,7 @@ import { Select } from "@/components/ui/Select";
 import { WhenToSend } from "@/components/schedule/WhenToSend";
 import { defaultWhen, formatSendTime, resolveWhen, type WhenValue } from "@/lib/schedule-time";
 import { VARIABLE_LABEL, blankVariables, renderTemplate, templateLabel } from "@/app/dashboard/telecalling/lib/send-details";
+import { TemplateHeaderMedia } from "@/app/dashboard/telecalling/components/TemplateHeaderMedia";
 
 interface SendMessageModalProps {
   /** Only id, name and last_inbound_at are read, so other lists (Inbound leads) can pass their rows. */
@@ -274,9 +275,10 @@ export function SendMessageModal({ selectedLeads, onClose, onAfterSend, batchLab
             {template && previewLead && (
               <div>
                 <span className={LABEL}>Preview{previewLead.name ? ` for ${previewLead.name}` : ""}</span>
-                <p className="whitespace-pre-wrap rounded-xl border border-primary/15 bg-primary-light px-4 py-3 font-body text-sm text-[#0A1528]">
+                <div className="whitespace-pre-wrap rounded-xl border border-primary/15 bg-primary-light px-4 py-3 font-body text-sm text-[#0A1528]">
+                  <TemplateHeaderMedia template={template} />
                   {renderTemplate(template.body_text, valuesFor(previewLead))}
-                </p>
+                </div>
               </div>
             )}
 

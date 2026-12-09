@@ -11,10 +11,12 @@ from fastapi import HTTPException
 
 from app.config_dynamic import get_setting
 from app.services.ai_reply import get_last_send_error, send_whatsapp
+from app.services.auto_messages import media_header
 from app.services.blocked_guard import BLOCKED_DETAIL
 from app.services.call_wrapup import REMINDER_OUTCOMES, next_step_phrase
 from app.services.intake import get_intake_config, normalize_packages
 from app.services.meta_cloud import send_template_message
+from app.services.template_media import is_ours
 
 VAR_RE = re.compile(r"\{\{\s*(\d+)\s*\}\}")
 FREE_WINDOW = timedelta(hours=24)
@@ -137,16 +139,29 @@ def _next_step(db, tenant_id: str, lead_id: str, now: datetime) -> str:
     return next_step_phrase(rows[0]["outcome"], at, now) if at > now else ""
 
 
-def _approved_templates(db, tenant_id: str) -> list[dict]:
-    """Approved, text-only templates on the tenant's current WhatsApp account."""
+def _approved_templates(db, tenant_id: str, *, with_media: bool = False) -> list[dict]:
+    """Approved templates on the tenant's current WhatsApp account. Text-only by default,
+    because most callers send a body-only message; with_media adds image/video/document
+    templates whose file we host (send_approved_template sends it). A row left with Meta's
+    expiring example link (sync couldn't copy it) stays out: that send would fail."""
     waba_id = get_setting("meta_waba_id", tenant_id=tenant_id)
     if not waba_id:
         return []
     rows = db.table("message_templates").select("*").eq("tenant_id", tenant_id).execute().data or []
     return [
         r for r in rows
-        if (r.get("status") or "").upper() == "APPROVED" and r.get("meta_waba_id") == waba_id and not r.get("header_media_type")
+        if (r.get("status") or "").upper() == "APPROVED" and r.get("meta_waba_id") == waba_id
+        and (not r.get("header_media_type") or (with_media and media_header(r) and is_ours(r.get("header_media_url"))))
     ]
+
+
+def _template_option(t: dict, variables: list[dict]) -> dict:
+    """One template as the Send-template box shows it."""
+    return {
+        "id": t["id"], "name": t["name"], "language": t.get("language") or "en",
+        "body_text": t.get("body_text") or "", "variables": variables,
+        "header_media_type": t.get("header_media_type"), "header_media_url": t.get("header_media_url"),
+    }
 
 
 def compose_templates(db, tenant_id: str) -> list[dict]:
@@ -156,19 +171,15 @@ def compose_templates(db, tenant_id: str) -> list[dict]:
     the caller to fill from what was typed."""
     business = _business_name(db, tenant_id)
     return [
-        {
-            "id": t["id"], "name": t["name"], "language": t.get("language") or "en",
-            "body_text": t.get("body_text") or "",
-            "variables": template_variables(t["name"], t.get("body_text"), {"business_name": business}),
-        }
-        for t in _approved_templates(db, tenant_id)
+        _template_option(t, template_variables(t["name"], t.get("body_text"), {"business_name": business}))
+        for t in _approved_templates(db, tenant_id, with_media=True)
     ]
 
 
 def prepare_template(db, tenant_id: str, template_id: str, variables: list[str]) -> tuple[dict, list[str], str]:
     """Checks a template is approved on the current WhatsApp account and every blank is filled.
     Returns (template, values, the text as the customer sees it); nothing is sent."""
-    template = next((t for t in _approved_templates(db, tenant_id) if t["id"] == template_id), None)
+    template = next((t for t in _approved_templates(db, tenant_id, with_media=True) if t["id"] == template_id), None)
     if not template:
         raise ShareError("That template isn't approved for this WhatsApp number.")
     values = [one_line(v) for v in variables]
@@ -181,10 +192,13 @@ def prepare_template(db, tenant_id: str, template_id: str, variables: list[str])
 async def send_approved_template(db, tenant_id: str, phone: str, template_id: str, variables: list[str]) -> tuple[str | None, str]:
     """Send one approved template; returns (Meta message id, the text as the customer sees it)."""
     template, values, content = prepare_template(db, tenant_id, template_id, variables)
-    components = [{"type": "body", "parameters": [{"type": "text", "text": v} for v in values]}] if values else None
+    header = media_header(template)
+    components = ([header] if header else []) + (
+        [{"type": "body", "parameters": [{"type": "text", "text": v} for v in values]}] if values else []
+    )
     try:
         resp = await send_template_message(
-            phone, template["name"], template.get("language") or "en", components=components, tenant_id=tenant_id,
+            phone, template["name"], template.get("language") or "en", components=components or None, tenant_id=tenant_id,
         )
     except HTTPException as e:
         raise ShareError(f"WhatsApp didn't send it: {str(e.detail)[:300]}")
@@ -203,7 +217,7 @@ def share_context(db, tenant_id: str, lead_id: str, *, now: datetime) -> dict | 
         intake = pool.submit(get_intake_config, tenant_id, db)
         business_f = pool.submit(_business_name, db, tenant_id)
         next_step_f = pool.submit(_next_step, db, tenant_id, lead_id, now)
-        templates_f = pool.submit(_approved_templates, db, tenant_id)
+        templates_f = pool.submit(_approved_templates, db, tenant_id, with_media=True)
         packages = normalize_packages(intake.result())
         business, next_step, templates = business_f.result(), next_step_f.result(), templates_f.result()
     facts = {
@@ -215,14 +229,7 @@ def share_context(db, tenant_id: str, lead_id: str, *, now: datetime) -> dict | 
         "window_open": window_open(lead.get("last_inbound_at"), now),
         "last_inbound_at": lead.get("last_inbound_at"),
         "free_text": free_message(lead.get("name"), business, services_text(packages), next_step),
-        "templates": [
-            {
-                "id": t["id"], "name": t["name"], "language": t.get("language") or "en",
-                "body_text": t.get("body_text") or "",
-                "variables": template_variables(t["name"], t.get("body_text"), facts),
-            }
-            for t in templates
-        ],
+        "templates": [_template_option(t, template_variables(t["name"], t.get("body_text"), facts)) for t in templates],
     }
 
 
