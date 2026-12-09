@@ -64,6 +64,8 @@ GROUP_LABEL_PREFIX = "Group: "
 
 _PAGE = 1000   # PostgREST caps one response at 1000 rows
 _CHUNK = 100   # phones per `in.(...)` lookup (each is looked up in two spellings)
+_SAVED_BATCH = 5000      # numbers per saved_lead_keys call (~25 ms each, measured 2026-12-09)
+MAX_SAVED_CHECK = 100_000   # numbers one "already saved?" check may ask about
 # leads.source values that have no WhatsApp number to send a template to.
 _NON_WHATSAPP_SOURCES = ("instagram", "facebook", "telegram")
 _PHONE_SHAPE = re.compile(r"\+?[\d\s\-().]+")
@@ -170,6 +172,18 @@ def _paged(build) -> list[dict]:
         rows.extend(page)
         if len(page) < _PAGE:
             return rows
+
+
+def saved_keys(db, tenant_id: str, phones) -> set[str]:
+    """Phone keys among `phones` that are already one of this client's (not deleted) customers.
+    Asks the database about these numbers only (migration 389, the (tenant_id, phone) index), in batches, one
+    after another: the cost follows the list, not the customer table, and no answer is cut at 1000 rows."""
+    keys = sorted({k for k in (phone_key(p) for p in phones) if k})
+    saved: set[str] = set()
+    for i in range(0, len(keys), _SAVED_BATCH):
+        batch = keys[i:i + _SAVED_BATCH]
+        saved.update(db.rpc("saved_lead_keys", {"p_tenant_id": tenant_id, "p_keys": batch}).execute().data or [])
+    return saved
 
 
 # ── the week ─────────────────────────────────────────────────────────────────

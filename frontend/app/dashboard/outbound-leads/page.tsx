@@ -24,7 +24,8 @@ import { CampaignResultsDrawer } from "./CampaignResultsDrawer";
 import { LeftOutPicker } from "./LeftOutPicker";
 import { keepKnown, type LeftOutPerson } from "./leftOut";
 import { SCHEDULE_HOURS_NOTE, dripTimeProblem, scheduleChoices, scheduleProblem } from "./reachSchedule";
-import { campaignFileName, combineSources, consentKind, differentNumbers, listVariableProblem, selectedLine, type BulkLeadItem } from "./reachSources";
+import { campaignFileName, combineSources, consentKind, differentNumbers, listVariableProblem, phoneKey, selectedLine, type BulkLeadItem } from "./reachSources";
+import { SavedNumbersTiles, type SavedCheck } from "./SavedNumbersTiles";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -950,6 +951,8 @@ export default function OutboundLeadsPage() {
   const uniqueAudience = isGroup || hasGroup || hasNotebook ? audienceTotal : (parsedData?.unique_phone_count ?? parsedData?.total_rows ?? 0);
   // Step 3's count of rows and different numbers across the lists.
   const [listCheck, setListCheck] = useState<{ rows: number; different: number } | null>(null);
+  // ...and how many of those different numbers are already customers (asked once per change of the lists).
+  const [savedCheck, setSavedCheck] = useState<SavedCheck>(null);
 
   // Load the groups once, for the Saved group card.
   useEffect(() => {
@@ -1098,8 +1101,28 @@ export default function OutboundLeadsPage() {
     if (currentStep !== 3) return;
     let cancelled = false;
     setListCheck(null);
+    setSavedCheck(null);
     buildListLeads()
-      .then((leads) => { if (!cancelled) setListCheck({ rows: leads.length, different: differentNumbers(leads) }); })
+      .then(async (leads) => {
+        if (cancelled) return;
+        setListCheck({ rows: leads.length, different: differentNumbers(leads) });
+        const phones = Array.from(new Set(leads.map((l) => phoneKey(l.phone)).filter((k): k is string => !!k)));
+        if (!phones.length) return;
+        setSavedCheck("checking");
+        try {
+          const auth = await getAuthHeaders();
+          const res = await fetch(`${API_URL}/api/v1/upload/saved-numbers`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...auth },
+            body: JSON.stringify({ phones }),
+          });
+          if (!res.ok) throw new Error(await res.text());
+          const data: { saved: number } = await res.json();
+          if (!cancelled) setSavedCheck({ saved: data.saved });
+        } catch {
+          if (!cancelled) setSavedCheck("failed");
+        }
+      })
       .catch(() => { if (!cancelled) setListCheck(null); });
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2210,6 +2233,11 @@ export default function OutboundLeadsPage() {
                     : "Counting your numbers…"}
                   {hasGroup && selectedGroup && ` Plus ${selectedGroup.member_count.toLocaleString("en-IN")} from the group ${selectedGroup.name}; repeats with the group are counted on the last step.`}
                 </p>
+                {listCheck && (
+                  <div className="mt-4">
+                    <SavedNumbersTiles check={savedCheck} different={listCheck.different} />
+                  </div>
+                )}
               </div>
 
               {hasNotebook && (

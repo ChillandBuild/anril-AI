@@ -124,6 +124,7 @@ class FakeSupabase:
             "match_memory_chunks": lambda p: _match_memory_chunks(self, p),
             "match_companion_kb_chunks": lambda p: _match_companion_kb_chunks(self, p),
             "companion_kb_question_tenants": lambda p: _companion_kb_question_tenants(self, p),
+            "saved_lead_keys": lambda p: _saved_lead_keys(self, p),
         }
 
     def table(self, name: str) -> "_Query":
@@ -675,6 +676,15 @@ def _match_companion_kb_chunks(db: "FakeSupabase", p: dict) -> list[dict]:
 
 
 # --- stand-in for companion_kb_question_tenants (migration 260) ------------------------------------
+
+def _saved_lead_keys(db: "FakeSupabase", p: dict) -> list[str]:
+    """Migration 389: the keys (digits with country code) that are a live lead of this client, stored as
+    "+<key>", "<key>" or, for an Indian key, the bare 10 digits."""
+    phones = {r.get("phone") for r in db.rows("leads")
+              if r.get("tenant_id") == p["p_tenant_id"] and r.get("deleted_at") is None}
+    return [k for k in p["p_keys"]
+            if {"+" + k, k, k[2:] if len(k) == 12 and k.startswith("91") else None} & phones - {None}]
+
 
 def _companion_kb_question_tenants(db: "FakeSupabase", _p: dict) -> list[dict]:
     """SELECT DISTINCT tenant_id FROM companion_kb_question_log."""

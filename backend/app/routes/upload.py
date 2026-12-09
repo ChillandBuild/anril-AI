@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import _has_permission, get_tenant_and_role, get_tenant_id, require_permission
 from app.services.ai_reply import send_whatsapp
@@ -504,22 +504,16 @@ async def parse_csv(file: UploadFile = File(...), tenant_id: str = Depends(get_t
     suggested_mapping = _suggest_mapping(columns)
 
     db = get_supabase()
-    existing_resp = db.table("leads").select("phone").eq("tenant_id", tenant_id).is_("deleted_at", "null").execute()
-    existing_phones = {r["phone"] for r in (existing_resp.data or []) if r.get("phone")}
-
     rows = list(reader)
     total_rows = len(rows)
-    duplicate_count = 0
-    preview: list[dict] = []
+    preview: list[dict] = [{k.strip(): v for k, v in row.items()} for row in rows[:5]]
 
+    # Rows whose number is already a customer. Only the file's numbers are looked up (reach_audience.saved_keys),
+    # never the whole customer list, which one answer cuts at 1000 rows.
     phone_col = suggested_mapping.get("phone")
-    for row in rows:
-        raw_phone = row.get(phone_col, "") if phone_col else ""
-        normalized = _normalize_phone(raw_phone or "")
-        if normalized and normalized in existing_phones:
-            duplicate_count += 1
-        if len(preview) < 5:
-            preview.append({k.strip(): v for k, v in row.items()})
+    file_keys = [reach_audience.phone_key(row.get(phone_col)) for row in rows] if phone_col else []
+    saved = await asyncio.to_thread(reach_audience.saved_keys, db, tenant_id, file_keys)
+    duplicate_count = sum(1 for k in file_keys if k and k in saved)
 
     csv_file_url = None
     csv_file_path = None
@@ -684,6 +678,20 @@ def _merge_group_into(body: "BulkSendRequest", resolved: dict) -> None:
     else:
         body.csv_file_url = body.csv_file_path = None
         body.csv_file_name = label
+
+
+class SavedNumbersRequest(BaseModel):
+    """Reach Step 3: the numbers across the uploaded lists (file and notebook scan)."""
+    phones: list[str] = Field(max_length=reach_audience.MAX_SAVED_CHECK)
+
+
+@router.post("/saved-numbers")
+async def saved_numbers(body: SavedNumbersRequest, ctx: dict = Depends(require_outbound_manage)):
+    """How many of these DIFFERENT numbers are already this client's customers, and how many are new.
+    Invalid numbers count as neither."""
+    checked = {k for k in (reach_audience.phone_key(p) for p in body.phones) if k}
+    saved = await asyncio.to_thread(reach_audience.saved_keys, get_supabase(), ctx["tenant_id"], checked)
+    return {"checked": len(checked), "saved": len(saved), "new": len(checked) - len(saved)}
 
 
 @router.post("/reach-preview")
