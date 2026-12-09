@@ -50,7 +50,7 @@ def test_body_is_the_shape_piopiy_accepted():
     assert body["caller_id"] == "917948568665" and body["to_number"] == "919345679286"
     assert body["app_id"] == "app-1"
     assert body["variables"] == {"vc_row": ROW}
-    assert body["options"]["record"] is False  # a missing key let Piopiy record the bridge and drop it (9 Dec)
+    assert "record" not in body["options"]  # recording is the Piopiy app's own setting, never asked per call
     assert len(body["pipeline"]) == 1
     step = body["pipeline"][0]
     assert step["action"] == "play_get_input"
@@ -167,13 +167,12 @@ def test_a_short_webhook_secret_counts_as_not_configured(monkeypatch):
 
 # ---- live connect (migration 360) ----
 def test_connect_step_is_the_shape_that_rang_the_second_phone():
-    # The step a real call accepted on 1 Dec 2026 (second phone rang about 1.5 s later), plus the bridge's own
-    # recording switch off: on 9 Dec the same step without it ended the call ~1 s after press 1, 6 tries of 6.
+    # The exact step a real call accepted on 1 Dec 2026 (second phone rang about 1.5 s later).
     step = piopiy_client.build_connect_step(caller_id="917948568665", to_number="919840011223", call_row_id=ROW)
     assert step == {
         "action": "connect",
         "params": {"caller_id": "917948568665", "strategy": "sequential",
-                   "options": {"ring_timeout_sec": 20, "recording": {"enabled": False}},
+                   "options": {"ring_timeout_sec": 20},
                    "metadata": {"vc_row": ROW, "vc_leg": "b"}},   # comes back as the telecaller report's `variables`
         "endpoints": [{"type": "pstn", "number": "919840011223"}],
     }
@@ -259,13 +258,10 @@ def test_the_join_the_ai_step_names_the_agent_and_our_row():
 # The documented record step was refused with INVALID_PCMO_SCHEMA on real calls (7 Dec and 9 Dec 2026): the
 # call was cut at 0 s, and a call-back reply holding it dropped after one ring. A refused step stops the whole
 # call, so no call asks Piopiy to record: if the app's Call Recording is on, Piopiy records; if not, no file.
-def test_every_call_says_record_false_and_has_no_record_step():
-    """9 Dec 2026, root cause: with no "record" key Piopiy tried to record the press-1 bridge on an account
-    without recording and ended the call ~1 s after the connect (4 tries, any numbers, app switch on or off).
-    "record": false is what the 1 Dec calls sent, when the telecaller rang and talked."""
+def test_no_call_asks_piopiy_to_record():
     body = piopiy_client.build_call_body(**ARGS)
     telecaller = piopiy_client.build_telecaller_call_body(
         caller_id="917948568665", to_number="919345679286", telecaller_number="919840011223", call_row_id=ROW)
     assert [s["action"] for s in body["pipeline"]] == ["play_get_input"]
     assert [s["action"] for s in telecaller["pipeline"]] == ["connect"]
-    assert body["options"]["record"] is False and telecaller["options"]["record"] is False
+    assert "record" not in body["options"] and "record" not in telecaller["options"]
