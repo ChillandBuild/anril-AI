@@ -8,7 +8,7 @@ from typing import Literal
 from uuid import UUID
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from app.config_dynamic import get_setting, invalidate_cache
@@ -1562,10 +1562,11 @@ def client_config(tenant_id: str, _admin: dict = Depends(get_system_admin)):
 
     settings_rows = execute_with_retry(
         db.table("app_settings")
-        .select("key, value")
+        .select("key, value, updated_at")
         .eq("tenant_id", tenant_id)
     )
     settings_map = {r["key"]: r["value"] for r in (settings_rows.data or [])}
+    saved_at_map = {r["key"]: r.get("updated_at") for r in (settings_rows.data or [])}
 
     def cred_status(keys: list[str]) -> str:
         vals = [settings_map.get(k) for k in keys]
@@ -1575,6 +1576,19 @@ def client_config(tenant_id: str, _admin: dict = Depends(get_system_admin)):
         if len(non_null) > 0:
             return "incomplete"
         return "not_configured"
+
+    def is_set(key: str) -> bool:
+        return settings_map.get(key) not in (None, "")
+
+    def box(key: str) -> tuple[bool, str | None]:
+        return is_set(key), (saved_at_map.get(key) if is_set(key) else None)
+
+    # Partner integration section: one entry per box, so the console can say which is
+    # saved. Booleans and dates only, never a value.
+    partner_app: dict = {}
+    for name, key in (("url", "astro_bridge_url"), ("api_key", "astro_bridge_api_key"),
+                      ("secret", PARTNER_SECRET_KEY)):
+        partner_app[f"{name}_set"], partner_app[f"{name}_saved_at"] = box(key)
 
     def float_setting(key: str, default: float) -> float:
         try:
@@ -1608,6 +1622,7 @@ def client_config(tenant_id: str, _admin: dict = Depends(get_system_admin)):
         "enabled_features": tenant.data["enabled_features"],
         "master_prompt": master_prompt,
         "business_description": settings_map.get("business_description") or "",
+        "partner_app": partner_app,
         "credentials_status": {
             "whatsapp": cred_status(["meta_phone_number_id", "meta_access_token", "meta_waba_id", "meta_webhook_verify_token"]),
             "telecalling": cred_status(["telecmi_app_id", "telecmi_secret", "telecmi_callerid"]),
@@ -1647,6 +1662,64 @@ def client_config(tenant_id: str, _admin: dict = Depends(get_system_admin)):
             "text_to_speech": (usage_by_metric.get("ai_text_to_speech") or {}).get("used", 0) or 0,
         },
     }
+
+
+# The shared secret a client's own app signs partner requests with (key name kept from
+# the AstroTamil bridge it was built for; services/astro_bridge.py reads it).
+PARTNER_SECRET_KEY = "astro_bridge_secret"
+
+
+class PartnerSecretGenerate(BaseModel):
+    replace: bool = False
+
+
+@router.post("/clients/{tenant_id}/partner-secret")
+def generate_partner_secret(
+    tenant_id: str,
+    payload: PartnerSecretGenerate,
+    response: Response,
+    _admin: dict = Depends(get_system_admin),
+):
+    """Make and save a new partner shared secret, returned once. Refuses to overwrite a
+    saved one unless replace=true: a partner's live app signs with it, and replacing it
+    stops their sends until their developer installs the new one."""
+    db = get_supabase()
+    tenant = db.table("tenants").select("id").eq("id", tenant_id).maybe_single().execute()
+    if not tenant or not tenant.data:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+
+    existing = (
+        db.table("app_settings").select("value")
+        .eq("tenant_id", tenant_id).eq("key", PARTNER_SECRET_KEY)
+        .maybe_single().execute()
+    )
+    has_secret = bool(existing and existing.data and existing.data.get("value"))
+    if has_secret and not payload.replace:
+        raise HTTPException(status_code=409, detail="A secret is already saved. Replace it explicitly.")
+
+    secret = secrets.token_hex(32)
+    saved_at = datetime.now(timezone.utc).isoformat()
+    db.table("app_settings").upsert({
+        "tenant_id": tenant_id,
+        "key": PARTNER_SECRET_KEY,
+        "value": secret,
+        "is_secret": True,
+        "updated_at": saved_at,
+    }, on_conflict="tenant_id,key").execute()
+    invalidate_cache()
+
+    record_audit_event(
+        db,
+        tenant_id=tenant_id,
+        actor_user_id=_admin.get("user_id"),
+        actor_role="system_admin",
+        action="operator.partner_secret.replaced" if has_secret else "operator.partner_secret.generated",
+        target_type="app_settings",
+        target_id=tenant_id,
+        metadata={"replaced": has_secret},
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return {"secret": secret, "saved_at": saved_at}
 
 
 class ClientConfigUpdate(BaseModel):

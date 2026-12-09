@@ -200,5 +200,142 @@ class OperatorClientConfigTests(unittest.TestCase):
         self.assertEqual(res.json(), {"data": []})
 
 
+class PartnerAppStatusTests(unittest.TestCase):
+    """Partner integration section: per-box status and the generate/replace secret endpoint.
+    The overwrite guard matters most: kelirsm already has a secret its developer is using."""
+
+    def setUp(self):
+        self.client = TestClient(app)
+        app.dependency_overrides[get_system_admin] = lambda: {"user_id": "admin-1"}
+
+    def tearDown(self):
+        app.dependency_overrides.clear()
+
+    @staticmethod
+    def _db(existing_secret=None, tenant_exists=True):
+        """Fake DB: app_settings answers the existing-secret lookup; upserts are recorded."""
+        db = MagicMock()
+        settings = MagicMock()
+        lookup = settings.select.return_value.eq.return_value.eq.return_value.maybe_single.return_value.execute
+        lookup.return_value = MagicMock(data={"value": existing_secret}) if existing_secret else None
+        tenants = MagicMock()
+        tenants.select.return_value.eq.return_value.maybe_single.return_value.execute.return_value.data = (
+            {"id": "tenant-1"} if tenant_exists else None
+        )
+        db.table.side_effect = lambda name: {"app_settings": settings, "tenants": tenants}.get(name, MagicMock())
+        return db, settings
+
+    @patch("app.routes.operator.get_supabase")
+    def test_client_config_reports_partner_app_boxes(self, mock_get_db):
+        db = MagicMock()
+
+        def table(name):
+            tbl = MagicMock()
+            if name == "tenants":
+                tbl.select.return_value.eq.return_value.maybe_single.return_value.execute.return_value.data = {
+                    "id": "tenant-1", "enabled_features": ["whatsapp"]
+                }
+            elif name == "app_settings":
+                tbl.select.return_value.eq.return_value.execute.return_value.data = [
+                    {"key": "astro_bridge_secret", "value": "a" * 64,
+                     "updated_at": "2026-12-09T08:21:23+00:00"},
+                    {"key": "astro_bridge_url", "value": "", "updated_at": "2026-12-01T00:00:00+00:00"},
+                ]
+            elif name == "tenant_usage_counters":
+                tbl.select.return_value.eq.return_value.eq.return_value.execute.return_value.data = []
+            return tbl
+
+        db.table.side_effect = table
+        mock_get_db.return_value = db
+
+        res = self.client.get("/api/v1/operator/clients/tenant-1/config")
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["partner_app"], {
+            "url_set": False, "api_key_set": False, "secret_set": True,
+            "url_saved_at": None, "api_key_saved_at": None,
+            "secret_saved_at": "2026-12-09T08:21:23+00:00",
+        })
+        # The aggregate status other readers use (Anril Admin MCP) is unchanged.
+        self.assertEqual(body["credentials_status"]["astro_bridge"], "incomplete")
+        self.assertNotIn("a" * 64, res.text)
+
+    @patch("app.routes.operator.invalidate_cache")
+    @patch("app.routes.operator.record_audit_event")
+    @patch("app.routes.operator.get_supabase")
+    def test_generate_partner_secret_when_none_saved(self, mock_get_db, mock_audit, mock_invalidate):
+        db, settings = self._db(existing_secret=None)
+        mock_get_db.return_value = db
+
+        res = self.client.post("/api/v1/operator/clients/tenant-1/partner-secret", json={})
+        self.assertEqual(res.status_code, 200)
+        secret = res.json()["secret"]
+        self.assertRegex(secret, r"^[0-9a-f]{64}$")
+        self.assertTrue(res.json()["saved_at"])
+        self.assertEqual(res.headers.get("cache-control"), "no-store")
+
+        row = settings.upsert.call_args.args[0]
+        self.assertEqual(row["key"], "astro_bridge_secret")
+        self.assertEqual(row["value"], secret)
+        self.assertEqual(row["tenant_id"], "tenant-1")
+        self.assertTrue(row["is_secret"])
+        mock_invalidate.assert_called_once()
+        audit = mock_audit.call_args.kwargs
+        self.assertEqual(audit["action"], "operator.partner_secret.generated")
+        self.assertNotIn(secret, str(audit))
+
+    @patch("app.routes.operator.record_audit_event")
+    @patch("app.routes.operator.get_supabase")
+    def test_generate_refuses_to_overwrite_without_replace(self, mock_get_db, mock_audit):
+        db, settings = self._db(existing_secret="k" * 64)
+        mock_get_db.return_value = db
+
+        for payload in ({}, {"replace": False}):
+            res = self.client.post("/api/v1/operator/clients/tenant-1/partner-secret", json=payload)
+            self.assertEqual(res.status_code, 409)
+        settings.upsert.assert_not_called()
+        mock_audit.assert_not_called()
+
+    @patch("app.routes.operator.invalidate_cache")
+    @patch("app.routes.operator.record_audit_event")
+    @patch("app.routes.operator.get_supabase")
+    def test_replace_partner_secret(self, mock_get_db, mock_audit, _mock_invalidate):
+        old = "k" * 64
+        db, settings = self._db(existing_secret=old)
+        mock_get_db.return_value = db
+
+        res = self.client.post("/api/v1/operator/clients/tenant-1/partner-secret", json={"replace": True})
+        self.assertEqual(res.status_code, 200)
+        new = res.json()["secret"]
+        self.assertRegex(new, r"^[0-9a-f]{64}$")
+        self.assertNotEqual(new, old)
+        self.assertEqual(settings.upsert.call_args.args[0]["value"], new)
+        audit = mock_audit.call_args.kwargs
+        self.assertEqual(audit["action"], "operator.partner_secret.replaced")
+        self.assertNotIn(new, str(audit))
+        self.assertNotIn(old, str(audit))
+
+    @patch("app.routes.operator.record_audit_event")
+    @patch("app.routes.operator.get_supabase")
+    def test_generate_partner_secret_unknown_tenant(self, mock_get_db, mock_audit):
+        db, settings = self._db(tenant_exists=False)
+        mock_get_db.return_value = db
+
+        res = self.client.post("/api/v1/operator/clients/nope/partner-secret", json={})
+        self.assertEqual(res.status_code, 404)
+        settings.upsert.assert_not_called()
+        mock_audit.assert_not_called()
+
+    @patch("app.routes.operator.get_supabase")
+    def test_generate_partner_secret_requires_system_admin(self, mock_get_db):
+        app.dependency_overrides.clear()
+        db, settings = self._db()
+        mock_get_db.return_value = db
+
+        res = self.client.post("/api/v1/operator/clients/tenant-1/partner-secret", json={})
+        self.assertIn(res.status_code, (401, 403))
+        settings.upsert.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
