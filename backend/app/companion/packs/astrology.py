@@ -263,6 +263,92 @@ def family_rule(message: str | None) -> dict | None:
     return {"id": f"family.{member}", "name": member, "lords": list(FAMILY_HOUSES[member])} if member else None
 
 
+# AstroTamil 9 Dec, point 3: sensitive questions get no verdict, only the married-life reading for this period, and
+# code's close line. Our short list (Prem, 9 Dec): a second marriage while married, deciding to divorce or separate
+# from a current partner, a partner's affair. A past divorce or a death with a remarriage question is not one.
+_SECOND_MARRIAGE = re.compile(
+    r"second\s*marriage|2nd\s*marriage|remarr|\brend(?:a|u)?vadh?u\s*(?:kalyan|thiruman|marriage)|"
+    r"\b(?:marupad(?:i|iyum)|innoru)\s*(?:kalyan|thiruman|marriage)|"
+    r"(?:இரண்டாவது|ரெண்டாவது|இன்னொரு|மறுபடியும்)\s*(?:கல்யாண|திருமண)|மறுமண", re.I)
+# Always about a marriage ending: divorce words. "separate" / "pirinju" only with a spouse word ("Business partner
+# separate pannalama?" is not one; review 9 Dec).
+_DIVORCE = re.compile(r"divorce|விவாகரத்து|vivaa?karath|vivagarath", re.I)
+_PARTING = re.compile(r"\bpirinj|\bpiriya|பிரிஞ்சு|பிரிந்து|பிரியலா|\bseparat", re.I)
+_SPOUSE = re.compile(r"husband|\bwife|kanavar|manaivi|purushan|pondatti|கணவ|மனைவி|புருஷ", re.I)
+# "affair" alone is also "business affairs": only with a spouse word, unless the word itself means an affair.
+_AFFAIR_WORD = re.compile(r"கள்ளக்காதல்|kalla\s*k(?:aa|a)dh?al|extra[\s-]*marital", re.I)
+_AFFAIR = re.compile(r"\baffair\b|another\s+(?:woman|man)|\bvera\s*(?:ponnu|pen|aan|aambala)\s*(?:kooda|kuda)", re.I)
+_CHEAT = re.compile(r"cheat|ஏமாத்து|ஏமாற்று|\bemaath|\byemaath", re.I)
+_MONEY = re.compile(r"money|\bpanam|பணம்|business|partner|வியாபார|\bloan|கடன்", re.I)
+# A marriage that already ended, in the past tense only ("Divorce aagidumaa?" is a question about the future).
+_PAST_ENDED = re.compile(r"divorce\s*(?:aagi|aachu|aayi|ayi|achu)\b|after\s+(?:my\s+)?divorce|"
+                         r"\b(?:got|was|am|i'm|already)\s+divorced|"
+                         r"விவாகரத்து\s*(?:ஆகி|ஆச்சு|ஆயி)(?=[\s,.!?]|$)|\bwidow|விதவை", re.I)
+# Someone else's marriage ("En akka divorce case"): a relative named as theirs ("en akka", "akkavukku"), not "Akka,"
+# said to the astrologer (review 9 Dec), and never "anna".
+_RELATIVE = re.compile(
+    r"\b(?:en|my|enga|engal)\s+(?:akka|thambi|thangach\w*|thangai|sister|brother|magan|magal|son|daughter)|"
+    r"\b(?:akka|thambi|thangachi|thangai)(?:vu|v)?(?:kku|ku|oda|kitta)\b|"
+    r"\b(?:sister|brother|son|daughter)'s\b|\b(?:magan|magal)\w*|"
+    r"என்\s*(?:அக்கா|தம்பி|தங்கை|தங்கச்சி|மகன்|மகள்)|(?:அக்கா|தம்பி|தங்கை|தங்கச்சி|மகன்|மகள்)(?:வுக்கு|க்கு|வோட|ோட|ுக்கு)", re.I)
+SENSITIVE_CLOSE = {
+    "ta": "இது கொஞ்சம் உணர்வுபூர்வமான விஷயம், அதனால நம்ம ஜோதிடர்கிட்ட நேரடியா பேசினா இன்னும் உதவியா இருக்கும்.",
+    "ta-en": "Idhu konjam unarvupoorvamaana vishayam, adhanaala namma jothidar kitta nerdiyaa pesina innum "
+             "udhaviyaa irukkum.",
+    "en": "This is a sensitive matter, so talking to our astrologer directly will help you more.",
+}
+
+
+def sensitive_kind(message: str | None, facts: dict | None) -> str | None:
+    """"second_marriage", "divorce" or "affair" for the person's own sensitive marriage question, else None.
+    facts: the chat facts from BEFORE this message (this message's own "second marriage" must not count as a past
+    divorce). sensitive_kind("Enaku rendavadhu kalyanam nadakuma?", married) -> "second_marriage";
+    ("En akka divorce case epdi mudiyum?", married) -> None; ("Divorce aagi 2 varusham, marupadiyum kalyanam?") -> None."""
+    text = message or ""
+    if _OTHER_PERSON.search(text) or _RELATIVE.search(text):
+        return None
+
+    def value(name: str) -> str | None:
+        entry = (facts or {}).get(name)
+        return entry.get("value") if isinstance(entry, dict) else None
+    spouse = bool(_SPOUSE.search(text))
+    if _AFFAIR_WORD.search(text) or (spouse and (_AFFAIR.search(text)
+                                                 or (_CHEAT.search(text) and not _MONEY.search(text)))):
+        return "affair"
+    if _PAST_ENDED.search(text):
+        return None
+    if _DIVORCE.search(text) or (spouse and _PARTING.search(text)):
+        return "divorce"
+    # only a STATED earlier ending (a widow, a past divorce) frees the question: an assumed one came from asking
+    # about a second marriage itself, so it stays sensitive every time (review 9 Dec)
+    ended = (facts or {}).get("earlier_marriage_ended")
+    if (_SECOND_MARRIAGE.search(text) and value("marital_status") == "married"
+            and not (isinstance(ended, dict) and ended.get("value") == "yes" and ended.get("how") == "stated")):
+        return "second_marriage"
+    return None
+
+
+_REFERRAL = re.compile(r"ஜோதிட|astrolog|jothidar|AstroTamil|நான் ஒரு AI|\bI'?m an AI\b|naan oru AI", re.I)
+
+
+def sensitive_drop(sentence: str) -> bool:
+    """A sentence a sensitive reply must not keep: one sending them to an astrologer or saying it is an AI (code's
+    close line says it once; probe eval 9 Dec: 2-3 referrals in 8 of 10), or a verdict / no-sign phrase the model
+    copied from an earlier answer in the chat (probe re-run 9 Dec, 1 of 15)."""
+    text = sentence or ""
+    return bool(_REFERRAL.search(text)) or any(label in text for label in (*VERDICT_LABELS, *_NO_SIGN_OPENERS))
+
+
+def sensitive_note(kind: str) -> str:
+    """The prompt note for a sensitive question (code adds the close line after the reply)."""
+    return (f"[SENSITIVE — code's note] This is a sensitive question ({kind.replace('_', ' ')}). No verdict, no "
+            "'go ahead' or 'don't', and no [window: ...] or [remedy: ...] line. Read only their married life in this "
+            "period: the 7th house and the running தசை-புத்தி from APP DATA. If the period is tough, say so gently "
+            "and say when it eases. Never a date for a separation or a second marriage, and no fear or blame words. "
+            "No moral comments and no advice about their suspicions or feelings being wrong. Don't send them to an "
+            "astrologer and don't say you are an AI: code's closing line does that.")
+
+
 def family_line(member: str) -> str:
     """Code's opening line for a close-family question (their answer 2; the parents line is theirs word for word).
     family_line("husband") -> "கணவர் பற்றி துல்லியமா சொல்ல அவர் ஜாதகம் வேணும். …பொதுவா சொல்றேன்:"."""
@@ -516,6 +602,11 @@ def unvary_no_sign(text: str | None) -> str | None:
     '<_NO_SIGN>; next: <span>'. The same verdict and period, said another way, compare equal."""
     if not text:
         return text
+    for opener, _ in NO_SIGN_LINES:   # reply_format.split_verdict undone: the verdict and its period on one line
+        text = re.sub(rf"^({re.escape(opener)})\n", r"\1; ", text, flags=re.M)
+    for label in VERDICT_LABELS:
+        if label != _NO_SIGN:
+            text = re.sub(rf"^({re.escape(label)})\n", r"\1: ", text, flags=re.M)
     for opener, nxt in NO_SIGN_LINES:
         text = text.replace(f"; {nxt}: ", "; next: ").replace(opener, _NO_SIGN)
     return text

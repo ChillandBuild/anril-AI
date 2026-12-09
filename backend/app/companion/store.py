@@ -798,14 +798,23 @@ async def shown_chips(tenant_id: str, companion_id: str, end_user_id: str, limit
     return list(dict.fromkeys(r["text"] for r in rows if r.get("text")))
 
 
-async def seed_chips(tenant_id: str, companion_id: str, language: str) -> list[str]:
-    """The character's starter chips in one language (chip_pair.py)."""
-    def _q():
-        return (get_supabase().table("companion_chips").select("text")
+async def seed_chips(tenant_id: str, companion_id: str, language: str) -> list[tuple[str, str]]:
+    """The character's starter chips in one language, each with who it fits (chip_pair.py, migration 388):
+    [("கல்யாணம் எப்போ?", "unmarried"), ("பணம் சேருமா?", "all")]."""
+    def _q(columns: str):
+        return (get_supabase().table("companion_chips").select(columns)
                 .eq("tenant_id", tenant_id).eq("companion_id", companion_id).eq("language", language)
                 .eq("source", "seed").limit(200).execute().data)
-    rows = await asyncio.to_thread(_q) or []
-    return list(dict.fromkeys(r["text"] for r in rows if r.get("text")))
+    try:
+        rows = await asyncio.to_thread(_q, "text, audience") or []
+    except Exception as exc:   # before migration 388: every starter counts as "all", code reads the words
+        logger.warning("seed chips: no audience column yet (%s)", type(exc).__name__)
+        rows = await asyncio.to_thread(_q, "text") or []
+    out: dict[str, str] = {}
+    for r in rows:
+        if r.get("text"):
+            out.setdefault(r["text"], r.get("audience") or "all")
+    return list(out.items())
 
 
 async def save_chips(rows: list[dict]) -> None:

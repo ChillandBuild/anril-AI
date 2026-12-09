@@ -72,10 +72,11 @@ tamil_query: the same question in Tamil script.
 topic_query: the question in English. Remove every name, phone number, date of birth, place of residence and other personal details. Keep only the general subject. Never put the user's own details in it.
 key_terms: up to 5 important terms, each with spelling variants in Latin and Tamil script, for example "velai", "vela", "வேலை".
 
-life_facts: what this message states or takes for granted about the person's own life, only these three:
-- marital_status: "unmarried" or "married". "when will I marry" -> unmarried (assumed). "my husband", "my wife", "married 11 years" -> married (stated).
-- children: "none" or "has_children". "my son", "my daughter", "second baby" -> has_children (assumed). "when will I get a child" -> none (assumed).
+life_facts: what this message states or takes for granted about the person's own life, only these four:
+- marital_status: "unmarried" or "married". "when will I marry" -> unmarried (assumed). "my husband", "my wife", "married 11 years" -> married (stated). A question about having a child ("when will I get a child", "kuzhandhai eppo") -> married (assumed).
+- children: "none" or "has_children". "my son", "my daughter", "second baby" -> has_children (assumed). "none" ONLY when they say so ("innum kuzhandhai illa", "no child yet") -> none (stated). A question alone ("when will I get a child") gives no children fact.
 - earlier_marriage_ended: "yes". "second marriage", "after my divorce" -> yes (assumed).
+- work: "job" or "business". "my office", "my manager", "salary hike", "transfer" -> job (assumed). "my shop", "my business", "own company" -> business (stated). A plan or a question about starting a business or getting a job gives no work fact.
 Each item: {"fact": "...", "value": "...", "quote": "<the person's exact words, max 120 characters>", "how": "stated" or "assumed"}.
 Only the person's own life. A question about someone else ("my sister's marriage") gives nothing. [] when nothing applies.
 

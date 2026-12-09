@@ -219,7 +219,7 @@ def test_engine_loan_gets_codes_caution_line_when_the_model_skips_it(env):
     skip = "[mood: calm] [used: none] கடன் பத்தி பார்க்கலாம்.\n[window: இப்போ தெளிவான அறிகுறி இல்ல]"
     env.state["replies"] = [skip, skip]
     r = reply(env.jothidar["id"], "ippo loan edukkalama?", app_data=app)
-    assert r.text.startswith("கொஞ்சம் பொறுத்து, கவனமா இருங்க: செவ்வாய் தசை - சுக்கிரன் புத்தி")
+    assert r.text.startswith("கொஞ்சம் பொறுத்து, கவனமா இருங்க\nசெவ்வாய் தசை - சுக்கிரன் புத்தி")
 
 
 def test_engine_off_topic_is_codes_line_without_a_model_call(env):
@@ -782,3 +782,47 @@ def test_engine_family_reading_tagged_need_details_with_chips_still_opens_with_t
                             "பிள்ளைகளோட படிப்புக்கு பொறுமை தேவை.\n[chips: படிப்பு எப்படி? | வேலை எப்போ?]"]
     r = reply(env.jothidar["id"], "மகனின் ஜாதகம் எப்படி பார்ப்பது?", app_data=app, reply_format=FMT)
     assert r.text.splitlines()[0] == astrology.family_line("son")
+
+
+# --- the profile line once per family member per day (AstroTamil 9 Dec, point 2) ---------------------------------
+
+_HUSBAND_READING = "[mood: calm] [used: none] உங்க 7ம் இடத்தோட அதிபதி செவ்வாய் பொறுமையை சொல்றார்."
+
+
+def _line_count(r, member):
+    return r.text.count(astrology.family_line(member))
+
+
+def test_family_line_once_per_member_per_day(env):
+    app = _family_env(env)
+    env.state["replies"] = [_HUSBAND_READING] * 3
+    first = reply(env.jothidar["id"], "Ok en husband health pathi solria", app_data=app)
+    again = reply(env.jothidar["id"], "En husband job epdi irukum?", app_data=app)
+    mother = reply(env.jothidar["id"], "Amma health nalla irukuma?", app_data=app)
+    assert _line_count(first, "husband") == 1
+    assert _line_count(again, "husband") == 0
+    assert _line_count(mother, "mother") == 1
+    on = env.db.rows("companion_end_users")[0]["chat_facts"]["family_line_on"]
+    assert set(on) == {"husband", "mother"}
+
+
+def test_family_line_comes_back_the_next_day(env):
+    from datetime import date, timedelta
+    app = _family_env(env)
+    env.state["replies"] = [_HUSBAND_READING] * 2
+    reply(env.jothidar["id"], "Ok en husband health pathi solria", app_data=app)
+    row = env.db.rows("companion_end_users")[0]
+    yesterday = (date.fromisoformat(row["chat_facts"]["family_line_on"]["husband"]) - timedelta(days=1)).isoformat()
+    row["chat_facts"] = {**row["chat_facts"], "family_line_on": {"husband": yesterday}}
+    r = reply(env.jothidar["id"], "En husband job epdi irukum?", app_data=app)
+    assert _line_count(r, "husband") == 1
+
+
+def test_family_line_once_a_day_even_after_10_other_messages(env):
+    app = _family_env(env)
+    env.state["replies"] = [_HUSBAND_READING] + ["[mood: calm] [used: none] சரிங்க."] * 10 + [_HUSBAND_READING]
+    reply(env.jothidar["id"], "Ok en husband health pathi solria", app_data=app)
+    for n in range(10):
+        reply(env.jothidar["id"], f"Sari, kelvi {n}", app_data=app)
+    r = reply(env.jothidar["id"], "En husband job epdi irukum?", app_data=app)
+    assert _line_count(r, "husband") == 0

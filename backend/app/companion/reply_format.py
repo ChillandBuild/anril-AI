@@ -115,7 +115,13 @@ class Shaped(NamedTuple):
     tag: str | None
 
 
-def format_block(fmt: ReplyFormat, window: str | None = None) -> str:
+CHIP_AUDIENCE_NOTE = (
+    " After each question write who it fits, in braces: {all}, {unmarried}, {married}, {has_children}, {working} or "
+    "{business}, judged only by what this chat shows about their life ({all} when it fits anyone). Never a question "
+    "about a remedy, a gemstone or a muhurtham.")
+
+
+def format_block(fmt: ReplyFormat, window: str | None = None, chip_audience: bool = False) -> str:
     """The [REPLY FORMAT] prompt section (goes right after [OUTPUT]). window: the name of the prompt section that
     asks for a [window: ...] line ("TIME WINDOW" or "VERDICT"), made a numbered step of its own. Replay 30 Nov:
     with the window rule only in its own section, the numbered steps below won and the line was left out in about
@@ -149,7 +155,8 @@ def format_block(fmt: ReplyFormat, window: str | None = None) -> str:
         "questions they might tap next, as they would type them, in their own language and script, at most 6 "
         "words each. Each on a different subject from this question and from each other: never a subject they "
         "already asked about, in any wording or script. Always write them, whatever the tag: after a "
-        "greeting, a question back or a decline too. If they are distressed or frightened, make them gentle.")
+        "greeting, a question back or a decline too. If they are distressed or frightened, make them gentle."
+        + (CHIP_AUDIENCE_NOTE if chip_audience else ""))
     numbered = "\n".join(f"{n}. {step}" for n, step in enumerate(steps, 1))
     return ("[REPLY FORMAT]\nAfter [mood] and [used], write:\n" + numbered +
             "\nNever show tags, button ids or chips inside a bubble.")
@@ -203,6 +210,37 @@ def copy_key(text: str) -> str:
 def place_lines(text: str | None) -> str | None:
     """Both slots of a when / yes-no answer put in place: the [window: ...] line first, the [remedy: ...] line last."""
     return place_remedy(place_window(text))
+
+
+def fit_bubbles(bubbles: list[str], max_bubbles: int) -> list[str]:
+    """At most max_bubbles, losing nothing: the trailing ones are joined into the last. Used when code puts a
+    bubble of its own first (a clash, AstroTamil 9 Dec). (['a', 'b', 'c'], 2) -> ['a', 'b\nc']."""
+    keep = max(1, max_bubbles)
+    if len(bubbles) <= keep:
+        return list(bubbles)
+    return [*bubbles[:keep - 1], "\n".join(bubbles[keep - 1:])]
+
+
+def split_verdict(text: str | None) -> str | None:
+    """The verdict word on a line of its own, the period on the next (AstroTamil 9 Dec, point 4), at the first line
+    that opens with a verdict or a no-sign opener: 'நல்ல வாய்ப்பு இருக்கு: ராகு தசை…' -> 'நல்ல வாய்ப்பு இருக்கு\nராகு தசை…';
+    'இப்போ தெளிவான அறிகுறி இல்ல; அடுத்த நல்ல காலம்: X' -> two lines. A when answer ('<period>: வாய்ப்பு அதிகம்') is left."""
+    if not text:
+        return text
+    return _verdict_head().sub(r"\1\n", text, count=1)
+
+
+_VERDICT_HEAD: re.Pattern | None = None
+
+
+def _verdict_head() -> re.Pattern:
+    global _VERDICT_HEAD
+    if _VERDICT_HEAD is None:   # built on first use: packs.astrology imports this module's neighbours
+        from app.companion.packs.astrology import NO_SIGN_LINES
+        from app.companion.prompt import VERDICT_LABELS
+        heads = sorted({*VERDICT_LABELS, *(opener for opener, _ in NO_SIGN_LINES)}, key=len, reverse=True)
+        _VERDICT_HEAD = re.compile(r"^(" + "|".join(map(re.escape, heads)) + r")[ \t]*[:;][ \t]*(?=\S)", re.M)
+    return _VERDICT_HEAD
 
 
 def place_window(text: str | None) -> str | None:
@@ -446,12 +484,29 @@ def _chips(text: str) -> list[str]:
     for value in _values(_CHIPS, text):
         ideas: list[str] = []
         for part in value.split("|"):
-            chip = part.strip().rstrip("›>").strip()
+            chip = _CHIP_TAG.sub("", part.strip()).rstrip("›>").strip()
             if (chip and chip.casefold() != "none" and len(chip) <= MAX_CHIP_CHARS
                     and chip.casefold() not in {c.casefold() for c in ideas}):
                 ideas.append(chip)
         return ideas[:CHIP_IDEAS]
     return []
+
+
+_CHIP_TAG = re.compile(r"\s*\{\s*([A-Za-z_]*)\s*\}\s*$")
+
+
+def chip_tags(text: str | None) -> dict[str, str]:
+    """Who each chip idea is for, as the model tagged it ('[chips: Kalyanam eppo? {unmarried} | Panam?]' ->
+    {'Kalyanam eppo?': 'unmarried', 'Panam?': 'all'}). No tag -> 'all'. Which tags count is the pack's call."""
+    tags: dict[str, str] = {}
+    for value in _values(_CHIPS, text or ""):
+        for part in value.split("|"):
+            m = _CHIP_TAG.search(part.strip())
+            chip = _CHIP_TAG.sub("", part.strip()).rstrip("›>").strip()
+            if chip:
+                tags.setdefault(chip, (m.group(1).lower() if m and m.group(1) else "all"))
+        break
+    return tags
 
 
 def read_format(text: str, fmt: ReplyFormat) -> Shaped:

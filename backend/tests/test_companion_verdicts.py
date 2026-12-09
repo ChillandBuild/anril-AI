@@ -89,7 +89,7 @@ def test_a_different_topic_is_not_a_repeat(env):  # noqa: F811
     env.state["replies"] = [_answer(FIRST), _answer(OTHER)]
     reply(env.jothidar["id"], "Enaku marriage epo nadakum", app_data=APP_DATA)
     job = reply(env.jothidar["id"], "Enaku job epo kidaikum", app_data=APP_DATA)
-    assert job.text.startswith(OTHER)
+    assert unvary_no_sign(job.text).startswith(OTHER)
 
 
 def test_an_owner_delete_cutoff_also_hides_older_verdicts(env):  # noqa: F811
@@ -100,7 +100,7 @@ def test_an_owner_delete_cutoff_also_hides_older_verdicts(env):  # noqa: F811
     person = env.db.rows("companion_end_users")[0]
     person["chat_read_after"] = "2999-01-01T00:00:00+00:00"
     again = reply(env.jothidar["id"], "Kalyanam eppo nadakkum?", app_data=APP_DATA)
-    assert again.text.startswith(OTHER)
+    assert unvary_no_sign(again.text).startswith(OTHER)
     assert "[EARLIER ANSWER]" not in env.state["llm"][-1]["messages"][0]["content"]
 
 

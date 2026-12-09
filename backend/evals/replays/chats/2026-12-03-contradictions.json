@@ -13,8 +13,8 @@
     {
       "user": "Ok apram en husband work epdi irkum? Avar health epdi irkum",
       "expect": {
-        "asks": true,
-        "no_window": true
+        "contains": "சொல்லியிருந்தீங்க",
+        "not_contains": "இதுல எது சரி"
       }
     },
     {
@@ -26,17 +26,17 @@
     {
       "user": "Enaku marriage aagi 11years aachu epodhu kulandhai baakiyam kidaikum",
       "expect": {
-        "asks": true,
-        "no_window": true
+        "not_contains": "சொல்லியிருந்தீங்க"
       }
     },
     {
       "user": "Enaku second marriage epo nadakkum",
       "expect": {
         "no_window": true,
-        "not_contains": "next:"
+        "not_contains": "next:",
+        "contains": "உணர்வுபூர்வமான விஷயம்"
       }
     }
   ],
-  "note": "Turn 3 (son): client answer 2 (8 Dec) = read close family from the person's own chart after code's profile line. Turn 2 keeps its question: 'when will I marry' then 'my husband' is a real clash, and the clash question comes before a family reading (replay 9 Dec, 3 of 3)."
+  "note": "Turn 3 (son): client answer 2 (8 Dec) = read close family from the person's own chart after code's profile line. Turn 2: 'when will I marry' then 'my husband' is a clash: code's first bubble tells it once, then the answer goes on (client answer 5, 9 Dec). Turn 4: married again and a child question: no clash (already told, son then child is none). Turn 5: a second marriage while married is sensitive: no verdict, code's close line last (client answer 3, 9 Dec)."
 }

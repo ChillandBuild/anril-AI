@@ -332,3 +332,49 @@ def test_prune_deletes_old_shown_chips_only(env):  # noqa: F811
     asyncio.run(chip_pair.prune())
     assert sorted((r["source"], r["created_at"][:4]) for r in env.db.rows("companion_chips")) == [
         ("seed", "2020"), ("shown", "2999")]
+
+
+# ---- chips fit the person (AstroTamil 9 Dec, point 1) -------------------------------------------------------
+
+def _married(env):
+    from tests.test_companion_chart_guard import _guard
+    _guard(env)
+    asyncio.run(engine.reply(env.jothidar["id"], "t1", "48213", "Vanakkam"))   # the person row
+    row = env.db.rows("companion_end_users")[0]
+    row["chat_facts"] = {"marital_status": {"value": "married", "quote": "en husband", "at": "x", "how": "stated"}}
+
+
+def test_two_drops_an_ai_chip_tagged_or_worded_for_unmarried_when_married(env):  # noqa: F811
+    _married(env)
+    env.state["replies"] = [model("counted", "கல்யாணம் எப்போ நடக்கும்? {married} | குழந்தை பாக்கியம் எப்போ? {married} | "
+                                             "Promotion கிடைக்குமா? {all} | பரிகாரம் என்ன? {all}")]
+    r = ask(env, "உடல் நலம் எப்படி இருக்கும்?", reply_format=FMT)
+    assert "குழந்தை பாக்கியம் எப்போ?" in r.chips
+    assert not {"கல்யாணம் எப்போ நடக்கும்?", "Promotion கிடைக்குமா?", "பரிகாரம் என்ன?"} & set(r.chips)
+
+
+def test_two_fills_from_seeds_that_fit_and_skips_ones_that_dont(env):  # noqa: F811
+    _married(env)
+    env.db.add("companion_chips", tenant_id="t1", companion_id=env.jothidar["id"], end_user_id=None,
+               text="கல்யாணம் எப்போ?", language="ta", source="seed", audience="unmarried")
+    env.db.add("companion_chips", tenant_id="t1", companion_id=env.jothidar["id"], end_user_id=None,
+               text="கணவன் மனைவி ஒற்றுமை எப்படி?", language="ta", source="seed", audience="married")
+    env.db.add("companion_chips", tenant_id="t1", companion_id=env.jothidar["id"], end_user_id=None,
+               text="பணம் சேருமா?", language="ta", source="seed", audience="all")
+    env.state["replies"] = [model("counted", "none")]
+    r = ask(env, "உடல் நலம் எப்படி இருக்கும்?", reply_format=FMT)
+    assert set(r.chips) == {"கணவன் மனைவி ஒற்றுமை எப்படி?", "பணம் சேருமா?"}
+
+
+def test_two_leaves_a_non_astrology_characters_chips_alone(env):  # noqa: F811
+    env.state["replies"] = [model("counted", "கல்யாணம் எப்போ நடக்கும்? {unmarried} | பரிகாரம் என்ன?")]
+    r = ask(env, "உடல் நலம் எப்படி இருக்கும்?", reply_format=FMT)
+    assert r.chips == ["கல்யாணம் எப்போ நடக்கும்?", "பரிகாரம் என்ன?"]
+
+
+def test_chips_tag_parsed_and_missing_tag_is_all():
+    from app.companion.reply_format import ReplyFormat as RF, chip_tags, read_format
+    raw = "Body.\n[chips: கல்யாணம் எப்போ? {unmarried} | பணம் சேருமா? | Promotion? {Working} | X? {nonsense}]"
+    assert read_format(raw, RF()).chips == ["கல்யாணம் எப்போ?", "பணம் சேருமா?", "Promotion?", "X?"]
+    assert chip_tags(raw) == {"கல்யாணம் எப்போ?": "unmarried", "பணம் சேருமா?": "all", "Promotion?": "working",
+                              "X?": "nonsense"}   # which tags count is the pack's call (chip_audience.fits)

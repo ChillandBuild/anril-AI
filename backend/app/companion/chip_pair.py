@@ -36,6 +36,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.companion import chip_repeats, store
 from app.companion.languages import LANGUAGES
+from app.companion.packs import chip_audience
 from app.companion.prompt import fence
 from app.companion.reply_format import CHIPS, MAX_CHIP_CHARS, copy_key
 from app.services import ai_reply
@@ -163,24 +164,39 @@ async def _shown_keys(tenant_id: str, companion: dict, person_id: str | None) ->
     return {_norm(t) for t in await _read(store.shown_chips(tenant_id, companion["id"], person_id, SHOWN_MAX))}
 
 
-async def _seeds(tenant_id: str, companion: dict, language: str, may_seed: bool) -> list[str]:
-    """Step 2 of the ladder: the starter set (only the lines in the right script)."""
+async def _seeds(tenant_id: str, companion: dict, language: str, may_seed: bool,
+                 status: set[str] | None = None) -> list[str]:
+    """Step 2 of the ladder: the starter set (only the lines in the right script, and that fit the person)."""
     seeds = await _read(store.seed_chips(tenant_id, companion["id"], language))
     if may_seed and len(seeds) < SEED_MIN:
         _schedule_seed(tenant_id, companion, language)
-    return [c for c in seeds if _fits(c, language)]
+    return [text for text, audience in seeds
+            if _fits(text, language) and (status is None or chip_audience.fits(text, audience, status))]
+
+
+def _fitting(ideas: list[str], tags: dict[str, str] | None, status: set[str] | None) -> list[str]:
+    """The model's ideas that fit the person: its own tag AND code's reading of the words must both fit
+    (AstroTamil 9 Dec, point 1). status None (not an astrology character) -> all of them."""
+    if status is None:
+        return ideas
+    return [i for i in ideas
+            if chip_audience.fits(i, (tags or {}).get(i), status) and chip_audience.fits(i, None, status)]
 
 
 async def two(tenant_id: str, companion: dict, person_id: str | None, ideas: list[str], asked: list[str],
-              language: str, *, may_seed: bool = True) -> list[str] | None:
+              language: str, *, may_seed: bool = True, status: set[str] | None = None,
+              tags: dict[str, str] | None = None) -> list[str] | None:
     """The ladder (module docstring). asked: the person's questions, cleaned, the newest message last.
     language: chip_language(). may_seed=False: never start a starter-set call (a 503: the server is busy, or
-    has no AI key). 2 chips, fewer once every candidate was used; None when the ladder failed. Never raises."""
+    has no AI key). status: what the chat says of the person's life (packs.chip_audience.status_of), for an
+    astrology character; None leaves every chip in. tags: the model's tag per idea (reply_format.chip_tags).
+    2 chips, fewer once every candidate was used; None when the ladder failed. Never raises."""
     seed_task = shown_task = None
+    ideas = _fitting(ideas, tags, status)
     try:
         shown_task = asyncio.ensure_future(_shown_keys(tenant_id, companion, person_id))
         if len(ideas) < CHIPS:   # sure to need the fallback: read it while the ideas are embedded
-            seed_task = asyncio.ensure_future(_seeds(tenant_id, companion, language, may_seed))
+            seed_task = asyncio.ensure_future(_seeds(tenant_id, companion, language, may_seed, status))
         vectors = await chip_repeats.vectors(tenant_id, asked + ideas)
         shown = await shown_task
 
@@ -192,7 +208,7 @@ async def two(tenant_id: str, companion: dict, person_id: str | None, ideas: lis
         chips = pair(top, asked_pairs, question_vector, strict=True)
         if len(chips) == CHIPS:
             return chips
-        seeds = await (seed_task or _seeds(tenant_id, companion, language, may_seed))
+        seeds = await (seed_task or _seeds(tenant_id, companion, language, may_seed, status))
         texts = list(dict.fromkeys(t for t in seeds if _norm(t) not in shown))
         fill = list(zip(texts, await chip_repeats.vectors(tenant_id, texts)))
         chips = pair(top + [fill], asked_pairs, question_vector, strict=False)

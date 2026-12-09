@@ -1,18 +1,21 @@
 """Per-person life facts and contradiction tracking across chat turns. Pure logic, no I/O.
 
 Live chats sometimes contradict themselves within minutes ("when will I marry" -> "my husband" ->
-"married 11 years"). Code tracks stated and assumed facts on companion_end_users.chat_facts, holds
-an open conflict until the person answers, and surfaces sensitive shifts without guessing.
+"married 11 years"). Code tracks stated and assumed facts on companion_end_users.chat_facts. A flip is told
+once, in code's first bubble, and the answer carries on (AstroTamil 9 Dec, point 5: don't stop to ask).
 """
 import copy
+import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 
-FACTS = ("marital_status", "children", "earlier_marriage_ended")
+FACTS = ("marital_status", "children", "earlier_marriage_ended", "work")
 VALUES = {
     "marital_status": ("unmarried", "married"),
     "children": ("none", "has_children"),
     "earlier_marriage_ended": ("yes",),
+    "work": ("job", "business"),
 }
 MAX_QUOTE = 120
 
@@ -26,13 +29,13 @@ class Fact:
 
 
 @dataclass(frozen=True)
-class Conflict:
-    fact: str
+class Clash:
+    """A fact that flipped against what the person said before, told to them once (clash_line)."""
+    fact: str        # marital_status, children or work
     old: str
     new: str
-    old_quote: str
-    new_quote: str
-    sensitive: bool  # True for an earlier_marriage_ended "yes" against marital_status "married"
+    old_at: str      # when the old value was said (ISO time)
+    new_how: str     # "stated" ("I'm married") or "assumed" (from a question: "kuzhandhai eppo?")
 
 
 def parse_facts(raw: list | None) -> list[Fact]:
@@ -55,159 +58,171 @@ def parse_facts(raw: list | None) -> list[Fact]:
     return out
 
 
-def merge(record: dict, found: list[Fact], now: datetime) -> tuple[dict, Conflict | None]:
-    """Merge newly extracted facts into `record`, returning `(new_record, conflict_to_ask)`.
-    Why: an unexpected flip (unmarried -> married) pauses predictions until the person clarifies, while
-    ignoring one clarify question lets the latest statement win with an assumed_note.
-    Example: merge({}, [Fact("marital_status", "unmarried", "when will I marry", "assumed")], now)
-    -> ({"marital_status": {"value": "unmarried", ...}}, None)."""
+def _pair(fact: str, a: str, b: str) -> str:
+    return f"{fact}:{'|'.join(sorted((a, b)))}"
+
+
+def merge(record: dict, found: list[Fact], now: datetime) -> tuple[dict, Clash | None]:
+    """Merge newly extracted facts into `record`, returning `(new_record, clash_to_tell)`.
+    The newer value wins, except that an assumed one never replaces a stated one. A flip (married <-> unmarried,
+    none <-> has_children, job <-> business) is returned unless its pair is in `told` (mark_told, once shown).
+    Legacy keys (open_conflict, assumed_note) from before 9 Dec are dropped.
+    Example: {"marital_status": unmarried (3 Dec)} + Fact("marital_status", "married", "En husband...", "assumed")
+    -> ({"marital_status": married}, Clash(..., "unmarried", "married"))."""
     out = copy.deepcopy(record or {})
+    out.pop("open_conflict", None)
+    out.pop("assumed_note", None)
     now_iso = now.isoformat()
-    oc = out.get("open_conflict")
-    remaining = found
-    pending: Conflict | None = None
-
-    if isinstance(oc, dict):
-        answer = next((f for f in found if f.name == oc.get("fact")), None)
-        if answer is not None:
-            # Rule 2: person answered the open conflict; record the winning fact and close it.
-            out[answer.name] = {"value": answer.value, "quote": answer.quote, "at": now_iso, "how": answer.how}
-            out.pop("open_conflict", None)
-            remaining = [f for f in found if f.name != oc.get("fact")]
-        elif oc.get("asked"):
-            # Rule 3: asked already and ignored; adopt the newer value once with an assumed_note.
-            fact_name = oc["fact"]
-            out[fact_name] = {
-                "value": oc["new"],
-                "quote": oc.get("new_quote", ""),
-                "at": now_iso,
-                "how": oc.get("new_how", "assumed"),
-            }
-            out.pop("open_conflict", None)
-            out["assumed_note"] = f"{fact_name}={oc['new']}"
-        else:
-            # Still open and not asked yet: keep asking about it, but don't lose the message's other facts.
-            pending = Conflict(
-                fact=oc["fact"],
-                old=oc["old"],
-                new=oc["new"],
-                old_quote=oc.get("old_quote", ""),
-                new_quote=oc.get("new_quote", ""),
-                sensitive=False,
-            )
-            remaining = [f for f in found if f.name != oc.get("fact")]
-
-    conflict: Conflict | None = pending
-    for fact in remaining:
-        # Rule 4: asking about a second marriage while married (without a known ended marriage) is sensitive.
-        if (
-            fact.name == "earlier_marriage_ended"
-            and fact.value == "yes"
-            and (out.get("marital_status") or {}).get("value") == "married"
-            and (out.get("earlier_marriage_ended") or {}).get("value") != "yes"
-        ):
-            # Saved, so the care reply comes once: the next message (a widow explaining, say) reaches the model.
-            out[fact.name] = {"value": fact.value, "quote": fact.quote, "at": now_iso, "how": fact.how}
-            return out, Conflict(
-                fact="earlier_marriage_ended",
-                old="married",
-                new="yes",
-                old_quote=(out["marital_status"].get("quote") or ""),
-                new_quote=fact.quote,
-                sensitive=True,
-            )
+    clash: Clash | None = None
+    for fact in found:
+        entry = {"value": fact.value, "quote": fact.quote, "at": now_iso, "how": fact.how}
         existing = out.get(fact.name)
-        if not isinstance(existing, dict):
-            out[fact.name] = {"value": fact.value, "quote": fact.quote, "at": now_iso, "how": fact.how}
-        elif existing.get("value") == fact.value:
-            continue   # same value keeps the older quote
-        elif "open_conflict" not in out:
-            out["open_conflict"] = {
-                "fact": fact.name,
-                "old": existing["value"],
-                "new": fact.value,
-                "old_quote": existing.get("quote", ""),
-                "new_quote": fact.quote,
-                "at": now_iso,
-                "asked": False,
-                "new_how": fact.how,
-            }
-            conflict = Conflict(
-                fact=fact.name,
-                old=existing["value"],
-                new=fact.value,
-                old_quote=existing.get("quote", ""),
-                new_quote=fact.quote,
-                sensitive=False,
-            )
-    return out, conflict
+        if not isinstance(existing, dict) or not existing.get("value"):
+            out[fact.name] = entry
+            continue
+        if existing["value"] == fact.value:
+            continue   # same value keeps the older quote ("first child then second child" is no clash)
+        if (clash is None and fact.name != "earlier_marriage_ended"
+                and _pair(fact.name, existing["value"], fact.value) not in (out.get("told") or [])):
+            clash = Clash(fact=fact.name, old=existing["value"], new=fact.value,
+                          old_at=str(existing.get("at") or ""), new_how=fact.how)
+        if not (existing.get("how") == "stated" and fact.how == "assumed"):
+            out[fact.name] = entry
+    return out, clash
 
 
-def resolved_from(old_record: dict, new_record: dict) -> tuple[str, str] | None:
-    """If an open conflict closed between `old_record` and `new_record`, return `(fact, losing_value)`.
-    Why: saved predictions built on the losing assumption must be withdrawn.
-    Example: open conflict unmarried->married resolved to married -> ('marital_status', 'unmarried')."""
-    oc = (old_record or {}).get("open_conflict")
-    if not isinstance(oc, dict) or "open_conflict" in (new_record or {}):
-        return None
-    fact = oc.get("fact")
-    winner = ((new_record or {}).get(fact) or {}).get("value") if fact else None
-    if winner == oc.get("new"):
-        return (fact, oc["old"])
-    if winner == oc.get("old"):
-        return (fact, oc["new"])
-    return None
-
-
-def mark_asked(record: dict) -> dict:
-    """Return a copy of `record` with `open_conflict.asked = True` after the bot asked to clarify.
-    Example: mark_asked({'open_conflict': {'fact': 'marital_status', 'asked': False}}) -> asked=True."""
-    out = copy.deepcopy(record or {})
-    if isinstance(out.get("open_conflict"), dict):
-        out["open_conflict"]["asked"] = True
-    return out
+def mark_told(record: dict, clash: Clash) -> dict:
+    """A copy of `record` that remembers this clash was shown, so the pair is never told again. Called only when
+    code's bubble really went out (review 9 Dec: a fixed code line or a crisis turn must not use the one telling up)."""
+    told = list(record.get("told") or [])
+    pair = _pair(clash.fact, clash.old, clash.new)
+    return {**record, "told": told if pair in told else [*told, pair]}
 
 
 _FENCE = str.maketrans("[]", "()")
-CLARIFY_QUOTE_MAX = 60
 
-CLARIFY_LINES = {
-    "ta": ('நீங்க முன்னாடி "{old}"ன்னு சொன்னீங்க, இப்போ "{new}"ன்னு சொல்றீங்க. '
-           "இதுல எது சரி? இல்ல குடும்பத்துல வேற யாருக்காவது கேக்குறீங்களா? சொன்னீங்கன்னா சரியா பார்த்து சொல்றேன்."),
-    "ta-en": ('Neenga munnaadi "{old}"nu sonneenga, ippo "{new}"nu solreenga. '
-              "Idhula edhu sari? Illa kudumbathula vera yaarukkaavadhu kekkureengala? Sonneengana sariyaa paathu solren."),
-    "en": ('Earlier you said "{old}", and now "{new}". Which one is right? '
-           "Or are you asking for someone else in the family? Tell me and I'll read it properly."),
+# The client's own four endings (AstroTamil 9 Dec, point 5), first one not yet used in this chat. ta-en and en: ours.
+CLASH_ENDINGS = {
+    "ta": ("ரெண்டும் கொஞ்சம் மாறுபடுது, ஒரு தடவை சரிபாருங்க.",
+           "இதுல ஏதாவது மாறியிருந்தா ஒரு தடவை பாத்துக்கோங்க.",
+           "ஏதோ மாறுபாடு தெரியுது, ஒரு தடவை செக் பண்ணிக்கோங்க.",
+           "முன்னாடி சொன்னதும் இப்போ கேக்கறதும் கொஞ்சம் வேற மாதிரி இருக்கு, ஒரு தடவை பாருங்க."),
+    "ta-en": ("Rendum konjam maarupaduthu, oru thadava sari paarunga.",
+              "Idhula edhavadhu maariyirundha oru thadava paathukonga.",
+              "Edho maarupaadu theriyudhu, oru thadava check pannikonga.",
+              "Munnaadi sonnadhum ippo kekkuradhum konjam vera maadhiri irukku, oru thadava paarunga."),
+    "en": ("The two differ a little, please check once.",
+           "If something here has changed, please take a look once.",
+           "I see a small difference, please check it once.",
+           "What you said earlier and what you ask now look a little different, please take a look."),
+}
+# What they said, per value: "<date> அன்னைக்கு <phrase> சொல்லியிருந்தீங்க".
+_SAID = {
+    "ta": {"unmarried": "கல்யாணம் ஆகலைன்னு", "married": "கல்யாணம் ஆயிடுச்சுன்னு", "none": "குழந்தை இல்லைன்னு",
+           "has_children": "பிள்ளைங்க இருக்காங்கன்னு", "job": "வேலைக்கு போறீங்கன்னு",
+           "business": "சொந்த தொழில் பண்றீங்கன்னு"},
+    "ta-en": {"unmarried": "kalyanam aagalanu", "married": "kalyanam aayiduchunu", "none": "kuzhandhai illainu",
+              "has_children": "pillainga irukaanganu", "job": "velaikku poreenganu",
+              "business": "sondha thozhil panreenganu"},
+    "en": {"unmarried": "you're not married", "married": "you're married", "none": "you have no children",
+           "has_children": "you have children", "job": "you work in a job", "business": "you run your own business"},
+}
+# What a question is about, from its own words, for "இப்போ <topic> பத்தி கேக்கறீங்க" (first match wins).
+_TOPIC_WORDS = (
+    ("child", r"குழந்தை|பிள்ளை|kuzhan?dh?ai|kulan?dh?ai|kuzhanthai|\bbaby|\bchild|pregnan"),
+    ("husband", r"கணவ|husband|kanavar|purushan"),
+    ("wife", r"மனைவி|\bwife|manaivi|pondatti"),
+    ("marriage", r"கல்யாண|திருமண|kalyan|thiruman|marriage|\bmarry"),
+    ("job", r"வேலை|velai|\bjob|office|manager|promotion|salary|transfer"),
+    ("business", r"தொழில்|வியாபார|business|thozhil|\bshop|kadai"),
+)
+_TOPIC_RES = tuple((name, re.compile(words, re.IGNORECASE)) for name, words in _TOPIC_WORDS)
+_FACT_TOPIC = {"marital_status": "marriage", "children": "child", "work": "job"}
+# The words a message must have for a fact about it to count (probe eval 9 Dec: a house question came back with
+# work=job and opened with a clash bubble). The rewrite model reads the facts; code checks the message names them.
+_ABOUT = {
+    "marital_status": re.compile("|".join(w for n, w in _TOPIC_WORDS if n in ("child", "husband", "wife", "marriage"))
+                                 + r"|பையன்|பொண்ணு|மகன்|மகள்|paiya|\bson\b|daughter|magan|magal|single", re.I),
+    "children": re.compile(dict(_TOPIC_WORDS)["child"] + r"|பையன்|பொண்ணு|மகன்|மகள்|paiya|\bson\b|daughter|magan|"
+                           r"magal|\bkids?\b", re.I),
+    "earlier_marriage_ended": re.compile(dict(_TOPIC_WORDS)["marriage"] + r"|divorce|விவாகரத்து|widow|விதவை|மறுமண|"
+                                         r"இறந்|passed away", re.I),
+    "work": re.compile(dict(_TOPIC_WORDS)["job"] + "|" + dict(_TOPIC_WORDS)["business"] + r"|company|கம்பெனி|"
+                       r"\bwork\b|வியாபாரம்|\bboss\b|\bhike\b", re.I),
 }
 
-CARE_LINES = {
-    "ta": ("நீங்க கல்யாணம் ஆனவர்னு முன்னாடி சொன்னீங்க. இப்போ இரண்டாவது கல்யாணம் பத்தி கேக்குறீங்க. "
-           "ஏதாவது கஷ்டமான சூழல்ல இருக்கீங்களா? உங்களுக்கு விருப்பமிருந்தா சொல்லுங்க, நான் கேட்கிறேன்."),
-    "ta-en": ("Neenga kalyanam aanavar nu munnaadi sonneenga. Ippo second marriage pathi kekkureenga. "
-              "Edhavadhu kashtamaana soozhal la irukeengala? Virupam irundha sollunga, naan kekkuren."),
-    "en": ("You told me earlier that you're married. Now you're asking about a second marriage. "
-           "Are you going through something hard? Tell me if you'd like to, I'm listening."),
+
+def about(fact: str, message: str | None) -> bool:
+    """The message talks about this fact's subject: about("work", "Veedu vaanga?") -> False."""
+    pattern = _ABOUT.get(fact)
+    return bool(pattern and pattern.search(message or ""))
+_TOPIC = {
+    "ta": {"child": "குழந்தை", "husband": "கணவர்", "wife": "மனைவி", "marriage": "கல்யாணம்", "job": "வேலை",
+           "business": "தொழில்"},
+    "ta-en": {"child": "kuzhandhai", "husband": "kanavar", "wife": "manaivi", "marriage": "kalyanam",
+              "job": "velai", "business": "thozhil"},
+    "en": {"child": "your child", "husband": "your husband", "wife": "your wife", "marriage": "marriage",
+           "job": "your job", "business": "your business"},
+}
+_MONTHS = {
+    "ta": ("ஜனவரி", "பிப்ரவரி", "மார்ச்", "ஏப்ரல்", "மே", "ஜூன்", "ஜூலை", "ஆகஸ்ட்", "செப்டம்பர்", "அக்டோபர்",
+           "நவம்பர்", "டிசம்பர்"),
+    "ta-en": ("Jan", "Feb", "March", "April", "May", "June", "July", "Aug", "Sep", "Oct", "Nov", "Dec"),
+    "en": ("Jan", "Feb", "March", "April", "May", "June", "July", "Aug", "Sep", "Oct", "Nov", "Dec"),
 }
 
 
-def clarify_line(language: str | None, old_quote: str, new_quote: str) -> str:
-    """Clarifying question quoting both conflicting statements (each cut to 60 chars); unknown language -> 'en'.
-    Example: clarify_line('en', 'when will I marry', 'my husband')
-    -> 'Earlier you said \"when will I marry\", and now \"my husband\"...'"""
-    template = CLARIFY_LINES.get(language or "en", CLARIFY_LINES["en"])
-    return template.format(old=(old_quote or "")[:CLARIFY_QUOTE_MAX], new=(new_quote or "")[:CLARIFY_QUOTE_MAX])
+def _said_on(old_at: str, zone: ZoneInfo | None) -> date | None:
+    """The person's local date of an ISO time; None when it can't be read."""
+    try:
+        when = datetime.fromisoformat(old_at.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return when.astimezone(zone or ZoneInfo("Asia/Kolkata")).date()
 
 
-def care_line(language: str | None) -> str:
-    """Empathetic response when a married person asks about a second marriage; unknown language -> 'en'.
-    Example: care_line('xx') -> CARE_LINES['en']."""
-    return CARE_LINES.get(language or "en", CARE_LINES["en"])
+def clash_line(language: str | None, clash: Clash, used_endings: list[str], today: date, message: str,
+               zone: ZoneInfo | None = None) -> tuple[str, str]:
+    """Code's first bubble for a clash, and the ending it used (kept so the next clash in the chat gets another).
+    No time of day, no moral comment. Unknown language -> 'en'.
+    clash_line("ta", Clash("marital_status", "unmarried", "married", "2026-12-03T10:00", "assumed"), [], 9 Dec,
+    "Kuzhandhai eppo?") -> ("டிசம்பர் 3 அன்னைக்கு கல்யாணம் ஆகலைன்னு சொல்லியிருந்தீங்க, இப்போ குழந்தை பத்தி
+    கேக்கறீங்க. ரெண்டும் கொஞ்சம் மாறுபடுது, ஒரு தடவை சரிபாருங்க.", "ரெண்டும் …")."""
+    lang = language if language in CLASH_ENDINGS else "en"
+    endings = CLASH_ENDINGS[lang]
+
+    def last_use(ending: str) -> int:
+        return max((n for n, used in enumerate(used_endings or ()) if used == ending), default=-1)
+    ending = min(endings, key=lambda e: (last_use(e), endings.index(e)))
+    said = _said_on(clash.old_at, zone)
+    if said is None or said == today:
+        when = {"ta": "இன்னைக்கு முன்னாடி", "ta-en": "Innaikku munnaadi", "en": "Earlier today"}[lang]
+    else:
+        month = _MONTHS[lang][said.month - 1]
+        when = {"ta": f"{month} {said.day} அன்னைக்கு", "ta-en": f"{month} {said.day} annaikku",
+                "en": f"On {month} {said.day}"}[lang]
+    old = _SAID[lang].get(clash.old, clash.old)
+    if clash.new_how == "stated":
+        new = _SAID[lang].get(clash.new, clash.new)
+        now = {"ta": f"{new} சொல்றீங்க", "ta-en": f"{new} solreenga", "en": f"you say {new}"}[lang]
+    else:
+        topic = next((name for name, pattern in _TOPIC_RES if pattern.search(message or "")),
+                     _FACT_TOPIC.get(clash.fact, "marriage"))
+        word = _TOPIC[lang][topic]
+        now = {"ta": f"{word} பத்தி கேக்கறீங்க", "ta-en": f"{word} pathi kekkureenga",
+               "en": f"you're asking about {word}"}[lang]
+    line = {"ta": f"{when} {old} சொல்லியிருந்தீங்க, இப்போ {now}. {ending}",
+            "ta-en": f"{when} {old} solliyirundheenga, ippo {now}. {ending}",
+            "en": f"{when} you said {old}, and now {now}. {ending}"}[lang]
+    return line, ending
 
 
 def record_block(facts: dict, *, charts: str | None, safety: str,
-                 bot_said: list[str], code: str | None) -> str:
+                 bot_said: list[str], code: str | None, clash: bool = False) -> str:
     """Format the per-turn CHAT RECORD block placed directly above the user message.
-    Why: putting verified chat facts, open questions, safety locks and prior code actions right
+    Why: putting verified chat facts, a clash code already told, safety locks and prior code actions right
     before the message keeps the model grounded without adding a new call. Empty -> ''.
     Example: record_block({}, charts='own chart only (no partner chart)', safety='', bot_said=[], code=None)
     -> '[CHAT RECORD ...]\\nCHARTS: own chart only (no partner chart)\\n[END CHAT RECORD]'."""
@@ -219,19 +234,13 @@ def record_block(facts: dict, *, charts: str | None, safety: str,
             continue
         quote = str(entry.get("quote") or "").translate(_FENCE)
         person_parts.append(f'{name}={entry["value"]} ("{quote}")' if quote else f'{name}={entry["value"]}')
-    oc = (facts or {}).get("open_conflict")
     if person_parts:
         lines.append("PERSON: " + " · ".join(person_parts))
-        if not isinstance(oc, dict):   # full eval 9 Dec: married + no child read as a clash ("இதுல எது சரிங்க?")
-            lines.append("NO QUESTION: these facts fit together. Answer with them; don't ask which is true.")
-    if isinstance(oc, dict):
-        old_q = str(oc.get("old_quote") or "").translate(_FENCE)
-        new_q = str(oc.get("new_quote") or "").translate(_FENCE)
-        lines.append(
-            f'OPEN QUESTION: they said "{old_q}" and later "{new_q}". Ask which is true before any prediction on this.'
-        )
-    if (facts or {}).get("assumed_note"):
-        lines.append(f"ASSUMED: you are going with {facts['assumed_note']}; say so in one short line.")
+        # full eval 9 Dec: married + no child read as a clash ("இதுல எது சரிங்க?"); 9 Dec point 5: never stop to ask
+        lines.append("NO QUESTION: answer with these facts; don't ask which is true.")
+    if clash:
+        lines.append("CLASH: code's first bubble already tells them this differs from what they said before. "
+                     "Don't mention it again; answer with PERSON.")
     if bot_said:
         lines.append("BOT SAID: " + "; ".join(bot_said))
     if charts:

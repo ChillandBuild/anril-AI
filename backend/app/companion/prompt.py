@@ -275,9 +275,29 @@ def wants_verdict(settings: Mapping, message: str | None) -> bool:
             and verdict_fits(message, settings.get("period_rules")))
 
 
+# "Is this a good time?" is a yes/no question (AstroTamil 9 Dec, point 4: the verdict word first, the period on the
+# next line), though "time" alone reads as a when. A when word ("eppo nalla time?") still asks for dates.
+_GOOD_TIME = re.compile(
+    r"\b(?:good|right|correct|auspicious)\s+time\b|\bnall?a\s*(?:neram|nearam|kaalam|time)|"
+    r"\bsariy?ana\s*(?:neram|nearam|kaalam|time)|(?:நல்ல|சரியான|ஏற்ற)\s*(?:நேர|கால)", re.IGNORECASE)
+_WHEN_WORD = re.compile(r"எப்ப(?!டி)|எந்த|\by?epp?o\b|\beppa\b|\bwhen\b|\bwhich\b", re.IGNORECASE)
+
+
+def _asks_good_time(settings: Mapping, message: str | None) -> bool:
+    """window_kind's first check: "Business start panna ithu nalla time ah?" -> True; "eppo nalla time?" -> False."""
+    from app.companion.chart_check import is_chart_lookup
+    from app.companion.packs.astrology import verdict_fits
+    text = message or ""
+    return (bool(settings.get("chart_guard")) and bool(_GOOD_TIME.search(text)) and not _WHEN_WORD.search(text)
+            and not is_chart_lookup(text) and verdict_fits(text, settings.get("period_rules")))
+
+
 def window_kind(settings: Mapping, message: str | None, small_talk: bool = False) -> str | None:
     """Which window line a reply carries: "TIME WINDOW" (a when question), "VERDICT" (a yes/no one) or None.
-    window_kind(jothidar, "Kalyanam eppo?") -> "TIME WINDOW"; "Business panlama" -> "VERDICT"; "Thanks" -> None."""
+    window_kind(jothidar, "Kalyanam eppo?") -> "TIME WINDOW"; "Business panlama" -> "VERDICT"; "Thanks" -> None;
+    "Ithu nalla time ah?" -> "VERDICT"."""
+    if not small_talk and _asks_good_time(settings, message):
+        return "VERDICT"
     if wants_window(settings, message):
         return "TIME WINDOW"
     return "VERDICT" if wants_verdict(settings, message) and not small_talk else None
@@ -374,7 +394,7 @@ def build_messages(settings: Mapping, mood: str, kb: KbResult | None, memory_con
                    app_data: str | None = None, who: str | None = None,
                    reply_format: "ReplyFormat | None" = None, earlier: str | None = None,
                    earlier_remedy: str | None = None, record: str | None = None,
-                   topics: set[str] | None = None) -> list[dict]:
+                   topics: set[str] | None = None, no_window: bool = False) -> list[dict]:
     """settings is a companions row (or any mapping with the character-card keys). today: the person's
     own date (their app's zone); None = the character's zone, else India. app_data: what the client's
     app sent about this person with this message (models.app_data_text); None = no APP DATA section.
@@ -383,7 +403,9 @@ def build_messages(settings: Mapping, mood: str, kb: KbResult | None, memory_con
     earlier, earlier_remedy: the window and remedy lines this person already got on this topic in this period
     (verdicts.py); its
     [EARLIER ANSWER] section follows the window rule. None, or a question with no window = no section.
-    record: CHAT RECORD block prepended to the final user turn (never to history/memory/KB)."""
+    record: CHAT RECORD block prepended to the final user turn (never to history/memory/KB).
+    no_window: code drops any window line this turn (a sensitive question, a married person's marriage date), so
+    the prompt asks for none."""
     guard = bool(settings.get("chart_guard"))
     if guard:   # birth date, time and place never reach the model (birth_guard.py)
         app_data = strip_app_data(app_data)
@@ -400,14 +422,14 @@ def build_messages(settings: Mapping, mood: str, kb: KbResult | None, memory_con
     if settings.get("working_step") and not small_talk:   # not for small talk
         sections.append(WORKING_RULE)
     sections.append(OUTPUT_RULE)
-    window = window_kind(settings, user_message, small_talk)
+    window = None if no_window else window_kind(settings, user_message, small_talk)
     if window:
         sections.append(WINDOW_RULE if window == "TIME WINDOW" else VERDICT_RULE)
         if earlier:
             sections.append(earlier_block(earlier, earlier_remedy))
     if reply_format is not None:
         from app.companion.reply_format import format_block
-        sections.append(format_block(reply_format, window))
+        sections.append(format_block(reply_format, window, chip_audience=bool(settings.get("chart_guard"))))
     app_button = reply_format is not None and any(b.handoff for b in reply_format.buttons)
     sections.append(OWN_REASONING_OFF if settings.get("own_reasoning") is False
                     else own_reasoning_allowed(settings, app_button=app_button))

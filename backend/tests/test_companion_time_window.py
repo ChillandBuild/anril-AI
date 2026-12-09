@@ -155,7 +155,7 @@ def test_a_verdict_answer_starts_with_its_verdict(env):  # noqa: F811
     env.state["replies"] = ["[mood: calm] [used: none] Guru is in Simmam, your 8th house. Patience.\n"
                             "[window: வாய்ப்பு அதிகம்: ராகு தசை - சனி புத்தி, ஜூன் 2026 - மார்ச் 2029]"]
     r = reply(env.jothidar["id"], "Sari next new house vangalama", app_data=APP_DATA)
-    assert r.text.startswith("வாய்ப்பு அதிகம்: ராகு தசை - சனி புத்தி")
+    assert r.text.startswith("வாய்ப்பு அதிகம்\nராகு தசை - சனி புத்தி")   # 9 Dec: the verdict word on its own line
 
 
 def test_the_window_line_is_a_numbered_step_of_the_reply_format():
@@ -288,3 +288,40 @@ def test_close_family_when_question_keeps_its_time_window_and_advice_gets_none()
     card = {"chart_guard": True, "period_rules": [GOLD]}
     assert window_kind(card, "பிள்ளைக்கு கல்யாணம் எப்போ?") == "TIME WINDOW"
     assert window_kind(card, "கணவர் ஆரோக்கியம் மேம்பட என்ன செய்யலாம்?") is None   # a remedy question
+
+
+@pytest.mark.parametrize("q", ["Business start panna ithu nalla time ah?", "Veedu vaanga ithu sariyana neram ah?",
+                               "இது புது வேலைக்கு நல்ல நேரமா?", "Is this a good time to change my job?"])
+def test_window_kind_good_time_is_a_verdict(q):
+    # AstroTamil 9 Dec point 4: "is this a good time" gets the verdict word first, not a period first
+    from app.companion.prompt import window_kind
+    card = {"name": "Jothidar", "rules": [], "chart_guard": True}
+    assert window_kind(card, q) == "VERDICT", q
+    assert window_kind(card, "Business start panna eppo nalla time?") == "TIME WINDOW"   # a when word: dates
+    assert window_kind({**card, "chart_guard": False}, q) is None
+
+
+def test_split_verdict_two_lines_for_each_label_and_no_sign():
+    from app.companion.packs.astrology import NO_SIGN_LINES
+    from app.companion.prompt import VERDICT_LABELS
+    from app.companion.reply_format import split_verdict
+    span = "ராகு தசை - சனி புத்தி, ஜூன் 2026 - மார்ச் 2029"
+    for label in VERDICT_LABELS:
+        assert split_verdict(f"{label}: {span}\nகாரணம்.") == f"{label}\n{span}\nகாரணம்.", label
+    for opener, nxt in NO_SIGN_LINES:
+        assert split_verdict(f"{opener}; {nxt}: {span}") == f"{opener}\n{nxt}: {span}", opener
+    family = "கணவர் பற்றி சொல்ல அவர் ஜாதகம் வேணும்.\nநல்ல வாய்ப்பு இருக்கு: " + span
+    assert split_verdict(family) == "கணவர் பற்றி சொல்ல அவர் ஜாதகம் வேணும்.\nநல்ல வாய்ப்பு இருக்கு\n" + span
+    assert split_verdict("இப்போ தெளிவான அறிகுறி இல்ல.") == "இப்போ தெளிவான அறிகுறி இல்ல."
+    assert split_verdict(f"{span}: வாய்ப்பு அதிகம்") == f"{span}: வாய்ப்பு அதிகம்"   # a when answer: unchanged
+    assert split_verdict(None) is None
+
+
+def test_engine_good_time_reply_opens_with_verdict_word_alone(env):  # noqa: F811
+    _guard(env)
+    env.state["replies"] = ["[mood: calm] [used: none] உங்க 10ம் இடம் வலுவா இருக்கு.\n"
+                            "[window: நல்ல வாய்ப்பு இருக்கு: ராகு தசை - சனி புத்தி, ஜூன் 2026 - மார்ச் 2029]"]
+    r = reply(env.jothidar["id"], "Business start panna ithu nalla time ah?", app_data=APP_DATA)
+    first, second = r.text.split("\n")[:2]
+    assert first == "நல்ல வாய்ப்பு இருக்கு"
+    assert second.startswith("ராகு தசை - சனி புத்தி")

@@ -35,7 +35,7 @@ from app.companion import (app_data_log, chart_check, chat_facts, chip_pair, chi
 from app.companion.birth_guard import strip_app_data, strip_birth_text
 from app.companion.memory import forget_providers, provider_for
 from app.companion.models import AppTool, CompanionReply, ToolResult
-from app.companion.packs import astrology, reply_flags
+from app.companion.packs import astrology, chip_audience, reply_flags
 from app.companion.kb import learning as kb_learning
 from app.companion.kb import rewrite as kb_rewrite
 from app.companion.kb import search as kb_search
@@ -45,7 +45,8 @@ from app.companion.prompt import (build_messages, hide_pasted_chart, label_reply
 from app.companion.reply_format import (ASKED_DAYS, ASKED_MAX, ReplyFormat, crisis_bubbles, drop_code_notes, drop_sentences,
                                         drop_window,
                                         finalize,
-                                        drop_format_tags, drop_remedy, place_lines, put_first, read_format, remedy_of, strip_tags,
+                                        drop_format_tags, drop_remedy, place_lines, put_first, read_format, remedy_of,
+                                        MAX_BUBBLES, chip_tags, fit_bubbles, split_verdict, strip_tags,
                                         window_of)
 from app.services import ai_reply
 
@@ -83,6 +84,14 @@ _TEMPERATURE: ContextVar[float] = ContextVar("companion_temperature", default=LL
 # This reply's today (the person's, or an eval's pinned day): the linked periods use it to see a good period
 # ending within 30 days (Prem, 7 Dec). None = unknown, the window line then names no "next".
 _TODAY: ContextVar["date | None"] = ContextVar("companion_today", default=None)
+# This person's saved chat facts (person id, record) once the turn's facts are merged: _finish reads the day each
+# close-family member's profile line was last shown (AstroTamil 9 Dec, point 2: once per person per day). The
+# chat history can't tell: the live row keeps only its last 10 messages. None on paths without a person.
+_FACTS: ContextVar["tuple[str, dict] | None"] = ContextVar("companion_facts", default=None)
+# This turn's sensitive question kind (astrology.sensitive_kind): no verdict, no remedy, code's close line last.
+_SENSITIVE: ContextVar[str | None] = ContextVar("companion_sensitive", default=None)
+# This turn's clash (chat_facts.merge): code's first bubble tells it once, then the normal answer (9 Dec, point 5).
+_CLASH: ContextVar["chat_facts.Clash | None"] = ContextVar("companion_clash", default=None)
 MAX_ROUNDS = 3
 
 FALLBACK_LINES = {
@@ -315,6 +324,7 @@ async def reply(
     sem = await _take_slot(companion_id)
     names_token, verdict_token, heat_token = _DROP_NAMES.set(()), _VERDICT.set(None), _TEMPERATURE.set(LLM_TEMPERATURE)
     today_token, earlier_token, greet_token = _TODAY.set(None), _EARLIER_REPLIES.set(()), _DROP_GREETING.set(False)
+    facts_token, sensitive_token, clash_token = _FACTS.set(None), _SENSITIVE.set(None), _CLASH.set(None)
     try:
         if not use_memory:
             return await _reply_without_memory(companion, tenant_id, message, model, app_data,
@@ -327,6 +337,9 @@ async def reply(
         _VERDICT.reset(verdict_token)
         _TEMPERATURE.reset(heat_token)
         _TODAY.reset(today_token)
+        _FACTS.reset(facts_token)
+        _SENSITIVE.reset(sensitive_token)
+        _CLASH.reset(clash_token)
         _EARLIER_REPLIES.reset(earlier_token)
         sem.release()
 
@@ -356,17 +369,23 @@ async def continue_reply(turn_id: str, tenant_id: str, results: list[ToolResult]
         tools = [AppTool(**t) for t in turn.get("tools") or []]
         extra, log = app_tools.round_messages(
             provider, state.get("assistant_text") or "", state["calls"], results, {t.name for t in tools})
-        return await _run_rounds(
-            companion, provider, tenant_id, conversation, state["user_message"],
-            state["prompt"] + extra, tools, int(turn["round"]) + 1, state.get("tool_log", []) + log,
-            time.monotonic(), model=model, kb=KbResult.from_json(state.get("kb")),
-            reply_format=(ReplyFormat(**state["reply_format"]).with_asked(state.get("asked") or [])
-                          if state.get("reply_format") else None),
-            app_data=state.get("app_data"),
-            distress=bool(state.get("distress")),
-            no_window=bool(state.get("no_window")),
-            clarify=chat_facts.Conflict(**state["clarify"]) if state.get("clarify") else None,
-        )
+        # a paused turn from before 9 Dec may still hold "clarify": ignored. Set here, reset in the finally below.
+        clash_token = _CLASH.set(chat_facts.Clash(**state["clash"]) if state.get("clash") else None)
+        sensitive_token = _SENSITIVE.set(state.get("sensitive"))
+        try:
+            return await _run_rounds(
+                companion, provider, tenant_id, conversation, state["user_message"],
+                state["prompt"] + extra, tools, int(turn["round"]) + 1, state.get("tool_log", []) + log,
+                time.monotonic(), model=model, kb=KbResult.from_json(state.get("kb")),
+                reply_format=(ReplyFormat(**state["reply_format"]).with_asked(state.get("asked") or [])
+                              if state.get("reply_format") else None),
+                app_data=state.get("app_data"),
+                distress=bool(state.get("distress")),
+                no_window=bool(state.get("no_window")),
+            )
+        finally:
+            _CLASH.reset(clash_token)
+            _SENSITIVE.reset(sensitive_token)
     finally:
         sem.release()
 
@@ -474,6 +493,8 @@ async def _reply_without_memory(companion: dict, tenant_id: str, message: str,
         text, _ = crisis.with_helpline(text, line_language(companion))
     text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, message)
     text, shape = _date_periods(text, shape, companion, app_data)
+    if companion.get("chart_guard"):   # the verdict word alone, the period on the next line (AstroTamil 9 Dec)
+        text, shape = _each_bubble(text, shape, split_verdict)
     if distress:
         text, shape = _crisis_shape(text, shape, companion)
     logger.info("companion %s: reply without memory done (total %dms)", companion["id"],
@@ -548,36 +569,26 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
 
     now = datetime.now(timezone.utc)
     facts_record = dict(person.get("chat_facts") or {}) if person else {}
+    facts_before = facts_record   # merge copies: this message's own facts can't explain it away
     facts_dirty = False
-    conflict: chat_facts.Conflict | None = None
-    resolved: tuple[str, str] | None = None
-    before_oc: dict = {}
+    clash: chat_facts.Clash | None = None
     if companion.get("chart_guard") and rw is not None and person is not None:
         # the quotes are the person's own words: birth details are cut before they are saved or shown (birth_guard)
         found = [dataclasses.replace(f, quote=strip_birth_text(f.quote) or "")
-                 for f in chat_facts.parse_facts(rw.life_facts)]
-        before_oc = facts_record.get("open_conflict") if isinstance(facts_record.get("open_conflict"), dict) else {}
-        if found or isinstance(facts_record.get("open_conflict"), dict):
-            merged_facts, conflict = chat_facts.merge(facts_record, found, now)
-            resolved = chat_facts.resolved_from(facts_record, merged_facts)
+                 for f in chat_facts.parse_facts(rw.life_facts) if chat_facts.about(f.name, message)]
+        if found or any(k in facts_record for k in ("open_conflict", "assumed_note")):   # pre-9 Dec rows clean up
+            merged_facts, clash = chat_facts.merge(facts_record, found, now)
             facts_dirty = merged_facts != facts_record   # no write when the message changed nothing
             facts_record = merged_facts
 
-    if resolved is not None and resolved[1] == before_oc.get("old"):   # the old value lost: verdicts rested on it
-        losing_fact = resolved[0]
-        withdraw_topics = (["marriage"] if losing_fact == "marital_status"
-                           else ["children"] if losing_fact == "children" else [])
+    if clash is not None and (facts_record.get(clash.fact) or {}).get("value") == clash.new:
+        # the old value lost: verdicts rested on it
+        withdraw_topics = (["marriage"] if clash.fact == "marital_status"
+                           else ["children"] if clash.fact == "children" else [])
         if withdraw_topics and playground.current() is None and person is not None:
             await store.withdraw_verdicts(tenant_id, companion_id, person["id"], withdraw_topics)
         if slot is not None and any(t in slot.topic for t in withdraw_topics):
             slot = None
-
-    if conflict is None and isinstance(facts_record.get("open_conflict"), dict):
-        oc = facts_record["open_conflict"]
-        conflict = chat_facts.Conflict(
-            fact=oc["fact"], old=oc["old"], new=oc["new"],
-            old_quote=oc.get("old_quote", ""), new_quote=oc.get("new_quote", ""), sensitive=False,
-        )
 
     mood = _mood(conversation, companion)
     distress = crisis.is_distress(message)
@@ -618,25 +629,20 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
             code_note="off-topic: a daily prediction or lucky number; one polite line, no reading",
         )
 
-    if conflict and conflict.sensitive and not distress:
-        if facts_dirty and playground.current() is None and person is not None:
-            await store.set_chat_facts(tenant_id, person["id"], facts_record)
-        _VERDICT.set(None)
-        return await _finish(
-            companion, tenant_id, conversation, message,
-            f"[mood: {mood}] [used: talk] [tag: ask_back] {chat_facts.care_line(line_language(companion))}",
-            [], started, 0, kb, reply_format,
-            code_note="care: second marriage asked while married; no prediction",
-        )
+    sensitive = (astrology.sensitive_kind(message, facts_before)
+                 if companion.get("chart_guard") and not distress else None)
+    _SENSITIVE.set(sensitive)
+    if distress:   # a crisis reply keeps its own care shape: no clash bubble on top
+        clash = None
+    _CLASH.set(clash)
 
-    clarify = conflict if (conflict and not conflict.sensitive) else None
     married_marriage_when = (
         companion.get("chart_guard")
         and (facts_record.get("marital_status") or {}).get("value") == "married"
         and chip_repeats.topics(message) == {"marriage"}   # "married 5 years, job eppo?" keeps its job window
         and "when" in chip_repeats.kinds(message)
     )
-    no_window = clarify is not None or bool(married_marriage_when)
+    no_window = bool(married_marriage_when) or sensitive is not None
     if no_window:
         slot = None
 
@@ -651,27 +657,27 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
     last_assistant = next((m for m in reversed(history) if m.get("role") == "assistant"), None)
     code = last_assistant.get("code_note") if last_assistant else None
     record = (strip_birth_text(chat_facts.record_block(facts_record, charts=charts, safety=safety, bot_said=bot_said,
-                                                      code=code)) or None
+                                                      code=code, clash=clash is not None)) or None
               if companion.get("chart_guard") else None)   # phase 2: other characters are unchanged
     linked_text = _rulebook_text(companion, message, app_data)
-    record = "\n".join(x for x in (record, linked_text) if x) or None
-    if facts_record.pop("assumed_note", None):
-        facts_dirty = True
+    record = "\n".join(x for x in (record, linked_text, sensitive and astrology.sensitive_note(sensitive)) if x) or None
     if facts_dirty and playground.current() is None and person is not None:
         await store.set_chat_facts(tenant_id, person["id"], facts_record)
+    if person is not None:
+        _FACTS.set((person["id"], facts_record))
 
     msg_topics = chip_repeats.topics(message)
     if agentic:
         return await _agentic(companion, provider, tenant_id, conversation, person, message, history,
                               memory_context, mood, tools, started, model, ov, app_data, who, reply_format,
-                              distress=distress, no_window=no_window, clarify=clarify)
+                              distress=distress, no_window=no_window)
     if slot is not None and slot.kind == "verdict" and is_small_talk(kb):   # build_messages gives small talk no verdict
         slot = None
     _VERDICT.set(slot)
     prompt = build_messages(companion, mood, kb, memory_context, history, message, _person_today(companion, person),
                             app_data=app_data, who=who, reply_format=reply_format,
                             earlier=slot.earlier if slot else None, earlier_remedy=slot.remedy if slot else None,
-                            record=record, topics=msg_topics)
+                            record=record, topics=msg_topics, no_window=no_window)
     _steady(companion, message, kb)
     raw_rules = [r for r in (companion.get("rules") or []) if r.strip()]
     rules_sent = (len(rule_router.select_rules(raw_rules, companion.get("rule_tags") or [], msg_topics, is_small_talk(kb)))
@@ -682,9 +688,7 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
                kb_small_talk=is_small_talk(kb), shortcut_hit=bool(kb and kb.shortcut_hit), rules_sent=rules_sent)
     result = await _run_rounds(companion, provider, tenant_id, conversation, message, prompt, tools, 1, [], started,
                                model=model, kb=kb, reply_format=reply_format, app_data=app_data,
-                               distress=distress, no_window=no_window, clarify=clarify)
-    if clarify is not None and result.status == "done" and playground.current() is None and person is not None:
-        await store.set_chat_facts(tenant_id, person["id"], chat_facts.mark_asked(facts_record))
+                               distress=distress, no_window=no_window)
     return result
 
 
@@ -736,11 +740,21 @@ async def _shaped(tenant_id: str, text: str, raw: str | None, basis: str | None,
     if fmt is not None:
         asked = _asked_texts(fmt, question)
         language = chip_pair.chip_language(companion, question)
-        chips = await chip_pair.two(tenant_id, companion, person_id, shape["chips"], asked, language)
+        held = _FACTS.get()
+        chips = await chip_pair.two(tenant_id, companion, person_id, shape["chips"], asked, language,
+                                    status=_chip_status(companion, held[1] if held else None),
+                                    tags=chip_tags(raw or text))
         shape["chips"] = chip_pair.up_to_two(chips, language, asked)
         chip_pair.remember(tenant_id, companion["id"], person_id, shape["chips"], language)
     shape["show_astrologer_card"], shape["topic"] = _app_flags(companion, fmt, question, shape.get("tag"))
     return text, shape
+
+
+def _chip_status(companion: dict, facts: dict | None) -> set[str] | None:
+    """What the chat says of the person's life, for an astrology character's chips (AstroTamil 9 Dec, point 1):
+    {"marital_status": {"value": "married"}} -> {"married"}; nothing known -> set() (only chips that fit anyone).
+    None for every other character: its chips are not filtered."""
+    return chip_audience.status_of(facts) if companion.get("chart_guard") else None
 
 
 def _app_flags(companion: dict, fmt: ReplyFormat | None, question: str, tag: str | None) -> tuple[bool | None, str | None]:
@@ -769,7 +783,8 @@ async def error_chips(tenant_id: str, companion_id: str, external_user_id: str, 
                 fmt = await _with_asked(ReplyFormat(), tenant_id, companion_id, person) if person else ReplyFormat()
                 asked = _asked_texts(fmt, message)
                 chips = await chip_pair.two(tenant_id, companion, (person or {}).get("id"), [], asked, language,
-                                            may_seed=False)
+                                            may_seed=False,
+                                            status=_chip_status(companion, (person or {}).get("chat_facts")))
     except Exception as exc:
         logger.warning("companion %s: error chips fell back to the floor (%s)", companion_id, type(exc).__name__)
     return chip_pair.up_to_two(chips, language, asked)
@@ -805,7 +820,7 @@ async def _agentic(companion: dict, provider: str, tenant_id: str, conversation:
                    started: float, model: str | None, ov: "playground.Overrides",
                    app_data: str | None = None, who: str | None = None,
                    reply_format: ReplyFormat | None = None, distress: bool = False,
-                   no_window: bool = False, clarify: "chat_facts.Conflict | None" = None) -> CompanionReply:
+                   no_window: bool = False) -> CompanionReply:
     offered = [t for t in (SEARCH_MEMORY, SEARCH_KNOWLEDGE)
                if ov.sources == "all" or (ov.sources == "memories") == (t is SEARCH_MEMORY)]
     if not companion.get("knowledge_collection_id"):
@@ -817,7 +832,7 @@ async def _agentic(companion: dict, provider: str, tenant_id: str, conversation:
                                 app_data=app_data, who=who, reply_format=reply_format, topics=msg_topics)
         return await _run_rounds(companion, provider, tenant_id, conversation, message, prompt, tools, 1, [],
                                  started, model=model, reply_format=reply_format, distress=distress,
-                                 no_window=no_window, clarify=clarify)
+                                 no_window=no_window)
     search_names = {t.name for t in offered}
     # The app's own tools are offered too (search tool names win a clash). An app-tool call here is not
     # run in round 1: round 2 offers the app tools again, after any searches, through the normal pause path.
@@ -840,7 +855,7 @@ async def _agentic(companion: dict, provider: str, tenant_id: str, conversation:
     if not calls and not wants_app:
         ov.note(f"Round 1: answered without searching ({llm_ms} ms)")
         return await _finish(companion, tenant_id, conversation, message, raw, [], started, llm_ms, None,
-                             reply_format, distress=distress, no_window=no_window, clarify=clarify)
+                             reply_format, distress=distress, no_window=no_window)
     if wants_app:
         ov.note("Round 1: asked for an app tool; it is offered again in round 2")
 
@@ -862,7 +877,7 @@ async def _agentic(companion: dict, provider: str, tenant_id: str, conversation:
                             app_data=app_data, who=who, reply_format=reply_format, topics=msg_topics)
     reply = await _run_rounds(companion, provider, tenant_id, conversation, message, prompt, tools, 2, log, started,
                               model=model, kb=kb, reply_format=reply_format, distress=distress,
-                              no_window=no_window, clarify=clarify)
+                              no_window=no_window)
     total = int((time.monotonic() - started) * 1000)
     ov.note(f"Round 2: reply written ({total} ms total)" if reply.status == "done"
             else f"Round 2: paused for app tools ({total} ms so far)")
@@ -881,8 +896,7 @@ async def _run_rounds(companion: dict, provider: str, tenant_id: str, conversati
                       prompt: list[dict], tools: list[AppTool], round_no: int, tool_log: list[dict],
                       started: float, *, model: str | None = None, kb: KbResult | None = None,
                       reply_format: ReplyFormat | None = None, app_data: str | None = None,
-                      distress: bool = False, no_window: bool = False,
-                      clarify: "chat_facts.Conflict | None" = None) -> CompanionReply:
+                      distress: bool = False, no_window: bool = False) -> CompanionReply:
     """One LLM round. Either pauses for app tools (status tool_call) or finishes the reply.
     kb: the passages in the prompt. It rides along (and into a paused turn's state) so the finished
     reply can be checked against what was really supplied. reply_format rides along the same way, and
@@ -914,7 +928,7 @@ async def _run_rounds(companion: dict, provider: str, tenant_id: str, conversati
         return await _run_rounds(companion, provider, tenant_id, conversation, user_message,
                                  prompt + extra, tools, round_no + 1, tool_log + log, started, model=model, kb=kb,
                                  reply_format=reply_format, app_data=app_data, distress=distress,
-                                 no_window=no_window, clarify=clarify)
+                                 no_window=no_window)
     if calls:
         state = {"prompt": prompt, "calls": calls, "assistant_text": raw or "",
                  "user_message": user_message, "tool_log": tool_log}
@@ -933,8 +947,10 @@ async def _run_rounds(companion: dict, provider: str, tenant_id: str, conversati
             state["distress"] = True
         if no_window:
             state["no_window"] = True
-        if clarify is not None:
-            state["clarify"] = clarify.__dict__
+        if _CLASH.get() is not None:   # the resumed turn still opens with the clash bubble
+            state["clash"] = dataclasses.asdict(_CLASH.get())
+        if _SENSITIVE.get():           # and still ends with the sensitive close line, with no remedy
+            state["sensitive"] = _SENSITIVE.get()
         turn_id = await store.create_pending_turn(
             tenant_id, companion_id, conversation["id"], state, [t.model_dump() for t in tools], round_no)
         logger.info("companion %s: paused for %d tool call(s) on round %d (llm %dms)",
@@ -948,7 +964,7 @@ async def _run_rounds(companion: dict, provider: str, tenant_id: str, conversati
                                            user_message=user_message)
     return await _finish(companion, tenant_id, conversation, user_message, raw, tool_log, started, llm_ms, kb,
                          reply_format, chart_failed, app_data=app_data, distress=distress,
-                         no_window=no_window, clarify=clarify)
+                         no_window=no_window)
 
 
 async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw: str | None,
@@ -1145,6 +1161,57 @@ def _date_periods(text: str, shape: dict, companion: dict, app_data: str | None)
     return "\n\n".join(bubbles), {**shape, "bubbles": bubbles}
 
 
+async def _clash_first(tenant_id: str, text: str, shape: dict, companion: dict,
+                       message: str) -> tuple[str, dict]:
+    """Code's clash bubble first (chat_facts.clash_line), then the answer in the bubbles left (AstroTamil 9 Dec,
+    point 5). The ending used is saved, so the next clash in this chat gets another of the client's four."""
+    clash, held = _CLASH.get(), _FACTS.get()
+    _CLASH.set(None)   # told once
+    record = dict(held[1]) if held else {}
+    used = list(record.get("endings_used") or [])
+    language = "ta" if re.search(r"[\u0B80-\u0BFF]", text) else line_language(companion) or "en"
+    line, ending = chat_facts.clash_line(language, clash, used, _TODAY.get() or datetime.now(timezone.utc).date(),
+                                         message)
+    if shape.get("bubbles"):
+        bubbles = [line, *fit_bubbles(shape["bubbles"], MAX_BUBBLES - 1)]
+        text, shape = "\n\n".join(bubbles), {**shape, "bubbles": bubbles}
+    else:
+        text = f"{line}\n\n{text}"
+    if held:
+        record = chat_facts.mark_told(record, clash)
+        record["endings_used"] = (used + [ending])[-len(chat_facts.CLASH_ENDINGS["ta"]):]
+        _FACTS.set((held[0], record))
+        if playground.current() is None:
+            await store.set_chat_facts(tenant_id, held[0], record)
+    return text, shape
+
+
+def _sensitive_close(text: str, shape: dict, companion: dict) -> tuple[str, dict]:
+    """A sensitive question's reply ends with code's line (talking to our astrologer will help more), shows the
+    astrologer card, and counts as an answer. The line goes on the last bubble, in the reply's own script."""
+    language = "ta" if re.search(r"[\u0B80-\u0BFF]", text) else line_language(companion) or "en"
+    line = astrology.SENSITIVE_CLOSE.get(language, astrology.SENSITIVE_CLOSE["en"])
+    if line in text:
+        return text, shape
+    shape = dict(shape)
+    if shape.get("show_astrologer_card") is not None:
+        shape["show_astrologer_card"] = True
+    if shape.get("tag") in ("ask_back", "need_details", "greeting"):
+        shape["tag"] = "counted"
+    if not shape.get("bubbles"):
+        return f"{text.rstrip()}\n{line}", shape
+    bubbles = [*shape["bubbles"][:-1], f"{shape['bubbles'][-1].rstrip()}\n{line}"]
+    return "\n\n".join(bubbles), {**shape, "bubbles": bubbles}
+
+
+def _each_bubble(text: str, shape: dict, step) -> tuple[str, dict]:
+    """One text step applied to the reply and to each bubble alike, so the two never differ."""
+    if not shape.get("bubbles"):
+        return step(text), shape
+    bubbles = [step(b) for b in shape["bubbles"]]
+    return "\n\n".join(bubbles), {**shape, "bubbles": bubbles}
+
+
 def _profile_reading(text: str, fmt: ReplyFormat | None) -> bool:
     """A reply tagged need_details ("another person's profile is needed") that asks nothing back is a reading: for a
     close-family question that tag is expected, and code's line is the profile ask (full eval 9 Dec: "மகனின் ஜாதகம்
@@ -1169,9 +1236,33 @@ def _family_opening(text: str, companion: dict, message: str | None, app_data: s
             or _handed_off(basis, companion) or (_not_an_answer(text, fmt) and not _profile_reading(text, fmt))
             or is_small_talk(kb)
             or not (member := astrology.family_member(message))
-            or chart_check.parse_app_data(strip_app_data(app_data)).empty()):
+            or chart_check.parse_app_data(strip_app_data(app_data)).empty()
+            or _family_line_shown_today(member) or _SENSITIVE.get()):
         return text
     return put_first(text, astrology.family_line(member))
+
+
+def _family_line_shown_today(member: str) -> bool:
+    """The member's profile line already opened a reply on the person's day: {"family_line_on": {"husband":
+    "2026-12-09"}} on 9 Dec -> True for "husband", False for "mother"."""
+    held, today = _FACTS.get(), _TODAY.get()
+    return bool(held and today) and (held[1].get("family_line_on") or {}).get(member) == today.isoformat()
+
+
+async def _note_family_line(tenant_id: str, text: str, message: str | None) -> None:
+    """After a saved reply that opened with a member's profile line: remember today for that member, so the next
+    question about them today goes straight to the verdict. Only today's dates are kept."""
+    held, today = _FACTS.get(), _TODAY.get()
+    member = astrology.family_member(message)
+    if not (held and today and member) or astrology.family_line(member) not in text:
+        return
+    person_id, record = held
+    day = today.isoformat()
+    on = {m: d for m, d in (record.get("family_line_on") or {}).items() if d == day}
+    record = {**record, "family_line_on": {**on, member: day}}
+    _FACTS.set((person_id, record))
+    if playground.current() is None:
+        await store.set_chat_facts(tenant_id, person_id, record)
 
 
 def _ensure_remedy(raw: str | None, companion: dict, message: str | None, kb: KbResult | None,
@@ -1373,8 +1464,7 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
                   tool_log: list[dict], started: float, llm_ms: int, kb: KbResult | None = None,
                   reply_format: ReplyFormat | None = None, chart_failed: bool = False,
                   app_data: str | None = None, code_note: str | None = None,
-                  distress: bool = False, no_window: bool = False,
-                  clarify: "chat_facts.Conflict | None" = None) -> CompanionReply:
+                  distress: bool = False, no_window: bool = False) -> CompanionReply:
     """app_data: what the app sent with this message; a live reply keeps it 7 days (app_data_log.py).
     code_note: why code wrote or modified the assistant reply (saved on companion_messages.code_note).
     distress: True when the user message matched crisis.DISTRESS, guaranteeing 14416 in the reply."""
@@ -1382,16 +1472,17 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
     slot = _VERDICT.get()
     raw = verdicts.keep(raw, slot)   # a repeat question gets its saved verdict back, word for word
     raw = _window_rules(raw, companion, user_message, app_data, kb, slot, no_window)
-    if code_note is None:   # code's own lines (porutham, care, crisis hold, off-topic) are not readings
+    sensitive = _SENSITIVE.get()
+    if sensitive and code_note is None:   # no verdict and no remedy (AstroTamil 9 Dec, point 3)
+        raw = drop_remedy(drop_window(raw))
+        code_note = f"sensitive: {sensitive}; no verdict or remedy, close line added by code"
+    elif code_note is None:   # code's own lines (porutham, crisis hold, off-topic) are not readings
         raw = _ensure_remedy(raw, companion, user_message, kb, distress)
         raw = _ensure_doctor(raw, companion, user_message, distress)
     text, mood, basis, sources = _read_reply(raw, _mood(conversation, companion), kb, companion,
                                              reply_format, chart_failed)
-    if clarify is not None and not _handed_off(basis, companion) and not _asks_back(text):
-        text = chat_facts.clarify_line(line_language(companion), clarify.old_quote, clarify.new_quote)
-        basis = "chat"
-        if code_note is None:
-            code_note = "clarify: the person's facts disagree; asked before predicting"
+    if sensitive and not _handed_off(basis, companion):   # code's close line is the one referral
+        text = drop_sentences(text, astrology.sensitive_drop) or text
     if code_note is None and _handed_off(basis, companion):
         code_note = ("handoff line: the chart facts in the draft were wrong twice" if basis == "handoff"
                      else "handoff line: no book passage answered this and own reasoning is off")
@@ -1410,6 +1501,12 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
     text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, user_message,
                                 conversation["end_user_id"])
     text, shape = _date_periods(text, shape, companion, app_data)
+    if companion.get("chart_guard"):   # the verdict word alone, the period on the next line (AstroTamil 9 Dec)
+        text, shape = _each_bubble(text, shape, split_verdict)
+    if sensitive and not _handed_off(basis, companion):
+        text, shape = _sensitive_close(text, shape, companion)
+    if _CLASH.get() is not None and _has_text(raw, with_format=reply_format is not None):
+        text, shape = await _clash_first(tenant_id, text, shape, companion, user_message)
     if distress:   # one short care bubble, then the helpline in its own bubble (eval 7 Dec: 430 characters in one)
         text, shape = _crisis_shape(text, shape, companion)
     if not _has_text(raw, with_format=reply_format is not None):
@@ -1426,6 +1523,8 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
                                      chips=shape.get("chips"), reply_tag=shape.get("tag"))
     if mood != conversation.get("mood"):
         await store.set_conversation_mood(tenant_id, conversation["id"], mood)
+    if companion.get("chart_guard"):
+        await _note_family_line(tenant_id, text, user_message)
     if not chart_failed and basis != "handoff":   # a window the chart guard rejected twice is not one to repeat
         await verdicts.remember(slot, raw)   # only a first answer is saved, and keep() left that one as the model wrote it
     try:
