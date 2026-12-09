@@ -2544,9 +2544,10 @@ async def clear_negative_reply(
 @router.get("/broadcast-scores-csv")
 async def download_broadcast_scores_csv(
     broadcast_id: str = Query(..., description="Broadcast UUID"),
-    tenant_id: str = Depends(get_tenant_id),
+    ctx: dict = Depends(require_outbound_read),  # names and phones: Outbound leads access only
 ):
     """Download per-lead interest CSV for a specific broadcast (product-specific scoring)."""
+    tenant_id = ctx["tenant_id"]
     db = get_supabase()
 
     score_rows = (
@@ -2561,7 +2562,7 @@ async def download_broadcast_scores_csv(
     lead_ids = [r["lead_id"] for r in score_rows if r.get("lead_id")]
     lead_map: dict[str, dict] = {}
     if lead_ids:
-        leads = db.table("leads").select("id,name,phone").in_("id", lead_ids).execute()
+        leads = db.table("leads").select("id,name,phone").in_("id", lead_ids).eq("tenant_id", tenant_id).execute()
         lead_map = {l["id"]: l for l in (leads.data or [])}
 
     # Resolve broadcast template name
@@ -2571,6 +2572,7 @@ async def download_broadcast_scores_csv(
             db.table("scheduled_broadcasts")
             .select("template_name")
             .eq("id", broadcast_id)
+            .eq("tenant_id", tenant_id)
             .maybe_single()
             .execute()
         )
@@ -3257,9 +3259,10 @@ async def download_broadcast_tag_csv(
     broadcast_id: str = Query(..., description="Broadcast UUID"),
     tag_id: str | None = Query(None, description="Tag UUID (optional, used for filename)"),
     segment: str = Query("", description="Filter by segment: A=hot, B=warm, C=cold, D=disqualified, empty=all"),
-    tenant_id: str = Depends(get_tenant_id),
+    ctx: dict = Depends(require_outbound_read),  # names and phones: Outbound leads access only
 ):
     """Per-broadcast segment CSV. OPTED_OUT exports a dedicated opted-out sheet."""
+    tenant_id = ctx["tenant_id"]
     db = get_supabase()
 
     recipients_resp = (
@@ -3275,7 +3278,7 @@ async def download_broadcast_tag_csv(
     template_name = broadcast_id[:8]
     broadcast_sent_at: str | None = None
     try:
-        sb_resp = db.table("scheduled_broadcasts").select("template_name,created_at").eq("id", broadcast_id).maybe_single().execute()
+        sb_resp = db.table("scheduled_broadcasts").select("template_name,created_at").eq("id", broadcast_id).eq("tenant_id", tenant_id).maybe_single().execute()
         if sb_resp and sb_resp.data:
             template_name = sb_resp.data.get("template_name") or broadcast_id[:8]
             broadcast_sent_at = sb_resp.data.get("created_at")
