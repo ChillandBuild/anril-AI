@@ -245,6 +245,104 @@ class FleetTokenUsageTests(unittest.TestCase):
         sizes = [len(c.args[1]) for c in db.table("tenants").select.return_value.in_.call_args_list]
         self.assertEqual(sorted(sizes), [50, 200, 200])
 
+    # ---- split by product: Anril Sales, Anril Agents, Testing (2026-12-09) ----
+
+    _RATED = [{"provider": "gemini", "model": "g", "input_rate_per_1k_inr": 0.01, "output_rate_per_1k_inr": 0.01}]
+
+    def _product_rows(self):
+        return [
+            self._row("t1", "ai_reply", "gemini", "g", 4, 100_000),          # sales   ₹1.00
+            self._row("t1", "companion_reply", "gemini", "g", 2, 200_000),   # agents  ₹2.00
+            self._row("t1", "eval_grader", "gemini", "g", 1, 50_000),        # testing ₹0.50
+            self._row("t2", "ai_reply", "gemini", "g", 3, 300_000),          # sales   ₹3.00
+            self._row("t2", "embed_knowledge", "jina", "jina-embeddings-v3", 9, 70_000),   # never in the split
+        ]
+
+    def _fleet(self, mock_get_db, current, prior=None, query="all_time=true", rates=None):
+        self._mock_db(mock_get_db, current, prior_rows=prior, tenant_names={"t1": "A", "t2": "B"},
+                      rate_rows=self._RATED if rates is None else rates)
+        res = self.client.get(f"/api/v1/operator/token-usage/fleet?{query}")
+        self.assertEqual(res.status_code, 200)
+        return res.json()["data"]
+
+    @patch("app.routes.operator.get_supabase")
+    def test_fleet_totals_split_by_product(self, mock_get_db):
+        bp = self._fleet(mock_get_db, self._product_rows())["by_product"]
+
+        self.assertEqual((bp["sales"]["calls"], bp["sales"]["tokens"], bp["sales"]["clients"]), (7, 400_000, 2))
+        self.assertEqual((bp["agents"]["calls"], bp["agents"]["tokens"], bp["agents"]["clients"]), (2, 200_000, 1))
+        self.assertEqual((bp["testing"]["calls"], bp["testing"]["tokens"], bp["testing"]["clients"]), (1, 50_000, 1))
+        self.assertAlmostEqual(bp["sales"]["estimated_cost"], 4.0)
+        self.assertAlmostEqual(bp["agents"]["estimated_cost"], 2.0)
+        self.assertAlmostEqual(bp["testing"]["estimated_cost"], 0.5)
+        self.assertAlmostEqual(bp["sales"]["share_of_cost"], 4.0 / 6.5)
+        self.assertFalse(any(p["has_unrated"] for p in bp.values()))
+
+    @patch("app.routes.operator.get_supabase")
+    def test_fleet_product_split_adds_up_to_totals(self, mock_get_db):
+        body = self._fleet(mock_get_db, self._product_rows())
+        bp, totals = body["by_product"].values(), body["totals"]
+
+        self.assertEqual(sum(p["calls"] for p in bp), totals["calls"])
+        self.assertEqual(sum(p["tokens"] for p in bp), totals["input_tokens"] + totals["output_tokens"])
+        self.assertAlmostEqual(sum(p["estimated_cost"] for p in bp), totals["estimated_cost"])
+        self.assertAlmostEqual(sum(p["share_of_cost"] for p in bp), 1.0)
+
+    @patch("app.routes.operator.get_supabase")
+    def test_fleet_product_trend_compares_rupees_with_prior(self, mock_get_db):
+        prior = [self._row("t1", "companion_reply", "gemini", "g", 1, 1_000_000, date="2026-06-19")]   # ₹10
+        current = [self._row("t1", "companion_reply", "gemini", "g", 1, 2_000_000),                    # ₹20
+                   self._row("t1", "ai_reply", "gemini", "g", 1, 100_000)]
+        bp = self._fleet(mock_get_db, current, prior=prior, query="range_days=30")["by_product"]
+
+        self.assertEqual(bp["agents"]["trend_pct"], 100)
+        self.assertIsNone(bp["sales"]["trend_pct"])     # no Sales usage in the prior window
+        self.assertIsNone(bp["testing"]["trend_pct"])
+
+    @patch("app.routes.operator.get_supabase")
+    def test_all_time_product_trend_is_none(self, mock_get_db):
+        bp = self._fleet(mock_get_db, self._product_rows())["by_product"]
+        self.assertTrue(all(p["trend_pct"] is None for p in bp.values()))
+
+    @patch("app.routes.operator.get_supabase")
+    def test_leaderboard_splits_each_client_by_product(self, mock_get_db):
+        rows = {r["tenant_id"]: r for r in self._fleet(mock_get_db, self._product_rows())["leaderboard"]}
+        t1, t2 = rows["t1"]["by_product"], rows["t2"]["by_product"]
+
+        self.assertEqual((t1["sales"]["tokens"], t1["agents"]["tokens"], t1["testing"]["tokens"]), (100_000, 200_000, 50_000))
+        self.assertAlmostEqual(t1["agents"]["estimated_cost"], 2.0)
+        self.assertAlmostEqual(t2["sales"]["estimated_cost"], 3.0)
+        self.assertEqual(t2["agents"], {"tokens": 0, "estimated_cost": 0.0, "has_unrated": False})
+        self.assertEqual(t2["testing"]["tokens"], 0)
+
+    @patch("app.routes.operator.get_supabase")
+    def test_product_split_adds_up_to_the_row(self, mock_get_db):
+        for row in self._fleet(mock_get_db, self._product_rows())["leaderboard"]:
+            bp = row["by_product"].values()
+            self.assertEqual(sum(p["tokens"] for p in bp), row["input_tokens"] + row["output_tokens"])
+            self.assertAlmostEqual(sum(p["estimated_cost"] for p in bp), row["estimated_cost"])
+
+    @patch("app.routes.operator.get_supabase")
+    def test_unrated_model_flags_only_its_product(self, mock_get_db):
+        current = [self._row("t1", "companion_reply", "gemini", "no-rate", 1, 1000),
+                   self._row("t1", "ai_reply", "gemini", "g", 1, 1000)]
+        body = self._fleet(mock_get_db, current)
+
+        self.assertTrue(body["by_product"]["agents"]["has_unrated"])
+        self.assertFalse(body["by_product"]["sales"]["has_unrated"])
+        row = body["leaderboard"][0]["by_product"]
+        self.assertTrue(row["agents"]["has_unrated"])
+        self.assertFalse(row["sales"]["has_unrated"])
+
+    @patch("app.routes.operator.get_supabase")
+    def test_embeddings_stay_out_of_the_product_split(self, mock_get_db):
+        body = self._fleet(mock_get_db, self._product_rows())
+        t2 = next(r for r in body["leaderboard"] if r["tenant_id"] == "t2")
+
+        self.assertEqual(t2["embed_tokens"], 70_000)
+        self.assertEqual(t2["by_product"]["sales"]["tokens"], 300_000)
+        self.assertEqual(sum(p["calls"] for p in body["by_product"].values()), 10)   # embedding calls (9) left out
+
 
 if __name__ == "__main__":
     unittest.main()

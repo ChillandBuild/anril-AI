@@ -386,4 +386,6 @@ async def main() -> int:
 
 
 if __name__ == "__main__":
+    from app.services import token_meter
+    token_meter.mark_process_as_testing()   # AI Spend: this run's spend is Testing, not the client's
     raise SystemExit(asyncio.run(main()))
