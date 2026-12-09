@@ -40,11 +40,13 @@ MIN_SECRET_CHARS = 32      # same floor as routes/voice_campaign_hooks.py checks
 RING_SECONDS = 30          # how long the phone rings before "no answer"
 MAX_CALL_SECONDS = 180     # a 2-minute recording, one replay, and time to press the key
 WAIT_FOR_KEY_SECONDS = 8   # silence after the recording before it is replayed once
-# No call asks Piopiy to record (Prem, 9 Dec 2026): recording is the Piopiy app's own "Call Recording" setting.
-# The documented record step was refused with INVALID_PCMO_SCHEMA on real calls (7 and 9 Dec 2026): outbound calls
-# were cut at 0 s and a call-back reply holding it dropped after one ring, because a refused step stops the call.
-# "record": false is not sent either, so it cannot override the app's setting. A report that carries a recording
-# link shows it in the "recording hint" log (routes/voice_campaign_hooks.py).
+# No call asks Piopiy to record. The documented record step was refused with INVALID_PCMO_SCHEMA on real calls
+# (7 and 9 Dec 2026): outbound calls were cut at 0 s and a call-back reply holding it dropped after one ring.
+# Every outbound call says "record": false (Prem, 9 Dec 2026, root cause): with the key left out Piopiy tried to
+# record the press-1 bridge on an account without recording and ended the call ~1 s after the connect, 4 tries
+# out of 4, any numbers, app switch on or off; the 1 Dec calls that rang and talked sent "record": false.
+# When TeleCMI enables recording for the account, drop the key and test a press-1 connect before trusting it.
+# A report that carries a recording link shows it in the "recording hint" log (routes/voice_campaign_hooks.py).
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 
 
@@ -82,8 +84,8 @@ def build_connect_step(*, caller_id: str, to_number: str, call_row_id: str, tag:
 
 
 def _call_options(max_seconds: int) -> dict:
-    """How long the call may last and ring. Nothing about recording: the Piopiy app's setting decides."""
-    return {"max_duration_sec": max_seconds, "ring_timeout_sec": RING_SECONDS}
+    """How long the call may last and ring, and "record": false (see the recording note by the constants)."""
+    return {"max_duration_sec": max_seconds, "ring_timeout_sec": RING_SECONDS, "record": False}
 
 
 def build_call_body(*, caller_id: str, to_number: str, audio_url: str, call_row_id: str,
