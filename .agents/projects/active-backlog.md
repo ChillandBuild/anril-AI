@@ -172,15 +172,13 @@ The 36 partly built ones went on a decision page (https://claude.ai/artifact/9b9
 - **Nested-packages confirmation summary doesn't show the price/total before payment (found 2026-08-25)**: `_summary_block()` (`intake.py`) only renders collected field values — the customer's first sight of the actual amount they're about to pay is Razorpay's own checkout page, not the "is this correct?" confirmation step. Now that a leaf's price can be a package-only base or package+addons depending on what was picked, showing the total here (same Python-rendered-fact pattern as the addon offer fix) would close the gap.
 - **`change_session_package` doesn't clear `selected_addons` on a staff-triggered package override (found 2026-08-25)**: resets `total_amount_paise` to the new package's base price correctly, but the old package's `selected_addons` array is left untouched — a stale addon list could sit next to a total that no longer includes them. Staff-only dashboard tool (`PATCH /api/v1/intake/sessions/{id}/package`), not part of the customer WhatsApp conversation, so lower stakes than the payment-amount bug fixed the same session.
 - **Real Razorpay checkout was never confirmed working on `Astro Tamil` (`eba3ed94-...`) as of 2026-08-25** — Razorpay wasn't configured on that tenant during testing, so `create_payment_link` throwing and falling back to the `payment_delay` message is expected, not evidence the payment-amount fix works end to end. Needs one real successful payment on a tenant with Razorpay configured to close out.
-- **Stale `.agents/` references, re-surfaced again by `/second-brain-close` on 2026-09-06 (21 hits, unchanged set); previously 2026-08-25 — same known issue as the 2026-08-23 entry below, not fixed.** Still the same `expert_handoff.py`→`intake.py` rename ghosts plus `broadcast_retry.py`/`intake_brain.py`/`intake/sessions.csv` — the `subsystem-notes.md` hits are false positives (they're intentionally documenting the rename/removal as history, e.g. "services/broadcast_retry.py... is gone end-to-end"), and the `decisions/log.md` hits are correct-as-is per that entry's own reasoning (append-only historical log). No new action; the fix (if ever done) is teaching the checker to skip `decisions/log.md` and to recognize a path mentioned in explicitly historical/rename prose.
+- **~~Stale `.agents/` references, re-surfaced by `/second-brain-close` (2026-08-23 to 2026-09-06)~~ — RESOLVED 2026-12-10 (second-brain audit)**: the remaining hits in `subsystem-notes.md` (broadcast_retry, expert_handoff→intake, parked intake_brain) are deliberate records of a removal or rename, and `decisions/log.md` is append-only history. The two genuinely stale lines (escalation hours from `services/business_hours.py`, Auto-Sort routing) were corrected.
 
 - **Settings accordion + shared controls rewrite: never opened in a browser (2026-08-24)**: `typecheck`, `lint` and `build` are green, but no part of it has been seen rendering — the Playwright e2e suite requires a logged-in session and this repo has no auth bypass by design. Highest-risk surfaces, in order: (a) the `grid-template-rows: 0fr -> 1fr` open/close animation and whether any panel's content clips inside the `overflow-hidden` wrapper; (b) the operator console's client config, sidebar and scheduler, which pick up the new `SwitchPill` via `OperatorToggle` and were never re-checked visually; (c) the `PhoneRecipients` blur-commit — type a number and click straight onto Save, which is the exact flow that was broken before. Already committed and pushed by the user mid-session (`2f49d2f9`, `bd92f611`, `9b3ca0c3`), so this ships on the next Render deploy unverified — check it in the browser after that deploy rather than before.
 
 - **Silence nudge: committed + pushed, migration applied, NOT yet verified live (2026-08-23)**: migration 183 was applied to prod during the session. The code was written to be left uncommitted for review, but the user committed and pushed it in parallel as `fcc4f01a "follow up message"` (all 13 files, merged to origin/main via `27dab47f`) — so it will ship on the next Render deploy. Nothing sends until a tenant sets `silence_nudge_enabled=true`, and none has. Still to verify after deploy: (a) confirm the `silence-nudge(1m)` job appears in Render's startup log — the scheduler registration was only verified by source assertion locally, never by an actual server boot; (b) confirm the settings panel renders at `/dashboard/settings?tab=automations` — lint and typecheck pass but it was never opened in a browser; (c) **run one live end-to-end arm→fire cycle** — every backend test uses a mocked Supabase, and this machine cannot reach Supabase (DNS blocked), so no PostgREST filter syntax in `silence_nudge.py` has ever executed against a real database. All 26 columns it references were verified to exist in prod, which rules out the commonest failure but not a malformed filter chain.
 - **Silence nudge: decide whether `offer_pending` should really suppress the nudge (2026-08-23)**: the gate currently treats all 6 non-terminal `intake_sessions` statuses as "stay silent", on the literal reading of the user's "it should go silent when a lead is in intake". But `offer_pending` means the AI has offered a paid consultation and the lead hasn't engaged — arguably the single best moment to nudge. Same argument, weaker, for `awaiting_package_choice`. Two-line change to `_ACTIVE_INTAKE_STATUSES` if the user wants those two excluded.
 - **Should `_send_reengagement` gate on `ai_enabled` / `converted_at` / `blocked_at`? (found 2026-08-23)**: it currently does not — only `phone`, `whatsapp_undeliverable`, `opted_out`, plus the master switch. That means re-engagement can message a lead whose AI has been manually switched off, or who has already converted. `follow_ups.py`'s `run_due_follow_ups` *does* check all three on its own job path, so the inconsistency is within one codebase. Not changed during the silence-nudge work because the whole point of that extraction was to be behaviour-preserving; flagged rather than fixed. Decide deliberately, then either widen `automation_guards.lead_blocks_automated_outbound` (both callers get it) or leave the asymmetry documented.
-- **Stale `.agents/` file references — 21 flagged by session-close, mostly the expert_handoff→intake rename (found 2026-08-23)**: `services/expert_handoff.py` and `routes/expert_handoff.py` are now `services/intake.py` and `routes/intake.py`; also gone are `services/broadcast_retry.py`, `services/intake_brain.py`, `ExpertHandoffConfigPanel.tsx`, the android keystore/apk paths, and `intake/sessions.csv`. **The 7 in `context/subsystem-notes.md` are worth fixing** — that file describes current behaviour, so a dead path actively misleads an agent that greps for it. **The 14 in `decisions/log.md` are arguably correct as-is** — it is an append-only historical log, and an entry describing a decision made when `expert_handoff.py` existed is not wrong just because the file was later renamed. Consider teaching the checker to skip `decisions/log.md`, or accept the noise there permanently.
-
 - **Deploy and verify the 2026-08-23 returning-ad-leads split + IST fixes (commit `a5c5a1ce`)**: migration 182 (`analytics_daily_returning_ad_leads`) was applied directly to Supabase during the session; the backend/frontend code was not yet deployed as of session close. Deploy both, then confirm the dashboard home card actually renders `Fresh N · Returned N` against live data (not just Fresh, which is what it silently falls back to if `returning_ad_leads_daily` is ever missing from the `/overview` response).
 - **Backfill `messages.via_ad_referral` for historical Instagram/Facebook/Google-tagged inbound messages (found 2026-08-23)**: the flag is now stamped going forward on all four channels, but past messages on these three channels were never flagged (only Meta CTWA/WhatsApp always was). "Returned" undercounts to 0 for IG/FB/Google until new tagged traffic arrives. Not built — would need a one-off backfill reading `referral`-style signal off historical rows if that's even still recoverable, or may simply be unrecoverable for messages where the raw webhook payload wasn't retained.
 
@@ -253,6 +251,8 @@ The 36 partly built ones went on a decision page (https://claude.ai/artifact/9b9
 - **Claude Code video tips left for later (decided by Prem 2026-12-05)**: (39) try Claude Code Projects (beta) on the next big multi-part feature; (21) video/audio checking skipped, Anril isn't video work; (1b) run `/auto-mode setup` only if auto mode starts blocking normal work. Global setup now lives in ~/Documents/OSAI/claude (private repo ChillandBuild/OSAI); Windows setup steps are in its README.
 
 ## Session Follow-ups
+- **Opted-out picking on Reach Confirm (decision pending, 2026-12-09)** — `LeftOutPicker` lets the sender tick people who said stop and send marketing to them. Options put to Prem: keep as is / Utility templates only / a second confirm on the Opted out tab. Shipped as "keep" in d22c0a06.
+- **Send now links customers in one unpaged lookup (found 2026-12-09)** — `upload.py` `lead_rows = ...in_("phone", all_phones)` (~L1473): past 1,000 people, recipients lose their lead_id (no chat row, score, not-replying count) and a very long list may fail the request. Same fix as the scheduled runner in `7881bcf1`: `reach_audience._chunks` + `_paged`.
 - **AstroTamil 30 Nov polish follow-ups (2026-11-30, shipped `1956f623`)** — see subsystem-notes "AstroTamil 30 Nov polish list". (1) Chips fall to FLOOR lines late in a long chat once most topics are asked: a wider starter set per character would help. (2) Bubble 3 runs over 110 in ~1 of 5 bubbles (Prem kept all text); bubble 1 is often the verdict line alone. (3) The model bends the person's name in the first reply (Manjari -> மஞ்சுளா): the WHO line could carry a Tamil spelling. (4) Topic words are a hand list; a topic outside it falls back to meaning, which can block different-subject chips at cos >= 0.80.
 - **Always-2 chips follow-ups (2026-11-30, shipped `05dab279`, migration 354 live)** — see subsystem-notes "Every reply with a reply_format shows exactly 2 chips". Open: (1) a 503 on `/chat/continue` carries no chips; (2) not checked whether the AstroTamil app sends a tapped chip back as the person's message (the 7-day check relies on it); (3) starter sets exist only for ta / ta-en / en, other languages get the floor lines; (4) LOW: a message that is only birth details makes chip 2 rank against that, not the real question; (5) eval: 7.0 repeats per 100 against the bar of 5, all the known Tamil-script vs Tanglish miss.
 - **Auto-Messages follow-ups (2026-10-03, committed `3edc96a3`, NOT pushed at session close)**: (1) **Spam/cost exposure on the public intake link** — anyone who copies it from a client's page can trigger that client's templates to arbitrary numbers (10 per 10 min per IP, 1000/h per tenant). Undecided: a much lower website-source cap, or OTP verification like Ather. (2) **Are `website`/`api`/`store` leads "inbound"?** Not added to `INBOUND_SOURCES` (Inbound Leads page) or `calls._MESSAGE_LEAD_SOURCES` / `queue-priority.ts` (dialer priority) — product call. (3) **Consent/opt-in records** deliberately last (user's call); `opt_in_source` is already stored. (4) **Test data on the UI test tenant**: lead +919000000077, its note, one `auto_message_sends` row and an `auto_messages_ingest_token` setting (MCP is read-only, couldn't delete). (5) Not built: multi-step sequences, IndiaMART/JustDial welcome folded into rules, AI product guessing.
@@ -441,29 +441,13 @@ and a standalone image are both fine (they hit the Gemini path).
   Recommendation was warn first, gather real hit data, then decide. User has not picked.
 - The Documents guide copy now warns clients about this shape of file; the pipeline is unchanged.
 
-## Knowledge Auto-Sort — follow-ups after the first live sort (open, 2026-09-18)
-Shipped and merged to local `main` (not pushed); migration 190 applied live. See
-`decisions/log.md` 2026-09-18 and `docs/superpowers/specs/2026-09-18-knowledge-auto-sort-design.md`.
-
-- **Never live-tested — the sandbox has no network, so no real model call was ever made.**
-  The first real sort (Astro Tamil's two files) is the actual test of labelling and compile
-  quality. `_LABEL_BATCH_CHARS = 12_000` and `_COMPILE_BATCH_CHARS = 16_000` in
-  `services/knowledge_sort.py` are untuned guesses — check them against each provider's
-  per-request limit (Groq free-tier TPM is the tight one) before assuming a 46k-char file sorts.
-- **Astro Tamil data fix pending, needs the user's go-ahead.** Their `business_description`
-  is 2,005 chars of a pasted ChatGPT reply. Paste the drafted ~820-word Description FIRST
-  (every current line counts as client-authored, so the sorter would protect the transcript),
-  then "Sort this file" on both documents and review.
-- **Deferred LOWs from the 2026-09-18 security review** (none exploitable on their own):
-  `knowledge.view` can read Description history via `/versions?kind=description` (the live text
-  was already member-readable through `app_settings`); change/remove hunks on lines owned by
-  *other* documents are pre-ticked, so a crafted upload can land pre-ticked edits an owner may
-  click past; no `max_length` on `PUT /ai-tune/description` (every save now also writes a
-  version row); no rate limit on `/resort` or `upload-document`.
-- **Spec follow-ups not built**: rename the tabs to "How Aira behaves" / "What Aira looks up";
-  warn when a pasted AI transcript is saved as the Description; undo a document delete (needs
-  soft delete + a `deleted_at` filter in the retrieval RPCs); a per-campaign Description add-on
-  for campaign-scoped rules (currently left out and shown to the client).
+## Knowledge Auto-Sort follow-ups — CLOSED 2026-12-06 (Auto-Sort removed, commit a3612ea5; see `decisions/log.md`)
+The sorter, its review/apply/resort routes and the sort gate are gone, so the items about batch sizes, "Sort this file",
+pre-ticked hunks and `/resort` are moot. Still open from that list (re-checked against the code 2026-12-10):
+- **No `max_length` on `PUT /ai-tune/description`** (`DescriptionUpdate.description` is a bare `str`), and every save writes a version row.
+- **No rate limit on `POST /knowledge/upload-document`.**
+- **`knowledge.view` can read Description history** via `GET /knowledge/versions?kind=description` (the live text was already member-readable).
+- **Not built:** warn when a pasted AI transcript is saved as the Description; undo a document delete (needs soft delete + a `deleted_at` filter in the retrieval RPCs).
 
 ## Meta Ads — what still blocks the `ads_read` / Marketing API resubmission (open, 2026-09-19)
 The scheduler half is fixed (`0e35b2f1`, `7aa8b710`); these three are not, and two of them need the
@@ -558,27 +542,17 @@ Measured against Astro Tamil (`eba3ed94`) with `backend/scripts/sim/`, which run
   Nothing surfaces either failure to the operator console.
 - **Catalog fallback is uncapped too.** `_build_catalog_context` lists every `status='ready'`
   item with its description when retrieval misses *or* when any one item lacks an embedding.
-- **`business_description` has no enforced ceiling.** `SOFT_WORD_LIMIT = 1_200` in
-  `knowledge_sort.py` only steers auto-sort proposals; a client typing into the Knowledge page
-  hits no limit and the reply path never trims. There is also no `max_length` on
-  `PUT /ai-tune/description` (already noted under Knowledge Auto-Sort above).
+- **`business_description` has no enforced ceiling.** A client typing into the Knowledge page hits no limit and the reply
+  path never trims; there is no `max_length` on `PUT /ai-tune/description` either (the old `SOFT_WORD_LIMIT` only steered
+  Auto-Sort, which was removed 2026-12-06).
 - **Phone-call context is dead weight.** `_fetch_call_context` / `_call_context_block` assemble a
   PHONE CALL HISTORY block that is always empty, because the SIM Basic path produces no transcript.
 
-## Knowledge Auto-Sort — rules lost when two sorts are applied back to back (open, 2026-09-22)
-Astro Tamil's two documents were sorted on 2026-09-20 (`knowledge_reviews` rows at 13:14:31
-applied, 13:14:37 discarded, 13:19:34 applied). The second apply rebuilt the Description from a
-base that did not carry the first one's result: **9 of the Guidelines document's 43
-`proposed_rule_lines` are absent from the live `business_description`.**
-
-Six are independently covered by the master prompt (`kandippa`, the guarantee wording,
-"Thank you for contacting", Tanglish preference), so behaviour is mostly intact. Three are gone
-from every surface: "never sound like customer support", the free-slot / 24-hour reply line, and
-the hesitation-reassurance about astrologer privacy.
-
-Not diagnosed further. The question is whether `apply_review()` rebases onto the current
-Description or onto `base_version_id`, and what happens when a second review's base predates a
-first review that has already been applied.
+## Knowledge Auto-Sort — rules lost when two sorts were applied back to back (mechanism gone 2026-12-06; data not re-checked)
+Auto-Sort (and `apply_review()`) was removed, so this can no longer happen. What it left behind, as of 2026-09-22: three of
+Astro Tamil's Guidelines rules were missing from their live `business_description` and from every other surface:
+"never sound like customer support", the free-slot / 24-hour reply line, and the hesitation-reassurance about astrologer
+privacy. Check their Description before assuming they are still missing; restoring them needs the client's go-ahead.
 
 ## Knowledge / scoring follow-ups after the 2026-09-24 rebuild (open)
 - **Astrotamil Pooja (`82c63194-1957-4262-ae7c-a95f05effcb1`)** has no `handover_line` (AI defaults to "a team member will follow up") and its Homam details (date/time/place, member details needed, payment/booking rules, edit-a-booking contact) are unknown — the profile tells the AI never to invent them. Needs the client's answers.

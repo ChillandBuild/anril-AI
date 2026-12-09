@@ -1,4 +1,6 @@
-# Aira AI — Codex Operating Manual
+# Anril AI — Codex Operating Manual
+
+> Kept in step with CLAUDE.md (the primary copy) for the rules that apply to any tool; last synced 2026-12-10.
 
 ## Core Commands
 - **Backend Dev**: `make dev-backend` (safe mode: scheduler paused, outbound dry-run). No `make` on the Windows machine: run `bash scripts/dev-backend.sh` (same thing). Never plain `uvicorn` on a laptop — it shares the live DB, so the scheduler would message real leads.
@@ -47,6 +49,12 @@
   backend, typecheck + lint for frontend), without asking. Do NOT repeat a check that already passed on the same
   code: if no code or test file changed since the last passing run, or the change is docs/config only, skip it and
   just commit. Commit to `main`, no branch. Push only when the user says so.
+- Commit scope by default: only the files this session changed, staged by path (never `git add -A`, never stash);
+  name any excluded files in one line. Other sessions and keerthi-sarav work in the same tree.
+- "No need of X" from Prem (tests, UI check, spec, checkpoints) skips X for that task only: don't ask again
+  within the task, and the rule above stays the default for the next one.
+- Cost first: before any paid API call, eval or bulk run, state the estimated cost in rupees or dollars and
+  the number of calls. Cost informs the run; it never decides a design.
 - Before finishing → `git fetch`, check `HEAD..origin/main` for teammate commits on the
   same files; if any, rebase and re-run the tests.
 - Weekly → a short retro: what shipped, what broke.
@@ -79,8 +87,14 @@ To prevent context dilution, general invariants and rules have been split into m
 8.  **Reference Docs**:
     *   Location: [docs/otp-api.md](docs/otp-api.md), [docs/private-send.md](docs/private-send.md), [docs/meta-leads-app-review.md](docs/meta-leads-app-review.md), [docs/bulk9-api-review.md](docs/bulk9-api-review.md)
     *   Read when: The client OTP API, Private Send (client IT setup), Meta app review for Instant form leads, or the Bulk9 SMS provider.
+9.  **Client Broadcast Guides**:
+    *   Location: [.agents/context/broadcast-guide-astro-tamil-org.md](.agents/context/broadcast-guide-astro-tamil-org.md), [.agents/context/broadcast-guide-kelirsm.md](.agents/context/broadcast-guide-kelirsm.md)
+    *   Read when: Writing a WhatsApp broadcast or template for that business. Both are thin on data (built 2026-12-05).
 
 ## Project conventions
 - Customer-facing copy says "Anril", never "Aira" (the repo and code still say Aira).
+- Anril is a generic SaaS for many businesses: no design, default or UI judgment may assume one tenant
+  (AstroTamil included). Test with a second business in mind.
+- When these notes (AGENTS.md, CLAUDE.md, .agents/) and the existing code disagree, the code wins. Say so, so the stale note gets fixed.
 - Issues: GitHub Issues for `ChillandBuild/anril-AI` via the `gh` CLI. See `docs/agents/issue-tracker.md`.
 - Domain docs: single-context layout — `CONTEXT.md` + `docs/adr/` at the repo root (created lazily). See `docs/agents/domain.md`.
