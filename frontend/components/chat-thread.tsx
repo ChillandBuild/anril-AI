@@ -1089,8 +1089,8 @@ export function ChatThread({
       <div className="shrink-0 border-t border-[#e2e8f0] bg-white px-3 pt-2 pb-3 md:px-5 md:pt-3 md:pb-4">
         {!current.blocked_at && outsideWindow && isWhatsApp && (
           // Desktop gets the full note; the phone gets the one-line banner below.
-          <div className="mb-2 hidden items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800 md:flex">
-            <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+          <div className="mb-2 hidden min-h-[30px] items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1 text-amber-800 md:flex">
+            <AlertTriangle size={13} className="shrink-0" />
             <p className="font-label text-[11px] leading-snug">
               {lastInbound
                 ? `Customer last wrote ${
@@ -1332,7 +1332,7 @@ export function ChatThread({
             </div>
             {replyLocked && (
               <div className="absolute inset-0 flex items-center justify-center rounded-2xl bg-white/40">
-                <p className="flex max-w-full items-center gap-2 rounded-full border border-[#e2e8f0] bg-white px-4 py-2 text-xs font-bold text-[#0A1528] shadow-sm">
+                <p className="flex max-w-full items-center gap-2 rounded-full border border-[#e2e8f0] bg-white px-4 py-2 md:py-1 text-xs font-bold text-[#0A1528] shadow-sm">
                   <Lock size={13} className="text-[#64748b]" />
                   {closed.barText}
                 </p>
