@@ -11,6 +11,7 @@ Flow: parse -> lead (create_inbound_lead) -> the event's rule -> auto_message_se
 a row the inline send never finished, as a retry path. Every outcome, including "no rule",
 is a row in auto_message_sends so the owner can see why someone got nothing.
 """
+import json
 import logging
 import re
 from urllib.parse import quote
@@ -368,11 +369,22 @@ def build_components(template: dict, rule: dict, ctx: dict) -> list[dict]:
     return components
 
 
-def _finish(db, send_id: str, status: str, reason: str | None = None) -> None:
+def _finish(db, send_id: str, status: str, reason: str | None = None, meta_message_id: str | None = None) -> None:
     patch: dict = {"status": status, "reason": (reason or None) and reason[:300]}
     if status == "sent":
         patch["sent_at"] = datetime.now(timezone.utc).isoformat()
+        # Same update as "sent": Meta's failure can arrive 2 s later, and must find the id already here.
+        patch["meta_message_id"] = meta_message_id or None
     db.table("auto_message_sends").update(patch).eq("id", send_id).execute()
+
+
+def mark_send_failed(db, tenant_id: str, message_id: str, code, title: str | None) -> None:
+    """Meta accepted a send, then failed it (webhook). Only a row still "sent" changes; the reason is stored
+    in the same JSON shape as a send Meta refused at once, so every screen explains it the same way."""
+    # Cut the title, not the JSON: a cut JSON string would lose Meta's message on screen.
+    reason = json.dumps({"code": code, "message": (title or "Meta could not deliver this message")[:200]})
+    db.table("auto_message_sends").update({"status": "failed", "reason": reason}) \
+        .eq("meta_message_id", message_id).eq("tenant_id", tenant_id).eq("status", "sent").execute()
 
 
 async def send_one(db, send: dict) -> bool:
@@ -448,10 +460,10 @@ async def send_one(db, send: dict) -> bool:
         _finish(db, send["id"], "failed", str(detail))
         return False
 
-    _finish(db, send["id"], "sent")
+    sid = ((res or {}).get("messages") or [{}])[0].get("id")
+    _finish(db, send["id"], "sent", meta_message_id=sid)
     if send.get("lead_id"):
         try:
-            sid = ((res or {}).get("messages") or [{}])[0].get("id")
             db.table("messages").insert({
                 "lead_id": send["lead_id"], "tenant_id": tenant_id, "direction": "outbound", "channel": "whatsapp",
                 "content": f"[Auto-message: {template['name']}]", "is_ai_generated": False,

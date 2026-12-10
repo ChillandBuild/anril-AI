@@ -127,6 +127,7 @@ const REASON_TEXT: Record<string, string> = {
 const META_CODE_TEXT: Record<string, string> = {
   "131026": "WhatsApp couldn't deliver to this number. Check that it is on WhatsApp.",
   "131030": "This number isn't on your WhatsApp test list yet.",
+  "131042": "A payment problem on your Meta account",
   "131056": "WhatsApp is slowing this account down. Try again in a minute.",
   "130429": "WhatsApp is slowing this account down. Try again in a minute.",
   "132000": "The template and its values don't match. Check the message's variables.",

@@ -479,3 +479,66 @@ def test_rate_limit_key_ignores_client_supplied_forwarded_for():
     assert routes._client_ip(req({"x-forwarded-for": "1.2.3.4, 203.0.113.9"})) == "10.0.0.1"
     assert routes._client_ip(req({"cf-connecting-ip": "198.51.100.7", "x-forwarded-for": "1.2.3.4"})) == "198.51.100.7"
     assert routes._client_ip(req({})) == "10.0.0.1"
+
+
+# ---------------------------------------------------------------- Meta's later delivery result
+
+def _row(db, table, row):
+    return next(r for r in db.rows(table) if r["id"] == row["id"])
+
+
+def _meta_failed(db, tenant, wamid, code=131042, title="Business eligibility payment issue"):
+    from app.routes import webhook
+    webhook._apply_status_updates(db, tenant, [
+        {"id": wamid, "status": "failed", "errors": [{"code": code, "title": title}]},
+    ])
+
+
+def test_sent_row_keeps_metas_message_id(db, send):
+    _rule(db, "interested", _template(db, "form_lead_hello"))
+    _event(db, name="Priya")
+    [row] = _sends(db)
+    assert row["status"] == "sent" and row["meta_message_id"] == "wamid.1"
+
+
+def test_meta_failing_a_sent_message_later_marks_the_log_row_failed(db, send):
+    """10 Dec 2026: Meta accepted form_lead_hello, then failed it 2 s later with 131042.
+    The log said Sent; it must say Failed with Meta's code, in this business only."""
+    from app.services.send_reasons import explain
+    _rule(db, "interested", _template(db, "form_lead_hello"))
+    _event(db, name="Priya")
+    theirs = db.add("auto_message_sends", tenant_id=OTHER, status="sent", meta_message_id="wamid.1", reason=None)
+
+    _meta_failed(db, T, "wamid.1")
+
+    mine = next(r for r in _sends(db) if r["tenant_id"] == T)
+    assert mine["status"] == "failed"
+    why = explain(mine["reason"])
+    assert (why["text"], why["code"]) == ("A payment problem on your Meta account", "131042")
+    theirs = _row(db, "auto_message_sends", theirs)
+    assert theirs["status"] == "sent" and theirs["reason"] is None
+
+
+def test_delivery_receipts_and_already_final_rows_are_left_alone(db, send):
+    from app.routes import webhook
+    skipped = db.add("auto_message_sends", tenant_id=T, status="skipped", meta_message_id="wamid.S", reason="blocked")
+    sent = db.add("auto_message_sends", tenant_id=T, status="sent", meta_message_id="wamid.D", reason=None)
+
+    _meta_failed(db, T, "wamid.S")
+    webhook._apply_status_updates(db, T, [{"id": "wamid.D", "status": "delivered"},
+                                          {"id": "wamid.D", "status": "read"}])
+
+    skipped, sent = _row(db, "auto_message_sends", skipped), _row(db, "auto_message_sends", sent)
+    assert (skipped["status"], skipped["reason"]) == ("skipped", "blocked")
+    assert (sent["status"], sent["reason"]) == ("sent", None)
+
+
+def test_a_broken_send_log_update_never_breaks_the_chat_receipt(db, send, monkeypatch):
+    lead = db.add("leads", tenant_id=T, phone="+919876543210")
+    msg = db.add("messages", tenant_id=T, lead_id=lead["id"], meta_message_id="wamid.X", direction="outbound")
+    monkeypatch.setattr(svc, "mark_send_failed", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db down")))
+
+    _meta_failed(db, T, "wamid.X")
+
+    msg = _row(db, "messages", msg)
+    assert msg["delivery_status"] == "failed" and msg["delivery_error_code"] == 131042

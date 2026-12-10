@@ -701,6 +701,14 @@ def _apply_status_updates(db, tenant_id: str, statuses: list) -> None:
                 db.table("template_send_log").delete()                                 .eq("meta_message_id", message_id).eq("tenant_id", tenant_id).execute()
             except Exception as e:
                 logger.warning(f"Un-counting failed template {message_id} failed: {e}")
+            # The Auto-Messages log marked this "sent" when Meta accepted it; now say what really happened.
+            try:
+                from app.services.auto_messages import mark_send_failed
+                first_err = (status_update.get("errors") or [{}])[0] or {}
+                mark_send_failed(db, tenant_id, message_id, first_err.get("code"),
+                                 first_err.get("title") or first_err.get("message"))
+            except Exception as e:
+                logger.warning(f"Auto-message log update for failed {message_id} failed: {e}")
 
         if message_id and status in ("delivered", "read", "failed"):
             try:

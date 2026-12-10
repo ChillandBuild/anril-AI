@@ -434,3 +434,11 @@ def test_migration_222_is_idempotent_and_widens_only():
     assert "CREATE OR REPLACE FUNCTION auto_message_sent_events" in sql and "s.event IS NOT NULL" in sql
     for risky in ("DROP TABLE", "DROP COLUMN", "DELETE FROM", "TRUNCATE"):
         assert risky not in sql
+
+
+def test_partner_send_log_keeps_metas_message_id_so_a_later_failure_can_find_it(db):
+    _order_rule(db)
+    res, _ = _post(_event_body(), db)
+    assert res.status_code == 200
+    [row] = _sends(db)
+    assert row["status"] == "sent" and row["meta_message_id"] == "wamid.E1"

@@ -33,6 +33,7 @@ _TEMPLATE_COLUMNS = (
 def log_partner_send(
     db, tenant_id: str, *, phone: str | None, event: str | None, template_id: str | None, status: str,
     reason: str | None = None, name: str | None = None, rule_id: str | None = None, extra: dict | None = None,
+    meta_message_id: str | None = None,
 ) -> None:
     """One send-log row. Never raises: a broken log must not fail or hide the send itself."""
     if not phone:
@@ -42,7 +43,7 @@ def log_partner_send(
         "tenant_id": tenant_id, "lead_id": None, "phone": phone, "name": name or None, "event": event,
         "source": SOURCE, "rule_id": rule_id, "template_id": template_id, "extra": extra or {},
         "status": status, "reason": (reason or None) and str(reason)[:_REASON_MAX],
-        "send_at": now, "sent_at": now if status == "sent" else None,
+        "send_at": now, "sent_at": now if status == "sent" else None, "meta_message_id": meta_message_id,
     }
     try:
         db.table("auto_message_sends").insert(row).execute()
@@ -148,7 +149,7 @@ async def partner_send_event(payload: dict, tenant_id: str, db) -> tuple[int, di
         log_partner_send(db, tenant_id, phone=phone, status="failed", reason="no message id", **log)
         return _partner_error(502, "meta_error", "no message id")
 
-    log_partner_send(db, tenant_id, phone=phone, status="sent", **log)
+    log_partner_send(db, tenant_id, phone=phone, status="sent", meta_message_id=mid, **log)
     _log_partner_message(db, tenant_id, phone, _sent_text(template, components), mid)
     logger.info(f"Partner event {event} ({reference}) sent for tenant {tenant_id}: {mid}")
     return 200, {
