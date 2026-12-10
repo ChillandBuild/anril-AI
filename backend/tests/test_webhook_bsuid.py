@@ -195,12 +195,13 @@ async def test_a_share_my_number_reply_nobody_asked_for_is_ignored():
 
 
 @pytest.mark.asyncio
-async def test_a_share_my_number_reply_to_an_old_ask_is_ignored():
+async def test_a_share_my_number_reply_to_an_old_ask_still_counts():
+    """Any Ask for number counts, however long ago (Prem, 2026-12-10)."""
     db = _db()
     lead_id = _lead(db, wa_user_id=LAKSHMI_ID)
-    _asked(db, lead_id, days_ago=31)
+    _asked(db, lead_id, days_ago=200)
     await _post(db, _share_reply())
-    assert _row(db, lead_id)["phone"] is None
+    assert _row(db, lead_id)["phone"] == "+919876543210"
 
 
 @pytest.mark.asyncio

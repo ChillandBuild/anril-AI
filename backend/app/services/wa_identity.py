@@ -16,7 +16,6 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -39,9 +38,8 @@ _LINKED: set[tuple[str, str]] = set()
 _LINKED_MAX = 50_000
 
 # Ends the outbound message the team's "Ask for number" writes (routes/leads.py). A "Share my number" reply
-# only counts when one of these went to the lead within ASK_NUMBER_DAYS.
+# only counts when one of these went to the lead, at any time (Prem, 2026-12-10).
 ASK_NUMBER_TAG = "[Share my number]"
-ASK_NUMBER_DAYS = 30
 
 
 def is_unique_violation(e: Exception) -> bool:
@@ -50,10 +48,9 @@ def is_unique_violation(e: Exception) -> bool:
 
 
 def asked_for_number(db, tenant_id: str, lead_id: str) -> bool:
-    """Did the team press Ask for number on this lead in the last ASK_NUMBER_DAYS days?"""
-    since = (datetime.now(timezone.utc) - timedelta(days=ASK_NUMBER_DAYS)).isoformat()
+    """Did the team ever press Ask for number on this lead?"""
     rows = (db.table("messages").select("id").eq("tenant_id", tenant_id).eq("lead_id", lead_id)
-            .eq("direction", "outbound").like("content", f"%{ASK_NUMBER_TAG}").gte("created_at", since)
+            .eq("direction", "outbound").like("content", f"%{ASK_NUMBER_TAG}")
             .limit(1).execute().data or [])
     return bool(rows)
 

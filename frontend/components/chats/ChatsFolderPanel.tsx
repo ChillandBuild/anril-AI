@@ -238,7 +238,7 @@ export function ChatsFolderPanel({
                   <input
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Search name or phone…"
+                    placeholder="Search name, phone or @username…"
                     aria-label="Search archived chats"
                     className="h-8 w-full rounded-xl border border-primary-100/80 bg-white pl-8 pr-7 font-body text-xs text-gray-800 outline-none placeholder:text-gray-400 focus:border-[var(--primary-600)] focus:ring-2 focus:ring-[var(--primary-600)]/20"
                   />
