@@ -184,3 +184,15 @@ def test_rewrite_prompt_a_plan_is_no_work_fact():
     from app.companion.kb import rewrite
     src = Path(rewrite.__file__).read_text(encoding="utf-8")
     assert "A plan or a question about starting a business or getting a job gives no work fact." in src
+
+
+def test_no_children_counts_only_when_they_say_so():
+    """Probe eval 10 Dec, turn 4: "epodhu kulandhai baakiyam kidaikum" after "en paiyan" came back children=none
+    (a guess) and opened with a false clash bubble. "none" counts only when the message says it."""
+    from app.companion.chat_facts import about
+    assert not about("children", "Enaku marriage aagi 11years aachu epodhu kulandhai baakiyam kidaikum", "none")
+    assert not about("children", "Kuzhandhai eppo pirakkum?", "none")
+    for said in ("Kalyanam aagi 3 varusham aachu, innum kuzhandhai illa", "இன்னும் குழந்தை இல்லை",
+                 "We have no kids yet, when will we?", "No child yet"):
+        assert about("children", said, "none"), said
+    assert about("children", "En paiyan studies epdi?", "has_children")   # unchanged

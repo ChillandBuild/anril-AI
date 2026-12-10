@@ -576,7 +576,7 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
     if companion.get("chart_guard") and rw is not None and person is not None:
         # the quotes are the person's own words: birth details are cut before they are saved or shown (birth_guard)
         found = [dataclasses.replace(f, quote=strip_birth_text(f.quote) or "")
-                 for f in chat_facts.parse_facts(rw.life_facts) if chat_facts.about(f.name, message)]
+                 for f in chat_facts.parse_facts(rw.life_facts) if chat_facts.about(f.name, message, f.value)]
         if found or any(k in facts_record for k in ("open_conflict", "assumed_note")):   # pre-9 Dec rows clean up
             merged_facts, clash = chat_facts.merge(facts_record, found, now)
             facts_dirty = merged_facts != facts_record   # no write when the message changed nothing

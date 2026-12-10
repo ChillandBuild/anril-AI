@@ -102,3 +102,16 @@ def test_engine_worst_case_stack_fits_three_bubbles(env, monkeypatch):  # noqa: 
     assert any(label in r.bubbles[1] for label in (*astrology.VERDICT_LABELS, *(o for o, _ in astrology.NO_SIGN_LINES)))
     assert "மகாலட்சுமி" in r.bubbles[-1]
     assert astrology.DOCTOR_WORDS.search(r.text)
+
+
+def test_engine_child_question_after_a_son_is_no_clash(env, monkeypatch):  # noqa: F811
+    """Probe eval 10 Dec, contradictions turn 4: the AI guessed children=none from a question alone."""
+    son = {"children": {"value": "has_children", "quote": "en paiyanu ku studies", "at": DEC3, "how": "assumed"}}
+    _jothidar(env, son)
+    _mock_rewrite(monkeypatch, [{"fact": "children", "value": "none", "quote": "epodhu kulandhai baakiyam kidaikum",
+                                 "how": "assumed"}])
+    env.state["replies"] = [ANSWER, ANSWER]
+    r = reply(env.jothidar["id"], "Enaku marriage aagi 11years aachu epodhu kulandhai baakiyam kidaikum",
+              app_data=APP_DATA, reply_format=ReplyFormat())
+    assert "சொல்லியிருந்தீங்க" not in r.text
+    assert env.db.rows("companion_end_users")[0]["chat_facts"]["children"]["value"] == "has_children"

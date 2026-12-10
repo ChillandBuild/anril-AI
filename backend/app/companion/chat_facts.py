@@ -144,10 +144,21 @@ _ABOUT = {
 }
 
 
-def about(fact: str, message: str | None) -> bool:
-    """The message talks about this fact's subject: about("work", "Veedu vaanga?") -> False."""
+# "No children" only when they say it (probe eval 10 Dec: "epodhu kulandhai baakiyam kidaikum" after "en paiyan" came
+# back children=none, a guess, and opened with a false clash bubble). A question about a child names the subject but
+# says nothing about having none.
+_SAYS_NONE = re.compile(r"illa|இல்ல|\bno\s+(?:child|children|kids?|baby|babies)\b|not\s+yet|childless|"
+                        r"yet\s+to\s+(?:have|get)", re.I)
+
+
+def about(fact: str, message: str | None, value: str | None = None) -> bool:
+    """The message talks about this fact's subject, and for children="none" says it: about("work", "Veedu vaanga?")
+    -> False; about("children", "Kuzhandhai eppo?", "none") -> False; ("innum kuzhandhai illa", "none") -> True."""
     pattern = _ABOUT.get(fact)
-    return bool(pattern and pattern.search(message or ""))
+    text = message or ""
+    if fact == "children" and value == "none" and not _SAYS_NONE.search(text):
+        return False
+    return bool(pattern and pattern.search(text))
 _TOPIC = {
     "ta": {"child": "குழந்தை", "husband": "கணவர்", "wife": "மனைவி", "marriage": "கல்யாணம்", "job": "வேலை",
            "business": "தொழில்"},
