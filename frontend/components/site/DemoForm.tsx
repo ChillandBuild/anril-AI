@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import ui from "./site.module.css";
 import { INDUSTRY_OPTIONS, submitDemo, validateDemo, type DemoFields } from "./demo-request";
+import { trackLead } from "./google-ads";
 import s from "./Demo.module.css";
 
 type Status = { kind: "idle" } | { kind: "sending" } | { kind: "sent" } | { kind: "error"; message: string };
@@ -76,6 +77,7 @@ export function DemoForm() {
     const result = await submitDemo(fields, honeypot);
     inFlight.current = false;
     if (result.ok) {
+      trackLead();
       setStatus({ kind: "sent" });
       requestAnimationFrame(() => doneRef.current?.focus());
     } else {

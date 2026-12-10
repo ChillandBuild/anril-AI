@@ -1,4 +1,5 @@
 import localFont from "next/font/local";
+import { GoogleAdsTag } from "@/components/site/GoogleAdsTag";
 import { SiteFooter } from "@/components/site/SiteFooter";
 import { SiteHeader } from "@/components/site/SiteHeader";
 import ui from "@/components/site/site.module.css";
@@ -30,6 +31,7 @@ export function SiteChrome({ children }: Readonly<{ children: React.ReactNode }>
       <script dangerouslySetInnerHTML={{ __html: MOTION_INIT }} />
       <JsonLd data={ORGANIZATION} />
       <Motion />
+      <GoogleAdsTag />
       <a href="#main" className={ui.skip}>
         Skip to content
       </a>
