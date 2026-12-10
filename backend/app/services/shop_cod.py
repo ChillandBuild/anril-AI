@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 
 from app.db.supabase import get_supabase
 from app.services import deals, meta_cloud
+from app.services.template_log import template_fields
+from app.services.template_params import render_body
 
 logger = logging.getLogger(__name__)
 
@@ -26,13 +28,15 @@ def _number(deal: dict) -> str:
     return deals.order_code(deal)
 
 
-def _log(db, tenant_id: str, lead_id: str | None, content: str, sid: str | None) -> None:
+def _log(db, tenant_id: str, lead_id: str | None, content: str, sid: str | None,
+         template_log: dict | None = None) -> None:
     if not (lead_id and sid):
         return
     try:
         db.table("messages").insert({
             "lead_id": lead_id, "tenant_id": tenant_id, "direction": "outbound", "channel": "whatsapp",
             "content": content, "is_ai_generated": False, "meta_message_id": sid, "reply_source": "automation",
+            **(template_log or {}),
         }).execute()
     except Exception as e:  # the customer already has it
         logger.warning("shop cod: sent but not saved to the chat: %s", e)
@@ -133,7 +137,9 @@ async def ask_confirm(db, tenant_id: str, deal: dict, phone: str, now: datetime 
                                                           components=components, tenant_id=tenant_id)
             sid = _sid(resp)
             if sid:
-                _log(db, tenant_id, deal.get("lead_id"), f"Confirm your cash on delivery order {number}, {total}?", sid)
+                _log(db, tenant_id, deal.get("lead_id"), f"Confirm your cash on delivery order {number}, {total}?", sid,
+                     template_fields(template, words=render_body(template.get("body_text"),
+                                                                  [{"text": v} for v in (name, number, total)])))
                 return "template"
         except Exception as e:
             logger.warning("shop cod %s: template not sent: %s", deal_id, e)

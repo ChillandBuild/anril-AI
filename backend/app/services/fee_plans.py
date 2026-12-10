@@ -18,6 +18,7 @@ import logging
 from datetime import date, datetime, timedelta, timezone
 
 from app.db.supabase import get_supabase
+from app.services.template_log import template_fields
 
 logger = logging.getLogger(__name__)
 
@@ -666,7 +667,8 @@ async def _remind_part(db, tenant_id, plan, enrol, lead, index, part, kind, temp
                   .eq("tenant_id", tenant_id).execute())
         await _io(lambda: db.table("messages").insert({
             "lead_id": enrol["lead_id"], "tenant_id": tenant_id, "direction": "outbound", "channel": "whatsapp",
-            "content": text, "is_ai_generated": False, "meta_message_id": sid}).execute())
+            "content": text, "is_ai_generated": False, "meta_message_id": sid,
+            **template_fields(template, words=text)}).execute())
     except Exception as e:  # the customer already has it
         logger.warning("fee reminder sent but not saved: %s", e)
     if kind == "late":

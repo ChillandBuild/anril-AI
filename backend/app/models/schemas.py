@@ -87,6 +87,12 @@ class Message(MessageBase):
     sent_by_name: Optional[str] = None
     # A sent template's words; content keeps the "[Template: name]" marker (migration 350).
     template_text: Optional[str] = None
+    # Migration 394: which template this was (Anril's id, Meta's id, name), and whether template_text
+    # is only a best guess for an older send whose values were never saved.
+    template_id: Optional[UUID] = None
+    meta_template_id: Optional[str] = None
+    template_name: Optional[str] = None
+    template_text_guess: bool = False
     # Migration 368: the file's size, what the AI read in it, and the buttons / banner Anril sent.
     media_size_bytes: Optional[int] = None
     media_note: Optional[str] = None

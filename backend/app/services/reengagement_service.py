@@ -11,6 +11,7 @@ from app.services.message_hours import get_message_hours, may_send_now
 from app.services.meta_cloud import send_template_message
 from app.services.outbound_router import SenderPicker
 from app.services.send_reasons import REASON_TEXT, plain_reason
+from app.services.template_log import template_fields_by_name
 from app.services.template_params import template_status
 
 # Day-steps (a wait of 24 hours or more) go out only as approved templates, inside the business's message hours.
@@ -391,6 +392,7 @@ async def send_followup_template(
             "is_ai_generated": True,
             "meta_message_id": sid or "",
             "reply_source": "reengagement",
+            **template_fields_by_name(db, tenant_id, template_name, values=[p["text"] for p in parameters]),
         }).execute()
     except Exception as e:  # noqa: BLE001 - Meta already accepted it: the send counts, only the chat row is lost
         logger.error(f"Follow-up template {template_name} went out but its chat row failed for lead {lead_id}: {e}")

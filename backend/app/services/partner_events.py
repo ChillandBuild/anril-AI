@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from app.services import auto_messages as am
 from app.services.blocked_guard import RecipientBlocked
 from app.services import private_send as private_send_svc
+from app.services.template_log import template_fields
 from app.services.intake import (
     _INVALID_PHONE_ERROR, _astro_phone_number_id, _log_partner_message, _partner_error, _partner_reference,
 )
@@ -25,7 +26,7 @@ _EXTRA_KEY_MAX = 50
 _EXTRA_VALUE_MAX = 200
 _REASON_MAX = 300
 _TEMPLATE_COLUMNS = (
-    "id, name, language, short_code, status, category, body_text, header_media_type, header_media_url, "
+    "id, meta_template_id, name, language, short_code, status, category, body_text, header_media_type, header_media_url, "
     "header_text, buttons"
 )
 
@@ -150,7 +151,8 @@ async def partner_send_event(payload: dict, tenant_id: str, db) -> tuple[int, di
         return _partner_error(502, "meta_error", "no message id")
 
     log_partner_send(db, tenant_id, phone=phone, status="sent", meta_message_id=mid, **log)
-    _log_partner_message(db, tenant_id, phone, _sent_text(template, components), mid)
+    words = _sent_text(template, components)
+    _log_partner_message(db, tenant_id, phone, words, mid, template_fields(template, words=words))
     logger.info(f"Partner event {event} ({reference}) sent for tenant {tenant_id}: {mid}")
     return 200, {
         "ok": True, "message_id": mid, "event": event,

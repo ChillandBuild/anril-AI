@@ -200,6 +200,7 @@ def _values(template: dict, lead: dict, setting: dict, business: str) -> list[di
 async def _send_all(db, tenant_id: str, template: dict, setting: dict, leads: list[dict], now: datetime) -> int:
     from app.services.call_details_share import render_template
     from app.services.meta_cloud import send_template_message
+    from app.services.template_log import template_fields
     from app.services.wa_identity import address
 
     business = _business_name(db, tenant_id)
@@ -225,11 +226,12 @@ async def _send_all(db, tenant_id: str, template: dict, setting: dict, leads: li
             ).eq("id", claim["id"]).execute()
             sent += 1
             values = [p["text"] for p in ((components or [{}])[0].get("parameters") or [])]
+            words = render_template(template.get("body_text"), values)
             try:
                 db.table("messages").insert({
                     "lead_id": lead["id"], "tenant_id": tenant_id, "direction": "outbound", "channel": "whatsapp",
-                    "content": render_template(template.get("body_text"), values), "is_ai_generated": False,
-                    "meta_message_id": sid,
+                    "content": words, "is_ai_generated": False,
+                    "meta_message_id": sid, **template_fields(template, words=words),
                 }).execute()
             except Exception as e:
                 logger.warning(f"comeback: sent but not saved to the chat ({lead['id']}): {e}")

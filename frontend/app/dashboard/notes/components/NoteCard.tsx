@@ -1,7 +1,8 @@
 "use client";
 import { useState } from "react";
 import { ChevronDown, ChevronUp, Pencil, Pin, Trash2, User } from "lucide-react";
-import { formatPhone, formatDateTime } from "@/lib/utils";
+import { formatDateTime } from "@/lib/utils";
+import { leadLabel } from "@/lib/leadLabel";
 import type { NoteWithLead } from "@/lib/api";
 import type { Note } from "@/app/dashboard/telecalling/types";
 import { cardBgFor, splitNoteContent, SEGMENT_COLORS, SEGMENT_LABELS, TagChip, TagSelector } from "./shared";
@@ -39,7 +40,7 @@ function LeadBadge({ note, onClick }: { note: NoteWithLead; onClick?: () => void
         {lead.name ? lead.name.charAt(0).toUpperCase() : <User size={9} />}
       </div>
       <span className="font-label text-xs font-bold text-[#1e293b] truncate">
-        {lead.name || formatPhone(lead.phone)}
+        {leadLabel(lead)}
       </span>
       <span className={`px-1.5 py-0.5 rounded font-label text-[8px] font-black uppercase shrink-0 ${SEGMENT_COLORS[lead.segment]}`}>
         {SEGMENT_LABELS[lead.segment] ?? lead.segment}

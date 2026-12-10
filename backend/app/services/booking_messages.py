@@ -258,7 +258,7 @@ async def _deliver(db, tenant_id: str, b: dict, *, text: str, template_key: str,
         return None, "whatsapp_not_connected"
     from app.services.call_details_share import window_open
 
-    sid, content = None, text
+    sid, content, tpl_log = None, text, {}
     if window_open(lead.get("last_inbound_at"), _now()):
         try:
             if buttons:
@@ -273,13 +273,17 @@ async def _deliver(db, tenant_id: str, b: dict, *, text: str, template_key: str,
             sid = None
     if not sid and not text_only:
         sid, content = await _send_template(db, tenant_id, phone, template_key, values, payloads)
+        if sid:
+            from app.services.template_log import template_fields_by_name
+            wanted = BOOKING_TEMPLATES[template_key]["name"] if template_key in BOOKING_TEMPLATES else template_key
+            tpl_log = await _io(template_fields_by_name, db, tenant_id, wanted, words=content)
     if not sid:
         return None, "outside_24h_no_template"
     if lead.get("id"):
         try:
             await _io(lambda: db.table("messages").insert({
                 "lead_id": lead["id"], "tenant_id": tenant_id, "direction": "outbound", "channel": "whatsapp",
-                "content": content, "is_ai_generated": False, "meta_message_id": sid,
+                "content": content, "is_ai_generated": False, "meta_message_id": sid, **tpl_log,
             }).execute())
         except Exception as e:  # the customer already has it
             logger.warning("booking %s: sent but not saved to the chat: %s", b.get("id"), e)

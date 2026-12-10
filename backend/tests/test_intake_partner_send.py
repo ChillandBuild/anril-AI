@@ -352,6 +352,11 @@ def test_existing_lead_gets_the_send_in_its_chat():
         "meta_message_id": "wamid.T1",
         "reply_source": "automation",
         "delivery_status": "sent",
+        # What the customer got, with the template it came from (migration 394).
+        "template_id": None,
+        "meta_template_id": None,
+        "template_name": "question_received",
+        "template_text": "Hi Rajan, your question #5412 was received.",
     })
 
 

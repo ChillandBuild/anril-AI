@@ -411,7 +411,7 @@ ORDER_SELECT = (
     "customer_name, lead_id, reminders_from, reminders_sent, invoice_number, refunded_paise, quote_valid_until, "
     # the WhatsApp shop: cash on delivery rows go to To pack once confirmed and never offer Remind
     "shop_payment, cod_confirmed_at, cod_confirm_by, "
-    "leads(id, name, phone, source, ad_name, ad_campaign_id), "
+    "leads(id, name, phone, wa_username, wa_user_id, source, ad_name, ad_campaign_id), "
     "deal_items(name, qty, variant_label, catalog_items(item_type)), deal_payments(amount_paise, method, paid_at)"
 )
 
@@ -503,6 +503,7 @@ def order_row(deal: dict, now: datetime | None = None) -> dict:
             "lead_id": deal.get("lead_id"),
             "name": (lead.get("name") or deal.get("customer_name") or "").strip() or None,
             "phone": lead.get("phone"),
+            "wa_username": lead.get("wa_username"), "wa_user_id": lead.get("wa_user_id"),
             "came_from": _came_from(deal, lead),
         },
         "items": _items_text(items),
@@ -525,7 +526,7 @@ def order_row(deal: dict, now: datetime | None = None) -> dict:
 def _match_search(row: dict, q: str) -> bool:
     q = q.lower().strip()
     hay = " ".join(str(v or "") for v in (row["label"], row["customer"]["name"], row["customer"]["phone"],
-                                            row["items"], row["invoice_number"])).lower()
+                                            row["customer"]["wa_username"], row["items"], row["invoice_number"])).lower()
     digits = re.sub(r"\D", "", q)
     return q in hay or bool(digits and digits in re.sub(r"\D", "", hay))
 
@@ -620,7 +621,7 @@ def order_detail(db, tenant_id: str, deal_id: str) -> dict:
     order_count = 0
     if deal.get("lead_id"):
         res = (
-            db.table("leads").select("id, name, phone, source, segment, ad_name, ad_campaign_id, last_inbound_at")
+            db.table("leads").select("id, name, phone, wa_username, wa_user_id, source, segment, ad_name, ad_campaign_id, last_inbound_at")
             .eq("id", deal["lead_id"]).eq("tenant_id", tenant_id).maybe_single().execute()
         )
         lead = (res.data if res else None) or {}
@@ -697,6 +698,7 @@ def order_detail(db, tenant_id: str, deal_id: str) -> dict:
         "upcoming": _upcoming(deal),
         "customer_full": {
             "lead_id": lead.get("id"), "name": lead.get("name") or deal.get("customer_name"), "phone": lead.get("phone"),
+            "wa_username": lead.get("wa_username"), "wa_user_id": lead.get("wa_user_id"),
             "segment": lead.get("segment"), "came_from": _came_from(deal, lead), "order_count": order_count,
         },
         "reminders": {"sent": int(deal.get("reminders_sent") or 0), "from": deal.get("reminders_from"),
@@ -981,6 +983,8 @@ async def _send_bill_file(db, tenant_id: str, deal: dict, phone: str, caption: s
     body = spec["body"]
     for n, v in enumerate(values, start=1):
         body = body.replace(f"{{{{{n}}}}}", v)
+    from app.services.template_log import template_fields_by_name
+    media = {**media, **template_fields_by_name(db, tenant_id, template["name"], values=values)}
     return (sid, "template", f"{body}\n{spec['footer']}", media) if sid else None
 
 
@@ -1040,6 +1044,7 @@ async def notify(db, tenant_id: str, deal_id: str, kind: str, *, user_id: str | 
             return result
         from app.services.call_details_share import window_open
         sid, via, content, media = None, None, text, {}
+        tpl_log: dict = {}
         window = window_open(lead.get("last_inbound_at"), _now())
         if kind == "bill":
             try:
@@ -1064,12 +1069,15 @@ async def notify(db, tenant_id: str, deal_id: str, kind: str, *, user_id: str | 
                 sid, content = await _send_order_template(db, tenant_id, phone, template, values,
                                                            [b["id"] for b in buttons] if buttons else None)
                 via = "template" if sid else None
+                if sid:
+                    from app.services.template_log import template_fields
+                    tpl_log = template_fields(template, words=content)
         if not sid:
             result["reason"] = "outside_24h_no_template"
             return result
         msg = db.table("messages").insert({
             "lead_id": lead["id"], "tenant_id": tenant_id, "direction": "outbound", "channel": "whatsapp",
-            "content": content, "is_ai_generated": False, "meta_message_id": sid, **media, **(sender or {}),
+            "content": content, "is_ai_generated": False, "meta_message_id": sid, **media, **tpl_log, **(sender or {}),
         }).execute().data or []
         db.table("deal_messages").insert({
             "tenant_id": tenant_id, "deal_id": deal_id, "kind": kind, "sent_via": via, "body": content,

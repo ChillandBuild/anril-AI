@@ -8,6 +8,7 @@ import { prettify } from "@/app/dashboard/intake/columns";
 import { StageBadge } from "./StageBadge";
 import { SourceBadge } from "./SourceBadge";
 import { formatRupees } from "./money";
+import { leadLabel, leadSubLabel } from "@/lib/leadLabel";
 
 const PAYMENT_METHODS: { value: PaymentMethod; label: string }[] = [
   { value: "cash", label: "Cash" },
@@ -166,9 +167,9 @@ export function DealDetailDrawer({ dealId, onClose, onChanged, canManage }: Deal
               <div>
                 <p className="font-label text-[10px] font-bold uppercase tracking-wide text-ink-muted">Customer</p>
                 <p className="font-body text-sm font-semibold text-ink">
-                  {deal.lead.name || deal.lead.phone || "Unknown"}
+                  {leadLabel(deal.lead)}
                 </p>
-                {deal.lead.phone && <p className="font-body text-xs text-ink-muted">{deal.lead.phone}</p>}
+                {leadSubLabel(deal.lead) && <p className="font-body text-xs text-ink-muted">{leadSubLabel(deal.lead)}</p>}
                 {deal.lead.id && (
                   <Link
                     href={`/dashboard/conversations?lead=${deal.lead.id}`}

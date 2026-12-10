@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 from app.db.supabase import get_supabase
 from app.services.message_hours import get_message_hours, may_send_now, next_send_time
 from app.services.reports_common import paged
+from app.services.template_log import template_fields
 
 logger = logging.getLogger(__name__)
 
@@ -176,13 +177,15 @@ def _lead_row(db, tenant_id: str, lead_id: str | None, phone: str | None) -> dic
     return {}
 
 
-async def _save_to_chat(db, tenant_id: str, lead_id: str | None, sid: str | None, content: str) -> None:
+async def _save_to_chat(db, tenant_id: str, lead_id: str | None, sid: str | None, content: str,
+                        template_log: dict | None = None) -> None:
     if not (lead_id and sid):
         return
     try:
         await _io(lambda: db.table("messages").insert({
             "lead_id": lead_id, "tenant_id": tenant_id, "direction": "outbound", "channel": "whatsapp",
             "content": content, "is_ai_generated": False, "meta_message_id": sid,
+            **(template_log or {}),
         }).execute())
     except Exception as e:  # the customer already has it
         logger.warning("feedback: sent but not saved to the chat: %s", e)
@@ -211,7 +214,8 @@ async def _send_ask(db, tenant_id: str, phone: str, lead_id: str | None, values:
     sid = ((resp or {}).get("messages") or [{}])[0].get("id")
     if not sid:
         return None, "WhatsApp did not accept the message"
-    await _save_to_chat(db, tenant_id, lead_id, sid, render_template(template.get("body_text") or TEMPLATE_BODY, vals))
+    words = render_template(template.get("body_text") or TEMPLATE_BODY, vals)
+    await _save_to_chat(db, tenant_id, lead_id, sid, words, template_fields(template, words=words))
     return sid, ""
 
 

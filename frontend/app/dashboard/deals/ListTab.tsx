@@ -9,7 +9,8 @@ import { StageBadge } from "@/components/deals/StageBadge";
 import { SourceBadge } from "@/components/deals/SourceBadge";
 import { CheckTick } from "@/components/ui/controls";
 import { MobileRecordCard, MobileRecordField, MobileRecordGrid, MobileRecordHeader } from "@/components/MobileRecord";
-import { cn, timeAgo, formatPhone, formatDate } from "@/lib/utils";
+import { cn, timeAgo, formatDate } from "@/lib/utils";
+import { leadLabel, leadSubLabel } from "@/lib/leadLabel";
 import { getDealTags } from "@/lib/deal-tags";
 import { shortRupees, PAYMENT_LABEL } from "@/lib/deal-filters";
 import { PAGE_SIZE } from "@/lib/pagination";
@@ -60,7 +61,7 @@ export function downloadDealsCsv(deals: DealSummary[], filename: string) {
     ...deals.map((deal) =>
       [
         csvCell(deal.deal_label),
-        csvCell(deal.lead.name || ""),
+        csvCell(deal.lead.name || (deal.lead.wa_username ? `@${deal.lead.wa_username}` : "")),
         csvCell(phoneCell(deal.lead.phone)),
         csvCell(deal.item_summary),
         deal.stage,
@@ -338,8 +339,8 @@ export function ListTab({
                     <div className="flex items-center gap-2.5">
                       <Avatar name={deal.lead.name} phone={deal.lead.phone} leadId={deal.lead.id} />
                       <div className="min-w-0">
-                        <div className="truncate text-sm font-bold text-[#0A1528]">{deal.lead.name || "—"}</div>
-                        <div className="whitespace-nowrap text-xs text-[#64748b]">{formatPhone(deal.lead.phone)}</div>
+                        <div className="truncate text-sm font-bold text-[#0A1528]">{leadLabel(deal.lead)}</div>
+                        <div className="whitespace-nowrap text-xs text-[#64748b]">{leadSubLabel(deal.lead)}</div>
                       </div>
                     </div>
                   </td>
@@ -390,7 +391,7 @@ export function ListTab({
         {deals.map((deal) => (
           <MobileRecordCard key={deal.id} onClick={() => onOpenDeal(deal.id)} className="cursor-pointer">
             <MobileRecordHeader
-              title={deal.lead.name || formatPhone(deal.lead.phone)}
+              title={leadLabel(deal.lead)}
               subtitle={`${deal.deal_label} · ${deal.item_summary}`}
               aside={<StageBadge stage={deal.stage} />}
             />

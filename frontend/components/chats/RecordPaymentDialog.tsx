@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Banknote, Check, CreditCard, Loader2, MessageCircle, Plus, Receipt, Smartphone, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, CatalogItem, Lead } from "@/lib/api";
-import { cn, formatPhone } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { leadLabel } from "@/lib/leadLabel";
 import { Select } from "@/components/ui/Select";
 import { SwitchPill } from "@/components/ui/controls";
 import { formatRupees } from "@/components/deals/money";
@@ -70,7 +71,7 @@ export function RecordPaymentDialog({
   const [sendInvoice, setSendInvoice] = useState(false);
   const [orderLabel, setOrderLabel] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const name = lead.name || formatPhone(lead.phone) || "the customer";
+  const name = leadLabel(lead);
 
   useEffect(() => {
     if (!open) return;

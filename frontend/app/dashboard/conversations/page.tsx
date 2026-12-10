@@ -8,7 +8,7 @@ import { LeadDetailsPanel } from "@/components/lead-details-panel";
 import { EscalationPanel } from "@/components/escalation-panel";
 import { ChatsFolderPanel } from "@/components/chats/ChatsFolderPanel";
 import { ReasonDialog, type ReasonKind } from "@/components/chats/ReasonDialog";
-import { formatPhone } from "@/lib/utils";
+import { leadLabel } from "@/lib/leadLabel";
 import { GROUPS_PAGE, fromChatsBody, saveChatsAsGroup, savedGroupMessage } from "@/components/chats/saveAsGroup";
 import { createClient } from "@/lib/supabase/client";
 import { usePolling } from "@/hooks/usePolling";
@@ -321,7 +321,7 @@ export default function ConversationsPage() {
   const [askWhy, setAskWhy] = useState<{ kind: ReasonKind; id: string; name: string } | null>(null);
   const whoIs = (id: string) => {
     const l = leads.find((x) => x.id === id);
-    return l?.name || formatPhone(l?.phone ?? "") || "this person";
+    return l ? leadLabel(l) : "this person";
   };
 
   function handleArchive(id: string) {

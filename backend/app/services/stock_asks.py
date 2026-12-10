@@ -319,9 +319,11 @@ async def mark_back(db, tenant_id: str, *, item_id: str, variant_id: str | None 
             result["not_reachable"] += 1  # stays waiting: open it again for the next press
             db.table("stock_waitlist").update({"closed_at": None}).eq("id", row["id"]).eq("tenant_id", tenant_id).execute()
             continue
+        from app.services.template_log import template_fields_by_name
         db.table("messages").insert({
             "lead_id": lead["id"], "tenant_id": tenant_id, "direction": "outbound", "channel": "whatsapp",
             "content": text, "is_ai_generated": False, "meta_message_id": sid,
+            **(template_fields_by_name(db, tenant_id, template["name"], words=text) if via == "template" else {}),
         }).execute()
         db.table("stock_waitlist").update({"notified_at": closed, "notify_via": via}) \
             .eq("id", row["id"]).eq("tenant_id", tenant_id).execute()

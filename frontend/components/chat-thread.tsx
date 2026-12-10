@@ -37,7 +37,7 @@ import { wantsBudgetLine } from "@/components/chats/wantsBudget";
 import { PhoneAvatar, SegmentChip } from "@/components/chats/PhoneAvatar";
 import { LeadBusinessChip } from "@/components/chats/LeadBusinessChip";
 import { useBusinessLines } from "@/components/BusinessLineSelect";
-import { metaErrorText } from "@/lib/metaErrorText";
+import { failedLabel } from "@/lib/messageFailure";
 
 function isSameDay(a: Date, b: Date): boolean {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
@@ -61,13 +61,8 @@ function formatDateDivider(dateStr: string): string {
 // ─── Real delivery ticks, from WhatsApp's receipts ─────────────────────────────
 function DeliveryTicks({ msg, onDark }: { msg: Message; onDark: boolean }) {
   const status = msg.delivery_status;
-  if (status === "failed") {
-    return (
-      <span className={cn("inline-flex items-center gap-0.5 font-semibold", onDark ? "text-amber-200" : "text-red-500")} title={metaErrorText(msg.delivery_error_code) || msg.delivery_error_title || "Not delivered"}>
-        <AlertTriangle size={11} /> Not delivered
-      </span>
-    );
-  }
+  // A failed message gets a red bar at the top of its bubble instead.
+  if (status === "failed") return null;
   if (status === "read") {
     return <CheckCheck size={13} className={onDark ? "text-sky-200" : "text-sky-500"} aria-label="Read" />;
   }
@@ -75,7 +70,7 @@ function DeliveryTicks({ msg, onDark }: { msg: Message; onDark: boolean }) {
   return <Check size={13} aria-label="Sent" />;
 }
 
-const TEMPLATE_MARKER = /^\[Template(?: Broadcast)?: (.+)\]$/;
+const TEMPLATE_MARKER = /^\[(?:Template(?: Broadcast)?|Auto-message): (.+)\]$/;
 // The saved text ends with "[Yes]  [No]" (the AI and older messages rely on it); where the
 // real buttons or list are drawn under the bubble, that line would only repeat them.
 const BUTTON_LABELS_LINE = /\n+(?:\[[^[\]\n]+\][ \t]*)+$/;
@@ -87,8 +82,13 @@ const bubbleText = (msg: Message) =>
 const MessageBubble = memo(function MessageBubble({ msg, myUserId, selected, onSelect }: { msg: Message; myUserId: string | null; selected: boolean; onSelect: (id: string | null) => void }) {
   const isOutbound = msg.direction === "outbound";
   // A template send shows its words, with the template's name as a small label.
-  const templateName = msg.template_text ? TEMPLATE_MARKER.exec((msg.content || "").trim())?.[1] : undefined;
+  const markerName = TEMPLATE_MARKER.exec((msg.content || "").trim())?.[1];
+  const templateName = msg.template_name ?? markerName;
+  const templateWords = msg.template_text ?? (markerName ? null : msg.content);
+  const failed = isOutbound && msg.delivery_status === "failed";
+  const [revealed, setRevealed] = useState(false);
   const isAi = isOutbound && msg.is_ai_generated;
+  const onDark = isOutbound && !isAi;
   const isMine = Boolean(myUserId && msg.sent_by_user_id === myUserId);
   // Where an AI reply came from, shown in its label.
   const aiSource = !isAi ? null
@@ -113,6 +113,15 @@ const MessageBubble = memo(function MessageBubble({ msg, myUserId, selected, onS
             : "bg-primary text-white rounded-tr-md"
           : "bg-white border border-[#eef1f5] text-[#0A1528] rounded-tl-md shadow-sm"
       )}>
+        {failed && (
+          <p className={cn(
+            "-mx-1.5 mb-1.5 flex items-start gap-1.5 rounded-lg px-2 py-1 text-[11px] font-semibold leading-snug",
+            onDark ? "bg-black/20 text-amber-100" : "bg-red-50 text-red-600"
+          )}>
+            <AlertTriangle size={12} strokeWidth={2.5} className="mt-px shrink-0" />
+            <span>{failedLabel(msg)}</span>
+          </p>
+        )}
         {msg.card && <SentCardBanner card={msg.card} onDark={isOutbound && !isAi} />}
         {isAi && (
           <p className="mb-0.5 text-[10.5px] font-bold text-primary">
@@ -124,32 +133,51 @@ const MessageBubble = memo(function MessageBubble({ msg, myUserId, selected, onS
             <UserRound size={11} strokeWidth={2.5} /> {msg.sent_by_name}{isMine && <span className="font-semibold text-white/70"> (you)</span>}
           </p>
         )}
-        {msg.media_type === "audio" ? (
-          <VoiceNote
-            leadId={msg.lead_id}
-            messageId={msg.id}
-            heard={!isOutbound && msg.content && !msg.content.startsWith("[") ? msg.content : ""}
-            playable={Boolean(msg.media_url?.startsWith("meta:") || msg.media_url?.startsWith("store:"))}
-            onDark={isOutbound && !isAi}
-            mimeType={msg.media_mime_type}
-          />
-        ) : msg.media_type && <MediaBubble msg={msg} onDark={isOutbound && !isAi} />}
-        {templateName ? (
-          <>
-            <p className={cn(
-              "mb-1 flex items-center gap-1 text-[10.5px] font-bold",
-              isOutbound && !isAi ? "text-white/75" : "text-[#64748b]"
-            )} title={templateName}>
-              <FileText size={11} strokeWidth={2.5} className="shrink-0" />
-              <span className="truncate">Template · {templateName}</span>
+        <div
+          {...(failed ? {
+            role: "button",
+            tabIndex: 0,
+            "aria-pressed": revealed,
+            "aria-label": revealed ? "Hide it again" : "Show the message that wasn't delivered",
+            onClick: () => setRevealed((v) => !v),
+            onKeyDown: (e: React.KeyboardEvent) => {
+              if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setRevealed((v) => !v); }
+            },
+          } : {})}
+          className={cn(failed && "cursor-pointer rounded-md transition focus:outline-none focus-visible:ring-2 focus-visible:ring-red-300", failed && !revealed && "select-none [&>*]:blur-sm")}
+        >
+          {msg.media_type === "audio" ? (
+            <VoiceNote
+              leadId={msg.lead_id}
+              messageId={msg.id}
+              heard={!isOutbound && msg.content && !msg.content.startsWith("[") ? msg.content : ""}
+              playable={Boolean(msg.media_url?.startsWith("meta:") || msg.media_url?.startsWith("store:"))}
+              onDark={isOutbound && !isAi}
+              mimeType={msg.media_mime_type}
+            />
+          ) : msg.media_type && <MediaBubble msg={msg} onDark={isOutbound && !isAi} />}
+          {templateName ? (
+            <>
+              <p className={cn(
+                "mb-1 flex items-center gap-1 text-[10.5px] font-bold",
+                isOutbound && !isAi ? "text-white/75" : "text-[#64748b]"
+              )} title={templateName}>
+                <FileText size={11} strokeWidth={2.5} className="shrink-0" />
+                <span className="truncate">Template · {templateName}</span>
+              </p>
+              {templateWords && <p className="whitespace-pre-wrap">{templateWords}</p>}
+              {msg.template_text_guess && (
+                <p className={cn("mt-1 flex items-center gap-1 text-xs", onDark ? "text-white/70" : "text-[#64748b]")}>
+                  <Info size={12} className="shrink-0" /> Older message: filled-in values may differ
+                </p>
+              )}
+            </>
+          ) : msg.content && !(msg.media_type && msg.content.startsWith("[")) && msg.media_type !== "audio" && (
+            <p className={cn("whitespace-pre-wrap", msg.media_type && "mt-1.5 text-xs opacity-80")}>
+              {bubbleText(msg)}
             </p>
-            <p className="whitespace-pre-wrap">{msg.template_text}</p>
-          </>
-        ) : msg.content && !(msg.media_type && msg.content.startsWith("[")) && msg.media_type !== "audio" && (
-          <p className={cn("whitespace-pre-wrap", msg.media_type && "mt-1.5 text-xs opacity-80")}>
-            {bubbleText(msg)}
-          </p>
-        )}
+          )}
+        </div>
         {msg.card && <SentCardButtons card={msg.card} onDark={isOutbound && !isAi} />}
         <p className={cn(
           "mt-1 flex items-center gap-1 text-[10px] max-lg:text-[11px]",
@@ -362,7 +390,7 @@ export function ChatThread({
   }
 
   async function markConverted() {
-    if (!confirm(`Mark ${lead.name || lead.phone} as converted? This feeds AI Auto-Tune.`)) return;
+    if (!confirm(`Mark ${leadLabel(lead)} as converted? This feeds AI Auto-Tune.`)) return;
     setConverting(true);
     try {
       const updated = await api.leads.convert(lead.id);
@@ -402,6 +430,7 @@ export function ChatThread({
     try {
       await api.leads.askLeadNumber(current.id);
       toast.success("Asked for their number");
+      void pollMessages();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Couldn't ask for their number");
     } finally {
@@ -1224,7 +1253,7 @@ export function ChatThread({
             <div
               aria-hidden={replyLocked || undefined}
               className={cn(
-                "rounded-2xl border border-[#e2e8f0] focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15 flex items-center gap-1 px-3 py-1 md:gap-2 md:px-4 md:py-2.5 transition-all max-md:min-h-12",
+                "rounded-2xl border border-[#e2e8f0] focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15 flex items-center gap-1 px-3 py-1 md:gap-2 md:pl-3.5 md:pr-0.5 md:py-0.5 transition-all max-md:min-h-12",
                 replyLocked && "pointer-events-none select-none blur-[3px]"
               )}
             >
@@ -1296,7 +1325,7 @@ export function ChatThread({
                 disabled={!canReplyToConversations || sending || !draft.trim()}
                 title={canReplyToConversations ? "Send message" : "You have read-only access to conversations"}
                 aria-label="Send message"
-                className="h-11 w-11 md:h-9 md:w-9 rounded-xl bg-primary text-white flex items-center justify-center shrink-0 hover:bg-[var(--primary-900)] disabled:cursor-not-allowed disabled:opacity-40 transition-colors"
+                className="h-11 w-11 md:h-6 md:w-8 rounded-xl bg-primary text-white flex items-center justify-center shrink-0 hover:bg-[var(--primary-900)] disabled:cursor-not-allowed disabled:opacity-40 transition-colors"
               >
                 <SendHorizontal size={16} />
               </button>

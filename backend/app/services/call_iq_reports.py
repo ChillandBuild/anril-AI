@@ -153,10 +153,18 @@ def not_logged_in_today(state: str, since: str | None, day_start: str) -> bool:
     return changed is None or changed < datetime.fromisoformat(day_start)
 
 
+def lead_display_name(lead: dict) -> str | None:
+    """The customer's name, else their WhatsApp @username (the same order as the app's lib/leadLabel)."""
+    name = (lead.get("name") or "").strip()
+    if name:
+        return name
+    return f"@{lead['wa_username']}" if lead.get("wa_username") else None
+
+
 def _leads_by_id(db, tenant_id: str, lead_ids: list[str]) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for part in chunks(sorted(set(lead_ids))):
-        for lead in db.table("leads").select("id,name,phone,assigned_to,do_not_call,opted_out") \
+        for lead in db.table("leads").select("id,name,wa_username,phone,assigned_to,do_not_call,opted_out") \
                 .eq("tenant_id", tenant_id).in_("id", part).execute().data or []:
             out[str(lead["id"])] = lead
     return out
@@ -183,7 +191,7 @@ def callbacks_due_now(db, tenant_id: str, callers: list[dict], mask, now: dateti
             continue
         phone = lead.get("phone") or ""
         rows.append({
-            "job_id": job["id"], "lead_id": lead["id"], "name": (lead.get("name") or "").strip() or None,
+            "job_id": job["id"], "lead_id": lead["id"], "name": lead_display_name(lead),
             "phone": mask(phone) if mask and phone else phone, "caller_id": str(lead["assigned_to"]),
             "caller_name": names.get(str(lead["assigned_to"])), "due_at": job["scheduled_for"],
             "why": (job.get("message_preview") or "").strip() or None,
@@ -201,7 +209,7 @@ def waiting_hot_leads(db, tenant_id: str, callers: list[dict], mask, called_toda
     waiting: list[dict] = []
     for part in chunks(ids):
         waiting += paged(lambda part=part: (
-            db.table("leads").select("id,name,phone,assigned_to,score,do_not_call,opted_out,assigned_at,created_at")
+            db.table("leads").select("id,name,wa_username,phone,assigned_to,score,do_not_call,opted_out,assigned_at,created_at")
             .eq("tenant_id", tenant_id)
             .in_("assigned_to", part).eq("call_status", "hot").is_("deleted_at", "null")
         ))
@@ -211,7 +219,7 @@ def waiting_hot_leads(db, tenant_id: str, callers: list[dict], mask, called_toda
     for ld in waiting[:WAITING_SHOWN]:
         phone = ld.get("phone") or ""
         rows.append({
-            "lead_id": ld["id"], "name": (ld.get("name") or "").strip() or None,
+            "lead_id": ld["id"], "name": lead_display_name(ld),
             "phone": mask(phone) if mask and phone else phone, "caller_id": str(ld["assigned_to"]),
             "caller_name": names.get(str(ld["assigned_to"])),
         })
@@ -372,9 +380,9 @@ def _lead_names(db, tenant_id: str, lead_ids: list[str]) -> dict[str, str]:
     if not lead_ids:
         return {}
     rows = safe(lambda: (
-        db.table("leads").select("id,name").eq("tenant_id", tenant_id).in_("id", lead_ids).execute().data or []
+        db.table("leads").select("id,name,wa_username").eq("tenant_id", tenant_id).in_("id", lead_ids).execute().data or []
     ), [], "lead names")
-    return {str(r["id"]): (r.get("name") or "").strip() for r in rows}
+    return {str(r["id"]): lead_display_name(r) or "" for r in rows}
 
 
 def evaluation(db, ctx: dict, period: str, now: datetime | None = None) -> dict:

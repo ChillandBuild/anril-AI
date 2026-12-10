@@ -11,11 +11,12 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, field_validator
 from app.config import settings
 from app.db.supabase import get_supabase
+from app.services.message_history import drop_undelivered
 from app.services.actor import actor_name, sender_fields
 from app.services.outbound_router import reply_number_for
 from app.services.call_evaluation import strip_evaluation
 from app.services.reports_common import phone_cell
-from app.services.template_params import body_parameters, render_body
+from app.services.template_params import render_body, template_var_count
 from app.services.call_transcript import mask_transcripts
 from app.dependencies.tenant import get_tenant_id, get_tenant_and_role, get_owner_tenant_id, require_permission
 from app.models.schemas import Lead, LeadUpdate, LeadWithMessages, Message, PaginatedResponse
@@ -30,7 +31,7 @@ from app.services.segmentation import new_lead_score_and_segment
 from app.services.share_product import ShareProductError, share_product
 from app.services import group_rules, interested_in, scheduled_templates
 from app.services.wa_identity import ASK_NUMBER_TAG, address
-from app.services.call_details_share import ShareError, _whatsapp_ready, compose_templates, prepare_template, send_approved_template
+from app.services.call_details_share import ShareError, _whatsapp_ready, compose_templates, prepare_template, send_approved_template, template_fields_by_id
 
 logger = logging.getLogger(__name__)
 
@@ -1277,15 +1278,29 @@ async def export_assigned_leads(
         headers={"Content-Disposition": f"attachment; filename={filename}"},
     )
 
-_TEMPLATE_MARKER = re.compile(r"^\[Template(?: Broadcast)?: (.+)\]$")
+_TEMPLATE_MARKER = re.compile(r"^\[(?:Template(?: Broadcast)?|Auto-message): (.+)\]$")
+GUESS_BLANK = "\u2026"
 
 
 def _fill_template_text(db, tenant_id: str, lead_id: str, messages: list[dict], lead_name: str | None = None) -> list[dict]:
-    """Older template sends only stored "[Template: name]". Show the template's words instead,
-    {{1}} = the customer's name (what a send without column mapping used). Rows sent since
-    migration 350 already carry the exact words; a template deleted since keeps its marker."""
-    todo = [(m, mt.group(1)) for m in messages
-            if not m.get("template_text") and (mt := _TEMPLATE_MARKER.match((m.get("content") or "").strip()))]
+    """Chats show a template the way the customer got it (Prem, 2026-12-11).
+
+    template_text saved (every send since migration 394, broadcasts since 350): the exact words.
+    Real words already in content (manual and automation sends): those are the exact words.
+    Only a "[Template: name]" label (older sends, values never saved): a best guess -- {{1}} = the
+    customer's name, every other blank "\u2026" -- with template_text_guess so the chat says the
+    values may differ. A template deleted since keeps its label."""
+    todo = []
+    for m in messages:
+        mt = _TEMPLATE_MARKER.match((m.get("content") or "").strip())
+        if mt and not m.get("template_name"):
+            m["template_name"] = mt.group(1)
+        if m.get("template_text") or not m.get("template_name"):
+            continue
+        if mt:
+            todo.append((m, m["template_name"]))
+        else:
+            m["template_text"] = m.get("content")
     if not todo:
         return messages
     try:
@@ -1299,7 +1314,10 @@ def _fill_template_text(db, tenant_id: str, lead_id: str, messages: list[dict], 
         for m, name in todo:
             body = bodies.get(name)
             if body:
-                m["template_text"] = render_body(body, body_parameters(body, None, None, lead_name))
+                blanks = [{"text": (lead_name or GUESS_BLANK) if i == 0 else GUESS_BLANK}
+                          for i in range(template_var_count(body))]
+                m["template_text"] = render_body(body, blanks)
+                m["template_text_guess"] = True
     except Exception as e:  # the words are a nicety; the chat must still load
         logger.warning("template text fill failed for lead %s: %s", lead_id, e)
     return messages
@@ -1731,8 +1749,10 @@ async def ask_lead_number(lead_id: UUID, ctx: dict = Depends(require_conversatio
     from app.services.call_details_share import window_open
     tenant_id = ctx["tenant_id"]
     db = get_supabase()
-    rows = (db.table("leads").select("phone,wa_user_id,blocked_at,last_inbound_at,last_inbound_phone_number_id")
-            .eq("id", str(lead_id)).eq("tenant_id", tenant_id).is_("deleted_at", "null").limit(1).execute()).data or []
+    # The database client is blocking: every call below runs off the event loop.
+    rows = (await run_in_threadpool(lambda: db.table("leads")
+            .select("phone,wa_user_id,blocked_at,last_inbound_at,last_inbound_phone_number_id")
+            .eq("id", str(lead_id)).eq("tenant_id", tenant_id).is_("deleted_at", "null").limit(1).execute())).data or []
     if not rows:
         raise HTTPException(status_code=404, detail="Lead not found")
     lead = rows[0]
@@ -1745,7 +1765,7 @@ async def ask_lead_number(lead_id: UUID, ctx: dict = Depends(require_conversatio
     if not window_open(lead.get("last_inbound_at"), datetime.now(timezone.utc)):
         raise HTTPException(status_code=409,
                             detail="They need to message you first: WhatsApp's 24-hour window is closed.")
-    from_number = reply_number_for(db, tenant_id, lead.get("last_inbound_phone_number_id"))
+    from_number = await run_in_threadpool(reply_number_for, db, tenant_id, lead.get("last_inbound_phone_number_id"))
     try:
         data = await meta_cloud.send_request_contact_info(
             to_number=lead["wa_user_id"], body_text=ASK_NUMBER_TEXT, phone_number_id=from_number, tenant_id=tenant_id)
@@ -1753,14 +1773,18 @@ async def ask_lead_number(lead_id: UUID, ctx: dict = Depends(require_conversatio
         logger.warning("ask-number send failed for lead %s: %s", lead_id, e.status_code)
         raise HTTPException(status_code=502, detail="WhatsApp did not accept the request. Try again later.")
     wamid = ((data or {}).get("messages") or [{}])[0].get("id")
-    db.table("messages").insert({
-        "lead_id": str(lead_id), "tenant_id": tenant_id, "direction": "outbound", "channel": "whatsapp",
-        # The tag is how the webhook knows this customer was asked (wa_identity.asked_for_number).
-        "content": f"{ASK_NUMBER_TEXT} {ASK_NUMBER_TAG}", "is_ai_generated": False,
-        "meta_message_id": wamid, **sender_fields(db, ctx),
-    }).execute()
-    record_audit_event(db, tenant_id=tenant_id, actor_user_id=ctx.get("user_id"), actor_role=ctx.get("role"),
-                       action="lead.asked_number", target_type="lead", target_id=str(lead_id), metadata={})
+
+    def _record() -> None:
+        db.table("messages").insert({
+            "lead_id": str(lead_id), "tenant_id": tenant_id, "direction": "outbound", "channel": "whatsapp",
+            # The tag is how the webhook knows this customer was asked (wa_identity.asked_for_number).
+            "content": f"{ASK_NUMBER_TEXT} {ASK_NUMBER_TAG}", "is_ai_generated": False,
+            "meta_message_id": wamid, **sender_fields(db, ctx),
+        }).execute()
+        record_audit_event(db, tenant_id=tenant_id, actor_user_id=ctx.get("user_id"), actor_role=ctx.get("role"),
+                           action="lead.asked_number", target_type="lead", target_id=str(lead_id), metadata={})
+
+    await run_in_threadpool(_record)
     return {"sent": True}
 
 
@@ -1899,6 +1923,7 @@ async def compose_new_message(
         "is_ai_generated": False,
         "meta_message_id": sid,
         **sender_fields(db, ctx),
+        **(template_fields_by_id(db, tenant_id, str(payload.template_id), content) if payload.template_id is not None else {}),
     }).execute()
     return {"lead_id": lead_id, "sid": sid, "phone": phone}
 
@@ -1982,14 +2007,14 @@ async def pre_call_brief(
     # telecaller opening a long-running lead sees more than the last exchange.
     msgs_res = (
         db.table("messages")
-        .select("content,direction,created_at")
+        .select("content,direction,created_at,delivery_status")
         .eq("lead_id", str(lead_id))
         .eq("tenant_id", tenant_id)
         .order("created_at", desc=True)
         .limit(20)
         .execute()
     )
-    messages_desc = msgs_res.data or []
+    messages_desc = drop_undelivered(msgs_res.data)
     messages = list(reversed(messages_desc))
 
     calls_res = (

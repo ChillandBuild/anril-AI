@@ -7,6 +7,7 @@ import json
 import logging
 import re
 
+from app.services.message_history import drop_undelivered
 from app.services.lead_details import _kind
 
 logger = logging.getLogger(__name__)
@@ -75,9 +76,9 @@ async def guess(db, tenant_id: str, lead_id: str, *, llm=None) -> dict:
     allowed = await asyncio.to_thread(choices, db, tenant_id)
     out = {"choices": allowed, "reason": None, "quote": None}
     try:
-        rows = (await asyncio.to_thread(lambda: db.table("messages").select("direction,content")
+        rows = drop_undelivered((await asyncio.to_thread(lambda: db.table("messages").select("direction,content,delivery_status")
                                         .eq("tenant_id", tenant_id).eq("lead_id", lead_id)
-                                        .order("created_at", desc=True).limit(20).execute())).data or []
+                                        .order("created_at", desc=True).limit(20).execute())).data)
         if not any(r.get("direction") == "inbound" and (r.get("content") or "").strip() for r in rows):
             return out
         prompt = _PROMPT.format(choices="\n".join(f"- {c}" for c in allowed), chat=_chat(rows))

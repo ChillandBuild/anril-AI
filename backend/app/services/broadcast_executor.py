@@ -16,6 +16,7 @@ from app.services.meta_cloud import send_template_message
 from app.services.outbound_router import SenderPicker
 from app.services.segmentation import new_lead_score_and_segment
 from app.services.wa_identity import is_bsuid
+from app.services.template_log import template_fields
 from app.services.template_params import HEADER_COLS, body_parameters, header_components, render_body
 
 logger = logging.getLogger(__name__)
@@ -108,7 +109,7 @@ async def execute_broadcast(row: dict) -> dict:
         tpl_variations: list[str] = []
         tpl_row = (
             db.table("message_templates")
-            .select(f"language,body_text,variations,status,{HEADER_COLS}")
+            .select(f"id,meta_template_id,name,language,body_text,variations,status,{HEADER_COLS}")
             .eq("name", template_name)
             .eq("tenant_id", tenant_id)
             .limit(1)
@@ -144,7 +145,7 @@ async def execute_broadcast(row: dict) -> dict:
         for sibling_name in tpl_variations:
             sib_row = (
                 db.table("message_templates")
-                .select(f"language,body_text,status,{HEADER_COLS}")
+                .select(f"id,meta_template_id,name,language,body_text,status,{HEADER_COLS}")
                 .eq("name", sibling_name)
                 .eq("tenant_id", tenant_id)
                 .limit(1)
@@ -313,7 +314,7 @@ async def execute_broadcast(row: dict) -> dict:
                             "direction": "outbound",
                             "channel": "whatsapp",
                             "content": f"[Template: {chosen_name}]",
-                            "template_text": render_body(chosen_body, params) or None,
+                            **template_fields(chosen_tpl, words=render_body(chosen_body, params), name=chosen_name),
                             "is_ai_generated": False,
                             "meta_message_id": _meta_msg_id,
                         }).execute()

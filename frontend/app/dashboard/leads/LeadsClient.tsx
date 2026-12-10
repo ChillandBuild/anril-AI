@@ -6,7 +6,7 @@ import { ArrowUp, Check, ChevronDown, Phone, Download, Pencil, X, RefreshCw, Mes
 import Link from "next/link";
 import { cn, formatDate } from "@/lib/utils";
 import { Pagination } from "@/components/ui/Pagination";
-import { timeAgo, formatPhone } from "@/lib/utils";
+import { timeAgo } from "@/lib/utils";
 import { leadLabel, leadSubLabel } from "@/lib/leadLabel";
 import { useAuthRole } from "../contexts/AuthRoleContext";
 import { AssignButton } from "./AssignButton";
@@ -842,11 +842,9 @@ export function LeadsClient() {
     };
   }
 
+  // Name, else @username, else the phone; the phone goes on the line under it (lib/leadLabel, Prem 2026-12-11).
   function getPrimaryLine(lead: Lead): string {
-    if (lead.phone) {
-      return formatPhone(lead.phone);
-    }
-    if (lead.wa_username || lead.wa_user_id) return leadLabel(lead);
+    if (lead.name?.trim() || lead.phone || lead.wa_username || lead.wa_user_id) return leadLabel(lead);
     if (lead.source === "instagram") return "Instagram user";
     if (lead.source === "telegram") return "Telegram user";
     if (lead.source === "facebook") return "Facebook user";
@@ -854,10 +852,12 @@ export function LeadsClient() {
   }
 
   function getSecondaryLine(lead: Lead): React.ReactNode {
-    if (lead.phone) {
-      return <NameCell lead={lead} onUpdate={() => mutateList()} compact />;
+    if (lead.phone || lead.wa_username || lead.wa_user_id) {
+      const sub = leadSubLabel(lead);
+      // A number with nothing else known keeps the quick "+ Add name" under it.
+      if (!sub && !lead.name?.trim() && lead.phone) return <NameCell lead={lead} onUpdate={() => mutateList()} compact />;
+      return sub || null;
     }
-    if (lead.wa_username || lead.wa_user_id) return leadSubLabel(lead) || null;
     if (lead.source === "telegram" && lead.tg_username) return `@${lead.tg_username}`;
     if (lead.source === "instagram" && lead.ig_user_id) return `@${lead.ig_user_id}`;
     if (lead.source === "facebook" && lead.fb_user_id) return lead.fb_user_id;
@@ -1707,7 +1707,7 @@ export function LeadsClient() {
                               </div>
                               <div className="min-w-0">
                                 <div className="flex items-center gap-1.5 whitespace-nowrap font-bold text-sm text-[#0A1528]">
-                                  {getPrimaryLine(lead)}
+                                  {lead.name?.trim() ? <NameCell lead={lead} onUpdate={() => mutateList()} /> : getPrimaryLine(lead)}
                                   {lead.opted_out && <SaidStopMark />}
                                 </div>
                                 {getSecondaryLine(lead) && (

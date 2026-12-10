@@ -3,6 +3,7 @@ import asyncio
 from datetime import datetime, timezone
 from app.config import settings
 from app.db.supabase import get_supabase
+from app.services.message_history import drop_undelivered
 
 logger = logging.getLogger(__name__)
 
@@ -89,20 +90,20 @@ async def compact_conversation(
             # Fetch last 10 messages for initial compaction
             messages = (
                 db.table("messages")
-                .select("direction, content, created_at")
+                .select("direction, content, created_at, delivery_status")
                 .eq("lead_id", lead_id)
                 .order("created_at", desc=True)
                 .limit(10)
                 .execute()
             )
-            messages_text = _format_messages(messages.data or [])
+            messages_text = _format_messages(drop_undelivered(messages.data))
             prompt = INITIAL_COMPACT_PROMPT.format(messages=messages_text)
         else:
             # Fetch last 10 new messages for rolling update
             last_compacted = state_data.get("last_compacted_at")
             query = (
                 db.table("messages")
-                .select("direction, content, created_at")
+                .select("direction, content, created_at, delivery_status")
                 .eq("lead_id", lead_id)
                 .order("created_at", desc=True)
                 .limit(10)
@@ -111,7 +112,7 @@ async def compact_conversation(
                 query = query.gt("created_at", last_compacted)
             
             messages = query.execute()
-            messages_text = _format_messages(messages.data or [])
+            messages_text = _format_messages(drop_undelivered(messages.data))
             
             if not messages.data:
                 logger.info(f"No new messages to compact for lead {lead_id}")

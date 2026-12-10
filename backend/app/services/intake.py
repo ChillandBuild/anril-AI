@@ -2344,6 +2344,7 @@ def _astro_phone_number_id(tenant_id: str, db, phone: str | None = None) -> str 
 
 def _log_astro_message(
     db, lead_id: str, tenant_id: str, content: str, mid: str | None, delivery_status: str,
+    template_log: dict | None = None,
 ) -> None:
     """Every attempt is logged, sent or not, so staff reading the chat can see a
     nudge that never reached the customer. "sent", not "delivered": Meta has only
@@ -2360,6 +2361,7 @@ def _log_astro_message(
         # "intake" but the stored reply_source was deliberately left alone.
         "reply_source": "expert_handoff",
         "delivery_status": delivery_status,
+        **(template_log or {}),
     }).execute()
 
 
@@ -2531,7 +2533,7 @@ async def deliver_astro_reply(payload: dict, tenant_id: str, db=None) -> dict:
             logger.warning(f"Astro reply {reply_id} text archive failed for session {external_ref}: {e}")
 
     phone_number_id = _astro_phone_number_id(tenant_id, db, phone)
-    mid, via, content = None, "", _REPLY_READY_TEMPLATE_LOG
+    mid, via, content, tpl_log = None, "", _REPLY_READY_TEMPLATE_LOG, None
     if _within_whatsapp_window(lead.get("last_inbound_at")):
         content = await _compose_reply_nudge(lead_id, tenant_id, phone, db)
         try:
@@ -2545,6 +2547,17 @@ async def deliver_astro_reply(payload: dict, tenant_id: str, db=None) -> dict:
         try:
             mid = await _send_reply_ready_template(phone, tenant_id, phone_number_id)
             via, content = "template", _REPLY_READY_TEMPLATE_LOG
+            if mid:
+                try:
+                    from app.config_dynamic import get_setting
+                    from app.services.template_log import template_fields_by_name
+                    tpl_log = template_fields_by_name(
+                        db, tenant_id,
+                        get_setting("astro_reply_template_name", fallback=_REPLY_READY_TEMPLATE_DEFAULT, tenant_id=tenant_id),
+                        values=[],
+                    )
+                except Exception as e:  # the customer already has it: only the chat's template details are lost
+                    logger.warning(f"Astro reply {reply_id} template details not logged for session {external_ref}: {e}")
         except Exception as e:
             logger.error(f"Astro reply {reply_id} template send failed for session {external_ref}: {e}")
 
@@ -2579,7 +2592,7 @@ async def deliver_astro_reply(payload: dict, tenant_id: str, db=None) -> dict:
             logger.warning(f"Astro reply {reply_id} claim rollback failed for session {external_ref}: {e}")
         return {"ok": True, "nudged": False, "reason": "send_failed"}
 
-    _log_astro_message(db, lead_id, tenant_id, content, mid, "sent")
+    _log_astro_message(db, lead_id, tenant_id, content, mid, "sent", **({"template_log": tpl_log} if tpl_log else {}))
     logger.info(f"Astro reply {reply_id} for session {external_ref}: customer nudged to the app via {via}")
 
     # The astrologer's answer just landed -- that's the resolution signal itself,
@@ -2621,7 +2634,8 @@ def _partner_reference(payload: dict) -> str:
     return str(payload.get("reference") or "")[:_PARTNER_REFERENCE_MAX]
 
 
-def _log_partner_message(db, tenant_id: str, phone: str, content: str, mid: str) -> None:
+def _log_partner_message(db, tenant_id: str, phone: str, content: str, mid: str,
+                         template_log: dict | None = None) -> None:
     """Shows the send in the lead's chat when the number is already a lead. A
     lead is never created here: that would hand the partner's app users to the
     tenant's assignment and re-engagement automations."""
@@ -2647,6 +2661,7 @@ def _log_partner_message(db, tenant_id: str, phone: str, content: str, mid: str)
             "meta_message_id": mid,
             "reply_source": "automation",
             "delivery_status": "sent",
+            **(template_log or {}),
         }).execute()
     except Exception as e:
         logger.warning(f"Partner send {mid} for tenant {tenant_id}: chat log failed: {e}")
@@ -2709,7 +2724,7 @@ async def partner_send_template(payload: dict, tenant_id: str, db=None) -> tuple
 
     row = await asyncio.to_thread(
         db.table("message_templates")
-        .select("id,name,language,status,body_text,header_text,buttons")
+        .select("id,meta_template_id,name,language,status,body_text,header_text,buttons")
         .eq("tenant_id", tenant_id)
         .eq("short_code", code)
         .limit(1)
@@ -2780,7 +2795,9 @@ async def partner_send_template(payload: dict, tenant_id: str, db=None) -> tuple
         lambda m: variables[int(m.group(1)) - 1] if 0 < int(m.group(1)) <= len(variables) else m.group(0),
         body_text,
     )
-    await asyncio.to_thread(_log_partner_message, db, tenant_id, phone, content, mid)
+    from app.services.template_log import template_fields
+    await asyncio.to_thread(_log_partner_message, db, tenant_id, phone, content, mid,
+                            template_fields(template, words=content))
     logger.info(f"Partner template {code} ({reference}) sent for tenant {tenant_id}: {mid}")
     return 200, {"ok": True, "message_id": mid, "template": {"code": code, "name": name, "language": lang}}
 

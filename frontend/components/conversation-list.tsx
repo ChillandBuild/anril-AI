@@ -3,6 +3,7 @@ import { api, Lead } from "@/lib/api";
 import { ChannelAvatar, CHANNEL_LABEL, getChannel } from "./channel-avatar";
 import { PhoneAvatar, SegmentChip } from "./chats/PhoneAvatar";
 import { formatConvoTime, formatPhone, cn, stripMarkdown } from "@/lib/utils";
+import { leadLabel } from "@/lib/leadLabel";
 import { Trash2, MoreVertical, MoreHorizontal, Search, X, SearchX, Pin, RefreshCw, Archive, Ban, SlidersHorizontal } from "lucide-react";
 import { toast } from "sonner";
 import { CheckTick } from "@/components/ui/controls";
@@ -452,7 +453,7 @@ export function ConversationList(props: Props) {
                     <div className="flex items-center justify-between gap-2">
                       <span className="flex min-w-0 items-center gap-1">
                         <span className="truncate font-display text-[15px] font-bold text-ink">
-                          {lead.name || formatPhone(lead.phone) || "Unknown"}
+                          {leadLabel(lead)}
                         </span>
                         {lead.pinned_at && <Pin size={11} className="shrink-0 fill-current text-amber-500" aria-label="Pinned" />}
                       </span>
@@ -555,7 +556,7 @@ export function ConversationList(props: Props) {
                     <div className="flex items-center justify-between gap-2 mb-1">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className="text-[13px] font-bold text-[#0A1528] truncate">
-                          {lead.name || formatPhone(lead.phone) || "Unknown"}
+                          {leadLabel(lead)}
                         </span>
                         {lead.segment === "A" && (
                           <span className="shrink-0 rounded-md px-1.5 py-[3px] text-[10px] font-bold leading-none bg-orange-50 text-orange-600">🔥 Hot</span>

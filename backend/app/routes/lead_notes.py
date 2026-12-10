@@ -6,6 +6,8 @@ from app.db.supabase import get_supabase
 from app.dependencies.tenant import get_tenant_id, get_tenant_and_role
 from app.utils.db_retry import execute_with_retry
 
+NOTE_SELECT = "*, leads(id, name, phone, wa_username, wa_user_id, segment, score, assigned_to)"
+
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
@@ -33,7 +35,7 @@ async def all_notes(ctx: dict = Depends(get_tenant_and_role)):
 
     result = (
         db.table("lead_notes")
-        .select("*, leads(id, name, phone, segment, score, assigned_to)")
+        .select(NOTE_SELECT)
         .eq("tenant_id", tenant_id)
         .order("is_pinned", desc=True)
         .order("created_at", desc=True)
@@ -63,7 +65,7 @@ async def leads_with_activity(ctx: dict = Depends(get_tenant_and_role)):
 
     query = (
         db.table("leads")
-        .select("id, name, phone, score, segment, assigned_to, created_at")
+        .select("id, name, phone, wa_username, wa_user_id, score, segment, assigned_to, created_at")
         .in_("id", lead_ids)
         .eq("tenant_id", tenant_id)
         .is_("deleted_at", "null")

@@ -740,9 +740,11 @@ async def _tell_one(db, tenant_id: str, row: dict, label: str, shop: str, templa
         sid = None
     if not sid:
         return "staff"
+    from app.services.template_log import template_fields_by_name
+    tpl_log = template_fields_by_name(db, tenant_id, template["name"], words=text) if via == "template" else {}
     await asyncio.to_thread(lambda: db.table("messages").insert({
         "lead_id": lead["id"], "tenant_id": tenant_id, "direction": "outbound", "channel": "whatsapp",
-        "content": text, "is_ai_generated": False, "meta_message_id": sid}).execute())
+        "content": text, "is_ai_generated": False, "meta_message_id": sid, **tpl_log}).execute())
     return via
 
 

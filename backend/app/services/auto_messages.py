@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 from app.db.supabase import get_supabase
 from app.services.blocked_guard import RecipientBlocked
 from app.services.send_reasons import META_CODE_TEXT
+from app.services.template_log import template_fields, words_from_components
 
 logger = logging.getLogger(__name__)
 
@@ -425,7 +426,7 @@ async def send_one(db, send: dict) -> bool:
 
     template_rows = (
         db.table("message_templates")
-        .select("name, language, category, body_text, status, header_media_type, header_media_url, header_text, buttons")
+        .select("id, meta_template_id, name, language, category, body_text, status, header_media_type, header_media_url, header_text, buttons")
         .eq("id", rule["template_id"]).eq("tenant_id", tenant_id).limit(1).execute()
     ).data or []
     if not template_rows or (template_rows[0].get("status") or "").upper() != "APPROVED":
@@ -445,9 +446,10 @@ async def send_one(db, send: dict) -> bool:
 
     try:
         from app.services.meta_cloud import send_template_message
+        components = build_components(template, rule, ctx)
         res = await send_template_message(
             send["phone"], template["name"], template.get("language") or "en",
-            components=build_components(template, rule, ctx), tenant_id=tenant_id,
+            components=components, tenant_id=tenant_id,
         )
     except RecipientBlocked:
         # Full block: not a failure, so it is logged as skipped and never counted as an error.
@@ -468,6 +470,7 @@ async def send_one(db, send: dict) -> bool:
                 "lead_id": send["lead_id"], "tenant_id": tenant_id, "direction": "outbound", "channel": "whatsapp",
                 "content": f"[Auto-message: {template['name']}]", "is_ai_generated": False,
                 "meta_message_id": sid or "", "reply_source": "automation",
+                **template_fields(template, words=words_from_components(template.get("body_text"), components)),
             }).execute()
         except Exception as e:
             logger.warning(f"auto_messages: message log insert failed for send {send['id']}: {e}")

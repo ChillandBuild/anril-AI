@@ -1,5 +1,6 @@
 import logging
 from app.db.supabase import get_supabase
+from app.services.message_history import drop_undelivered
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +61,7 @@ def build_scorer_context(
                 # Post-compaction: summary + last 10 messages
                 messages = (
                     db.table("messages")
-                    .select("direction, content, created_at")
+                    .select("direction, content, created_at, delivery_status")
                     .eq("lead_id", lead_id)
                     .order("created_at", desc=True)
                     .limit(10)
@@ -68,20 +69,20 @@ def build_scorer_context(
                 )
                 context_block = (
                     f"CONVERSATION SUMMARY:\n{summary}\n\n"
-                    f"RECENT MESSAGES (full context for re-evaluation):\n{_format_messages(_safe_data(messages))}\n\n"
+                    f"RECENT MESSAGES (full context for re-evaluation):\n{_format_messages(drop_undelivered(_safe_data(messages)))}\n\n"
                     f"CURRENT FLOW STATE: {flow_state}"
                 )
             else:
                 # Pre-compaction: ALL prior messages
                 messages = (
                     db.table("messages")
-                    .select("direction, content, created_at")
+                    .select("direction, content, created_at, delivery_status")
                     .eq("lead_id", lead_id)
                     .order("created_at", desc=True)
                     .execute()
                 )
                 context_block = (
-                    f"FULL CONVERSATION HISTORY:\n{_format_messages(_safe_data(messages))}\n\n"
+                    f"FULL CONVERSATION HISTORY:\n{_format_messages(drop_undelivered(_safe_data(messages)))}\n\n"
                     f"CURRENT FLOW STATE: {flow_state}"
                 )
         else:
@@ -90,7 +91,7 @@ def build_scorer_context(
                 # Post-compaction: summary + last 5 messages
                 messages = (
                     db.table("messages")
-                    .select("direction, content, created_at")
+                    .select("direction, content, created_at, delivery_status")
                     .eq("lead_id", lead_id)
                     .order("created_at", desc=True)
                     .limit(5)
@@ -98,21 +99,21 @@ def build_scorer_context(
                 )
                 context_block = (
                     f"CONVERSATION SUMMARY:\n{summary}\n\n"
-                    f"RECENT MESSAGES:\n{_format_messages(_safe_data(messages))}\n\n"
+                    f"RECENT MESSAGES:\n{_format_messages(drop_undelivered(_safe_data(messages)))}\n\n"
                     f"CURRENT FLOW STATE: {flow_state}"
                 )
             else:
                 # Pre-compaction: last 10 messages
                 messages = (
                     db.table("messages")
-                    .select("direction, content, created_at")
+                    .select("direction, content, created_at, delivery_status")
                     .eq("lead_id", lead_id)
                     .order("created_at", desc=True)
                     .limit(10)
                     .execute()
                 )
                 context_block = (
-                    f"RECENT CONVERSATION:\n{_format_messages(_safe_data(messages))}\n\n"
+                    f"RECENT CONVERSATION:\n{_format_messages(drop_undelivered(_safe_data(messages)))}\n\n"
                     f"CURRENT FLOW STATE: {flow_state}"
                 )
         

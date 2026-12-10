@@ -22,7 +22,7 @@ router = APIRouter()
 require_deals_view = require_permission("deals.view")
 require_deals_manage = require_permission("deals.manage")
 
-DEAL_SELECT = "*, leads(id, name, phone), deal_items(id, catalog_item_id, name, qty, unit_price_paise, gst_rate, line_total_paise), intake_sessions(last_activity_at, refund_needed)"
+DEAL_SELECT = "*, leads(id, name, phone, wa_username, wa_user_id), deal_items(id, catalog_item_id, name, qty, unit_price_paise, gst_rate, line_total_paise), intake_sessions(last_activity_at, refund_needed)"
 DEAL_NUMBER_RE = re.compile(r"^(?:d-?)?0*(\d+)$", re.IGNORECASE)
 ORDER_CODE_RE = re.compile(r"^[A-Za-z0-9/-]*\d[A-Za-z0-9/-]*$")
 
@@ -193,7 +193,8 @@ def _summary(row: dict) -> dict:
         "won_at": row.get("won_at"),
         "lost_at": row.get("lost_at"),
         "lost_reason": row.get("lost_reason"),
-        "lead": {"id": row["lead_id"], "name": lead.get("name"), "phone": lead.get("phone")},
+        "lead": {"id": row["lead_id"], "name": lead.get("name"), "phone": lead.get("phone"),
+                 "wa_username": lead.get("wa_username"), "wa_user_id": lead.get("wa_user_id")},
         "item_summary": ", ".join(f"{i['name']} ×{i['qty']}" for i in items),
         "item_count": len(items),
     }

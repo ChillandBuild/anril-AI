@@ -12,6 +12,7 @@ import { api, type OrderChip, type OrderRow, type OrdersPage, type RemindAllResu
 import { Select } from "@/components/ui/Select";
 import { Pagination, usePagedList } from "@/components/ui/Pagination";
 import { cn } from "@/lib/utils";
+import { leadLabelOr } from "@/lib/leadLabel";
 import { MobileRecordCard, MobileRecordHeader } from "@/components/MobileRecord";
 import { DeliveryBadge, PaymentBadge, reportSend, rupees, whenShort } from "./orders/orderUi";
 
@@ -331,7 +332,7 @@ export function OrdersTab({ canManage }: { canManage: boolean }) {
                       <div className="text-[11px] text-[#94a3b8]">{whenShort(row.created_at)}</div>
                     </td>
                     <td className="max-w-[190px] px-4 py-3">
-                      <div className="truncate font-label text-[13px] font-bold text-[#0A1528]">{row.customer.name || row.customer.phone || "Walk-in"}</div>
+                      <div className="truncate font-label text-[13px] font-bold text-[#0A1528]">{leadLabelOr(row.customer, "Walk-in")}</div>
                       <div className="truncate text-[11px] text-[#94a3b8]">{row.customer.came_from}</div>
                     </td>
                     <td className="max-w-[240px] px-4 py-3"><div className="truncate text-xs text-[#334155]" title={row.items}>{row.items || "—"}</div></td>
@@ -362,7 +363,7 @@ export function OrdersTab({ canManage }: { canManage: boolean }) {
               <MobileRecordCard key={row.id} className={cn("p-3", row.payment === "waiting" && "bg-amber-50/40")}
                 onClick={() => router.push(`/dashboard/deals/orders/${row.id}`)}>
                 <MobileRecordHeader
-                  title={row.customer.name || row.customer.phone || "Walk-in"}
+                  title={leadLabelOr(row.customer, "Walk-in")}
                   subtitle={`${row.label} · ${whenShort(row.created_at)}`}
                   aside={<PaymentBadge state={row.payment} />}
                 />

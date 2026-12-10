@@ -3,6 +3,7 @@
 Free message when the customer wrote in the last 24 h (pre-filled from the Services
 page), otherwise an approved template with its blanks pre-filled. Nothing is sent
 without a tap; the message is logged in `messages`, so it shows in Conversations."""
+import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -19,6 +20,7 @@ from app.services.intake import get_intake_config, normalize_packages
 from app.services.meta_cloud import send_template_message
 from app.services.template_media import is_ours
 
+logger = logging.getLogger(__name__)
 VAR_RE = re.compile(r"\{\{\s*(\d+)\s*\}\}")
 FREE_WINDOW = timedelta(hours=24)
 # The two templates the owner submits for approval (spec §1); any other template's blanks start empty.
@@ -234,6 +236,19 @@ def share_context(db, tenant_id: str, lead_id: str, *, now: datetime) -> dict | 
     }
 
 
+def template_fields_by_id(db, tenant_id: str, template_id: str | None, words: str) -> dict:
+    """The template columns for a messages row, from the template's Anril id. Never raises."""
+    from app.services.template_log import template_fields
+    row = None
+    try:
+        rows = (db.table("message_templates").select("id,meta_template_id,name")
+                .eq("tenant_id", tenant_id).eq("id", template_id).limit(1).execute().data) if template_id else []
+        row = rows[0] if rows else None
+    except Exception as e:
+        logger.warning("call_details_share: template lookup failed for %s: %s", template_id, e)
+    return template_fields(row, words=words)
+
+
 async def send_details(db, tenant_id: str, lead_id: str, *, text: str | None, template_id: str | None,
                        variables: list[str], now: datetime, sender: dict | None = None) -> dict:
     lead = _lead(db, tenant_id, lead_id)
@@ -253,10 +268,12 @@ async def send_details(db, tenant_id: str, lead_id: str, *, text: str | None, te
         if not sid:
             raise ShareError(f"WhatsApp didn't send it: {get_last_send_error() or 'unknown error'}")
         content = body
+        tpl_log = {}
     else:
         sid, content = await send_approved_template(db, tenant_id, address(lead), template_id or "", variables)
+        tpl_log = template_fields_by_id(db, tenant_id, template_id, content)
     rows = db.table("messages").insert({
         "lead_id": lead_id, "tenant_id": tenant_id, "direction": "outbound", "channel": "whatsapp",
-        "content": content, "is_ai_generated": False, "meta_message_id": sid, **(sender or {}),
+        "content": content, "is_ai_generated": False, "meta_message_id": sid, **tpl_log, **(sender or {}),
     }).execute().data or []
     return rows[0] if rows else {"sent": True}

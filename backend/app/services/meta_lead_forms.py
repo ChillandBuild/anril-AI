@@ -472,7 +472,7 @@ def template_values(mapping: list | None, blanks: int, answers: dict[str, str], 
 
 
 MEDIA_HEADERS = ("IMAGE", "VIDEO", "DOCUMENT")
-_TEMPLATE_COLUMNS = "id,name,language,body_text,status,meta_waba_id,header_media_type,header_media_url,header_text,buttons"
+_TEMPLATE_COLUMNS = "id,meta_template_id,name,language,body_text,status,meta_waba_id,header_media_type,header_media_url,header_text,buttons"
 
 
 def sendable_templates(db, tenant_id: str) -> list[dict]:
@@ -819,10 +819,11 @@ async def send_form_template(db, tenant_id: str, form_lead_id: str, *, manual: b
         values = template_values(
             form.get("template_variables"), template_blanks(template), answers_map(row.get("answers")), row.get("name"),
         )
+    components = build_template_components(template, values, row.get("name"))
     try:
         response = await send_template_message(
             row["phone"], template["name"], template.get("language") or "en",
-            components=build_template_components(template, values, row.get("name")) or None, tenant_id=tenant_id,
+            components=components or None, tenant_id=tenant_id,
         )
     except Exception as exc:  # never let one send break the webhook/background job
         logger.warning("instant forms: template send failed tenant=%s row=%s: %s", tenant_id, form_lead_id, exc)
@@ -834,14 +835,17 @@ async def send_form_template(db, tenant_id: str, form_lead_id: str, *, manual: b
     message_id = ((response or {}).get("messages") or [{}])[0].get("id")
 
     if row.get("lead_id"):
+        from app.services.template_log import template_fields, words_from_components
         # Logged the way broadcasts log templates: get_conversation_leads skips a chat
         # whose only messages are "[Template: …]", so it reaches Conversations when
         # the person replies, not when the form is filled.
         content = f"[Template: {template['name']}]"
         try:
+            words = words_from_components(template.get("body_text"), components)
             db.table("messages").insert({
                 "lead_id": row["lead_id"], "tenant_id": tenant_id, "direction": "outbound", "channel": "whatsapp",
                 "content": content, "is_ai_generated": False, "meta_message_id": message_id,
+                **template_fields(template, words=words),
             }).execute()
         except Exception as exc:
             logger.warning("instant forms: message log failed for lead %s: %s", row["lead_id"], exc)

@@ -11,6 +11,7 @@ import {
 import { api, type OrderDetail } from "@/lib/api";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { cn, formatDate } from "@/lib/utils";
+import { leadLabelOr, leadSubLabel } from "@/lib/leadLabel";
 import { DeliveryBadge, PaymentBadge, ShopChip, Ticks, dateTime, istTime, reportSend, rupees } from "../orderUi";
 import { RefundDialog } from "../RefundDialog";
 import { stepsFor } from "../orderSteps";
@@ -109,7 +110,7 @@ export default function OrderPage() {
   if (!order) return <div className="flex min-h-[320px] items-center justify-center"><Loader2 className="animate-spin text-primary" /></div>;
 
   const o = order;
-  const who = o.customer_full.name || o.customer_full.phone || "Walk-in customer";
+  const who = leadLabelOr(o.customer_full, "Walk-in customer");
   const first = (o.customer_full.name || "").split(" ")[0] || "the customer";
   const open = o.stage !== "won" && o.stage !== "lost";
   const canDeliver = canManage && o.stage !== "lost" && o.handover !== "taken" && o.delivery !== "delivered";
@@ -217,7 +218,7 @@ export default function OrderPage() {
                   {o.channel === "store" && <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 font-label text-[10px] font-bold text-slate-600"><Store size={10} /> Store</span>}
                 </div>
                 <p className="truncate text-xs text-on-surface-muted">
-                  {[o.customer_full.phone, o.customer_full.came_from, o.customer_full.order_count > 1 ? `${o.customer_full.order_count}${["th", "st", "nd", "rd"][o.customer_full.order_count % 10 > 3 || [11, 12, 13].includes(o.customer_full.order_count % 100) ? 0 : o.customer_full.order_count % 10]} order` : null].filter(Boolean).join(" · ")}
+                  {[leadSubLabel(o.customer_full), o.customer_full.came_from, o.customer_full.order_count > 1 ? `${o.customer_full.order_count}${["th", "st", "nd", "rd"][o.customer_full.order_count % 10 > 3 || [11, 12, 13].includes(o.customer_full.order_count % 100) ? 0 : o.customer_full.order_count % 10]} order` : null].filter(Boolean).join(" · ")}
                 </p>
               </div>
               <div className="text-right">

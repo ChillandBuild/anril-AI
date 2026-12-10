@@ -389,6 +389,11 @@ export interface Message {
   sent_by_name?: string | null;
   /** A sent template's words; content keeps the "[Template: name]" marker. */
   template_text?: string | null;
+  template_id?: string | null;
+  meta_template_id?: string | null;
+  template_name?: string | null;
+  /** True when template_text is a best guess for an old message whose values were never saved. */
+  template_text_guess?: boolean;
 }
 
 export interface Caller {
@@ -860,7 +865,7 @@ export interface NoteWithLead {
   is_pinned: boolean;
   tags?: string[];
   created_at: string;
-  leads: { id: string; name: string | null; phone: string; segment: string; score: number; assigned_to: string | null } | null;
+  leads: { id: string; name: string | null; phone: string | null; wa_username?: string | null; wa_user_id?: string | null; segment: string; score: number; assigned_to: string | null } | null;
 }
 
 export interface SegmentTemplate {
@@ -2001,6 +2006,8 @@ export interface AssignmentLogEntry {
   lead_id: string | null;
   lead_name: string | null;
   lead_phone: string | null;
+  lead_username?: string | null;
+  lead_wa_user_id?: string | null;
   segment: string | null;
   event_type: "assigned" | "reassigned";
   caller_id: string | null;
@@ -2082,7 +2089,7 @@ export interface DealSummary {
   won_at: string | null;
   lost_at: string | null;
   lost_reason: string | null;
-  lead: { id: string; name: string | null; phone: string | null };
+  lead: { id: string; name: string | null; phone: string | null; wa_username?: string | null; wa_user_id?: string | null };
   item_summary: string;
   item_count: number;
   // Optional: the board API may not send these yet; a missing field just hides its tag.
@@ -6213,7 +6220,7 @@ export interface OrderRow {
   label: string;
   created_at: string;
   channel: "online" | "store";
-  customer: { lead_id: string | null; name: string | null; phone: string | null; came_from: string };
+  customer: { lead_id: string | null; name: string | null; phone: string | null; wa_username?: string | null; wa_user_id?: string | null; came_from: string };
   items: string;
   total_paise: number;
   paid_paise: number;
@@ -6267,7 +6274,7 @@ export interface OrderDetail extends OrderRow {
   payments: { id: string; amount_paise: number; method: string; method_label: string; kind: string; paid_at: string; received_by_name: string | null; note: string | null }[];
   messages: { id: string; kind: OrderMessageKind; sent_via: "text" | "template" | "share"; body: string | null; created_at: string; ticks: string }[];
   upcoming: { kind: string; at: string | null; note: string }[];
-  customer_full: { lead_id: string | null; name: string | null; phone: string | null; segment: string | null; came_from: string; order_count: number };
+  customer_full: { lead_id: string | null; name: string | null; phone: string | null; wa_username?: string | null; wa_user_id?: string | null; segment: string | null; came_from: string; order_count: number };
   reminders: { sent: number; from: string | null; last_at: string | null };
   refunds: { id: string; amount_paise: number; method: RefundMethod; method_label: string; reason: string | null; status: "done" | "pending" | "failed"; credit_note_number: string | null; created_at: string }[];
   refundable_paise: number;

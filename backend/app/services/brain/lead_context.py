@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from app.config_dynamic import get_setting
 from app.services import ai_reply, business_lines, deal_actions, deal_engine, intake
 from app.services.entitlements import compute_period_key
+from app.services.message_history import drop_undelivered
 from app.services.knowledge_service import get_knowledge_context
 from app.services.situations import situations_for
 
@@ -49,7 +50,7 @@ def _fetch_lead(db, tenant_id: str, lead_id: str) -> dict:
 
 def _recent_messages(db, tenant_id: str, lead_id: str) -> list[dict]:
     rows = (
-        db.table("messages").select("direction,content,created_at,is_ai_generated,channel")
+        db.table("messages").select("direction,content,created_at,is_ai_generated,channel,delivery_status")
         .eq("lead_id", lead_id).eq("tenant_id", tenant_id)
         .order("created_at", desc=True).limit(RECENT_MESSAGE_LIMIT).execute()
     ).data or []
@@ -60,7 +61,7 @@ def _recent_messages(db, tenant_id: str, lead_id: str) -> list[dict]:
             "at": r.get("created_at"),
             "is_ai": bool(r.get("is_ai_generated")),
         }
-        for r in reversed(rows)  # oldest first, like the chat
+        for r in reversed(drop_undelivered(rows))  # oldest first, like the chat; never what didn't deliver
     ]
 
 

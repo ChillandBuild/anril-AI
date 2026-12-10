@@ -73,7 +73,7 @@ def _hydrate(db, tenant_id: str, events: list[dict], mask=None) -> list[dict]:
     for i in range(0, len(lead_ids), 200):  # chunked: a long id list would overflow the request line
         res = (
             db.table("leads")
-            .select("id,name,phone")
+            .select("id,name,phone,wa_username,wa_user_id")
             .eq("tenant_id", tenant_id)
             .in_("id", lead_ids[i:i + 200])
             .execute()
@@ -89,6 +89,8 @@ def _hydrate(db, tenant_id: str, events: list[dict], mask=None) -> list[dict]:
             "id": e["id"],
             "lead_id": e.get("lead_id"),
             "lead_name": lead.get("name"),
+            "lead_username": lead.get("wa_username"),
+            "lead_wa_user_id": lead.get("wa_user_id"),
             "lead_phone": mask(phone) if (mask and phone) else phone,
             "segment": e.get("to_segment"),
             "event_type": e.get("event_type"),

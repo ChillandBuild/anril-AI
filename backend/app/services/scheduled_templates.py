@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.db.supabase import get_supabase
 from app.services.blocked_guard import BLOCKED_DETAIL
-from app.services.call_details_share import ShareError, _lead, _whatsapp_ready, prepare_template, send_approved_template
+from app.services.call_details_share import ShareError, _lead, _whatsapp_ready, prepare_template, send_approved_template, template_fields_by_id
 
 logger = logging.getLogger(__name__)
 
@@ -227,6 +227,7 @@ async def send_one(db, row: dict) -> bool:
         db.table("messages").insert({
             "lead_id": row["lead_id"], "tenant_id": tenant_id, "direction": "outbound", "channel": "whatsapp",
             "content": content, "is_ai_generated": False, "meta_message_id": sid,
+            **template_fields_by_id(db, tenant_id, row.get("template_id"), content),
         }).execute()
     except Exception as e:
         logger.warning(f"scheduled_templates: message log insert failed for {row['id']}: {e}")

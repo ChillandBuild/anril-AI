@@ -10,6 +10,8 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone
 
+from app.services.message_history import drop_undelivered
+
 logger = logging.getLogger(__name__)
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -58,9 +60,9 @@ async def guess(db, tenant_id: str, lead_id: str, *, llm=None, now: datetime | N
     import asyncio
     now = now or datetime.now(IST)
     try:
-        rows = (await asyncio.to_thread(lambda: db.table("messages").select("direction,content")
+        rows = drop_undelivered((await asyncio.to_thread(lambda: db.table("messages").select("direction,content,delivery_status")
                                         .eq("tenant_id", tenant_id).eq("lead_id", lead_id)
-                                        .order("created_at", desc=True).limit(20).execute())).data or []
+                                        .order("created_at", desc=True).limit(20).execute())).data)
         if not any(r.get("direction") == "inbound" and (r.get("content") or "").strip() for r in rows):
             return {"at": None, "quote": None}
         prompt = _PROMPT.format(today=now.astimezone(IST).strftime("%A %d %B %Y, %H:%M"), chat=_chat(rows))

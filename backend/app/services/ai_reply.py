@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 from app.config_dynamic import get_setting, require_tenant_setting
 from app.services.gemini_client import gemini_chat_completion, gemini_chat_completion_with_tools
 from app.services.meta_graph import GRAPH_BASE
+from app.services.message_history import drop_undelivered
 
 # Replies run on Gemini only (operator decision 2026-11-10, see decisions/log.md). A stored
 # ai_reply_model keeps its "google/" prefix; the part after it is Gemini's own model id.
@@ -458,11 +459,11 @@ def _handover_rule_block(tenant_id: str | None) -> str:
 
 def _recent_thread(db, lead_id: str, limit: int = 6, *, tenant_id: str | None = None) -> list[dict]:
     # Fetch extra rows so we can filter out [Template] messages without falling short of the requested limit
-    query = (db.table("messages").select("direction,content,created_at,interactive_id,media_type,media_note")
+    query = (db.table("messages").select("direction,content,created_at,interactive_id,media_type,media_note,delivery_status")
              .eq("lead_id", str(lead_id)))
     if tenant_id:
         query = query.eq("tenant_id", tenant_id)
-    raw = query.order("created_at", desc=True).limit(limit + 10).execute().data or []
+    raw = drop_undelivered(query.order("created_at", desc=True).limit(limit + 10).execute().data)
     filtered = [
         r for r in raw
         if not (r.get("content") or "").strip().startswith("[Template")

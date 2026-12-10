@@ -4,7 +4,8 @@ import { toast } from "sonner";
 import { Select } from "@/components/ui/Select";
 import { Download, RefreshCw, ArrowRight, ClipboardList } from "lucide-react";
 import { api, Caller, AssignmentLogEntry, AssignmentLogSummary } from "@/lib/api";
-import { formatPhone, timeAgo } from "@/lib/utils";
+import { timeAgo } from "@/lib/utils";
+import { leadLabelOr, leadSubLabel } from "@/lib/leadLabel";
 import { PAGE_SIZE } from "@/lib/pagination";
 import { Pagination } from "@/components/ui/Pagination";
 import { useAuthRole } from "../../contexts/AuthRoleContext";
@@ -19,6 +20,11 @@ const SEGMENT_STYLE: Record<string, string> = {
   D: "bg-gray-100 text-gray-500 border-gray-200",
 };
 
+
+/** An entry's customer in the shape the shared name lines read. */
+function asLead(e: AssignmentLogEntry) {
+  return { name: e.lead_name, phone: e.lead_phone, wa_username: e.lead_username, wa_user_id: e.lead_wa_user_id };
+}
 
 export default function AssignmentLog({ callers }: { callers: Caller[] }) {
   const [entries, setEntries] = useState<AssignmentLogEntry[]>([]);
@@ -197,8 +203,8 @@ export default function AssignmentLog({ callers }: { callers: Caller[] }) {
             ) : entries.map((e) => (
               <tr key={e.id} className="border-b border-surface-mid/50 hover:bg-surface-subtle/40">
                 <td className="px-4 py-2.5">
-                  <span className="block font-body text-sm font-medium text-on-surface">{e.lead_name || "—"}</span>
-                  <span className="block font-body text-xs text-on-surface-muted">{e.lead_phone ? formatPhone(e.lead_phone) : ""}</span>
+                  <span className="block font-body text-sm font-medium text-on-surface">{leadLabelOr(asLead(e), "—")}</span>
+                  <span className="block font-body text-xs text-on-surface-muted">{leadSubLabel(asLead(e))}</span>
                 </td>
                 <td className="px-4 py-2.5">
                   <span className={`px-2 py-0.5 rounded-lg border font-label text-xs font-semibold ${SEGMENT_STYLE[e.segment || "C"] || SEGMENT_STYLE.C}`}>
@@ -236,8 +242,8 @@ export default function AssignmentLog({ callers }: { callers: Caller[] }) {
         ) : entries.map((e) => (
           <MobileRecordCard key={e.id} className="p-3">
             <MobileRecordHeader
-              title={e.lead_name || "—"}
-              subtitle={e.lead_phone ? formatPhone(e.lead_phone) : undefined}
+              title={leadLabelOr(asLead(e), "—")}
+              subtitle={leadSubLabel(asLead(e)) || undefined}
               aside={
                 <span className="flex flex-col items-end gap-1">
                   <span className={`rounded-lg border px-2 py-0.5 font-label text-xs font-semibold ${SEGMENT_STYLE[e.segment || "C"] || SEGMENT_STYLE.C}`}>

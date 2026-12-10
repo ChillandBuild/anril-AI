@@ -8,6 +8,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 from app.db.supabase import get_supabase
+from app.services.message_history import drop_undelivered
 from app.dependencies.tenant import require_owner, require_permission
 from app.services import ai_teach, consistency, teach
 from app.services import situations as sit
@@ -149,13 +150,14 @@ async def teach_suggestion(lead_id: UUID, ctx: dict = Depends(require_owner)):
     tenant_id = ctx["tenant_id"]
     rows = (
         db.table("messages")
-        .select("direction,is_ai_generated,content,media_type,sent_by_user_id,created_at")
+        .select("direction,is_ai_generated,content,media_type,sent_by_user_id,created_at,delivery_status")
         .eq("tenant_id", tenant_id)
         .eq("lead_id", str(lead_id))
         .order("created_at", desc=True)
         .limit(20)
         .execute()
-    ).data or []
+    ).data
+    rows = drop_undelivered(rows)
     reply_idx = next(
         (i for i, m in enumerate(rows)
          if m["direction"] == "outbound" and not m.get("is_ai_generated") and m.get("sent_by_user_id")

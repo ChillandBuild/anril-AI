@@ -7,7 +7,8 @@ import {
 } from "lucide-react";
 
 import { api, Lead, CallLog, NoteWithLead } from "@/lib/api";
-import { formatPhone, timeAgo } from "@/lib/utils";
+import { timeAgo } from "@/lib/utils";
+import { leadLabel, leadSubLabel } from "@/lib/leadLabel";
 import type { Note } from "@/app/dashboard/telecalling/types";
 import { saveNote, createCallback } from "@/app/dashboard/telecalling/lib/notes-api";
 import NoteCard from "./components/NoteCard";
@@ -353,14 +354,14 @@ export function NotesClient({ fallbackLeads }: { fallbackLeads: { data: Lead[] }
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <p className="font-body text-sm font-bold text-[#13284A] truncate max-w-[110px]">
-                        {lead.name || formatPhone(lead.phone)}
+                        {leadLabel(lead)}
                       </p>
                       <span className={`px-1.5 py-0.5 rounded font-label text-[8px] font-black uppercase shrink-0 ${SEGMENT_COLORS[lead.segment]}`}>
                         {SEGMENT_LABELS[lead.segment]}
                       </span>
                     </div>
                     <p className="font-label text-xs text-[#475569] mt-0.5">
-                      {lead.name ? formatPhone(lead.phone) : ""}
+                      {leadSubLabel(lead)}
                     </p>
                     {lastCalledMap[lead.id] && (
                       <p className="font-label text-[10px] text-[#94a3b8] mt-0.5">Called {timeAgo(lastCalledMap[lead.id])}</p>
@@ -389,11 +390,11 @@ export function NotesClient({ fallbackLeads }: { fallbackLeads: { data: Lead[] }
                     </div>
                     <div className="min-w-0">
                       <h2 className="font-display text-lg font-extrabold text-[#0A1528] truncate">
-                        {selected.name || formatPhone(selected.phone)}
+                        {leadLabel(selected)}
                       </h2>
                       <div className="flex items-center gap-1.5 mt-1 flex-wrap">
-                        {selected.name && (
-                          <span className="font-label text-xs text-[#475569]">{formatPhone(selected.phone)}</span>
+                        {leadSubLabel(selected) && (
+                          <span className="font-label text-xs text-[#475569]">{leadSubLabel(selected)}</span>
                         )}
                         <SegmentBadge segment={selected.segment} />
                       </div>
