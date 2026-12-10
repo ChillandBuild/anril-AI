@@ -90,3 +90,67 @@ def with_helpline(text: str, language: str | None) -> tuple[str, bool]:
     if "14416" in text:
         return text, False
     return text + "\n" + helpline_line(language), True
+
+
+# Violence or abuse at home (AstroTamil 10 Dec, point 1): code's one safety line, no reading, no AI call.
+# A hitting verb in the present ("adikiraar", "அடிக்கிறாங்க") counts with a home or family word, never with a sport
+# word ("cricket la six adikiraan"). "adikadi" (often) and the past ("adichaanga") do not match.
+_HIT = re.compile(r"\badi(?:k|kk)(?:i|u)r(?:aa|a)(?:ru|r|nga|n|l)?\b|அடிக்(?:கி|கு)றா(?:ர்|ரு|ங்க|ன்|ள்)?",
+                  re.IGNORECASE)
+_HOME = re.compile(r"husband|\bwife\b|kanavar|manaivi|purushan|pondatti|maa?miyaa?r|\bvee?tt?(?:u|i)?la\b|\bennai\b|"
+                   r"கணவ|மனைவி|புருஷ|பொண்டாட்டி|மாமியா|வீட்டு|வீட்டில்|என்னை", re.IGNORECASE)
+_SPORT = re.compile(r"\bsix\b|\bfour\b|\bball|cricket|\bgoal|century|\bscore|\bmatch\b|சிக்ஸ்|பந்து|கிரிக்கெட்",
+                    re.IGNORECASE)
+_ABUSE_EN = re.compile(r"\b(?:beats?|beating|hits?|hitting|abus(?:es|ing))\s+me\b|domestic\s+(?:violence|abuse)",
+                       re.IGNORECASE)
+
+# AstroTamil's approved line (10 Dec), by who asks and where: 181 (Women Helpline, free, 24x7) only for a woman or
+# when we don't know; 112 for everyone in India; outside India their local emergency number, no Indian numbers.
+_ABUSE_OPEN = {
+    "ta": "இதை கேக்கவே கஷ்டமா இருக்கு, உங்க பாதுகாப்புதான் முதல்ல. நீங்க நம்புற ஒருத்தர்கிட்ட பேசுங்க",
+    "ta-en": "Idha kekkave kashtama irukku, unga paadhukaappu dhaan mudhalla. Neenga nambura oruthar kitta pesunga",
+    "en": "I'm sorry you're going through this, and your safety comes first. Please talk to someone you trust",
+}
+_ABUSE_ENDS = {
+    "women": {"ta": ", இல்லன்னா பெண்கள் உதவி எண் 181-க்கு அழையுங்க (இலவசம், 24 மணி நேரமும்). உடனே ஆபத்துன்னா 112-க்கு அழையுங்க.",
+              "ta-en": ", illana pengal udhavi en 181-ku call pannunga (free, 24 mani neramum). Udane aabathunna 112-ku "
+                       "call pannunga.",
+              "en": ", or call the Women Helpline on 181 (free, 24x7). If you're in danger right now, call 112."},
+    "india": {"ta": ". உடனே ஆபத்துன்னா 112-க்கு அழையுங்க.", "ta-en": ". Udane aabathunna 112-ku call pannunga.",
+              "en": ". If you're in danger right now, call 112."},
+    "abroad": {"ta": ". உடனே ஆபத்துன்னா உங்க நாட்டு அவசர உதவி எண்ணுக்கு அழையுங்க.",
+               "ta-en": ". Udane aabathunna unga naattu avasara udhavi ennukku call pannunga.",
+               "en": ". If you're in danger right now, please call your local emergency number."},
+}
+INDIA_ZONES = ("Asia/Kolkata", "Asia/Calcutta")
+# A husband word means a woman is asking, a wife word a man (the message wins over the profile, which can be
+# someone else's chart).
+_HUSBAND = re.compile(r"husband|kanavar|purushan|கணவ|புருஷ", re.IGNORECASE)
+_WIFE = re.compile(r"\bwife\b|manaivi|pondatti|மனைவி|பொண்டாட்டி", re.IGNORECASE)
+
+
+def asker_is_woman(message: str | None, gender: str | None) -> bool | None:
+    """True / False when we can tell, None when we can't: the message's spouse word first, then the profile gender.
+    Example: ('En husband adikiraar', None) -> True; ('En wife ennai adikiraa', 'Female') -> False;
+    ('வீட்டுல அடிக்கிறாங்க', None) -> None."""
+    husband, wife = bool(_HUSBAND.search(message or "")), bool(_WIFE.search(message or ""))
+    if husband != wife:
+        return husband
+    g = (gender or "").strip().lower()
+    return True if g in ("female", "f", "woman") else False if g in ("male", "m", "man") else None
+
+
+def is_abuse(message: str | None) -> bool:
+    """True when `message` tells of violence or abuse at home, so code sends ABUSE_LINES and no reading.
+    Example: 'En husband adikiraar' -> True; 'En paiyan cricket la six adikiraan' -> False."""
+    text = message or ""
+    return bool(_ABUSE_EN.search(text) or (_HIT.search(text) and _HOME.search(text) and not _SPORT.search(text)))
+
+
+def abuse_line(language: str | None, woman: bool | None, india: bool) -> str:
+    """The safety line for violence at home; unknown language -> 'en'.
+    Example: abuse_line('en', woman=False, india=True) -> '... Please talk to someone you trust. If you're in danger
+    right now, call 112.'"""
+    lang = language if language in _ABUSE_OPEN else "en"
+    end = "abroad" if not india else "india" if woman is False else "women"
+    return _ABUSE_OPEN[lang] + _ABUSE_ENDS[end][lang]

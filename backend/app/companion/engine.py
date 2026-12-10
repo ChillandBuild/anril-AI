@@ -21,6 +21,7 @@ Logs carry ids, timings and error types only, never message text.
 """
 import asyncio
 import dataclasses
+import json
 import logging
 import os
 import re
@@ -595,6 +596,16 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
     if distress:
         if playground.current() is None:
             await store.set_crisis_until(tenant_id, person["id"], crisis.lock_until(now))
+    elif crisis.is_abuse(message):   # violence at home: code's safety line only (AstroTamil 10 Dec, point 1)
+        if facts_dirty and playground.current() is None and person is not None:
+            await store.set_chat_facts(tenant_id, person["id"], facts_record)
+        _VERDICT.set(None)
+        return await _finish(
+            companion, tenant_id, conversation, message,
+            f"[mood: {mood}] [used: talk] [tag: ask_back] {_abuse_line(companion, person, message, app_data)}",
+            [], started, 0, kb, reply_format,
+            code_note="abuse at home: code's safety line only; no reading, no AI reply",
+        )
     elif crisis.is_locked(person, now) and not is_small_talk(kb):
         if facts_dirty and playground.current() is None:
             await store.set_chat_facts(tenant_id, person["id"], facts_record)
@@ -1107,6 +1118,18 @@ def _rulebook_text(companion: dict, message: str | None, app_data: str | None) -
              astrology.linked_block(_linked_for(companion, message, app_data)),
              astrology.focus_block(chart, focus), astrology.dosham_block(chart, message))
     return "\n".join(p for p in parts if p)
+
+
+def _abuse_line(companion: dict, person: dict | None, message: str, app_data: str | None) -> str:
+    """Code's safety line for violence at home, by who asks (the message, then the app's profile gender) and where
+    (their phone's zone, else the character's): India gets 112 and, for a woman or when unknown, 181."""
+    try:
+        gender = (json.loads(app_data) if app_data else {}).get("gender")
+    except (ValueError, AttributeError):
+        gender = None
+    zone = memory_card.zone_for(companion, (person or {}).get("timezone"))
+    return crisis.abuse_line(line_language(companion), crisis.asker_is_woman(message, gender),
+                             zone.key in crisis.INDIA_ZONES)
 
 
 def _off_topic(companion: dict, message: str | None, distress: bool) -> bool:
