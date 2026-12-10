@@ -316,3 +316,11 @@ def test_a_failed_save_is_a_500_that_says_nothing_changed(db):
     assert res.status_code == 500
     assert res.json()["code"] == "setting_not_saved"
     assert "Nothing was changed" in res.json()["error"]
+
+
+def test_template_mode_send_log_keeps_metas_message_id_so_a_later_failure_can_find_it(db):
+    # Astro Tamil's "Sent for your app" rows come through this path (10 Dec 2026: none had the id).
+    res, _ = _post(_code_body(), db)
+    assert res.status_code == 200
+    [row] = db.rows("auto_message_sends")
+    assert row["status"] == "sent" and row["meta_message_id"] == "wamid.M1"

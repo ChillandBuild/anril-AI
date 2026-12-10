@@ -2789,7 +2789,7 @@ async def partner_send_template(payload: dict, tenant_id: str, db=None) -> tuple
     if not mid:
         await asyncio.to_thread(log_partner_send, db, tenant_id, status="failed", reason="no message id", **log)
         return _partner_error(502, "meta_error", "no message id")
-    await asyncio.to_thread(log_partner_send, db, tenant_id, status="sent", **log)
+    await asyncio.to_thread(log_partner_send, db, tenant_id, status="sent", meta_message_id=mid, **log)
 
     content = VAR_RE.sub(
         lambda m: variables[int(m.group(1)) - 1] if 0 < int(m.group(1)) <= len(variables) else m.group(0),
