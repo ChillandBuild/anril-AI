@@ -9,7 +9,7 @@ from tests.shop_fixture import T1, add_item, make_db
 
 NOW = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
 PHONE = "+919000000001"
-TPL = {"id": "tp1", "name": "cod_confirm", "language": "en", "status": "APPROVED"}
+TPL = {"id": "tp1", "name": "anril_cod_confirm", "language": "en", "status": "APPROVED"}
 
 
 def _iso(dt):
@@ -27,7 +27,7 @@ def _deal(db, did="d1", *, confirmed=None, confirm_by=NOW + timedelta(hours=1), 
           payment="cod", qty=1, item="I1"):
     d = {"id": did, "tenant_id": T1, "lead_id": "L1", "stage": stage, "shop_payment": payment,
          "cod_confirmed_at": confirmed, "cod_confirm_by": _iso(confirm_by) if confirm_by else None,
-         "deal_number": 42, "total_paise": 109900, "bill_token": "bt_1"}
+         "deal_number": 42, "total_paise": 109900, "bill_token": "bt_1", "delivery_status": "working"}
     db.rows("deals").append(d)
     db.rows("deal_items").append({"deal_id": did, "catalog_item_id": item, "variant_id": None, "qty": qty, "name": "Saree"})
     return d
@@ -61,7 +61,7 @@ async def test_cod_outside_window_with_template():
         out = await shop_cod.ask_confirm(db, T1, d, PHONE, now=NOW)
     assert out == "template"
     sb.assert_not_awaited()
-    assert st.await_args.args[1] == "cod_confirm"
+    assert st.await_args.args[1] == "anril_cod_confirm"
     params = [p["text"] for p in st.await_args.kwargs["components"][0]["parameters"]]
     assert params == ["Ann Lee", "D-0042", "₹1,099"]
 

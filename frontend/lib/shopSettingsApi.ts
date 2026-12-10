@@ -24,8 +24,10 @@ export interface ShopSettingsView {
   settings: ShopSettings;
   shop_link_example: string;
   categories_available: string[];
-  /** Both Razorpay keys are saved (never the keys themselves). False: only cash on delivery works. */
+  /** Online payments work: Razorpay connected or both keys saved (never the keys). False: only cash on delivery. */
   razorpay_connected: boolean;
+  /** WhatsApp's approval of the COD Confirm message: "APPROVED", "PENDING", "MISSING", "REJECTED"…; null when COD is off. */
+  cod_confirm_message: string | null;
 }
 
 export interface CounterQr {

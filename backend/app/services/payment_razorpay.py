@@ -47,6 +47,15 @@ def _get_key_secret(tenant_id: str | None = None) -> str:
     return v
 
 
+def online_ready(tenant_id: str) -> bool:
+    """Can this business take online payments: connected through Connect with Razorpay, or both keys pasted.
+    Reads settings only (no Razorpay call), so checkout can ask it on every page."""
+    from app.services.razorpay_oauth import KEY_ACCOUNT
+    if get_setting(KEY_ACCOUNT, tenant_id=tenant_id):
+        return True
+    return bool(get_setting("razorpay_key_id", tenant_id=tenant_id) and get_setting("razorpay_key_secret", tenant_id=tenant_id))
+
+
 async def _auth_kwargs(tenant_id: str | None, *, force_refresh: bool = False) -> dict[str, Any]:
     """httpx auth for this tenant: the OAuth Bearer token when connected through Connect with
     Razorpay (it wins over pasted keys), otherwise Basic auth with the pasted key id/secret."""

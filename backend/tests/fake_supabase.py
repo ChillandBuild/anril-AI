@@ -125,6 +125,8 @@ class FakeSupabase:
             "match_companion_kb_chunks": lambda p: _match_companion_kb_chunks(self, p),
             "companion_kb_question_tenants": lambda p: _companion_kb_question_tenants(self, p),
             "saved_lead_keys": lambda p: _saved_lead_keys(self, p),
+            "shop_cod_holds": lambda p: _shop_cod_holds(self, p),
+            "shop_cod_confirm": lambda p: _shop_cod_confirm(self, p),
         }
 
     def table(self, name: str) -> "_Query":
@@ -684,6 +686,51 @@ def _saved_lead_keys(db: "FakeSupabase", p: dict) -> list[str]:
               if r.get("tenant_id") == p["p_tenant_id"] and r.get("deleted_at") is None}
     return [k for k in p["p_keys"]
             if {"+" + k, k, k[2:] if len(k) == 12 and k.startswith("91") else None} & phones - {None}]
+
+
+def _shop_cod_holds(db: "FakeSupabase", p: dict) -> list[dict]:
+    """Migration 390: units on confirmed, unpaid COD orders per (item, variant), optionally for one item."""
+    open_ids = {d["id"] for d in db.rows("deals")
+                if d.get("tenant_id") == p["p_tenant_id"] and d.get("shop_payment") == "cod"
+                and d.get("stage") == "awaiting_payment" and d.get("cod_confirmed_at")}
+    held: dict[tuple, int] = {}
+    for r in db.rows("deal_items"):
+        if r.get("deal_id") not in open_ids or not r.get("catalog_item_id"):
+            continue
+        if p.get("p_item_id") and r["catalog_item_id"] != p["p_item_id"]:
+            continue
+        key = (r["catalog_item_id"], r.get("variant_id") or None)
+        held[key] = held.get(key, 0) + int(r.get("qty") or 0)
+    return [{"catalog_item_id": i, "variant_id": v, "qty": q} for (i, v), q in held.items()]
+
+
+def _shop_cod_confirm(db: "FakeSupabase", p: dict) -> dict:
+    """Migration 390: confirm a COD order only if stock (minus confirmed holds) covers every line, in one
+    step (the real function locks the order and catalogue rows). {"status": confirmed|short|not_open, "short"}."""
+    tenant, deal_id = p["p_tenant_id"], p["p_deal_id"]
+    deal = next((d for d in db.rows("deals") if d.get("id") == deal_id and d.get("tenant_id") == tenant
+                 and d.get("shop_payment") == "cod" and d.get("stage") == "awaiting_payment"
+                 and not d.get("cod_confirmed_at") and d.get("cod_confirm_by")), None)
+    if not deal:
+        return {"status": "not_open", "short": []}
+    need: dict[tuple, list] = {}
+    for r in db.rows("deal_items"):
+        if r.get("deal_id") == deal_id and r.get("catalog_item_id"):
+            key = (r["catalog_item_id"], r.get("variant_id") or None)
+            need.setdefault(key, [0, r.get("name")])[0] += int(r.get("qty") or 0)
+    holds = {(h["catalog_item_id"], h["variant_id"]): h["qty"] for h in _shop_cod_holds(db, {"p_tenant_id": tenant})}
+    short = []
+    for (item_id, variant_id), (qty, name) in need.items():
+        table, row_id = ("catalog_item_variants", variant_id) if variant_id else ("catalog_items", item_id)
+        row = next((r for r in db.rows(table) if r.get("id") == row_id and r.get("tenant_id") == tenant), None)
+        if not row or row.get("stock_quantity") is None:
+            continue
+        if int(row["stock_quantity"]) - holds.get((item_id, variant_id), 0) < qty:
+            short.append(name)
+    if short:
+        return {"status": "short", "short": short}
+    deal["cod_confirmed_at"] = p["p_at"]
+    return {"status": "confirmed", "short": []}
 
 
 def _companion_kb_question_tenants(db: "FakeSupabase", _p: dict) -> list[dict]:

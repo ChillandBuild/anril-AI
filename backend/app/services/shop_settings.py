@@ -105,6 +105,11 @@ def save_shop_settings(db, tenant_id: str, data: dict) -> dict:
         "cod_max_paise": _paise(data, "cod_max_paise", "Cash on delivery maximum amount", nullable=True, capped=False),
         "welcome_on": welcome_on,
     }
+    if clean["enabled"] and not clean["cod_enabled"]:
+        from app.services.payment_razorpay import online_ready
+        if not online_ready(tenant_id):
+            raise ShopError("Customers need a way to pay: turn on cash on delivery or connect Razorpay "
+                            "(Settings › Payments) before opening the shop.")
     db.table("app_settings").upsert({
         "tenant_id": tenant_id, "key": SETTINGS_KEY, "value": json.dumps(clean), "is_secret": False,
         "updated_at": "now()",

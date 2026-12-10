@@ -6197,7 +6197,7 @@ export type RemindAllResult = {
   sent: number; share_only: number; failed: number; left: number;
 };
 
-export type OrderMessageKind = "bill" | "confirmed" | "ready" | "shipped" | "delivered" | "reminder" | "pay_link" | "quote" | "quote_reminder" | "refund";
+export type OrderMessageKind = "bill" | "confirmed" | "ready" | "shipped" | "delivered" | "reminder" | "pay_link" | "quote" | "quote_reminder" | "refund" | "cancelled";
 export type RefundMethod = "razorpay" | "cash" | "upi" | "bank_transfer";
 
 export interface OrderRow {

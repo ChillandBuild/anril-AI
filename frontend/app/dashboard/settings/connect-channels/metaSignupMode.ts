@@ -1,8 +1,25 @@
-// "standard" runs the full Nira config (WhatsApp + Page + Instagram + ads).
-// "whatsapp_only" runs the WhatsApp-only config, so Meta asks for nothing else.
-// "coexistence" runs that same WhatsApp-only config with Meta's connect-without-
-// switching feature turned on for a number already live on the mobile app.
-export type MetaSignupMode = "standard" | "whatsapp_only" | "coexistence";
+// Header buttons run the full Nira config (WhatsApp + Page + Instagram + ads):
+//   "standard"     — Connect Meta Business.
+//   "coexistence"  — WhatsApp Coexistence: the same, with Meta's connect-without-switching
+//                    feature on, so the number stays live on the WhatsApp Business phone app.
+// The Chat-channel WhatsApp rows run the WhatsApp-only Aira config, so Meta asks for nothing else:
+//   "whatsapp_only"        — WhatsApp Business row.
+//   "whatsapp_coexistence" — WhatsApp Coexistence row (connect-without-switching on).
+// Coexistence is a login-time `extras` switch, not part of the config, so either config can carry it.
+export type MetaSignupMode = "standard" | "coexistence" | "whatsapp_only" | "whatsapp_coexistence";
+
+export function isCoexistenceMode(mode: MetaSignupMode): boolean {
+  return mode === "coexistence" || mode === "whatsapp_coexistence";
+}
+
+/** The full config grants a Page and an ad account to choose from; the WhatsApp-only one grants neither. */
+export function shouldPickAssets(mode: MetaSignupMode): boolean {
+  return mode === "standard" || mode === "coexistence";
+}
+
+export function metaConfigIdFor(mode: MetaSignupMode, configs: { full: string; whatsappOnly: string }): string {
+  return shouldPickAssets(mode) ? configs.full : configs.whatsappOnly;
+}
 export type MetaSignupFinishEvent = "FINISH" | "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING";
 
 type MetaSignupMessage = {
@@ -41,7 +58,7 @@ export function buildMetaLoginOptions(configId: string, mode: MetaSignupMode): M
     config_id: configId,
     response_type: "code",
     override_default_response_type: true,
-    ...(mode === "coexistence"
+    ...(isCoexistenceMode(mode)
       ? {
           extras: {
             setup: {},
@@ -59,7 +76,7 @@ export function resolveMetaSignupCompletion(
 ): boolean {
   // Only coexistence has its own finish event. Every other mode ends on FINISH,
   // so the check is "did Meta open the flow we asked for", not a mode equality.
-  const wantedCoexistence = requestedMode === "coexistence";
+  const wantedCoexistence = isCoexistenceMode(requestedMode);
   const gotCoexistence = event === "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING";
   if (gotCoexistence !== wantedCoexistence) {
     if (wantedCoexistence) {

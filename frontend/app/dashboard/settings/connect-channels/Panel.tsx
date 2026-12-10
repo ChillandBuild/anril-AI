@@ -134,12 +134,18 @@ export default function ConnectChannelsPanel({ canManage = true }: { canManage?:
       meta.startWhatsAppOnly();
       return;
     }
+    if (target === "whatsapp_coexistence") {
+      meta.startWhatsAppCoexistence();
+      return;
+    }
     channelSignup.start(target);
   }, [meta, channelSignup]);
 
   // One busy marker across both hooks so a card can only launch one Meta window.
   const busyTarget: EmbeddedSignupTarget | null =
-    meta.activeMode === "whatsapp_only" ? "whatsapp" : channelSignup.busyTarget;
+    meta.activeMode === "whatsapp_only" ? "whatsapp"
+      : meta.activeMode === "whatsapp_coexistence" ? "whatsapp_coexistence"
+      : channelSignup.busyTarget;
 
   // Check if a channel's fields are completely set in DB
   // Optional fields must not gate activation. Counting them made the Instagram
@@ -279,9 +285,9 @@ export default function ConnectChannelsPanel({ canManage = true }: { canManage?:
       {pickedUse && !metaConnected && (
         <p className="rounded-2xl border border-primary/20 bg-primary/5 p-3.5 font-body text-sm text-ink">
           {pickedUse === "keep_phone" ? (
-            <>You picked <strong>In Anril + keep my phone app</strong>. Tap <strong>WhatsApp Coexistence</strong> below.</>
+            <>You picked <strong>In Anril + keep my phone app</strong>. Tap the <strong>WhatsApp Coexistence</strong> button at the top of the card below.</>
           ) : (
-            <>You picked <strong>Only in Anril</strong>. Tap <strong>Connect</strong> on WhatsApp below.</>
+            <>You picked <strong>Only in Anril</strong>. Tap <strong>Connect</strong> on WhatsApp Business below.</>
           )}
         </p>
       )}

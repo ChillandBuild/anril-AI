@@ -38,22 +38,32 @@ export default function ShopCartPage() {
   const online = useSWR<Quote, ShopApiError>(lines.length && !saving ? ["shop-quote", token, "online", print] : null,
     () => getQuote(token, "online"), quoteOpts);
   const codAllowed = !!online.data?.cod_allowed;
+  // Only the ways this shop can take money are offered: no "Pay online" when Razorpay isn't set up.
+  const onlineAllowed = online.data ? online.data.online_allowed !== false : true;
+  const noWayToPay = !!online.data && !onlineAllowed && !codAllowed;
   const cod = useSWR<Quote, ShopApiError>(lines.length && !saving && codAllowed ? ["shop-quote", token, "cod", print] : null,
     () => getQuote(token, "cod"), quoteOpts);
   const quote = payment === "cod" ? cod.data : online.data;
   const quoteStale = saving || (payment === "cod" ? cod.isValidating : online.isValidating);
 
-  // COD can stop being allowed when the cart changes (the owner's COD limit).
+  // COD can stop being allowed when the cart changes (the owner's COD limit); a shop without online payment
+  // starts on cash on delivery.
   useEffect(() => {
-    if (payment === "cod" && online.data && !online.data.cod_allowed) setPayment("online");
-  }, [payment, online.data]);
+    if (!online.data) return;
+    if (payment === "cod" && !online.data.cod_allowed && onlineAllowed) setPayment("online");
+    if (payment === "online" && !onlineAllowed && online.data.cod_allowed) setPayment("cod");
+  }, [payment, online.data, onlineAllowed]);
   const codError = cod.error;
   useEffect(() => {
-    if (codError && payment === "cod") {
+    if (codError && payment === "cod" && onlineAllowed) {
       setPayment("online");
       setProblem(failureMessage(codError));
     }
-  }, [codError, payment]);
+  }, [codError, payment, onlineAllowed]);
+  function choose(p: PaymentChoice) {
+    setPayment(p);
+    setProblem(null); // an error about the other way to pay no longer applies
+  }
 
   const { data: saved, error: savedError } = useSWR<SavedAddress[], ShopApiError>(["shop-addresses", token], () => getAddresses(token), { revalidateOnFocus: false });
   const [choice, setChoice] = useState<string | null>(null); // saved address id, NEW, or null until addresses load
@@ -314,17 +324,24 @@ export default function ShopCartPage() {
       <section className="mt-7 px-4" aria-labelledby="pay-how">
         <h2 id="pay-how" className="mb-3 text-[11px] font-bold uppercase tracking-[.06em] text-[#5F6A66]">Payment</h2>
         <div className="space-y-2" role="radiogroup" aria-label="How to pay">
-          <Choice on={payment === "online"} onClick={() => setPayment("online")}>
-            <span className="font-semibold text-[#13201C]">Pay online</span>
-            <span className="block text-[12.5px] text-[#5F6A66]">UPI, cards or net banking</span>
-          </Choice>
+          {onlineAllowed && (
+            <Choice on={payment === "online"} onClick={() => choose("online")}>
+              <span className="font-semibold text-[#13201C]">Pay online</span>
+              <span className="block text-[12.5px] text-[#5F6A66]">UPI, cards or net banking</span>
+            </Choice>
+          )}
           {codAllowed && (
-            <Choice on={payment === "cod"} onClick={() => setPayment("cod")}>
+            <Choice on={payment === "cod"} onClick={() => choose("cod")}>
               <span className="flex justify-between gap-2">
                 <span className="font-semibold text-[#13201C]">Cash on delivery</span>
                 {cod.data?.cod_paise ? <span className="text-[13px] font-medium text-[#5F6A66]">+ {rupees(cod.data.cod_paise)}</span> : null}
               </span>
             </Choice>
+          )}
+          {noWayToPay && (
+            <p className="rounded-xl bg-[#FFF3D6] px-3 py-2.5 text-[13px] font-semibold text-[#5A3D00]">
+              This shop can&apos;t take payment for this order right now. Message the shop on WhatsApp to order.
+            </p>
           )}
         </div>
       </section>
@@ -340,7 +357,7 @@ export default function ShopCartPage() {
 
       <div className="fixed inset-x-0 bottom-0 z-30 mx-auto w-full max-w-md border-t border-[#E6E9E8] bg-white px-3 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
         {problem && <p className="mb-2.5 rounded-xl bg-[#FFF3D6] px-3 py-2 text-[13px] font-semibold text-[#5A3D00]" role="alert">{problem}</p>}
-        <button type="button" onClick={place} disabled={placing || !quote || quoteStale}
+        <button type="button" onClick={place} disabled={placing || !quote || quoteStale || noWayToPay}
           className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#0E5E52] text-[16px] font-bold tabular-nums text-white transition active:bg-[#0B4C42] disabled:opacity-60">
           {placing && <Loader2 size={18} className="animate-spin" aria-hidden />}
           {placing && payment === "online" ? "Opening payment…" : button}

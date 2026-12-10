@@ -3,22 +3,24 @@ import { isChannelConfigured, CHANNELS, razorpayOAuthAccount, resolveConnectionS
 import type { Setting, WebhookHealth } from "./channels";
 import { timeAgo } from "./ui";
 
-/** What a tile is doing. Five states that never contradict their own detail line. */
-export type ChannelState = "receiving" | "waiting" | "synced" | "attention" | "off";
+/** What a tile is doing. Six states that never contradict their own detail line.
+ * "elsewhere": the other WhatsApp row while the number is connected the other way. */
+export type ChannelState = "receiving" | "waiting" | "synced" | "attention" | "off" | "elsewhere";
 
-export type TileId = "whatsapp" | "instagram" | "facebook" | "telegram" | "meta_ads" | "indiamart" | "justdial" | "razorpay";
+export type TileId = "whatsapp" | "whatsapp_coexistence" | "instagram" | "facebook" | "telegram" | "meta_ads" | "indiamart" | "justdial" | "razorpay";
 export type TileGroup = "chat" | "leads" | "payments";
 
 export type TileStatus = { state: ChannelState; label: string; detail: string };
 
 export const TILE_GROUPS: Array<{ id: TileGroup; label: string; hint: string; ids: TileId[] }> = [
-  { id: "chat", label: "Chat channels", hint: "Where customers message you", ids: ["whatsapp", "instagram", "facebook", "telegram"] },
+  { id: "chat", label: "Chat channels", hint: "Where customers message you", ids: ["whatsapp", "whatsapp_coexistence", "instagram", "facebook", "telegram"] },
   { id: "leads", label: "Lead sources", hint: "Where new enquiries come from", ids: ["meta_ads", "indiamart", "justdial"] },
   { id: "payments", label: "Payments", hint: "How customers pay you", ids: ["razorpay"] },
 ];
 
 export const TILE_NAME: Record<TileId, string> = {
-  whatsapp: "WhatsApp",
+  whatsapp: "WhatsApp Business",
+  whatsapp_coexistence: "WhatsApp Coexistence",
   instagram: "Instagram DM",
   facebook: "Facebook Messenger",
   telegram: "Telegram",
@@ -29,7 +31,8 @@ export const TILE_NAME: Record<TileId, string> = {
 };
 
 export const IDLE_DETAIL: Record<TileId, string> = {
-  whatsapp: "Chat, templates and broadcasts",
+  whatsapp: "WhatsApp only · your number moves to Anril",
+  whatsapp_coexistence: "WhatsApp only · your phone app keeps working",
   instagram: "Reply to Instagram DMs in Anril",
   facebook: "Reply to Messenger chats in Anril",
   telegram: "Reply to Telegram chats in Anril",
@@ -92,6 +95,36 @@ export function channelStatus(channelId: string, settings: Setting[], health: We
   return { state: "waiting", label: "Awaiting first", detail: "Connected · nothing received yet" };
 }
 
+/** How the WhatsApp number is connected (backend `whatsapp_mode`). Missing — set up by hand,
+ * or connected before the key existed — reads as the WhatsApp Business (Cloud API) way. */
+export function whatsappMode(settings: Setting[]): "coexistence" | "cloud_api" {
+  return settingValue(settings, "whatsapp_mode") === "coexistence" ? "coexistence" : "cloud_api";
+}
+
+/** One number, two rows: the row matching how it is connected shows its status, the other says which way it went. */
+export function whatsappTileStatus(
+  tileId: "whatsapp" | "whatsapp_coexistence",
+  settings: Setting[],
+  health: WebhookHealth | null,
+): TileStatus {
+  const status = channelStatus("whatsapp", settings, health);
+  if (status.state === "off") return status;
+  const coexistence = whatsappMode(settings) === "coexistence";
+  if ((tileId === "whatsapp_coexistence") === coexistence) return status;
+  return { state: "elsewhere", label: coexistence ? "Using Coexistence" : "Using WhatsApp Business", detail: "" };
+}
+
+/** Rows that are connected, for a group's "N connected". */
+export function countConnected(statuses: TileStatus[]): number {
+  return statuses.filter(s => s.state !== "off" && s.state !== "elsewhere").length;
+}
+
+/** The header badge: how Meta is connected, and whether the Page (and with it the rest) came too. */
+export function metaConnectionLabel(mode: "coexistence" | "cloud_api", hasPage: boolean): string {
+  if (hasPage) return mode === "coexistence" ? "Coexistence · everything" : "Meta Business · everything";
+  return mode === "coexistence" ? "WhatsApp Coexistence only" : "WhatsApp Business only";
+}
+
 /** Status of IndiaMART / JustDial from the marketplace status endpoint. */
 export function marketplaceStatus(st: MarketplaceStatus | null | undefined): TileStatus {
   if (!st?.connected) return { state: "off", label: "Not connected", detail: "" };
@@ -106,6 +139,7 @@ export function assetFor(id: TileId, settings: Setting[]): { id: string | null; 
   const v = (key: string) => settingValue(settings, key);
   switch (id) {
     case "whatsapp":
+    case "whatsapp_coexistence":
       return { id: v("meta_phone_display") ?? v("meta_phone_number_id"), label: v("meta_verified_name") };
     case "instagram": {
       const handle = v("instagram_username");

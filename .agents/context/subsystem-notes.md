@@ -1057,10 +1057,12 @@ unless the number is already live on the WhatsApp Business mobile app.
 
 | Name | ID | Assets | Login variation | Drives |
 |---|---|---|---|---|
-| Aira - WhatsApp Only | `1063294086656120` | WhatsApp accounts | WhatsApp Embedded Signup | WhatsApp card + the coexistence button |
+| Aira - WhatsApp Only | `1063294086656120` | WhatsApp accounts | WhatsApp Embedded Signup | Chat-channel rows "WhatsApp Business" (`whatsapp_only`) and "WhatsApp Coexistence" (`whatsapp_coexistence`) |
 | Mira - Insta - Facebook | `2226622718102220` | Pages, Instagram | General | Messenger + Instagram cards |
-| Nira - Full | `2026693308738446` | WhatsApp, Pages, Ads, Instagram | WhatsApp Embedded Signup | top "Connect Meta Business" panel |
+| Nira - Full | `2026693308738446` | WhatsApp, Pages, Ads, Instagram | WhatsApp Embedded Signup | both header buttons: "Connect Meta Business" (`standard`) and "WhatsApp Coexistence" (`coexistence`, since 2026-12-10) |
 | kira - only Ads | `28328955280071486` | Ad accounts | General | Meta Ads card |
+
+**Since 2026-12-10 the header Coexistence button runs Nira, not Aira** (it never renewed the Page token, so Instant forms stayed broken after a "reconnect"). Modes and their configs: `metaSignupMode.ts` (`metaConfigIdFor`, `shouldPickAssets`). How the number is connected is stored as `whatsapp_mode` = `coexistence` | `cloud_api` (missing = `cloud_api`), written by `complete_unified_meta_signup`, cleared on WhatsApp disconnect; the Channels page reads it for the row, badge and Reconnect button. Not yet proven live: Meta running coexistence on Nira.
 
 **One config serves both WhatsApp-only and coexistence.** Coexistence is switched on by the
 login-time `extras.featureType`, not by the configuration — so `1063294086656120` runs plain

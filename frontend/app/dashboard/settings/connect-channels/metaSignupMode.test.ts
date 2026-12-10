@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest";
-import { MetaSignupCoordinator, buildMetaLoginOptions } from "./metaSignupMode";
+import {
+  MetaSignupCoordinator,
+  buildMetaLoginOptions,
+  metaConfigIdFor,
+  resolveMetaSignupCompletion,
+  shouldPickAssets,
+} from "./metaSignupMode";
 
 describe("Meta signup mode", () => {
   test("launches coexistence with WhatsApp Business App onboarding enabled", () => {
@@ -123,5 +129,41 @@ describe("Meta signup mode", () => {
       event: "FINISH",
       data: { waba_id: "waba-1", phone_number_id: "phone-1" },
     }), {})?.code).toBe("oauth-code");
+  });
+
+  // Header buttons run the full (Nira) login; the WhatsApp rows run the WhatsApp-only (Aira) one.
+  const CONFIGS = { full: "nira", whatsappOnly: "aira" };
+
+  test("coexistence runs the full config with coexistence extras", () => {
+    const options = buildMetaLoginOptions(metaConfigIdFor("coexistence", CONFIGS), "coexistence");
+    expect(options.config_id).toBe("nira");
+    expect(options.extras?.featureType).toBe("whatsapp_business_app_onboarding");
+  });
+
+  test("whatsapp_coexistence runs the WhatsApp-only config with coexistence extras", () => {
+    const options = buildMetaLoginOptions(metaConfigIdFor("whatsapp_coexistence", CONFIGS), "whatsapp_coexistence");
+    expect(options.config_id).toBe("aira");
+    expect(options.extras?.featureType).toBe("whatsapp_business_app_onboarding");
+  });
+
+  test("standard and whatsapp_only send no extras", () => {
+    const standard = buildMetaLoginOptions(metaConfigIdFor("standard", CONFIGS), "standard");
+    const whatsappOnly = buildMetaLoginOptions(metaConfigIdFor("whatsapp_only", CONFIGS), "whatsapp_only");
+    expect(standard.config_id).toBe("nira");
+    expect(standard.extras).toBeUndefined();
+    expect(whatsappOnly.config_id).toBe("aira");
+    expect(whatsappOnly.extras).toBeUndefined();
+  });
+
+  test("whatsapp_coexistence accepts only the coexistence finish event", () => {
+    expect(resolveMetaSignupCompletion("whatsapp_coexistence", "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING")).toBe(true);
+    expect(() => resolveMetaSignupCompletion("whatsapp_coexistence", "FINISH")).toThrow();
+  });
+
+  test("only the full-config modes show the asset picker", () => {
+    expect(shouldPickAssets("standard")).toBe(true);
+    expect(shouldPickAssets("coexistence")).toBe(true);
+    expect(shouldPickAssets("whatsapp_only")).toBe(false);
+    expect(shouldPickAssets("whatsapp_coexistence")).toBe(false);
   });
 });

@@ -90,7 +90,7 @@ describe("newClientRef", () => {
 describe("chargeRows", () => {
   const base: Quote = {
     lines: [], items_paise: 200000, delivery_paise: 0, cod_paise: 0, total_paise: 200000,
-    cod_allowed: true, charge_gst_rate: 5, gst_paise: 9524,
+    cod_allowed: true, charge_gst_rate: 5, gst_paise: 9524, online_allowed: true,
   };
   it("free delivery, GST already inside the prices", () => {
     expect(chargeRows(base)).toEqual({

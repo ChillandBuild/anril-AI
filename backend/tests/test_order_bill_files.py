@@ -158,7 +158,7 @@ def test_the_bill_templates_carry_a_file_header_footer_and_view_bill_button(db):
     from app.routes import orders as route
     created = []
 
-    async def fake_create(payload, tenant_id, _ctx):
+    async def fake_create(payload, tenant_id):
         created.append(payload)
 
     statuses = [{"key": k, "name": t["name"], "body": t["body"], "status": "MISSING" if k.startswith("bill_") else "APPROVED"}
@@ -166,7 +166,7 @@ def test_the_bill_templates_carry_a_file_header_footer_and_view_bill_button(db):
     with patch("app.routes.orders.get_supabase", return_value=db), \
          patch.object(route, "_template_status", return_value=statuses), \
          patch.object(route, "_sample_header_handle", AsyncMock(side_effect=lambda db, t, spec: f"4::{spec['header']}")), \
-         patch("app.routes.templates.create_template", fake_create):
+         patch("app.routes.templates.create_template_record", fake_create):
         out = run(route.submit_order_templates({"tenant_id": T}))
     assert out["problems"] == []
     by_name = {p.name: p for p in created}

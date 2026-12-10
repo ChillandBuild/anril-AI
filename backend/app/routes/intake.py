@@ -739,7 +739,7 @@ async def _handle_deal_payment_event(payload: dict, event: str, deal_id: str, te
             return {"status": "ignored", "event": event}
         if event == "payment_link.expired":
             shop = _shop_deal(tenant_id, deal_id)
-            if shop and not int(shop.get("paid_paise") or 0):
+            if shop and shop.get("shop_payment") != "cod" and not int(shop.get("paid_paise") or 0):
                 # WhatsApp shop: an abandoned checkout (nothing paid) is cancelled so it stops
                 # cluttering Orders. Its goods go back into the cart, so they can order again.
                 # A shop order with any money on it keeps the normal path below: never cancel paid money.
@@ -748,7 +748,8 @@ async def _handle_deal_payment_event(payload: dict, event: str, deal_id: str, te
                     from app.services.shop_cart import restore_from_order
                     restore_from_order(get_supabase(), tenant_id, shop["lead_id"], deal_id)
                 return {"status": "ok" if lost else "ignored", "event": event}
-            # D2: a link dying is not a lost sale. Clear it, keep the deal open.
+            # D2: a link dying is not a lost sale. Clear it, keep the deal open. A COD shop order too:
+            # a pay link nobody used just means they pay cash at the door.
             cleared = expire_deal_link(tenant_id, deal_id)
             return {"status": "ok" if cleared else "ignored", "event": event}
         # A cancel of the CURRENT link is not ours (we only cancel links we replace or close,
@@ -764,6 +765,9 @@ async def _handle_deal_payment_event(payload: dict, event: str, deal_id: str, te
     razorpay_payment_id = payment.get("id", "")
     paid_paise = int(payment.get("amount") or 0)
     if paid_paise > 0:
+        # A COD shop customer who paid online before it shipped: the COD charge comes off first,
+        # so this payment covers the bill.
+        _waive_cod_charge(tenant_id, deal_id, paid_paise)
         # What was actually paid: an advance link adds an advance, a balance link finishes the
         # order. record_payment ignores a retried delivery of the same payment id.
         outcome = record_payment(tenant_id, deal_id, paid_paise, "razorpay", razorpay_payment_id=razorpay_payment_id)
@@ -788,6 +792,8 @@ async def _handle_deal_payment_event(payload: dict, event: str, deal_id: str, te
     ) if lead_id else None
     phone = (lead.data or {}).get("phone") if lead else None
     shop = _shop_deal(tenant_id, deal_id)
+    if shop and shop.get("shop_payment") == "cod":
+        _confirm_paid_cod(tenant_id, deal_id)
     won = result.get("won", True)
     if shop and result.get("stock_warnings"):
         try:
@@ -815,6 +821,26 @@ async def _handle_deal_payment_event(payload: dict, event: str, deal_id: str, te
         if shop and won:
             await _send_shop_view_order(tenant_id, phone, shop)
     return {"status": "ok"}
+
+
+def _waive_cod_charge(tenant_id: str, deal_id: str, paid_paise: int) -> None:
+    """Never raises: if it fails, the payment is still recorded (as part-paid, the charge left to collect)."""
+    try:
+        from app.services.shop_orders import waive_cod_charge_if_paid_online
+        waive_cod_charge_if_paid_online(get_supabase(), tenant_id, deal_id, paid_paise)
+    except Exception as e:
+        logger.warning(f"COD charge waiver failed for deal {deal_id}: {e}")
+
+
+def _confirm_paid_cod(tenant_id: str, deal_id: str) -> None:
+    """A COD shop order the customer paid by link is plainly wanted: it counts as confirmed, so the 2-hour
+    job never cancels it and it shows in To pack. Never raises: the payment is already recorded."""
+    try:
+        (get_supabase().table("deals").update({"cod_confirmed_at": datetime.now(timezone.utc).isoformat()})
+         .eq("id", deal_id).eq("tenant_id", tenant_id).eq("shop_payment", "cod")
+         .is_("cod_confirmed_at", "null").execute())
+    except Exception as e:
+        logger.warning(f"COD order {deal_id} paid by link but not marked confirmed: {e}")
 
 
 def _shop_deal(tenant_id: str, deal_id: str) -> dict | None:

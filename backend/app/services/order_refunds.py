@@ -169,7 +169,12 @@ async def refund(db, tenant_id: str, deal_id: str, *, mode: str, amount_paise: i
             raise OrderError(f"{orders._rupees(held)} was paid on this order: pick Full refund instead")
         if not deals_service.mark_lost(tenant_id, deal_id, reason, created_by=user_id, db=db):
             raise OrderError("This order is already cancelled")
-        return {"refunds": [], "message": None, "cancelled": True}
+        message = None
+        if deal.get("shop_payment"):
+            # the customer ordered in the WhatsApp shop and is waiting for it: they always hear it is off
+            message = await orders.notify(db, tenant_id, deal_id, "cancelled", user_id=user_id, sender=sender,
+                                          extra={"_reason": reason})
+        return {"refunds": [], "message": message, "cancelled": True}
 
     if held <= 0:
         raise OrderError("Nothing was paid on this order, so there is nothing to refund")

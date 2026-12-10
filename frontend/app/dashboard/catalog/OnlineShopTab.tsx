@@ -140,6 +140,7 @@ export function OnlineShopTab({ canManage }: { canManage: boolean }) {
   const [available, setAvailable] = useState<string[]>([]);
   const [linkExample, setLinkExample] = useState("");
   const [razorpayConnected, setRazorpayConnected] = useState(true);
+  const [codMessage, setCodMessage] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -161,6 +162,7 @@ export function OnlineShopTab({ canManage }: { canManage: boolean }) {
         setAvailable(view.categories_available);
         setLinkExample(view.shop_link_example);
         setRazorpayConnected(view.razorpay_connected !== false);
+        setCodMessage(view.cod_confirm_message ?? null);
         setLoadError(null);
       })
       .catch((e) => setLoadError(e instanceof Error ? e.message : "Couldn't load your online shop settings"))
@@ -209,6 +211,8 @@ export function OnlineShopTab({ canManage }: { canManage: boolean }) {
       setForm(saved);
       setSavedKey(JSON.stringify(saved));
       setJustSaved(true);
+      // Turning on COD sends the Confirm message to WhatsApp for approval: show where that stands.
+      shopSettingsApi.get().then((view) => setCodMessage(view.cod_confirm_message ?? null)).catch(() => {});
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't save. Try again.");
     } finally {
@@ -349,7 +353,7 @@ export function OnlineShopTab({ canManage }: { canManage: boolean }) {
         </div>
       </Card>
 
-      <Card title="Cash on delivery" hint="Customers pay the courier when the parcel arrives. You confirm each order on WhatsApp first.">
+      <Card title="Cash on delivery" hint="Customers pay the courier when the parcel arrives. They confirm each order on WhatsApp first.">
         <SwitchRow title="Allow cash on delivery" on={form.codEnabled} onChange={(v) => set("codEnabled", v)} disabled={ro}
           hint={form.codEnabled ? "Customers can choose cash on delivery at checkout." : "Off: customers must pay online."} />
         {form.codEnabled && (
@@ -361,6 +365,17 @@ export function OnlineShopTab({ canManage }: { canManage: boolean }) {
               <Rupees value={form.codMax} onChange={(v) => set("codMax", v)} disabled={ro} placeholder="5000" />
             </Field>
           </div>
+        )}
+        {form.codEnabled && codMessage && codMessage !== "APPROVED" && (
+          <p className="flex items-start gap-2 rounded-xl bg-surface-low px-3 py-2 text-sm text-ink-muted">
+            <Info size={15} className="mt-0.5 shrink-0" />
+            <span>
+              {codMessage === "MISSING" || codMessage === "REJECTED"
+                ? "WhatsApp hasn't approved your Confirm message yet. Press Save to send it again."
+                : "WhatsApp is checking your Confirm message. It usually takes a few minutes."}
+              {" "}Until then, customers who haven&apos;t messaged you in the last 24 hours get a call from you to confirm. We&apos;ll tell you who to call.
+            </span>
+          </p>
         )}
       </Card>
 

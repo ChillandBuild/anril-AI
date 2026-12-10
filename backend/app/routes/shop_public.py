@@ -147,6 +147,16 @@ async def place_order(token: str, body: OrderBody):
         raise _conflict(exc)
 
 
+@public_router.post("/{token}/orders/{bill_token}/pay-online")
+async def pay_online(token: str, bill_token: str):
+    """A cash on delivery customer chooses to pay online before it ships (the COD charge comes off)."""
+    db, ctx, _settings = _open(token)
+    try:
+        return await shop_orders.pay_online(db, ctx["tenant_id"], ctx, token, bill_token)
+    except ShopError as exc:
+        raise _conflict(exc)
+
+
 @public_router.get("/{token}/orders/{bill_token}")
 def order_status(token: str, bill_token: str):
     db, ctx, _settings = _open(token)

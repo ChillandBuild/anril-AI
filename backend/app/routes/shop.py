@@ -7,12 +7,12 @@ import logging
 import uuid
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 
-from app.config_dynamic import get_setting
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import require_permission
 from app.routes.catalog import _sniff_image
-from app.services import qr_links
+from app.services import payment_razorpay, qr_links
 from app.services.shop_settings import ShopError, get_shop_settings, save_shop_settings
 
 logger = logging.getLogger(__name__)
@@ -35,26 +35,48 @@ def _categories_available(db, tenant_id: str) -> list[str]:
     return sorted(n for n in names if n)
 
 
+def _cod_confirm_message(db, tenant_id: str, settings: dict) -> str | None:
+    """Where WhatsApp's approval of the COD Confirm message stands (APPROVED | PENDING | MISSING | REJECTED ...),
+    or None when cash on delivery is off. Until approved, customers outside the 24-hour window get a call."""
+    if not settings.get("cod_enabled"):
+        return None
+    from app.routes.orders import _template_status
+    return next((t["status"] for t in _template_status(db, tenant_id) if t["key"] == "cod_confirm"), None)
+
+
 @router.get("/settings")
 def get_settings(ctx: dict = Depends(view)):
     tenant_id = ctx["tenant_id"]
+    settings = get_shop_settings(tenant_id)
     return {
-        "settings": get_shop_settings(tenant_id),
+        "settings": settings,
+        "cod_confirm_message": _cod_confirm_message(get_supabase(), tenant_id, settings),
         # No customer token here: every customer gets a private link, so only the pattern is shown.
         "shop_link_example": f"{qr_links.frontend_base()}/shop/…",
         "categories_available": _categories_available(get_supabase(), tenant_id),
-        # Only whether both keys are there, never the values: drives the "Connect Razorpay" tip.
-        "razorpay_connected": bool(get_setting("razorpay_key_id", tenant_id=tenant_id)
-                                   and get_setting("razorpay_key_secret", tenant_id=tenant_id)),
+        # Only whether online payment works (keys or a Razorpay connection), never the values.
+        "razorpay_connected": payment_razorpay.online_ready(tenant_id),
     }
 
 
 @router.put("/settings")
-def put_settings(body: dict, ctx: dict = Depends(manage)):
-    try:
-        return save_shop_settings(get_supabase(), ctx["tenant_id"], body)
+async def put_settings(body: dict, ctx: dict = Depends(manage)):
+    db, tenant_id = get_supabase(), ctx["tenant_id"]
+    try:  # the save is plain database calls: off the event loop
+        saved = await run_in_threadpool(save_shop_settings, db, tenant_id, body)
     except ShopError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    if saved.get("cod_enabled"):
+        # The COD Confirm message for customers who haven't messaged in 24 hours needs Meta's approval:
+        # ask for it now (only when missing or rejected). The save stands whatever Meta says.
+        from app.routes.orders import submit_missing_templates
+        try:
+            problems = await submit_missing_templates(db, tenant_id, keys={"cod_confirm"})
+            if problems:
+                logger.warning("shop cod template not submitted tenant=%s: %s", tenant_id, problems)
+        except Exception as e:
+            logger.warning("shop cod template submit failed tenant=%s: %s", tenant_id, e)
+    return saved
 
 
 @router.post("/banner")

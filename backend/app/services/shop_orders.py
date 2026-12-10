@@ -13,7 +13,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 from app.services import deals as deals_service
-from app.services import orders, shop_cart, shop_catalog, shop_pincode
+from app.services import orders, payment_razorpay, shop_cart, shop_catalog, shop_pincode
 from app.services.business_details import charges_gst, prices_include_gst
 from app.services.deals import DealError, format_deal_number
 from app.services.shop_pricing import quote
@@ -62,13 +62,16 @@ def _goods(db, tenant_id: str, lead_id: str, *, strict: bool = True) -> list[dic
     return goods
 
 
+COD_CHARGE_LINE = "Cash on delivery charge"
+
+
 def _charge_lines(q: dict) -> list[dict]:
     """Delivery and the COD charge as their own bill lines, taxed like the biggest goods line (spec §5)."""
     out = []
     if q["delivery_paise"]:
         out.append({"name": "Delivery", "unit_price_paise": q["delivery_paise"], "qty": 1, "gst_rate": q["charge_gst_rate"]})
     if q["cod_paise"]:
-        out.append({"name": "Cash on delivery charge", "unit_price_paise": q["cod_paise"], "qty": 1,
+        out.append({"name": COD_CHARGE_LINE, "unit_price_paise": q["cod_paise"], "qty": 1,
                     "gst_rate": q["charge_gst_rate"]})
     return out
 
@@ -102,7 +105,9 @@ def payable(db, tenant_id: str, lead_id: str, settings: dict, payment: str) -> d
     goods = _goods(db, tenant_id, lead_id, strict=False)
     q = quote(goods, settings, payment)
     bill = _bill(db, tenant_id, goods, q)
-    out = {"total_paise": bill["total_paise"], "gst_paise": bill["gst_paise"]}
+    # Checkout shows only the ways this business can take money: no "Pay online" without Razorpay.
+    out = {"total_paise": bill["total_paise"], "gst_paise": bill["gst_paise"],
+           "online_allowed": payment_razorpay.online_ready(tenant_id)}
     if q["cod_allowed"]:
         cod_q = quote(goods, settings, "cod")
         out["cod_allowed"] = _cod_within_limit(settings, _bill(db, tenant_id, goods, cod_q)["total_paise"])
@@ -169,19 +174,25 @@ def _earlier_order(db, tenant_id: str, lead_id: str, client_ref: str) -> dict | 
     return rows[0]
 
 
+COD_CALL_HOURS = 24  # no Confirm message could go out: staff call, so they get a day, not 2 hours
+
+
+def _cod_clock(hours: int) -> str:
+    return (datetime.now(timezone.utc) + timedelta(hours=hours)).isoformat()
+
+
 async def _finish_cod(db, tenant_id: str, lead: dict, deal: dict) -> None:
-    """After a COD order is made: start its 2-hour confirm clock and ask the customer in WhatsApp. Staff get a
-    bell when the ask can't go out. Never raises: the order already stands."""
+    """After a COD order is made (its clock is already set, in the same insert): ask the customer to confirm in
+    WhatsApp. cod_asked_at claims the ask in one step, so a double press asks once. When no message can go
+    out (no window, no approved template, or WhatsApp failed) staff are asked to call: the order gets a day
+    instead of 2 hours and the customer's page says "We'll call you". Never raises: the order already stands."""
     from app.services import shop_cod
-    confirm_by = (datetime.now(timezone.utc) + timedelta(hours=COD_CONFIRM_HOURS)).isoformat()
     try:
-        # Claim the ask in one step: a double tap (two presses finishing the same order) asks only once.
-        claimed = (db.table("deals").update({"cod_confirm_by": confirm_by}).eq("id", deal["id"])
-                   .eq("tenant_id", tenant_id).is_("cod_confirm_by", "null").execute().data or [])
+        claimed = (db.table("deals").update({"cod_asked_at": datetime.now(timezone.utc).isoformat()})
+                   .eq("id", deal["id"]).eq("tenant_id", tenant_id).is_("cod_asked_at", "null").execute().data or [])
         if not claimed:
             return
-        deal["cod_confirm_by"] = confirm_by
-        await shop_cod.ask_confirm(db, tenant_id, deal, lead.get("phone") or "")
+        how = await shop_cod.ask_confirm(db, tenant_id, deal, lead.get("phone") or "")
     except Exception as e:  # the order stands and is in Orders; staff are told to call
         logger.warning("shop: COD confirm ask failed for deal %s: %s", deal["id"], e)
         from app.services import alert_events
@@ -189,6 +200,14 @@ async def _finish_cod(db, tenant_id: str, lead: dict, deal: dict) -> None:
             db, tenant_id, deal_id=deal["id"], title="Call to confirm a COD order",
             text=f"Call {lead.get('name') or 'the customer'} to confirm COD order "
                  f"{format_deal_number(int(deal.get('deal_number') or 0))}.")
+        how = "staff_alerted"
+    via = "call" if how == "staff_alerted" else "whatsapp"
+    change = {"cod_confirm_via": via, **({"cod_confirm_by": _cod_clock(COD_CALL_HOURS)} if via == "call" else {})}
+    try:  # only while it still waits: a confirm, or the 2-hour job's claim, that raced ahead is left alone
+        (db.table("deals").update(change).eq("id", deal["id"]).eq("tenant_id", tenant_id)
+         .is_("cod_confirmed_at", "null").not_.is_("cod_confirm_by", "null").execute())
+    except Exception as e:
+        logger.warning("shop: COD confirm route not saved for deal %s: %s", deal["id"], e)
 
 
 def _answer(deal: dict, payment: str) -> dict:
@@ -210,6 +229,9 @@ async def place(db, tenant_id: str, lead: dict, token: str, body: dict) -> dict:
     if again := _earlier_order(db, tenant_id, lead_id, client_ref):
         return await _answer_again(db, tenant_id, lead, again)
     settings = get_shop_settings(tenant_id)
+    if payment == "online" and not payment_razorpay.online_ready(tenant_id):
+        # Refused before anything is written: no half-made order, no order number used up.
+        raise ShopError(ONLINE_PAY_DOWN if settings.get("cod_enabled") else ONLINE_PAY_DOWN_NO_COD)
     goods = _goods(db, tenant_id, lead_id)
     q = quote(goods, settings, payment)  # refuses COD when it is off or over the limit on shop prices
     if payment == "cod" and not _cod_within_limit(settings, _bill(db, tenant_id, goods, q)["total_paise"]):
@@ -223,6 +245,8 @@ async def place(db, tenant_id: str, lead: dict, token: str, body: dict) -> dict:
         "items": _order_items(goods, q), "bill_type": "gst", "client_ref": client_ref, "sold_by_ai": False,
         "source": "whatsapp", "channel": "online", "ship_to": address, "shop_payment": payment,
         "send_invoice_on_paid": True, "send_message": False,
+        # COD: the 2-hour confirm clock is part of the order from its first write (never an order without one)
+        **({"cod_confirm_by": _cod_clock(COD_CONFIRM_HOURS)} if payment == "cod" else {}),
         "return_url_base": shop_links.shop_url(token) if payment == "online" else None,
     }
     try:
@@ -255,7 +279,7 @@ async def _answer_again(db, tenant_id: str, lead: dict, deal: dict) -> dict:
     payment = deal.get("shop_payment") or "online"
     if payment == "online" and deal.get("stage") == "quoted":
         raise ShopError(IN_PROGRESS)  # the first press is still making the pay link
-    if payment == "cod" and deal.get("stage") == "awaiting_payment" and not deal.get("cod_confirm_by") \
+    if payment == "cod" and deal.get("stage") == "awaiting_payment" and not deal.get("cod_asked_at") \
             and not deal.get("cod_confirmed_at"):
         shop_cart.clear(db, tenant_id, lead["lead_id"])
         await _finish_cod(db, tenant_id, lead, deal)
@@ -277,10 +301,101 @@ def status(db, tenant_id: str, lead_id: str, bill_token: str) -> dict | None:
     elif deal.get("stage") == "won" or (total and paid >= total):
         state = "paid"
     elif deal["shop_payment"] == "cod":
-        state = "cod_confirmed" if deal.get("cod_confirmed_at") else "cod_waiting_confirm"
+        state = ("cod_confirmed" if deal.get("cod_confirmed_at")
+                 else "cod_call_confirm" if deal.get("cod_confirm_via") == "call" else "cod_waiting_confirm")
     else:
         state = "waiting"
-    return {"number": format_deal_number(int(deal.get("deal_number") or 0)),
+    pay_online = _pay_online_amount(db, tenant_id, deal)
+    return {"can_pay_online": pay_online is not None, "pay_online_paise": pay_online,
+            "number": format_deal_number(int(deal.get("deal_number") or 0)),
             "items": [{"name": i["name"], "qty": i["qty"]} for i in items if i.get("name") not in
-                      ("Delivery", "Cash on delivery charge")],
+                      ("Delivery", COD_CHARGE_LINE)],
             "total_paise": total, "payment": deal["shop_payment"], "state": state}
+
+
+# ── A COD customer pays online before it ships ────────────────────────────────
+
+def _without_cod_charge(db, tenant_id: str, deal: dict) -> tuple[dict, list[str]] | None:
+    """(the bill with the COD charge line taken off, that line's ids), or None when there is no charge or the
+    stored bill doesn't rebuild to its own total (then nothing is waived: never guess at money)."""
+    items = (db.table("deal_items").select("id, name, qty, unit_price_paise, gst_rate").eq("deal_id", deal["id"])
+             .eq("tenant_id", tenant_id).execute().data or [])
+    charge = [i for i in items if i.get("name") == COD_CHARGE_LINE]
+    rest = [i for i in items if i.get("name") != COD_CHARGE_LINE]
+    if not charge or not rest:
+        return None
+    include_gst, bill_type = prices_include_gst(tenant_id, db), deal.get("bill_type") or "gst"
+
+    def bill(lines):
+        return orders.compute_bill(lines, discount_paise=int(deal.get("discount_paise") or 0),
+                                   include_gst=include_gst, bill_type=bill_type)
+    if bill(items)["total_paise"] != int(deal.get("total_paise") or 0):
+        logger.warning("shop: COD order %s bill doesn't rebuild to its total; charge not waived", deal["id"])
+        return None
+    return bill(rest), [str(i["id"]) for i in charge]
+
+
+def _pay_online_amount(db, tenant_id: str, deal: dict) -> int | None:
+    """What a COD customer pays to pay online now (without the COD charge), or None when it isn't offered:
+    not COD, not waiting for money, already paid something, already on its way, or online payment is off."""
+    if deal.get("shop_payment") != "cod" or deal.get("stage") != "awaiting_payment" \
+            or int(deal.get("paid_paise") or 0) or deal.get("delivery_status") in ("shipped", "delivered"):
+        return None
+    if not payment_razorpay.online_ready(tenant_id):
+        return None
+    off = _without_cod_charge(db, tenant_id, deal)
+    return off[0]["total_paise"] if off else int(deal.get("total_paise") or 0)
+
+
+async def pay_online(db, tenant_id: str, lead: dict, token: str, bill_token: str) -> dict:
+    """The customer's "Pay online now" on their COD order page. The link is for the total without the COD
+    charge; the bill itself changes only when that payment arrives (waive_cod_charge_if_paid_online), so an
+    abandoned link changes nothing. Returns {pay_url}."""
+    from app.services import shop_links
+    rows = (db.table("deals").select("*").eq("tenant_id", tenant_id).eq("lead_id", lead["lead_id"])
+            .eq("bill_token", bill_token).limit(1).execute().data or [])
+    if not rows or not rows[0].get("shop_payment"):
+        raise ShopError("Order not found.")
+    deal = rows[0]
+    amount = _pay_online_amount(db, tenant_id, deal)
+    if amount is None:
+        raise ShopError("This order can't be paid online now. Please pay in cash when it arrives.")
+    try:
+        made = await deals_service.send_payment_link(
+            tenant_id, deal["id"], send_whatsapp_message=False, amount_paise=amount, db=db,
+            callback_url=f"{shop_links.shop_url(token)}/order/{bill_token}")
+    except Exception as e:
+        logger.warning("shop: pay-online link failed for deal %s: %s", deal["id"], e)
+        from app.services import alert_events
+        alert_events.shop_order_alert(db, tenant_id, deal_id=str(deal["id"]), title="Online payment failed in your shop",
+                                      text=f"A cash on delivery customer couldn't pay online: {e}")
+        raise ShopError("Online payment isn't working right now. You can pay in cash when it arrives.")
+    return {"pay_url": made["payment_link"]}
+
+
+def waive_cod_charge_if_paid_online(db, tenant_id: str, deal_id: str, paid_paise: int) -> bool:
+    """Called by the payment webhook BEFORE the payment is recorded. A COD shop order paid online for exactly
+    its total without the COD charge (the customer's own "Pay online now" link) drops that charge line, so the
+    payment covers the bill and the order is paid. A staff link at the door is for the full amount and keeps
+    the charge. A retry finds the line gone and does nothing. Returns True when the charge was taken off."""
+    res = db.table("deals").select("*").eq("id", deal_id).eq("tenant_id", tenant_id).maybe_single().execute()
+    deal = (res.data if res else None) or {}
+    if deal.get("shop_payment") != "cod" or deal.get("stage") != "awaiting_payment" or int(deal.get("paid_paise") or 0):
+        return False
+    off = _without_cod_charge(db, tenant_id, deal)
+    if not off or int(paid_paise) != off[0]["total_paise"]:
+        return False
+    bill, charge_ids = off
+    claimed = (db.table("deals").update({"total_paise": bill["total_paise"], "gst_paise": bill["gst_paise"]})
+               .eq("id", deal_id).eq("tenant_id", tenant_id).eq("stage", "awaiting_payment")
+               .eq("total_paise", deal["total_paise"]).execute().data or [])
+    if not claimed:
+        return False
+    try:
+        db.table("deal_items").delete().in_("id", charge_ids).eq("tenant_id", tenant_id).execute()
+    except Exception:
+        # the bill's lines must add up to its total: put the total back, so the payment records as part-paid
+        db.table("deals").update({"total_paise": deal["total_paise"], "gst_paise": deal.get("gst_paise")})             .eq("id", deal_id).eq("tenant_id", tenant_id).eq("total_paise", bill["total_paise"]).execute()
+        raise
+    logger.info("shop: COD charge waived on deal %s (paid online before it shipped)", deal_id)
+    return True

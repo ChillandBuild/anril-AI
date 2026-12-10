@@ -56,6 +56,7 @@ def shop_env(db):
          patch.object(orders, "notify", AsyncMock(return_value={"sent": False})) as notify, \
          patch("app.services.shop_cod.ask_confirm", AsyncMock(return_value="buttons")) as ask, \
          patch("app.services.shop_orders.shop_pincode.lookup", return_value=None), \
+         patch("app.services.payment_razorpay.online_ready", return_value=True), \
          patch.dict("os.environ", {"FRONTEND_URL": "https://shop.example"}):
         yield {"link_calls": made.calls, "notify": notify, "ask": ask}
 
@@ -268,9 +269,10 @@ def test_cod_retry_finishes_an_order_whose_first_press_failed(db, shop_env):
     with patch.object(shop_orders.shop_cart, "clear", side_effect=RuntimeError("db blip")):
         with pytest.raises(RuntimeError):
             _place(db, payment="cod")
-    assert shop_env["ask"].await_count == 0 and not _deal(db).get("cod_confirm_by")
+    # the order already has its clock (same insert); it just hasn't been asked yet
+    assert shop_env["ask"].await_count == 0 and _deal(db)["cod_confirm_by"] and not _deal(db).get("cod_asked_at")
     _place(db, payment="cod")
-    assert shop_env["ask"].await_count == 1 and _deal(db)["cod_confirm_by"]
+    assert shop_env["ask"].await_count == 1 and _deal(db)["cod_asked_at"]
     assert db.rows("shop_carts")[0]["lines"] == []
 
 
@@ -290,12 +292,12 @@ def test_shop_order_gets_no_false_advance_note(db):
 # ── review fixes (Task 6, round 2) ─────────────────────────────────────────────
 
 def test_double_tap_mid_finish_asks_to_confirm_once(db, shop_env):
-    """Press 2 lands after create_bill but before press 1 started the confirm clock: still one ask."""
+    """Press 2 lands after create_bill but before press 1 claimed the ask: still one ask."""
     _place(db, payment="cod")
     deal = _deal(db)
-    deal["cod_confirm_by"] = None                      # as if press 1 had not reached _finish_cod yet
+    deal["cod_asked_at"] = None                        # as if press 1 had not reached _finish_cod yet
     run(shop_orders._finish_cod(db, T, LEAD, deal))     # press 2 finishes it
-    run(shop_orders._finish_cod(db, T, LEAD, dict(deal, cod_confirm_by=None)))   # press 1 arrives late
+    run(shop_orders._finish_cod(db, T, LEAD, dict(deal, cod_asked_at=None)))   # press 1 arrives late
     assert shop_env["ask"].await_count == 2           # 1 from the first place() + 1 from the claim; the late one skipped
 
 
@@ -304,3 +306,67 @@ def test_expired_link_retry_answers_without_a_pay_link(db):
     _deal(db)["payment_link"] = None                   # expire_deal_link cleared it; the order still waits
     again = _place(db)
     assert again == {**first, "pay_url": None}
+
+
+# ── production fixes F3 + F9 (live test on kelirsm, 2026-12-10) ─────────────────
+
+def _hours_left(deal):
+    from datetime import datetime, timezone
+    return (datetime.fromisoformat(deal["cod_confirm_by"]) - datetime.now(timezone.utc)).total_seconds() / 3600
+
+
+def test_cod_order_has_its_clock_from_the_moment_it_is_made(db):
+    """No COD order can exist without a clock: it is written in the same insert as the order."""
+    with patch.object(shop_orders, "_finish_cod", AsyncMock()):      # as if the server died right after
+        _place(db, payment="cod")
+    deal = _deal(db)
+    assert 1.9 < _hours_left(deal) <= 2 and not deal.get("cod_asked_at")
+
+
+def test_ask_is_claimed_by_cod_asked_at_and_sent_once(db, shop_env):
+    _place(db, payment="cod")
+    deal = _deal(db)
+    assert deal["cod_asked_at"] and deal["cod_confirm_via"] == "whatsapp"
+    run(shop_orders._finish_cod(db, T, LEAD, dict(deal)))            # a late second press
+    assert shop_env["ask"].await_count == 1
+
+
+def test_no_message_possible_gives_staff_a_day_and_page_says_we_will_call(db, shop_env):
+    shop_env["ask"].return_value = "staff_alerted"
+    _place(db, payment="cod")
+    deal = _deal(db)
+    assert deal["cod_confirm_via"] == "call" and 23.9 < _hours_left(deal) <= 24
+    assert shop_orders.status(db, T, "lead-priya", deal["bill_token"])["state"] == "cod_call_confirm"
+
+
+def test_ask_crash_still_leaves_an_order_staff_can_confirm(db, shop_env):
+    shop_env["ask"].side_effect = RuntimeError("meta down")
+    with patch("app.services.alert_events.shop_order_alert", return_value=1) as alert:
+        _place(db, payment="cod")
+    deal = _deal(db)
+    assert deal["cod_confirm_via"] == "call" and 23.9 < _hours_left(deal) <= 24
+    assert alert.call_args.kwargs["title"] == "Call to confirm a COD order"
+    from app.services import shop_cod
+    assert shop_cod.staff_confirm(db, T, deal["id"])["status"] == "confirmed"
+
+
+def test_whatsapp_ask_keeps_the_wait_for_whatsapp_page(db, shop_env):
+    _place(db, payment="cod")
+    assert shop_orders.status(db, T, "lead-priya", _deal(db)["bill_token"])["state"] == "cod_waiting_confirm"
+
+
+def test_a_real_checkout_cod_order_is_cancelled_by_the_timeout_job(db, shop_env):
+    """End to end on the row create_bill really writes (it starts at delivery_status "working"): the job must
+    still cancel it once its clock runs out, and leave it alone once staff mark it packed."""
+    from datetime import datetime, timedelta, timezone
+    from app.services import shop_cod
+    _place(db, payment="cod")
+    deal = _deal(db)
+    later = datetime.fromisoformat(deal["cod_confirm_by"]) + timedelta(minutes=1)
+    with patch("app.services.deals.mark_lost", return_value={"deal": {}}) as lost, \
+         patch.object(shop_cod, "tell", AsyncMock(return_value=True)):
+        deal["delivery_status"] = "ready"
+        assert run(shop_cod.cancel_unconfirmed(now=later, db=db)) == 0
+        deal["delivery_status"] = "working"
+        assert run(shop_cod.cancel_unconfirmed(now=later, db=db)) == 1
+    assert lost.call_args.args[1] == deal["id"]

@@ -52,19 +52,17 @@ def _unit_price(item: dict, variant: dict | None) -> int:
     return int(item.get("price_paise") or 0)
 
 
+def _cod_holds(db, tenant_id: str, item_id: str | None = None) -> dict[tuple, int]:
+    """Units promised to confirmed, unpaid COD orders per (item, variant), summed by the database
+    (shop_cod_holds, migration 390): one call and a small answer however many orders the business has."""
+    params = {"p_tenant_id": tenant_id, "p_item_id": item_id}
+    rows = db.rpc("shop_cod_holds", params).execute().data or []
+    return {(r["catalog_item_id"], r.get("variant_id") or None): int(r.get("qty") or 0) for r in rows}
+
+
 def _holds(db, tenant_id: str) -> dict[tuple, int]:
-    """Confirmed-COD units per (item, variant), in two queries for the whole list."""
-    deals = (db.table("deals").select("id, cod_confirmed_at").eq("tenant_id", tenant_id)
-             .eq("shop_payment", "cod").eq("stage", "awaiting_payment").execute().data or [])
-    ids = [d["id"] for d in deals if d.get("cod_confirmed_at")]
-    held: dict[tuple, int] = {}
-    if ids:
-        rows = (db.table("deal_items").select("catalog_item_id, variant_id, qty")
-                .in_("deal_id", ids).execute().data or [])
-        for r in rows:
-            key = (r.get("catalog_item_id"), r.get("variant_id") or None)
-            held[key] = held.get(key, 0) + int(r.get("qty") or 0)
-    return held
+    """Confirmed-COD units per (item, variant) for the whole list."""
+    return _cod_holds(db, tenant_id)
 
 
 def _stock_view(item: dict, variants: list[dict], holds: dict[tuple, int]) -> tuple[int | None, bool]:
@@ -118,16 +116,12 @@ def list_products(db, tenant_id: str, *, q: str = "", category: str | None = Non
 
 
 def held_qty(db, tenant_id: str, item_id: str, variant_id: str | None) -> int:
-    """Units promised to confirmed cash-on-delivery orders that are not yet paid/shipped."""
-    deals = (db.table("deals").select("id, cod_confirmed_at").eq("tenant_id", tenant_id)
-             .eq("shop_payment", "cod").eq("stage", "awaiting_payment").execute().data or [])
-    ids = [d["id"] for d in deals if d.get("cod_confirmed_at")]
-    if not ids:
-        return 0
-    query = db.table("deal_items").select("qty").eq("catalog_item_id", item_id).in_("deal_id", ids)
+    """Units promised to confirmed cash-on-delivery orders that are not yet paid (all variants when
+    variant_id is None)."""
+    holds = _cod_holds(db, tenant_id, item_id)
     if variant_id:
-        query = query.eq("variant_id", variant_id)
-    return sum(int(r.get("qty") or 0) for r in query.execute().data or [])
+        return holds.get((item_id, variant_id), 0)
+    return sum(holds.values())
 
 
 def available(db, tenant_id: str, item_id: str, variant_id: str | None) -> int | None:

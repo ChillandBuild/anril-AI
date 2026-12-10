@@ -56,7 +56,8 @@ export function RefundDialog({ order, onClose, onDone }: { order: OrderDetail; o
       });
       toast.success(mode === "cancel" ? "Order cancelled" : `${rupees(amount)} refunded${out.credit_note ? ` · credit note ${out.credit_note}` : ""}`);
       if (out.short_paise) toast.error(`Razorpay didn't take ${rupees(out.short_paise)} of it. Give that back by cash or UPI.`);
-      if (mode !== "cancel") reportSend(order.id, "refund", out.message, onDone);
+      // a shop order's customer is told it's cancelled; a counter order sends nothing (message is null)
+      reportSend(order.id, mode === "cancel" ? "cancelled" : "refund", out.message, onDone);
       onDone();
       onClose();
     } catch (e) {

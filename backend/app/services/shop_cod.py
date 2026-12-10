@@ -66,15 +66,32 @@ async def _send_text(db, tenant_id: str, lead_id: str | None, phone: str, body: 
         return False
 
 
-async def _send_reorder(db, tenant_id: str, lead: dict, phone: str, body: str) -> None:
+async def _send_reorder(db, tenant_id: str, lead: dict, phone: str, body: str) -> bool:
     from app.services import shop_links
     try:
         token = shop_links.issue_token(db, tenant_id, str(lead["id"]))
     except Exception as e:
         logger.warning("shop cod: no shop link for the reply: %s", e)
-        await _send_text(db, tenant_id, lead.get("id"), phone, body.split(" Tap below")[0])
-        return
-    await _send_url(db, tenant_id, lead["id"], phone, body, "Open shop", shop_links.shop_url(token))
+        return await _send_text(db, tenant_id, lead.get("id"), phone, body.split(" Tap below")[0])
+    return await _send_url(db, tenant_id, lead["id"], phone, body, "Open shop", shop_links.shop_url(token))
+
+
+async def tell(db, tenant_id: str, deal: dict, kind: str, *, reorder: str | None = None, extra: dict | None = None,
+               now: datetime | None = None) -> bool:
+    """The customer always hears what happened to their shop order. Inside the 24-hour window with a
+    `reorder` text: that text with an Open shop button. Otherwise orders.notify sends the `kind` message
+    (text inside the window, the approved update template outside it; it skips blocked and opted-out people).
+    True when WhatsApp took it; False tells the caller staff must call."""
+    from app.services import orders
+    from app.services.call_details_share import window_open
+    lead = _lead(db, tenant_id, deal.get("lead_id"))
+    if reorder and lead.get("phone") and window_open(lead.get("last_inbound_at"), now or _now()):
+        return await _send_reorder(db, tenant_id, lead, lead["phone"], reorder)
+    try:
+        return bool((await orders.notify(db, tenant_id, str(deal["id"]), kind, extra=extra)).get("sent"))
+    except Exception as e:  # notify never raises by contract; a broken order row must not undo the outcome
+        logger.warning("shop cod %s: %s message not sent: %s", deal.get("id"), kind, e)
+        return False
 
 
 async def ask_confirm(db, tenant_id: str, deal: dict, phone: str, now: datetime | None = None) -> str:
@@ -100,7 +117,9 @@ async def ask_confirm(db, tenant_id: str, deal: dict, phone: str, now: datetime 
                 return "buttons"
         except Exception as e:
             logger.warning("shop cod %s: buttons not sent: %s", deal_id, e)
-    template = next((t for t in _approved_templates(db, tenant_id) if t.get("name") == "cod_confirm"), None)
+    from app.services.orders import ORDER_TEMPLATES
+    cod_template = ORDER_TEMPLATES["cod_confirm"]["name"]
+    template = next((t for t in _approved_templates(db, tenant_id) if t.get("name") == cod_template), None)
     if template:
         components = [
             {"type": "body", "parameters": [{"type": "text", "text": v} for v in (name, number, total)]},
@@ -110,7 +129,7 @@ async def ask_confirm(db, tenant_id: str, deal: dict, phone: str, now: datetime 
              "parameters": [{"type": "payload", "payload": f"cod_no:{deal_id}"}]},
         ]
         try:
-            resp = await meta_cloud.send_template_message(phone, "cod_confirm", template.get("language") or "en",
+            resp = await meta_cloud.send_template_message(phone, cod_template, template.get("language") or "en",
                                                           components=components, tenant_id=tenant_id)
             sid = _sid(resp)
             if sid:
@@ -141,10 +160,8 @@ async def handle_button(db, tenant_id: str, phone: str, payload: str, now: datet
     number = _number(deal)
     lead_id = deal.get("lead_id")
     if kind == "cod_yes":
-        claimed = (db.table("deals").update({"cod_confirmed_at": (now or _now()).isoformat()})
-                   .eq("id", deal_id).eq("tenant_id", tenant_id).eq("stage", "awaiting_payment")
-                   .is_("cod_confirmed_at", "null").not_.is_("cod_confirm_by", "null").execute().data or [])
-        if claimed:
+        result = confirm(db, tenant_id, deal_id, now)
+        if result["status"] == "confirmed":
             from app.services import orders
             url = orders.bill_url(deal.get("bill_token"))
             body = f"Order {number} confirmed. We'll send it soon."
@@ -152,6 +169,8 @@ async def handle_button(db, tenant_id: str, phone: str, payload: str, now: datet
                 await _send_url(db, tenant_id, lead_id, phone, body, "View order", url)
             else:
                 await _send_text(db, tenant_id, lead_id, phone, body)
+        elif result["status"] == "short":
+            await sold_out(db, tenant_id, deal, lead, result["short"])
         elif not deal.get("cod_confirmed_at"):
             now_row = (db.table("deals").select("stage, cod_confirmed_at, cod_confirm_by").eq("id", deal_id)
                        .eq("tenant_id", tenant_id).limit(1).execute().data or [{}])[0]
@@ -177,24 +196,45 @@ async def handle_button(db, tenant_id: str, phone: str, payload: str, now: datet
     return True
 
 
-def staff_confirm(db, tenant_id: str, deal_id: str) -> bool:
-    """Staff phoned the customer and they said yes: mark the COD order confirmed, with the same claim as the
-    customer's own tap (open, not yet confirmed, not already cancelled by the 2-hour job). True when it was."""
-    claimed = (db.table("deals").update({"cod_confirmed_at": _now().isoformat()})
-               .eq("id", deal_id).eq("tenant_id", tenant_id).eq("shop_payment", "cod").eq("stage", "awaiting_payment")
-               .is_("cod_confirmed_at", "null").not_.is_("cod_confirm_by", "null").execute().data or [])
-    return bool(claimed)
+def confirm(db, tenant_id: str, deal_id: str, now: datetime | None = None) -> dict:
+    """Confirm a COD order only if stock still covers it, in one locked database step (shop_cod_confirm,
+    migration 390), so two customers can never both be promised the last piece. The customer's tap, staff
+    "Mark COD confirmed" and packing an unconfirmed COD order all come here.
+    Returns {"status": "confirmed" | "short" | "not_open", "short": [line names stock can't cover]}."""
+    out = db.rpc("shop_cod_confirm", {"p_tenant_id": tenant_id, "p_deal_id": deal_id,
+                                      "p_at": (now or _now()).isoformat()}).execute().data or {}
+    return {"status": out.get("status") or "not_open", "short": list(out.get("short") or [])}
+
+
+async def sold_out(db, tenant_id: str, deal: dict, lead: dict, short: list[str]) -> None:
+    """A COD order that can't be confirmed because something in it sold out: the customer is told (no false
+    "confirmed") and staff get a bell to call them."""
+    from app.services import alert_events
+    number, items = _number(deal), ", ".join(short)
+    who = lead.get("name") or "the customer"
+    told = await tell(db, tenant_id, deal, "sold_out", extra={"_short": short})
+    alert_events.shop_order_alert(db, tenant_id, deal_id=str(deal["id"]), title=f"COD order {number} can't be confirmed",
+                                  text=f"{items} sold out before {who} confirmed. Call them to offer something "
+                                       "else or cancel it." + ("" if told else " They haven't been told yet."))
+
+
+def staff_confirm(db, tenant_id: str, deal_id: str) -> dict:
+    """Staff phoned the customer and they said yes: same locked step as the customer's own tap."""
+    return confirm(db, tenant_id, deal_id)
+
+
+NOT_YET_PACKED = ["none", "working"]  # create_bill starts every deliver-later order at "working"
 
 
 async def cancel_unconfirmed(now: datetime | None = None, db=None) -> int:
-    """Every 5 minutes: a COD order not confirmed 2 hours after placing is cancelled (and the customer
-    told, inside the 24-hour window). Returns how many were cancelled."""
-    from app.services import shop_links
-    from app.services.call_details_share import window_open
+    """Every 5 minutes: a COD order not confirmed by its deadline is cancelled and the customer told (a
+    message inside the 24-hour window, the update template outside it). An order staff already marked
+    packed or sent is never cancelled: they acted on it. ("working" is where every shop order starts, so it
+    does not count.) Returns how many were cancelled."""
     db = db or get_supabase()
     now = now or _now()
     rows = (db.table("deals").select("*").eq("shop_payment", "cod").is_("cod_confirmed_at", "null")
-            .eq("stage", "awaiting_payment").lt("cod_confirm_by", now.isoformat())
+            .eq("stage", "awaiting_payment").in_("delivery_status", NOT_YET_PACKED).lt("cod_confirm_by", now.isoformat())
             .order("cod_confirm_by").limit(200).execute().data or [])
     done = 0
     for deal in rows:
@@ -203,7 +243,7 @@ async def cancel_unconfirmed(now: datetime | None = None, db=None) -> int:
             claimed = (db.table("deals").update({"cod_confirm_by": None}).eq("id", deal["id"])
                        .eq("tenant_id", tenant_id).is_("cod_confirmed_at", "null")
                        .lt("cod_confirm_by", now.isoformat()).eq("stage", "awaiting_payment")
-                       .eq("shop_payment", "cod").execute().data or [])
+                       .in_("delivery_status", NOT_YET_PACKED).eq("shop_payment", "cod").execute().data or [])
             if not claimed:
                 continue
             lost = deals.mark_lost(tenant_id, str(deal["id"]), "COD not confirmed in 2 hours",
@@ -211,12 +251,8 @@ async def cancel_unconfirmed(now: datetime | None = None, db=None) -> int:
             if not lost:
                 continue
             done += 1
-            lead = _lead(db, tenant_id, deal.get("lead_id"))
-            if lead.get("phone") and window_open(lead.get("last_inbound_at"), now):
-                token = shop_links.issue_token(db, tenant_id, str(lead["id"]))
-                await _send_url(db, tenant_id, lead["id"], lead["phone"],
-                                f"We didn't hear back, so order {_number(deal)} is cancelled. Tap below to order again.",
-                                "Open shop", shop_links.shop_url(token))
+            await tell(db, tenant_id, deal, "cod_timeout", now=now,
+                       reorder=f"We didn't hear back, so order {_number(deal)} is cancelled. Tap below to order again.")
         except Exception as e:
             logger.warning("shop cod %s: timeout cancel failed: %s", deal.get("id"), e)
     return done

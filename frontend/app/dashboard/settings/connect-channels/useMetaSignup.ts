@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { API_URL, getAuthHeaders } from "@/lib/api";
 import type { MetaBusinessAssets, MetaBusinessLoginState } from "./channels";
-import { MetaSignupCoordinator, buildMetaLoginOptions } from "./metaSignupMode";
+import { MetaSignupCoordinator, buildMetaLoginOptions, metaConfigIdFor, shouldPickAssets } from "./metaSignupMode";
 import type { MetaSignupMode, ReadyMetaSignup } from "./metaSignupMode";
 
 // Not secrets — safe to expose client-side. Env var lets prod/staging override.
@@ -10,10 +10,11 @@ export const META_APP_ID = process.env.NEXT_PUBLIC_META_APP_ID || "2225044871604
 const META_UNIFIED_CONFIG_ID = process.env.NEXT_PUBLIC_META_UNIFIED_CONFIG_ID || "2026693308738446";
 // Meta makes every asset listed in a Login configuration mandatory, so a customer
 // with no Page or ad account cannot get through the unified window at all. This
-// WhatsApp-only configuration asks for the WABA and nothing else, and doubles as the
-// coexistence configuration — that flow is switched on by the extras sent at login
-// time, not by the configuration. It last completed a real coexistence signup on
-// 2026-08-10 (tenant Astro Tamil - Co).
+// WhatsApp-only configuration asks for the WABA and nothing else; the WhatsApp Business
+// and WhatsApp Coexistence rows use it. Coexistence is switched on by the extras sent
+// at login time, not by the configuration, so the header's Coexistence button runs the
+// unified config with those extras. The WhatsApp-only config last completed a real
+// coexistence signup on 2026-08-10 (tenant Astro Tamil - Co).
 const META_WHATSAPP_ONLY_CONFIG_ID =
   process.env.NEXT_PUBLIC_META_WHATSAPP_ONLY_CONFIG_ID || "1063294086656120";
 
@@ -117,7 +118,7 @@ export function useMetaSignup({
 
       // The WhatsApp-only configuration grants no Page and no ad account, so there is
       // nothing to choose — an empty picker would only add a dead click.
-      if (requestedModeRef.current !== "standard") {
+      if (!requestedModeRef.current || !shouldPickAssets(requestedModeRef.current)) {
         setState("finishing");
         await submitSelection(granted.session_id, null, null);
         setAssets(null);
@@ -180,7 +181,7 @@ export function useMetaSignup({
           if (ready) void finish(ready);
         },
         buildMetaLoginOptions(
-          mode === "standard" ? META_UNIFIED_CONFIG_ID : META_WHATSAPP_ONLY_CONFIG_ID,
+          metaConfigIdFor(mode, { full: META_UNIFIED_CONFIG_ID, whatsappOnly: META_WHATSAPP_ONLY_CONFIG_ID }),
           mode
         )
       );
@@ -195,6 +196,7 @@ export function useMetaSignup({
   const startStandard = useCallback(() => start("standard"), [start]);
   const startWhatsAppOnly = useCallback(() => start("whatsapp_only"), [start]);
   const startCoexistence = useCallback(() => start("coexistence"), [start]);
+  const startWhatsAppCoexistence = useCallback(() => start("whatsapp_coexistence"), [start]);
 
   const complete = useCallback(async () => {
     // No Page is a valid outcome — WhatsApp connects on its own, Messenger and
@@ -236,6 +238,7 @@ export function useMetaSignup({
     startStandard,
     startWhatsAppOnly,
     startCoexistence,
+    startWhatsAppCoexistence,
     complete,
     dismissAssets,
     isBusy,

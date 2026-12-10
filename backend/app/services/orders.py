@@ -73,11 +73,23 @@ ORDER_TEMPLATES = {
         "footer": "Again vaanga!",
         "view_bill": True,
     },
+    # WhatsApp shop cash on delivery: the Confirm / Cancel ask when they haven't messaged in 24 hours
+    # (shop_cod.ask_confirm). Listed and submitted only for a business with shop COD on.
+    "cod_confirm": {
+        "name": "anril_cod_confirm",
+        "body": "Vanakkam {{1}}, please confirm your cash on delivery order {{2}} for {{3}}. "
+                "Tap Confirm and we'll get it ready, or Cancel if you've changed your mind.",
+        "examples": ["Priya", "D-1047", "₹1,099"],
+        "buttons": ["Confirm", "Cancel"],
+        "shop_cod": True,
+    },
 }
 VIEW_BILL_EXAMPLE = "sample-bill-link"  # what Meta's reviewer sees after /bill/
 TEMPLATE_FOR_KIND = {"bill": "bill", "confirmed": "update", "ready": "update", "shipped": "update",
                      "delivered": "update", "refund": "update", "pay_link": "reminder", "reminder": "reminder",
-                     "quote": "quote", "quote_reminder": "quote"}
+                     "quote": "quote", "quote_reminder": "quote",
+                     # WhatsApp shop COD outcomes: outside the 24-hour window they go by the update template
+                     "cancelled": "update", "cod_timeout": "update", "sold_out": "update"}
 QUOTE_ACCEPT = "quote_accept:"
 QUOTE_ASK = "quote_ask:"
 
@@ -344,12 +356,18 @@ def has_product(deal: dict) -> bool:
     return False
 
 
+def is_cod(deal: dict) -> bool:
+    """A WhatsApp shop order the customer pays in cash when it arrives."""
+    return deal.get("shop_payment") == "cod"
+
+
 def needs_packing(deal: dict) -> bool:
-    """To pack or ship: someone paid something, and it hasn't left the shop yet. An online
-    order made before delivery steps existed counts only when it has a product in it."""
+    """To pack or ship: someone paid something (or confirmed a cash-on-delivery order), and it hasn't left
+    the shop yet. An online order made before delivery steps existed counts only when it has a product in it."""
     if deal.get("stage") == "lost" or deal.get("handover") == "taken":
         return False
-    if payment_state(deal) not in ("paid", "advance"):
+    confirmed_cod = is_cod(deal) and bool(deal.get("cod_confirmed_at"))
+    if payment_state(deal) not in ("paid", "advance") and not confirmed_cod:
         return False
     if not deal.get("handover") and not has_product(deal):
         return False
@@ -361,6 +379,11 @@ def needs_packing(deal: dict) -> bool:
 def next_action(deal: dict) -> str:
     """The row's button: remind | collect | tracking | ready | open."""
     state = payment_state(deal)
+    if is_cod(deal) and state in ("waiting", "advance"):
+        # cash on delivery: the money comes at the door, so the row never nudges them to pay
+        if needs_packing(deal):
+            return "tracking" if deal.get("handover") == "courier" else "ready"
+        return "open"
     if state == "waiting":
         return "remind"
     if state == "advance":
@@ -386,6 +409,8 @@ ORDER_SELECT = (
     "id, deal_number, stage, source, channel, handover, delivery_status, total_paise, paid_paise, gst_paise, "
     "bill_type, payment_link, link_expires_at, lost_reason, created_at, won_at, courier, tracking_id, "
     "customer_name, lead_id, reminders_from, reminders_sent, invoice_number, refunded_paise, quote_valid_until, "
+    # the WhatsApp shop: cash on delivery rows go to To pack once confirmed and never offer Remind
+    "shop_payment, cod_confirmed_at, cod_confirm_by, "
     "leads(id, name, phone, source, ad_name, ad_campaign_id), "
     "deal_items(name, qty, variant_label, catalog_items(item_type)), deal_payments(amount_paise, method, paid_at)"
 )
@@ -725,7 +750,8 @@ def _upcoming(deal: dict) -> list[dict]:
         return out
     start = _parse(deal.get("reminders_from"))
     sent = int(deal.get("reminders_sent") or 0)
-    if start and sent < len(REMINDER_DAYS) and balance_paise(deal) > 0:
+    # shop orders get no automatic reminders (send_due_reminders skips them): never promise one
+    if start and sent < len(REMINDER_DAYS) and balance_paise(deal) > 0 and not deal.get("shop_payment"):
         when = (start + timedelta(days=REMINDER_DAYS[sent])).astimezone(IST)
         if when.hour < REMINDER_HOURS_IST[0]:
             when = when.replace(hour=REMINDER_HOURS_IST[0], minute=0)
@@ -734,6 +760,11 @@ def _upcoming(deal: dict) -> list[dict]:
 
 
 # ─────────────────────────────────────────────────────────────── WhatsApp to the customer
+
+# Staff pick a cancel reason for their own records; only these are worded for the customer. Any other
+# reason (or a note typed under "Other") never reaches them.
+CANCEL_REASON_FOR_CUSTOMER = {"Out of stock": " as it is out of stock", "Customer changed mind": " as you asked"}
+
 
 def compose(db, tenant_id: str, deal: dict, kind: str, *, pay_link: str | None = None) -> tuple[str, list[str]]:
     """(the message as the customer sees it, the 5 values for that kind's template)."""
@@ -804,12 +835,27 @@ def compose(db, tenant_id: str, deal: dict, kind: str, *, pay_link: str | None =
         if previous:
             text += f"\nPrevious balance, order {previous['order_label']}: {_rupees(int(previous['paise']))} paid"
         return text, [first, shop, bill_no, _rupees(int(deal["total_paise"])), url or number]
+    if kind in ("cancelled", "cod_timeout", "sold_out"):
+        url = bill_url(deal.get("bill_token")) or number
+        if kind == "sold_out":
+            items = ", ".join(deal.get("_short") or []) or "an item"
+            text = f"Sorry, {items} just sold out, so we can't confirm order {number}. We'll call you."
+            return text, [first, number, shop, f"{items} sold out, so it can't be confirmed. We'll call you", url]
+        if kind == "cod_timeout":
+            text = f"Vanakkam {first}, we didn't hear back, so order {number} from {shop} is cancelled. Message us here to order again."
+            return text, [first, number, shop, "it is cancelled as we didn't hear back", url]
+        why = CANCEL_REASON_FOR_CUSTOMER.get(deal.get("_reason") or "", "")
+        text = f"Vanakkam {first}, order {number} from {shop} is cancelled{why}. Sorry about that. Message us here to order again."
+        return text, [first, number, shop, f"it is cancelled{why}", url]
+    cod = deal.get("shop_payment") == "cod"
     if kind == "ready":
         update = "it is ready for pickup" if deal.get("handover") != "courier" else "it is packed and ready to send"
         if due:
-            update += f", balance {_rupees(due)}"
+            update += f", {_rupees(due)} to pay in cash when it arrives" if cod else f", balance {_rupees(due)}"
         text = f"Vanakkam {first} 🎉 Your order {number} from {shop} is ready" + (" for pickup." if deal.get("handover") != "courier" else ".")
-        if due:
+        if due and cod:
+            text += f"\nPlease keep {_rupees(due)} ready to pay in cash when it arrives."
+        elif due:
             text += f"\nBalance {_rupees(due)}" + (f". Pay here: {link}" if link else ". You can pay at the shop.")
         return text, [first, number, shop, update, link or bill_url(deal.get("bill_token")) or number]
     if kind == "shipped":
@@ -819,6 +865,9 @@ def compose(db, tenant_id: str, deal: dict, kind: str, *, pay_link: str | None =
         text = f"Vanakkam {first} 🚚 Your order {number} from {shop} is on the way with {courier}."
         if track:
             text += f"\nTracking ID: {track}"
+        if cod and due:
+            text += f"\nPlease keep {_rupees(due)} ready to pay in cash when it arrives."
+            update += f", {_rupees(due)} to pay in cash when it arrives"
         return text, [first, number, shop, update, bill_url(deal.get("bill_token")) or number]
     if kind == "delivered":
         done = "delivered" if deal.get("handover") == "courier" else "picked up"
@@ -1082,6 +1131,9 @@ async def send_pay_link(db, tenant_id: str, deal_id: str, *, user_id: str | None
     deal = _load(db, tenant_id, deal_id)
     if deal["stage"] in ("won", "lost") or balance_paise(deal) <= 0:
         raise OrderError("Nothing is left to pay on this order")
+    if kind == "reminder" and is_cod(deal):
+        # staff can still send a pay link on purpose (kind="pay_link"); never a "please pay" reminder
+        raise OrderError("This is a cash on delivery order: they pay when it arrives. Send a pay link only if they ask.")
     link = await _balance_link(db, tenant_id, deal)
     if not link:
         raise OrderError("Payment links need Razorpay. Connect it in Settings › Payments, or record the payment by hand.")
@@ -1104,7 +1156,7 @@ async def remind_all(db, tenant_id: str, *, channel: str | None = None, days: in
 
     def query():
         q = (db.table("deals").select("id, stage, total_paise, paid_paise, refunded_paise, last_reminder_at, "
-                                      "leads(phone, opted_out, blocked_at)")
+                                      "shop_payment, leads(phone, opted_out, blocked_at)")
              .eq("tenant_id", tenant_id).not_.in_("stage", ["won", "lost"]))
         if channel in ("online", "store"):
             q = q.eq("channel", channel)
@@ -1118,7 +1170,7 @@ async def remind_all(db, tenant_id: str, *, channel: str | None = None, days: in
     ready, recent, cant = [], 0, 0
     for d in deals:
         wanted = (state,) if state in ("waiting", "advance") else ("waiting", "advance")  # the chip on screen
-        if payment_state(d) not in wanted or balance_paise(d) <= 0:
+        if payment_state(d) not in wanted or balance_paise(d) <= 0 or is_cod(d):   # COD pays at the door
             continue
         lead = d.get("leads") or {}
         if not lead.get("phone") or lead.get("opted_out") or lead.get("blocked_at"):
@@ -1166,6 +1218,15 @@ async def move_delivery(db, tenant_id: str, deal_id: str, action: str, *, handov
         raise OrderError("This order is cancelled")
     if deal.get("handover") == "taken":
         raise OrderError("The customer already took this order")
+    if is_cod(deal) and deal["stage"] == "awaiting_payment" and not deal.get("cod_confirmed_at"):
+        # Staff packing a COD order nobody confirmed yet: they have spoken to the customer. It is confirmed
+        # in the same locked step as the customer's own tap, so the last piece is never promised twice.
+        from app.services import shop_cod
+        out = shop_cod.confirm(db, tenant_id, deal_id)
+        if out["status"] == "short":
+            raise OrderError(f"Can't pack: {', '.join(out['short'])} sold out. Call the customer.")
+        if out["status"] != "confirmed":
+            raise OrderError("This order can't be confirmed now: it timed out or was cancelled.")
     now = _now().isoformat()
     patch: dict = {"delivery_status": action}
     if handover in ("pickup", "courier"):
@@ -1187,7 +1248,8 @@ async def move_delivery(db, tenant_id: str, deal_id: str, action: str, *, handov
     db.table("deals").update(patch).eq("id", deal_id).eq("tenant_id", tenant_id).execute()
     message = None
     if tell_customer and action in ("ready", "shipped", "delivered"):
-        link = await _balance_link(db, tenant_id, {**deal, **patch}) if action == "ready" else None
+        # cash on delivery: the ready message asks them to keep the cash ready, never a pay link
+        link = await _balance_link(db, tenant_id, {**deal, **patch}) if action == "ready" and not is_cod(deal) else None
         message = await notify(db, tenant_id, deal_id, action, user_id=user_id, pay_link=link, sender=sender)
     if action == "delivered":
         from app.services.auto_archive import archive_after_delivery
@@ -1377,6 +1439,7 @@ async def create_bill(db, tenant_id: str, data: dict, *, user_id: str | None = N
         **({"client_ref": client_ref} if client_ref else {}),
         **({"ship_to": data["ship_to"]} if data.get("ship_to") else {}),
         **({"shop_payment": shop_payment} if shop_payment else {}),
+        **({"cod_confirm_by": data["cod_confirm_by"]} if shop_payment == "cod" and data.get("cod_confirm_by") else {}),
         **({"send_invoice_on_paid": True} if data.get("send_invoice_on_paid") else {}),
     }
     try:

@@ -2,7 +2,7 @@
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -16,7 +16,7 @@ OWNER = {"tenant_id": T1, "role": "owner", "user_id": "u-owner", "permissions": 
 VIEWER = {"tenant_id": T1, "role": "staff", "user_id": "u-v", "permissions": ["catalog.view"]}
 NOBODY = {"tenant_id": T1, "role": "staff", "user_id": "u-n", "permissions": []}
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 100
-GOOD = {"enabled": True, "categories": ["Sarees"], "arrives_min_days": 3, "arrives_max_days": 5}
+GOOD = {"enabled": True, "categories": ["Sarees"], "arrives_min_days": 3, "arrives_max_days": 5, "cod_enabled": True}  # a way to pay
 
 
 class ShopRouteTests(unittest.TestCase):
@@ -26,8 +26,9 @@ class ShopRouteTests(unittest.TestCase):
         app.dependency_overrides[get_current_user] = lambda: {"user_id": "u"}
         app.dependency_overrides[get_tenant_id] = lambda: T1
         self.patches = [patch("app.routes.shop.get_supabase", return_value=self.db),
+                        patch("app.routes.orders.submit_missing_templates", AsyncMock(return_value=[])),
                         patch("app.routes.shop.get_shop_settings", return_value=dict(GOOD)),
-                        patch("app.routes.shop.get_setting", return_value=None)]
+                        patch("app.services.payment_razorpay.get_setting", return_value=None)]
         for p in self.patches:
             p.start()
         self.client = TestClient(app)
@@ -51,7 +52,7 @@ class ShopRouteTests(unittest.TestCase):
     def test_razorpay_connected_flag_never_leaks_keys(self):
         self.as_(VIEWER)
         keys = {"razorpay_key_id": "rzp_live_SECRETID", "razorpay_key_secret": "SECRETVALUE"}
-        with patch("app.routes.shop.get_setting", side_effect=lambda k, fallback=None, tenant_id=None:
+        with patch("app.services.payment_razorpay.get_setting", side_effect=lambda k, fallback=None, tenant_id=None:
                    keys.get(k) if tenant_id == T1 else None):
             res = self.client.get("/api/v1/shop/settings")
         self.assertEqual(res.status_code, 200, res.text)
@@ -59,7 +60,7 @@ class ShopRouteTests(unittest.TestCase):
         self.assertNotIn("SECRETID", res.text)
         self.assertNotIn("SECRETVALUE", res.text)
         keys.pop("razorpay_key_secret")   # only half set up is not connected
-        with patch("app.routes.shop.get_setting", side_effect=lambda k, fallback=None, tenant_id=None: keys.get(k)):
+        with patch("app.services.payment_razorpay.get_setting", side_effect=lambda k, fallback=None, tenant_id=None: keys.get(k)):
             res = self.client.get("/api/v1/shop/settings")
         self.assertIs(res.json()["razorpay_connected"], False)
         self.assertNotIn("SECRETID", res.text)

@@ -356,16 +356,24 @@ def export_day_closing(day: str | None = Query(None, max_length=10), ctx: dict =
 
 # ── WhatsApp templates for orders ─────────────────────────────────────────────
 
+def _wanted_templates(tenant_id: str) -> dict:
+    """The order templates this business needs: the shop's COD one only when shop cash on delivery is on."""
+    from app.services.shop_settings import get_shop_settings
+    cod = bool(get_shop_settings(tenant_id).get("cod_enabled"))
+    return {k: t for k, t in orders_service.ORDER_TEMPLATES.items() if cod or not t.get("shop_cod")}
+
+
 def _template_status(db, tenant_id: str) -> list[dict]:
     from app.config_dynamic import get_setting
     waba_id = get_setting("meta_waba_id", tenant_id=tenant_id)
-    names = [t["name"] for t in orders_service.ORDER_TEMPLATES.values()]
+    wanted = _wanted_templates(tenant_id)
+    names = [t["name"] for t in wanted.values()]
     rows = (
         db.table("message_templates").select("name, status, meta_waba_id").eq("tenant_id", tenant_id).in_("name", names).execute()
     ).data or []
     by_name = {r["name"]: r for r in rows if not waba_id or r.get("meta_waba_id") == waba_id}
     out = []
-    for key, t in orders_service.ORDER_TEMPLATES.items():
+    for key, t in wanted.items():
         row = by_name.get(t["name"])
         out.append({"key": key, "name": t["name"], "body": t["body"],
                     "status": (row.get("status") or "PENDING").upper() if row else "MISSING"})
@@ -384,12 +392,19 @@ def whatsapp_setup(ctx: dict = Depends(require_deals_view)):
 async def submit_order_templates(ctx: dict = Depends(require_permission("templates.manage"))):
     """Submit the missing order templates to Meta (utility, English) through the Templates
     page's own path, so they show and update there like any other template."""
-    from app.routes.templates import Button, CreateTemplate, create_template
     db = get_supabase()
     tenant_id = ctx["tenant_id"]
+    problems = await submit_missing_templates(db, tenant_id)
+    return {"templates": _template_status(db, tenant_id), "problems": problems}
+
+
+async def submit_missing_templates(db, tenant_id: str, *, keys: set[str] | None = None) -> list[str]:
+    """Submit each needed order template (only `keys`, when given) that Meta doesn't have or rejected.
+    Returns the problems, one line each; never raises for one template's failure."""
+    from app.routes.templates import Button, CreateTemplate, create_template_record
     problems = []
     for item in _template_status(db, tenant_id):
-        if item["status"] not in ("MISSING", "REJECTED"):
+        if item["status"] not in ("MISSING", "REJECTED") or (keys and item["key"] not in keys):
             continue
         spec = orders_service.ORDER_TEMPLATES[item["key"]]
         try:
@@ -398,16 +413,16 @@ async def submit_order_templates(ctx: dict = Depends(require_permission("templat
                 base = orders_service.bill_url("{{1}}")
                 buttons.append(Button(type="URL", text="View bill", url=base, url_example=orders_service.VIEW_BILL_EXAMPLE))
             header_handle = await _sample_header_handle(db, tenant_id, spec) if spec.get("header") else None
-            await create_template(
+            await create_template_record(
                 CreateTemplate(name=spec["name"], category="UTILITY", language="en", body_text=spec["body"],
                                body_examples=spec["examples"], footer_text=spec.get("footer"),
                                header_media_type=spec.get("header"), header_media_url=header_handle,
                                buttons=buttons or None),
-                tenant_id=tenant_id, _ctx=ctx,
+                tenant_id,
             )
         except HTTPException as e:
             problems.append(f"{spec['name']}: {e.detail}")
-    return {"templates": _template_status(db, tenant_id), "problems": problems}
+    return problems
 
 
 async def _sample_header_handle(db, tenant_id: str, spec: dict) -> str:
@@ -499,7 +514,10 @@ async def remind(deal_id: str, ctx: dict = Depends(require_deals_manage)):
 @router.post("/{deal_id}/cod-confirm")
 def cod_confirm(deal_id: str, ctx: dict = Depends(require_deals_manage)):
     """WhatsApp shop COD order: staff phoned the customer and they said yes. Same claim as the customer's tap."""
-    if not shop_cod.staff_confirm(get_supabase(), ctx["tenant_id"], deal_id):
+    out = shop_cod.staff_confirm(get_supabase(), ctx["tenant_id"], deal_id)
+    if out["status"] == "short":
+        raise HTTPException(status_code=409, detail=f"Can't confirm: {', '.join(out['short'])} sold out. Call the customer.")
+    if out["status"] != "confirmed":
         raise HTTPException(status_code=409, detail="This order can't be confirmed now (already confirmed, cancelled or timed out).")
     return {"confirmed": True}
 
@@ -601,7 +619,7 @@ async def send_update(deal_id: str, payload: SendIn, ctx: dict = Depends(require
 
 
 class SharedIn(BaseModel):
-    kind: Literal["bill", "ready", "shipped", "delivered", "reminder", "pay_link"]
+    kind: Literal["bill", "ready", "shipped", "delivered", "reminder", "pay_link", "refund", "cancelled"]
     text: str = Field(..., max_length=2000)
 
 

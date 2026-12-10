@@ -74,16 +74,16 @@ def _cod_deal(db, **extra):
 
 def test_staff_confirm_claims_once(db):
     _cod_deal(db)
-    assert shop_cod.staff_confirm(db, T, "d1") is True
+    assert shop_cod.staff_confirm(db, T, "d1")["status"] == "confirmed"
     assert db.rows("deals")[0]["cod_confirmed_at"]
-    assert shop_cod.staff_confirm(db, T, "d1") is False
+    assert shop_cod.staff_confirm(db, T, "d1")["status"] == "not_open"
 
 
 def test_staff_confirm_refuses_job_claimed_or_other_tenant(db):
     _cod_deal(db, cod_confirm_by=None)                      # the 2-hour job already claimed it
-    assert shop_cod.staff_confirm(db, T, "d1") is False
+    assert shop_cod.staff_confirm(db, T, "d1")["status"] == "not_open"
     db.rows("deals")[0]["cod_confirm_by"] = "2099-01-01T00:00:00+00:00"
-    assert shop_cod.staff_confirm(db, "t2", "d1") is False
+    assert shop_cod.staff_confirm(db, "t2", "d1")["status"] == "not_open"
 
 
 def test_order_detail_carries_shop_fields():
@@ -159,7 +159,7 @@ def test_payment_setup_error_is_plain_for_the_customer_and_alerts_the_owner(db):
          patch.object(shop_orders, "_goods", return_value=[{"catalog_item_id": "k", "variant_id": None, "qty": 1,
                                                             "name": "Kurti", "unit_price_paise": 100, "gst_rate": 0}]), \
          patch.object(shop_orders.orders, "create_bill", AsyncMock(side_effect=orders.OrderError(orders.LINK_NOT_SET_UP))), \
-         patch("app.services.alert_events.shop_order_alert") as alert:
+         patch("app.services.payment_razorpay.online_ready", return_value=True),          patch("app.services.alert_events.shop_order_alert") as alert:   # keys saved, but Razorpay refuses them
         with pytest.raises(ShopError) as e:
             run(shop_orders.place(db, T, lead, "tok", body))
     assert str(e.value) == shop_orders.ONLINE_PAY_DOWN_NO_COD   # this shop has COD off: never promise it

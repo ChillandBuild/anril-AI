@@ -85,6 +85,8 @@ export interface CartView {
 /** The cart priced exactly as the bill will be (total_paise is what the customer pays). */
 export interface Quote extends CartView {
   gst_paise: number;
+  /** The business can take online payments (Razorpay set up). False: checkout shows cash on delivery only. */
+  online_allowed: boolean;
 }
 
 export interface SavedAddress {
@@ -118,7 +120,8 @@ export interface PlacedOrder {
   payment: PaymentChoice;
 }
 
-export type OrderState = "paid" | "waiting" | "cod_waiting_confirm" | "cod_confirmed" | "cancelled";
+/** cod_call_confirm: no WhatsApp Confirm could reach them, so the shop will call to confirm. */
+export type OrderState = "paid" | "waiting" | "cod_waiting_confirm" | "cod_call_confirm" | "cod_confirmed" | "cancelled";
 
 export interface OrderStatus {
   number: string;
@@ -126,6 +129,10 @@ export interface OrderStatus {
   total_paise: number;
   payment: PaymentChoice;
   state: OrderState;
+  /** A cash on delivery order that can still be paid online (before it ships, when the shop takes online payments). */
+  can_pay_online: boolean;
+  /** What paying online costs: the total without the cash on delivery charge. */
+  pay_online_paise: number | null;
 }
 
 // ─── errors ───
@@ -237,6 +244,10 @@ export const placeOrder = (token: string, body: OrderBody) =>
 
 export const getOrder = (token: string, billToken: string) =>
   call<OrderStatus>(`${seg(token)}/orders/${seg(billToken)}`);
+
+/** A cash on delivery customer chooses to pay online now: returns the Razorpay link to open. */
+export const payOrderOnline = (token: string, billToken: string) =>
+  call<{ pay_url: string }>(`${seg(token)}/orders/${seg(billToken)}/pay-online`, { method: "POST" });
 
 // ─── shared SWR ───
 

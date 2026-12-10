@@ -172,7 +172,7 @@ export const STANDALONE_CHANNELS: ChannelConfig[] = CHANNELS.filter(
   c => !META_CHANNEL_IDS.includes(c.id as (typeof META_CHANNEL_IDS)[number])
 );
 
-export type EmbeddedSignupTarget = "whatsapp" | "page" | "ads";
+export type EmbeddedSignupTarget = "whatsapp" | "whatsapp_coexistence" | "page" | "ads";
 
 /**
  * Which Embedded Signup configuration connects each channel from its own card.
@@ -185,6 +185,7 @@ export type EmbeddedSignupTarget = "whatsapp" | "page" | "ads";
  */
 export const EMBEDDED_SIGNUP_TARGETS: Record<string, EmbeddedSignupTarget> = {
   whatsapp: "whatsapp",
+  whatsapp_coexistence: "whatsapp_coexistence",
   instagram: "page",
   facebook: "page",
   meta_ads: "ads",

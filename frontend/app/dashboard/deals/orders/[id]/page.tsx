@@ -19,6 +19,7 @@ import { advanceChangeText, type AdvanceChange } from "@/lib/billBrand";
 const KIND_TITLE: Record<string, string> = {
   bill: "Bill", confirmed: "Order confirmed", ready: "Ready", shipped: "On the way", delivered: "Delivered",
   reminder: "Payment reminder", pay_link: "Payment link", quote: "Quote", quote_reminder: "Quote reminder", refund: "Refund",
+  cancelled: "Order cancelled", cod_timeout: "Cancelled: no reply", sold_out: "Sold out before confirming",
 };
 
 const UPCOMING_TITLE: Record<string, string> = {
@@ -459,7 +460,7 @@ export default function OrderPage() {
                     </button>
                   </div>
                 )}
-                {o.reminders.from && o.reminders.sent < 3 && (
+                {!o.shop && o.reminders.from && o.reminders.sent < 3 && (  /* shop orders get no automatic reminders */
                   <p className="mt-2 text-[11px] text-on-surface-muted">Reminders go by themselves on day 1, 3 and 7 until it&apos;s paid ({o.reminders.sent} sent).</p>
                 )}
               </div>
@@ -500,7 +501,7 @@ export default function OrderPage() {
                   )}
                 </div>
               </div>
-              {o.balance_paise > 0 && <p className="mt-2 text-[11px] text-on-surface-muted">Not paid? Payment reminders go by themselves on day 1, 3 and 7.</p>}
+              {!o.shop && o.balance_paise > 0 && <p className="mt-2 text-[11px] text-on-surface-muted">Not paid? Payment reminders go by themselves on day 1, 3 and 7.</p>}
             </section>
           )}
           {o.customer_full.lead_id && (o.payment === "advance" || o.payment === "paid") && (

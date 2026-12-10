@@ -246,7 +246,7 @@ _CHANNEL_CREDENTIAL_KEYS: dict[str, frozenset[str]] = {
 # they are removed only when the last Meta channel goes (see disconnect_channel).
 _DISCONNECT_PLAN: dict[str, dict] = {
     "whatsapp": {
-        "keys": ("meta_access_token", "meta_phone_number_id", "meta_waba_id"),
+        "keys": ("meta_access_token", "meta_phone_number_id", "meta_waba_id", "whatsapp_mode"),
         "assets": (("whatsapp_business_account", "meta_waba_id"), ("whatsapp_phone_number", "meta_phone_number_id")),
     },
     "instagram": {
@@ -1774,6 +1774,9 @@ async def complete_unified_meta_signup(
     ]
     if holds_primary:
         settings_to_save.append(("meta_phone_number_id", phone_number_id, False))
+        # How the primary number is connected: the Channels page shows it on the WhatsApp
+        # Business or WhatsApp Coexistence row, and offers the matching Reconnect, from this.
+        settings_to_save.append(("whatsapp_mode", "coexistence" if is_coexistence else "cloud_api", False))
     if page:
         settings_to_save += [
             ("facebook_access_token", page["access_token"], True),
