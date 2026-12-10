@@ -101,20 +101,12 @@ def mark_told(record: dict, clash: Clash) -> dict:
 
 _FENCE = str.maketrans("[]", "()")
 
-# The client's own four endings (AstroTamil 9 Dec, point 5), first one not yet used in this chat. ta-en and en: ours.
-CLASH_ENDINGS = {
-    "ta": ("ரெண்டும் கொஞ்சம் மாறுபடுது, ஒரு தடவை சரிபாருங்க.",
-           "இதுல ஏதாவது மாறியிருந்தா ஒரு தடவை பாத்துக்கோங்க.",
-           "ஏதோ மாறுபாடு தெரியுது, ஒரு தடவை செக் பண்ணிக்கோங்க.",
-           "முன்னாடி சொன்னதும் இப்போ கேக்கறதும் கொஞ்சம் வேற மாதிரி இருக்கு, ஒரு தடவை பாருங்க."),
-    "ta-en": ("Rendum konjam maarupaduthu, oru thadava sari paarunga.",
-              "Idhula edhavadhu maariyirundha oru thadava paathukonga.",
-              "Edho maarupaadu theriyudhu, oru thadava check pannikonga.",
-              "Munnaadi sonnadhum ippo kekkuradhum konjam vera maadhiri irukku, oru thadava paarunga."),
-    "en": ("The two differ a little, please check once.",
-           "If something here has changed, please take a look once.",
-           "I see a small difference, please check it once.",
-           "What you said earlier and what you ask now look a little different, please take a look."),
+# The client's ending 1 (AstroTamil 9 Dec, point 5), the default for every clash (10 Dec, point 2). ta-en, en: ours,
+# confirmed by the client 10 Dec.
+CLASH_ENDING = {
+    "ta": "ரெண்டும் கொஞ்சம் மாறுபடுது, ஒரு தடவை சரிபாருங்க.",
+    "ta-en": "Rendum konjam maarupaduthu, oru thadava sari paarunga.",
+    "en": "The two differ a little, please check once.",
 }
 # What they said, per value: "<date> அன்னைக்கு <phrase> சொல்லியிருந்தீங்க".
 _SAID = {
@@ -183,19 +175,14 @@ def _said_on(old_at: str, zone: ZoneInfo | None) -> date | None:
     return when.astimezone(zone or ZoneInfo("Asia/Kolkata")).date()
 
 
-def clash_line(language: str | None, clash: Clash, used_endings: list[str], today: date, message: str,
-               zone: ZoneInfo | None = None) -> tuple[str, str]:
-    """Code's first bubble for a clash, and the ending it used (kept so the next clash in the chat gets another).
-    No time of day, no moral comment. Unknown language -> 'en'.
-    clash_line("ta", Clash("marital_status", "unmarried", "married", "2026-12-03T10:00", "assumed"), [], 9 Dec,
-    "Kuzhandhai eppo?") -> ("டிசம்பர் 3 அன்னைக்கு கல்யாணம் ஆகலைன்னு சொல்லியிருந்தீங்க, இப்போ குழந்தை பத்தி
-    கேக்கறீங்க. ரெண்டும் கொஞ்சம் மாறுபடுது, ஒரு தடவை சரிபாருங்க.", "ரெண்டும் …")."""
-    lang = language if language in CLASH_ENDINGS else "en"
-    endings = CLASH_ENDINGS[lang]
-
-    def last_use(ending: str) -> int:
-        return max((n for n, used in enumerate(used_endings or ()) if used == ending), default=-1)
-    ending = min(endings, key=lambda e: (last_use(e), endings.index(e)))
+def clash_line(language: str | None, clash: Clash, today: date, message: str, zone: ZoneInfo | None = None) -> str:
+    """Code's first bubble for a clash, always ending with the client's ending 1. No time of day, no moral comment.
+    Unknown language -> 'en'.
+    clash_line("ta", Clash("marital_status", "unmarried", "married", "2026-12-03T10:00", "assumed"), 9 Dec,
+    "Kuzhandhai eppo?") -> "டிசம்பர் 3 அன்னைக்கு கல்யாணம் ஆகலைன்னு சொல்லியிருந்தீங்க, இப்போ குழந்தை பத்தி
+    கேக்கறீங்க. ரெண்டும் கொஞ்சம் மாறுபடுது, ஒரு தடவை சரிபாருங்க." """
+    lang = language if language in CLASH_ENDING else "en"
+    ending = CLASH_ENDING[lang]
     said = _said_on(clash.old_at, zone)
     if said is None or said == today:
         when = {"ta": "இன்னைக்கு முன்னாடி", "ta-en": "Innaikku munnaadi", "en": "Earlier today"}[lang]
@@ -216,7 +203,7 @@ def clash_line(language: str | None, clash: Clash, used_endings: list[str], toda
     line = {"ta": f"{when} {old} சொல்லியிருந்தீங்க, இப்போ {now}. {ending}",
             "ta-en": f"{when} {old} solliyirundheenga, ippo {now}. {ending}",
             "en": f"{when} you said {old}, and now {now}. {ending}"}[lang]
-    return line, ending
+    return line
 
 
 def record_block(facts: dict, *, charts: str | None, safety: str,

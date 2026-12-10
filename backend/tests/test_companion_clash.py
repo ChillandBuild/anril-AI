@@ -27,7 +27,7 @@ def test_engine_clash_bubble_first_then_normal_answer_with_window(env, monkeypat
     env.state["replies"] = [ANSWER]
     r = reply(env.jothidar["id"], "En husband work epdi irkum?", app_data=APP_DATA, reply_format=ReplyFormat())
     assert r.bubbles[0].startswith("டிசம்பர் 3 அன்னைக்கு கல்யாணம் ஆகலைன்னு சொல்லியிருந்தீங்க, இப்போ கணவர் பத்தி கேக்கறீங்க.")
-    assert r.bubbles[0].endswith(chat_facts.CLASH_ENDINGS["ta"][0])
+    assert r.bubbles[0].endswith(chat_facts.CLASH_ENDING["ta"])
     assert len(r.bubbles) <= MAX_BUBBLES
     from app.companion.packs import astrology
     # the answer goes on: a husband question opens with the profile line, then the verdict on a line of its own
@@ -40,7 +40,7 @@ def test_engine_clash_bubble_first_then_normal_answer_with_window(env, monkeypat
     assert "CLASH:" in prompt and "OPEN QUESTION" not in prompt
     facts = env.db.rows("companion_end_users")[0]["chat_facts"]
     assert facts["marital_status"]["value"] == "married" and facts["told"] == ["marital_status:married|unmarried"]
-    assert facts["endings_used"] == [chat_facts.CLASH_ENDINGS["ta"][0]]
+    assert "endings_used" not in facts
 
 
 def test_engine_same_clash_is_told_once(env, monkeypatch):  # noqa: F811

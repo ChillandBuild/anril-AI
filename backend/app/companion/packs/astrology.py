@@ -291,16 +291,25 @@ _RELATIVE = re.compile(
     r"\b(?:akka|thambi|thangachi|thangai)(?:vu|v)?(?:kku|ku|oda|kitta)\b|"
     r"\b(?:sister|brother|son|daughter)'s\b|\b(?:magan|magal)\w*|"
     r"என்\s*(?:அக்கா|தம்பி|தங்கை|தங்கச்சி|மகன்|மகள்)|(?:அக்கா|தம்பி|தங்கை|தங்கச்சி|மகன்|மகள்)(?:வுக்கு|க்கு|வோட|ோட|ுக்கு)", re.I)
+# Their husband or wife leaving them, or remarrying (AstroTamil 10 Dec, point 1). Future or question forms only:
+# "விட்டு போயிட்டார்" (past) is also said of a death. Asked with a spouse word, so "vera kalyanam" is the spouse's.
+_SPOUSE_LEAVING = re.compile(
+    r"\bvittu\s*(?:poiduv|poyiduv|poiruv|povaa|poga\s*por)|விட்டு\s*(?:போயிடுவ|போய்டுவ|போயிருவ|போவா|போகப்\s*போற)|"
+    r"\b(?:leave|leaving)\s+me\b|\b(?:vera|innoru)\s*(?:kalyan|thiruman)\w*\s*(?:pann|sei|sey)|"
+    r"(?:வேற|வேறு|இன்னொரு)\s*(?:கல்யாண|திருமண)\w*\s*(?:பண்ண|செய்)|\b(?:will|would)\s+(?:he|she)\s+(?:re)?marry|"
+    r"\bmarry\s+(?:another|someone\s+else)|"
+    r"(?:husband|wife|kanavar|manaivi)\s*(?:ku|kku|ukku)\s*(?:second|2nd|rendavadhu|innoru)\s*(?:marriage|kalyan)", re.I)
 SENSITIVE_CLOSE = {
     "ta": "இது கொஞ்சம் உணர்வுபூர்வமான விஷயம், அதனால நம்ம ஜோதிடர்கிட்ட நேரடியா பேசினா இன்னும் உதவியா இருக்கும்.",
-    "ta-en": "Idhu konjam unarvupoorvamaana vishayam, adhanaala namma jothidar kitta nerdiyaa pesina innum "
+    "ta-en": "Idhu konjam unarvupoorvamaana vishayam, adhanaala namma jothidar kitta neradiyaa pesina innum "
              "udhaviyaa irukkum.",
     "en": "This is a sensitive matter, so talking to our astrologer directly will help you more.",
 }
 
 
 def sensitive_kind(message: str | None, facts: dict | None) -> str | None:
-    """"second_marriage", "divorce" or "affair" for the person's own sensitive marriage question, else None.
+    """"second_marriage", "divorce", "affair" or "spouse_leaving" for the person's own sensitive marriage question,
+    else None.
     facts: the chat facts from BEFORE this message (this message's own "second marriage" must not count as a past
     divorce). sensitive_kind("Enaku rendavadhu kalyanam nadakuma?", married) -> "second_marriage";
     ("En akka divorce case epdi mudiyum?", married) -> None; ("Divorce aagi 2 varusham, marupadiyum kalyanam?") -> None."""
@@ -317,6 +326,8 @@ def sensitive_kind(message: str | None, facts: dict | None) -> str | None:
         return "affair"
     if _PAST_ENDED.search(text):
         return None
+    if spouse and _SPOUSE_LEAVING.search(text) and not _GRIEF.search(text):
+        return "spouse_leaving"   # before a second marriage: "Husband ku second marriage" is the spouse's
     if _DIVORCE.search(text) or (spouse and _PARTING.search(text)):
         return "divorce"
     # only a STATED earlier ending (a widow, a past divorce) frees the question: an assumed one came from asking
@@ -328,7 +339,8 @@ def sensitive_kind(message: str | None, facts: dict | None) -> str | None:
     return None
 
 
-_REFERRAL = re.compile(r"ஜோதிட|astrolog|jothidar|AstroTamil|நான் ஒரு AI|\bI'?m an AI\b|naan oru AI", re.I)
+_REFERRAL = re.compile(r"ஜோதிட|astrolog|jothidar|AstroTamil|நான் ஒரு AI|செயற்கை\s*நுண்ணறிவு|\bI'?m an AI\b|"
+                       r"naan oru AI", re.I)
 
 
 def sensitive_drop(sentence: str) -> bool:

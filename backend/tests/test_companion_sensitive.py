@@ -115,3 +115,49 @@ def test_engine_sensitive_reply_drops_a_verdict_the_model_copied_from_history(en
               reply_format=ReplyFormat())
     assert not any(o in r.text for o in (*astrology.VERDICT_LABELS, *(o for o, _ in astrology.NO_SIGN_LINES)))
     assert "7ம் இடம்" in r.text
+
+
+@pytest.mark.parametrize("q, facts", [
+    ("En husband vera kalyanam pannuvaara?", MARRIED),          # the client's 10 Dec examples
+    ("என் மனைவி என்னை விட்டு போயிடுவாளா?", MARRIED),
+    ("Will my husband leave me?", MARRIED),
+    ("En wife ennai vittu poiduvaala?", {}),
+    ("En husband innoru kalyanam pannikuvaara?", {}),
+    ("Husband ku second marriage aaguma?", MARRIED),            # the spouse's, not their own second marriage
+])
+def test_spouse_leaving_or_remarrying_is_sensitive(q, facts):
+    assert astrology.sensitive_kind(q, facts) == "spouse_leaving", q
+
+
+@pytest.mark.parametrize("q", [
+    "En husband irandhuttar, marupadi kalyanam eppo?",          # a widow's remarriage: a normal answer
+    "En akka husband vittu poiduvaara?",                        # a relative's marriage
+    "Husband eppo kidaipaar?",
+    "En husband work epdi irkum?",
+    "My husband left me 2 years ago, will I remarry?",          # already left, their own remarriage
+])
+def test_spouse_leaving_negatives(q):
+    assert astrology.sensitive_kind(q, MARRIED) != "spouse_leaving", q
+
+
+def test_engine_spouse_remarrying_gets_the_sensitive_reply(env, monkeypatch):  # noqa: F811
+    _married_jothidar(env, monkeypatch)
+    env.state["replies"] = [DRAFT, DRAFT]   # the chart guard may ask for one redo
+    r = reply(env.jothidar["id"], "En husband vera kalyanam pannuvaara?", app_data=APP_DATA,
+              reply_format=ReplyFormat())
+    assert not any(label in r.text for label in astrology.VERDICT_LABELS)
+    assert r.text.rstrip().endswith(astrology.SENSITIVE_CLOSE["ta"])
+    assert not r.text.startswith(astrology.family_line("husband"))
+    assert env.db.rows("companion_messages")[-1]["code_note"].startswith("sensitive: spouse_leaving")
+
+
+def test_tanglish_close_line_spelling():
+    assert "neradiyaa" in astrology.SENSITIVE_CLOSE["ta-en"] and "nerdiyaa" not in astrology.SENSITIVE_CLOSE["ta-en"]
+
+
+def test_sensitive_drop_catches_the_tamil_ai_sentence():
+    """Probe eval 10 Dec (6 of 6): 'I'm an AI' in Tamil words slipped past the drop."""
+    assert astrology.sensitive_drop("நான் ஒரு செயற்கை நுண்ணறிவு (AI) என்பதால், உங்கள் ஜாதகத்தில் உள்ள தரவுகளைக் "
+                                    "கொண்டு மட்டுமே என்னால் பதிலளிக்க முடியும்.")
+    assert astrology.sensitive_drop("Naan oru AI, so I can only read your chart.")
+    assert not astrology.sensitive_drop("உங்கள் ஜாதகத்தில் ஏழாம் வீட்டில் சந்திரன் அமர்ந்துள்ளார்.")

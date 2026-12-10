@@ -1164,22 +1164,18 @@ def _date_periods(text: str, shape: dict, companion: dict, app_data: str | None)
 async def _clash_first(tenant_id: str, text: str, shape: dict, companion: dict,
                        message: str) -> tuple[str, dict]:
     """Code's clash bubble first (chat_facts.clash_line), then the answer in the bubbles left (AstroTamil 9 Dec,
-    point 5). The ending used is saved, so the next clash in this chat gets another of the client's four."""
+    point 5), always with the client's ending 1 (10 Dec, point 2)."""
     clash, held = _CLASH.get(), _FACTS.get()
     _CLASH.set(None)   # told once
-    record = dict(held[1]) if held else {}
-    used = list(record.get("endings_used") or [])
     language = "ta" if re.search(r"[\u0B80-\u0BFF]", text) else line_language(companion) or "en"
-    line, ending = chat_facts.clash_line(language, clash, used, _TODAY.get() or datetime.now(timezone.utc).date(),
-                                         message)
+    line = chat_facts.clash_line(language, clash, _TODAY.get() or datetime.now(timezone.utc).date(), message)
     if shape.get("bubbles"):
         bubbles = [line, *fit_bubbles(shape["bubbles"], MAX_BUBBLES - 1)]
         text, shape = "\n\n".join(bubbles), {**shape, "bubbles": bubbles}
     else:
         text = f"{line}\n\n{text}"
     if held:
-        record = chat_facts.mark_told(record, clash)
-        record["endings_used"] = (used + [ending])[-len(chat_facts.CLASH_ENDINGS["ta"]):]
+        record = chat_facts.mark_told(dict(held[1]), clash)
         _FACTS.set((held[0], record))
         if playground.current() is None:
             await store.set_chat_facts(tenant_id, held[0], record)

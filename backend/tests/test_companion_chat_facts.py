@@ -3,7 +3,7 @@
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from app.companion.chat_facts import (CLASH_ENDINGS, Clash, Fact, clash_line, mark_told, merge, parse_facts,
+from app.companion.chat_facts import (CLASH_ENDING, Clash, Fact, clash_line, mark_told, merge, parse_facts,
                                       record_block)
 
 NOW = datetime(2026, 12, 9, 10, 30, tzinfo=timezone.utc)
@@ -66,31 +66,24 @@ def test_old_open_conflict_row_still_loads_and_is_cleared():
     assert "OPEN QUESTION" not in record_block(rec, charts=None, safety="", bot_said=[], code=None)
 
 
-def test_clash_line_date_phrases_and_endings_never_repeat_in_a_chat():
+def test_clash_line_date_phrases_and_always_ending_1():
+    """AstroTamil 10 Dec, point 2: ending 1 is the default, so every clash bubble ends with it."""
     clash = Clash(fact="marital_status", old="unmarried", new="married", old_at=DEC3, new_how="stated")
-    used: list[str] = []
-    endings = []
-    for _ in range(4):
-        line, ending = clash_line("ta", clash, used, date(2026, 12, 9), "En husband work epdi irkum?")
-        assert line.startswith("டிசம்பர் 3 அன்னைக்கு கல்யாணம் ஆகலைன்னு சொல்லியிருந்தீங்க, இப்போ "
-                               "கல்யாணம் ஆயிடுச்சுன்னு சொல்றீங்க. ")
-        assert line.endswith(ending)
-        used.append(ending)
-        endings.append(ending)
-    assert sorted(endings) == sorted(CLASH_ENDINGS["ta"])   # all 4, none twice
-    fifth, ending = clash_line("ta", clash, used, date(2026, 12, 9), "x")
-    assert ending == endings[0]   # all used: the least recent comes back
+    for _ in range(2):   # a second clash in the same chat ends the same way
+        line = clash_line("ta", clash, date(2026, 12, 9), "En husband work epdi irkum?")
+        assert line == ("டிசம்பர் 3 அன்னைக்கு கல்யாணம் ஆகலைன்னு சொல்லியிருந்தீங்க, இப்போ "
+                        "கல்யாணம் ஆயிடுச்சுன்னு சொல்றீங்க. " + CLASH_ENDING["ta"])
+    assert CLASH_ENDING["ta"] == "ரெண்டும் கொஞ்சம் மாறுபடுது, ஒரு தடவை சரிபாருங்க."
     same_day = Clash(fact="work", old="business", new="job", old_at=NOW.isoformat(), new_how="assumed")
-    line, _ = clash_line("ta", same_day, [], date(2026, 12, 9), "En manager promotion tharuvara?")
+    line = clash_line("ta", same_day, date(2026, 12, 9), "En manager promotion tharuvara?")
     assert line.startswith("இன்னைக்கு முன்னாடி சொந்த தொழில் பண்றீங்கன்னு சொல்லியிருந்தீங்க, இப்போ வேலை பத்தி கேக்கறீங்க.")
-    for lang in ("ta-en", "en", "xx"):
-        line, ending = clash_line(lang, clash, [], date(2026, 12, 9), "x")
-        assert line and ending in line
+    for lang, ending in (("ta-en", CLASH_ENDING["ta-en"]), ("en", CLASH_ENDING["en"]), ("xx", CLASH_ENDING["en"])):
+        assert clash_line(lang, clash, date(2026, 12, 9), "x").endswith(ending)
 
 
 def test_clients_example_unmarried_then_child_question():
     clash = Clash(fact="marital_status", old="unmarried", new="married", old_at=DEC3, new_how="assumed")
-    line, _ = clash_line("ta", clash, [], date(2026, 12, 9), "Kuzhandhai eppo pirakkum?")
+    line = clash_line("ta", clash, date(2026, 12, 9), "Kuzhandhai eppo pirakkum?")
     assert line.startswith("டிசம்பர் 3 அன்னைக்கு கல்யாணம் ஆகலைன்னு சொல்லியிருந்தீங்க, இப்போ குழந்தை பத்தி கேக்கறீங்க. ")
 
 
