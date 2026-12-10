@@ -8,6 +8,8 @@ export type EscalationLead = {
   tg_username?: string | null;
   ig_user_id?: string | null;
   fb_user_id?: string | null;
+  wa_user_id?: string | null;
+  wa_username?: string | null;
 } | null;
 
 export type Handover = {
@@ -118,7 +120,9 @@ export function channelOf(lead: EscalationLead): { label: string; handle: string
     return { label: "Instagram", handle: lead?.ig_user_id ?? "unknown", className: "text-pink-600" };
   if (source === "facebook")
     return { label: "Facebook", handle: lead?.fb_user_id ?? "unknown", className: "text-blue-600" };
-  return { label: "WhatsApp", handle: lead?.phone ?? "unknown", className: "text-emerald-600" };
+  // A WhatsApp user with a username may have no phone: show the @username, else the WhatsApp ID.
+  const waHandle = lead?.phone || (lead?.wa_username ? `@${lead.wa_username}` : lead?.wa_user_id);
+  return { label: "WhatsApp", handle: waHandle || "unknown", className: "text-emerald-600" };
 }
 
 // ── API ──────────────────────────────────────────────────────────────────────

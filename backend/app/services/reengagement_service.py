@@ -4,6 +4,7 @@ from datetime import datetime, timezone, timedelta
 from app.db.supabase import get_supabase
 from app.services.ai_reply import send_whatsapp, get_last_send_error
 from app.services import campaign_reply_followup
+from app.services.wa_identity import address
 from app.services.automation_guards import ai_replies_allowed, lead_blocks_automated_outbound
 from app.services.lead_sources import is_meta_ad_lead
 from app.services.message_hours import get_message_hours, may_send_now
@@ -205,7 +206,7 @@ def _fetch_leads_by_id(db, tenant_id: str, lead_ids: list[str]) -> dict[str, dic
         batch = lead_ids[i:i + _IN_CLAUSE_BATCH_SIZE]
         res = (
             db.table("leads")
-            .select("id, name, phone, last_inbound_phone_number_id, segment, last_inbound_at, source, ad_campaign_id, whatsapp_undeliverable, opted_out, blocked_at, converted_at, booked_at, lost_at")
+            .select("id, name, phone, wa_user_id, last_inbound_phone_number_id, segment, last_inbound_at, source, ad_campaign_id, whatsapp_undeliverable, opted_out, blocked_at, converted_at, booked_at, lost_at")
             .eq("tenant_id", tenant_id)
             .in_("id", batch)
             .execute()
@@ -334,7 +335,7 @@ async def send_followup_template(
     Raises NoSenderAvailable (try again later, write no log row) or another error (a failed send).
     Shared by these steps and Lead Reply follow-ups (lead_reply_followups.py)."""
     lead_id = lead["id"]
-    phone = lead["phone"]
+    phone = address(lead)  # the phone, or the WhatsApp ID when Meta gave no phone
     if not template_name:
         raise ValueError("Template name not configured")
     if template_status(db, tenant_id, template_name) != "APPROVED":
@@ -432,7 +433,7 @@ async def _send_reengagement(db, tenant_id: str, lead: dict, step: dict, hours_c
     re-engagement should resume for this lead+step once the tenant re-enables, not be
     permanently marked processed."""
     lead_id = lead["id"]
-    phone = lead["phone"]
+    phone = address(lead)  # the phone, or the WhatsApp ID when Meta gave no phone
     step_id = step["id"]
     day_step = _is_day_step(step)
     # Day-steps (24h or more) go out only in the business's message hours. Outside them we

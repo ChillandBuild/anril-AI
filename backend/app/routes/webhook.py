@@ -161,6 +161,10 @@ def _record_shared_number(db, tenant_id: str, value: dict, msg: dict) -> None:
     if not lead:
         logger.info(f"shared number: no lead for this WhatsApp ID tenant={tenant_id}")
         return
+    if not wa_identity.asked_for_number(db, tenant_id, lead["id"]):
+        # Only the reply to the team's Ask for number counts: a card nobody asked for could carry anyone's number.
+        logger.info(f"shared number: lead {lead['id']} was not asked for a number recently, ignored")
+        return
     lead_id = wa_identity.attach(db, tenant_id, lead["id"], sender.user_id, phone=phone)
     try:
         db.table("messages").insert({
@@ -1268,24 +1272,37 @@ async def whatsapp_webhook(
                                 logger.warning(f"Failed to clear whatsapp_undeliverable for lead {lead_id}: {e}")
                     else:
                         initial_score, initial_segment = new_lead_score_and_segment(tenant_id)
-                        new_lead = db.table("leads").insert({
-                            "phone": phone or None,
-                            "wa_user_id": sender.user_id or None,
-                            "wa_username": sender.username or None,
-                            "source": "whatsapp",
-                            "score": initial_score,
-                            "segment": initial_segment,
-                            "tenant_id": tenant_id,
-                            "opt_in_source": "whatsapp",
-                            "last_inbound_phone_number_id": meta_phone_number_id or None,
-                        }).execute()
-                        lead_id = new_lead.data[0]["id"]
-                        record_stage_event(lead_id, to_segment=initial_segment, event_type="created", metadata={"source": "whatsapp"}, tenant_id=tenant_id, db=db)
                         try:
-                            from app.services.assignment import maybe_assign_lead
-                            maybe_assign_lead(lead_id, tenant_id, initial_segment, "whatsapp", reason="created")
-                        except Exception as e:
-                            logger.warning(f"Auto-assign failed for lead {lead_id}: {e}")
+                            new_lead = db.table("leads").insert({
+                                "phone": phone or None,
+                                "wa_user_id": sender.user_id or None,
+                                "wa_username": sender.username or None,
+                                "source": "whatsapp",
+                                "score": initial_score,
+                                "segment": initial_segment,
+                                "tenant_id": tenant_id,
+                                "opt_in_source": "whatsapp",
+                                "last_inbound_phone_number_id": meta_phone_number_id or None,
+                            }).execute()
+                        except Exception as insert_err:
+                            # Two first messages from a new person at once: the other webhook made the lead a
+                            # moment ago (unique phone / WhatsApp ID). This message joins that lead.
+                            if not wa_identity.is_unique_violation(insert_err):
+                                raise
+                            known = await asyncio.to_thread(wa_identity.resolve_lead, db, tenant_id, sender,
+                                                            "id,score,segment,deleted_at,ai_enabled,whatsapp_undeliverable")
+                            if not known:
+                                raise
+                            lead_id = known["id"]
+                            logger.info(f"Lead {lead_id} was created by a parallel webhook; message joins it")
+                        else:
+                            lead_id = new_lead.data[0]["id"]
+                            record_stage_event(lead_id, to_segment=initial_segment, event_type="created", metadata={"source": "whatsapp"}, tenant_id=tenant_id, db=db)
+                            try:
+                                from app.services.assignment import maybe_assign_lead
+                                maybe_assign_lead(lead_id, tenant_id, initial_segment, "whatsapp", reason="created")
+                            except Exception as e:
+                                logger.warning(f"Auto-assign failed for lead {lead_id}: {e}")
 
                     # From here on `phone` is where replies go: the lead's phone, else its WhatsApp ID
                     # (meta_cloud sends a WhatsApp ID as `recipient`).

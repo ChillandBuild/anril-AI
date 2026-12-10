@@ -29,7 +29,7 @@ from app.services.call_teams import assert_can_move_lead, assign_scope
 from app.services.segmentation import new_lead_score_and_segment
 from app.services.share_product import ShareProductError, share_product
 from app.services import group_rules, interested_in, scheduled_templates
-from app.services.wa_identity import address
+from app.services.wa_identity import ASK_NUMBER_TAG, address
 from app.services.call_details_share import ShareError, _whatsapp_ready, compose_templates, prepare_template, send_approved_template
 
 logger = logging.getLogger(__name__)
@@ -1755,7 +1755,8 @@ async def ask_lead_number(lead_id: UUID, ctx: dict = Depends(require_conversatio
     wamid = ((data or {}).get("messages") or [{}])[0].get("id")
     db.table("messages").insert({
         "lead_id": str(lead_id), "tenant_id": tenant_id, "direction": "outbound", "channel": "whatsapp",
-        "content": f"{ASK_NUMBER_TEXT} [Share my number]", "is_ai_generated": False,
+        # The tag is how the webhook knows this customer was asked (wa_identity.asked_for_number).
+        "content": f"{ASK_NUMBER_TEXT} {ASK_NUMBER_TAG}", "is_ai_generated": False,
         "meta_message_id": wamid, **sender_fields(db, ctx),
     }).execute()
     record_audit_event(db, tenant_id=tenant_id, actor_user_id=ctx.get("user_id"), actor_role=ctx.get("role"),

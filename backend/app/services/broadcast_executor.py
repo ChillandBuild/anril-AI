@@ -15,12 +15,15 @@ from app.services.entitlements import meter
 from app.services.meta_cloud import send_template_message
 from app.services.outbound_router import SenderPicker
 from app.services.segmentation import new_lead_score_and_segment
+from app.services.wa_identity import is_bsuid
 from app.services.template_params import HEADER_COLS, body_parameters, header_components, render_body
 
 logger = logging.getLogger(__name__)
 
 
 def _normalize_phone(raw: str) -> str:
+    if is_bsuid((raw or "").strip()):
+        return raw.strip()   # a lead with no phone is reached by its WhatsApp ID
     digits = "".join(c for c in raw if c.isdigit())
     if not digits:
         return ""
@@ -156,9 +159,13 @@ async def execute_broadcast(row: dict) -> dict:
 
         # In chunks and paged: one request answers at most 1000 rows, and a very long phone list is too long a URL.
         phone_to_lead_id: dict[str, str] = {}
-        for chunk in reach_audience._chunks(sorted(set(all_phones))):
+        wa_ids = sorted({p for p in all_phones if is_bsuid(p)})
+        for chunk in reach_audience._chunks(sorted({p for p in all_phones if not is_bsuid(p)})):
             phone_to_lead_id.update((r["phone"], r["id"]) for r in reach_audience._paged(
                 lambda chunk=chunk: db.table("leads").select("id,phone").in_("phone", chunk).eq("tenant_id", tenant_id)))
+        for chunk in reach_audience._chunks(wa_ids):
+            phone_to_lead_id.update((r["wa_user_id"], r["id"]) for r in reach_audience._paged(
+                lambda chunk=chunk: db.table("leads").select("id,wa_user_id").in_("wa_user_id", chunk).eq("tenant_id", tenant_id)))
 
         sent = 0
         failed = 0

@@ -21,6 +21,7 @@ from app.services import send_reasons
 from app.services.broadcast_executor import next_send_time
 from app.services import reach_audience, reach_results, reports_campaigns
 from app.services.reports_common import phone_cell
+from app.services.wa_identity import is_bsuid
 from app.services.outbound_router import SenderPicker, get_best_number
 from app.services.template_params import HEADER_COLS, body_parameters, header_components, render_body, template_status
 from app.services.segmentation import new_lead_score_and_segment
@@ -35,6 +36,14 @@ PHONE_RE = re.compile(r"[^\d+]")
 
 
 def _normalize_phone(raw: str) -> str | None:
+    """A send address: a phone as "+<digits>", or a WhatsApp ID unchanged (a lead with no phone, picked from a
+    group or tag). Files and typed test numbers use _normalize_csv_phone, which is phone-only."""
+    if raw and is_bsuid(raw.strip()):
+        return raw.strip()
+    return _normalize_csv_phone(raw)
+
+
+def _normalize_csv_phone(raw: str) -> str | None:
     if not raw:
         return None
     digits_only = PHONE_RE.sub("", raw.strip())
@@ -207,7 +216,7 @@ async def upload_leads(
     campaign_cache: dict[tuple[str | None, str | None, str | None, float | None], dict | None] = {}
     spend_default = _to_float(spend_inr)
     for row in reader:
-        phone = _normalize_phone(row.get(fieldmap.get("phone", "phone"), ""))
+        phone = _normalize_csv_phone(row.get(fieldmap.get("phone", "phone"), ""))
         if not phone:
             continue
         name_key = fieldmap.get("name")
@@ -503,7 +512,7 @@ def _count_unique_phones(rows: list[dict], phone_col: str | None) -> int:
     since bulk-send sends once per number."""
     if not phone_col:
         return 0
-    return len({p for row in rows if (p := _normalize_phone(row.get(phone_col) or ""))})
+    return len({p for row in rows if (p := _normalize_csv_phone(row.get(phone_col) or ""))})
 
 
 @router.post("/parse")
@@ -597,7 +606,7 @@ async def scan_contacts(file: UploadFile = File(...), tenant_id: str = Depends(g
 
     rows: list[dict] = []
     for row in reader:
-        normalized = _normalize_phone(row.get(phone_col, "") or "")
+        normalized = _normalize_csv_phone(row.get(phone_col, "") or "")
         if not normalized:
             continue
         name = (row.get(name_col) or "").strip() if name_col else ""
@@ -1421,6 +1430,8 @@ async def bulk_send(
         if not phone:
             invalid_leads.append(lead)
             continue
+        if is_bsuid(phone):
+            continue  # already a lead; an ID never goes into leads.phone
         if group_resolved is not None:
             # Group people are already Customers: re-saving them as "upload" would overwrite their
             # source, name and score.
@@ -1437,7 +1448,7 @@ async def bulk_send(
     group_phones = _group_member_phones(group_resolved) if group_resolved is not None else set()
     for lead in rejected:
         phone = _normalize_phone(lead.phone or "")
-        if not phone or phone in group_phones:  # a group member keeps their own Customers record
+        if not phone or is_bsuid(phone) or phone in group_phones:  # a group member keeps their own Customers record
             continue
         existing = [r for r in upsert_rows if r["phone"] == phone]
         if not existing:
@@ -1487,9 +1498,15 @@ async def bulk_send(
             phone_to_lead_id.setdefault(phone, row.get("id"))
             phone_to_lead_name.setdefault(phone, row.get("name"))
     else:
-        lead_rows = db.table("leads").select("id,phone,name").in_("phone", all_phones).eq("tenant_id", tenant_id).execute()
+        wa_ids = [p for p in all_phones if is_bsuid(p)]
+        lead_rows = db.table("leads").select("id,phone,name").in_("phone", [p for p in all_phones if not is_bsuid(p)]).eq("tenant_id", tenant_id).execute()
         phone_to_lead_id = {r["phone"]: r["id"] for r in (lead_rows.data or [])}
         phone_to_lead_name = {r["phone"]: r.get("name") for r in (lead_rows.data or [])}
+        for chunk in reach_audience._chunks(wa_ids):
+            for r in reach_audience._paged(lambda chunk=chunk: db.table("leads").select("id,wa_user_id,name")
+                                           .in_("wa_user_id", chunk).eq("tenant_id", tenant_id)):
+                phone_to_lead_id[r["wa_user_id"]] = r["id"]
+                phone_to_lead_name[r["wa_user_id"]] = r.get("name")
 
     # Fetch template metadata
     tpl_lang = "en"
@@ -1895,7 +1912,7 @@ async def test_send(
 ):
     """Send one template message to a single number before dispatching to a full list.
     Does not touch leads, broadcast_recipients, or history — a pure dry-run send."""
-    phone = _normalize_phone(body.phone or "")
+    phone = _normalize_csv_phone(body.phone or "")
     if not phone:
         raise HTTPException(status_code=400, detail="Invalid phone number")
 

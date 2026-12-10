@@ -310,6 +310,8 @@ async def _ask_one(db, tenant_id: str, c: dict, business: str, now: datetime, as
     if not lead:
         return False  # no live customer row: we cannot check Said stop, so we never ask
     phone = lead.get("phone") or c.get("phone")
+    if not phone:
+        return False  # feedback rows and the stop-list are phone-based: skip a phoneless lead
     from app.services.automation_guards import lead_blocks_automated_outbound
     if lead_blocks_automated_outbound({**lead, "phone": phone}):
         return False

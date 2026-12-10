@@ -49,11 +49,15 @@ export function consentKind(optIn: string): "marketing" | "utility" | "blocked" 
   return "blocked";
 }
 
+/** Meta's WhatsApp ID, e.g. "IN.13491208655302741918" (same shape the server accepts). */
+const WA_ID = /^[A-Z]{2}\.(ENT\.)?[A-Za-z0-9]{1,128}$/;
+
 /** One form per person, the server's send key (routes/upload.py _normalize_phone): keep digits and "+", drop leading
  *  "+" and zeros, a 10-digit number starting 6-9 is Indian (+91), 8-15 digits otherwise. "98765 43210 (mob)" counts. */
 export function phoneKey(raw: string): string | null {
   const text = (raw ?? "").trim();
   if (!text) return null;
+  if (WA_ID.test(text)) return text; // a WhatsApp ID (no phone from Meta) is already one person's key
   const kept = text.replace(/[^\d+]/g, "");
   if (!kept) return null;
   const d = kept.replace(/^\++/, "").replace(/^0+/, "");
@@ -62,7 +66,7 @@ export function phoneKey(raw: string): string | null {
   return d.length >= 8 && d.length <= 15 ? `+${d}` : null;
 }
 
-/** How many different numbers the lists hold together (a repeat across or inside lists counts once). */
+/** How many different people (numbers or WhatsApp IDs) the lists hold together (a repeat across or inside lists counts once). */
 export function differentNumbers(leads: { phone: string }[]): number {
   return new Set(leads.map((l) => phoneKey(l.phone)).filter(Boolean)).size;
 }

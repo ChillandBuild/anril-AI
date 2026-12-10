@@ -206,8 +206,9 @@ def instant_template_allowed(tenant_id: str, source_key: str) -> bool:
 
 def lead_blocks_automated_outbound(lead: dict) -> str | None:
     """Return a human-readable skip reason, or None if sending is allowed."""
-    if not lead.get("phone"):
-        return "no phone"
+    from app.services.wa_identity import address
+    if not address(lead):
+        return "no phone"  # neither a phone nor a WhatsApp ID
     if lead.get("whatsapp_undeliverable"):
         return "whatsapp undeliverable"
     if lead.get("opted_out"):

@@ -37,6 +37,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from app.config import settings
+from app.services.wa_identity import address, is_bsuid
 
 logger = logging.getLogger(__name__)
 
@@ -141,6 +142,8 @@ def strictest_source(sources: list) -> str:
 def phone_key(raw) -> str | None:
     """One form per person: digits with the country code, or None when it is not a phone."""
     text = str(raw or "").strip()
+    if is_bsuid(text):
+        return text   # a WhatsApp ID (a lead with no phone) is its own key
     if not text or not _PHONE_SHAPE.fullmatch(text):
         return None
     digits = re.sub(r"\D", "", text)
@@ -155,8 +158,14 @@ def _spellings(keys) -> list[str]:
     """Both ways a phone can be stored ("+9198..." is what Reach writes, bare digits are rarer)."""
     out: list[str] = []
     for k in keys:
-        out.extend((f"+{k}", k))
+        out.extend((k,) if is_bsuid(k) else (f"+{k}", k))
     return out
+
+
+def _split_ids(keys) -> tuple[list[str], list[str]]:
+    """(WhatsApp IDs, phone keys) among `keys`."""
+    ids = [k for k in keys if is_bsuid(k)]
+    return ids, [k for k in keys if not is_bsuid(k)]
 
 
 def _chunks(items: list, size: int = _CHUNK):
@@ -180,6 +189,11 @@ def saved_keys(db, tenant_id: str, phones) -> set[str]:
     after another: the cost follows the list, not the customer table, and no answer is cut at 1000 rows."""
     keys = sorted({k for k in (phone_key(p) for p in phones) if k})
     saved: set[str] = set()
+    ids, keys = _split_ids(keys)
+    for chunk in _chunks(ids):
+        rows = (db.table("leads").select("wa_user_id").eq("tenant_id", tenant_id).is_("deleted_at", "null")
+                .in_("wa_user_id", chunk).execute().data or [])
+        saved.update(r["wa_user_id"] for r in rows if r.get("wa_user_id"))
     for i in range(0, len(keys), _SAVED_BATCH):
         batch = keys[i:i + _SAVED_BATCH]
         saved.update(db.rpc("saved_lead_keys", {"p_tenant_id": tenant_id, "p_keys": batch}).execute().data or [])
@@ -258,17 +272,27 @@ def save_weekly_limit(db, tenant_id: str, value: int) -> int:
 def _lead_flags(db, tenant_id: str, keys) -> dict[str, dict]:
     """phone key -> the lead's name / blocked_at / opted_out / negative-reply / no-reply flags (tenant's own, not deleted)."""
     flags: dict[str, dict] = {}
-    for chunk in _chunks(sorted(set(keys))):
+    cols = "id,phone,wa_user_id,name,opted_out,blocked_at,broadcast_negative_reply_at,outbound_no_reply_count"
+    ids, phones = _split_ids(sorted(set(keys)))
+    for chunk in _chunks(phones):
         forms = _spellings(chunk)
 
         def build(forms=forms):
-            return (db.table("leads").select("id,phone,name,opted_out,blocked_at,broadcast_negative_reply_at,outbound_no_reply_count")
+            return (db.table("leads").select(cols)
                     .eq("tenant_id", tenant_id).is_("deleted_at", "null").in_("phone", forms))
 
         for row in _paged(build):
             key = phone_key(row.get("phone"))
             if key:
                 flags[key] = row
+    for chunk in _chunks(ids):
+        def build_ids(chunk=chunk):
+            return (db.table("leads").select(cols)
+                    .eq("tenant_id", tenant_id).is_("deleted_at", "null").in_("wa_user_id", chunk))
+
+        for row in _paged(build_ids):
+            if row.get("wa_user_id"):
+                flags[row["wa_user_id"]] = row
     return flags
 
 
@@ -276,15 +300,19 @@ def _tag_opted_out_keys(db, tenant_id: str, keys, tag_id: str | None) -> set[str
     """People who opted out of this broadcast tag (or of every tag). Raises on a lookup error (fails closed, like
     the said-stop lookup): a database blip must never send to someone who opted out."""
     out: set[str] = set()
-    for chunk in _chunks(sorted(set(keys))):
-        forms = _spellings(chunk)
+    ids, phones = _split_ids(sorted(set(keys)))
+    # (column to match, the forms to match, how a joined lead maps back to its key)
+    lookups = [("phone", _spellings(c), lambda lead: phone_key(lead.get("phone"))) for c in _chunks(phones)]
+    lookups += [("wa_user_id", c, lambda lead: lead.get("wa_user_id")) for c in _chunks(ids)]
+    for column, forms, key_of in lookups:
+        select = f"leads!inner({column})"
         if tag_id:
-            rows = (db.table("lead_tag_opt_outs").select("leads!inner(phone)")
-                    .eq("tenant_id", tenant_id).eq("tag_id", tag_id).in_("leads.phone", forms).execute().data or [])
-            out.update(k for r in rows if r.get("leads") and (k := phone_key(r["leads"].get("phone"))))
-        rows = (db.table("lead_tag_opt_outs").select("leads!inner(phone)")
-                .eq("tenant_id", tenant_id).is_("tag_id", "null").in_("leads.phone", forms).execute().data or [])
-        out.update(k for r in rows if r.get("leads") and (k := phone_key(r["leads"].get("phone"))))
+            rows = (db.table("lead_tag_opt_outs").select(select)
+                    .eq("tenant_id", tenant_id).eq("tag_id", tag_id).in_(f"leads.{column}", forms).execute().data or [])
+            out.update(k for r in rows if r.get("leads") and (k := key_of(r["leads"])))
+        rows = (db.table("lead_tag_opt_outs").select(select)
+                .eq("tenant_id", tenant_id).is_("tag_id", "null").in_(f"leads.{column}", forms).execute().data or [])
+        out.update(k for r in rows if r.get("leads") and (k := key_of(r["leads"])))
     return out
 
 
@@ -469,7 +497,7 @@ def resolve_group(db, ctx: dict, group_id: str, with_phones: bool = False, inclu
         raise GroupNotFound(group_id)
     group = rows[0]
     filters = LeadFilters(group_id=str(group["id"]))
-    columns = "id,name,phone,source,opt_in_source"
+    columns = "id,name,phone,wa_user_id,source,opt_in_source"
     memo: dict = {}
     live_query = _filtered_leads_query(db, ctx, filters, columns=columns, memo=memo, include_opted_out=include_stopped)
     live = _fetch_all(lambda: _filtered_leads_query(db, ctx, filters, columns=columns, memo=memo,
@@ -483,7 +511,7 @@ def resolve_group(db, ctx: dict, group_id: str, with_phones: bool = False, inclu
     no_whatsapp = 0
     no_whatsapp_phones: list[str] = []
     for lead in live:
-        key = phone_key(lead.get("phone"))
+        key = phone_key(address(lead))
         if not key or (lead.get("source") or "") in _NON_WHATSAPP_SOURCES:
             no_whatsapp += 1
             if lead.get("phone"):
@@ -491,7 +519,7 @@ def resolve_group(db, ctx: dict, group_id: str, with_phones: bool = False, inclu
             continue
         source = (lead.get("opt_in_source") or "").strip()
         people.append({
-            "lead_id": lead["id"], "phone": f"+{key}", "name": lead.get("name"),
+            "lead_id": lead["id"], "phone": key if is_bsuid(key) else f"+{key}", "name": lead.get("name"),
             "source": lead.get("source"), "opt_in_source": source,
             "opted_in": bool(source) and source.lower() != "manual",
         })

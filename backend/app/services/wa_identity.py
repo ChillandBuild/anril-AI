@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,25 @@ _TABLE_WORDS = {
 # statuses for the same few leads, and each would otherwise cost a write. Bounded; cleared when full.
 _LINKED: set[tuple[str, str]] = set()
 _LINKED_MAX = 50_000
+
+# Ends the outbound message the team's "Ask for number" writes (routes/leads.py). A "Share my number" reply
+# only counts when one of these went to the lead within ASK_NUMBER_DAYS.
+ASK_NUMBER_TAG = "[Share my number]"
+ASK_NUMBER_DAYS = 30
+
+
+def is_unique_violation(e: Exception) -> bool:
+    """The database refused a row because it would break a unique index (another webhook got there first)."""
+    return "duplicate key" in str(e) or "23505" in str(e)
+
+
+def asked_for_number(db, tenant_id: str, lead_id: str) -> bool:
+    """Did the team press Ask for number on this lead in the last ASK_NUMBER_DAYS days?"""
+    since = (datetime.now(timezone.utc) - timedelta(days=ASK_NUMBER_DAYS)).isoformat()
+    rows = (db.table("messages").select("id").eq("tenant_id", tenant_id).eq("lead_id", lead_id)
+            .eq("direction", "outbound").like("content", f"%{ASK_NUMBER_TAG}").gte("created_at", since)
+            .limit(1).execute().data or [])
+    return bool(rows)
 
 
 @dataclass(frozen=True)
@@ -200,7 +220,7 @@ def link_from_status(db, tenant_id: str, lead_id: str, user_id: str) -> None:
             _LINKED.clear()
         _LINKED.add((tenant_id, lead_id))
     except Exception as e:
-        if "duplicate key" in str(e) or "23505" in str(e):
+        if is_unique_violation(e):
             attach(db, tenant_id, lead_id, user_id)
         else:
             logger.warning("wa_identity: could not link WhatsApp ID to lead %s: %s", lead_id, type(e).__name__)

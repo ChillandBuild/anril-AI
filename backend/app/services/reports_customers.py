@@ -110,7 +110,7 @@ def quiet_with_dates(db, tenant_id: str, now: datetime) -> dict[str, datetime]:
     keep: list[str] = []
     for part in chunks([i for i in ids if i not in unhappy]):
         rows = paged(lambda part=part: db.table("leads").select(
-            "id,phone,opted_out,blocked_at,whatsapp_undeliverable,archived_at,deleted_at")
+            "id,phone,wa_user_id,opted_out,blocked_at,whatsapp_undeliverable,archived_at,deleted_at")
             .eq("tenant_id", tenant_id).in_("id", part))
         keep += [r["id"] for r in rows if not lead_blocks_automated_outbound(r) and not r.get("archived_at") and not r.get("deleted_at")]
     return {i: last[i] for i in sorted(keep, key=lambda i: last[i])}

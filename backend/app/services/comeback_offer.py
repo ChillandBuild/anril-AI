@@ -160,7 +160,7 @@ def find_candidates(db, tenant_id: str, now: datetime) -> list[dict]:
     ids.sort(key=lambda i: last_bought[i])
     for start in range(0, len(ids), 200):
         rows = (
-            db.table("leads").select("id, name, phone, opt_in_source, opted_out, blocked_at, do_not_call, whatsapp_undeliverable, archived_at")
+            db.table("leads").select("id, name, phone, wa_user_id, opt_in_source, opted_out, blocked_at, do_not_call, whatsapp_undeliverable, archived_at")
             .eq("tenant_id", tenant_id).in_("id", ids[start:start + 200]).execute().data or []
         )
         for lead in rows:
@@ -200,6 +200,7 @@ def _values(template: dict, lead: dict, setting: dict, business: str) -> list[di
 async def _send_all(db, tenant_id: str, template: dict, setting: dict, leads: list[dict], now: datetime) -> int:
     from app.services.call_details_share import render_template
     from app.services.meta_cloud import send_template_message
+    from app.services.wa_identity import address
 
     business = _business_name(db, tenant_id)
     sent = 0
@@ -208,12 +209,12 @@ async def _send_all(db, tenant_id: str, template: dict, setting: dict, leads: li
         try:
             # Claim first (counts toward the 30-day rule at once), then send.
             claim = db.table("comeback_offer_sends").insert({
-                "tenant_id": tenant_id, "lead_id": lead["id"], "phone": lead["phone"],
+                "tenant_id": tenant_id, "lead_id": lead["id"], "phone": address(lead),
                 "template_name": template["name"], "status": "sending", "created_at": now.isoformat(),
             }).execute().data[0]
             components = _values(template, lead, setting, business)
             resp = await send_template_message(
-                lead["phone"], template["name"], template.get("language") or "en",
+                address(lead), template["name"], template.get("language") or "en",
                 components=components, tenant_id=tenant_id,
             )
             sid = ((resp or {}).get("messages") or [{}])[0].get("id")

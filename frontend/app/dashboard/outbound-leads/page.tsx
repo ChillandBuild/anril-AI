@@ -1883,7 +1883,7 @@ export default function OutboundLeadsPage() {
           return;
         }
         if (leads.length === 0 && !hasGroup) {
-          setSendError(hasFile ? `The "${mapping?.phone}" column has no phone numbers in it.` : "There are no phone numbers in your lists.");
+          setSendError(hasFile ? `The "${mapping?.phone}" column has no phone numbers in it.` : "There are no people to message in your lists.");
           return;
         }
         setSendingNames(leads.map((l) => l.name || l.phone));

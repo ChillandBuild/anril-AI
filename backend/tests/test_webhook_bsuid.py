@@ -56,6 +56,15 @@ async def _post(db, payload):
     return tasks
 
 
+def _asked(db, lead_id, days_ago: int = 0) -> None:
+    """The team pressed Ask for number on this lead (the outbound message routes/leads.py writes)."""
+    from datetime import datetime, timedelta, timezone
+    from app.services.wa_identity import ASK_NUMBER_TAG
+    db.add("messages", lead_id=lead_id, tenant_id=T, direction="outbound", channel="whatsapp",
+           content=f"Could you share your phone number? {ASK_NUMBER_TAG}",
+           created_at=(datetime.now(timezone.utc) - timedelta(days=days_ago)).isoformat())
+
+
 def _text_from_username_user(with_phone: bool = False) -> dict:
     msg = {"id": "wamid.1", "timestamp": "1765000000", "type": "text", "text": {"body": "Hi, price?"},
            "from_user_id": LAKSHMI_ID}
@@ -120,14 +129,15 @@ async def test_whatsapp_id_change_moves_the_lead_to_the_new_id():
 async def test_share_my_number_reply_fills_the_phone_and_shows_in_the_chat():
     db = _db()
     lead_id = _lead(db, wa_user_id=LAKSHMI_ID, wa_username="lakshmi_23")
+    _asked(db, lead_id)
     await _post(db, _payload({
         "contacts": [{"profile": {"name": "Lakshmi", "username": "lakshmi_23"}, "user_id": LAKSHMI_ID}],
         "messages": [{"id": "wamid.4", "type": "contacts", "from_user_id": LAKSHMI_ID, "contacts": [{
             "origin": "contact_request", "phones": [{"phone": "+91 98765 43210", "wa_id": "919876543210"}]}]}],
     }))
     assert _row(db, lead_id)["phone"] == "+919876543210"
-    chat = [m for m in db.rows("messages") if m["lead_id"] == lead_id]
-    assert len(chat) == 1 and "+919876543210" in chat[0]["content"]
+    shared = [m for m in db.rows("messages") if m["lead_id"] == lead_id and m["direction"] == "inbound"]
+    assert len(shared) == 1 and "+919876543210" in shared[0]["content"]
 
 
 @pytest.mark.asyncio
@@ -164,3 +174,60 @@ async def test_opt_out_works_for_a_lead_with_no_phone():
     assert opt_out.await_count == 1
     assert opt_out.await_args.kwargs["lead_id"] == lead_id
     assert opt_out.await_args.args[0] == LAKSHMI_ID
+
+
+def _share_reply() -> dict:
+    return _payload({
+        "contacts": [{"profile": {"name": "Lakshmi"}, "user_id": LAKSHMI_ID}],
+        "messages": [{"id": "wamid.9", "type": "contacts", "from_user_id": LAKSHMI_ID, "contacts": [{
+            "origin": "contact_request", "phones": [{"phone": "+91 98765 43210", "wa_id": "919876543210"}]}]}],
+    })
+
+
+@pytest.mark.asyncio
+async def test_a_share_my_number_reply_nobody_asked_for_is_ignored():
+    """Only the reply to the team's Ask for number sets a phone: a crafted "contact_request" card on its own
+    could otherwise put someone else's number on this lead (and join it into that person's lead)."""
+    db = _db()
+    lead_id = _lead(db, wa_user_id=LAKSHMI_ID)
+    await _post(db, _share_reply())
+    assert _row(db, lead_id)["phone"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_share_my_number_reply_to_an_old_ask_is_ignored():
+    db = _db()
+    lead_id = _lead(db, wa_user_id=LAKSHMI_ID)
+    _asked(db, lead_id, days_ago=31)
+    await _post(db, _share_reply())
+    assert _row(db, lead_id)["phone"] is None
+
+
+@pytest.mark.asyncio
+async def test_two_quick_first_messages_from_a_new_user_both_land_on_one_lead():
+    """Two webhooks for a brand-new username user can both miss the lookup; the second lead insert then hits
+    the unique WhatsApp ID index. That message must land on the lead the first one made, not be lost."""
+    db = _db()
+    winner = _lead(db, wa_user_id=LAKSHMI_ID)  # made by the other webhook a moment ago
+    real_resolve = webhook.wa_identity.resolve_lead
+    calls = {"n": 0}
+
+    def resolve(*args, **kwargs):
+        calls["n"] += 1
+        return None if calls["n"] == 1 else real_resolve(*args, **kwargs)  # the first lookup ran too early
+
+    real_table = db.table
+
+    def table(name):
+        q = real_table(name)
+        if name == "leads":
+            def insert(_row):
+                raise Exception('duplicate key value violates unique constraint "uq_leads_tenant_wa_user_id"')
+            q.insert = insert
+        return q
+
+    db.table = table
+    with patch.object(webhook.wa_identity, "resolve_lead", side_effect=resolve):
+        tasks = await _post(db, _text_from_username_user())
+    assert tasks.add_task.call_args.kwargs["lead_id"] == winner
+    assert any(m["lead_id"] == winner and m["direction"] == "inbound" for m in db.rows("messages"))
