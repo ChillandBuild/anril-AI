@@ -6,6 +6,7 @@ from fastapi import APIRouter, BackgroundTasks, Request, Response
 from app.db.supabase import get_supabase
 from app.services import otp as otp_service
 from app.services.growth import record_stage_event
+from app.services import wa_identity
 from app.services.google_ads_attribution import parse_google_ref
 from app.services.failover import update_number_quality, handle_quality_red, handle_quality_yellow, set_portfolio_limit
 from app.services.meta_cloud import tier_from_capability_update
@@ -104,12 +105,15 @@ def _get_tenant_id_for_waba(waba_id: str, db) -> str | None:
         return None
 
 
-async def _handle_opt_out(phone: str, tenant_id: str, db) -> bool:
+async def _handle_opt_out(phone: str, tenant_id: str, db, lead_id: str | None = None) -> bool:
+    """`phone` is where the reply goes (a phone, or a WhatsApp ID for a user with no phone); the lead is
+    `lead_id` when the caller knows it, else found by phone."""
     try:
-        lead = db.table("leads").select("id").eq("phone", phone).eq("tenant_id", tenant_id).maybe_single().execute()
-        if not lead or not lead.data:
-            return False
-        lead_id = lead.data["id"]
+        if not lead_id:
+            lead = db.table("leads").select("id").eq("phone", phone).eq("tenant_id", tenant_id).maybe_single().execute()
+            if not lead or not lead.data:
+                return False
+            lead_id = lead.data["id"]
         await _record_per_broadcast_opt_out(lead_id, phone, tenant_id, db)
         logger.info(f"Lead {lead_id} hard-opted out from {phone}")
         try:
@@ -143,6 +147,35 @@ async def _handle_opt_out(phone: str, tenant_id: str, db) -> bool:
     except Exception as e:
         logger.error(f"opt-out DB update failed for {phone}: {e}")
         return False
+
+
+def _record_shared_number(db, tenant_id: str, value: dict, msg: dict) -> None:
+    """A `contacts` message. Only WhatsApp's "Share my number" reply (origin contact_request, sent after the
+    team's Ask for number) counts: its verified number goes on the sender's lead (joined into an older lead
+    that already has it), and the chat shows it. Any other contact card is ignored, as before."""
+    phone = wa_identity.shared_phone(msg)
+    sender = wa_identity.sender_from(value, msg)
+    if not phone or not sender.user_id:
+        return
+    lead = wa_identity.resolve_lead(db, tenant_id, wa_identity.WaSender("", sender.user_id, sender.username, ""), "id")
+    if not lead:
+        logger.info(f"shared number: no lead for this WhatsApp ID tenant={tenant_id}")
+        return
+    lead_id = wa_identity.attach(db, tenant_id, lead["id"], sender.user_id, phone=phone)
+    try:
+        db.table("messages").insert({
+            "lead_id": lead_id, "tenant_id": tenant_id, "direction": "inbound", "channel": "whatsapp",
+            "content": f"Shared their WhatsApp number: {phone}", "is_ai_generated": False,
+            "meta_message_id": msg.get("id") or None,
+        }).execute()
+    except Exception as e:  # a webhook retry: the message id is already saved
+        logger.info(f"shared number message not saved for lead {lead_id}: {type(e).__name__}")
+    # The customer replied, like at every other inbound site: a pending "you've gone quiet" nudge no longer applies.
+    try:
+        from app.services.silence_nudge import cancel_pending
+        cancel_pending(db, lead_id)
+    except Exception:
+        logger.exception("Silence nudge cancel failed for lead %s", lead_id)
 
 
 async def _record_per_broadcast_opt_out(lead_id: str, phone: str, tenant_id: str, db) -> None:
@@ -793,6 +826,14 @@ def _apply_status_updates(db, tenant_id: str, statuses: list) -> None:
                                 .eq("whatsapp_undeliverable", True).execute()
                         except Exception as _wu_err:
                             logger.warning(f"Failed to clear whatsapp_undeliverable for lead {reachable_lead_id}: {_wu_err}")
+                # Every delivered message carries the person's WhatsApp ID: saved on the lead now, so a later
+                # message with no phone (a username, services/wa_identity.py) still finds this lead.
+                if status == "delivered" and updated.data and status_update.get("recipient_user_id"):
+                    try:
+                        wa_identity.link_from_status(db, tenant_id, updated.data[0].get("lead_id"),
+                                                     str(status_update["recipient_user_id"]))
+                    except Exception as e:
+                        logger.warning(f"WhatsApp ID link failed for {message_id}: {type(e).__name__}")
                 # Bot Flow Builder per-node analytics: bump node delivered_count once
                 if status == "delivered" and updated.data:
                     step_id = updated.data[0].get("automation_step_id")
@@ -1018,18 +1059,22 @@ async def whatsapp_webhook(
                         body = str(echo_media.get("caption") or "").strip() or f"[{echo_type}]"
                     wa_id = echo.get("to", "")
                     phone = f"+{wa_id}" if wa_id and not wa_id.startswith("+") else wa_id
-                    if not phone or not body or not echo_id or (echo_type != "text" and not echo_media_id):
+                    # Sent from the phone app to a user Meta shows only by WhatsApp ID.
+                    to_user_id = str(echo.get("to_user_id") or "")
+                    if not wa_identity.is_bsuid(to_user_id):
+                        to_user_id = ""
+                    if not (phone or to_user_id) or not body or not echo_id or (echo_type != "text" and not echo_media_id):
                         continue
 
                     already = db.table("messages").select("id").eq("meta_message_id", echo_id).eq("tenant_id", tenant_id).limit(1).execute()
                     if already.data:
                         continue
 
-                    lead = db.table("leads").select("id").eq("phone", phone).eq("tenant_id", tenant_id).limit(1).execute()
-                    if not lead.data:
-                        logger.warning(f"smb_message_echoes: no lead for phone={phone} tenant={tenant_id}, dropping")
+                    lead = wa_identity.find(db, tenant_id, to_user_id, phone)
+                    if not lead:
+                        logger.warning(f"smb_message_echoes: no lead for phone={phone or to_user_id} tenant={tenant_id}, dropping")
                         continue
-                    lead_id = lead.data[0]["id"]
+                    lead_id = lead["id"]
 
                     echo_row = {
                         "lead_id": lead_id,
@@ -1094,6 +1139,22 @@ async def whatsapp_webhook(
                     # transcribed voice note, so it flows through unchanged --
                     # including mid-intake, where it can answer a field like
                     # "which area" with no field-name special-casing needed.
+                    # A WhatsApp user changed number (their WhatsApp ID changes with it): the same lead
+                    # takes the new ID, and the new phone when Meta shares it. Never a chat turn.
+                    if msg_type == "system":
+                        try:
+                            await asyncio.to_thread(wa_identity.apply_id_change, db, tenant_id, msg.get("system") or {})
+                        except Exception as e:
+                            logger.error(f"WhatsApp ID change failed tenant={tenant_id}: {type(e).__name__}")
+                        continue
+                    # The customer tapped WhatsApp's "Share my number" button (the team's Ask for number).
+                    # Only that reply sets a phone; a forwarded contact card is still ignored, as before.
+                    if msg_type == "contacts":
+                        try:
+                            await asyncio.to_thread(_record_shared_number, db, tenant_id, value, msg)
+                        except Exception as e:
+                            logger.error(f"shared number handling failed tenant={tenant_id}: {type(e).__name__}")
+                        continue
                     # v9.2 Bookings: a 👍 on a booking reminder counts as "Yes, coming". Every other
                     # reaction is still ignored, as before.
                     if msg_type == "reaction":
@@ -1101,6 +1162,8 @@ async def whatsapp_webhook(
                             from app.services import booking_messages
                             reaction = msg.get("reaction") or {}
                             wa_from = msg.get("from", "")
+                            if not wa_from:
+                                continue  # a user with no phone: bookings are found by phone
                             await booking_messages.handle_booking_reaction(
                                 db, tenant_id, f"+{wa_from}" if wa_from and not wa_from.startswith("+") else wa_from,
                                 str(reaction.get("message_id") or ""), str(reaction.get("emoji") or ""),
@@ -1113,8 +1176,10 @@ async def whatsapp_webhook(
                         "image", "document", "video", "sticker", "location",
                     ):
                         continue
-                    wa_id = msg.get("from", "")
-                    phone = f"+{wa_id}" if wa_id and not wa_id.startswith("+") else wa_id
+                    # Meta leaves `from` out for a user with a username it may not share; the WhatsApp ID
+                    # (services/wa_identity.py) is always there.
+                    sender = wa_identity.sender_from(value, msg)
+                    phone = sender.phone
                     media_id = ""
                     media_mime_type = ""
                     media_filename = ""
@@ -1166,14 +1231,19 @@ async def whatsapp_webhook(
                     else:
                         body = ""
 
-                    if not phone or (is_media_type and not media_id) or (not is_media_type and not body):
+                    if not (phone or sender.user_id) or (is_media_type and not media_id) or (not is_media_type and not body):
                         continue
 
-                    logger.info(f"Inbound Meta WhatsApp from {phone}: type={msg_type} body={body!r}")
+                    logger.info(f"Inbound Meta WhatsApp from {phone or sender.user_id}: type={msg_type} body={body!r}")
 
-                    existing = db.table("leads").select("id,score,segment,deleted_at,ai_enabled,whatsapp_undeliverable").eq("phone", phone).eq("tenant_id", tenant_id).limit(1).execute()
-                    if existing.data:
-                        lead_id = existing.data[0]["id"]
+                    # WhatsApp ID first, then phone; saves what is new and joins a phoneless lead into the
+                    # older lead with this phone (services/wa_identity.py).
+                    known = await asyncio.to_thread(
+                        wa_identity.resolve_lead, db, tenant_id, sender,
+                        "id,score,segment,deleted_at,ai_enabled,whatsapp_undeliverable",
+                    )
+                    if known:
+                        lead_id = known["id"]
                         if meta_phone_number_id:
                             # Which of the tenant's numbers this lead talks to, so
                             # out-of-band replies (astrologer) stay in this thread
@@ -1182,14 +1252,14 @@ async def whatsapp_webhook(
                                 db.table("leads").update({"last_inbound_phone_number_id": meta_phone_number_id})                                     .eq("id", lead_id).eq("tenant_id", tenant_id).execute()
                             except Exception as e:
                                 logger.warning(f"Failed to record inbound number for lead {lead_id}: {e}")
-                        if existing.data[0].get("deleted_at"):
+                        if known.get("deleted_at"):
                             db.table("leads").update({
                                 "deleted_at": None,
                                 "ai_enabled": True,
                                 "needs_human_intervention": False,
                             }).eq("id", lead_id).eq("tenant_id", tenant_id).execute()
                             logger.info(f"Restored soft-deleted lead {lead_id} on inbound message")
-                        if existing.data[0].get("whatsapp_undeliverable"):
+                        if known.get("whatsapp_undeliverable"):
                             try:
                                 db.table("leads").update({"whatsapp_undeliverable": False}) \
                                     .eq("id", lead_id).eq("tenant_id", tenant_id).execute()
@@ -1199,7 +1269,9 @@ async def whatsapp_webhook(
                     else:
                         initial_score, initial_segment = new_lead_score_and_segment(tenant_id)
                         new_lead = db.table("leads").insert({
-                            "phone": phone,
+                            "phone": phone or None,
+                            "wa_user_id": sender.user_id or None,
+                            "wa_username": sender.username or None,
                             "source": "whatsapp",
                             "score": initial_score,
                             "segment": initial_segment,
@@ -1214,6 +1286,10 @@ async def whatsapp_webhook(
                             maybe_assign_lead(lead_id, tenant_id, initial_segment, "whatsapp", reason="created")
                         except Exception as e:
                             logger.warning(f"Auto-assign failed for lead {lead_id}: {e}")
+
+                    # From here on `phone` is where replies go: the lead's phone, else its WhatsApp ID
+                    # (meta_cloud sends a WhatsApp ID as `recipient`).
+                    phone = wa_identity.address(known) if known else (phone or sender.user_id)
 
                     # Meta CTWA: count one lead once per ad. Meta's referral ad
                     # id is primary; the pre-filled [ANRIL:...] (or old [AIRA:...]) code is fallback.
@@ -1373,7 +1449,7 @@ async def whatsapp_webhook(
                     if body and not ad_attributed and "(q-" in body.lower():
                         try:
                             from app.services.qr_links import handle_inbound_qr
-                            await asyncio.to_thread(handle_inbound_qr, db, tenant_id, lead_id, body, is_new_lead=not existing.data)
+                            await asyncio.to_thread(handle_inbound_qr, db, tenant_id, lead_id, body, is_new_lead=not known)
                         except Exception as qr_err:
                             logger.warning(f"QR attribution failed for lead {lead_id}: {qr_err}")
 
@@ -1408,7 +1484,7 @@ async def whatsapp_webhook(
                                 cancel_pending(db, lead_id)
                         except Exception:
                             logger.exception("Silence nudge cancel failed for lead %s", lead_id)
-                        await _handle_opt_out(phone, tenant_id, db)
+                        await _handle_opt_out(phone, tenant_id, db, lead_id=lead_id)
                         continue
 
                     if msg_type != "audio":
@@ -1479,7 +1555,7 @@ async def whatsapp_webhook(
                     else:
                         # The welcome is for a customer the shop never had: a new lead writing first, not one
                         # who got a broadcast or form message before, and not an ad click (its own form/AI answer).
-                        shop_new_customer = is_first_message and not existing.data and not ad_attributed
+                        shop_new_customer = is_first_message and not known and not ad_attributed
                         if lead_id and await _handle_shop_message(db, tenant_id, lead_id, phone, msg_type, msg, body,
                                                                   shop_new_customer):
                             continue

@@ -9,6 +9,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from app.config_dynamic import get_setting
+from app.services.wa_identity import address
 from app.db.supabase import get_supabase
 from app.services.ai_reply import generate_silence_nudge, get_last_send_error, send_whatsapp
 from app.services.automation_guards import ai_replies_allowed, lead_blocks_automated_outbound
@@ -235,7 +236,7 @@ def _evaluate_gates(db, job: dict, lead: dict) -> tuple[str, str | None]:
 
 
 _LEAD_COLUMNS = (
-    "id,name,phone,ai_enabled,converted_at,blocked_at,opted_out,"
+    "id,name,phone,wa_user_id,ai_enabled,converted_at,blocked_at,opted_out,"
     "whatsapp_undeliverable,needs_human_attention,last_inbound_at,source"
 )
 
@@ -319,7 +320,7 @@ async def _process_job(db, job: dict, hours_cache: dict | None = None) -> bool:
         return False
 
     text = await generate_silence_nudge(job["lead_id"], db=db)
-    sid = await send_whatsapp(lead["phone"], text, tenant_id=tenant_id)
+    sid = await send_whatsapp(address(lead), text, tenant_id=tenant_id)
     if not sid:
         # Keep the real reason (blocked, Meta's error ...) in plain words, so the Sent page can show it.
         _mark(db, job, "failed", plain_reason(get_last_send_error() or "channel send returned no id"))

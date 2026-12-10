@@ -96,6 +96,7 @@ function PhoneAction({
   href,
   onClick,
   disabled,
+  hint,
   tone = "soft",
   big,
 }: {
@@ -104,6 +105,8 @@ function PhoneAction({
   href?: string;
   onClick?: () => void;
   disabled?: boolean;
+  /** Tooltip shown on a greyed-out action. */
+  hint?: string;
   tone?: "primary" | "soft" | "danger";
   /** Call stays big; the other actions are smaller on phones. */
   big?: boolean;
@@ -130,7 +133,7 @@ function PhoneAction({
   );
   if (disabled) {
     return (
-      <span aria-disabled="true" className={cn(wrap, "opacity-70")}>
+      <span aria-disabled="true" title={hint} className={cn(wrap, "opacity-70")}>
         {inner}
       </span>
     );
@@ -182,6 +185,11 @@ function maskPhone(phone: string | null): string {
   if (!phone) return "";
   if (phone.length < 9) return `•• ••${phone.slice(-3)}`;
   return `${phone.slice(0, 5)}•• ••${phone.slice(-3)}`;
+}
+
+/** Name, else @username, else the masked phone, else the WhatsApp ID (the same order as lib/leadLabel). */
+function customerName(lead: { name?: string | null; phone: string | null; wa_username?: string | null; wa_user_id?: string | null }): string {
+  return lead.name || (lead.wa_username ? `@${lead.wa_username}` : "") || maskPhone(lead.phone) || lead.wa_user_id || "this customer";
 }
 
 function joinParts(parts: (string | null | undefined | false)[]): string {
@@ -411,7 +419,7 @@ export default function CustomerPage() {
 
   async function changeSaidStop(action: "add" | "remove") {
     if (!leadId || !profile) return;
-    const name = profile.lead.name || maskPhone(profile.lead.phone);
+    const name = customerName(profile.lead);
     setStopBusy(true);
     try {
       if (action === "add") {
@@ -432,7 +440,7 @@ export default function CustomerPage() {
 
   async function deleteCustomer() {
     if (!leadId || !profile) return;
-    const name = profile.lead.name || maskPhone(profile.lead.phone);
+    const name = customerName(profile.lead);
     setDeleteBusy(true);
     try {
       await api.leads.delete(leadId);
@@ -508,13 +516,14 @@ export default function CustomerPage() {
   }
 
   const { lead, totals, reached_on, said_stop } = profile;
-  const displayName = lead.name || maskPhone(lead.phone) || "this customer";
+  const displayName = customerName(lead);
   const firstName = lead.name?.trim().split(/\s+/)[0] || "this customer";
   const segment = lead.segment ? SEGMENT_INFO[lead.segment] : undefined;
 
   const subParts = [
     lead.created_at ? `Customer since ${monthYear(lead.created_at)}` : null,
     lead.phone ? maskPhone(lead.phone) : null,
+    !lead.phone && lead.name && lead.wa_username ? `@${lead.wa_username}` : null,
     lead.source ? `came from ${sourceLabel(lead.source)}${lead.ad_name ? ` · ad "${lead.ad_name}"` : ""}` : null,
     lead.handled_by ? `handled by ${lead.handled_by}` : null,
   ];
@@ -580,6 +589,7 @@ export default function CustomerPage() {
             big
             href={lead.phone ? `tel:${lead.phone.replace(/[\s()-]/g, "")}` : undefined}
             disabled={!lead.phone}
+            hint={lead.phone ? undefined : "No phone yet"}
           />
           <PhoneAction
             label="Chat"

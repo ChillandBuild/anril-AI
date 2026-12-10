@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from app.db.supabase import get_supabase
 from app.services.number_health import broadcast_cap, can_broadcast, portfolio_limit
 from app.services.numbers_pool import get_unlocked_number_ids
+from app.services.wa_identity import is_bsuid
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +26,10 @@ BROADCAST_SHARE_OF_LIMIT = 0.9
 def recipient_key(phone: str) -> str:
     """One form per person, so "+919876543210", "919876543210" and
     "98765 43210" count once -- Meta counts unique people. Same rule as the
-    broadcast normaliser: digits only, a bare 10-digit number is Indian."""
+    broadcast normaliser: digits only, a bare 10-digit number is Indian. A WhatsApp ID (a user with no
+    phone, services/wa_identity.py) is its own key, never digits pulled out of it."""
+    if is_bsuid(phone):
+        return phone
     digits = "".join(c for c in (phone or "") if c.isdigit())
     if len(digits) == 10:
         digits = "91" + digits

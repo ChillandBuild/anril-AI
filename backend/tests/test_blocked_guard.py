@@ -251,3 +251,32 @@ async def test_instagram_telegram_facebook_sends_to_a_blocked_person_return_not_
 async def test_instagram_to_an_unblocked_person_still_goes_out(monkeypatch, http):
     use_db(monkeypatch, make_db({"tenant_id": T1, "phone": None, "ig_user_id": "i1", "blocked_at": None}))
     assert await ai_reply.send_instagram("i1", "hi", tenant_id=T1) == "m.1"
+
+
+# ---- WhatsApp users with a username and no phone (WhatsApp ID only, services/wa_identity.py) ----
+
+WA_ID = "IN.13491208655302741918"
+
+
+@pytest.mark.asyncio
+async def test_blocked_lead_with_no_phone_gets_nothing_on_whatsapp(monkeypatch, http):
+    use_db(monkeypatch, make_db({"tenant_id": T1, "phone": None, "wa_user_id": WA_ID, "blocked_at": NOW,
+                                 "deleted_at": None}))
+    with pytest.raises(RecipientBlocked):
+        await meta_cloud.send_text_message(to_number=WA_ID, text="hi", tenant_id=T1)
+    assert http.posts == []
+
+
+@pytest.mark.asyncio
+async def test_a_whatsapp_id_never_matches_a_blocked_phone(monkeypatch):
+    use_db(monkeypatch, make_db({"tenant_id": T1, "phone": "+9113491208655302741918", "wa_user_id": None,
+                                 "blocked_at": NOW, "deleted_at": None}))
+    assert not await blocked_guard.is_blocked(T1, WA_ID, "whatsapp")
+    assert await blocked_guard.is_blocked(T1, "+9113491208655302741918", "whatsapp")
+
+
+@pytest.mark.asyncio
+async def test_whatsapp_id_block_is_per_tenant(monkeypatch):
+    use_db(monkeypatch, make_db({"tenant_id": T2, "phone": None, "wa_user_id": WA_ID, "blocked_at": NOW,
+                                 "deleted_at": None}))
+    assert not await blocked_guard.is_blocked(T1, WA_ID, "whatsapp")

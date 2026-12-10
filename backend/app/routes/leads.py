@@ -29,6 +29,7 @@ from app.services.call_teams import assert_can_move_lead, assign_scope
 from app.services.segmentation import new_lead_score_and_segment
 from app.services.share_product import ShareProductError, share_product
 from app.services import group_rules, interested_in, scheduled_templates
+from app.services.wa_identity import address
 from app.services.call_details_share import ShareError, _whatsapp_ready, compose_templates, prepare_template, send_approved_template
 
 logger = logging.getLogger(__name__)
@@ -495,7 +496,7 @@ def _filtered_leads_query(db, ctx: dict, f: LeadFilters, columns: str = "*", cou
         # One OR across everything a person can be found by: name, phone, the ad they came
         # from, the ad campaign, and the broadcasts they were sent (sent_broadcast_names is a
         # computed field, migration 279, so this stays one short request at any size).
-        clauses = [f"name.ilike.*{search_term}*", f"phone.ilike.*{search_term}*", f"ad_name.ilike.*{search_term}*",
+        clauses = [f"name.ilike.*{search_term}*", f"phone.ilike.*{search_term}*", f"wa_username.ilike.*{search_term}*", f"ad_name.ilike.*{search_term}*",
                    f"sent_broadcast_names.ilike.*{search_term}*"]
         campaign_ids = _memo_get(memo, ("search-campaigns", search_term),
                                  lambda: _campaign_ids_matching(db, tenant_id, search_term))
@@ -723,7 +724,7 @@ BROADCAST_PAGE = 1000  # PostgREST caps one response at 1000 rows
 def _broadcast_targets(db, ctx: dict, f: LeadFilters) -> tuple[int, list[dict], set[str]]:
     """(leads the table shows, those with an opt-in record, ids inside the 24-hour window)."""
     tenant_id = ctx["tenant_id"]
-    query = _filtered_leads_query(db, ctx, f, columns="id,phone,source,ig_user_id,tg_user_id,fb_user_id,opt_in_source,blocked_at")
+    query = _filtered_leads_query(db, ctx, f, columns="id,phone,wa_user_id,source,ig_user_id,tg_user_id,fb_user_id,opt_in_source,blocked_at")
     if query is None:
         return 0, [], set()
     rows: list[dict] = []
@@ -819,9 +820,9 @@ async def broadcast_custom_message(
                 if fb_id:
                     sid = await send_facebook(fb_id, body.message, tenant_id=tenant_id)
             else:
-                phone = t.get("phone")
-                if phone:
-                    sid = await send_whatsapp(phone, body.message, tenant_id=tenant_id)
+                to = address(t)
+                if to:
+                    sid = await send_whatsapp(to, body.message, tenant_id=tenant_id)
         except Exception as e:
             logger.error(f"Failed to send broadcast message to lead {lead_id} on {channel}: {e}")
 
@@ -1645,7 +1646,7 @@ async def send_human_message(
         raise HTTPException(status_code=400, detail="Message is empty")
 
     db = get_supabase()
-    lead = db.table("leads").select("phone,source,ig_user_id,tg_user_id,fb_user_id,blocked_at,last_inbound_phone_number_id").eq("id", str(lead_id)).eq("tenant_id", tenant_id).maybe_single().execute()
+    lead = db.table("leads").select("phone,wa_user_id,source,ig_user_id,tg_user_id,fb_user_id,blocked_at,last_inbound_phone_number_id").eq("id", str(lead_id)).eq("tenant_id", tenant_id).maybe_single().execute()
     if not lead.data:
         raise HTTPException(status_code=404, detail="Lead not found")
     if lead.data.get("blocked_at"):
@@ -1677,9 +1678,9 @@ async def send_human_message(
             raise HTTPException(status_code=400, detail="Facebook lead missing fb_user_id")
         sid = await send_facebook(fb_id, content, tenant_id=tenant_id)
     else:
-        phone = lead.data.get("phone")
+        phone = address(lead.data)
         if not phone:
-            raise HTTPException(status_code=400, detail="Lead has no phone number")
+            raise HTTPException(status_code=400, detail="This customer has no WhatsApp address yet")
         # Same number the customer wrote to (their chat, their 24-hour window); else the primary.
         from_number = reply_number_for(db, tenant_id, lead.data.get("last_inbound_phone_number_id"))
         sid = await send_whatsapp(phone, content, tenant_id=tenant_id, phone_number_id=from_number)
@@ -1709,6 +1710,51 @@ async def send_human_message(
     db.table("leads").update({"needs_human_intervention": False}).eq("id", str(lead_id)).eq("tenant_id", tenant_id).execute()
     
     return row.data[0] if row.data else {"sent": True, "sid": sid}
+
+
+ASK_NUMBER_TEXT = "Could you share your phone number with us? Tap the button below."
+
+
+@router.post("/{lead_id}/ask-number")
+async def ask_lead_number(lead_id: UUID, ctx: dict = Depends(require_conversations_reply)):
+    """The team's "Ask for number": WhatsApp's own "Share my number" button, to a customer Meta shows only by
+    WhatsApp ID (a username, services/wa_identity.py). The tap comes back through the webhook and fills the
+    lead's phone. Meta allows it only inside the 24-hour window. Never sent by Anril on its own."""
+    from app.services import meta_cloud
+    from app.services.audit_log import record_audit_event
+    from app.services.call_details_share import window_open
+    tenant_id = ctx["tenant_id"]
+    db = get_supabase()
+    rows = (db.table("leads").select("phone,wa_user_id,blocked_at,last_inbound_at,last_inbound_phone_number_id")
+            .eq("id", str(lead_id)).eq("tenant_id", tenant_id).is_("deleted_at", "null").limit(1).execute()).data or []
+    if not rows:
+        raise HTTPException(status_code=404, detail="Lead not found")
+    lead = rows[0]
+    if lead.get("phone"):
+        raise HTTPException(status_code=409, detail="This customer already has a number.")
+    if not lead.get("wa_user_id"):
+        raise HTTPException(status_code=409, detail="This customer is not on WhatsApp.")
+    if lead.get("blocked_at"):
+        raise HTTPException(status_code=409, detail="This person is blocked. Unblock to reply.")
+    if not window_open(lead.get("last_inbound_at"), datetime.now(timezone.utc)):
+        raise HTTPException(status_code=409,
+                            detail="They need to message you first: WhatsApp's 24-hour window is closed.")
+    from_number = reply_number_for(db, tenant_id, lead.get("last_inbound_phone_number_id"))
+    try:
+        data = await meta_cloud.send_request_contact_info(
+            to_number=lead["wa_user_id"], body_text=ASK_NUMBER_TEXT, phone_number_id=from_number, tenant_id=tenant_id)
+    except HTTPException as e:
+        logger.warning("ask-number send failed for lead %s: %s", lead_id, e.status_code)
+        raise HTTPException(status_code=502, detail="WhatsApp did not accept the request. Try again later.")
+    wamid = ((data or {}).get("messages") or [{}])[0].get("id")
+    db.table("messages").insert({
+        "lead_id": str(lead_id), "tenant_id": tenant_id, "direction": "outbound", "channel": "whatsapp",
+        "content": f"{ASK_NUMBER_TEXT} [Share my number]", "is_ai_generated": False,
+        "meta_message_id": wamid, **sender_fields(db, ctx),
+    }).execute()
+    record_audit_event(db, tenant_id=tenant_id, actor_user_id=ctx.get("user_id"), actor_role=ctx.get("role"),
+                       action="lead.asked_number", target_type="lead", target_id=str(lead_id), metadata={})
+    return {"sent": True}
 
 
 class ShareProductIn(BaseModel):

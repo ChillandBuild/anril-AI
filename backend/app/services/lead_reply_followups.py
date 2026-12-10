@@ -17,6 +17,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from app.config_dynamic import get_setting
+from app.services.wa_identity import address
 from app.services import followup_clock as fc
 from app.services.message_hours import get_message_hours, may_send_now, next_send_time
 from app.services import lead_sources
@@ -43,7 +44,7 @@ DAILY_CAP_KEY = "lead_reply_daily_cap"
 _ACTIVE_INTAKE = ("offer_pending", "awaiting_package_choice", "collecting", "awaiting_confirmation",
                   "awaiting_payment", "paid")
 _LEAD_COLUMNS = (
-    "id, name, phone, source, segment, ad_campaign_id, last_inbound_at, created_at, "
+    "id, name, phone, wa_user_id, source, segment, ad_campaign_id, last_inbound_at, created_at, "
     "last_inbound_phone_number_id, whatsapp_undeliverable, opted_out, blocked_at, converted_at, "
     "booked_at, lost_at, ai_enabled, needs_human_attention"
 )
@@ -488,7 +489,7 @@ async def _deliver(db, tenant_id: str, lead: dict, step: dict, window_open: bool
         text = await generate_silence_nudge(str(lead["id"]), db=db, include_open_hours=True)
     else:
         text = (step.get("message_content") or "").strip()
-    sid = await send_whatsapp(lead["phone"], text, tenant_id=tenant_id)
+    sid = await send_whatsapp(address(lead), text, tenant_id=tenant_id)
     if not sid:
         return "failed", plain_reason(get_last_send_error() or "channel send returned no id")[:300], step_label(step), None
     try:

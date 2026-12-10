@@ -3,7 +3,8 @@ import { toast } from "sonner";
 import { Fragment, memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, Lead, Message } from "@/lib/api";
 import { supabase } from "@/lib/supabase";
-import { cn, formatPhone } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { leadLabel, leadSubLabel } from "@/lib/leadLabel";
 import { handoverReasonLabel } from "@/lib/handoverReason";
 import { usePolling } from "@/hooks/usePolling";
 import { useScheduledTemplates } from "@/hooks/useScheduledTemplates";
@@ -23,7 +24,7 @@ import {
   FileText,
   X, Eraser, MoreVertical,
   ArrowLeft, Check, CheckCheck, Smile, SendHorizontal, Paperclip, CreditCard, Lock,
-  PanelRightOpen, PanelRightClose, UserRound, Loader2, Phone, Info,
+  PanelRightOpen, PanelRightClose, UserRound, Loader2, Phone, PhoneOff, PhoneIncoming, Info,
 } from "lucide-react";
 import { closedChatActions } from "@/components/chatWindow";
 import { SendTemplateModal } from "@/app/dashboard/leads/SendTemplateModal";
@@ -260,6 +261,8 @@ export function ChatThread({
   const [clearing, setClearing] = useState(false);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [askingNumber, setAskingNumber] = useState(false);
+  const subLabel = leadSubLabel(current);
   const [sendError, setSendError] = useState<string | null>(null);
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
@@ -390,6 +393,18 @@ export function ChatThread({
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Clear failed");
       setClearing(false);
+    }
+  }
+
+  async function askForNumber() {
+    setAskingNumber(true);
+    try {
+      await api.leads.askLeadNumber(current.id);
+      toast.success("Asked for their number");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't ask for their number");
+    } finally {
+      setAskingNumber(false);
     }
   }
 
@@ -722,7 +737,7 @@ export function ChatThread({
               title="Click to rename"
             >
               <span className="font-display text-[15px] font-bold leading-tight text-[#0A1528] line-clamp-2 break-words md:line-clamp-none md:truncate">
-                {current.name || formatPhone(current.phone) || "Unknown"}
+                {leadLabel(current)}
               </span>
               <Pencil size={13} className="opacity-0 group-hover:opacity-50 text-[#94a3b8] shrink-0" />
             </button>
@@ -742,8 +757,8 @@ export function ChatThread({
           </div>
           <p className="mt-0.5 font-label text-[11.5px] text-[#64748b] flex items-center gap-1 min-w-0 overflow-hidden">
             {/* The phone is already the title when there's no name, so don't repeat it. */}
-            {current.phone && current.name && <span className="whitespace-nowrap">{formatPhone(current.phone)}</span>}
-            {current.phone && current.name && <span className="text-[#cbd5e1]">·</span>}
+            {subLabel && <span className="whitespace-nowrap">{subLabel}</span>}
+            {subLabel && <span className="text-[#cbd5e1]">·</span>}
             <span className="whitespace-nowrap">{CHANNEL_LABEL[getChannel(current.source)]}</span>
             {cameFromLabel(current) ? (
               <>
@@ -810,7 +825,30 @@ export function ChatThread({
             </button>
           )}
 
+          {/* Ask for number (username-only WhatsApp chat) */}
+          {isWhatsApp && !current.phone && current.wa_user_id && (
+            <button
+              onClick={askForNumber}
+              disabled={askingNumber}
+              aria-label="Ask for number"
+              title="Ask for their phone number"
+              className="flex h-11 w-11 shrink-0 items-center justify-center gap-1.5 rounded-xl text-primary hover:bg-primary-light disabled:opacity-50 md:h-auto md:w-auto md:px-2.5 md:py-1.5 md:text-[12px] md:font-semibold"
+            >
+              {askingNumber ? <Loader2 size={17} className="animate-spin" /> : <PhoneIncoming size={17} />}
+              <span className="hidden md:inline">Ask for number</span>
+            </button>
+          )}
+
           {/* Call (phone only) */}
+          {isWhatsApp && !current.phone && (
+            <span
+              aria-label="Call (no phone yet)"
+              title="No phone yet"
+              className="flex h-11 w-11 shrink-0 cursor-not-allowed items-center justify-center rounded-xl text-[#cbd5e1] md:hidden"
+            >
+              <PhoneOff size={19} />
+            </span>
+          )}
           {isWhatsApp && current.phone && (
             <a
               href={`tel:${current.phone.replace(/[\s()-]/g, "")}`}

@@ -13,6 +13,7 @@ from app.config import settings as env_settings
 from app.config_dynamic import get_setting
 from app.services import template_rules
 from app.services.blocked_guard import guard_whatsapp_recipient
+from app.services.wa_identity import is_bsuid
 
 logger = logging.getLogger(__name__)
 
@@ -184,6 +185,13 @@ def _creds(phone_number_id: Optional[str], access_token: Optional[str], tenant_i
     if not pid or not tok:
         raise HTTPException(status_code=400, detail="Meta credentials not configured. Set them in Settings.")
     return pid, tok
+
+
+def _to_fields(to_number: str) -> dict:
+    """Who a message goes to. A WhatsApp ID (a user who hides their number behind a username, see
+    services/wa_identity.py) goes as Meta's `recipient`; a phone number as `to`. Never both: Meta lets `to`
+    win, and a WhatsApp ID sent as `to` fails."""
+    return {"recipient": to_number} if is_bsuid(to_number) else {"to": to_number}
 
 
 async def exchange_embedded_signup_code(code: str) -> dict:
@@ -477,7 +485,7 @@ async def send_text_message(
     url = f"{_GRAPH_BASE}/{pid}/messages"
     payload = {
         "messaging_product": "whatsapp",
-        "to": to_number,
+        **_to_fields(to_number),
         "type": "text",
         "text": {"body": text},
     }
@@ -587,7 +595,7 @@ async def send_media_message(
 
     payload = {
         "messaging_product": "whatsapp",
-        "to": to_number,
+        **_to_fields(to_number),
         "type": wa_type,
         wa_type: media_obj,
     }
@@ -621,7 +629,7 @@ async def send_location_message(
         location["address"] = address
     payload = {
         "messaging_product": "whatsapp",
-        "to": to_number,
+        **_to_fields(to_number),
         "type": "location",
         "location": location,
     }
@@ -689,7 +697,7 @@ async def send_cta_url_message(
         interactive["footer"] = {"text": footer_text}
     payload = {
         "messaging_product": "whatsapp",
-        "to": to_number,
+        **_to_fields(to_number),
         "type": "interactive",
         "interactive": interactive,
     }
@@ -733,7 +741,7 @@ async def send_flow_message(
     payload = {
         "messaging_product": "whatsapp",
         "recipient_type": "individual",
-        "to": to_number,
+        **_to_fields(to_number),
         "type": "interactive",
         "interactive": {
             "type": "flow",
@@ -801,7 +809,7 @@ async def send_interactive_buttons(
     url = f"{_GRAPH_BASE}/{pid}/messages"
     payload = {
         "messaging_product": "whatsapp",
-        "to": to_number,
+        **_to_fields(to_number),
         "type": "interactive",
         "interactive": {
             "type": "button",
@@ -826,6 +834,37 @@ async def send_interactive_buttons(
     _remember_card(tenant_id, data, {"kind": "buttons", "header_image": header_image_url,
                                      "buttons": [b["title"] for b in buttons]})
     return data
+
+
+async def send_request_contact_info(
+    to_number: str,
+    body_text: str,
+    phone_number_id: Optional[str] = None,
+    access_token: Optional[str] = None,
+    tenant_id: Optional[str] = None,
+) -> dict:
+    """WhatsApp's own "Share my number" button. A tap comes back as a `contacts` message with origin
+    "contact_request" (services/wa_identity.shared_phone). Needs an open 24-hour chat window."""
+    await guard_whatsapp_recipient(to_number, tenant_id, phone_number_id)  # full block
+    pid, tok = _creds(phone_number_id, access_token, tenant_id)
+    payload = {
+        "messaging_product": "whatsapp",
+        "recipient_type": "individual",
+        **_to_fields(to_number),
+        "type": "interactive",
+        "interactive": {
+            "type": "request_contact_info",
+            "body": {"text": body_text},
+            "action": {"name": "request_contact_info"},
+        },
+    }
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(f"{_GRAPH_BASE}/{pid}/messages", json=payload,
+                                 headers={"Authorization": f"Bearer {tok}"})
+    if not resp.is_success:
+        logger.error("send_request_contact_info failed: %s %s", resp.status_code, resp.text)
+        raise HTTPException(status_code=resp.status_code, detail=resp.text)
+    return resp.json()
 
 
 async def send_audio_message(
@@ -922,7 +961,7 @@ async def send_list_message(
         interactive["footer"] = {"text": footer_text}
     payload = {
         "messaging_product": "whatsapp",
-        "to": to_number,
+        **_to_fields(to_number),
         "type": "interactive",
         "interactive": interactive,
     }
@@ -954,7 +993,7 @@ async def send_catalog_message(
     url = f"{_GRAPH_BASE}/{pid}/messages"
     payload = {
         "messaging_product": "whatsapp",
-        "to": to_number,
+        **_to_fields(to_number),
         "type": "interactive",
         "interactive": {
             "type": "product_list",
@@ -1045,7 +1084,7 @@ async def send_template_message(
             logger.exception("Form token for template %s could not be added", template_name)
     payload = {
         "messaging_product": "whatsapp",
-        "to": to_number,
+        **_to_fields(to_number),
         "type": "template",
         "template": {
             "name": template_name,

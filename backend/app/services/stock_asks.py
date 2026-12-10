@@ -11,6 +11,8 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone
 
+from app.services.wa_identity import address
+
 logger = logging.getLogger(__name__)
 
 SETTINGS_KEY = "back_in_stock_message"
@@ -278,7 +280,7 @@ async def mark_back(db, tenant_id: str, *, item_id: str, variant_id: str | None 
     price_text = _rupees(int(price)) if price is not None else "-"
     lead_ids = [r["lead_id"] for r in rows if r.get("lead_id")]
     leads = {l["id"]: l for l in (
-        db.table("leads").select("id, name, phone, opted_out, last_inbound_at").eq("tenant_id", tenant_id)
+        db.table("leads").select("id, name, phone, wa_user_id, opted_out, last_inbound_at").eq("tenant_id", tenant_id)
         .in_("id", lead_ids or ["00000000-0000-0000-0000-000000000000"]).execute()
     ).data or []}
     closed = now.isoformat()
@@ -292,7 +294,7 @@ async def mark_back(db, tenant_id: str, *, item_id: str, variant_id: str | None 
     rows = claimed
     for row in rows:
         lead = leads.get(row.get("lead_id")) or {}
-        if not row.get("wants_message") or lead.get("opted_out") or not lead.get("phone"):
+        if not row.get("wants_message") or lead.get("opted_out") or not address(lead):
             result["skipped"] += 1  # claimed above = closed
             continue
         first = _first_name(lead.get("name") or row.get("name"))
@@ -305,10 +307,10 @@ async def mark_back(db, tenant_id: str, *, item_id: str, variant_id: str | None 
             try:
                 if window_open(lead.get("last_inbound_at"), now):
                     from app.services.ai_reply import send_whatsapp
-                    sid, via = await send_whatsapp(lead["phone"], text, tenant_id=tenant_id), "text"
+                    sid, via = await send_whatsapp(address(lead), text, tenant_id=tenant_id), "text"
                 elif template:
                     from app.services.orders import _send_order_template
-                    sid, text = await _send_order_template(db, tenant_id, lead["phone"], template, values, None)
+                    sid, text = await _send_order_template(db, tenant_id, address(lead), template, values, None)
                     via = "template"
             except Exception as exc:
                 logger.warning("Back-in-stock message to lead %s failed: %s", lead.get("id"), exc)

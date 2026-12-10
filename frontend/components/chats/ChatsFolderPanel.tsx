@@ -3,7 +3,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Archive, Ban, Download, Info, Loader2, Search, Undo2, X } from "lucide-react";
 import { toast } from "sonner";
 import { API_URL, getAuthHeaders, Lead, api } from "@/lib/api";
-import { cn, formatConvoTime, formatPhone, stripMarkdown, formatDate } from "@/lib/utils";
+import { leadLabel, leadSubLabel } from "@/lib/leadLabel";
+import { cn, formatConvoTime, stripMarkdown, formatDate } from "@/lib/utils";
 import { phoneCell } from "@/lib/csvPhone";
 import { CheckTick } from "@/components/ui/controls";
 import { Select } from "@/components/ui/Select";
@@ -46,7 +47,7 @@ export function archiveWhy(l: Lead): string {
   return l.archived_reason || "";
 }
 
-const displayName = (l: Lead) => l.name || formatPhone(l.phone) || (l.tg_username ? `@${l.tg_username}` : "Unknown");
+const displayName = leadLabel;
 
 const CHANNEL_OPTIONS = [
   { value: "", label: "All channels" },
@@ -325,7 +326,7 @@ export function ChatsFolderPanel({
                               <ChannelAvatar source={l.source} size={30} />
                               <span className="min-w-0">
                                 <span className="block truncate text-[13px] font-bold text-ink hover:text-primary">{displayName(l)}</span>
-                                {l.name && l.phone && <span className="block text-[12px] text-ink-muted">{formatPhone(l.phone)}</span>}
+                                {leadSubLabel(l) && <span className="block text-[12px] text-ink-muted">{leadSubLabel(l)}</span>}
                               </span>
                             </button>
                           </td>
@@ -399,7 +400,7 @@ export function ChatsFolderPanel({
                           <div className="min-w-0 flex-1">
                             <MobileRecordHeader
                               title={displayName(l)}
-                              subtitle={l.name && l.phone ? formatPhone(l.phone) : undefined}
+                              subtitle={leadSubLabel(l) || undefined}
                             />
                           </div>
                         </button>

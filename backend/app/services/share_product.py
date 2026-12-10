@@ -7,6 +7,7 @@ message: WhatsApp only delivers it inside the window.
 from datetime import datetime, timedelta, timezone
 
 from app.services.ai_reply import get_last_send_error, send_whatsapp
+from app.services.wa_identity import address
 from app.services.meta_cloud import send_media_message
 
 BUCKET = "catalog-media"
@@ -49,13 +50,13 @@ async def share_product(
 ) -> dict:
     now = now or datetime.now(timezone.utc)
     leads = (
-        db.table("leads").select("id,phone,source,opted_out,last_inbound_at")
+        db.table("leads").select("id,phone,wa_user_id,source,opted_out,last_inbound_at")
         .eq("id", lead_id).eq("tenant_id", tenant_id).is_("deleted_at", "null").limit(1).execute()
     ).data or []
     if not leads:
         raise ShareProductError("Lead not found.")
     lead = leads[0]
-    if lead.get("source") in ("instagram", "facebook", "telegram") or not lead.get("phone"):
+    if lead.get("source") in ("instagram", "facebook", "telegram") or not address(lead):
         raise ShareProductError("Products can be shared on WhatsApp chats only.")
     if lead.get("opted_out"):
         raise ShareProductError("This lead opted out of messages.")
@@ -78,14 +79,14 @@ async def share_product(
         url = db.storage.from_(BUCKET).get_public_url(photos[0]["storage_path"])
         try:
             resp = await send_media_message(
-                to_number=lead["phone"], media_link=url, wa_type="image", caption=caption, tenant_id=tenant_id,
+                to_number=address(lead), media_link=url, wa_type="image", caption=caption, tenant_id=tenant_id,
             )
         except Exception as e:
             raise ShareProductError(f"WhatsApp didn't send it: {str(e)[:300]}")
         sid = ((resp or {}).get("messages") or [{}])[0].get("id")
         media = {"media_type": "image", "media_url": url}
     else:
-        sid = await send_whatsapp(lead["phone"], caption, tenant_id=tenant_id)
+        sid = await send_whatsapp(address(lead), caption, tenant_id=tenant_id)
         media = {}
     if not sid:
         raise ShareProductError(f"WhatsApp didn't send it: {get_last_send_error() or 'unknown error'}")

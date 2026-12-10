@@ -7,6 +7,7 @@ import Link from "next/link";
 import { cn, formatDate } from "@/lib/utils";
 import { Pagination } from "@/components/ui/Pagination";
 import { timeAgo, formatPhone } from "@/lib/utils";
+import { leadLabel, leadSubLabel } from "@/lib/leadLabel";
 import { useAuthRole } from "../contexts/AuthRoleContext";
 import { AssignButton } from "./AssignButton";
 import {
@@ -845,6 +846,7 @@ export function LeadsClient() {
     if (lead.phone) {
       return formatPhone(lead.phone);
     }
+    if (lead.wa_username || lead.wa_user_id) return leadLabel(lead);
     if (lead.source === "instagram") return "Instagram user";
     if (lead.source === "telegram") return "Telegram user";
     if (lead.source === "facebook") return "Facebook user";
@@ -855,6 +857,7 @@ export function LeadsClient() {
     if (lead.phone) {
       return <NameCell lead={lead} onUpdate={() => mutateList()} compact />;
     }
+    if (lead.wa_username || lead.wa_user_id) return leadSubLabel(lead) || null;
     if (lead.source === "telegram" && lead.tg_username) return `@${lead.tg_username}`;
     if (lead.source === "instagram" && lead.ig_user_id) return `@${lead.ig_user_id}`;
     if (lead.source === "facebook" && lead.fb_user_id) return lead.fb_user_id;

@@ -8,7 +8,8 @@ import { describeScoreEvent, type ScoreEventLike } from "./scoreHistory";
 import { NewDealDialog } from "./deals/NewDealDialog";
 import { StageBadge } from "./deals/StageBadge";
 import { formatRupees } from "./deals/money";
-import { formatPhone, formatDate } from "@/lib/utils";
+import { formatDate } from "@/lib/utils";
+import { leadLabel, leadSubLabel } from "@/lib/leadLabel";
 import { CustomerActions } from "./chats/CustomerActions";
 import { LeadForms } from "./chats/LeadForms";
 import { InterestedIn } from "./chats/InterestedIn";
@@ -268,8 +269,9 @@ export function LeadDetailsPanel({ lead, team = [], onCollapse, onLeadUpdate }: 
 
   const initials = lead.name
     ? lead.name.split(" ").map((w) => w[0]).join("").toUpperCase().slice(0, 2)
-    : (lead.phone ?? "?").slice(-2);
+    : (lead.phone ?? lead.wa_username ?? "?").slice(-2);
 
+  const subLabel = lead.name || lead.wa_username ? leadSubLabel(lead) : "";
   const converted = Boolean(lead.converted_at);
   // Only real moves from one group to another; "stayed in the same group" checks are left out.
   const groupMoves = history.filter((ev) => ev.from_segment && ev.to_segment && ev.from_segment !== ev.to_segment);
@@ -314,15 +316,13 @@ export function LeadDetailsPanel({ lead, team = [], onCollapse, onLeadUpdate }: 
             <div className="min-w-0">
               <p className="font-body text-sm font-semibold text-on-surface truncate">
                 <Link href={`/dashboard/leads/${lead.id}`} title="Open this customer" className="hover:text-primary hover:underline">
-                  {lead.name || (lead.phone ? formatPhone(lead.phone) : "No name yet")}
+                  {lead.name || (lead.phone || lead.wa_username || lead.wa_user_id ? leadLabel(lead) : "No name yet")}
                 </Link>
                 {!lead.name && (
                   <Link href={`/dashboard/leads/${lead.id}`} className="ml-2 font-label text-xs font-semibold text-primary hover:underline">Add name</Link>
                 )}
               </p>
-              {lead.phone && lead.name && (
-                <p className="font-label text-xs text-on-surface-muted mt-0.5">{lead.phone}</p>
-              )}
+              {subLabel && <p className="font-label text-xs text-on-surface-muted mt-0.5">{subLabel}</p>}
               <div className="flex items-center gap-2 mt-1.5 flex-wrap">
                 <SourceBadge source={lead.source} />
                 {converted && (

@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from fastapi import HTTPException
 
 from app.config_dynamic import get_setting
+from app.services.wa_identity import address
 from app.services.ai_reply import get_last_send_error, send_whatsapp
 from app.services.auto_messages import media_header
 from app.services.blocked_guard import BLOCKED_DETAIL
@@ -110,7 +111,7 @@ def window_open(last_inbound_at: str | None, now: datetime) -> bool:
 
 def _lead(db, tenant_id: str, lead_id: str) -> dict | None:
     rows = (
-        db.table("leads").select("id,name,phone,opted_out,last_inbound_at,blocked_at")
+        db.table("leads").select("id,name,phone,wa_user_id,opted_out,last_inbound_at,blocked_at")
         .eq("id", lead_id).eq("tenant_id", tenant_id).is_("deleted_at", "null").limit(1).execute()
     ).data or []
     return rows[0] if rows else None
@@ -119,7 +120,7 @@ def _lead(db, tenant_id: str, lead_id: str) -> dict | None:
 def _whatsapp_ready(tenant_id: str, lead: dict) -> bool:
     connected = get_setting("meta_phone_number_id", tenant_id=tenant_id) and get_setting("meta_access_token", tenant_id=tenant_id)
     # A blocked person (leads.blocked_at) is never "ready": nothing is sent to them (full block).
-    return bool(connected and lead.get("phone") and not lead.get("opted_out") and not lead.get("blocked_at"))
+    return bool(connected and address(lead) and not lead.get("opted_out") and not lead.get("blocked_at"))
 
 
 def _business_name(db, tenant_id: str) -> str:
@@ -248,12 +249,12 @@ async def send_details(db, tenant_id: str, lead_id: str, *, text: str | None, te
             raise ShareError("The message is empty.")
         if not window_open(lead.get("last_inbound_at"), now):
             raise ShareError("The customer hasn't messaged in the last 24 hours, so send a template instead.")
-        sid = await send_whatsapp(lead["phone"], body, tenant_id=tenant_id)
+        sid = await send_whatsapp(address(lead), body, tenant_id=tenant_id)
         if not sid:
             raise ShareError(f"WhatsApp didn't send it: {get_last_send_error() or 'unknown error'}")
         content = body
     else:
-        sid, content = await send_approved_template(db, tenant_id, lead["phone"], template_id or "", variables)
+        sid, content = await send_approved_template(db, tenant_id, address(lead), template_id or "", variables)
     rows = db.table("messages").insert({
         "lead_id": lead_id, "tenant_id": tenant_id, "direction": "outbound", "channel": "whatsapp",
         "content": content, "is_ai_generated": False, "meta_message_id": sid, **(sender or {}),

@@ -45,6 +45,8 @@ class Lead(LeadBase):
     created_at: datetime
     updated_at: datetime
     pinned_at: Optional[datetime] = None
+    wa_user_id: Optional[str] = None
+    wa_username: Optional[str] = None
     assigned_at: Optional[datetime] = None
     broadcast_id: Optional[str] = None
     template_name: Optional[str] = None

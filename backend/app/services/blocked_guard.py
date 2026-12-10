@@ -11,7 +11,7 @@ Exempt, by design: the client's website OTP (services/otp.py passes skip_blocked
 alerts to the business's own staff numbers (services/whatsapp_notify.py does the same).
 
 How a block is looked up: per tenant, the set of blocked people's identifiers (phone,
-Instagram id, Telegram id, Facebook id) is read once and kept for CACHE_TTL seconds, so a
+Instagram id, Telegram id, Facebook id, WhatsApp ID) is read once and kept for CACHE_TTL seconds, so a
 broadcast of 5,000 messages costs one query a minute, not 5,000. Only leads of THAT tenant
 with blocked_at set and not deleted are in the set. Phones are compared in one form
 (digits, a bare 10-digit number is Indian, same rule as outbound_router.recipient_key);
@@ -31,6 +31,7 @@ import time
 from fastapi import HTTPException
 
 from app.db.supabase import get_supabase
+from app.services.wa_identity import is_bsuid
 
 logger = logging.getLogger(__name__)
 
@@ -41,10 +42,10 @@ _NUMBER_TTL = 600.0       # a sending number's tenant almost never changes
 _PAGE = 1000
 _MAX_PAGES = 20           # 20,000 blocked people per tenant; more is logged and truncated
 
-PHONE, INSTAGRAM, TELEGRAM, FACEBOOK = "p", "ig", "tg", "fb"
+PHONE, INSTAGRAM, TELEGRAM, FACEBOOK, WHATSAPP_ID = "p", "ig", "tg", "fb", "wa"
 _CHANNEL_KEY = {"whatsapp": PHONE, "sms": PHONE, "phone": PHONE, "instagram": INSTAGRAM,
                 "telegram": TELEGRAM, "facebook": FACEBOOK, PHONE: PHONE, INSTAGRAM: INSTAGRAM,
-                TELEGRAM: TELEGRAM, FACEBOOK: FACEBOOK}
+                TELEGRAM: TELEGRAM, FACEBOOK: FACEBOOK, WHATSAPP_ID: WHATSAPP_ID}
 
 _PHONE_SHAPE = re.compile(r"\+?[\d\s\-().]+")
 
@@ -82,6 +83,8 @@ def phone_key(raw) -> str | None:
 
 def _key(channel: str, value) -> str | None:
     kind = _CHANNEL_KEY.get(channel, PHONE)
+    if kind == PHONE and is_bsuid(value):
+        kind = WHATSAPP_ID  # a WhatsApp user with no phone (services/wa_identity.py)
     if kind == PHONE:
         norm = phone_key(value)
     else:
@@ -95,6 +98,7 @@ def _keys_for_lead(row: dict) -> set[str]:
         _key(INSTAGRAM, row.get("ig_user_id")),
         _key(TELEGRAM, row.get("tg_user_id")),
         _key(FACEBOOK, row.get("fb_user_id")),
+        _key(WHATSAPP_ID, row.get("wa_user_id")),
     }
     keys.discard(None)
     return keys
@@ -108,7 +112,7 @@ def _load(tenant_id: str) -> frozenset[str] | None:
         for page in range(_MAX_PAGES):
             start = page * _PAGE
             rows = (
-                db.table("leads").select("phone,ig_user_id,tg_user_id,fb_user_id")
+                db.table("leads").select("phone,ig_user_id,tg_user_id,fb_user_id,wa_user_id")
                 .eq("tenant_id", tenant_id).not_.is_("blocked_at", "null").is_("deleted_at", "null")
                 .order("id").range(start, start + _PAGE - 1).execute()
             ).data or []

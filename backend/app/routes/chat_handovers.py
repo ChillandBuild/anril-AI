@@ -37,7 +37,7 @@ def list_handovers(
     query = (
         db.table("chat_handovers")
         .select(
-            "id, lead_id, assigned_to, reason, status, opened_at, leads(name, phone, segment, source, tg_username, ig_user_id, fb_user_id)",
+            "id, lead_id, assigned_to, reason, status, opened_at, leads(name, phone, segment, source, tg_username, ig_user_id, fb_user_id, wa_user_id, wa_username)",
             count="exact",
         )
         .eq("tenant_id", ctx["tenant_id"])
@@ -142,7 +142,7 @@ def handover_history(
     base_select = (
         "id, lead_id, assigned_to, reason, status, opened_at, resolved_at, "
         "resolved_by, resolved_by_name, "
-        "leads(name, phone, segment, source, tg_username, ig_user_id, fb_user_id)"
+        "leads(name, phone, segment, source, tg_username, ig_user_id, fb_user_id, wa_user_id, wa_username)"
     )
 
     def _scoped(select: str, count: str | None = None):

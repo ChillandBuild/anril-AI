@@ -147,6 +147,7 @@ export interface CustomerProfile {
     id: string; name: string | null; phone: string | null; source: string | null; ad_name: string | null;
     created_at: string | null; segment: string | null; score: number | null; handled_by: string | null;
     ai_enabled: boolean;
+    wa_user_id?: string | null; wa_username?: string | null;
   };
   said_stop: { on_list: boolean; at: string | null; source: SaidStopSource; detail: string | null; do_not_call: boolean };
   totals: {
@@ -175,6 +176,9 @@ export interface Lead {
   needs_human_intervention?: boolean;
   tg_username?: string | null;
   ig_user_id?: string | null;
+  /** WhatsApp username leads (no phone): Meta's WhatsApp ID and the @username. */
+  wa_user_id?: string | null;
+  wa_username?: string | null;
   fb_user_id?: string | null;
   ad_campaign_id?: string | null;
   created_at: string;
@@ -3081,6 +3085,8 @@ export const api = {
         method: "POST",
         body: JSON.stringify(body),
       }),
+    askLeadNumber: (leadId: string) =>
+      apiFetch<{ sent: boolean }>(`/api/v1/leads/${encodeURIComponent(leadId)}/ask-number`, { method: "POST" }),
     toggleAI: (id: string, enabled: boolean) =>
       apiFetch<Lead>(`/api/v1/leads/${id}/ai`, {
         method: "PATCH",

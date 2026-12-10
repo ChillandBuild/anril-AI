@@ -50,7 +50,7 @@ class LogicContractChecks(unittest.TestCase):
     def test_opt_out_lookup_is_tenant_scoped(self):
         webhook = read("backend/app/routes/webhook.py")
 
-        self.assertRegex(webhook, r"def _handle_opt_out\(phone: str, tenant_id: str, db\)")
+        self.assertRegex(webhook, r"def _handle_opt_out\(phone: str, tenant_id: str, db, lead_id: str \| None = None\)")
         self.assertRegex(webhook, r'\.eq\("tenant_id", tenant_id\)')
 
     def test_legacy_booking_schema_cleanup_migration_exists(self):

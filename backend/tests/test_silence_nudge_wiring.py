@@ -49,12 +49,12 @@ def test_arm_hook_passes_every_gate_argument():
     '"direction": "inbound"',
 ])
 def test_webhook_cancels_pending_nudges_at_every_inbound_site(marker):
-    """All three WhatsApp inbound insert sites (text/media, audio, opt-out) must
-    cancel -- added 2026-09-09 alongside the opt-out message-logging site."""
+    """Every WhatsApp inbound insert site (text/media, audio, opt-out, and the shared number from
+    Ask for number, 2026-12-10) must cancel -- the opt-out site was added 2026-09-09."""
     import app.routes.webhook as wh
     src = _source(wh)
     inbound_sites = src.count(marker)
-    assert inbound_sites == 3, f"expected 3 inbound insert sites, found {inbound_sites}"
+    assert inbound_sites == 4, f"expected 4 inbound insert sites, found {inbound_sites}"
     assert src.count("cancel_pending(") == inbound_sites
 
 
@@ -62,7 +62,7 @@ def test_webhook_cancel_is_wrapped_so_it_cannot_drop_an_inbound_message():
     import app.routes.webhook as wh
     src = _source(wh)
     start = 0
-    for _ in range(3):
+    for _ in range(src.count("cancel_pending(")):
         idx = src.index("cancel_pending(", start)
         window = src[idx - 300:idx + 300]
         assert "try:" in window
