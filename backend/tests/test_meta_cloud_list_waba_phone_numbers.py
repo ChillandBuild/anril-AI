@@ -43,7 +43,7 @@ async def test_list_waba_phone_numbers_paginates():
     page1.is_success = True
     page1.json.return_value = {
         "data": [{"id": "111", "display_phone_number": "+15550100"}],
-        "paging": {"next": "https://graph.facebook.com/v21.0/waba-1/phone_numbers?after=CURSOR"},
+        "paging": {"next": "https://graph.facebook.com/v27.0/waba-1/phone_numbers?after=CURSOR"},
     }
     page2 = MagicMock()
     page2.is_success = True

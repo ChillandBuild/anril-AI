@@ -82,7 +82,8 @@ class LeadsSearchRouteTests(unittest.TestCase):
         res = self.client.get("/api/v1/leads/?search=6369781582")
 
         self.assertEqual(res.status_code, 200)
-        base.or_.assert_called_with("name.ilike.*6369781582*,phone.ilike.*6369781582*,wa_username.ilike.*6369781582*,ad_name.ilike.*6369781582*,"
+        base.or_.assert_called_with("name.ilike.*6369781582*,phone.ilike.*6369781582*,wa_username.ilike.*6369781582*,"
+                                       "wa_user_id.ilike.*6369781582*,ad_name.ilike.*6369781582*,"
                                        "sent_broadcast_names.ilike.*6369781582*")
 
     @patch("app.routes.leads.get_supabase")
@@ -114,8 +115,31 @@ class LeadsSearchRouteTests(unittest.TestCase):
         self.client.get("/api/v1/leads/?search=a,phone.ilike.*")
 
         sent = base.or_.call_args[0][0]
-        self.assertEqual(sent, "name.ilike.*aphoneilike*,phone.ilike.*aphoneilike*,wa_username.ilike.*aphoneilike*,ad_name.ilike.*aphoneilike*,"
+        self.assertEqual(sent, "name.ilike.*aphoneilike*,phone.ilike.*aphoneilike*,wa_username.ilike.*aphoneilike*,"
+                               "wa_user_id.ilike.*aphone_ilike_*,ad_name.ilike.*aphoneilike*,"
                                "sent_broadcast_names.ilike.*aphoneilike*")
+
+    @patch("app.routes.leads.get_supabase")
+    def test_search_finds_a_whatsapp_username_with_or_without_the_at(self, mock_get_db):
+        db = MagicMock()
+        base = self._wire(db)
+        mock_get_db.return_value = db
+
+        self.client.get("/api/v1/leads/?search=@lakshmi")
+
+        self.assertIn("wa_username.ilike.*lakshmi*", base.or_.call_args[0][0])
+
+    @patch("app.routes.leads.get_supabase")
+    def test_search_finds_a_whatsapp_id_with_its_dot(self, mock_get_db):
+        """A WhatsApp ID has a dot (IN.1349...), which a filter cannot carry: it becomes the one-character
+        wildcard, so IN.1349 still matches."""
+        db = MagicMock()
+        base = self._wire(db)
+        mock_get_db.return_value = db
+
+        self.client.get("/api/v1/leads/?search=IN.1349")
+
+        self.assertIn("wa_user_id.ilike.*IN_1349*", base.or_.call_args[0][0])
 
     @patch("app.routes.leads.get_supabase")
     def test_overlong_search_is_rejected(self, mock_get_db):

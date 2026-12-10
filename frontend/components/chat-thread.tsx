@@ -37,6 +37,7 @@ import { wantsBudgetLine } from "@/components/chats/wantsBudget";
 import { PhoneAvatar, SegmentChip } from "@/components/chats/PhoneAvatar";
 import { LeadBusinessChip } from "@/components/chats/LeadBusinessChip";
 import { useBusinessLines } from "@/components/BusinessLineSelect";
+import { metaErrorText } from "@/lib/metaErrorText";
 
 function isSameDay(a: Date, b: Date): boolean {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
@@ -62,7 +63,7 @@ function DeliveryTicks({ msg, onDark }: { msg: Message; onDark: boolean }) {
   const status = msg.delivery_status;
   if (status === "failed") {
     return (
-      <span className={cn("inline-flex items-center gap-0.5 font-semibold", onDark ? "text-amber-200" : "text-red-500")} title={msg.delivery_error_title || "Not delivered"}>
+      <span className={cn("inline-flex items-center gap-0.5 font-semibold", onDark ? "text-amber-200" : "text-red-500")} title={metaErrorText(msg.delivery_error_code) || msg.delivery_error_title || "Not delivered"}>
         <AlertTriangle size={11} /> Not delivered
       </span>
     );

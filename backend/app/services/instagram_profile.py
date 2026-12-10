@@ -12,10 +12,10 @@ import httpx
 
 from app.config_dynamic import get_setting
 from app.db.supabase import get_supabase
+from app.services.meta_graph import GRAPH_BASE as GRAPH_URL
 
 logger = logging.getLogger(__name__)
 
-GRAPH_URL = "https://graph.facebook.com/v21.0"
 # Old leads were named "Instagram User 178414"; new ones "Instagram customer ·0858".
 _PLACEHOLDER_RE = re.compile(r"^Instagram (User \w+|customer ·\w+)$")
 

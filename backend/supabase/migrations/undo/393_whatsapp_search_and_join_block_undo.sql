@@ -1,0 +1,1 @@
+-- Undo 393: re-run 341_chats_order_not_sent.sql (Chats search) and 392_join_wa_lead_fix.sql (join without carrying a block).

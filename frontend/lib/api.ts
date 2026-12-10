@@ -382,6 +382,8 @@ export interface Message {
   /** Real WhatsApp/Meta receipt: sent ✓, delivered ✓✓, read ✓✓ (blue), failed. */
   delivery_status?: "sent" | "delivered" | "read" | "failed" | null;
   delivery_error_title?: string | null;
+  /** Meta's error code on a failed send, for plain words (lib/metaErrorText.ts). */
+  delivery_error_code?: number | null;
   /** The teammate who sent an outbound reply (null for AI, automations and older rows). */
   sent_by_user_id?: string | null;
   sent_by_name?: string | null;

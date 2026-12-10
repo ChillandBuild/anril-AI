@@ -496,8 +496,14 @@ def _filtered_leads_query(db, ctx: dict, f: LeadFilters, columns: str = "*", cou
         # One OR across everything a person can be found by: name, phone, the ad they came
         # from, the ad campaign, and the broadcasts they were sent (sent_broadcast_names is a
         # computed field, migration 279, so this stays one short request at any size).
-        clauses = [f"name.ilike.*{search_term}*", f"phone.ilike.*{search_term}*", f"wa_username.ilike.*{search_term}*", f"ad_name.ilike.*{search_term}*",
-                   f"sent_broadcast_names.ilike.*{search_term}*"]
+        # WhatsApp: the @username is stored without its @, and a WhatsApp ID's dot (IN.1349...) can't go in a
+        # filter, so it becomes "_", the one-character wildcard.
+        handle = search_term.lstrip("@")
+        wa_id_term = _sanitize_search(f.search.replace(".", "_"))
+        clauses = [f"name.ilike.*{search_term}*", f"phone.ilike.*{search_term}*",
+                   *([f"wa_username.ilike.*{handle}*"] if handle else []),
+                   *([f"wa_user_id.ilike.*{wa_id_term}*"] if wa_id_term else []),
+                   f"ad_name.ilike.*{search_term}*", f"sent_broadcast_names.ilike.*{search_term}*"]
         campaign_ids = _memo_get(memo, ("search-campaigns", search_term),
                                  lambda: _campaign_ids_matching(db, tenant_id, search_term))
         if campaign_ids:

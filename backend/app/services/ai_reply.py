@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 from app.config_dynamic import get_setting, require_tenant_setting
 from app.services.gemini_client import gemini_chat_completion, gemini_chat_completion_with_tools
+from app.services.meta_graph import GRAPH_BASE
 
 # Replies run on Gemini only (operator decision 2026-11-10, see decisions/log.md). A stored
 # ai_reply_model keeps its "google/" prefix; the part after it is Gemini's own model id.
@@ -982,7 +983,7 @@ async def send_instagram(ig_user_id: str, message: str, tenant_id: str | None = 
         logger.error(f"instagram_access_token not configured for tenant {tenant_id} — cannot send Instagram DM")
         return None
     try:
-        url = "https://graph.facebook.com/v21.0/me/messages"
+        url = f"{GRAPH_BASE}/me/messages"
         async with httpx.AsyncClient() as client:
             resp = await _post_dm(client, url, access_token,
                                   {"recipient": {"id": ig_user_id}, "message": {"text": message}}, reply_to)
@@ -1061,7 +1062,7 @@ async def send_facebook(fb_user_id: str, message: str, tenant_id: str | None = N
         logger.error(f"facebook_access_token not configured for tenant {tenant_id} — cannot send Facebook DM")
         return None
     try:
-        url = "https://graph.facebook.com/v21.0/me/messages"
+        url = f"{GRAPH_BASE}/me/messages"
         async with httpx.AsyncClient() as client:
             resp = await _post_dm(client, url, access_token,
                                   {"recipient": {"id": fb_user_id}, "message": {"text": message}}, reply_to)

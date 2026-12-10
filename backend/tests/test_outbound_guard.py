@@ -54,7 +54,7 @@ class TestDryRunBlocking:
         client = httpx.Client(transport=httpx.MockTransport(handler))
 
         response = client.post(
-            "https://graph.facebook.com/v21.0/123/messages",
+            "https://graph.facebook.com/v27.0/123/messages",
             json={"to": "919800000001", "type": "text", "text": {"body": "test"}},
         )
 
@@ -157,7 +157,7 @@ class TestDryRunBlocking:
         handler, requests_sent = _create_mock_transport()
         client = httpx.Client(transport=httpx.MockTransport(handler))
 
-        response = client.get("https://graph.facebook.com/v21.0/me")
+        response = client.get("https://graph.facebook.com/v27.0/me")
 
         # GET request should be sent to the transport
         assert len(requests_sent) == 1
@@ -177,7 +177,7 @@ class TestDryRunBlocking:
 
         # Test with various formatting of the same number
         response = client.post(
-            "https://graph.facebook.com/v21.0/123/messages",
+            "https://graph.facebook.com/v27.0/123/messages",
             json={"to": "+91 98000 00001", "type": "text", "text": {"body": "test"}},
         )
 
@@ -196,7 +196,7 @@ class TestDryRunBlocking:
         handler, requests_sent = _create_mock_transport()
         client = httpx.Client(transport=httpx.MockTransport(handler))
 
-        client.post("https://graph.facebook.com/v21.0/123/messages", json={"to": "no-digits"})
+        client.post("https://graph.facebook.com/v27.0/123/messages", json={"to": "no-digits"})
 
         assert len(requests_sent) == 0
 
@@ -234,7 +234,7 @@ class TestDryRunBlocking:
         client = httpx.Client(transport=httpx.MockTransport(handler))
 
         response = client.post(
-            "https://graph.facebook.com/v21.0/123/messages",
+            "https://graph.facebook.com/v27.0/123/messages",
             json={"to": "919800000001"},
         )
 
@@ -254,7 +254,7 @@ class TestDryRunBlocking:
         async def test():
             async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
                 response = await client.post(
-                    "https://graph.facebook.com/v21.0/123/messages",
+                    "https://graph.facebook.com/v27.0/123/messages",
                     json={"to": "919800000001"},
                 )
                 assert response.status_code == 200
@@ -349,7 +349,7 @@ class TestDryRunBlocking:
         client = httpx.Client(transport=httpx.MockTransport(handler))
 
         response = client.post(
-            "https://graph.facebook.com/v21.0/123/messages",
+            "https://graph.facebook.com/v27.0/123/messages",
             json={"to": "919800000001"},
         )
 

@@ -40,6 +40,9 @@ def _meta_error_detail(error_msg: str) -> str:
     m = _re.search(r'"message"\s*:\s*"((?:[^"\\]|\\.)*)"', error_msg)
     msg = m.group(1).encode().decode("unicode_escape") if m else error_msg.strip()
     msg = _re.sub(r"^\d{3}:\s*", "", msg)
+    code = _re.search(r'"code"\s*:\s*(\d+)', error_msg) or _re.search(r"\(#(\d+)\)", error_msg)
+    if code and f"(#{code.group(1)})" not in msg:
+        msg = f"(#{code.group(1)}) {msg}"  # the failed CSV turns Meta's code into plain words
     return msg[:300]
 
 

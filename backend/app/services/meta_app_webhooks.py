@@ -15,10 +15,10 @@ import logging
 import httpx
 
 from app.config import settings as env_settings
+from app.services.meta_graph import GRAPH_BASE as GRAPH
 
 logger = logging.getLogger(__name__)
 
-GRAPH = "https://graph.facebook.com/v21.0"
 _RENDER_BASE_URL = "https://aira-ai-5tfr.onrender.com"
 
 # channel -> (Meta webhook object, shared callback path, subscribed fields)

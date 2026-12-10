@@ -21,10 +21,10 @@ import httpx
 
 from app.config_dynamic import get_setting
 from app.db.supabase import get_supabase
+from app.services.meta_graph import GRAPH_BASE as GRAPH
 
 logger = logging.getLogger(__name__)
 
-GRAPH = "https://graph.facebook.com/v25.0"
 BATCH_ITEMS = 100          # items per push (each can be up to 400 sizes x colours)
 _ID_CHUNK = 80             # ids per .in_() filter, keeps the URL short
 _MAX_PHOTOS = 10

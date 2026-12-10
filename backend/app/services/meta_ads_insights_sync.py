@@ -16,10 +16,10 @@ import httpx
 
 from app.db.supabase import get_supabase
 from app.services.growth import get_or_create_campaign
+from app.services.meta_graph import GRAPH_BASE as _GRAPH_BASE
 
 logger = logging.getLogger(__name__)
 
-_GRAPH_BASE = "https://graph.facebook.com/v21.0"
 _INSIGHT_FIELDS = (
     "ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,"
     "optimization_goal,inline_link_clicks,clicks,spend,impressions,reach,actions"

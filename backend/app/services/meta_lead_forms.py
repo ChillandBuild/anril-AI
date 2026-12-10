@@ -38,10 +38,10 @@ from app.config import settings as env_settings
 from app.config_dynamic import get_setting
 from app.db.supabase import get_supabase
 from app.services.meta_ads_insights_sync import _get_ads_credentials
+from app.services.meta_graph import GRAPH_BASE as GRAPH
 
 logger = logging.getLogger(__name__)
 
-GRAPH = "https://graph.facebook.com/v25.0"
 LEAD_FIELDS = (
     "id,created_time,field_data,form_id,ad_id,ad_name,adset_id,adset_name,"
     "campaign_id,campaign_name,is_organic,platform,custom_disclaimer_responses"

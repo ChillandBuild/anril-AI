@@ -9,6 +9,7 @@ from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIASGIMiddleware
 from app.dependencies.auth import get_current_user, rate_limit_user_id
+from app.services.meta_graph import GRAPH_BASE
 
 import os
 from app.config import settings
@@ -137,7 +138,7 @@ async def _check_token_health() -> None:
             if wa_token and wa_phone_id:
                 try:
                     r = await client.get(
-                        f"https://graph.facebook.com/v21.0/{wa_phone_id}",
+                        f"{GRAPH_BASE}/{wa_phone_id}",
                         params={"fields": "display_phone_number", "access_token": wa_token},
                     )
                     data = r.json()
@@ -151,7 +152,7 @@ async def _check_token_health() -> None:
             if ig_token:
                 try:
                     r = await client.get(
-                        "https://graph.facebook.com/v21.0/me",
+                        f"{GRAPH_BASE}/me",
                         params={"fields": "id", "access_token": ig_token},
                     )
                     data = r.json()
@@ -165,7 +166,7 @@ async def _check_token_health() -> None:
             if fb_token:
                 try:
                     r = await client.get(
-                        "https://graph.facebook.com/v21.0/me",
+                        f"{GRAPH_BASE}/me",
                         params={"fields": "id", "access_token": fb_token},
                     )
                     data = r.json()

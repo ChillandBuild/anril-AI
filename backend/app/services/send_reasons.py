@@ -51,6 +51,35 @@ META_CODE_TEXT: dict[str, str] = {
     "131000": "WhatsApp had a problem on its side. Try again later.",
     "131016": "WhatsApp is busy right now. Try again later.",
     "130472": "WhatsApp is running an experiment, so this person can't get the message.",
+    # The rest of Meta's Cloud API error list that a send or a delivery receipt can return (read 2026-12-10).
+    # Template-creation (2388xxx), number registration (133xxx) and sync codes never come from a send.
+    "0": "Your WhatsApp connection has expired. Reconnect it in Settings.",
+    "3": "Your WhatsApp connection is missing a permission. Reconnect it in Settings.",
+    "131005": "Your WhatsApp connection is missing a permission. Reconnect it in Settings.",
+    "1": "WhatsApp had a problem on its side. Try again later.",
+    "2": "WhatsApp had a problem on its side. Try again later.",
+    "4": "WhatsApp is slowing this account down. Try again in a few minutes.",
+    "80007": "WhatsApp is slowing this account down. Try again in a few minutes.",
+    "131057": "Your WhatsApp account is under maintenance at Meta. Try again in a few minutes.",
+    "2494100": "Your WhatsApp account is under maintenance at Meta. Try again in a few minutes.",
+    "130403": "This person has blocked your business on WhatsApp.",
+    "33": "This WhatsApp business number no longer exists. Reconnect your number in Settings.",
+    "368": "Meta has restricted your WhatsApp account for a policy issue. Check it in Meta Business Manager.",
+    "130497": "Your WhatsApp account isn't allowed to message people in this country.",
+    "131037": "Your WhatsApp number's display name isn't approved yet. Check it in Meta Business Manager.",
+    "131045": "The sending number isn't registered on WhatsApp yet.",
+    "131008": "WhatsApp refused the message details. Check the template and its values.",
+    "131009": "WhatsApp refused the message details. Check the template and its values.",
+    "135000": "WhatsApp refused the message details. Check the template and its values.",
+    "132018": "The template and its values don't match. Check the message's variables.",
+    "132007": "Meta says this template breaks WhatsApp's rules. Edit it or make a new one.",
+    "132015": "Meta paused this template for low quality. Edit it to use it again.",
+    "132016": "Meta switched this template off for good. Make a new template.",
+    "131063": "Marketing templates are switched off for this number in Meta.",
+    "131064": "Meta limited sending because some templates were in the wrong category. It lifts after a while.",
+    "131066": "Meta held back this marketing message because of the template's quality or price limit. Try again later",
+    "132068": "The WhatsApp form in this message is blocked. Fix the form and send again.",
+    "132069": "This WhatsApp form was sent too many times in the last hour. Try again later.",
 }
 
 # The code each short slug stands for (so "undeliverable" and 131026 read the same).
@@ -101,6 +130,21 @@ REASON_TEXT: dict[str, str] = {
     "skipped_window": "More than 24 hours since their last message and no approved template was set for this step",
     "outside_window": "More than 24 hours since their last message and no approved template was set for this step",
     "send_failed": "WhatsApp didn't send it",
+    # broadcast recipients (upload.py: _map_meta_error, the opt-in check, the delivery receipt)
+    "invalid_number": "This phone number isn't valid",
+    "recipient_not_found": "WhatsApp couldn't find this number",
+    "rate_limit": "WhatsApp is slowing this account down. Try again in a minute.",
+    "template_paused": "Meta paused this template. Edit it or wait for Meta to switch it back on",
+    "template_rejected": "Meta rejected this template",
+    "template_params_invalid": "The template and its values don't match. Check the message's variables.",
+    "message_not_sent": "WhatsApp didn't send it",
+    "user_blocked": "WhatsApp says this number is blocked",
+    "session_expired": "Your WhatsApp connection has expired. Reconnect it in Settings.",
+    "unsupported_message": "WhatsApp can't send this kind of message.",
+    "api_error": "WhatsApp didn't send it",
+    "opt_in_source_missing": "Not sent: there's no record of how this person agreed to get messages",
+    "negative_reply_excluded": "Left out because they said no to an earlier message",
+    "delivery_failed": "Sent, but WhatsApp couldn't deliver it",
 }
 
 _CODE_RE = re.compile(r'"code"\s*:\s*(\d+)')
@@ -115,6 +159,11 @@ _KIND_BY_CODE = {
     "131030": "other",
     "132000": "template", "132001": "template", "132005": "template", "132012": "template",
     "131058": "template",
+    "132018": "template", "132007": "template", "132015": "template", "132016": "template",
+    "131063": "template", "131064": "template",
+    "1": "retry", "2": "retry", "4": "retry", "80007": "retry", "131057": "retry", "2494100": "retry",
+    "132069": "retry", "131066": "retry",
+    "130403": "stopped",
 }
 _KIND_BY_SLUG = {
     "opted_out": "stopped", "opted out": "stopped", "blocked": "stopped", "lead blocked": "stopped",

@@ -33,6 +33,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 from app.services import deal_engine, form_texts, intake
+from app.services.meta_graph import GRAPH_BASE as GRAPH
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +41,6 @@ FEATURE_KEY = "whatsapp_forms"
 COLLECT_CHAT, COLLECT_FORM = "chat", "form"
 FLOW_JSON_VERSION = "7.3"
 FLOW_MESSAGE_VERSION = "3"
-GRAPH = "https://graph.facebook.com/v21.0"
 TOKEN_PREFIX = "wf1"
 PUBLISHING_GRACE = timedelta(minutes=5)
 

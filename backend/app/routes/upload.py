@@ -17,6 +17,7 @@ from app.services.delivery_status import nearest_record, nearest_status, parse_t
 from app.services.gemini_client import gemini_extract_contacts_csv
 from app.services.growth import get_or_create_campaign, record_stage_event, sync_follow_up_jobs
 from app.services.meta_cloud import send_template_message
+from app.services import send_reasons
 from app.services.broadcast_executor import next_send_time
 from app.services import reach_audience, reach_results, reports_campaigns
 from app.services.reports_common import phone_cell
@@ -103,7 +104,23 @@ def _meta_error_detail(error_msg: str) -> str:
     if not msg:
         msg = error_msg.strip()
     msg = re.sub(r"^\d{3}:\s*", "", msg)  # strip leading "400: " from HTTPException str
+    code = _meta_error_code(error_msg)
+    if code is not None and f"(#{code})" not in msg:
+        msg = f"(#{code}) {msg}"  # keeps the plain reason in the failed CSV matchable to Meta's code
     return msg[:300]
+
+
+# The failed CSV: plain words first, then our short code and WhatsApp's own words for whoever digs deeper.
+FAILED_CSV_COLUMNS = ["phone", "name", "reason", "fail_reason", "fail_detail", "broadcast_id", "broadcast_timestamp"]
+
+
+def _csv_reason(fail_reason: str | None, fail_detail: str | None) -> str:
+    """Plain words for one failed-CSV row: Meta's error code when the detail carries a known one,
+    else the short code we stored (send_reasons has words for every one)."""
+    code = send_reasons.meta_code(fail_detail)
+    if code in send_reasons.META_CODE_TEXT:
+        return send_reasons.META_CODE_TEXT[code]
+    return send_reasons.plain_reason(fail_reason or "api_error")
 
 
 def _map_meta_error(error_msg: str) -> str:
@@ -2321,23 +2338,23 @@ async def get_failed_csv(
                     lead_ids_fb = [r["lead_id"] for r in failed_msgs.data if r.get("lead_id")]
                     leads_fb = db.table("leads").select("id,phone,name").in_("id", lead_ids_fb).eq("tenant_id", tenant_id).execute()
                     output = io.StringIO()
-                    writer = csv.DictWriter(output, fieldnames=["phone", "name", "fail_reason", "fail_detail", "broadcast_id", "broadcast_timestamp"])
+                    writer = csv.DictWriter(output, fieldnames=FAILED_CSV_COLUMNS)
                     writer.writeheader()
                     for lead in (leads_fb.data or []):
-                        writer.writerow({"phone": phone_cell(lead.get("phone")), "name": lead.get("name", ""), "fail_reason": "delivery_failed", "fail_detail": "", "broadcast_id": broadcast_id, "broadcast_timestamp": broadcast_ts})
+                        writer.writerow({"phone": phone_cell(lead.get("phone")), "name": lead.get("name", ""), "reason": _csv_reason("delivery_failed", ""), "fail_reason": "delivery_failed", "fail_detail": "", "broadcast_id": broadcast_id, "broadcast_timestamp": broadcast_ts})
                     return Response(content=output.getvalue(), media_type="text/csv", headers={"Content-Disposition": f"attachment; filename=failed_{broadcast_id[:8]}.csv"})
         except Exception as e:
             logger.warning(f"Fallback failed-csv lookup failed: {e}")
         # Return empty CSV instead of 404 JSON
         output = io.StringIO()
-        writer = csv.DictWriter(output, fieldnames=["phone", "name", "fail_reason", "fail_detail", "broadcast_id", "broadcast_timestamp"])
+        writer = csv.DictWriter(output, fieldnames=FAILED_CSV_COLUMNS)
         writer.writeheader()
         return Response(content=output.getvalue(), media_type="text/csv", headers={"Content-Disposition": f"attachment; filename=failed_{broadcast_id[:8]}.csv"})
 
     output = io.StringIO()
     writer = csv.DictWriter(
         output,
-        fieldnames=["phone", "name", "fail_reason", "fail_detail", "broadcast_id", "broadcast_timestamp"],
+        fieldnames=FAILED_CSV_COLUMNS,
     )
     writer.writeheader()
     for row in outcome["failures"]:
@@ -2346,6 +2363,7 @@ async def get_failed_csv(
         writer.writerow({
             "phone": phone_cell(row.get("phone")),
             "name": row.get("name", ""),
+            "reason": _csv_reason(row.get("fail_reason"), row.get("fail_detail")),
             "fail_reason": row.get("fail_reason", ""),
             "fail_detail": row.get("fail_detail", ""),
             "broadcast_id": broadcast_id,

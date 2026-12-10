@@ -82,6 +82,7 @@ class Message(MessageBase):
     media_mime_type: Optional[str] = None
     delivery_status: Optional[str] = None
     delivery_error_title: Optional[str] = None
+    delivery_error_code: Optional[int] = None  # plain words in the chat tooltip (frontend lib/metaErrorText.ts)
     sent_by_user_id: Optional[UUID] = None
     sent_by_name: Optional[str] = None
     # A sent template's words; content keeps the "[Template: name]" marker (migration 350).

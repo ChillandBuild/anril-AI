@@ -22,6 +22,7 @@ from app.services.assignment_rules import get_channel_rules, legacy_fields, vali
 from app.services import astro_bridge, cost_privacy, razorpay_oauth
 from app.services.intake import get_intake_config, save_intake_config
 from app.services.numbers_pool import normalize_phone_number
+from app.services.meta_graph import GRAPH_BASE
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -657,7 +658,7 @@ async def _resolve_token_app_id(access_token: str) -> tuple[str | None, bool]:
     try:
         async with httpx.AsyncClient() as client:
             r = await client.get(
-                "https://graph.facebook.com/v21.0/debug_token",
+                f"{GRAPH_BASE}/debug_token",
                 params={
                     "input_token": access_token,
                     "access_token": f"{env_settings.meta_app_id}|{env_settings.meta_app_secret}",
@@ -716,7 +717,7 @@ async def activate_channel(
         account = normalize_account_id(raw_account)
         async with httpx.AsyncClient() as client:
             response = await client.get(
-                f"https://graph.facebook.com/v21.0/{account}",
+                f"{GRAPH_BASE}/{account}",
                 params={
                     "fields": "id,name,account_status,currency,timezone_name",
                     "access_token": token,
@@ -841,7 +842,7 @@ async def activate_channel(
 
         async with httpx.AsyncClient() as client:
             r = await client.get(
-                f"https://graph.facebook.com/v21.0/{phone_id}",
+                f"{GRAPH_BASE}/{phone_id}",
                 params={"fields": "display_phone_number,verified_name", "access_token": token},
                 timeout=10.0,
             )
@@ -853,7 +854,7 @@ async def activate_channel(
         if waba_id:
             async with httpx.AsyncClient() as client:
                 sub_r = await client.post(
-                    f"https://graph.facebook.com/v21.0/{waba_id}/subscribed_apps",
+                    f"{GRAPH_BASE}/{waba_id}/subscribed_apps",
                     params={"access_token": token},
                     timeout=10.0,
                 )
@@ -925,7 +926,7 @@ async def activate_channel(
 
     async with httpx.AsyncClient() as client:
         r = await client.get(
-            "https://graph.facebook.com/v21.0/me",
+            f"{GRAPH_BASE}/me",
             params={"fields": "name,id", "access_token": token},
             timeout=10.0,
         )
@@ -963,7 +964,7 @@ async def activate_channel(
     )
     async with httpx.AsyncClient() as client:
         sub_r = await client.post(
-            f"https://graph.facebook.com/v21.0/{page_id}/subscribed_apps",
+            f"{GRAPH_BASE}/{page_id}/subscribed_apps",
             params={"subscribed_fields": sub_fields, "access_token": token},
             timeout=10.0,
         )
@@ -1038,7 +1039,7 @@ async def whatsapp_embedded_signup(
 
     async with httpx.AsyncClient() as client:
         sub_r = await client.post(
-            f"https://graph.facebook.com/v21.0/{payload.waba_id}/subscribed_apps",
+            f"{GRAPH_BASE}/{payload.waba_id}/subscribed_apps",
             params={"access_token": access_token},
             timeout=10.0,
         )
@@ -1049,7 +1050,7 @@ async def whatsapp_embedded_signup(
 
     async with httpx.AsyncClient() as client:
         info_r = await client.get(
-            f"https://graph.facebook.com/v21.0/{payload.phone_number_id}",
+            f"{GRAPH_BASE}/{payload.phone_number_id}",
             params={"fields": "display_phone_number,verified_name", "access_token": access_token},
             timeout=10.0,
         )
@@ -1166,7 +1167,7 @@ async def _unsubscribe_channel_webhook(db, tenant_id: str, channel: str) -> bool
                 return False
             async with httpx.AsyncClient() as client:
                 await client.delete(
-                    f"https://graph.facebook.com/v21.0/{waba_id}/subscribed_apps",
+                    f"{GRAPH_BASE}/{waba_id}/subscribed_apps",
                     params={"access_token": token},
                     timeout=10.0,
                 )
@@ -1178,7 +1179,7 @@ async def _unsubscribe_channel_webhook(db, tenant_id: str, channel: str) -> bool
                 return False
             async with httpx.AsyncClient() as client:
                 await client.delete(
-                    f"https://graph.facebook.com/v25.0/{page_id}/subscribed_apps",
+                    f"{GRAPH_BASE}/{page_id}/subscribed_apps",
                     params={"access_token": token},
                     timeout=10.0,
                 )
@@ -1561,7 +1562,7 @@ async def complete_meta_business_login(
     try:
         async with httpx.AsyncClient() as client:
             response = await client.post(
-                f"https://graph.facebook.com/v25.0/{payload.page_id}/subscribed_apps",
+                f"{GRAPH_BASE}/{payload.page_id}/subscribed_apps",
                 params={
                     "subscribed_fields": "messages,messaging_postbacks,message_deliveries,message_reads,messaging_referrals",
                     "access_token": page_token,
@@ -1726,13 +1727,13 @@ async def complete_unified_meta_signup(
     try:
         async with httpx.AsyncClient() as client:
             waba_response = await client.post(
-                f"https://graph.facebook.com/v21.0/{waba_id}/subscribed_apps",
+                f"{GRAPH_BASE}/{waba_id}/subscribed_apps",
                 params={"access_token": access_token},
                 timeout=10.0,
             )
             subscribed_whatsapp = bool(waba_response.json().get("success", False))
             phone_response = await client.get(
-                f"https://graph.facebook.com/v21.0/{phone_number_id}",
+                f"{GRAPH_BASE}/{phone_number_id}",
                 params={"fields": "display_phone_number,verified_name", "access_token": access_token},
                 timeout=10.0,
             )
@@ -1741,7 +1742,7 @@ async def complete_unified_meta_signup(
             business_name = phone_data.get("verified_name")
             if page:
                 page_response = await client.post(
-                    f"https://graph.facebook.com/v25.0/{payload.page_id}/subscribed_apps",
+                    f"{GRAPH_BASE}/{payload.page_id}/subscribed_apps",
                     params={
                         "subscribed_fields": "messages,messaging_postbacks,message_deliveries,message_reads,messaging_referrals",
                         "access_token": page["access_token"],
@@ -1963,7 +1964,7 @@ async def facebook_embedded_signup(
 
     async with httpx.AsyncClient() as client:
         pages_r = await client.get(
-            "https://graph.facebook.com/v21.0/me/accounts",
+            f"{GRAPH_BASE}/me/accounts",
             params={
                 "fields": "id,name,access_token,instagram_business_account",
                 "access_token": user_token,
@@ -1989,7 +1990,7 @@ async def facebook_embedded_signup(
     sub_fields = "messages,messaging_postbacks,message_deliveries,message_reads,messaging_referrals"
     async with httpx.AsyncClient() as client:
         sub_r = await client.post(
-            f"https://graph.facebook.com/v21.0/{page_id}/subscribed_apps",
+            f"{GRAPH_BASE}/{page_id}/subscribed_apps",
             params={"subscribed_fields": sub_fields, "access_token": page_token},
             timeout=10.0,
         )

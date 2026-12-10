@@ -22,6 +22,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from app.config_dynamic import get_setting, invalidate_cache
 from app.services import entitlements
+from app.services.meta_graph import GRAPH_BASE
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,6 @@ MAX_DAILY_PER_TEMPLATE = 100_000
 UNKNOWN_KEY_TTL_SECONDS = 60
 UNKNOWN_KEY_CACHE_SIZE = 1024
 USAGE_RPC = "record_private_send_usage"
-GRAPH_BASE = "https://graph.facebook.com/v21.0"
 META_TIMEOUT_SECONDS = 15.0
 APPROVED = "APPROVED"
 

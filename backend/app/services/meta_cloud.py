@@ -14,6 +14,7 @@ from app.config_dynamic import get_setting
 from app.services import template_rules
 from app.services.blocked_guard import guard_whatsapp_recipient
 from app.services.wa_identity import is_bsuid
+from app.services.meta_graph import GRAPH_BASE as _GRAPH_BASE
 
 logger = logging.getLogger(__name__)
 
@@ -91,8 +92,6 @@ INTERACTIVE_BODY_MAX = 1024
 INTERACTIVE_FOOTER_MAX = 60
 CTA_URL_MAX = 2000
 
-_GRAPH_BASE = "https://graph.facebook.com/v21.0"
-_BUSINESS_LOGIN_GRAPH_BASE = "https://graph.facebook.com/v25.0"
 
 # Meta's messaging-limit enums -> unique users per rolling 24h. Covers the
 # portfolio-level `whatsapp_business_manager_messaging_limit` (TIER_250/2K/
@@ -211,7 +210,7 @@ async def exchange_embedded_signup_code(code: str) -> dict:
         )
     async with httpx.AsyncClient() as client:
         resp = await client.get(
-            "https://graph.facebook.com/v25.0/oauth/access_token",
+            f"{_GRAPH_BASE}/oauth/access_token",
             params={
                 "client_id": env_settings.meta_app_id,
                 "client_secret": env_settings.meta_app_secret,
@@ -269,7 +268,7 @@ async def _debug_token_granular_scopes(client: httpx.AsyncClient, access_token: 
         return {}
     try:
         response = await client.get(
-            f"{_BUSINESS_LOGIN_GRAPH_BASE}/debug_token",
+            f"{_GRAPH_BASE}/debug_token",
             params={
                 "input_token": access_token,
                 "access_token": f"{env_settings.meta_app_id}|{env_settings.meta_app_secret}",
@@ -325,7 +324,7 @@ async def _read_granted_asset(
     """Read one granted asset by id. Returns None when Meta will not hand it over."""
     try:
         response = await client.get(
-            f"{_BUSINESS_LOGIN_GRAPH_BASE}/{node_id}",
+            f"{_GRAPH_BASE}/{node_id}",
             params={"fields": fields, "access_token": access_token},
             timeout=10.0,
         )
@@ -365,7 +364,7 @@ async def _list_token_edge(client: httpx.AsyncClient, access_token: str, edge: s
     me/accounts listed the picked Page. So this only ever adds assets —
     it can never be the reason a signup fails.
     """
-    url = f"{_BUSINESS_LOGIN_GRAPH_BASE}/me/{edge}"
+    url = f"{_GRAPH_BASE}/me/{edge}"
     params: dict | None = {"fields": fields, "access_token": access_token, "limit": 100}
     items: list[dict] = []
     while url:
@@ -422,7 +421,7 @@ async def verify_waba_phone_number(waba_id: str, phone_number_id: str, access_to
     Both IDs originate in the browser's Embedded Signup event, so this must be
     checked with the server-held token before a tenant can claim either asset.
     """
-    url = f"{_BUSINESS_LOGIN_GRAPH_BASE}/{waba_id}/phone_numbers"
+    url = f"{_GRAPH_BASE}/{waba_id}/phone_numbers"
     params: dict | None = {"fields": "id", "limit": 100, "access_token": access_token}
     try:
         async with httpx.AsyncClient() as client:
@@ -1516,7 +1515,7 @@ async def update_template_on_meta(
 ) -> dict:
     """
     Update a rejected/paused template on Meta.
-    Calls POST https://graph.facebook.com/v21.0/{template_id} with updated components.
+    Calls POST /{template_id} on the Graph API with updated components.
     """
     _, tok = _creds("placeholder", access_token, tenant_id)
     url = f"{_GRAPH_BASE}/{meta_template_id}"

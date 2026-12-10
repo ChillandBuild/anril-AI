@@ -2,6 +2,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from app.services.meta_graph import GRAPH_BASE
+
 
 @pytest.mark.asyncio
 async def test_request_coexistence_sync_posts_both_sync_types():
@@ -27,7 +29,7 @@ async def test_request_coexistence_sync_posts_both_sync_types():
 
     assert len(posted) == 2
     urls = {p[0] for p in posted}
-    assert urls == {"https://graph.facebook.com/v21.0/phone-1/smb_app_data"}
+    assert urls == {f"{GRAPH_BASE}/phone-1/smb_app_data"}
     sync_types = {p[1]["sync_type"] for p in posted}
     assert sync_types == {"smb_app_state_sync", "history"}
     for _url, body, headers in posted:

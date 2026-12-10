@@ -685,7 +685,7 @@ def test_other_tenants_creatives_are_untouched():
 
 def _graph_error(code, message="Error validating access token"):
     import httpx
-    req = httpx.Request("GET", "https://graph.facebook.com/v21.0/act_1/insights")
+    req = httpx.Request("GET", "https://graph.facebook.com/v27.0/act_1/insights")
     resp = httpx.Response(400, json={"error": {"message": message, "type": "OAuthException", "code": code}}, request=req)
     return httpx.HTTPStatusError("400 Bad Request", request=req, response=resp)
 

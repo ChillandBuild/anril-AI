@@ -1,6 +1,8 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+
+from app.services.meta_graph import GRAPH_VERSION
 from fastapi import HTTPException
 
 
@@ -156,7 +158,7 @@ class _GranularScopeMetaClient:
         return False
 
     async def get(self, url, *args, **kwargs):
-        path = url.rsplit("/v25.0/", 1)[-1]
+        path = url.rsplit(f"/{GRAPH_VERSION}/", 1)[-1]
         self.paths.append(path)
         if path == "debug_token":
             return _UnifiedResponse({"data": {
@@ -209,7 +211,7 @@ class _UntargetedGrantMetaClient(_GranularScopeMetaClient):
     grants carried no target_ids, but me/accounts and me/adaccounts listed the picks."""
 
     async def get(self, url, *args, **kwargs):
-        path = url.rsplit("/v25.0/", 1)[-1]
+        path = url.rsplit(f"/{GRAPH_VERSION}/", 1)[-1]
         self.paths.append(path)
         if path == "debug_token":
             return _UnifiedResponse({"data": {

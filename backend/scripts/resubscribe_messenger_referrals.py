@@ -17,8 +17,8 @@ import httpx
 
 from app.db.supabase import get_supabase
 from app.services.meta_app_webhooks import WEBHOOK_OBJECTS, ensure_app_webhook_subscription
+from app.services.meta_graph import GRAPH_BASE as GRAPH
 
-GRAPH = "https://graph.facebook.com/v21.0"
 FIELDS = WEBHOOK_OBJECTS["facebook"][2]
 
 

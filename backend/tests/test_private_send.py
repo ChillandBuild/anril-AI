@@ -18,6 +18,8 @@ import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives import serialization
+
+from app.services.meta_graph import GRAPH_VERSION
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -658,7 +660,7 @@ def test_reply_mode_calls_subscribed_apps_and_saves(env, monkeypatch, mode, meth
     _meta_transport(monkeypatch, handler)
     res = env.client.patch(f"{OPERATOR_BASE}/settings", json={"reply_mode": mode})
     assert res.status_code == 200 and res.json()["reply_mode"] == mode
-    assert seen == [(method, "/v21.0/waba-1/subscribed_apps", "Bearer EAAB-secret-token", {})]
+    assert seen == [(method, f"/{GRAPH_VERSION}/waba-1/subscribed_apps", "Bearer EAAB-secret-token", {})]
     assert _saved(env, ps.REPLY_MODE_KEY) == mode
 
 

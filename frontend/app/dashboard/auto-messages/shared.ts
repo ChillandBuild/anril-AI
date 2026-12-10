@@ -1,3 +1,4 @@
+import { metaErrorText } from "@/lib/metaErrorText";
 import { formatDate } from "@/lib/utils";
 import type { AutoMessageEvent, AutoMessageSend, AutoMessageVarSource, AutoMessageVariable } from "@/lib/api";
 
@@ -122,21 +123,6 @@ const REASON_TEXT: Record<string, string> = {
   not_on_whatsapp: "This number is not on WhatsApp",
 };
 
-/** Meta error codes, in the same words the backend uses for preview sends. A failed live send stores
- *  Meta's raw JSON reply in reason, so these are matched from its "code" field. */
-const META_CODE_TEXT: Record<string, string> = {
-  "131026": "WhatsApp couldn't deliver to this number. Check that it is on WhatsApp.",
-  "131030": "This number isn't on your WhatsApp test list yet.",
-  "131042": "A payment problem on your Meta account",
-  "131056": "WhatsApp is slowing this account down. Try again in a minute.",
-  "130429": "WhatsApp is slowing this account down. Try again in a minute.",
-  "132000": "The template and its values don't match. Check the message's variables.",
-  "132001": "WhatsApp can't find this template. It may have been deleted.",
-  "132005": "The template and its values don't match. Check the message's variables.",
-  "132012": "The template and its values don't match. Check the message's variables.",
-  "190": "Your WhatsApp connection has expired. Reconnect it in Settings.",
-};
-
 const META_CODE_RE = /"code"\s*:\s*(\d+)/;
 const META_MESSAGE_RE = /"message"\s*:\s*"([^"]+)"/;
 const GENERIC_FAILURE = "WhatsApp could not send this message";
@@ -148,7 +134,8 @@ export function reasonText(status: AutoMessageSend["status"], reason: string | n
   if (known) return known;
   if (status !== "failed") return reason.includes("_") && !reason.includes(" ") ? reason.replace(/_/g, " ") : reason;
   const code = META_CODE_RE.exec(reason)?.[1];
-  if (code && META_CODE_TEXT[code]) return META_CODE_TEXT[code];
+  const codeText = metaErrorText(code);
+  if (codeText) return codeText;
   const message = META_MESSAGE_RE.exec(reason)?.[1];
   return message ? `WhatsApp refused it: ${message.slice(0, 150)}` : GENERIC_FAILURE;
 }
