@@ -1022,8 +1022,13 @@ const DLT_REASONS: { test: RegExp; text: string }[] = [
   { test: /entity|pe.?tm|tm.?chain|telemarketer|binding|chain.*(not|invalid|missing)|principal/, text: "Blocked: your DLT entity isn't linked to the telemarketer" },
   { test: /consent|dnd|ncpr|ndnc|do.?not.?disturb|preference|opt.?out|blocked.*number|number.*blocked/, text: "Blocked: the number is on DND or has no consent" },
   { test: /black.?list/, text: "Number is blacklisted" },
-  { test: /invalid.*(number|mobile|msisdn|destination|subscriber)|(number|mobile|msisdn|destination).*invalid|wrong.*number|bad.*number|incorrect.*number/, text: "Invalid mobile number" },
-  { test: /expire|absent|switched.?off|unreachable|out.?of.?(coverage|reach)|handset|not.?reachable|subscriber.*(busy|unavailable)|phone.*off/, text: "Phone unreachable (switched off or out of coverage)" },
+  { test: /invalid.*(number|mobile|msisdn|destination|subscriber)|(number|mobile|msisdn|destination).*invalid|wrong.*number|bad.*number|incorrect.*number|unknown subscriber/, text: "Invalid mobile number" },
+  // Network-side failures, worded from what Bulk9 returned live (5-11 Dec 2026).
+  { test: /number not active|not in service|(number|subscriber) (inactive|deactivated)/, text: "Number not in service" },
+  { test: /resource limitation|inbox full|memory (full|exceeded)|user abort/, text: "The phone couldn't take the SMS (inbox full or phone busy)" },
+  { test: /congestion/, text: "Mobile network was busy, so the SMS was dropped" },
+  { test: /\bss error\b/, text: "The mobile network rejected it without a reason" },
+  { test: /expire|absent|switched.?off|unreachable|out.?of.?(coverage|reach)|handset|not.?reachable|subscriber.*(busy|unavailable)|phone.*off|no response from (the )?(called )?(subscriber|handset|mobile)/, text: "Phone unreachable (switched off or out of coverage)" },
 ];
 
 /**

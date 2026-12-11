@@ -177,3 +177,21 @@ async def test_summary_counts_more_than_1000_otps():
          patch.object(sms.bulk9_client, "sms_summary", AsyncMock(return_value={})):
         out = await sms.reports_summary(date(2026, 11, 4), date(2026, 11, 4), CTX)
     assert out["daily"][0]["otp"] == 1203
+
+
+@pytest.mark.asyncio
+async def test_summary_counts_only_anril_sms_the_operator_accepted():
+    """The dashboard subtracts this from Bulk9's own total to find SMS the client's app sent. A row Anril
+    stopped itself (opted out, no consent...) is 'failed' with no request id: it never reached Bulk9."""
+    from datetime import date
+    db = FakeSupabase()
+    day = "2026-11-04T06:00:00+00:00"
+    db.add("sms_messages", tenant_id=T, status="delivered", request_id="SAbc", created_at=day)
+    db.add("sms_messages", tenant_id=T, status="failed", request_id="SDef", created_at=day)  # operator failure
+    db.add("sms_messages", tenant_id=T, status="failed", request_id=None, created_at=day)    # stopped by Anril
+    db.add("sms_messages", tenant_id=T, status="submitted", request_id="dry-run-x", created_at=day)  # local safe mode
+    db.add("sms_messages", tenant_id=OTHER, status="delivered", request_id="SGhi", created_at=day)
+    with patch.object(sms, "get_supabase", lambda: db), \
+         patch.object(sms.bulk9_client, "sms_summary", AsyncMock(return_value={})):
+        out = await sms.reports_summary(date(2026, 11, 4), date(2026, 11, 4), CTX)
+    assert out["at_operator"] == 2

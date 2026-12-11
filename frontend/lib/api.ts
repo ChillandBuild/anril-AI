@@ -2390,6 +2390,8 @@ export interface SmsReportSummary {
   anril: Record<string, number>;
   /** Handed to the operator at night and still held by the TRAI 9 PM–10 AM rule. */
   held?: number;
+  /** Anril SMS the operator accepted (they have its request id); absent on an older backend. */
+  at_operator?: number;
   daily?: SmsReportDay[];
   bulk9: Record<string, unknown> | null;
   error: string | null;

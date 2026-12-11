@@ -741,6 +741,20 @@ describe("dltReason", () => {
     expect(dltReason("MESSAGE_EXPIRED").text).toBe("Phone unreachable (switched off or out of coverage)");
     expect(dltReason("BLACKLISTED").text).toBe("Number is blacklisted");
   });
+  it("explains the network failures Bulk9 returned live (5-11 Dec 2026) and keeps the raw text", () => {
+    const live: [string, string][] = [
+      ["no response from the called subscriber", "Phone unreachable (switched off or out of coverage)"],
+      ["Map Dialog User Abort User Reason: User resource limitation", "The phone couldn't take the SMS (inbox full or phone busy)"],
+      ["EC_NNR_subsystemCongestion", "Mobile network was busy, so the SMS was dropped"],
+      ["Number not active", "Number not in service"],
+      ["EC_unknown Subscriber", "Invalid mobile number"],
+      ["SS Error Status", "The mobile network rejected it without a reason"],
+    ];
+    for (const [raw, text] of live) expect(dltReason(raw)).toEqual({ text, code: raw });
+  });
+  it("does not call every 'no response' a switched-off phone", () => {
+    expect(dltReason("NO RESPONSE FROM DLT SERVER").text).not.toBe("Phone unreachable (switched off or out of coverage)");
+  });
   it("does not mistake words that merely contain 'cta'", () => {
     expect(dltReason("CONTACT_LIST_EMPTY").text).toBe("Contact list empty");
   });

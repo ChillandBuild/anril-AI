@@ -27,19 +27,20 @@ import {
   formatIst,
   friendlyError,
   istDateString,
-  logColumns,
   maxToFor,
-  humanizeKind,
   onTheWayCount,
   sendProgress,
   statusLabel,
 } from "./helpers";
+import { apiSentCount, outcomeCounts, providerTotals, toApiLogRow, type ApiLogRow, type ApiOutcome } from "./apiLogs";
 import { MessageStatus, messageTime } from "./MessageStatus";
 import { useSms } from "./SmsShell";
 import { Badge, Btn, Card, Empty, Field, LoadError, Notice, Skeleton, TableWrap, inputCls, tdCls, thCls } from "./ui";
 import { usePerm } from "./usePerm";
 
 const LOGS_DAYS = 3;
+/** Rows per page of the operator's log; the outcome filter and counts cover the page that is loaded. */
+const LOGS_PAGE = 100;
 const heading = "text-xs font-bold uppercase tracking-wider text-[#64748b]";
 
 /**
@@ -53,6 +54,12 @@ export function ReportsTab() {
   const [days, setDays] = useState<number>(7);
   const [openSend, setOpenSend] = useState<string | null>(null);
   const range = useMemo(() => defaultRange(today, days), [today, days]);
+  // Same key as <Totals>, so SWR shares the one request.
+  const summary = useSWR(["sms:summary", range.from, range.to], () => api.sms.reportSummary(range.from, range.to), {
+    keepPreviousData: true,
+    revalidateOnFocus: false,
+  });
+  const hasApiSends = apiSentCount(summary.data, summarize(summary.data?.anril).sent) > 0;
 
   if (openSend) {
     return <CampaignDetail id={openSend} onBack={() => setOpenSend(null)} onChanged={reloadBalance} />;
@@ -80,7 +87,7 @@ export function ReportsTab() {
       <Totals range={range} />
       <Sends onOpen={setOpenSend} />
       <Messages range={range} />
-      <ApiLogs />
+      <ApiLogs openByDefault={hasApiSends} />
     </div>
   );
 }
@@ -95,6 +102,8 @@ function Totals({ range }: { range: { from: string; to: string } }) {
   const s = summarize(data?.anril);
   const waiting = onTheWayCount(data?.anril);
   const held = data?.held ?? 0;
+  const account = providerTotals(data?.bulk9 ?? null);
+  const fromApp = apiSentCount(data, s.sent);
   const tiles: { label: string; value: string; note?: string; tone?: string }[] = [
     { label: "Sent", value: formatCount(s.sent), note: "Handed to the operator" },
     { label: "Delivered", value: formatCount(s.delivered), note: s.pct != null ? `${s.pct}% of sent` : undefined, tone: "text-[#036b6e]" },
@@ -108,6 +117,7 @@ function Totals({ range }: { range: { from: string; to: string } }) {
   ];
   return (
     <div className="space-y-3">
+      {account && <p className={heading}>Sent from Anril</p>}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {tiles.map((t) => (
           <Card key={t.label} className="px-4 py-3.5">
@@ -122,6 +132,21 @@ function Totals({ range }: { range: { from: string; to: string } }) {
           Sent counts every SMS handed to the operator, so the ones still waiting are in it too. They move to Delivered or
           Failed when the phone network sends back its receipt.
         </p>
+      )}
+      {account && (
+        <Card className="px-4 py-3.5">
+          <p className={heading}>Whole SMS account · the operator&apos;s own count</p>
+          <p className="mt-1.5 text-sm text-[#0A1528]">
+            <b>{formatCount(account.sent)}</b> sent · <b className="text-[#036b6e]">{formatCount(account.delivered)}</b> delivered ·{" "}
+            <b className={account.failed > 0 ? "text-[#b4232f]" : undefined}>{formatCount(account.failed)}</b> failed ·{" "}
+            <b>{formatCount(account.waiting)}</b> waiting
+          </p>
+          <p className="mt-1 text-xs text-[#64748b]">
+            {fromApp > 0
+              ? `${formatCount(fromApp)} of these came from your own app (API key). Each one is listed under "SMS sent from your own app" below.`
+              : "Includes SMS your own app sends with the API key."}
+          </p>
+        </Card>
       )}
       {data?.daily && data.daily.length > 1 && <DailyChart days={data.daily} />}
     </div>
@@ -404,14 +429,17 @@ function Messages({ range }: { range: { from: string; to: string } }) {
 }
 
 /** SMS your own app sent with the API key never pass through Anril, so only the operator's log has them. */
-function ApiLogs() {
-  const [open, setOpen] = useState(false);
+function ApiLogs({ openByDefault }: { openByDefault: boolean }) {
+  // null until clicked: follows the data (open when the app sent anything) until the user chooses.
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const open = chosen ?? openByDefault;
+  const setOpen = (fn: (o: boolean) => boolean) => setChosen(fn(open));
   return (
     <Card>
       <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex w-full items-center gap-2 px-4 py-3.5 text-left sm:px-5">
         {open ? <ChevronDown size={16} className="text-[#64748b]" /> : <ChevronRight size={16} className="text-[#64748b]" />}
         <span className="text-sm font-bold text-[#0A1528]">SMS sent from your own app (API)</span>
-        <span className="hidden text-xs text-[#64748b] sm:inline">· the operator&apos;s raw log, {LOGS_DAYS} days at a time</span>
+        <span className="hidden text-xs text-[#64748b] sm:inline">· sent, delivered or failed and why, from the operator · {LOGS_DAYS} days at a time</span>
       </button>
       {open && <LogsBody />}
     </Card>
@@ -420,14 +448,21 @@ function ApiLogs() {
 
 function LogsBody() {
   const today = useMemo(() => istDateString(new Date()), []);
-  const [range, setRange] = useState(() => defaultRange(today, LOGS_DAYS));
+  // Opens on today: the operator lists oldest first, 100 a page, so a 3-day window would open on the oldest day.
+  const [range, setRange] = useState(() => defaultRange(today, 1));
   const [page, setPage] = useState(1);
-  const { data, error, isLoading, mutate } = useSWR(["sms:logs", range.from, range.to, page], () => api.sms.reportLogs(range.from, range.to, page, 25), {
+  const [show, setShow] = useState<"all" | ApiOutcome>("all");
+  const [appOnly, setAppOnly] = useState(true);
+  const { data, error, isLoading, mutate } = useSWR(["sms:logs", range.from, range.to, page], () => api.sms.reportLogs(range.from, range.to, page, LOGS_PAGE), {
     keepPreviousData: true,
     revalidateOnFocus: false,
   });
-  const logs = data?.logs ?? [];
-  const cols = logColumns(logs);
+  const raw = useMemo(() => data?.logs ?? [], [data]);
+  // Newest first within the page (the operator sends them oldest first).
+  const all = useMemo(() => raw.map(toApiLogRow).reverse(), [raw]);
+  const scoped = appOnly ? all.filter((r) => r.source === "app") : all;
+  const counts = outcomeCounts(scoped);
+  const logs = show === "all" ? scoped : scoped.filter((r) => r.outcome === show);
   return (
     <div className="border-t border-[#f1f5f9]">
       <div className="flex flex-wrap items-end gap-3 px-4 py-3 sm:px-5">
@@ -466,41 +501,74 @@ function LogsBody() {
       ) : (
         <>
           {data?.error && <Notice tone="warn" className="m-4">{data.error}</Notice>}
+          <div className="flex flex-wrap items-center gap-2 px-4 pb-3 sm:px-5">
+            {(["all", "delivered", "failed", "waiting"] as const).map((k) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={show === k}
+                onClick={() => setShow(k)}
+                className={cn(
+                  "h-8 rounded-full border px-3 text-xs font-semibold",
+                  show === k ? "border-[#0A1528] bg-[#0A1528] text-white" : "border-[#e2e8f0] text-[#475569] hover:border-[#94a3b8]",
+                )}
+              >
+                {OUTCOME_LABEL[k]} · {formatCount(k === "all" ? scoped.length : counts[k])}
+              </button>
+            ))}
+            <label className="ml-auto flex items-center gap-2 text-xs text-[#475569]">
+              <input type="checkbox" checked={appOnly} onChange={(e) => setAppOnly(e.target.checked)} />
+              Only SMS from your app
+            </label>
+          </div>
           {logs.length === 0 ? (
-            <Empty title="No logs in these days." />
+            data?.error ? null : <Empty title={show === "all" ? "No SMS in these days." : `No ${OUTCOME_LABEL[show].toLowerCase()} SMS on this page.`} />
           ) : (
             <>
             <div className="space-y-3 p-3 md:hidden">
-              {logs.map((row, i) => (
-                <MobileRecordCard key={i} className="p-3">
-                  <MobileRecordGrid className="mt-0">
-                    {cols.map((c) => (
-                      <MobileRecordField key={c} label={humanizeKind(c)} className="break-words" value={<LogCell column={c} value={row[c]} />} />
-                    ))}
+              {logs.map((row) => (
+                <MobileRecordCard key={row.key} className="p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[#0A1528]">{row.mobile || "—"}</span>
+                    <OutcomeBadge outcome={row.outcome} />
+                  </div>
+                  <MobileRecordGrid>
+                    <MobileRecordField label="Sent" value={formatIst(row.sentAt)} />
+                    <MobileRecordField label="Sender" value={row.sender || "—"} />
+                    <MobileRecordField label="Details" className="col-span-2 break-words" value={<ApiDetail row={row} />} />
+                    <MobileRecordField label="Request ID" className="col-span-2 break-all" value={row.requestId || "—"} />
                   </MobileRecordGrid>
                 </MobileRecordCard>
               ))}
             </div>
             <div className="hidden md:block">
             <TableWrap>
-              <table className="w-full min-w-[640px]">
+              <table className="w-full min-w-[760px]">
                 <thead>
                   <tr className="border-b border-[#f1f5f9]">
-                    {cols.map((c) => (
-                      <th key={c} className={thCls}>
-                        {humanizeKind(c)}
+                    {["Number", "Sent", "Status", "Details", "Sender", "Request ID"].map((h) => (
+                      <th key={h} className={thCls}>
+                        {h}
                       </th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {logs.map((row, i) => (
-                    <tr key={i} className="border-b border-[#f1f5f9] last:border-0">
-                      {cols.map((c) => (
-                        <td key={c} className={`${tdCls} max-w-[260px] break-words`}>
-                          <LogCell column={c} value={row[c]} />
-                        </td>
-                      ))}
+                  {logs.map((row) => (
+                    <tr key={row.key} className="border-b border-[#f1f5f9] last:border-0">
+                      <td className={`${tdCls} whitespace-nowrap font-semibold`}>
+                        {row.mobile || "—"}
+                        {row.source === "anril" && <span className="block text-[10.5px] font-normal text-[#94a3b8]">Sent by Anril</span>}
+                      </td>
+                      <td className={`${tdCls} whitespace-nowrap`}>{formatIst(row.sentAt)}</td>
+                      <td className={tdCls}>
+                        <OutcomeBadge outcome={row.outcome} />
+                      </td>
+                      <td className={`${tdCls} max-w-[300px] break-words`}>
+                        <ApiDetail row={row} />
+                      </td>
+                      <td className={tdCls}>{row.sender || "—"}</td>
+                      <td className={`${tdCls} font-mono text-xs`}>{row.requestId || "—"}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -509,13 +577,16 @@ function LogsBody() {
             </div>
             </>
           )}
+          {raw.length >= LOGS_PAGE && (
+            <p className="px-4 pb-2 text-xs text-[#64748b] sm:px-5">Counts and filters cover the {LOGS_PAGE} SMS on this page, the earliest in these dates. Later ones are on the next page.</p>
+          )}
           <div className="flex items-center justify-between border-t border-[#f1f5f9] px-4 py-3 text-xs text-[#64748b]">
             <span>Page {page}</span>
             <div className="flex gap-2">
               <Btn variant="outline" className="h-8 text-xs" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
                 Previous
               </Btn>
-              <Btn variant="outline" className="h-8 text-xs" disabled={logs.length < 25} onClick={() => setPage((p) => p + 1)}>
+              <Btn variant="outline" className="h-8 text-xs" disabled={raw.length < LOGS_PAGE} onClick={() => setPage((p) => p + 1)}>
                 Next
               </Btn>
             </div>
@@ -527,13 +598,19 @@ function LogsBody() {
 }
 
 
-/** One raw-log cell. The status description (a DLT / operator code) is shown in plain English with the raw code on hover. */
-function LogCell({ column, value }: { column: string; value: unknown }) {
-  if (value == null) return <>—</>;
-  const text = String(value);
-  if (!/^status[ _-]?desc/i.test(column)) return <>{text}</>;
-  const reason = dltReason(text);
-  if (!reason.text) return <>—</>;
+const OUTCOME_LABEL: Record<"all" | ApiOutcome, string> = { all: "All", delivered: "Delivered", failed: "Failed", waiting: "Waiting" };
+const OUTCOME_TONE = { delivered: "success", failed: "danger", waiting: "info" } as const;
+
+function OutcomeBadge({ outcome }: { outcome: ApiOutcome }) {
+  return <Badge tone={OUTCOME_TONE[outcome]}>{OUTCOME_LABEL[outcome]}</Badge>;
+}
+
+/** Delivered: when the phone got it. Failed: why, in plain English, with the operator's code under it. Waiting: no receipt yet. */
+function ApiDetail({ row }: { row: ApiLogRow }) {
+  if (row.outcome === "delivered") return <>{row.deliveredAt ? `Reached the phone ${formatIst(row.deliveredAt)}` : "Reached the phone"}</>;
+  if (row.outcome === "waiting") return <span className="text-[#64748b]">No phone receipt yet{row.status ? ` (${row.status})` : ""}</span>;
+  const reason = dltReason(row.reason || row.status);
+  if (!reason.text) return <>Failed, no reason given by the operator</>;
   return (
     <span title={reason.code ?? undefined}>
       {reason.text}

@@ -709,15 +709,19 @@ async def reports_summary(from_: Optional[date] = Query(None, alias="from"), to:
     counts = {s: 0 for s in camp.STATUSES}
     days = [(d_from + timedelta(days=i)).isoformat() for i in range((d_to - d_from).days + 1)]
     daily = {d: {"day": d, "delivered": 0, "failed": 0, "waiting": 0, "otp": 0} for d in days}
-    now, held = _utcnow(), 0
+    now, held, at_operator = _utcnow(), 0, 0
     start = 0
     while True:
-        rows = (db.table("sms_messages").select("status,created_at,submitted_at").eq("tenant_id", tid)
+        rows = (db.table("sms_messages").select("status,created_at,submitted_at,request_id").eq("tenant_id", tid)
                 .gte("created_at", lo).lte("created_at", hi).order("id").range(start, start + 999).execute()).data or []
         for r in rows:
             st = r["status"]
             if st in counts:
                 counts[st] += 1
+            # Reached Bulk9 = it gave a request id. A row Anril stopped itself (opted out...) has none.
+            rid = str(r.get("request_id") or "")
+            if rid and not rid.startswith("dry-run-"):
+                at_operator += 1
             day = daily.get(_ist_day(r.get("created_at")))
             if day is not None:
                 if st in ("delivered", "failed"):
@@ -743,7 +747,8 @@ async def reports_summary(from_: Optional[date] = Query(None, alias="from"), to:
         if len(otps) < 1000:
             break
         start += 1000
-    out = {"anril": counts, "held": held, "daily": list(daily.values()), "bulk9": None, "error": None}
+    out = {"anril": counts, "held": held, "at_operator": at_operator, "daily": list(daily.values()),
+           "bulk9": None, "error": None}
     try:
         out["bulk9"] = bulk9_client.scrub_financial(await bulk9_client.sms_summary(ctx["api_key"], date_from=d_from.isoformat(),
                                                       date_to=d_to.isoformat()))
