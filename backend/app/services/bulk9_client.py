@@ -282,6 +282,8 @@ def _webhook_body(service: str, url: str, secret: str) -> dict:
         "content_type": "application/json",
         "status": "active",
         "event": "all",
+        # Entity ID: unset ("GLOBAL"), Bulk9 ignored `payload` and posted an empty body (live, 2026-12-11).
+        "identity_id": "all",
         "payload_type": "SIMPLIFIED",
         "template": "custom",
         "payload_transform": "standard",

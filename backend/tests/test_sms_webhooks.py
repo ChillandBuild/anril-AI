@@ -120,6 +120,15 @@ def test_registered_webhook_has_a_body_template_with_the_secret():
     assert body["headers"] == {"X-Anril-Webhook-Secret": "s3cret"} and body["template"] == "custom"
 
 
+def test_registered_webhook_sets_entity_id_so_bulk9_fills_the_body():
+    """Live 2026-12-11: with identity_id unset (panel showed "GLOBAL", Entity ID blank) Bulk9 ignored the
+    body template and posted Content-Length 0, so every callback 401'd for five weeks. "all" (panel:
+    "Default All") made it apply; create and update both send it."""
+    from app.services import bulk9_client
+    body = bulk9_client._webhook_body("sms", "https://example.test/webhook/bulk9/x", "s3cret")
+    assert body["identity_id"] == "all"
+
+
 def test_send_reply_is_kept_small():
     from app.services.sms_campaigns import send_reply
     assert send_reply({"return": True, "request_id": "SAbc"}) == {"return": True, "request_id": "SAbc"}
