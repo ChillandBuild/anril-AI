@@ -116,3 +116,42 @@ def test_escalation_block_independent_of_segment_block():
     assert cfg["whatsapp_escalation_notifications"]["delay_minutes"] == 3
     assert cfg["whatsapp_notifications"]["enabled"] is True
     assert cfg["whatsapp_escalation_notifications"]["enabled"] is False
+
+
+# --- handover_reminder_hour: the daily "chats waiting" reminder hour (6..23), None = Off, default 10 ---
+
+def test_reminder_hour_default_is_10_and_saved_off_is_kept():
+    from app.services import notification_config as nc
+    db = MagicMock()
+    q = db.table.return_value.select.return_value.eq.return_value.eq.return_value.maybe_single.return_value.execute.return_value
+    q.data = {"value": "{}"}
+    assert nc.get_notification_config("t-1", db=db)["handover_reminder_hour"] == 10
+    q.data = {"value": '{"handover_reminder_hour": null}'}
+    assert nc.get_notification_config("t-1", db=db)["handover_reminder_hour"] is None
+
+
+def _put(body: dict, saved: dict):
+    import asyncio
+    from app.routes import notifications as route
+    stored = {}
+    with patch.object(route, "save_notification_config", side_effect=lambda t, c, *a, **k: stored.update(c)), \
+         patch("app.services.notification_config.get_notification_config", return_value=saved):
+        asyncio.run(route.update_config(route.NotificationConfigIn(**body), ctx={"tenant_id": "t-1"}))
+    return stored
+
+
+def test_save_keeps_reminder_hour_when_an_older_app_leaves_it_out():
+    from app.services import notification_config as nc
+    saved = {**nc._NOTIFICATION_CONFIG_DEFAULT, "handover_reminder_hour": None}
+    assert _put({}, saved)["handover_reminder_hour"] is None
+    assert _put({"handover_reminder_hour": 19}, saved)["handover_reminder_hour"] == 19
+
+
+def test_reminder_hour_outside_6_to_23_refused():
+    import pytest
+    from pydantic import ValidationError
+    from app.routes.notifications import NotificationConfigIn
+    for bad in (5, 24):
+        with pytest.raises(ValidationError):
+            NotificationConfigIn(handover_reminder_hour=bad)
+    assert NotificationConfigIn(handover_reminder_hour=None).handover_reminder_hour is None

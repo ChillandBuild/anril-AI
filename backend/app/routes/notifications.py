@@ -70,6 +70,8 @@ class NotificationConfigIn(BaseModel):
     quiet_hours: QuietHours = QuietHours()
     whatsapp_notifications: WhatsAppNotificationConfig = WhatsAppNotificationConfig()
     whatsapp_escalation_notifications: WhatsAppEscalationConfig = WhatsAppEscalationConfig()
+    # Daily "chats waiting for a person" reminder: India hour 6..23, None = Off.
+    handover_reminder_hour: int | None = Field(10, ge=6, le=23)
 
 # Alert types that carry order/payment money information. Only the owner or someone with deals.view
 # gets them. Keep in step with the "money" category in frontend/components/bell/alertKinds.ts.
@@ -211,6 +213,11 @@ async def update_config(payload: NotificationConfigIn, ctx: dict = Depends(requi
         [str(c) for c in payload.claimable_caller_ids]
         if payload.claimable_audience == "specific" else []
     )
+    if "handover_reminder_hour" in payload.model_fields_set:
+        reminder_hour = payload.handover_reminder_hour
+    else:  # an older app that doesn't know the field: keep what the owner chose, never reset it
+        from app.services import notification_config as nc
+        reminder_hour = nc.reminder_hour(nc.get_notification_config(ctx["tenant_id"], strict=True))
     config = {
         "push_enabled": payload.push_enabled,
         "events": {**_NOTIFICATION_CONFIG_DEFAULT["events"], **events},
@@ -220,6 +227,7 @@ async def update_config(payload: NotificationConfigIn, ctx: dict = Depends(requi
         "quiet_hours": payload.quiet_hours.model_dump(),
         "whatsapp_notifications": payload.whatsapp_notifications.model_dump(),
         "whatsapp_escalation_notifications": payload.whatsapp_escalation_notifications.model_dump(),
+        "handover_reminder_hour": reminder_hour,
     }
     save_notification_config(ctx["tenant_id"], config)
     return config

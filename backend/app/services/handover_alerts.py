@@ -7,11 +7,13 @@ re-run can never alert twice. A handover that gets a reply or is resolved is lef
 caught up too, but one sweep sends at most one alert per business (the rest are counted in it).
 send_daily_handover_reminders adds one grouped reminder per business per day at 10:00 IST. The alert goes through the normal alerts system
 (app_notifications + web push), so the owner's alert on/off choices apply."""
+import json
 import logging
 from datetime import datetime, timedelta, timezone
 
 from app.db.supabase import get_supabase
 from app.services.deal_engine import parse_time
+from app.services.notification_config import DEFAULT_REMINDER_HOUR, reminder_hour
 from app.services.reports_common import chunks, paged
 
 logger = logging.getLogger(__name__)
@@ -54,12 +56,12 @@ def _age_text(opened_at: str | None, now: datetime, days_from_hours: int = 48) -
     return _plural(hours, "hour") if hours < days_from_hours else _plural(hours // 24, "day")
 
 
-def _notify_owners(db, tenant_id: str, title: str, message: str, push_url: str) -> bool:
+def _notify_owners(db, tenant_id: str, title: str, message: str, push_url: str, ignore_quiet: bool = False) -> bool:
     """Tell every owner of the business; True when there was at least one to tell."""
     from app.services.notify import notify_user
     owners = _owner_ids(db, tenant_id)
     for uid in owners:
-        notify_user(tenant_id, uid, ALERT_TYPE, title, message, db=db, push_url=push_url)
+        notify_user(tenant_id, uid, ALERT_TYPE, title, message, db=db, push_url=push_url, ignore_quiet=ignore_quiet)
     return bool(owners)
 
 
@@ -126,31 +128,58 @@ def _alert_owner(db, tenant_id: str, claimed: list[dict], now: datetime) -> int:
                               f"/dashboard/conversations?lead={oldest['lead_id']}"))
 
 
-REMINDER_HOUR_IST = 10
-# The 5-minute task tries in the first quarter of the hour only (3 runs: one worker missing a run still sends),
-# so the fleet-wide read doesn't repeat all hour.
+# Each business picks its reminder hour (Settings > Notifications, notification_config.handover_reminder_hour;
+# default 10, or Off). The 5-minute task tries in the first quarter of every hour only (3 runs: one worker
+# missing a run still sends), so the reads don't repeat all hour.
 REMINDER_TRY_MINUTES = 15
 REMINDER_URL = "/dashboard/conversations?view=needs_you"
 
 
+def _reminder_hours(db) -> dict[str, int | None]:
+    """Each business's saved reminder hour (None = Off), from every saved notification_config, page by page."""
+    out: dict[str, int | None] = {}
+    for row in paged(lambda: db.table("app_settings").select("tenant_id,value").eq("key", "notification_config"),
+                     "tenant_id"):
+        try:
+            cfg = json.loads(row.get("value") or "{}")
+        except (TypeError, ValueError):
+            cfg = {}
+        out[row["tenant_id"]] = reminder_hour(cfg)
+    return out
+
+
+def _pending_handovers(db, tenant_ids: list[str] | None) -> list[dict]:
+    """Waiting chats, oldest first: the whole fleet page by page (tenant_ids None), or only these businesses."""
+    def query():
+        return db.table("chat_handovers").select("id,tenant_id,lead_id,opened_at").eq("status", "pending")
+    if tenant_ids is None:
+        return paged(query, ("opened_at", "id"))
+    out: list[dict] = []
+    for ids in chunks(tenant_ids):
+        out += paged(lambda: query().in_("tenant_id", ids), ("opened_at", "id"))
+    return out
+
+
 def send_daily_handover_reminders(now: datetime | None = None, db=None) -> int:
-    """One grouped reminder per business per India day while chats still wait for a person (10:00 hour).
-    The claim is the insert into handover_reminders (on conflict do nothing): only the worker whose
+    """One grouped reminder per business per India day while chats still wait for a person, in the hour the
+    business picked. The claim is the insert into handover_reminders (on conflict do nothing): only the worker whose
     insert returned a row sends. Handovers are never closed here. Returns how many businesses were told."""
     from app.services.after_hours import IST
     now = now or datetime.now(timezone.utc)
     local = now.astimezone(IST)
-    if local.hour != REMINDER_HOUR_IST or local.minute >= REMINDER_TRY_MINUTES:
+    if local.minute >= REMINDER_TRY_MINUTES:
         return 0
     db = db or get_supabase()
     today = local.date().isoformat()
     try:
+        hours = _reminder_hours(db)  # only businesses that saved alert settings; the rest use the default
+        due_by_choice = [t for t, h in hours.items() if h == local.hour]
+        if local.hour != DEFAULT_REMINDER_HOUR and not due_by_choice:
+            return 0  # nobody's hour: read no chats
         done = {r["tenant_id"] for r in (db.table("handover_reminders").select("tenant_id")
                                          .eq("sent_on", today).execute().data or [])}
-        # Every waiting chat in the fleet, page by page (oldest first), so no business is missed.
-        pending = [h for h in paged(lambda: db.table("chat_handovers").select("id,tenant_id,lead_id,opened_at")
-                                    .eq("status", "pending"), ("opened_at", "id"))
-                   if h["tenant_id"] not in done]
+        pending = [h for h in _pending_handovers(db, None if local.hour == DEFAULT_REMINDER_HOUR else due_by_choice)
+                   if h["tenant_id"] not in done and hours.get(h["tenant_id"], DEFAULT_REMINDER_HOUR) == local.hour]
         if not pending:
             return 0
         leads: dict[str, dict] = {}
@@ -177,7 +206,9 @@ def send_daily_handover_reminders(now: datetime | None = None, db=None) -> int:
             head = "1 chat is still waiting for a person." if n == 1 else f"{n} chats are still waiting for a person."
             age = _age_text(oldest["opened_at"], now, days_from_hours=24)
             message = f"{head} The oldest is {oldest['name'] or 'A customer'}, waiting {age}."
-            told += _notify_owners(db, tenant_id, "Chats are waiting for a person", message, REMINDER_URL)
+            # The owner picked this hour, so it comes through even in quiet hours.
+            told += _notify_owners(db, tenant_id, "Chats are waiting for a person", message, REMINDER_URL,
+                                   ignore_quiet=True)
         except Exception as e:  # noqa: BLE001  one business must not stop the rest
             logger.warning("daily handover reminder failed for %s: %s", tenant_id, e)
     return told

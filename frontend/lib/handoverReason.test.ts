@@ -21,3 +21,12 @@ describe("handoverReasonLabel", () => {
     expect(handoverReasonDetails("Big or bulk order")).toBeNull();
   });
 });
+
+describe("handover reason wording", () => {
+  it("never maps or shows the old name Aira", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { fileURLToPath } = await import("node:url");
+    const source = readFileSync(fileURLToPath(new URL("./handoverReason.ts", import.meta.url)), "utf8");
+    expect(source).not.toMatch(/\bAira\b/);
+  });
+});

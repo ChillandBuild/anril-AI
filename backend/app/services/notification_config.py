@@ -73,6 +73,8 @@ _NOTIFICATION_CONFIG_DEFAULT: dict = {
         "campaign_paused": True,
     },
     "claimable_threshold_minutes": 15,
+    # The daily "chats still waiting for a person" reminder: India hour 6..23, None = Off (Settings > Notifications).
+    "handover_reminder_hour": 10,
     "claimable_audience": "telecallers_and_admin",
     "claimable_caller_ids": [],
     "quiet_hours": {"enabled": False, "start_hour": 22, "end_hour": 8},
@@ -132,7 +134,8 @@ def get_notification_config(tenant_id: str, db=None, strict: bool = False) -> di
                     **merged["whatsapp_escalation_notifications"],
                     **(stored.get("whatsapp_escalation_notifications") or {}),
                 }
-                for k in ("push_enabled", "claimable_threshold_minutes", "claimable_audience", "claimable_caller_ids"):
+                for k in ("push_enabled", "claimable_threshold_minutes", "claimable_audience", "claimable_caller_ids",
+                          "handover_reminder_hour"):
                     if k in stored:
                         merged[k] = stored[k]
         # The settings were read fine and carry no quiet-time choice: the new default applies.
@@ -183,11 +186,12 @@ def _in_quiet_hours(quiet: dict, ist_hour: int) -> bool:
     return ist_hour >= start or ist_hour < end
 
 
-def push_allowed(tenant_id: str, event_type: str, *, db=None) -> bool:
+def push_allowed(tenant_id: str, event_type: str, *, db=None, ignore_quiet: bool = False) -> bool:
     """Whether a web push for this event type may be delivered right now.
 
     Gates on master switch, per-event toggle (unknown types default allowed),
-    and quiet hours (IST). In-app notifications are NEVER gated by this.
+    and quiet hours (IST) unless ignore_quiet (an alert the owner timed on purpose,
+    like the daily reminder). In-app notifications are NEVER gated by this.
     """
     # Fail open: if the config can't be read/evaluated, allow the push rather
     # than silently dropping it — push is best-effort and the in-app row is
@@ -199,7 +203,7 @@ def push_allowed(tenant_id: str, event_type: str, *, db=None) -> bool:
         if not cfg.get("events", {}).get(event_type, True) and not is_always_on(event_type):
             return False
         quiet = effective_quiet_hours(cfg)
-        if quiet.get("enabled") and not allowed_in_quiet_time(event_type):
+        if quiet.get("enabled") and not ignore_quiet and not allowed_in_quiet_time(event_type):
             ist_hour = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).hour
             if _in_quiet_hours(quiet, ist_hour):
                 return False
@@ -285,3 +289,17 @@ def delivery_allowed(tenant_id: str, user_id: str, alert_type: str, *, db=None) 
     except Exception as e:  # fail open: an alert lost is worse than one extra alert
         logger.warning(f"delivery_allowed check failed for {tenant_id}/{alert_type}: {e}")
         return True
+
+
+DEFAULT_REMINDER_HOUR = 10
+REMINDER_HOURS = range(6, 24)
+
+
+def reminder_hour(cfg: dict | None) -> int | None:
+    """The India hour of the daily "chats waiting" reminder: 6..23, None when the owner turned it off.
+    Never saved, or anything unreadable, is the default 10."""
+    cfg = cfg if isinstance(cfg, dict) else {}
+    if "handover_reminder_hour" in cfg and cfg["handover_reminder_hour"] is None:
+        return None
+    hour = cfg.get("handover_reminder_hour", DEFAULT_REMINDER_HOUR)
+    return hour if isinstance(hour, int) and hour in REMINDER_HOURS else DEFAULT_REMINDER_HOUR

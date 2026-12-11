@@ -47,6 +47,7 @@ def notify_user(
     dedupe_lead_id: str | None = None,
     push_url: str | None = None,
     push: bool = True,
+    ignore_quiet: bool = False,
 ) -> None:
     """Insert a single notification for one user. Best-effort: never raises.
 
@@ -82,7 +83,7 @@ def notify_user(
         }, push_url)
         try:
             from app.services.notification_config import push_allowed
-            if push and push_allowed(tenant_id, type, db=db):
+            if push and push_allowed(tenant_id, type, db=db, ignore_quiet=ignore_quiet):
                 from app.services.web_push import send_user_push
                 push_body = re.sub(r"\s*\[(lead_id|handover_id):.*?\]", "", message)
                 send_user_push(

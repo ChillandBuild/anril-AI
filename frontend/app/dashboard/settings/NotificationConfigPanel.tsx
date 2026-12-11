@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Bell, Clock, FileText, MessageSquareText, Moon, Siren, Users, X } from "lucide-react";
 import { api, NotificationConfig, Caller, WabaTemplate } from "@/lib/api";
 import { Select } from "@/components/ui/Select";
+import { ReminderHourRow } from "./ReminderHourRow";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import {
   Fact,
@@ -117,8 +118,8 @@ export function NotificationConfigPanel({ canManage = true }: { canManage?: bool
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
   const pushDirty = !same(
-    [cfg.push_enabled, cfg.events, cfg.claimable_threshold_minutes, cfg.claimable_audience, cfg.claimable_caller_ids, cfg.quiet_hours],
-    [saved.push_enabled, saved.events, saved.claimable_threshold_minutes, saved.claimable_audience, saved.claimable_caller_ids, saved.quiet_hours]
+    [cfg.push_enabled, cfg.events, cfg.claimable_threshold_minutes, cfg.claimable_audience, cfg.claimable_caller_ids, cfg.quiet_hours, cfg.handover_reminder_hour],
+    [saved.push_enabled, saved.events, saved.claimable_threshold_minutes, saved.claimable_audience, saved.claimable_caller_ids, saved.quiet_hours, saved.handover_reminder_hour]
   );
   const leadDirty = !same(cfg.whatsapp_notifications, saved.whatsapp_notifications);
   const escalationDirty = !same(cfg.whatsapp_escalation_notifications, saved.whatsapp_escalation_notifications);
@@ -265,6 +266,13 @@ export function NotificationConfigPanel({ canManage = true }: { canManage?: bool
               )}
             </div>
           </div>
+
+          <ReminderHourRow
+            value={cfg.handover_reminder_hour}
+            alertOff={cfg.events.handover_unanswered === false}
+            disabled={!canManage}
+            onChange={(h) => patch({ handover_reminder_hour: h })}
+          />
 
           {/* Quiet hours */}
           <div className="rounded-2xl border border-border-subtle bg-surface-subtle p-4">
