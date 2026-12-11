@@ -14,7 +14,6 @@ T1, T2 = "tenant-1", "tenant-2"
 @pytest.mark.parametrize("reason, kind", [
     ("User requested a human agent", "asked_for_human"),
     (TEAM_CLAIM_REASON, "knowledge_gap"),
-    ("Aira told the customer it is checking with the team", "knowledge_gap"),
     (_TRIGGER_REASONS["B"], "knowledge_gap"),   # AI failed to generate a response
     (_TRIGGER_REASONS["A"], "knowledge_gap"),   # generic fallback reply
     (_TRIGGER_REASONS["F"], "knowledge_gap"),   # AI said the team will follow up

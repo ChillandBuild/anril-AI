@@ -280,7 +280,8 @@ _LINK = {"payment_link_url": "https://rzp.io/x", "razorpay_payment_link_id": "pl
 async def test_route_intake_adds_gst_on_top_of_the_total():
     db = _gst_db(18, _GST_SESSION)
     with patch.object(eh, "create_payment_link", new=AsyncMock(return_value=_LINK)) as create_link, \
-         patch.object(eh, "_send_and_log", new=AsyncMock()):
+         patch("app.services.business_details.charges_gst", return_value=True), \
+         patch.object(eh, "_send_and_log", new=AsyncMock()):  # a shop with a GSTIN
         await eh.route_intake("lead-1", "t-1", "+91999", "yes correct", db=db)
     kwargs = create_link.call_args.kwargs
     assert kwargs["amount_paise"] == 5782

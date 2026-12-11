@@ -96,6 +96,21 @@ def address(row: dict) -> str:
     return (row or {}).get("phone") or (row or {}).get("wa_user_id") or ""
 
 
+LABEL_COLUMNS = "name,wa_username,phone"
+
+
+def lead_label(row: dict | None, fallback: str = "A customer") -> str:
+    """How alerts name a customer, in the app's order (lib/leadLabel): the name, else @username, else the
+    phone. `fallback` only when none is saved; select LABEL_COLUMNS for it."""
+    row = row or {}
+    name = (row.get("name") or "").strip()
+    if name:
+        return name
+    if row.get("wa_username"):
+        return f"@{row['wa_username']}"
+    return row.get("phone") or fallback
+
+
 def find(db, tenant_id: str, user_id: str = "", phone: str = "", select: str = "id") -> dict | None:
     """Read-only: the lead with this WhatsApp ID, else the one with this phone (hidden leads included)."""
     return ((_find(db, tenant_id, "wa_user_id", user_id, select) if user_id else None)

@@ -192,10 +192,11 @@ def test_younger_than_fifteen_minutes_is_left_alone(pushes):
     assert handover_alerts.sweep_stale_handovers(NOW, db) == 0 and _alerts(db) == []
 
 
-def test_older_than_two_hours_is_left_alone(pushes):
+def test_older_than_two_hours_is_now_caught_up_once(pushes):
+    # P1-9: a chat that was never alerted is alerted even when it is old (it used to be skipped after 2 hours)
     db = FakeSupabase()
     _setup(db, minutes_old=3 * 60)
-    assert handover_alerts.sweep_stale_handovers(NOW, db) == 0 and _alerts(db) == []
+    assert handover_alerts.sweep_stale_handovers(NOW, db) == 1 and len(_alerts(db)) == 1
 
 
 def test_a_missing_column_is_logged_once_and_returns_zero(pushes, caplog):

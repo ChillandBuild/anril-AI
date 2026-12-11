@@ -234,11 +234,13 @@ def approve_request(db, request_id: str, reviewer_user_id: str) -> dict:
             period = start_date
             subscription_update["period_start"] = start_date
             subscription_update["period_end"] = end_date
+            subscription_update["anchor_day"] = date.fromisoformat(start_date).day
         else:
             today = datetime.now(timezone.utc).date()
             period = today.isoformat()
             subscription_update["period_start"] = period
             subscription_update["period_end"] = add_one_month(today).isoformat()
+            subscription_update["anchor_day"] = today.day
     else:
         period = get_billing_period(db, tenant_id)
 

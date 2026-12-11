@@ -345,8 +345,9 @@ def call_alert_summary(timestamp: int) -> None:
 @queue_app.task(name="handover-stale-alert", queue="maintenance")
 def handover_stale_alert(timestamp: int) -> None:
     """A chat handed to a person 15 minutes ago and nobody replied: tell the owner once."""
-    from app.services.handover_alerts import sweep_stale_handovers
+    from app.services.handover_alerts import send_daily_handover_reminders, sweep_stale_handovers
     sweep_stale_handovers()
+    send_daily_handover_reminders()  # only acts in the 10:00 IST hour; one per business per day (table claim)
 
 
 # Class A: the update re-checks every condition, so a re-run or overlap marks nobody twice.

@@ -7,6 +7,7 @@ import { SetupShell } from "@/components/ai-setup/SetupShell";
 import { api, type AutoReplySource } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useSettingsForm } from "../SettingsFormContext";
+import { CONNECT_CHANNELS_HREF, countOffRows, switchState, type Field, type Flags } from "./connected";
 import { HandoverFields, useInboxConfig, type InboxConfigState } from "../InboxConfigPanel";
 import { AfterHoursFields, useAfterHours } from "../AfterHoursPanel";
 import {
@@ -29,9 +30,6 @@ const AI_KEY = "ai_auto_reply_enabled";
 const TEMPLATE_KEY = "instant_templates_enabled";
 const SOURCES_KEY = "auto_reply_sources";
 const SECTION_ID = "automations_ai";
-
-type Field = "ai" | "template";
-type Flags = Record<string, Partial<Record<Field, boolean>>>;
 
 const GROUP_LABELS: Record<AutoReplySource["group"], string> = {
   channel: "Chat channels",
@@ -71,10 +69,6 @@ function sameFlags(a: Flags, b: Flags): boolean {
   const norm = (f: Flags) =>
     JSON.stringify(Object.entries(prune(f)).map(([k, v]) => [k, Object.keys(v).sort()]).sort());
   return norm(a) === norm(b);
-}
-
-function isOn(flags: Flags, key: string, field: Field): boolean {
-  return flags[key]?.[field] !== false;
 }
 
 export default function RepliesAndHandoverPage() {
@@ -127,13 +121,11 @@ export default function RepliesAndHandoverPage() {
     setDrafts((d) => ({ ...d, [SOURCES_KEY]: JSON.stringify(updated) }));
   };
 
-  const offRows = sources.filter(
-    (s) => (s.ai && !isOn(flags, s.key, "ai")) || (s.template && !isOn(flags, s.key, "template")),
-  );
+  const offRows = countOffRows(sources, flags);
   const status =
     !aiOn && !templatesOn
       ? { label: "Off", tone: "off" as const }
-      : aiOn && templatesOn && offRows.length === 0
+      : aiOn && templatesOn && offRows === 0
         ? { label: "On", tone: "on" as const }
         : { label: "Partly on", tone: "warn" as const };
 
@@ -141,20 +133,25 @@ export default function RepliesAndHandoverPage() {
     .map((g) => ({ group: g, rows: sources.filter((s) => s.group === g) }))
     .filter((g) => g.rows.length > 0);
 
-  const cell = (source: AutoReplySource, field: Field, masterOn: boolean) =>
-    source[field] ? (
+  const cell = (source: AutoReplySource, field: Field, masterOn: boolean) => {
+    if (!source[field]) {
+      return (
+        <span className="font-body text-xs text-ink-muted" aria-label="Not available">
+          –
+        </span>
+      );
+    }
+    const { on, disabled } = switchState(flags, source, field, masterOn, !canManageSettings || saving !== null);
+    return (
       <SwitchPill
-        on={isOn(flags, source.key, field)}
+        on={on}
         size="sm"
-        disabled={!canManageSettings || !masterOn || saving !== null}
+        disabled={disabled}
         aria-label={`${source.label} ${field === "ai" ? "AI replies" : "instant template"}`}
         onChange={(next) => setRow(source.key, field, next)}
       />
-    ) : (
-      <span className="font-body text-xs text-ink-muted" aria-label="Not available">
-        –
-      </span>
     );
+  };
 
   return (
     <SetupShell>
@@ -174,7 +171,7 @@ export default function RepliesAndHandoverPage() {
             <Facts>
               <Fact icon={MessagesSquare}>AI replies {aiOn ? "on" : "off"}</Fact>
               <Fact icon={Send}>Instant templates {templatesOn ? "on" : "off"}</Fact>
-              {offRows.length > 0 && <Fact>{offRows.length} source{offRows.length === 1 ? "" : "s"} switched off</Fact>}
+              {offRows > 0 && <Fact>{offRows} source{offRows === 1 ? "" : "s"} switched off</Fact>}
             </Facts>
           )
         }
@@ -221,7 +218,16 @@ export default function RepliesAndHandoverPage() {
                     <tr key={s.key} className="border-b border-border-subtle last:border-b-0">
                       <td className="py-2.5 pr-2">
                         <span className="font-medium text-ink">{s.label}</span>
-                        {s.hint && <span className="block text-xs text-ink-muted">{s.hint}</span>}
+                        {s.connected ? (
+                          s.hint && <span className="block text-xs text-ink-muted">{s.hint}</span>
+                        ) : (
+                          <span className="block text-xs text-ink-muted">
+                            Not connected ·{" "}
+                            <Link href={CONNECT_CHANNELS_HREF} className="font-semibold text-primary hover:underline">
+                              Connect
+                            </Link>
+                          </span>
+                        )}
                         {s.template && TEMPLATE_HOME[s.key] && (
                           <Link href={TEMPLATE_HOME[s.key].href} className="block font-body text-xs font-semibold text-primary hover:underline">
                             Template: set in {TEMPLATE_HOME[s.key].where} · change

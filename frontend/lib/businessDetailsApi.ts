@@ -72,6 +72,13 @@ export function withDefaults(data: Partial<BusinessDetails> | null | undefined):
   return { ...EMPTY_BUSINESS_DETAILS, ...(data ?? {}) };
 }
 
+export type BusinessDetailsStatus = { finished: boolean; done: number; total: number; missing: string[] };
+
+/** Home card: how finished the business details are. 403 for anyone who cannot change settings. */
+export function fetchBusinessDetailsStatus(): Promise<BusinessDetailsStatus> {
+  return apiFetch<BusinessDetailsStatus>("/api/v1/business-details/status");
+}
+
 export function fetchBusinessDetails(): Promise<BusinessDetails> {
   return apiFetch<Partial<BusinessDetails>>("/api/v1/business-details").then(withDefaults);
 }

@@ -2167,9 +2167,11 @@ async def get_ai_auto_reply_state(tenant_id: str = Depends(get_tenant_id)):
 async def get_auto_reply_sources(ctx: dict = Depends(require_settings_read)):
     """The rows of Settings > Auto-Reply. A source added to automation_guards.SOURCES
     shows up here, and on the page, by itself. ai/template: whether that row has the switch."""
-    from app.services.automation_guards import SOURCES
+    from app.services.automation_guards import SOURCES, channel_connections
+    conns = channel_connections(ctx["tenant_id"])
     return {"sources": [
-        {"key": s.key, "label": s.label, "group": s.group, "hint": s.hint, "ai": s.ai, "template": s.template}
+        {"key": s.key, "label": s.label, "group": s.group, "hint": s.hint, "ai": s.ai, "template": s.template,
+         "connected": conns[s.key]}
         for s in SOURCES
     ]}
 

@@ -5,6 +5,7 @@ import useSWR from "swr";
 import { AlertTriangle, CheckCircle2, Cloud, Smartphone } from "lucide-react";
 import { SectionCard } from "@/app/dashboard/otp/otpUi";
 import { Notice, Skeleton } from "@/app/dashboard/sms/ui";
+import { api } from "@/lib/api";
 import { connectionsApi, type CallingProvider } from "@/lib/connectionsApi";
 import { callRulesApi } from "@/lib/callRulesApi";
 import { cn } from "@/lib/utils";
@@ -42,6 +43,7 @@ function EditLink() {
 export function CallingOverviewCard() {
   const { data, error, isLoading } = useSWR("connections:calling", connectionsApi.calling, { revalidateOnFocus: false });
 
+  const { data: assignConfig } = useSWR("telecalling:config", api.settings.getTelecallingConfig, { revalidateOnFocus: false });
   const { data: callRules } = useSWR("call-iq:rules", callRulesApi.rules, { revalidateOnFocus: false });
 
   if (isLoading) return <Skeleton className="h-48 w-full" />;
@@ -61,6 +63,12 @@ export function CallingOverviewCard() {
 
   return (
     <SectionCard title="How your team calls" description="What is switched on today. This part is read-only.">
+      {assignConfig?.enabled === false && (
+        <Notice tone="warn" className="mb-3">
+          Auto-assign is off: callers get only leads you give them.{" "}
+          <a href="#telecalling-assignment" className="font-semibold underline">Turn on</a>
+        </Notice>
+      )}
       <div className="grid gap-3 sm:grid-cols-2">
         <ModeTile
           icon={Smartphone}

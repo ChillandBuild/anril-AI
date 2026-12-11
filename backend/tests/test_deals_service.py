@@ -202,7 +202,8 @@ async def test_refund_of_a_won_deal_returns_stock(db):
 
 @pytest.mark.asyncio
 async def test_prices_excluding_gst_add_tax_to_what_the_customer_pays(db):
-    with patch("app.services.business_details.prices_include_gst", return_value=False):
+    with patch("app.services.business_details.prices_include_gst", return_value=False), \
+         patch("app.services.business_details.charges_gst", return_value=True):  # a shop with a GSTIN
         result = await deals.create_deal(TENANT, "lead-1", [{"catalog_item_id": "earbuds", "qty": 1}], "manual", "quoted", db=db)
     assert result["deal"]["total_paise"] == 129900 + round(129900 * 18 / 100)
     assert result["items"][0]["line_total_paise"] == 129900

@@ -85,11 +85,11 @@ def _auto_reply_block(db, tenant_id: str, channel: str, lead: dict) -> str | Non
 def _quota_exhausted(db, tenant_id: str) -> bool:
     """check_quota's rule (only an explicit hard_cap blocks), read without its write path."""
     sub = (
-        db.table("tenant_subscriptions").select("period_start,period_end")
+        db.table("tenant_subscriptions").select("period_start,period_end,anchor_day")
         .eq("tenant_id", tenant_id).limit(1).execute()
     ).data or []
     anchor = sub[0] if sub else {}
-    period = compute_period_key(anchor.get("period_start"), anchor.get("period_end"))
+    period = compute_period_key(anchor.get("period_start"), anchor.get("period_end"), anchor.get("anchor_day"))
     counter = (
         db.table("tenant_usage_counters").select("used,hard_cap")
         .eq("tenant_id", tenant_id).eq("period", period).eq("metric", AI_REPLY_METRIC).limit(1).execute()

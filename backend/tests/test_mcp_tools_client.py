@@ -76,7 +76,8 @@ class ClientToolsTests(unittest.TestCase):
             return tbl
 
         db.table.side_effect = table
-        with patch.object(tools_client, "get_supabase", return_value=db):
+        with patch.object(tools_client, "get_supabase", return_value=db), \
+             patch.object(tools_client, "live_usage_rows", side_effect=lambda t, d, rows: rows):
             out = tools_client._usage_counters("tenant-1")
         self.assertEqual(out["data"], [])
         self.assertNotEqual(out["period"], "2020-01-05")

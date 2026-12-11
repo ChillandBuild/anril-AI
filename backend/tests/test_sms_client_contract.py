@@ -10,6 +10,13 @@ T = "11111111-1111-1111-1111-111111111111"
 CTX = {"tenant_id": T, "api_key": "test"}
 
 
+@pytest.fixture(autouse=True)
+def _client_owns_anrilt(monkeypatch):
+    """Senders are fail-closed: the test client owns ANRILT unless a test says otherwise (_only)."""
+    monkeypatch.setattr(camp, "get_setting", lambda key, fallback=None, tenant_id=None:
+                        "ANRILT" if key == camp.ALLOWED_SENDERS_SETTING and tenant_id == T else fallback)
+
+
 def setup_campaign():
     db = FakeSupabase()
     lead = db.add("leads", tenant_id=T, name="Prem", phone="9876543210", deleted_at=None,
@@ -186,7 +193,7 @@ def _only(monkeypatch, ids):
 
 
 def test_allowed_senders_parsing():
-    assert camp.sender_allowed(None, "KELIR") is True
+    assert camp.sender_allowed({"ASTTML"}, "ASTTML") is True
     assert camp.sender_allowed({"ASTTML"}, " asttml ") is True
     assert camp.sender_allowed({"ASTTML"}, "KELIR") is False
     assert camp.sender_allowed({"ASTTML"}, None) is False
@@ -226,3 +233,31 @@ def test_sending_from_another_businesss_sender_is_blocked(monkeypatch):
     manual = camp.manual_template(sender_id="kelir", entity_id="1", dlt_template_id="2", message="Hi")
     with pytest.raises(camp.SmsError):
         camp.preview(db, T, manual, [], [lead["id"]])
+
+
+def test_empty_allowed_list_shows_no_senders():
+    """No allowed list = nothing of a shared Bulk9 account is this client's (fail closed)."""
+    assert camp.sender_allowed(None, "KELIR") is False
+    assert camp.sender_allowed(set(), "ASTTML") is False
+
+
+@pytest.mark.asyncio
+async def test_sender_list_is_empty_without_an_allowed_list(monkeypatch):
+    _only(monkeypatch, "")
+    response = {"data": [{"sender_id": "ASTTML", "entity_id": "1"}, {"sender_id": "KELIR", "entity_id": "1"}]}
+    with patch.object(bulk9_client, "list_dlt", AsyncMock(return_value=response)):
+        out = await sms.senders(CTX)
+    assert out["senders"] == []
+
+
+@pytest.mark.asyncio
+async def test_refresh_without_an_allowed_list_adds_nothing_and_deletes_nothing(monkeypatch):
+    _only(monkeypatch, "")
+    db = FakeSupabase()
+    db.add("sms_templates", tenant_id=T, message_id="1", message="Kept", sender_id="ASTTML", status="ready")
+    response = {"data": [{"sender_id": "KELIR", "templates": [{"message_id": "2", "message": "Kelir"}]}]}
+    with patch.object(sms, "get_supabase", return_value=db), \
+         patch.object(bulk9_client, "list_dlt", AsyncMock(return_value=response)):
+        out = await sms.refresh_templates(CTX)
+    assert [r["message_id"] for r in db.rows("sms_templates")] == ["1"]
+    assert out["templates"] == [] and out["error"] == sms.NO_SENDERS_YET

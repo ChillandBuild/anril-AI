@@ -8,6 +8,13 @@ from app.routes import sms
 from app.services import bulk9_client, sms_campaigns as camp, sms_delivery
 from tests.fake_supabase import FakeSupabase
 
+
+@pytest.fixture(autouse=True)
+def _test_senders_are_this_clients(monkeypatch):
+    """Senders are fail-closed (no allowed list = none): these tests' senders are the client's own."""
+    from app.services import sms_campaigns
+    monkeypatch.setattr(sms_campaigns, "sender_allowed", lambda allowed, sender_id: True)
+
 T = "11111111-1111-1111-1111-111111111111"
 OTHER = "22222222-2222-2222-2222-222222222222"
 NOW = datetime(2026, 11, 3, 10, 0, tzinfo=timezone.utc)

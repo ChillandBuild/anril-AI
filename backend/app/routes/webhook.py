@@ -665,6 +665,11 @@ async def _process_inbound_message_background(
                 except Exception as e:
                     logger.error(f"Quote accept failed for lead {lead_id}: {e}")
                 return
+            # Quick messages in a row get one reply: only the newest one's goes ahead, and it reads
+            # the whole thread (services/reply_debounce.py).
+            from app.services.reply_debounce import wait_for_quiet
+            if not await wait_for_quiet(db, tenant_id, lead_id, "meta_message_id", meta_message_id):
+                return
             try:
                 from app.services.context_builder import build_scorer_context
                 context_block = build_scorer_context(lead_id, db)

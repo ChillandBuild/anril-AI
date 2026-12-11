@@ -1370,7 +1370,9 @@ async def create_bill(db, tenant_id: str, data: dict, *, user_id: str | None = N
     bill_type = data.get("bill_type") or "gst"
     from app.services.business_details import charges_gst
     if bill_type == "gst" and not charges_gst(tenant_id, db):
-        bill_type = "simple"  # composition / not registered: no tax added, so the bill's lines add up to its total
+        # composition / not registered / no GSTIN yet: no tax added, so the bill's lines add up to its total.
+        # Never fails here (the WhatsApp shop bills through this too); the staff route refuses a chosen GST bill.
+        bill_type = "simple"
     if bill_type not in ("gst", "simple"):
         raise OrderError("Pick GST bill or Simple bill")
     gstin = (data.get("gstin") or "").strip().upper() or None
@@ -1863,6 +1865,8 @@ def bill_options(db, tenant_id: str) -> dict:
         "team": [{"id": c["id"], "name": c["name"]} for c in team if c.get("active") is not False],
         "prices_include_gst": bool(details.get("prices_include_gst", True)),
         "gstin_set": bool((details.get("gstin") or "").strip()),
+        # Only a regular shop can make GST bills; composition / not registered make Simple bills only.
+        "gst_type": details.get("gst_type") or "regular",
     }
 
 

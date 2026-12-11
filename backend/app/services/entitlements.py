@@ -12,32 +12,49 @@ USAGE_METRICS = (
 )
 
 
-def add_one_month(d: date) -> date:
-    """Same day next month, clamped to the shorter month's last day (e.g.
+def add_one_month(d: date, day: int | None = None) -> date:
+    """Same day next month (or `day`, when given), clamped to the shorter month's last day (e.g.
     Jan 31 -> Feb 28/29) — how a billing cycle anchored to a purchase date
     advances (approved 2026-07-04 -> renews 2026-08-04)."""
     month = d.month + 1
     year = d.year + (month - 1) // 12
     month = ((month - 1) % 12) + 1
-    day = min(d.day, calendar.monthrange(year, month)[1])
-    return date(year, month, day)
+    return date(year, month, min(day or d.day, calendar.monthrange(year, month)[1]))
 
 
-def compute_period_key(period_start_raw: str | None, period_end_raw: str | None) -> str:
-    """
-    Pure calculation of the current billing-period key from a tenant's
-    anchored `period_start`/`period_end` — no DB writes. Tenants with no
-    anchor yet (pre-existing/grandfathered, or never approved) fall back to
-    a plain calendar-month key.
-    """
-    if not period_start_raw or not period_end_raw:
-        return datetime.now(timezone.utc).strftime("%Y-%m")
+def next_period_end(d: date, anchor_day: int | None) -> date:
+    """The date one month after `d` on the billing day: `anchor_day` when the tenant has one
+    (so 31 Jan -> 28 Feb -> 31 Mar), otherwise d's own day (the old drift)."""
+    return add_one_month(d, anchor_day)
+
+
+def compute_period(
+    period_start_raw: str, period_end_raw: str, anchor_day: int | None = None
+) -> tuple[date, date]:
+    """Pure: the (start, end) of the cycle that contains today, rolled forward from the stored
+    dates. No DB writes."""
     period_start = date.fromisoformat(period_start_raw)
     period_end = date.fromisoformat(period_end_raw)
     today = datetime.now(timezone.utc).date()
     while today >= period_end:
-        period_start, period_end = period_end, add_one_month(period_end)
-    return period_start.isoformat()
+        period_start, period_end = period_end, next_period_end(period_end, anchor_day)
+    return period_start, period_end
+
+
+def compute_period_key(
+    period_start_raw: str | None, period_end_raw: str | None, anchor_day: int | None = None
+) -> str:
+    """
+    Pure calculation of the current billing-period key from a tenant's
+    anchored `period_start`/`period_end` — no DB writes. Tenants with no
+    anchor yet (pre-existing/grandfathered, or never approved) fall back to
+    a plain calendar-month key. `anchor_day` (the tenant's billing day,
+    tenant_subscriptions.anchor_day) keeps the cycle on that day after a short
+    month; None keeps the old behaviour.
+    """
+    if not period_start_raw or not period_end_raw:
+        return datetime.now(timezone.utc).strftime("%Y-%m")
+    return compute_period(period_start_raw, period_end_raw, anchor_day)[0].isoformat()
 
 
 def get_billing_period(db: Client, tenant_id: str) -> str:
@@ -53,20 +70,21 @@ def get_billing_period(db: Client, tenant_id: str) -> str:
     checks, usage metering, the client's own `/me`); bulk/list views should
     use the pure `compute_period_key` instead to avoid write side effects.
     """
-    sub = db.table("tenant_subscriptions").select("period_start, period_end").eq(
+    sub = db.table("tenant_subscriptions").select("period_start, period_end, anchor_day").eq(
         "tenant_id", tenant_id
     ).maybe_single().execute()
     row = sub.data if sub else None
     period_start_raw = (row or {}).get("period_start")
     period_end_raw = (row or {}).get("period_end")
+    anchor_day = (row or {}).get("anchor_day")
 
-    key = compute_period_key(period_start_raw, period_end_raw)
+    key = compute_period_key(period_start_raw, period_end_raw, anchor_day)
     if not period_start_raw or key == period_start_raw:
         return key
 
     # Rolled forward — persist the new anchor and reset counters for the
     # new cycle using fresh entitlement quotas.
-    period_end = add_one_month(date.fromisoformat(key))
+    period_end = next_period_end(date.fromisoformat(key), anchor_day)
     db.table("tenant_subscriptions").update({
         "period_start": key,
         "period_end": period_end.isoformat(),

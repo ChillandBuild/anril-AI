@@ -14,7 +14,6 @@ const EXACT: Record<string, string> = {
   "AI gave a generic fallback reply": "Asked something not in your info",
   "AI indicated team will follow up": "Asked something not in your info",
   "Anril told the customer it is checking with the team": "Asked something not in your info",
-  "Aira told the customer it is checking with the team": "Asked something not in your info",
   // No fixed label fits these: kept in plain words.
   "User repeated the same question": "Customer repeated a question",
   "Big or bulk order": "Big or bulk order",

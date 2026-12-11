@@ -59,10 +59,11 @@ def quota_status(db, tenant_id: str) -> dict | None:
     """Metrics with a hard_cap this billing period, or None when nothing is capped.
     Read-only: uses compute_period_key, never get_billing_period (which rolls the cycle)."""
     sub = (
-        db.table("tenant_subscriptions").select("period_start,period_end").eq("tenant_id", tenant_id).limit(1).execute()
+        db.table("tenant_subscriptions").select("period_start,period_end,anchor_day").eq("tenant_id", tenant_id).limit(1).execute()
     ).data or []
     period = entitlements.compute_period_key(
         (sub[0] if sub else {}).get("period_start"), (sub[0] if sub else {}).get("period_end"),
+        (sub[0] if sub else {}).get("anchor_day"),
     )
     rows = (
         db.table("tenant_usage_counters")

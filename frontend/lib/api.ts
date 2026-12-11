@@ -1609,6 +1609,8 @@ export interface AutoReplySource {
   hint: string;
   ai: boolean;
   template: boolean;
+  /** Credentials set for this channel or source (website and partner are always connected). */
+  connected: boolean;
 }
 
 export interface TelecallingConfig {
@@ -6486,6 +6488,8 @@ export interface NewBillOptions {
   team: { id: string; name: string }[];
   prices_include_gst: boolean;
   gstin_set: boolean;
+  /** Older servers leave it out: read as "regular". */
+  gst_type?: "regular" | "composition" | "none";
 }
 
 export interface NewBillInput {

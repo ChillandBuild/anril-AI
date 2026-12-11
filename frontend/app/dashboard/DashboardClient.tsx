@@ -17,6 +17,7 @@ import { TodayBlock } from "./home/TodayBlock";
 import { MoreDetails } from "./home/MoreDetails";
 import { useHomeGate } from "./home/useHomeData";
 import { FinishSetupCard } from "@/components/first-setup/FinishSetupCard";
+import { FinishBusinessDetailsCard } from "@/components/business-details/FinishBusinessDetailsCard";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useIsPhone } from "@/hooks/useIsPhone";
 
@@ -161,6 +162,7 @@ export function DashboardClient({ fallbackOverview }: { fallbackOverview: Analyt
     <div className="dashboard-swiss space-y-5">
       {isPhone && <PhoneGreeting />}
       <FinishSetupCard />
+      <FinishBusinessDetailsCard />
       <TodayBlock />
       <MoreDetails overview={overview} telecalling={telecalling} />
     </div>

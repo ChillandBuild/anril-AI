@@ -11,6 +11,7 @@ from app.admin_mcp.wrapper import admin_tool, resolve_client
 from app.db.supabase import get_supabase
 from app.routes import operator, operator_brain
 from app.services.entitlements import compute_period_key
+from app.services.plan_usage import live_usage_rows
 
 _ADMIN = {"user_id": "mcp"}  # the Operator reads take the admin only as a gate; the MCP has its own
 
@@ -27,16 +28,16 @@ def _usage_counters(tenant_id: str) -> dict:
     and the answer says so."""
     db = get_supabase()
     sub = (
-        db.table("tenant_subscriptions").select("period_start, period_end")
+        db.table("tenant_subscriptions").select("period_start, period_end, anchor_day")
         .eq("tenant_id", tenant_id).maybe_single().execute()
     )
     row = (sub.data if sub else None) or {}
-    period = compute_period_key(row.get("period_start"), row.get("period_end"))
+    period = compute_period_key(row.get("period_start"), row.get("period_end"), row.get("anchor_day"))
     counters = (
         db.table("tenant_usage_counters").select("metric, used, included, hard_cap")
         .eq("tenant_id", tenant_id).eq("period", period).execute()
     )
-    result = {"data": counters.data or [], "period": period}
+    result = {"data": live_usage_rows(tenant_id, db, counters.data or []), "period": period}
     if row.get("period_start") and period != row["period_start"]:
         result["note"] = (
             "A new billing period has started. Its counters are reset on the client's next use, "

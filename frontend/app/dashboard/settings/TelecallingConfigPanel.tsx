@@ -195,7 +195,7 @@ export function TelecallingConfigPanel({ canManage = true }: { canManage?: boole
             )}
           </Facts>
         ) : (
-          <SummaryHint>Off. No leads are assigned automatically. Telecallers can still pick leads by hand.</SummaryHint>
+          <SummaryHint>Off. No leads are given to callers automatically.</SummaryHint>
         )
       }
     >
@@ -203,7 +203,7 @@ export function TelecallingConfigPanel({ canManage = true }: { canManage?: boole
         <div className="space-y-6">
           {!draft.enabled && (
             <p className="rounded-xl border border-border-subtle bg-surface-subtle px-3 py-2 font-body text-xs text-ink-muted">
-              Assignment is off. Telecallers can still pick leads by hand. Turn it on with the switch above, then Save.
+              Assignment is off. You can still give a lead to a caller yourself. Turn it on above, then Save.
             </p>
           )}
 

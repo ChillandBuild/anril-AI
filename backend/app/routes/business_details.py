@@ -82,6 +82,13 @@ def read_profile(ctx: dict = Depends(require_settings_view)):
     return _answer(get_business_details(ctx["tenant_id"]), ctx)
 
 
+@router.get("/status")
+def read_status(ctx: dict = Depends(require_settings_manage)):
+    """For Home's "Finish your business details" card: how many of name, address, phone and GSTIN are filled in.
+    Only people who can change settings may ask (anyone else gets 403 and sees no card)."""
+    return svc.business_details_status(ctx["tenant_id"], get_supabase())
+
+
 @router.put("")
 def update_profile(
     payload: BusinessProfileIn, ctx: dict = Depends(require_settings_manage), background_tasks: BackgroundTasks = None,

@@ -97,6 +97,14 @@ def test_another_customer_cannot_pay_online_for_this_order(db):
         run(shop_orders.pay_online(db, T, {**LEAD, "lead_id": "lead-other"}, TOKEN, deal["bill_token"]))
 
 
+@pytest.fixture(autouse=True)
+def _registered_for_gst():
+    """These bills carry GST: a shop with a GSTIN (without one its bills are Simple, business_details.charges_gst)."""
+    with patch("app.services.business_details.charges_gst", return_value=True), \
+         patch.object(shop_orders, "charges_gst", return_value=True):
+        yield
+
+
 def test_paid_online_amount_takes_the_cod_charge_off_the_bill(db):
     deal = _cod_order(db)
     total, gst = deal["total_paise"], deal["gst_paise"]

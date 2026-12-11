@@ -3,18 +3,23 @@ no teammate has written back.
 
 Runs every 5 minutes (queue task handover-stale-alert). One alert per handover: stale_alerted_at is set first,
 with a condition ("still null"), and only the run that wins that update sends the alert, so an overlap or a
-re-run can never alert twice. A handover that gets a reply, is resolved, or is older than 2 hours is left alone
-(an old pile after an outage, or on the first run after deploy, must not wake the owner). The alert goes through the normal alerts system
+re-run can never alert twice. A handover that gets a reply or is resolved is left alone. Old never-alerted ones are
+caught up too, but one sweep sends at most one alert per business (the rest are counted in it).
+send_daily_handover_reminders adds one grouped reminder per business per day at 10:00 IST. The alert goes through the normal alerts system
 (app_notifications + web push), so the owner's alert on/off choices apply."""
 import logging
 from datetime import datetime, timedelta, timezone
 
 from app.db.supabase import get_supabase
+from app.services.deal_engine import parse_time
+from app.services.reports_common import chunks, paged
 
 logger = logging.getLogger(__name__)
 
 STALE_AFTER = timedelta(minutes=15)
-GIVE_UP_AFTER = timedelta(hours=2)  # older than this is not "just now": and the first run after deploy must not burst old alerts
+# Only a chat handed over recently moves to the backup ("nobody replied in 15 minutes"). An old one caught up
+# after an outage or a deploy stays where it is and is only counted in the owner's alert.
+BACKUP_WITHIN = timedelta(hours=2)
 _query_failed_logged = False
 ALERT_TYPE = "handover_unanswered"
 _BATCH = 200
@@ -33,17 +38,49 @@ def _owner_ids(db, tenant_id: str) -> list[str]:
     return [r["user_id"] for r in rows if r.get("user_id")]
 
 
+def _plural(n: int, unit: str) -> str:
+    return f"{n} {unit}{'s' if n != 1 else ''}"
+
+
+def _age_text(opened_at: str | None, now: datetime, days_from_hours: int = 48) -> str:
+    """"12 minutes", "5 hours", "3 days": whole days once `days_from_hours` have passed."""
+    opened = parse_time(opened_at)
+    if opened is None:
+        return "a while"
+    minutes = max(0, int((now - opened).total_seconds() // 60))
+    if minutes < 60:
+        return _plural(minutes, "minute")
+    hours = minutes // 60
+    return _plural(hours, "hour") if hours < days_from_hours else _plural(hours // 24, "day")
+
+
+def _notify_owners(db, tenant_id: str, title: str, message: str, push_url: str) -> bool:
+    """Tell every owner of the business; True when there was at least one to tell."""
+    from app.services.notify import notify_user
+    owners = _owner_ids(db, tenant_id)
+    for uid in owners:
+        notify_user(tenant_id, uid, ALERT_TYPE, title, message, db=db, push_url=push_url)
+    return bool(owners)
+
+
+def _lead_name(db, tenant_id: str, lead_id: str) -> str:
+    try:
+        lead = (db.table("leads").select("name").eq("id", lead_id).eq("tenant_id", tenant_id).limit(1).execute().data) or []
+        return ((lead[0].get("name") or "").strip() if lead else "") or "A customer"
+    except Exception:  # noqa: BLE001
+        return "A customer"
+
+
 def sweep_stale_handovers(now: datetime | None = None, db=None) -> int:
-    """Returns how many handovers were alerted this run."""
+    """Returns how many owner alerts were sent this run (at most one per business)."""
     db = db or get_supabase()
     now = now or datetime.now(timezone.utc)
     newest_open = (now - STALE_AFTER).isoformat()
-    oldest_open = (now - GIVE_UP_AFTER).isoformat()
     global _query_failed_logged
     try:
         rows = (db.table("chat_handovers").select("id,tenant_id,lead_id,opened_at,assigned_to")
                 .eq("status", "pending").is_("stale_alerted_at", "null")
-                .lte("opened_at", newest_open).gte("opened_at", oldest_open)
+                .lte("opened_at", newest_open)
                 .order("opened_at").limit(_BATCH).execute().data) or []
     except Exception as e:  # noqa: BLE001  most likely migration 332 (stale_alerted_at) is not applied yet
         if not _query_failed_logged:
@@ -51,41 +88,99 @@ def sweep_stale_handovers(now: datetime | None = None, db=None) -> int:
             logger.warning("handover stale sweep skipped: query failed (%s). Is migration 332 applied?", type(e).__name__)
         return 0
     _query_failed_logged = False
-    alerted = 0
-    for h in rows:
+    won_by_tenant: dict[str, list[dict]] = {}
+    for h in rows:  # oldest first, so each list starts with the longest-waiting chat
         try:
             if _team_replied(db, h["tenant_id"], h["lead_id"], h["opened_at"]):
-                continue  # answered: no alert (and it ages out of the 24 hour window by itself)
+                continue  # answered: no alert
             won = (db.table("chat_handovers").update({"stale_alerted_at": now.isoformat()})
                    .eq("id", h["id"]).eq("status", "pending").is_("stale_alerted_at", "null").execute().data) or []
             if not won:
                 continue  # another run took it, or it was resolved a moment ago
-            _pass_to_backup(db, h)
-            alerted += _alert_owner(db, h)
+            opened = parse_time(h.get("opened_at"))
+            if opened and now - opened <= BACKUP_WITHIN:
+                _pass_to_backup(db, h)
+            won_by_tenant.setdefault(h["tenant_id"], []).append(h)
         except Exception as e:  # noqa: BLE001  one bad row must not stop the rest
             logger.warning("handover stale alert failed for %s: %s", h.get("id"), e)
+    alerted = 0
+    for tenant_id, claimed in won_by_tenant.items():
+        try:
+            alerted += _alert_owner(db, tenant_id, claimed, now)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("handover stale alert failed for tenant %s: %s", tenant_id, e)
     return alerted
 
 
-def _alert_owner(db, h: dict) -> int:
-    from app.services.notify import notify_user
-    name = None
+def _alert_owner(db, tenant_id: str, claimed: list[dict], now: datetime) -> int:
+    """One notification per business per sweep: the oldest chat is named, any others are counted."""
+    oldest = claimed[0]
+    who = _lead_name(db, tenant_id, oldest["lead_id"])
+    age = _age_text(oldest["opened_at"], now)
+    if len(claimed) == 1:
+        message = f"{who} was handed to your team {age} ago and nobody has replied."
+    else:
+        message = (f"{len(claimed)} chats were handed to your team and nobody has replied. "
+                   f"The oldest is {who}, waiting {age}.")
+    return int(_notify_owners(db, tenant_id, "Nobody has replied yet", message,
+                              f"/dashboard/conversations?lead={oldest['lead_id']}"))
+
+
+REMINDER_HOUR_IST = 10
+# The 5-minute task tries in the first quarter of the hour only (3 runs: one worker missing a run still sends),
+# so the fleet-wide read doesn't repeat all hour.
+REMINDER_TRY_MINUTES = 15
+REMINDER_URL = "/dashboard/conversations?view=needs_you"
+
+
+def send_daily_handover_reminders(now: datetime | None = None, db=None) -> int:
+    """One grouped reminder per business per India day while chats still wait for a person (10:00 hour).
+    The claim is the insert into handover_reminders (on conflict do nothing): only the worker whose
+    insert returned a row sends. Handovers are never closed here. Returns how many businesses were told."""
+    from app.services.after_hours import IST
+    now = now or datetime.now(timezone.utc)
+    local = now.astimezone(IST)
+    if local.hour != REMINDER_HOUR_IST or local.minute >= REMINDER_TRY_MINUTES:
+        return 0
+    db = db or get_supabase()
+    today = local.date().isoformat()
     try:
-        lead = (db.table("leads").select("name").eq("id", h["lead_id"]).eq("tenant_id", h["tenant_id"]).limit(1).execute().data) or []
-        name = (lead[0].get("name") or "").strip() if lead else None
-    except Exception:  # noqa: BLE001
-        pass
-    who = name or "A customer"
+        done = {r["tenant_id"] for r in (db.table("handover_reminders").select("tenant_id")
+                                         .eq("sent_on", today).execute().data or [])}
+        # Every waiting chat in the fleet, page by page (oldest first), so no business is missed.
+        pending = [h for h in paged(lambda: db.table("chat_handovers").select("id,tenant_id,lead_id,opened_at")
+                                    .eq("status", "pending"), ("opened_at", "id"))
+                   if h["tenant_id"] not in done]
+        if not pending:
+            return 0
+        leads: dict[str, dict] = {}
+        for ids in chunks(list({h["lead_id"] for h in pending})):
+            for l in (db.table("leads").select("id,name,deleted_at,blocked_at").in_("id", ids).execute().data or []):
+                leads[l["id"]] = l
+    except Exception as e:  # noqa: BLE001
+        logger.warning("daily handover reminder skipped: query failed (%s)", type(e).__name__)
+        return 0
+    waiting: dict[str, list[dict]] = {}
+    for h in pending:  # oldest first
+        lead = leads.get(h["lead_id"])
+        if lead and not lead.get("deleted_at") and not lead.get("blocked_at"):
+            waiting.setdefault(h["tenant_id"], []).append({**h, "name": (lead.get("name") or "").strip()})
     told = 0
-    for uid in _owner_ids(db, h["tenant_id"]):
-        notify_user(
-            h["tenant_id"], uid, ALERT_TYPE,
-            "Nobody has replied yet",
-            f"{who} was handed to your team 15 minutes ago and nobody has replied.",
-            db=db, push_url=f"/dashboard/conversations?lead={h['lead_id']}",
-        )
-        told += 1
-    return 1 if told else 0
+    for tenant_id, items in waiting.items():
+        try:
+            claimed = (db.table("handover_reminders")
+                       .upsert({"tenant_id": tenant_id, "sent_on": today, "waiting": len(items)},
+                               on_conflict="tenant_id,sent_on", ignore_duplicates=True).execute().data) or []
+            if not claimed:
+                continue  # another worker took today's reminder
+            n, oldest = len(items), items[0]
+            head = "1 chat is still waiting for a person." if n == 1 else f"{n} chats are still waiting for a person."
+            age = _age_text(oldest["opened_at"], now, days_from_hours=24)
+            message = f"{head} The oldest is {oldest['name'] or 'A customer'}, waiting {age}."
+            told += _notify_owners(db, tenant_id, "Chats are waiting for a person", message, REMINDER_URL)
+        except Exception as e:  # noqa: BLE001  one business must not stop the rest
+            logger.warning("daily handover reminder failed for %s: %s", tenant_id, e)
+    return told
 
 
 def _pass_to_backup(db, h: dict) -> bool:

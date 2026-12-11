@@ -21,6 +21,9 @@ require_deals_view = require_permission("deals.view")
 require_deals_manage = require_permission("deals.manage")
 
 
+GST_NEEDS_GSTIN = "GST bills need your GSTIN. Add it in Business details first."
+
+
 def _bad(e: Exception) -> HTTPException:
     return HTTPException(status_code=400, detail=str(e))
 
@@ -98,7 +101,8 @@ class NewBillIn(BaseModel):
     name: str | None = Field(None, max_length=120)
     items: list[BillLine] = Field(..., min_length=1, max_length=60)
     discount_paise: int = Field(0, ge=0, le=10_000_000_00)
-    bill_type: Literal["gst", "simple"] = "gst"
+    # None = not chosen (an older app): a GST bill when the business can make one, never refused.
+    bill_type: Literal["gst", "simple"] | None = None
     gstin: str | None = Field(None, max_length=15)
     business: str | None = Field(None, max_length=120)
     sold_by: str | None = Field(None, max_length=64)
@@ -126,6 +130,10 @@ class NewBillIn(BaseModel):
 @router.post("/bills")
 async def create_bill(payload: NewBillIn, ctx: dict = Depends(require_deals_manage)):
     db = get_supabase()
+    if payload.bill_type == "gst":  # chosen at the counter: say why it can't be one instead of quietly making a Simple bill
+        from app.services.business_details import gst_status
+        if gst_status(ctx["tenant_id"], db) == "no_gstin":
+            raise HTTPException(status_code=400, detail=GST_NEEDS_GSTIN)
     try:
         from app.services.order_quotes import staff_may_change_advance
         return await orders_service.create_bill(db, ctx["tenant_id"], payload.model_dump(),

@@ -58,7 +58,8 @@ class SmsError(Exception):
 
 
 # One Bulk9 account can hold several businesses' senders (Bloom Matrix's holds ASTTML and KELIR).
-# The operator lists which senders belong to this client; an empty list means no limit.
+# The operator lists which senders belong to this client. No list means nothing on the account is
+# this client's yet (fail closed), so a client set up without one never sees another's senders.
 ALLOWED_SENDERS_SETTING = "sms_allowed_senders"
 SENDER_NOT_ALLOWED = "This SMS sender isn't on your account. Pick one of your own senders."
 
@@ -70,7 +71,7 @@ def allowed_senders(tenant_id: str) -> set[str] | None:
 
 
 def sender_allowed(allowed: set[str] | None, sender_id: Any) -> bool:
-    return allowed is None or str(sender_id or "").strip().upper() in allowed
+    return bool(allowed) and str(sender_id or "").strip().upper() in allowed
 
 
 def utcnow() -> datetime:

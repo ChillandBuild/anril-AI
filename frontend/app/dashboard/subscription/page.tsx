@@ -22,14 +22,16 @@ interface MeResponse {
 
 const METRIC_LABELS: Record<string, string> = {
   message_sent: "Outbound Messages", ai_reply: "AI replies to customers", call_minute: "Call Minutes",
-  team_seat_active: "Telecaller Seats", phone_number: "Phone Numbers",
-  storage_gb: "Storage (GB)", ai_call_summary: "AI Call Summaries", ai_call_scoring: "AI Call Scoring",
+  team_seat_active: "Telecaller seats", phone_number: "Phone numbers",
   agent_reply: "AI agent replies", ai_speech_to_text: "Voice notes understood", ai_text_to_speech: "Voice replies",
+  ai_read_media: "Pictures and files read by AI",
 };
 
 const METRIC_HINTS: Record<string, string> = {
   ai_reply: "Answers Anril sends on WhatsApp, Instagram and other chats",
   agent_reply: "Answers from your AI agents (chat characters)",
+  phone_number: "In use right now. Same as the Numbers page.",
+  team_seat_active: "Active callers right now. Same as the Team page.",
 };
 
 function UsageMeterRow({ item }: { item: UsageMetric }) {

@@ -205,9 +205,9 @@ def ai_replies(db, tenant_id: str) -> dict:
     plan has no allowance, and then there is no percentage."""
     empty = {"used": 0, "included": None, "pct": None}
     try:
-        sub = db.table("tenant_subscriptions").select("period_start, period_end").eq("tenant_id", tenant_id).maybe_single().execute()
+        sub = db.table("tenant_subscriptions").select("period_start, period_end, anchor_day").eq("tenant_id", tenant_id).maybe_single().execute()
         row = (sub.data if sub else None) or {}
-        period = entitlements.compute_period_key(row.get("period_start"), row.get("period_end"))
+        period = entitlements.compute_period_key(row.get("period_start"), row.get("period_end"), row.get("anchor_day"))
         res = (
             db.table("tenant_usage_counters").select("used, included")
             .eq("tenant_id", tenant_id).eq("period", period).eq("metric", "ai_reply")

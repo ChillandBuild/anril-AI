@@ -24,7 +24,8 @@ from app.services.deal_settings import (
     clamp_deal_idle_close_days,
     validate_deal_idle_close_days,
 )
-from app.services.entitlements import compute_period_key, get_billing_period
+from app.services.entitlements import compute_period, compute_period_key, get_billing_period
+from app.services.plan_usage import live_usage_rows
 from app.services import agent_billing
 from app.services import private_send as private_send_svc
 from app.services.voice_ai_meter import month_meter
@@ -392,7 +393,7 @@ def _build_fleet_rows(db) -> list[dict]:
     period_by_tenant: dict = {}
     if tenant_ids:
         subs = db.table("tenant_subscriptions").select(
-            "tenant_id, mrr, period_start, period_end"
+            "tenant_id, mrr, period_start, period_end, anchor_day"
         ).in_("tenant_id", tenant_ids).execute()
         for s in (subs.data or []):
             subscriptions[s["tenant_id"]] = s
@@ -400,7 +401,7 @@ def _build_fleet_rows(db) -> list[dict]:
             # view, so lazily resetting counters as a side effect of a GET
             # would be surprising; that happens on the tenant's own reads
             # (check_quota/increment_usage/`/me`) instead.
-            period_by_tenant[s["tenant_id"]] = compute_period_key(s.get("period_start"), s.get("period_end"))
+            period_by_tenant[s["tenant_id"]] = compute_period_key(s.get("period_start"), s.get("period_end"), s.get("anchor_day"))
 
     counters_by_tenant: dict = {}
     if tenant_ids:
@@ -1042,18 +1043,24 @@ def get_client_entitlements(tenant_id: str, _admin: dict = Depends(get_system_ad
         "feature_key, quantity, unit_price_snapshot"
     ).eq("tenant_id", tenant_id).execute()
     sub = db.table("tenant_subscriptions").select(
-        "status, period_start, period_end"
+        "status, period_start, period_end, anchor_day"
     ).eq("tenant_id", tenant_id).maybe_single().execute()
     # maybe_single().execute() returns None outright (not an object with
     # `.data = None`) on zero rows — the norm for a tenant that's never
     # submitted a cart yet.
     sub_data = (sub.data if sub else None) or {}
+    # The cycle containing today, worked out without writing, so this shows the same renewal date
+    # as the client's own plan page even when the stored cycle has lapsed and not been rolled yet.
+    period_start, period_end = sub_data.get("period_start"), sub_data.get("period_end")
+    if period_start and period_end:
+        rolled = compute_period(period_start, period_end, sub_data.get("anchor_day"))
+        period_start, period_end = rolled[0].isoformat(), rolled[1].isoformat()
     return {
         "data": {
             "items": items.data or [],
             "status": sub_data.get("status", "none"),
-            "period_start": sub_data.get("period_start"),
-            "period_end": sub_data.get("period_end"),
+            "period_start": period_start,
+            "period_end": period_end,
         }
     }
 
@@ -1067,8 +1074,8 @@ def get_client_usage(tenant_id: str, _admin: dict = Depends(get_system_admin)):
     counters = db.table("tenant_usage_counters").select(
         "metric, used, included, hard_cap"
     ).eq("tenant_id", tenant_id).eq("period", period).execute()
-    
-    return {"data": counters.data or [], "period": period}
+
+    return {"data": live_usage_rows(tenant_id, db, counters.data or []), "period": period}
 
 
 @router.get("/clients/{tenant_id}/token-usage")
@@ -1606,7 +1613,7 @@ def client_config(tenant_id: str, _admin: dict = Depends(get_system_admin)):
             .eq("period", period)
             .execute()
         )
-        usage_counters = usage_rows.data or []
+        usage_counters = live_usage_rows(tenant_id, db, usage_rows.data or [])
     except Exception as e:
         logger.warning("Operator client config usage lookup failed for tenant %s: %s", tenant_id, e)
         from datetime import datetime, timezone

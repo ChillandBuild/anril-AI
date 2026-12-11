@@ -212,7 +212,7 @@ def sweep_hot_leads(db=None, now: datetime | None = None) -> int:
     now = now or datetime.now(timezone.utc)
     lo, hi = (now - HOT_STALE).isoformat(), (now - HOT_WAIT).isoformat()
     try:
-        leads = paged(lambda: db.table("leads").select("id, tenant_id, name, assigned_to, last_inbound_at")
+        leads = paged(lambda: db.table("leads").select("id, tenant_id, name, wa_username, phone, assigned_to, last_inbound_at")
                       .eq("segment", "A").is_("deleted_at", "null").is_("converted_at", "null").is_("lost_at", "null")
                       .gte("last_inbound_at", lo).lte("last_inbound_at", hi))
     except Exception as e:
@@ -269,7 +269,8 @@ def _ring_hot(db, tenant_id: str, lead: dict, minutes: int) -> int:
                .limit(1).execute().data or [])
         if row and row[0].get("user_id"):
             people.add(str(row[0]["user_id"]))
-    name = lead.get("name") or "A hot customer"
+    from app.services.wa_identity import lead_label
+    name = lead_label(lead, "A hot customer")
     for uid in people:
         notify_user(tenant_id, uid, "hot_lead_waiting", "A hot customer is waiting",
                     f"{name} wrote {minutes} minutes ago and has no reply yet.", db=db,

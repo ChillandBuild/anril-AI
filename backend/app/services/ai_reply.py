@@ -1347,15 +1347,15 @@ def _trigger_chat_escalation(
     logger.info(f"Chat handover created for lead {lead_id} — reason: {reason[:60]}")
     try:
         from app.services.notify import notify_pool
+        from app.services.wa_identity import LABEL_COLUMNS, lead_label
         lead_row = (
-            db.table("leads").select("name").eq("id", lead_id).maybe_single().execute()
+            db.table("leads").select(LABEL_COLUMNS).eq("id", lead_id).maybe_single().execute()
         )
-        lead_name = (lead_row.data or {}).get("name") if lead_row else None
         notify_pool(
             tenant_id,
             "handover_new",
             "New handover in pool",
-            f"Lead '{lead_name or 'Unknown'}' needs a human — unclaimed. [handover_id:{handover_id}] [lead_id:{lead_id}]",
+            f"{lead_label(lead_row.data if lead_row else None)} needs a human — unclaimed. [handover_id:{handover_id}] [lead_id:{lead_id}]",
             db=db,
         )
     except Exception:

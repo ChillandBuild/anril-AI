@@ -4,7 +4,6 @@ from fastapi import APIRouter, Request, BackgroundTasks, Response
 from app.db.supabase import get_supabase
 from app.config_dynamic import get_setting
 from app.services.growth import record_stage_event
-from app.services.ai_reply import generate_reply
 from app.services.meta_webhook_verify import verify_token_matches
 from app.services.segmentation import new_lead_score_and_segment
 
@@ -180,8 +179,13 @@ async def telegram_webhook(tenant_id: str, request: Request, background_tasks: B
     try:
         from app.services.context_builder import build_scorer_context
         context_block = build_scorer_context(lead_id, db)
+        from app.services.reply_debounce import reply_when_quiet
+        # Quick messages in a row get one reply: the newest one's (services/reply_debounce.py).
         background_tasks.add_task(
-            generate_reply,
+            reply_when_quiet,
+            "tg_message_id",
+            str(message_id) if message_id else None,
+            tenant_id=tenant_id,
             lead_id=lead_id,
             message=text,
             channel="telegram",

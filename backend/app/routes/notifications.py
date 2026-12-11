@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 from app.db.supabase import get_supabase
+from app.services.wa_identity import lead_label
 from app.dependencies.tenant import _has_permission, get_tenant_and_role, get_tenant_id, require_permission
 from app.dependencies.auth import get_current_user
 from app.services.notification_config import (
@@ -164,7 +165,7 @@ async def list_pool_items(
     try:
         handovers = (
             db.table("chat_handovers")
-            .select("id, lead_id, reason, opened_at, leads(name)")
+            .select("id, lead_id, reason, opened_at, leads(name, wa_username, phone)")
             .eq("tenant_id", tenant_id)
             .eq("status", "pending")
             .is_("assigned_to", "null")
@@ -178,7 +179,7 @@ async def list_pool_items(
                 "kind": "handover",
                 "id": h["id"],
                 "lead_id": h["lead_id"],
-                "lead_name": lead.get("name") if isinstance(lead, dict) else None,
+                "lead_name": lead_label(lead if isinstance(lead, dict) else None, "") or None,
                 "reason": h.get("reason"),
                 "created_at": h.get("opened_at"),
             })

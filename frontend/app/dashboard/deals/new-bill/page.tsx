@@ -17,6 +17,7 @@ import { reportSend, rupees } from "../orders/orderUi";
 import { ScanBox } from "../../catalog/ScanBox";
 import { isConnectionError, newClientRef, queueBill } from "@/lib/offlineBills";
 import { WaitingBills } from "./WaitingBills";
+import { BillTypePicker } from "./BillTypePicker";
 
 type Line = {
   key: string; item: NewBillItem; variant: NewBillVariant | null; qty: number;
@@ -148,6 +149,11 @@ export default function NewBillPage() {
     if (soldByTouched.current || !options) return;
     setSoldBy(prefillSoldBy("", handledBy, options.team.map((t) => t.id)));
   }, [handledBy, options]);
+  // GST bills need a regular shop with its GSTIN saved; otherwise the bill starts (and stays) a Simple bill.
+  const gstBills = !options || (options.gstin_set && (options.gst_type ?? "regular") === "regular");
+  useEffect(() => {
+    if (!gstBills) setBillType("simple");
+  }, [gstBills]);
 
   const items = useMemo(() => options?.items ?? [], [options]);
   const groups = useMemo(() => {
@@ -237,7 +243,7 @@ export default function NewBillPage() {
 
   function reset() {
     setLines([]); setPhone(""); setName(""); setKnown(null); setB2b(false); setGstin(""); setBusiness("");
-    setDiscountText(""); setEditDiscount(false); setBillType("gst"); setMethod("cash"); setAdvanceText("");
+    setDiscountText(""); setEditDiscount(false); setBillType(gstBills ? "gst" : "simple"); setMethod("cash"); setAdvanceText("");
     setHandover("pickup"); setReadyBy(""); setDone(null); setPicking(null); setPrevious(null);
     clientRef.current = null;
     if (!soldBy) soldByTouched.current = false;  // a pick carries to the next bill; an empty one lets the suggestion fill again
@@ -636,18 +642,7 @@ export default function NewBillPage() {
             )}
           </div>
 
-          <div className="mt-3 grid grid-cols-2 gap-2" role="group" aria-label="Bill type">
-            {(["gst", "simple"] as const).map((t) => (
-              <button key={t} type="button" onClick={() => setBillType(t)} aria-pressed={billType === t}
-                className={cn("rounded-xl border py-2 font-label text-xs font-bold",
-                  billType === t ? "border-primary bg-primary-50 text-primary-800" : "border-[#e2e8f0] text-[#334155]")}>
-                {t === "gst" ? "GST bill" : "Simple bill"}
-              </button>
-            ))}
-          </div>
-          {billType === "gst" && options && !options.gstin_set && (
-            <p className="mt-1 text-[11px] text-amber-800">Your GSTIN isn&apos;t set, so the bill prints without it. Add it in Settings › Business details.</p>
-          )}
+          <BillTypePicker billType={billType} onChange={setBillType} gstinSet={!options || options.gstin_set} gstType={options?.gst_type} />
 
           {options && (options.team.length > 0) && (
             <div className="mt-3">

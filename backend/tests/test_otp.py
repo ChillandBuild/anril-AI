@@ -82,7 +82,8 @@ def env(monkeypatch):
     settings = {}
     for t in (TENANT, OTHER):
         settings.update({(t, "bulk9_api_key"): "b9key", (t, "meta_phone_number_id"): "pid",
-                         (t, "meta_access_token"): "tok", (t, "meta_waba_id"): "waba"})
+                         (t, "meta_access_token"): "tok", (t, "meta_waba_id"): "waba",
+                         (t, sms_campaigns.ALLOWED_SENDERS_SETTING): "ASTTML"})
         db.rows("otp_settings").append({"tenant_id": t, "sms_sender_id": "ASTTML", "sms_message_id": "14892",
                                         "wa_template_name": "anril_login_code", "wa_template_language": "en"})
 

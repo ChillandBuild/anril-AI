@@ -245,6 +245,9 @@ def _public_template(r: dict) -> dict:
     return {k: r.get(k) for k in TEMPLATE_FIELDS}
 
 
+NO_SENDERS_YET = "No SMS senders are set up for your account yet. Ask Anril support to add yours."
+
+
 def _cached_templates(db, tenant_id: str, error: str | None = None) -> dict:
     rows = (db.table("sms_templates").select("*").eq("tenant_id", tenant_id)
             .order("created_at", desc=True).execute()).data or []
@@ -265,6 +268,8 @@ async def refresh_templates(ctx: dict = Depends(manage)):
     """Re-read Bulk9's approved templates. On any Bulk9 failure the cached rows stay and `error`
     says why (HTTP 200), so the page keeps working."""
     db, tid = get_supabase(), ctx["tenant_id"]
+    if camp.allowed_senders(tid) is None:  # nothing is this client's yet: leave the cache, add nothing
+        return _cached_templates(db, tid, error=NO_SENDERS_YET)
     try:
         body = await bulk9_client.list_dlt(ctx["api_key"], "template")
     except (Bulk9Error, Bulk9Timeout, Bulk9NotConfigured) as e:

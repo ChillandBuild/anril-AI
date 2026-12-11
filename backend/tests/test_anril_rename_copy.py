@@ -67,7 +67,7 @@ def test_the_service_names_say_anril():
 
 
 # Old names that must keep working for values customers or partners already hold.
-_LEGACY_OK = ("X-Aira-", "Aira Business Kit", "|Aira) Business Kit", "Aira told the customer it is checking")
+_LEGACY_OK = ("X-Aira-", "Aira Business Kit", "|Aira) Business Kit")
 
 
 def test_no_string_literal_in_the_backend_says_aira():
@@ -82,9 +82,12 @@ def test_no_string_literal_in_the_backend_says_aira():
     assert hits == []
 
 
-def test_handovers_saved_with_the_old_aira_wording_still_classify():
+def test_no_handover_reason_says_aira():
+    """No live handover uses the old "Aira told the customer..." wording (0 rows, 2026-12-11),
+    so it is gone from the classifier too, not kept as a leftover."""
     from app.services.brain import handovers
     from app.services.deal_turn import TEAM_CLAIM_REASON
     assert "Anril" in TEAM_CLAIM_REASON
     assert handovers.classify_reason(TEAM_CLAIM_REASON) == handovers.KIND_KNOWLEDGE_GAP
-    assert handovers.classify_reason("Aira told the customer it is checking with the team") == handovers.KIND_KNOWLEDGE_GAP
+    assert not hasattr(handovers, "_LEGACY_TEAM_CLAIM_REASON")
+    assert not [r for r in handovers._KNOWLEDGE_GAP if "Aira" in r]

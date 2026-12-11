@@ -71,6 +71,53 @@ _BY_KEY = {s.key: s for s in SOURCES}
 _ROW_FOR_LEAD_SOURCE = {ls: s.key for s in SOURCES for ls in s.lead_sources}
 META_ADS_ROW = "meta_ads"
 
+# Is each Settings > Auto-Reply row connected? Shown on the page only: an unconnected row's
+# switches read OFF and can't be turned on until it is connected. The reply guards below do NOT
+# check this: a message can only arrive on a channel that works, and a lead can only come from a
+# source that is connected, so blocking there could only silence real chats (a WhatsApp line
+# shared by several businesses, a WhatsApp ad chat with no Meta Ads account linked).
+# Rows not listed (meta_ads, website, partner) have nothing to connect and always count.
+CONNECTION_KEYS: dict[str, tuple[str, ...]] = {
+    "whatsapp": ("meta_phone_number_id", "meta_access_token"),
+    "instagram": ("instagram_page_id", "instagram_access_token"),
+    "facebook": ("facebook_page_id", "facebook_access_token"),
+    "telegram": ("telegram_bot_token",),
+    "indiamart": ("indiamart_ingest_token",),
+    "justdial": ("justdial_ingest_token",),
+    "instant_forms": ("facebook_page_id", "facebook_access_token"),
+}
+
+
+def _filled_setting_keys(tenant_id: str) -> set[str]:
+    """Which connection settings this tenant has set: one query for all of them."""
+    from app.db.supabase import get_supabase
+    wanted = sorted({k for keys in CONNECTION_KEYS.values() for k in keys})
+    rows = (get_supabase().table("app_settings").select("key,value")
+            .eq("tenant_id", tenant_id).in_("key", wanted).execute()).data or []
+    return {r["key"] for r in rows if r.get("value")}
+
+
+def _has_whatsapp_number(tenant_id: str) -> bool:
+    """A WhatsApp number on the Numbers page also connects WhatsApp (businesses sharing one line)."""
+    from app.db.supabase import get_supabase
+    rows = (get_supabase().table("phone_numbers").select("id").eq("tenant_id", tenant_id)
+            .not_.is_("meta_phone_number_id", "null").limit(1).execute()).data or []
+    return bool(rows)
+
+
+def channel_connections(tenant_id: str) -> dict[str, bool]:
+    """{row key: is it connected} for every SOURCES row. A failed read counts everything as
+    connected: a database blip must not lock the owner's switches."""
+    try:
+        have = _filled_setting_keys(tenant_id)
+        result = {s.key: all(k in have for k in CONNECTION_KEYS.get(s.key, ())) for s in SOURCES}
+        if not result["whatsapp"]:
+            result["whatsapp"] = _has_whatsapp_number(tenant_id)
+        return result
+    except Exception as e:
+        logger.warning(f"channel_connections read failed for {tenant_id}: {e}")
+        return {s.key: True for s in SOURCES}
+
 
 def parse_source_flags(raw: str | None) -> dict[str, dict[str, bool]]:
     """Stored JSON -> {key: {"ai": bool, "template": bool}}. Junk reads as 'all on'."""

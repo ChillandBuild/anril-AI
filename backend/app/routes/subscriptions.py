@@ -5,8 +5,8 @@ from pydantic import BaseModel
 
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import get_tenant_and_role, require_permission
-from app.services.entitlements import add_one_month, get_billing_period
-from datetime import date
+from app.services.entitlements import compute_period, get_billing_period
+from app.services.plan_usage import live_usage_rows
 from app.services.subscription_requests import OPERATOR_ONLY_FEATURES, submit_request
 
 logger = logging.getLogger(__name__)
@@ -36,7 +36,7 @@ def get_my_subscription(ctx: dict = Depends(get_tenant_and_role)):
     tenant_id = ctx["tenant_id"]
 
     sub = db.table("tenant_subscriptions").select(
-        "status, mrr, period_start, period_end"
+        "status, mrr, period_start, period_end, anchor_day"
     ).eq("tenant_id", tenant_id).maybe_single().execute()
     items = db.table("tenant_subscription_items").select("feature_key, quantity, unit_price_snapshot").eq("tenant_id", tenant_id).execute()
 
@@ -56,18 +56,17 @@ def get_my_subscription(ctx: dict = Depends(get_tenant_and_role)):
     # that's never had a tenant_subscriptions row at all (e.g. created but
     # never submitted a cart). Guard against that before touching `.data`.
     sub_data = (sub.data if sub else None) or {}
-    # `period` reflects any rollover get_billing_period just performed, so
-    # derive the returned cycle dates from it rather than the `sub_data`
-    # snapshot fetched before that rollover, which would otherwise show a
-    # stale (already-lapsed) end date for one request after a rollover.
-    has_anchor = bool(sub_data.get("period_start"))
+    # The cycle containing today, rolled forward the same way get_billing_period just did (so it starts at
+    # `period`), with its real end: a longer term the operator set (20 Oct -> 31 Mar) keeps its own end date.
+    has_anchor = bool(sub_data.get("period_start") and sub_data.get("period_end"))
+    cycle = compute_period(sub_data["period_start"], sub_data["period_end"], sub_data.get("anchor_day")) if has_anchor else None
     return {
         "status": sub_data.get("status", "none"),
         "mrr": sub_data.get("mrr", 0),
-        "period_start": period if has_anchor else None,
-        "period_end": add_one_month(date.fromisoformat(period)).isoformat() if has_anchor else None,
+        "period_start": cycle[0].isoformat() if cycle else None,
+        "period_end": cycle[1].isoformat() if cycle else None,
         "items": items.data or [],
-        "usage": usage.data or [],
+        "usage": live_usage_rows(tenant_id, db, usage.data or []),
         "latest_request": latest_request,
     }
 

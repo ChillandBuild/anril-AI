@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import useSWR, { type SWRConfiguration } from "swr";
 import { api, type AdPerformanceSummary, type HomeLayout, type HomeToday, type TelecallingAnalytics } from "@/lib/api";
 import { firstSetupApi, type FirstSetupProgress } from "@/lib/firstSetupApi";
+import { fetchBusinessDetailsStatus, type BusinessDetailsStatus } from "@/lib/businessDetailsApi";
 import { homeIsReady } from "./homeReady";
 
 /**
@@ -42,6 +43,12 @@ export const SETUP_PROGRESS_KEY = "home/setup-progress";
 
 export function useSetupProgress(enabled = true) {
   return useSWR<FirstSetupProgress>(enabled ? SETUP_PROGRESS_KEY : null, () => firstSetupApi.progress(), onceOpts);
+}
+
+/** Home's "Finish your business details" card. Not part of the gate: the card simply appears when this arrives.
+ * 403 (cannot change settings) or any error leaves it empty, so the card stays hidden. */
+export function useBusinessDetailsStatus(enabled = true) {
+  return useSWR<BusinessDetailsStatus>(enabled ? "home/business-details-status" : null, () => fetchBusinessDetailsStatus(), onceOpts);
 }
 
 export function useAdSpend(enabled = true) {

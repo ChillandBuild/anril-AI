@@ -59,7 +59,7 @@ export function SmsConnectionPanel({ tenantId, enabled, featureSaving, onToggle 
     setError(null);
     try {
       await connection.mutate(await putOperatorSmsSenders(tenantId, next), { revalidate: false });
-      toast.success(next.length ? `This client now sees only: ${next.join(", ")}.` : "This client now sees every sender on the account.");
+      toast.success(next.length ? `This client now sees only: ${next.join(", ")}.` : "This client now sees no senders until you tick theirs.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't save the senders.");
       void connection.mutate();
@@ -106,7 +106,7 @@ export function SmsConnectionPanel({ tenantId, enabled, featureSaving, onToggle 
           <div className="space-y-2 border-t border-border pt-3 text-xs text-ink-muted">
             <div>
               <p className="font-semibold text-ink">This client&apos;s senders</p>
-              <p>One SMS account can hold other businesses&apos; senders. Tick only this client&apos;s own. The others are hidden from them and can&apos;t be used to send.{allowed.length === 0 && " Nothing ticked: they see every sender."}</p>
+              <p>One SMS account can hold other businesses&apos; senders. Tick only this client&apos;s own. The others are hidden from them and can&apos;t be used to send.{allowed.length === 0 && " No senders allowed yet: they see none until you tick theirs."}</p>
             </div>
             <div className="flex flex-wrap gap-2">
               {accountSenders.map((senderId) => (

@@ -14,7 +14,9 @@ export default function TelecallingBehaviorSettingsPage() {
   return (
     <SettingsAccordion>
       <CallingOverviewCard />
-      <TelecallingConfigPanel canManage={canManageSettings} />
+      <div id="telecalling-assignment" className="scroll-mt-24">
+        <TelecallingConfigPanel canManage={canManageSettings} />
+      </div>
       {hasTelecmiConfig && (
         <div id="calling">
           <CallingCredentialsSection />

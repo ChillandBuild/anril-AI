@@ -245,14 +245,39 @@ def _remove_quietly(db, path: str) -> None:
         logger.warning(f"business_details: couldn't remove old picture {path}: {e}")
 
 
-def charges_gst(tenant_id: str, db=None) -> bool:
-    """False for a composition shop or one not registered for GST: its bills add and show no tax (Bill of supply).
-    Anything unreadable keeps the old behaviour (GST)."""
+def gst_status(tenant_id: str, db=None) -> str:
+    """Whether this business's bills can add GST, and if not why: "ok" (regular, GSTIN saved), "composition",
+    "none" (not registered) or "no_gstin" (regular, GSTIN not saved yet). Unreadable keeps the old behaviour ("ok")."""
     try:
-        return (get_business_details(tenant_id, db).get("gst_type") or "regular") not in ("composition", "none")
+        details = get_business_details(tenant_id, db)
     except Exception as e:
-        logger.warning(f"business_details: defaulting charges_gst for {tenant_id}: {e}")
-        return True
+        logger.warning(f"business_details: defaulting gst_status for {tenant_id}: {e}")
+        return "ok"
+    gst_type = details.get("gst_type") or "regular"
+    if gst_type in ("composition", "none"):
+        return gst_type
+    return "ok" if (details.get("gstin") or "").strip() else "no_gstin"
+
+
+def charges_gst(tenant_id: str, db=None) -> bool:
+    """False for a composition shop, one not registered for GST, or one with no GSTIN of its own: its bills add
+    and show no tax (Bill of supply / Simple bill)."""
+    return gst_status(tenant_id, db) == "ok"
+
+
+def business_details_status(tenant_id: str, db=None) -> dict:
+    """How finished the business details are, for the Home card: name, address, phone, and the GSTIN
+    (needed only for a regular or composition shop). `missing` lists the unfinished ones in that order."""
+    details = get_business_details(tenant_id, db)
+    needs_gstin = (details.get("gst_type") or "regular") != "none"
+    checks = [
+        ("name", bool((details.get("legal_name") or "").strip())),
+        ("address", bool((details.get("address") or "").strip())),
+        ("phone", bool((details.get("phone") or "").strip())),
+        ("gstin", (not needs_gstin) or bool((details.get("gstin") or "").strip())),
+    ]
+    missing = [key for key, ok in checks if not ok]
+    return {"finished": not missing, "done": len(checks) - len(missing), "total": len(checks), "missing": missing}
 
 
 def prices_include_gst(tenant_id: str, db=None) -> bool:

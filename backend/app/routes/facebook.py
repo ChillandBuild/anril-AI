@@ -5,7 +5,6 @@ from app.db.supabase import get_supabase
 from app.config_dynamic import get_setting
 from app.services.growth import record_stage_event
 from app.services.meta_ctwa_attribution import attribute_chat_to_ad, parse_ad_referral
-from app.services.ai_reply import generate_reply
 from app.services.meta_webhook_verify import (
     verify_meta_signature,
     resolve_tenant_for_page,
@@ -240,8 +239,13 @@ async def facebook_webhook(tenant_id: str, request: Request, background_tasks: B
             try:
                 from app.services.context_builder import build_scorer_context
                 context_block = build_scorer_context(lead_id, db)
+                from app.services.reply_debounce import reply_when_quiet
+                # Quick messages in a row get one reply: the newest one's (services/reply_debounce.py).
                 background_tasks.add_task(
-                    generate_reply,
+                    reply_when_quiet,
+                    "fb_message_id",
+                    str(message_id) if message_id else None,
+                    tenant_id=tenant_id,
                     lead_id=lead_id,
                     message=text,
                     channel="facebook",

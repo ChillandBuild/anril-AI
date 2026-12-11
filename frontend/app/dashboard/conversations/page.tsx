@@ -138,6 +138,16 @@ export default function ConversationsPage() {
   // "lead_id" too: WhatsApp alerts already sent to owners (template_fields.chat_link) and push links use it.
   const deepLinkLeadId = searchParams.get("lead") ?? searchParams.get("lead_id");
   const deepLinked = useRef(false);
+  // ?view=needs_you: the daily "chats still waiting for a person" reminder opens Needs you.
+  const linkedView = searchParams.get("view");
+  useEffect(() => {
+    if (linkedView !== "needs_you") return;
+    setView("needs_you");
+    // Drop ?view= once used, so switching tabs and reloading doesn't land on Needs you again.
+    const url = new URL(window.location.href);
+    url.searchParams.delete("view");
+    window.history.replaceState(window.history.state, "", url.pathname + url.search);
+  }, [linkedView]);
   const isPhone = useIsPhone();
   // True while the open chat is tied to a ?lead= URL; pushedRef: this page added that history entry.
   const urlOpenRef = useRef(false);

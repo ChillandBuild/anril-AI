@@ -17,6 +17,7 @@ async def _inbound(msg_type, body, handle, reply, supplier=None, kept=(b"\xff\xd
          patch("app.services.automation_guards.ai_replies_allowed_for_lead", return_value=False), \
          patch("app.services.ai_reply.record_tamil_lock_request"), \
          patch("app.services.context_builder.build_scorer_context", return_value=""), \
+         patch("app.services.reply_debounce.wait_for_quiet", AsyncMock(return_value=True)), \
          patch("app.services.ai_reply.generate_reply", reply):
         await webhook._process_inbound_message_background(
             lead_id="lead-1", tenant_id="t1", phone="+919999999999", body=body, msg_type=msg_type,

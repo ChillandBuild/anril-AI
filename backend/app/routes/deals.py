@@ -517,9 +517,11 @@ async def record_payment(payload: RecordPaymentIn, ctx: dict = Depends(require_d
     lines = record_payment_lines(payload.amount_paise, items)
     paid_now = payload.method != "link"
     if payload.send_gst_invoice:
-        from app.services.business_details import charges_gst
+        from app.services.business_details import charges_gst, gst_status
         if not charges_gst(tenant_id, db):
-            raise HTTPException(status_code=400, detail="Your shop doesn't charge GST, so there is no GST invoice to send.")
+            raise HTTPException(status_code=400, detail=(
+                "GST invoices need your GSTIN. Add it in Business details first." if gst_status(tenant_id, db) == "no_gstin"
+                else "Your shop doesn't charge GST, so there is no GST invoice to send."))
     try:
         result = await deals_service.create_deal(
             tenant_id, payload.lead_id, lines,

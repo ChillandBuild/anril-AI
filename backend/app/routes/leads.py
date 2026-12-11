@@ -871,7 +871,7 @@ async def assign_lead(
     scope = assign_scope(db, ctx)  # owner: None (no limit); Team leader: their team; others: 403 "Owner only"
     
     # Fetch current lead info to check previous caller and other meta
-    lead = db.table("leads").select("name, segment, score, assigned_to").eq("id", lead_id).eq("tenant_id", ctx["tenant_id"]).maybe_single().execute()
+    lead = db.table("leads").select("name, wa_username, phone, segment, score, assigned_to").eq("id", lead_id).eq("tenant_id", ctx["tenant_id"]).maybe_single().execute()
     if not lead.data:
         raise HTTPException(status_code=404, detail="Lead not found")
     assert_can_move_lead(scope, lead.data.get("assigned_to"), payload.caller_id)
@@ -927,7 +927,8 @@ async def assign_lead(
                     prev_caller_uid = prev_caller_res.data.get("user_id")
 
             from app.services.notify import notify_user
-            lead_name = lead.data.get("name") or "Unknown Lead"
+            from app.services.wa_identity import lead_label
+            lead_name = lead_label(lead.data, "a customer")
             
             if new_caller_uid:
                 notify_user(
@@ -2189,7 +2190,7 @@ async def takeover_lead(lead_id: UUID, ctx: dict = Depends(get_tenant_and_role))
     # 1. Fetch lead and its assigned caller status
     lead_res = (
         db.table("leads")
-        .select("id,name,assigned_to,segment,score")
+        .select("id,name,wa_username,phone,assigned_to,segment,score")
         .eq("id", str(lead_id))
         .eq("tenant_id", tenant_id)
         .maybe_single()
@@ -2316,12 +2317,13 @@ async def takeover_lead(lead_id: UUID, ctx: dict = Depends(get_tenant_and_role))
 
     if prev_caller_user_id:
         from app.services.notify import notify_user
+        from app.services.wa_identity import lead_label
         notify_user(
             tenant_id,
             prev_caller_user_id,
             "callback_taken_over",
             "Callback claimed",
-            f"{me_name} claimed your callback for '{lead_data.get('name') or 'Unknown'}'.",
+            f"{me_name} claimed your callback for {lead_label(lead_data, 'a customer')}.",
             db=db,
             push_url="/dashboard/telecalling/scheduled",
         )
