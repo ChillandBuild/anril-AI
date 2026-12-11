@@ -1973,6 +1973,8 @@ export type NotificationConfig = {
   claimable_audience: "telecallers_and_admin" | "telecallers_only" | "admin_only" | "specific";
   claimable_caller_ids: string[];
   quiet_hours: { enabled: boolean; start_hour: number; end_hour: number };
+  /** Daily "chats waiting for a person" reminder: India hour 6..23, null = Off. Missing (older server) = 10. */
+  handover_reminder_hour?: number | null;
   whatsapp_notifications: {
     enabled: boolean;
     recipient_phones: string[];

@@ -445,6 +445,13 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **387** | `bulk_calls_inbound` (2026-12-08, applied live): Bulk Calls call-back: a customer ringing the campaign number back hears the client's call-back greeting, then the recording, and lands in Interested |
 | **388** | `companion_chip_audience` (2026-12-09, applied live before the push): `companion_chips.audience` text not null default 'all', check all/unmarried/married/has_children/working/business |
 | **389** | `saved_lead_keys` (2026-12-09, applied live before the push): `saved_lead_keys(p_tenant_id, p_keys text[]) -> text[]`, the keys that are a live lead ("+key", "key" or bare 10 digits), via the (tenant_id, phone) index; service role only. Used by `reach_audience.saved_keys` (5,000 per call) for /upload/parse `duplicate_count` and Reach Step 3 `/upload/saved-numbers`. Replaces reading every lead (cut at 1,000 rows). Measured: 25,000 numbers vs 1,00,000 leads in 121 ms in the database. |
+| **390** | auto_message_sends meta_message_id |
+| **390** | shop cod holds confirm |
+| **391** | whatsapp user ids (BSUID leads, phone NULL) |
+| **392** | join_wa_lead fix |
+| **393** | whatsapp search and join block |
+| **394** | message template ids |
+| **395** | red fixes: billing anchor_day, handover_reminders, converted_at |
 
 ---
 
