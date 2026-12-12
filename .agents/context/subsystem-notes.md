@@ -1328,6 +1328,12 @@ Catalogue was removed from the Nira config on 2026-09-06 for this reason.
 
 ## Chart guard (`companions.chart_guard`, Jothidar only, 2026-11-23)
 
+### Houses count from the rasi asked (2026-12-12)
+- `find_claims` keeps `origins`: the rasi(s) a sentence counts from (`None` = the person's own chart), set by the reply (`_counted_from`) or the question (`_asked_from`), carried on until another rasi or "your chart" is named. Another rasi has no birth chart, so it is checked against today's sky plus, in a dated sentence, the moves in `gocharam.month_readings`.
+- A rasi named in passing (an aspect, "7ம் இடமான கடக ராசிக்கு", "கன்னி ராசி பொண்ணு") must not move the count: tests in `test_chart_check_rasi_asked.py`.
+- `general_dasa_question`: a dasa order/length question lets undated dasa names through, only in sentences with no year and no "your".
+- No app data sent with the message = no check at all, whatever the reply says.
+
 ### Guard flow, traps and testing
 - **Flow:** `build_messages` strips birth details (app data, memory, history, message) → LLM → `engine._chart_guard`: `chart_check.find_wrong(parse_app_data(app_data), reply)` → wrong → one redo with the wrong facts listed → still wrong or the redo fails → handoff line, basis `handoff`. Skipped for small talk, no chart, basis chat/None, or already handed off. Playground trace lines start "Chart check:".
 - **The checker is "wrong only if it matches nothing":** a planet's sign must match birth chart, today's transit, navamsa or this year's moves; a house must fit from lagnam or rasi. Conditionals, general rules, negation, quotes and future moves are skipped (`_SKIP`). Every false alarm found so far is a test case in `tests/test_chart_check.py` — add the sentence there before changing a regex, then re-run the checker over the saved eval replies.
@@ -1616,3 +1622,7 @@ Spec `docs/superpowers/specs/2026-12-02-whatsapp-shop-step1-design.md`, plan `do
 - **Counts come from the provider:** Gemini chat `usage.total_*`, Gemini embeddings `usageMetadata.promptTokenCount` (one number per batch request), Jina `usage.total_tokens`. One HTTP request = one call; failed or timed-out requests record nothing (spend is a floor).
 - **Windows are IST days** (`_ist_date_today`, frontend `isoDaysAgo`). Fleet `totals.trend_pct` is rupees, `token_trend_pct` is tokens; the leaderboard trend is tokens. "Active clients" and the leaderboard include embedding-only clients ("used any AI feature").
 - **Product split (2026-12-09).** `token_meter.product_of(purpose)`: `companion_*` = Anril Agents, `eval_*`/`sim_*` = Testing, everything else = Anril Sales; the fleet endpoint returns `by_product` fleet-wide and per leaderboard row. A guard test fails if code under `app/companion/` meters a non-`companion_` purpose. Trap: eval/sim scripts drive the real reply code against a real client, so they must call `token_meter.mark_process_as_testing()` under `__main__` (never at import: tests import them) or their spend shows as that client's Sales/Agents; a guard test checks every `evals/**/run*.py` and `scripts/eval_*.py`. Usage before 2026-12-09 from companion evals is stuck under `companion_reply`/`companion_memory` and can't be separated.
+
+### A price that changes on a date (migration 396, 2026-12-12)
+- `provider_model_rates` = a model's first price. `provider_model_rate_changes` = the price from an IST day on (Gemini 3.8 Flash from 2027-01-01). Never overwrite the base row when a provider raises its price: that re-prices all past usage. Add a price change on the AI Spend screen instead.
+- `token_usage_rollup` splits "groups" by `rate_from` (the change in force that day, null = first price); pass it to `estimate_cost(..., on=)`. Summing a group without it prices new usage at the old rate.

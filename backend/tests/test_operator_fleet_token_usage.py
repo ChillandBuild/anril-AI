@@ -45,8 +45,12 @@ class FleetTokenUsageTests(unittest.TestCase):
         rates_tbl = MagicMock()
         rates_tbl.select.return_value.execute.return_value.data = rate_rows or []
 
+        no_changes = MagicMock()   # dated price changes (migration 396): tests/test_token_pricing_dated.py
+        no_changes.select.return_value.execute.return_value.data = []
+
         def table(name):
-            return {"tenants": tenants_tbl, "provider_model_rates": rates_tbl}[name]
+            return {"tenants": tenants_tbl, "provider_model_rates": rates_tbl,
+                    "provider_model_rate_changes": no_changes}[name]
 
         db.table.side_effect = table
         mock_get_db.return_value = db

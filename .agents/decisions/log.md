@@ -452,6 +452,7 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **393** | whatsapp search and join block |
 | **394** | message template ids |
 | **395** | red fixes: billing anchor_day, handover_reminders, converted_at |
+| **396** | provider_model_rate_changes: dated AI prices; `rate_from` in token_usage_rollup |
 
 ---
 

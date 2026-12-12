@@ -27,6 +27,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from app.config_dynamic import get_setting
 from app.services import token_meter, token_pricing
+from app.services.reports_common import today_ist
 from app.services.voice_campaign_common import (
     AI_CALLS, AI_MAX_SECONDS_DEFAULT, CALLS, CAMPAIGNS, CONNECT_ANSWERED, CONNECT_MISSED, CONNECT_RINGING,
     DIALING, HANDOVER_BLIND, PHONE_RE, HANDOVER_WARM, INTERESTED, KEY_AI, KIND_AI, MODE_AI, NOT_INTERESTED,
@@ -312,7 +313,8 @@ def end(db, row_id: str, report: dict) -> bool:
     model = str(report.get("model") or "gemini-live")[:80]
     tokens_in, tokens_out = _count(report.get("input_tokens")), _count(report.get("output_tokens"))
     try:
-        cost = token_pricing.estimate_cost(token_pricing.get_rates(db), PROVIDER, model, tokens_in, tokens_out)
+        cost = token_pricing.estimate_cost(token_pricing.get_rates(db), PROVIDER, model, tokens_in, tokens_out,
+                                           on=today_ist().isoformat())
     except Exception:
         cost = None
     if cost is None:  # no rate set yet: the operator's rates screen lists this model as missing

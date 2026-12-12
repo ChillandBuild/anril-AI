@@ -73,7 +73,7 @@ def test_a_full_character_card_is_accepted():
     {"goals": ["g"] * 6},
     {"goals": ["x" * 201]},
     {"rules": ["r"] * 41},
-    {"rules": ["x" * 301]},
+    {"rules": ["x" * 501]},
     {"handoff_line": "x" * 301},
     {"knowledge_tag_id": "not-a-uuid"},
     {"tenant_id": "someone-else"},
@@ -88,6 +88,11 @@ def test_update_rejects_memory_level_3_and_drops_nulls_except_the_tag():
         CompanionUpdate(memory_level=3)
     assert CompanionUpdate(name=None, knowledge_tag_id=None).changes() == {"knowledge_tag_id": None}
     assert CompanionUpdate(role="New role").changes() == {"role": "New role"}
+
+
+def test_a_rule_may_be_500_characters():   # AstroTamil 12 Dec, item 3 (was 300 since 8 Nov)
+    assert CompanionSettings(**{**JOTHIDAR, "rules": ["x" * 500]}).rules == ["x" * 500]
+    assert CompanionUpdate(rules=["x" * 500]).changes() == {"rules": ["x" * 500]}
 
 
 def test_forty_rules_fit_and_a_blank_handoff_line_clears_it():

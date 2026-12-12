@@ -484,6 +484,99 @@ _NUM = re.compile(r"(\d{1,2})(?:-?(st|nd|rd|th|ம்|ஆம்|வது|ஆவ
 _DATIVE = re.compile(r"(?:க்கு|ukku|kku|vukku)$")
 
 
+# Whose rasi a house is counted from ("கடக ராசிக்கு சனி 9ம் இடம்": from Kadagam, not from the person's rasi).
+_RASI_TO = re.compile(r"^(?:ராசிக்(?:கு(?!ள்)|கார)|(?:ra+si|rashi)-?(?:k?ku$|k+a+r))", re.I)     # ராசிக்கு, ராசிக்காரங்களுக்கு
+_LAGNA_TO = re.compile(r"^(?:லக்னத்(?:துக்கு|திற்கு)|lagna(?:th?u)?-?k?ku$)", re.I)
+_BARE_RASI = re.compile(r"(?:ராசி|rasi|raasi|rashi)", re.I)
+_KU = re.compile(r"(?:க்கு|k?ku)", re.I)
+_GOES = re.compile(r"போக|போவ|போற|போகு|மாறு|மாறி|வருவ|வர்ற|நுழை|பெயர்|செல்|\b(?:move|enter|maar|pogu|pora|varuv)", re.I)
+_IN_SIGN = re.compile(r"(?:ல்|ல|லே|லயே|\w(?:il|la|ula))$", re.I)                             # "மீனத்துல", "Meenathil"
+_ASPECT = re.compile(r"பார்வை|பார்க்கு|பார்க்கி|\b(?:paarvai|parvai|aspect|drishti)", re.I)
+# The question or sentence is about the person who asks
+_MINE = re.compile(r"\b(?:my|mine|me|i|en|enaku|enakku|ennoda|ennudaiya|naan|nan)\b|"
+                   r"(?<![\u0B80-\u0BFF])(?:என்(?![\u0B80-\u0BFF])|எனக்கு|என்னோட|என்னுடைய|நான்)", re.I)
+_TELL_ME = re.compile(   # asking to be told is not asking about oneself
+    r"\b(?:tell|give|teach|show|explain(?:\s+to)?|let)\s+me\b|\bi\s+(?:want|need|would\s+like|like)\s+to\s+(?:know|learn)\b|"
+    r"(?:\b(?:enaku|enakku)\b|எனக்கு)(?=.*(?:\b(?:soll?u|theriyanum|therinj|vilakk)|சொல்|தெரியணு|தெரிஞ்ச|விளக்க))", re.I)
+_OWN_CHART = re.compile(r"ஜாதக|ஜனன|பிறந்த|பிறப்பு|தசை|திசை|புத்தி|"
+                        r"\b(?:jathag|jaathag|birth|natal|your\s+chart|horoscope|dasa|dasha|bhukti|bukthi)", re.I)
+_OWN_COUNT = re.compile(r"(?:உங்கள்|உங்களோட|உங்க|உங்களுடைய|\b(?:your|unga|ungal|ungaloda))\s+"
+                        r"(?:ராசி|லக்ன|ra+si|rashi|moon\s*sign|lagn|ascendant)", re.I)
+_DATED = re.compile(r"(?<!\d)20\d{2}(?!\d)|ஜனவரி|பிப்ரவரி|மார்ச்|ஏப்ரல்|ஜூன்|ஜூலை|ஆகஸ்ட்|செப்டம்பர்|அக்டோபர்|நவம்பர்|டிசம்பர்|"
+                    r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|june?|july?|aug(?:ust)?|sept?(?:ember)?|"
+                    r"oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b", re.I)     # not "may" (you may...): its year is enough
+
+
+def _about_self(question: str) -> bool:
+    """"என் தசை வரிசை என்ன?" -> True. "Tell me the dasa order", "எனக்கு தசை வரிசை சொல்லுங்க" -> False."""
+    return bool(_MINE.search(_TELL_ME.sub(" ", question)))
+
+
+def _counted_from(c: Chart, text: str) -> list[str | None]:
+    """The rasis this text counts houses from, in order; None = the person's own chart. Example for a Simmam person:
+    "கடக ராசிக்கு சனி 9ம் இடம்" -> ["கடகம்"]; "சிம்ம ராசிக்கு 8ம் இடம்" -> [None]; "சனி மேஷ ராசிக்கு மாறுவார்" (a move)
+    and "கடக ராசிக்கு அதிபதி சந்திரன்" (that sign's lord) -> []. So is a rasi named in passing: an aspect, a house of
+    the person's chart ("உங்க 7ம் இடமான கடக ராசிக்கு"), "கன்னி ராசி பொண்ணு"."""
+    if _ASPECT.search(text):
+        return []
+    words = [w.strip(".-") for w in _WORD_SPLIT.split(text) if w.strip(".-?!")]
+    out: list[str | None] = []
+    planet_seen = False
+    goes = bool(_GOES.search(text))
+    for i, w in enumerate(words):
+        planet_seen = planet_seen or planet_name(w) is not None
+        if not (s := sign_name(w)):
+            continue
+        nxt, after = (words[i + 1:i + 3] + ["", ""])[:2]
+        if _LORD_OF.match(nxt) or _LORD_OF.match(after) or (   # "7ம் இடமான கடக ராசிக்கு"
+                i > 1 and _house(words[i - 2], words[i - 1]) and re.search(r"(?:ான|ாகிய|\wana|agiya)$", words[i - 1], re.I)):
+            continue
+        # what the rasi is named for: a house or planet after it, or a heading of its own ("கடக ராசி:")
+        rest = words[i + 1:]
+        house = any(_house(a, b) for a, b in zip(rest, [*rest[1:], ""]))
+        heads = len(words) <= 3 or house or any(planet_name(x) for x in rest)
+        lagna = bool(_LAGNA_TO.match(nxt))
+        bare = bool(_BARE_RASI.fullmatch(nxt))
+        with_ku = _RASI_TO.match(nxt) and not (planet_seen and goes)                         # "கடக ராசிக்கு"
+        split_ku = bare and _KU.fullmatch(after)                                             # "Kadaga rasi ku"
+        heading = bare and heads and not planet_seen and not _YOUR.search(text)              # "கடக ராசி: சனி 9ல்"
+        sign_ku = _DATIVE.search(w) and house and not goes                                   # "கன்னிக்கு 7ம் இடம்"
+        english = bare and i > 0 and words[i - 1].lower() == "for"                           # "for Kadaga rasi"
+        rasi = with_ku or split_ku or heading or sign_ku or english
+        if lagna or rasi:
+            own = s == (c.lagna if lagna else c.rasi)
+            out.append(None if own else s)
+    if _OWN_COUNT.search(text):
+        out.append(None)
+    return list(dict.fromkeys(out))
+
+
+def _asked_from(c: Chart, question: str | None) -> list[str | None]:
+    """Where the question counts from, for a reply that names no rasi itself. "கடக ராசிக்கு சனி எங்கே?" -> ["கடகம்"].
+    A sign without the word rasi ("Kadagam Sani 2027?") may also be a place, so the person's own chart stays
+    allowed too: ["கடகம்", None]. A question about the person ("எனக்கு...") -> []."""
+    if not question or _about_self(question):
+        return []
+    if named := _counted_from(c, question):
+        return named
+    words = [w for w in _WORD_SPLIT.split(question.replace("?", " ")) if w]
+    bare = [s for i, w in enumerate(words) if (s := sign_name(w)) and not _IN_SIGN.search(w)
+            and (i == 0 or words[i - 1].lower() != "in")]
+    return [*dict.fromkeys(bare), None] if bare else []
+
+
+def _view_from(c: Chart, sign: str | None) -> Chart:
+    """Today's sky counted from `sign` (a general answer about a rasi has no birth chart); None -> the person's chart."""
+    if sign is None:
+        return c
+    return Chart(lagna=sign, rasi=sign, d1=dict(c.transit), transit=dict(c.transit), moves=c.moves)
+
+
+def _best(results: list[list[tuple[str, str]]]) -> list[tuple[str, str]]:
+    """One check run from several starting rasis: right from any of them is right."""
+    return next((r for r in results if all(status == "ok" for status, _ in r)), results[0])
+
+
 def _house(word: str, nxt: str) -> int | None:
     """'8ம் வீட்டில்' / '8th house' / '8ல்' / 'எட்டாம் இடம்' -> 8."""
     if (n := _ORD_WORDS.get(word.lower())) and _HOUSE_WORD.match(nxt):
@@ -507,8 +600,8 @@ def _mentions(clause: str) -> list[tuple[str, object, str]]:
             out.append(("b", p, w))
         elif p:
             out.append(("p", p, w))
-        elif (s := sign_name(w)) and (re.search(r"(?:க்கு|ukku|kku)$", w)
-                                     or re.match(r"(?:ராசிக்கு|லக்னத்துக்கு|லக்னத்திற்கு|rasikku|raasikku|lagnathukku)", nxt, re.I)):
+        elif (s := sign_name(w)) and (_DATIVE.search(w) or _RASI_TO.match(nxt) or _LAGNA_TO.match(nxt)
+                                     or _BARE_RASI.fullmatch(nxt) and _KU.fullmatch("".join(words[i + 2:i + 3]))):
             continue   # "சிம்ம ராசிக்கு 8ல் சனி": the sign is where the count starts, not where சனி sits
         elif s and i > 0 and sign_name(words[i - 1]) == s:
             continue   # "மகரம் (Capricorn)": the same sign again, in brackets
@@ -620,8 +713,10 @@ def _allowed_signs(c: Chart, p: str, navamsa: bool) -> set[str]:
     return {s for s in (c.d1.get(p), c.transit.get(p), c.d9.get(p)) if s} | c.moves.get(p, set())
 
 
-def _allowed_houses(c: Chart, p: str) -> set[int]:
-    out = set()
+def _allowed_houses(c: Chart, p: str, dated: bool = False) -> set[int]:
+    """Houses p may be said to sit in. dated: the claim is about another month or year, so a move the app lists
+    counts too, from the rasi as transits do: "Meenam -> Mesham, Jun 2027" for a Kadagam person allows the 10th."""
+    out = {c.house_of(s, "rasi") for s in c.moves.get(p, set())} - {None} if dated else set()
     for s in {s for s in (c.d1.get(p), c.transit.get(p)) if s}:     # not this year's moves: "Guru in 7th" now is false
         out |= {h for h in (c.house_of(s), c.house_of(s, "rasi")) if h}
     return out
@@ -689,11 +784,14 @@ def _lagna_rasi_lord(c: Chart, clause: str) -> list[tuple[str, str]]:
     return out
 
 
-def find_claims(c: Chart, text: str) -> list[tuple[str, str]]:
-    """Every chart claim the code can read in a reply -> [("ok" | "wrong", reason)]. Empty chart -> []."""
+def find_claims(c: Chart, text: str, question: str | None = None) -> list[tuple[str, str]]:
+    """Every chart claim the code can read in a reply -> [("ok" | "wrong", reason)]. Empty chart -> [].
+    question: the person's message, for a reply that does not repeat the rasi it was asked about."""
     if c.empty() or not text:
         return []
     out, last_house, your_before, nav_before = [], None, False, False
+    origins = _asked_from(c, question)
+    asked_dated = bool(_DATED.search(question or ""))
     for clause in _CLAUSE_SPLIT.split(text):
         ms = _mentions(clause)
         # "உங்கள் ஜாதகத்தில் லக்னம் மேஷம். ராசி ரிஷபம்." -> the second clause is still about "your" chart
@@ -707,6 +805,14 @@ def find_claims(c: Chart, text: str) -> list[tuple[str, str]]:
         carried = (not named and nav_before and bool(c.d9_lagna) and not _NOT_NAVAMSA.search(clause)
                    and not _names_birth_lagna(c, clause))
         navamsa = nav_before = named or carried
+        # A rasi named as the start of the count holds for the next sentences too, until another one or the person's
+        # own chart is named. "உங்களுக்கு" alone may still be about the rasi asked: either count is right then.
+        if counted := _counted_from(c, clause):
+            origins = counted
+        elif navamsa or _OWN_CHART.search(clause):
+            origins = []
+        elif origins and None not in origins and _YOUR.search(clause):
+            origins = [*origins, None]
         if not ms:
             continue
         # "6ம் இடம் மிதுனத்தில். அதோட அதிபதி சனி" -> "its lord" is the 6th lord
@@ -726,11 +832,15 @@ def find_claims(c: Chart, text: str) -> list[tuple[str, str]]:
         # "நவாம்ச 7ம் இடத்தில் கேது இருப்பது சவால்": "being in" is a general rule only when the clause is about
         # no one; about "your" chart or the navamsa it is a claim (live 24 Nov, 1 of 4 runs got through)
         skip = bool(_SKIP.search(_BEING.sub(" ", clause) if your or navamsa else clause))
-        view = _navamsa_view(c) if navamsa else c   # houses, house signs and lords counted in the navamsa
+        dated = bool(_DATED.search(clause)) or asked_dated and not _NOW.search(clause)
+        # houses, house signs and lords counted in the navamsa, or from the rasi(s) the clause is about
+        views = [_navamsa_view(c)] if navamsa else [_view_from(c, s) for s in origins] or [c]
+        view = views[0]
         if (n := _empty_house(clause, ms)) is not None and not (navamsa and not c.d9_lagna):
-            out.append(_check_empty(c, view, navamsa, n))   # live 24 Nov: "navamsa 7th has no planet" (Venus is)
+            # live 24 Nov: "navamsa 7th has no planet" (Venus is)
+            out += _best([[_check_empty(c if navamsa else v, v, navamsa, n)] for v in views])
         if not skip:
-            out += _rule_checks(view, clause, ms)
+            out += _best([_rule_checks(v, clause, ms) for v in views])
             out += _period_checks(c, clause, ms)
         if skip:
             continue
@@ -738,7 +848,7 @@ def find_claims(c: Chart, text: str) -> list[tuple[str, str]]:
             out.append(("wrong", "the chart has no navamsa lagnam, so no navamsa house, house sign or house lord "
                                  "can be named"))
         if not navamsa:
-            out += _lagna_rasi_lord(c, clause)
+            out += _best([_lagna_rasi_lord(v, clause) for v in views])
         # "your rasi is Simmam" / "உங்கள் மகர லக்னம்"; checked even when the clause goes on to its lord
         # ("லக்னம் மேஷம், அதன் அதிபதி செவ்வாய்" once let a wrong lagnam through)
         if your:
@@ -786,19 +896,35 @@ def find_claims(c: Chart, text: str) -> list[tuple[str, str]]:
                 for _, p, w in ms[a:b + 1]:
                     if _DATIVE.search(w):
                         continue
-                    if kind == "s":
-                        allowed = _allowed_signs(c, p, navamsa)
-                        if allowed:
+                    one_planet = not dative and len({m[1] for m in ms if m[0] == "p"}) == 1
+                    if kind != "s" and not one_planet:
+                        continue
+                    if not navamsa:     # from the person's chart, or today's sky counted from the rasi(s) named
+                        out += _best([_check_from(c, v, p, kind, value, dated) for v in views])
+                    elif kind == "s":
+                        if allowed := _allowed_signs(c, p, True):
                             out.append(("ok", "") if value in allowed else ("wrong", _where(c, p, f"{p} in {value}")))
-                    elif not dative and len({m[1] for m in ms if m[0] == "p"}) == 1:
-                        allowed = _allowed_houses(view, p)
-                        if allowed:
-                            out.append(("ok", "") if value in allowed else
-                                       ("wrong", f"reply says {p} in navamsa house {value}; the navamsa has {p} in "
-                                                 f"{c.d9[p]}, house {view.house_of(c.d9[p])} from the navamsa lagnam "
-                                                 f"{c.d9_lagna}") if navamsa else
-                                       ("wrong", _where(c, p, f"{p} in house {value}")))
+                    elif allowed := _allowed_houses(view, p):
+                        out.append(("ok", "") if value in allowed else
+                                   ("wrong", f"reply says {p} in navamsa house {value}; the navamsa has {p} in "
+                                             f"{c.d9[p]}, house {view.house_of(c.d9[p])} from the navamsa lagnam "
+                                             f"{c.d9_lagna}"))
     return out
+
+
+def _check_from(c: Chart, view: Chart, p: str, kind: str, value, dated: bool) -> list[tuple[str, str]]:
+    """One "planet in sign / house" claim counted from a named rasi (view), or from the person's chart (view is c).
+    A dated sentence may also name a move the app lists ("Jun 2027 முதல் மேஷம் 10ம் இடம்"). Nothing to check with -> []."""
+    allowed = _allowed_signs(view, p, False) if kind == "s" else _allowed_houses(view, p, dated)
+    if not allowed:
+        return []
+    if value in allowed:
+        return [("ok", "")]
+    said = f"{p} in {value}" if kind == "s" else f"{p} in house {value}"
+    if view is c or p not in view.transit:
+        return [("wrong", _where(c, p, said))]
+    sign = view.transit[p]
+    return [("wrong", f"reply says {said}; today {p} is in {sign}, house {view.house_of(sign, 'rasi')} from {view.rasi}")]
 
 
 def _names_birth_lagna(c: Chart, clause: str) -> bool:
@@ -952,6 +1078,30 @@ def is_chart_lookup(question: str | None) -> bool:
 
 
 _YEAR = re.compile(r"(?<!\d)((?:19|20|21)\d{2})(?!\d)")
+_DASA_ANY = re.compile(r"தசை|தசா|திசை|புத்தி|\b(?:dasa|dhasa|thasa|dasha|mahadasa|bhukti|bukthi|puthi)", re.I)
+_DASA_GENERAL = re.compile(   # the order, the length in years, what a dasa is
+    r"வரிசை|விம்சோத்த|எத்தனை\s*(?:வருஷ|வருட|ஆண்டு)|எவ்வளவு\s*(?:வருஷ|வருட|ஆண்டு|காலம்)|(?:ன்னா|என்றால்)\s*என்ன|"
+    r"\b(?:order|sequence|varisai|vimshottari|vimsottari|how\s+many\s+years|how\s+long\s+is|"
+    r"(?:evlo|evvalavu|ethana|ethanai|eththanai)\s+(?:varusha?m|varudam|years?)|n?na\s+enna|meaning\s+of|what\s+is\s+a)\b", re.I)
+
+
+_WHEN_OR_PALAN = re.compile(r"எப்ப(?!டி)|எப்போ|பலன்|\b(?:eppo|epo|when|palan)\b", re.I)
+
+
+def general_dasa_question(question: str | None) -> bool:
+    """True when the question asks what dasas are in general: "விம்சோத்தரி தசை வரிசை என்ன?", "Rahu dasa evlo varusham?".
+    False when it is about the person ("என் தசை வரிசை"), about now, or asks when or how it will be."""
+    q = question or ""
+    if _about_self(q) or _NOW.search(q):
+        return False
+    return any(_DASA_ANY.search(s) and _DASA_GENERAL.search(s)
+               and not _WHEN_OR_PALAN.search(s)
+               for s in re.split(r"[?!.\n]+", q))
+
+
+def _general_dasa_sentence(text: str) -> bool:
+    """In the answer to a general_dasa_question: a sentence with no calendar year and no "your" states no one's dates."""
+    return not _YEAR.search(text) and not _YOUR.search(text)
 
 
 def period_kind(word: str) -> str | None:
@@ -966,27 +1116,30 @@ def period_pool(c: Chart, kind: str) -> list[Period]:
     return c.bhuktis
 
 
-def _undated_periods(c: Chart, text: str, earlier: str | None) -> list[str]:
+def _undated_periods(c: Chart, text: str, earlier: str | None, question: str | None = None) -> list[str]:
     """Every non-running dasa/bhukti mention without a valid year in text or earlier -> [reason].
     The running period may be named freely; any other period must belong to the chart's period list
     and sit alongside a year in its start–end range (±1) in text or earlier.
     Example: chart running குரு bhukti, 'சனி புத்தி காலம் நல்லது.' -> ['சனி புத்தி is named without its dates']."""
     label = {"b": "புத்தி", "d": "தசை"}
     return [f"{p} {label[kind]} " + ("is named without its dates" if listed else "is not in this person's period list")
-            for kind, p, listed in _period_problems(c, text, earlier)]
+            for kind, p, listed in _period_problems(c, text, earlier, question)]
 
 
-def undated_periods(c: Chart, text: str | None, earlier: str | None = None) -> list[tuple[str, str]]:
+def undated_periods(c: Chart, text: str | None, earlier: str | None = None,
+                    question: str | None = None) -> list[tuple[str, str]]:
     """The chart's own periods the text names without their dates: [("b" or "d", planet)], unique, in order.
     Code can add those dates itself (astrology.add_period_dates). A period not in the chart's list is left out:
     there are no dates to add. Example: chart running புதன் புத்தி, 'நான் சொன்ன அந்த சுக்கிரன் புத்தி காலத்துல'
     -> [("b", "சுக்கிரன்")]."""
-    return list(dict.fromkeys((kind, p) for kind, p, listed in _period_problems(c, text or "", earlier) if listed))
+    return list(dict.fromkeys((kind, p) for kind, p, listed in _period_problems(c, text or "", earlier, question) if listed))
 
 
-def _period_problems(c: Chart, text: str, earlier: str | None) -> list[tuple[str, str, bool]]:
+def _period_problems(c: Chart, text: str, earlier: str | None,
+                     question: str | None = None) -> list[tuple[str, str, bool]]:
     """(kind, planet, listed) for each non-running period mention that fails: listed=True -> in the chart's list
-    but with no year from its range nearby; False -> not in the list at all."""
+    but with no year from its range nearby; False -> not in the list at all. A general dasa question's answer
+    ("சனி தசை 19 வருஷம்") is about no one's periods (AstroTamil 12 Dec)."""
     if c.empty() or not text:
         return []
     clauses = _CLAUSE_SPLIT.split(text)
@@ -1001,7 +1154,10 @@ def _period_problems(c: Chart, text: str, earlier: str | None) -> list[tuple[str
                 years_for.setdefault((kind, p), set()).update(ys)
 
     out = []
+    general = general_dasa_question(question)
     for clause in clauses:
+        if general and _general_dasa_sentence(clause):
+            continue
         for kind, p, _ in _mentions(clause):
             if kind == "b":
                 if not c.bhuktis or p == c.bhuktis[0].planet:
@@ -1030,15 +1186,19 @@ _SENTENCE = re.compile(r"(?:\d\.\d|[^.!?\n])*[.!?\n]+|(?:\d\.\d|[^.!?\n])+")
 _DASA_DATES = re.compile(_YEAR.pattern + r"|வரை|முடி|ஆரம்ப|தொடங்")
 
 
-def add_running_bhukti(c: Chart | None, text: str | None) -> str | None:
+def add_running_bhukti(c: Chart | None, text: str | None, question: str | None = None) -> str | None:
     """The running தசை is never named alone (AstroTamil rule 40, 8 Dec item 1): in a sentence that names it with no
     புத்தி, code adds the running புத்தி after it. 'இப்போ ராகு தசை நடக்குது.' -> 'இப்போ ராகு தசை - ராகு புத்தி நடக்குது.'
     A sentence that names any புத்தி, another தசை, the dasa's own dates ('ராகு தசை 2044 வரை') or the dasa with a
-    suffix ('ராகு தசையில') is left as it is."""
+    suffix ('ராகு தசையில') is left as it is. So is the answer to a general dasa question ('ராகு தசை 18 வருஷம்')."""
     if c is None or not text or c.dasa is None or not c.bhuktis:
         return text
     out = []
+    general = general_dasa_question(question)
     for sentence in _SENTENCE.findall(text):
+        if general and _general_dasa_sentence(sentence):
+            out.append(sentence)
+            continue
         ms = _mentions(sentence)
         raw = next((w for k, p, w in ms if k == "d" and p == c.dasa.planet), None)
         other_period = any(k == "b" or (k == "d" and p != c.dasa.planet) for k, p, _ in ms)
@@ -1049,11 +1209,13 @@ def add_running_bhukti(c: Chart | None, text: str | None) -> str | None:
     return "".join(out)
 
 
-def find_wrong(c: Chart, text: str, earlier: str | None = None) -> list[str]:
+def find_wrong(c: Chart, text: str, earlier: str | None = None, question: str | None = None) -> list[str]:
     """Reasons for every claim in the reply that the chart contradicts (unique, in order).
+    question: the person's message: houses count from the rasi it asks about, and a general dasa question's answer
+    may name every dasa.
     Example: 'சனி புத்தி காலம் நல்லது' when குரு bhukti is running -> ['சனி புத்தி is named without its dates']."""
-    reasons = [r for status, r in find_claims(c, text) if status == "wrong"]
-    reasons += _undated_periods(c, text, earlier)
+    reasons = [r for status, r in find_claims(c, text, question) if status == "wrong"]
+    reasons += _undated_periods(c, text, earlier, question)
     return list(dict.fromkeys(reasons))
 
 

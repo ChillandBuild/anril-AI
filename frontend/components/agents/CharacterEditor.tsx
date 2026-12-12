@@ -268,7 +268,7 @@ function PersonaTab({ draft, set, errors }: TabProps) {
         <ListField id="sample_lines" label="Sample lines" hint="Up to 10, one per line." value={draft.sample_lines} onChange={(v) => set("sample_lines", v)} errors={errors} />
       </div>
       <ListField id="goals" label="Goals" hint="Up to 5, one per line." value={draft.goals} onChange={(v) => set("goals", v)} errors={errors} />
-      <ListField id="rules" label="Rules" hint="Up to 40, one per line." value={draft.rules} onChange={(v) => set("rules", v)} errors={errors} />
+      <ListField id="rules" label="Rules" hint="Up to 40, one per line, 500 characters each." value={draft.rules} onChange={(v) => set("rules", v)} errors={errors} />
       {text("temperament", "Temperament", "e.g. Patient, never preachy.")}
       <Field id="default_mood" label="Default mood" error={errors.default_mood}>
         <Select

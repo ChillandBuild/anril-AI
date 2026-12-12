@@ -6,7 +6,7 @@ import re
 import secrets
 from typing import Literal
 from uuid import UUID
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
@@ -36,7 +36,7 @@ from app.services.voice_campaign_common import (
     month_start_utc,
 )
 from app.services.voice_inbound import tenants_for_caller_id
-from app.services.token_pricing import estimate_cost, get_rates, upsert_rate
+from app.services.token_pricing import estimate_cost, get_rate_changes, get_rates, upsert_rate
 from app.services.token_meter import PRODUCTS, is_embedding, product_of
 from app.services.reports_common import today_ist
 from app.services.subscription_requests import approve_request, reject_request
@@ -1129,7 +1129,7 @@ def get_client_token_usage(
 
     for r in rows:
         calls, in_tok, out_tok = r["calls"], r["input_tokens"], r["output_tokens"]
-        row_cost = estimate_cost(rates, r["provider"], r["model"], in_tok, out_tok)
+        row_cost = estimate_cost(rates, r["provider"], r["model"], in_tok, out_tok, on=r.get("rate_from"))
         if row_cost is None:
             unrated_models.add((r["provider"], r["model"]))
             any_unrated = True
@@ -1180,7 +1180,9 @@ def get_client_token_usage(
 def _rollup(db, p_from: str | None, p_to: str | None, tenant_id: str | None = None, daily: bool = True) -> dict:
     """Usage summed in Postgres (migration 385), returned as one jsonb value -- never raw rows,
     which REST would silently cut at 1,000. p_from inclusive, p_to exclusive, None = open.
-    {"groups": [{tenant_id, purpose, provider, model, calls, input_tokens, output_tokens}],
+    {"groups": [{tenant_id, purpose, provider, model, rate_from, calls, input_tokens, output_tokens}],
+      (rate_from: start of the price change in force, migration 396; a model whose price changed inside the
+      window comes back as two groups)
      "daily":  [{usage_date, purpose, provider, model, calls, input_tokens, output_tokens}]}"""
     params = {"p_from": p_from, "p_to": p_to, "p_tenant_id": tenant_id, "p_daily": daily}
     data = db.rpc("token_usage_rollup", params).execute().data or {}
@@ -1201,11 +1203,12 @@ class ProviderRateUpsert(BaseModel):
     model: str
     input_rate_per_1k_inr: float
     output_rate_per_1k_inr: float
+    effective_from: date | None = None   # a price change from this IST day on; None = the first price
 
 
 @router.get("/provider-rates")
 def list_provider_rates(_admin: dict = Depends(get_system_admin)):
-    """Configured rates (migration 143) plus every (provider, model) pair ever
+    """Configured rates (migration 143), each with its dated price changes (migration 396), plus every (provider, model) pair ever
     recorded in tenant_token_usage that still has no rate -- the rate-
     management screen's todo list. DISTINCT is computed in Postgres (migration
     144's RPC), not via a plain SELECT + Python set(), to avoid silently
@@ -1221,10 +1224,12 @@ def list_provider_rates(_admin: dict = Depends(get_system_admin)):
     # form asks for an input rate only. Missing before 385 is applied -> treated as False.
     embedding = {(r["provider"], r["model"]): bool(r.get("embedding")) for r in seen}
     missing = sorted(set(embedding) - configured_keys)
+    changes = get_rate_changes(db)
 
     return {
         "data": {
-            "configured": [{**r, "embedding": embedding.get((r["provider"], r["model"]), False)} for r in configured],
+            "configured": [{**r, "embedding": embedding.get((r["provider"], r["model"]), False),
+                            "changes": changes.get((r["provider"], r["model"]), [])} for r in configured],
             "missing": [{"provider": p, "model": m, "embedding": embedding[(p, m)]} for p, m in missing],
         }
     }
@@ -1233,7 +1238,8 @@ def list_provider_rates(_admin: dict = Depends(get_system_admin)):
 @router.put("/provider-rates")
 def set_provider_rate(payload: ProviderRateUpsert, _admin: dict = Depends(get_system_admin)):
     db = get_supabase()
-    upsert_rate(db, payload.provider, payload.model, payload.input_rate_per_1k_inr, payload.output_rate_per_1k_inr)
+    upsert_rate(db, payload.provider, payload.model, payload.input_rate_per_1k_inr, payload.output_rate_per_1k_inr,
+                payload.effective_from)
     return {"data": {"status": "ok"}}
 
 
@@ -1249,7 +1255,7 @@ def _aggregate_token_rows(rows: list[dict], rates: dict, daily: list[dict] = ())
 
     for r in rows:
         calls, in_tok, out_tok = r["calls"], r["input_tokens"], r["output_tokens"]
-        cost = estimate_cost(rates, r["provider"], r["model"], in_tok, out_tok)
+        cost = estimate_cost(rates, r["provider"], r["model"], in_tok, out_tok, on=r.get("rate_from"))
 
         totals["calls"] += calls
         totals["input_tokens"] += in_tok
