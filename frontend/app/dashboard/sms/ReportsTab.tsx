@@ -32,9 +32,10 @@ import {
   sendProgress,
   statusLabel,
 } from "./helpers";
-import { apiSentCount, outcomeCounts, providerTotals, toApiLogRow, type ApiLogRow, type ApiOutcome } from "./apiLogs";
+import { accountView, apiSentCount, outcomeCounts, providerTotals, toApiLogRow, type ApiLogRow, type ApiOutcome } from "./apiLogs";
 import { MessageStatus, messageTime } from "./MessageStatus";
 import { useSms } from "./SmsShell";
+import { missingDaysNote, OPERATOR_DOWN_NOTE, useAccountDays } from "./useAccountDays";
 import { Badge, Btn, Card, Empty, Field, LoadError, Notice, Skeleton, TableWrap, inputCls, tdCls, thCls } from "./ui";
 import { usePerm } from "./usePerm";
 
@@ -97,9 +98,11 @@ function Totals({ range }: { range: { from: string; to: string } }) {
     keepPreviousData: true,
     revalidateOnFocus: false,
   });
+  const s = summarize(data?.anril);
+  const { whole } = accountView(data, s);
+  const chart = useAccountDays(data, range, whole);
   if (isLoading && !data) return <Skeleton className="h-24" />;
   if (error && !data) return <LoadError message={friendlyError(error, "Check your connection.")} onRetry={() => void mutate()} />;
-  const s = summarize(data?.anril);
   const waiting = onTheWayCount(data?.anril);
   const held = data?.held ?? 0;
   const account = providerTotals(data?.bulk9 ?? null);
@@ -148,15 +151,22 @@ function Totals({ range }: { range: { from: string; to: string } }) {
           </p>
         </Card>
       )}
-      {data?.daily && data.daily.length > 1 && <DailyChart days={data.daily} />}
+      {chart.days === null ? (
+        <Skeleton className="h-56" />
+      ) : (
+        chart.days.length > 1 && <DailyChart days={chart.days} whole={whole} note={data?.error ? OPERATOR_DOWN_NOTE : missingDaysNote(chart.missing)} />
+      )}
     </div>
   );
 }
 
 const CHART_COLORS = SMS_CHART_COLORS;
 
-/** SMS per day (delivered / failed / waiting stacked) and OTPs per day, one column per Indian day. */
-function DailyChart({ days }: { days: NonNullable<SmsReportSummary["daily"]> }) {
+/**
+ * SMS per day (delivered / failed / waiting stacked) and OTPs per day, one column per Indian day.
+ * `whole` = the SMS bars are the whole account, which already includes the Anril OTPs drawn beside them.
+ */
+function DailyChart({ days, whole, note }: { days: NonNullable<SmsReportSummary["daily"]>; whole: boolean; note: string | null }) {
   const bars = dailyBars(days);
   const totalOtp = bars.reduce((n, b) => n + b.otp, 0);
   const totalSms = bars.reduce((n, b) => n + b.sms, 0);
@@ -172,14 +182,16 @@ function DailyChart({ days }: { days: NonNullable<SmsReportSummary["daily"]> }) 
               {k === "waiting" ? "Waiting" : k === "delivered" ? "Delivered" : "Failed"}
             </span>
           ))}
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-sm" style={{ background: CHART_COLORS.otp }} />
-            OTPs
-          </span>
+          {(!whole || totalOtp > 0) && (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-sm" style={{ background: CHART_COLORS.otp }} />
+              {whole ? "Anril OTPs (also in the total)" : "OTPs"}
+            </span>
+          )}
         </div>
       </div>
       {totalSms + totalOtp === 0 ? (
-        <p className="py-8 text-center text-sm text-[#64748b]">Nothing sent in this period.</p>
+        <p className="py-8 text-center text-sm text-[#64748b]">{note ? "Nothing sent from Anril in this period." : "Nothing sent in this period."}</p>
       ) : (
         <div className="mt-4 overflow-x-auto">
           <div className="flex min-w-full items-end gap-1.5" style={{ minWidth: narrow ? bars.length * 22 : undefined }}>
@@ -211,8 +223,11 @@ function DailyChart({ days }: { days: NonNullable<SmsReportSummary["daily"]> }) 
         </div>
       )}
       <p className="mt-3 text-xs text-[#64748b]">
-        {formatCount(totalSms)} SMS and {formatCount(totalOtp)} OTPs sent from Anril in this period. OTPs your own app sends with the API key aren&apos;t counted.
+        {whole
+          ? `${formatCount(totalSms)} SMS on your whole SMS account in this period, your own app's included.${totalOtp > 0 ? ` That includes ${formatCount(totalOtp)} Anril ${totalOtp === 1 ? "OTP" : "OTPs"}.` : ""}`
+          : `${formatCount(totalSms)} SMS and ${formatCount(totalOtp)} OTPs sent from Anril in this period.`}
       </p>
+      {note && <p className="mt-1 text-xs text-[#a16207]">{note}</p>}
     </Card>
   );
 }

@@ -2388,12 +2388,16 @@ export interface SmsTemplate {
 }
 /** One Indian day of the Delivery Reports chart. waiting = handed to the operator, no receipt yet. */
 export interface SmsReportDay { day: string; delivered: number; failed: number; waiting: number; otp: number }
+/** One Indian day of the whole SMS account in the operator's own words; null = it didn't answer for that day. */
+export interface SmsAccountDay { day: string; bulk9: Record<string, unknown> | null }
 export interface SmsReportSummary {
   anril: Record<string, number>;
   /** Handed to the operator at night and still held by the TRAI 9 PM–10 AM rule. */
   held?: number;
   /** Anril SMS the operator accepted (they have its request id); absent on an older backend. */
   at_operator?: number;
+  /** Night-held Anril SMS per Indian day they were handed over; the operator may not list them until 10 AM. */
+  held_days?: Record<string, number>;
   daily?: SmsReportDay[];
   bulk9: Record<string, unknown> | null;
   error: string | null;
@@ -2864,6 +2868,7 @@ export const api = {
       apiFetch<SmsReportSummary>(
         `/api/v1/sms/reports/summary?from=${from}&to=${to}`,
       ),
+    reportDaily: (from: string, to: string) => apiFetch<{ days: SmsAccountDay[] }>(`/api/v1/sms/reports/daily?from=${from}&to=${to}`),
     reportLogs: (from: string, to: string, page = 1, limit = 25) =>
       apiFetch<{ logs: Record<string, unknown>[]; page: number; error: string | null }>(
         `/api/v1/sms/reports/logs?from=${from}&to=${to}&page=${page}&limit=${limit}`,

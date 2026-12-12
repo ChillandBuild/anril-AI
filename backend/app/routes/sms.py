@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from app.config_dynamic import get_setting
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import require_owner, require_permission
-from app.services import bulk9_client, sms_campaigns as camp, sms_setup, sms_wallet
+from app.services import bulk9_client, sms_account_daily, sms_campaigns as camp, sms_setup, sms_wallet
 from app.services.bulk9_client import Bulk9Error, Bulk9NotConfigured, Bulk9Timeout
 from app.services.reports_common import phone_cell
 
@@ -709,19 +709,15 @@ async def reports_summary(from_: Optional[date] = Query(None, alias="from"), to:
     counts = {s: 0 for s in camp.STATUSES}
     days = [(d_from + timedelta(days=i)).isoformat() for i in range((d_to - d_from).days + 1)]
     daily = {d: {"day": d, "delivered": 0, "failed": 0, "waiting": 0, "otp": 0} for d in days}
-    now, held, at_operator = _utcnow(), 0, 0
+    now, held = _utcnow(), 0
     start = 0
     while True:
-        rows = (db.table("sms_messages").select("status,created_at,submitted_at,request_id").eq("tenant_id", tid)
+        rows = (db.table("sms_messages").select("status,created_at,submitted_at").eq("tenant_id", tid)
                 .gte("created_at", lo).lte("created_at", hi).order("id").range(start, start + 999).execute()).data or []
         for r in rows:
             st = r["status"]
             if st in counts:
                 counts[st] += 1
-            # Reached Bulk9 = it gave a request id. A row Anril stopped itself (opted out...) has none.
-            rid = str(r.get("request_id") or "")
-            if rid and not rid.startswith("dry-run-"):
-                at_operator += 1
             day = daily.get(_ist_day(r.get("created_at")))
             if day is not None:
                 if st in ("delivered", "failed"):
@@ -747,7 +743,27 @@ async def reports_summary(from_: Optional[date] = Query(None, alias="from"), to:
         if len(otps) < 1000:
             break
         start += 1000
-    out = {"anril": counts, "held": held, "at_operator": at_operator, "daily": list(daily.values()),
+    # Anril SMS inside Bulk9's count for these days. By submitted_at, the day Bulk9 files them under: a
+    # scheduled campaign's rows are created days earlier. A row Anril stopped itself has no request id.
+    at_operator, held_days = 0, {}
+    start = 0
+    while True:
+        rows = (db.table("sms_messages").select("status,submitted_at,request_id").eq("tenant_id", tid)
+                .not_.is_("request_id", "null").gte("submitted_at", lo).lte("submitted_at", hi).order("id")
+                .range(start, start + 999).execute()).data or []
+        for r in rows:
+            if str(r["request_id"]).startswith("dry-run-"):
+                continue
+            at_operator += 1
+            release = quiet_release(r["submitted_at"]) if r["status"] == "submitted" else None
+            if release and now < release:
+                day = _ist_day(r["submitted_at"])
+                held_days[day] = held_days.get(day, 0) + 1
+        if len(rows) < 1000:
+            break
+        start += 1000
+    out = {"anril": counts, "held": held, "at_operator": at_operator, "held_days": held_days,
+           "daily": list(daily.values()),
            "bulk9": None, "error": None}
     try:
         out["bulk9"] = bulk9_client.scrub_financial(await bulk9_client.sms_summary(ctx["api_key"], date_from=d_from.isoformat(),
@@ -755,6 +771,16 @@ async def reports_summary(from_: Optional[date] = Query(None, alias="from"), to:
     except (Bulk9Error, Bulk9Timeout) as e:
         out["error"] = str(e) or "Could not reach the SMS provider."
     return out
+
+
+@router.get("/reports/daily")
+async def reports_daily(from_: Optional[date] = Query(None, alias="from"), to: Optional[date] = None,
+                        ctx: dict = Depends(view)):
+    """The whole SMS account per Indian day, from Bulk9. Apart from /reports/summary because it is one
+    Bulk9 call per day, and the totals shouldn't wait for it."""
+    d_from, d_to = _window(from_, to, 30)
+    days = [d_from + timedelta(days=i) for i in range((d_to - d_from).days + 1)]
+    return {"days": await sms_account_daily.account_daily(ctx["api_key"], days, today=datetime.now(IST).date())}
 
 
 @router.get("/reports/logs")

@@ -29,6 +29,8 @@ import {
   SMS_CHART_COLORS,
   type Tone,
 } from "./helpers";
+import { accountView } from "./apiLogs";
+import { missingDaysNote, OPERATOR_DOWN_NOTE, useAccountDays } from "./useAccountDays";
 import { useSms } from "./SmsShell";
 import { Badge, Btn, Card, CardHeader, Empty, LoadError, Skeleton } from "./ui";
 import { usePerm } from "./usePerm";
@@ -397,8 +399,11 @@ export function TodayCard() {
   const day = useSWR(["sms:summary", today, today], () => api.sms.reportSummary(today, today), SWR_OPTS);
   const wk = useSWR(["sms:summary", week.from, week.to], () => api.sms.reportSummary(week.from, week.to), SWR_OPTS);
   const camps = useSWR(CAMPAIGNS_KEY, () => api.sms.campaigns(50, 0), SWR_OPTS);
-  const s = summarize(day.data?.anril);
-  const w = summarize(wk.data?.anril);
+  // The whole SMS account, so SMS the client's own app sends with the API key count too.
+  const s = accountView(day.data, summarize(day.data?.anril));
+  const w = accountView(wk.data, summarize(wk.data?.anril));
+  const bars = useAccountDays(wk.data, week, w.whole);
+  const barsNote = missingDaysNote(bars.missing);
   const last = recentCampaigns(camps.data?.campaigns ?? [], 1)[0];
   return (
     <Card className="flex min-w-0 flex-col gap-4 p-5">
@@ -406,7 +411,7 @@ export function TodayCard() {
         <h2 className="text-xs font-bold uppercase tracking-wider text-[#64748b]">Today</h2>
         {wk.data && (
           <span className="text-xs text-[#64748b]">
-            Last 7 days: {formatCount(w.sent)} sent{w.pct != null && ` · ${w.pct}% delivered`}
+            Last 7 days{wk.data.error ? " from Anril" : ""}: {formatCount(w.sent)} sent{w.pct != null && ` · ${w.pct}% delivered`}
           </span>
         )}
       </div>
@@ -421,14 +426,30 @@ export function TodayCard() {
             <Stat label="Delivered" value={formatCount(s.delivered)} tone="good" />
             <Stat label="Failed" value={formatCount(s.failed)} tone={s.failed > 0 ? "bad" : undefined} />
           </div>
-          {s.sent === 0 && (
-            <p className="mt-2 text-xs text-[#64748b]">
-              Nothing sent today{last ? ` · last send ${formatIst(last.created_at)}` : ""}
+          {day.data?.error ? (
+            <p className="mt-2 text-xs text-[#a16207]">
+              {OPERATOR_DOWN_NOTE}{" "}
+              <button type="button" onClick={() => void Promise.all([day.mutate(), wk.mutate()])} className="font-bold text-primary hover:underline">
+                Retry
+              </button>
             </p>
-          )}
+          ) : s.fromApp > 0 ? (
+            <p className="mt-2 text-xs text-[#64748b]">
+              {s.fromApp === s.sent ? "All" : formatCount(s.fromApp)} from your own app (API key) ·{" "}
+              <Link href="/dashboard/sms/reports" className="font-bold text-primary hover:underline">
+                See each one →
+              </Link>
+            </p>
+          ) : s.sent === 0 ? (
+            <p className="mt-2 text-xs text-[#64748b]">
+              {/* The last campaign isn't the last SMS when the client's app sends too. */}
+              Nothing sent today{last && !w.whole ? ` · last send ${formatIst(last.created_at)}` : ""}
+            </p>
+          ) : null}
         </div>
       )}
-      {wk.data?.daily && wk.data.daily.length > 1 && <WeekBars days={wk.data.daily} today={today} />}
+      {bars.days === null ? <Skeleton className="mt-auto h-20" /> : bars.days.length > 1 && <WeekBars days={bars.days} today={today} />}
+      {barsNote && <p className="text-xs text-[#a16207]">{barsNote}</p>}
     </Card>
   );
 }
