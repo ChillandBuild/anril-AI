@@ -1312,6 +1312,12 @@ Catalogue was removed from the Nira config on 2026-09-06 for this reason.
 - **Phase 4 trap: the endpoint can't know the customer's phone** (Meta's data_exchange has only the token), so it trusts the form id in the token and serves only what that form shows any customer (items, prices, stock, free slots). Prices and seats are re-checked on submit; never save anything in `handle_request`.
 - **Phase 4 trap: bookings use seats.** `reserve()` tries seat 1..capacity; the unique index covers only non-cancelled rows, so cancelling frees the seat. Times are India time (`IST`), slot ids `YYYYMMDDHHMM`.
 
+## Assistant on Anril's own website (2026-12-12)
+- **To turn it on:** (1) a live agent in the Anril AI Tech account, with at least one active key (the key only has to exist: its stored hash signs the visitor passes, so it is never copied anywhere); (2) `SITE_ASSISTANT_COMPANION_ID` = that agent's id on the Render backend; (3) `SITE_ASSISTANT_ON = true` in `frontend/components/site/site-assistant.ts`. Emptying the env var switches it off at once, for open chats too.
+- **Why visitors are limited more than clients' users:** anyone can ask for a pass (`/widget/site-visitor`) and each reply is a paid AI call. `companion/site_visitor.py` holds the caps (per visitor, per address, per day) and drops everything but the message, so nobody can feed the agent made-up "app data" or tools.
+- **The caps are in-process:** they restart with the server and would count per worker if the backend ever ran more than one.
+- The user id prefix `anril-site-visitor:` is reserved: the widget refuses it for every other agent.
+
 ## Jothidar eval (`scripts/eval_companion.py`) — what each mark can and can't see (2026-11-20)
 - Run: `cd backend && python -m scripts.eval_companion scripts/evals/jothidar_karthik_set2.json --configs today --runs 1 --out <file>`. ~₹9 per set per run (answers ≈₹5.5, grader 3.8 Flash ≈₹3–4). Bills the shared Gemini key.
 - 8 marks: names/dates/window/key by the grader; promise, facts, complete, style by code. `facts` = the grader lists chart claims, `eval_chart.py` checks them against the chart text — it cannot see method errors (e.g. reading the coming Rahu dasa from Rahu's *transit* house: the fact is true, the method is wrong).

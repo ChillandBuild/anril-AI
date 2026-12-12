@@ -7,6 +7,9 @@
  *
  * appData (optional): what your app knows about this person (text or an object, up to 4,000
  * characters), e.g. their chart. Sent with every message; Anril never stores it.
+ * greeting (optional): the line a person sees before their first message. Only shown, never saved.
+ * onOpenFailed(status) (optional): the chat could not open. status is 401 (signature wrong or expired),
+ * 409 (not live), another HTTP status, or 0 (no connection).
  * userId, exp and signature come from the business's SERVER (it signs the user id with its
  * secret key). The secret key never reaches this page.
  *
@@ -71,9 +74,12 @@
         displayName: o.displayName || null,
         tools: o.tools || [],
         appData: o.appData || null,
+        greeting: o.greeting || null,
       });
     } else if (data.type === "anril:tool_calls") {
       runTools(data.requestId, data.calls);
+    } else if (data.type === "anril:open_failed") {
+      if (typeof state.opts.onOpenFailed === "function") state.opts.onOpenFailed(Number(data.status) || 0);
     } else if (data.type === "anril:close") {
       setOpen(false);
     }

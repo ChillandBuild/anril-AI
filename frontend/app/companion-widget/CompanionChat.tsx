@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { splitLinks } from "./links";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "https://aira-ai-5tfr.onrender.com";
 const BASE = `${API_URL}/api/v1/companion/widget`;
@@ -42,9 +43,24 @@ async function call<T>(path: string, body: unknown): Promise<T> {
     body: JSON.stringify(body),
   });
   if (!res.ok) {
-    throw new ApiError(res.status, ERRORS[res.status] || "Something went wrong. Try again.");
+    const failed = (await res.json().catch(() => null)) as { code?: string; error?: string } | null;
+    // Anril's own website visitors have limits of their own, and the server says what to do instead.
+    const message = failed?.code?.startsWith("visitor_") ? failed.error : ERRORS[res.status];
+    throw new ApiError(res.status, message || "Something went wrong. Try again.");
   }
   return res.json() as Promise<T>;
+}
+
+function LinkedText({ text }: { text: string }) {
+  return splitLinks(text).map((part, i) =>
+    part.href ? (
+      <a key={i} href={part.href} target="_blank" rel="noopener noreferrer" className="break-words underline underline-offset-2">
+        {part.text}
+      </a>
+    ) : (
+      part.text
+    ),
+  );
 }
 
 export default function CompanionChat() {
@@ -58,6 +74,8 @@ export default function CompanionChat() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [embedded, setEmbedded] = useState(true);
+  const [greeting, setGreeting] = useState("");
+  const [firstVisit, setFirstVisit] = useState(false); // no earlier messages, so the greeting leads the chat
 
   const parentOrigin = useRef<string | null>(null);
   const displayName = useRef<string | null>(null);
@@ -85,6 +103,7 @@ export default function CompanionChat() {
         tools.current = Array.isArray(data.tools) ? data.tools : [];
         appData.current = typeof data.appData === "string" || (data.appData && typeof data.appData === "object")
           ? data.appData : null;
+        setGreeting(typeof data.greeting === "string" ? data.greeting.slice(0, 500) : "");
         setAuth(a);
       } else if (data.type === "anril:tool_results") {
         const resolve = pendingTools.current.get(data.requestId);
@@ -105,10 +124,16 @@ export default function CompanionChat() {
       .then((s) => {
         setName(s.companion.name);
         setMessages(s.messages);
+        setFirstVisit(s.messages.length === 0);
         const last = [...s.messages].reverse().find((m) => m.role === "assistant");
         setMood(last?.mood || null);
       })
-      .catch((e: ApiError) => setError(e.message));
+      .catch((e: unknown) => {
+        setError(e instanceof ApiError ? e.message : "Couldn't reach the assistant. Check your connection.");
+        // The page may have a better answer than a dead chat window: a fresh sign-in, or another way to reach you.
+        const status = e instanceof ApiError ? e.status : 0;
+        window.parent.postMessage({ type: "anril:open_failed", status }, parentOrigin.current || "*");
+      });
   }, [auth]);
 
   useEffect(() => {
@@ -180,6 +205,11 @@ export default function CompanionChat() {
 
       <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4" aria-live="polite">
         {!auth && !error && <p className="text-center text-sm text-slate-500">Connecting…</p>}
+        {firstVisit && greeting && (
+          <p className="max-w-[85%] whitespace-pre-wrap rounded-2xl bg-slate-100 px-3 py-2 text-[15px] leading-snug text-slate-900">
+            {greeting}
+          </p>
+        )}
         {messages.map((m, i) => (
           <div key={i} className={m.role === "user" ? "flex justify-end" : "flex justify-start"}>
             <p
@@ -188,7 +218,7 @@ export default function CompanionChat() {
                 (m.role === "user" ? "bg-[var(--primary)] text-white" : "bg-slate-100 text-slate-900")
               }
             >
-              {m.content}
+              {m.role === "user" ? m.content : <LinkedText text={m.content} />}
             </p>
           </div>
         ))}
@@ -198,7 +228,7 @@ export default function CompanionChat() {
 
       {error && (
         <p role="alert" className="border-t border-red-100 bg-red-50 px-4 py-2 text-sm text-red-700">
-          {error}
+          <LinkedText text={error} />
         </p>
       )}
 

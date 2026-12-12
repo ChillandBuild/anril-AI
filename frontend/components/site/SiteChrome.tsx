@@ -1,5 +1,7 @@
 import localFont from "next/font/local";
 import { GoogleAdsTag } from "@/components/site/GoogleAdsTag";
+import { SiteAssistant } from "@/components/site/SiteAssistant";
+import { SITE_ASSISTANT_ON } from "@/components/site/site-assistant";
 import { SiteFooter } from "@/components/site/SiteFooter";
 import { SiteHeader } from "@/components/site/SiteHeader";
 import ui from "@/components/site/site.module.css";
@@ -40,6 +42,7 @@ export function SiteChrome({ children }: Readonly<{ children: React.ReactNode }>
         {children}
       </main>
       <SiteFooter />
+      {SITE_ASSISTANT_ON && <SiteAssistant />}
     </div>
   );
 }

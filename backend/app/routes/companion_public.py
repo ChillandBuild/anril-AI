@@ -6,6 +6,7 @@ Two doors, both ending in engine.reply / engine.continue_reply:
 - /widget/session, /widget/chat, /widget/chat/continue: the web widget. The body carries the
   character id plus a user id signed by the business's server (app/companion/keys.py). The
   tenant comes from the character, and the signature must match one of THAT tenant's keys.
+  /widget/site-visitor signs an id for an anonymous visitor of Anril's own website only.
 
 Only live characters answer here (drafts are tested in the dashboard). Every error is
 {"error": "...", "code": "..."}. Logs carry ids and codes, never message text.
@@ -24,7 +25,7 @@ from fastapi.responses import JSONResponse
 from starlette.background import BackgroundTask
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
-from app.companion import engine, keys, store
+from app.companion import engine, keys, site_visitor, store
 from app.companion.models import AppData, AppTool, ReplyLanguage, ToolResult
 from app.companion.reply_format import ReplyFormat
 from app.companion.tools import MAX_TOOLS, ToolsInvalid
@@ -210,6 +211,16 @@ def _check_person(tenant_id: str, user_id: str, profile_id: str | None = None) -
     return person_key
 
 
+def _check_visitor(request: Request, body: WidgetChatIn) -> None:
+    """Anril's own website visitors only (site_visitor.py): a short message, within the spending caps."""
+    if len(body.message) > site_visitor.MAX_MESSAGE_CHARS:
+        raise ApiError(422, "visitor_message_long",
+                       f"Please keep your message under {site_visitor.MAX_MESSAGE_CHARS:,} characters.")
+    over = site_visitor.cap_reached(body.user_id, _client_ip(request))
+    if over:
+        raise ApiError(429, "visitor_limit", over[0], {"Retry-After": str(over[1])})
+
+
 async def _touch(tenant_id: str, key_id: str) -> None:
     """last_used_at for the Install tab, at most once a minute per key."""
     now = time.monotonic()
@@ -243,6 +254,8 @@ async def _server_tenant(request: Request) -> str:
 async def _widget_tenant(request: Request, body: WidgetAuthIn) -> str:
     _check_ip(request)
     bad = ApiError(401, "invalid_signature", "The signed user id is wrong or expired. Reload the page.")
+    if not site_visitor.may_open(body.user_id, str(body.companion_id)):
+        raise bad
     tenant_id = await store.companion_tenant(str(body.companion_id))
     if not tenant_id:
         raise bad   # same answer as a bad signature: don't reveal which character ids exist
@@ -475,6 +488,20 @@ def _audit_api_forget(tenant_id: str, end_user_id: str, key: dict) -> None:
 
 # --- web widget -------------------------------------------------------------------------------
 
+@public_router.post("/widget/site-visitor")
+async def site_visitor_pass(request: Request):
+    """Anril's own website: a signed pass for one anonymous visitor (site_visitor.py). Creates nothing."""
+    async def call():
+        _check_ip(request)
+        if not site_visitor.mint_limiter.allow(_client_ip(request)):
+            raise _RATE
+        visitor_pass = await site_visitor.new_pass()
+        if not visitor_pass:
+            raise ApiError(404, "site_assistant_off", "The assistant isn't available right now.")
+        return visitor_pass
+    return await _run(call, "site_visitor", {})
+
+
 @public_router.post("/widget/session")
 async def widget_session(body: WidgetAuthIn, request: Request):
     """When the widget opens: the character's name and language, plus this person's last 20
@@ -505,9 +532,13 @@ async def widget_chat(body: WidgetChatIn, request: Request):
 
     async def call():
         tenant_id = log["tenant_id"] = await _widget_tenant(request, body)
-        person_key = _check_person(tenant_id, body.user_id, body.profile_id)
-        _require_text(body.message)
-        return await _reply(tenant_id, person_key, body)
+        visitor = site_visitor.is_visitor(body.user_id)
+        chat = site_visitor.message_only(body) if visitor else body
+        person_key = _check_person(tenant_id, chat.user_id, chat.profile_id)
+        _require_text(chat.message)
+        if visitor:
+            _check_visitor(request, chat)
+        return await _reply(tenant_id, person_key, chat)
     return await _run(call, "widget_chat", log)
 
 
@@ -520,6 +551,8 @@ async def widget_continue(body: WidgetContinueIn, request: Request):
     async def call():
         tenant_id = log["tenant_id"] = await _widget_tenant(request, body)
         person_key = _check_person(tenant_id, body.user_id, body.profile_id)
+        if site_visitor.is_visitor(body.user_id):   # they never get a tool turn to continue
+            raise _engine_error(engine.TurnExpired(str(body.turn_id)))
         result = await engine.continue_reply(str(body.turn_id), tenant_id, body.results,
                                              external_user_id=person_key, require_live=True)
         return result.model_dump()
