@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import ui from "@/components/site/site.module.css";
+import { AUDIT_LABEL, AUDIT_PATH } from "@/components/site/audit-request";
 import { ChannelFlow } from "@/components/site/ChannelFlow";
 import { DemoSection } from "@/components/site/DemoSection";
 import { FeatureRow } from "@/components/site/FeatureRow";
@@ -64,6 +65,18 @@ export default function NewHomePage() {
             place and leave sorted, with the hot ones at the top.
           </p>
           <ChannelFlow />
+        </section>
+
+        <section className={ui.band} id="audit" aria-labelledby="audit-h" data-reveal>
+          <Kicker>Free audit</Kicker>
+          <h2 className={ui.secH} id="audit-h">Can customers find your website?</h2>
+          <p className={ui.lede}>
+            We check how your business appears on Google and in AI search like ChatGPT and Gemini, then
+            send you the results on WhatsApp. It is free.
+          </p>
+          <div>
+            <Link prefetch={false} className={ui.btn} href={AUDIT_PATH}>{AUDIT_LABEL}</Link>
+          </div>
         </section>
 
         <ProductFacts />

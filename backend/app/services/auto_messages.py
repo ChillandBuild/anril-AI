@@ -60,6 +60,7 @@ _EVENT_KEYS = ("event", "type", "trigger")
 _RESERVED = set(_PHONE_KEYS + _NAME_KEYS + _URL_KEYS + _EVENT_KEYS + ("first_name", "last_name"))
 MAX_EXTRA_KEYS = 20
 _MAX_FIELD_CHARS = 200
+MAX_NOTE_CHARS = 1000
 
 VAR_RE = re.compile(r"\{\{\s*(\d+)\s*\}\}")
 # Anything that looks like a link. Names and extra fields come from a
@@ -248,6 +249,15 @@ _EVENT_LABEL = {e["key"]: e["label"] for e in BUILTIN_EVENTS}
 _SOURCE_LABEL = {"website": "website form", "api": "API", "store": "shop counter"}  # store: historical rows
 
 
+def _note_text(label: str, source: str, extra: dict) -> str:
+    """The lead note for one event. A website form's other answers (city, website...) go on it, one per
+    line, so whoever opens the lead sees them. API events keep the short note: a billing app may send many fields."""
+    lines = [f"{label} (via {_SOURCE_LABEL[source]})"]
+    if source == "website":
+        lines += [f"{_clean(key).replace('_', ' ').capitalize()}: {_clean(value)}" for key, value in extra.items()]
+    return "\n".join(lines)[:MAX_NOTE_CHARS]
+
+
 async def handle_event(tenant_id: str, source: str, data: dict, db=None) -> dict:
     """data = parse_payload() output.
     Returns {"status": "ok"|"ignored", ...}. Never raises for a send failure:
@@ -270,7 +280,7 @@ async def handle_event(tenant_id: str, source: str, data: dict, db=None) -> dict
     if not lead_id:
         return {"status": "ignored", "detail": "missing or invalid phone"}
 
-    _add_note(db, tenant_id, lead_id, f"{event_label(db, tenant_id, event)} (via {_SOURCE_LABEL[source]})")
+    _add_note(db, tenant_id, lead_id, _note_text(event_label(db, tenant_id, event), source, data.get("extra") or {}))
 
     rule = pick_rule(db, tenant_id, event)
     row = {

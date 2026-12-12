@@ -4,8 +4,9 @@
 // POST /api/v1/auto-messages/in/{token} (backend/app/routes/auto_messages.py). The
 // browser posts form fields directly, a CORS "simple request" with no preflight,
 // exactly like the hosted form.js snippet, so the per-IP rate limit counts each
-// visitor. name and phone go on the lead; company and industry are kept as
-// `extra` on the send-log row.
+// visitor. name and phone go on the lead; the other answers are kept as `extra`
+// on the send-log row and written on the lead's note.
+// The free audit form (audit-request.ts) sends through the same postSiteForm.
 
 import { CONTACT_EMAIL, INDUSTRIES, MORE_INDUSTRIES } from "./content";
 
@@ -30,31 +31,54 @@ export function phoneIsValid(raw: string): boolean {
   return false;
 }
 
+/** The checks every site form shares; an empty string means the value is fine. */
+export function nameError(raw: string): string {
+  const name = raw.trim();
+  if (!name) return "Enter your name.";
+  return name.length > 80 || LINK_RE.test(name) ? "Enter just your name, up to 80 characters." : "";
+}
+
+export function phoneError(raw: string): string {
+  if (!raw.trim()) return "Enter your phone number.";
+  return phoneIsValid(raw) ? "" : "Enter a 10-digit mobile number, or add your country code with +.";
+}
+
+export function companyError(raw: string): string {
+  const company = raw.trim();
+  if (!company) return "Enter your business name.";
+  return company.length > 120 ? "Keep the business name under 120 characters." : "";
+}
+
+/** Drops the fields that are fine, so an empty object means the form can be sent. */
+export function onlyErrors<K extends string>(checks: Record<K, string>): Partial<Record<K, string>> {
+  return Object.fromEntries(Object.entries(checks).filter(([, message]) => message)) as Partial<Record<K, string>>;
+}
+
 export function validateDemo(f: DemoFields): DemoErrors {
-  const errors: DemoErrors = {};
-  const name = f.name.trim();
-  if (!name) errors.name = "Enter your name.";
-  else if (name.length > 80 || LINK_RE.test(name)) errors.name = "Enter just your name, up to 80 characters.";
-  if (!f.phone.trim()) errors.phone = "Enter your phone number.";
-  else if (!phoneIsValid(f.phone)) errors.phone = "Enter a 10-digit mobile number, or add your country code with +.";
-  const company = f.company.trim();
-  if (!company) errors.company = "Enter your business name.";
-  else if (company.length > 120) errors.company = "Keep the business name under 120 characters.";
-  if (!INDUSTRY_OPTIONS.includes(f.industry)) errors.industry = "Choose an industry.";
-  return errors;
+  return onlyErrors({
+    name: nameError(f.name),
+    phone: phoneError(f.phone),
+    company: companyError(f.company),
+    industry: INDUSTRY_OPTIONS.includes(f.industry) ? "" : "Choose an industry.",
+  });
 }
 
 const FAILED = `We could not send your details. Please try again, or email ${CONTACT_EMAIL}.`;
 
-export async function submitDemo(f: DemoFields, honeypot: string): Promise<SubmitResult> {
+export function submitDemo(f: DemoFields, honeypot: string): Promise<SubmitResult> {
+  return postSiteForm(
+    { name: f.name.trim(), phone: f.phone.trim(), company: f.company.trim(), industry: f.industry },
+    honeypot,
+  );
+}
+
+/** Sends one public-site form to Anril's own account as a new lead. */
+export async function postSiteForm(answers: Record<string, string>, honeypot: string): Promise<SubmitResult> {
   if (!FORM_TOKEN) {
-    return { ok: false, message: `The demo form is not connected yet. Please email ${CONTACT_EMAIL}.` };
+    return { ok: false, message: `This form is not connected yet. Please email ${CONTACT_EMAIL}.` };
   }
   const body = new URLSearchParams({
-    name: f.name.trim(),
-    phone: f.phone.trim(),
-    company: f.company.trim(),
-    industry: f.industry,
+    ...answers,
     event: "interested",
     page_url: window.location.href,
     _src: "form",

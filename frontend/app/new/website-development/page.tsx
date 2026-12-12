@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import ui from "@/components/site/site.module.css";
 import s from "@/components/site/Landing.module.css";
+import { AUDIT_LABEL, AUDIT_PATH } from "@/components/site/audit-request";
 import { PHONE, SITE_URL } from "@/components/site/content";
 import { DemoSection } from "@/components/site/DemoSection";
 import { Faq } from "@/components/site/Faq";
@@ -15,8 +17,6 @@ export const metadata: Metadata = {
     "We build static, dynamic and AI-powered websites for businesses, with an AI chat that answers visitors and brings enquiries into one dashboard. Get a free AI website audit on WhatsApp.",
   alternates: { canonical: "/website-development" },
 };
-
-const AUDIT_HREF = `${PHONE.whatsapp}?text=Hi%2C%20free%20AI%20audit`;
 
 const SERVICE = {
   "@context": "https://schema.org",
@@ -63,9 +63,9 @@ export default function WebsiteDevelopmentPage() {
         lede={`Most business websites only show information. When a customer asks "Price?" or "Is this available?", nobody replies and they leave. We build websites that look good, load fast, get found on Google and AI search, and can answer visitors instantly with an AI chat.`}
       >
         <div className={s.cta}>
-          <a className={ui.btn} href={AUDIT_HREF} rel="noopener">
-            Get free AI audit
-          </a>
+          <Link prefetch={false} className={ui.btn} href={AUDIT_PATH}>
+            {AUDIT_LABEL}
+          </Link>
         </div>
       </PageIntro>
 
@@ -115,9 +115,9 @@ export default function WebsiteDevelopmentPage() {
           </p>
         </div>
         <div className={s.cta}>
-          <a className={ui.btn} href={AUDIT_HREF} rel="noopener">
-            Get free AI audit
-          </a>
+          <Link prefetch={false} className={ui.btn} href={AUDIT_PATH}>
+            {AUDIT_LABEL}
+          </Link>
         </div>
       </section>
 

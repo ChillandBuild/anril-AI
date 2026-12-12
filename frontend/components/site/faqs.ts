@@ -46,6 +46,21 @@ export const HOME_FAQ: readonly FaqEntry[] = [
   },
 ];
 
+export const AUDIT_FAQ: readonly FaqEntry[] = [
+  {
+    q: "Is the audit really free?",
+    a: "Yes. There is no charge, and you do not have to buy anything.",
+  },
+  {
+    q: "How will I get my audit?",
+    a: "We send it to the WhatsApp number you give. Our team may also call you to explain it.",
+  },
+  {
+    q: "I don't have a website yet. Can I still ask?",
+    a: "Yes. Leave the website box empty. We will tell you how your business appears online today and what a website could do for you.",
+  },
+];
+
 export const WEBSITE_FAQ: readonly FaqEntry[] = [
   {
     q: "Do you build websites?",

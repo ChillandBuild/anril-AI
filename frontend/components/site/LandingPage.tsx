@@ -1,6 +1,7 @@
 import Link from "next/link";
 import ui from "./site.module.css";
 import { DEMO_HREF, DEMO_LABEL } from "./content";
+import { DataTable } from "./DataTable";
 import { DemoSection } from "./DemoSection";
 import { Faq } from "./Faq";
 import { findPost, postPath } from "./blog-posts";
@@ -20,7 +21,7 @@ export function LandingPage({ page, parent }: { page: Landing; parent?: readonly
       <JsonLd data={breadcrumbSchema(trail)} />
       <JsonLd data={faqSchema(page.faqs)} />
       {parent?.[1] === "/product" && page.slug !== "social-media-ads" && <JsonLd data={productSchema(page)} />}
-      <PageIntro title={page.h1} lede={page.opening}>
+      <PageIntro title={page.h1} lede={page.opening} quickAnswer={page.quickAnswer}>
         <div className={s.cta}>
           <a className={ui.btn} href={DEMO_HREF}>
             {DEMO_LABEL}
@@ -35,10 +36,16 @@ export function LandingPage({ page, parent }: { page: Landing; parent?: readonly
         <section key={sec.h} className={ui.band} aria-labelledby={`sec-${i}`} data-reveal>
           {i === 0 && <Kicker>{page.kicker}</Kicker>}
           <h2 className={ui.secH} id={`sec-${i}`}>{sec.h}</h2>
+          {sec.table && <DataTable {...sec.table} />}
           <div className={s.prose}>
             {sec.p.map((para) => (
               <p key={para.slice(0, 40)}>{para}</p>
             ))}
+            {sec.link && (
+              <p>
+                <Link prefetch={false} className={ui.tlink} href={sec.link.href}>{sec.link.label}</Link>
+              </p>
+            )}
           </div>
         </section>
       ))}

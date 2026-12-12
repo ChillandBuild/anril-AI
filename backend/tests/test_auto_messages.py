@@ -542,3 +542,9 @@ def test_a_broken_send_log_update_never_breaks_the_chat_receipt(db, send, monkey
 
     msg = _row(db, "messages", msg)
     assert msg["delivery_status"] == "failed" and msg["delivery_error_code"] == 131042
+
+
+def test_website_form_answers_reach_the_lead_note(db, send):
+    data = svc.parse_payload({"name": "Asha", "phone": "9876543210", "_src": "form", "website": "example.com", "city": "Madurai"})
+    asyncio.run(svc.handle_event(T, "website", data, db=db))
+    assert db.rows("lead_notes")[-1]["content"].endswith("Website: example.com\nCity: Madurai")

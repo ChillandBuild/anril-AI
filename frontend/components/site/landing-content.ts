@@ -1,4 +1,5 @@
 import { ALTERNATIVE_PAGES } from "./alternative-pages";
+import type { TableData } from "./DataTable";
 import type { FaqEntry } from "./schema";
 
 // Copy for the product pages (/whatsapp-chatbot ...). The industry pages live in industry-pages.ts.
@@ -17,7 +18,10 @@ export type Landing = {
   h1: string;
   /** The answer, directly under the H1. This is the text search and AI answers quote. */
   opening: string;
-  sections: readonly { h: string; p: readonly string[] }[];
+  /** `opening` is a short, complete answer: shown in a "Quick answer" box. */
+  quickAnswer?: boolean;
+  /** A table comes before the section's text, a link after it. */
+  sections: readonly { h: string; p: readonly string[]; table?: TableData; link?: { href: string; label: string } }[];
   faqs: readonly FaqEntry[];
   /** Slugs of two related pages. */
   related: readonly string[];

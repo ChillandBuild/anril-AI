@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { AnrilLogo } from "@/components/logo";
+import { AUDIT_PATH } from "./audit-request";
 import { ALL_INDUSTRIES_LINK, CONTACT_EMAIL, DEMO_HREF, DEMO_LABEL, HOURS, INDUSTRY_GROUPS, LEGAL_LINKS, MAKER, NAV, OFFICE_LINE, PHONE, SOCIAL } from "./content";
 import s from "./SiteFooter.module.css";
 
@@ -10,6 +11,7 @@ const COMPANY = [
   { label: "About", href: "/about" },
   { label: "Plans", href: "/pricing" },
   { label: "Industries", href: "/industries" },
+  { label: "Free AI website audit", href: AUDIT_PATH },
   { label: "Contact", href: "/contact" },
 ];
 const LEGAL = LEGAL_LINKS.filter((l) => l.label !== "Contact");

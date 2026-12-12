@@ -25,3 +25,5 @@
 .table th:first-child { width: 22%; }
 @media (max-width: 640px) { .table { font-size: 0.68rem; line-height: 1.3; } .table th, .table td { padding: 6px 4px; } .table th:first-child { width: 20%; } }
 @media (min-width: 900px) { .tableWrap { width: 940px; max-width: calc(100vw - 80px); } }
+/* Two or three columns fit a phone at a readable size, with room for whole words in the first. */
+@media (max-width: 640px) { .small { font-size: 0.82rem; line-height: 1.4; } .small th, .small td { padding: 8px 6px; overflow-wrap: break-word; } .small th:first-child { width: 30%; } .small th:first-child:nth-last-child(2) { width: 55%; } }

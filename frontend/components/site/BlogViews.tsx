@@ -3,6 +3,7 @@ import Link from "next/link";
 import ui from "./site.module.css";
 import { DEMO_HREF, DEMO_LABEL, SITE_URL } from "./content";
 import { DemoSection } from "./DemoSection";
+import { DataTable } from "./DataTable";
 import { Faq } from "./Faq";
 import { BLOG_AUTHOR, POSTS, postPath, type Post } from "./blog-posts";
 import { PageIntro } from "./PageIntro";
@@ -53,14 +54,15 @@ export function BlogArticle({ post }: { post: Post }) {
     author: { "@type": "Organization", name: BLOG_AUTHOR, url: `${SITE_URL}/` },
     publisher: { "@id": ORG_ID },
   };
+  // The quick answer, when there is one, opens the article; otherwise its first paragraph does.
   const first = post.body[0];
-  const rest = post.body.slice(1);
+  const rest = post.quickAnswer ? post.body : post.body.slice(1);
   return (
     <Frame>
       <JsonLd data={article} />
       <JsonLd data={faqSchema(post.faqs)} />
       <JsonLd data={breadcrumbSchema([["Blog", "/blog"], [post.title, postPath(post.slug)]])} />
-      <PageIntro title={post.title} lede={first.type === "p" ? first.text : post.description}>
+      <PageIntro title={post.title} lede={post.quickAnswer ?? (first.type === "p" ? first.text : post.description)} quickAnswer={Boolean(post.quickAnswer)}>
         <p className={s.meta}>
           By {post.author} · Published {fmt(post.published)} · Updated {fmt(post.updated)}
         </p>
@@ -77,18 +79,7 @@ export function BlogArticle({ post }: { post: Post }) {
                 <Link prefetch={false} className={ui.tlink} href={b.href}>{b.label}</Link>
               </p>
             ) : b.type === "table" ? (
-              <div key={i} className={s.tableWrap}>
-                <table className={s.table}>
-                  <thead>
-                    <tr>{b.head.map((h, j) => <th key={j} scope="col">{h}</th>)}</tr>
-                  </thead>
-                  <tbody>
-                    {b.rows.map((r) => (
-                      <tr key={r[0]}>{r.map((c, j) => (j === 0 ? <th key={j} scope="row">{c}</th> : <td key={j}>{c}</td>))}</tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <DataTable key={i} head={b.head} rows={b.rows} />
             ) : b.type === "ol" ? (
               <ol key={i}>
                 {b.items.map((it) => (

@@ -1,2 +1,6 @@
 .intro { padding-top: clamp(128px, 14vw, 176px); }
 .title { font-size: clamp(2.4rem, 5.4vw, 4.4rem); line-height: 1.04; max-width: 16em; }
+.quick { max-width: 66ch; padding: 20px 24px; background: var(--wash-2); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.quick p { color: var(--navy); font-size: 1.1rem; line-height: 1.6; }
+.quick .quickLabel { font: 700 0.8rem var(--sans); color: var(--teal-d); }
+@media (max-width: 640px) { .quick { padding: 16px 18px; } .quick p { font-size: 1rem; } }

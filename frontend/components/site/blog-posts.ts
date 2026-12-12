@@ -11,10 +11,12 @@ export type Block = { type: "h2"; text: string } | { type: "p"; text: string } |
 export type Post = {
   slug: string;
   title: string;
-  /** Shorter title for search results and the browser tab (under 60 characters with the site name). The H1 uses `title`. */
+  /** Title for search results and the browser tab (" | Anril AI" is added). The H1 uses `title`. */
   seoTitle?: string;
-  /** Under 155 characters. */
+  /** Under 160 characters. */
   description: string;
+  /** A short, complete answer shown in a box under the H1; `body` then starts below it. */
+  quickAnswer?: string;
   published: string; // ISO date
   updated: string; // ISO date
   author: string;
@@ -355,12 +357,14 @@ const ALL_POSTS: readonly Post[] = [
   },
   {
     slug: "whatsapp-business-api-pricing-india",
-    seoTitle: "WhatsApp Business API Pricing in India (2026)",
+    seoTitle: "WhatsApp API Pricing India 2026: Cost Per Message in ₹",
     title: "WhatsApp Business API pricing in India (2026): what you actually pay",
     description:
-      "How WhatsApp Business API pricing works in India: Meta charges per delivered message by category, plus your provider's plan. What's free, with an example.",
+      "WhatsApp Business API cost in India: Meta's rate per message (marketing ₹0.86, utility ₹0.12), what is free, worked examples and how to cut costs.",
+    quickAnswer:
+      "In India, Meta charges about ₹0.86 for each marketing message and ₹0.12 for each utility, login code or service message delivered (plus GST). Messages customers send you are free, and the first 1,000 service messages each month are free. Your provider's monthly plan is extra.",
     published: "2026-11-02",
-    updated: "2026-12-05",
+    updated: "2026-12-12",
     author: BLOG_AUTHOR,
     link: { href: "/pricing", label: "Anril plans from ₹999 a month" },
     body: [
@@ -384,28 +388,43 @@ const ALL_POSTS: readonly Post[] = [
       { type: "p", text: "Rates exclude GST, and a provider may add its own markup on top. Meta changes its rates from time to time, so check Meta's pricing page before a large campaign." },
       { type: "a", href: "https://developers.facebook.com/docs/whatsapp/pricing", label: "Meta's WhatsApp Business Platform pricing page" },
       { type: "p", text: "Meta also now bills Indian businesses in rupees. Eligible accounts must move to INR billing by 31 December 2026." },
+      { type: "h2", text: "What a campaign costs" },
+      { type: "table", head: ["Messages delivered", "Marketing (₹0.8631 each)", "Utility (₹0.1150 each)"], rows: [
+        ["1,000", "₹863", "₹115"],
+        ["5,000", "₹4,316", "₹575"],
+        ["10,000", "₹8,631", "₹1,150"],
+      ] },
+      { type: "p", text: "Prices exclude 18% GST and your provider's plan. Based on Meta's India rate card, effective 1 October 2026." },
       { type: "h2", text: "Part 2: your provider's plan" },
       { type: "p", text: "A provider connects you to the API and gives you the tools to use it: campaigns, a shared inbox, an AI agent and reports. Plans vary in what they include and how they count usage. Anril plans start from ₹999 a month (plus GST). Only AI replies are counted, not customer messages, and WhatsApp message charges from Meta are billed separately." },
       { type: "h2", text: "A worked example" },
       { type: "p", text: "Say you send a marketing campaign to 5,000 contacts and 4,800 messages are delivered. Your Meta cost is 4,800 × ₹0.8631 = about ₹4,143, plus GST. Customers who reply start a 24-hour window, and your answers inside that window are service messages, which count towards the 1,000 free service messages a month. Your provider's plan is added on top, plus GST." },
       { type: "h2", text: "How to keep WhatsApp costs down" },
       { type: "ul", items: ["Send marketing messages only to people who want them, since you pay for every delivered message.", "Segment your list so each message is relevant and gets replies.", "Use Click to WhatsApp ads, because the free entry point window makes the first conversation free.", "Answer replies inside the 24-hour window with service messages instead of sending new templates."] },
+      // Change this date only after checking Meta's rate card again.
+      { type: "p", text: "We check Meta's rates every month. Last checked: 5 December 2026." },
     ],
     faqs: [
       { q: "Is WhatsApp Business API free?", a: "No. Meta charges for delivered business messages, by category, and a provider charges for its plan. Messages customers send you are free, and each number gets 1,000 free service messages a month." },
       { q: "How much does one WhatsApp marketing message cost in India?", a: "Meta charges ₹0.8631 for each delivered marketing message to an Indian number, and ₹0.1150 for utility, authentication and paid service messages (Meta's INR rate card effective 1 October 2026). GST and your provider's plan are extra." },
       { q: "Does Anril's price include WhatsApp message charges?", a: "No. WhatsApp message charges from Meta are billed separately from the Anril plan." },
       { q: "How much does Anril cost?", a: "Plans start from ₹999 a month (plus GST)." },
+      { q: "What is the WhatsApp API price per message in India?", a: "About ₹0.86 for marketing and ₹0.12 for utility, login code and service messages, plus GST." },
+      { q: "Is the WhatsApp Business app free?", a: "Yes, the WhatsApp Business app on your phone is free. The API, which you need for bulk messages, AI replies and many team members, charges per message." },
+      { q: "Are replies to customers free?", a: "Messages customers send are free. Your replies inside the 24-hour window are service messages, and the first 1,000 each month are free." },
+      { q: "Do Click to WhatsApp ads save money?", a: "Yes. When a customer messages you from one of these ads, your replies are free for up to 7 days, as Meta says." },
     ],
   },
   {
     slug: "instagram-auto-dm-reply-automatically",
-    seoTitle: "Instagram Auto Reply: Auto DM Every Message (2026)",
+    seoTitle: "Instagram Auto Reply: Free and AI Options to Reply to Every DM (2026)",
     title: "Instagram auto DM: how to reply to every Instagram message automatically",
     description:
-      "Instagram auto DM replies answer customer messages in seconds, even at night. Learn how to auto-reply to comments and DMs, and hand over to a person.",
+      "How to auto reply on Instagram: free Meta tools for DMs and comments, example messages, and when to use an AI agent that answers real questions. Step by step.",
+    quickAnswer:
+      "To auto reply on Instagram for free, switch to a professional account, open Meta Business Suite on a computer, go to Inbox, then Automations, and turn on an instant reply, away message or comment-to-message automation. These send fixed text. To answer real questions about price, stock or timings, use an AI agent such as Anril.",
     published: "2026-11-02",
-    updated: "2026-12-05",
+    updated: "2026-12-12",
     author: BLOG_AUTHOR,
     link: { href: "/whatsapp-chatbot", label: "Anril's AI agent for WhatsApp, Instagram and Facebook" },
     body: [
@@ -414,6 +433,29 @@ const ALL_POSTS: readonly Post[] = [
       { type: "p", text: "People who message a business on Instagram are usually browsing several options at once. A reply that arrives the next morning often arrives after they have chosen someone else. Many messages also come in the evening and at weekends, when your team is offline." },
       { type: "h2", text: "Three kinds of Instagram auto-reply" },
       { type: "ul", items: ["Away message: a fixed note such as \"we will reply soon\". It is better than silence but answers nothing.", "Menu or keyword replies: the customer picks an option, or types a word, and gets a fixed answer. Good for a short list of questions, and frustrating for anything else.", "AI replies: an assistant reads the customer's real message and answers from the information you gave it. This is what Anril does for Instagram DMs."] },
+      { type: "h2", text: "Free Instagram auto reply tools from Meta" },
+      { type: "table", head: ["Tool", "What it does", "Where to set it up"], rows: [
+        ["Instant reply", "Sends a greeting to a person's first message", "Meta Business Suite, Inbox, Automations"],
+        ["Away message", "Replies when you are offline, during hours you choose", "Meta Business Suite, Inbox, Automations"],
+        ["FAQs", "Shows up to 4 questions people can tap", "Instagram app, Messages, Tools"],
+        ["Saved replies", "Ready text you insert yourself, not automatic", "Instagram app"],
+        ["Comment to message", "Sends a DM when a comment has your keyword", "Meta Business Suite, desktop only"],
+      ] },
+      { type: "p", text: "All of these send fixed text. They cannot read your price list, stock or orders." },
+      { type: "h2", text: "Free tools or an AI agent: which one do you need?" },
+      { type: "table", head: ["You need", "Use"], rows: [
+        ["A greeting or a \"we are offline\" note", "Meta's free tools"],
+        ["A DM to people who comment a keyword", "Meta's free comment-to-message"],
+        ["Real answers on price, stock, timings and location, any time", "An AI agent such as Anril"],
+        ["Instagram, WhatsApp and Facebook enquiries in one list, with Hot, Warm and Cold leads", "An AI agent such as Anril"],
+      ] },
+      { type: "h2", text: "Instagram auto reply message examples" },
+      { type: "ul", items: [
+        "Greeting: \"Hi! Thanks for messaging [Business name]. Tell us what you are looking for, and we will help you right away.\"",
+        "Away message: \"Thanks for your message. Our team is offline now and will reply by 10 AM. You can also see our prices here: [link].\"",
+        "Comment reply DM: \"Hi! You asked about the price. Here are the details: [details]. Reply here if you have any questions.\"",
+        "Order follow-up: \"Thanks for your order! We will send your tracking details here once it is dispatched.\"",
+      ] },
       { type: "h2", text: "What a good AI reply setup does" },
       { type: "ul", items: ["Answers questions about your products, prices, timings and location in seconds, at any hour.", "Replies in the customer's language. Anril replies in each customer's own language, including Tamil, Tanglish and English.", "Scores each lead Hot, Warm or Cold, so you can see who is ready to buy.", "Hands the chat to a person, with everything said so far, when the customer needs one.", "Keeps Instagram, WhatsApp and Facebook enquiries in one list."] },
       { type: "h2", text: "Mistakes to avoid" },
@@ -437,6 +479,10 @@ const ALL_POSTS: readonly Post[] = [
       { q: "Does Anril work on Instagram?", a: "Yes. Anril replies to enquiries on WhatsApp, Instagram DMs and Facebook Messenger." },
       { q: "Will customers know it is an AI?", a: "If a customer asks, Anril's AI agent says it is an AI assistant." },
       { q: "How do I auto-reply to Instagram comments?", a: "In Meta Business Suite on desktop, go to Inbox, Automations, Create automation, and choose Comment to message. Enter the keywords to watch for and the message to send. Anyone who comments one of those keywords gets your message as a DM." },
+      { q: "Is there a free Instagram auto reply bot?", a: "Meta's instant reply, away message and comment-to-message tools are free. They send fixed text, not answers to each question." },
+      { q: "Can AI reply to Instagram DMs?", a: "Yes. An AI agent like Anril reads each message and replies from your business information, in the customer's own language. It says it is an AI if asked." },
+      { q: "Can Anril understand voice notes on Instagram?", a: "Yes. Anril understands voice notes. It can also read photos and short PDFs, and passes other files to your team." },
+      { q: "How much does Anril cost?", a: "Plans start from ₹999/month (plus GST)." },
     ],
   },
 ];
