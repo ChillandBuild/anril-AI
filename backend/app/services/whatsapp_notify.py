@@ -232,7 +232,8 @@ async def _process_escalation_alert(db, alert: dict) -> None:
         "whatsapp_escalation_notifications"
     ) or {}
     template_id = cfg.get("template_id")
-    recipient_phones = cfg.get("recipient_phones") or []
+    from app.owner_wa.links import without_connected
+    recipient_phones = without_connected(db, tenant_id, cfg.get("recipient_phones") or [], lead_id, handover_id)
     if not cfg.get("enabled") or not template_id or not recipient_phones:
         _cancel()
         return

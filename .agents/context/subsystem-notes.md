@@ -1607,6 +1607,22 @@ Spec `docs/superpowers/specs/2026-12-02-whatsapp-shop-step1-design.md`, plan `do
 - **Saved address street never reaches the browser**; the server fills it from `saved_id`.
 - `shop_cod` is in `test_auto_reply_off` EXEMPT (customer's own order, like booking messages).
 
+## Owner assistant: Anril in WhatsApp (`app/owner_wa/`, 2026-12-12, migration 397)
+
+An owner connects their own phone (Settings › Anril in WhatsApp), then gets alerts and changes things by texting Anril's number. Overview in `backend/app/owner_wa/__init__.py`.
+
+- **Two switches, both off:** env `OWNER_ASSISTANT_PHONE_NUMBER_ID` (empty = off for everybody, the webhook does one string compare and nothing else) and `owner_whatsapp` in a client's `enabled_features`.
+- **Two tenants in every message.** The number belongs to Anril's own tenant (only `send.py` and `templates.py` may use it); the business being changed always comes from the link row. Never use the webhook's tenant for an action: that would change Anril's own account.
+- **Nothing changes before Yes.** `prepare` only reads and writes the "before → after" line with resolved ids; `run` checks the before-values again, so a price edited in Anril meanwhile is refused, not overwritten. An action without `prepare` is a look.
+- **The AI only picks from the list** (`actions/`, limited to the parts the business uses). Buttons, yes/no/undo/help/waiting and the text after Reply use no AI. Adding an action = one entry in `actions/`; keep broadcasts, refunds, team and plan out.
+- **Alerts cost:** free text while the owner wrote in the last 24 hours; after that one paid "Show me" template (3-hour gap, orders exempt, 8 a day), the rest follows free. Night 21:00 to 8:00 waits except orders and money. Templates: `python -m app.owner_wa.templates submit`, only with Prem's OK.
+- **Nothing may strand an alert:** `sending` older than 5 minutes goes back to waiting, 6 refusals then give up, held ones get a later `send_after`. The older paid handover alert (`whatsapp_notify`) skips a phone only when this exact handover was told here (`links.without_connected`); any doubt keeps the older one.
+- **"ok" is a yes only straight after the question** (`SOFT_YES`): people also type it to acknowledge an alert. A message holding a customer's own words is logged as kind `chat` and never shown to the AI.
+- `order_new` (bell + push + WhatsApp) is **not** behind the switches: every client with a WhatsApp shop gets the bell once this is deployed. Claimed once per order; a COD order rings when confirmed, never again when the cash arrives.
+- A connected owner who writes to Anril's number talks to this, not to Anril's own sales AI.
+- Tamil trap: vowel signs are marks (`\w` drops them), so compare names with `base.plain`, never a `[^\w\s]` regex.
+- Tests: `backend/tests/owner_wa_kit.py` (fake phone, fake AI) and `tests/test_owner_wa_*.py`.
+
 ## Anril Brain page and alerts panel (2026-12-07)
 
 - **The operator console is a second user** of `NextBrainAction`, `BrainWorkspace`, `HandoverFeed`, `HeadlineStrip`, `InputsList` and `TestAira` (`app/operator/(console)/client/[id]/views/brain.tsx`). Change them only through optional props whose default keeps the console as it was. `BrainStatusLine` and `BrainTabs` are used by the Brain page alone.

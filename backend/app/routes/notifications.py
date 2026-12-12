@@ -83,6 +83,7 @@ MONEY_ALERT_TYPES = (
     "day_closing",
     "purchase_order",
     "refund_done",
+    "order_new",
     "shop_order",
 )
 

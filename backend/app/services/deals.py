@@ -692,6 +692,10 @@ def mark_won(
     # v9.2 P1: a paid order of a property takes its units off "units left" (once per order; never raises).
     from app.services import properties
     properties.on_deal_paid(db, tenant_id, deal_id)
+    if deal.get("shop_payment") and not deal.get("cod_confirmed_at"):
+        # A confirmed COD order was announced when it was confirmed; its cash arriving is not a new order.
+        from app.services import alert_events
+        alert_events.shop_order_new(db, tenant_id, deal_id)
     return {"deal": deal, "stock_warnings": warnings}
 
 

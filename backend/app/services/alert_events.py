@@ -1,9 +1,10 @@
-"""v9.2 #29 Four more alerts, raised from the code paths where the thing happens.
+"""v9.2 #29 More alerts, raised from the code paths where the thing happens.
 
   refund_done        a refund was given on an order        -> owner + people who can see money (deals.view)
   stock_low          an item's stock went below 3          -> owner + admins, once per item per day
   hot_lead_waiting   a Hot chat unanswered for 30 minutes  -> the lead's own person + owner, once per lead per day
   shop_order         a WhatsApp shop order needs a person  -> owner + people who can see money (deals.view)
+  order_new          a WhatsApp shop order was placed      -> owner + people who can see money (deals.view)
 
 ("Many said stop" is not here: services/reach_quality.py already stops such a campaign and sends campaign_paused.)
 
@@ -121,6 +122,36 @@ def refund_failed(db, tenant_id: str, *, deal_id: str, deal_label: str, amount_p
 
 
 # ── WhatsApp shop orders ──────────────────────────────────────
+
+def shop_order_new(db, tenant_id: str, deal_id: str) -> int:
+    """One bell when a WhatsApp shop order becomes real: paid online, or a cash on delivery order confirmed.
+    Once per order. Returns how many were told; never raises."""
+    try:
+        from app.services.deals import _rupees, order_code
+        from app.services.notify import notify_user
+        from app.services.wa_identity import LABEL_COLUMNS, lead_label
+        rows = (db.table("deals").select("id, deal_number, order_code, lead_id, total_paise, shop_payment")
+                .eq("id", deal_id).eq("tenant_id", tenant_id).limit(1).execute().data or [])
+        if not rows or not rows[0].get("shop_payment") or not claim_once(db, tenant_id, "order_new", deal_id):
+            return 0
+        deal = rows[0]
+        items = (db.table("deal_items").select("name, qty").eq("deal_id", deal_id).eq("tenant_id", tenant_id)
+                 .order("created_at").execute().data or [])
+        lead = (db.table("leads").select(LABEL_COLUMNS).eq("id", deal["lead_id"]).eq("tenant_id", tenant_id)
+                .limit(1).execute().data or []) if deal.get("lead_id") else []
+        what = ", ".join(f"{i['qty']} × {i['name']}" for i in items[:6]) + (" and more" if len(items) > 6 else "")
+        paid = "cash on delivery" if deal["shop_payment"] == "cod" else "paid"
+        told = 0
+        for uid in money_viewers(db, tenant_id):
+            notify_user(tenant_id, uid, "order_new", f"New order {order_code(deal)}: {_rupees(int(deal.get('total_paise') or 0))}",
+                        f"{lead_label(lead[0] if lead else None)}: {what} ({paid})", db=db,
+                        push_url=f"/dashboard/deals/orders/{deal_id}")
+            told += 1
+        return told
+    except Exception as e:
+        logger.warning("alerts: shop_order_new for %s failed: %s", deal_id, e)
+        return 0
+
 
 def shop_order_alert(db, tenant_id: str, *, deal_id: str, title: str, text: str) -> int:
     """One bell to every money viewer about a WhatsApp shop order that needs a person (paid but short

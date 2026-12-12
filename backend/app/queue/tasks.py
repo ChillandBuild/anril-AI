@@ -1,5 +1,6 @@
 """The 35 scheduled jobs as Procrastinate periodic tasks (SPEC.md M2). Each task calls its service
 function with no try/except, so a failure marks the job failed. Cron is UTC; IST is UTC+5:30."""
+import asyncio
 import logging
 
 from app.queue.app import queue_app
@@ -63,6 +64,7 @@ RETRY_CLASS: dict[str, str] = {
     "feedback-ask": "C",
     "visit-loan-followup": "C",
     "course-waitlist-seats": "C",
+    "owner-whatsapp-alerts": "C",
     "reports-monthly-bells": "C",
     "call-break-limits": "C",
     "evening-summary": "C",
@@ -495,6 +497,8 @@ async def rescue_stalled(context, timestamp: int) -> None:
 async def queue_cleanup(context, timestamp: int) -> None:
     from app.queue import safety
     await safety.cleanup(context.app)
+    from app.owner_wa.alerts import tidy
+    await asyncio.to_thread(tidy)
 
 
 @queue_app.periodic(cron="* * * * *", periodic_id="meta-catalogue-sync")
@@ -552,6 +556,15 @@ async def course_waitlist_seats(timestamp: int) -> None:
     """v9.2 #216: a course seat freed: tell the next person on that batch's waiting list (9 AM-8 PM IST)."""
     from app.services.courses import tell_waitlists
     await tell_waitlists()
+
+
+# Anril in WhatsApp (app/owner_wa). Class C: it messages business owners, and some of it is charged.
+@queue_app.periodic(cron="* * * * *", periodic_id="owner-whatsapp-alerts")
+@queue_app.task(name="owner-whatsapp-alerts", **_one_at_a_time("owner-whatsapp-alerts"), queue="messages")
+async def owner_whatsapp_alerts(timestamp: int) -> None:
+    """Alerts waiting to go to the owners' own WhatsApp. Does nothing until the assistant's number is set."""
+    from app.owner_wa.alerts import send_due
+    await send_due()
 
 
 # Customers › Feedback (v9.2 #17). Class C: it messages customers; the row is written before the send and

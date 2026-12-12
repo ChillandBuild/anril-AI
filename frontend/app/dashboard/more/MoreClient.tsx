@@ -8,7 +8,7 @@ import { useSubscription } from "@/app/dashboard/contexts/SubscriptionContext";
 import { MORE_SECTIONS, getVisibleMoreItems } from "@/components/MoreMenu";
 import { ProductSwitch } from "@/components/nav/ProductSwitch";
 import { BrainNavBadge } from "@/components/brain/BrainNavBadge";
-import { claudeSettingsOn, groupSettingsItems, settingsItemsForMember } from "@/components/settingsNavigation";
+import { claudeSettingsOn, groupSettingsItems, ownerWhatsappSettingsOn, settingsItemsForMember } from "@/components/settingsNavigation";
 import { useNavAccess } from "@/components/nav/useNavAccess";
 import { stockToolsVisible } from "@/components/nav/navSections";
 import { useBrainCount } from "@/hooks/useBrainCount";
@@ -51,7 +51,9 @@ export function MoreClient() {
   const interestedCount = useInterestedCount(items.some((item) => item.key === "bulk-calls-interested"));
   // Each Settings page is its own row, with the gate it had in the old drawer: Team & roles or
   // Plans & subscription stay reachable for people who cannot open the main Settings page.
-  const settingsItems = settingsItemsForMember(role, permissions, purchasedFeatures, claudeSettingsOn(role, enabledFeatures));
+  const settingsItems = settingsItemsForMember(
+    role, permissions, purchasedFeatures, claudeSettingsOn(role, enabledFeatures), ownerWhatsappSettingsOn(role, enabledFeatures),
+  );
 
   const q = query.trim().toLowerCase();
   const matches = (label: string) => !q || label.toLowerCase().includes(q);

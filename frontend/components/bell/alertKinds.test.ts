@@ -32,7 +32,7 @@ const KNOWN = [
   "intake_trigger_failed", "system_error", "handover_new", "deal_double_payment", "intake_double_payment",
   "intake_paid", "intake_bridge_auth_failed", "intake_astro_push_failed", "intake_reply_undelivered", "lead_hot",
   "booking_new", "booking_cancelled", "booking_call_now", "hot_lead_waiting", "refund_done", "stock_low", "course_seat_free",
-  "call_tip", "shop_order",
+  "call_tip", "shop_order", "order_new",
 ];
 
 describe("alertKindFor", () => {

@@ -360,6 +360,7 @@ AUDIT_KINDS = {
     "stock": ["catalog.price_list", "catalog.price_changed", "stock.corrected", "stock.count_finished"],
     "leads": ["leads.move", "call.tip_shared"],
     "claude": ["claude.%"],
+    "owner_wa": ["owner_wa.%"],
 }
 MONEY_ACTIONS = set(AUDIT_KINDS["money"])
 # What the business PAID (cost, stock value, count loss / gain, profit): taken out for a deals.view non-owner while
@@ -378,7 +379,7 @@ def _audit_kinds_for(ctx: dict) -> list[str]:
         kinds.append("leads")
     # The Anril AI connector's rows can hold the text of a message sent to a customer: owner only.
     if ctx.get("role") == "owner":
-        kinds.append("claude")
+        kinds += ["claude", "owner_wa"]
     return kinds
 
 

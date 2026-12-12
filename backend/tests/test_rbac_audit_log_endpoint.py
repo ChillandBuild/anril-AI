@@ -61,7 +61,7 @@ class TestAuditLogEndpoint(unittest.TestCase):
             "action.eq.catalog.price_list,action.eq.catalog.price_changed,action.eq.stock.corrected,"
             "action.eq.stock.count_finished,"
             "action.eq.order.refund,action.eq.order.refund_failed,action.eq.order.discount,action.eq.order.advance_changed,action.eq.day.closed,"
-            "action.eq.settings.cost_privacy,action.eq.leads.move,action.eq.call.tip_shared,action.like.claude.%"
+            "action.eq.settings.cost_privacy,action.eq.leads.move,action.eq.call.tip_shared,action.like.claude.%,action.like.owner_wa.%"
         )
 
 

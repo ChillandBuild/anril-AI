@@ -580,6 +580,8 @@ app.include_router(operator_sms.router, prefix="/api/v1/operator", tags=["operat
 app.include_router(operator_mcp.router, prefix="/api/v1/operator", tags=["operator"])
 # Anril AI (client connector): consent screen + Settings page. Each route checks its own login.
 app.include_router(claude_connector.router, prefix="/api/v1/claude", tags=["claude"])
+from app.routes import owner_whatsapp as owner_whatsapp_routes  # noqa: E402
+app.include_router(owner_whatsapp_routes.router, prefix="/api/v1/owner-whatsapp", tags=["owner-whatsapp"], dependencies=_auth)
 # The Anril icon and favicon at the backend's own address (public): the Claude app shows it next to the connector.
 app.include_router(brand_icon.public_router)
 app.include_router(operator_leads.router, prefix="/api/v1/operator", tags=["operator"])

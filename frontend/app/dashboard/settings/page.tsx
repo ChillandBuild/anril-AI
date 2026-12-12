@@ -33,10 +33,10 @@ function SettingsLink({ item }: { item: SettingsNavItem }) {
  * only ever shows links the user may open.
  */
 export default function SettingsHomePage() {
-  const { access, purchasedFeatures, claudeOn, roleLoading } = useNavAccess();
+  const { access, purchasedFeatures, claudeOn, ownerWhatsappOn, roleLoading } = useNavAccess();
   if (roleLoading) return <AiraLoader inline />;
 
-  const { groups, loose } = groupSettingsItems(settingsHomeItemsFor(access, purchasedFeatures, claudeOn));
+  const { groups, loose } = groupSettingsItems(settingsHomeItemsFor(access, purchasedFeatures, claudeOn, ownerWhatsappOn));
 
   if (groups.length === 0 && loose.length === 0) {
     return (

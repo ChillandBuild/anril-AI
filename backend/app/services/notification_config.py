@@ -60,6 +60,7 @@ _NOTIFICATION_CONFIG_DEFAULT: dict = {
         "stock_low": True,
         "hot_lead_waiting": True,
         "refund_done": True,
+        "order_new": True,
         "shop_order": True,
         "sms_low_balance": True,
         "booking_new": True,

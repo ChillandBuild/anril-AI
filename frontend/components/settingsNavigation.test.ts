@@ -3,6 +3,7 @@ import { buildNavAccess } from "@/components/nav/useNavAccess";
 import {
   activeSettingsItem,
   claudeSettingsOn,
+  ownerWhatsappSettingsOn,
   getVisibleSettingsItems,
   groupSettingsItems,
   isSettingsPath,
@@ -56,6 +57,14 @@ describe("Anril AI for Claude", () => {
     expect(claudeSettingsOn("caller", ["whatsapp", "claude"])).toBe(false);
     expect(claudeSettingsOn(null, ["claude"])).toBe(false);
   });
+
+  it("shows Anril in WhatsApp only to the owner of a client it is switched on for", () => {
+    expect(getVisibleSettingsItems([]).map((item) => item.label)).not.toContain("Anril in WhatsApp");
+    expect(getVisibleSettingsItems([], false, true).map((item) => item.label)).toContain("Anril in WhatsApp");
+    expect(ownerWhatsappSettingsOn("owner", ["owner_whatsapp"])).toBe(true);
+    expect(ownerWhatsappSettingsOn("owner", ["claude"])).toBe(false);
+    expect(ownerWhatsappSettingsOn("caller", ["owner_whatsapp"])).toBe(false);
+  });
 });
 
 describe("isSettingsPath", () => {
@@ -107,6 +116,7 @@ describe("the Settings list", () => {
       ["Connections", "Calling rules", "/dashboard/settings/calling-rules"],
       ["Connections", "Limits & Meta charges", "/dashboard/settings/meta-charges"],
       ["Connections", "Anril AI for Claude", "/dashboard/settings/claude"],
+      ["Connections", "Anril in WhatsApp", "/dashboard/settings/owner-whatsapp"],
       ["Team & roles", "Team & roles", "/dashboard/roles"],
       ["Alerts & automations", "Alerts", "/dashboard/settings/alerts"],
       ["Alerts & automations", "Push & lead claims", "/dashboard/settings/notifications"],

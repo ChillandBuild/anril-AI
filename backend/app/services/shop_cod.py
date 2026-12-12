@@ -209,6 +209,9 @@ def confirm(db, tenant_id: str, deal_id: str, now: datetime | None = None) -> di
     Returns {"status": "confirmed" | "short" | "not_open", "short": [line names stock can't cover]}."""
     out = db.rpc("shop_cod_confirm", {"p_tenant_id": tenant_id, "p_deal_id": deal_id,
                                       "p_at": (now or _now()).isoformat()}).execute().data or {}
+    if out.get("status") == "confirmed":
+        from app.services import alert_events
+        alert_events.shop_order_new(db, tenant_id, deal_id)
     return {"status": out.get("status") or "not_open", "short": list(out.get("short") or [])}
 
 

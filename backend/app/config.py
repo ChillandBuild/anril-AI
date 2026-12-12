@@ -88,6 +88,9 @@ class Settings(BaseSettings):
     # accepted here, and these ids are never accepted at /mcp.
     mcp_client_enabled: bool = False
     mcp_client_oauth_client_ids: str = ""
+    # Anril in WhatsApp (app/owner_wa): the Meta phone_number_id owners text. Empty = the whole feature is
+    # off everywhere, and the webhook does not even look. The number must be connected in Anril.
+    owner_assistant_phone_number_id: str = ""
     # Per-IP rate limits (OTP, booking link, QR, website form) key on CF-Connecting-IP.
     # Unset = believe it from any peer (on Render every request comes through Cloudflare, which
     # overwrites it). Comma-separated CIDRs = only believe it from those peers; "" = never.

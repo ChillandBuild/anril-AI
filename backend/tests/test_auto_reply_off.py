@@ -325,6 +325,8 @@ EXEMPT = {
     "services/sms_campaigns.py": "manual: SMS campaigns",
     "services/whatsapp_notify.py": "alerts to the business's own staff, not customers",
     "services/growth.py": "alerts to the business's own staff, not customers",
+    "owner_wa/send.py": "Anril in WhatsApp: only to an owner who connected this phone, never a customer",
+    "owner_wa/templates.py": "Anril in WhatsApp: only to an owner who connected this phone, never a customer",
     "services/deals.py": "payment link / payment messages (owner: keep going)",
     "services/orders.py": "manual: bill / ready / pay link from Orders; reminders are payment messages (owner: keep going)",
     "services/booking_messages.py": "the customer's own booking: confirmation, reminder, cancel/move notice (owner: keep going, like payment messages)",

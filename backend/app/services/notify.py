@@ -36,6 +36,15 @@ def _insert_notification(db, row: dict, url: str | None = None) -> None:
     db.table("app_notifications").insert(row).execute()
 
 
+def _owner_whatsapp(tenant_id: str, user_id: str, type: str, title: str, message: str, url: str | None, db) -> None:
+    """The same alert on the owner's own WhatsApp, if they connected it. Never costs anybody their bell."""
+    try:
+        from app.owner_wa import alerts
+        alerts.enqueue(tenant_id, user_id, type, title, message, url, db=db)
+    except Exception as e:
+        logger.warning(f"owner WhatsApp alert skipped (type={type}): {e}")
+
+
 def notify_user(
     tenant_id: str,
     user_id: str,
@@ -81,6 +90,7 @@ def notify_user(
             "title": title,
             "message": message,
         }, push_url)
+        _owner_whatsapp(tenant_id, user_id, type, title, message, push_url, db)
         try:
             from app.services.notification_config import push_allowed
             if push and push_allowed(tenant_id, type, db=db, ignore_quiet=ignore_quiet):
@@ -289,6 +299,7 @@ def notify_pool(
                 "title": title,
                 "message": message,
             }, url)
+            _owner_whatsapp(tenant_id, uid, type, title, message, url, db)
     except Exception as e:
         logger.warning(f"notify_pool failed (type={type}): {e}")
 

@@ -36,6 +36,7 @@ _DEFAULTS = {
 _UNIQUE = {
     "whatsapp_form_responses": [("tenant_id", "meta_message_id"), ("tenant_id", "flow_token")],
     "whatsapp_form_bookings": [("tenant_id", "design_id", "slot_start", "seat")],
+    "owner_wa_messages": [("meta_message_id",)],
 }
 
 # child table -> (column, on-delete behaviour) when a knowledge_documents row is deleted

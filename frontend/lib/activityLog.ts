@@ -20,6 +20,7 @@ export const ACTIVITY_TYPE_LABELS: Record<string, string> = {
   stock: "Prices & stock",
   leads: "Lead moves & call tips",
   claude: "Anril AI connector",
+  owner_wa: "Anril in WhatsApp",
 };
 
 const ACTION_WORDS: Record<string, string> = {
@@ -36,6 +37,11 @@ const ACTION_WORDS: Record<string, string> = {
   "leads.download": "Downloaded a list",
   "leads.move": "Moved leads",
   "call.tip_shared": "Shared a call tip",
+  "owner_wa.connected": "Connected a phone to Anril in WhatsApp",
+  "owner_wa.disconnected": "Disconnected a phone from Anril in WhatsApp",
+  "owner_wa.change": "Changed something from WhatsApp",
+  "owner_wa.undo": "Undid a change from WhatsApp",
+  "owner_wa.failed": "Tried a change from WhatsApp, it didn't go through",
   "settings.cost_privacy": "Changed 'Only I can see cost price and profit'",
 };
 
@@ -154,12 +160,16 @@ export function activitySentence(e: ActivityEntry, canSeeMoney: boolean): string
     const name = text(m.caller_name);
     return name ? `${head} with ${name}` : head;
   }
+  if (e.action === "owner_wa.change" || e.action === "owner_wa.undo" || e.action === "owner_wa.failed") {
+    const what = text(m.result);
+    return what ? `${head}: ${what.replace(/\s*\n\s*/g, " · ")}` : head;
+  }
   return head;
 }
 
 // Rows whose whole story is in activitySentence: no second line.
 const SENTENCE_ONLY = new Set(["day.closed", "catalog.price_changed", "stock.corrected", "catalog.price_list",
-  "leads.download", "leads.move", "call.tip_shared"]);
+  "leads.download", "leads.move", "call.tip_shared", "owner_wa.change", "owner_wa.undo", "owner_wa.failed"]);
 
 export function activityDetail(e: ActivityEntry, canSeeMoney: boolean): string {
   const m = e.metadata ?? {};

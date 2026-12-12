@@ -6,6 +6,7 @@ import {
   CreditCard,
   Headset,
   Megaphone,
+  MessageCircle,
   RadioTower,
   Receipt,
   Repeat,
@@ -29,7 +30,7 @@ export type SettingsNavItem = {
   label: string;
   /** null = the one link under the groups (Plans & subscription): no heading, no card. */
   group: SettingsGroup | null;
-  entitlement?: "notifications" | "claude";
+  entitlement?: "notifications" | "claude" | "owner_whatsapp";
   /** Any of these permissions opens the page (owners always pass). */
   permissionAny: readonly string[];
   /** Open to everyone logged in, whatever their permissions (Text size). The subscription rule still applies. */
@@ -41,6 +42,8 @@ export type SettingsNavItem = {
 /** The tenant feature key the operator adds to switch on Anril AI (the Claude connector). */
 export const CLAUDE_FEATURE = "claude";
 export const CLAUDE_SETTINGS_HREF = "/dashboard/settings/claude";
+/** The tenant feature key that switches on Anril in WhatsApp (the owner's own phone). */
+export const OWNER_WHATSAPP_FEATURE = "owner_whatsapp";
 
 export const SETTINGS_HOME_HREF = "/dashboard/settings";
 export const ROLES_HREF = "/dashboard/roles";
@@ -72,6 +75,7 @@ export const SETTINGS_ITEMS: SettingsNavItem[] = [
   settingsPage("/dashboard/settings/calling-rules", Clock, "Calling rules", "Connections"),
   settingsPage("/dashboard/settings/meta-charges", Receipt, "Limits & Meta charges", "Connections"),
   settingsPage(CLAUDE_SETTINGS_HREF, Sparkles, "Anril AI for Claude", "Connections", "claude"),
+  settingsPage("/dashboard/settings/owner-whatsapp", MessageCircle, "Anril in WhatsApp", "Connections", "owner_whatsapp"),
   { href: ROLES_HREF, icon: ShieldCheck, label: "Team & roles", group: "Team & roles", permissionAny: ROLES_PERMS, needsSubscription: true },
   settingsPage("/dashboard/settings/alerts", Megaphone, "Alerts", "Alerts & automations", "notifications"),
   settingsPage("/dashboard/settings/notifications", BellRing, "Push & lead claims", "Alerts & automations", "notifications"),
@@ -123,13 +127,19 @@ export function claudeSettingsOn(role: string | null, enabledFeatures: string[])
   return role === "owner" && enabledFeatures.includes(CLAUDE_FEATURE);
 }
 
+/** Anril in WhatsApp: the same rule. Only an owner's phone can be connected. */
+export function ownerWhatsappSettingsOn(role: string | null, enabledFeatures: string[]): boolean {
+  return role === "owner" && enabledFeatures.includes(OWNER_WHATSAPP_FEATURE);
+}
+
 /** Entitlement filter only (what the tenant bought / was switched on). Per-user gates are settingsItemsFor / settingsItemsForMember. */
-export function getVisibleSettingsItems(purchasedFeatures: string[], claudeOn = false): SettingsNavItem[] {
+export function getVisibleSettingsItems(purchasedFeatures: string[], claudeOn = false, ownerWhatsappOn = false): SettingsNavItem[] {
   const showNotifications = hasNotificationSettings(purchasedFeatures);
 
   return SETTINGS_ITEMS.filter((item) => {
     if (item.entitlement === "notifications") return showNotifications;
     if (item.entitlement === "claude") return claudeOn;
+    if (item.entitlement === "owner_whatsapp") return ownerWhatsappOn;
     return true;
   });
 }
@@ -140,8 +150,8 @@ export function settingsItemVisible(item: SettingsNavItem, access: NavAccess): b
 }
 
 /** Desktop: the items this user sees, in list order. */
-export function settingsItemsFor(access: NavAccess, purchasedFeatures: string[], claudeOn: boolean): SettingsNavItem[] {
-  return getVisibleSettingsItems(purchasedFeatures, claudeOn).filter((item) => settingsItemVisible(item, access));
+export function settingsItemsFor(access: NavAccess, purchasedFeatures: string[], claudeOn: boolean, ownerWhatsappOn = false): SettingsNavItem[] {
+  return getVisibleSettingsItems(purchasedFeatures, claudeOn, ownerWhatsappOn).filter((item) => settingsItemVisible(item, access));
 }
 
 /**
@@ -150,16 +160,16 @@ export function settingsItemsFor(access: NavAccess, purchasedFeatures: string[],
  * while unsubscribed is bounced to Home by the dashboard layout, as before.
  */
 export function settingsItemsForMember(
-  role: string | null, permissions: string[], purchasedFeatures: string[], claudeOn: boolean,
+  role: string | null, permissions: string[], purchasedFeatures: string[], claudeOn: boolean, ownerWhatsappOn = false,
 ): SettingsNavItem[] {
-  return getVisibleSettingsItems(purchasedFeatures, claudeOn).filter(
+  return getVisibleSettingsItems(purchasedFeatures, claudeOn, ownerWhatsappOn).filter(
     (item) => role === "owner" || item.openToAll === true || item.permissionAny.some((permission) => permissions.includes(permission)),
   );
 }
 
 /** The Settings home cards: the Settings pages this user may open, plus SETTINGS_HOME_EXTRAS (same gates), extras before Automations. */
-export function settingsHomeItemsFor(access: NavAccess, purchasedFeatures: string[], claudeOn: boolean): SettingsNavItem[] {
-  const items = settingsItemsFor(access, purchasedFeatures, claudeOn);
+export function settingsHomeItemsFor(access: NavAccess, purchasedFeatures: string[], claudeOn: boolean, ownerWhatsappOn = false): SettingsNavItem[] {
+  const items = settingsItemsFor(access, purchasedFeatures, claudeOn, ownerWhatsappOn);
   const extras = SETTINGS_HOME_EXTRAS.filter((item) => settingsItemVisible(item, access));
   const at = items.findIndex((item) => item.href === "/dashboard/automations");
   return at < 0 ? [...items, ...extras] : [...items.slice(0, at), ...extras, ...items.slice(at)];

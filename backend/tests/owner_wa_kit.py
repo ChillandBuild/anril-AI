@@ -1,0 +1,136 @@
+"""Shared pieces for the owner-WhatsApp tests: two businesses, one connected owner, and a fake WhatsApp that
+keeps what was sent instead of sending it."""
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from fake_supabase import FakeSupabase
+
+ANRIL, SHOP, OTHER = (str(uuid.UUID(int=i)) for i in (1, 2, 3))       # ANRIL owns the number owners write to
+OWNER, STAFF = str(uuid.UUID(int=11)), str(uuid.UUID(int=12))
+PNID, PHONE = "assistant-pnid", "919000000001"
+NOW = lambda: datetime.now(timezone.utc)  # noqa: E731
+
+
+def iso(**ago) -> str:
+    return (NOW() - timedelta(**ago)).isoformat()
+
+
+def add(db, table, **row) -> dict:
+    """The stored row itself (FakeSupabase.add gives back a copy), so a test can see or change it."""
+    db.add(table, **row)
+    return db.rows(table)[-1]
+
+
+def world(features=("owner_whatsapp",)) -> FakeSupabase:
+    db = FakeSupabase()
+    db._stamp = iso                                                  # real times: cards and codes run out
+    db.add("tenants", id=ANRIL, name="Anril", status="active", enabled_features=[])
+    db.add("tenants", id=SHOP, name="Meena Foods", status="active", enabled_features=list(features))
+    db.add("tenants", id=OTHER, name="Other Shop", status="active", enabled_features=list(features))
+    db.add("phone_numbers", meta_phone_number_id=PNID, tenant_id=ANRIL, number="+919047370380")
+    db.add("tenant_users", tenant_id=SHOP, user_id=OWNER, role="owner")
+    db.add("tenant_users", tenant_id=SHOP, user_id=STAFF, role="member")
+    return db
+
+
+def connect(db, tenant=SHOP, user=OWNER, wa=PHONE, **more) -> dict:
+    row = {"tenant_id": tenant, "user_id": user, "wa_id": wa, "status": "active", "awaiting": None,
+           "picked_at": iso(), "last_inbound_at": iso(), "confirmed_at": iso(), "created_at": iso(), **more}
+    return add(db, "owner_wa_links", **row)
+
+
+def customer(db, name="Lakshmi", tenant=SHOP, **more) -> dict:
+    return add(db, "leads", **{"tenant_id": tenant, "name": name, "phone": "+919111111111", "wa_username": None, "wa_user_id": None,
+                              "source": "whatsapp", "ai_enabled": True, "last_inbound_at": iso(minutes=5), "blocked_at": None,
+                              "opted_out": False, "deleted_at": None, "id": str(uuid.uuid4()), **more})
+
+
+def item(db, name, price=3000, stock=None, tenant=SHOP, **more) -> dict:
+    return add(db, "catalog_items", **{"tenant_id": tenant, "name": name, "price_paise": price, "stock_quantity": stock,
+                                      "item_type": "product", "status": "ready", **more})
+
+
+def text(body, mid=None, wa=PHONE) -> dict:
+    return {"id": mid or f"wamid.{uuid.uuid4()}", "from": wa, "type": "text", "text": {"body": body}}
+
+
+def tap(button_id, mid=None, wa=PHONE) -> dict:
+    return {"id": mid or f"wamid.{uuid.uuid4()}", "from": wa, "type": "interactive",
+            "interactive": {"type": "button_reply", "button_reply": {"id": button_id, "title": "x"}}}
+
+
+class Phone:
+    """What the owner's phone shows."""
+    def __init__(self):
+        self.seen: list[dict] = []
+        self.fail = False
+
+    def _got(self, kind):
+        async def send(to, *args, **kw):
+            if self.fail:
+                raise RuntimeError("refused")
+            row = {"kind": kind, "to": to, "args": args, "text": args[0] if args else "", "buttons": [], "rows": [], **kw}
+            if kind == "buttons":
+                row["buttons"] = args[1]
+            if kind == "list":
+                row["rows"] = args[2][0]["rows"]
+            self.seen.append(row)
+            return {"messages": [{"id": f"wamid.out.{len(self.seen)}"}]}
+        return send
+
+    @property
+    def last(self) -> dict:
+        return self.seen[-1]
+
+    def button(self, title: str) -> str:
+        for row in reversed(self.seen):
+            for b in row["buttons"] + row["rows"]:
+                if b["title"] == title:
+                    return b["id"]
+        raise AssertionError(f"no button {title!r} on the phone")
+
+
+def picks(*calls):
+    """The AI's answer: [("set_price", {...}), ...]"""
+    import json
+    return AsyncMock(return_value=("", [{"function": {"name": n, "arguments": json.dumps(a)}} for n, a in calls]))
+
+
+@contextmanager
+def running(db, ai=None, number=PNID):
+    from app.config import settings
+    from app.owner_wa import actions, links
+    phone = Phone()
+    actions._parts.clear()
+    links.forget_cache()
+    ai = ai or AsyncMock(side_effect=AssertionError("the AI was called"))
+    names = ("app.db.supabase", "app.routes.catalog", "app.routes.leads", "app.routes.chat_handovers", "app.routes.lead_notes",
+             "app.routes.owner_whatsapp", "app.owner_wa.links", "app.owner_wa.alerts", "app.services.notify")
+    patches = [patch(f"{n}.get_supabase", return_value=db) for n in names]
+    patches += [patch("app.services.meta_cloud.send_text_message", phone._got("text")),
+                patch("app.services.meta_cloud.send_interactive_buttons", phone._got("buttons")),
+                patch("app.services.meta_cloud.send_list_message", phone._got("list")),
+                patch("app.services.meta_cloud.send_template_message", phone._got("template")),
+                patch("app.services.ai_reply._llm_chat_with_tools", ai),
+                patch("app.services.audit_log.record_audit_event", MagicMock()),
+                patch.object(settings, "owner_assistant_phone_number_id", number)]
+    for p in patches:
+        p.start()
+    phone.ai = ai
+    try:
+        yield phone
+    finally:
+        for p in reversed(patches):
+            p.stop()
+        links.forget_cache()
+
+
+async def send_in(db, msg) -> bool:
+    """One message through the same two steps the webhook uses. Returns whether it was ours."""
+    from app.owner_wa import inbound
+    ours, came = inbound.claim(db, {"metadata": {"phone_number_id": PNID}}, msg)
+    if came:
+        await inbound.handle(db, came)
+    return ours

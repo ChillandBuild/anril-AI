@@ -158,7 +158,7 @@ class VisibilityTests(AuditLogBase):
         self.assertEqual(rows["stock.count_finished"]["metadata"]["loss_paise"], 30_000)
         self.assertEqual(rows["day.closed"]["metadata"]["expected_paise"], 50_000)
         self.assertFalse(any("amounts_hidden" in r for r in body["data"]))
-        self.assertEqual(body["types"], ["team", "roles", "login", "downloads", "stock", "money", "leads", "claude"])
+        self.assertEqual(body["types"], ["team", "roles", "login", "downloads", "stock", "money", "leads", "claude", "owner_wa"])
 
     def test_comma_types(self):
         rows = self.by_action(self.get(STAFF, type="login,downloads"))
