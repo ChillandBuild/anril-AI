@@ -2390,6 +2390,8 @@ export interface SmsTemplate {
 export interface SmsReportDay { day: string; delivered: number; failed: number; waiting: number; otp: number }
 /** One Indian day of the whole SMS account in the operator's own words; null = it didn't answer for that day. */
 export interface SmsAccountDay { day: string; bulk9: Record<string, unknown> | null }
+/** Why SMS the client's own app sent failed, in the operator's words; partial = not every SMS could be read. */
+export interface SmsAppFailures { reasons: { reason: string; count: number; last_at: string | null }[]; partial: boolean }
 export interface SmsReportSummary {
   anril: Record<string, number>;
   /** Handed to the operator at night and still held by the TRAI 9 PM–10 AM rule. */
@@ -2868,6 +2870,7 @@ export const api = {
       apiFetch<SmsReportSummary>(
         `/api/v1/sms/reports/summary?from=${from}&to=${to}`,
       ),
+    reportAppFailures: (from: string, to: string) => apiFetch<SmsAppFailures>(`/api/v1/sms/reports/app-failures?from=${from}&to=${to}`),
     reportDaily: (from: string, to: string) => apiFetch<{ days: SmsAccountDay[] }>(`/api/v1/sms/reports/daily?from=${from}&to=${to}`),
     reportLogs: (from: string, to: string, page = 1, limit = 25) =>
       apiFetch<{ logs: Record<string, unknown>[]; page: number; error: string | null }>(

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SmsCampaign, SmsMessage, SmsStatus, SmsWalletItem } from "@/lib/api";
 import {
-  attentionItems, checklistRows, failureSummary, monthSpend, outcomeLine, setupProgress, recentCampaigns, summarize, upcomingCampaigns,
+  appFailureItems, attentionItems, checklistRows, failureSummary, monthSpend, outcomeLine, setupProgress, recentCampaigns, summarize, upcomingCampaigns,
 } from "./DashboardCards";
 
 const status = (over: Partial<SmsStatus> = {}): SmsStatus => ({
@@ -156,5 +156,36 @@ describe("attentionItems", () => {
   it("puts failures before the wallet", () => {
     const g = failureSummary([{ id: "1", campaign_id: "a", lead_id: null, lead_name: null, phone: "", content: "", status: "failed", failure_reason: "CTA_URL_NOT_MATCHED", sms_count: 1, submitted_at: null, delivered_at: null, updated_at: null }]).groups;
     expect(attentionItems({ groups: g, smsLeft: 496 }).map((i) => i.key)).toEqual(["fail:Blocked: the link isn't whitelisted on your DLT portal", "wallet"]);
+  });
+});
+
+describe("appFailureItems", () => {
+  const phone = { reason: "Map Dialog User Abort User Reason: User resource limitation", count: 9, last_at: "2026-12-11T06:00:00Z" };
+  it("folds failures on the phone's side into one calm line with the most common reason", () => {
+    const items = appFailureItems({ partial: false, reasons: [phone, { reason: "Number not active", count: 4, last_at: null }] }, 312);
+    expect(items).toEqual([{
+      key: "app-fail:phone", tone: "warn",
+      title: "13 SMS from your own app didn't reach the phone",
+      detail: "4% of the 312 it sent in the last 7 days · most common: The phone couldn't take the SMS (inbox full or phone busy)",
+      href: "/dashboard/sms/reports", cta: "See the report",
+    }]);
+  });
+  it("gives each DLT block its own red line with the fix, ahead of the phone-side line", () => {
+    const items = appFailureItems({ partial: false, reasons: [phone, { reason: "DLT_HEADER_INVALID", count: 2, last_at: "2026-12-11T06:00:00Z" }, { reason: "header not registered", count: 1, last_at: "2026-12-12T06:00:00Z" }] }, 312);
+    expect(items.map((i) => [i.tone, i.title])).toEqual([
+      ["danger", "Blocked: the sender ID isn't registered or active on DLT"],
+      ["warn", "9 SMS from your own app didn't reach the phone"],
+    ]);
+    expect(items[0].detail).toMatch(/^3 SMS from your own app failed in the last 7 days · last 12 Dec/);
+    expect(items[0].href).toBe("/dashboard/sms/setup?sub=senders");
+  });
+  it("says 'at least' and drops the percentage when not every SMS could be read", () => {
+    const [item] = appFailureItems({ partial: true, reasons: [phone] }, 312);
+    expect(item.title).toBe("At least 9 SMS from your own app didn't reach the phone");
+    expect(item.detail).toMatch(/^In the last 7 days · most common/);
+  });
+  it("is empty with nothing failed", () => {
+    expect(appFailureItems({ partial: false, reasons: [] }, 312)).toEqual([]);
+    expect(appFailureItems(undefined, 0)).toEqual([]);
   });
 });

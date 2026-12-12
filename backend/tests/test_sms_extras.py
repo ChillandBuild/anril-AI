@@ -290,3 +290,53 @@ async def test_account_daily_refuses_more_than_30_days():
     with pytest.raises(HTTPException) as e:
         await sms.reports_daily(date(2026, 11, 1), date(2026, 12, 1), CTX)
     assert e.value.status_code == 422
+
+
+# ---------------------------------------------------------------- why the client's own app SMS failed
+
+def _log(status="Failed", reason="Number not active", udf1=None, at=1796969239, **extra):
+    return {"request_id": "S1", "status": status, "status_description": reason, "udf1": udf1, "sent_timestamp": at, **extra}
+
+
+@pytest.mark.asyncio
+async def test_app_failures_counts_reasons_of_the_clients_own_app_only():
+    from datetime import date
+    asked = []
+
+    async def logs(_key, *, date_from, date_to, page, limit):
+        asked.append((date_from, date_to, page))
+        if date_from != "2026-12-06":
+            return {"data": []}
+        if page == 1:
+            return {"data": [_log(), _log(status="Delivered", reason="Delivered successfully"),
+                             _log(udf1="0f8e4c1a-2b3d-4e5f-8a9b-0c1d2e3f4a5b"), _log(udf1="otp:0f8e4c1a")],
+                    "pagination": {"total_pages": 2}}
+        return {"data": [_log(at=1796969300), _log(status="Rejected", reason=None, description="DLT_HEADER_INVALID"),
+                         _log(udf1="client-tag-7")], "pagination": {"total_pages": 2}}
+
+    with patch.object(sms.bulk9_client, "sms_logs", logs):
+        out = await sms.reports_app_failures(date(2026, 12, 6), date(2026, 12, 12), CTX)
+    # Bulk9 lists at most 3 days a call.
+    assert sorted(asked) == [("2026-12-06", "2026-12-08", 1), ("2026-12-06", "2026-12-08", 2),
+                             ("2026-12-09", "2026-12-11", 1), ("2026-12-12", "2026-12-12", 1)]
+    assert out == {"partial": False, "reasons": [
+        {"reason": "Number not active", "count": 3, "last_at": "2026-12-11T06:08:20+00:00"},
+        {"reason": "DLT_HEADER_INVALID", "count": 1, "last_at": "2026-12-11T06:07:19+00:00"}]}
+
+
+@pytest.mark.asyncio
+async def test_app_failures_says_when_it_did_not_see_everything():
+    from datetime import date
+    pages = []
+
+    async def logs(_key, *, date_from, date_to, page, limit):
+        if date_from == "2026-12-09":
+            raise Bulk9Timeout("no answer")
+        pages.append(page)
+        return {"data": [_log()], "pagination": {"total_pages": 99}}
+
+    with patch.object(sms.bulk9_client, "sms_logs", logs):
+        slow = await sms.reports_app_failures(date(2026, 12, 9), date(2026, 12, 9), CTX)
+        huge = await sms.reports_app_failures(date(2026, 12, 12), date(2026, 12, 12), CTX)
+    assert slow == {"partial": True, "reasons": []}
+    assert huge["partial"] is True and len(pages) == sms_account_daily.MAX_LOG_PAGES

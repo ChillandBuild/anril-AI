@@ -783,6 +783,14 @@ async def reports_daily(from_: Optional[date] = Query(None, alias="from"), to: O
     return {"days": await sms_account_daily.account_daily(ctx["api_key"], days, today=datetime.now(IST).date())}
 
 
+@router.get("/reports/app-failures")
+async def reports_app_failures(from_: Optional[date] = Query(None, alias="from"), to: Optional[date] = None,
+                               ctx: dict = Depends(view)):
+    """Why SMS the client's own app sent failed, grouped, for the Dashboard's Needs attention card."""
+    d_from, d_to = _window(from_, to, 7)
+    return await sms_account_daily.app_failures(ctx["api_key"], d_from, d_to)
+
+
 @router.get("/reports/logs")
 async def reports_logs(from_: Optional[date] = Query(None, alias="from"), to: Optional[date] = None,
                        page: int = Query(1, ge=1), limit: int = Query(50, ge=1, le=1000),

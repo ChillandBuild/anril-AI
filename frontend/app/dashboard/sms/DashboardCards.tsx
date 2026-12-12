@@ -6,7 +6,7 @@ import useSWR from "swr";
 import { toast } from "sonner";
 import { CheckCircle2, ChevronDown, Circle, Loader2 } from "lucide-react";
 import { ConfirmModal } from "@/components/ConfirmModal";
-import { api, type SmsBalance, type SmsCampaign, type SmsDltList, type SmsMessage, type SmsReportDay, type SmsStatus, type SmsWalletItem } from "@/lib/api";
+import { api, type SmsAppFailures, type SmsBalance, type SmsCampaign, type SmsDltList, type SmsMessage, type SmsReportDay, type SmsStatus, type SmsWalletItem } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import {
   CREDIT_MAX,
@@ -165,7 +165,7 @@ export function failureSummary(messages: SmsMessage[]): { groups: FailureGroup[]
 export interface AttentionItem { key: string; tone: Tone; title: string; detail: string; href: string | null; cta: string | null }
 
 /** What needs fixing, worst first: failures in the last 7 days, then a low or empty wallet. Empty = hide the card. */
-export function attentionItems(input: { groups: FailureGroup[]; smsLeft: number | null | undefined }): AttentionItem[] {
+export function attentionItems(input: { groups: FailureGroup[]; app?: AttentionItem[]; smsLeft: number | null | undefined }): AttentionItem[] {
   const items: AttentionItem[] = input.groups.map((g) => ({
     key: `fail:${g.text}`,
     tone: "danger",
@@ -174,10 +174,53 @@ export function attentionItems(input: { groups: FailureGroup[]; smsLeft: number 
     href: g.href,
     cta: g.href.includes("/setup") ? "Fix in DLT setup" : "See the report",
   }));
+  items.push(...(input.app ?? []));
   if (input.smsLeft != null) {
     const level = balanceLevel(input.smsLeft);
     if (level === "empty") items.push({ key: "wallet", tone: "danger", title: "Your wallet is empty", detail: "Nothing can go out until you add credit.", href: null, cta: null });
     if (level === "low") items.push({ key: "wallet", tone: "warn", title: "Your wallet is running low", detail: `${formatCount(input.smsLeft)} SMS left. Add credit before your next big send.`, href: null, cta: null });
+  }
+  // Red before amber; the order above is kept within each.
+  return [...items.filter((i) => i.tone === "danger"), ...items.filter((i) => i.tone !== "danger")];
+}
+
+/**
+ * Failed SMS from the client's own app (API key), last 7 days. A DLT block is theirs to fix, so each gets its own
+ * line; the rest (phone off, inbox full, dead number) nobody can fix from here, so they share one calm line.
+ * `sent` = how many the app sent in those days.
+ */
+export function appFailureItems(app: SmsAppFailures | undefined, sent: number): AttentionItem[] {
+  const groups = new Map<string, { text: string; count: number; lastAt: string | null }>();
+  for (const r of app?.reasons ?? []) {
+    const text = dltReason(r.reason).text || NO_REASON;
+    const g = groups.get(text) ?? { text, count: 0, lastAt: null };
+    const lastAt = r.last_at && (!g.lastAt || r.last_at > g.lastAt) ? r.last_at : g.lastAt;
+    groups.set(text, { text, count: g.count + r.count, lastAt });
+  }
+  const sorted = Array.from(groups.values()).sort((a, b) => b.count - a.count);
+  const atLeast = app?.partial ? "At least " : "";
+  const items: AttentionItem[] = sorted
+    .filter((g) => g.text.startsWith("Blocked:"))
+    .map((g) => ({
+      key: `app-fail:${g.text}`,
+      tone: "danger",
+      title: g.text,
+      detail: `${atLeast}${formatCount(g.count)} SMS from your own app failed in the last 7 days${g.lastAt ? ` · last ${formatIst(g.lastAt)}` : ""}`,
+      href: reasonHref(g.text),
+      cta: "Fix in DLT setup",
+    }));
+  const rest = sorted.filter((g) => !g.text.startsWith("Blocked:"));
+  const count = rest.reduce((n, g) => n + g.count, 0);
+  if (count > 0) {
+    const share = !app?.partial && sent >= count ? `${Math.max(1, Math.round((count / sent) * 100))}% of the ${formatCount(sent)} it sent in the last 7 days` : "In the last 7 days";
+    items.push({
+      key: "app-fail:phone",
+      tone: "warn",
+      title: `${atLeast}${formatCount(count)} SMS from your own app didn't reach the phone`,
+      detail: `${share} · most common: ${rest[0].text}`,
+      href: "/dashboard/sms/reports",
+      cta: "See the report",
+    });
   }
   return items;
 }
@@ -208,10 +251,11 @@ export function SetupChecklistCard() {
         <span className="h-1.5 w-28 overflow-hidden rounded-full bg-[#e2e8f0]" aria-hidden="true">
           <span className="block h-full rounded-full bg-primary" style={{ width: `${(p.done / p.total) * 100}%` }} />
         </span>
-        <span className="min-w-0 flex-1 text-sm text-[#64748b]">
+        {/* On a phone the text takes its own row: squeezed between the bar and the button it broke one word a line. */}
+        <span className="order-last w-full text-sm text-[#64748b] sm:order-none sm:w-auto sm:min-w-0 sm:flex-1">
           {p.done} of {p.total} done · next: {p.next}
         </span>
-        <span className="flex items-center gap-1 text-sm font-bold text-primary">
+        <span className="ml-auto flex items-center gap-1 text-sm font-bold text-primary">
           {open ? "Hide steps" : "Show steps"} <ChevronDown size={15} className={cn("transition-transform", open && "rotate-180")} />
         </span>
       </button>
@@ -492,7 +536,20 @@ export function AttentionCard() {
   const { balance } = useSms();
   const today = useIstToday();
   const failures = useWeekFailures(today);
-  const items = attentionItems({ groups: failureSummary(failures.data?.messages ?? []).groups, smsLeft: balance?.sms_count });
+  const week = useMemo(() => defaultRange(today, 7), [today]);
+  // Same key as <TodayCard>, so it is one request. The reasons are only asked for when the app's SMS had failures.
+  const wk = useSWR(["sms:summary", week.from, week.to], () => api.sms.reportSummary(week.from, week.to), SWR_OPTS);
+  const view = accountView(wk.data, summarize(wk.data?.anril));
+  const app = useSWR(
+    view.fromApp > 0 && view.failed > 0 ? ["sms:app-failures", week.from, week.to] : null,
+    () => api.sms.reportAppFailures(week.from, week.to),
+    SWR_OPTS,
+  );
+  const items = attentionItems({
+    groups: failureSummary(failures.data?.messages ?? []).groups,
+    app: appFailureItems(app.data, view.fromApp),
+    smsLeft: balance?.sms_count,
+  });
   if (items.length === 0) return null;
   return (
     <section aria-label="Needs attention" className="rounded-2xl border border-[#fecdd3] bg-white px-4 py-3 shadow-sm sm:px-5">
