@@ -28,7 +28,9 @@ class ProviderRatesTests(unittest.TestCase):
         configured_tbl.select.return_value.execute.return_value.data = [
             {"provider": "groq", "model": "llama-3.3-70b-versatile", "input_rate_per_1k_inr": 2.0, "output_rate_per_1k_inr": 4.0, "updated_at": "2026-07-19T00:00:00Z"},
         ]
-        db.table.return_value = configured_tbl
+        no_changes = MagicMock()   # dated price changes (migration 396): tests/test_token_pricing_dated.py
+        no_changes.select.return_value.execute.return_value.data = []
+        db.table.side_effect = {"provider_model_rates": configured_tbl, "provider_model_rate_changes": no_changes}.get
         db.rpc.return_value.execute.return_value.data = [
             {"provider": "groq", "model": "llama-3.3-70b-versatile"},
             {"provider": "gemini", "model": "gemini-3.1-flash-lite"},

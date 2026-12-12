@@ -13,7 +13,7 @@ assert set(Mood.__args__) == set(MOODS)  # keep the Literal and the constant in 
 
 SampleLine = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
 Goal = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
-Rule = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+Rule = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 Language = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16)]
 MAX_RULES = 40      # = companions_rules_check (migration 275)

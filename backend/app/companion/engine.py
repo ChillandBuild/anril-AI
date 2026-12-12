@@ -487,13 +487,13 @@ async def _reply_without_memory(companion: dict, tenant_id: str, message: str,
     text, new_mood, basis, sources = _read_reply(raw, mood, kb, companion, reply_format, chart_failed)
     text = _no_chart_talk(text, companion, kb, message, distress)
     if companion.get("chart_guard"):
-        text = _finish_wording(text, app_data)
+        text = _finish_wording(text, app_data, message)
     text = _family_opening(text, companion, message, app_data, basis, _off_topic(companion, message, distress),
                            distress, reply_format, kb)
     if distress:   # the same helpline guarantee and crisis shape as a live reply, so the eval sees them
         text, _ = crisis.with_helpline(text, line_language(companion))
     text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, message)
-    text, shape = _date_periods(text, shape, companion, app_data)
+    text, shape = _date_periods(text, shape, companion, app_data, message)
     if companion.get("chart_guard"):   # the verdict word alone, the period on the next line (AstroTamil 9 Dec)
         text, shape = _each_bubble(text, shape, split_verdict)
     if distress:
@@ -1020,7 +1020,7 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
 
     def _problems(draft: str | None) -> list[str]:
         vis = _visible(draft)
-        found = chart_check.find_wrong(chart, vis, earlier=earlier) if chart is not None else []
+        found = chart_check.find_wrong(chart, vis, earlier=earlier, question=user_message) if chart is not None else []
         if kind and linked is None and (win := window_of(draft)):   # with linked periods, code writes the line
             if prob := _window_problem(win):
                 found = [*found, f"[window: {win}]: {prob}"]
@@ -1059,7 +1059,8 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
         if linked is not None and kind and not window_of(base):
             # the model's line still fails (or is missing): code writes it from the linked periods (eval 7 Dec)
             base = f"{base}\n[window: {astrology.code_window_line(linked, kind)}]"   # after the [mood] tag (eval 7 Dec)
-        still_chart = chart is not None and bool(chart_check.find_wrong(chart, _visible(base), earlier=earlier))
+        still_chart = chart is not None and bool(
+            chart_check.find_wrong(chart, _visible(base), earlier=earlier, question=user_message))
         still_promise = bool(promise_check.promise_sentences(_visible(base), promise_words))
         still_order = bool(promise_check.word_sentences(_visible(base), order_words) or _lifespan(_visible(base))
                            or _refusals(_visible(base)))
@@ -1068,7 +1069,7 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
                 return bool(promise_check.promise_sentences(vis_piece, promise_words)
                             or promise_check.word_sentences(vis_piece, order_words) or _lifespan(vis_piece)
                             or _refusals(vis_piece))
-            trimmed = _drop_wrong(chart, base, earlier=earlier, extra_check=extra_check)
+            trimmed = _drop_wrong(chart, base, earlier=earlier, extra_check=extra_check, question=user_message)
         else:
             words = re.sub(r"(?m)^[ \t]*-{3,}[ \t]*$", "", _visible(base))
             trimmed = base if words.strip() and _has_text(base, with_format=True) else None
@@ -1168,14 +1169,15 @@ def _timing_rule(companion: dict, message: str | None) -> dict | None:
     return astrology.match_period_rule(message, rules)
 
 
-def _date_periods(text: str, shape: dict, companion: dict, app_data: str | None) -> tuple[str, dict]:
+def _date_periods(text: str, shape: dict, companion: dict, app_data: str | None,
+                  question: str | None = None) -> tuple[str, dict]:
     """The last word on dates: a புத்தி / தசை the reply the person sees names without its dates gets them from the
     chart (astrology.add_period_dates), at its first mention across the bubbles. Runs after shaping, because the
     bubble cap can cut a dated sentence after the chart guard passed the reply (full eval 9 Dec)."""
     if not companion.get("chart_guard") or not app_data or not text:
         return text, shape
     chart = chart_check.parse_app_data(strip_app_data(app_data))
-    todo = [] if chart.empty() else chart_check.undated_periods(chart, text)
+    todo = [] if chart.empty() else chart_check.undated_periods(chart, text, question=question)
     if not todo:
         return text, shape
     if not shape.get("bubbles"):
@@ -1355,19 +1357,22 @@ def _redo_note(wrong: list[str]) -> str:
     return (chart_check.redo_note(facts) + "\n\nAlso:\n" + rule_note) if facts else rule_note
 
 
-def _drop_wrong(chart, raw: str | None, earlier: str | None = None, extra_check=None) -> str | None:
+def _drop_wrong(chart, raw: str | None, earlier: str | None = None, extra_check=None,
+                question: str | None = None) -> str | None:
     """The reply without the sentences the chart check or extra_check flags, or None when no answer is left
     (-> the handoff line).
     Example (Guru in Simmam): "Guru is in Simmam, your 8th house. Guru is in your 7th house too. Patience."
     -> "Guru is in Simmam, your 8th house. Patience." Each sentence is checked together with the ones kept
     before it, so "your" and the navamsa carry from sentence to sentence as in find_claims.
     earlier: the previous assistant reply, carried so back-references to a dated period stay valid.
-    extra_check: optional predicate on a visible piece (used for banned promise words)."""
+    extra_check: optional predicate on a visible piece (used for banned promise words).
+    question: the person's message (which rasi they asked about, or a general dasa question)."""
     kept = ""
     for piece in _PIECE.findall(split_working(raw)[0] or ""):
         if piece.startswith("[") and not _WINDOW_TAG.match(piece) or not piece.strip():
             kept += piece
-        elif ((chart is None or not chart_check.find_wrong(chart, _visible(kept + piece), earlier=earlier))
+        elif ((chart is None or not chart_check.find_wrong(chart, _visible(kept + piece), earlier=earlier,
+                                                             question=question))
               and (extra_check is None or not extra_check(_visible(piece)))):
             kept += piece
     kept = re.sub(r"[ \t]{2,}", " ", kept)
@@ -1435,12 +1440,12 @@ def _has_text(raw: str | None, with_format: bool = False) -> bool:
     return bool((strip_tags(text) if with_format else text).strip())
 
 
-def _finish_wording(text: str, app_data: str | None) -> str:
+def _finish_wording(text: str, app_data: str | None, question: str | None = None) -> str:
     """An astrology reply's last wording fixes: the running தசை never alone (rule 40), spoken Tamil and spelling,
     dates as month and year, and the no-sign line worded unlike this chat's earlier replies (AstroTamil 8 Dec)."""
     if app_data and "தசை" in text:   # most replies name no dasa: skip the parse
         chart = chart_check.parse_app_data(app_data)
-        text = chart_check.add_running_bhukti(None if chart.empty() else chart, text)
+        text = chart_check.add_running_bhukti(None if chart.empty() else chart, text, question)
     text = astrology.month_year_dates(astrology.spoken_tamil(text))   # never the app's raw "2029-12-02"
     return astrology.vary_no_sign(text, _EARLIER_REPLIES.get())
 
@@ -1510,7 +1515,7 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
         text = name_once.drop_greeting(text)
     text = _no_chart_talk(text, companion, kb, user_message, distress)
     if companion.get("chart_guard"):
-        text = _finish_wording(text, app_data)
+        text = _finish_wording(text, app_data, user_message)
     text = _family_opening(text, companion, user_message, app_data, basis, code_note is not None, distress,
                            reply_format, kb)
     if distress:
@@ -1519,7 +1524,7 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
             code_note = "helpline line added by code: distress words in this message"
     text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, user_message,
                                 conversation["end_user_id"])
-    text, shape = _date_periods(text, shape, companion, app_data)
+    text, shape = _date_periods(text, shape, companion, app_data, user_message)
     if companion.get("chart_guard"):   # the verdict word alone, the period on the next line (AstroTamil 9 Dec)
         text, shape = _each_bubble(text, shape, split_verdict)
     if sensitive and not _handed_off(basis, companion):
