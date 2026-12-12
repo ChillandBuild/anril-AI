@@ -50,7 +50,10 @@ async def test_last_piece_confirmed_once():
     _deal(db, "d1", number=42)
     _deal(db, "d2", number=43)
     b, c, t = _senders()
-    with b, c as url, t as text, _whatsapp_connected(),             patch("app.services.alert_events.shop_order_alert", return_value=1) as alert:
+    # orders.notify checks the 24-hour WhatsApp window against the real clock, so it is set to NOW too:
+    # without this the test only passed until 24 hours after the customer's last message.
+    with b, c as url, t as text, _whatsapp_connected(), patch("app.services.orders._now", lambda: NOW), \
+         patch("app.services.alert_events.shop_order_alert", return_value=1) as alert:
         assert await shop_cod.handle_button(db, T1, PHONE, "cod_yes:d1", now=NOW)
         assert await shop_cod.handle_button(db, T1, PHONE, "cod_yes:d2", now=NOW)
     d1, d2 = db.rows("deals")
