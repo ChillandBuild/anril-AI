@@ -333,7 +333,7 @@ export default function DeveloperPage() {
           {[
             ["which-door", "Which one?"],
             ...(privateSend ? [["send-from-server", "From your server"]] : []),
-            ["connection", "Connection"], ["auth", "Signing"], ["send-template", "Send"],
+            ["connection", "Connection"], ["auth", "Signing"], ["before-you-send", "Before you send"], ["send-template", "Send"],
             ["send-text", "Send text"],
             ...(isTemplateMode ? [["variables", "Variables"], ["anril-id", "Anril ID"]] : []),
             ["errors", "Errors"], ["callbacks", "Callbacks"],
@@ -416,6 +416,27 @@ export default function DeveloperPage() {
         <SignatureCalculator tenantId={tenantId} mode={sendMode} />
       </Section>
 
+      {/* Rules the send calls do not enforce, so the calling app has to */}
+      <Section id="before-you-send" icon={ListChecks} title="Before you send" intro="Anril sends every call you make, straight away. These four things are for your app to take care of.">
+        <ul className="list-disc space-y-1.5 pl-5">
+          <li>
+            <strong>Send once.</strong> Anril does not check for repeats: the same call twice is two messages and two charges.
+            For a one-time message, like a welcome at first login, save &ldquo;sent&rdquo; against that customer when you get HTTP 200, and check it before you call.
+          </li>
+          <li>
+            <strong>Don&apos;t resend automatically after a timeout.</strong> If no clear answer came back, the message may already have reached the customer.
+            See <a href="#errors" className="font-semibold text-primary hover:underline">Error codes</a> for when it is safe to try again.
+          </li>
+          <li>
+            <strong>Only message people who agreed</strong> to get WhatsApp messages from your business. If someone asks to stop, stop calling for them.
+          </li>
+          <li>
+            <strong>Know your daily limit.</strong> Meta limits how many different people your business can start a chat with in 24 hours, and your broadcasts use the same limit.
+            Yours is on the <strong>Numbers</strong> page. Spread a large batch over several days.
+          </li>
+        </ul>
+      </Section>
+
       {/* 3. Send: one way per account, chosen here */}
       <Section
         id="send-template"
@@ -490,6 +511,13 @@ export default function DeveloperPage() {
               A good pattern: decide one fixed set for your whole app, for example <code className="font-mono">[customer name, order or service name, your brand]</code>, and send it on every call.
               A template written as &ldquo;Hi <code className="font-mono">{"{{1}}"}</code>, your <code className="font-mono">{"{{2}}"}</code> is ready&rdquo; uses the first two; one with no placeholders uses none. Same code, no per-template logic.
             </p>
+            <p className="text-xs font-semibold text-ink">A different link for each customer</p>
+            <p className="text-xs">
+              Put the link in the message text as a placeholder, not on a button, and send the full link as a normal value.
+              Keep a few words after it, because Meta refuses a template that ends with a placeholder. Use a random code in the link, never a phone number or customer id, since links get forwarded.
+            </p>
+            <Code copy={false}>{`Template:   Hi {{1}}, here is your link: {{2}} Share it with friends.
+variables:  ["Priya", "https://yourshop.com/r/a8f3k2"]`}</Code>
           </Section>
 
           {/* 6. Anril ID */}
@@ -518,10 +546,18 @@ export default function DeveloperPage() {
             ["400", "unsupported_template", "Template has a header or URL-button variable."],
             ["404", "template_not_found", "No template in this account with that Anril ID."],
             ["409", "template_not_approved", "Template exists but Meta has not approved it."],
-            ["502", "meta_error", "WhatsApp refused the send. error carries Meta's own message, e.g. an expired access token or a number that is not on WhatsApp."],
+            ["502", "meta_error", "The send did not go through, or Meta did not answer in time. When Meta refused it, error carries Meta's own message, e.g. an expired access token or a number that is not on WhatsApp."],
           ]}
         />
-        <p className="text-xs">Treat 502 as retryable after a pause, 401 and 4xx as bugs on the calling side to fix, not retry.</p>
+        <p className="text-xs">
+          <strong>401 and other 4xx:</strong> nothing was sent. Fix the call or the setup first; retrying the same call gives the same error.
+        </p>
+        <p className="text-xs">
+          <strong>502 with Meta&apos;s own message in error:</strong> Meta refused it. Fix what the message says, then send again.
+        </p>
+        <p className="text-xs">
+          <strong>502 without one, or your own request timed out:</strong> the message may already have gone out. Don&apos;t resend automatically; log it with your <code className="font-mono">reference</code> for a person to check.
+        </p>
       </Section>
 
       {/* 8. Callbacks */}
