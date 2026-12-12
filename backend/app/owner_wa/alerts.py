@@ -201,6 +201,7 @@ async def show_now(db, link: dict, name: str = "") -> list[Say]:
         o = Owner(db, link["tenant_id"], link["user_id"])
         says = _says(o, [r for r in _take(db, rows, "shown") if _still_needed(o, r)])
         for what in says:
+            what.kind = "alert"                         # may hold a customer's own words: the AI never reads it
             what.text = f"*{name}*\n{what.text}" if name else what.text
         return says
     return await asyncio.to_thread(read)

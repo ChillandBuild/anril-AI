@@ -152,7 +152,7 @@ async def _connect(db, came: Incoming) -> None:
 
 def welcome(name: str) -> Say:
     return Say(f"Connected to *{name}* ✅\n\nI'll message you here when a customer needs you. You can also type what you want "
-               "changed, in English, Tamil or Tanglish. I always ask before I change anything.\n\nType *help* for examples.")
+               "changed, in English, Tamil or Tanglish. I show you what I'll do and wait for your *Yes*.\n\nType *help* for examples.")
 
 
 def help_text(o: Owner) -> Say:
@@ -165,8 +165,8 @@ def help_text(o: Owner) -> Say:
     lines += ["*Lake View 12 units left*"] if "property" in parts else []
     lines += ["*Saturday batch full*"] if "courses" in parts else []
     lines += ["*how many leads this week?*"]
-    return Say("You can type things like:\n• " + "\n• ".join(lines) + "\n\nI ask for a Yes before I change anything or "
-               "message a customer. Broadcasts, refunds and your team stay in Anril.")
+    return Say("You can type things like:\n• " + "\n• ".join(lines) + "\n\nI wait for your *Yes* before I do anything you "
+               "type. Broadcasts, refunds and your team stay in Anril.")
 
 
 # ── deciding what a message means ─────────────────────────────────────────────
