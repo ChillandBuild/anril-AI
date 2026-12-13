@@ -38,7 +38,7 @@ describe("operator module registry", () => {
 
   it("registry keys match the backend module list", () => {
     const py = readFileSync(path.resolve(__dirname, "../../backend/app/services/operator_modules.py"), "utf8");
-    const backendKeys = [...py.matchAll(/ModuleSpec\("([a-z-]+)"/g)].map((m) => m[1]).sort();
+    const backendKeys = Array.from(py.matchAll(/ModuleSpec\("([a-z-]+)"/g), (m) => m[1]).sort();
     expect(ADMIN_MODULES.map((m) => m.key).sort()).toEqual(backendKeys);
   });
 });

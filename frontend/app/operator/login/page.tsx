@@ -38,7 +38,7 @@ export default function OperatorLoginPage() {
 
       if (!res.ok) {
         await supabase.auth.signOut({ scope: "local" });
-        setError("Access denied. This console is for Anril AI operators only.");
+        setError("Access denied. This console is for Anril AI admins only.");
         return;
       }
 
@@ -46,7 +46,7 @@ export default function OperatorLoginPage() {
 
       if (!me.is_system_admin) {
         await supabase.auth.signOut({ scope: "local" });
-        setError("Access denied. This console is for Anril AI operators only.");
+        setError("Access denied. This console is for Anril AI admins only.");
         return;
       }
 
@@ -68,7 +68,7 @@ export default function OperatorLoginPage() {
             <AnrilLogo className="h-7 w-auto text-ink" />
           </div>
           <p className="text-xs text-ink-muted mt-1.5 uppercase tracking-widest font-semibold font-label">
-            Operator Console
+            Admin Console
           </p>
         </div>
 

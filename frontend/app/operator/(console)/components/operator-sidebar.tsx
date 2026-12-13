@@ -52,7 +52,7 @@ export function OperatorSidebar({ userEmail }: { userEmail: string }) {
           <div className="flex items-center gap-2">
             <AnrilLogo className="h-5 w-auto text-ink" />
             <span className="text-[10px] font-semibold text-primary uppercase tracking-[0.15em] bg-primary-light rounded px-2 py-0.5">
-              Operator
+              Admin
             </span>
           </div>
           <nav className="flex items-center gap-1">
