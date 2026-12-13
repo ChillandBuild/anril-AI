@@ -1,9 +1,11 @@
 import logging
 import time
-from fastapi import Depends, HTTPException, status
+import uuid
+from fastapi import Depends, HTTPException, Request, status
 
 from app.db.supabase import get_supabase
 from app.dependencies.auth import get_current_user
+from app.services.audit_log import record_audit_event
 from app.utils.db_retry import execute_with_retry
 
 logger = logging.getLogger(__name__)
@@ -45,16 +47,69 @@ def _set_cached_tenant_and_role(user_id: str, data: dict) -> None:
     _TENANT_ROLE_CACHE[user_id] = (time.time() + _TENANT_CACHE_TTL_SECONDS, dict(data))
 
 
-def get_tenant_id(user: dict = Depends(get_current_user)) -> str:
+ACTING_HEADER = "x-acting-tenant"
+_READ_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+def _acting_context(request: Request, user: dict, tenant_id: str) -> dict:
+    """A system admin acting for a client: the client's endpoints answer as that tenant's owner.
+
+    Only reached when the X-Acting-Tenant header is present, so requests without it never run any
+    of this. The header is refused for anyone who is not a system admin, for unknown or suspended
+    tenants, and for tenants that have an operator on their team (same rules as View as tenant).
+    Never cached, so it cannot leak into the admin's own cached context. Every write is audit-logged.
+    """
+    try:
+        tenant_id = str(uuid.UUID(tenant_id))
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
+    db = get_supabase()
+    admin = db.table("system_admins").select("user_id").eq("user_id", user["user_id"]).maybe_single().execute()
+    if not admin or not admin.data:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="System admin access required.")
+    tenant = db.table("tenants").select("id, status").eq("id", tenant_id).maybe_single().execute()
+    if not tenant or not tenant.data:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
+    if tenant.data.get("status") == "suspended":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account suspended.")
+    members = db.table("tenant_users").select("user_id").eq("tenant_id", tenant_id).execute()
+    member_ids = [m["user_id"] for m in ((members.data if members else None) or [])]
+    if member_ids:
+        operators = db.table("system_admins").select("user_id").in_("user_id", member_ids).execute()
+        if operators and operators.data:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Cannot act for a tenant that has an operator on its team.")
+    if request.method not in _READ_METHODS and not getattr(request.state, "acting_audited", False):
+        request.state.acting_audited = True
+        record_audit_event(
+            db,
+            tenant_id=tenant_id,
+            actor_user_id=user["user_id"],
+            actor_role="system_admin",
+            action="operator.acted_as_client",
+            target_type="request",
+            metadata={"method": request.method, "path": request.url.path},
+        )
+    from app.services.rbac import resolve_permissions
+    access = resolve_permissions(db, tenant_id, user["user_id"], "owner")
+    return {"tenant_id": tenant_id, "role": "owner", "user_id": user["user_id"], "caller_id": None, "acting_admin": True, **access}
+
+
+def get_tenant_id(request: Request, user: dict = Depends(get_current_user)) -> str:
+    acting = request.headers.get(ACTING_HEADER)
+    if acting:
+        return _acting_context(request, user, acting)["tenant_id"]
     user_id = user["user_id"]
     cached = _get_cached_tenant_and_role(user_id)
     if cached and cached.get("tenant_id"):
         return cached["tenant_id"]
-    ctx = get_tenant_and_role(user)
+    ctx = get_tenant_and_role(request, user)
     return ctx["tenant_id"]
 
 
-def get_tenant_and_role(user: dict = Depends(get_current_user)) -> dict:
+def get_tenant_and_role(request: Request, user: dict = Depends(get_current_user)) -> dict:
+    acting = request.headers.get(ACTING_HEADER)
+    if acting:
+        return _acting_context(request, user, acting)
     user_id = user["user_id"]
     cached = _get_cached_tenant_and_role(user_id)
     if cached is not None:
