@@ -453,6 +453,7 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **394** | message template ids |
 | **395** | red fixes: billing anchor_day, handover_reminders, converted_at |
 | **396** | provider_model_rate_changes: dated AI prices; `rate_from` in token_usage_rollup |
+| **397** | owner_whatsapp: owner_wa_links, _codes, _messages, _actions, _alerts (owner runs Anril from WhatsApp); backend-only, RLS on |
 
 ---
 
@@ -2819,11 +2820,14 @@ Commits d22c0a06 (rule + picker) and 7881bcf1 (three older fixes). Rule detail: 
 - **Open:** opted-out people can be picked for marketing. WhatsApp and Indian promotional-message rules expect a stop to be honoured. Options given (keep / Utility only / second confirm); no answer yet.
 
 ## 2026-12-10 — Coexistence connects everything; WhatsApp-only rows for both ways (no migration)
-Plan: `PLAN-coexistence-two-flows.md` (untracked). Design approved by Prem: claude.ai artifact 56TC37yYa6P98fDNrKDncp.
+Shipped in 39e7a544 (2026-12-10). Design approved by Prem: claude.ai artifact 56TC37yYa6P98fDNrKDncp.
 - **Root cause (live, Anril AI Tech):** Instant forms kept failing (#200 pages_manage_ads) after a coexistence reconnect on 2026-12-08. `facebook_access_token` was last written 2026-10-21; the coexistence button ran the Aira config (WhatsApp accounts only), so it never renewed the Page token, and Meta never adds new permissions to an existing token. Nira and Mira already carry `pages_manage_ads`, `leads_retrieval`, `pages_read_engagement` (Prem's screenshots): no Meta dashboard change.
 - **Decision (Prem):** header "Connect Meta Business" and "WhatsApp Coexistence" both connect everything (Nira; coexistence adds the login-time extras and shows the Page/ad-account picker). Chat channels: "WhatsApp" renamed "WhatsApp Business" (Aira) plus a new "WhatsApp Coexistence" row (Aira + extras), both WhatsApp only.
 - **New key `whatsapp_mode`** (`coexistence` | `cloud_api`) so Anril remembers the way it connected: badge, filled Reconnect button, and the other WhatsApp row reads "Using …" with no button.
-- **Open:** existing coexistence tenants have no `whatsapp_mode` (backfill after deploy, with Prem's OK); first live run of coexistence on Nira not yet seen.
+- **Backfill done (seen live 2026-12-13):** `whatsapp_mode` was set for 5 tenants at 2026-12-11 01:37 IST: Anril AI Tech `coexistence`; Astro Tamil, Astro Tamil - ORG, Bloom Matrix, kelirsm `cloud_api`.
+- **Anril AI Tech's Page token** was renewed later on 2026-12-08, at 16:45 IST, by a separate connect after the 16:03 coexistence one, so before this change shipped: a working Instant forms there does not prove the new flow.
+- **A second number** that does not become primary leaves `whatsapp_mode` alone (it describes the primary number).
+- **Open:** first live run of coexistence on Nira not yet seen; typing WhatsApp keys by hand does not reset an old `coexistence` value. Both in the backlog.
 
 ## 2026-12-11 — Red audit fixes: GSTIN rule, billing day, burst replies, daily handover reminder (migration 395)
 Plan: `PLAN-red-fixes.md` (untracked). Mockups approved by Prem: claude.ai artifact R8nZECHR3UYgkNABAiWEWM.
@@ -2836,9 +2840,9 @@ Plan: `PLAN-red-fixes.md` (untracked). Mockups approved by Prem: claude.ai artif
 - **SMS senders fail closed:** no allowed list = no senders and Refresh adds/deletes nothing. Only Astro Tamil - ORG has a Bulk9 key (list ASTTML), so no live tenant loses senders.
 - **Open:** `CONNECTION_KEYS` (automation_guards) is a third copy of "which keys connect a channel" next to client_mcp `_CHANNEL_SETTINGS` and `_DISCONNECT_PLAN`; Instagram keys already differ. Two paid deals sit at "lost" (cause unknown, left alone).
 
-## 2026-12-12 — Owner assistant: Anril in WhatsApp (migration 397, NOT applied yet)
+## 2026-12-12 — Owner assistant: Anril in WhatsApp (migration 397, applied live 2026-12-13)
 
-- **Migration 397 `397_owner_whatsapp` (written and tested on a throwaway Postgres, not applied live):** owner_wa_links, owner_wa_codes, owner_wa_messages, owner_wa_actions, owner_wa_alerts. RLS on, no grants to anon or authenticated: only the backend reads them. Undo file included.
+- **Migration 397 `397_owner_whatsapp` (tested on a throwaway Postgres, applied live 2026-12-13 01:11 IST; RLS and no public grants checked live):** owner_wa_links, owner_wa_codes, owner_wa_messages, owner_wa_actions, owner_wa_alerts. RLS on, no grants to anon or authenticated: only the backend reads them. Undo file included.
 - **Typed text + buttons, not a menu flow and not a free agent** (Prem asked "flow or AI agent?", then "cost efficiently"): the AI picks from a fixed list, code does the work, Yes is always needed.
 - **One Anril number for all clients**, not each client's own number: an owner's message on their own business number would look like a customer's.
 - Left out on purpose: broadcasts, refunds, team, plan. Only owners can connect, one phone each.
