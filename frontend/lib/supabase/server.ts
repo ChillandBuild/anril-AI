@@ -1,9 +1,14 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { ACTING_COOKIE, dashboardUsesOperatorLogin, validActingTenant } from "../acting";
 import { OPERATOR_AUTH_COOKIE } from "./operator";
 
 export async function createClient() {
-  return build(false);
+  // An admin acting for a client reads the dashboard with the admin login (see lib/acting.ts).
+  const store = await cookies();
+  const acting = validActingTenant(store.get(ACTING_COOKIE)?.value);
+  const hasOperatorCookie = store.getAll().some((c) => c.name.startsWith(OPERATOR_AUTH_COOKIE));
+  return build(dashboardUsesOperatorLogin(acting, hasOperatorCookie));
 }
 
 /** The Operator Console's own login (separate cookie from the dashboard's). */

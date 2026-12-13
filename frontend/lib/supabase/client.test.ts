@@ -21,4 +21,16 @@ describe("createClient picks the login by the forced scope", () => {
     setLoginScope(null);
     expect(createClient()).toBe(dashboard); // no window here: goes by the default (dashboard)
   });
+
+  it("uses the operator login on dashboard pages only while an admin is acting for a client", async () => {
+    const { createClient, setLoginScope } = await import("./client");
+    setLoginScope(null);
+    const normal = createClient();
+    vi.stubGlobal("document", { cookie: "anril-acting-tenant=00000000-0000-0000-0000-0000000000b2" });
+    const acting = createClient();
+    expect(acting).not.toBe(normal);
+    vi.stubGlobal("document", { cookie: "" });
+    expect(createClient()).toBe(normal); // header gone: the client login again
+    vi.unstubAllGlobals();
+  });
 });
