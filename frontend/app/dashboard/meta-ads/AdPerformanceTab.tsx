@@ -50,9 +50,9 @@ import {
   MoreMenu,
   SummaryCard,
   TOOLBAR_BUTTON,
-  rangeLabel,
   type ReportLevel,
 } from "./reportControls";
+import { rangeLabel } from "./dateRanges";
 import { AdDetailPanel } from "./AdDetailPanel";
 import { HoverTip } from "./HoverTip";
 import { adviceFor, type Advice, type AdviceKey } from "./adAdvice";

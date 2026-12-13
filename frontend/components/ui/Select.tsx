@@ -38,6 +38,7 @@ export function Select({
   id,
   name,
   className,
+  menuClassName,
   size = "md",
   "aria-label": ariaLabel,
   "aria-labelledby": ariaLabelledBy,
@@ -50,6 +51,8 @@ export function Select({
   id?: string;
   name?: string;
   className?: string;
+  /** Extra classes for the opened menu, e.g. tighter rows in a toolbar. */
+  menuClassName?: string;
   /** sm = 32px tall, for filter bars and table rows. md = 40px, for forms. */
   size?: "sm" | "md";
   "aria-label"?: string;
@@ -110,6 +113,7 @@ export function Select({
           className={cn(
             "z-[1000] max-h-[min(320px,var(--radix-select-content-available-height))] min-w-[var(--radix-select-trigger-width)] max-w-[min(420px,calc(100vw-24px))]",
             "overflow-hidden rounded-xl border border-border bg-white p-1.5 shadow-[0_8px_24px_rgba(10,21,40,0.10)]",
+            menuClassName,
           )}
         >
           <RadixSelect.Viewport>

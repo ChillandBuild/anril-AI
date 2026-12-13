@@ -2,11 +2,13 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { CalendarDays, Check, ChevronDown, MoreHorizontal, Search, type LucideIcon } from "lucide-react";
+import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, MoreHorizontal, Search, type LucideIcon } from "lucide-react";
 import { useSyncStart } from "@/hooks/useApi";
-import { cn, formatDate } from "@/lib/utils";
-import { DataFromPicker } from "./DataFromPicker";
+import { cn } from "@/lib/utils";
+import { datePresets, isoLocal, rangeLabel, shortDay } from "./dateRanges";
+import { HistoryPanel, HistoryRow } from "./HistoryRange";
 import { HoverTip } from "./HoverTip";
+import { RangeCalendar } from "./RangeCalendar";
 
 /** Shared look for the one-line toolbar on both Meta Ads tabs. */
 export const TOOLBAR_BUTTON =
@@ -181,34 +183,13 @@ export function LevelSwitch({
   );
 }
 
-function isoLocal(date: Date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function daysBack(days: number) {
-  const date = new Date();
-  date.setDate(date.getDate() - days);
-  return isoLocal(date);
-}
-
-/** "2026-08-01" -> "1 Aug 2026" (or "1 Aug" without the year). */
-function shortDay(iso: string, withYear = true) {
-  return formatDate(new Date(`${iso.slice(0, 10)}T00:00:00`), withYear ? undefined : { short: true });
-}
-
-export function rangeLabel(from: string, to: string) {
-  if (!from || !to) return "Pick dates";
-  const sameYear = from.slice(0, 4) === to.slice(0, 4);
-  return `${shortDay(from, !sameYear)} – ${shortDay(to)}`;
-}
+/** A row of the dates menu: the quick choices and "Pick dates". */
+const MENU_ROW = "flex min-h-10 w-full items-center gap-2 rounded-xl px-3 text-left font-label text-sm font-bold transition-colors";
 
 /**
- * The dates pill and its menu: quick ranges, a custom range, and -- at the
- * bottom -- the account's history date ("Anril has ad data from …"), which used
- * to be its own button.
+ * The dates pill and its menu: quick ranges with the dates they cover, "Pick
+ * dates" for a calendar, and how far back the account's ad data goes. The
+ * calendar and the history setting each take over the menu, with a back arrow.
  */
 export function DatesMenu({
   dateFrom,
@@ -226,42 +207,30 @@ export function DatesMenu({
   historyNote: ReactNode;
 }) {
   const { data: syncStart } = useSyncStart();
-  const [open, setOpen] = useState(false);
-  const [customFrom, setCustomFrom] = useState(dateFrom);
-  const [customTo, setCustomTo] = useState(dateTo);
-  const ref = useDismiss(open, () => setOpen(false));
-  const today = isoLocal(new Date());
-  const firstDay = (syncStart?.start_date ?? syncStart?.earliest_ad_start ?? "").slice(0, 10);
+  const [view, setView] = useState<"closed" | "list" | "calendar" | "history">("closed");
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const open = view !== "closed";
+  const ref = useDismiss(open, () => setView("closed"));
   const now = new Date();
-  const presets = [
-    { label: "Last 7 days", from: daysBack(6), to: today },
-    { label: "Last 30 days", from: daysBack(29), to: today },
-    { label: "This month", from: isoLocal(new Date(now.getFullYear(), now.getMonth(), 1)), to: today },
-    {
-      label: "Last month",
-      from: isoLocal(new Date(now.getFullYear(), now.getMonth() - 1, 1)),
-      to: isoLocal(new Date(now.getFullYear(), now.getMonth(), 0)),
-    },
-    ...(firstDay ? [{ label: "Everything", from: firstDay, to: today, hint: `from ${shortDay(firstDay, false)}` }] : []),
-  ];
+  const presets = datePresets(now, (syncStart?.start_date ?? syncStart?.earliest_ad_start ?? "").slice(0, 10));
   const current = presets.find((preset) => preset.from === dateFrom && preset.to === dateTo);
-
-  function toggle() {
-    setCustomFrom(dateFrom);
-    setCustomTo(dateTo);
-    setOpen((visible) => !visible);
-  }
 
   function choose(from: string, to: string) {
     onChange(from, to);
-    setOpen(false);
+    setView("closed");
+    triggerRef.current?.focus();
+  }
+
+  function rowLook(selected: boolean) {
+    return selected ? "bg-primary-50 text-primary-800" : "text-[#0A1528] hover:bg-stone-50";
   }
 
   return (
     <div ref={ref} className="relative shrink-0">
       <button
+        ref={triggerRef}
         type="button"
-        onClick={toggle}
+        onClick={() => setView(open ? "closed" : "list")}
         aria-expanded={open}
         aria-haspopup="dialog"
         className="flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl border border-primary-200 bg-primary-50 px-3 font-label text-xs font-bold text-primary-800 shadow-sm transition-colors hover:bg-primary-100"
@@ -271,54 +240,52 @@ export function DatesMenu({
         <ChevronDown size={12} strokeWidth={2.5} className={cn("transition-transform", open && "rotate-180")} />
       </button>
       {open && (
-        <div role="dialog" aria-label="Dates" className="absolute left-0 top-11 z-30 w-[320px] max-w-[calc(100vw-2rem)] rounded-2xl border border-[#e2e8f0] bg-white p-3 shadow-xl">
-          <p className="mb-1.5 px-1 font-label text-[10px] font-bold uppercase tracking-wider text-on-surface-muted">Show numbers for</p>
-          <div className="space-y-0.5">
-            {presets.map((preset) => {
-              const selected = current?.label === preset.label;
-              return (
-                <button
-                  key={preset.label}
-                  type="button"
-                  onClick={() => choose(preset.from, preset.to)}
-                  className={cn(
-                    "flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left font-label text-xs font-bold",
-                    selected ? "bg-primary-50 text-primary-800" : "text-[#334155] hover:bg-stone-50",
-                  )}
-                >
-                  <span className="flex-1">{preset.label}</span>
-                  {"hint" in preset && preset.hint && <span className="font-body text-[10px] font-semibold text-[#64748b]">{preset.hint}</span>}
-                  {selected && <Check size={13} className="text-primary-600" />}
-                </button>
-              );
-            })}
-          </div>
-          <div className="mt-2 border-t border-[#eef2f6] pt-2.5">
-            <p className="mb-1.5 px-1 font-label text-[10px] font-bold uppercase tracking-wider text-on-surface-muted">Custom</p>
-            <div className="grid grid-cols-2 gap-2">
-              <label className="flex flex-col gap-1 font-label text-[10px] font-bold text-[#64748b]">
-                From
-                <input type="date" value={customFrom} max={customTo || today} onChange={(event) => setCustomFrom(event.target.value)}
-                  className="h-8 rounded-lg border border-[#e2e8f0] px-2 font-body text-xs font-semibold text-on-surface focus:outline-none focus:ring-2 focus:ring-primary-200" />
-              </label>
-              <label className="flex flex-col gap-1 font-label text-[10px] font-bold text-[#64748b]">
-                To
-                <input type="date" value={customTo} min={customFrom} max={today} onChange={(event) => setCustomTo(event.target.value)}
-                  className="h-8 rounded-lg border border-[#e2e8f0] px-2 font-body text-xs font-semibold text-on-surface focus:outline-none focus:ring-2 focus:ring-primary-200" />
-              </label>
-            </div>
-            <button
-              type="button"
-              disabled={!customFrom || !customTo || customFrom > customTo}
-              onClick={() => choose(customFrom, customTo)}
-              className="mt-2 flex h-8 w-full items-center justify-center rounded-xl bg-primary font-label text-xs font-bold text-white transition hover:bg-primary/90 disabled:opacity-40"
-            >
-              Apply
-            </button>
-          </div>
-          <DataFromPicker variant="inline" className="mt-2.5" canManage={canManage} onSaved={onHistorySaved} note={historyNote} />
+        <div role="dialog" aria-label="Dates" className="absolute left-0 top-11 z-30 w-[19.5rem] max-w-[calc(100vw-2rem)] rounded-2xl border border-[#e2e8f0] bg-white p-2 shadow-xl">
+          {view === "list" && (
+            <>
+              {presets.map((preset) => {
+                const selected = current?.label === preset.label;
+                return (
+                  <button key={preset.label} type="button" aria-pressed={selected} onClick={() => choose(preset.from, preset.to)} className={cn(MENU_ROW, rowLook(selected))}>
+                    <span className="flex-1">{preset.label}</span>
+                    <span className={cn("whitespace-nowrap font-body text-xs font-medium", selected ? "text-primary-900" : "text-[#64748b]")}>
+                      {shortDay(preset.from, false)} – {shortDay(preset.to, false)}
+                    </span>
+                  </button>
+                );
+              })}
+              <button type="button" aria-pressed={!current} onClick={() => setView("calendar")} className={cn(MENU_ROW, rowLook(!current))}>
+                <span className="flex-1">Pick dates</span>
+                <ChevronRight size={15} aria-hidden="true" />
+              </button>
+              <HistoryRow canManage={canManage} onChange={() => setView("history")} />
+            </>
+          )}
+          {view === "calendar" && (
+            <>
+              <MenuHead title="Pick dates" onBack={() => setView("list")} />
+              <RangeCalendar from={dateFrom} to={dateTo} max={isoLocal(now)} onPick={choose} />
+            </>
+          )}
+          {view === "history" && (
+            <>
+              <MenuHead title="How far back should Anril pull ad data?" onBack={() => setView("list")} />
+              <HistoryPanel note={historyNote} onSaved={onHistorySaved} onDone={() => setView((now) => (now === "history" ? "list" : now))} />
+            </>
+          )}
         </div>
       )}
+    </div>
+  );
+}
+
+function MenuHead({ title, onBack }: { title: string; onBack: () => void }) {
+  return (
+    <div className="mb-1 flex items-center gap-1 font-label text-[13px] font-bold text-[#0A1528]">
+      <button type="button" autoFocus aria-label="Back" onClick={onBack} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-stone-100">
+        <ChevronLeft size={16} />
+      </button>
+      {title}
     </div>
   );
 }

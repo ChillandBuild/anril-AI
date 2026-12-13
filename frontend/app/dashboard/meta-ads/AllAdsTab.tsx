@@ -43,9 +43,9 @@ import {
   DatesMenu,
   LevelSwitch,
   SummaryCard,
-  rangeLabel,
   type ReportLevel,
 } from "./reportControls";
+import { rangeLabel } from "./dateRanges";
 
 const COLUMNS_STORAGE_KEY = "anril.metaAds.allAds.columns";
 const DEFAULT_COLUMN_KEYS = [
