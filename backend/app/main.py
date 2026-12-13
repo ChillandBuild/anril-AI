@@ -33,7 +33,7 @@ from app.routes import companions, companion_kb, companion_public
 from app.routes import brain
 from app.routes import brain_sandbox
 from app.routes import operator_brain
-from app.routes import operator_mcp, operator_leads, operator_broadcasts
+from app.routes import operator_mcp, operator_leads, operator_broadcasts, operator_modules
 from app.routes import claude_connector
 from app.routes import brand_icon
 from app.routes import customer_groups
@@ -586,6 +586,7 @@ app.include_router(owner_whatsapp_routes.router, prefix="/api/v1/owner-whatsapp"
 app.include_router(brand_icon.public_router)
 app.include_router(operator_leads.router, prefix="/api/v1/operator", tags=["operator"])
 app.include_router(operator_broadcasts.router, prefix="/api/v1/operator", tags=["operator"])
+app.include_router(operator_modules.router, prefix="/api/v1/operator", tags=["operator"])
 app.include_router(sms.router, prefix="/api/v1/sms", tags=["sms"], dependencies=_auth)
 app.include_router(sms_contacts.router, prefix="/api/v1/sms", tags=["sms-contacts"], dependencies=_auth)
 app.include_router(sms_webhooks.router, tags=["sms-webhook"])
