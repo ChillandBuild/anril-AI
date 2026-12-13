@@ -41,7 +41,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
   if (status && !status.has_tenant && !(acting && status.is_system_admin)) {
     // Operator accounts are system_admins with no tenant — send them to the
     // operator console, not the client onboarding flow.
-    redirect(status.is_system_admin ? "/operator" : "/dashboard/onboarding");
+    redirect(status.is_system_admin ? "/operator/attention" : "/dashboard/onboarding");
   }
 
   return (

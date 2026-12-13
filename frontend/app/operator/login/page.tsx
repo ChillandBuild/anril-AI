@@ -52,7 +52,7 @@ export default function OperatorLoginPage() {
 
       // Coming from the Claude consent screen? Go back there. Anything else is ignored.
       const next = safeOperatorNext(new URLSearchParams(window.location.search).get("next"));
-      router.push(next ?? "/operator");
+      router.push(next ?? "/operator/attention");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Login failed");
     } finally {
