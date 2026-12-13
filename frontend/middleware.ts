@@ -1,15 +1,21 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { actingTenantFromCookies, dashboardUsesOperatorLogin } from "@/lib/acting";
 import { OPERATOR_AUTH_COOKIE, isDashboardAuthCookie, isOperatorPath } from "@/lib/supabase/operator";
 
 export async function middleware(request: NextRequest) {
   const isDashboardRoute = request.nextUrl.pathname.startsWith("/dashboard");
   // The Operator Console has its own login cookie, so it is refreshed (below) under that name.
-  const isOperatorRoute = isOperatorPath(request.nextUrl.pathname);
+  // An admin acting for a client opens /dashboard with the admin login (cookie only selects the client;
+  // the backend checks the admin on every request). No acting cookie: this is all false and nothing changes.
+  const hasOperatorCookie = request.cookies.getAll().some((c) => c.name.startsWith(OPERATOR_AUTH_COOKIE));
+  const actingAsAdmin =
+    isDashboardRoute && dashboardUsesOperatorLogin(actingTenantFromCookies(request.headers.get("cookie")), hasOperatorCookie);
+  const isOperatorRoute = isOperatorPath(request.nextUrl.pathname) || actingAsAdmin;
 
   // Fast path: a protected route with no auth cookie at all goes straight to
   // /login without asking Supabase. (A cookie is never trusted without a check.)
-  const hasAuthCookies = request.cookies.getAll().some((c) => isDashboardAuthCookie(c.name));
+  const hasAuthCookies = actingAsAdmin || request.cookies.getAll().some((c) => isDashboardAuthCookie(c.name));
 
   if (!hasAuthCookies && isDashboardRoute) {
     const url = request.nextUrl.clone();

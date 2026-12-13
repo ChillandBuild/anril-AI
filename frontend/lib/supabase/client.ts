@@ -1,4 +1,5 @@
 import { createBrowserClient } from "@supabase/ssr";
+import { currentActingTenant } from "../acting";
 import { OPERATOR_AUTH_COOKIE, isOperatorPath } from "./operator";
 
 const options = { auth: { experimental: { passkey: true } } };
@@ -18,7 +19,9 @@ export function setLoginScope(scope: LoginScope | null) {
 
 function wantsOperator(): boolean {
   if (forcedScope) return forcedScope === "operator";
-  return typeof window !== "undefined" && isOperatorPath(window.location.pathname);
+  if (typeof window !== "undefined" && isOperatorPath(window.location.pathname)) return true;
+  // An admin acting for a client reads the dashboard with the admin login (see lib/acting.ts).
+  return currentActingTenant() !== null;
 }
 
 /**

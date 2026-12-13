@@ -1,6 +1,8 @@
 import localFont from "next/font/local";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { cookies } from "next/headers";
+import { ACTING_COOKIE, validActingTenant } from "@/lib/acting";
 import { serverFetchJson } from "@/lib/serverApi";
 import { ClientLayout } from "./ClientLayout";
 import { MustChangePasswordGate } from "@/components/first-setup/MustChangePasswordGate";
@@ -34,7 +36,9 @@ export default async function DashboardLayout({ children }: { children: React.Re
 
   // redirect() must live OUTSIDE any try/catch — it throws NEXT_REDIRECT, and
   // the previous catch {} swallowed it, silently breaking onboarding routing.
-  if (status && !status.has_tenant) {
+  // An admin acting for a client has no tenant of their own: the client's data comes via X-Acting-Tenant.
+  const acting = validActingTenant((await cookies()).get(ACTING_COOKIE)?.value) !== null;
+  if (status && !status.has_tenant && !(acting && status.is_system_admin)) {
     // Operator accounts are system_admins with no tenant — send them to the
     // operator console, not the client onboarding flow.
     redirect(status.is_system_admin ? "/operator" : "/dashboard/onboarding");

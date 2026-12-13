@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/client";
+import { actingHeaders, currentActingTenant } from "@/lib/acting";
 import type { ProfileResponse } from "@/app/dashboard/knowledge/profileSections";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "https://aira-ai-5tfr.onrender.com";
@@ -8,7 +9,7 @@ export async function getAuthHeaders(): Promise<Record<string, string>> {
   const supabase = createClient();
   const { data: { session } } = await supabase.auth.getSession();
   if (!session) return {};
-  return { Authorization: `Bearer ${session.access_token}` };
+  return { Authorization: `Bearer ${session.access_token}`, ...actingHeaders(currentActingTenant()) };
 }
 
 /** Filters shared by the leads list, its summary and the export, so the numbers match the table. */

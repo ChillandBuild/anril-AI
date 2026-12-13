@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import { operatorFetch, relTime } from "@/lib/operator";
 import { SkeletonTable } from "../components/skeleton";
 import type { SectionType } from "../sidebar";
+import { startActing } from "@/lib/acting";
+import { clearRoleCache } from "@/app/dashboard/contexts/AuthRoleContext";
 
 type ModuleState = "off" | "active" | "idle" | "unused" | "unchecked";
 
@@ -63,11 +65,21 @@ export function ModulesView({ tenantId, onOpenSection }: { tenantId: string; onO
 
   return (
     <div className="space-y-4">
-      <div>
+      <div className="flex items-start justify-between gap-4">
+        <div>
         <h2 className="text-lg font-bold text-ink">Modules</h2>
         <p className="text-sm text-ink-muted mt-1">
           Every part of this client&apos;s dashboard, with whether it is on and when it last did anything. Modules with a problem come first.
         </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => { clearRoleCache(); startActing(tenantId); window.location.href = "/dashboard"; }}
+          className="shrink-0 rounded-lg bg-primary px-3 py-2 text-xs font-bold text-white"
+          title="Open this client's own dashboard as its owner. Every change you save is written to the audit log."
+        >
+          Act for this client
+        </button>
       </div>
       <div className="rounded-xl border border-[#e2e8f0] bg-background overflow-x-auto">
         <table className="w-full text-sm">

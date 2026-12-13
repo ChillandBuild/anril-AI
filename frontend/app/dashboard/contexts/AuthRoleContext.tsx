@@ -1,6 +1,7 @@
 "use client";
 import { createContext, useContext, useEffect, useState, ReactNode } from "react";
 import { API_URL } from "@/lib/api";
+import { actingHeaders, currentActingTenant } from "@/lib/acting";
 import { createClient } from "@/lib/supabase/client";
 
 interface RoleCtx {
@@ -128,7 +129,7 @@ export function AuthRoleProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      const auth: Record<string, string> = session ? { Authorization: `Bearer ${session.access_token}` } : {};
+      const auth: Record<string, string> = session ? { Authorization: `Bearer ${session.access_token}`, ...actingHeaders(currentActingTenant()) } : {};
       let lastError = "Could not load your workspace access.";
       for (let attempt = 1; attempt <= retries; attempt++) {
         try {
