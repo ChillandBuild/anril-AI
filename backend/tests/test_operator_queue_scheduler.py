@@ -116,6 +116,29 @@ def test_every_registered_task_is_listed_with_exactly_the_page_keys(fresh_db):
 
 
 @needs_pg
+def test_the_page_answer_hides_people_in_a_real_failed_job(fresh_db):
+    from app.services import scheduler_console
+
+    bad = "recipient 919876543210 not allowed"
+    slot = int((NOW - timedelta(minutes=1)).timestamp())
+    seed_job(fresh_db, "sms-send", slot, "failed", NOW - timedelta(seconds=50), NOW - timedelta(seconds=40))
+    db = failures_db([{"error": bad}], errors=1)
+    db.table.return_value.select.return_value.in_.return_value.order.return_value.limit.return_value.execute.return_value.data = [
+        {"job_id": "sms-send", "status": "error", "ran_at": NOW.isoformat(), "error": bad}]
+
+    async def go():
+        async with open_queue(fresh_db):
+            return await scheduler_console.health()
+
+    with patch("app.main._scheduler_started_at", BOOT), patch("app.services.scheduler_console.get_supabase", return_value=db):
+        out = asyncio.run(go())
+    jobs = {j["id"]: j for j in out["jobs"]}
+    assert set(jobs["sms-send"]) == PAGE_KEYS
+    assert jobs["sms-send"]["last_error"] == out["recent_failures"][0]["error"] == "recipient (number hidden) not allowed"
+    assert jobs["token-health-check"]["last_error"] is None
+
+
+@needs_pg
 def test_next_run_and_interval_come_from_the_cron(fresh_db):
     jobs = build(fresh_db)
     minute = jobs["scheduled-broadcasts"]  # * * * * *

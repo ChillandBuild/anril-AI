@@ -154,6 +154,7 @@ class HidePeopleTests(unittest.TestCase):
             ("no mailbox for asha.k@example.com", "asha"),
             ("{'message': 'null value', 'details': 'Failing row contains (7, Asha, my father is ill).'}", "father"),
             ("Key (name)=(Asha Kumar) already exists", "Asha"),
+            ("Key (name)=(Asha (Sr) Kumar) already exists", "Kumar"),
         ):
             with self.subTest(raw=raw):
                 self.assertNotIn(gone, hide_people(raw))

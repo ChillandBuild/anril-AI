@@ -16,7 +16,7 @@ _LEVELS = ("error", "warning", "info")
 # What an error text can hold about a person. Order matters: whole copied rows first.
 _PERSONAL = (
     (re.compile(r"Failing row contains.*", re.S), "Failing row contains (hidden)"),
-    (re.compile(r"\)=\([^)]*\)"), ")=(hidden)"),
+    (re.compile(r"\)=\(.*\)"), ")=(hidden)"),
     (re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+"), "(email hidden)"),
     (re.compile(r"\+\d[\d\s-]{7,}\d|\b\d{5}[\s-]\d{5}\b|\d{7,}"), "(number hidden)"),
 )
