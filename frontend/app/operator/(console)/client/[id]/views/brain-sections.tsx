@@ -82,7 +82,7 @@ export function StatusDetail({ status }: { status: BrainStatus }) {
   );
 }
 
-function OperatorRowItem({ row, onOpenSection }: { row: OperatorRow; onOpenSection?: (section: string) => void }) {
+function OperatorRowItem({ row, onOpenSection }: { row: OperatorRow; onOpenSection?: (section: string, rowKey: string) => void }) {
   const openInPlace = row.section !== null && onOpenSection !== undefined;
   return (
     <li className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-xl border border-border-subtle bg-surface-low px-3 py-2.5">
@@ -93,7 +93,7 @@ function OperatorRowItem({ row, onOpenSection }: { row: OperatorRow; onOpenSecti
       <div className="flex shrink-0 items-center gap-3">
         <span className={`rounded-full px-2 py-0.5 font-label text-[10px] font-bold ${STATE_CLASS[row.state]}`}>{STATE_LABEL[row.state]}</span>
         {openInPlace ? (
-          <button type="button" className={LINK_CLASS} onClick={() => onOpenSection(row.section as string)}>Open in Config</button>
+          <button type="button" className={LINK_CLASS} onClick={() => onOpenSection(row.section as string, row.key)}>Open in Config</button>
         ) : (
           <Link href={row.href} className={LINK_CLASS}>Open</Link>
         )}
@@ -102,7 +102,7 @@ function OperatorRowItem({ row, onOpenSection }: { row: OperatorRow; onOpenSecti
   );
 }
 
-export function OperatorOnlyRows({ rows, onOpenSection }: { rows: OperatorRow[]; onOpenSection?: (section: string) => void }) {
+export function OperatorOnlyRows({ rows, onOpenSection }: { rows: OperatorRow[]; onOpenSection?: (section: string, rowKey: string) => void }) {
   return (
     <SectionCard title="Operator only" subtitle="Platform and provider settings the client never sees. Key values are never shown, only present or missing.">
       <ul className="flex flex-col gap-2">

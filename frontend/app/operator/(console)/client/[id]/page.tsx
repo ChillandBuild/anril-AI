@@ -1,9 +1,11 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
-import { useParams, useSearchParams } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { operatorFetch } from "@/lib/operator";
 import { ClientDetailSidebar } from "./sidebar";
 import { sectionFromUrl, type SectionType } from "./nav";
+import { configTabFromUrl, type ConfigTab } from "./views/config/setup";
+import { ConfirmModal } from "@/components/ConfirmModal";
 import { OverviewView } from "./views/overview";
 import { InboxView } from "./views/inbox";
 import { LeadsView } from "./views/leads";
@@ -31,6 +33,11 @@ export default function ClientDetailPage() {
   const { id: tenantId } = useParams<{ id: string }>();
   const searchParams = useSearchParams();
   const [section, setSection] = useState<SectionType>(() => sectionFromUrl(searchParams.get("section")));
+  const [configTab, setConfigTab] = useState<ConfigTab>(() => configTabFromUrl(searchParams.get("tab")));
+  const [configUnsaved, setConfigUnsaved] = useState(false);
+  // What to do once the admin agrees to lose the text they typed in Configuration.
+  const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
+  const router = useRouter();
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -50,6 +57,22 @@ export default function ClientDetailPage() {
   }, [tenantId]);
 
   useEffect(() => { loadOverview(); }, [loadOverview]);
+
+  // The address follows the open page, so a reload or a shared link lands on the same one.
+  function openSection(next: SectionType, tab: ConfigTab = "channels") {
+    const go = () => {
+      setSection(next);
+      setConfigTab(tab);
+      window.history.replaceState(null, "", next === "config" ? `?section=config&tab=${tab}` : `?section=${next}`);
+    };
+    if (next === "config") go();
+    else leaveConfig(go);
+  }
+
+  function leaveConfig(go: () => void) {
+    if (configUnsaved) setPendingLeave(() => go);
+    else go();
+  }
 
   async function handleToggleFeature(feature: string) {
     if (!overview) return;
@@ -157,7 +180,8 @@ export default function ClientDetailPage() {
       {/* Fixed sidebar */}
       <ClientDetailSidebar
         activeSection={section}
-        onSectionChange={setSection}
+        onSectionChange={openSection}
+        onBack={() => leaveConfig(() => router.push("/operator"))}
         enabledFeatures={tenant?.enabled_features || []}
         onToggleFeature={handleToggleFeature}
         featureUpdating={featureUpdating}
@@ -198,17 +222,29 @@ export default function ClientDetailPage() {
 
         {/* Main content */}
         <div className="px-7 py-6">
-          <SectionContent section={section} tenantId={tenantId} overview={overview} onReload={loadOverview} setError={setError} onOpenSection={setSection} onToggleFeature={handleToggleFeature} featureUpdating={featureUpdating} />
+          <SectionContent section={section} tenantId={tenantId} overview={overview} onReload={loadOverview} setError={setError} onOpenSection={openSection} configTab={configTab} onConfigUnsaved={setConfigUnsaved} onToggleFeature={handleToggleFeature} featureUpdating={featureUpdating} />
         </div>
       </div>
+
+      <ConfirmModal
+        open={pendingLeave !== null}
+        onClose={() => setPendingLeave(null)}
+        onConfirm={() => { pendingLeave?.(); setPendingLeave(null); }}
+        title="Leave without saving?"
+        description="Text you typed in Configuration is not saved yet. If you leave, it is lost."
+        confirmLabel="Leave"
+        cancelLabel="Stay"
+        tone="warning"
+      />
     </>
   );
 }
 
-function SectionContent({ section, tenantId, overview, onReload, setError, onOpenSection, onToggleFeature, featureUpdating }: {
+function SectionContent({ section, tenantId, overview, onReload, setError, onOpenSection, configTab, onConfigUnsaved, onToggleFeature, featureUpdating }: {
   section: SectionType; tenantId: string; overview: OverviewData | null;
   onReload: () => void; setError: (e: string | null) => void;
-  onOpenSection: (section: SectionType) => void;
+  onOpenSection: (section: SectionType, tab?: ConfigTab) => void;
+  configTab: ConfigTab; onConfigUnsaved: (unsaved: boolean) => void;
   onToggleFeature: (feature: string) => void; featureUpdating: boolean;
 }) {
   switch (section) {
@@ -245,7 +281,15 @@ function SectionContent({ section, tenantId, overview, onReload, setError, onOpe
     case "brain":
       return <BrainView tenantId={tenantId} onOpenSection={onOpenSection} />;
     case "config":
-      return <ConfigView tenantId={tenantId} />;
+      return (
+        <ConfigView
+          tenantId={tenantId}
+          tab={configTab}
+          onTabChange={(tab) => onOpenSection("config", tab)}
+          onOpenSection={onOpenSection}
+          onUnsavedChange={onConfigUnsaved}
+        />
+      );
     case "entitlements":
       return <EntitlementsView tenantId={tenantId} />;
     case "private-send":

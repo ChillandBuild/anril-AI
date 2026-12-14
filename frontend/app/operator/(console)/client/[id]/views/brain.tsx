@@ -10,7 +10,8 @@ import { TestAira } from "@/components/brain/TestAira";
 import { isOperatorBrainResponse, type OperatorBrainResponse } from "@/components/brain/operatorBrain";
 import { operatorFetch } from "@/lib/operator";
 import { SkeletonCard, SkeletonTable } from "../components/skeleton";
-import type { SectionType } from "../sidebar";
+import type { SectionType } from "../nav";
+import { tabForBrainRow, type ConfigTab } from "./config/setup";
 import {
   FallbackSection,
   HistorySection,
@@ -22,7 +23,7 @@ import {
 interface BrainViewProps {
   tenantId: string;
   /** Switches the client console to another view (used by "Open in Config"). */
-  onOpenSection?: (section: SectionType) => void;
+  onOpenSection?: (section: SectionType, tab?: ConfigTab) => void;
 }
 
 export function BrainView({ tenantId, onOpenSection }: BrainViewProps) {
@@ -84,7 +85,7 @@ export function BrainView({ tenantId, onOpenSection }: BrainViewProps) {
         { id: "approvals", label: "Needs attention", description: "Items waiting for the client to review or fix.", count: brain.waiting.count, content: <WaitingReadOnly waiting={brain.waiting} /> },
         { id: "knowledge", label: "What Anril knows", description: "The information this client has given Anril.", content: <InputsList inputs={brain.inputs} readOnly /> },
         { id: "handovers", label: "Handovers", description: "Conversations that needed a person and fallback signals.", content: <><HandoverFeed handovers={brain.handovers} readOnly /><FallbackSection signals={brain.fallback_signals} /></> },
-        { id: "operations", label: "Operations", description: "Operator configuration checks and recent history.", content: <><OperatorOnlyRows rows={brain.operator_rows} onOpenSection={onOpenSection && ((section) => onOpenSection(section as SectionType))} /><HistorySection history={brain.history} /><div className="rounded-xl bg-surface-low p-4"><h2 className="font-display text-sm font-extrabold text-ink">Inspect a customer’s context</h2><p className="mt-1 font-body text-sm text-ink-secondary">Open a conversation in Inbox and select “What Anril saw” to reconstruct the information Anril would see now.</p>{onOpenSection && <button type="button" onClick={() => onOpenSection("conversations")} className="mt-2 min-h-10 font-label text-sm font-bold text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Open Inbox</button>}</div></> },
+        { id: "operations", label: "Operations", description: "Operator configuration checks and recent history.", content: <><OperatorOnlyRows rows={brain.operator_rows} onOpenSection={onOpenSection && ((section, rowKey) => onOpenSection(section as SectionType, tabForBrainRow(rowKey)))} /><HistorySection history={brain.history} /><div className="rounded-xl bg-surface-low p-4"><h2 className="font-display text-sm font-extrabold text-ink">Inspect a customer’s context</h2><p className="mt-1 font-body text-sm text-ink-secondary">Open a conversation in Inbox and select “What Anril saw” to reconstruct the information Anril would see now.</p>{onOpenSection && <button type="button" onClick={() => onOpenSection("conversations")} className="mt-2 min-h-10 font-label text-sm font-bold text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Open Inbox</button>}</div></> },
         { id: "test", scrollable: false, label: "Test Anril", description: "Try a customer message using this client’s Anril.", content: <TestAira key={tenantId} endpoint={`/api/v1/operator/clients/${tenantId}/brain/sandbox`} canUse /> },
       ]} />
     </div>

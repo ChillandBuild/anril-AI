@@ -1,6 +1,5 @@
 "use client";
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import { Phone, ChevronDown, ChevronRight, ArrowLeft, Power } from "lucide-react";
 import { OperatorToggle } from "../../components/operator-toggle";
 import {
@@ -17,6 +16,7 @@ interface SidebarProps {
   onToggleFeature: (feature: string) => void;
   featureUpdating: boolean;
   tenantName: string;
+  onBack: () => void;
   /** "suspended" turns the Suspend entry into Activate. */
   tenantStatus?: string;
 }
@@ -53,10 +53,9 @@ function OperatorGroup({ group, activeSection, children }: {
 }
 
 export function ClientDetailSidebar({
-  activeSection, onSectionChange, enabledFeatures, onToggleFeature, featureUpdating, tenantName, tenantStatus
+  activeSection, onSectionChange, enabledFeatures, onToggleFeature, featureUpdating, tenantName, tenantStatus, onBack
 }: SidebarProps) {
   const [tcExpanded, setTcExpanded] = useState(true);
-  const router = useRouter();
 
   const isEnabled = (key: string) => enabledFeatures.includes(key);
   const outboundOn = isEnabled("outbound_leads");
@@ -139,7 +138,7 @@ export function ClientDetailSidebar({
     >
       <div className="px-4 py-4 border-b border-[#e2e8f0]">
         <button
-          onClick={() => router.push("/operator")}
+          onClick={onBack}
           className="flex items-center gap-1.5 text-xs text-ink-secondary hover:text-ink transition-colors mb-2"
         >
           <ArrowLeft size={12} /> Back to Clients

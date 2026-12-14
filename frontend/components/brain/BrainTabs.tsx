@@ -10,12 +10,14 @@ import type { BrainSection } from "./BrainWorkspace";
  * panels stay mounted once visited so a half-typed test chat survives switching tabs. The page scrolls,
  * not each panel.
  */
-export function BrainTabs({ sections, activeId, onSelect, actions }: {
+export function BrainTabs({ sections, activeId, onSelect, actions, label = "Anril Brain sections" }: {
   sections: BrainSection[];
   activeId: string;
   onSelect: (id: string) => void;
   /** Page controls shown on the tabs row from xl up (above the tabs on narrower screens). */
   actions?: ReactNode;
+  /** Names the tab row for screen readers. */
+  label?: string;
 }) {
   const instanceId = useId();
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -41,7 +43,7 @@ export function BrainTabs({ sections, activeId, onSelect, actions }: {
       {actions && (
         <div className="flex shrink-0 items-center justify-end xl:order-last xl:border-b xl:border-border-subtle xl:pl-4">{actions}</div>
       )}
-      <div role="tablist" aria-label="Anril Brain sections" className="flex min-w-0 flex-1 flex-nowrap gap-1 overflow-x-auto border-b border-border-subtle [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div role="tablist" aria-label={label} className="flex min-w-0 flex-1 flex-nowrap gap-1 overflow-x-auto border-b border-border-subtle [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {sections.map((section, index) => {
           const selected = section.id === active.id;
           return (
