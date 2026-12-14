@@ -69,7 +69,7 @@ export function OperatorSidebar({ userEmail }: { userEmail: string }) {
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`px-4 py-2 rounded-xl text-sm font-medium transition-all duration-200 ${
+                  className={`whitespace-nowrap px-3 py-2 rounded-xl text-sm font-medium transition-all duration-200 ${
                     isActive
                       ? "bg-primary-light text-primary"
                       : "text-ink-secondary hover:bg-surface-mid hover:text-ink"
