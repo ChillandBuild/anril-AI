@@ -1,4 +1,4 @@
-"""Operator scheduler console (SPEC.md M4): the Scheduler page rows, pause and run-now, read from
+"""Scheduler console (SPEC.md M4): the Developer console's Schedulers page rows, pause and run-now, read from
 procrastinate_jobs/events and task_controls.
 
 Needs a throwaway Postgres: set QUEUE_TEST_DSN (never the live database)."""
@@ -90,11 +90,11 @@ def failures_db(rows=None, errors=0):
 
 
 def build(dsn, db=None):
-    from app.routes import operator
+    from app.services import scheduler_console
 
     async def go():
         async with open_queue(dsn):
-            return await operator._build_scheduler_jobs(db or failures_db(), NOW)
+            return await scheduler_console.build_jobs(db or failures_db(), NOW)
 
     with patch("app.main._scheduler_started_at", BOOT):
         return {j["id"]: j for j in asyncio.run(go())}
@@ -170,21 +170,21 @@ def test_a_paused_task_reports_paused_and_no_next_run(fresh_db):
 
 
 def call(dsn, coro_fn):
-    from app.routes import operator
+    from app.services import scheduler_console
 
     async def go():
         async with open_queue(dsn):
-            return await coro_fn(operator)
+            return await coro_fn(scheduler_console)
 
     return asyncio.run(go())
 
 
 @needs_pg
 def test_toggle_flips_task_controls_and_back(fresh_db):
-    first = call(fresh_db, lambda op: op.toggle_scheduler_job("sms-send", _admin={}))
+    first = call(fresh_db, lambda op: op.toggle("sms-send", "u"))
     assert first["id"] == "sms-send" and first["paused"] is True and first["next_run"] is None
     assert sql(fresh_db, "SELECT paused FROM procrastinate.task_controls WHERE task_name='sms-send'") == [(True,)]
-    second = call(fresh_db, lambda op: op.toggle_scheduler_job("sms-send", _admin={}))
+    second = call(fresh_db, lambda op: op.toggle("sms-send", "u"))
     assert second["paused"] is False and second["next_run"]
     assert sql(fresh_db, "SELECT paused FROM procrastinate.task_controls WHERE task_name='sms-send'") == [(False,)]
 
@@ -192,14 +192,14 @@ def test_toggle_flips_task_controls_and_back(fresh_db):
 @needs_pg
 def test_toggle_unknown_task_is_404(fresh_db):
     with pytest.raises(HTTPException) as e:
-        call(fresh_db, lambda op: op.toggle_scheduler_job("nope", _admin={}))
+        call(fresh_db, lambda op: op.toggle("nope", "u"))
     assert e.value.status_code == 404 and e.value.detail == "Job 'nope' not found"
     assert sql(fresh_db, "SELECT count(*) FROM procrastinate.task_controls") == [(0,)]
 
 
 @needs_pg
 def test_run_now_defers_a_job_with_a_timestamp(fresh_db):
-    out = call(fresh_db, lambda op: op.run_scheduler_job("sms-send", _admin={"user_id": "u"}))
+    out = call(fresh_db, lambda op: op.run("sms-send", "u"))
     assert out["id"] == "sms-send" and out["triggered"] is True and out["next_run"]
     rows = sql(fresh_db, "SELECT task_name, queue_name, status::text, args->>'timestamp' "
                          "FROM procrastinate.procrastinate_jobs")
@@ -211,7 +211,7 @@ def test_run_now_defers_a_job_with_a_timestamp(fresh_db):
 def test_run_now_on_a_paused_task_is_409_and_defers_nothing(fresh_db):
     sql(fresh_db, "INSERT INTO procrastinate.task_controls (task_name, paused) VALUES ('sms-send', true)")
     with pytest.raises(HTTPException) as e:
-        call(fresh_db, lambda op: op.run_scheduler_job("sms-send", _admin={}))
+        call(fresh_db, lambda op: op.run("sms-send", "u"))
     assert e.value.status_code == 409 and "paused" in e.value.detail
     assert sql(fresh_db, "SELECT count(*) FROM procrastinate.procrastinate_jobs") == [(0,)]
 
@@ -219,27 +219,27 @@ def test_run_now_on_a_paused_task_is_409_and_defers_nothing(fresh_db):
 @needs_pg
 def test_run_now_unknown_task_is_404(fresh_db):
     with pytest.raises(HTTPException) as e:
-        call(fresh_db, lambda op: op.run_scheduler_job("nope", _admin={}))
+        call(fresh_db, lambda op: op.run("nope", "u"))
     assert e.value.status_code == 404
 
 
 def test_a_closed_queue_app_answers_503_on_every_scheduler_route():
-    from app.routes import operator
+    from app.services import scheduler_console
 
     async def attempts():
         out = []
         for fn in (
-            lambda: operator._build_scheduler_jobs(MagicMock(), NOW),
-            lambda: operator.toggle_scheduler_job("sms-send", _admin={}),
-            lambda: operator.run_scheduler_job("sms-send", _admin={}),
-            lambda: operator.scheduler_health(_admin={}),
+            lambda: scheduler_console.build_jobs(MagicMock(), NOW),
+            lambda: scheduler_console.toggle("sms-send", "u"),
+            lambda: scheduler_console.run("sms-send", "u"),
+            lambda: scheduler_console.health(),
         ):
             with pytest.raises(HTTPException) as e:
                 await fn()
             out.append((e.value.status_code, e.value.detail))
         return out
 
-    with patch("app.routes.operator.get_supabase"):
+    with patch("app.services.scheduler_console.get_supabase"):
         # queue_app is never opened in this test: AppNotOpen -> 503
         result = asyncio.run(attempts())
     assert result == [(503, "Task queue not connected")] * 4

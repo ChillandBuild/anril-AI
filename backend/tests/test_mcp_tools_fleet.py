@@ -33,18 +33,18 @@ class FleetAlertsTests(unittest.TestCase):
 
 class SchedulerHealthTests(unittest.TestCase):
     def test_returns_scheduler_health(self):
-        with patch.object(tools_fleet.operator, "scheduler_health", new=AsyncMock(return_value={"jobs": []})) as m:
+        with patch.object(tools_fleet.scheduler_console, "health", new=AsyncMock(return_value={"jobs": []})) as m:
             out = asyncio.run(tools_fleet.scheduler_health())
         self.assertEqual(out, {"jobs": []})
-        m.assert_awaited_once_with(_admin=ADMIN)
+        m.assert_awaited_once_with()
 
 
 class SystemHealthTests(unittest.TestCase):
     def test_returns_system_health(self):
-        with patch.object(tools_fleet.operator, "system_health", return_value={"status": "healthy"}) as m:
+        with patch.object(tools_fleet.scheduler_console, "server_health", return_value={"status": "healthy"}) as m:
             out = tools_fleet.system_health()
         self.assertEqual(out, {"status": "healthy"})
-        m.assert_called_once_with(_admin=ADMIN)
+        m.assert_called_once_with()
 
 
 class FleetAiSpendTests(unittest.TestCase):

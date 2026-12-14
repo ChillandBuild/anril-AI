@@ -10,6 +10,7 @@ import anyio
 from app.admin_mcp.wrapper import admin_tool, resolve_client
 from app.db.supabase import get_supabase
 from app.routes import operator, operator_broadcasts, operator_sms
+from app.services import scheduler_console
 
 logger = logging.getLogger(__name__)
 _IST = timezone(timedelta(hours=5, minutes=30))
@@ -33,13 +34,13 @@ async def fleet_alerts() -> dict:
 @admin_tool(title="Scheduler health")
 async def scheduler_health() -> dict:
     """Each background job's next run, last run, recent error count, plus the latest failed or missed runs."""
-    return await operator.scheduler_health(_admin=_ADMIN)
+    return await scheduler_console.health()
 
 
 @admin_tool(title="System health")
 def system_health() -> dict:
     """Server health: uptime, memory, CPU, Python version and start time."""
-    return operator.system_health(_admin=_ADMIN)
+    return scheduler_console.server_health()
 
 
 @admin_tool(title="Fleet AI spend")
@@ -163,7 +164,7 @@ async def fleet_summary() -> dict:
     except Exception as exc:
         result["alerts_error"] = str(getattr(exc, "detail", exc))
     try:
-        result["scheduler"] = await operator.scheduler_health(_admin=_ADMIN)
+        result["scheduler"] = await scheduler_console.health()
     except Exception as exc:
         result["scheduler_error"] = str(getattr(exc, "detail", exc))
     return result

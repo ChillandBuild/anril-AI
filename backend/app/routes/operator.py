@@ -1,5 +1,4 @@
 import asyncio
-import contextlib
 import json
 import logging
 import re
@@ -25,6 +24,7 @@ from app.services.deal_settings import (
     clamp_deal_idle_close_days,
     validate_deal_idle_close_days,
 )
+from app.services import scheduler_console
 from app.services.fee_plans import fetch_all
 from app.services.entitlements import compute_period, compute_period_key, get_billing_period
 from app.services.plan_usage import live_usage_rows
@@ -2510,151 +2510,6 @@ def _parse_ts(value) -> datetime | None:
 _NOT_RUNNING_INTERVALS = 3
 
 
-@contextlib.contextmanager
-def _queue_connected():
-    """The queue app is opened by the lifespan only when the scheduler is on and DATABASE_URL is
-    set; anywhere else (or if Postgres is down) the console answers 503, not a crash."""
-    import procrastinate.exceptions
-    import psycopg
-    import psycopg_pool
-
-    try:
-        yield
-    except (procrastinate.exceptions.AppNotOpen, psycopg.OperationalError, psycopg_pool.PoolTimeout) as e:
-        logger.warning("Task queue not connected: %s", e)
-        raise HTTPException(status_code=503, detail="Task queue not connected")
-
-
-async def _build_scheduler_jobs(db, now) -> list[dict]:
-    """Each queue task's next run, pause state, last run and 24h error count.
-
-    Shared by `GET /scheduler-health` (the Scheduler page) and `GET /alerts` (the operator
-    alert center). Run state comes from the queue tables in one query; failures (last_error,
-    errors_24h) come from scheduler_runs, which the queue's safety middleware writes."""
-    from app.queue.status import build_jobs
-
-    day_ago = (now - timedelta(hours=24)).isoformat()
-
-    def failures(job_id):
-        last = (
-            db.table("scheduler_runs").select("status, ran_at, lateness_ms, error")
-            .eq("job_id", job_id).order("ran_at", desc=True).limit(1).execute()
-        )
-        errs = (
-            db.table("scheduler_runs").select("id", count="exact")
-            .eq("job_id", job_id).eq("status", "error").gte("ran_at", day_ago).execute()
-        )
-        return (last.data or [None])[0], errs.count or 0
-
-    async def runs_failures(job_id):
-        return await asyncio.to_thread(failures, job_id)  # sync Supabase: never on the event loop
-
-    from app.main import _scheduler_started_at
-
-    with _queue_connected():
-        return await build_jobs(_queue_app(), now, runs_failures, _scheduler_started_at)
-
-
-def _queue_app():
-    from app.queue import tasks  # noqa: F401  (registers the periodic tasks)
-    from app.queue.app import queue_app
-    return queue_app
-
-
-@router.get("/scheduler-health")
-async def scheduler_health(_admin: dict = Depends(get_system_admin)):
-    """System-wide scheduler health: each queue task's next run, last run
-    status/lag, recent error count, plus recent failures. Operator-only —
-    the jobs are platform-level (not per tenant)."""
-    from datetime import datetime, timezone
-
-    db = get_supabase()
-    now = datetime.now(timezone.utc)
-
-    jobs_out = await _build_scheduler_jobs(db, now)
-
-    recent_failures = await asyncio.to_thread(
-        lambda: db.table("scheduler_runs")
-        .select("job_id, status, ran_at, error")
-        .in_("status", ["error", "missed"])
-        .order("ran_at", desc=True)
-        .limit(20)
-        .execute()
-    )
-    return {
-        "jobs": jobs_out,
-        "recent_failures": recent_failures.data or [],
-        "server_time": now.isoformat(),
-    }
-
-
-@router.post("/scheduler/{job_id}/toggle")
-async def toggle_scheduler_job(job_id: str, _admin: dict = Depends(get_system_admin)):
-    """Pause a running job or resume a paused one. Operator-only."""
-    from app.queue import status as queue_status
-
-    queue_app = _queue_app()
-    if job_id not in queue_status.registered_tasks(queue_app):
-        raise HTTPException(status_code=404, detail=f"Job '{job_id}' not found")
-    with _queue_connected():
-        return await queue_status.toggle(queue_app, job_id, datetime.now(timezone.utc))
-
-
-@router.post("/scheduler/{job_id}/run")
-async def run_scheduler_job(job_id: str, _admin: dict = Depends(get_system_admin)):
-    """Queue one run of a scheduled task now, without touching its regular schedule.
-    Operator-only. A paused task is rejected rather than silently resumed."""
-    from app.queue import status as queue_status
-
-    queue_app = _queue_app()
-    if job_id not in queue_status.registered_tasks(queue_app):
-        raise HTTPException(status_code=404, detail=f"Job '{job_id}' not found")
-    now = datetime.now(timezone.utc)
-    with _queue_connected():
-        if await queue_status.is_paused(queue_app, job_id):
-            raise HTTPException(status_code=409, detail="Job is paused — resume it before running")
-        pt = await queue_status.run_now(queue_app, job_id, now)
-    # Scheduler jobs are platform-wide (no tenant_id), so record_audit_event is skipped;
-    # this warning is the audit trail.
-    logger.warning("Manual scheduler run triggered job_id=%s admin_id=%s", job_id, _admin.get("user_id"))
-    return {"id": job_id, "triggered": True, "next_run": queue_status.next_run(pt.cron, now).isoformat()}
-
-
-@router.get("/system-health")
-def system_health(_admin: dict = Depends(get_system_admin)):
-    """Platform-level health: uptime, memory, Python version, last keep-alive ping."""
-    import psutil, platform
-    from datetime import datetime, timezone
-    from app.main import _startup_time
-
-    now = datetime.now(timezone.utc)
-    uptime_seconds = (now - _startup_time).total_seconds()
-    process = psutil.Process()
-    mem = process.memory_info()
-
-    return {
-        "status": "healthy",
-        "uptime_seconds": int(uptime_seconds),
-        "uptime_human": _format_uptime(uptime_seconds),
-        "memory_mb": round(mem.rss / (1024 * 1024), 1),
-        "cpu_percent": process.cpu_percent(interval=0.1),
-        "python_version": platform.python_version(),
-        "server_time": now.isoformat(),
-        "started_at": _startup_time.isoformat(),
-    }
-
-
-def _format_uptime(seconds: float) -> str:
-    d = int(seconds // 86400)
-    h = int((seconds % 86400) // 3600)
-    m = int((seconds % 3600) // 60)
-    if d > 0:
-        return f"{d}d {h}h {m}m"
-    if h > 0:
-        return f"{h}h {m}m"
-    return f"{m}m"
-
-
 _INCIDENT_SEVERITY: dict[str, str] = {
     "token_invalid": "critical",
     "sms_pe_tm_proof": "info",
@@ -2691,7 +2546,7 @@ def compute_alerts(
     """Pure, DB-free aggregation of the operator alert center's signals.
 
     Takes already-fetched rows from the fleet cockpit (`_build_fleet_rows`),
-    scheduler health (`_build_scheduler_jobs`), and the `incidents` table, and
+    scheduler health (`scheduler_console.build_jobs`), and the `incidents` table, and
     turns them into a single deduped, severity-sorted alert feed. No DB access
     here — every branch is exercisable directly, mirroring `compute_fleet_health`.
 
@@ -2794,7 +2649,7 @@ def compute_alerts(
                 "tenant_name": None,
                 "source": "scheduler",
                 "created_at": job.get("last_run") or now.isoformat(),
-                "href": "/operator/scheduler",
+                "href": "/developer/schedulers",
             })
         elif not job.get("paused") and _job_not_running(job, now):
             add({
@@ -2809,7 +2664,7 @@ def compute_alerts(
                 "tenant_name": None,
                 "source": "scheduler",
                 "created_at": job.get("last_run") or now.isoformat(),
-                "href": "/operator/scheduler",
+                "href": "/developer/schedulers",
             })
         elif job.get("paused"):
             add({
@@ -2821,7 +2676,7 @@ def compute_alerts(
                 "tenant_name": None,
                 "source": "scheduler",
                 "created_at": now.isoformat(),
-                "href": "/operator/scheduler",
+                "href": "/developer/schedulers",
             })
 
     # --- Incident signals: recent open incidents ----------------------------
@@ -2872,7 +2727,7 @@ async def operator_alerts(_admin: dict = Depends(get_system_admin)):
         # in a thread, where it must not touch the event loop. With the queue down (or off on a
         # laptop) the other alerts still show.
         try:
-            scheduler_jobs = await _build_scheduler_jobs(db, now)
+            scheduler_jobs = await scheduler_console.build_jobs(db, now)
         except Exception as e:
             logger.warning("Operator alerts: scheduler jobs unavailable: %s", e)
             scheduler_jobs = []

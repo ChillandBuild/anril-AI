@@ -187,7 +187,7 @@ async def _prune_scheduler_runs() -> None:
 
 
 # When this process started the queue worker: the "not running" alert measures from here for a
-# job that has no successful run yet (operator._build_scheduler_jobs).
+# job that has no successful run yet (scheduler_console.build_jobs).
 _scheduler_started_at: datetime | None = None
 # The Procrastinate worker (SPEC.md): a task on this event loop.
 _queue_worker: asyncio.Task | None = None

@@ -3,7 +3,7 @@ import re
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -96,12 +96,27 @@ class DeveloperAccessTests(unittest.TestCase):
         app.dependency_overrides[get_current_user] = lambda: {"user_id": "admin", "email": ""}
         found = [(method, path) for path, ops in app.openapi()["paths"].items()
                  if path.startswith("/api/v1/developer") for method in ops]
-        self.assertIn(("get", ME), found)
+        self.assertLessEqual({("get", ME), ("get", "/api/v1/developer/schedulers"), ("get", "/api/v1/developer/server-health"),
+                              ("post", "/api/v1/developer/schedulers/{job_id}/toggle"),
+                              ("post", "/api/v1/developer/schedulers/{job_id}/run"), ("get", "/api/v1/developer/logs")}, set(found))
         with patch("app.dependencies.developer.get_supabase", return_value=_DB()):
             for method, path in found:
                 with self.subTest(method=method, path=path):
                     url = re.sub(r"\{[^}]+\}", TENANT, path)
                     self.assertEqual(self.client.request(method, url).status_code, 403)
+
+    def test_the_schedulers_left_the_admin_console(self):
+        paths = app.openapi()["paths"]
+        self.assertEqual([p for p in paths if p.startswith("/api/v1/operator/") and ("scheduler" in p or "system-health" in p)], [])
+
+    def test_developer_reaches_the_scheduler_and_logs(self):
+        jobs, logs = {"jobs": [], "recent_failures": []}, {"days": 30, "items": [], "unavailable": []}
+        with patch("app.routes.developer.scheduler_console.health", AsyncMock(return_value=jobs)):
+            self.assertEqual(self._get("dev", "/api/v1/developer/schedulers").json(), jobs)
+        with patch("app.routes.developer.get_supabase"), patch("app.routes.developer.developer_logs.recent", return_value=logs) as recent:
+            self.assertEqual(self._get("dev", "/api/v1/developer/logs?days=30").json(), logs)
+            self.assertEqual(recent.call_args.args[1], 30)
+            self.assertEqual(self._get("dev", "/api/v1/developer/logs?days=400").status_code, 422)
 
 
 if __name__ == "__main__":

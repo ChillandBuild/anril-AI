@@ -5,7 +5,7 @@ import { developerPage } from "../../nav";
 /** Any console page that is not built yet. */
 export default function DeveloperComingSoon({ params }: { params: { section: string } }) {
   const page = developerPage(params.section);
-  if (!page) notFound();
+  if (!page?.soon) notFound();
   return (
     <div className="mx-auto max-w-5xl px-5 py-8 lg:px-8">
       <h1 className="text-2xl font-bold text-ink">{page.label}</h1>

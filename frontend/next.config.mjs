@@ -29,6 +29,7 @@ const nextConfig = {
   },
   async redirects() {
     return [
+      { source: "/operator/scheduler", destination: "/developer/schedulers", permanent: false },
       { source: "/new", destination: "/", permanent: true },
       { source: "/new/:path*", destination: "/:path*", permanent: true },
     ];

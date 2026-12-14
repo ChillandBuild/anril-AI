@@ -1,14 +1,14 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Activity, Bot, Bug, CalendarClock, LogOut, ScrollText, SlidersHorizontal, type LucideIcon } from "lucide-react";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { AnrilLogo } from "@/components/logo";
 import { createClient } from "@/lib/supabase/client";
-import { DEVELOPER_NAV } from "../nav";
+import { DEVELOPER_NAV, type DeveloperSlug } from "../nav";
 
-const ICONS: Record<(typeof DEVELOPER_NAV)[number]["slug"], LucideIcon> = {
+const ICONS: Record<DeveloperSlug, LucideIcon> = {
   bugs: Bug,
   agents: Bot,
   "agent-rules": SlidersHorizontal,
@@ -22,6 +22,12 @@ export function DeveloperSidebar({ userEmail }: { userEmail: string }) {
   const pathname = usePathname();
   const router = useRouter();
   const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const currentLink = useRef<HTMLAnchorElement>(null);
+
+  // On a phone the links scroll sideways: bring the current one into view.
+  useEffect(() => {
+    currentLink.current?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [pathname]);
 
   async function signOut() {
     await createClient().auth.signOut({ scope: "local" });
@@ -45,6 +51,7 @@ export function DeveloperSidebar({ userEmail }: { userEmail: string }) {
           return (
             <Link
               key={slug}
+              ref={active ? currentLink : undefined}
               href={href}
               aria-current={active ? "page" : undefined}
               className={`flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-xl px-3 py-2 text-sm font-medium transition-colors ${

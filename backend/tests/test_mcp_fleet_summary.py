@@ -34,7 +34,7 @@ class FleetSummaryTests(unittest.TestCase):
              patch.object(operator_broadcasts, "client_broadcasts", side_effect=broadcasts) as sends, \
              patch.object(tools_fleet, "get_supabase", return_value=counting_db(7)), \
              patch.object(operator, "operator_alerts", alerts or AsyncMock(return_value={"alerts": []})), \
-             patch.object(operator, "scheduler_health", scheduler or AsyncMock(return_value={"jobs": []})):
+             patch.object(tools_fleet.scheduler_console, "health", scheduler or AsyncMock(return_value={"jobs": []})):
             return asyncio.run(tools_fleet.fleet_summary()), sends
 
     def test_one_row_per_active_client_with_operator_and_today_figures(self):
@@ -89,7 +89,7 @@ class FleetSummaryTests(unittest.TestCase):
              patch.object(operator_broadcasts, "client_broadcasts", return_value={"count": 0, "totals": {}}), \
              patch.object(tools_fleet, "get_supabase", return_value=counting_db(0)), \
              patch.object(operator, "operator_alerts", AsyncMock(return_value={})), \
-             patch.object(operator, "scheduler_health", AsyncMock(return_value={})):
+             patch.object(tools_fleet.scheduler_console, "health", AsyncMock(return_value={})):
             asyncio.run(go())
         self.assertEqual(seen, [True, True])
 

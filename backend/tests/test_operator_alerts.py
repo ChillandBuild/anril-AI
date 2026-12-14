@@ -145,7 +145,7 @@ class ComputeAlertsTests(unittest.TestCase):
         self.assertEqual(len(alerts), 1)
         self.assertEqual(alerts[0]["severity"], "critical")
         self.assertEqual(alerts[0]["source"], "scheduler")
-        self.assertEqual(alerts[0]["href"], "/operator/scheduler")
+        self.assertEqual(alerts[0]["href"], "/developer/schedulers")
         self.assertEqual(alerts[0]["detail"], "boom")
 
     def test_paused_job_emits_warning_not_critical(self):
@@ -173,7 +173,7 @@ class ComputeAlertsTests(unittest.TestCase):
         self.assertEqual(len(alerts), 1)
         self.assertEqual(alerts[0]["id"], "scheduler:not_running:intake-staleness-sweep")
         self.assertEqual(alerts[0]["severity"], "critical")
-        self.assertEqual(alerts[0]["href"], "/operator/scheduler")
+        self.assertEqual(alerts[0]["href"], "/developer/schedulers")
 
     def test_job_that_succeeded_within_three_intervals_is_quiet(self):
         alerts = compute_alerts(

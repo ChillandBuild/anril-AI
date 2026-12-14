@@ -1,10 +1,12 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { RefreshCw, CheckCircle2, AlertTriangle, XCircle, Clock, Pause, Play, Check, Activity, HardDrive, Cpu } from "lucide-react";
-import { API_URL, getAuthHeaders } from "@/lib/api";
-import { relTime, operatorFetch } from "@/lib/operator";
+import { API_URL } from "@/lib/api";
+import { developerFetch } from "@/lib/developer";
+import { relTime } from "@/lib/operator";
 import { ConfirmModal } from "@/components/ConfirmModal";
-import { OperatorToggle } from "../components/operator-toggle";
+import { SwitchPill } from "@/components/ui/controls";
+import { jobEvery, jobName } from "./labels";
 
 interface SystemHealth {
   status: "healthy" | "unhealthy";
@@ -18,7 +20,7 @@ interface SystemHealth {
   };
 }
 
-interface OperatorHealth {
+interface ServerHealth {
   status: string;
   uptime_seconds: number;
   uptime_human: string;
@@ -29,7 +31,7 @@ interface OperatorHealth {
   started_at: string;
 }
 
-function SystemHealthCard({ health, operatorHealth, loading }: { health: SystemHealth | null; operatorHealth: OperatorHealth | null; loading: boolean }) {
+function SystemHealthCard({ health, serverHealth, loading }: { health: SystemHealth | null; serverHealth: ServerHealth | null; loading: boolean }) {
   if (loading) {
     return (
       <div className="mb-6 p-4 bg-white rounded-card border border-border animate-pulse">
@@ -45,15 +47,15 @@ function SystemHealthCard({ health, operatorHealth, loading }: { health: SystemH
 
   const isHealthy = health?.status === "healthy";
   const dbOk = health?.details?.database === "ok";
-  const uptime = operatorHealth?.uptime_human || health?.uptime_human || "—";
-  const memoryMb = operatorHealth?.memory_mb;
-  const cpuPercent = operatorHealth?.cpu_percent;
+  const uptime = serverHealth?.uptime_human || health?.uptime_human || "—";
+  const memoryMb = serverHealth?.memory_mb;
+  const cpuPercent = serverHealth?.cpu_percent;
 
   return (
     <div className={`mb-6 rounded-card border shadow-card overflow-hidden ${
       isHealthy ? "bg-white border-border" : "bg-red-50 border-danger/30"
     }`}>
-      <div className="px-5 py-4 flex items-center justify-between">
+      <div className="px-5 py-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className={`w-2.5 h-2.5 rounded-full ${isHealthy ? "bg-emerald-500 animate-pulse" : "bg-red-500"}`} />
           <span className="text-sm font-semibold text-ink">
@@ -65,7 +67,7 @@ function SystemHealthCard({ health, operatorHealth, loading }: { health: SystemH
             {isHealthy ? "LIVE" : "UNHEALTHY"}
           </span>
         </div>
-        <div className="flex items-center gap-5 text-xs text-ink-muted">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-ink-muted">
           <div className="flex items-center gap-1.5" title="Uptime since last deploy">
             <Clock size={12} className="opacity-60" />
             <span className="font-mono">{uptime}</span>
@@ -103,6 +105,7 @@ interface JobHealth {
   last_error: string | null;
   errors_24h: number;
   paused: boolean;
+  interval_seconds: number | null;
 }
 
 interface SchedulerHealth {
@@ -111,18 +114,7 @@ interface SchedulerHealth {
   server_time: string;
 }
 
-const JOB_LABELS: Record<string, { name: string; every: string }> = {
-  "scheduled-broadcasts": { name: "Scheduled Broadcasts", every: "1 min" },
-  "token-health-check": { name: "Meta Token Health", every: "24 h" },
-  "number-quality-sync": { name: "Number Quality Sync", every: "24 h" },
-  "engagement-decay": { name: "Engagement Decay", every: "6 h" },
-  "reengagement-rules": { name: "Re-engagement Rules", every: "1 min" },
-  "assignment-sweep": { name: "Unassigned-Lead Sweep", every: "2 min" },
-  "recycle-contacts": { name: "Contact Recycling", every: "30 min" },
-  "callback-reassignment": { name: "Callback Reassignment", every: "1 min" },
-  "call-ai-sweep": { name: "Call Recording Processing", every: "3 min" },
-};
-
+// Pausing one of these stops something clients notice, so it asks first.
 const CRITICAL_JOB_IDS = new Set([
   "scheduled-broadcasts",
   "reengagement-rules",
@@ -144,11 +136,11 @@ const HEALTH_STYLE: Record<Health, { ring: string; badge: string; label: string;
   healthy: { ring: "border-emerald-200", badge: "bg-emerald-50 text-emerald-700", label: "Healthy", Icon: CheckCircle2 },
   warn: { ring: "border-amber-200", badge: "bg-amber-50 text-amber-700", label: "Late", Icon: AlertTriangle },
   down: { ring: "border-rose-200", badge: "bg-rose-50 text-rose-700", label: "Failing", Icon: XCircle },
-  pending: { ring: "border-border", badge: "bg-surface-mid text-ink-muted", label: "Awaiting first run", Icon: Clock },
+  pending: { ring: "border-border", badge: "bg-surface-mid text-ink-muted", label: "No run yet", Icon: Clock },
   paused: { ring: "border-border", badge: "bg-surface-mid text-ink-muted", label: "Paused", Icon: Pause },
 };
 
-export default function SchedulerHealthPage() {
+export default function SchedulersPage() {
   const [data, setData] = useState<SchedulerHealth | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -158,17 +150,17 @@ export default function SchedulerHealthPage() {
   const [justRan, setJustRan] = useState<string | null>(null);
 
   const [systemHealth, setSystemHealth] = useState<SystemHealth | null>(null);
-  const [operatorHealth, setOperatorHealth] = useState<OperatorHealth | null>(null);
+  const [serverHealth, setServerHealth] = useState<ServerHealth | null>(null);
   const [healthLoading, setHealthLoading] = useState(true);
 
   const loadHealth = useCallback(async () => {
     try {
       const [healthRes, opRes] = await Promise.allSettled([
         fetch(`${API_URL}/ready`).then(r => r.json()),
-        operatorFetch<OperatorHealth>("/api/v1/operator/system-health"),
+        developerFetch<ServerHealth>("/server-health"),
       ]);
       if (healthRes.status === "fulfilled") setSystemHealth(healthRes.value);
-      if (opRes.status === "fulfilled") setOperatorHealth(opRes.value);
+      if (opRes.status === "fulfilled") setServerHealth(opRes.value);
     } catch {
       // silent — card shows stale or loading state
     } finally {
@@ -178,13 +170,7 @@ export default function SchedulerHealthPage() {
 
   const load = useCallback(async () => {
     try {
-      const auth = await getAuthHeaders();
-      const res = await fetch(`${API_URL}/api/v1/operator/scheduler-health`, {
-        headers: { ...auth },
-        cache: "no-store",
-      });
-      if (!res.ok) throw new Error(`Request failed (${res.status})`);
-      setData(await res.json());
+      setData(await developerFetch<SchedulerHealth>("/schedulers"));
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load");
@@ -207,12 +193,7 @@ export default function SchedulerHealthPage() {
         : prev
     );
     try {
-      const auth = await getAuthHeaders();
-      const res = await fetch(
-        `${API_URL}/api/v1/operator/scheduler/${jobId}/toggle`,
-        { method: "POST", headers: { ...auth } }
-      );
-      if (!res.ok) throw new Error(`Toggle failed (${res.status})`);
+      await developerFetch(`/schedulers/${encodeURIComponent(jobId)}/toggle`, { method: "POST" });
       await load();
     } catch (e) {
       setData((prev) =>
@@ -252,15 +233,7 @@ export default function SchedulerHealthPage() {
     setRunning(jobId);
     setError(null);
     try {
-      const auth = await getAuthHeaders();
-      const res = await fetch(
-        `${API_URL}/api/v1/operator/scheduler/${jobId}/run`,
-        { method: "POST", headers: { ...auth } }
-      );
-      if (!res.ok) {
-        const body = await res.json().catch(() => null);
-        throw new Error(body?.detail || `Run failed (${res.status})`);
-      }
+      await developerFetch(`/schedulers/${encodeURIComponent(jobId)}/run`, { method: "POST" });
       setJustRan(jobId);
       setTimeout(() => setJustRan((prev) => (prev === jobId ? null : prev)), 2500);
       await load();
@@ -279,9 +252,9 @@ export default function SchedulerHealthPage() {
   }, [load, loadHealth]);
 
   return (
-    <div className="max-w-6xl mx-auto px-8 py-8">
+    <div className="mx-auto max-w-6xl px-5 py-8 lg:px-8">
       <div className="flex items-center justify-between mb-2">
-        <h1 className="text-2xl font-bold text-ink">Scheduler Health</h1>
+        <h1 className="text-2xl font-bold text-ink">Schedulers</h1>
         <button
           onClick={load}
           className="flex items-center gap-1.5 text-sm text-ink-muted hover:text-ink"
@@ -290,38 +263,37 @@ export default function SchedulerHealthPage() {
         </button>
       </div>
       <p className="text-sm text-ink-muted mb-6">
-        Platform-wide background jobs (run once for all tenants). Auto-refreshes every 30s.
+        Background jobs that run once for all clients. A pause or a run here affects every client. Refreshes every 30 seconds.
       </p>
 
-      {/* System Health — Aira's own server, same "is our infrastructure OK" question this page already answers for background jobs */}
-      <SystemHealthCard health={systemHealth} operatorHealth={operatorHealth} loading={healthLoading} />
+      <SystemHealthCard health={systemHealth} serverHealth={serverHealth} loading={healthLoading} />
 
       {error && (
         <div className="mb-4 p-3 rounded-lg bg-rose-50 text-rose-700 text-sm">{error}</div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
         {(data?.jobs ?? []).map((j) => {
           const health = jobHealth(j);
           const style = HEALTH_STYLE[health];
-          const meta = JOB_LABELS[j.id] ?? { name: j.id, every: "—" };
+          const name = jobName(j.id);
           const lateSec = j.last_lateness_ms != null ? Math.round(j.last_lateness_ms / 1000) : null;
           return (
             <div key={j.id} className={`bg-white rounded-2xl border ${style.ring} p-5 shadow-sm`}>
               <div className="flex items-start justify-between gap-2 mb-3">
                 <div>
-                  <p className="font-semibold text-ink text-sm">{meta.name}</p>
-                  <p className="text-[11px] text-ink-muted font-mono">{j.id} · every {meta.every}</p>
+                  <p className="font-semibold text-ink text-sm">{name}</p>
+                  <p className="text-[11px] text-ink-muted font-mono">{j.id} · {jobEvery(j.interval_seconds)}</p>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${style.badge}`}>
-                    <style.Icon size={11} /> {style.label}
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className={`inline-flex items-center gap-1 whitespace-nowrap px-2 py-0.5 rounded-full text-[11px] font-semibold ${style.badge}`}>
+                    <style.Icon size={11} className="shrink-0" aria-hidden /> {style.label}
                   </span>
                   <button
                     type="button"
                     onClick={() => runJob(j.id)}
                     disabled={j.paused || running === j.id}
-                    aria-label={`Run ${meta.name} now`}
+                    aria-label={`Run ${name} now`}
                     title={j.paused ? "Resume the job before running it" : "Run now"}
                     className="flex items-center justify-center w-6 h-6 rounded-full text-ink-muted hover:text-ink hover:bg-surface-mid disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent transition-colors"
                   >
@@ -331,12 +303,12 @@ export default function SchedulerHealthPage() {
                       <Play size={13} className={running === j.id ? "animate-pulse" : ""} />
                     )}
                   </button>
-                  <OperatorToggle
-                    checked={!j.paused}
+                  <SwitchPill
+                    on={!j.paused}
                     onChange={() => requestToggle(j)}
                     loading={toggling === j.id}
                     size="sm"
-                    aria-label={j.paused ? `Resume ${meta.name}` : `Pause ${meta.name}`}
+                    aria-label={j.paused ? `Resume ${name}` : `Pause ${name}`}
                   />
                 </div>
               </div>
@@ -371,7 +343,7 @@ export default function SchedulerHealthPage() {
         })}
       </div>
 
-      {!loading && (data?.jobs?.length ?? 0) === 0 && (
+      {!loading && !error && (data?.jobs?.length ?? 0) === 0 && (
         <p className="text-sm text-ink-muted py-12 text-center">No jobs reported.</p>
       )}
 
@@ -399,8 +371,8 @@ export default function SchedulerHealthPage() {
         open={pauseConfirmJob !== null}
         onClose={() => setPauseConfirmJob(null)}
         onConfirm={confirmPause}
-        title={`Pause ${pauseConfirmJob ? (JOB_LABELS[pauseConfirmJob.id]?.name ?? pauseConfirmJob.id) : "job"}?`}
-        description={`This is a platform-critical job that runs once for every tenant. Pausing it will halt "${pauseConfirmJob ? (JOB_LABELS[pauseConfirmJob.id]?.name ?? pauseConfirmJob.id) : ""}" for all clients until it is resumed.`}
+        title={`Pause ${pauseConfirmJob ? jobName(pauseConfirmJob.id) : "job"}?`}
+        description={`This job runs for every client. Pausing it will halt "${pauseConfirmJob ? jobName(pauseConfirmJob.id) : ""}" for all clients until it is resumed.`}
         confirmLabel="Pause job"
         tone="warning"
         loading={toggling === pauseConfirmJob?.id}

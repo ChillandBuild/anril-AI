@@ -18,7 +18,6 @@ const NAV_ITEMS = [
   { href: "/operator/subscription", label: "Subscription" },
   { href: "/operator/subscription-requests", label: "Subscription requests" },
   { href: "/operator/password-help", label: "Password help" },
-  { href: "/operator/scheduler", label: "Schedulers" },
   { href: "/operator/prompt-template", label: "Master Prompt" },
   { href: "/operator/audit-log", label: "Audit Log" },
   { href: "/operator/mcp", label: "MCP" },

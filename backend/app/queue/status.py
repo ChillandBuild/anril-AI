@@ -60,10 +60,10 @@ def interval_seconds(cron: str, now: datetime) -> float | None:
 
 
 async def build_jobs(app, now: datetime, runs_failures, started_at: datetime | None) -> list[dict]:
-    """The Scheduler page rows (operator._build_scheduler_jobs). `started_at` is
+    """The Scheduler page rows (scheduler_console.build_jobs). `started_at` is
     when this process started its queue worker: a task with no success since boot is judged from it.
     `runs_failures(task_name)` -> (last_failure_row | None, errors_24h): the scheduler_runs
-    lookups, which stay in operator.py (sync Supabase calls, sent to a thread there)."""
+    lookups, which stay in scheduler_console.py (sync Supabase calls, sent to a thread there)."""
     conn = app.connector
     last = {r["task_name"]: r for r in await conn.execute_query_all_async(LAST_RUNS_SQL)}
     ok = {r["task_name"]: _utc(r["at"]) for r in await conn.execute_query_all_async(LAST_SUCCESS_SQL)}

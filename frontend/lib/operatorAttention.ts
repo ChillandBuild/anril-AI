@@ -33,9 +33,10 @@ export const ATTENTION_HREFS = {
   setup_help: "/operator",
 } as const;
 
-/** A link from the feed is followed only when it stays inside the Admin console. */
+/** A link from the feed is followed only when it stays inside the Admin console, or is the Developer console's
+ *  Schedulers page (failing jobs). */
 export function isKnownAttentionHref(href: string): boolean {
-  return href === "/operator" || (href.startsWith("/operator/") && !href.startsWith("//"));
+  return href === "/operator" || href === "/developer/schedulers" || (href.startsWith("/operator/") && !href.startsWith("//"));
 }
 
 export function attentionBadge(counts: AttentionCounts): string | null {
