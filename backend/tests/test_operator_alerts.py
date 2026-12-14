@@ -10,11 +10,12 @@ import sys
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import MagicMock
 
 # Make app importable without a running server
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.routes.operator import compute_alerts
+from app.routes.operator import _otp_failures_by_tenant, compute_alerts
 
 NOW = datetime(2026, 7, 1, 12, 0, 0, tzinfo=timezone.utc)
 
@@ -69,6 +70,23 @@ class ComputeAlertsTests(unittest.TestCase):
         self.assertEqual(alerts[0]["source"], "fleet")
         self.assertEqual(alerts[0]["tenant_id"], "tenant-1")
         self.assertEqual(alerts[0]["href"], "/operator/client/tenant-1")
+
+    def test_meta_ads_expired_and_otp_failures_emit_warnings_that_open_modules(self):
+        alerts = compute_alerts(
+            fleet_rows=[fleet_row(meta_ads_expired=True, otp_failed_7d=3)], scheduler_jobs=[], incidents=[], now=NOW,
+        )
+        self.assertEqual({a["id"] for a in alerts}, {"fleet:meta_ads_expired:tenant-1", "fleet:otp_failed:tenant-1"})
+        self.assertEqual({a["severity"] for a in alerts}, {"warning"})
+        self.assertEqual({a["href"] for a in alerts}, {"/operator/client/tenant-1?section=modules"})
+        self.assertIn("3", next(a for a in alerts if "otp" in a["id"])["detail"])
+
+    def test_otp_failure_counts_group_by_client_and_survive_a_failed_read(self):
+        db = MagicMock()
+        read = db.table.return_value.select.return_value.eq.return_value.gte.return_value.execute
+        read.return_value = MagicMock(data=[{"tenant_id": "a"}, {"tenant_id": "b"}, {"tenant_id": "a"}])
+        self.assertEqual(_otp_failures_by_tenant(db, NOW), {"a": 2, "b": 1})
+        read.side_effect = RuntimeError("db down")
+        self.assertEqual(_otp_failures_by_tenant(db, NOW), {})
 
     def test_ai_usage_at_or_over_100_emits_critical(self):
         alerts = compute_alerts(

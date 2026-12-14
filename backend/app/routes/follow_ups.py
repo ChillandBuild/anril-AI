@@ -8,7 +8,6 @@ from pydantic import BaseModel
 from app.config_dynamic import get_setting
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import get_tenant_id, get_tenant_and_role, require_owner
-from app.dependencies.auth import get_current_user
 from app.services.ai_reply import generate_reengagement_message, send_whatsapp
 from app.services.call_teams import caller_scope
 from app.services.call_wrapup import CLOSED_LEAD_STATUSES
@@ -214,23 +213,29 @@ async def create_callback(payload: CallbackCreate, ctx: dict = Depends(get_tenan
     return row.data[0] if row.data else {}
 
 
+def _callback_viewer(db, ctx: dict) -> tuple[bool, str | None]:
+    """(sees every callback, else whose leads they see). The role comes from ctx, so a system admin
+    acting for a client counts as its owner. The caller lookup is not ctx["caller_id"]: that one skips
+    switched-off callers, who would then see the unassigned leads instead of their own."""
+    if ctx["role"] == "owner":
+        return True, None
+    caller = (
+        db.table("callers").select("id")
+        .eq("user_id", ctx["user_id"]).eq("tenant_id", ctx["tenant_id"])
+        .maybe_single().execute()
+    )
+    return False, caller.data["id"] if caller and caller.data else None
+
+
 @router.get("/callbacks/today")
-async def today_callbacks(tenant_id: str = Depends(get_tenant_id), current_user: dict = Depends(get_current_user)):
+async def today_callbacks(ctx: dict = Depends(get_tenant_and_role)):
+    tenant_id = ctx["tenant_id"]
     db = get_supabase()
     now = datetime.now(timezone.utc)
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
     day_end = now.replace(hour=23, minute=59, second=59, microsecond=0).isoformat()
 
-    is_owner = False
-    tenant_user = db.table("tenant_users").select("role").eq("user_id", current_user["user_id"]).eq("tenant_id", tenant_id).maybe_single().execute()
-    if tenant_user and tenant_user.data and tenant_user.data.get("role") == "owner":
-        is_owner = True
-
-    caller_id = None
-    if not is_owner:
-        caller = db.table("callers").select("id").eq("user_id", current_user["user_id"]).eq("tenant_id", tenant_id).maybe_single().execute()
-        if caller and caller.data:
-            caller_id = caller.data["id"]
+    is_owner, caller_id = _callback_viewer(db, ctx)
 
     jobs = db.table("follow_up_jobs").select(
         "id,lead_id,scheduled_for,message_preview,status"
@@ -254,20 +259,12 @@ async def today_callbacks(tenant_id: str = Depends(get_tenant_id), current_user:
 
 
 @router.get("/callbacks/all")
-async def all_callbacks(tenant_id: str = Depends(get_tenant_id), current_user: dict = Depends(get_current_user)):
+async def all_callbacks(ctx: dict = Depends(get_tenant_and_role)):
     """Return all pending callback jobs for the tenant, grouped for the scheduled calls page."""
+    tenant_id = ctx["tenant_id"]
     db = get_supabase()
 
-    is_owner = False
-    tenant_user = db.table("tenant_users").select("role").eq("user_id", current_user["user_id"]).eq("tenant_id", tenant_id).maybe_single().execute()
-    if tenant_user and tenant_user.data and tenant_user.data.get("role") == "owner":
-        is_owner = True
-
-    caller_id = None
-    if not is_owner:
-        caller = db.table("callers").select("id").eq("user_id", current_user["user_id"]).eq("tenant_id", tenant_id).maybe_single().execute()
-        if caller and caller.data:
-            caller_id = caller.data["id"]
+    is_owner, caller_id = _callback_viewer(db, ctx)
 
     jobs = (
         db.table("follow_up_jobs")
@@ -533,23 +530,15 @@ async def reschedule_callback(
 
 
 @router.get("/callbacks/today-completed")
-async def today_completed_callbacks(tenant_id: str = Depends(get_tenant_id), current_user: dict = Depends(get_current_user)):
+async def today_completed_callbacks(ctx: dict = Depends(get_tenant_and_role)):
     """Return callbacks that were marked as done today."""
+    tenant_id = ctx["tenant_id"]
     db = get_supabase()
     now = datetime.now(timezone.utc)
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
     day_end = now.replace(hour=23, minute=59, second=59, microsecond=0).isoformat()
 
-    is_owner = False
-    tenant_user = db.table("tenant_users").select("role").eq("user_id", current_user["user_id"]).eq("tenant_id", tenant_id).maybe_single().execute()
-    if tenant_user and tenant_user.data and tenant_user.data.get("role") == "owner":
-        is_owner = True
-
-    caller_id = None
-    if not is_owner:
-        caller = db.table("callers").select("id").eq("user_id", current_user["user_id"]).eq("tenant_id", tenant_id).maybe_single().execute()
-        if caller and caller.data:
-            caller_id = caller.data["id"]
+    is_owner, caller_id = _callback_viewer(db, ctx)
 
     jobs = db.table("follow_up_jobs").select(
         "id,lead_id,scheduled_for,message_preview,status"

@@ -4,6 +4,7 @@ import json
 import logging
 import re
 import secrets
+from collections import Counter
 from typing import Literal
 from uuid import UUID
 from datetime import date, datetime, timedelta, timezone
@@ -27,6 +28,7 @@ from app.services.deal_settings import (
 from app.services.entitlements import compute_period, compute_period_key, get_billing_period
 from app.services.plan_usage import live_usage_rows
 from app.services import agent_billing
+from app.services.operator_modules import FAILED_WINDOW_DAYS, meta_ads_expired
 from app.services import private_send as private_send_svc
 from app.services.voice_ai_meter import month_meter
 from app.services.voice_campaign_common import (
@@ -443,7 +445,7 @@ def _build_fleet_rows(db) -> list[dict]:
         settings_rows = db.table("app_settings").select(
             "tenant_id, key, value"
         ).in_("tenant_id", tenant_ids).in_(
-            "key", ["meta_access_token", "telegram_bot_token"]
+            "key", ["meta_access_token", "telegram_bot_token", "meta_ads_access_token", "meta_ads_token_expired"]
         ).execute()
         for r in (settings_rows.data or []):
             if r.get("value"):
@@ -515,6 +517,7 @@ def _build_fleet_rows(db) -> list[dict]:
             "near_cap": near_cap,
             "no_activity_14d": no_activity_14d,
             "token_expired": token_expired,
+            "meta_ads_expired": meta_ads_expired(tenant_settings_keys.get(tid, {})),
             "channel_unhealthy": channel_unhealthy,
         })
 
@@ -2776,6 +2779,33 @@ def compute_alerts(
                 "href": href,
             })
 
+        if row.get("meta_ads_expired"):
+            add({
+                "id": f"fleet:meta_ads_expired:{tenant_id}",
+                "severity": "warning",
+                "title": "Meta Ads connection expired",
+                "detail": f"{tenant_name} has to reconnect Meta Ads. Ad numbers stop updating until then.",
+                "tenant_id": tenant_id,
+                "tenant_name": tenant_name,
+                "source": "fleet",
+                "created_at": row.get("last_activity") or now.isoformat(),
+                "href": f"{href}?section=modules" if href else None,
+            })
+
+        otp_failed = row.get("otp_failed_7d", 0) or 0
+        if otp_failed:
+            add({
+                "id": f"fleet:otp_failed:{tenant_id}",
+                "severity": "warning",
+                "title": "OTP not reaching customers",
+                "detail": f"{tenant_name}: {otp_failed} OTP not delivered in the last {FAILED_WINDOW_DAYS} days.",
+                "tenant_id": tenant_id,
+                "tenant_name": tenant_name,
+                "source": "fleet",
+                "created_at": now.isoformat(),
+                "href": f"{href}?section=modules" if href else None,
+            })
+
     # --- Scheduler signals: failing / paused-critical jobs ------------------
     for job in scheduler_jobs:
         job_id = job.get("id")
@@ -2878,8 +2908,20 @@ async def operator_alerts(_admin: dict = Depends(get_system_admin)):
     return {"data": alerts}
 
 
+def _otp_failures_by_tenant(db, now) -> dict[str, int]:
+    """One read for every client. A failed read only hides this alert, never the whole feed."""
+    try:
+        since = (now - timedelta(days=FAILED_WINDOW_DAYS)).isoformat()
+        rows = db.table("otp_requests").select("tenant_id").eq("status", "failed").gte("created_at", since).execute().data
+        return dict(Counter(r["tenant_id"] for r in rows or []))
+    except Exception:
+        logger.warning("Operator alerts: OTP failure lookup failed", exc_info=True)
+        return {}
+
+
 def _compute_operator_alerts(db, now, scheduler_jobs) -> list[dict]:
-    fleet_rows = _build_fleet_rows(db)
+    otp_failures = _otp_failures_by_tenant(db, now)
+    fleet_rows = [{**row, "otp_failed_7d": otp_failures.get(row["id"], 0)} for row in _build_fleet_rows(db)]
 
     tenant_names = {row["id"]: row["name"] for row in fleet_rows}
     alert_incident_cutoff = (now - timedelta(hours=48)).isoformat()
