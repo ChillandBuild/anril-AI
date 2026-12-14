@@ -345,7 +345,7 @@ def compute_fleet_health(
     """Pure, DB-free health scoring for a fleet client.
 
     Tiers (first match wins):
-      - critical: ai_usage >= 100, or a messaging token has expired/is unset,
+      - critical: ai_usage >= 100, or Meta/Telegram rejected a messaging token,
         or a configured channel is unhealthy.
       - warning: near_cap (ai_usage >= 80) or no activity in 14 days while active.
       - healthy: otherwise.
@@ -355,26 +355,6 @@ def compute_fleet_health(
     if near_cap or no_activity_14d:
         return "warning"
     return "healthy"
-
-
-_META_CHANNELS = {"whatsapp", "instagram", "facebook"}
-
-
-def has_required_tokens(enabled_features: set, settings_keys: dict) -> bool:
-    """Pure check: does this tenant have every token required by the
-    messaging channels it has enabled?
-
-    `settings_keys` maps app_settings key -> truthy-value-present bool, e.g.
-    {"meta_access_token": True, "telegram_bot_token": False}. Meta-family
-    channels (whatsapp/instagram/facebook) are all satisfied by
-    `meta_access_token`; telegram needs its own `telegram_bot_token`.
-    Channels outside this messaging set (e.g. telecalling) are ignored.
-    """
-    if enabled_features & _META_CHANNELS and not settings_keys.get("meta_access_token"):
-        return False
-    if "telegram" in enabled_features and not settings_keys.get("telegram_bot_token"):
-        return False
-    return True
 
 
 def _build_fleet_rows(db) -> list[dict]:
@@ -446,7 +426,7 @@ def _build_fleet_rows(db) -> list[dict]:
         settings_rows = db.table("app_settings").select(
             "tenant_id, key, value"
         ).in_("tenant_id", tenant_ids).in_(
-            "key", ["meta_access_token", "telegram_bot_token", "meta_ads_access_token", "meta_ads_token_expired"]
+            "key", ["meta_ads_access_token", "meta_ads_token_expired"]
         ).execute()
         for r in (settings_rows.data or []):
             if r.get("value"):
@@ -483,17 +463,12 @@ def _build_fleet_rows(db) -> list[dict]:
             last_activity is None
             or datetime.fromisoformat(last_activity.replace("Z", "+00:00")) < fourteen_days_ago
         )
-        # Only flag a missing/expired messaging token when the client has WhatsApp
-        # (or another messaging channel) enabled — tenants that never set one up
-        # aren't "expired", they're simply not using it. Meta-family channels
-        # (whatsapp/instagram/facebook) share meta_access_token; telegram has its
-        # own telegram_bot_token — see has_required_tokens().
+        # Expired = the provider rejected a token in the last 48h (a token_invalid incident, repeated
+        # about daily by the token-health-check job while it stays broken). An empty token is not
+        # expired: the channel was never connected, or the client disconnected it.
         enabled_features = set(t.get("enabled_features", []) or [])
         messaging_enabled = bool(enabled_features & {"whatsapp", "instagram", "facebook", "telegram"})
-        token_expired = messaging_enabled and (
-            tid in token_incident_tenant_ids
-            or not has_required_tokens(enabled_features, tenant_settings_keys.get(tid, {}))
-        )
+        token_expired = messaging_enabled and tid in token_incident_tenant_ids
         channel_unhealthy = False
 
         health = compute_fleet_health(
@@ -2746,7 +2721,7 @@ def compute_alerts(
                 "id": f"fleet:token_expired:{tenant_id}",
                 "severity": "critical",
                 "title": "Messaging token expired",
-                "detail": f"{tenant_name} has an expired or missing messaging token.",
+                "detail": f"{tenant_name} has an expired messaging token. The client has to reconnect the channel.",
                 "tenant_id": tenant_id,
                 "tenant_name": tenant_name,
                 "source": "fleet",

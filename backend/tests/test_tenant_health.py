@@ -1,20 +1,18 @@
 """
-Tests for `compute_fleet_health` and `has_required_tokens`, the pure scoring
-functions behind `_build_fleet_rows` — the shared per-tenant health signal
-builder used by `GET /api/v1/operator/alerts` (the Fleet page that used to
-also consume this was removed; the scoring logic it shared with Alerts stays).
-
-Contract under test: health is derived purely from the signals passed in --
-no DB access -- so every tier/branch can be exercised directly.
+Tests for the per-client health behind `GET /api/v1/operator/alerts`:
+`compute_fleet_health` (pure scoring) and the token rule in `_build_fleet_rows`,
+run on the in-memory fake database through to the alert it produces.
 """
 import sys
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # Make app importable without a running server
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.routes.operator import compute_fleet_health, has_required_tokens
+from app.routes.operator import _build_fleet_rows, compute_alerts, compute_fleet_health
+from tests.fake_supabase import FakeSupabase
 
 
 class ComputeFleetHealthTests(unittest.TestCase):
@@ -80,61 +78,55 @@ class ComputeFleetHealthTests(unittest.TestCase):
         self.assertEqual(health, "healthy")
 
 
-class HasRequiredTokensTests(unittest.TestCase):
-    """Per-channel token presence, pure and DB-free. B3: telegram-only tenants
-    must be checked against telegram_bot_token, not meta_access_token."""
+class TokenExpiredTests(unittest.TestCase):
+    """Only a recent token_invalid incident means "expired". An empty token box is a channel
+    that was never connected, or that the client disconnected."""
 
-    def test_telegram_only_tenant_with_telegram_token_is_satisfied(self):
-        # This is the false-critical regression: a telegram-only tenant with a
-        # valid bot token must NOT be flagged as missing tokens.
-        self.assertTrue(
-            has_required_tokens({"telegram"}, {"telegram_bot_token": True})
-        )
+    def _client(self, *, features=("whatsapp", "telegram"), settings=None, incident_hours_ago=None, channel="whatsapp"):
+        db = FakeSupabase()
+        now = datetime.now(timezone.utc)
+        db.add("tenants", id="t1", name="Acme Corp", enabled_features=list(features), status="active")
+        db.add("messages", tenant_id="t1", direction="inbound", channel="whatsapp", created_at=now.isoformat())
+        for key, value in (settings or {}).items():
+            db.add("app_settings", tenant_id="t1", key=key, value=value)
+        if incident_hours_ago is not None:
+            db.add("incidents", tenant_id="t1", type="token_invalid", detail={"channel": channel},
+                   created_at=(now - timedelta(hours=incident_hours_ago)).isoformat())
+        row = _build_fleet_rows(db)[0]
+        alerts = compute_alerts(fleet_rows=[row], scheduler_jobs=[], incidents=[], now=now)
+        return row, [a["id"] for a in alerts]
 
-    def test_telegram_only_tenant_without_telegram_token_is_missing(self):
-        self.assertFalse(
-            has_required_tokens({"telegram"}, {"meta_access_token": True})
-        )
+    def assertQuiet(self, result):
+        row, alert_ids = result
+        self.assertFalse(row["token_expired"])
+        self.assertEqual(row["health"], "healthy")
+        self.assertEqual(alert_ids, [])
 
-    def test_telegram_only_tenant_with_no_settings_is_missing(self):
-        self.assertFalse(has_required_tokens({"telegram"}, {}))
+    def assertExpired(self, result):
+        row, alert_ids = result
+        self.assertTrue(row["token_expired"])
+        self.assertEqual(row["health"], "critical")
+        self.assertEqual(alert_ids, ["fleet:token_expired:t1"])
 
-    def test_whatsapp_tenant_with_meta_token_is_satisfied(self):
-        self.assertTrue(
-            has_required_tokens({"whatsapp"}, {"meta_access_token": True})
-        )
+    def test_telegram_never_connected_is_not_expired(self):
+        self.assertQuiet(self._client(settings={"meta_access_token": "tok", "telegram_bot_token": ""}))
 
-    def test_whatsapp_tenant_without_meta_token_is_missing(self):
-        self.assertFalse(has_required_tokens({"whatsapp"}, {}))
+    def test_no_channel_connected_is_not_expired(self):
+        self.assertQuiet(self._client())
 
-    def test_instagram_and_facebook_also_satisfied_by_meta_token(self):
-        self.assertTrue(
-            has_required_tokens({"instagram"}, {"meta_access_token": True})
-        )
-        self.assertTrue(
-            has_required_tokens({"facebook"}, {"meta_access_token": True})
-        )
+    def test_rejected_meta_token_is_critical(self):
+        self.assertExpired(self._client(settings={"meta_access_token": "tok"}, incident_hours_ago=1))
 
-    def test_multi_channel_tenant_needs_both_tokens(self):
-        # whatsapp + telegram enabled: meta token alone is not enough.
-        self.assertFalse(
-            has_required_tokens(
-                {"whatsapp", "telegram"}, {"meta_access_token": True}
-            )
-        )
-        self.assertTrue(
-            has_required_tokens(
-                {"whatsapp", "telegram"},
-                {"meta_access_token": True, "telegram_bot_token": True},
-            )
-        )
+    def test_rejected_telegram_token_is_critical(self):
+        self.assertExpired(self._client(
+            features=("telegram",), settings={"telegram_bot_token": "1:a"}, incident_hours_ago=1, channel="telegram"))
 
-    def test_non_messaging_channel_ignored(self):
-        # telecalling doesn't require either token.
-        self.assertTrue(has_required_tokens({"telecalling"}, {}))
+    def test_incident_older_than_48_hours_is_ignored(self):
+        self.assertQuiet(self._client(
+            settings={"meta_access_token": "tok", "telegram_bot_token": "1:a"}, incident_hours_ago=49))
 
-    def test_no_enabled_channels_is_satisfied(self):
-        self.assertTrue(has_required_tokens(set(), {}))
+    def test_client_without_messaging_is_never_expired(self):
+        self.assertQuiet(self._client(features=("telecalling",), incident_hours_ago=1))
 
 
 if __name__ == "__main__":
