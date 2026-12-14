@@ -5,7 +5,7 @@ import { operatorFetch } from "@/lib/operator";
 import { SkeletonCard, SkeletonTable } from "../components/skeleton";
 
 interface ChannelData {
-  status: "healthy" | "unhealthy" | "not_configured";
+  status: "healthy" | "unhealthy" | "no_messages" | "not_configured";
   last_inbound: string | null;
 }
 
@@ -37,6 +37,13 @@ interface HealthData {
   recent_errors: RecentError[];
   open_incidents: Incident[];
 }
+
+const CHANNEL_STATUS: Record<ChannelData["status"], { label: string; dot: string; text: string }> = {
+  healthy: { label: "Healthy", dot: "bg-success animate-pulse", text: "text-success" },
+  unhealthy: { label: "Unhealthy", dot: "bg-danger", text: "text-danger" },
+  no_messages: { label: "No messages yet", dot: "bg-ink-muted", text: "text-ink-muted" },
+  not_configured: { label: "Not Configured", dot: "bg-ink-muted", text: "text-ink-muted" },
+};
 
 function tokenBadge(status: string) {
   switch (status) {
@@ -104,11 +111,11 @@ export function HealthView({ tenantId }: { tenantId: string }) {
           {channelEntries.map(([channel, ch]) => (
             <div key={channel} className="bg-white rounded-card border border-border p-4 shadow-sm">
               <div className="flex items-center gap-2 mb-2">
-                <span className={`w-2 h-2 rounded-full ${ch.status === "healthy" ? "bg-success animate-pulse" : ch.status === "not_configured" ? "bg-ink-muted" : "bg-danger"}`} />
+                <span className={`w-2 h-2 rounded-full ${CHANNEL_STATUS[ch.status].dot}`} />
                 <span className="text-sm font-medium text-ink capitalize">{channel}</span>
               </div>
-              <span className={`text-xs font-medium ${ch.status === "healthy" ? "text-success" : ch.status === "not_configured" ? "text-ink-muted" : "text-danger"}`}>
-                {ch.status === "healthy" ? "Healthy" : ch.status === "not_configured" ? "Not Configured" : "Unhealthy"}
+              <span className={`text-xs font-medium ${CHANNEL_STATUS[ch.status].text}`}>
+                {CHANNEL_STATUS[ch.status].label}
               </span>
             </div>
           ))}

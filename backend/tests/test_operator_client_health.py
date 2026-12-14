@@ -57,8 +57,13 @@ def test_rejected_instagram_token_marks_instagram_not_whatsapp(monkeypatch):
     assert (channels["whatsapp"], channels["instagram"], token) == ("healthy", "unhealthy", "valid")
 
 
-def test_connected_channel_that_never_got_a_message_stays_unhealthy(monkeypatch):
+def test_connected_channel_that_never_got_a_message_is_not_a_fault(monkeypatch):
     channels, _ = _health(monkeypatch, settings=INSTAGRAM)
+    assert channels["instagram"] == "no_messages"
+
+
+def test_rejected_token_wins_over_no_messages(monkeypatch):
+    channels, _ = _health(monkeypatch, settings=INSTAGRAM, rejected="instagram")
     assert channels["instagram"] == "unhealthy"
 
 

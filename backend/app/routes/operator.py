@@ -1819,8 +1819,10 @@ def client_health(tenant_id: str, _admin: dict = Depends(get_system_admin)):
     for channel, seen in report["health"].items():
         if channel not in enabled or not filled.issuperset(CONNECTION_KEYS[channel]):
             status = "not_configured"
-        elif channel in rejected or not seen["last_event"]:
+        elif channel in rejected:
             status = "unhealthy"
+        elif not seen["last_event"]:
+            status = "no_messages"  # connected, but quiet is not proof of a fault
         else:
             status = "healthy"
         channels[channel] = {"status": status, "last_inbound": seen["last_event"]}
