@@ -10,7 +10,7 @@ from fastapi import HTTPException
 
 from app.db.supabase import get_supabase
 from app.queue import status as queue_status
-from app.services.developer_logs import hide_people
+from app.services.hide_people import hide_people
 
 logger = logging.getLogger(__name__)
 

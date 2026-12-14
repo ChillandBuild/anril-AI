@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { Bug } from "lucide-react";
 import { operatorFetch } from "@/lib/operator";
 import { ClientDetailSidebar } from "./sidebar";
 import { setLeaveGuard } from "../../leave-guard";
@@ -27,6 +28,7 @@ import { EntitlementsView } from "./views/entitlements";
 import { PrivateSendView } from "./views/private-send";
 import { ModulesView } from "./views/modules";
 import { TokenUsageCard } from "./views/TokenUsageCard";
+import { ReportDialog } from "./components/report-dialog";
 
 import type { OverviewData } from "./types";
 
@@ -43,6 +45,7 @@ export default function ClientDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [featureUpdating, setFeatureUpdating] = useState(false);
+  const [reporting, setReporting] = useState(false);
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -222,7 +225,14 @@ export default function ClientDetailPage() {
             <p className="font-body text-xs text-ink-muted mt-0.5 max-w-[650px] truncate">{sectionMeta.desc}</p>
           </div>
           {tenant && (
-            <div className="flex items-center gap-2 flex-shrink-0">
+            <div className="flex items-center gap-3 flex-shrink-0">
+              <button
+                type="button"
+                onClick={() => setReporting(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-white px-3 py-1.5 text-xs font-semibold text-ink-secondary hover:bg-surface-mid hover:text-ink"
+              >
+                <Bug size={14} aria-hidden /> Report a problem
+              </button>
               <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ${
                 tenant.status === "active" ? "bg-green-50 text-success" : "bg-red-50 text-danger"
               }`}>
@@ -246,6 +256,17 @@ export default function ClientDetailPage() {
           <SectionContent section={section} tenantId={tenantId} overview={overview} onReload={loadOverview} setError={setError} onOpenSection={openSection} configTab={configTab} onConfigUnsaved={setConfigUnsaved} onToggleFeature={handleToggleFeature} featureUpdating={featureUpdating} />
         </div>
       </div>
+
+      {reporting && (
+        <ReportDialog
+          title="Report a problem"
+          question="What went wrong?"
+          placeholder="SMS shows as off, but it is on"
+          path={`/api/v1/operator/clients/${tenantId}/bug-reports`}
+          body={{ section }}
+          onClose={() => setReporting(false)}
+        />
+      )}
 
       <ConfirmModal
         open={pendingLeave !== null}

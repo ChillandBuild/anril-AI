@@ -2,6 +2,8 @@
 // Mirrors backend/app/services/brain/lead_context.py. It is a RECONSTRUCTION, never a record.
 
 export interface SawMessage {
+  /** Missing from a server older than the "Report wrong reply" button. */
+  id?: string;
   direction: string | null;
   text: string;
   at: string | null;

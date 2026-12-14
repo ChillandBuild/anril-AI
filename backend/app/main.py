@@ -33,6 +33,7 @@ from app.routes import companions, companion_kb, companion_public
 from app.routes import brain
 from app.routes import brain_sandbox
 from app.routes import operator_brain
+from app.routes import operator_bugs
 from app.routes import operator_mcp, operator_leads, operator_broadcasts, operator_modules, operator_attention
 from app.routes import claude_connector
 from app.routes import brand_icon
@@ -576,6 +577,7 @@ app.include_router(ai_teach_routes.router, prefix="/api/v1/ai-teach", tags=["ai-
 app.include_router(situations_routes.router, prefix="/api/v1/situations", tags=["situations"], dependencies=_auth)
 app.include_router(operator.router, prefix="/api/v1/operator", tags=["operator"])
 app.include_router(operator_brain.router, prefix="/api/v1/operator", tags=["operator"])
+app.include_router(operator_bugs.router, prefix="/api/v1/operator", tags=["operator"])
 app.include_router(operator_sms.router, prefix="/api/v1/operator", tags=["operator-sms"])
 app.include_router(operator_mcp.router, prefix="/api/v1/operator", tags=["operator"])
 # Anril AI (client connector): consent screen + Settings page. Each route checks its own login.

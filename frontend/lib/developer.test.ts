@@ -17,6 +17,14 @@ describe("developerFetch", () => {
     expect(init?.headers).toEqual({ Authorization: "Bearer tok" });
   });
 
+  it("sends a change as JSON", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
+    await developerFetch("/bugs/1", { method: "PATCH", body: { status: "merged" } });
+    const init = vi.mocked(fetch).mock.calls[0][1];
+    expect([init?.method, init?.body]).toEqual(["PATCH", '{"status":"merged"}']);
+    expect(init?.headers).toEqual({ Authorization: "Bearer tok", "Content-Type": "application/json" });
+  });
+
   it("passes on the server's own reason, or the status when there is none", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response('{"detail":"Job is paused"}', { status: 409 })));
     await expect(developerFetch("/schedulers")).rejects.toThrow("Job is paused");

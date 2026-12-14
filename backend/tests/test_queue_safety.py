@@ -136,6 +136,31 @@ def test_a_failure_is_recorded_with_its_lateness_then_re_raised(queue_db):
 
 
 @needs_pg
+def test_a_failure_also_becomes_one_counted_bug(queue_db):
+    """Against the real table file. Every other test here runs without the table, as before it is created live."""
+    from pathlib import Path
+
+    _sql(queue_db, "DO $$ BEGIN CREATE ROLE service_role; EXCEPTION WHEN duplicate_object THEN NULL; END $$")
+    _sql(queue_db, "CREATE TABLE public.tenants (id uuid PRIMARY KEY)")
+    _sql(queue_db, "CREATE FUNCTION public.update_updated_at() RETURNS trigger LANGUAGE plpgsql AS "
+                   "$$ BEGIN NEW.updated_at = now(); RETURN NEW; END $$")
+    _sql(queue_db, (Path(__file__).resolve().parents[1] / "supabase/migrations/399_bug_reports.sql").read_text())
+
+    async def run(app):
+        for error in ("Timeout after 31s for 919876543210", "Timeout after 45s for 918888888888", safety.STALLED_NOTE):
+            await safety._record_failure(app.connector, "sms-send", None, error, None)
+        await safety._record_failure(app.connector, "otp-sweep", None, safety.STALLED_NOTE, None)
+
+    asyncio.run(_with_app(queue_db, run))
+    assert _sql(queue_db, "SELECT title, severity, occurrences, detail FROM public.bug_reports ORDER BY severity DESC") == [
+        ("Background job failing: sms-send", "warning", 2, {"error": "Timeout after 31s for (number hidden)"}),
+        ("Background jobs cut off because the server stopped", "info", 2,
+         {"error": "Each job runs again at its next turn."}),
+    ]
+    assert len(_runs(queue_db)) == 4
+
+
+@needs_pg
 def test_the_original_error_still_raises_when_recording_it_fails(queue_db):
     _sql(queue_db, "DROP TABLE public.scheduler_runs")
 

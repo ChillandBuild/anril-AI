@@ -164,6 +164,7 @@ class TestContent:
         assert body["reconstructed"] is True and body["generated_at"]
         assert [m["text"] for m in body["recent_messages"]] == ["what are your fees?", "Rs 500"]
         assert [m["is_ai"] for m in body["recent_messages"]] == [False, True]
+        assert all(m["id"] for m in body["recent_messages"])  # "Report wrong reply" points at one of them
         assert body["conversation_summary"] == "Asked about fees."
         assert body["message_used"]["text"] == "what are your fees?"
         assert "MASTER" in body["system_prompt"] and "Asked about fees." in body["system_prompt"]

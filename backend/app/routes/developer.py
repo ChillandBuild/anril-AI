@@ -1,10 +1,14 @@
 """The Developer console (/developer). The check sits on the router, so a route added here later
 cannot be left open. Who is a developer: dependencies/developer.py."""
-from fastapi import APIRouter, Depends, Query
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict
 
 from app.db.supabase import get_supabase
 from app.dependencies.developer import get_developer
-from app.services import developer_logs, scheduler_console
+from app.services import bug_reports, developer_logs, scheduler_console
 
 router = APIRouter(dependencies=[Depends(get_developer)])
 
@@ -38,3 +42,24 @@ def server_health():
 @router.get("/logs")
 def logs(days: int = Query(7, ge=1, le=30)):
     return developer_logs.recent(get_supabase(), days)
+
+
+@router.get("/bugs")
+def bugs(view: Literal["open", "fixed", "dismissed"] = "open", page: int = Query(1, ge=1, le=10_000)):
+    return bug_reports.page(get_supabase(), view, page)
+
+
+class BugChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: Literal["new", "needs_human", "merged", "dismissed"]  # the other two are the agents' own
+
+
+@router.patch("/bugs/{bug_id}")
+def change_bug(bug_id: UUID, body: BugChange, user: dict = Depends(get_developer)):
+    try:
+        bug_reports.set_status(get_supabase(), str(bug_id), body.status, user["user_id"])
+    except bug_reports.NotFound:
+        raise HTTPException(status_code=404, detail="Bug not found")
+    except bug_reports.CameBack:
+        raise HTTPException(status_code=409, detail="This problem came back and already has a newer line in the list.")
+    return {"id": str(bug_id), "status": body.status}

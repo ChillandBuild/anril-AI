@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, ChevronDown, Info, Loader2, X } from "lucide-react";
+import { AlertTriangle, Bug, ChevronDown, Info, Loader2, X } from "lucide-react";
 import {
   RECONSTRUCTION_BANNER,
   RETRIEVAL_COST_NOTE,
@@ -13,6 +13,8 @@ import {
 } from "@/components/brain/whatAiraSaw";
 import { operatorFetch, relTime } from "@/lib/operator";
 import { situationsModeLabel } from "@/components/brain/testAiraLogic";
+import { ReportDialog } from "../components/report-dialog";
+import { replyChoices } from "../components/report";
 
 interface DrawerProps {
   tenantId: string;
@@ -189,6 +191,8 @@ export function WhatAiraSawDrawer({ tenantId, leadId, leadName, onClose }: Drawe
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const [reporting, setReporting] = useState(false);
+  const replies = replyChoices(saw?.recent_messages ?? []);
 
   const load = useCallback(async (retrieval: boolean) => {
     setLoading(true);
@@ -208,13 +212,14 @@ export function WhatAiraSawDrawer({ tenantId, leadId, leadName, onClose }: Drawe
   useEffect(() => { void load(false); }, [load]);
   useEffect(() => { closeRef.current?.focus(); }, []);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    // With the report open, Escape must not take the drawer and the typed text with it.
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !reporting) onClose(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, reporting]);
 
   return (
-    <div className="fixed inset-0 z-dialog flex justify-end bg-black/40" onClick={onClose}>
+    <div className="!mt-0 fixed inset-0 z-dialog flex justify-end bg-black/40" onClick={onClose}>
       <aside
         role="dialog"
         aria-modal="true"
@@ -228,10 +233,28 @@ export function WhatAiraSawDrawer({ tenantId, leadId, leadName, onClose }: Drawe
             <h2 className="truncate font-display text-lg font-bold text-ink">{leadName || "Unknown lead"}</h2>
             {saw && <p className="font-body text-xs text-ink-secondary">Generated {relTime(saw.generated_at)}</p>}
           </div>
-          <button ref={closeRef} type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1.5 text-ink-secondary hover:bg-surface-mid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
-            <X size={18} />
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            {replies.length > 0 && (
+              <button type="button" onClick={() => setReporting(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-white px-3 py-1.5 text-xs font-semibold text-ink-secondary hover:bg-surface-mid hover:text-ink">
+                <Bug size={14} aria-hidden /> Report wrong reply
+              </button>
+            )}
+            <button ref={closeRef} type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1.5 text-ink-secondary hover:bg-surface-mid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+              <X size={18} />
+            </button>
+          </div>
         </header>
+        {reporting && (
+          <ReportDialog
+            title="Report wrong reply"
+            question="What should Anril have said?"
+            placeholder="Should say closed on Sunday"
+            path={`/api/v1/operator/clients/${tenantId}/leads/${leadId}/wrong-reply`}
+            body={{}}
+            replies={replies}
+            onClose={() => setReporting(false)}
+          />
+        )}
         <div className="flex items-start gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 font-body text-xs text-warning sm:px-5">
           <Info size={14} className="mt-0.5 shrink-0" aria-hidden />
           <p>{RECONSTRUCTION_BANNER}</p>

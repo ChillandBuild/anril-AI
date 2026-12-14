@@ -1,10 +1,13 @@
 """The queue's safety net (SPEC.md M3): the operator console's pause switch, failures into
 scheduler_runs (Procrastinate keeps no error text), rescuing jobs a dead worker left in 'doing',
 and trimming old job rows. Imports nothing from app.queue.app, which wires `guard` in."""
+import json
 import logging
 from datetime import datetime, timezone
 
 from procrastinate.jobs import Status
+
+from app.services import bug_reports
 
 logger = logging.getLogger(__name__)
 
@@ -15,7 +18,8 @@ STALLED_AFTER_SECONDS = 120
 
 
 async def _record_failure(connector, task_name: str, slot: int | None, error: str, started: float | None) -> None:
-    """One scheduler_runs row per failure: the error text the Scheduler page shows. Best-effort."""
+    """One scheduler_runs row per failure (the error text the Schedulers page shows), and one counted line in the
+    Developer console's bug list. Each is best-effort on its own: neither may hide the job's real error."""
     try:
         scheduled = datetime.fromtimestamp(slot, timezone.utc) if slot is not None else None
         lateness_ms = int((started - slot) * 1000) if slot is not None and started is not None else None
@@ -26,6 +30,15 @@ async def _record_failure(connector, task_name: str, slot: int | None, error: st
         )
     except Exception as e:
         logger.warning(f"scheduler_runs record failed (non-fatal): {e}")
+    try:
+        bug = bug_reports.job_failure(task_name, error)
+        await connector.execute_query_async(
+            "SELECT public.record_bug_report(p_source => %(source)s, p_title => %(title)s, p_detail => %(detail)s::jsonb,"
+            " p_fingerprint => %(fingerprint)s, p_severity => %(severity)s)",
+            **{**bug, "detail": json.dumps(bug["detail"])},
+        )
+    except Exception as e:
+        logger.warning(f"bug report for a failed job not saved (non-fatal): {e}")
 
 
 async def guard(call_next, context, worker):

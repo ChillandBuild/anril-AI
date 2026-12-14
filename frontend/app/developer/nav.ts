@@ -4,7 +4,7 @@
 export type DeveloperSlug = "bugs" | "agents" | "agent-rules" | "schedulers" | "health" | "logs";
 
 export const DEVELOPER_NAV: { slug: DeveloperSlug; label: string; soon?: string }[] = [
-  { slug: "bugs", label: "Bugs and fixes", soon: "Every reported or detected problem in one list, with its status and fix." },
+  { slug: "bugs", label: "Bugs and fixes" },
   { slug: "agents", label: "Agent activity", soon: "Each agent run: what it looked at, how it ended and what it cost." },
   { slug: "agent-rules", label: "Agent rules and cost", soon: "What agents may change, and the monthly spending limit." },
   { slug: "schedulers", label: "Schedulers" },

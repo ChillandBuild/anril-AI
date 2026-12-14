@@ -4,33 +4,16 @@ Repeats are one line with a count, so 139 copies of a harmless notice cannot bur
 carry the business name and the fault, never phone numbers or message contents: developers do not see client
 data. Webhook calls we refused or crashed on are NOT here, because they leave only a line in the server log."""
 import logging
-import re
 from datetime import datetime, timedelta, timezone
 
 from app.services.fee_plans import fetch_all
+from app.services.hide_people import hide_people
 from app.services.razorpay_events import STALE_AFTER
 
 logger = logging.getLogger(__name__)
 
 _LEVELS = ("error", "warning", "info")
-# What an error text can hold about a person. Order matters: whole copied rows first.
-_PERSONAL = (
-    (re.compile(r"Failing row contains.*", re.S), "Failing row contains (hidden)"),
-    (re.compile(r"\)=\(.*\)"), ")=(hidden)"),
-    (re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+"), "(email hidden)"),
-    (re.compile(r"\+\d[\d\s-]{7,}\d|\b\d{5}[\s-]\d{5}\b|\d{7,}"), "(number hidden)"),
-)
 _SMS_MATCHER_RUNS_EVERY = timedelta(minutes=15)  # a report may arrive before its SMS is recorded
-
-
-def hide_people(text: str | None) -> str | None:
-    """Free error text, safe for a developer: database and provider errors can repeat a customer's phone number,
-    email or a whole row."""
-    if not text:
-        return text
-    for pattern, shown in _PERSONAL:
-        text = pattern.sub(shown, text)
-    return text[:300]
 
 
 def _payments(db, since, now):

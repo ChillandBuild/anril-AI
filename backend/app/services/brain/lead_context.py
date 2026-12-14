@@ -50,12 +50,13 @@ def _fetch_lead(db, tenant_id: str, lead_id: str) -> dict:
 
 def _recent_messages(db, tenant_id: str, lead_id: str) -> list[dict]:
     rows = (
-        db.table("messages").select("direction,content,created_at,is_ai_generated,channel,delivery_status")
+        db.table("messages").select("id,direction,content,created_at,is_ai_generated,channel,delivery_status")
         .eq("lead_id", lead_id).eq("tenant_id", tenant_id)
         .order("created_at", desc=True).limit(RECENT_MESSAGE_LIMIT).execute()
     ).data or []
     return [
         {
+            "id": r.get("id"),
             "direction": r.get("direction"),
             "text": (r.get("content") or "")[:MESSAGE_TEXT_CAP],
             "at": r.get("created_at"),

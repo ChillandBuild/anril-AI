@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.services import developer_logs, scheduler_console
-from app.services.developer_logs import hide_people
+from app.services.hide_people import hide_people
 
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
 ASTRO, KELIR = "t-astro", "t-kelir"
@@ -152,6 +152,11 @@ class HidePeopleTests(unittest.TestCase):
             ("recipient 98765 43210 not allowed", "43210"),
             ("bad number 919876543210", "919876543210"),
             ("no mailbox for asha.k@example.com", "asha"),
+            ("call 98 7654 3210 back", "3210"),
+            ("call 9876-543-210 back", "543"),
+            ("call 91 98765-43210 back", "43210"),
+            ("1 validation error [type=x, input_value='my father is ill', input_type=str]", "father"),
+            ("bad byte \x00 here", "\x00"),
             ("{'message': 'null value', 'details': 'Failing row contains (7, Asha, my father is ill).'}", "father"),
             ("Key (name)=(Asha Kumar) already exists", "Asha"),
             ("Key (name)=(Asha (Sr) Kumar) already exists", "Kumar"),
@@ -160,7 +165,7 @@ class HidePeopleTests(unittest.TestCase):
                 self.assertNotIn(gone, hide_people(raw))
 
     def test_useful_text_survives(self):
-        for raw in ("worker died mid-run", "The read operation timed out", "Server error 503 at 2026-12-14 08:36:47", None):
+        for raw in ("worker died mid-run", "The read operation timed out", "Server error 503 at 2026-12-14 08:36:47", "took 9 of 12 tries, 800 ms", None):
             self.assertEqual(hide_people(raw), raw)
         self.assertIn("duplicate key", hide_people("duplicate key: Key (phone)=(1) already exists"))
         self.assertLessEqual(len(hide_people("x" * 2000)), 300)
