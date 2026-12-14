@@ -18,7 +18,7 @@ from app.dependencies.auth import get_current_user
 from app.dependencies.system_admin import get_system_admin
 from app.services.assignment import get_telecalling_config, save_telecalling_config
 from app.services.audit_log import record_audit_event
-from app.services.automation_guards import source_rows
+from app.services.automation_guards import CONNECTION_KEYS, source_rows
 from app.services.call_wrapup import connect_rate as wrapup_connect_rate
 from app.services.deal_settings import (
     DEAL_IDLE_CLOSE_DAYS_KEY,
@@ -39,6 +39,7 @@ from app.services.voice_campaign_common import (
     month_start_utc,
 )
 from app.services.voice_inbound import tenants_for_caller_id
+from app.services.webhook_health import get_webhook_health
 from app.services.token_pricing import estimate_cost, get_rate_changes, get_rates, upsert_rate
 from app.services.token_meter import PRODUCTS, is_embedding, product_of
 from app.services.reports_common import today_ist
@@ -1806,31 +1807,27 @@ def client_health(tenant_id: str, _admin: dict = Depends(get_system_admin)):
     if not tenant.data:
         raise HTTPException(status_code=404, detail="Tenant not found")
 
-    channel_sources = {"whatsapp": "whatsapp", "instagram": "instagram", "facebook": "facebook", "telegram": "telegram"}
-    channels: dict = {}
-    for channel, source in channel_sources.items():
-        last_inbound = (
-            db.table("messages").select("created_at")
-            .eq("tenant_id", tenant_id).eq("direction", "inbound").eq("channel", source)
-            .order("created_at", desc=True).limit(1).execute()
-        )
-        last_ts = (last_inbound.data or [{}])[0].get("created_at")
-        is_enabled = channel in (tenant.data.get("enabled_features") or [])
-        channels[channel] = {
-            "status": "healthy" if is_enabled and last_ts else ("not_configured" if not is_enabled else "unhealthy"),
-            "last_inbound": last_ts,
-        }
+    # Same connected test as Settings > Auto-Reply, same 48h token rule as the client's own Settings.
+    report = get_webhook_health(db, tenant_id)
+    rejected = {alert["channel"] for alert in report["token_alerts"]}
+    wanted = sorted({key for channel in report["health"] for key in CONNECTION_KEYS[channel]})
+    settings_rows = db.table("app_settings").select("key, value").eq("tenant_id", tenant_id).in_("key", wanted).execute()
+    filled = {r["key"] for r in (settings_rows.data or []) if r["value"]}
+    enabled = tenant.data.get("enabled_features") or []
 
-    token_incidents = (
-        db.table("incidents").select("id")
-        .eq("tenant_id", tenant_id).eq("type", "token_invalid")
-        .order("created_at", desc=True).limit(1).execute()
-    )
-    settings_rows = db.table("app_settings").select("key, value").eq("tenant_id", tenant_id).in_("key", ["meta_access_token"]).execute()
-    has_token = any(r["value"] for r in (settings_rows.data or []))
+    channels: dict = {}
+    for channel, seen in report["health"].items():
+        if channel not in enabled or not filled.issuperset(CONNECTION_KEYS[channel]):
+            status = "not_configured"
+        elif channel in rejected or not seen["last_event"]:
+            status = "unhealthy"
+        else:
+            status = "healthy"
+        channels[channel] = {"status": status, "last_inbound": seen["last_event"]}
+
     token_status = "not_set"
-    if has_token:
-        token_status = "expired" if token_incidents.data else "valid"
+    if "meta_access_token" in filled:
+        token_status = "expired" if "whatsapp" in rejected else "valid"
 
     seven_days_ago = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
     sent_7d = db.table("messages").select("id", count="exact").eq("tenant_id", tenant_id).eq("direction", "outbound").gte("created_at", seven_days_ago).execute()
