@@ -818,3 +818,9 @@ Fixed: a failed pay link left a half-made bill that replayed as "Bill saved"; St
 - **The eval judge changed under us.** `JUDGE_MODEL = "gemini-3.5-flash"` in `backend/evals/replies/run_eval.py` and `backend/evals/conversations/judge.py`, but Google now answers that name with 3.6 Flash. Scores are not comparable with September's: pick a judge by its real name and re-run the baseline before comparing. `PRICES` in `run_eval.py` also still has the old 3.5 Flash price.
 - A dated price can be added on the operator AI Spend screen but not deleted there; a mistake needs a SQL delete in `provider_model_rate_changes`.
 - The dated-price panel was checked on a throwaway page with fake data (desktop and phone width), not on the signed-in console.
+
+## WhatsApp usernames — open after 2026-12-10 (migrations 391-393; see `decisions/log.md`)
+
+- **Not proven:** that Meta accepts a *marketing template* sent to a WhatsApp ID (a person with a username and no phone). Do one live test send to a username account before relying on it; no record of one as of 2026-12-14.
+- **Block gap:** someone blocked by phone whose WhatsApp ID was never linked can write again with only a username, and arrives as a new, unblocked lead.
+- **Opt-out reply is fixed Tamil + English for every business:** `_handle_opt_out` in `backend/app/routes/webhook.py` (still so on 2026-12-14). It should follow the business's own language.

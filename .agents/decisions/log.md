@@ -2831,8 +2831,18 @@ Shipped in 39e7a544 (2026-12-10). Design approved by Prem: claude.ai artifact 56
 - **A second number** that does not become primary leaves `whatsapp_mode` alone (it describes the primary number).
 - **Open:** first live run of coexistence on Nira not yet seen; typing WhatsApp keys by hand does not reset an old `coexistence` value. Both in the backlog.
 
+## 2026-12-10 — WhatsApp usernames: leads with no phone number (migrations 391-393, live)
+Shipped in ee9a45be, 5447868b, 7164e191, 14dbe1c6, c6b6d5d9. Matching rules: docstring of `services/wa_identity.py`.
+- **Why:** Meta hides the phone of a person with a username unless that business number chatted with them in the last 30 days (or they are in Meta's contact book). The webhook used to drop such messages silently.
+- **Decisions (Prem):** a message with no phone makes a normal lead, matched by WhatsApp ID (BSUID) first, then phone. Shown as name, else `@username`, else phone, else the ID.
+- **Join:** when the phone turns up on an older lead, the chat moves there and the new lead is hidden. Orders, bookings, calls and deals stay on the new lead, named in a note. That check reads a fixed list of tables, not every table that points at leads. A failed join is logged; the next message retries.
+- **No automatic asking:** the team presses "Ask for number". A shared number counts only if the team asked that lead, with no time limit; a forwarded contact card never counts.
+- **Broadcasts, re-engagement and automations reach these people too** (first on hold, then shipped in 7164e191): the WhatsApp ID rides in the `phone` slot, including `broadcast_recipients.phone`. CSV uploads, SMS and calling stay phone-only. A template to an ID counts towards Meta's unique-people limit under the ID.
+- **Not used:** parent BSUIDs (`US.ENT...`) are stored, never sent to. WhatsApp profile names are not stored.
+- **Open:** three items in the backlog, "WhatsApp usernames".
+
 ## 2026-12-11 — Red audit fixes: GSTIN rule, billing day, burst replies, daily handover reminder (migration 395)
-Plan: `PLAN-red-fixes.md` (untracked). Mockups approved by Prem: claude.ai artifact R8nZECHR3UYgkNABAiWEWM.
+Mockups approved by Prem: claude.ai artifact R8nZECHR3UYgkNABAiWEWM.
 - **Migration 395 `395_red_fixes` (applied live 2026-12-11):** `deals_sync_lead_is_buyer()` also sets `leads.converted_at` on the first won deal (2 leads backfilled); `tenant_subscriptions.anchor_day` (1..31, backfilled from `period_end`'s day); table `handover_reminders(tenant_id, sent_on)` = one daily reminder claim per business, RLS on, no public grants.
 - **GST (Prem: "yes simple bill"):** `business_details.gst_status` → ok / composition / none / no_gstin; `charges_gst` = ok. Without a GSTIN every bill path quietly makes a Simple bill; only the staff route `POST /bills` refuses an explicitly chosen GST bill. Older apps that send no `bill_type` are never refused. Home shows "Finish your business details (n of 4 done)" to settings.manage only.
 - **Billing day:** a cycle rolls onto `anchor_day` (31 Jan → 28 Feb → 31 Mar); `/me` and the operator view show the cycle's real end, so an operator-set longer term (20 Oct → 31 Mar) is no longer shown as one month.
