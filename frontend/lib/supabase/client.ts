@@ -1,11 +1,25 @@
 import { createBrowserClient } from "@supabase/ssr";
 import { currentActingTenant } from "../acting";
-import { OPERATOR_AUTH_COOKIE, isOperatorPath } from "./operator";
+import { DEVELOPER_AUTH_COOKIE, OPERATOR_AUTH_COOKIE, isDeveloperPath, isOperatorPath } from "./operator";
 
-const options = { auth: { experimental: { passkey: true } } };
+// One client per login, kept for the whole visit. isSingleton: false because the library otherwise returns the
+// first client it made for every later call, whatever its cookie: moving from /dashboard to /operator without a
+// full page load would then sign the admin in under the client's cookie.
+const clients = new Map<string | null, ReturnType<typeof createBrowserClient>>();
 
-let client: ReturnType<typeof createBrowserClient> | null = null;
-let operatorClient: ReturnType<typeof createBrowserClient> | null = null;
+/** cookieName null = the dashboard's login (Supabase's default name). */
+function clientFor(cookieName: string | null) {
+  let client = clients.get(cookieName);
+  if (!client) {
+    client = createBrowserClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
+      auth: { experimental: { passkey: true } },
+      isSingleton: false,
+      ...(cookieName ? { cookieOptions: { name: cookieName } } : {}),
+    });
+    clients.set(cookieName, client);
+  }
+  return client;
+}
 
 export type LoginScope = "dashboard" | "operator";
 
@@ -26,25 +40,12 @@ function wantsOperator(): boolean {
 
 /**
  * The Supabase client for the page being shown: pages under /operator get the operator login,
- * everything else gets the dashboard login (see ./operator.ts for why they are kept apart).
+ * pages under /developer the developer login, everything else gets the dashboard login (see ./operator.ts for why they are kept apart).
  */
 export function createClient() {
-  if (wantsOperator()) {
-    if (!operatorClient) {
-      operatorClient = createBrowserClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-        { ...options, cookieOptions: { name: OPERATOR_AUTH_COOKIE } }
-      );
-    }
-    return operatorClient;
+  // First: an admin may still be acting for a client in another tab, which must not change this login.
+  if (!forcedScope && typeof window !== "undefined" && isDeveloperPath(window.location.pathname)) {
+    return clientFor(DEVELOPER_AUTH_COOKIE);
   }
-  if (!client) {
-    client = createBrowserClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      options
-    );
-  }
-  return client;
+  return clientFor(wantsOperator() ? OPERATOR_AUTH_COOKIE : null);
 }

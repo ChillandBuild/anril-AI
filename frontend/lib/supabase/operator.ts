@@ -7,12 +7,25 @@
  */
 export const OPERATOR_AUTH_COOKIE = "sb-operator-auth-token";
 
+/** The Developer console has a third login, for the same reason. */
+export const DEVELOPER_AUTH_COOKIE = "sb-developer-auth-token";
+
 /** Every page under /operator (console, login, Claude consent screen) uses the operator login. */
 export function isOperatorPath(pathname: string | null | undefined): boolean {
   return pathname === "/operator" || (pathname ?? "").startsWith("/operator/");
 }
 
-/** The dashboard's own auth cookie: any Supabase auth cookie that is not the operator's. */
+/** Every page under /developer uses the developer login. */
+export function isDeveloperPath(pathname: string | null | undefined): boolean {
+  return pathname === "/developer" || (pathname ?? "").startsWith("/developer/");
+}
+
+/** The dashboard's own auth cookie: any Supabase auth cookie that is not one of the consoles'. */
 export function isDashboardAuthCookie(name: string): boolean {
-  return name.startsWith("sb-") && name.includes("-auth-token") && !name.startsWith(OPERATOR_AUTH_COOKIE);
+  return (
+    name.startsWith("sb-") &&
+    name.includes("-auth-token") &&
+    !name.startsWith(OPERATOR_AUTH_COOKIE) &&
+    !name.startsWith(DEVELOPER_AUTH_COOKIE)
+  );
 }

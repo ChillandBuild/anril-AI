@@ -17,17 +17,15 @@ const nextConfig = {
   // "/industries" and "/about" rewrite to it in place (the address bar stays clean). Any old /new address
   // redirects to the clean one; the #hash is kept by the browser. app/page.tsx is no longer reached.
   // The Operator Console (the Claude Access consent screen above all) must never be shown inside
-  // another site's frame: a hidden frame could trick an admin into clicking Allow.
+  // another site's frame: a hidden frame could trick an admin into clicking Allow. Same for the Developer console.
   async headers() {
-    return [
-      {
-        source: "/operator/:path*",
-        headers: [
-          { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
-          { key: "X-Frame-Options", value: "DENY" },
-        ],
-      },
-    ];
+    return ["/operator/:path*", "/developer/:path*"].map((source) => ({
+      source,
+      headers: [
+        { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+        { key: "X-Frame-Options", value: "DENY" },
+      ],
+    }));
   },
   async redirects() {
     return [

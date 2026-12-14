@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { createOperatorClient } from "@/lib/supabase/server";
 import { OperatorSidebar } from "./components/operator-sidebar";
-import { BackendUnreachable } from "./components/backend-unreachable";
+import { BackendUnreachable } from "@/components/backend-unreachable";
 import { CommandPalette } from "./components/command-palette";
 
 const ME_FETCH_TIMEOUT_MS = 8000;

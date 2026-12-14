@@ -588,6 +588,8 @@ app.include_router(operator_leads.router, prefix="/api/v1/operator", tags=["oper
 app.include_router(operator_broadcasts.router, prefix="/api/v1/operator", tags=["operator"])
 app.include_router(operator_modules.router, prefix="/api/v1/operator", tags=["operator"])
 app.include_router(operator_attention.router, prefix="/api/v1/operator", tags=["operator"])
+from app.routes import developer as developer_routes  # noqa: E402
+app.include_router(developer_routes.router, prefix="/api/v1/developer", tags=["developer"])
 app.include_router(sms.router, prefix="/api/v1/sms", tags=["sms"], dependencies=_auth)
 app.include_router(sms_contacts.router, prefix="/api/v1/sms", tags=["sms-contacts"], dependencies=_auth)
 app.include_router(sms_webhooks.router, tags=["sms-webhook"])

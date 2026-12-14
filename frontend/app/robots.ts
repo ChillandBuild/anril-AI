@@ -2,8 +2,8 @@ import type { MetadataRoute } from "next";
 
 const SITE_URL = "https://www.anrilaitech.com";
 
-// The app itself (dashboard, operator console, auth callbacks) is never useful in search.
-const PRIVATE = ["/dashboard", "/operator", "/auth", "/offline"];
+// The app itself (dashboard, admin and developer consoles, auth callbacks) is never useful in search.
+const PRIVATE = ["/dashboard", "/operator", "/developer", "/auth", "/offline"];
 
 // Search and AI assistants we want to read the public site, named so nobody has to guess that "*" covers them.
 // Google-Extended and Applebot-Extended only control AI use; they never crawl on their own.

@@ -1,7 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { actingTenantFromCookies, dashboardUsesOperatorLogin } from "@/lib/acting";
-import { OPERATOR_AUTH_COOKIE, isDashboardAuthCookie, isOperatorPath } from "@/lib/supabase/operator";
+import { DEVELOPER_AUTH_COOKIE, OPERATOR_AUTH_COOKIE, isDashboardAuthCookie, isDeveloperPath, isOperatorPath } from "@/lib/supabase/operator";
 
 export async function middleware(request: NextRequest) {
   const isDashboardRoute = request.nextUrl.pathname.startsWith("/dashboard");
@@ -12,6 +12,10 @@ export async function middleware(request: NextRequest) {
   const actingAsAdmin =
     isDashboardRoute && dashboardUsesOperatorLogin(actingTenantFromCookies(request.headers.get("cookie")), hasOperatorCookie);
   const isOperatorRoute = isOperatorPath(request.nextUrl.pathname) || actingAsAdmin;
+  // null = the dashboard's login. The Developer console has its own cookie too.
+  const consoleCookie = isDeveloperPath(request.nextUrl.pathname)
+    ? DEVELOPER_AUTH_COOKIE
+    : isOperatorRoute ? OPERATOR_AUTH_COOKIE : null;
 
   // Fast path: a protected route with no auth cookie at all goes straight to
   // /login without asking Supabase. (A cookie is never trusted without a check.)
@@ -34,7 +38,7 @@ export async function middleware(request: NextRequest) {
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
-      ...(isOperatorRoute ? { cookieOptions: { name: OPERATOR_AUTH_COOKIE } } : {}),
+      ...(consoleCookie ? { cookieOptions: { name: consoleCookie } } : {}),
       cookies: {
         getAll() {
           return request.cookies.getAll();

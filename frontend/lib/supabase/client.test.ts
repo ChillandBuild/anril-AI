@@ -33,4 +33,32 @@ describe("createClient picks the login by the forced scope", () => {
     expect(createClient()).toBe(normal); // header gone: the client login again
     vi.unstubAllGlobals();
   });
+
+  it("keeps the three logins apart when one page visit moves between them", async () => {
+    // With a browser window the library returns the first client it ever made, unless told not to.
+    const { createClient } = await import("./client");
+    const at = (pathname: string, cookie = "") => {
+      const document = { cookie, visibilityState: "visible" };
+      const events = { addEventListener: () => {}, removeEventListener: () => {} };
+      vi.stubGlobal("document", document);
+      vi.stubGlobal("window", { document, location: { pathname, href: `https://x.test${pathname}` }, ...events });
+      return createClient();
+    };
+    const key = (c: unknown) => (c as { auth: { storageKey: string } }).auth.storageKey;
+    const dashboard = at("/dashboard/leads");
+    const operator = at("/operator/login");
+    const developer = at("/developer/login");
+    expect(new Set([dashboard, operator, developer]).size).toBe(3);
+    expect(key(operator)).toBe("sb-operator-auth-token");
+    expect(key(developer)).toBe("sb-developer-auth-token");
+    expect(key(dashboard)).toBe("sb-proj-auth-token");
+    // an admin acting for a client in another tab does not change the developer login
+    expect(at("/developer/bugs", "anril-acting-tenant=00000000-0000-0000-0000-0000000000b2")).toBe(developer);
+    for (const c of [dashboard, operator, developer]) {
+      await c.auth.getSession(); // finishes starting up, which still needs the fake window
+      await c.auth.stopAutoRefresh();
+    }
+    await new Promise((done) => setTimeout(done, 0));
+    vi.unstubAllGlobals();
+  });
 });
