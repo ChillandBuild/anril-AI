@@ -2848,3 +2848,9 @@ Plan: `PLAN-red-fixes.md` (untracked). Mockups approved by Prem: claude.ai artif
 - **Typed text + buttons, not a menu flow and not a free agent** (Prem asked "flow or AI agent?", then "cost efficiently"): the AI picks from a fixed list, code does the work, Yes is always needed.
 - **One Anril number for all clients**, not each client's own number: an owner's message on their own business number would look like a customer's.
 - Left out on purpose: broadcasts, refunds, team, plan. Only owners can connect, one phone each.
+
+## 2026-12-13 — Meta Ads: new dates menu, smaller hello box and Breakdown (no migration)
+
+- **Dates menu = "A, Short list"**, picked by the user from 11 clickable designs (A to K): five quick ranges with their dates, "Pick dates" for a one-month calendar, and the ad history setting as one line at the bottom. Not picked: month buttons, arrows, slide bar, two months, dragging across daily spend, typing a date, "since an ad started".
+- **Ready-made hello** on Instant forms moved from a large card into the toolbar row.
+- Commits `11fbe047` and `e1059bb4`. Checked with sample data on Instant forms only, not with the signed-in account.
