@@ -1,8 +1,10 @@
 name: Deploy frontend to Vercel
 
-# Why this exists: Vercel's Git integration blocks commits whose author is not a
-# member of the Vercel team (only the owner is). This workflow deploys with the
-# owner's VERCEL_TOKEN instead, so a teammate's push still ships.
+# Why this exists: Vercel builds every push itself, but its Git integration can block
+# commits whose author is not a member of the Vercel team (only the owner is). This
+# workflow is the fallback: when Vercel has not started a build for the commit, it
+# deploys with the owner's VERCEL_TOKEN. Until 2026-12-14 it always deployed, so every
+# push was built twice. "Run workflow" by hand always deploys.
 # Setup: add a repo secret named VERCEL_TOKEN (Vercel > Account > Tokens).
 # Until that secret exists the workflow skips itself with a warning.
 #
@@ -10,6 +12,9 @@ name: Deploy frontend to Vercel
 # them) are marked Sensitive in Vercel, and `vercel pull` only gets "[SENSITIVE]"
 # placeholders for those. A build here then dies on "Invalid supabaseUrl". Sending
 # the source with `vercel deploy` lets Vercel build it with the real values.
+#
+# It does not wait for the build (the repo is private, so waiting is paid by the minute).
+# A build that fails later shows in Vercel, not here.
 
 on:
   push:
@@ -34,6 +39,7 @@ env:
 jobs:
   deploy:
     name: Build and deploy (production)
+    timeout-minutes: 5
     runs-on: ubuntu-latest
     steps:
       - name: Check for VERCEL_TOKEN
@@ -62,9 +68,31 @@ jobs:
         if: steps.gate.outputs.enabled == 'true'
         run: npm install --global vercel@64.0.2
 
+      # No answer, or an error, means "not started": deploying twice is better than not at all.
+      - name: Check whether Vercel already started this build
+        id: started
+        if: steps.gate.outputs.enabled == 'true' && github.event_name == 'push'
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          FOUND=$(vercel list anril-ai --scope "$VERCEL_ORG_ID" --environment production --meta "githubCommitSha=$GITHUB_SHA" \
+            --status INITIALIZING,QUEUED,BUILDING,READY --format json --token="$VERCEL_TOKEN" \
+            | jq -r '[.deployments[] | select(.meta.githubCommitSha == env.GITHUB_SHA and .target == "production") | .url][0] // empty') || FOUND=""
+          if [ -n "$FOUND" ]; then echo "Vercel is already building it: $FOUND"; else echo "Vercel has no build for $GITHUB_SHA"; fi
+          echo "url=$FOUND" >> "$GITHUB_OUTPUT"
+
       - name: Deploy (Vercel builds it)
-        if: steps.gate.outputs.enabled == 'true'
+        if: steps.gate.outputs.enabled == 'true' && steps.started.outputs.url == ''
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         # Run from the repo root: the project's Root Directory setting (frontend) applies.
-        run: vercel deploy --prod --yes --archive=tgz --token="$VERCEL_TOKEN"
+        run: |
+          set -o pipefail
+          URL=$(vercel deploy --prod --yes --archive=tgz --no-wait --token="$VERCEL_TOKEN")
+          sleep 10
+          STATE=$(vercel inspect "$URL" --scope "$VERCEL_ORG_ID" --format json --token="$VERCEL_TOKEN" | jq -r '.readyState') || STATE="unknown"
+          echo "$URL is $STATE"
+          case "$STATE" in
+            unknown|null|"") echo "::warning::Could not read the state of this deploy. Check it in Vercel." ;;
+            BLOCKED|ERROR|CANCELED) echo "::error::Vercel did not accept this deploy ($STATE). Open it in Vercel to see why."; exit 1 ;;
+          esac

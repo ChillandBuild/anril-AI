@@ -8,17 +8,43 @@ on:
     branches:
       - main
 
+# The repo is private, so every job is paid by the minute (each one rounded up). "Secret Scan" always runs
+# and also works out which of the other two jobs this push needs (scripts/ci_scope.py).
+# The time limits matter: until 2026-11-27 a hung pytest ran about 3 hours on every push.
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   # Backstop for the pre-commit secret check (hooks can be skipped or not installed): scans only
   # the commits in this push or PR, so the already-revoked keys in old history don't fail it.
   secrets:
     name: Secret Scan
+    timeout-minutes: 5
     runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.scope.outputs.backend }}
+      frontend: ${{ steps.scope.outputs.frontend }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      # Counted from the last commit that passed, not the last push, so a failed or cancelled run is never
+      # skipped over. If this step fails, its outputs are empty and both jobs run.
+      - name: Work out which tests this push needs
+        id: scope
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          PASSED="$PR_BASE"
+          if [ -z "$PASSED" ]; then
+            PASSED=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=$GITHUB_REF_NAME&event=push&status=success&per_page=20" --jq '.workflow_runs[].head_sha')
+          fi
+          python3 scripts/ci_scope.py $PASSED | tee -a "$GITHUB_OUTPUT"
 
       - name: Install gitleaks
         run: |
@@ -35,6 +61,13 @@ jobs:
 
   backend:
     name: Backend Tests
+    timeout-minutes: 15
+    needs: secrets
+    if: ${{ !cancelled() && needs.secrets.outputs.backend != 'false' }}
+    # A newer push replaces this run and tests its changes too.
+    concurrency:
+      group: ci-backend-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -92,6 +125,13 @@ jobs:
 
   frontend:
     name: Frontend Lint & Typecheck
+    timeout-minutes: 10
+    needs: secrets
+    if: ${{ !cancelled() && needs.secrets.outputs.frontend != 'false' }}
+    # A newer push replaces this run and tests its changes too.
+    concurrency:
+      group: ci-frontend-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     defaults:
       run:
