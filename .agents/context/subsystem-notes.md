@@ -1642,3 +1642,5 @@ An owner connects their own phone (Settings › Anril in WhatsApp), then gets al
 ### A price that changes on a date (migration 396, 2026-12-12)
 - `provider_model_rates` = a model's first price. `provider_model_rate_changes` = the price from an IST day on (Gemini 3.8 Flash from 2027-01-01). Never overwrite the base row when a provider raises its price: that re-prices all past usage. Add a price change on the AI Spend screen instead.
 - `token_usage_rollup` splits "groups" by `rate_from` (the change in force that day, null = first price); pass it to `estimate_cost(..., on=)`. Summing a group without it prices new usage at the old rate.
+- **Rates are rupees per 1,000 tokens at ₹96.7 per dollar**; provider pages quote dollars per 1M, so divide by 1,000 and multiply by 96.7. A model with no row costs "unknown" (None), is listed under missing prices and is left out of the totals, so add its price the day it is first used.
+- **Two saved prices are assumptions (2026-12-12), check them against a bill:** `gemini-3.5-flash` from 2026-10-08 is priced as 3.6 Flash, because Google sends that name to 3.6 Flash; `jina-embeddings-v3` uses Jina's $50 pack price.

@@ -453,6 +453,7 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **394** | message template ids |
 | **395** | red fixes: billing anchor_day, handover_reminders, converted_at |
 | **396** | provider_model_rate_changes: dated AI prices; `rate_from` in token_usage_rollup |
+| **397** | owner_wa_* (5 tables): owners run Anril from their own WhatsApp |
 
 ---
 
@@ -2836,9 +2837,9 @@ Plan: `PLAN-red-fixes.md` (untracked). Mockups approved by Prem: claude.ai artif
 - **SMS senders fail closed:** no allowed list = no senders and Refresh adds/deletes nothing. Only Astro Tamil - ORG has a Bulk9 key (list ASTTML), so no live tenant loses senders.
 - **Open:** `CONNECTION_KEYS` (automation_guards) is a third copy of "which keys connect a channel" next to client_mcp `_CHANNEL_SETTINGS` and `_DISCONNECT_PLAN`; Instagram keys already differ. Two paid deals sit at "lost" (cause unknown, left alone).
 
-## 2026-12-12 — Owner assistant: Anril in WhatsApp (migration 397, NOT applied yet)
+## 2026-12-12 — Owner assistant: Anril in WhatsApp (migration 397, live)
 
-- **Migration 397 `397_owner_whatsapp` (written and tested on a throwaway Postgres, not applied live):** owner_wa_links, owner_wa_codes, owner_wa_messages, owner_wa_actions, owner_wa_alerts. RLS on, no grants to anon or authenticated: only the backend reads them. Undo file included.
+- **Migration 397 `397_owner_whatsapp` (tested on a throwaway Postgres first; all 5 tables seen live with RLS on and no anon/authenticated read, 2026-12-13; that day 1 client had `owner_whatsapp` on and no phone was connected yet):** owner_wa_links, owner_wa_codes, owner_wa_messages, owner_wa_actions, owner_wa_alerts. RLS on, no grants to anon or authenticated: only the backend reads them. Undo file included.
 - **Typed text + buttons, not a menu flow and not a free agent** (Prem asked "flow or AI agent?", then "cost efficiently"): the AI picks from a fixed list, code does the work, Yes is always needed.
 - **One Anril number for all clients**, not each client's own number: an owner's message on their own business number would look like a customer's.
 - Left out on purpose: broadcasts, refunds, team, plan. Only owners can connect, one phone each.

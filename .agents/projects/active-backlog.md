@@ -808,6 +808,11 @@ Fixed: a failed pay link left a half-made bill that replayed as "Bill saved"; St
 ## Brain redesign follow-ups (open, 2026-12-07)
 
 - Look at the live `/dashboard/brain`: controls on the tabs row, and on Test Anril the message field is on screen and the page scrolls with the mouse over the chat. If scrolling is still stuck, check `overscroll-contain` on the transcript in `TestChatShell.tsx`.
-- The local Mac frontend (`frontend-local-mac` in `.claude/launch.json`) answers 500: the Supabase URL and key do not reach the middleware, so no local UI check is possible.
+- Local UI check on the Mac: use `frontend-local-mac-envfile` with `backend-safe-mac` (both in `.claude/launch.json`). The older `frontend-local-mac` answers 500 because the Supabase URL and key do not reach the middleware.
 - Local backend tests need `backend/.venv/bin/python`; plain `python` on this Mac has no pytest.
 
+## AI prices and eval judge — open after 2026-12-12 (`67f701a0`)
+
+- **The eval judge changed under us.** `JUDGE_MODEL = "gemini-3.5-flash"` in `backend/evals/replies/run_eval.py` and `backend/evals/conversations/judge.py`, but Google now answers that name with 3.6 Flash. Scores are not comparable with September's: pick a judge by its real name and re-run the baseline before comparing. `PRICES` in `run_eval.py` also still has the old 3.5 Flash price.
+- A dated price can be added on the operator AI Spend screen but not deleted there; a mistake needs a SQL delete in `provider_model_rate_changes`.
+- The dated-price panel was checked on a throwaway page with fake data (desktop and phone width), not on the signed-in console.
