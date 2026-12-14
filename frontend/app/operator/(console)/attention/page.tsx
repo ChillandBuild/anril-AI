@@ -30,7 +30,7 @@ export default function NeedsAttentionPage() {
     : [];
 
   return (
-    <div className="max-w-5xl">
+    <div className="mx-auto max-w-5xl px-6 py-6">
       <div className="mb-6 flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-ink">Needs attention</h1>
