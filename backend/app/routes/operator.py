@@ -25,6 +25,7 @@ from app.services.deal_settings import (
     clamp_deal_idle_close_days,
     validate_deal_idle_close_days,
 )
+from app.services.fee_plans import fetch_all
 from app.services.entitlements import compute_period, compute_period_key, get_billing_period
 from app.services.plan_usage import live_usage_rows
 from app.services import agent_billing
@@ -2912,8 +2913,8 @@ def _otp_failures_by_tenant(db, now) -> dict[str, int]:
     """One read for every client. A failed read only hides this alert, never the whole feed."""
     try:
         since = (now - timedelta(days=FAILED_WINDOW_DAYS)).isoformat()
-        rows = db.table("otp_requests").select("tenant_id").eq("status", "failed").gte("created_at", since).execute().data
-        return dict(Counter(r["tenant_id"] for r in rows or []))
+        rows = fetch_all(lambda: db.table("otp_requests").select("id, tenant_id").eq("status", "failed").gte("created_at", since))
+        return dict(Counter(r["tenant_id"] for r in rows))
     except Exception:
         logger.warning("Operator alerts: OTP failure lookup failed", exc_info=True)
         return {}

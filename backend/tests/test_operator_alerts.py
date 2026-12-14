@@ -80,12 +80,26 @@ class ComputeAlertsTests(unittest.TestCase):
         self.assertEqual({a["href"] for a in alerts}, {"/operator/client/tenant-1?section=modules"})
         self.assertIn("3", next(a for a in alerts if "otp" in a["id"])["detail"])
 
-    def test_otp_failure_counts_group_by_client_and_survive_a_failed_read(self):
+    def test_otp_failure_counts_group_by_client_past_the_1000_row_cap(self):
+        rows = [{"tenant_id": "a"}] * 1000 + [{"tenant_id": "b"}]
+
+        class Query:
+            """Returns at most 1000 rows per read, like the real API."""
+            start, end = 0, 999
+            def select(self, *_a): return self
+            def eq(self, *_a): return self
+            def gte(self, *_a): return self
+            def order(self, *_a): return self
+            def range(self, start, end): self.start, self.end = start, end; return self
+            def execute(self): return MagicMock(data=rows[self.start:min(self.end, self.start + 999) + 1])
+
         db = MagicMock()
-        read = db.table.return_value.select.return_value.eq.return_value.gte.return_value.execute
-        read.return_value = MagicMock(data=[{"tenant_id": "a"}, {"tenant_id": "b"}, {"tenant_id": "a"}])
-        self.assertEqual(_otp_failures_by_tenant(db, NOW), {"a": 2, "b": 1})
-        read.side_effect = RuntimeError("db down")
+        db.table.side_effect = lambda _name: Query()
+        self.assertEqual(_otp_failures_by_tenant(db, NOW), {"a": 1000, "b": 1})
+
+    def test_a_failed_otp_read_only_hides_that_alert(self):
+        db = MagicMock()
+        db.table.side_effect = RuntimeError("db down")
         self.assertEqual(_otp_failures_by_tenant(db, NOW), {})
 
     def test_ai_usage_at_or_over_100_emits_critical(self):
