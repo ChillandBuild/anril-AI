@@ -25,7 +25,7 @@ function partnerBadge(p: PartnerApp) {
 }
 
 export function IntegrationsTab({ c, config }: { c: ClientConfig; config: ConfigData }) {
-  const { tenantId, refreshConfig, apiKeyDrafts, setApiKeyDrafts, apiKeySaving, replyModelSaving, updateReplyModel, astroBridgeDrafts, setAstroBridgeDrafts, astroBridgeSaving } = c;
+  const { tenantId, refreshConfig, apiKeyDrafts, setApiKeyDrafts, replyModelSaving, updateReplyModel, astroBridgeDrafts, setAstroBridgeDrafts, savingAll } = c;
 
   return (
     <div className="space-y-6">
@@ -42,7 +42,6 @@ export function IntegrationsTab({ c, config }: { c: ClientConfig; config: Config
           {AI_PROVIDERS.map((providerMeta) => {
             const status = config.credentials_status[providerMeta.credKey] || "not_configured";
             const draft = apiKeyDrafts[providerMeta.key];
-            const savingKey = apiKeySaving === providerMeta.key;
             const models = REPLY_MODELS.filter((m) => m.provider === providerMeta.key);
             return (
               <div key={providerMeta.key} className="rounded-card border border-border bg-white p-4 shadow-sm">
@@ -60,7 +59,7 @@ export function IntegrationsTab({ c, config }: { c: ClientConfig; config: Config
                       value={draft}
                       onChange={(e) => setApiKeyDrafts((prev) => ({ ...prev, [providerMeta.key]: e.target.value }))}
                       placeholder={status === "configured" ? "Configured — enter a new key to replace" : `Paste this client's ${providerMeta.label} API key`}
-                      disabled={savingKey}
+                      disabled={savingAll}
                       className="w-full rounded-xl border border-border bg-white px-3 py-2 text-sm text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary disabled:opacity-60"
                     />
                   </label>
@@ -132,7 +131,6 @@ export function IntegrationsTab({ c, config }: { c: ClientConfig; config: Config
         <div className="flex flex-col gap-5">
           {ASTRO_BRIDGE_FIELDS.map((field) => {
             const draft = astroBridgeDrafts[field.key];
-            const saving = astroBridgeSaving === field.key;
             return (
               <div key={field.key} className="rounded-card border border-border bg-white p-4 shadow-sm">
                 <div className="flex flex-col gap-3 md:flex-row md:items-end">
@@ -151,7 +149,7 @@ export function IntegrationsTab({ c, config }: { c: ClientConfig; config: Config
                       value={draft}
                       onChange={(e) => setAstroBridgeDrafts((prev) => ({ ...prev, [field.key]: e.target.value }))}
                       placeholder={field.secret ? "Enter a new value to set or replace" : "https://app.example.com"}
-                      disabled={saving}
+                      disabled={savingAll}
                       className="w-full rounded-xl border border-border bg-white px-3 py-2 text-sm text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary disabled:opacity-60"
                     />
                     <span className="mt-1 block text-[11px] leading-relaxed text-ink-muted">{field.hint}</span>

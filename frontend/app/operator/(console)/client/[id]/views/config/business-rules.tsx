@@ -5,7 +5,7 @@ import type { ClientConfig } from "./useClientConfig";
 
 export function BusinessRulesTab({ c, config }: { c: ClientConfig; config: ConfigData }) {
   const {
-    idleCloseDraft, setIdleCloseDraft, idleCloseSaving, enabledFeatures,
+    idleCloseDraft, setIdleCloseDraft, savingAll, enabledFeatures,
     newFeatureKey, setNewFeatureKey, featureSaving, addCustomFeature, removeCustomFeature,
   } = c;
   const idleCloseValue = idleCloseDraft ?? String(config.settings.deal_idle_close_days ?? IDLE_CLOSE_DAYS_DEFAULT);
@@ -30,7 +30,7 @@ export function BusinessRulesTab({ c, config }: { c: ClientConfig; config: Confi
               step={1}
               value={idleCloseValue}
               onChange={(e) => setIdleCloseDraft(e.target.value)}
-              disabled={idleCloseSaving}
+              disabled={savingAll}
               className="w-full rounded-xl border border-border bg-white px-3 py-2 text-sm text-ink outline-none transition-colors focus:border-primary disabled:opacity-60"
             />
             <span className="mt-1 block text-[11px] leading-relaxed text-ink-muted">

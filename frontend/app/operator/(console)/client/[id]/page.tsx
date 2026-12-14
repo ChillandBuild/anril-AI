@@ -3,6 +3,7 @@ import { useEffect, useState, useCallback } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { operatorFetch } from "@/lib/operator";
 import { ClientDetailSidebar } from "./sidebar";
+import { setLeaveGuard } from "../../leave-guard";
 import { sectionFromUrl, type SectionType } from "./nav";
 import { configTabFromUrl, type ConfigTab } from "./views/config/setup";
 import { ConfirmModal } from "@/components/ConfirmModal";
@@ -59,7 +60,7 @@ export default function ClientDetailPage() {
   useEffect(() => { loadOverview(); }, [loadOverview]);
 
   // The address follows the open page, so a reload or a shared link lands on the same one.
-  function openSection(next: SectionType, tab: ConfigTab = "channels") {
+  function openSection(next: SectionType, tab: ConfigTab = section === "config" ? configTab : "channels") {
     const go = () => {
       setSection(next);
       setConfigTab(tab);
@@ -73,6 +74,26 @@ export default function ClientDetailPage() {
     if (configUnsaved) setPendingLeave(() => go);
     else go();
   }
+
+  // The top menu and the search box leave this page too, so they ask the same question.
+  useEffect(() => {
+    if (!configUnsaved) return;
+    const ask = (go: () => void) => setPendingLeave(() => go);
+    const onClick = (e: MouseEvent) => {
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const link = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!link || link.target === "_blank" || link.origin !== window.location.origin) return;
+      e.preventDefault();
+      e.stopPropagation();
+      ask(() => router.push(link.pathname + link.search + link.hash));
+    };
+    setLeaveGuard(ask);
+    document.addEventListener("click", onClick, true);
+    return () => {
+      setLeaveGuard(null);
+      document.removeEventListener("click", onClick, true);
+    };
+  }, [configUnsaved, router]);
 
   async function handleToggleFeature(feature: string) {
     if (!overview) return;

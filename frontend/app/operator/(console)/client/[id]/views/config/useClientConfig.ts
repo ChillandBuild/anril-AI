@@ -25,12 +25,10 @@ export function useClientConfig(tenantId: string) {
   // Which Auto-Reply switch is saving: a master key, or "<source>:<ai|template>".
   const [autoReplySaving, setAutoReplySaving] = useState<string | null>(null);
   const [idleCloseDraft, setIdleCloseDraft] = useState<string | null>(null);
-  const [idleCloseSaving, setIdleCloseSaving] = useState(false);
   const [voiceReplySaving, setVoiceReplySaving] = useState(false);
   const [voiceSettingSaving, setVoiceSettingSaving] = useState<VoiceSettingKey | null>(null);
   const [mediaRecommendationSaving, setMediaRecommendationSaving] = useState<MediaRecommendationSettingKey | null>(null);
   const [apiKeyDrafts, setApiKeyDrafts] = useState<Record<AiProviderKey, string>>({ gemini: "", jina: "" });
-  const [apiKeySaving, setApiKeySaving] = useState<AiProviderKey | null>(null);
   const [replyModelSaving, setReplyModelSaving] = useState<ReplyModelId | null>(null);
   const [enabledFeatures, setEnabledFeatures] = useState<string[]>([]);
   const [newFeatureKey, setNewFeatureKey] = useState("");
@@ -38,7 +36,6 @@ export function useClientConfig(tenantId: string) {
   const [astroBridgeDrafts, setAstroBridgeDrafts] = useState<Record<AstroBridgeFieldKey, string>>({
     astro_bridge_url: "", astro_bridge_api_key: "",
   });
-  const [astroBridgeSaving, setAstroBridgeSaving] = useState<AstroBridgeFieldKey | null>(null);
 
   const [savingAll, setSavingAll] = useState(false);
   // Only for the checklist. Each may fail on its own without blocking the page.
@@ -60,13 +57,7 @@ export function useClientConfig(tenantId: string) {
           })
         }
       );
-      setConfig({
-        ...config,
-        settings: {
-          ...config.settings,
-          kb_retrieval_mode: mode
-        }
-      });
+      setConfig((prev) => prev && { ...prev, settings: { ...prev.settings, kb_retrieval_mode: mode } });
       toast.success(`Knowledge search mode set to "${RETRIEVAL_MODES.find(m => m.id === mode)?.label}".`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to update knowledge search mode");
@@ -90,13 +81,7 @@ export function useClientConfig(tenantId: string) {
           })
         }
       );
-      setConfig({
-        ...config,
-        settings: {
-          ...config.settings,
-          reply_language_mode: mode
-        }
-      });
+      setConfig((prev) => prev && { ...prev, settings: { ...prev.settings, reply_language_mode: mode } });
       toast.success(`Reply language set to "${REPLY_LANGUAGE_MODES.find(m => m.id === mode)?.label}".`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to update reply language");
@@ -113,8 +98,6 @@ export function useClientConfig(tenantId: string) {
       toast.error(`Enter a whole number from ${IDLE_CLOSE_DAYS_MIN} to ${IDLE_CLOSE_DAYS_MAX}.`);
       return;
     }
-    setIdleCloseSaving(true);
-    setError(null);
     try {
       await operatorFetch<{ status: string }>(
         `/api/v1/operator/clients/${tenantId}/config`,
@@ -125,14 +108,11 @@ export function useClientConfig(tenantId: string) {
           })
         }
       );
-      // The Save bar can save several boxes in a row, so build on the latest state.
       setConfig((prev) => prev && { ...prev, settings: { ...prev.settings, deal_idle_close_days: days } });
       setIdleCloseDraft(null);
       toast.success(`Unpaid deals now close after ${days} idle days.`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to update the idle-close setting.");
-    } finally {
-      setIdleCloseSaving(false);
     }
   }
 
@@ -150,13 +130,7 @@ export function useClientConfig(tenantId: string) {
           })
         }
       );
-      setConfig({
-        ...config,
-        settings: {
-          ...config.settings,
-          ai_reply_model: model
-        }
-      });
+      setConfig((prev) => prev && { ...prev, settings: { ...prev.settings, ai_reply_model: model } });
       toast.success(`Conversational reply model set to "${REPLY_MODELS.find(m => m.id === model)?.label}".`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to update reply model");
@@ -186,13 +160,7 @@ export function useClientConfig(tenantId: string) {
           })
         }
       );
-      setConfig({
-        ...config,
-        settings: {
-          ...config.settings,
-          [key]: enabled
-        }
-      });
+      setConfig((prev) => prev && { ...prev, settings: { ...prev.settings, [key]: enabled } });
       toast.success(`${name} ${enabled ? "on" : "off"} for this client.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : `Failed to update ${name}`);
@@ -221,7 +189,7 @@ export function useClientConfig(tenantId: string) {
         method: "PATCH",
         body: JSON.stringify({ settings: { auto_reply_sources: JSON.stringify(flags) } }),
       });
-      setConfig({ ...config, auto_reply_sources: rows });
+      setConfig((prev) => prev && { ...prev, auto_reply_sources: rows });
       toast.success(`${what} ${enabled ? "on" : "off"} for this client.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : `Failed to update ${what}`);
@@ -246,13 +214,7 @@ export function useClientConfig(tenantId: string) {
           })
         }
       );
-      setConfig({
-        ...config,
-        settings: {
-          ...config.settings,
-          ai_voice_reply_enabled: enabled
-        }
-      });
+      setConfig((prev) => prev && { ...prev, settings: { ...prev.settings, ai_voice_reply_enabled: enabled } });
       toast.success(enabled ? "AI voice replies enabled for this client." : "AI voice replies disabled for this client.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to update AI voice replies");
@@ -276,13 +238,7 @@ export function useClientConfig(tenantId: string) {
           })
         }
       );
-      setConfig({
-        ...config,
-        settings: {
-          ...config.settings,
-          [key]: value
-        }
-      });
+      setConfig((prev) => prev && { ...prev, settings: { ...prev.settings, [key]: value } });
       toast.success("AI voice reply setting updated.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to update AI voice reply setting");
@@ -306,13 +262,7 @@ export function useClientConfig(tenantId: string) {
           })
         }
       );
-      setConfig({
-        ...config,
-        settings: {
-          ...config.settings,
-          [key]: value
-        }
-      });
+      setConfig((prev) => prev && { ...prev, settings: { ...prev.settings, [key]: value } });
       toast.success("AI media recommendation setting updated.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to update AI media recommendation setting");
@@ -326,8 +276,6 @@ export function useClientConfig(tenantId: string) {
     const meta = AI_PROVIDERS.find((p) => p.key === provider)!;
     const value = apiKeyDrafts[provider].trim();
     if (!config || !value) return;
-    setApiKeySaving(provider);
-    setError(null);
     try {
       await operatorFetch<{ status: string }>(
         `/api/v1/operator/clients/${tenantId}/config`,
@@ -342,8 +290,6 @@ export function useClientConfig(tenantId: string) {
     } catch (e) {
       setError(e instanceof Error ? e.message : `Failed to update ${meta.label} API key`);
       toast.error(`Failed to update ${meta.label} API key.`);
-    } finally {
-      setApiKeySaving(null);
     }
   }
 
@@ -434,8 +380,6 @@ export function useClientConfig(tenantId: string) {
   async function saveAstroBridgeField(key: AstroBridgeFieldKey) {
     const value = astroBridgeDrafts[key].trim();
     if (!value) return;
-    setAstroBridgeSaving(key);
-    setError(null);
     try {
       await operatorFetch<{ status: string }>(
         `/api/v1/operator/clients/${tenantId}/config`,
@@ -449,8 +393,6 @@ export function useClientConfig(tenantId: string) {
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to save partner app field");
       toast.error("Failed to save partner app field.");
-    } finally {
-      setAstroBridgeSaving(null);
     }
   }
 
@@ -480,6 +422,7 @@ export function useClientConfig(tenantId: string) {
   // its text, so it stays listed in the Save bar.
   async function saveAll() {
     setSavingAll(true);
+    setError(null); // once per click, so a later box that saves cannot hide an earlier one's error
     try {
       for (const { id } of unsaved) {
         if (id === "idleClose") await saveIdleCloseDays();
@@ -518,9 +461,9 @@ export function useClientConfig(tenantId: string) {
     autoReplySaving, updateAutoReply, updateAutoReplySource,
     voiceReplySaving, updateVoiceReplies, voiceSettingSaving, updateVoiceSetting,
     mediaRecommendationSaving, updateMediaRecommendationSetting,
-    idleCloseDraft, setIdleCloseDraft, idleCloseSaving,
-    apiKeyDrafts, setApiKeyDrafts, apiKeySaving, replyModelSaving, updateReplyModel,
-    astroBridgeDrafts, setAstroBridgeDrafts, astroBridgeSaving,
+    idleCloseDraft, setIdleCloseDraft,
+    apiKeyDrafts, setApiKeyDrafts, replyModelSaving, updateReplyModel,
+    astroBridgeDrafts, setAstroBridgeDrafts,
     newFeatureKey, setNewFeatureKey, featureSaving, addCustomFeature, removeCustomFeature, toggleSms,
   };
 }

@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { leaveWithGuard } from "../leave-guard";
 import { useRouter } from "next/navigation";
 import { Search, CornerDownLeft, Users, CreditCard, CalendarClock, ScrollText, Bot, Plus, Building2 } from "lucide-react";
 import { operatorFetch } from "@/lib/operator";
@@ -149,7 +150,7 @@ export function CommandPalette() {
   const selectItem = useCallback(
     (item: PaletteItem) => {
       closePalette();
-      router.push(item.href);
+      leaveWithGuard(() => router.push(item.href));
     },
     [closePalette, router]
   );
