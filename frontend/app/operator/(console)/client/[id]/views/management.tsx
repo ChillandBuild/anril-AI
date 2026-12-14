@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Key, PowerOff, Power } from "lucide-react";
+import { Key } from "lucide-react";
 import { API_URL, getAuthHeaders } from "@/lib/api";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import type { OverviewData } from "../types";
@@ -21,18 +21,15 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 export function ManagementView({
   tenantId,
   overview,
-  onReload,
   setError,
 }: {
   tenantId: string;
   overview: OverviewData | null;
-  onReload: () => void;
   setError: (e: string | null) => void;
 }) {
   const [tempPassword, setTempPassword] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
-  const [showStatusConfirm, setShowStatusConfirm] = useState(false);
 
   async function handleResetPassword() {
     setActionLoading("reset");
@@ -49,25 +46,6 @@ export function ManagementView({
     }
   }
 
-  async function handleToggleStatus() {
-    if (!overview) return;
-    const newStatus = overview.tenant.status === "active" ? "suspended" : "active";
-    setActionLoading("status");
-    try {
-      await apiFetch(`/api/v1/operator/clients/${tenantId}/status`, {
-        method: "PATCH",
-        body: JSON.stringify({ status: newStatus }),
-      });
-      setShowStatusConfirm(false);
-      onReload();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to update status");
-    } finally {
-      setActionLoading(null);
-    }
-  }
-
-  const isActive = overview?.tenant.status === "active";
   const clientName = overview?.tenant.name || "this client";
 
   return (
@@ -92,32 +70,6 @@ export function ManagementView({
               </div>
             </button>
           </div>
-
-          {/* Suspend / Activate */}
-          <div className="bg-white rounded-card border border-border p-4 shadow-sm hover:shadow-card transition-all">
-            <button
-              onClick={() => setShowStatusConfirm(true)}
-              disabled={actionLoading === "status"}
-              className="flex items-center gap-3 w-full text-left disabled:opacity-50"
-            >
-              <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${
-                isActive ? "bg-warning/10" : "bg-success/10"
-              }`}>
-                {isActive
-                  ? <PowerOff size={18} className="text-warning" />
-                  : <Power size={18} className="text-success" />
-                }
-              </div>
-              <div>
-                <p className="text-sm font-medium text-ink">
-                  {isActive ? "Suspend Client" : "Activate Client"}
-                </p>
-                <p className="text-xs text-ink-muted">
-                  {isActive ? "Temporarily disable all services" : "Re-enable all services"}
-                </p>
-              </div>
-            </button>
-          </div>
         </div>
       </div>
 
@@ -135,6 +87,7 @@ export function ManagementView({
       <p className="text-xs text-ink-muted">
         Team roster and owner details are on the <span className="font-medium text-ink-secondary">Team</span> tab.
         To wipe a client&apos;s lead data, use the <span className="font-medium text-ink-secondary">Data Ops</span> tab.
+        To suspend or activate a client, use the <span className="font-medium text-ink-secondary">Danger zone</span>.
       </p>
 
       {/* Reset Password Confirmation */}
@@ -147,22 +100,6 @@ export function ManagementView({
         confirmLabel="Reset"
         tone="primary"
         loading={actionLoading === "reset"}
-      />
-
-      {/* Suspend/Activate Confirmation */}
-      <ConfirmModal
-        open={showStatusConfirm}
-        onClose={() => setShowStatusConfirm(false)}
-        onConfirm={handleToggleStatus}
-        title={isActive ? `Suspend ${clientName}?` : `Activate ${clientName}?`}
-        description={
-          isActive
-            ? `Suspended clients lose access to all services immediately. Are you sure you want to suspend ${clientName}?`
-            : `${clientName} will regain access to all services immediately. Are you sure you want to activate this client?`
-        }
-        confirmLabel={isActive ? "Suspend" : "Activate"}
-        tone={isActive ? "danger" : "primary"}
-        loading={actionLoading === "status"}
       />
     </div>
   );

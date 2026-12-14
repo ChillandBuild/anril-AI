@@ -1,67 +1,14 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import {
-  LayoutDashboard, MessageSquare, Users, RadioTower, Upload,
-  FileCheck, Layers, BookOpen, BarChart2, Phone, Calendar, StickyNote,
-  Wrench, Activity, Settings, Settings2, Database, ChevronDown, ChevronRight,
-  ArrowLeft, FileText, Trash2, Cpu, ShieldCheck, Brain, Lock, LayoutGrid,
-} from "lucide-react";
+import { Phone, ChevronDown, ChevronRight, ArrowLeft, Power } from "lucide-react";
 import { OperatorToggle } from "../../components/operator-toggle";
+import {
+  OPERATOR_NAV_GROUPS, PRODUCT_NAV, TC_SUB_NAV, groupStartsOpen,
+  type NavGroup, type NavItem, type SectionType,
+} from "./nav";
 
-export type SectionType =
-  | "overview" | "conversations" | "segments"
-  | "inbound" | "outbound" | "templates" | "numbers"
-  | "knowledge" | "analytics" | "team" | "roles"
-  | "tc-upload" | "tc-dialer" | "tc-scheduled" | "tc-notes"
-  | "modules" | "brain" | "config" | "entitlements" | "private-send" | "token-usage" | "health" | "management" | "data-ops" | "audit-logs" | "delete-client";
-
-type NavItem = {
-  key: SectionType;
-  icon: typeof LayoutDashboard;
-  label: string;
-  toggleKey?: string;
-  dependsOn?: "outbound" | "messaging" | "any";
-};
-
-const PRODUCT_NAV: NavItem[] = [
-  { key: "overview", icon: LayoutDashboard, label: "Dashboard" },
-  { key: "conversations", icon: MessageSquare, label: "Conversations", dependsOn: "messaging" },
-  { key: "segments", icon: Users, label: "Segments", dependsOn: "messaging" },
-  { key: "inbound", icon: RadioTower, label: "Inbound Leads", toggleKey: "inbound_leads" },
-  { key: "outbound", icon: Upload, label: "Outbound Leads", toggleKey: "outbound_leads" },
-  { key: "templates", icon: FileCheck, label: "Templates", dependsOn: "outbound" },
-  { key: "numbers", icon: Layers, label: "Numbers Pool", dependsOn: "messaging" },
-  { key: "knowledge", icon: BookOpen, label: "Knowledge Base", dependsOn: "messaging" },
-  { key: "analytics", icon: BarChart2, label: "Analytics", dependsOn: "messaging" },
-  // Managing staff is meaningless with nothing active to staff -- Team/Roles
-  // auto-follow whether ANY product feature (messaging or telecalling) is on,
-  // same as everything else here, rather than getting their own independent
-  // toggle that wouldn't map to any purchasable feature_catalog row.
-  { key: "team", icon: Users, label: "Team", dependsOn: "any" },
-  { key: "roles", icon: ShieldCheck, label: "Roles", dependsOn: "any" },
-];
-
-const TC_SUB_NAV: { key: SectionType; icon: typeof Phone; label: string; featureKey: string }[] = [
-  { key: "tc-upload", icon: Upload, label: "Upload", featureKey: "telecalling.upload" },
-  { key: "tc-dialer", icon: Phone, label: "Dialer", featureKey: "telecalling.dialer" },
-  { key: "tc-scheduled", icon: Calendar, label: "Scheduled Calls", featureKey: "telecalling.scheduled" },
-  { key: "tc-notes", icon: StickyNote, label: "Call Notes", featureKey: "telecalling.notes" },
-];
-
-const OPERATOR_NAV: NavItem[] = [
-  { key: "modules", icon: LayoutGrid, label: "Modules" },
-  { key: "brain", icon: Brain, label: "Anril Brain" },
-  { key: "config", icon: Wrench, label: "Configuration" },
-  { key: "entitlements", icon: Settings2, label: "Entitlements & Usage" },
-  { key: "private-send", icon: Lock, label: "Private Send" },
-  { key: "token-usage", icon: Cpu, label: "Token Consumption" },
-  { key: "health", icon: Activity, label: "Health" },
-  { key: "management", icon: Settings, label: "Management" },
-  { key: "data-ops", icon: Database, label: "Data Ops" },
-  { key: "audit-logs", icon: FileText, label: "Audit Logs" },
-  { key: "delete-client", icon: Trash2, label: "Delete Client" },
-];
+export type { SectionType } from "./nav";
 
 interface SidebarProps {
   activeSection: SectionType;
@@ -70,10 +17,43 @@ interface SidebarProps {
   onToggleFeature: (feature: string) => void;
   featureUpdating: boolean;
   tenantName: string;
+  /** "suspended" turns the Suspend entry into Activate. */
+  tenantStatus?: string;
+}
+
+function OperatorGroup({ group, activeSection, children }: {
+  group: NavGroup; activeSection: SectionType; children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(() => groupStartsOpen(group, activeSection));
+  // A link or button elsewhere on the page can open one of these pages: show where it lives.
+  useEffect(() => {
+    if (group.items.some((i) => i.key === activeSection)) setOpen(true);
+  }, [activeSection, group]);
+
+  const danger = group.tone === "danger";
+  const label = `text-[10px] font-semibold uppercase tracking-widest ${danger ? "text-danger" : "text-ink-muted"}`;
+  return (
+    <div className="pt-3 mt-3 border-t border-[#e2e8f0]">
+      {group.collapsed ? (
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          className={`flex w-full items-center justify-between rounded-lg px-3 py-1 ${label} ${danger ? "hover:bg-danger/5" : "hover:bg-[#f1f5f9]"}`}
+        >
+          {group.label}
+          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        </button>
+      ) : (
+        <p className={`px-3 py-1 ${label}`}>{group.label}</p>
+      )}
+      {open && <div className="space-y-0.5">{children}</div>}
+    </div>
+  );
 }
 
 export function ClientDetailSidebar({
-  activeSection, onSectionChange, enabledFeatures, onToggleFeature, featureUpdating, tenantName
+  activeSection, onSectionChange, enabledFeatures, onToggleFeature, featureUpdating, tenantName, tenantStatus
 }: SidebarProps) {
   const [tcExpanded, setTcExpanded] = useState(true);
   const router = useRouter();
@@ -199,12 +179,16 @@ export function ClientDetailSidebar({
           )}
         </div>
 
-        <div className="pt-3 mt-3 border-t border-[#e2e8f0]">
-          <p className="px-3 py-1 text-[10px] font-semibold text-ink-muted uppercase tracking-widest">Admin</p>
-          {OPERATOR_NAV.map(item => (
-            <NavItemRow key={item.key} item={item} />
-          ))}
-        </div>
+        {OPERATOR_NAV_GROUPS.map((group) => (
+          <OperatorGroup key={group.label} group={group} activeSection={activeSection}>
+            {group.items.map((item) => (
+              <NavItemRow
+                key={item.key}
+                item={item.key === "suspend" && tenantStatus === "suspended" ? { ...item, icon: Power, label: "Activate" } : item}
+              />
+            ))}
+          </OperatorGroup>
+        ))}
       </div>
     </aside>
   );

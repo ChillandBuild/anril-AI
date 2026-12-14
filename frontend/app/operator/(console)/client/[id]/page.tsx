@@ -2,7 +2,8 @@
 import { useEffect, useState, useCallback } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { operatorFetch } from "@/lib/operator";
-import { ClientDetailSidebar, type SectionType } from "./sidebar";
+import { ClientDetailSidebar } from "./sidebar";
+import { sectionFromUrl, type SectionType } from "./nav";
 import { OverviewView } from "./views/overview";
 import { InboxView } from "./views/inbox";
 import { LeadsView } from "./views/leads";
@@ -17,6 +18,7 @@ import { HealthView } from "./views/health";
 import { ManagementView } from "./views/management";
 import { DataOpsView } from "./views/data-ops";
 import { AuditLogsView } from "./views/audit-logs";
+import { SuspendView } from "./views/suspend";
 import { DeleteClientView } from "./views/delete-client";
 import { EntitlementsView } from "./views/entitlements";
 import { PrivateSendView } from "./views/private-send";
@@ -25,20 +27,10 @@ import { TokenUsageCard } from "./views/TokenUsageCard";
 
 import type { OverviewData } from "./types";
 
-const VALID_SECTIONS: SectionType[] = [
-  "overview", "conversations", "segments", "inbound", "outbound",
-  "templates", "numbers", "knowledge", "analytics", "team", "roles",
-  "tc-upload", "tc-dialer", "tc-scheduled", "tc-notes",
-  "modules", "brain", "config", "entitlements", "private-send", "token-usage", "health", "management", "data-ops", "audit-logs", "delete-client",
-];
-
 export default function ClientDetailPage() {
   const { id: tenantId } = useParams<{ id: string }>();
   const searchParams = useSearchParams();
-  const initialSection = searchParams.get("section");
-  const [section, setSection] = useState<SectionType>(
-    VALID_SECTIONS.includes(initialSection as SectionType) ? (initialSection as SectionType) : "overview"
-  );
+  const [section, setSection] = useState<SectionType>(() => sectionFromUrl(searchParams.get("section")));
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -150,8 +142,11 @@ export default function ClientDetailPage() {
     "private-send": { title: "Private Send", desc: "Client-side sending: license keys, plan cap, reply routing and usage." },
     "token-usage": { title: "Token Consumption", desc: "AI provider token usage and estimated cost, on this client's own API keys." },
     health: { title: "Health", desc: "Channel health, delivery stats, and incidents." },
-    management: { title: "Management", desc: "Owner management and account actions." },
+    management: { title: "Management", desc: "Owner login for this client." },
     "data-ops": { title: "Data Operations", desc: "Clear specific data types for this client." },
+    suspend: tenant?.status === "suspended"
+      ? { title: "Activate Client", desc: "Give this client access again." }
+      : { title: "Suspend Client", desc: "Stop this client's access until you activate them again." },
     "audit-logs": { title: "Audit Logs", desc: "Track admin activity for this client." },
     "delete-client": { title: "Delete Client", desc: "Permanently remove this client and all data." },
   };
@@ -167,6 +162,7 @@ export default function ClientDetailPage() {
         onToggleFeature={handleToggleFeature}
         featureUpdating={featureUpdating}
         tenantName={tenant?.name || ""}
+        tenantStatus={tenant?.status}
       />
 
       {/* Content area pushed right of sidebar */}
@@ -268,7 +264,9 @@ function SectionContent({ section, tenantId, overview, onReload, setError, onOpe
     case "health":
       return <HealthView tenantId={tenantId} />;
     case "management":
-      return <ManagementView tenantId={tenantId} overview={overview} onReload={onReload} setError={setError} />;
+      return <ManagementView tenantId={tenantId} overview={overview} setError={setError} />;
+    case "suspend":
+      return <SuspendView tenantId={tenantId} overview={overview} onReload={onReload} setError={setError} />;
     case "data-ops":
       return <DataOpsView tenantId={tenantId} clientName={overview?.tenant.name || ""} />;
     case "audit-logs":
