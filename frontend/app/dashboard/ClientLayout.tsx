@@ -12,6 +12,7 @@ import { CalendarPanel } from "@/components/CalendarPanel";
 import { SessionTracker } from "@/components/SessionTracker";
 import { AppHeader } from "@/components/AppHeader";
 import { ClaimBanner } from "@/components/ClaimBanner";
+import { ActingBanner } from "@/components/ActingBanner";
 import { WhatsAppDisconnectedBanner } from "@/components/WhatsAppDisconnectedBanner";
 import { WaitingLeadsPrompt } from "@/components/WaitingLeadsPrompt";
 import { MobileDashboardNav } from "@/components/MobileDashboardNav";
@@ -126,6 +127,9 @@ export function ClientLayout({ children }: { children: React.ReactNode }) {
     return <AiraLoader />;
   }
 
+  // Both layouts nest the sidebar in the same place (a div, with CalendarPanel
+  // after it), so React keeps one sidebar when moving to and from Chats: its
+  // scroll position stays and an open section closes smoothly.
   if (isInbox) {
     return (
       <SubscriptionProvider value={subscription}>
@@ -167,6 +171,7 @@ export function ClientLayout({ children }: { children: React.ReactNode }) {
                   <Suspense fallback={<div className="fixed inset-x-0 top-0 z-40 h-14 border-b border-[#e2e8f0] bg-background lg:left-[var(--shell-left)] md:h-16" />}>
                     <AppHeader onOpenCalendar={() => setIsCalendarOpen(true)} />
                   </Suspense>
+                  <ActingBanner />
                   <ClaimBanner />
                   <WhatsAppDisconnectedBanner />
                   <WaitingLeadsPrompt />
@@ -182,12 +187,8 @@ export function ClientLayout({ children }: { children: React.ReactNode }) {
                 </main>
 
                 {!isAgents && <MobileDashboardNav />}
-
-                <CalendarPanel
-                  isOpen={isCalendarOpen}
-                  onClose={() => setIsCalendarOpen(false)}
-                />
               </div>
+              <CalendarPanel isOpen={isCalendarOpen} onClose={() => setIsCalendarOpen(false)} />
             </DashboardAuthGuard>
           </NotificationProvider>
         </ActiveCallProvider>

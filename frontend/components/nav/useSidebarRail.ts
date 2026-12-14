@@ -10,9 +10,9 @@ const PEEK_DELAY_MS = 150;
 const FOLD_DELAY_MS = 3000;
 const LEAVE_DELAY_MS = 400;
 
-// The fold last shown, kept outside React: the inbox and the other pages
-// mount separate sidebars, and the new one must start where the old one was
-// so it can fold after the delay instead of appearing folded.
+// The fold last shown, kept outside React: coming back from Anril Agents
+// mounts a new sidebar, and it must start where the old one was so it can
+// fold after the delay instead of appearing folded.
 let lastShownRail: boolean | null = null;
 
 /**
@@ -90,9 +90,9 @@ export function useSidebarRail(pathname: string) {
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.toggleAttribute("data-sidebar-rail", atRail);
-    // Cleared here, not in the passive cleanup below: the inbox and the other
-    // pages mount separate sidebars, and a passive cleanup would run after the
-    // new sidebar had set the attribute, leaving the page at 256px.
+    // Cleared here, not in the passive cleanup below: if one sidebar replaces
+    // another, a passive cleanup would run after the new one had set the
+    // attribute, leaving the page at 256px.
     return () => root.removeAttribute("data-sidebar-rail");
   }, [atRail]);
 
@@ -123,8 +123,8 @@ export function useSidebarRail(pathname: string) {
 
   const handlers = {
     onMouseEnter: enter,
-    // A sidebar that mounts under the pointer (moving between the inbox and
-    // another page) never gets mouseenter, so the first move counts as one.
+    // A sidebar that mounts under the pointer (coming back from Anril Agents)
+    // never gets mouseenter, so the first move counts as one.
     onMouseMove: () => {
       if (!hovering.current) enter();
     },

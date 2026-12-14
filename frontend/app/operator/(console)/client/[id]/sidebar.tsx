@@ -5,7 +5,7 @@ import {
   LayoutDashboard, MessageSquare, Users, RadioTower, Upload,
   FileCheck, Layers, BookOpen, BarChart2, Phone, Calendar, StickyNote,
   Wrench, Activity, Settings, Settings2, Database, ChevronDown, ChevronRight,
-  ArrowLeft, FileText, Trash2, Cpu, ShieldCheck, Brain, Lock,
+  ArrowLeft, FileText, Trash2, Cpu, ShieldCheck, Brain, Lock, LayoutGrid,
 } from "lucide-react";
 import { OperatorToggle } from "../../components/operator-toggle";
 
@@ -14,7 +14,7 @@ export type SectionType =
   | "inbound" | "outbound" | "templates" | "numbers"
   | "knowledge" | "analytics" | "team" | "roles"
   | "tc-upload" | "tc-dialer" | "tc-scheduled" | "tc-notes"
-  | "brain" | "config" | "entitlements" | "private-send" | "token-usage" | "health" | "management" | "data-ops" | "audit-logs" | "delete-client";
+  | "modules" | "brain" | "config" | "entitlements" | "private-send" | "token-usage" | "health" | "management" | "data-ops" | "audit-logs" | "delete-client";
 
 type NavItem = {
   key: SectionType;
@@ -50,6 +50,7 @@ const TC_SUB_NAV: { key: SectionType; icon: typeof Phone; label: string; feature
 ];
 
 const OPERATOR_NAV: NavItem[] = [
+  { key: "modules", icon: LayoutGrid, label: "Modules" },
   { key: "brain", icon: Brain, label: "Anril Brain" },
   { key: "config", icon: Wrench, label: "Configuration" },
   { key: "entitlements", icon: Settings2, label: "Entitlements & Usage" },
@@ -199,7 +200,7 @@ export function ClientDetailSidebar({
         </div>
 
         <div className="pt-3 mt-3 border-t border-[#e2e8f0]">
-          <p className="px-3 py-1 text-[10px] font-semibold text-ink-muted uppercase tracking-widest">Operator</p>
+          <p className="px-3 py-1 text-[10px] font-semibold text-ink-muted uppercase tracking-widest">Admin</p>
           {OPERATOR_NAV.map(item => (
             <NavItemRow key={item.key} item={item} />
           ))}

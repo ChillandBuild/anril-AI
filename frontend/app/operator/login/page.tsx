@@ -38,7 +38,7 @@ export default function OperatorLoginPage() {
 
       if (!res.ok) {
         await supabase.auth.signOut({ scope: "local" });
-        setError("Access denied. This console is for Anril AI operators only.");
+        setError("Access denied. This console is for Anril AI admins only.");
         return;
       }
 
@@ -46,13 +46,13 @@ export default function OperatorLoginPage() {
 
       if (!me.is_system_admin) {
         await supabase.auth.signOut({ scope: "local" });
-        setError("Access denied. This console is for Anril AI operators only.");
+        setError("Access denied. This console is for Anril AI admins only.");
         return;
       }
 
       // Coming from the Claude consent screen? Go back there. Anything else is ignored.
       const next = safeOperatorNext(new URLSearchParams(window.location.search).get("next"));
-      router.push(next ?? "/operator");
+      router.push(next ?? "/operator/attention");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Login failed");
     } finally {
@@ -68,7 +68,7 @@ export default function OperatorLoginPage() {
             <AnrilLogo className="h-7 w-auto text-ink" />
           </div>
           <p className="text-xs text-ink-muted mt-1.5 uppercase tracking-widest font-semibold font-label">
-            Operator Console
+            Admin Console
           </p>
         </div>
 

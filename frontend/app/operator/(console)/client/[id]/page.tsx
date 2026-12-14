@@ -20,6 +20,7 @@ import { AuditLogsView } from "./views/audit-logs";
 import { DeleteClientView } from "./views/delete-client";
 import { EntitlementsView } from "./views/entitlements";
 import { PrivateSendView } from "./views/private-send";
+import { ModulesView } from "./views/modules";
 import { TokenUsageCard } from "./views/TokenUsageCard";
 
 import type { OverviewData } from "./types";
@@ -28,7 +29,7 @@ const VALID_SECTIONS: SectionType[] = [
   "overview", "conversations", "segments", "inbound", "outbound",
   "templates", "numbers", "knowledge", "analytics", "team", "roles",
   "tc-upload", "tc-dialer", "tc-scheduled", "tc-notes",
-  "brain", "config", "entitlements", "private-send", "token-usage", "health", "management", "data-ops", "audit-logs", "delete-client",
+  "modules", "brain", "config", "entitlements", "private-send", "token-usage", "health", "management", "data-ops", "audit-logs", "delete-client",
 ];
 
 export default function ClientDetailPage() {
@@ -262,6 +263,8 @@ function SectionContent({ section, tenantId, overview, onReload, setError, onOpe
       );
     case "token-usage":
       return <TokenUsageCard tenantId={tenantId} />;
+    case "modules":
+      return <ModulesView tenantId={tenantId} onOpenSection={onOpenSection} />;
     case "health":
       return <HealthView tenantId={tenantId} />;
     case "management":

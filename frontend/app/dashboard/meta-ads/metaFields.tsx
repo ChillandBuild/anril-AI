@@ -284,6 +284,9 @@ export function MetaColumnPicker({
   );
 }
 
+/** Shorter than Meta's own name. Any other name too long for the box ends in "…", with the full text on hover. */
+const SHORT_BREAKDOWN: Record<string, string> = { device: "Device" };
+
 export function BreakdownSelect({
   breakdowns,
   value,
@@ -293,18 +296,20 @@ export function BreakdownSelect({
   value: string | null;
   onChange: (value: string | null) => void;
 }) {
+  const names = breakdowns.map((breakdown) => ({ key: breakdown.key, name: SHORT_BREAKDOWN[breakdown.key] ?? breakdown.label }));
   return (
-    <div className="flex shrink-0 items-center gap-2">
+    <div className="flex shrink-0 items-center gap-2" title={names.find((item) => item.key === value)?.name}>
       <span className="font-label text-xs font-bold text-[#0A1528]">Breakdown</span>
       <Select
         size="sm"
         value={value ?? ""}
         onChange={(v) => onChange(v || null)}
         aria-label="Break down by"
-        className="w-[9rem]"
+        className="h-[30px] w-[6.75rem] gap-1 pl-2 pr-1.5 text-xs [&>span>span]:min-w-0 [&>svg]:h-3.5 [&>svg]:w-3.5"
+        menuClassName="w-[var(--radix-select-trigger-width)] p-1 [&_[role=option]>span]:min-w-0 [&_[role=option]>span+span]:right-1 [&_[role=option]]:py-1.5 [&_[role=option]]:pl-1.5 [&_[role=option]]:pr-[17px] [&_[role=option]]:text-xs [&_svg]:h-3 [&_svg]:w-3"
         options={[
           { value: "", label: "None" },
-          ...breakdowns.map((breakdown) => ({ value: breakdown.key, label: breakdown.label })),
+          ...names.map((item) => ({ value: item.key, label: <span title={item.name}>{item.name}</span>, text: item.name })),
         ]}
       />
     </div>

@@ -19,6 +19,34 @@ function offsetWithin(el: HTMLElement, box: HTMLElement) {
   return { x, y };
 }
 
+/** Where on screen the hop starts (px from the list's top edge): the old row, or the nearest edge when it is scrolled out of view. */
+export function hopStart(y: number, view: number) {
+  return Math.min(Math.max(y, -SIZE), view - SIZE);
+}
+
+/**
+ * The hop, as distances from the row it lands on: squash, arc out over the
+ * rows while spinning, land with a squash. It ends at zero, so it lands on the
+ * row even when a closing menu moved that row while the square was in the air.
+ */
+export function hopFrames(dx: number, dy: number) {
+  const t = (px: number, py: number, rest = "") => ({ transform: `translate(${px}px, ${py}px) ${rest}`.trim() });
+  return [
+    t(dx, dy),
+    { ...t(dx, dy, "scale(1.3, 0.7)"), offset: 0.12 },
+    { ...t(dx / 2 + 18, dy / 2, "rotate(135deg) scale(0.85, 1.5)"), offset: 0.5 },
+    { ...t(0, 0, "rotate(180deg) scale(1.5, 0.6)"), offset: 0.82 },
+    t(0, 0, "rotate(180deg)"),
+  ];
+}
+
+/** How much of the way the square has covered at `progress` of hopFrames. */
+export function hopTravel(progress: number) {
+  if (progress <= 0.12) return 0;
+  if (progress <= 0.5) return (0.5 * (progress - 0.12)) / 0.38;
+  return Math.min(1, 0.5 + (0.5 * (progress - 0.5)) / 0.32);
+}
+
 /**
  * The teal square that marks the current page and hops from the old row to the
  * new one on navigation. Render it as the LAST child of a `relative` scroll
@@ -28,6 +56,8 @@ export function ActiveIndicator({ pathname }: { pathname: string }) {
   const ref = useRef<HTMLSpanElement>(null);
   const last = useRef<{ x: number; y: number } | null>(null);
   const lastPath = useRef<string | null>(null);
+  // The hop in the air, and where its row showed on screen when it took off.
+  const hop = useRef<{ anim: Animation; rowAt: number } | null>(null);
 
   // Layout effect: it must disconnect the old observers before their queued
   // records fire, or a silent re-place would eat the hop.
@@ -55,29 +85,33 @@ export function ActiveIndicator({ pathname }: { pathname: string }) {
       // nothing in the row moves. The folded strip's rows are only as wide as
       // their icon, so there it sits just left of the row.
       const x = folded ? at.x - 11 : at.x + row.offsetWidth - 12 - SIZE;
-      const y = at.y + row.offsetHeight / 2 - SIZE / 2;
+      let y = at.y + row.offsetHeight / 2 - SIZE / 2;
+      // Inside a menu that is opening or shut, stay within its edge: past the
+      // last row the square would stretch the list into empty scroll space.
+      const menu = row.closest<HTMLElement>(".nav-expander");
+      if (menu) y = Math.min(y, offsetWithin(menu, box).y + menu.offsetHeight - SIZE);
       // A closed menu still holds its rows; hide the square there.
       square.style.opacity = row.closest(".nav-expander:not(.open)") ? "0" : "1";
       const from = last.current;
+      const rowAt = y - box.scrollTop;
+      const hopping = navigated && from && !still && (from.x !== x || from.y !== y);
+      if (hopping) {
+        const list = box.getBoundingClientRect();
+        const now = square.getBoundingClientRect();
+        const startX = now.left + now.width / 2 - SIZE / 2 - list.left;
+        const startY = hopStart(now.top + now.height / 2 - SIZE / 2 - list.top, box.clientHeight);
+        hop.current?.anim.cancel();
+        hop.current = { anim: square.animate(hopFrames(startX - x, startY - rowAt), { duration: 460, easing: "ease-in-out" }), rowAt };
+      }
+      // A row gliding to a new place must not drag the square along before it
+      // has crossed over, so take back the part of the glide it has not covered.
+      const progress = hop.current?.anim.effect?.getComputedTiming().progress;
+      if (hop.current && typeof progress === "number") y += (hop.current.rowAt - rowAt) * (1 - hopTravel(progress));
       if (from && from.x === x && from.y === y) return;
-      square.style.transform = `translate(${x}px, ${y}px)`;
+      // `translate` holds its place on the row; the hop animates `transform` on top of it.
+      square.style.translate = `${x}px ${y}px`;
       last.current = { x, y };
-      if (still) return;
-      if (navigated && from) {
-        // Squash, arc out over the rows while spinning, land with a squash.
-        const midX = (from.x + x) / 2 + 18;
-        const midY = (from.y + y) / 2;
-        const t = (px: number, py: number, rest = "") => ({ transform: `translate(${px}px, ${py}px) ${rest}` });
-        square.animate(
-          [
-            t(from.x, from.y),
-            { ...t(from.x, from.y, "scale(1.3, 0.7)"), offset: 0.12 },
-            { ...t(midX, midY, "rotate(135deg) scale(0.85, 1.5)"), offset: 0.5 },
-            { ...t(x, y, "rotate(180deg) scale(1.5, 0.6)"), offset: 0.82 },
-            t(x, y, "rotate(180deg)"),
-          ],
-          { duration: 460, easing: "ease-in-out" },
-        );
+      if (hopping) {
         // The row gives a small nudge as the square lands.
         row.animate(
           [{ transform: "none" }, { transform: "none", offset: 0.75 }, { transform: "translateX(3px)", offset: 0.88 }, { transform: "none" }],
@@ -85,9 +119,6 @@ export function ActiveIndicator({ pathname }: { pathname: string }) {
         );
       }
     };
-
-    place(lastPath.current !== null && lastPath.current !== pathname);
-    lastPath.current = pathname;
 
     // Menus opening/closing and badges arriving move rows without a navigation.
     // A menu animates its height, so follow the row frame by frame for a moment.
@@ -101,6 +132,10 @@ export function ActiveIndicator({ pathname }: { pathname: string }) {
       };
       frame = requestAnimationFrame(step);
     };
+    const navigated = lastPath.current !== null && lastPath.current !== pathname;
+    lastPath.current = pathname;
+    place(navigated);
+    if (navigated) follow();
     const mutations = new MutationObserver(follow);
     mutations.observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "aria-expanded"] });
     // Folding or peeking the sidebar moves the square between a group and its row.

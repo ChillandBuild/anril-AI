@@ -12,6 +12,7 @@ import { useBrainCount } from "@/hooks/useBrainCount";
 import { SidebarSection } from "@/components/nav/SidebarSection";
 import { NavCount, navCountLabel } from "@/components/nav/NavCount";
 import { ActiveIndicator } from "@/components/nav/ActiveIndicator";
+import { SteadyScroll } from "@/components/nav/SteadyScroll";
 import { useSidebarRail } from "@/components/nav/useSidebarRail";
 import { useNavAccess } from "@/components/nav/useNavAccess";
 import { SidebarProductSwitch } from "@/components/nav/ProductSwitch";
@@ -107,6 +108,7 @@ function SidebarMenu() {
   const { access, waEnabled, telecallingOn, canManageTeam, roleLoading } = useNavAccess();
   const [inboxCount, setInboxCount] = useState(0);
   const [alertCount, setAlertCount] = useState(0);
+  const listRef = useRef<HTMLElement | null>(null);
   // The logo's squares drop in on first show, then wave on each page change.
   const markAnim = useRef<{ path: string; cls: string } | null>(null);
   const fold = useSidebarRail(pathname);
@@ -243,7 +245,7 @@ function SidebarMenu() {
       <SidebarProductSwitch />
 
       <div className="nav-ws mb-2 shrink-0 px-6 text-[9px] tracking-[.14em] text-[#78d6d8]">WORKSPACE</div>
-      <GlowScroll as="nav" label="Main" className="px-3.5">
+      <GlowScroll as="nav" label="Main" scrollRef={listRef} className="px-3.5 [overflow-anchor:none]">
         <MainNavItem
           href={dashboard.href}
           active={pathname === dashboard.href}
@@ -255,6 +257,7 @@ function SidebarMenu() {
             ? item.leaf.visible(access) ? renderLeaf(item.leaf) : null
             : renderSection(item.section),
         )}
+        <SteadyScroll list={listRef} page={pageKey} open={openSection} folded={fold.folded} />
         <ActiveIndicator pathname={pageKey} />
       </GlowScroll>
 
@@ -295,15 +298,17 @@ const PILL_MIN = 28;
 function GlowScroll({
   as: Tag = "div",
   label,
+  scrollRef,
   className,
   children,
 }: {
   as?: "div" | "nav";
   label?: string;
+  /** Set to the scrolling element. */
+  scrollRef: React.MutableRefObject<HTMLElement | null>;
   className?: string;
   children: React.ReactNode;
 }) {
-  const scrollRef = useRef<HTMLElement | null>(null);
   const pillRef = useRef<HTMLDivElement>(null);
   const topRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -324,7 +329,7 @@ function GlowScroll({
     const y = (scrollTop / room) * (clientHeight - h);
     pill.style.height = `${h}px`;
     pill.style.transform = `translateY(${y}px)`;
-  }, []);
+  }, [scrollRef]);
 
   const flashLive = useCallback(() => {
     const pill = pillRef.current;
@@ -357,7 +362,7 @@ function GlowScroll({
       mo.disconnect();
       window.clearTimeout(liveTimer.current);
     };
-  }, [measure]);
+  }, [measure, scrollRef]);
 
   const onPillDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const el = scrollRef.current;

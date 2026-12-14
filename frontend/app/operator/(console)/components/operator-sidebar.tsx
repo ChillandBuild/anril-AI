@@ -3,16 +3,20 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Clock } from "lucide-react";
+import useSWR from "swr";
+import { operatorFetch } from "@/lib/operator";
+import { attentionBadge, type AttentionResponse } from "@/lib/operatorAttention";
 import { createClient } from "@/lib/supabase/client";
 import { AnrilLogo } from "@/components/logo";
 import { AlertBell } from "./alert-bell";
 import { ConfirmModal } from "@/components/ConfirmModal";
 
 const NAV_ITEMS = [
+  { href: "/operator/attention", label: "Needs attention" },
   { href: "/operator", label: "Clients" },
   { href: "/operator/ai-spend", label: "AI Spend" },
   { href: "/operator/subscription", label: "Subscription" },
-  { href: "/operator/subscription-requests", label: "Requests" },
+  { href: "/operator/subscription-requests", label: "Subscription requests" },
   { href: "/operator/password-help", label: "Password help" },
   { href: "/operator/scheduler", label: "Schedulers" },
   { href: "/operator/prompt-template", label: "Master Prompt" },
@@ -25,6 +29,8 @@ export function OperatorSidebar({ userEmail }: { userEmail: string }) {
   const router = useRouter();
   const [showSignOut, setShowSignOut] = useState(false);
   const [time, setTime] = useState("");
+  const attention = useSWR<AttentionResponse>("operator:attention", () => operatorFetch<AttentionResponse>("/api/v1/operator/attention"), { refreshInterval: 60_000 });
+  const badge = attention.data ? attentionBadge(attention.data.counts) : null;
 
   useEffect(() => {
     const tick = () => {
@@ -52,7 +58,7 @@ export function OperatorSidebar({ userEmail }: { userEmail: string }) {
           <div className="flex items-center gap-2">
             <AnrilLogo className="h-5 w-auto text-ink" />
             <span className="text-[10px] font-semibold text-primary uppercase tracking-[0.15em] bg-primary-light rounded px-2 py-0.5">
-              Operator
+              Admin
             </span>
           </div>
           <nav className="flex items-center gap-1">
@@ -71,6 +77,9 @@ export function OperatorSidebar({ userEmail }: { userEmail: string }) {
                   }`}
                 >
                   {item.label}
+                  {item.href === "/operator/attention" && badge && (
+                    <span className="ml-2 rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-bold text-white">{badge}</span>
+                  )}
                 </Link>
               );
             })}

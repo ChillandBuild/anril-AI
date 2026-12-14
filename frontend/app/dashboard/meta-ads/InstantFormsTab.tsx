@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ClipboardList, Link2, RefreshCw, ShieldAlert, type LucideIcon } from "lucide-react";
+import { ClipboardList, Info, Link2, RefreshCw, ShieldAlert, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { useInstantFormsOverview, useInstantFormsStatus } from "@/hooks/useApi";
@@ -12,6 +12,7 @@ import { api } from "@/lib/api";
 import type { InstantFormHelloStatus, InstantFormRange, InstantFormSummary } from "@/lib/api";
 import { Pagination, usePagedList } from "@/components/ui/Pagination";
 import { cn } from "@/lib/utils";
+import { HoverTip } from "./HoverTip";
 import { LeadsDownloadButton } from "./LeadsDownloadButton";
 import { MobileRecordCard, MobileRecordHeader } from "@/components/MobileRecord";
 import { DatesMenu, TOOLBAR_BUTTON } from "./reportControls";
@@ -399,6 +400,7 @@ export function InstantFormsTab() {
   }
 
   function renderMain() {
+    const hello = overview?.hello_template ? helloLook(overview.hello_template.status) : null;
     return (
       <div className="space-y-[18px]">
         <div className="flex flex-wrap items-center gap-2">
@@ -417,6 +419,29 @@ export function InstantFormsTab() {
             <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
             Live — new leads arrive instantly
           </span>
+          {hello && (
+            <div role="group" aria-label="Ready-made hello" className="contents md:flex md:items-center md:gap-2 md:border-l md:border-[#e2e8f0] md:pl-3">
+              <div className="flex items-center gap-2">
+                <HoverTip
+                  side="bottom"
+                  text="A short thank-you that goes to people who fill a form that has no WhatsApp message of its own. It needs Meta's approval once."
+                >
+                  <span className="flex items-center gap-1 whitespace-nowrap font-label text-xs font-semibold text-[#475569]">
+                    Ready-made hello
+                    <Info size={12} className="text-[#94a3b8]" aria-hidden="true" />
+                  </span>
+                </HoverTip>
+                <span className={cn("whitespace-nowrap rounded-full px-2 py-0.5 font-label text-xs font-bold", hello.className)}>
+                  {hello.label}
+                </span>
+              </div>
+              {canManage && hello.button && (
+                <button type="button" onClick={handleSetupHello} disabled={settingUpHello} className={TOOLBAR_BUTTON}>
+                  {settingUpHello ? "Sending…" : hello.button}
+                </button>
+              )}
+            </div>
+          )}
           <span className="hidden flex-1 md:block" />
           {canManage && (
             <button
@@ -431,30 +456,6 @@ export function InstantFormsTab() {
             </button>
           )}
         </div>
-
-        {overview?.hello_template && (
-          <section
-            aria-label="Ready-made hello"
-            className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-[#e2e8f0] bg-white px-4 py-3 shadow-sm"
-          >
-            <div className="min-w-0 flex-1 basis-64">
-              <p className="font-label text-sm font-bold text-[#0A1528]">
-                Ready-made hello:{" "}
-                <span className={cn("ml-1 inline-flex rounded-full px-2 py-0.5 align-middle text-xs", helloLook(overview.hello_template.status).className)}>
-                  {helloLook(overview.hello_template.status).label}
-                </span>
-              </p>
-              <p className="mt-0.5 font-body text-xs leading-relaxed text-[#556274]">
-                A short thank-you that goes to people who fill a form that has no WhatsApp message of its own. It needs Meta&apos;s approval once.
-              </p>
-            </div>
-            {canManage && helloLook(overview.hello_template.status).button && (
-              <button type="button" onClick={handleSetupHello} disabled={settingUpHello} className={PRIMARY_BUTTON}>
-                {settingUpHello ? "Sending…" : helloLook(overview.hello_template.status).button}
-              </button>
-            )}
-          </section>
-        )}
 
         {overviewError && !overview ? (
           <LoadErrorCard title="Could not load your forms" message={errorMessage(overviewError)} onRetry={() => mutateOverview()} />
