@@ -454,7 +454,7 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **395** | red fixes: billing anchor_day, handover_reminders, converted_at |
 | **396** | provider_model_rate_changes: dated AI prices; `rate_from` in token_usage_rollup |
 | **397** | owner_whatsapp: owner_wa_links, _codes, _messages, _actions, _alerts (owner runs Anril from WhatsApp); backend-only, RLS on |
-| **398** | developers: who may open the Developer console (/developer); starts empty, backend-only, RLS on. Written 2026-12-14, NOT run live yet |
+| **398** | developers: who may open the Developer console (/developer); starts empty, backend-only, RLS on. Run live 2026-12-14 |
 
 ---
 
