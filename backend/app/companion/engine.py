@@ -493,6 +493,8 @@ async def _reply_without_memory(companion: dict, tenant_id: str, message: str,
                            distress, reply_format, kb)
     if distress:   # the same helpline guarantee and crisis shape as a live reply, so the eval sees them
         text, _ = _helpline(text, companion)
+    elif _friend_guard_on(companion):
+        text = friend_guard.drop_safety(text, message)
     text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, message)
     text, shape = _date_periods(text, shape, companion, app_data, message)
     if companion.get("chart_guard"):   # the verdict word alone, the period on the next line (AstroTamil 9 Dec)
@@ -1023,7 +1025,9 @@ async def _friend_guard(companion: dict, tenant_id: str, prompt: list[dict], raw
     if not _has_text(raw):
         return raw
     earlier = [_visible(m["content"]) for m in prompt if m.get("role") == "assistant" and m.get("content")]
-    found = friend_guard.problems(_visible(raw), earlier)
+    said = [m["content"] for m in prompt if m.get("role") == "user" and isinstance(m.get("content"), str)]
+    found = friend_guard.problems(_visible(raw), earlier, message=said[-1] if said else None,
+                                  previous=said[-2] if len(said) > 1 else None)
     if not found:
         return raw
     trace.note(friend_guard="; ".join(f[:40] for f in found))
@@ -1588,6 +1592,8 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
         text, added = _helpline(text, companion)
         if added and code_note is None:
             code_note = "helpline line added by code: distress words in this message"
+    elif _friend_guard_on(companion):   # no risk in THIS message: no "are you safe" lines (Anbu V6: S9, S14)
+        text = friend_guard.drop_safety(text, user_message)
     text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, user_message,
                                 conversation["end_user_id"])
     text, shape = _date_periods(text, shape, companion, app_data, user_message)

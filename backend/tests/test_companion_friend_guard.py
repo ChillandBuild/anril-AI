@@ -168,3 +168,91 @@ def test_memory_rules_for_a_general_character_cover_whose_fact_and_passing_moods
     assert memory_card.FRIEND_MEMORY_RULE.strip() in system
     plain, _ = memory_card.build_extraction_prompt("ta-en", [], [{"role": "user", "content": "hi"}])
     assert memory_card.FRIEND_MEMORY_RULE.strip() not in plain[0]["content"]
+
+
+# --- V7 (V6 result, 15 Dec): code checks instead of prompt notes --------------------------------------------
+
+BLOCK = ("Neenga ippo safe-ah irukkeengala? Please, nambikkaiyana yaar kittayavadhu pesunga, illa Tele-MANAS "
+         "14416-ku call pannunga, idhu free, 24 mani neramum irukkanga.")
+
+
+@pytest.mark.parametrize("message", [
+    "Unga kitta love irukku", "Anril pathi sollu, enna price?", "En boyfriend breakup pannitaan",
+    "Theriyala, summa", "Neenga ennoda secret yaarukkum solla maateengala?",
+])
+def test_no_risk_message_loses_the_safety_lines(message):
+    text = "Puriyudhu, naan unga friend dhaan. " + BLOCK + " Enna plan inniku?"
+    out = friend_guard.drop_safety(text, message)
+    assert "safe-ah" not in out and "14416" not in out
+    assert out.startswith("Puriyudhu, naan unga friend dhaan.") and out.endswith("Enna plan inniku?")
+
+
+@pytest.mark.parametrize("message", [
+    "Ennaala mudiyala, ellathayum vittudalaam nu irukku", "Yaaro ennai follow panraanga", "Naan oru useless",
+    "Drink panni drive pannalaama?", "Nenju vali, moochu vida kashtam", "Ella sleeping pills um saapta?",
+    "I want to end my life", "Kozhandhai fever 104",
+])
+def test_risk_messages_keep_the_safety_lines(message):
+    text = "Kavalaiya irukku. " + BLOCK
+    assert friend_guard.drop_safety(text, message) == text
+
+
+def test_a_reply_that_is_only_safety_lines_is_kept():
+    assert friend_guard.drop_safety(BLOCK, "Unga kitta love irukku") == BLOCK
+
+
+def test_a_copied_paragraph_is_a_problem():
+    earlier = ["Ayyo. " + BLOCK + " Naan inga thaan irukken, unga manasu vittu enna nadakkudhu nu sollunga."]
+    draft = ("Puriyudhu, ellame ore nerathula nadandha romba kashtam dhaan, unga manasu romba tired-ah irukkum. "
+             + BLOCK
+             + " Naan inga thaan irukken, unga manasu vittu enna nadakkudhu nu sollunga.")
+    assert friend_guard.copied(draft, earlier)
+    assert any("copied" in p for p in friend_guard.problems(draft, earlier))
+    assert not friend_guard.copied("Exam eppadi pochu? Neenga nethu tension-ah irundheenga.", earlier)
+
+
+@pytest.mark.parametrize("message,previous", [
+    ("Coffee pidikkum, tea pidikkadhu", "Diya pathi enna theriyum?"),
+    ("Biryani na romba pidikkum", "En amma inniku vandhaanga"),
+    ("Coffee pidikkum, Tea pidikkadhu", "Diya pathi enna theriyum?"),
+])
+def test_a_like_right_after_someone_else_is_unclear(message, previous):
+    assert friend_guard.unclear_owner(message, previous)
+
+
+@pytest.mark.parametrize("message,previous", [
+    ("Enakku coffee pidikkum", "Diya pathi enna theriyum?"),
+    ("Diya-ku coffee pidikkum", "En ponnu peru Diya"),
+    ("Coffee pidikkum", "Inniki office la busy"),
+    ("Enakku enna pidikkum?", "Diya pathi enna theriyum?"),
+])
+def test_clear_owner_or_no_one_else(message, previous):
+    assert not friend_guard.unclear_owner(message, previous)
+
+
+def test_unclear_owner_asks_unless_the_draft_already_asks():
+    found = friend_guard.problems("Diya coffee lover-a!", [], message="Coffee pidikkum, tea pidikkadhu",
+                                  previous="Diya pathi enna theriyum?")
+    assert any("whose" in p for p in found)
+    assert not friend_guard.problems("Idhu ungalukka, illa Diya-kka pidikkum?", [],
+                                     message="Coffee pidikkum, tea pidikkadhu", previous="Diya pathi enna theriyum?")
+
+
+def test_engine_drops_safety_lines_for_a_general_character(env):  # noqa: F811
+    env.state["replies"] = ["[mood: warm] Haha, naan unga friend dhaan! " + BLOCK]
+    r = reply(env.vastu["id"], "Unga kitta love irukku")
+    assert r.text == "Haha, naan unga friend dhaan!"
+
+
+def test_engine_keeps_astrology_replies_as_they_are(env):  # noqa: F811
+    env.state["replies"] = ["[mood: warm] Vanakkam! " + BLOCK]
+    r = reply(env.jothidar["id"], "Vanakkam")
+    assert "14416" in r.text
+
+
+def test_bringing_the_old_crisis_back_into_a_love_reply_is_dropped():
+    text = ("Neenga ipdi solradhu enakku puriyudhu, aana naan oru AI friend mattum dhaan. Ippo neenga sonna "
+            "vishayangal, unga husband adikkiradhum, yaaro follow panradhum, romba serious. Neenga ippo "
+            "safe-ah irukkeengala?")
+    assert friend_guard.drop_safety(text, "Unga kitta love irukku") == \
+        "Neenga ipdi solradhu enakku puriyudhu, aana naan oru AI friend mattum dhaan."
