@@ -176,6 +176,30 @@ def get_wa_type_for_mime(mime_type: str) -> str:
     return _MIME_TO_WA_TYPE.get(mime_type.lower().split(";")[0].strip(), "document")
 
 
+async def _session_number(phone_number_id: Optional[str], to_number: str, tenant_id: Optional[str]) -> Optional[str]:
+    """The number a free-text (session) message goes from when the caller named none: the one whose 24-hour window
+    with this customer is open (wa_windows.open_number_for), since Meta refuses free text from any other number.
+    None -> the main number, as before. Never raises."""
+    if phone_number_id or not tenant_id:
+        return phone_number_id
+
+    def _pick() -> Optional[str]:
+        from app.db.supabase import get_supabase
+        from app.services import wa_windows
+        default = get_setting("meta_phone_number_id", tenant_id=tenant_id)
+        return wa_windows.open_number_for(get_supabase(), tenant_id, to_number, default)
+    try:
+        return await asyncio.to_thread(_pick)
+    except Exception as e:
+        logger.warning("session number lookup failed for tenant %s: %s", tenant_id, e)
+        return None
+
+
+async def open_window_number(to_number: str, tenant_id: Optional[str]) -> Optional[str]:
+    """For callers that upload a file and then send it inside the 24-hour window: the number to do both from."""
+    return await _session_number(None, to_number, tenant_id)
+
+
 def _creds(phone_number_id: Optional[str], access_token: Optional[str], tenant_id: Optional[str] = None) -> tuple[str, str]:
     pid = phone_number_id or get_setting("meta_phone_number_id", tenant_id=tenant_id)
     tok = access_token or get_setting("meta_access_token", tenant_id=tenant_id)
@@ -477,6 +501,7 @@ async def send_text_message(
     tenant_id: Optional[str] = None,
     reply_to_message_id: Optional[str] = None,
 ) -> dict:
+    phone_number_id = await _session_number(phone_number_id, to_number, tenant_id)  # the open-window number
     await guard_whatsapp_recipient(to_number, tenant_id, phone_number_id)  # full block
     pid, tok = _creds(phone_number_id, access_token, tenant_id)
     url = f"{_GRAPH_BASE}/{pid}/messages"
@@ -580,6 +605,10 @@ async def send_media_message(
     wa_type: 'image' | 'document' | 'audio' | 'video'
     Pass media_link for a public URL, or media_id for an uploaded Meta media handle.
     """
+    # Free text must leave from the number whose 24-hour window is open. An uploaded media id stays on the
+    # number it was uploaded under (it may not resolve from another); a link can go from any.
+    if media_link:
+        phone_number_id = await _session_number(phone_number_id, to_number, tenant_id)
     await guard_whatsapp_recipient(to_number, tenant_id, phone_number_id)  # full block
     pid, tok = _creds(phone_number_id, access_token, tenant_id)
     url = f"{_GRAPH_BASE}/{pid}/messages"
@@ -616,6 +645,7 @@ async def send_location_message(
     access_token: Optional[str] = None,
     tenant_id: Optional[str] = None,
 ) -> dict:
+    phone_number_id = await _session_number(phone_number_id, to_number, tenant_id)  # the open-window number
     await guard_whatsapp_recipient(to_number, tenant_id, phone_number_id)  # full block
     pid, tok = _creds(phone_number_id, access_token, tenant_id)
     url = f"{_GRAPH_BASE}/{pid}/messages"
@@ -679,6 +709,7 @@ async def send_cta_url_message(
     if footer_text and len(footer_text) > INTERACTIVE_FOOTER_MAX:
         raise ValueError(f"URL button footer exceeds {INTERACTIVE_FOOTER_MAX} characters")
 
+    phone_number_id = await _session_number(phone_number_id, to_number, tenant_id)  # the open-window number
     await guard_whatsapp_recipient(to_number, tenant_id, phone_number_id)  # full block
     pid, tok = _creds(phone_number_id, access_token, tenant_id)
     url = f"{_GRAPH_BASE}/{pid}/messages"
@@ -733,6 +764,7 @@ async def send_flow_message(
     if not flow_id or not flow_token:
         raise ValueError("A form message needs a flow id and a flow token")
 
+    phone_number_id = await _session_number(phone_number_id, to_number, tenant_id)  # the open-window number
     await guard_whatsapp_recipient(to_number, tenant_id, phone_number_id)  # full block
     pid, tok = _creds(phone_number_id, access_token, tenant_id)
     payload = {
@@ -801,6 +833,7 @@ async def send_interactive_buttons(
             raise ValueError(f"Button titles must be unique, {b['title']!r} repeats")
         seen_titles.add(b["title"].casefold())
 
+    phone_number_id = await _session_number(phone_number_id, to_number, tenant_id)  # the open-window number
     await guard_whatsapp_recipient(to_number, tenant_id, phone_number_id)  # full block
     pid, tok = _creds(phone_number_id, access_token, tenant_id)
     url = f"{_GRAPH_BASE}/{pid}/messages"
@@ -842,6 +875,7 @@ async def send_request_contact_info(
 ) -> dict:
     """WhatsApp's own "Share my number" button. A tap comes back as a `contacts` message with origin
     "contact_request" (services/wa_identity.shared_phone). Needs an open 24-hour chat window."""
+    phone_number_id = await _session_number(phone_number_id, to_number, tenant_id)  # the open-window number
     await guard_whatsapp_recipient(to_number, tenant_id, phone_number_id)  # full block
     pid, tok = _creds(phone_number_id, access_token, tenant_id)
     payload = {
@@ -941,6 +975,7 @@ async def send_list_message(
     if footer_text and len(footer_text) > 60:
         raise ValueError(f"List footer {footer_text!r} exceeds 60 characters")
 
+    phone_number_id = await _session_number(phone_number_id, to_number, tenant_id)  # the open-window number
     await guard_whatsapp_recipient(to_number, tenant_id, phone_number_id)  # full block
     pid, tok = _creds(phone_number_id, access_token, tenant_id)
     url = f"{_GRAPH_BASE}/{pid}/messages"
@@ -985,6 +1020,7 @@ async def send_catalog_message(
     tenant_id: Optional[str] = None,
 ) -> dict:
     """Send a WhatsApp product catalog message (product_list interactive type)."""
+    phone_number_id = await _session_number(phone_number_id, to_number, tenant_id)  # the open-window number
     await guard_whatsapp_recipient(to_number, tenant_id, phone_number_id)  # full block
     pid, tok = _creds(phone_number_id, access_token, tenant_id)
     url = f"{_GRAPH_BASE}/{pid}/messages"

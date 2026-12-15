@@ -948,7 +948,7 @@ async def _send_bill_file(db, tenant_id: str, deal: dict, phone: str, caption: s
     (Meta message id, via, the text as the customer sees it, media fields for messages),
     or None so the caller falls back to the plain-text bill."""
     import asyncio
-    from app.services.meta_cloud import send_media_message, send_template_message, upload_media_to_meta
+    from app.services.meta_cloud import open_window_number, send_media_message, send_template_message, upload_media_to_meta
     token = deal.get("bill_token")
     if not token:
         return None
@@ -961,12 +961,15 @@ async def _send_bill_file(db, tenant_id: str, deal: dict, phone: str, caption: s
     if not made:
         return None
     data, content_type, filename = made
-    media_id = await upload_media_to_meta(data, content_type, filename, tenant_id=tenant_id)
+    # Inside the window the file must go from the number the customer wrote to, and be uploaded under it too.
+    from_number = await open_window_number(phone, tenant_id) if window else None
+    media_id = await upload_media_to_meta(data, content_type, filename, tenant_id=tenant_id, phone_number_id=from_number)
     wa_type = "document" if is_gst else "image"
     media = {"media_type": wa_type, "media_url": bill_file_url(token, is_gst)}
     if window:
         resp = await send_media_message(phone, media_id=media_id, wa_type=wa_type, caption=caption[:1024],
-                                        filename=filename if is_gst else None, tenant_id=tenant_id)
+                                        filename=filename if is_gst else None, tenant_id=tenant_id,
+                                        phone_number_id=from_number)
         sid = ((resp or {}).get("messages") or [{}])[0].get("id")
         return (sid, "text", caption, media) if sid else None
     values = [first, deal.get("invoice_number") or order_label(deal), _shop_name(db, tenant_id), _bill_amount_text(deal)]

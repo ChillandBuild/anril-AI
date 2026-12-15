@@ -62,6 +62,41 @@ def window_open(db, tenant_id: str, meta_phone_number_id: str, to_number: str, n
     return (now or datetime.now(timezone.utc)) - last < WINDOW - SAFETY_MARGIN
 
 
+def open_number_for(db, tenant_id: str, to_number: str, default_number: str | None,
+                    now: datetime | None = None) -> str | None:
+    """The business number a free-text message to this customer must go from, or None when no window is open.
+
+    Meta refuses free text from a number the customer hasn't written to in the last 24 hours (131047). The main number
+    wins while its window is open (switching would start a second chat on the customer's phone); otherwise the number
+    with the most recent open window. Full 24 hours, no margin: this decides delivery, not counting.
+    Only this business's own, non-archived numbers. Never raises."""
+    key = _key(to_number)
+    if not (tenant_id and key):
+        return None
+    try:
+        rows = (db.table(TABLE).select("meta_phone_number_id,last_inbound_at")
+                .eq("tenant_id", tenant_id).in_("recipient", [key]).execute().data or [])
+        now = now or datetime.now(timezone.utc)
+        open_at = {}
+        for r in rows:
+            at = datetime.fromisoformat(str(r["last_inbound_at"]).replace("Z", "+00:00"))
+            if now - at < WINDOW:
+                open_at[r["meta_phone_number_id"]] = max(at, open_at.get(r["meta_phone_number_id"], at))
+        if not open_at:
+            return None
+        live = {n["meta_phone_number_id"] for n in (
+            db.table("phone_numbers").select("meta_phone_number_id")
+            .eq("tenant_id", tenant_id).neq("status", "archived").in_("meta_phone_number_id", list(open_at))
+            .execute().data or [])}
+        if default_number in live:
+            return default_number
+        usable = [n for n in open_at if n in live]
+        return max(usable, key=open_at.get) if usable else None
+    except Exception as e:
+        logger.warning(f"wa_windows: no open-window number for tenant {tenant_id}: {e}")
+        return None
+
+
 def prune(db, now: datetime | None = None) -> None:
     """Drop windows that closed long ago (older than 2 days)."""
     cutoff = ((now or datetime.now(timezone.utc)) - timedelta(days=2)).isoformat()

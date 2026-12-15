@@ -723,11 +723,15 @@ def po_pdf(db, tenant_id: str, po_id: str) -> tuple[bytes, str]:
 async def _send_po_pdf(db, tenant_id: str, phone: str, po_id: str) -> None:
     """The PO as a PDF right after the message (inside the 24-hour window only). Never blocks the send."""
     try:
-        from app.services.meta_cloud import send_media_message, upload_media_to_meta
+        from app.services.meta_cloud import open_window_number, send_media_message, upload_media_to_meta
 
         content, name = po_pdf(db, tenant_id, po_id)
-        media_id = await upload_media_to_meta(content, "application/pdf", name, tenant_id=tenant_id)
-        await send_media_message(phone, media_id=media_id, wa_type="document", filename=name, tenant_id=tenant_id)
+        # Uploaded and sent from the number the supplier wrote to (the 24-hour window is per number).
+        from_number = await open_window_number(phone, tenant_id)
+        media_id = await upload_media_to_meta(content, "application/pdf", name, tenant_id=tenant_id,
+                                              phone_number_id=from_number)
+        await send_media_message(phone, media_id=media_id, wa_type="document", filename=name, tenant_id=tenant_id,
+                                 phone_number_id=from_number)
     except Exception as exc:
         logger.warning("PO %s PDF to supplier failed: %s", po_id, exc)
 

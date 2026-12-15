@@ -161,3 +161,86 @@ def test_old_windows_are_pruned():
     db.table.assert_called_with("whatsapp_windows")
     cutoff = db.table.return_value.delete.return_value.lt.call_args.args
     assert cutoff == ("last_inbound_at", (T0 - timedelta(days=2)).isoformat())
+
+
+class _RoutingDb:
+    """whatsapp_windows + phone_numbers for open_number_for."""
+
+    def __init__(self, windows, numbers):
+        self.windows, self.numbers = windows, numbers
+
+    def table(self, name):
+        rows = self.windows if name == "whatsapp_windows" else self.numbers
+        filters, negs, ins = {}, {}, {}
+
+        class _Q:
+            def select(self, *_a):
+                return self
+
+            def eq(self, col, val):
+                filters[col] = val
+                return self
+
+            def neq(self, col, val):
+                negs[col] = val
+                return self
+
+            def in_(self, col, vals):
+                ins[col] = list(vals)
+                return self
+
+            def execute(self):
+                out = [r for r in rows
+                       if all(r.get(c) == v for c, v in filters.items())
+                       and all(r.get(c) != v for c, v in negs.items())
+                       and all(r.get(c) in v for c, v in ins.items())]
+                return MagicMock(data=out)
+        return _Q()
+
+
+def _win(number, hours_ago, tenant="t1", recipient="+919876543210"):
+    return {"tenant_id": tenant, "meta_phone_number_id": number, "recipient": recipient,
+            "last_inbound_at": (NOW - timedelta(hours=hours_ago)).isoformat()}
+
+
+def _num(number, tenant="t1", status="active"):
+    return {"tenant_id": tenant, "meta_phone_number_id": number, "status": status}
+
+
+NOW = T0 + timedelta(days=1)
+NUMBERS = [_num("MAIN"), _num("B"), _num("C")]
+
+
+def _route(windows, numbers=NUMBERS, to="+919876543210", default="MAIN", tenant="t1"):
+    return wa_windows.open_number_for(_RoutingDb(windows, numbers), tenant, to, default, now=NOW)
+
+
+def test_main_number_wins_while_its_window_is_open():
+    """Switching would start a second chat on the customer's phone for no reason."""
+    assert _route([_win("MAIN", 5), _win("B", 1)]) == "MAIN"
+
+
+def test_free_text_goes_from_the_number_the_customer_wrote_to():
+    assert _route([_win("B", 3)]) == "B"
+    assert _route([_win("B", 6), _win("C", 2)]) == "C"   # most recent open one
+
+
+def test_no_open_window_means_no_choice():
+    assert _route([]) is None
+    assert _route([_win("B", 30)]) is None
+
+
+def test_routing_uses_the_full_24_hours():
+    """Unlike counting, no early close: at 23h30 the backup's window still takes free text."""
+    assert _route([_win("B", 23.5)]) == "B"
+
+
+def test_archived_or_another_businesss_number_is_never_used():
+    assert _route([_win("B", 1)], numbers=[_num("MAIN"), _num("B", status="archived")]) is None
+    assert _route([_win("X", 1, tenant="t2")], numbers=NUMBERS + [_num("X", tenant="t2")]) is None
+
+
+def test_routing_never_raises():
+    db = MagicMock()
+    db.table.side_effect = RuntimeError("db down")
+    assert wa_windows.open_number_for(db, "t1", "+919876543210", "MAIN") is None

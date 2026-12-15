@@ -108,3 +108,38 @@ whose window is open, else use a template.
 
 ## Checks
 `/code-review`, `/security-review` (webhook + RLS), full backend pytest, migration applied before deploy.
+
+---
+
+# Part 2: free-text sends go from the number whose window is open (2026-12-15)
+
+## Problem
+~15 automatic senders (bookings, orders, bills, courses, purchases, shop COD, stock asks, property visits, product
+shares, the connector…) decide "free text or template" from `leads.last_inbound_at` (any number) and then send without
+`phone_number_id`, so `meta_cloud._creds` uses the main number. A customer who wrote only to a backup number gets free
+text from the main number → Meta error 131047, message lost.
+
+## Fix at the lowest layer (not 15 call sites)
+`meta_cloud`: every free-text send (text, buttons, list, CTA link, flow, location, catalog, contact request, media sent
+by link) that is given **no** `phone_number_id` asks `wa_windows.open_number_for(db, tenant_id, to_number, default)`:
+- the main number's window is open → the main number (no change from today);
+- else the number of this business with the most recent open window → that number;
+- else None → the main number (today's behaviour; the caller's template fallback still applies).
+Callers that already pass a number (inbox, AI replies, connector) are untouched.
+
+## Hostile review (checked against source) → changes
+1. **Uploaded media would break.** Several paths upload a file under one number then send its media id
+   (`ai_reply.py:856`, `:2654`, `routes/media.py:129`); if the send switched numbers the id may not resolve there.
+   → Media sent **by uploaded id** is never re-routed; only media sent by link is.
+2. **The counting margin would make routing worse.** `window_open` treats the last hour as closed (counting must
+   stop early). Reused here, a customer who wrote to a backup number 23h30 ago would not be routed to it, so the free
+   text would go from the main number and fail, though the backup's window is still open. → Routing uses the full
+   24 hours (`margin=0`); counting keeps the hour.
+3. **Switching numbers when not needed opens a second chat on the customer's phone.** If both the main and a backup
+   window are open, picking "most recent" would move the conversation. → The main number wins whenever its window is
+   open; another number is used only when the main number's message would be refused.
+
+## Tests
+`tests/test_wa_windows.py`: `open_number_for` — main open → main; main closed, B open → B; none → None; archived or
+other business's number ignored; 23h30 still open (no margin). `tests/test_meta_cloud_session_routing.py`: text with no
+number goes from B; explicit number kept; no tenant → main; media by id not re-routed; media by link re-routed.
