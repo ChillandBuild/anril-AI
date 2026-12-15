@@ -13,6 +13,7 @@ signed the request), entry[1] for tenant-b -- and asserts tenant-b's data is
 never touched.
 """
 import json
+from datetime import datetime, timezone
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -350,3 +351,56 @@ async def test_a_dropped_payload_says_which_events_it_held(caplog):
     with caplog.at_level("WARNING"):
         await _post(payload, _waba_db({}))
     assert "account_alerts" in caplog.text
+
+
+def _inbound(msg_type="text", timestamp="1765792800", extra=None):
+    msg = {"id": "wamid.a.9", "from": "911111111111", "timestamp": timestamp, "type": msg_type, **(extra or {})}
+    if msg_type == "text":
+        msg["text"] = {"body": "hi"}
+    return {"object": "whatsapp_business_account", "entry": [{"changes": [{
+        "field": "messages", "value": {"metadata": {"phone_number_id": "phone-number-a"}, "messages": [msg]}}]}]}
+
+
+async def _post_inbound(payload):
+    request = MagicMock(spec=Request)
+    request.body = AsyncMock(return_value=json.dumps(payload).encode("utf-8"))
+    request.headers = {"x-hub-signature-256": "sha256=doesnt-matter-here"}
+    db = _db([])
+    with patch("app.routes.webhook.get_supabase", return_value=db), \
+         patch("app.routes.webhook.verify_meta_signature", return_value=True), \
+         patch("app.services.assignment.get_supabase", return_value=db), \
+         patch("app.routes.webhook.wa_windows.note_inbound") as note:
+        await webhook.whatsapp_webhook(request, MagicMock(spec=BackgroundTasks))
+    return note
+
+
+@pytest.mark.asyncio
+async def test_inbound_message_opens_the_window_with_that_number_at_metas_time():
+    """Per business number, stamped with when the customer sent it (Meta's timestamp), not when we got to it."""
+    note = await _post_inbound(_inbound())
+    assert note.call_count == 1
+    _db_arg, tenant, number, phone, _user_id, at = note.call_args.args
+    assert (tenant, number, phone) == ("tenant-a", "phone-number-a", "+911111111111")
+    assert at == datetime.fromtimestamp(1765792800, tz=timezone.utc)
+
+
+@pytest.mark.asyncio
+async def test_a_reaction_or_unknown_type_does_not_open_a_window():
+    """Only messages the webhook treats as a customer writing in: anything else would risk under-counting."""
+    reaction = _inbound("reaction", extra={"reaction": {"message_id": "wamid.x", "emoji": "👍"}})
+    assert (await _post_inbound(reaction)).call_count == 0
+    assert (await _post_inbound(_inbound("something_new"))).call_count == 0
+
+
+@pytest.mark.asyncio
+async def test_a_smuggled_entry_never_opens_a_window_for_another_client():
+    request = MagicMock(spec=Request)
+    request.body = AsyncMock(return_value=json.dumps(_malicious_payload()).encode("utf-8"))
+    request.headers = {"x-hub-signature-256": "sha256=doesnt-matter-here"}
+    db = _db([])
+    with patch("app.routes.webhook.get_supabase", return_value=db), \
+         patch("app.routes.webhook.verify_meta_signature", return_value=True), \
+         patch("app.services.assignment.get_supabase", return_value=db), \
+         patch("app.routes.webhook.wa_windows.note_inbound") as note:
+        await webhook.whatsapp_webhook(request, MagicMock(spec=BackgroundTasks))
+    assert {c.args[1] for c in note.call_args_list} == {"tenant-a"}

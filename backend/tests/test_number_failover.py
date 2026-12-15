@@ -474,7 +474,8 @@ def _count(db, meta_id, to):
 def test_template_to_someone_outside_their_window_is_counted():
     """App triggers aren't limited, but Meta counts them, so Anril must too."""
     db = _DB([_num("p", role="primary")])
-    db.tables["leads"] = [{"tenant_id": "t1", "phone": "+911", "last_inbound_at": _ago(3), "last_inbound_phone_number_id": "meta-p"}]
+    db.tables["whatsapp_windows"] = [{"tenant_id": "t1", "meta_phone_number_id": "meta-p", "recipient": "+911",
+                                      "last_inbound_at": _ago(3)}]
     _count(db, "meta-p", "+911")   # last messaged 3 days ago: window closed
     _count(db, "meta-p", "+922")   # never messaged us
     assert [r["recipient"] for r in db.tables["template_send_log"]] == ["+911", "+922"]
@@ -482,8 +483,9 @@ def test_template_to_someone_outside_their_window_is_counted():
 
 def test_template_inside_the_window_with_that_number_is_not_counted():
     db = _DB([_num("p", role="primary"), _num("s")])
-    recent = (NOW - timedelta(hours=2)).isoformat()
-    db.tables["leads"] = [{"tenant_id": "t1", "phone": "+911", "last_inbound_at": recent, "last_inbound_phone_number_id": "meta-p"}]
+    recent = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    db.tables["whatsapp_windows"] = [{"tenant_id": "t1", "meta_phone_number_id": "meta-p", "recipient": "+911",
+                                      "last_inbound_at": recent}]
     _count(db, "meta-p", "+911")   # messaged this number 2h ago: Meta doesn't count it
     assert db.tables.get("template_send_log", []) == []
     _count(db, "meta-s", "+911")   # the window is per number: from the other one it counts
@@ -572,10 +574,10 @@ def test_one_person_in_different_formats_counts_once():
 
 
 def test_window_found_whatever_format_the_send_used():
-    """leads.phone is stored "+91..."; a send to "91..." must still see the open window."""
+    """Windows are stored "+91..."; a send to "91..." must still see the open window."""
     db = _DB([_num("p", role="primary")])
-    db.tables["leads"] = [{"tenant_id": "t1", "phone": "+919876543210",
-                           "last_inbound_at": (NOW - timedelta(hours=1)).isoformat(), "last_inbound_phone_number_id": "meta-p"}]
+    db.tables["whatsapp_windows"] = [{"tenant_id": "t1", "meta_phone_number_id": "meta-p", "recipient": "+919876543210",
+                                      "last_inbound_at": (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()}]
     _count(db, "meta-p", "919876543210")
     assert db.tables.get("template_send_log", []) == []
 

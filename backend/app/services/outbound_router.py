@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from app.db.supabase import get_supabase
 from app.services.number_health import broadcast_cap, can_broadcast, portfolio_limit
 from app.services.numbers_pool import get_unlocked_number_ids
+from app.services import wa_windows
 from app.services.wa_identity import is_bsuid
 
 logger = logging.getLogger(__name__)
@@ -12,10 +13,6 @@ logger = logging.getLogger(__name__)
 # Re-read the pool every N sends so a mid-broadcast failover (or a pause) is
 # picked up without a DB round-trip per message.
 _REFRESH_EVERY = 5
-
-# Meta's customer service window: a user who messaged a number in the last 24h
-# can be sent to from that number without it counting toward the limit.
-_WINDOW = timedelta(hours=24)
 
 # Broadcasts stop at 90% of Meta's limit. The limit also covers templates sent
 # from outside Anril (WhatsApp Manager, other tools on the same business), which
@@ -189,23 +186,6 @@ def reply_number_for(db, tenant_id: str, last_inbound_phone_number_id: str | Non
     return last_inbound_phone_number_id if rows else None
 
 
-def _window_open(db, tenant_id: str, meta_phone_number_id: str, to_number: str) -> bool:
-    """Did this person message this same number in the last 24 hours? Meta's
-    window is per business number, so a chat with another of our numbers
-    doesn't open it. Unknown -> closed (count it: the safe side)."""
-    key = recipient_key(to_number)
-    rows = (
-        db.table("leads").select("last_inbound_at,last_inbound_phone_number_id")
-        .eq("tenant_id", tenant_id).in_("phone", list({key, key.lstrip("+"), to_number})).limit(1).execute().data or []
-    )
-    if not rows or not rows[0].get("last_inbound_at"):
-        return False
-    if rows[0].get("last_inbound_phone_number_id") != meta_phone_number_id:
-        return False
-    last = datetime.fromisoformat(str(rows[0]["last_inbound_at"]).replace("Z", "+00:00"))
-    return datetime.now(timezone.utc) - last < _WINDOW
-
-
 def count_template_send(meta_phone_number_id: str, tenant_id: str | None, to_number: str,
                         meta_message_id: str | None = None) -> None:
     """Log a template Meta counts toward the limit: one sent to someone whose
@@ -220,7 +200,8 @@ def count_template_send(meta_phone_number_id: str, tenant_id: str | None, to_num
         if not rows:
             return
         number = rows[0]
-        if _window_open(db, number["tenant_id"], meta_phone_number_id, to_number):
+        # Meta's window is per business number: inside this number's window, Meta doesn't count it.
+        if wa_windows.window_open(db, number["tenant_id"], meta_phone_number_id, to_number):
             return
         db.table("template_send_log").insert({
             "tenant_id": number["tenant_id"],
@@ -234,7 +215,8 @@ def count_template_send(meta_phone_number_id: str, tenant_id: str | None, to_num
 
 
 async def prune_send_log() -> None:
-    """Daily: drop log rows that can no longer count (older than 2 days)."""
+    """Daily: drop log rows that can no longer count, and windows long closed (both older than 2 days)."""
     db = get_supabase()
     cutoff = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
     db.table("template_send_log").delete().lt("sent_at", cutoff).execute()
+    wa_windows.prune(db)

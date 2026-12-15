@@ -7,7 +7,7 @@ from app.db.supabase import get_supabase
 from app.owner_wa import inbound as owner_inbound
 from app.services import otp as otp_service
 from app.services.growth import record_stage_event
-from app.services import wa_identity
+from app.services import wa_identity, wa_windows
 from app.services.google_ads_attribution import parse_google_ref
 from app.services.failover import set_portfolio_limit
 from app.services.limit_alerts import handle_account_alert
@@ -308,6 +308,14 @@ async def verify_webhook(request: Request):
 
     logger.warning("Webhook verification failed — token mismatch")
     return Response(content="Forbidden", status_code=403)
+
+
+def _meta_time(timestamp) -> datetime:
+    """When the customer sent the message (Meta's unix seconds); now when missing or unreadable."""
+    try:
+        return datetime.fromtimestamp(int(timestamp), tz=timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return datetime.now(timezone.utc)
 
 
 # Meta's business-account webhooks: identified by the WABA (entry.id), never a phone number.
@@ -1132,6 +1140,14 @@ async def whatsapp_webhook(
                             background_tasks.add_task(owner_inbound.handle, db, came)
                         if ours:
                             continue
+                    # Meta's 24-hour window is per business number and starts when the customer sends: record it
+                    # here, before any branch below can skip the message (services/wa_windows.py).
+                    if msg_type in wa_windows.CUSTOMER_MESSAGE_TYPES:
+                        _sender = wa_identity.sender_from(value, msg)
+                        await asyncio.to_thread(
+                            wa_windows.note_inbound, db, tenant_id, meta_phone_number_id, _sender.phone,
+                            _sender.user_id, _meta_time(msg.get("timestamp")),
+                        )
                     # WhatsApp's "I didn't request a code" button on an OTP message: cancel that
                     # code and tell the client's server. Never a chat turn: no reply, no AI.
                     if msg_type == "button" and (msg.get("button") or {}).get("payload") == otp_service.NOT_REQUESTED_PAYLOAD:
