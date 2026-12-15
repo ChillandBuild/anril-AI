@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app.db.supabase import get_supabase
 from app.dependencies.developer import get_developer
-from app.services import bug_reports, developer_logs, scheduler_console
+from app.services import backend_health, bug_reports, developer_logs, scheduler_console
 
 router = APIRouter(dependencies=[Depends(get_developer)])
 
@@ -37,6 +37,12 @@ async def run_scheduler(job_id: str, user: dict = Depends(get_developer)):
 @router.get("/server-health")
 def server_health():
     return scheduler_console.server_health()
+
+
+@router.get("/health")
+def health():
+    """Backend health: Render and GitHub read live with the two read-only keys, kept for a minute."""
+    return backend_health.overview()
 
 
 @router.get("/logs")

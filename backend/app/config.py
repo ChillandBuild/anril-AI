@@ -14,6 +14,12 @@ class Settings(BaseSettings):
     sarvam_api_key: str | None = None
     gemini_api_key: str | None = None
     jina_api_key: str | None = None
+    # Developer console > Backend health and the 15-minute bug scan (services/backend_health.py). Both keys are
+    # read-only and added by Prem in Render; RENDER_SERVICE_ID and RENDER_GIT_REPO_SLUG are set by Render itself.
+    health_render_api_key: str | None = None
+    health_github_token: str | None = None
+    render_service_id: str | None = None
+    render_git_repo_slug: str | None = None
     telecmi_app_id: str | None = None
     telecmi_user_id: str | None = None
     telecmi_secret: str | None = None
@@ -100,7 +106,8 @@ class Settings(BaseSettings):
     model_config = {"env_file": ".env", "case_sensitive": False, "extra": "ignore"}
 
     @field_validator("piopiy_token", "piopiy_app_id", "piopiy_webhook_secret", "public_base_url",
-                     "piopiy_ai_agent_id", "piopiy_ai_second_agent_id", "voice_ai_secret", mode="before")
+                     "piopiy_ai_agent_id", "piopiy_ai_second_agent_id", "voice_ai_secret",
+                     "health_render_api_key", "health_github_token", mode="before")
     @classmethod
     def _trim_pasted_setting(cls, value):
         # A value pasted into Render can carry a space or a line break at an end. In the token that

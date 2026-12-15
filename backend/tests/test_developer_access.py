@@ -98,7 +98,8 @@ class DeveloperAccessTests(unittest.TestCase):
                  if path.startswith("/api/v1/developer") for method in ops]
         self.assertLessEqual({("get", ME), ("get", "/api/v1/developer/schedulers"), ("get", "/api/v1/developer/server-health"),
                               ("post", "/api/v1/developer/schedulers/{job_id}/toggle"),
-                              ("post", "/api/v1/developer/schedulers/{job_id}/run"), ("get", "/api/v1/developer/logs")}, set(found))
+                              ("post", "/api/v1/developer/schedulers/{job_id}/run"), ("get", "/api/v1/developer/logs"),
+                              ("get", "/api/v1/developer/health")}, set(found))
         with patch("app.dependencies.developer.get_supabase", return_value=_DB()):
             for method, path in found:
                 with self.subTest(method=method, path=path):
@@ -117,6 +118,9 @@ class DeveloperAccessTests(unittest.TestCase):
             self.assertEqual(self._get("dev", "/api/v1/developer/logs?days=30").json(), logs)
             self.assertEqual(recent.call_args.args[1], 30)
             self.assertEqual(self._get("dev", "/api/v1/developer/logs?days=400").status_code, 422)
+        page = {"checked_at": "2026-12-14T09:45:00Z", "server": {"problem": "Add HEALTH_RENDER_API_KEY"}}
+        with patch("app.routes.developer.backend_health.overview", return_value=page):
+            self.assertEqual(self._get("dev", "/api/v1/developer/health").json(), page)
 
 
 if __name__ == "__main__":

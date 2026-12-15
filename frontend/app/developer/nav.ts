@@ -8,7 +8,7 @@ export const DEVELOPER_NAV: { slug: DeveloperSlug; label: string; soon?: string 
   { slug: "agents", label: "Agent activity", soon: "Each agent run: what it looked at, how it ended and what it cost." },
   { slug: "agent-rules", label: "Agent rules and cost", soon: "What agents may change, and the monthly spending limit." },
   { slug: "schedulers", label: "Schedulers" },
-  { slug: "health", label: "Backend health", soon: "Deploys, server errors and the latest test result." },
+  { slug: "health", label: "Backend health" },
   { slug: "logs", label: "Logs and webhooks" },
 ];
 

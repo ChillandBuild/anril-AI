@@ -72,6 +72,7 @@ RETRY_CLASS: dict[str, str] = {
     "comeback-offers": "C",
     "razorpay-refund-check": "B",
     "call-recordings-sweep": "B",
+    "bug-scan": "A",
 }
 
 
@@ -287,6 +288,16 @@ def call_recordings_sweep(timestamp: int) -> None:
     from app.db.supabase import get_supabase
     from app.services.call_recordings import sweep_orphan_recordings
     sweep_orphan_recordings(get_supabase())
+
+
+# Developer console bug list (services/bug_scan.py). Class A: each run reads only its own 15 minutes, so a missed
+# slot loses that slot's errors and test results. A test bug still closes at the next passing run.
+@queue_app.periodic(cron="*/15 * * * *", periodic_id="bug-scan")
+@queue_app.task(name="bug-scan", queue="maintenance")
+def bug_scan(timestamp: int) -> None:
+    """Server-log errors and failed test runs on main become bugs on the Developer console."""
+    from app.services.bug_scan import scan
+    scan(timestamp)
 
 
 @queue_app.periodic(cron="45 21 * * *", periodic_id="scheduler-runs-prune")  # 03:15 IST

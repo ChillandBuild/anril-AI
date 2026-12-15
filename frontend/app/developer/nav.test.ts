@@ -14,6 +14,6 @@ describe("developer console pages", () => {
     expect(developerPage("health")?.label).toBe("Backend health");
     expect(developerPage("login")).toBeNull();
     expect(developerPage("toString")).toBeNull();
-    expect(DEVELOPER_NAV.filter((p) => !p.soon).map((p) => p.slug)).toEqual(["bugs", "schedulers", "logs"]); // built
+    expect(DEVELOPER_NAV.filter((p) => !p.soon).map((p) => p.slug)).toEqual(["bugs", "schedulers", "health", "logs"]); // built
   });
 });

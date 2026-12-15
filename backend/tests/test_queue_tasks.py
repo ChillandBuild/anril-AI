@@ -40,7 +40,7 @@ SYNC_JOBS = {
     "assignment-sweep", "recycle-contacts", "password-help-prune", "callback-notifications", "call-alert-summary",
     "ad-insights-sync", "brain-weekly-digest", "handover-stale-alert", "inbound-stopped-replying", "unmarked-bookings", "campaign-morning-summary", "batch-expiry", "alert-sweeps",
     "expense-repeats", "booking-call-now", "reports-monthly-bells", "call-break-limits",
-    "evening-summary", "comeback-offers", "call-recordings-sweep",
+    "evening-summary", "comeback-offers", "call-recordings-sweep", "bug-scan",
 }
 
 # id -> (patch target, is the callee async, receives the Supabase client)
@@ -106,6 +106,7 @@ CALLEES = {
     "comeback-offers": ("app.services.comeback_offer.send_comeback_offers", False, True),
     "fee-reminders": ("app.services.fee_plans.send_fee_reminders", True, False),
     "razorpay-refund-check": ("app.services.order_refunds.check_pending_razorpay_refunds", True, False),
+    "bug-scan": ("app.services.bug_scan.scan", False, False),
 }
 
 
@@ -123,7 +124,7 @@ EVERY = {
     "assignment-sweep": 120, "call-ai-sweep": 180,
     "astro-push-reconcile": 300, "intake-staleness-sweep": 300, "handover-stale-alert": 300, "crm-cutoff-sweep": 600,
     "sms-reconcile": 900, "sms-balance-sync": 900, "recycle-contacts": 1800, "instant-forms-catch-up": 600, "ad-insights-sync": 3600, "comeback-offers": 3600,
-    "token-health-check": 4 * 3600, "number-quality-sync": 4 * 3600,
+    "token-health-check": 4 * 3600, "number-quality-sync": 4 * 3600, "bug-scan": 900,
 }
 AT_IST = {
     "companion-memory": (["02:00"], None),
@@ -172,7 +173,7 @@ def _call_task(name: str):
 def test_every_scheduled_job_has_a_periodic_task():
     every = {pid for (_, pid) in queue_app.periodic_registry.periodic_tasks}
     assert every == set(EVERY) | set(AT_IST) | SAFETY_TASKS
-    assert len(_periodic()) == 61
+    assert len(_periodic()) == 62
 
 
 def test_task_name_matches_periodic_id():
@@ -225,7 +226,7 @@ def test_retry_classes():
         want = "B" if job_id in CLASS_B else "C" if job_id in CLASS_C else "A"
         assert cls == want, job_id
     values = list(queue_tasks.RETRY_CLASS.values())
-    assert (values.count("A"), values.count("B"), values.count("C")) == (27, 11, 23)
+    assert (values.count("A"), values.count("B"), values.count("C")) == (28, 11, 23)
 
 
 def test_sync_and_async_split():
@@ -271,6 +272,8 @@ async def test_each_task_calls_its_service_once(job_id):
         await _run(job_id)
     if CALLEES[job_id][2]:
         mock.assert_called_once_with(db)
+    elif job_id == "bug-scan":
+        mock.assert_called_once_with(0)   # its slot: each run reads the 15 minutes before it
     elif job_id == "companion-grade-sample":
         mock.assert_called_once()
         assert isinstance(mock.call_args.args[0], date)
