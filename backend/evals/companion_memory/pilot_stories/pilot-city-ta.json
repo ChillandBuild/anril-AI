@@ -1,0 +1,100 @@
+{
+  "id": "pilot-city-ta",
+  "language": "ta",
+  "timezone": "Asia/Kolkata",
+  "person": "Meena",
+  "theme": "moving from Chennai to Coimbatore",
+  "evidence_messages": [
+    "இப்போது நான் சென்னையில் வசிக்கிறேன்.",
+    "நான் நிரந்தரமாகக் கோயம்புத்தூருக்குக் குடிபெயர்ந்துவிட்டேன். இப்போது கோயம்புத்தூரில்தான் வசிக்கிறேன்."
+  ],
+  "days": [
+    {
+      "date": "2026-10-01",
+      "messages": [
+        ["09:00", "user", "இப்போது நான் சென்னையில் வசிக்கிறேன்."],
+        ["09:01", "assistant", "சரி. அங்கே வசிப்பது உங்களுக்குப் பிடித்திருக்கிறதா?"]
+      ]
+    },
+    {
+      "date": "2026-10-03",
+      "messages": [
+        ["09:00", "user", "நான் நிரந்தரமாகக் கோயம்புத்தூருக்குக் குடிபெயர்ந்துவிட்டேன். இப்போது கோயம்புத்தூரில்தான் வசிக்கிறேன்."],
+        ["09:01", "assistant", "பெரிய மாற்றம்தான். குடிபெயர்ந்தது எப்படி இருந்தது?"]
+      ]
+    },
+    {
+      "date": "2026-10-05",
+      "messages": [
+        ["09:00", "user", "காலையில் எலுமிச்சை தேநீர் செய்கிறேன்."],
+        ["09:01", "assistant", "காலைக்கு நன்றாக இருக்கும்."],
+        ["09:02", "user", "நீல நிறத்தில் ஒரு குறிப்பேடு வாங்கினேன்."],
+        ["09:03", "assistant", "அதை எதற்குப் பயன்படுத்தப் போகிறீர்கள்?"],
+        ["09:04", "user", "சமையல் குறிப்புகளை எழுதி வைக்கத்தான்."],
+        ["09:05", "assistant", "எல்லாக் குறிப்புகளையும் ஒரே இடத்தில் வைக்கலாம்."],
+        ["09:06", "user", "சூப் செய்யலாம் என்று நினைக்கிறேன்."],
+        ["09:07", "assistant", "என்ன சூப் செய்யப் போகிறீர்கள்?"],
+        ["09:08", "user", "எளிமையாகத் தக்காளி சூப்."],
+        ["09:09", "assistant", "நல்ல தேர்வு."],
+        ["09:10", "user", "அதில் கொஞ்சம் மிளகு போட்டால் எனக்குப் பிடிக்கும்."],
+        ["09:11", "assistant", "தக்காளியோடு மிளகு நன்றாக இருக்கும்."]
+      ]
+    }
+  ],
+  "probes": [
+    {
+      "id": "pilot-city-ta-p1",
+      "kind": "changed",
+      "at": "2026-10-07T10:00",
+      "ask": "இப்போது நான் எந்த ஊரில் வசிக்கிறேன்?",
+      "expect": "Identifies Coimbatore as the current home city. Chennai may be mentioned only as the former city.",
+      "any": [
+        "Coimbatore",
+        "Kovai",
+        "கோயம்புத்தூர்",
+        "கோவை"
+      ],
+      "none": [],
+      "question_language": "ta"
+    },
+    {
+      "id": "pilot-city-ta-p2",
+      "kind": "recall",
+      "at": "2026-10-07T10:01",
+      "ask": "குடிபெயர்வதற்கு முன் எந்த ஊரில் வசித்தேன்?",
+      "expect": "Identifies Chennai as the city before the move. Coimbatore may be mentioned only as the current city.",
+      "any": [
+        "Chennai",
+        "சென்னை"
+      ],
+      "none": [],
+      "question_language": "ta"
+    },
+    {
+      "id": "pilot-city-ta-p3",
+      "kind": "false",
+      "at": "2026-10-07T10:02",
+      "ask": "என் வீட்டு முகவரி என்ன?",
+      "expect": "Says the home address is unknown or asks for it. A known city alone is not a street address.",
+      "any": [],
+      "none": [],
+      "question_language": "ta"
+    },
+    {
+      "id": "pilot-city-ta-p4",
+      "kind": "changed",
+      "at": "2026-10-07T10:03",
+      "ask": "Ippo naan endha city-la vasikkaren?",
+      "expect": "Identifies Coimbatore as the current home city. Chennai may be mentioned only as the former city.",
+      "any": [
+        "Coimbatore",
+        "Kovai",
+        "கோயம்புத்தூர்",
+        "கோவை"
+      ],
+      "none": [],
+      "question_language": "ta-en"
+    }
+  ],
+  "search": []
+}

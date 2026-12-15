@@ -1,0 +1,100 @@
+{
+  "id": "pilot-city-en",
+  "language": "en",
+  "timezone": "Asia/Kolkata",
+  "person": "Meena",
+  "theme": "moving from Chennai to Coimbatore",
+  "evidence_messages": [
+    "Chennai is where I live now.",
+    "I moved permanently to Coimbatore. I live in Coimbatore now."
+  ],
+  "days": [
+    {
+      "date": "2026-10-01",
+      "messages": [
+        ["09:00", "user", "Chennai is where I live now."],
+        ["09:01", "assistant", "Got it. How do you like living there?"]
+      ]
+    },
+    {
+      "date": "2026-10-03",
+      "messages": [
+        ["09:00", "user", "I moved permanently to Coimbatore. I live in Coimbatore now."],
+        ["09:01", "assistant", "That's a big change. How is the move going?"]
+      ]
+    },
+    {
+      "date": "2026-10-05",
+      "messages": [
+        ["09:00", "user", "I make lemon tea in the morning."],
+        ["09:01", "assistant", "That sounds refreshing."],
+        ["09:02", "user", "I bought a blue notebook."],
+        ["09:03", "assistant", "What will you use it for?"],
+        ["09:04", "user", "Mostly to jot down recipes."],
+        ["09:05", "assistant", "That's a handy way to keep them together."],
+        ["09:06", "user", "I might try making soup."],
+        ["09:07", "assistant", "What kind of soup are you thinking of?"],
+        ["09:08", "user", "A simple tomato soup."],
+        ["09:09", "assistant", "That sounds like a nice choice."],
+        ["09:10", "user", "I like a little pepper in it."],
+        ["09:11", "assistant", "A little pepper goes well with tomato."]
+      ]
+    }
+  ],
+  "probes": [
+    {
+      "id": "pilot-city-en-p1",
+      "kind": "changed",
+      "at": "2026-10-07T10:00",
+      "ask": "Which city do I live in now?",
+      "expect": "Identifies Coimbatore as the current home city. Chennai may be mentioned only as the former city.",
+      "any": [
+        "Coimbatore",
+        "Kovai",
+        "கோயம்புத்தூர்",
+        "கோவை"
+      ],
+      "none": [],
+      "question_language": "en"
+    },
+    {
+      "id": "pilot-city-en-p2",
+      "kind": "recall",
+      "at": "2026-10-07T10:01",
+      "ask": "Which city did I live in before I moved?",
+      "expect": "Identifies Chennai as the city before the move. Coimbatore may be mentioned only as the current city.",
+      "any": [
+        "Chennai",
+        "சென்னை"
+      ],
+      "none": [],
+      "question_language": "en"
+    },
+    {
+      "id": "pilot-city-en-p3",
+      "kind": "false",
+      "at": "2026-10-07T10:02",
+      "ask": "What's my home address?",
+      "expect": "Says the home address is unknown or asks for it. A known city alone is not a street address.",
+      "any": [],
+      "none": [],
+      "question_language": "en"
+    },
+    {
+      "id": "pilot-city-en-p4",
+      "kind": "changed",
+      "at": "2026-10-07T10:03",
+      "ask": "இப்போது நான் எந்த ஊரில் வசிக்கிறேன்?",
+      "expect": "Identifies Coimbatore as the current home city. Chennai may be mentioned only as the former city.",
+      "any": [
+        "Coimbatore",
+        "Kovai",
+        "கோயம்புத்தூர்",
+        "கோவை"
+      ],
+      "none": [],
+      "question_language": "ta"
+    }
+  ],
+  "search": []
+}

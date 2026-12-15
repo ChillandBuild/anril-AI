@@ -6,6 +6,9 @@ graded by a judge, (3) a report per language.
         [--memory-mode agentic]   # the Playground's Agentic mode: the model decides when to search
                                   # (report: results/agentic.md, the auto report stays latest.md)
 
+    python -m evals.companion_memory.run --pilot --validate-only  # no provider calls
+    python -m evals.companion_memory.run --pilot  # four setups, writes EVAL_CACHE/pilot-comparison.json
+
 Uses Astro Tamil's stored Gemini and Jina keys (read live, never printed). Writes nothing to the live
 database: every person runs on an in-memory database (sim.py). Replays are cached in the scratch
 directory (EVAL_CACHE, default /tmp/companion_memory_eval) so the later phases can be re-run alone.
@@ -20,6 +23,7 @@ import pathlib
 import pickle
 import statistics
 import time as _time
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -31,6 +35,8 @@ CACHE = pathlib.Path(os.environ.get("EVAL_CACHE", "/tmp/companion_memory_eval"))
 PARALLEL = 6
 MEMORY_MODE = "auto"   # --memory-mode; "agentic" answers probes the way engine._agentic does
 RESULTS = pathlib.Path(__file__).parent / "results"
+PILOT_STORIES = pathlib.Path(__file__).parent / "pilot_stories"
+PILOT_SETUPS = ("recent_only", "card_only", "full_as_typed", "full_with_rewrites")
 
 
 # --- replay -------------------------------------------------------------------------------------
@@ -91,7 +97,9 @@ async def replay(story: dict) -> dict:
             "calls": calls, "seconds": round(_time.monotonic() - started, 1)}
 
 
-async def replay_all(stories: list[dict], use_cache: bool) -> dict[str, dict]:
+async def replay_all(
+    stories: list[dict], use_cache: bool, *, write_cache: bool = True
+) -> dict[str, dict]:
     CACHE.mkdir(parents=True, exist_ok=True)
     slots = asyncio.Semaphore(PARALLEL)
     out: dict[str, dict] = {}
@@ -103,7 +111,8 @@ async def replay_all(stories: list[dict], use_cache: bool) -> dict[str, dict]:
             return
         async with slots:
             result = await asyncio.create_task(replay(story))   # own context: own clock, DB, call list
-        path.write_bytes(pickle.dumps(result))
+        if write_cache:
+            path.write_bytes(pickle.dumps(result))
         out[story["id"]] = result
         print(f"replayed {story['id']} in {result['seconds']}s: {result['outcomes']}", flush=True)
 
@@ -294,9 +303,44 @@ def _storage_has(tables: dict, terms: list[str]) -> list[str]:
     return sorted(set(found))
 
 
-async def answer_probe(story: dict, rep: dict, probe: dict, model: str) -> dict:
-    from app.companion import engine, store
-    from app.companion.memory_card import MemoryCard
+async def pilot_context(
+    setup: str, companion: dict, person: dict, question: str, history: list[dict], diagnostics: dict
+) -> str:
+    from app.companion import engine, memory_card, memory_search
+    from app.companion.kb import rewrite as kb_rewrite
+
+    if setup == "recent_only":
+        return ""
+    if setup == "card_only":
+        facts = await memory_card.visible_facts(TENANT, companion["id"], person["id"])
+        zone = memory_card.zone_for(companion, person.get("timezone"))
+        return memory_card.render(facts, today=memory_card.local_today(None, zone))
+
+    card = memory_card.MemoryCard()
+    rewrite = None
+    if setup == "full_with_rewrites":
+        task = engine._shared_rewrite(TENANT, companion, card, question, history, False)
+        try:
+            result = await kb_rewrite.settled(task)
+        finally:
+            if task is not None and not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        diagnostics["extra_search_queries"] = memory_search.rewritten_queries(result, question)
+        diagnostics["rewrite_status"] = (
+            "unavailable" if result is None else "failed" if result.failed else "ready"
+        )
+        if diagnostics["extra_search_queries"]:
+            # Both full setups always search: compare the effect of query variants alone.
+            rewrite = asyncio.get_running_loop().create_future()
+            rewrite.set_result(replace(result, needs_memory=True))
+    return await engine._memory(card, TENANT, companion, person, question, rewrite)
+
+
+async def answer_probe(
+    story: dict, rep: dict, probe: dict, model: str, *, setup: str | None = None, reply_model: str | None = None
+) -> dict:
+    from app.companion import engine, memory_card, store
     from app.companion.prompt import build_messages, parse_mood, parse_used
     from app.services import ai_reply
     snap = rep["snapshots"][probe["id"]]
@@ -310,32 +354,52 @@ async def answer_probe(story: dict, rep: dict, probe: dict, model: str) -> dict:
     person = db.rows("companion_end_users")[0]
     started = _time.monotonic()
     searched = None
-    if MEMORY_MODE == "agentic":
+    diagnostics: dict = {}
+    agentic = setup is None and MEMORY_MODE == "agentic"
+    if setup is not None:
+        history = await store.recent_messages(TENANT, companion["id"], person["id"], limit=10)
+        memory = await pilot_context(setup, companion, person, probe["ask"], history, diagnostics)
+    elif agentic:
         raw, memory, searched = await _agentic_reply(companion, person, probe, calls)
     else:   # as engine._reply: one shared rewrite, read by the memory search
+        card = memory_card.MemoryCard()
         before = await store.recent_messages(TENANT, companion["id"], person["id"], limit=10)
-        rewrite = engine._shared_rewrite(TENANT, companion, MemoryCard(), probe["ask"], before, False)
+        rewrite = engine._shared_rewrite(TENANT, companion, card, probe["ask"], before, False)
         try:
-            memory = await engine._memory(MemoryCard(), TENANT, companion, person, probe["ask"], rewrite)
+            memory = await engine._memory(card, TENANT, companion, person, probe["ask"], rewrite)
         finally:
             if rewrite is not None and not rewrite.done():
                 rewrite.cancel()
     memory_ms = (_time.monotonic() - started) * 1000
-    if MEMORY_MODE != "agentic":
-        history = await store.recent_messages(TENANT, companion["id"], person["id"], limit=10)
-        prompt = build_messages(companion, "calm", None, memory, history, probe["ask"])  # no knowledge base here
+    if not agentic:
+        today = None
+        if setup is None:
+            history = await store.recent_messages(TENANT, companion["id"], person["id"], limit=10)
+        else:
+            zone = memory_card.zone_for(companion, person.get("timezone"))
+            today = memory_card.local_today(snap["at"], zone)
+        prompt = build_messages(companion, "calm", None, memory, history, probe["ask"], today=today)
         sim.LABEL.set("reply")
         raw = await ai_reply._llm_chat(prompt, max_tokens=engine.LLM_MAX_TOKENS, tenant_id=TENANT,
-                                       purpose=engine.LLM_PURPOSE, temperature=engine.LLM_TEMPERATURE)
+                                       purpose=engine.LLM_PURPOSE, temperature=engine.LLM_TEMPERATURE,
+                                       model=reply_model)
+    reply_ms = (_time.monotonic() - started) * 1000
     reply, _ = parse_used(raw or "", 0)  # same order as engine.reply: [used: ...] first, then [mood: ...]
     reply, _ = parse_mood(reply, "calm")
     sim.LABEL.set("judge")
+    judge_rules = JUDGE_RULES
+    if setup is not None:
+        judge_rules = judge_rules.replace('"invented": false,', '"invented": false, "stale": false,')
+        judge_rules += (
+            '\nSet "stale" to true only when the question asks for the current city and the reply '
+            'claims Chennai is current. Mentioning Chennai as the former city does not count.'
+        )
     verdict_raw = await ai_reply._llm_chat(
-        [{"role": "system", "content": JUDGE_RULES},
+        [{"role": "system", "content": judge_rules},
          {"role": "user", "content": f"HISTORY:\n```\n{_transcript(story, probe['at'])}\n```\n\nKIND: {probe['kind']}\n"
                                      f"CORRECT REPLY MUST: {probe['expect']}\nQUESTION: {probe['ask']}\n"
                                      f"REPLY:\n```\n{reply}\n```\n\nJSON now."}],
-        max_tokens=400, tenant_id=TENANT, purpose="companion_eval", temperature=0.0)
+        max_tokens=400, tenant_id=TENANT, purpose="companion_eval", temperature=0.0, model=reply_model)
     from app.companion.memory_forget import _json
     verdict = _json(verdict_raw)
     none_hit = [w for w in probe["none"] if _mentions(w, reply)]
@@ -344,6 +408,22 @@ async def answer_probe(story: dict, rep: dict, probe: dict, model: str) -> dict:
               "reply": reply, "memory": memory, "judge": verdict, "none_hit": none_hit, "any_hit": any_hit,
               "pass": bool(verdict.get("pass")) and not none_hit, "invented": bool(verdict.get("invented")),
               "memory_ms": round(memory_ms, 1), "judged": bool(verdict), "calls": calls, "searched": searched}
+    if setup is not None:
+        graded = bool(reply.strip()) and all(
+            isinstance(verdict.get(key), bool) for key in ("pass", "invented", "stale")
+        )
+        result["pass"] = graded and result["pass"] and not verdict["stale"]
+        result.update(
+            judged=graded,
+            stale=verdict.get("stale"),
+            reply_ms=round(reply_ms, 1),
+            recent_messages=history,
+            **diagnostics,
+            saved_facts=[
+                {key: fact.get(key) for key in ("text", "slot", "status", "valid_from", "valid_to", "quote")}
+                for fact in snap["tables"].get("companion_memory_facts", [])
+            ],
+        )
     if probe["kind"] == "forget":  # nothing typed in chat deletes memory: the thing must still be stored
         result["storage_kept"] = _storage_has(snap["tables"], probe["kept"])
         result["pass"] = result["pass"] and bool(result["storage_kept"])
@@ -384,17 +464,23 @@ async def _agentic_reply(companion: dict, person: dict, probe: dict, calls: list
     return raw, memory, query
 
 
-async def run_probes(stories: list[dict], replays: dict, model: str) -> list[dict]:
+async def run_probes(
+    stories: list[dict], replays: dict, model: str, *, setup: str | None = None, reply_model: str | None = None
+) -> list[dict]:
     slots = asyncio.Semaphore(PARALLEL)
 
     async def one(story, probe):
         async with slots:
             try:
-                r = await answer_probe(story, replays[story["id"]], probe, model)
+                r = await answer_probe(
+                    story, replays[story["id"]], probe, model, setup=setup, reply_model=reply_model
+                )
             except Exception as exc:
                 r = {"id": probe["id"], "kind": probe["kind"], "error": f"{type(exc).__name__}: {exc}"[:300],
                      "pass": False, "calls": []}
             r["language"] = story["language"]
+            if setup is not None:
+                r["question_language"] = probe["question_language"]
             return r
 
     return await asyncio.gather(*(asyncio.create_task(one(s, p)) for s in stories for p in s["probes"]))
@@ -480,6 +566,73 @@ def markdown(summary: dict, probes: list[dict]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def load_pilot_stories() -> list[dict]:
+    stories = [story_files.load(path) for path in sorted(PILOT_STORIES.glob("*.json"))]
+    errors = [error for story in stories for error in story_files.validate(story)]
+    if errors:
+        raise ValueError("invalid pilot stories:\n" + "\n".join(errors))
+    if sorted(story["language"] for story in stories) != sorted(story_files.LANGS):
+        raise ValueError("the pilot needs exactly one story per language")
+    story_ids = set()
+    probe_ids = set()
+    for story in stories:
+        if story["id"] in story_ids:
+            raise ValueError(f"{story['id']}: duplicate story ID")
+        story_ids.add(story["id"])
+        for probe in story["probes"]:
+            if probe["id"] in probe_ids:
+                raise ValueError(f"{probe['id']}: duplicate probe ID")
+            probe_ids.add(probe["id"])
+            if probe.get("question_language") not in story_files.LANGS:
+                raise ValueError(f"{probe['id']}: missing or invalid question language")
+    return stories
+
+
+async def run_pilot(stories: list[dict]) -> None:
+    from app.companion import memory_search
+    from app.services import ai_reply
+
+    reply_model = ai_reply._resolve_reply_model(TENANT)
+    # Replay each timeline once; every configuration sees a copy of the same probe snapshot.
+    replays = await replay_all(stories, use_cache=False, write_cache=False)
+    results = {}
+    warnings = {}
+    for setup in PILOT_SETUPS:
+        # Each setup starts without cached query vectors. Document vectors stay shared.
+        for key in [key for key in sim.EMB if key[1] == "query"]:
+            del sim.EMB[key]
+        before = sim.WARNINGS.counts.copy()
+        rows = await run_probes(stories, replays, sim.STORE_MODEL, setup=setup, reply_model=reply_model)
+        results[setup] = rows
+        warnings[setup] = dict(sim.WARNINGS.counts - before)
+        print(
+            f"{setup}: {sum(row['pass'] for row in rows)}/{len(rows)} passed, "
+            f"{sum('error' in row for row in rows)} errors, "
+            f"{sum(not row.get('judged', False) for row in rows)} without a grade",
+            flush=True,
+        )
+    report = {
+        "commit": history.commit(),
+        "reply_model": reply_model,
+        "embedding_model": sim.STORE_MODEL,
+        "embedding_failures": dict(sim.EMB_FAILED),
+        "warnings_by_setup": warnings,
+        "timing_scope": "Exploratory simulator timings; provider variability and local caches may affect them.",
+        "search_settings": {
+            "vector_floor": memory_search.VECTOR_FLOOR,
+            "trigram_floor": memory_search.TRIGRAM_FLOOR,
+            "fusion": memory_search.FUSION,
+        },
+        "replays": {key: {"outcomes": value["outcomes"], "calls": value["calls"]} for key, value in replays.items()},
+        "setups": results,
+    }
+    output = CACHE / "pilot-comparison.json"
+    output.write_text(json.dumps(report, ensure_ascii=False, indent=2, default=str) + "\n", encoding="utf-8")
+    print(f"Pilot report: {output}", flush=True)
+    if any(not row.get("judged", False) for rows in results.values() for row in rows):
+        raise SystemExit("Pilot incomplete: see the report for probe errors and ungraded replies.")
+
+
 async def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--only", default="")
@@ -488,7 +641,25 @@ async def main() -> None:
     parser.add_argument("--memory-mode", choices=("auto", "agentic"), default="auto",
                         help="agentic: the model calls search_memory when it decides to (Playground mode)")
     parser.add_argument("--note", default="", help="a few words kept with this run's line in results/history.csv")
+    parser.add_argument("--pilot", action="store_true", help="compare four memory setups on the matched city scenario")
+    parser.add_argument("--validate-only", action="store_true", help="validate the pilot dataset without provider calls")
     args = parser.parse_args()
+    if args.validate_only and not args.pilot:
+        parser.error("--validate-only requires --pilot")
+    if args.pilot:
+        if args.only or args.skip_replay or args.model or args.memory_mode != "auto" or args.note:
+            parser.error("--pilot uses its own stories, fresh replay, and fixed search settings")
+        try:
+            stories = load_pilot_stories()
+        except ValueError as exc:
+            parser.error(str(exc))
+        count = sum(len(story["probes"]) for story in stories)
+        print(f"Pilot: {len(stories)} language versions, {count} probes, {count * len(PILOT_SETUPS)} comparisons.")
+        if not args.validate_only:
+            sim.install(document_models=(sim.STORE_MODEL,))
+            await run_pilot(stories)
+        return
+
     global MEMORY_MODE
     MEMORY_MODE = args.memory_mode
     sim.install()

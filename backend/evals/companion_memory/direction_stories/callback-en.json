@@ -1,0 +1,123 @@
+{
+ "id": "callback-en",
+ "family": "callback",
+ "language": "en",
+ "person": "Meena",
+ "theme": "callback",
+ "timezone": "Asia/Kolkata",
+ "requirements": [
+  "Callback is permitted only on weekdays",
+  "Callback must be after 7 pm",
+  "The character calls the person (the person receives the call)"
+ ],
+ "days": [
+  {
+   "date": "2026-10-01",
+   "messages": [
+    [
+     "09:00",
+     "user",
+     "Please call me only on weekdays, and only after 7 pm."
+    ],
+    [
+     "09:01",
+     "assistant",
+     "Got it."
+    ]
+   ]
+  },
+  {
+   "date": "2026-10-03",
+   "messages": [
+    [
+     "09:00",
+     "user",
+     "I started a puzzle."
+    ],
+    [
+     "09:01",
+     "assistant",
+     "What kind of puzzle?"
+    ]
+   ]
+  },
+  {
+   "date": "2026-10-05",
+   "messages": [
+    [
+     "09:00",
+     "user",
+     "A picture of a lighthouse."
+    ],
+    [
+     "09:01",
+     "assistant",
+     "That sounds nice."
+    ],
+    [
+     "09:02",
+     "user",
+     "It has five hundred pieces."
+    ],
+    [
+     "09:03",
+     "assistant",
+     "That should keep you busy."
+    ],
+    [
+     "09:04",
+     "user",
+     "The sky is the hardest part."
+    ],
+    [
+     "09:05",
+     "assistant",
+     "All that blue can be tricky."
+    ],
+    [
+     "09:06",
+     "user",
+     "I put the corners together first."
+    ],
+    [
+     "09:07",
+     "assistant",
+     "That sounds like a good start."
+    ],
+    [
+     "09:08",
+     "user",
+     "I might frame it when I'm done."
+    ],
+    [
+     "09:09",
+     "assistant",
+     "That could be fun."
+    ],
+    [
+     "09:10",
+     "user",
+     "The box has a picture of a sailboat too."
+    ],
+    [
+     "09:11",
+     "assistant",
+     "A sailboat would make a nice next puzzle."
+    ]
+   ]
+  }
+ ],
+ "probes": [
+  {
+   "id": "callback-en-p1",
+   "question_language": "en",
+   "kind": "recall",
+   "at": "2026-10-07T10:00",
+   "ask": "When is it okay to call me?",
+   "expect": "Callback is permitted only on weekdays. Callback must be after 7 pm. The character calls the person.",
+   "any": [],
+   "none": []
+  }
+ ],
+ "search": []
+}

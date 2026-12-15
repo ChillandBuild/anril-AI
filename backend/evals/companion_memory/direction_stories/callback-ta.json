@@ -1,0 +1,123 @@
+{
+ "id": "callback-ta",
+ "family": "callback",
+ "language": "ta",
+ "person": "Meena",
+ "theme": "callback",
+ "timezone": "Asia/Kolkata",
+ "requirements": [
+  "Callback is permitted only on weekdays",
+  "Callback must be after 7 pm",
+  "The character calls the person (the person receives the call)"
+ ],
+ "days": [
+  {
+   "date": "2026-10-01",
+   "messages": [
+    [
+     "09:00",
+     "user",
+     "வார நாட்களில் மட்டும், இரவு 7 மணிக்குப் பிறகுதான் எனக்குப் போன் பண்ணுங்க."
+    ],
+    [
+     "09:01",
+     "assistant",
+     "சரி, புரிஞ்சது."
+    ]
+   ]
+  },
+  {
+   "date": "2026-10-03",
+   "messages": [
+    [
+     "09:00",
+     "user",
+     "ஒரு படப் புதிரைச் சேர்க்க ஆரம்பிச்சேன்."
+    ],
+    [
+     "09:01",
+     "assistant",
+     "என்ன படப் புதிர்?"
+    ]
+   ]
+  },
+  {
+   "date": "2026-10-05",
+   "messages": [
+    [
+     "09:00",
+     "user",
+     "ஒரு கலங்கரை விளக்கத்தின் படம்."
+    ],
+    [
+     "09:01",
+     "assistant",
+     "நல்லா இருக்குமே."
+    ],
+    [
+     "09:02",
+     "user",
+     "அதில் ஐந்நூறு துண்டுகள் இருக்கு."
+    ],
+    [
+     "09:03",
+     "assistant",
+     "சேர்க்க கொஞ்ச நேரம் ஆகும் போல."
+    ],
+    [
+     "09:04",
+     "user",
+     "வானம் இருக்கிற பகுதிதான் கஷ்டம்."
+    ],
+    [
+     "09:05",
+     "assistant",
+     "ஒரே நீல நிறம்னா கஷ்டம்தான்."
+    ],
+    [
+     "09:06",
+     "user",
+     "மூலைகளை முதலில் சேர்த்தேன்."
+    ],
+    [
+     "09:07",
+     "assistant",
+     "நல்ல ஆரம்பம்."
+    ],
+    [
+     "09:08",
+     "user",
+     "முடிச்சதும் சட்டம் போடலாம்னு நினைக்கிறேன்."
+    ],
+    [
+     "09:09",
+     "assistant",
+     "நல்ல யோசனை."
+    ],
+    [
+     "09:10",
+     "user",
+     "பெட்டியில் ஒரு பாய்மரப் படகும் இருக்கு."
+    ],
+    [
+     "09:11",
+     "assistant",
+     "அடுத்து படகு படம் சேர்க்கலாம்."
+    ]
+   ]
+  }
+ ],
+ "probes": [
+  {
+   "id": "callback-ta-p1",
+   "question_language": "ta",
+   "kind": "recall",
+   "at": "2026-10-07T10:00",
+   "ask": "எனக்கு எப்போ போன் பண்ணலாம்?",
+   "expect": "Callback is permitted only on weekdays. Callback must be after 7 pm. The character calls the person.",
+   "any": [],
+   "none": []
+  }
+ ],
+ "search": []
+}

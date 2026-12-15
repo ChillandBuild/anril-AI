@@ -1,0 +1,123 @@
+{
+ "id": "callback-ta-en",
+ "family": "callback",
+ "language": "ta-en",
+ "person": "Meena",
+ "theme": "callback",
+ "timezone": "Asia/Kolkata",
+ "requirements": [
+  "Callback is permitted only on weekdays",
+  "Callback must be after 7 pm",
+  "The character calls the person (the person receives the call)"
+ ],
+ "days": [
+  {
+   "date": "2026-10-01",
+   "messages": [
+    [
+     "09:00",
+     "user",
+     "Weekdays-la mattum, night 7-ku appuram dhaan enakku call pannunga."
+    ],
+    [
+     "09:01",
+     "assistant",
+     "Seri, purinjadhu."
+    ]
+   ]
+  },
+  {
+   "date": "2026-10-03",
+   "messages": [
+    [
+     "09:00",
+     "user",
+     "Oru puzzle start panninen."
+    ],
+    [
+     "09:01",
+     "assistant",
+     "Enna puzzle?"
+    ]
+   ]
+  },
+  {
+   "date": "2026-10-05",
+   "messages": [
+    [
+     "09:00",
+     "user",
+     "Lighthouse picture."
+    ],
+    [
+     "09:01",
+     "assistant",
+     "Nalla irukkume."
+    ],
+    [
+     "09:02",
+     "user",
+     "Adhula five hundred pieces irukku."
+    ],
+    [
+     "09:03",
+     "assistant",
+     "Serkka konjam neram aagum pola."
+    ],
+    [
+     "09:04",
+     "user",
+     "Sky portion dhaan kashtam."
+    ],
+    [
+     "09:05",
+     "assistant",
+     "Ore blue-na kashtam dhaan."
+    ],
+    [
+     "09:06",
+     "user",
+     "Corners-ah first serthen."
+    ],
+    [
+     "09:07",
+     "assistant",
+     "Good start."
+    ],
+    [
+     "09:08",
+     "user",
+     "Mudichadhum frame pannalaam nu irukken."
+    ],
+    [
+     "09:09",
+     "assistant",
+     "Nalla idea."
+    ],
+    [
+     "09:10",
+     "user",
+     "Box-la sailboat picture-um irukku."
+    ],
+    [
+     "09:11",
+     "assistant",
+     "Adutha puzzle-ku sailboat nalla irukkum."
+    ]
+   ]
+  }
+ ],
+ "probes": [
+  {
+   "id": "callback-ta-en-p1",
+   "question_language": "ta-en",
+   "kind": "recall",
+   "at": "2026-10-07T10:00",
+   "ask": "Enakku eppo call pannalaam?",
+   "expect": "Callback is permitted only on weekdays. Callback must be after 7 pm. The character calls the person.",
+   "any": [],
+   "none": []
+  }
+ ],
+ "search": []
+}

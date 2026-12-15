@@ -10,6 +10,7 @@ import itertools
 import logging
 import unicodedata
 from collections import Counter, defaultdict
+from functools import partial
 from datetime import datetime, timedelta, timezone
 
 from app.companion import memory_card, memory_embed, memory_refresh, memory_sweep, store
@@ -180,11 +181,14 @@ async def ensure(texts: list[str], kind: str, tenant_id: str, model: str) -> Non
             EMB[(model, kind, t)] = v
 
 
-async def sim_embed(texts: list[str], kind: str, tenant_id: str, model: str | None = None, retries: bool = True):
+async def sim_embed(
+    texts: list[str], kind: str, tenant_id: str, model: str | None = None, retries: bool = True,
+    *, document_models: tuple[str, ...] = ("gemini", "jina"),
+):
     """Stored pieces are embedded with both models (for the bake-off); the row keeps STORE_MODEL's.
     Queries use the task's QUERY_MODEL."""
     if kind == "document":
-        for m in ("gemini", "jina"):
+        for m in document_models:
             await ensure(texts, kind, tenant_id, m)
         use = model or STORE_MODEL
     else:
@@ -208,6 +212,8 @@ def _label_for(system: str) -> str:
 
 async def sim_llm(messages, max_tokens=300, tenant_id=None, *, purpose="ai_reply", temperature=0.4, model=None):
     label = _label_for(messages[0]["content"] if messages and messages[0]["role"] == "system" else "")
+    if purpose == "companion_kb_rewrite":
+        label = purpose
     token = LABEL.set(label)
     calls = CALLS.get(None)
     entry = {"label": label, "max_tokens": max_tokens, "in": None, "out": None, "ok": False}
@@ -245,12 +251,20 @@ class WarningCounter(logging.Handler):
 WARNINGS = WarningCounter()
 
 
-def install() -> None:
+def sim_record_embedding_tokens(tenant_id, purpose, provider, model, input_tokens):
+    calls = CALLS.get(None)
+    if calls is not None:
+        calls.append({"label": f"embedding:{provider}", "max_tokens": None, "in": input_tokens,
+                      "out": 0, "ok": True})
+
+
+def install(*, document_models: tuple[str, ...] = ("gemini", "jina")) -> None:
     """Patches the app for the eval run (process-wide; per-task state lives in the contextvars)."""
     for mod in (memory_card, store, memory_refresh, memory_sweep):
         mod.datetime = SimDT
     store.get_supabase = lambda: DB.get()
-    memory_embed.embed = sim_embed
+    memory_embed.embed = partial(sim_embed, document_models=document_models)
+    memory_embed.record_embedding_tokens = sim_record_embedding_tokens
     ai_reply._llm_chat = sim_llm
     gemini_client.record_tokens = sim_record_tokens
     logging.getLogger().addHandler(WARNINGS)
@@ -266,7 +280,7 @@ def per_label(calls: list[dict]) -> dict:
         if c["in"] is not None:
             row["in"].append(c["in"])
             row["out"].append(c["out"] or 0)
-            if (c["out"] or 0) >= int(c["max_tokens"] * 0.98):
+            if c["max_tokens"] and (c["out"] or 0) >= int(c["max_tokens"] * 0.98):
                 row["near_cap"] += 1
     return {k: {"calls": v["calls"], "failed": v["failed"], "near_cap": v["near_cap"],
                 "avg_in": round(sum(v["in"]) / len(v["in"])) if v["in"] else None,
