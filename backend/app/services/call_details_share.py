@@ -18,6 +18,7 @@ from app.services.blocked_guard import BLOCKED_DETAIL
 from app.services.call_wrapup import REMINDER_OUTCOMES, next_step_phrase
 from app.services.intake import get_intake_config, normalize_packages
 from app.services.meta_cloud import send_template_message
+from app.services.outbound_router import reply_number_for
 from app.services.template_media import is_ours
 
 logger = logging.getLogger(__name__)
@@ -113,7 +114,7 @@ def window_open(last_inbound_at: str | None, now: datetime) -> bool:
 
 def _lead(db, tenant_id: str, lead_id: str) -> dict | None:
     rows = (
-        db.table("leads").select("id,name,phone,wa_user_id,opted_out,last_inbound_at,blocked_at")
+        db.table("leads").select("id,name,phone,wa_user_id,opted_out,last_inbound_at,last_inbound_phone_number_id,blocked_at")
         .eq("id", lead_id).eq("tenant_id", tenant_id).is_("deleted_at", "null").limit(1).execute()
     ).data or []
     return rows[0] if rows else None
@@ -264,7 +265,9 @@ async def send_details(db, tenant_id: str, lead_id: str, *, text: str | None, te
             raise ShareError("The message is empty.")
         if not window_open(lead.get("last_inbound_at"), now):
             raise ShareError("The customer hasn't messaged in the last 24 hours, so send a template instead.")
-        sid = await send_whatsapp(address(lead), body, tenant_id=tenant_id)
+        # The 24-hour window is per business number: reply from the one they wrote to, as the inbox does.
+        from_number = reply_number_for(db, tenant_id, lead.get("last_inbound_phone_number_id"))
+        sid = await send_whatsapp(address(lead), body, tenant_id=tenant_id, phone_number_id=from_number)
         if not sid:
             raise ShareError(f"WhatsApp didn't send it: {get_last_send_error() or 'unknown error'}")
         content = body

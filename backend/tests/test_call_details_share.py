@@ -164,9 +164,22 @@ class ContextTests(_Base):
 class SendTests(_Base):
     async def test_free_text_goes_out_and_lands_in_conversations(self):
         row = await share.send_details(self.db, "t1", "lead-1", text=" Hello ", template_id=None, variables=[], now=NOW)
-        self.send_text.assert_awaited_once_with("+919800000001", "Hello", tenant_id="t1")
+        self.send_text.assert_awaited_once_with("+919800000001", "Hello", tenant_id="t1", phone_number_id=None)
         self.assertEqual((row["content"], row["meta_message_id"], row["direction"], row["channel"], row["is_ai_generated"]),
                          ("Hello", "wamid.1", "outbound", "whatsapp", False))
+
+    async def test_free_text_goes_from_the_number_the_customer_wrote_to(self):
+        # The 24-hour window is per business number: from the primary, Meta refuses it (#131047 Re-engagement).
+        self.db.add("phone_numbers", id="n2", tenant_id="t1", meta_phone_number_id="pn-2", status="active")
+        self.lead()["last_inbound_phone_number_id"] = "pn-2"
+        await share.send_details(self.db, "t1", "lead-1", text="Hello", template_id=None, variables=[], now=NOW)
+        self.send_text.assert_awaited_once_with("+919800000001", "Hello", tenant_id="t1", phone_number_id="pn-2")
+
+    async def test_free_text_falls_back_to_the_primary_when_that_number_is_gone(self):
+        self.db.add("phone_numbers", id="n2", tenant_id="t1", meta_phone_number_id="pn-2", status="archived")
+        self.lead()["last_inbound_phone_number_id"] = "pn-2"
+        await share.send_details(self.db, "t1", "lead-1", text="Hello", template_id=None, variables=[], now=NOW)
+        self.send_text.assert_awaited_once_with("+919800000001", "Hello", tenant_id="t1", phone_number_id=None)
 
     async def test_free_text_outside_the_window_is_refused(self):
         self.lead()["last_inbound_at"] = (NOW - timedelta(days=2)).isoformat()
