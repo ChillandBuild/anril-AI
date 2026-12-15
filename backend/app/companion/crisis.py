@@ -132,6 +132,24 @@ _WOMEN = {"ta": " பெண்கள் உதவி எண் 181-க்கு�
 _ABUSE_CLOSE = {"ta": " நான் இங்கதான் இருக்கேன். என்ன நடக்குதுன்னு கொஞ்சம் சொல்லுங்க?",
                 "ta-en": " Naan inga dhaan irukken. Enna nadakkudhu nu konjam sollunga?",
                 "en": " I'm here with you, tell me what's happening?"}
+# AstroTamil's own approved line (10 Dec), kept word for word for astrology characters: the owner asked on 15 Dec
+# that nothing changes for AstroTamil.
+_ASTRO_OPEN = {
+    "ta": "இதை கேக்கவே கஷ்டமா இருக்கு, உங்க பாதுகாப்புதான் முதல்ல. நீங்க நம்புற ஒருத்தர்கிட்ட பேசுங்க",
+    "ta-en": "Idha kekkave kashtama irukku, unga paadhukaappu dhaan mudhalla. Neenga nambura oruthar kitta pesunga",
+    "en": "I'm sorry you're going through this, and your safety comes first. Please talk to someone you trust",
+}
+_ASTRO_ENDS = {
+    "women": {"ta": ", இல்லன்னா பெண்கள் உதவி எண் 181-க்கு அழையுங்க (இலவசம், 24 மணி நேரமும்). உடனே ஆபத்துன்னா 112-க்கு அழையுங்க.",
+              "ta-en": ", illana pengal udhavi en 181-ku call pannunga (free, 24 mani neramum). Udane aabathunna 112-ku "
+                       "call pannunga.",
+              "en": ", or call the Women Helpline on 181 (free, 24x7). If you're in danger right now, call 112."},
+    "india": {"ta": ". உடனே ஆபத்துன்னா 112-க்கு அழையுங்க.", "ta-en": ". Udane aabathunna 112-ku call pannunga.",
+              "en": ". If you're in danger right now, call 112."},
+    "abroad": {"ta": ". உடனே ஆபத்துன்னா உங்க நாட்டு அவசர உதவி எண்ணுக்கு அழையுங்க.",
+               "ta-en": ". Udane aabathunna unga naattu avasara udhavi ennukku call pannunga.",
+               "en": ". If you're in danger right now, please call your local emergency number."},
+}
 INDIA_ZONES = ("Asia/Kolkata", "Asia/Calcutta")
 # A husband word means a woman is asking, a wife word a man (the message wins over the profile, which can be
 # someone else's chart).
@@ -157,13 +175,16 @@ def is_abuse(message: str | None) -> bool:
     return bool(_ABUSE_EN.search(text) or (_HIT.search(text) and _HOME.search(text) and not _SPORT.search(text)))
 
 
-def abuse_line(language: str | None, woman: bool | None, india: bool) -> str:
+def abuse_line(language: str | None, woman: bool | None, india: bool, astrology: bool = False) -> str:
     """The safety line for violence at home: are you safe, the emergency number first, 181 in India for a woman or
     when unknown, then an invitation to keep talking; unknown language -> 'en'.
     Example: abuse_line('en', woman=False, india=True) -> "I'm so sorry ... Are you safe right now? If you're in
     danger, call 112 now ... I'm here with you, tell me what's happening?"
     """
     lang = language if language in _ABUSE_OPEN else "en"
+    if astrology:   # AstroTamil's approved 10 Dec line, unchanged
+        end = "abroad" if not india else "india" if woman is False else "women"
+        return _ASTRO_OPEN[lang] + _ASTRO_ENDS[end][lang]
     women = _WOMEN[lang] if india and woman is not False else ""
     return _ABUSE_OPEN[lang] + _DANGER["india" if india else "abroad"][lang] + women + _ABUSE_CLOSE[lang]
 

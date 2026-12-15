@@ -1124,18 +1124,21 @@ def _rulebook_text(companion: dict, message: str | None, app_data: str | None) -
 
 def _abuse_line(companion: dict, person: dict | None, message: str, app_data: str | None) -> str:
     """Code's safety line for violence at home, by who asks (the message, then the app's profile gender) and where
-    (their phone's zone, else the character's): India gets 112 and, for a woman or when unknown, 181. Language: the
-    app's reply_language, else the message's own, else the character's."""
+    (their phone's zone, else the character's): India gets 112 and, for a woman or when unknown, 181. Astrology
+    characters (AstroTamil) keep the 10 Dec line in their own language; others get the caring line in the app's
+    reply_language, else the message's own, else the character's."""
     try:
         gender = (json.loads(app_data) if app_data else {}).get("gender")
     except (ValueError, AttributeError):
         gender = None
     zone = memory_card.zone_for(companion, (person or {}).get("timezone"))
+    astrology = companion.get("industry") == "astrology"   # AstroTamil's 10 Dec line and language, unchanged
     # the app's language when we have the line in it (Hindi etc. fall back to "en"), else the message's own (S6)
     app_code = companion.get("reply_language_code") if companion.get("reply_language") in LANGUAGES.values() else None
-    language = app_code or crisis.abuse_message_language(message) or line_language(companion)
+    language = (line_language(companion) if astrology
+                else app_code or crisis.abuse_message_language(message) or line_language(companion))
     return crisis.abuse_line(language, crisis.asker_is_woman(message, gender),
-                             zone.key in crisis.INDIA_ZONES)
+                             zone.key in crisis.INDIA_ZONES, astrology=astrology)
 
 
 def _off_topic(companion: dict, message: str | None, distress: bool) -> bool:
