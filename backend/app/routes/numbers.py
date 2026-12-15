@@ -1,4 +1,5 @@
 import logging
+from dataclasses import asdict
 from datetime import datetime, timezone
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
@@ -7,8 +8,8 @@ from app.db.supabase import get_supabase
 from app.dependencies.tenant import get_tenant_id, require_permission
 from app.services.meta_cloud import get_number_health
 from app.services.number_health import health, is_meta_connected, portfolio_limit
-from app.services.outbound_router import Usage, load_usage
-from app.services.number_sync import sync_one_number, sync_tenant_numbers
+from app.services.outbound_router import Hourly, Usage, load_hourly, load_usage
+from app.services.number_sync import PORTFOLIO_NAME, sync_one_number, sync_tenant_numbers
 from app.services.numbers_pool import get_unlocked_number_ids, numbers_pool_limit
 from app.services import number_jobs
 from app.config_dynamic import invalidate_cache
@@ -72,6 +73,30 @@ def _usage_or_empty(db, tenant_id: str) -> Usage:
         return Usage()
 
 
+def _usage_and_hourly(db, tenant_id: str) -> tuple[Usage, Hourly]:
+    """One query for the page: the hourly split, whose slots add up to the 24h counts. If it can't
+    be read, the plain counts still show and the chart is empty -- the page never breaks over it."""
+    try:
+        hourly = load_hourly(db, tenant_id)
+        return hourly.usage(), hourly
+    except Exception as e:
+        logger.warning(f"messaging limit hourly unavailable for tenant {tenant_id}: {e}")
+        return _usage_or_empty(db, tenant_id), Hourly()
+
+
+DEFAULT_SENDER = "meta_phone_number_id"
+
+
+def _settings(db, tenant_id: str, keys: tuple[str, ...]) -> dict[str, str]:
+    """The page's few app_settings values in one query; missing (or unreadable) keys are absent."""
+    try:
+        got = (db.table("app_settings").select("key,value").eq("tenant_id", tenant_id)
+               .in_("key", list(keys)).execute().data or [])
+    except Exception:
+        return {}
+    return {r["key"]: r.get("value") for r in got}
+
+
 def _health(row: dict, now: datetime, usage: Usage) -> dict:
     # sent_24h: Meta's measure -- people sent to outside their 24h window, last 24 hours.
     return {**health(row, now), "sent_24h": usage.per_number.get(row["id"], 0)}
@@ -80,7 +105,8 @@ def _health(row: dict, now: datetime, usage: Usage) -> dict:
 def _pool_response(db, tenant_id: str, rows: list[dict]) -> dict:
     now = datetime.now(timezone.utc)
     unlocked_ids = get_unlocked_number_ids(db, tenant_id)
-    usage = _usage_or_empty(db, tenant_id)
+    usage, hourly = _usage_and_hourly(db, tenant_id)
+    settings = _settings(db, tenant_id, (DEFAULT_SENDER, PORTFOLIO_NAME))
     data = [
         {
             **row,
@@ -94,7 +120,7 @@ def _pool_response(db, tenant_id: str, rows: list[dict]) -> dict:
     ]
     active_rows = [r for r in rows if r.get("status") != "archived"]
     return {
-        "jobs": {**_jobs(db, tenant_id, active_rows), "picks": _picks(tenant_id)},
+        "jobs": {**_jobs(active_rows, settings.get(DEFAULT_SENDER)), "picks": _picks(tenant_id)},
         "data": data,
         "numbers_pool": {
             "limit": numbers_pool_limit(db, tenant_id),
@@ -102,21 +128,17 @@ def _pool_response(db, tenant_id: str, rows: list[dict]) -> dict:
             # Meta's one limit for the whole business, and how much of it the last 24h used.
             "meta_limit": portfolio_limit(active_rows),
             "meta_sent_24h": usage.total,
+            "hourly": asdict(hourly),
+            "portfolio_name": settings.get(PORTFOLIO_NAME),
         },
     }
 
 
-def _jobs(db, tenant_id: str, rows: list[dict]) -> dict:
+def _jobs(rows: list[dict], default_meta: str | None) -> dict:
     """Which number does what today, as the senders actually work (read only):
     replies go from the number the customer wrote to; Reach uses Main first, then Standby numbers
     with room, unless a number is picked for it; OTP and alerts use their picked number, else the
     default sender; bills and order updates always use the default sender."""
-    try:
-        got = (db.table("app_settings").select("value").eq("tenant_id", tenant_id)
-               .eq("key", "meta_phone_number_id").limit(1).execute().data or [])
-        default_meta = got[0].get("value") if got else None
-    except Exception:
-        default_meta = None
     default_row = next((r for r in rows if default_meta and r.get("meta_phone_number_id") == default_meta), None)
     main = next((r for r in rows if r.get("role") == "primary"), None)
     return {

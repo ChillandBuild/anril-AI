@@ -43,6 +43,36 @@ class Usage:
     first_sent_at: datetime | None = None
 
 
+HOURS = 24
+
+
+@dataclass
+class Hourly:
+    """The same people Usage counts, split by the hour of their latest send (when they stop
+    counting). 24 slots each, oldest hour first: slot 0 frees up next, slot 23 is the last hour."""
+    total: list[int] = field(default_factory=lambda: [0] * HOURS)
+    per_number: dict[str, list[int]] = field(default_factory=dict)
+
+    def usage(self) -> Usage:
+        """The plain 24h counts are the slots added up (each person sits in one slot), so a caller
+        that has the split needs no second query. first_sent_at isn't kept: callers that need
+        when a slot frees use load_usage."""
+        return Usage(per_number={nid: sum(s) for nid, s in self.per_number.items()}, total=sum(self.total))
+
+
+def load_hourly(db, tenant_id: str) -> Hourly:
+    rows = db.rpc("messaging_limit_hourly", {"p_tenant": tenant_id}).execute().data or []
+    hourly = Hourly()
+    for r in rows:
+        hours_ago = r.get("hours_ago")
+        if not isinstance(hours_ago, int) or not 0 <= hours_ago < HOURS:
+            continue
+        nid = r.get("phone_number_id")
+        slots = hourly.per_number.setdefault(nid, [0] * HOURS) if nid else hourly.total
+        slots[HOURS - 1 - hours_ago] += r.get("recipients") or 0
+    return hourly
+
+
 def load_usage(db, tenant_id: str) -> Usage:
     rows = db.rpc("messaging_limit_usage", {"p_tenant": tenant_id}).execute().data or []
     usage = Usage()
