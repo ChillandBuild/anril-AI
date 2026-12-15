@@ -1110,6 +1110,9 @@ function NumbersPageContent() {
                   // Warm-up is the one limit that belongs to a single number.
                   const hasWarmUpCap = num.health?.state === "warming" && limit !== null && limit > 0 && !noBroadcasts;
                   const sendPct = hasWarmUpCap ? Math.min((sent24h / limit) * 100, 100) : 0;
+                  // Otherwise: this number's part of the one limit every number shares (the card above shows the total).
+                  const hasSharedLimit = totalDailyCapacity > 0 && totalDailyCapacity < UNLIMITED_TIER;
+                  const sharePct = hasSharedLimit ? Math.min((sent24h / totalDailyCapacity) * 100, 100) : 0;
                   const showsQualitySteps = num.quality_rating !== null && num.quality_rating !== "green";
 
                   return (
@@ -1247,16 +1250,14 @@ function NumbersPageContent() {
                         <div className="flex flex-col gap-4 border-t border-border/60 pt-4 sm:flex-row sm:items-center sm:justify-between">
                           {/* Send Meter: a bar only while warming up (that cap is this number's own). Otherwise a
                               plain count -- the limit is shared by all numbers and shown on the card above. */}
-                          <div className="w-full space-y-1.5 sm:max-w-[280px]">
-                            <div className="flex items-center justify-between text-xs">
-                              <span className="font-label text-[11px] font-bold text-on-surface-muted">
-                                {hasWarmUpCap ? "Warm-up limit" : "Sent in last 24 hours"}
-                              </span>
-                              <span className="font-mono font-bold text-on-surface text-[11px]">
-                                {noBroadcasts ? "—" : hasWarmUpCap ? `${sent24h.toLocaleString()} / ${formatLimit(limit)}` : sent24h.toLocaleString()}
-                              </span>
-                            </div>
-                            {hasWarmUpCap && (
+                          {hasWarmUpCap ? (
+                            <div className="w-full space-y-1.5 sm:max-w-[280px]">
+                              <div className="flex items-center justify-between text-xs">
+                                <span className="font-label text-[11px] font-bold text-on-surface-muted">Warm-up limit</span>
+                                <span className="font-mono font-bold text-on-surface text-[11px]">
+                                  {`${sent24h.toLocaleString()} / ${formatLimit(limit)}`}
+                                </span>
+                              </div>
                               <div className="w-full h-2 rounded-full bg-surface-mid overflow-hidden">
                                 <div
                                   className={cn(
@@ -1266,19 +1267,45 @@ function NumbersPageContent() {
                                   style={{ width: `${Math.max(sendPct, 2)}%` }}
                                 />
                               </div>
-                            )}
-                            <div className="flex items-center justify-between text-[10px] text-on-surface-muted font-label">
-                              <span>
-                                {num.health?.state === "resting"
-                                  ? "No broadcasts while resting"
-                                  : num.health?.state === "meta_pending"
-                                  ? "Can't send until verified"
-                                  : hasWarmUpCap
-                                  ? limit - sent24h > 0 ? `${(limit - sent24h).toLocaleString()} left today` : "Warm-up limit reached"
-                                  : "People outside their 24-hour chat window"}
-                              </span>
+                              <p className="font-label text-[10px] text-on-surface-muted">
+                                {limit - sent24h > 0 ? `${(limit - sent24h).toLocaleString()} left today` : "Warm-up limit reached"}
+                              </p>
                             </div>
-                          </div>
+                          ) : (
+                            <div className="w-full space-y-1.5 sm:max-w-[300px]">
+                              <div className="flex items-center justify-between gap-3 text-xs">
+                                <span className="font-label text-[11px] font-bold text-on-surface-muted">Sent in last 24 hours</span>
+                                <span className="font-mono text-[11px] font-bold tabular-nums text-on-surface">
+                                  {noBroadcasts ? "—" : hasSharedLimit ? `${sent24h.toLocaleString()} / ${formatLimit(totalDailyCapacity)}` : sent24h.toLocaleString()}
+                                </span>
+                              </div>
+                              {hasSharedLimit && !noBroadcasts && (
+                                <div className="w-full h-2 rounded-full bg-surface-mid overflow-hidden">
+                                  <div
+                                    className={cn(
+                                      "h-full rounded-full transition-all duration-500",
+                                      sharePct > 80 ? "bg-red-500" : sharePct > 50 ? "bg-amber-500" : "bg-emerald-500"
+                                    )}
+                                    style={{ width: `${Math.max(sharePct, 2)}%` }}
+                                  />
+                                </div>
+                              )}
+                              <div className="flex items-center justify-between gap-3 font-label text-[10px] text-on-surface-muted">
+                                <span>
+                                  {num.health?.state === "resting"
+                                    ? "No broadcasts while resting"
+                                    : num.health?.state === "meta_pending"
+                                    ? "Can't send until verified"
+                                    : hasSharedLimit
+                                    ? "Of the daily limit all your numbers share"
+                                    : "People outside their 24-hour chat window"}
+                                </span>
+                                {hasSharedLimit && !noBroadcasts && (
+                                  <span className="font-bold tabular-nums">{sharePct < 1 && sent24h > 0 ? "<1" : Math.round(sharePct)}%</span>
+                                )}
+                              </div>
+                            </div>
+                          )}
 
                           {/* Action Buttons */}
                           <div className="flex flex-wrap items-center gap-2 sm:justify-end [&>button]:whitespace-nowrap">
