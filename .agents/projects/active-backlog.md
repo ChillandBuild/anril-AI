@@ -16,6 +16,15 @@ host=github.com
 
 ## Active Backlog
 
+### Safe mode write lock — not built, deferred by Prem (2026-12-15)
+- **Risk, still true:** `make dev-backend` / `scripts/dev-backend.sh` blocks sends but still saves to the LIVE database, and the live server's jobs act on those rows. Starting a bulk call locally saves `status = running` and `voice-campaign-dispatch` phones real people; `POST /follow-ups/run` locally gets a fake "sent" and marks the live job sent. Checked in code 2026-12-15: no lock exists.
+- **The plan (written 2026-12-08, file trashed 2026-12-15):** in `outbound_guard.py`, when `outbound_mode == "dry_run"`, refuse every Supabase `/rest/v1/` write (POST/PUT/PATCH/DELETE) with a 403 `SAFE_MODE` error, except read-only RPCs and rows for businesses in a new `dry_run_write_tenants` setting (`DRY_RUN_WRITE_TENANTS`, default empty). Tests first in `tests/test_safe_mode_write_lock.py`; `test_outbound_guard.py::test_dry_run_allows_supabase` changes. Does not cover plain uvicorn, Storage uploads or sign-in; the full fix is a separate test database.
+- **Until built:** local UI checks look only; never press start, schedule, send or automation switches.
+
+### Companion direction — client's call on the reply model (2026-12-15)
+- Tamil and Tanglish replies flip "call me" into "call us" on the cheap reply model; Gemini 3.8 Flash fixed it in testing (6 of 6) but costs the client more. Needs a short A/B note for AstroTamil. See decisions/log.md 2026-12-15.
+- `evals/companion_memory/direction.py`: one failed grading call (e.g. quota) stops the run before results are saved (about ₹12 lost); catch it per probe as `run_probes` does. The `\bme\b` check also counts unrelated notes containing "me".
+
 ### State machine hunt — open bugs (found 2026-12-07, none fixed as of 2026-12-09)
 A read-only hunt over the whole app for status fields that can go wrong (double clicks, races, rows stuck forever). Nothing below is built. Line numbers are from 7 Dec; some files changed since (bulk-calls features, security fixes), so re-find by symbol. Paths are under `backend/app/` unless they say frontend.
 Live counts (7 Dec, Prem's OK): 3 leads still left out of broadcasts after an opt-out undo (M7); 1 lead needs_human_attention with no pending handover (H9); 115 of 5,039 outbound messages stuck at one tick for over a day (H8, may be real non-delivery). Every other count was 0: the bugs are latent, the code allows them but no data shows them yet.

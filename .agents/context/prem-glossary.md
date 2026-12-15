@@ -19,3 +19,4 @@ here (one line).
 | Aira → Anril | The WhatsApp sales product is now called Anril in everything user-facing (2026-11-09). Code, tables and old docs still say Aira. The companion product is "Anril Agents". |
 | Anril Sales / Anril Agents | The two products (confirmed 2026-11-11): Anril Sales = the WhatsApp sales/lead product; Anril Agents = the companion characters. Each has its own knowledge base. |
 | unral / under / unril | Voice typing's garble of "Anril": "unral sales" = Anril Sales, "under agents" = Anril Agents |
+| uncommit (uncommitted files) | Throw away work that was never committed, not git reset; ask which parts to keep (2026-12-15) |
