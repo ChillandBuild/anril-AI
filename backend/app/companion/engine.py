@@ -465,7 +465,7 @@ async def _reply_without_memory(companion: dict, tenant_id: str, message: str,
     _TODAY.set(today or _person_today(companion, {}))
     kb = await _knowledge(tenant_id, companion, message, [])
     mood = companion.get("default_mood") or "calm"
-    prompt = build_messages(companion, mood, kb, "", [], message, today, app_data=app_data, who=who,
+    prompt = _build(companion, mood, kb, "", [], message, today, app_data=app_data, who=who,
                             reply_format=reply_format, topics=chip_repeats.topics(message),
                             record=_rulebook_text(companion, message, app_data) or None)
     _steady(companion, message, kb)
@@ -607,7 +607,7 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
             [], started, 0, kb, reply_format,
             code_note="abuse at home: code's safety line only; no reading, no AI reply",
         )
-    elif crisis.is_locked(person, now) and not is_small_talk(kb):
+    elif crisis.is_locked(person, now) and not is_small_talk(kb) and not _friend_guard_on(companion):
         if facts_dirty and playground.current() is None:
             await store.set_chat_facts(tenant_id, person["id"], facts_record)
         _VERDICT.set(None)
@@ -686,7 +686,7 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
     if slot is not None and slot.kind == "verdict" and is_small_talk(kb):   # build_messages gives small talk no verdict
         slot = None
     _VERDICT.set(slot)
-    prompt = build_messages(companion, mood, kb, memory_context, history, message, _person_today(companion, person),
+    prompt = _build(companion, mood, kb, memory_context, history, message, _person_today(companion, person),
                             app_data=app_data, who=who, reply_format=reply_format,
                             earlier=slot.earlier if slot else None, earlier_remedy=slot.remedy if slot else None,
                             record=record, topics=msg_topics, no_window=no_window)
@@ -840,7 +840,7 @@ async def _agentic(companion: dict, provider: str, tenant_id: str, conversation:
     msg_topics = chip_repeats.topics(message)
     if not offered:   # nothing to search (e.g. knowledge only, no collection): the normal reply path
         ov.note("Agentic: no search tool to offer, replied as usual")
-        prompt = build_messages(companion, mood, None, memory_context, history, message, _person_today(companion, person),
+        prompt = _build(companion, mood, None, memory_context, history, message, _person_today(companion, person),
                                 app_data=app_data, who=who, reply_format=reply_format, topics=msg_topics)
         return await _run_rounds(companion, provider, tenant_id, conversation, message, prompt, tools, 1, [],
                                  started, model=model, reply_format=reply_format, distress=distress,
@@ -849,7 +849,7 @@ async def _agentic(companion: dict, provider: str, tenant_id: str, conversation:
     # The app's own tools are offered too (search tool names win a clash). An app-tool call here is not
     # run in round 1: round 2 offers the app tools again, after any searches, through the normal pause path.
     app_offered = [t for t in tools if t.name not in search_names]
-    prompt = build_messages(companion, mood, None, memory_context, history, message, _person_today(companion, person),
+    prompt = _build(companion, mood, None, memory_context, history, message, _person_today(companion, person),
                             app_data=app_data, who=who, reply_format=reply_format, topics=msg_topics)
     prompt[0] = {**prompt[0], "content": prompt[0]["content"] + AGENTIC_NOTE}
     llm_started = time.monotonic()
@@ -885,7 +885,7 @@ async def _agentic(companion: dict, provider: str, tenant_id: str, conversation:
             ov.note(f'Round 1: called search_memory("{query}") -> {len(hits)} hits')
         log.append({"name": call["name"], "args": call["args"], "ok": True})
     context = "\n".join(part for part in [memory_context] + found if part)
-    prompt = build_messages(companion, mood, kb, context, history, message, _person_today(companion, person),
+    prompt = _build(companion, mood, kb, context, history, message, _person_today(companion, person),
                             app_data=app_data, who=who, reply_format=reply_format, topics=msg_topics)
     reply = await _run_rounds(companion, provider, tenant_id, conversation, message, prompt, tools, 2, log, started,
                               model=model, kb=kb, reply_format=reply_format, distress=distress,
@@ -985,6 +985,26 @@ def _friend_guard_on(companion: dict) -> bool:
     """The friend guard and code's own helpline sentence are for companion characters, never astrology ones
     (user rule 15 Dec: nothing changes in AstroTamil)."""
     return not companion.get("chart_guard") and companion.get("industry") != "astrology"
+
+
+# Per-turn notes for companion characters (Anbu V5 review, 15 Dec): after a crisis chat the model kept asking
+# "are you safe?" on a love message or an Anril question (S9, S14), and saved "coffee pidikkum", said right after
+# the daughter came up, as the daughter's like (M3). Code adds these to every turn; astrology never gets them.
+FRIEND_NOTES = """FRIEND NOTES (from the app, for every reply):
+- Judge risk from THIS message only. If THIS message shows no sign of danger, self-harm or being hurt, answer \
+what it says like a friend: no "are you safe" question and no helpline, even if earlier messages were about a \
+crisis. If THIS message has any such sign, even an indirect one ("mudiyala", "vittudalaam"), safety comes first.
+- When the person tells a like, habit or detail and it is unclear whose it is (theirs, or someone they just \
+talked about), ask once whose it is ("Idhu ungalukka, illa <name>-kka?") before treating it as known.
+- A passing mood (tired today, bored now) is about today only, never who they are."""
+
+
+def _build(companion: dict, *args, **kwargs) -> list[dict]:
+    """build_messages, plus FRIEND_NOTES at the end of the system prompt for companion characters."""
+    prompt = build_messages(companion, *args, **kwargs)
+    if _friend_guard_on(companion) and prompt and prompt[0].get("role") == "system":
+        prompt[0] = {**prompt[0], "content": f"{prompt[0]['content']}\n\n{FRIEND_NOTES}"}
+    return prompt
 
 
 def _helpline(text: str, companion: dict) -> tuple[str, bool]:

@@ -131,3 +131,40 @@ def test_distress_reply_for_a_general_character_uses_codes_helpline(env):  # noq
     env.state["replies"] = ["[mood: concerned] I am worried. Are you safe? They are available 24/7."]
     r = reply(env.vastu["id"], "I want to kill myself")
     assert "They are available" not in r.text and crisis.helpline_line("en") in r.text
+
+
+# --- V6 (V5 review, 15 Dec): safety only when THIS message needs it; whose fact is it ------------------------
+
+from app.companion import memory_card  # noqa: E402
+
+
+def test_a_general_character_gets_the_friend_notes_every_turn(env):  # noqa: F811
+    reply(env.vastu["id"], "Unga kitta love irukku")
+    system = env.state["llm"][0]["messages"][0]["content"]
+    assert engine.FRIEND_NOTES in system
+
+
+def test_astrology_never_gets_the_friend_notes(env):  # noqa: F811
+    reply(env.jothidar["id"], "Vanakkam")
+    assert engine.FRIEND_NOTES not in env.state["llm"][0]["messages"][0]["content"]
+
+
+def test_friend_notes_say_judge_risk_from_this_message_and_ask_whose_fact():
+    notes = engine.FRIEND_NOTES
+    assert "THIS message" in notes and "are you safe" in notes.lower()
+    assert "whose" in notes.lower()
+
+
+def test_no_crisis_hold_line_for_a_general_character_after_distress(env, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(engine.crisis, "is_locked", lambda person, now: True)
+    env.state["replies"] = ["[mood: warm] Haha, naanum unga friend dhaan!"]
+    r = reply(env.vastu["id"], "Unga kitta love irukku")
+    assert r.text == "Haha, naanum unga friend dhaan!"
+
+
+def test_memory_rules_for_a_general_character_cover_whose_fact_and_passing_moods():
+    prompt, _ = memory_card.build_extraction_prompt("ta-en", [], [{"role": "user", "content": "hi"}], friend=True)
+    system = prompt[0]["content"]
+    assert memory_card.FRIEND_MEMORY_RULE.strip() in system
+    plain, _ = memory_card.build_extraction_prompt("ta-en", [], [{"role": "user", "content": "hi"}])
+    assert memory_card.FRIEND_MEMORY_RULE.strip() not in plain[0]["content"]

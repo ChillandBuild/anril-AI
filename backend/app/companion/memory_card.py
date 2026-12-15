@@ -292,6 +292,14 @@ and events behind a question instead, not the chart: "Married 11 years" is a pro
 marital_status; "Has a son" is a profile fact with slot children; "Worried about a delayed marriage" is a life event."""
 BIRTH_SLOTS = ("birth_date", "birth_time", "birth_place")
 
+# Companion characters (not astrology): Anbu V5 review, 15 Dec (M3, M8, M15).
+FRIEND_MEMORY_RULE = """
+
+Whose fact: save a like, habit or detail as the PERSON's own only when it is clearly theirs ("naan", "enakku", \
+"I", "my", or nothing else could be meant). When it may be about someone they had just mentioned, and the \
+chat does not say whose it is, do not save it at all. Passing states (tired today, bored, angry now, a \
+headache) are never facts: save only what stays true."""
+
 
 LATE_RULES = """
 
@@ -333,7 +341,8 @@ def _chat_text(messages: list[dict]) -> str:
 
 def build_extraction_prompt(language: str | None, facts: list[dict], messages: list[dict],
                             today: date | None = None, recap: str | None = None,
-                            late: bool = False, chart_guard: bool = False) -> tuple[list[dict], dict[str, dict]]:
+                            late: bool = False, chart_guard: bool = False,
+                            friend: bool = False) -> tuple[list[dict], dict[str, dict]]:
     """The AI prompt, plus the ref → fact map ("f1" → row) used to check its answer.
     recap=None is the nightly mode (a JSON list of ops); a string (even "") is the same-day mode,
     which also asks for the rewritten recap. late=True: old messages read after newer ones (adds only)."""
@@ -341,7 +350,7 @@ def build_extraction_prompt(language: str | None, facts: list[dict], messages: l
     card = "\n".join(f"{ref} [{f['section']}{':' + f['slot'] if f.get('slot') else ''}] {_unfenced(_fact_line(f))}"
                      for ref, f in refs.items()) or "(empty)"
     rules = (EXTRACTION_RULES + (RECAP_RULES if recap is not None else "") + (LATE_RULES if late else "")
-             + (CHART_MEMORY_RULE if chart_guard else ""))
+             + (CHART_MEMORY_RULE if chart_guard else "") + (FRIEND_MEMORY_RULE if friend else ""))
     slots = [s for s in SLOTS if not (chart_guard and s in BIRTH_SLOTS)]
     system = (rules.replace("{language}", _language_name(language)).replace("{slots}", ", ".join(slots))
               .replace("{today}", (today or datetime.now(timezone.utc).date()).isoformat()))
@@ -678,7 +687,8 @@ async def extract(tenant_id: str, companion: dict, end_user_id: str, messages: l
     shown = store.after_cutoff(messages, await store.read_after(tenant_id, end_user_id), roles=("assistant",))
     guard = bool(companion.get("chart_guard"))
     prompt, refs = build_extraction_prompt(companion.get("language"), facts, shown,
-                                           today=today, recap=recap, late=late, chart_guard=guard)
+                                           today=today, recap=recap, late=late, chart_guard=guard,
+                                           friend=not guard and companion.get("industry") != "astrology")
     try:
         raw = await ai_reply._llm_chat(prompt, max_tokens=LLM_MAX_TOKENS, tenant_id=tenant_id,
                                        purpose=LLM_PURPOSE, temperature=0.1, model=NOTE_MODEL)
