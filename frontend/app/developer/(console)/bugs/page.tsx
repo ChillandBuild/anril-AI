@@ -7,7 +7,7 @@ import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { developerFetch } from "@/lib/developer";
 import { relTime } from "@/lib/operator";
 import { clampPage, PAGE_SIZE } from "@/lib/pagination";
-import { SOURCES, STATUSES, bugActions, bugText, type Bug, type BugList, type BugStatus, type BugView } from "./bugs";
+import { STATUSES, bugActions, bugFacts, bugText, type Bug, type BugList, type BugStatus, type BugView } from "./bugs";
 
 const EMPTY: Record<BugView, string> = {
   open: "No open bugs",
@@ -104,22 +104,18 @@ export default function BugsPage() {
 function BugRow({ bug, busy, onMove }: { bug: Bug; busy: boolean; onMove: (to: BugStatus) => void }) {
   const status = STATUSES[bug.status];
   const text = bugText(bug);
-  const { section, reported_by, message_id } = bug.detail;
-  const facts = [
-    SOURCES[bug.source],
-    bug.business ?? (bug.source === "health_check" ? "All clients" : "No client"),
-    section && `${section} page`,
-    reported_by && `from ${reported_by}`,
-    message_id && `message ${message_id}`,
-    bug.severity !== "warning" && (bug.severity === "info" ? "low priority" : "critical"),
-  ].filter(Boolean);
+  const facts = bugFacts(bug);
+  const runUrl = bug.detail.run_url?.startsWith("https://github.com/") ? bug.detail.run_url : null;
   return (
     <li className="px-5 py-4">
       <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
         <div className="min-w-0 flex-1 basis-60">
           <p className="break-words text-sm font-semibold text-ink">{bug.title}</p>
           {text && <p className="mt-0.5 whitespace-pre-line break-words text-sm text-ink-secondary">{text}</p>}
-          <p className="mt-1 break-words text-xs text-ink-muted">{facts.join(" · ")}</p>
+          <p className="mt-1 break-words text-xs text-ink-muted">
+            {facts.join(" · ")}
+            {runUrl && <> · <a href={runUrl} target="_blank" rel="noreferrer" className="text-primary hover:underline">open the run</a></>}
+          </p>
         </div>
         <div className="flex shrink-0 basis-full items-center gap-3 text-xs text-ink-muted sm:block sm:basis-auto sm:text-right">
           <span className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold ${status.badge}`}>{status.label}</span>

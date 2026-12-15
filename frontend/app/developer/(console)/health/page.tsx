@@ -102,7 +102,7 @@ export default function BackendHealthPage() {
             <Tile title="Server" problem={server?.problem} tone={restarts.length ? "warn" : "good"}
               value={restarts.length ? `${restarts.length} ${restarts.length === 1 ? "restart" : "restarts"}` : "Running"}>
               {lastRestart && <p className="mb-0.5">In the last 24 h. Last: {lastRestart.reason}</p>}
-              {server?.live ? <>Live since {when(server.live.since)}, commit <code>{server.live.commit}</code></> : "No live deploy found"}
+              {server?.live ? <>Live since {when(server.live.since)}{server.live.commit ? <>, commit <code>{server.live.commit}</code></> : ", after a settings change"}</> : "No live deploy found"}
             </Tile>
             <Tile title="Tests on main" problem={data.tests.problem} tone={tests.tone} value={tests.label}>
               {run && <>Commit <code>{run.sha}</code>{run.at && <>, {when(run.at)}</>}</>}

@@ -5,7 +5,11 @@ export interface Bug {
   id: string;
   source: "admin_report" | "wrong_ai_reply" | "health_check" | "ci_failure" | "render_log";
   title: string;
-  detail: { note?: string; error?: string; section?: string; reported_by?: string; lead_id?: string; message_id?: string };
+  detail: {
+    note?: string; error?: string; section?: string; reported_by?: string; lead_id?: string; message_id?: string;
+    /** Failed tests (services/bug_scan.py). */
+    commit?: string; run_url?: string | null; passed_again?: { commit: string; at: string };
+  };
   status: BugStatus;
   severity: "critical" | "warning" | "info";
   pr_url: string | null;
@@ -46,6 +50,23 @@ const MOVES: { to: BugStatus; label: string }[] = [
 export function bugActions(status: BugStatus): { to: BugStatus; label: string }[] {
   if (status === "merged" || status === "dismissed") return [{ to: "new", label: "Reopen" }];
   return MOVES.filter((m) => m.to !== status);
+}
+
+const PLATFORM: Bug["source"][] = ["health_check", "ci_failure", "render_log"];
+
+/** The small grey line under a bug: where it came from and what it is about. */
+export function bugFacts(bug: Bug): string[] {
+  const { section, reported_by, message_id, commit, passed_again } = bug.detail;
+  return [
+    SOURCES[bug.source],
+    bug.business ?? (PLATFORM.includes(bug.source) ? "All clients" : "No client"),
+    section && `${section} page`,
+    reported_by && `from ${reported_by}`,
+    message_id && `message ${message_id}`,
+    commit && `commit ${commit}`,
+    passed_again && `passed again at ${passed_again.commit}`,
+    bug.severity !== "warning" && (bug.severity === "info" ? "low priority" : "critical"),
+  ].filter((f): f is string => Boolean(f));
 }
 
 /** The reporter's words or the error, without the first line when the title already shows it. */

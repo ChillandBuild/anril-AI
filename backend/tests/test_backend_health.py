@@ -247,3 +247,18 @@ def test_high_is_counted_in_the_scans_own_quarter_hours(keys):
     burst = [_log(GEMINI.format(lead=LEAD_A), f"2026-12-14T06:{44 + i % 14}:{i:02d}Z") for i in range(20)]
     out = bh.overview(now=NOW.replace(hour=7, minute=30), transport=_network([], logs=burst))
     assert out["errors"]["kinds"][0]["severity"] == "critical"
+
+
+def test_a_deploy_without_a_commit_does_not_blank_the_server_tile(keys, monkeypatch):
+    real = httpx.MockTransport.handle_request
+
+    def no_commit(self, request):
+        response = real(self, request)
+        if f"/services/{SERVICE}/deploys" in str(request.url):
+            return httpx.Response(200, json=[{"deploy": {"id": "d3", "status": "live", "commit": None,
+                                                         "createdAt": "2026-12-14T09:34:40Z", "finishedAt": None}}])
+        return response
+    monkeypatch.setattr(httpx.MockTransport, "handle_request", no_commit)
+    out = bh.overview(now=NOW, transport=_network([]))
+    assert out["server"]["problem"] is None
+    assert out["server"]["live"] == {"commit": "", "message": "", "since": "2026-12-14T09:34:40Z"}

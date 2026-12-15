@@ -52,7 +52,7 @@ def iso(moment: datetime) -> str:
 
 # "2026-12-14 06:24:22,368 [ERROR] app.services.ai_reply: LLM reply failed ...". A traceback's last line
 # ("httpx.HTTPStatusError: ...") has no module name: it repeats the line above, so it is not counted.
-_LINE = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d+ \[(?:ERROR|CRITICAL)\] ([\w.]+): (.+)$", re.S)
+_LINE = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d+ \[ERROR\] ([\w.]+): (.+)$", re.S)
 _URL = re.compile(r"https?://[^\s'\"]+")
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f-]{27}", re.I)
 # Trace ids, keys and file names: 20+ characters with a capital, digit or dash, different every time. A code name
@@ -272,8 +272,7 @@ def _server(http: httpx.Client, now: datetime) -> dict:
         })
     timeline.sort(key=lambda t: t["at"], reverse=True)
     return {
-        "live": {"commit": live["commit"]["id"][:8], "message": live["commit"]["message"].split("\n")[0][:100],
-                 "since": iso(parse_time(live["finishedAt"]))} if live else None,
+        "live": _live(live),
         "restarts": sorted(restarts, key=lambda r: r["at"], reverse=True),
         "timeline": timeline[:30],
         "capped": capped or len(deploys) == 100,
@@ -281,6 +280,15 @@ def _server(http: httpx.Client, now: datetime) -> dict:
 
 
 EVENT_PAGES = 5
+
+
+def _live(deploy: dict | None) -> dict | None:
+    """A deploy from a settings change has no new commit, and one still starting has no finish time."""
+    if not deploy:
+        return None
+    commit = deploy.get("commit") or {}
+    return {"commit": (commit.get("id") or "")[:8], "message": (commit.get("message") or "").split("\n")[0][:100],
+            "since": iso(parse_time(deploy.get("finishedAt") or deploy["createdAt"]))}
 
 
 def _events(http: httpx.Client, service: str, start: datetime, end: datetime) -> tuple[list[dict], bool]:
