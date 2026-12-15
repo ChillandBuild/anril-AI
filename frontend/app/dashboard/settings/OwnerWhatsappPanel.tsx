@@ -10,7 +10,7 @@ import { SettingsSection } from "./SettingsSection";
 
 type Phone = { id: string; ends: string; since: string | null; last_used: string | null };
 type Recent = { id: string; status: "done" | "undone" | "failed"; result: string | null; created_at: string };
-type Status = { on: boolean; number?: string | null; connected?: Phone | null; waiting?: Phone | null; recent?: Recent[] };
+type Status = { on: boolean; mode?: "menus" | "ai"; number?: string | null; connected?: Phone | null; waiting?: Phone | null; recent?: Recent[] };
 type Start = { text: string; number: string; link: string; minutes: number };
 type ApiError = Error & { status?: number };
 
@@ -29,6 +29,14 @@ const EXAMPLES = [
   ["reply to Lakshmi: your parcel goes today", "sends it after you say Yes"],
   ["chicken biryani over, parotta now 25", "marks one sold out and changes the other's price"],
   ["how many leads this week?", "answers from your reports"],
+] as const;
+
+// Menus mode (set by the Anril team): taps only, so the steps are what to tap, not what to type.
+const MENU_STEPS = [
+  ["menu", "shows what you can do: Orders, Stock & prices, Chats, Reports"],
+  ["Stock & prices › Change a price › Parotta › 25", "changes the price after you say Yes"],
+  ["Orders › Mark ready", "tells the customer their order is ready"],
+  ["Chats › Reply to a customer", "sends your own words after you say Yes"],
 ] as const;
 
 async function call<T>(path: string, method: "GET" | "POST" = "GET", body?: unknown): Promise<T> {
@@ -152,6 +160,7 @@ export function OwnerWhatsappPanel() {
   }
 
   const connected = data.connected ?? null;
+  const onMenus = data.mode === "menus";
 
   return (
     <div className="space-y-4">
@@ -171,7 +180,7 @@ export function OwnerWhatsappPanel() {
         icon={Smartphone}
         accent="emerald"
         title="Your phone"
-        description="Anril messages this phone when a customer needs you, and does what you type after you say Yes."
+        description={`Anril messages this phone when a customer needs you, and does what you ${onMenus ? "tap" : "type"} after you say Yes.`}
         status={{ label: connected ? "Connected" : "Not connected", tone: connected ? "on" : "off" }}
       >
         {waiting ? (
@@ -257,11 +266,13 @@ export function OwnerWhatsappPanel() {
         id="owner-whatsapp-examples"
         icon={MessageCircle}
         accent="violet"
-        title="What you can type"
-        description="English, Tamil or Tanglish. Anril shows you what it will do and waits for your Yes."
+        title={onMenus ? "How to use it" : "What you can type"}
+        description={onMenus
+          ? "Type menu, then tap. Anril shows you what it will do and waits for your Yes."
+          : "English, Tamil or Tanglish. Anril shows you what it will do and waits for your Yes."}
       >
         <ul className="space-y-2.5 font-body text-sm">
-          {EXAMPLES.map(([text, does]) => (
+          {(onMenus ? MENU_STEPS : EXAMPLES).map(([text, does]) => (
             <li key={text}>
               <span className="font-semibold text-ink">“{text}”</span>
               <span className="text-ink-secondary"> {does}</span>

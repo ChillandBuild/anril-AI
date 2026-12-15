@@ -2,6 +2,7 @@
 
 export type RetrievalMode = "semantic" | "keyword" | "hybrid";
 export type ReplyLanguageMode = "mirror" | "tanglish" | "english" | "tamil" | "tanglish_escalate_tamil";
+export type OwnerWhatsappMode = "off" | "menus" | "ai";
 export type VoiceSettingKey = "ai_voice_reply_speaker";
 export const IDLE_CLOSE_DAYS_MIN = 2;
 export const IDLE_CLOSE_DAYS_MAX = 90;
@@ -37,6 +38,7 @@ export const MANAGED_FEATURE_KEYS = new Set([
   "inbound_leads", "outbound_leads",
   "telecalling", "telecalling.upload", "telecalling.dialer", "telecalling.scheduled", "telecalling.notes",
   "whatsapp", "analytics", "sms",
+  "owner_whatsapp",   // its own Off / Menus / AI control on the AI Behaviour tab
 ]);
 
 // Ops-entered, not client self-service: astro_bridge_url/api_key are issued by the
@@ -68,6 +70,14 @@ export const REPLY_LANGUAGE_MODES: { id: ReplyLanguageMode; label: string; desc:
   { id: "tanglish_escalate_tamil", label: "Tanglish, lock to Tamil on request", desc: "Replies in Tanglish by default. If the lead asks — in Tamil script — to be spoken to in Tamil, permanently switches to native Tamil script for the rest of that conversation. A lead simply answering in Tamil script does not trigger the switch." },
   { id: "english", label: "English only", desc: "Always replies in English, regardless of what the lead writes in." },
   { id: "tamil", label: "Tamil script only", desc: "Always replies in native Tamil script, regardless of what the lead writes in." },
+];
+
+// Anril in WhatsApp: the owner runs their business from Anril's WhatsApp number. Set only by the Anril team
+// (PATCH /operator/clients/{id}/owner-whatsapp); the client's own Settings cannot change it.
+export const OWNER_WHATSAPP_MODES: { id: OwnerWhatsappMode; label: string; desc: string }[] = [
+  { id: "off", label: "Off", desc: "The owner can't connect a phone. Connected phones stop getting answers and alerts." },
+  { id: "menus", label: "Menus", desc: "Taps, typed numbers and their own words. No AI, so no AI cost. A typed sentence gets the menu back." },
+  { id: "ai", label: "AI", desc: "The owner can also type sentences like \"parotta now 25\". Up to about 9 paise per typed message; taps stay free." },
 ];
 
 // Gemini's full set of prebuilt TTS voices. Only "Kore" has been live-tested for Tamil/
@@ -144,6 +154,7 @@ export interface ConfigData {
     kb_retrieval_mode: RetrievalMode;
     ai_reply_model: ReplyModelId | null;
     reply_language_mode: ReplyLanguageMode;
+    owner_whatsapp_mode?: OwnerWhatsappMode;   // optional: an older backend doesn't send it
     deal_idle_close_days?: number | null;
   };
 }

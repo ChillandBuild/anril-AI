@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass
 from datetime import timedelta
 
-from app.owner_wa import agent, alerts, cards, links, send
+from app.owner_wa import agent, alerts, cards, links, menus, send
 from app.owner_wa.actions import ACTIONS, chats
 from app.owner_wa.actions.base import Ask, Owner, plain, plain_error
 from app.owner_wa.send import MESSAGES, SAVED_CHARS, Say
@@ -150,7 +150,10 @@ async def _connect(db, came: Incoming) -> None:
                                        f"number ending {came.wa_id[-4:]}. Nothing works here until you do."), link_id=link["id"])
 
 
-def welcome(name: str) -> Say:
+def welcome(name: str, mode: str = "ai") -> Say:
+    if mode == "menus":
+        return Say(f"Connected to *{name}* ✅\n\nI'll message you here when a customer needs you. Type *menu* any time to "
+                   "change stock, prices, orders and more with taps. I show you what I'll do and wait for your *Yes*.")
     return Say(f"Connected to *{name}* ✅\n\nI'll message you here when a customer needs you. You can also type what you want "
                "changed, in English, Tamil or Tanglish. I show you what I'll do and wait for your *Yes*.\n\nType *help* for examples.")
 
@@ -186,6 +189,12 @@ async def _answer(db, came: Incoming, mine: list[dict]) -> tuple[dict | None, li
         if word == "cancel":
             return link, [Say("Okay, nothing was sent.")]
         return link, await _change(o, link, [("reply_to_customer", {"customer": f"id:{waiting_for['lead_id']}", "message": came.value})])
+    menu_at = menus.state(link)
+    if menu_at:                                         # part way through a menu: a number, words or a name
+        known = word in YES | NO | UNDO | HELP | WAITING | THANKS | {"switch", "business", "change business"}
+        says = await menus.typed(o, link, menu_at, came.value, _change, known_word=known, stop_word=word in YES | NO)
+        if says is not None:
+            return link, says
     if word in YES | NO:
         card = await asyncio.to_thread(cards.latest, o, link["id"], "open")
         if card and word in SOFT_YES and await asyncio.to_thread(_last_kind, db, link["id"]) != "card":
@@ -200,12 +209,15 @@ async def _answer(db, came: Incoming, mine: list[dict]) -> tuple[dict | None, li
     if word in UNDO:
         card = await asyncio.to_thread(cards.latest, o, link["id"], "done")
         return link, [await cards.undo(o, link["id"], card["id"]) if card else Say("There is nothing to undo.")]
+    on_menus = await asyncio.to_thread(links.mode, db, link["tenant_id"]) == "menus"
     if word in HELP:
-        return link, [await asyncio.to_thread(help_text, o)]
+        return link, [await asyncio.to_thread(menus.main_menu if on_menus else help_text, o)]
     if word in WAITING:
         return link, [await chats.who_is_waiting(o, {})]
     if word in ("switch", "business", "change business"):
         return None, [await asyncio.to_thread(_businesses, db, mine)]
+    if on_menus:                                        # the Anril admin chose taps only: no AI for this business
+        return link, [await asyncio.to_thread(menus.main_menu, o, "I work with taps. Choose what you need:")]
     return link, await _typed(o, link, came)
 
 
@@ -255,6 +267,9 @@ async def _tap(db, value: str, mine: list[dict]) -> tuple[dict | None, list[Say]
     if verb == "pick":
         link = mine[0]
         return link, await _picked(Owner(db, link["tenant_id"], link["user_id"]), link, rest)
+    if verb == "m":                                     # menus: taps work whichever mode the business is on
+        link = mine[0]
+        return link, await menus.tap(Owner(db, link["tenant_id"], link["user_id"]), link, rest, _change)
     name, _, row_id = rest.partition(":") if verb == "go" else ("", "", rest)
     if not _UUID.match(row_id):
         return mine[0], [old]

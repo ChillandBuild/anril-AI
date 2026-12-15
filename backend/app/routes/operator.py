@@ -130,6 +130,13 @@ def update_features(tenant_id: str, payload: UpdateFeaturesPayload, _admin: dict
         features.extend(tc_bundle_subs)
     if "telecalling" not in features:
         features = [f for f in features if f not in tc_bundle_subs]
+    # Anril in WhatsApp has its own Off / Menus / AI switch (PATCH .../owner-whatsapp). A list sent from a page
+    # opened before that switch was used must not quietly turn it back on or off, so it stays as stored.
+    from app.owner_wa.links import FEATURE as OWNER_WA
+    stored = db.table("tenants").select("enabled_features").eq("id", tenant_id).limit(1).execute().data or []
+    features = [f for f in features if f != OWNER_WA]
+    if stored and OWNER_WA in (stored[0].get("enabled_features") or []):
+        features.append(OWNER_WA)
     update["enabled_features"] = features
 
     result = db.table("tenants").update(update).eq("id", tenant_id).execute()
@@ -146,6 +153,42 @@ def update_features(tenant_id: str, payload: UpdateFeaturesPayload, _admin: dict
         metadata={"features": features},
     )
     return {"tenant_id": tenant_id, "enabled_features": features or []}
+
+
+def owner_whatsapp_mode(enabled_features: list[str] | None, settings_map: dict) -> str:
+    """off, menus or ai, as the console shows it. On with nothing saved is menus: the inbound side reads it the same way."""
+    from app.owner_wa import links
+    if links.FEATURE not in (enabled_features or []):
+        return "off"
+    value = str(settings_map.get(links.MODE_KEY) or "").strip().lower()
+    return value if value in links.MODES else "menus"
+
+
+class OwnerWhatsappModePayload(BaseModel):
+    mode: Literal["off", "menus", "ai"]
+
+
+@router.patch("/clients/{tenant_id}/owner-whatsapp")
+def update_owner_whatsapp_mode(tenant_id: str, payload: OwnerWhatsappModePayload, _admin: dict = Depends(get_system_admin)):
+    """Anril in WhatsApp for one client: Off, Menus (taps only, no AI cost) or AI. The mode is saved before the
+    feature goes on, so a client is never on for a moment with the wrong mode. Off keeps the last mode."""
+    from app.owner_wa import links
+    db = get_supabase()
+    rows = db.table("tenants").select("enabled_features").eq("id", tenant_id).limit(1).execute().data or []
+    if not rows:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+    features = [f for f in (rows[0].get("enabled_features") or []) if f != links.FEATURE]
+    if payload.mode != "off":
+        db.table("app_settings").upsert({"tenant_id": tenant_id, "key": links.MODE_KEY, "value": payload.mode,
+                                         "is_secret": False, "updated_at": "now()"}, on_conflict="tenant_id,key").execute()
+        features.append(links.FEATURE)
+    db.table("tenants").update({"enabled_features": features}).eq("id", tenant_id).execute()
+    invalidate_cache()
+    links.forget_cache()
+    record_audit_event(db, tenant_id=tenant_id, actor_user_id=_admin.get("user_id"), actor_role="system_admin",
+                       action="operator.owner_whatsapp_mode", target_type="tenant", target_id=tenant_id,
+                       metadata={"mode": payload.mode})
+    return {"mode": payload.mode}
 
 
 @router.post("/clients/{tenant_id}/reset-password")
@@ -1642,6 +1685,7 @@ def client_config(tenant_id: str, _admin: dict = Depends(get_system_admin)):
             "kb_retrieval_mode": settings_map.get("kb_retrieval_mode", "semantic") or "semantic",
             "ai_reply_model": reply_model_or_default(settings_map.get("ai_reply_model")),
             "reply_language_mode": settings_map.get("reply_language_mode", "mirror") or "mirror",
+            "owner_whatsapp_mode": owner_whatsapp_mode((tenant.data or {}).get("enabled_features"), settings_map),
             "deal_idle_close_days": clamp_deal_idle_close_days(settings_map.get(DEAL_IDLE_CLOSE_DAYS_KEY)),
         },
         # Settings > Auto-Reply rows, current state included (services/automation_guards.py).
@@ -1758,6 +1802,9 @@ def update_client_config(
         from app.services.ai_reply import REPLY_MODELS
         if normalized["ai_reply_model"] not in REPLY_MODELS:
             raise HTTPException(status_code=400, detail="Unknown reply model. Pick one from the list.")
+    from app.owner_wa.links import MODE_KEY, MODES
+    if MODE_KEY in normalized and normalized[MODE_KEY] not in MODES:
+        raise HTTPException(status_code=400, detail="Anril in WhatsApp is menus or ai.")
 
     db = get_supabase()
     tenant = db.table("tenants").select("id").eq("id", tenant_id).maybe_single().execute()

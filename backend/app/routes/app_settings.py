@@ -54,6 +54,7 @@ _ANRIL_SET_KEYS = frozenset({
     "catalog_ai_max_images_ceiling",
     "ai_media_recommendations_enabled",
     "kb_retrieval_mode",
+    "owner_whatsapp_mode",          # Menus or AI for Anril in WhatsApp: AI costs Anril money per message
     "telecmi_recording_base_url",
     "astro_bridge_url",
     "astro_bridge_secret",

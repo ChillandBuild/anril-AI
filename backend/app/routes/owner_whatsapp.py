@@ -46,7 +46,7 @@ def status(ctx: dict = Depends(require_owner)):
         recent = (db.table(cards.CARDS).select("id, status, result, created_at").eq("tenant_id", ctx["tenant_id"])
                   .eq("user_id", ctx["user_id"]).in_("status", ["done", "undone", "failed"])
                   .order("created_at", desc=True).limit(RECENT).execute().data or [])
-    return {"on": True, "number": _number(db), "connected": _phone(mine["active"]), "waiting": _phone(mine["pending"]),
+    return {"on": True, "mode": links.mode(db, ctx["tenant_id"]), "number": _number(db), "connected": _phone(mine["active"]), "waiting": _phone(mine["pending"]),
             "recent": recent}
 
 
@@ -74,7 +74,7 @@ async def confirm(body: ConfirmBody, ctx: dict = Depends(_on)):
     record_audit_event(db, tenant_id=ctx["tenant_id"], actor_user_id=ctx["user_id"], actor_role=ctx["role"],
                        action="owner_wa.connected", target_type="owner_whatsapp", target_id=link["id"],
                        metadata={"ends": link["wa_id"][-4:]})
-    await send.say(db, link["wa_id"], inbound.welcome(inbound.business_name(db, ctx["tenant_id"])), link_id=link["id"])
+    await send.say(db, link["wa_id"], inbound.welcome(inbound.business_name(db, ctx["tenant_id"]), links.mode(db, ctx["tenant_id"])), link_id=link["id"])
     return {"connected": _phone(link)}
 
 

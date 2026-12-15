@@ -1,14 +1,15 @@
 "use client";
-import { Image as ImageIcon, Loader2, Mic, Sparkles } from "lucide-react";
+import { Image as ImageIcon, Loader2, MessageCircle, Mic, Sparkles } from "lucide-react";
 import { Select } from "@/components/ui/Select";
 import { OperatorToggle } from "../../../../components/operator-toggle";
-import { REPLY_LANGUAGE_MODES, RETRIEVAL_MODES, VOICE_SPEAKERS, type ConfigData } from "./constants";
+import { OWNER_WHATSAPP_MODES, REPLY_LANGUAGE_MODES, RETRIEVAL_MODES, VOICE_SPEAKERS, type ConfigData } from "./constants";
 import type { ClientConfig } from "./useClientConfig";
 
 export function AiBehaviourTab({ c, config }: { c: ClientConfig; config: ConfigData }) {
   const {
     autoReplySaving, updateAutoReply, updateAutoReplySource, voiceReplySaving, updateVoiceReplies, voiceSettingSaving, updateVoiceSetting,
     mediaRecommendationSaving, updateMediaRecommendationSetting, retrievalSaving, updateRetrievalMode, replyLanguageSaving, updateReplyLanguageMode,
+    ownerWhatsappSaving, updateOwnerWhatsappMode,
   } = c;
   const voiceSettings = {
     speaker: config.settings.ai_voice_reply_speaker ?? "Kore",
@@ -231,6 +232,47 @@ export function AiBehaviourTab({ c, config }: { c: ClientConfig; config: ConfigD
           <pre className="whitespace-pre-wrap font-body text-xs leading-relaxed text-ink-muted">
             {config.business_description || "The client has not written a description yet."}
           </pre>
+        </div>
+      </div>
+
+      {/* Anril in WhatsApp: the owner's own assistant on Anril's number */}
+      <div>
+        <h3 className="text-sm font-semibold text-ink mb-3 flex items-center gap-2">
+          <MessageCircle size={16} className="text-ink-muted" />
+          Anril in WhatsApp (owner&apos;s assistant)
+        </h3>
+        <p className="mb-4 text-xs leading-relaxed text-ink-muted">
+          The owner changes stock, prices, orders and chats from their own WhatsApp. Only the Anril team sets this; the client can&apos;t.
+        </p>
+        <div className="grid gap-4 md:grid-cols-3">
+          {OWNER_WHATSAPP_MODES.map((option) => {
+            const selected = config.settings.owner_whatsapp_mode === option.id;
+            const saving = ownerWhatsappSaving === option.id;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                onClick={() => updateOwnerWhatsappMode(option.id)}
+                disabled={!!ownerWhatsappSaving || selected}
+                className={`rounded-card border p-4 text-left shadow-sm transition-all ${
+                  selected
+                    ? "border-primary bg-primary-light text-ink ring-1 ring-primary/10"
+                    : "border-border bg-white hover:border-primary-muted"
+                } ${ownerWhatsappSaving && !saving ? "opacity-70" : ""} disabled:cursor-default`}
+              >
+                <div className="flex items-center gap-2 justify-between">
+                  <p className="text-sm font-semibold text-ink">{option.label}</p>
+                  {saving && <Loader2 size={14} className="animate-spin text-primary" />}
+                  {selected && !saving && (
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-success/10 text-success">
+                      Active
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-ink-muted">{option.desc}</p>
+              </button>
+            );
+          })}
         </div>
       </div>
 

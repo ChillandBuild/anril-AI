@@ -23,7 +23,8 @@ def add(db, table, **row) -> dict:
     return db.rows(table)[-1]
 
 
-def world(features=("owner_whatsapp",)) -> FakeSupabase:
+def world(features=("owner_whatsapp",), mode="ai") -> FakeSupabase:
+    """mode: the Anril admin's Menus / AI choice for both businesses; None leaves it unset."""
     db = FakeSupabase()
     db._stamp = iso                                                  # real times: cards and codes run out
     db.add("tenants", id=ANRIL, name="Anril", status="active", enabled_features=[])
@@ -32,6 +33,8 @@ def world(features=("owner_whatsapp",)) -> FakeSupabase:
     db.add("phone_numbers", meta_phone_number_id=PNID, tenant_id=ANRIL, number="+919047370380")
     db.add("tenant_users", tenant_id=SHOP, user_id=OWNER, role="owner")
     db.add("tenant_users", tenant_id=SHOP, user_id=STAFF, role="member")
+    for tenant in (SHOP, OTHER) if mode else ():
+        db.add("app_settings", tenant_id=tenant, key="owner_whatsapp_mode", value=mode)
     return db
 
 
@@ -106,6 +109,7 @@ def running(db, ai=None, number=PNID):
     actions._parts.clear()
     links.forget_cache()
     ai = ai or AsyncMock(side_effect=AssertionError("the AI was called"))
+    chat = AsyncMock(side_effect=AssertionError("the AI wrote an answer"))
     names = ("app.db.supabase", "app.routes.catalog", "app.routes.leads", "app.routes.chat_handovers", "app.routes.lead_notes",
              "app.routes.owner_whatsapp", "app.owner_wa.links", "app.owner_wa.alerts", "app.services.notify")
     patches = [patch(f"{n}.get_supabase", return_value=db) for n in names]
@@ -114,11 +118,12 @@ def running(db, ai=None, number=PNID):
                 patch("app.services.meta_cloud.send_list_message", phone._got("list")),
                 patch("app.services.meta_cloud.send_template_message", phone._got("template")),
                 patch("app.services.ai_reply._llm_chat_with_tools", ai),
+                patch("app.services.ai_reply._llm_chat", chat),
                 patch("app.services.audit_log.record_audit_event", MagicMock()),
                 patch.object(settings, "owner_assistant_phone_number_id", number)]
     for p in patches:
         p.start()
-    phone.ai = ai
+    phone.ai, phone.chat = ai, chat
     try:
         yield phone
     finally:

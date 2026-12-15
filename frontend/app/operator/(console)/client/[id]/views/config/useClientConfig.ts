@@ -5,9 +5,9 @@ import { toast } from "sonner";
 import { getOperatorSms, operatorFetch } from "@/lib/operator";
 import {
   AI_PROVIDERS, IDLE_CLOSE_DAYS_DEFAULT, IDLE_CLOSE_DAYS_MAX, IDLE_CLOSE_DAYS_MIN,
-  REPLY_LANGUAGE_MODES, REPLY_MODELS, RETRIEVAL_MODES,
+  OWNER_WHATSAPP_MODES, REPLY_LANGUAGE_MODES, REPLY_MODELS, RETRIEVAL_MODES,
   type AiProviderKey, type AstroBridgeFieldKey, type AutoReplyMaster, type CallingProviderData, type ConfigData,
-  type MediaRecommendationSettingKey, type ReplyLanguageMode, type ReplyModelId, type RetrievalMode, type VoiceSettingKey,
+  type MediaRecommendationSettingKey, type OwnerWhatsappMode, type ReplyLanguageMode, type ReplyModelId, type RetrievalMode, type VoiceSettingKey,
 } from "./constants";
 import { checklistRows, unsavedFields, type ChecklistRow } from "./setup";
 
@@ -22,6 +22,7 @@ export function useClientConfig(tenantId: string) {
   const [pendingProvider, setPendingProvider] = useState<"telecmi" | "sim_basic" | null>(null);
   const [retrievalSaving, setRetrievalSaving] = useState<RetrievalMode | null>(null);
   const [replyLanguageSaving, setReplyLanguageSaving] = useState<ReplyLanguageMode | null>(null);
+  const [ownerWhatsappSaving, setOwnerWhatsappSaving] = useState<OwnerWhatsappMode | null>(null);
   // Which Auto-Reply switch is saving: a master key, or "<source>:<ai|template>".
   const [autoReplySaving, setAutoReplySaving] = useState<string | null>(null);
   const [idleCloseDraft, setIdleCloseDraft] = useState<string | null>(null);
@@ -88,6 +89,28 @@ export function useClientConfig(tenantId: string) {
       toast.error("Failed to update reply language. Please try again.");
     } finally {
       setReplyLanguageSaving(null);
+    }
+  }
+
+  async function updateOwnerWhatsappMode(mode: OwnerWhatsappMode) {
+    if (!config || config.settings.owner_whatsapp_mode === mode) return;
+    setOwnerWhatsappSaving(mode);
+    setError(null);
+    try {
+      await operatorFetch<{ mode: OwnerWhatsappMode }>(
+        `/api/v1/operator/clients/${tenantId}/owner-whatsapp`,
+        { method: "PATCH", body: JSON.stringify({ mode }) },
+      );
+      setConfig((prev) => prev && { ...prev, settings: { ...prev.settings, owner_whatsapp_mode: mode } });
+      setEnabledFeatures((prev) => mode === "off"
+        ? prev.filter((f) => f !== "owner_whatsapp")
+        : [...prev.filter((f) => f !== "owner_whatsapp"), "owner_whatsapp"]);
+      toast.success(`Anril in WhatsApp set to ${OWNER_WHATSAPP_MODES.find((m) => m.id === mode)?.label}.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to update Anril in WhatsApp");
+      toast.error("Failed to update Anril in WhatsApp. Please try again.");
+    } finally {
+      setOwnerWhatsappSaving(null);
     }
   }
 
@@ -458,6 +481,7 @@ export function useClientConfig(tenantId: string) {
     unsaved, savingAll, saveAll, discardAll, refreshConfig,
     providerSaving, pendingProvider, setPendingProvider, updateProvider,
     retrievalSaving, updateRetrievalMode, replyLanguageSaving, updateReplyLanguageMode,
+    ownerWhatsappSaving, updateOwnerWhatsappMode,
     autoReplySaving, updateAutoReply, updateAutoReplySource,
     voiceReplySaving, updateVoiceReplies, voiceSettingSaving, updateVoiceSetting,
     mediaRecommendationSaving, updateMediaRecommendationSetting,

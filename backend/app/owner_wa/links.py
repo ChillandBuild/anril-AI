@@ -57,6 +57,21 @@ def feature_on(db, tenant_id: str) -> bool:
     return bool(rows) and rows[0].get("status") != "suspended" and FEATURE in (rows[0].get("enabled_features") or [])
 
 
+MODE_KEY = "owner_whatsapp_mode"    # app_settings, set only by the Anril team
+MODES = ("menus", "ai")             # menus: taps only, the AI is never called
+
+
+def mode(db, tenant_id: str) -> str:
+    """Menus or AI for this business. Not set, unknown or unreadable: menus, so the AI is never used by mistake."""
+    try:
+        rows = _rows(db.table("app_settings").select("value").eq("tenant_id", tenant_id).eq("key", MODE_KEY)
+                     .limit(1).execute())
+    except Exception:
+        return "menus"
+    value = str(rows[0].get("value") or "").strip().lower() if rows else ""
+    return value if value in MODES else "menus"
+
+
 def is_owner(db, tenant_id: str, user_id: str) -> bool:
     rows = _rows(db.table("tenant_users").select("role").eq("tenant_id", tenant_id).eq("user_id", user_id)
                  .limit(1).execute())
