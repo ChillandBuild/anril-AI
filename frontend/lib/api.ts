@@ -5907,6 +5907,8 @@ export const companionsApi = {
       retry?: boolean;
       /** App view: the reply comes back as the client's app gets it. */
       reply_format?: CompanionReplyFormat;
+      /** The language an app would send on /chat for this message, e.g. "Tanglish"; left out = the character's. */
+      reply_language?: string;
     } = {},
   ) =>
     apiFetch<CompanionReply>(`${COMPANIONS}/${id}/test-chat`, {

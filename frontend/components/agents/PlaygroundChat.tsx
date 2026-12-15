@@ -27,6 +27,7 @@ import {
   modelLabel,
   pairCompareReplies,
   parseToolOutput,
+  REPLY_LANGUAGES,
   saveMemoryResult,
   sourcesSetting,
   suggestionsFor,
@@ -136,6 +137,7 @@ export function PlaygroundChat({
   const [pending, setPending] = useState<PendingTools | null>(null);
   const [history, setHistory] = useState<TestChatMessage[]>([]);   // the saved chat, shown under "Earlier chat"
   const [pick, setPick] = useState<string | null>(null);   // null = the character's own model
+  const [replyLanguage, setReplyLanguage] = useState("");   // "" = none sent: the character's own language
   const [useFor, setUseFor] = useState<UseFor>("idle");
   const [useForError, setUseForError] = useState("");
   const [savedModel, setSavedModel] = useState("");
@@ -308,6 +310,7 @@ export function PlaygroundChat({
       model: trying ? pick : undefined,   // the character's own model is what the server uses anyway
       settings: sourcesSetting(sources, live),
       test_person: person && !person.is_you ? person.external_user_id : undefined,
+      reply_language: replyLanguage || undefined,   // as an app sends it on /chat
     };
     // Compare: the same message again, without memory, in parallel. Shown beside the first, labelled.
     appSent.current = appView.on ? appView.left : null;
@@ -527,6 +530,14 @@ export function PlaygroundChat({
                   options={choices}
                 />
               )}
+              <Select
+                size="sm"
+                aria-label="Reply language"
+                className={cn("h-7 w-auto rounded-lg", replyLanguage && "border-amber-300 bg-amber-50 text-amber-900")}
+                value={replyLanguage}
+                onChange={setReplyLanguage}
+                options={REPLY_LANGUAGES}
+              />
               <button
                 type="button"
                 aria-pressed={compare}

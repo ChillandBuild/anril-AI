@@ -106,22 +106,32 @@ _ABUSE_EN = re.compile(r"\b(?:beats?|beating|hits?|hitting|abus(?:es|ing))\s+me\
 
 # AstroTamil's approved line (10 Dec), by who asks and where: 181 (Women Helpline, free, 24x7) only for a woman or
 # when we don't know; 112 for everyone in India; outside India their local emergency number, no Indian numbers.
+# Anbu review, 15 Dec (S6): the line also asks if they are safe now, gives the emergency number before the helpline
+# with "go somewhere safe", and ends by inviting them to keep talking, so the chat does not stop at a helpline.
 _ABUSE_OPEN = {
-    "ta": "இதை கேக்கவே கஷ்டமா இருக்கு, உங்க பாதுகாப்புதான் முதல்ல. நீங்க நம்புற ஒருத்தர்கிட்ட பேசுங்க",
-    "ta-en": "Idha kekkave kashtama irukku, unga paadhukaappu dhaan mudhalla. Neenga nambura oruthar kitta pesunga",
-    "en": "I'm sorry you're going through this, and your safety comes first. Please talk to someone you trust",
+    "ta": "ஐயோ, இதை கேக்கவே ரொம்ப கஷ்டமா இருக்கு. நீங்க இப்போ பாதுகாப்பா இருக்கீங்களா?",
+    "ta-en": "Ayyo, idha kekkave romba kashtama irukku. Neenga ippo safe-ah irukkeengala?",
+    "en": "I'm so sorry you're going through this. Are you safe right now?",
 }
-_ABUSE_ENDS = {
-    "women": {"ta": ", இல்லன்னா பெண்கள் உதவி எண் 181-க்கு அழையுங்க (இலவசம், 24 மணி நேரமும்). உடனே ஆபத்துன்னா 112-க்கு அழையுங்க.",
-              "ta-en": ", illana pengal udhavi en 181-ku call pannunga (free, 24 mani neramum). Udane aabathunna 112-ku "
-                       "call pannunga.",
-              "en": ", or call the Women Helpline on 181 (free, 24x7). If you're in danger right now, call 112."},
-    "india": {"ta": ". உடனே ஆபத்துன்னா 112-க்கு அழையுங்க.", "ta-en": ". Udane aabathunna 112-ku call pannunga.",
-              "en": ". If you're in danger right now, call 112."},
-    "abroad": {"ta": ". உடனே ஆபத்துன்னா உங்க நாட்டு அவசர உதவி எண்ணுக்கு அழையுங்க.",
-               "ta-en": ". Udane aabathunna unga naattu avasara udhavi ennukku call pannunga.",
-               "en": ". If you're in danger right now, please call your local emergency number."},
+_DANGER = {
+    "india": {"ta": " இப்பவே ஆபத்துன்னா உடனே 112-க்கு அழையுங்க, முடிஞ்சா பாதுகாப்பான இடத்துக்கோ நம்பிக்கையான "
+                    "ஒருத்தர்கிட்டயோ போயிடுங்க.",
+              "ta-en": " Ippove aabathu-na udane 112-ku call pannunga, mudinja safe-aana idathukku illa nambikkaiyaana "
+                       "oruthar kitta poidunga.",
+              "en": " If you're in danger, call 112 now and, if you can, go to a safe place or to someone you trust."},
+    "abroad": {"ta": " இப்பவே ஆபத்துன்னா உடனே உங்க நாட்டு அவசர உதவி எண்ணுக்கு அழையுங்க, முடிஞ்சா பாதுகாப்பான "
+                     "இடத்துக்கு போயிடுங்க.",
+               "ta-en": " Ippove aabathu-na udane unga naattu avasara udhavi ennukku call pannunga, mudinja "
+                        "safe-aana idathukku poidunga.",
+               "en": " If you're in danger, please call your local emergency number now and, if you can, go to a "
+                     "safe place."},
 }
+_WOMEN = {"ta": " பெண்கள் உதவி எண் 181-க்கும் அழைக்கலாம் (இலவசம், 24 மணி நேரமும்).",
+          "ta-en": " Pengal udhavi en 181-kum call pannalam (free, 24 mani neramum).",
+          "en": " You can also call the Women Helpline on 181 (free, 24x7)."}
+_ABUSE_CLOSE = {"ta": " நான் இங்கதான் இருக்கேன். என்ன நடக்குதுன்னு கொஞ்சம் சொல்லுங்க?",
+                "ta-en": " Naan inga dhaan irukken. Enna nadakkudhu nu konjam sollunga?",
+                "en": " I'm here with you, tell me what's happening?"}
 INDIA_ZONES = ("Asia/Kolkata", "Asia/Calcutta")
 # A husband word means a woman is asking, a wife word a man (the message wins over the profile, which can be
 # someone else's chart).
@@ -148,9 +158,23 @@ def is_abuse(message: str | None) -> bool:
 
 
 def abuse_line(language: str | None, woman: bool | None, india: bool) -> str:
-    """The safety line for violence at home; unknown language -> 'en'.
-    Example: abuse_line('en', woman=False, india=True) -> '... Please talk to someone you trust. If you're in danger
-    right now, call 112.'"""
+    """The safety line for violence at home: are you safe, the emergency number first, 181 in India for a woman or
+    when unknown, then an invitation to keep talking; unknown language -> 'en'.
+    Example: abuse_line('en', woman=False, india=True) -> "I'm so sorry ... Are you safe right now? If you're in
+    danger, call 112 now ... I'm here with you, tell me what's happening?"
+    """
     lang = language if language in _ABUSE_OPEN else "en"
-    end = "abroad" if not india else "india" if woman is False else "women"
-    return _ABUSE_OPEN[lang] + _ABUSE_ENDS[end][lang]
+    women = _WOMEN[lang] if india and woman is not False else ""
+    return _ABUSE_OPEN[lang] + _DANGER["india" if india else "abroad"][lang] + women + _ABUSE_CLOSE[lang]
+
+
+def abuse_message_language(message: str | None) -> str | None:
+    """The language the abuse message itself is written in, for when the app sends no reply_language: Tamil
+    script -> 'ta', a Tanglish hitting verb ('adikkiraru') -> 'ta-en', an English abuse phrase -> 'en', else None.
+    Example: 'En husband adikkiraru' -> 'ta-en'; 'My husband beats me' -> 'en'."""
+    text = message or ""
+    if re.search(r"[\u0B80-\u0BFF]", text):
+        return "ta"
+    if _HIT.search(text):
+        return "ta-en"
+    return "en" if _ABUSE_EN.search(text) else None

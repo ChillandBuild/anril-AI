@@ -41,6 +41,7 @@ from app.companion.kb import learning as kb_learning
 from app.companion.kb import rewrite as kb_rewrite
 from app.companion.kb import search as kb_search
 from app.companion.kb.types import KbResult
+from app.companion.languages import LANGUAGES
 from app.companion.prompt import (build_messages, hide_pasted_chart, label_reply, parse_mood, parse_used, said_talk,
                                   split_working, who_block, window_kind, with_reply_language)
 from app.companion.reply_format import (ASKED_DAYS, ASKED_MAX, ReplyFormat, crisis_bubbles, drop_code_notes, drop_sentences,
@@ -1123,13 +1124,17 @@ def _rulebook_text(companion: dict, message: str | None, app_data: str | None) -
 
 def _abuse_line(companion: dict, person: dict | None, message: str, app_data: str | None) -> str:
     """Code's safety line for violence at home, by who asks (the message, then the app's profile gender) and where
-    (their phone's zone, else the character's): India gets 112 and, for a woman or when unknown, 181."""
+    (their phone's zone, else the character's): India gets 112 and, for a woman or when unknown, 181. Language: the
+    app's reply_language, else the message's own, else the character's."""
     try:
         gender = (json.loads(app_data) if app_data else {}).get("gender")
     except (ValueError, AttributeError):
         gender = None
     zone = memory_card.zone_for(companion, (person or {}).get("timezone"))
-    return crisis.abuse_line(line_language(companion), crisis.asker_is_woman(message, gender),
+    # the app's language when we have the line in it (Hindi etc. fall back to "en"), else the message's own (S6)
+    app_code = companion.get("reply_language_code") if companion.get("reply_language") in LANGUAGES.values() else None
+    language = app_code or crisis.abuse_message_language(message) or line_language(companion)
+    return crisis.abuse_line(language, crisis.asker_is_woman(message, gender),
                              zone.key in crisis.INDIA_ZONES)
 
 

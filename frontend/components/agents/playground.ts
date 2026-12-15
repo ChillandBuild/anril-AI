@@ -140,6 +140,16 @@ export function modelChoices(models: CompanionModel[], characterModel: string, c
   return all.map((m) => ({ value: m.id, label: m.id === characterModel ? `${m.label} · ${characterName}'s model` : m.label }));
 }
 
+/** The Playground's reply-language chip: "" sends none (the character's own language), the rest are what an app
+ * may send as reply_language on /chat. */
+export const REPLY_LANGUAGES: { value: string; label: string }[] = [
+  { value: "", label: "Reply language: character's own" },
+  { value: "English", label: "Reply language: English" },
+  { value: "Tanglish", label: "Reply language: Tanglish" },
+  { value: "Tamil", label: "Reply language: Tamil script" },
+  { value: "Hindi", label: "Reply language: Hindi" },
+];
+
 // ---------------------------------------------------------------------------
 // Suggestions
 // ---------------------------------------------------------------------------

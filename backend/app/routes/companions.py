@@ -19,7 +19,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.companion import (engine, install, keys, memory, memory_card, memory_refresh, memory_search,
                            playground, playground_people, rule_tagger, store)
 from app.companion.kb import search as kb_search, store as kb_store
-from app.companion.models import AppData, AppTool, CompanionSettings, CompanionUpdate, MemoryScopeIn, ToolResult
+from app.companion.models import (AppData, AppTool, CompanionSettings, CompanionUpdate, MemoryScopeIn, ReplyLanguage,
+                                  ToolResult)
 from app.companion.reply_format import ReplyFormat
 from app.companion.tools import MAX_TOOLS, ToolsInvalid
 from app.db.supabase import get_supabase
@@ -441,6 +442,7 @@ class TestChatIn(BaseModel):
     # reply_format an app sends on /chat, e.g. {"buttons": [{"id": "astrologer", "when": "...", "handoff": true}],
     # "questions_left": 3}. None = plain text, as before.
     reply_format: ReplyFormat | None = None
+    reply_language: ReplyLanguage = None   # as an app sends it on /chat, e.g. "Tanglish"; None = the character's
 
 
 class ContinueIn(BaseModel):
@@ -501,7 +503,7 @@ async def test_chat(companion_id: UUID, payload: TestChatIn, ctx: dict = Depends
                 tools=payload.tools if payload.use_memory else [], model=payload.model, use_memory=payload.use_memory,
                 app_data=(before or {}).get("test_app_data") or None,
                 display_name=(before or {}).get("display_name"), profile_name=(before or {}).get("profile_name"),
-                reply_format=payload.reply_format)
+                reply_format=payload.reply_format, reply_language=payload.reply_language)
     except _EXPECTED as exc:
         raise _http_error(exc)
     companion = await store.get_companion(tenant_id, str(companion_id)) or {}
