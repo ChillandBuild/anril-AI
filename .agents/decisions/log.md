@@ -404,6 +404,11 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **348** | number role extra removed |
 | **349** | companion reply quality |
 | **350** | message template text |
+
+## DB Migrations Index (351–401, generated from filenames)
+
+| Migration | Scope |
+|---|---|
 | **351** | companion app data log |
 | **352** | follow-up stops and template remind (applied live under the name 351_…) |
 | **353** | chat-media bucket (voice note copies) |
@@ -456,6 +461,8 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **397** | owner_whatsapp: owner_wa_links, _codes, _messages, _actions, _alerts (owner runs Anril from WhatsApp); backend-only, RLS on |
 | **398** | developers: who may open the Developer console (/developer); starts empty, backend-only, RLS on. Run live 2026-12-14 |
 | **399** | bug_reports + record_bug_report(): the Developer console bug list; backend-only, RLS on. Run live 2026-12-14 |
+| **400** | `whatsapp_windows`: Meta's 24h free-reply window per (lead, business number), so a template inside an open window with THAT number isn't counted; free-text sends go from the number whose window is open. Applied live 2026-12-15 |
+| **401** | `messaging_limit_hourly(p_tenant)`: the 24h limit count split by the hour of each person's LATEST send (when they stop counting), per number + business total (NULL id); read-only, service role only. Applied live 2026-12-16 |
 
 ---
 
@@ -2876,3 +2883,10 @@ Mockups approved by Prem: claude.ai artifact R8nZECHR3UYgkNABAiWEWM.
 - **Measured 13 Dec (about ₹10):** a note rule ("Wants to be called only on weekdays after 7 pm", third person) cleaned the notes (0 of 18 kept the person's "me"), but Tamil and Tanglish replies were still wrong in 6 of 18. The cause is the cheap reply model: it cannot flip "enakku" into "ungalukku". Gemini 3.8 Flash for those replies fixed 6 of 6. A "me in the notes means the person" line in MEMORY_LABEL had no measured effect.
 - **Decided by Prem:** drop both prompt changes (`memory_card.py`, `prompt.py`); keep the eval tooling. Commit `25ec1068`: `evals/companion_memory/direction.py` (graded on a different model from the reply; the old judge passed the bug 18 of 18) and `run.py --pilot` (recent only / card only / full / full with rewrites). Without the rule, direction runs measure the unfixed baseline. The dropped rule is a re-appliable patch in `backups/` on Prem's Mac (not in git).
 - **`/backups/` is gitignored** (`a58c44cd`): local undo copies of live client config, which hold real client data.
+
+## 2026-12-16 — Numbers page redesign "design A" + hourly limit chart (migration 401, live)
+- **Design:** chosen on the canvas artifact "Numbers page redesign" (A: limit first, with D's dark gauge panel). Built into `/dashboard/numbers` (pool tab): `LimitPanel.tsx` (gauge, 24 hourly bars, focus tab per number, "Next to free up", next-level hint, "How limits work"), `SenderNumbers.tsx` (filters incl. "Needs Meta check", rose notice + Review, table from `xl`, card rows below), `types.ts` (shared types, `META_LEVELS` ladder used by both the panel and the limits guide). KPI cards and the 15 s auto-banner removed. Activity tab untouched; the app header already titles the page, so the page has only an action bar.
+- **Migration 401** `messaging_limit_hourly`: buckets each person by their LATEST send in the window, so slot 0 (oldest) is the next to free up and the slots add up to `messaging_limit_usage`. Checked live: hourly total = usage total (114) and per-number sums match; anon/authenticated can't execute.
+- **One query per page load:** `_pool_response` reads the hourly split and derives the 24h counts from it (`Hourly.usage()`); `load_usage` is only the fallback when the hourly read fails (then the chart is empty and the panel says the hour view isn't available, never "nobody counted"). Settings (default sender + portfolio name) are read in one `app_settings` query through the request's db, not `get_setting` (that one isn't faked in tests and would reach the live DB).
+- **Upgrade copy:** 250 → 2,000 is "verify your business" (Meta's rule differs at the starter level); from 2,000 up, "use half your limit in 7 days".
+- **Status (2026-12-16):** built, reviewed, tested (backend number tests 188 pass incl. `test_numbers_hourly.py`; vitest `LimitPanel.test.ts`), browser-QA'd locally at 390 / 1024 / 1280 / 1440 with live data. Committed and pushed as `418ff991` ("numbers"). Prem kept the phone line "Next to free up … · N left" as one line on purpose.

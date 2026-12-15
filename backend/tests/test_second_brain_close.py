@@ -60,6 +60,13 @@ def test_index_gap_ignores_rows_in_later_sections():
     assert len(issues) == 1 and "224" in issues[0]
 
 
+def test_index_gap_reads_an_index_split_under_two_headings():
+    # The size check makes a long index split under a second '## DB Migrations Index' heading.
+    split = "\n## DB Migrations Index (351–999)\n\n| Migration | Scope |\n|---|---|\n| **351** | x |\n"
+    log = _log([349, 350]).replace("\n---\n\n## 2026-07-01", split + "\n---\n\n## 2026-07-01")
+    assert sbc.migration_index_gap(log, [349, 350, 351]) == []
+
+
 def test_index_gap_reports_a_missing_index_section():
     issues = sbc.migration_index_gap("# Decisions\n\n## 2026-07-01 — entry\n", [350])
     assert len(issues) == 1 and "index" in issues[0].lower()

@@ -304,10 +304,14 @@ def migration_index_gap(log_text, migration_numbers):
     if start is None:
         return [f"decisions/log.md: no '{_INDEX_HEADING}' section — CLAUDE.md points agents at it"]
     indexed = Counter()
+    in_index = True
     for line in lines[start + 1:]:
         if line.startswith("## "):
-            break
-        m = _INDEX_ROW.match(line)
+            # A long index is split under several '## DB Migrations Index' headings
+            # (the section-size check asks for it); every one of them counts.
+            in_index = line.startswith(_INDEX_HEADING)
+            continue
+        m = _INDEX_ROW.match(line) if in_index else None
         if m:
             indexed[int(m.group(1))] += 1
     # One row per file, so compare counts: two files can share a number, and a lower
