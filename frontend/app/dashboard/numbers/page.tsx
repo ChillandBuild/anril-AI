@@ -160,7 +160,7 @@ function TierGuide({
 
   const tiers = [
     { limit: "250 / day", label: "Starter", color: "bg-red-50 text-red-700 border-red-200", trigger: "Where every new portfolio starts" },
-    { limit: "2,000 / day", label: "Level 1", color: "bg-amber-50 text-amber-700 border-amber-200", trigger: "Verify your business, or send 2,000 good-quality template messages in 30 days. Meta then reviews." },
+    { limit: "2,000 / day", label: "Level 1", color: "bg-amber-50 text-amber-700 border-amber-200", trigger: "Verify your business, or deliver good-quality templates to 2,000 different people (outside the 24-hour reply window) in 30 days. Meta then reviews." },
     { limit: "10,000 / day", label: "Level 2", color: "bg-blue-50 text-blue-700 border-blue-200", trigger: "Automatic: use half your limit in 7 days with high-quality messages" },
     { limit: "100,000 / day", label: "Level 3", color: "bg-primary-50 text-primary-700 border-primary-200", trigger: "Automatic: same rule" },
     { limit: "Unlimited", label: "Level 4", color: "bg-emerald-50 text-emerald-700 border-emerald-200", trigger: "Automatic: same rule" },

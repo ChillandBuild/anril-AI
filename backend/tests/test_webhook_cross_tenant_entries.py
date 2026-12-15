@@ -172,61 +172,6 @@ async def test_second_entry_naming_another_tenant_is_dropped():
     assert tenant_b_writes == [], f"tenant-b was written to via a payload signed by tenant-a: {tenant_b_writes}"
 
 
-@pytest.mark.asyncio
-async def test_quality_update_for_another_tenants_number_is_dropped():
-    """Same trick against phone_number_quality_update (no lead/message
-    writes, but it can still flip another tenant's number RED)."""
-    writes: list[tuple[str, dict]] = []
-    db = _db(writes)
-    payload = {
-        "entry": [
-            {
-                "changes": [{
-                    "field": "messages",
-                    "value": {
-                        "metadata": {"phone_number_id": "phone-number-a"},
-                        "messages": [{
-                            "id": "wamid.a.2",
-                            "from": "911111111111",
-                            "type": "text",
-                            "text": {"body": "hi"},
-                        }],
-                    },
-                }],
-            },
-            {
-                "changes": [{
-                    "field": "phone_number_quality_update",
-                    "value": {
-                        "phone_number_id": "phone-number-b",
-                        "quality_rating": "RED",
-                        "current_limit": "TIER_50",
-                    },
-                }],
-            },
-        ],
-    }
-
-    request = MagicMock(spec=Request)
-    request.body = AsyncMock(return_value=json.dumps(payload).encode("utf-8"))
-    request.headers = {"x-hub-signature-256": "sha256=doesnt-matter-here"}
-    background_tasks = MagicMock(spec=BackgroundTasks)
-
-    with patch("app.routes.webhook.get_supabase", return_value=db), \
-         patch("app.routes.webhook.verify_meta_signature", return_value=True), \
-         patch("app.services.assignment.get_supabase", return_value=db), \
-         patch("app.routes.webhook.update_number_quality", new=AsyncMock(return_value=None)) as update_quality:
-        # return_value=None mimics "no matching phone_numbers row" so that,
-        # even in the unpatched (red) run, the code takes its own early-out
-        # and never reaches handle_quality_red() -- which fetches ITS OWN
-        # unmocked supabase client (app/services/failover.py) and would
-        # otherwise hit the real network. The assertion below only cares
-        # whether update_number_quality was invoked at all.
-        await webhook.whatsapp_webhook(request, background_tasks)
-
-    update_quality.assert_not_called()
-
-
 def _capability_payload(waba_id, limit="TIER_10K"):
     return {"object": "whatsapp_business_account", "entry": [{
         "id": waba_id, "time": 1739321024,
@@ -252,15 +197,29 @@ def _waba_db(owner_by_waba):
     return db
 
 
-async def _post(payload, db):
+async def _post(payload, db, alerts=None):
     request = MagicMock(spec=Request)
     request.body = AsyncMock(return_value=json.dumps(payload).encode("utf-8"))
     request.headers = {"x-hub-signature-256": "sha256=doesnt-matter-here"}
     with patch("app.routes.webhook.get_supabase", return_value=db), \
          patch("app.routes.webhook.verify_meta_signature", return_value=True) as verify, \
+         patch("app.routes.webhook.handle_account_alert", alerts or MagicMock(return_value=0)), \
          patch("app.routes.webhook.set_portfolio_limit") as set_limit:
         await webhook.whatsapp_webhook(request, MagicMock(spec=BackgroundTasks))
     return verify, set_limit
+
+
+def _entry(waba_id, field, value):
+    return {"id": waba_id, "time": 1748454394, "changes": [{"field": field, "value": value}]}
+
+
+# Meta's documented phone_number_quality_update: no phone_number_id, no quality_rating -- the WABA is entry.id.
+QUALITY_VALUE = {"display_phone_number": "15550783881", "event": "THROUGHPUT_UPGRADE",
+                 "max_daily_conversations_per_business": "TIER_2K"}
+LIMIT_DENIED = {"entity_type": "BUSINESS", "entity_id": "506914307656634", "alert_info": {
+    "alert_severity": "WARNING", "alert_status": "ACTIVE",
+    "alert_type": "INCREASED_CAPABILITIES_ELIGIBILITY_DEFERRED",
+    "alert_description": "Limits cannot be increased for your business X."}}
 
 
 @pytest.mark.asyncio
@@ -341,3 +300,53 @@ async def test_template_events_on_the_whatsapp_webhook_are_applied():
     apply.assert_called_once()
     assert apply.call_args.args[1] == "message_template_components_update"
     assert apply.call_args.kwargs["tenant_id"] == "tenant-a"
+
+
+@pytest.mark.asyncio
+async def test_quality_update_routes_by_waba_and_sets_the_limit():
+    """Meta's real payload used to be dropped as "no tenant": it names no phone number."""
+    payload = {"object": "whatsapp_business_account",
+               "entry": [_entry("waba-a", "phone_number_quality_update", QUALITY_VALUE)]}
+    verify, set_limit = await _post(payload, _waba_db({"waba-a": ["tenant-a"]}))
+    assert verify.call_args.args[2] == "tenant-a"
+    set_limit.assert_called_once_with("tenant-a", 2000)
+
+
+@pytest.mark.asyncio
+async def test_quality_update_for_another_clients_waba_is_dropped():
+    """Signed by tenant-a, with tenant-b's WABA smuggled into a second entry: tenant-b's limit is never touched."""
+    payload = {"object": "whatsapp_business_account", "entry": [
+        _entry("waba-a", "business_capability_update", {"max_daily_conversations_per_business": "TIER_10K"}),
+        _entry("waba-b", "phone_number_quality_update", {**QUALITY_VALUE, "max_daily_conversations_per_business": "TIER_50"}),
+    ]}
+    _, set_limit = await _post(payload, _waba_db({"waba-a": ["tenant-a"], "waba-b": ["tenant-b"]}))
+    set_limit.assert_called_once_with("tenant-a", 10000)
+
+
+@pytest.mark.asyncio
+async def test_limit_denied_alert_reaches_the_wabas_own_client():
+    alerts = MagicMock(return_value=1)
+    payload = {"object": "whatsapp_business_account", "entry": [_entry("waba-a", "account_alerts", LIMIT_DENIED)]}
+    verify, _ = await _post(payload, _waba_db({"waba-a": ["tenant-a"]}), alerts)
+    assert verify.call_args.args[2] == "tenant-a"
+    assert alerts.call_count == 1
+    assert alerts.call_args.args[1:] == ("tenant-a", LIMIT_DENIED)
+
+
+@pytest.mark.asyncio
+async def test_limit_denied_alert_for_another_clients_waba_is_dropped():
+    alerts = MagicMock(return_value=1)
+    payload = {"object": "whatsapp_business_account", "entry": [
+        _entry("waba-a", "business_capability_update", {"max_daily_conversations_per_business": "TIER_2K"}),
+        _entry("waba-b", "account_alerts", LIMIT_DENIED),
+    ]}
+    await _post(payload, _waba_db({"waba-a": ["tenant-a"], "waba-b": ["tenant-b"]}), alerts)
+    alerts.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_dropped_payload_says_which_events_it_held(caplog):
+    payload = {"object": "whatsapp_business_account", "entry": [_entry("waba-nobody", "account_alerts", LIMIT_DENIED)]}
+    with caplog.at_level("WARNING"):
+        await _post(payload, _waba_db({}))
+    assert "account_alerts" in caplog.text

@@ -18,7 +18,6 @@ class TierFromMetaTests(unittest.TestCase):
     def test_every_meta_enum_maps(self):
         self.assertEqual(tier_from_meta("TIER_50"), 50)
         self.assertEqual(tier_from_meta("TIER_250"), 250)
-        self.assertEqual(tier_from_meta("TIER_1K"), 1000)
         self.assertEqual(tier_from_meta("TIER_2K"), 2000)
         self.assertEqual(tier_from_meta("TIER_10K"), 10000)
         self.assertEqual(tier_from_meta("TIER_100K"), 100000)
@@ -26,6 +25,8 @@ class TierFromMetaTests(unittest.TestCase):
 
     def test_unknown_or_missing_is_none_not_zero(self):
         self.assertIsNone(tier_from_meta("TIER_1000"))
+        # Not a level in any of Meta's references (2026-05): 250 -> 2K -> 10K -> 100K -> unlimited.
+        self.assertIsNone(tier_from_meta("TIER_1K"))
         self.assertIsNone(tier_from_meta(""))
         self.assertIsNone(tier_from_meta(None))
 

@@ -61,18 +61,23 @@ _CATALOG: tuple[dict, ...] = (
     {"key": "template_approved", "label": "A message you asked about was approved by WhatsApp", "area": "Messages", "who": ["owner"], "how": ["bell", "push"]},
     {"key": "template_paused", "label": "WhatsApp paused or turned down a message template", "area": "Messages", "who": ["owner"], "how": ["bell", "push"]},
     {"key": "number_disconnected", "label": "Your WhatsApp number is disconnected", "area": "WhatsApp", "who": ["owner"], "how": ["bell", "push"]},
+    {"key": "messaging_limit_not_raised", "label": "WhatsApp didn't raise your daily messaging limit", "area": "WhatsApp", "who": ["owner"], "how": ["bell", "push"]},
     {"key": "campaign_paused", "label": "A campaign was stopped (too many said stop)", "area": "Messages", "who": ["owner"], "how": ["bell", "push"]},
 )
 
 _BY_KEY = {a["key"]: a for a in _CATALOG}
 
 
+# Sent to the owner and whoever manages numbers (number_sync.number_alert_user_ids).
+NUMBER_ALERTS = ("number_disconnected", "messaging_limit_not_raised")
+
+
 def who_is_fixed(key: str) -> bool:
     """Alerts about one person's own work (their customer wrote back, their call-back is due) always go to that
-    person, and "number disconnected" always goes to the owner and whoever manages numbers: the senders pick the
+    person, and the number alerts always go to the owner and whoever manages numbers: the senders pick the
     people, so a "who gets it" choice could only drop them. These rows show who gets it, but it cannot be changed."""
     a = _BY_KEY.get(key)
-    return bool(a) and (list(a["who"]) == ["assigned"] or key == "number_disconnected")
+    return bool(a) and (list(a["who"]) == ["assigned"] or key in NUMBER_ALERTS)
 
 
 def alert_keys() -> list[str]:

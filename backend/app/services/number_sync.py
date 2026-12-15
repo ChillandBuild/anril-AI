@@ -8,10 +8,10 @@ clocks (warm-up, rest) on top.
 import logging
 from datetime import datetime, timezone
 
-from app.config_dynamic import get_setting
+from app.config_dynamic import get_setting, save_setting
 from app.db.supabase import get_supabase
 from app.services.failover import ensure_healthy_primary, handle_quality_red
-from app.services.meta_cloud import get_number_quality, list_waba_phone_numbers
+from app.services.meta_cloud import get_number_quality, get_waba_owner_business_id, list_waba_phone_numbers
 from app.services.number_health import is_resting, lifecycle_updates, meta_snapshot
 from app.services.numbers_pool import get_unlocked_number_ids, normalize_phone_number
 
@@ -140,6 +140,22 @@ async def sync_one_number(db, row: dict, source: str) -> dict:
     return merged
 
 
+PORTFOLIO_SETTING = "meta_business_portfolio_id"
+
+
+async def remember_portfolio_id(tenant_id: str, waba_id: str) -> None:
+    """Save which Meta business portfolio owns this client's WABA, once. Meta's limit belongs to the
+    portfolio, so two clients with the same id share one limit. Never raises: a sync must not fail on it."""
+    try:
+        if get_setting(PORTFOLIO_SETTING, tenant_id=tenant_id):
+            return
+        portfolio_id = await get_waba_owner_business_id(waba_id, tenant_id=tenant_id)
+        if portfolio_id:
+            save_setting(PORTFOLIO_SETTING, portfolio_id, tenant_id=tenant_id)
+    except Exception as e:
+        logger.warning(f"number_sync: portfolio id not saved for tenant {tenant_id}: {e}")
+
+
 async def sync_tenant_numbers(db, tenant_id: str, source: str) -> tuple[int, int]:
     """Discover every number on the tenant's WABA and refresh all of them.
     New numbers land as standby/warming (never auto-primary). Returns
@@ -149,6 +165,7 @@ async def sync_tenant_numbers(db, tenant_id: str, source: str) -> tuple[int, int
         raise ValueError("no_waba")
 
     meta_numbers = await list_waba_phone_numbers(waba_id=waba_id, tenant_id=tenant_id)
+    await remember_portfolio_id(tenant_id, waba_id)
     existing_rows = db.table("phone_numbers").select("*").eq("tenant_id", tenant_id).execute().data or []
     by_meta_id = {r["meta_phone_number_id"]: r for r in existing_rows if r.get("meta_phone_number_id")}
     by_number = {r["number"]: r for r in existing_rows if r.get("number")}

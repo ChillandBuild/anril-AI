@@ -93,15 +93,13 @@ INTERACTIVE_FOOTER_MAX = 60
 CTA_URL_MAX = 2000
 
 
-# Meta's messaging-limit enums -> unique users per rolling 24h. Covers the
-# portfolio-level `whatsapp_business_manager_messaging_limit` (TIER_250/2K/
-# 10K/100K/UNLIMITED, the real limit since Oct 2025) and the deprecated
-# per-number `messaging_limit_tier` (deprecated, no longer read).
+# Meta's messaging-limit enums -> unique users per rolling 24h, as listed in Meta's
+# references (2026-05): TIER_250 -> 2K -> 10K -> 100K -> UNLIMITED, plus TIER_50,
+# which phone_number_quality_update can still report. There is no 1K level.
 UNLIMITED_MESSAGING_TIER = 1_000_000
 _TIER_MAP = {
     "TIER_50": 50,
     "TIER_250": 250,
-    "TIER_1K": 1000,
     "TIER_2K": 2000,
     "TIER_10K": 10000,
     "TIER_100K": 100000,
@@ -1440,6 +1438,20 @@ async def list_all_templates(
             params = {}  # params are embedded in next_url cursor
 
     return templates
+
+
+async def get_waba_owner_business_id(waba_id: str, tenant_id: Optional[str] = None) -> Optional[str]:
+    """The business portfolio that owns this WABA. Meta's messaging limit belongs to that portfolio,
+    so two WABAs under one portfolio share it. None when Meta refuses or leaves it out."""
+    _, tok = _creds("placeholder", None, tenant_id)
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.get(f"{_GRAPH_BASE}/{waba_id}", params={"fields": "owner_business_info"},
+                                headers={"Authorization": f"Bearer {tok}"})
+    if not resp.is_success:
+        logger.warning("get_waba_owner_business_id failed: %s %s", resp.status_code, resp.text[:300])
+        return None
+    owner = resp.json().get("owner_business_info")
+    return str(owner["id"]) if isinstance(owner, dict) and owner.get("id") else None
 
 
 async def list_waba_phone_numbers(

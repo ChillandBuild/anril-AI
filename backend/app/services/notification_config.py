@@ -69,6 +69,7 @@ _NOTIFICATION_CONFIG_DEFAULT: dict = {
         "call_alerts_summary": True,
         "scheduled_template_failed": True,
         "number_disconnected": True,
+        "messaging_limit_not_raised": True,
         "template_paused": True,
         "template_approved": True,
         "campaign_paused": True,

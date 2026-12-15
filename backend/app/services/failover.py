@@ -11,7 +11,7 @@ import logging
 from datetime import datetime, timezone
 
 from app.db.supabase import get_supabase
-from app.services.number_health import is_resting, map_quality, standby_candidates
+from app.services.number_health import is_resting, standby_candidates
 from app.services.numbers_pool import get_unlocked_number_ids
 
 logger = logging.getLogger(__name__)
@@ -114,25 +114,6 @@ async def ensure_healthy_primary(tenant_id: str) -> dict | None:
     return {**new_number, "role": "primary"}
 
 
-async def handle_quality_yellow(phone_number_id: str) -> None:
-    db = get_supabase()
-
-    existing = db.table("phone_numbers").select("tenant_id").eq("id", phone_number_id).limit(1).execute()
-    tenant_id = (existing.data or [{}])[0].get("tenant_id")
-
-    db.table("phone_numbers").update({"quality_rating": "yellow"}).eq("id", phone_number_id).execute()
-    logger.info(f"handle_quality_yellow: marked number id={phone_number_id} as yellow")
-
-    incident_payload = {
-        "type": "quality_yellow",
-        "phone_number_id": phone_number_id,
-        "detail": {},
-    }
-    if tenant_id:
-        incident_payload["tenant_id"] = tenant_id
-    _insert_incident(db, incident_payload)
-
-
 def set_portfolio_limit(tenant_id: str, tier: int) -> None:
     """Meta's limit belongs to the business portfolio, so a new one applies to
     every number the tenant has."""
@@ -140,36 +121,4 @@ def set_portfolio_limit(tenant_id: str, tier: int) -> None:
     db.table("phone_numbers").update({"messaging_tier": tier}).eq("tenant_id", tenant_id).neq("status", "archived").execute()
     logger.info(f"set_portfolio_limit: tenant {tenant_id} -> {tier}")
 
-
-async def update_number_quality(
-    meta_phone_number_id: str,
-    quality_rating: str,
-    messaging_tier: int | None = None,
-) -> str | None:
-    db = get_supabase()
-
-    existing = (
-        db.table("phone_numbers")
-        .select("id")
-        .eq("meta_phone_number_id", meta_phone_number_id)
-        .limit(1)
-        .execute()
-    )
-    if not existing.data:
-        logger.warning(f"update_number_quality: no row for meta_phone_number_id={meta_phone_number_id}")
-        return None
-
-    row_id = existing.data[0]["id"]
-    updates: dict = {}
-    # A webhook without a rating (a limit-only change) leaves the stored rating
-    # alone; UNKNOWN (no rating yet) is stored as NULL, never guessed.
-    if quality_rating:
-        updates["quality_rating"] = map_quality(quality_rating)
-    if messaging_tier is not None:
-        updates["messaging_tier"] = messaging_tier
-
-    if updates:
-        db.table("phone_numbers").update(updates).eq("id", row_id).execute()
-    logger.info(f"update_number_quality: id={row_id} quality={quality_rating} tier={messaging_tier}")
-    return row_id
 

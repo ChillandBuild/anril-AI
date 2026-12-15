@@ -146,7 +146,7 @@ function AlertLine({ row, canManage, onChange }: { row: AlertRowView; canManage:
           })}
           {row.who_fixed && (
             <span className="self-center font-body text-xs text-[#556274]">
-              {row.key === "number_disconnected" ? "Goes to the owner and anyone who manages numbers." : "Always goes to the person it belongs to."}
+              {row.key === "number_disconnected" || row.key === "messaging_limit_not_raised" ? "Goes to the owner and anyone who manages numbers." : "Always goes to the person it belongs to."}
             </span>
           )}
         </div>

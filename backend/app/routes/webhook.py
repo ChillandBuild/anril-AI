@@ -9,7 +9,8 @@ from app.services import otp as otp_service
 from app.services.growth import record_stage_event
 from app.services import wa_identity
 from app.services.google_ads_attribution import parse_google_ref
-from app.services.failover import update_number_quality, handle_quality_red, handle_quality_yellow, set_portfolio_limit
+from app.services.failover import set_portfolio_limit
+from app.services.limit_alerts import handle_account_alert
 from app.services.meta_cloud import tier_from_capability_update
 from app.services.meta_webhook_verify import matches_any_tenant_verify_token, verify_meta_signature
 from app.services.entitlements import meter
@@ -309,6 +310,10 @@ async def verify_webhook(request: Request):
     return Response(content="Forbidden", status_code=403)
 
 
+# Meta's business-account webhooks: identified by the WABA (entry.id), never a phone number.
+ACCOUNT_FIELDS = ("business_capability_update", "phone_number_quality_update", "account_alerts")
+
+
 def _resolve_tenant_from_payload(payload: dict, db) -> str | None:
     """Extract first phone_number_id from payload and look up its tenant."""
     for entry in payload.get("entry", []):
@@ -322,11 +327,11 @@ def _resolve_tenant_from_payload(payload: dict, db) -> str | None:
                 tenant = _get_tenant_id_for_meta_number(phone_id, db)
                 if tenant:
                     return tenant
-    # Account-level events (business_capability_update) carry no phone number,
-    # only the WABA id as entry.id. The signature is still verified against
-    # the tenant found here.
+    # Business-account events (ACCOUNT_FIELDS) carry no phone number, only the
+    # WABA id as entry.id. The signature is still verified against the tenant
+    # found here.
     for entry in payload.get("entry", []):
-        if entry.get("id") and any(c.get("field") == "business_capability_update" for c in entry.get("changes", [])):
+        if entry.get("id") and any(c.get("field") in ACCOUNT_FIELDS for c in entry.get("changes", [])):
             tenant = _get_tenant_id_for_waba(str(entry["id"]), db)
             if tenant:
                 return tenant
@@ -890,7 +895,9 @@ async def whatsapp_webhook(
     # Sync Supabase reads, off the event loop (see _apply_status_updates).
     tenant_for_sig = await asyncio.to_thread(_resolve_tenant_from_payload, payload, db_sig)
     if not tenant_for_sig:
-        logger.warning("WhatsApp webhook: no tenant for signed payload — dropping")
+        # Not yet signature-checked: cap what a stranger can write into the logs.
+        fields = sorted({str(c.get("field"))[:40] for e in payload.get("entry", [])[:5] for c in e.get("changes", [])[:5]})
+        logger.warning(f"WhatsApp webhook: no tenant for signed payload (fields={fields}) — dropping")
         return Response(content="OK", status_code=200)
     if not await asyncio.to_thread(verify_meta_signature, raw_body, signature, tenant_for_sig):
         logger.warning(f"WhatsApp webhook: invalid signature for tenant={tenant_for_sig} — dropping")
@@ -900,49 +907,31 @@ async def whatsapp_webhook(
             field = change.get("field")
             value = change.get("value", {})
 
-            if field == "phone_number_quality_update":
-                meta_phone_number_id = value.get("phone_number_id")
-                db_qual = get_supabase()
-                owner_tenant = _get_tenant_id_for_meta_number(meta_phone_number_id, db_qual) if meta_phone_number_id else None
-                if owner_tenant != tenant_for_sig:
-                    logger.warning(
-                        f"phone_number_quality_update: meta_id={meta_phone_number_id} belongs to "
-                        f"tenant {owner_tenant}, not the signed tenant {tenant_for_sig} — skipping"
-                    )
+            if field in ACCOUNT_FIELDS:
+                # Business-account events name no phone number: entry.id is the WABA,
+                # and it must be the signed tenant's own (never another client's).
+                waba_id = str(entry.get("id") or "")
+                if not waba_id or _get_tenant_id_for_waba(waba_id, get_supabase()) != tenant_for_sig:
+                    logger.warning(f"{field}: WABA {waba_id} is not tenant {tenant_for_sig}'s -- skipping")
                     continue
-                quality_rating = value.get("quality_rating", "")
-                # The business-wide limit (shared by every number), not the
-                # deprecated per-number current_limit.
+                if field == "account_alerts":
+                    await asyncio.to_thread(handle_account_alert, get_supabase(), tenant_for_sig, value)
+                    continue
+                # business_capability_update and phone_number_quality_update both carry the
+                # portfolio's limit. Quality itself comes from number_sync (Meta's quality
+                # webhook is about throughput and names no number).
                 portfolio_tier = tier_from_capability_update(value)
-                logger.info(f"phone_number_quality_update: meta_id={meta_phone_number_id} quality={quality_rating} limit={portfolio_tier}")
-                row_id = await update_number_quality(meta_phone_number_id, quality_rating)
+                logger.info(f"{field}: tenant={tenant_for_sig} limit={portfolio_tier}")
                 if portfolio_tier:
-                    set_portfolio_limit(owner_tenant, portfolio_tier)
-                if row_id:
-                    if quality_rating == "RED":
-                        await handle_quality_red(row_id)
-                    elif quality_rating == "YELLOW":
-                        await handle_quality_yellow(row_id)
+                    set_portfolio_limit(tenant_for_sig, portfolio_tier)
 
-            elif field in ("message_template_status_update", "message_template_components_update"):
+            if field in ("message_template_status_update", "message_template_components_update"):
                 # Status changes and edits for a template. Only the signed
                 # tenant's own copy is written.
                 from app.routes.templates import apply_template_change
                 apply_template_change(get_supabase(), field, value, tenant_id=tenant_for_sig)
                 if field == "message_template_status_update":
                     _pause_or_resume_automations(tenant_for_sig, value)
-
-            elif field == "business_capability_update":
-                # Meta raised (or set) the business's messaging limit. entry.id is
-                # the WABA; it must be the signed tenant's own WABA.
-                waba_id = str(entry.get("id") or "")
-                if not waba_id or _get_tenant_id_for_waba(waba_id, get_supabase()) != tenant_for_sig:
-                    logger.warning(f"business_capability_update: WABA {waba_id} is not tenant {tenant_for_sig}'s -- skipping")
-                    continue
-                portfolio_tier = tier_from_capability_update(value)
-                logger.info(f"business_capability_update: tenant={tenant_for_sig} limit={portfolio_tier}")
-                if portfolio_tier:
-                    set_portfolio_limit(tenant_for_sig, portfolio_tier)
 
             elif field == "history":
                 meta_phone_number_id = value.get("metadata", {}).get("phone_number_id", "")
