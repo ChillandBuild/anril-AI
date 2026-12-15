@@ -87,3 +87,6 @@ output
 
 # Local chart sample (not committed)
 /Chart.json
+
+# Local undo copies of live client config (hold real client data, never committed)
+/backups/
