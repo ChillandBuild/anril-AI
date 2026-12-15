@@ -49,8 +49,10 @@ def reply_language_block(language: str) -> str:
             f"messages and of this message. Names, and terms with no common word in {language}, may stay as they are.")
 
 
-# "[mood: warm]", or the bare mood word "[warm]" the model sometimes writes (shown to the person, 15 Dec).
-_MOOD_TAG = re.compile(r"^\s*\[\s*(?:mood\s*:\s*([a-z]+)|(" + "|".join(MOODS) + r"))\s*\]\s*", re.IGNORECASE)
+_MOOD_TAG = re.compile(r"^\s*\[\s*mood\s*:\s*([a-z]+)\s*\]\s*", re.IGNORECASE)
+# The bare mood word "[warm]" the model sometimes writes (Anbu showed it, 15 Dec). Read only for non-astrology
+# characters (user rule 15 Dec: nothing changes in AstroTamil).
+_BARE_MOOD_TAG = re.compile(r"^\s*\[\s*(" + "|".join(MOODS) + r")\s*\]\s*", re.IGNORECASE)
 _USED_TAG = re.compile(r"\[\s*used\s*:([^\]]*)\]\s*", re.IGNORECASE)
 _BRACKETS = str.maketrans({"[": "(", "]": ")"})
 
@@ -475,16 +477,16 @@ def split_working(raw: str | None) -> tuple[str | None, str | None]:
     return (raw[:start] + (raw[tag:] if tag >= 0 else "")).strip(), working
 
 
-def parse_mood(raw: str, previous: str) -> tuple[str, str]:
+def parse_mood(raw: str, previous: str, bare: bool = False) -> tuple[str, str]:
     """'[mood: concerned] Kavalaipadaathinga…' -> ('Kavalaipadaathinga…', 'concerned').
 
     No tag: text unchanged, mood stays `previous`. A well-formed tag with an unknown mood
     ('[mood: angry]') is still stripped so the user never sees it, and the mood stays `previous`.
     """
-    match = _MOOD_TAG.match(raw or "")
+    match = _MOOD_TAG.match(raw or "") or (_BARE_MOOD_TAG.match(raw or "") if bare else None)
     if not match:
         return raw, previous
-    mood = (match.group(1) or match.group(2)).lower()
+    mood = match.group(1).lower()
     return raw[match.end():], mood if mood in MOODS else previous
 
 

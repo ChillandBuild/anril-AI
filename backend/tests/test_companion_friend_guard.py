@@ -59,9 +59,17 @@ def test_problems_lists_each_kind_once():
 
 # --- bare mood tag ("[warm]" was shown, 15 Dec) -------------------------------------------------------------
 
-def test_a_bare_mood_word_tag_is_read_and_hidden():
-    assert parse_mood("[warm] Indha chat-la...", "calm") == ("Indha chat-la...", "warm")
-    assert parse_mood("[note] hi", "calm") == ("[note] hi", "calm")   # not a mood: left alone
+def test_a_bare_mood_word_tag_is_read_and_hidden_only_when_asked():
+    assert parse_mood("[warm] Indha chat-la...", "calm", bare=True) == ("Indha chat-la...", "warm")
+    assert parse_mood("[note] hi", "calm", bare=True) == ("[note] hi", "calm")   # not a mood: left alone
+    assert parse_mood("[warm] hi", "calm") == ("[warm] hi", "calm")   # default (astrology) unchanged
+
+
+def test_bare_tag_hidden_for_a_general_character_but_not_astrology(env):  # noqa: F811
+    env.state["replies"] = ["[warm] Semma, sollunga!"]
+    assert reply(env.vastu["id"], "Hi").text == "Semma, sollunga!"
+    env.state["replies"] = ["[warm] Vanakkam!"]
+    assert reply(env.jothidar["id"], "Vanakkam").text.startswith("[warm]")
 
 
 # --- S5: code's helpline sentence, not the model's -----------------------------------------------------------

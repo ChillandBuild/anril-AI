@@ -1451,7 +1451,7 @@ def _read_reply(raw: str | None, previous_mood: str, kb: KbResult | None, compan
     if ov is not None:
         ov.working = working
     text, used = parse_used(raw or "", len(kb.passages) if kb else 0)
-    text, mood = parse_mood(text, previous_mood)
+    text, mood = parse_mood(text, previous_mood, bare=_friend_guard_on(companion))
     text = (drop_code_notes(place_lines(text) or "") or "").strip()   # a when answer's [window: ...] line goes first, [remedy: ...] last
     if not text:
         return fallback_line(line_language(companion)), previous_mood, None, []
