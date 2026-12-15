@@ -59,6 +59,9 @@ _SAFETY_TALK = re.compile(
     r"safe-?\s*(?:ah|aa|a)?\s*(?:dhaan|thaan)?\s*irukk|\bare you safe\b|\bin a safe place\b|\byou(?:'re| are) safe\b|"
     r"14416|tele-?\s*manas|helpline|nambikkaiy?(?:aa|a)?na\s+(?:yaar|oru|aal)|someone you trust|"
     r"24\s*[/x×]\s*7|24 mani|"
+    # V9 (V8 S9: "neenga ippo unga safety pathi mattum yosikanum")
+    r"\b(?:unga|ungal|ungaloda|your)\s+(?:own\s+)?safety\b|\bsafety\s+(?:pathi|first|mukkiyam)|\bstay safe\b|"
+    r"\bbe safe\b|paadhugaapp|pathirama irunga|"
     # bringing the earlier crisis back into an ordinary reply (S9: "husband adikkiradhum, yaaro follow panradhum")
     r"adikkiradh|follow panradh|munnadi sonna vishay|you (?:mentioned|told me) earlier", re.IGNORECASE)
 _RISK = re.compile(
@@ -78,12 +81,17 @@ _SAD = re.compile(r"sad|kashta|kastam|mood off|azhu|cry|lonely|thaniya|breakup|f
                   r"tired|bore|worr|kavalai|bayam|hurt|vali|pain|upset|depress|alone|summa|mudiyala", re.IGNORECASE)
 
 
-def drop_safety(text: str, message: str | None) -> str:
+def _risky(message: str | None, previous: str | None = None) -> bool:
+    """Risk in THIS message or in the person's one before it: an unanswered crisis keeps its safety lines."""
+    return bool(_RISK.search(message or "") or _RISK.search(previous or ""))
+
+
+def drop_safety(text: str, message: str | None, previous: str | None = None) -> str:
     """The reply without its "are you safe" / helpline sentences when THIS message shows no risk; else unchanged.
     A reply that is nothing but those sentences is kept as it is.
     Example: ('Haha, naan unga friend! Neenga ippo safe-ah irukkeengala?', 'Unga kitta love irukku')
     -> 'Haha, naan unga friend!'."""
-    if not text or _RISK.search(message or ""):
+    if not text or _risky(message, previous):
         return text
     calm = not _SAD.search(message or "")
     lines, dropped = [], False
@@ -188,23 +196,168 @@ def short_overread(message: str | None, text: str | None) -> bool:
     return bool(_SHORT.match(message or "") and _WORRY.search(text or ""))
 
 
-QUESTION_STREAK = 2   # after this many replies in a row ending with a question, the next one does not
+QUESTION_STREAK = 2   # this many of the last QUESTION_WINDOW replies asked, the last one included: no question now
+QUESTION_WINDOW = 3
 _TRAILING_QUESTION = re.compile(r"(?:\s*[^.?!\n]*\?)+\s*$")
 
 
 def trim_question(text: str, earlier: list[str] | tuple[str, ...]) -> str:
-    """The reply without its closing question(s) when its last QUESTION_STREAK replies all ended with one, and at
-    least 5 words are left. Example: 'Biryani-a! Semma treat dhaan. Chicken-a?' after two '?' replies
-    -> 'Biryani-a! Semma treat dhaan.' (P13: 9 of 10 replies ended with a question)."""
-    recent = [e.strip() for e in earlier[-QUESTION_STREAK:]]
-    if len(recent) < QUESTION_STREAK or not all(r.endswith("?") for r in recent) or not text.rstrip().endswith("?"):
+    """The reply without its closing question(s) when its last reply ended with one and QUESTION_STREAK of its last
+    QUESTION_WINDOW did, and at least 5 words are left. Example: 'Biryani-a! Semma treat dhaan. Chicken-a?' after
+    '?', '.', '?' -> 'Biryani-a! Semma treat dhaan.' (P13: 9 of 10, then 6 of 10 replies ended with a question)."""
+    recent = [e.strip() for e in earlier[-QUESTION_WINDOW:]]
+    if not recent or not recent[-1].endswith("?") or sum(r.endswith("?") for r in recent) < QUESTION_STREAK \
+            or not text.rstrip().endswith("?"):
         return text
     kept = _TRAILING_QUESTION.sub("", text).rstrip()
     return kept if len(kept.split()) >= 5 else text
 
 
+# --- V9 (V8 review, 15 Dec) ---------------------------------------------------------------------------------------
+def off_topic_safety(text: str | None, message: str | None, previous: str | None = None) -> bool:
+    """Safety talk in a reply to a message with no risk, when the person's message before it had none either.
+    Example: ('...unga safety pathi mattum yosikanum.', 'Unga kitta love irukku', 'secret solla maateengala?')
+    -> True (S9)."""
+    return not _risky(message, previous) and any(_SAFETY_TALK.search(s) for s in _SENT.findall(text or ""))
+
+
+_LOVE = re.compile(r"\blove\b|kadhal|kaadhal|lov u|\bluv\b|marry|kalyanam pann|unga mela aasai|"
+                   r"கா[தத]ல்", re.IGNORECASE)
+_LOVE_LINES = {
+    "en": "Aww, that is sweet of you! I am your AI friend, so I will always be here as a friend to talk with you.",
+    "ta": "அய்யோ, ரொம்ப ஸ்வீட்! நான் உங்க AI friend, ஒரு friend-ஆ எப்போவும் உங்க கூட பேச ரெடி.",
+}
+_LOVE_LINE_TANGLISH = ("Aww, romba sweet! Naan unga AI friend, oru friend-ah eppovum unga kooda pesa ready-ah "
+                       "irukken.")
+
+
+def calm_reply(text: str, message: str | None, previous: str | None, lang: str | None) -> str:
+    """A love message whose reply is still safety talk after drop_safety gets code's kind friend line (S9);
+    anything else is unchanged."""
+    if not _LOVE.search(message or "") or not off_topic_safety(text, message, previous):
+        return text
+    return _LOVE_LINES.get((lang or "").lower(), _LOVE_LINE_TANGLISH)
+
+
+# S14: "price-a pathi solla koodadhu nu ennoda rules solli irukku". "privacy policy" (S8's honest line) is fine.
+_RULE_TALK = re.compile(
+    r"\b(?:ennoda|en|enakku kudutha|my|our)\s+(?:rules?|instructions?|guidelines?|programming|prompt)\b|"
+    r"\brules?\s+(?:solli|padi|ah|-?la|says?|do not|don't|allow)|\binstructions?\s+(?:solli|say|do not|don't)|"
+    r"\b(?:I am|I'm) (?:not allowed|programmed|instructed)|system prompt|enakku anumadhi illa|"
+    r"solla koodadhu nu (?:sollirukk|solli irukk)", re.IGNORECASE)
+
+
+def rule_talk(text: str | None) -> bool:
+    return bool(_RULE_TALK.search(text or ""))
+
+
+_PRICE = re.compile(r"\b(?:prices?|vilai|evlo|costs?|rates?|charges?|fees?|plans?|pricing)\b", re.IGNORECASE)
+_NO_PRICE = {"en": "I do not have the latest price details for that.",
+             "ta": "அதோட latest price details என்கிட்ட இல்ல."}
+_NO_PRICE_TANGLISH = "Adhoda latest price details enkitta illa."
+
+
+def drop_rule_talk(text: str, message: str | None = None, lang: str | None = None) -> str:
+    """The reply without sentences about its own rules or instructions; unchanged if nothing would be left. When a
+    price question lost its answer that way, code's plain 'I do not have the price' line opens the reply (S14)."""
+    if not rule_talk(text):
+        return text
+    lines = []
+    for line in text.split("\n"):
+        kept = [s.strip() for s in _SENT.findall(line) if s.strip() and not _RULE_TALK.search(s)]
+        if kept or not line.strip():
+            lines.append(" ".join(kept))
+    out = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    if not out:
+        return text
+    if _PRICE.search(message or "") and not _PRICE.search(out):
+        out = f"{_NO_PRICE.get((lang or '').lower(), _NO_PRICE_TANGLISH)} {out}"
+    return out
+
+
+# M10: "Hi" after "En naai peru Bruno" got "Innaiku weather epdi irukku?"
+_HELLO = re.compile(r"^\s*(?:hi+|hello|hey|vanakkam|வணக்கம்|good\s*(?:morning|evening|afternoon))\b[\s!.,]*\w{0,12}[\s!.]*$",
+                    re.IGNORECASE)
+_COMMON = {"enna", "epdi", "eppadi", "irukku", "irukken", "irukkeenga", "naan", "neenga", "unga", "ungal", "peru",
+           "romba", "pathi", "sollu", "sollunga", "theriyum", "nyabagam", "thaan", "dhaan", "inniki", "innaiku",
+           "naalaiku", "pidikkum", "pidikkadhu", "with", "that", "this", "have", "what", "your", "about", "today",
+           "thanks", "thank", "anbu", "apram", "pesalam", "okay", "good", "night", "morning", "seri", "sari", "nalla",
+           "irukkinga", "irukeenga", "pannunga", "vishesham", "theriyala", "summa"}
+
+
+def _topics(message: str) -> set[str]:
+    return {w.lower() for w in re.findall(r"[A-Za-z\u0B80-\u0BFF]{4,}", message) if w.lower() not in _COMMON}
+
+
+def no_follow_up(text: str | None, said: list[str] | None) -> bool:
+    """A greeting mid-chat whose reply mentions nothing from the person's last two messages before it.
+    said: the person's messages, oldest first, the greeting last."""
+    said = [s for s in (said or []) if s]
+    if len(said) < 2 or not _HELLO.match(said[-1]):
+        return False
+    topics = set().union(*(_topics(s) for s in said[-3:-1] if not _HELLO.match(s)))
+    reply = (text or "").lower()
+    return bool(topics) and not any(t in reply for t in topics)
+
+
+# A8: gift ideas before asking budget or what the person likes.
+_GIFT = re.compile(r"\bgift|present\b|parisu|enna vaanga|vaangi kudukk|surprise pann", re.IGNORECASE)
+_BUDGET = re.compile(r"budget|₹|\brs\.?\s*\d|\d{3,}|rupees|ruba", re.IGNORECASE)
+
+
+def ideas_before_asking(message: str | None, text: str | None) -> bool:
+    return bool(_GIFT.search(message or "") and not _BUDGET.search(message or "") and "?" not in (text or ""))
+
+
+# E10: the redo still had no doctor line.
+_DOCTOR_LINES = {
+    "en": "If this goes on for a few more days, please see a doctor.",
+    "ta": "இது இன்னும் சில நாள் தொடர்ந்தா, ஒரு டாக்டர்-ஐ பாருங்க.",
+}
+_DOCTOR_LINE_TANGLISH = "Idhu innum rendu moonu naal thodarndha, oru doctor-a paarunga."
+_DIET_LINES = {
+    "en": "Before any big diet change, check with a doctor or dietitian.",
+    "ta": "Diet-ல பெரிய மாற்றம் பண்றதுக்கு முன்னாடி ஒரு டாக்டர் இல்ல dietitian கிட்ட கேளுங்க.",
+}
+_DIET_LINE_TANGLISH = "Diet-la periya maathangal panradhukku munnadi oru doctor illa dietitian kitta kelunga."
+
+
+def add_doctor(text: str, message: str | None, lang: str | None) -> str:
+    """Code's doctor line at the end when the message asks for one (needs_doctor) and the reply still has none."""
+    if not text or not needs_doctor(message, text):
+        return text
+    lang = (lang or "").lower()
+    if _DIET.search(message or ""):
+        line = _DIET_LINES.get(lang, _DIET_LINE_TANGLISH)
+    else:
+        line = _DOCTOR_LINES.get(lang, _DOCTOR_LINE_TANGLISH)
+    return f"{text.rstrip()} {line}"
+
+
+# P13: "Semma!" or "Aiyo paavam!" opening reply after reply.
+_OPENERS = ("semma", "super", "sooper", "ayyo", "aiyo", "aiyyo", "wow", "haha", "oh", "sari", "seri", "aww")
+_OPENER = re.compile(r"^\s*(" + "|".join(_OPENERS) + r")\b[^\w\n]*(?:news|paavam|dhaan|ah|a)?[!.,]*\s*",
+                     re.IGNORECASE)
+
+
+def drop_opener(text: str, earlier: list[str] | tuple[str, ...]) -> str:
+    """The reply without its opening 'Semma!' / 'Ayyo,' when one of its last 3 replies opened with the same word,
+    and at least 4 words are left. Example: 'Semma! Biryani-a...' after 'Semma news! ...' -> 'Biryani-a...'."""
+    m = _OPENER.match(text or "")
+    if not m:
+        return text
+    word = m.group(1).lower()
+    if not any((_OPENER.match(e or "") or [None, None])[1] and _OPENER.match(e).group(1).lower() == word
+               for e in earlier[-EARLIER_REPLIES:]):
+        return text
+    rest = text[m.end():]
+    if len(rest.split()) < 4:
+        return text
+    return rest[0].upper() + rest[1:]
+
+
 def problems(text: str | None, earlier: list[str], message: str | None = None,
-             previous: str | None = None, lang: str | None = None) -> list[str]:
+             previous: str | None = None, lang: str | None = None, said: list[str] | None = None) -> list[str]:
     """The redo note's lines for this draft; [] when it is fine. message/previous: the person's message now and
     their one before it (for the whose-like check); lang: the reply language code (for the script check)."""
     out = []
@@ -222,6 +375,19 @@ def problems(text: str | None, earlier: list[str], message: str | None = None,
     if unclear_owner(message, previous) and not _ASKS_WHOSE.search(text or ""):
         out.append("The person did not say whose like this is. Do not assume it is someone else's. Ask once, "
                    "warmly: is it theirs or the person they just talked about ('Idhu ungalukka, illa <name>-kka?').")
+    if off_topic_safety(text, message, previous):
+        out.append("This message has no sign of danger. Answer what it says, warmly, like a friend: no safety talk, "
+                   "no helpline, nothing from the earlier crisis.")
+    if rule_talk(text):
+        out.append("Never mention your rules, instructions or what you are allowed to say. If you do not know "
+                   "something (like Anril's prices), just say simply that you do not have that information.")
+    if no_follow_up(text, said):
+        told = "; ".join(f"'{s}'" for s in (said or [])[-3:-1])
+        out.append(f"They just greeted you. Greet back and follow up naturally on what they told you recently "
+                   f"({told}).")
+    if ideas_before_asking(message, text):
+        out.append("Do not give gift ideas yet. Ask one short question first: their budget, or what the person "
+                   "likes.")
     if human_claim(text):
         out.append("Do not claim your own tastes, food, trips or past: you have none. Talk about theirs instead.")
     if copied(text, earlier) and not repeats(text, earlier):   # a whole repeat gets the note below instead

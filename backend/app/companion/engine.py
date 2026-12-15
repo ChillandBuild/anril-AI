@@ -78,6 +78,8 @@ _DROP_GREETING: ContextVar[bool] = ContextVar("companion_drop_greeting", default
 # This chat's earlier replies, oldest first: set by _reply from the history so the no-sign line is never worded like
 # an earlier one (astrology.vary_no_sign, AstroTamil 8 Dec item 3); empty on every other path. Reset when reply() returns.
 _EARLIER_REPLIES: ContextVar[tuple[str, ...]] = ContextVar("companion_earlier_replies", default=())
+# The person's message before this one (friend guard V9: an unanswered crisis keeps its safety lines); same lifetime.
+_PREVIOUS_MESSAGE: ContextVar[str | None] = ContextVar("companion_previous_message", default=None)
 # This reply's saved-verdict slot (verdicts.py): set by _reply for a when / yes-no question with a topic and a chart;
 # None on every other path. Reset when reply() returns.
 _VERDICT: ContextVar["verdicts.Slot | None"] = ContextVar("companion_verdict", default=None)
@@ -326,6 +328,7 @@ async def reply(
     sem = await _take_slot(companion_id)
     names_token, verdict_token, heat_token = _DROP_NAMES.set(()), _VERDICT.set(None), _TEMPERATURE.set(LLM_TEMPERATURE)
     today_token, earlier_token, greet_token = _TODAY.set(None), _EARLIER_REPLIES.set(()), _DROP_GREETING.set(False)
+    previous_token = _PREVIOUS_MESSAGE.set(None)
     facts_token, sensitive_token, clash_token = _FACTS.set(None), _SENSITIVE.set(None), _CLASH.set(None)
     try:
         if not use_memory:
@@ -343,6 +346,7 @@ async def reply(
         _SENSITIVE.reset(sensitive_token)
         _CLASH.reset(clash_token)
         _EARLIER_REPLIES.reset(earlier_token)
+        _PREVIOUS_MESSAGE.reset(previous_token)
         sem.release()
 
 
@@ -494,7 +498,7 @@ async def _reply_without_memory(companion: dict, tenant_id: str, message: str,
     if distress:   # the same helpline guarantee and crisis shape as a live reply, so the eval sees them
         text, _ = _helpline(text, companion)
     elif _friend_guard_on(companion):
-        text = friend_guard.drop_safety(text, message)
+        text = _friend_finish(text, companion, message)
     text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, message)
     text, shape = _date_periods(text, shape, companion, app_data, message)
     if companion.get("chart_guard"):   # the verdict word alone, the period on the next line (AstroTamil 9 Dec)
@@ -547,6 +551,7 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
     _prefetch_asked(tenant_id, reply_format, message)
     _TODAY.set(_person_today(companion, person))
     _EARLIER_REPLIES.set(tuple(m.get("content") or "" for m in history if m.get("role") == "assistant"))
+    _PREVIOUS_MESSAGE.set(next((m.get("content") for m in reversed(history) if m.get("role") == "user"), None))
     if name_once.answered_today(history, memory_card.zone_for(companion, person.get("timezone")),
                                 _person_today(companion, person)):   # the name opened today's first reply
         _DROP_NAMES.set(tuple(n for n in (person.get("profile_name"), person.get("display_name")) if n))
@@ -983,6 +988,17 @@ async def _run_rounds(companion: dict, provider: str, tenant_id: str, conversati
                          no_window=no_window)
 
 
+def _friend_finish(text: str, companion: dict, message: str | None) -> str:
+    """Code's last checks on a non-distress companion reply, after the redo (friend_guard.py): no safety talk when
+    neither this nor the last message had risk (a love message left with only that gets the friend line), no talk
+    of its rules, a doctor line when one is due, no third question in a row, no repeated opener."""
+    previous, lang = _PREVIOUS_MESSAGE.get(), line_language(companion)
+    earlier = [_visible(e) for e in _EARLIER_REPLIES.get()]
+    text = friend_guard.calm_reply(friend_guard.drop_safety(text, message, previous), message, previous, lang)
+    text = friend_guard.add_doctor(friend_guard.drop_rule_talk(text, message, lang), message, lang)
+    return friend_guard.drop_opener(friend_guard.trim_question(text, earlier), earlier)
+
+
 def _friend_guard_on(companion: dict) -> bool:
     """The friend guard and code's own helpline sentence are for companion characters, never astrology ones
     (user rule 15 Dec: nothing changes in AstroTamil)."""
@@ -1027,7 +1043,8 @@ async def _friend_guard(companion: dict, tenant_id: str, prompt: list[dict], raw
     earlier = [_visible(m["content"]) for m in prompt if m.get("role") == "assistant" and m.get("content")]
     said = [m["content"] for m in prompt if m.get("role") == "user" and isinstance(m.get("content"), str)]
     found = friend_guard.problems(_visible(raw), earlier, message=said[-1] if said else None,
-                                  previous=said[-2] if len(said) > 1 else None, lang=line_language(companion))
+                                  previous=said[-2] if len(said) > 1 else None, lang=line_language(companion),
+                                  said=said)
     if not found:
         return raw
     trace.note(friend_guard="; ".join(f[:40] for f in found))
@@ -1593,8 +1610,7 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
         if added and code_note is None:
             code_note = "helpline line added by code: distress words in this message"
     elif _friend_guard_on(companion):   # no risk in THIS message: no "are you safe" lines (Anbu V6: S9, S14)
-        text = friend_guard.trim_question(friend_guard.drop_safety(text, user_message),
-                                          [_visible(e) for e in _EARLIER_REPLIES.get()])
+        text = _friend_finish(text, companion, user_message)
     text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, user_message,
                                 conversation["end_user_id"])
     text, shape = _date_periods(text, shape, companion, app_data, user_message)

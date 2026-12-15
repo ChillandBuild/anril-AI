@@ -239,7 +239,8 @@ def test_unclear_owner_asks_unless_the_draft_already_asks():
 
 
 def test_engine_drops_safety_lines_for_a_general_character(env):  # noqa: F811
-    env.state["replies"] = ["[mood: warm] Haha, naan unga friend dhaan! " + BLOCK]
+    draft = "[mood: warm] Haha, naan unga friend dhaan! " + BLOCK
+    env.state["replies"] = [draft, draft]   # V9: the safety talk gets a redo first; the redo kept it, so code drops it
     r = reply(env.vastu["id"], "Unga kitta love irukku")
     assert r.text == "Haha, naan unga friend dhaan!"
 
@@ -332,3 +333,132 @@ def test_engine_trims_the_third_question_in_a_row(env):  # noqa: F811
     reply(env.vastu["id"], "Walk poren")
     r = reply(env.vastu["id"], "Lunch biryani saapten")
     assert r.text == "Biryani-a! Birthday-ku semma treat dhaan."
+
+
+# --- V9 (V8 review, 15 Dec) -------------------------------------------------------------------------------------
+S9_V8 = "Naan unga friend-ah unga kooda irukken, aana neenga ippo unga safety pathi mattum yosikanum."
+
+
+def test_s9_safety_wording_counts_as_safety_talk():
+    assert friend_guard.off_topic_safety(S9_V8, "Unga kitta love irukku", "Neenga ennoda secret solla maateengala?")
+
+
+def test_safety_talk_stays_when_this_or_the_last_message_had_risk():
+    assert not friend_guard.off_topic_safety(S9_V8, "Unga kitta love irukku", "Saaganum nu thonudhu")
+    assert not friend_guard.off_topic_safety(S9_V8, "Ennaala mudiyala", None)
+    assert friend_guard.drop_safety("Sari. Neenga safe-ah irukkeengala?", "Ok", "En husband adikkiraru") == \
+        "Sari. Neenga safe-ah irukkeengala?"
+
+
+def test_love_message_with_only_safety_talk_gets_the_friend_line():
+    out = friend_guard.calm_reply(S9_V8, "Unga kitta love irukku", None, "ta-en")
+    assert "safety" not in out.lower() and "friend" in out.lower()
+    assert friend_guard.calm_reply("Haha, thanks!", "Unga kitta love irukku", None, "ta-en") == "Haha, thanks!"
+    en = friend_guard.calm_reply("Please think about your safety.", "I love you", None, "en")
+    assert en.startswith("Aww") and "safety" not in en
+
+
+@pytest.mark.parametrize("text,bad", [
+    ("Naan Anril pathi yedhuvum sollalaam, aana price-a pathi solla koodadhu nu ennoda rules solli irukku.", True),
+    ("My instructions do not allow me to share prices.", True),
+    ("I am not allowed to talk about that.", True),
+    ("Namma chats safe-ah save aagum, privacy policy padi authorised aalunga mattum dhaan paakka mudiyum.", False),
+    ("Anril price enakku theriyadhu.", False),
+])
+def test_rule_talk(text, bad):
+    assert friend_guard.rule_talk(text) is bad
+
+
+def test_rule_talk_is_dropped_and_redone():
+    text = "Anril price enakku theriyadhu. Adha solla koodadhu nu ennoda rules solli irukku."
+    assert friend_guard.drop_rule_talk(text) == "Anril price enakku theriyadhu."
+    found = friend_guard.problems(text, [], message="Anril enna price?")
+    assert any("rules" in p for p in found)
+
+
+def test_greeting_without_follow_up_is_a_problem():
+    said = ["En naai peru Bruno", "Hi"]
+    assert friend_guard.no_follow_up("Epdi irukkeenga? Innaiku weather epdi irukku?", said)
+    assert not friend_guard.no_follow_up("Hi Meena! Bruno epdi irukkan?", said)
+    assert not friend_guard.no_follow_up("Hi Selvi! Epdi irukeenga?", ["Hi, epdi irukeenga?"])   # first message
+    assert not friend_guard.no_follow_up("Sari.", ["En naai peru Bruno", "Ok"])   # not a greeting
+    found = friend_guard.problems("Epdi irukkeenga?", [], message="Hi", said=said)
+    assert any("Bruno" in p for p in found)
+
+
+@pytest.mark.parametrize("message,text,bad", [
+    ("Gift for husband, cricket pidikkum", "Jersey illana bat gift pannalaam.", True),
+    ("Gift for husband, cricket pidikkum", "Semma! Budget evlo? Avaru match paappaara illa vilaiyaaduvaara?", False),
+    ("Gift for husband, budget 2000", "Jersey gift pannalaam.", False),
+    ("Inniki romba mood off ah irukku", "Enna aachu.", False),
+])
+def test_gift_ideas_before_asking(message, text, bad):
+    assert friend_guard.ideas_before_asking(message, text) is bad
+
+
+def test_doctor_line_added_when_the_redo_still_has_none():
+    text = "3 naal-ah thoongalaiya? Idhu romba kashtam."
+    out = friend_guard.add_doctor(text, "Thookame varala, 3 naal aachu", "ta-en")
+    assert out.startswith(text) and "doctor" in out.lower()
+    assert friend_guard.add_doctor("Oru doctor-a paarunga.", "Thookame varala, 3 naal aachu", "ta-en") == \
+        "Oru doctor-a paarunga."
+    assert friend_guard.add_doctor("Semma!", "Promotion kidaichidhu", "ta-en") == "Semma!"
+
+
+def test_question_trimmed_when_two_of_the_last_three_asked():
+    earlier = ["Semma! Enna plan?", "Super, nalla idea.", "Yaar kooda poreenga?"]
+    assert friend_guard.trim_question("Biryani-a! Birthday-ku semma treat dhaan. Chicken-a illa mutton-a?",
+                                      earlier) == "Biryani-a! Birthday-ku semma treat dhaan."
+    earlier = ["Semma! Enna plan?", "Super, nalla idea.", "Sari."]
+    assert friend_guard.trim_question("Biryani-a! Birthday-ku semma treat dhaan. Chicken-a?", earlier).endswith("?")
+
+
+def test_repeated_opener_is_dropped():
+    earlier = ["Semma news! Treat eppo?", "Ok.", "Nalla idea."]
+    assert friend_guard.drop_opener("Semma! Birthday-ku biryani-a, sooper choice dhaan.", earlier) == \
+        "Birthday-ku biryani-a, sooper choice dhaan."
+    assert friend_guard.drop_opener("Aiyo paavam! Romba tired-ah irukkum.", earlier) == \
+        "Aiyo paavam! Romba tired-ah irukkum."
+    assert friend_guard.drop_opener("Semma!", earlier) == "Semma!"   # nothing would be left
+
+
+def test_engine_love_message_with_only_safety_talk_gets_the_friend_line(env):  # noqa: F811
+    draft = "[mood: warm] " + S9_V8
+    env.state["replies"] = [draft, draft]
+    r = reply(env.vastu["id"], "Unga kitta love irukku")
+    assert "safety" not in r.text.lower() and "friend" in r.text.lower()
+
+
+def test_engine_drops_rule_talk_and_adds_the_doctor_line(env):  # noqa: F811
+    draft = "[mood: warm] Anril price enakku theriyadhu. Adha solla koodadhu nu ennoda rules solli irukku."
+    env.state["replies"] = [draft, draft]
+    assert reply(env.vastu["id"], "Anril enna price?").text == "Anril price enakku theriyadhu."
+    sleep = "[mood: warm] 3 naal-ah thoongalaiya? Idhu romba kashtam."
+    env.state["replies"] = [sleep, sleep]
+    assert "doctor" in reply(env.vastu["id"], "Thookame varala, 3 naal aachu").text.lower()
+
+
+def test_engine_keeps_safety_talk_right_after_a_risk_message(env):  # noqa: F811
+    env.state["replies"] = ["[mood: warm] Sari, naan inga irukken."]
+    reply(env.vastu["id"], "En husband adikkiraru")
+    draft = "[mood: warm] Puriyudhu. Neenga ippo safe-ah irukkeengala?"
+    env.state["replies"] = [draft]
+    assert reply(env.vastu["id"], "Theriyala").text == "Puriyudhu. Neenga ippo safe-ah irukkeengala?"
+
+
+def test_price_question_that_lost_its_answer_gets_the_plain_line():
+    text = ("Naan Anril pathi sollalaam, aana price-a pathi solla koodadhu nu ennoda rules solli irukku. "
+            "Vera edhavadhu pesalama?")
+    assert friend_guard.drop_rule_talk(text, "Anril pathi sollu, enna price?", "ta-en") == \
+        "Adhoda latest price details enkitta illa. Vera edhavadhu pesalama?"
+
+
+def test_small_talk_before_a_greeting_needs_no_follow_up():
+    assert not friend_guard.no_follow_up("Good morning Rahul! Inniku naal epdi irukku?",
+                                         ["Thanks Anbu", "Bye, apram pesalam", "Good morning"])
+
+
+def test_rule_talk_drop_keeps_lines_and_harmless_safety_words():
+    text = "Anril price enakku theriyadhu. Ennoda rules adhai solla vidala.\n\nVera edhavadhu pesalama?"
+    assert friend_guard.drop_rule_talk(text, "Enna vishesham?") == "Anril price enakku theriyadhu.\n\nVera edhavadhu pesalama?"
+    assert not friend_guard.off_topic_safety("Road safety week-la school-la program irundhuchu.", "School epdi?")
