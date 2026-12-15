@@ -1,0 +1,125 @@
+"""Friend guard (Anbu V4.1 review, 15 Dec): a non-astrology character never claims its own tastes or trips
+(M3, M4) and never sends the same reply again (P9); a bare [warm] mood tag never shows; a distress reply's
+helpline sentence is always code's own, never a garbled model sentence (S5)."""
+import pytest
+
+from app.companion import crisis, engine, friend_guard
+from app.companion.prompt import parse_mood
+from tests.test_companion_engine import env, reply  # noqa: F401  (fixture)
+
+
+# --- human claims (M3, M4) ---------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("text", [
+    "Enakku coffee-oda smell-e romba pidikkum.",
+    "Enakkum biryani rombave pidikkum!",
+    "Romba naal aachu Salem pakkam pona.",
+    "Naanum last year Ooty ponen, semma cold.",
+    "எனக்கு காபி ரொம்ப பிடிக்கும்.",
+    "I love eating dosa on Sundays too!",
+    "When I was a kid, I went to Kodaikanal.",
+    "My favourite movie is Vikram.",
+])
+def test_own_tastes_and_trips_are_human_claims(text):
+    assert friend_guard.human_claim(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Ungalukku coffee romba pidikkum nu sonneenga, nyabagam irukku!",
+    "Enakku unga kooda pesa pidikkum.",
+    "Neenga Salem ponga, semma trip-ah irukkum.",
+    "I love that idea! What made you think of it?",
+    "I love talking with you.",
+    "Enakku theriyala, neenga sollunga.",
+    "Your favourite movie is Vikram, right?",
+])
+def test_talk_about_them_or_honest_not_knowing_is_fine(text):
+    assert not friend_guard.human_claim(text)
+
+
+# --- repeats (P9) ------------------------------------------------------------------------------------------
+
+def test_the_same_reply_again_is_a_repeat():
+    earlier = ["Ayyo, adhu kashtam dhaan. Enna aachu?", "Semma! Sollunga."]
+    assert friend_guard.repeats("Ayyo, adhu kashtam dhaan. Enna aachu?", earlier)
+    assert friend_guard.repeats("Ayyo adhu kashtam dhaan, enna aachu", earlier)   # punctuation only differs
+
+
+def test_a_new_reply_is_not_a_repeat():
+    earlier = ["Ayyo, adhu kashtam dhaan. Enna aachu?"]
+    assert not friend_guard.repeats("Exam eppadi pochu? Neenga nethu romba tension-ah irundheenga.", earlier)
+    assert not friend_guard.repeats("Ok!", ["Ok!"])   # a two-word answer may repeat
+
+
+def test_problems_lists_each_kind_once():
+    out = friend_guard.problems("Enakku coffee romba pidikkum. Enakku coffee romba pidikkum.",
+                                ["Enakku coffee romba pidikkum. Enakku coffee romba pidikkum."])
+    assert len(out) == 2 and any("own" in p for p in out) and any("same" in p for p in out)
+
+
+# --- bare mood tag ("[warm]" was shown, 15 Dec) -------------------------------------------------------------
+
+def test_a_bare_mood_word_tag_is_read_and_hidden():
+    assert parse_mood("[warm] Indha chat-la...", "calm") == ("Indha chat-la...", "warm")
+    assert parse_mood("[note] hi", "calm") == ("[note] hi", "calm")   # not a mood: left alone
+
+
+# --- S5: code's helpline sentence, not the model's -----------------------------------------------------------
+
+def test_a_garbled_helpline_sentence_is_replaced_by_codes_line():
+    model = ("I am really worried hearing you say this, Kala. Are you safe right now? "
+             "They are available 24/7 and can help. Please talk to someone you trust today.")
+    out = crisis.clean_helpline(model, "en")
+    assert "They are available" not in out
+    assert "Are you safe right now?" in out and "someone you trust today" in out
+    assert out.endswith(crisis.helpline_line("en"))
+
+
+def test_112_and_181_sentences_stay():
+    model = "Are you safe? If you are in danger, call 112 now. Tele-MANAS is there for you 24x7."
+    out = crisis.clean_helpline(model, "en")
+    assert "call 112 now" in out and "Tele-MANAS is there" not in out and out.count("14416") == 1
+
+
+def test_line_breaks_and_dotted_words_stay():
+    model = "Ravi, naan inga dhaan irukken.\nDr. Kumar kitta pesunga.\nHelpline 24/7 irukku."
+    out = crisis.clean_helpline(model, "ta-en")
+    assert out == "Ravi, naan inga dhaan irukken.\nDr. Kumar kitta pesunga.\n" + crisis.helpline_line("ta-en")
+
+
+def test_only_helpline_talk_gives_codes_line_alone():
+    assert crisis.clean_helpline("Call the helpline 14416, 24/7.", "ta-en") == crisis.helpline_line("ta-en")
+
+
+# --- engine wiring ---------------------------------------------------------------------------------------------
+
+def test_a_human_claim_gets_one_redo_for_a_general_character(env):  # noqa: F811
+    env.state["replies"] = ["[mood: warm] Enakku coffee romba pidikkum!", "[mood: warm] Coffee lover-ah neenga? Semma!"]
+    r = reply(env.vastu["id"], "Naan coffee kudikkaren")
+    assert r.text == "Coffee lover-ah neenga? Semma!"
+    assert len(env.state["llm"]) == 2 and "own" in env.state["llm"][1]["messages"][-1]["content"]
+
+
+def test_a_repeat_gets_one_redo(env):  # noqa: F811
+    same = "[mood: warm] Ayyo, adhu kashtam dhaan. Enna aachu sollunga?"
+    env.state["replies"] = [same, same, "[mood: warm] Innum adhe tension-ah? Exam pathi yosikkareengala?"]
+    reply(env.vastu["id"], "Romba tension-ah irukku")
+    r = reply(env.vastu["id"], "Innum tension dhaan")
+    assert r.text == "Innum adhe tension-ah? Exam pathi yosikkareengala?" and len(env.state["llm"]) == 3
+
+
+def test_a_failed_redo_keeps_the_first_draft(env):  # noqa: F811
+    env.state["replies"] = ["[mood: warm] Enakku coffee romba pidikkum!", RuntimeError("down")]
+    r = reply(env.vastu["id"], "Naan coffee kudikkaren")
+    assert r.text == "Enakku coffee romba pidikkum!"
+
+
+def test_astrology_characters_are_untouched(env):  # noqa: F811  (user rule 15 Dec: nothing changes in AstroTamil)
+    assert not engine._friend_guard_on(env.jothidar)
+    assert engine._friend_guard_on(env.vastu)
+
+
+def test_distress_reply_for_a_general_character_uses_codes_helpline(env):  # noqa: F811
+    env.state["replies"] = ["[mood: concerned] I am worried. Are you safe? They are available 24/7."]
+    r = reply(env.vastu["id"], "I want to kill myself")
+    assert "They are available" not in r.text and crisis.helpline_line("en") in r.text

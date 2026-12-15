@@ -92,6 +92,29 @@ def with_helpline(text: str, language: str | None) -> tuple[str, bool]:
     return text + "\n" + helpline_line(language), True
 
 
+# A model's own helpline sentence can come out garbled ("They are available 24/7" before any helpline is named,
+# Anbu V4 S5, 15 Dec). For non-astrology characters code drops those sentences and adds its own line instead.
+# Sentences with 112 or 181 stay: those are the danger and women's lines, not the Tele-MANAS one.
+_HELPLINE_TALK = re.compile(r"tele-?\s*manas|14416|helpline|24\s*[/x×]\s*7|24 mani|24 மணி", re.IGNORECASE)
+_KEEP_NUMBERS = re.compile(r"\b(?:112|181)\b")
+# A sentence ends at . ? ! followed by a space or the line's end, so "Dr. Ravi" and "Rs.500" stay whole enough.
+_SENTENCE = re.compile(r".+?(?:[.?!](?=\s|$)|$)")
+
+
+def clean_helpline(text: str, language: str | None) -> str:
+    """The reply without the model's own helpline sentences (line breaks kept), then code's one helpline line.
+    Example: ('Are you safe? They are available 24/7.', 'en') -> 'Are you safe?\nIf things feel too heavy, ...'."""
+    lines = []
+    for raw_line in (text or "").split("\n"):
+        kept = [s.strip() for s in _SENTENCE.findall(raw_line)
+                if s.strip() and (_KEEP_NUMBERS.search(s) or not _HELPLINE_TALK.search(s))]
+        if kept or not raw_line.strip():
+            lines.append(" ".join(kept))
+    body = "\n".join(lines).strip()
+    line = helpline_line(language)
+    return f"{body}\n{line}" if body else line
+
+
 # Violence or abuse at home (AstroTamil 10 Dec, point 1): code's one safety line, no reading, no AI call.
 # A hitting verb in the present ("adikiraar", "அடிக்கிறாங்க") counts with a home or family word, never with a sport
 # word ("cricket la six adikiraan"). "adikadi" (often) and the past ("adichaanga") do not match.

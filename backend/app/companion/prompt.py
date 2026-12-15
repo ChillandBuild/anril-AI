@@ -49,7 +49,8 @@ def reply_language_block(language: str) -> str:
             f"messages and of this message. Names, and terms with no common word in {language}, may stay as they are.")
 
 
-_MOOD_TAG = re.compile(r"^\s*\[\s*mood\s*:\s*([a-z]+)\s*\]\s*", re.IGNORECASE)
+# "[mood: warm]", or the bare mood word "[warm]" the model sometimes writes (shown to the person, 15 Dec).
+_MOOD_TAG = re.compile(r"^\s*\[\s*(?:mood\s*:\s*([a-z]+)|(" + "|".join(MOODS) + r"))\s*\]\s*", re.IGNORECASE)
 _USED_TAG = re.compile(r"\[\s*used\s*:([^\]]*)\]\s*", re.IGNORECASE)
 _BRACKETS = str.maketrans({"[": "(", "]": ")"})
 
@@ -483,7 +484,7 @@ def parse_mood(raw: str, previous: str) -> tuple[str, str]:
     match = _MOOD_TAG.match(raw or "")
     if not match:
         return raw, previous
-    mood = match.group(1).lower()
+    mood = (match.group(1) or match.group(2)).lower()
     return raw[match.end():], mood if mood in MOODS else previous
 
 

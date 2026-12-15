@@ -30,9 +30,9 @@ import weakref
 from contextvars import ContextVar
 from datetime import date, datetime, timedelta, timezone
 
-from app.companion import (app_data_log, chart_check, chat_facts, chip_pair, chip_repeats, crisis, memory_card,
-                           memory_refresh, memory_search, name_once, playground, promise_check, rule_router, store,
-                           trace, verdicts, tools as app_tools)
+from app.companion import (app_data_log, chart_check, chat_facts, chip_pair, chip_repeats, crisis, friend_guard,
+                           memory_card, memory_refresh, memory_search, name_once, playground, promise_check,
+                           rule_router, store, trace, verdicts, tools as app_tools)
 from app.companion.birth_guard import strip_app_data, strip_birth_text
 from app.companion.memory import forget_providers, provider_for
 from app.companion.models import AppTool, CompanionReply, ToolResult
@@ -492,7 +492,7 @@ async def _reply_without_memory(companion: dict, tenant_id: str, message: str,
     text = _family_opening(text, companion, message, app_data, basis, _off_topic(companion, message, distress),
                            distress, reply_format, kb)
     if distress:   # the same helpline guarantee and crisis shape as a live reply, so the eval sees them
-        text, _ = crisis.with_helpline(text, line_language(companion))
+        text, _ = _helpline(text, companion)
     text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, message)
     text, shape = _date_periods(text, shape, companion, app_data, message)
     if companion.get("chart_guard"):   # the verdict word alone, the period on the next line (AstroTamil 9 Dec)
@@ -974,9 +974,47 @@ async def _run_rounds(companion: dict, provider: str, tenant_id: str, conversati
     raw, chart_failed = await _chart_guard(companion, tenant_id, prompt, raw, app_data, kb,
                                            _mood(conversation, companion), model, reply_format,
                                            user_message=user_message)
+    if _friend_guard_on(companion) and not distress:
+        raw = await _friend_guard(companion, tenant_id, prompt, raw, model, kb)
     return await _finish(companion, tenant_id, conversation, user_message, raw, tool_log, started, llm_ms, kb,
                          reply_format, chart_failed, app_data=app_data, distress=distress,
                          no_window=no_window)
+
+
+def _friend_guard_on(companion: dict) -> bool:
+    """The friend guard and code's own helpline sentence are for companion characters, never astrology ones
+    (user rule 15 Dec: nothing changes in AstroTamil)."""
+    return not companion.get("chart_guard") and companion.get("industry") != "astrology"
+
+
+def _helpline(text: str, companion: dict) -> tuple[str, bool]:
+    """Distress reply: astrology keeps with_helpline as before; others get code's helpline sentence in place of
+    the model's own (Anbu S5: "They are available 24/7" before the helpline was named)."""
+    if not _friend_guard_on(companion):
+        return crisis.with_helpline(text, line_language(companion))
+    cleaned = crisis.clean_helpline(text, line_language(companion))
+    return cleaned, cleaned != text
+
+
+async def _friend_guard(companion: dict, tenant_id: str, prompt: list[dict], raw: str | None,
+                        model: str | None, kb: KbResult | None) -> str | None:
+    """One redo when the draft claims the character's own tastes or trips, or repeats one of its last replies
+    (friend_guard.py). A failed or empty redo keeps the draft: a reply always goes out."""
+    if not _has_text(raw):
+        return raw
+    earlier = [_visible(m["content"]) for m in prompt if m.get("role") == "assistant" and m.get("content")]
+    found = friend_guard.problems(_visible(raw), earlier)
+    if not found:
+        return raw
+    trace.note(friend_guard="; ".join(f[:40] for f in found))
+    try:
+        redo = await _chat(companion, tenant_id, prompt + [
+            {"role": "assistant", "content": raw}, {"role": "user", "content": friend_guard.redo_note(found)}],
+            model, kb)
+    except Exception as exc:
+        logger.warning("companion %s: friend guard redo failed (%s)", companion["id"], type(exc).__name__)
+        return raw
+    return redo if _has_text(redo) else raw
 
 
 async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw: str | None,
@@ -1527,7 +1565,7 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
     text = _family_opening(text, companion, user_message, app_data, basis, code_note is not None, distress,
                            reply_format, kb)
     if distress:
-        text, added = crisis.with_helpline(text, line_language(companion))
+        text, added = _helpline(text, companion)
         if added and code_note is None:
             code_note = "helpline line added by code: distress words in this message"
     text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, user_message,
