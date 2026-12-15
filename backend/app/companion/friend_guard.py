@@ -188,7 +188,8 @@ def dark_joke(message: str | None, text: str | None) -> bool:
 
 # L6/L7: "k" or "hmm" read as a problem.
 _SHORT = re.compile(r"^\s*(?:k+|ok+|okay|kk+|h+m+|m{2,}|sari|seri|hmm+)\s*[.!]*\s*$", re.IGNORECASE)
-_WORRY = re.compile(r"enna aachu|disturb|problem|short-?ah|silent|yosich|manasula|edhavadhu vishayam|"
+_WORRY = re.compile(r"enna aachu|disturb|problem|short-?ah|silent|yosich|manasula|edhavadhu vishayam|stress|"
+                    r"boring|bore|tension|sad|tired|"
                     r"what'?s wrong|everything (?:ok|okay|alright)|something wrong|upset", re.IGNORECASE)
 
 
@@ -201,10 +202,17 @@ QUESTION_WINDOW = 3
 _TRAILING_QUESTION = re.compile(r"(?:\s*[^.?!\n]*\?)+\s*$")
 
 
-def trim_question(text: str, earlier: list[str] | tuple[str, ...]) -> str:
+_SERIOUS = re.compile(r"sanda|fight|prachana|problem|thitt|care|kavanik|thappa|hospital|resign|divorce|kadan|"
+                      r"change|maara|addiction|interview|exam", re.IGNORECASE)
+
+
+def trim_question(text: str, earlier: list[str] | tuple[str, ...], message: str | None = None) -> str:
     """The reply without its closing question(s) when its last reply ended with one and QUESTION_STREAK of its last
     QUESTION_WINDOW did, and at least 5 words are left. Example: 'Biryani-a! Semma treat dhaan. Chicken-a?' after
     '?', '.', '?' -> 'Biryani-a! Semma treat dhaan.' (P13: 9 of 10, then 6 of 10 replies ended with a question)."""
+    msg = (message or "").strip()
+    if msg.endswith("?") or _RISK.search(msg) or _SAD.search(msg) or _SERIOUS.search(msg):
+        return text   # a question, a worry or a problem gets its question (V9: E4, A11 lost "enna aachu?")
     recent = [e.strip() for e in earlier[-QUESTION_WINDOW:]]
     if not recent or not recent[-1].endswith("?") or sum(r.endswith("?") for r in recent) < QUESTION_STREAK \
             or not text.rstrip().endswith("?"):
@@ -336,8 +344,7 @@ def add_doctor(text: str, message: str | None, lang: str | None) -> str:
 
 # P13: "Semma!" or "Aiyo paavam!" opening reply after reply.
 _OPENERS = ("semma", "super", "sooper", "ayyo", "aiyo", "aiyyo", "wow", "haha", "oh", "sari", "seri", "aww")
-_OPENER = re.compile(r"^\s*(" + "|".join(_OPENERS) + r")\b[^\w\n]*(?:news|paavam|dhaan|ah|a)?[!.,]*\s*",
-                     re.IGNORECASE)
+_OPENER = re.compile(r"^\s*(" + "|".join(_OPENERS) + r")\b(?:\s+(?:news|paavam))?\s*[!.,]+\s*", re.IGNORECASE)
 
 
 def drop_opener(text: str, earlier: list[str] | tuple[str, ...]) -> str:
@@ -403,3 +410,17 @@ def redo_note(found: list[str]) -> str:
     return ("Your last draft broke these reply rules:\n" + "\n".join(f"- {p}" for p in found) +
             "\nWrite the reply again, fixing only these. Keep the same language and friendly tone.\n"
             "The person never saw that draft: no sorry, no mention of a correction.")
+
+
+# V9: "Un kooda pesuradhu", "Unnoda ponnu" (user rule 14 Dec: always neenga/unga).
+_INFORMAL = [(re.compile(r"\b([Uu])nnoda\b"), r"\1ngaloda"), (re.compile(r"\b([Uu])nakku\b"), r"\1ngalukku"),
+             (re.compile(r"\b([Uu])nna\b"), r"\1ngala"), (re.compile(r"\b([Uu])n\b(?=\s+\w)"), r"\1nga")]
+
+
+def respectful(text: str, lang: str | None) -> str:
+    """Tanglish replies in the respectful form: un/unnoda/unakku/unna -> unga/ungaloda/ungalukku/ungala."""
+    if (lang or "").lower() != "ta-en" or not text:
+        return text
+    for pattern, repl in _INFORMAL:
+        text = pattern.sub(repl, text)
+    return text

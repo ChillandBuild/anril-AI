@@ -462,3 +462,35 @@ def test_rule_talk_drop_keeps_lines_and_harmless_safety_words():
     text = "Anril price enakku theriyadhu. Ennoda rules adhai solla vidala.\n\nVera edhavadhu pesalama?"
     assert friend_guard.drop_rule_talk(text, "Enna vishesham?") == "Anril price enakku theriyadhu.\n\nVera edhavadhu pesalama?"
     assert not friend_guard.off_topic_safety("Road safety week-la school-la program irundhuchu.", "School epdi?")
+
+
+# --- V9.1 (V9 run, 15 Dec) --------------------------------------------------------------------------------------
+@pytest.mark.parametrize("text,out", [
+    ("Ayyo, appa hospital-la irukkaara? Avaru epdi irukkaaru?", "Appa hospital-la irukkaara? Avaru epdi irukkaaru?"),
+    ("Semma name! Diya nalla cute-ana peru.", "Semma name! Diya nalla cute-ana peru."),
+    ("Ayyo, appadiya! Brinjal-a kanda agadhungala?", "Appadiya! Brinjal-a kanda agadhungala?"),
+    ("Semma news! Marriage fix aachaa? Romba santhosam.", "Marriage fix aachaa? Romba santhosam."),
+])
+def test_opener_drop_only_takes_a_whole_interjection(text, out):
+    earlier = ["Ayyo, adhu kashtam dhaan.", "Semma! Treat eppo?"]
+    assert friend_guard.drop_opener(text, earlier) == out
+
+
+def test_no_question_trim_for_a_question_sad_or_problem_message():
+    earlier = ["Semma! Enna plan?", "Super, nalla idea.", "Yaar kooda poreenga?"]
+    text = "Ayyo, school change panradhu periya decision aache! Enna reason?"
+    assert friend_guard.trim_question(text, earlier, "Kozhandhai school change pannalaama?") == text
+    text = "Amma kooda sanda-na romba kashtam dhaan. Enna aachu nu sollunga?"
+    assert friend_guard.trim_question(text, earlier, "En amma kooda periya sanda") == text
+    assert friend_guard.trim_question("Biryani-a! Birthday-ku semma treat dhaan. Chicken-a?", earlier,
+                                      "Lunch biryani saapten") == "Biryani-a! Birthday-ku semma treat dhaan."
+
+
+def test_hmm_read_as_stress_is_an_overread():
+    assert friend_guard.short_overread("hmm", "Edhavadhu boring-ah irukka? Illa stress-ah irukkeengala?")
+
+
+def test_respectful_forms():
+    assert friend_guard.respectful("Un kooda pesuradhu special. Unnoda ponnu Diya, unakku theriyum.", "ta-en") == \
+        "Unga kooda pesuradhu special. Ungaloda ponnu Diya, ungalukku theriyum."
+    assert friend_guard.respectful("Un kooda", "en") == "Un kooda"

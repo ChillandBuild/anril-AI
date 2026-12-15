@@ -996,7 +996,8 @@ def _friend_finish(text: str, companion: dict, message: str | None) -> str:
     earlier = [_visible(e) for e in _EARLIER_REPLIES.get()]
     text = friend_guard.calm_reply(friend_guard.drop_safety(text, message, previous), message, previous, lang)
     text = friend_guard.add_doctor(friend_guard.drop_rule_talk(text, message, lang), message, lang)
-    return friend_guard.drop_opener(friend_guard.trim_question(text, earlier), earlier)
+    text = friend_guard.drop_opener(friend_guard.trim_question(text, earlier, message), earlier)
+    return friend_guard.respectful(text, lang)
 
 
 def _friend_guard_on(companion: dict) -> bool:
