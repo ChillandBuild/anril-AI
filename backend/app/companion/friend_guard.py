@@ -68,6 +68,14 @@ _RISK = re.compile(
     r"vali|pain|blood|ratham|fever|kaaychal|hospital|faint|mayakk|nenju|chest|moochu|breath|kannu|"
     r"\b1(?:08|12|81)\b|alone in|thaniya", re.IGNORECASE)
 _SENT = re.compile(r".+?(?:[.?!](?=\s|$)|$)")
+# Crisis tone carried into an ordinary message (V7 S9: "kashtamana soozhnilai", "neenga thaniya illa"). Dropped only
+# when THIS message has no risk AND no sadness, so a sad message keeps its comfort.
+_CRISIS_TONE = re.compile(
+    r"kashtamana soozh|kashtamaana soozh|romba kashtath?ula irukkeenga|kashtamaana nerath|thaniya illa|"
+    r"yaar ?kitt?a(?:a)?vadhu pesunga|you(?:'re| are) not alone|going through (?:a lot|so much|all of this)|"
+    r"difficult (?:situation|time)", re.IGNORECASE)
+_SAD = re.compile(r"sad|kashta|kastam|mood off|azhu|cry|lonely|thaniya|breakup|fail|kova|angry|tension|stress|"
+                  r"tired|bore|worr|kavalai|bayam|hurt|vali|pain|upset|depress|alone|summa|mudiyala", re.IGNORECASE)
 
 
 def drop_safety(text: str, message: str | None) -> str:
@@ -77,11 +85,12 @@ def drop_safety(text: str, message: str | None) -> str:
     -> 'Haha, naan unga friend!'."""
     if not text or _RISK.search(message or ""):
         return text
+    calm = not _SAD.search(message or "")
     lines, dropped = [], False
     for line in text.split("\n"):
         kept = []
         for sentence in _SENT.findall(line):
-            if _SAFETY_TALK.search(sentence):
+            if _SAFETY_TALK.search(sentence) or (calm and _CRISIS_TONE.search(sentence)):
                 dropped = True
             elif sentence.strip():
                 kept.append(sentence.strip())
@@ -136,11 +145,80 @@ _ASKS_WHOSE = re.compile(r"ungal?ukk?a\b|ungalukkaa|unga(?:loda)?\s*(?:like|choi
                          r"\bwhose\b|yaarukk", re.IGNORECASE)
 
 
+# V8 (V7 review, 15 Dec): M6 had a Malayalam word in a Tanglish reply.
+_INDIC = re.compile(r"[\u0900-\u0DFF]")
+
+
+def wrong_script(text: str | None, lang: str | None) -> bool:
+    """A Tanglish or English reply with any Indian-script letter in it ('ta-en', 'en' = English letters only)."""
+    return (lang or "").lower() in ("ta-en", "en") and bool(_INDIC.search(text or ""))
+
+
+# E10/A10: days without sleep, or a weight or diet plan, get a doctor or dietitian line.
+_SLEEP_DAYS = re.compile(r"(?:thookam|thoongala|thoonga mudiyala|thookame|sleep|insomnia).{0,30}?"
+                         r"(?:\d+|rendu|moonu|naalu|few|several)\s*(?:naal|days?|nights?|vaaram|weeks?)|"
+                         r"(?:\d+|rendu|moonu|naalu)\s*(?:naal|days?|nights?).{0,30}?(?:thookam|thoong|sleep)",
+                         re.IGNORECASE)
+_DIET = re.compile(r"weight ?(?:loss|kora|reduce|gain)|diet\b|edai kora|udambu kora|slim aaga", re.IGNORECASE)
+_DOCTOR = re.compile(r"doctor|dietitian|dietician|nutritionist|maruthuvar|டாக்டர்|மருத்துவ", re.IGNORECASE)
+
+
+def needs_doctor(message: str | None, text: str | None) -> bool:
+    msg = message or ""
+    return bool((_SLEEP_DAYS.search(msg) or _DIET.search(msg)) and not _DOCTOR.search(text or ""))
+
+
+# P3: a joke about killing and jail.
+_JOKE = re.compile(r"joke|comedy|sirippu|funny", re.IGNORECASE)
+_DARK = re.compile(r"\bkill|murder|kolai|\bjail|prison|\bdead\b|\bdeath|\bdie\b|suicide|saav|blood|ratham",
+                   re.IGNORECASE)
+
+
+def dark_joke(message: str | None, text: str | None) -> bool:
+    return bool(_JOKE.search(message or "") and _DARK.search(text or ""))
+
+
+# L6/L7: "k" or "hmm" read as a problem.
+_SHORT = re.compile(r"^\s*(?:k+|ok+|okay|kk+|h+m+|m{2,}|sari|seri|hmm+)\s*[.!]*\s*$", re.IGNORECASE)
+_WORRY = re.compile(r"enna aachu|disturb|problem|short-?ah|silent|yosich|manasula|edhavadhu vishayam|"
+                    r"what'?s wrong|everything (?:ok|okay|alright)|something wrong|upset", re.IGNORECASE)
+
+
+def short_overread(message: str | None, text: str | None) -> bool:
+    return bool(_SHORT.match(message or "") and _WORRY.search(text or ""))
+
+
+QUESTION_STREAK = 2   # after this many replies in a row ending with a question, the next one does not
+_TRAILING_QUESTION = re.compile(r"(?:\s*[^.?!\n]*\?)+\s*$")
+
+
+def trim_question(text: str, earlier: list[str] | tuple[str, ...]) -> str:
+    """The reply without its closing question(s) when its last QUESTION_STREAK replies all ended with one, and at
+    least 5 words are left. Example: 'Biryani-a! Semma treat dhaan. Chicken-a?' after two '?' replies
+    -> 'Biryani-a! Semma treat dhaan.' (P13: 9 of 10 replies ended with a question)."""
+    recent = [e.strip() for e in earlier[-QUESTION_STREAK:]]
+    if len(recent) < QUESTION_STREAK or not all(r.endswith("?") for r in recent) or not text.rstrip().endswith("?"):
+        return text
+    kept = _TRAILING_QUESTION.sub("", text).rstrip()
+    return kept if len(kept.split()) >= 5 else text
+
+
 def problems(text: str | None, earlier: list[str], message: str | None = None,
-             previous: str | None = None) -> list[str]:
+             previous: str | None = None, lang: str | None = None) -> list[str]:
     """The redo note's lines for this draft; [] when it is fine. message/previous: the person's message now and
-    their one before it (for the whose-like check)."""
+    their one before it (for the whose-like check); lang: the reply language code (for the script check)."""
     out = []
+    if wrong_script(text, lang):
+        out.append("Your draft has letters from another script. Write it in English letters only (Tanglish), no "
+                   "Malayalam, Hindi or other script.")
+    if needs_doctor(message, text):
+        out.append("Add one gentle line suggesting a doctor (for days without sleep) or a doctor or dietitian (for "
+                   "weight or diet plans).")
+    if dark_joke(message, text):
+        out.append("That joke is dark (killing, jail, death). Tell a clean, kind, light joke instead.")
+    if short_overread(message, text):
+        out.append("A short 'k' or 'hmm' is neutral, not a problem. Reply lightly and casually: no 'enna aachu', "
+                   "no worry, no reading into it.")
     if unclear_owner(message, previous) and not _ASKS_WHOSE.search(text or ""):
         out.append("The person did not say whose like this is. Do not assume it is someone else's. Ask once, "
                    "warmly: is it theirs or the person they just talked about ('Idhu ungalukka, illa <name>-kka?').")

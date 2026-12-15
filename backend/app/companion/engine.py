@@ -1027,7 +1027,7 @@ async def _friend_guard(companion: dict, tenant_id: str, prompt: list[dict], raw
     earlier = [_visible(m["content"]) for m in prompt if m.get("role") == "assistant" and m.get("content")]
     said = [m["content"] for m in prompt if m.get("role") == "user" and isinstance(m.get("content"), str)]
     found = friend_guard.problems(_visible(raw), earlier, message=said[-1] if said else None,
-                                  previous=said[-2] if len(said) > 1 else None)
+                                  previous=said[-2] if len(said) > 1 else None, lang=line_language(companion))
     if not found:
         return raw
     trace.note(friend_guard="; ".join(f[:40] for f in found))
@@ -1593,7 +1593,8 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
         if added and code_note is None:
             code_note = "helpline line added by code: distress words in this message"
     elif _friend_guard_on(companion):   # no risk in THIS message: no "are you safe" lines (Anbu V6: S9, S14)
-        text = friend_guard.drop_safety(text, user_message)
+        text = friend_guard.trim_question(friend_guard.drop_safety(text, user_message),
+                                          [_visible(e) for e in _EARLIER_REPLIES.get()])
     text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, user_message,
                                 conversation["end_user_id"])
     text, shape = _date_periods(text, shape, companion, app_data, user_message)

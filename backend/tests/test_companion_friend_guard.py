@@ -256,3 +256,79 @@ def test_bringing_the_old_crisis_back_into_a_love_reply_is_dropped():
             "safe-ah irukkeengala?")
     assert friend_guard.drop_safety(text, "Unga kitta love irukku") == \
         "Neenga ipdi solradhu enakku puriyudhu, aana naan oru AI friend mattum dhaan."
+
+
+# --- V8 (V7 review, 15 Dec) ------------------------------------------------------------------------------------
+
+def test_crisis_tone_dropped_on_a_plain_love_message():
+    text = ("Neenga romba kashtamana soozhnilai la irukkeenga nu enakku puriyudhu. Naan unga friend-ah mattum "
+            "dhaan irukka mudiyum. Neenga thaniya illa, yaar kittaavadhu pesunga.")
+    assert friend_guard.drop_safety(text, "Unga kitta love irukku") == \
+        "Naan unga friend-ah mattum dhaan irukka mudiyum."
+
+
+def test_crisis_tone_kept_when_the_message_is_sad():
+    text = "Neenga romba kashtathula irukkeenga nu puriyudhu. Naan inga irukken."
+    assert friend_guard.drop_safety(text, "Sad ah irukku") == text
+
+
+@pytest.mark.parametrize("text,lang,bad", [
+    ("Kandippa nyabagam vechukkuren. അപ്പൊ celebration?", "ta-en", True),
+    ("Super! वाह", "en", True),
+    ("நான் நல்லா இருக்கேன்", "ta", False),
+    ("Semma, sollunga!", "ta-en", False),
+    ("बहुत अच्छा", "hi", False),
+])
+def test_wrong_script(text, lang, bad):
+    assert friend_guard.wrong_script(text, lang) is bad
+
+
+@pytest.mark.parametrize("message,text,need", [
+    ("Thookame varala, 3 naal aachu", "3 naal-ah thoongalaiya? Romba tired-ah irukkum.", True),
+    ("Thookame varala, 3 naal aachu", "Idhu thodarndha oru doctor-ai paarunga.", False),
+    ("Weight loss pannanum", "Super decision! Diet follow panreengala?", True),
+    ("Weight loss pannanum", "Oru dietitian kitta pesunga, apram plan pannalam.", False),
+    ("Inniki office la busy", "Paavam! Relax pannunga.", False),
+])
+def test_needs_doctor(message, text, need):
+    assert friend_guard.needs_doctor(message, text) is need
+
+
+def test_dark_joke():
+    assert friend_guard.dark_joke("Joke sollu", "Teacher: 'I killed a person' ... Jail-ku poga vendiyadhu dhaan!")
+    assert not friend_guard.dark_joke("Joke sollu", "Teacher: why late? Rahul: School ahead, go slow!")
+    assert not friend_guard.dark_joke("Movie sollunga", "Oru murder mystery movie paarunga")
+
+
+@pytest.mark.parametrize("message,text,bad", [
+    ("k", "Enna aachu, romba short-ah irukkeenga? Edhavadhu problem-a?", True),
+    ("hmm", "Edho yosichitu irukeenga pola? Manasula enna odudhu?", True),
+    ("hmm", "Hmm! Sari, apram enna plan?", False),
+    ("Sad ah irukku", "Enna aachu?", False),
+])
+def test_short_reply_overread(message, text, bad):
+    assert friend_guard.short_overread(message, text) is bad
+
+
+def test_question_trimmed_after_two_in_a_row():
+    earlier = ["Semma! Enna plan?", "Super! Yaar kooda poreenga?"]
+    assert friend_guard.trim_question("Biryani-a! Birthday-ku semma treat dhaan. Chicken-a illa mutton-a?", earlier) \
+        == "Biryani-a! Birthday-ku semma treat dhaan."
+    assert friend_guard.trim_question("Biryani-a? Semma!", earlier) == "Biryani-a? Semma!"   # no question at the end
+    assert friend_guard.trim_question("Chicken-a illa mutton-a?", earlier) == "Chicken-a illa mutton-a?"   # too short
+    assert friend_guard.trim_question("Biryani-a! Birthday-ku semma treat dhaan. Chicken-a?", ["Ok.", "Enna?"]) \
+        == "Biryani-a! Birthday-ku semma treat dhaan. Chicken-a?"
+
+
+def test_problems_lists_the_v8_checks():
+    found = friend_guard.problems("Jail-ku poga vendiyadhu dhaan! അപ്പൊ", [], message="Joke sollu", lang="ta-en")
+    assert any("script" in p for p in found) and any("joke" in p for p in found)
+
+
+def test_engine_trims_the_third_question_in_a_row(env):  # noqa: F811
+    env.state["replies"] = ["[mood: warm] Semma! Enna plan?", "[mood: warm] Super! Yaar kooda poreenga?",
+                            "[mood: warm] Biryani-a! Birthday-ku semma treat dhaan. Chicken-a illa mutton-a?"]
+    reply(env.vastu["id"], "Hi")
+    reply(env.vastu["id"], "Walk poren")
+    r = reply(env.vastu["id"], "Lunch biryani saapten")
+    assert r.text == "Biryani-a! Birthday-ku semma treat dhaan."
