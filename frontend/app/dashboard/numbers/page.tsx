@@ -86,10 +86,6 @@ const QUALITY_BG: Record<QualityRating, string> = {
 // The backend stores Meta's TIER_UNLIMITED as 1,000,000.
 const UNLIMITED_TIER = 1_000_000;
 
-function getTierLabel(tier: number): string {
-  return tier >= UNLIMITED_TIER ? "No daily limit" : `Can send ${tier.toLocaleString()} a day`;
-}
-
 function formatLimit(tier: number): string {
   return tier >= UNLIMITED_TIER ? "Unlimited" : tier.toLocaleString();
 }
@@ -1110,9 +1106,10 @@ function NumbersPageContent() {
                   const limit = num.health?.broadcast_cap ?? null;
                   // Resting or not yet verified by Meta: this number sends no broadcasts at all today.
                   const noBroadcasts = num.health?.state === "resting" || num.health?.state === "meta_pending";
-                  const sendPct = limit !== null && limit > 0
-                    ? Math.min(((num.health?.sent_24h ?? 0) / limit) * 100, 100)
-                    : 0;
+                  const sent24h = num.health?.sent_24h ?? 0;
+                  // Warm-up is the one limit that belongs to a single number.
+                  const hasWarmUpCap = num.health?.state === "warming" && limit !== null && limit > 0 && !noBroadcasts;
+                  const sendPct = hasWarmUpCap ? Math.min((sent24h / limit) * 100, 100) : 0;
                   const showsQualitySteps = num.quality_rating !== null && num.quality_rating !== "green";
 
                   return (
@@ -1229,9 +1226,10 @@ function NumbersPageContent() {
                                 </button>
                               </div>
 
-                              <span className="whitespace-nowrap font-label text-[11px] text-on-surface-muted">
-                                {num.messaging_tier !== null ? getTierLabel(num.messaging_tier) : "Limit not reported yet"}
-                              </span>
+                              {/* The daily limit is the portfolio's, shared by every number: it's on the card above, not per number. */}
+                              {num.messaging_tier === null && (
+                                <span className="whitespace-nowrap font-label text-[11px] text-on-surface-muted">Limit not reported yet</span>
+                              )}
 
                               {num.meta_phone_number_id && (
                                 <details className="font-label text-[11px] text-on-surface-muted">
@@ -1247,39 +1245,37 @@ function NumbersPageContent() {
 
                         {/* Center/Right: Capacity Meter + Action Toolbar */}
                         <div className="flex flex-col gap-4 border-t border-border/60 pt-4 sm:flex-row sm:items-center sm:justify-between">
-                          {/* Send Meter */}
+                          {/* Send Meter: a bar only while warming up (that cap is this number's own). Otherwise a
+                              plain count -- the limit is shared by all numbers and shown on the card above. */}
                           <div className="w-full space-y-1.5 sm:max-w-[280px]">
                             <div className="flex items-center justify-between text-xs">
                               <span className="font-label text-[11px] font-bold text-on-surface-muted">
-                                {num.health?.state === "warming" ? "Warm-up limit" : "Daily Limit"}
+                                {hasWarmUpCap ? "Warm-up limit" : "Sent in last 24 hours"}
                               </span>
                               <span className="font-mono font-bold text-on-surface text-[11px]">
-                                {limit === null || noBroadcasts ? "—" : `${(num.health?.sent_24h ?? 0).toLocaleString()} / ${formatLimit(limit)}`}
+                                {noBroadcasts ? "—" : hasWarmUpCap ? `${sent24h.toLocaleString()} / ${formatLimit(limit)}` : sent24h.toLocaleString()}
                               </span>
                             </div>
-                            <div className="w-full h-2 rounded-full bg-surface-mid overflow-hidden">
-                              <div
-                                className={cn(
-                                  "h-full rounded-full transition-all duration-500",
-                                  sendPct > 80 ? "bg-red-500" : sendPct > 50 ? "bg-amber-500" : "bg-emerald-500"
-                                )}
-                                style={{ width: `${limit === null || noBroadcasts ? 0 : Math.max(sendPct, 2)}%` }}
-                              />
-                            </div>
+                            {hasWarmUpCap && (
+                              <div className="w-full h-2 rounded-full bg-surface-mid overflow-hidden">
+                                <div
+                                  className={cn(
+                                    "h-full rounded-full transition-all duration-500",
+                                    sendPct > 80 ? "bg-red-500" : sendPct > 50 ? "bg-amber-500" : "bg-emerald-500"
+                                  )}
+                                  style={{ width: `${Math.max(sendPct, 2)}%` }}
+                                />
+                              </div>
+                            )}
                             <div className="flex items-center justify-between text-[10px] text-on-surface-muted font-label">
-                              <span>{limit === null || noBroadcasts ? "" : `${Math.round(sendPct)}% sent`}</span>
                               <span>
                                 {num.health?.state === "resting"
                                   ? "No broadcasts while resting"
                                   : num.health?.state === "meta_pending"
                                   ? "Can't send until verified"
-                                  : limit === null
-                                  ? "No limit from Meta yet"
-                                  : limit >= UNLIMITED_TIER
-                                  ? "No cap"
-                                  : limit - (num.health?.sent_24h ?? 0) > 0
-                                  ? `${(limit - (num.health?.sent_24h ?? 0)).toLocaleString()} left`
-                                  : "Limit reached"}
+                                  : hasWarmUpCap
+                                  ? limit - sent24h > 0 ? `${(limit - sent24h).toLocaleString()} left today` : "Warm-up limit reached"
+                                  : "People outside their 24-hour chat window"}
                               </span>
                             </div>
                           </div>

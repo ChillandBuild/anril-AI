@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Activity, Building2, Check, CheckCircle2, Loader2, Megaphone, MessageSquare, Smartphone, Sparkles, Store } from "lucide-react";
+import { Activity, Briefcase, Building2, Check, CheckCircle2, Loader2, Megaphone, MessageSquare, Smartphone, Sparkles, Store } from "lucide-react";
 import type { MarketplaceStatus } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { FacebookIcon, timeAgo } from "./ui";
@@ -123,6 +123,9 @@ export default function ChannelsOverview({
   const phoneDisplay = val("meta_phone_display") ?? val("meta_phone_number_id");
   const verifiedName = val("meta_verified_name");
   const wabaId = val("meta_waba_id");
+  // Saved by the number sync: the Meta business portfolio that owns this WABA (its daily limit is shared).
+  const portfolioId = val("meta_business_portfolio_id");
+  const portfolioName = val("meta_business_portfolio_name");
   const pageName = val("facebook_page_name") ?? val("facebook_page_id");
   const igUsername = val("instagram_username");
   const adsName = val("meta_ads_account_name");
@@ -267,7 +270,7 @@ export default function ChannelsOverview({
 
         {/* ── Account strip / value props ────────────────────────────────── */}
         {metaConnected ? (
-          <dl className="grid border-y border-border-subtle bg-gradient-to-r from-emerald-50/50 via-[#f9fcf9] to-primary-50/40 sm:grid-cols-2 lg:grid-cols-4">
+          <dl className="grid border-y border-border-subtle bg-gradient-to-r from-emerald-50/50 via-[#f9fcf9] to-primary-50/40 sm:grid-cols-2 xl:grid-cols-5">
             <StripCell
               icon={MessageSquare}
               iconBg="bg-emerald-100/90 text-emerald-700 ring-1 ring-emerald-400/25"
@@ -298,6 +301,17 @@ export default function ChannelsOverview({
               mono
             />
             <StripCell
+              icon={Briefcase}
+              iconBg="bg-amber-100/90 text-amber-700 ring-1 ring-amber-400/25"
+              cellBg="hover:bg-gradient-to-br hover:from-amber-50/70 hover:to-white"
+              label="Meta business portfolio"
+              value={portfolioName || portfolioId}
+              emptyText="Shows after the next number sync"
+              detail={portfolioName && portfolioId ? <span className="font-mono text-[11px] font-semibold text-amber-700">{portfolioId}</span> : null}
+              detailMono
+              title="Meta sets the daily messaging limit for the whole portfolio. Every WhatsApp number in it shares that limit."
+            />
+            <StripCell
               icon={FacebookIcon}
               iconBg="bg-blue-100/90 text-blue-600 ring-1 ring-blue-400/25"
               cellBg="hover:bg-gradient-to-br hover:from-blue-50/70 hover:to-white"
@@ -310,6 +324,7 @@ export default function ChannelsOverview({
               iconBg="bg-primary-100/90 text-primary-600 ring-1 ring-primary-400/25"
               cellBg="hover:bg-gradient-to-br hover:from-primary-50/70 hover:to-white"
               label="Ad account"
+              className="sm:col-span-2 xl:col-span-1"
               value={adsName}
               detail={adsId ? <span className="font-mono text-[11px] font-semibold text-primary-700">{adsId}</span> : null}
               detailMono
@@ -497,6 +512,9 @@ function StripCell({
   mono = false,
   detailMono = false,
   cellBg = "",
+  emptyText = "Not linked",
+  title,
+  className,
 }: {
   icon: IconType;
   iconBg: string;
@@ -506,12 +524,18 @@ function StripCell({
   mono?: boolean;
   detailMono?: boolean;
   cellBg?: string;
+  emptyText?: string;
+  title?: string;
+  className?: string;
 }) {
   return (
     <div
+      title={title}
       className={cn(
-        "group relative min-w-0 border-b border-border-subtle/80 px-5 py-3 transition-all duration-200 hover:bg-white/95 sm:px-6 sm:py-3.5 sm:[&:nth-child(n+3)]:border-b-0 lg:border-b-0 lg:border-l lg:first:border-l-0",
+        // Five cells: two per row from sm (the last one spans the row), all in one row from xl.
+        "group relative min-w-0 border-b border-border-subtle/80 px-5 py-3 transition-all duration-200 hover:bg-white/95 last:border-b-0 sm:px-6 sm:py-3.5 sm:border-l sm:[&:nth-child(odd)]:border-l-0 xl:border-b-0 xl:[&:not(:first-child)]:border-l",
         cellBg,
+        className,
       )}
     >
       <div className="flex items-start gap-3">
@@ -521,7 +545,7 @@ function StripCell({
         <div className="min-w-0 flex-1">
           <dt className="font-label text-[9px] font-bold uppercase tracking-[0.14em] text-ink-muted">{label}</dt>
           <dd className={cn("mt-1 truncate font-display text-[13.5px] font-bold leading-tight text-ink", mono && "font-mono text-[13px] font-medium tabular-nums tracking-tight")}>
-            {value ?? <span className="font-body text-[12.5px] font-medium text-ink-muted">Not linked</span>}
+            {value ?? <span className="font-body text-[12.5px] font-medium text-ink-muted">{emptyText}</span>}
           </dd>
           {detail && (
             <div className={cn("mt-0.5 truncate font-body text-[11px] leading-tight text-ink-secondary", detailMono && "font-mono tabular-nums tracking-tight")}>

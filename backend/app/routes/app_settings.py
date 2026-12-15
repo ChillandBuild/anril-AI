@@ -247,7 +247,9 @@ _CHANNEL_CREDENTIAL_KEYS: dict[str, frozenset[str]] = {
 # they are removed only when the last Meta channel goes (see disconnect_channel).
 _DISCONNECT_PLAN: dict[str, dict] = {
     "whatsapp": {
-        "keys": ("meta_access_token", "meta_phone_number_id", "meta_waba_id", "whatsapp_mode"),
+        # The portfolio keys come from number_sync.PORTFOLIO_KEYS (a test keeps them in step).
+        "keys": ("meta_access_token", "meta_phone_number_id", "meta_waba_id", "whatsapp_mode",
+                 "meta_business_portfolio_id", "meta_business_portfolio_name", "meta_business_portfolio_waba"),
         "assets": (("whatsapp_business_account", "meta_waba_id"), ("whatsapp_phone_number", "meta_phone_number_id")),
     },
     "instagram": {

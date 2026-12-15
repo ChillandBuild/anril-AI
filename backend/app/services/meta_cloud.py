@@ -1440,18 +1440,20 @@ async def list_all_templates(
     return templates
 
 
-async def get_waba_owner_business_id(waba_id: str, tenant_id: Optional[str] = None) -> Optional[str]:
-    """The business portfolio that owns this WABA. Meta's messaging limit belongs to that portfolio,
-    so two WABAs under one portfolio share it. None when Meta refuses or leaves it out."""
+async def get_waba_owner_business(waba_id: str, tenant_id: Optional[str] = None) -> Optional[dict]:
+    """{"id", "name"} of the business portfolio that owns this WABA. Meta's messaging limit belongs to that
+    portfolio, so two WABAs under one portfolio share it. None when Meta refuses or leaves it out."""
     _, tok = _creds("placeholder", None, tenant_id)
     async with httpx.AsyncClient(timeout=15.0) as client:
         resp = await client.get(f"{_GRAPH_BASE}/{waba_id}", params={"fields": "owner_business_info"},
                                 headers={"Authorization": f"Bearer {tok}"})
     if not resp.is_success:
-        logger.warning("get_waba_owner_business_id failed: %s %s", resp.status_code, resp.text[:300])
+        logger.warning("get_waba_owner_business failed: %s %s", resp.status_code, resp.text[:300])
         return None
     owner = resp.json().get("owner_business_info")
-    return str(owner["id"]) if isinstance(owner, dict) and owner.get("id") else None
+    if not isinstance(owner, dict) or not owner.get("id"):
+        return None
+    return {"id": str(owner["id"]), "name": str(owner.get("name") or "")}
 
 
 async def list_waba_phone_numbers(
