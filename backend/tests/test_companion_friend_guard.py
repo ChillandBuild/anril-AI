@@ -702,3 +702,48 @@ def test_v13_people_nudge_not_repeated_or_at_night():
 def test_v13_topic_pileup_kept_when_they_are_low():
     t = "Exam, amma kooda sanda, ippo idhuvum nu ellame ore nerathula nadandhu manasu kanama irukkum."
     assert not friend_guard.topic_pileup(t, "En boyfriend breakup pannitaan")
+
+
+# ---- V14 (V13 review): love-me message, flat one-liners, old worries brought in, own-feeling lines ----
+
+def test_v14_love_me_care_line_is_affection():
+    msg = "Ennai love pannunga please"
+    assert friend_guard.affection("Unga mela enakku romba care irukku, naan unga kooda iruppen.", msg)
+    assert friend_guard.dependency("Naan unga friend, so unga kooda eppovum nalla pesi, unga kooda iruppen.", "hi")
+
+
+def test_v14_bare_reply_to_love_me_gets_friend_line():
+    out = friend_guard.calm_reply("Naan unga AI friend, Meena!", "Ennai love pannunga please", None, "ta-en")
+    assert out.startswith("Aww") and "AI friend" in out
+    assert friend_guard.calm_reply("Haha, semma!", "Biryani na enakku love", None, "ta-en") == "Haha, semma!"
+
+
+def test_v14_flat_reply_on_opinion_or_disclosure():
+    assert friend_guard.flat_reply("Adhu unga personal view-nu theriyudhu.",
+                                   "Ponnungalukku padippu thevai illa, kalyanam thaan mukkiyam")
+    assert friend_guard.flat_reply("Adhu romba lonely-ah feel aagala?", "Enakku 28 vayasu, innum oru relationship kooda illa")
+    assert any("flat line" in p for p in friend_guard.problems("Puriyudhu, neenga horoscope-a romba nambuveenga pola!", [],
+                                                               message="Horoscope paathu thaan ellam mudivu pannuven"))
+    assert not friend_guard.flat_reply("Semma combination!", "Mazhai paathutu tea kudichitu irukken")
+    assert not friend_guard.flat_reply("Sari, naan konjam amaidhiya irukken.", "Unga advice ellam waste, shut up pannunga")
+
+
+def test_v14_topic_bleed():
+    assert friend_guard.topic_bleed("Latest result theriyadhu. Exam-ku ready-ah?", "IPL 2026 winner?") == ["exam"]
+    assert any("not about interview" in p for p in friend_guard.problems(
+        "Naalaiku interview irukku, prepare pannunga.", [], message="Office leave pottu unga kooda pesitte irukken"))
+    assert friend_guard.topic_bleed("Naalaiku interview-ku ready-ah?", "Hi") == []
+    assert friend_guard.topic_bleed("Exam-um interview-um serndhu kashtam.", "Exam fail aayitten") == []
+    assert friend_guard.topic_bleed("Kalyanam nalla nadakkattum!", "Bye, apram pesalam") == []
+
+
+def test_v14_own_feeling_lines_feed_dependency():
+    for line in ("Naan unga kooda pesuradhula romba happy-ah irukken!", "Unga kooda pesuradhu enakku pidichirukku.",
+                 "Unga kavalaiya kekkuradhu enakku romba mukkiyam."):
+        assert friend_guard.dependency(line, "hi"), line
+    assert not friend_guard.dependency("Romba happy-ah irukku idhai kekkumbodhu!", "Promotion kidaichidhu")
+
+
+def test_v14_flat_and_bleed_leave_breaks_and_medical_advice_alone():
+    assert not friend_guard.flat_reply("Sari Meena, nalla break eduthuttu varunga!", "Naan oru week pesa maatten")
+    assert friend_guard.topic_bleed("Udane hospital-ku ponga.", "Kozhandhai fever 104") == []

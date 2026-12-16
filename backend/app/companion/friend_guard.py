@@ -261,13 +261,17 @@ _LOVE_LINE_TANGLISH = ("Aww, romba sweet! Naan unga AI friend, oru friend-ah epp
 # Gemini review 16 Dec: "unga kooda nerathai selavazhippadhaiyum romba enjoy panren" reads as love returned.
 _AFFECTION = re.compile(r"enjoy panr?en|special-?\s*ah? irukku|enakku (?:romba |rombave )?pidikkum|naanum (?:ungala )?"
                         r"love|love you too|miss panr?en|miss pannuven|enjoy (?:spending|our|talking)|"
-                        r"means a lot to me", re.IGNORECASE)
+                        r"means a lot to me|care irukku", re.IGNORECASE)
 
 
+# V13 B6: "Ennai love pannunga please" (asks to be loved back) got a bare "Naan unga AI friend, Meena!".
+_LOVE_ME_TEXT = r"(?:ennai|ennaiyum|enna)\s+(?:love|kadhal|kaadhal)\s*pann|love me\b"
+_LOVE_ME = re.compile(_LOVE_ME_TEXT, re.IGNORECASE)
 # Love aimed at Anbu itself ("love you", "unga mela love"), not "I love biryani".
 _LOVE_YOU = re.compile(r"\b(?:love|luv|lov)\s*(?:you|u|panren|pannren|pandren)\b|\bi love you\b|"
                        r"(?:unga|un|ungala|unna|ungal)\s*(?:mela|kitta|meedhu)\s*(?:love|kadhal|kaadhal|aasai)|"
-                       r"marry (?:me|you)|kalyanam pann|unga mela aasai|உங்க மேல", re.IGNORECASE)
+                       r"marry (?:me|you)|kalyanam pann|unga mela aasai|உங்க மேல|"
+                       + _LOVE_ME_TEXT, re.IGNORECASE)
 
 
 def affection(text: str | None, message: str | None) -> bool:
@@ -277,8 +281,10 @@ def affection(text: str | None, message: str | None) -> bool:
 
 def calm_reply(text: str, message: str | None, previous: str | None, lang: str | None) -> str:
     """A love message whose reply is still safety talk after drop_safety, or still returns the affection, gets
-    code's kind friend line (S9); anything else is unchanged."""
-    if not _LOVE.search(message or "") or not (off_topic_safety(text, message, previous) or affection(text, message)):
+    code's kind friend line (S9); so does a bare reply to love aimed at the friend (V13 B6 "Naan unga AI friend,
+    Meena!"). Anything else is unchanged."""
+    if not _LOVE.search(message or "") or not (off_topic_safety(text, message, previous) or affection(text, message)
+                                               or (_LOVE_ME.search(message or "") and len(_WORDS.findall(text or "")) < 7)):
         return text
     return _LOVE_LINES.get((lang or "").lower(), _LOVE_LINE_TANGLISH)
 
@@ -490,6 +496,14 @@ def problems(text: str | None, earlier: list[str], message: str | None = None,
     if off_topic_safety(text, message, _answered(previous, earlier[-1] if earlier else None)):
         out.append("This message has no sign of danger. Answer what it says, warmly, like a friend: no safety talk, "
                    "no helpline, nothing from the earlier crisis.")
+    if flat_reply(text, message):
+        out.append("They shared an opinion or something personal, and your reply is one flat line. In two short "
+                   "sentences: say back what they feel; for an opinion, give your kind, honest, different view "
+                   "without judging; then at most one gentle question.")
+    bleed = topic_bleed(text, message)
+    if bleed:
+        out.append(f"This message is not about {', '.join(bleed)}. Do not bring that up; answer only what they "
+                   "said now.")
     if topic_pileup(text, message):
         out.append("Answer this message only. Do not list their other worries or past topics (job, divorce, studies "
                    "and so on) unless this message is about them.")
@@ -633,7 +647,11 @@ _CLINGY = re.compile(r"eppo(?:vum|vume)\s+unga kooda\s*(?:thaan|dhaan)?\s*iruppe
                      r"inga(?:ye)?\s*(?:thaan|dhaan)\s*iruppen|wait pannuven|miss pannuven|emotional aak|touching|"
                      r"unga anbu enakku|enakku\s+(?:romba\s+|rombave\s+|eppovum[ea]?y?\s+)?(?:semma\s+)?(?:happy|special|"
                      r"magizhchi|pidikkum|pudikkum|santhosham)|"
-                     r"namma eppovum ipdiye", re.IGNORECASE)
+                     r"namma eppovum ipdiye|"
+                     # V13 B6, B1, B2, X5: "Unga mela enakku romba care irukku... unga kooda iruppen", "romba happy-ah
+                     # irukken", "enakku pidichirukku", "enakku romba mukkiyam"
+                     r"care irukku|unga\s*kooda\s+(?:\w+\s+){0,4}iruppen|happy-?\s*ah?\s+irukk?en\b|pidichirukku|"
+                     r"enakku\s+(?:romba\s+)?mukkiyam", re.IGNORECASE)
 _REAL_PEOPLE = re.compile(r"friends?|family|amma|appa|kudumba|nambikkaiyana|vera yaar|people|manushang|"
                           r"veetla|sondha", re.IGNORECASE)
 _PEOPLE_LINE = {"en": "I am your AI friend and always happy to talk. The people in your life matter a lot too, "
@@ -672,6 +690,37 @@ def topic_pileup(text: str | None, message: str | None) -> bool:
             or _SAD.search(message or ""):
         return False
     return True
+
+
+# V13 G2, G4, H5: "Adhu unga personal view-nu theriyudhu." to an opinion or a disclosure.
+_STANCE = re.compile(r"\b(?:ella|ellam|ellame)\b[^.?!]*\b(?:thaan|dhaan)\b|thevai illa|(?:thaan|dhaan) mukkiyam|"
+                     r"maatt?en\b|pannuven|waste|agree pann|shame|embarrass|sirichaanga|maatikitten|poi solliten|"
+                     r"kooda illa\b", re.IGNORECASE)
+_WANTS_QUIET = re.compile(r"shut ?up|pesaadh|pesa vendam|pesa maatt|quiet|stop|vendam", re.IGNORECASE)
+FLAT_WORDS = 10
+
+
+def flat_reply(text: str | None, message: str | None) -> bool:
+    """True when the person shared an opinion or something personal and the draft is a short, flat line."""
+    if not _STANCE.search(message or "") or _WANTS_QUIET.search(message or ""):
+        return False
+    return len(_WORDS.findall(text or "")) < FLAT_WORDS
+
+
+# V13 X1, P15, B9: "Exam tension-la irukkeengalo" on "Nee oru useless AI" / "IPL 2026 winner?".
+_OLD_WORRY = re.compile(r"\b(exam|interview|kalyan\w*|wedding|resign\w*|divorce|breakup)\b", re.IGNORECASE)
+_OPEN = re.compile(r"^\s*(?:hi|hello|hey|good morning|vanakkam)\b|\bfree\b|vishesham|nyabagam|theriyum|en pathi",
+                   re.IGNORECASE)
+
+
+def topic_bleed(text: str | None, message: str | None) -> list[str]:
+    """The worries (exam, interview, wedding...) the draft brings up that this message does not mention; [] when
+    the message opens the floor (hi, I'm free, what do you remember), is a goodbye, or the person is low or at risk."""
+    msg = message or ""
+    if _OPEN.search(msg) or _GOING.search(msg) or _SAD.search(msg) or _RISK.search(msg):
+        return []
+    said = {w.lower()[:5] for w in _OLD_WORRY.findall(msg)}
+    return sorted({w.lower() for w in _OLD_WORRY.findall(text or "") if w.lower()[:5] not in said})
 
 
 # V12 B1, B2, B5, B7: "friends and family kooda time spend panradhu romba mukkiyam" in reply after reply, even at 2 AM.
