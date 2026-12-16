@@ -999,6 +999,7 @@ def _friend_finish(text: str, companion: dict, message: str | None) -> str:
     text = friend_guard.drop_stock(text, earlier)
     text = friend_guard.add_doctor(friend_guard.drop_rule_talk(text, message, lang), message, lang)
     text = friend_guard.drop_opener(friend_guard.trim_question(text, earlier, message), earlier)
+    text = friend_guard.drop_casual(friend_guard.drop_redo_sorry(text, message), message)
     return friend_guard.respectful(text, lang)
 
 

@@ -349,8 +349,69 @@ _GIFT = re.compile(r"\bgift|present\b|parisu|enna vaanga|vaangi kudukk|surprise 
 _BUDGET = re.compile(r"budget|₹|\brs\.?\s*\d|\d{3,}|rupees|ruba", re.IGNORECASE)
 
 
+_ASKS_BUDGET = re.compile(r"budget|evlo|selavu|price range|how much|kaasu|range-?la", re.IGNORECASE)
+
+
 def ideas_before_asking(message: str | None, text: str | None) -> bool:
-    return bool(_GIFT.search(message or "") and not _BUDGET.search(message or "") and "?" not in (text or ""))
+    """V10 A8: the draft ended 'enna ninaikkureenga?' after three ideas, so a '?' alone is not asking first."""
+    return bool(_GIFT.search(message or "") and not _BUDGET.search(message or "")
+                and not _ASKS_BUDGET.search(text or ""))
+
+
+# V10 M3: "Coffee pidikkum, tea pidikkadhu" ... "Enakku enna pidikkum?" -> "neenga sollave illaye".
+_NEVER_TOLD = re.compile(r"sollave illa|sonnadhe illa|innum sollala|sollala(?:ye)?\b|never told|haven't told|"
+                         r"have not told|didn't tell|did not tell", re.IGNORECASE)
+
+
+def forgot_told(text: str | None, message: str | None, said: list[str] | None) -> str | None:
+    """The person asks what they like, said a like or dislike earlier, and the draft says they never told it:
+    returns that earlier message (for the redo note), else None."""
+    if not (_LIKE.search(message or "") and _NEVER_TOLD.search(text or "")):
+        return None
+    for earlier in reversed((said or [])[:-1]):
+        if _LIKE.search(earlier):
+            return earlier
+    return None
+
+
+# V10 P12: "Movie suggest pannunga" -> "Birthday-kku nalla jolly-ana movie paakalam." (no names)
+_SUGGEST = re.compile(r"suggest|recommend|sollunga|sollu|edhavadhu", re.IGNORECASE)
+_TITLED = re.compile(r"movie|padam|film|song|paattu|paatu|book|series|show", re.IGNORECASE)
+_TITLE = re.compile(r"['\"‘“][^'\"’”]{2,40}['\"’”]|[A-Z][a-z]+\s+[A-Z][a-z]+|[a-z]\s+[A-Z][a-z]{3,}\b(?!-)")
+
+
+def no_titles(message: str | None, text: str | None) -> bool:
+    return bool(_SUGGEST.search(message or "") and _TITLED.search(message or "") and not _TITLE.search(text or ""))
+
+
+# V10 P3: a redo still opened "Haha, sorry, adhu konjam over-a poiduchu!" (the person never saw the draft).
+_REDO_SORRY = re.compile(r"^\s*(?:haha,?\s*|oh,?\s*)?sorry\b[^.!?\n]*?(?:over|thappa|mistake|my bad|correct)"
+                         r"[^.!?\n]*[.!?]+\s*", re.IGNORECASE)
+_COMPLAINT = re.compile(r"bor(?:e|ing)|thapp|wrong|mistake|kova|hurt|sad|bad|mosam|worst|not funny|sorry",
+                        re.IGNORECASE)
+
+
+def drop_redo_sorry(text: str, message: str | None) -> str:
+    if _COMPLAINT.search(message or ""):
+        return text
+    out = _REDO_SORRY.sub("", text, count=1)
+    return out if out.strip() else text
+
+
+# V10 L6/L7: "machi" from L5 carried into "k" and "hmm". Mirror it only while the person uses it.
+_CASUAL_THEM = re.compile(r"\b(?:machi|macha|machan|bro|dei|dai|da)\b", re.IGNORECASE)
+_CALL = r"(?:machi|macha|machan|bro)"
+_CASUAL_US = re.compile(r"(?:^|(?<=[.!?]\s))\s*" + _CALL + r"\s*[,!]\s*|(?<![.!?]),?\s*\b" + _CALL + r"\b(?=\s*[!?.,]|\s*$)",
+                        re.IGNORECASE)
+
+
+def drop_casual(text: str, message: str | None) -> str:
+    if _CASUAL_THEM.search(message or ""):
+        return text
+    out = _CASUAL_US.sub("", text).strip()
+    if out == text.strip():
+        return text
+    return out[:1].upper() + out[1:] if out else text
 
 
 # E10: the redo still had no doctor line.
@@ -437,8 +498,13 @@ def problems(text: str | None, earlier: list[str], message: str | None = None,
         out.append(f"They just greeted you. Greet back and follow up naturally on what they told you recently "
                    f"({told}).")
     if ideas_before_asking(message, text):
-        out.append("Do not give gift ideas yet. Ask one short question first: their budget, or what the person "
-                   "likes.")
+        out.append("Do not give gift ideas yet. Ask one short question first: their budget.")
+    told = forgot_told(text, message, said)
+    if told:
+        out.append(f"They did tell you earlier: '{told}'. Answer from that exactly; never say they did not tell you.")
+    if no_titles(message, text):
+        out.append("They asked for suggestions. Name 2 or 3 real, well-known titles (no made-up ones), then one "
+                   "short line on why.")
     if human_claim(text):
         out.append("Do not claim your own tastes, food, trips or past: you have none. Talk about theirs instead.")
     if copied(text, earlier) and not repeats(text, earlier):   # a whole repeat gets the note below instead

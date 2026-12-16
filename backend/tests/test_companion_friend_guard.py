@@ -558,3 +558,44 @@ def test_affection_only_for_love_aimed_at_anbu():
     from app.companion import friend_guard
     assert not friend_guard.affection("Semma, enakku romba pidikkum!", "I love biryani")
     assert friend_guard.calm_reply("Semma choice!", "I love biryani", None, "ta-en") == "Semma choice!"
+
+
+def test_gift_ideas_with_a_closing_question_still_need_the_budget_first():
+    from app.companion import friend_guard
+    assert friend_guard.ideas_before_asking("Gift for husband, cricket pidikkum", "Jersey or a signed bat? enna ninaikkureenga?")
+    assert not friend_guard.ideas_before_asking("Gift for husband", "Semma! Budget evlo-nu sollunga?")
+    assert not friend_guard.ideas_before_asking("Gift for husband, budget 2000", "Jersey nalla irukkum.")
+
+
+def test_forgot_told_finds_the_earlier_like():
+    from app.companion import friend_guard
+    said = ["Coffee pidikkum, tea pidikkadhu", "Enakku enna pidikkum?"]
+    assert friend_guard.forgot_told("Neenga sollave illaye!", "Enakku enna pidikkum?", said) == said[0]
+    assert friend_guard.forgot_told("Wife peru sollave illaye!", "En wife peru enna?", ["Brinjal pidikkadhu", "En wife peru enna?"]) is None
+    assert any("did tell you" in p for p in friend_guard.problems("Sollave illaye!", [], "Enakku enna pidikkum?", said=said))
+
+
+def test_no_titles_when_suggestions_asked():
+    from app.companion import friend_guard
+    assert friend_guard.no_titles("Movie suggest pannunga", "Jolly-ana movie paakalam.")
+    assert not friend_guard.no_titles("Movie suggest pannunga", "'Super Deluxe' illa 'Maaveeran' try pannunga.")
+    assert not friend_guard.no_titles("Joke sollu", "Haha, idho oru joke.")
+
+
+def test_redo_sorry_dropped_unless_they_complained():
+    from app.companion import friend_guard
+    assert friend_guard.drop_redo_sorry("Haha, sorry, adhu over-a poiduchu! Idho oru joke.", "Joke sollu") == "Idho oru joke."
+    assert friend_guard.drop_redo_sorry("Sorry nga, bore adichirukkum!", "Neenga boring").startswith("Sorry")
+
+
+def test_casual_call_only_while_they_use_it():
+    from app.companion import friend_guard
+    assert friend_guard.drop_casual("Puriyudhu machi! Vera enna?", "hmm") == "Puriyudhu! Vera enna?"
+    assert friend_guard.drop_casual("Bro, enna news?", "hi") == "Enna news?"
+    assert friend_guard.drop_casual("Summa irukken machi!", "Dei machi enna panra?") == "Summa irukken machi!"
+    assert friend_guard.drop_casual("Brother-in-law eppo varaaru?", "hi") == "Brother-in-law eppo varaaru?"
+
+
+def test_a_capital_after_a_comma_is_not_a_title():
+    from app.companion import friend_guard
+    assert friend_guard.no_titles("Movie suggest pannunga", "Semma, Birthday-kku jolly movie paakalam.")
