@@ -72,6 +72,10 @@ async def _send_text(db, tenant_id: str, lead_id: str | None, phone: str, body: 
 
 async def _send_reorder(db, tenant_id: str, lead: dict, phone: str, body: str) -> bool:
     from app.services import shop_links
+    from app.services.shop_settings import order_mode
+    if order_mode(tenant_id) == "chat":  # an In chat business never hands out the web shop
+        from app.services import shop_chat_menu
+        return await shop_chat_menu.to_catalogue(db, tenant_id, lead.get("id"), phone, body)
     try:
         token = shop_links.issue_token(db, tenant_id, str(lead["id"]))
     except Exception as e:

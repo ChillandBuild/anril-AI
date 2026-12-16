@@ -172,3 +172,25 @@ def test_talk_to_us_ends_browsing_so_typing_reaches_the_staff(db, sent):
     with patch("app.services.ai_reply._trigger_chat_escalation"):
         tap(db, "shop:talk")
     assert tap(db, text="geometry") is False
+
+
+@pytest.mark.parametrize("said", ["ok", "wait", "cancel", "call me please"])
+def test_everyday_words_while_waiting_for_the_address_go_to_the_normal_reply(db, sent, said):
+    tap(db, "shop:qty:geo:-:1")
+    tap(db, "shop:order")
+    assert "pincode" in last_words(sent)
+    assert tap(db, text=said) is False
+
+
+def test_my_orders_with_none_offers_the_catalogue_not_the_web_link(db, sent):
+    assert tap(db, "shop:orders") is True
+    assert not sent["url"].called
+    assert [b["title"] for b in sent["buttons"].call_args.args[2]] == ["View catalogue"]
+
+
+def test_a_reorder_note_in_chat_mode_offers_the_catalogue_not_the_web_link(db, sent):
+    from app.services import shop_cod
+    with patch("app.services.shop_settings.order_mode", return_value="chat"):
+        run(shop_cod._send_reorder(db, T1, {"id": LEAD}, PHONE, "Order D-1 is cancelled. Tap below to order again."))
+    assert not sent["url"].called
+    assert [b["id"] for b in sent["buttons"].call_args.args[2]] == ["shop:catalogue"]

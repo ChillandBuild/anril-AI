@@ -371,6 +371,11 @@ async def take_order(db, tenant_id: str, lead_id: str, phone: str, order: dict, 
                           [("shop:order", "Order"), ("shop:catalogue", "Add more"), ("shop:cart", "View cart")])
 
 
+async def to_catalogue(db, tenant_id: str, lead_id: str, phone: str, body: str) -> bool:
+    """For an In chat business, the View catalogue button where the web shop's Open shop link used to go."""
+    return await _buttons(db, tenant_id, lead_id, phone, body, [("shop:catalogue", "View catalogue")])
+
+
 async def not_open(db, tenant_id: str, lead_id: str, phone: str) -> bool:
     """A cart came in while this business doesn't take orders in the chat: answered, never sent to the AI."""
     return await _say(db, tenant_id, lead_id, phone,
@@ -479,7 +484,8 @@ async def typed_address(db, tenant_id: str, lead_id: str, phone: str, text: str,
     flat = " ".join((text or "").split())
     pins = _PINCODE.findall(flat)
     if not pins:
-        if "?" in flat:
+        # Only something shaped like an address is asked again; "ok", "wait", a question go to the normal reply.
+        if "?" in flat or len(flat.split()) < 3 or not ("," in flat or any(ch.isdigit() for ch in flat)):
             return False
         return await _say(db, tenant_id, lead_id, phone, "Please add the 6-digit pincode to your address.")
     pin = pins[-1]

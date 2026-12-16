@@ -102,6 +102,8 @@ async def _welcome(db, tenant_id: str, lead_id: str, phone: str, settings: dict)
 
 
 async def _open_shop(db, tenant_id: str, lead_id: str, phone: str, body: str = "Here's our shop") -> bool:
+    if shop_settings.order_mode(tenant_id) == "chat":
+        return await shop_chat_menu.to_catalogue(db, tenant_id, lead_id, phone, body)
     url = shop_links.shop_url(shop_links.issue_token(db, tenant_id, lead_id))
     return await shop_cod._send_url(db, tenant_id, lead_id, phone, body, "Open shop", url)
 
