@@ -1,9 +1,10 @@
 "use client";
 import Link from "next/link";
 import useSWR from "swr";
-import { AlertTriangle, CheckCircle2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
 import { operatorFetch, relTime } from "@/lib/operator";
-import { isKnownAttentionHref, type AttentionItem, type AttentionResponse } from "@/lib/operatorAttention";
+import { attentionHref, type AttentionItem, type AttentionResponse } from "@/lib/operatorAttention";
+import { SmsCreditRequestsCard } from "../components/sms-credit-requests-card";
 
 const SEVERITY_STYLE: Record<AttentionItem["severity"], { label: string; cls: string }> = {
   critical: { label: "Critical", cls: "bg-danger/10 text-danger" },
@@ -31,12 +32,13 @@ export default function NeedsAttentionPage() {
 
   return (
     <div className="mx-auto max-w-5xl px-6 py-6">
-      <div className="mb-6 flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-ink">Needs attention</h1>
-          <p className="mt-1 text-sm text-ink-muted">Everything waiting on you, most urgent first. Open an item to act on it.</p>
-        </div>
-        <button onClick={() => void mutate()} className="text-xs font-semibold text-primary hover:underline">Refresh</button>
+      <div className="mb-5 flex items-center justify-end">
+        <button
+          onClick={() => void mutate()}
+          className="flex h-8 items-center gap-1.5 rounded-lg border border-border bg-white px-2.5 text-xs font-semibold text-ink-secondary transition-colors hover:bg-surface-mid hover:text-ink"
+        >
+          <RefreshCw size={13} aria-hidden /> Refresh
+        </button>
       </div>
 
       {error && !data && <p role="alert" className="text-sm text-danger">Couldn&apos;t load this page. Try Refresh.</p>}
@@ -61,7 +63,7 @@ export default function NeedsAttentionPage() {
             <ul className="divide-y divide-border rounded-card border border-border bg-white shadow-sm">
               {data.items.map((item, i) => {
                 const style = SEVERITY_STYLE[item.severity] ?? SEVERITY_STYLE.info;
-                const href = isKnownAttentionHref(item.href) ? item.href : "/operator";
+                const href = attentionHref(item);
                 return (
                   <li key={`${item.kind}-${i}`} className="flex items-center gap-3 px-4 py-3">
                     {item.severity === "critical" && <AlertTriangle size={16} className="shrink-0 text-danger" />}
@@ -74,7 +76,7 @@ export default function NeedsAttentionPage() {
                         {item.detail}{item.created_at ? ` · waiting ${relTime(item.created_at)}` : ""}
                       </p>
                     </div>
-                    <Link href={href} className="shrink-0 text-xs font-semibold text-primary hover:underline">Open</Link>
+                    <Link href={href} className="inline-flex h-7 shrink-0 items-center rounded-md border border-border bg-white px-2.5 text-[11.5px] font-semibold text-primary transition-colors hover:border-primary/40 hover:bg-primary-light">Open</Link>
                   </li>
                 );
               })}
@@ -82,6 +84,11 @@ export default function NeedsAttentionPage() {
           )}
         </>
       )}
+
+      {/* SMS credit asks are acted on here (they used to sit on the Clients page). */}
+      <div className="mt-6">
+        <SmsCreditRequestsCard />
+      </div>
     </div>
   );
 }

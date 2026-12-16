@@ -469,10 +469,6 @@ export default function SubscriptionPage() {
 
   return (
     <div className="p-7 space-y-6">
-      <div>
-        <h1 className="font-display text-lg font-bold text-ink">Subscription</h1>
-        <p className="text-xs text-ink-muted mt-0.5">Price the catalog clients build their cart from, and author discounted packages.</p>
-      </div>
 
       <div className="flex gap-1 rounded-2xl bg-[#e2e8f0]/60 p-1 w-fit">
         <button

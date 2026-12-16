@@ -197,12 +197,7 @@ export default function SubscriptionRequestsPage() {
 
   return (
     <div className="p-7 space-y-6">
-      <div>
-        <h1 className="font-display text-lg font-bold text-ink">Subscription Requests</h1>
-        <p className="text-xs text-ink-muted mt-0.5">
-          {tenantFilter ? "Filtered to one tenant." : "Cart submissions and top-up asks awaiting review."}
-        </p>
-      </div>
+      {tenantFilter && <p className="text-xs font-semibold text-ink-muted">Filtered to one client.</p>}
 
       <div className="flex gap-2">
         {(["submitted", "approved", "rejected"] as const).map(s => (

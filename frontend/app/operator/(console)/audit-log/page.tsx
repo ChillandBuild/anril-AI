@@ -97,11 +97,7 @@ export default function AuditLogPage({ searchParams }: { searchParams?: { claude
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-8 py-8">
-      <div className="flex items-center justify-between gap-4 flex-wrap mb-6">
-        <div>
-          <h1 className="text-2xl font-bold text-ink">Audit Log</h1>
-          <p className="text-sm text-ink-muted mt-1">Track all operator actions across clients.</p>
-        </div>
+      <div className="flex items-center justify-end gap-4 flex-wrap mb-6">
         <div className="flex items-center gap-3 flex-wrap">
           <div className="flex items-center gap-2">
             <button
@@ -136,7 +132,7 @@ export default function AuditLogPage({ searchParams }: { searchParams?: { claude
           </div>
           <button
             onClick={load}
-            className="flex items-center gap-1.5 px-3 py-2 text-sm text-ink-secondary hover:text-ink border border-border rounded-xl hover:bg-surface-mid transition-colors"
+            className="flex h-8 items-center gap-1.5 rounded-lg border border-border bg-white px-2.5 text-xs font-semibold text-ink-secondary transition-colors hover:bg-surface-mid hover:text-ink"
           >
             <RefreshCw size={14} className={loading ? "animate-spin" : ""} /> Refresh
           </button>

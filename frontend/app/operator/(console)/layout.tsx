@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { createOperatorClient } from "@/lib/supabase/server";
-import { OperatorSidebar } from "./components/operator-sidebar";
+import { ConsoleShell } from "./components/console-shell";
 import { BackendUnreachable } from "@/components/backend-unreachable";
 import { CommandPalette } from "./components/command-palette";
 
@@ -51,12 +51,9 @@ export default async function OperatorLayout({ children }: { children: React.Rea
   if (!isAdmin) redirect("/dashboard");
 
   return (
-    <div className="min-h-screen bg-background">
-      <OperatorSidebar userEmail={user.email || ""} />
+    <>
+      <ConsoleShell userEmail={user.email || ""}>{children}</ConsoleShell>
       <CommandPalette />
-      <main className="min-h-[calc(100vh-4rem)]">
-        {children}
-      </main>
-    </div>
+    </>
   );
 }

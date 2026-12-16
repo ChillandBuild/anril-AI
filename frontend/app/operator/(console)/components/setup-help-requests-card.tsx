@@ -8,7 +8,7 @@ import { LifeBuoy } from "lucide-react";
 import { toast } from "sonner";
 import { finishOperatorSetupHelpRequest, getOperatorSetupHelpRequests, type OperatorSetupHelpRequest } from "@/lib/setupHelpApi";
 
-const buttonClass = "inline-flex h-8 items-center justify-center rounded-lg border border-border px-3 text-xs font-semibold text-ink hover:bg-surface-low disabled:opacity-50";
+const buttonClass = "inline-flex h-7 items-center justify-center rounded-md border border-border bg-white px-2.5 text-[11.5px] font-semibold text-ink transition-colors hover:bg-surface-mid disabled:opacity-50";
 
 const KIND_LABEL: Record<string, string> = { catalogue: "Add their catalogue" };
 

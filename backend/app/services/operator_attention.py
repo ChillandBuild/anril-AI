@@ -76,10 +76,10 @@ def build_attention(*, alerts, subscription_requests, password_help, sms_credits
                               None, r.get("business_name"), r.get("created_at"), "/operator/password-help"))
     for r in sms_credits:
         requests.append(_item("sms_credits", "request", "SMS credits request", "A client asked for more SMS credits",
-                              r.get("tenant_id"), r.get("tenant_name"), r.get("created_at"), "/operator"))
+                              r.get("tenant_id"), r.get("tenant_name"), r.get("created_at"), "/operator/attention#sms-credits"))
     for r in setup_help:
         requests.append(_item("setup_help", "request", "Setup help request", "A client asked the Anril team to set something up",
-                              r.get("tenant_id"), r.get("tenant_name"), r.get("created_at"), "/operator"))
+                              r.get("tenant_id"), r.get("tenant_name"), r.get("created_at"), "/operator/clients"))
     requests.sort(key=lambda i: i["created_at"] or "")  # waiting longest first
 
     return {

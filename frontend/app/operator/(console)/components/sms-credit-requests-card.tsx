@@ -8,7 +8,7 @@ import { Coins } from "lucide-react";
 import { toast } from "sonner";
 import { finishOperatorSmsCreditRequest, getOperatorSmsCreditRequests, type OperatorSmsCreditRequest } from "@/lib/operator";
 
-const buttonClass = "inline-flex h-8 items-center justify-center rounded-lg border border-border px-3 text-xs font-semibold text-ink hover:bg-surface-low disabled:opacity-50";
+const buttonClass = "inline-flex h-7 items-center justify-center rounded-md border border-border bg-white px-2.5 text-[11.5px] font-semibold text-ink transition-colors hover:bg-surface-mid disabled:opacity-50";
 
 // Open "Add credit" requests from every SMS client. Prem tops up in the reseller panel, then marks them here.
 export function SmsCreditRequestsCard() {
@@ -32,7 +32,7 @@ export function SmsCreditRequestsCard() {
 
   const items = requests.data?.items ?? [];
   return (
-    <section className="mb-6 rounded-card border border-border bg-white p-4 shadow-sm">
+    <section id="sms-credits" className="mb-6 scroll-mt-20 rounded-card border border-border bg-white p-4 shadow-sm">
       <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-ink"><Coins size={16} className="text-ink-muted" /> SMS credit requests{requests.data ? ` (${items.length})` : ""}</h2>
       {requests.error && !requests.data ? <p role="alert" className="text-sm text-danger">Couldn&apos;t load credit requests. <button className="font-semibold underline" onClick={() => void requests.mutate()}>Retry</button></p>
         : requests.isLoading && !requests.data ? <p className="text-xs text-ink-muted">Loading requests…</p>

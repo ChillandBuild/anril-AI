@@ -269,19 +269,13 @@ export default function McpPage() {
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-8 py-8">
-      <div className="flex items-end justify-between gap-4 flex-wrap mb-6">
-        <div>
-          <h1 className="text-2xl font-bold text-ink">MCP</h1>
-          <p className="text-sm text-ink-muted mt-1">
-            Lets AI apps like Claude work with Anril. Your own connector on top, one switch per client below.
-          </p>
-        </div>
+      <div className="flex items-end justify-end gap-4 flex-wrap mb-6">
         <button
           type="button"
           onClick={load}
-          className={`flex items-center gap-1.5 px-3 py-2 text-sm text-ink-secondary hover:text-ink border border-border rounded-xl hover:bg-surface-mid transition-colors ${FOCUS}`}
+          className={`flex h-8 items-center gap-1.5 rounded-lg border border-border bg-white px-2.5 text-xs font-semibold text-ink-secondary transition-colors hover:bg-surface-mid hover:text-ink ${FOCUS}`}
         >
-          <RefreshCw size={14} className={loading || clientsLoading ? "animate-spin" : ""} /> Refresh
+          <RefreshCw size={13} className={loading || clientsLoading ? "animate-spin" : ""} /> Refresh
         </button>
       </div>
 
@@ -356,7 +350,7 @@ export default function McpPage() {
                   type="button"
                   onClick={() => setConfirmOpen(true)}
                   disabled={switching}
-                  className={`px-4 py-2 text-sm font-medium text-danger border border-danger/30 rounded-xl hover:bg-danger/5 transition-colors disabled:opacity-50 ${FOCUS}`}
+                  className={`h-8 rounded-lg border border-danger/30 px-3 text-xs font-semibold text-danger hover:bg-danger/5 transition-colors disabled:opacity-50 ${FOCUS}`}
                 >
                   Switch off
                 </button>
@@ -367,7 +361,7 @@ export default function McpPage() {
                   onClick={resetSignIn}
                   disabled={switching}
                   title="Removes Claude's saved sign-in at Supabase, so the next connect shows the Allow screen again"
-                  className={`px-4 py-2 text-sm font-medium text-ink-secondary border border-border rounded-xl hover:bg-surface-mid transition-colors disabled:opacity-50 ${FOCUS}`}
+                  className={`h-8 rounded-lg border border-border bg-white px-3 text-xs font-semibold text-ink-secondary hover:bg-surface-mid transition-colors disabled:opacity-50 ${FOCUS}`}
                 >
                   Reset sign-in
                 </button>

@@ -27,7 +27,7 @@ export function DeleteClientView({ tenantId, clientName }: { tenantId: string; c
     setDeleting(true);
     try {
       await apiFetch(`/api/v1/operator/clients/${tenantId}`, { method: "DELETE" });
-      router.push("/operator");
+      router.push("/operator/clients");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to delete client");
       setDeleting(false);

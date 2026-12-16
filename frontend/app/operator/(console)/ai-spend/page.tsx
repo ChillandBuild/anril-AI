@@ -2,7 +2,7 @@
 import { formatDate } from "@/lib/utils";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Cpu, TrendingUp, TrendingDown } from "lucide-react";
+import { TrendingUp, TrendingDown } from "lucide-react";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts";
 import { operatorFetch } from "@/lib/operator";
 import { RateManagementPanel } from "./RateManagementPanel";
@@ -182,15 +182,7 @@ export default function AiSpendPage() {
 
   return (
     <div className="mx-auto max-w-6xl px-6 py-6">
-      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-xl font-bold text-ink">
-            <Cpu size={20} className="text-ink-muted" /> AI Spend
-          </h1>
-          <p className="mt-1 max-w-xl text-sm text-ink-muted">
-            Fleet-wide token consumption and estimated cost across every client — you fund every provider account, so this is where you see who&apos;s costing you the most.
-          </p>
-        </div>
+      <div className="mb-5 flex flex-wrap items-start justify-end gap-3">
         <div className="flex flex-col items-end gap-2">
           <div className="inline-flex rounded-lg bg-surface-mid p-0.5">
             {(["30", "90", "all", "custom"] as Range[]).map(r => (

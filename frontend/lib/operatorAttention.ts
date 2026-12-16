@@ -29,14 +29,20 @@ export interface AttentionResponse {
 export const ATTENTION_HREFS = {
   subscription_request: "/operator/subscription-requests",
   password_help: "/operator/password-help",
-  sms_credits: "/operator",
-  setup_help: "/operator",
+  sms_credits: "/operator/attention#sms-credits",
+  setup_help: "/operator/clients",
 } as const;
 
 /** A link from the feed is followed only when it stays inside the Admin console, or is the Developer console's
  *  Schedulers page (failing jobs). */
 export function isKnownAttentionHref(href: string): boolean {
   return href === "/operator" || href === "/developer/schedulers" || (href.startsWith("/operator/") && !href.startsWith("//"));
+}
+
+/** Where an item opens. Request kinds use the frontend's own map, so an older backend's links still land right. */
+export function attentionHref(item: AttentionItem): string {
+  if (item.kind !== "alert") return ATTENTION_HREFS[item.kind];
+  return isKnownAttentionHref(item.href) ? item.href : "/operator";
 }
 
 export function attentionBadge(counts: AttentionCounts): string | null {

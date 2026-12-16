@@ -49,7 +49,7 @@ function RequestCard({ request, onDone }: { request: HelpRequest; onDone: () => 
         <button
           onClick={markDone}
           disabled={saving}
-          className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-primary px-4 text-sm font-semibold text-white disabled:opacity-60"
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-white shadow-sm disabled:opacity-60"
         >
           <Check size={15} /> {saving ? "Saving…" : "Mark done (I called them back)"}
         </button>
@@ -81,13 +81,6 @@ export default function PasswordHelpPage() {
 
   return (
     <div className="space-y-6 p-4 sm:p-7">
-      <div>
-        <h1 className="font-display text-lg font-bold text-ink">Password help</h1>
-        <p className="mt-0.5 text-xs text-ink-secondary">
-          People who tapped &quot;Forgot password&quot; on the login page. Call them back, set a new password for them,
-          then mark the request done.
-        </p>
-      </div>
 
       <div className="flex gap-2">
         {(["open", "done"] as const).map((s) => (
@@ -95,7 +88,7 @@ export default function PasswordHelpPage() {
             key={s}
             onClick={() => setFilter(s)}
             aria-pressed={filter === s}
-            className={`min-h-10 rounded-xl px-4 text-xs font-medium capitalize transition-colors ${
+            className={`h-8 rounded-lg px-3 text-xs font-semibold capitalize transition-colors ${
               filter === s ? "bg-primary text-white" : "bg-surface-mid text-ink-secondary hover:text-ink"
             }`}
           >

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Loader2, Sparkles } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { API_URL, getAuthHeaders } from "@/lib/api";
 
 export default function PromptTemplatePage() {
@@ -56,18 +56,9 @@ export default function PromptTemplatePage() {
 
   return (
     <div className="max-w-4xl space-y-4 p-8">
-      <div>
-        <h1 className="flex items-center gap-2 text-xl font-semibold text-ink">
-          <Sparkles size={18} className="text-ink-muted" />
-          Master Prompt
-        </h1>
-        <p className="mt-2 text-xs leading-relaxed text-ink-muted">
-          One prompt, shared by every client. It defines how the assistant behaves &mdash; reply
-          length, tone, and worked examples. Saving here changes{" "}
-          <strong>every client&apos;s</strong> replies, live. What differs per client is only
-          their own product description, written on their Knowledge Base page.
-        </p>
-      </div>
+      <p className="text-xs leading-relaxed text-ink-muted">
+        What differs per client is only their own product description, written on their Knowledge Base page.
+      </p>
 
       <textarea
         value={template}
@@ -84,7 +75,7 @@ export default function PromptTemplatePage() {
           type="button"
           onClick={save}
           disabled={saving || template === saved}
-          className="inline-flex items-center gap-2 rounded-card bg-primary px-4 py-2 text-sm font-semibold text-white shadow-sm transition-all hover:opacity-90 disabled:cursor-default disabled:opacity-50"
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-white shadow-sm transition-all hover:opacity-90 disabled:cursor-default disabled:opacity-50"
         >
           {saving && <Loader2 size={14} className="animate-spin" />}
           {saving ? "Saving…" : "Save Master Prompt"}

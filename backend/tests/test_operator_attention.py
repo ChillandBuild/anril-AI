@@ -32,6 +32,13 @@ class BuildTests(unittest.TestCase):
         args.update(over)
         return att.build_attention(**args)
 
+    def test_requests_link_to_the_page_where_they_are_acted_on(self):
+        hrefs = {i["kind"]: i["href"] for i in self.build()["items"] if i["kind"] != "alert"}
+        self.assertEqual(hrefs["sms_credits"], "/operator/attention#sms-credits")
+        self.assertEqual(hrefs["setup_help"], "/operator/clients")
+        self.assertEqual(hrefs["subscription_request"], "/operator/subscription-requests")
+        self.assertEqual(hrefs["password_help"], "/operator/password-help")
+
     def test_attention_counts_each_source(self):
         counts = self.build()["counts"]
         self.assertEqual(counts, {

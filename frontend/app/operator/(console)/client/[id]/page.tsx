@@ -205,7 +205,7 @@ export default function ClientDetailPage() {
       <ClientDetailSidebar
         activeSection={section}
         onSectionChange={openSection}
-        onBack={() => leaveConfig(() => router.push("/operator"))}
+        onBack={() => leaveConfig(() => router.push("/operator/clients"))}
         enabledFeatures={tenant?.enabled_features || []}
         onToggleFeature={handleToggleFeature}
         featureUpdating={featureUpdating}

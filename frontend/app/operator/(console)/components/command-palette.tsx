@@ -2,7 +2,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { leaveWithGuard } from "../leave-guard";
 import { useRouter } from "next/navigation";
-import { Search, CornerDownLeft, Users, CreditCard, ScrollText, Bot, Plus, Building2 } from "lucide-react";
+import { Search, CornerDownLeft, Users, Plus, Building2, LayoutGrid } from "lucide-react";
+import { CLIENTS_HREF, CONSOLE_PAGES, HOME_HREF, OPEN_PALETTE_EVENT } from "./console-nav";
 import { operatorFetch } from "@/lib/operator";
 
 type Client = {
@@ -19,11 +20,9 @@ type PaletteItem =
   | { kind: "client"; id: string; label: string; hint: string; status: string; href: string };
 
 const NAV_ITEMS: { id: string; label: string; hint: string; icon: typeof Users; href: string }[] = [
-  { id: "nav-clients", label: "Clients", hint: "Go to Clients", icon: Users, href: "/operator" },
-  { id: "nav-subscription", label: "Subscription", hint: "Go to Subscription", icon: CreditCard, href: "/operator/subscription" },
-  { id: "nav-audit-log", label: "Audit Log", hint: "Go to Audit Log", icon: ScrollText, href: "/operator/audit-log" },
-  { id: "nav-mcp", label: "MCP", hint: "Go to MCP", icon: Bot, href: "/operator/mcp" },
-  { id: "nav-new-client", label: "New Client", hint: "Create a client", icon: Plus, href: "/operator" },
+  { id: "nav-home", label: "Home", hint: "Go to Home", icon: LayoutGrid, href: HOME_HREF },
+  ...CONSOLE_PAGES.map((p) => ({ id: `nav-${p.href}`, label: p.label, hint: `Go to ${p.label}`, icon: p.icon, href: p.href })),
+  { id: "nav-new-client", label: "New Client", hint: "Create a client", icon: Plus, href: CLIENTS_HREF },
 ];
 
 /**
@@ -91,8 +90,15 @@ export function CommandPalette() {
         if (!openRef.current) openPalette();
       }
     }
+    function handleOpenRequest() {
+      if (!openRef.current) openPalette();
+    }
     document.addEventListener("keydown", handleGlobalKeyDown);
-    return () => document.removeEventListener("keydown", handleGlobalKeyDown);
+    window.addEventListener(OPEN_PALETTE_EVENT, handleOpenRequest);
+    return () => {
+      document.removeEventListener("keydown", handleGlobalKeyDown);
+      window.removeEventListener(OPEN_PALETTE_EVENT, handleOpenRequest);
+    };
   }, [openPalette]);
 
   // Focus the input when the dialog opens.
