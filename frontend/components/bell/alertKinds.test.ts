@@ -32,7 +32,7 @@ const KNOWN = [
   "intake_trigger_failed", "system_error", "handover_new", "deal_double_payment", "intake_double_payment",
   "intake_paid", "intake_bridge_auth_failed", "intake_astro_push_failed", "intake_reply_undelivered", "lead_hot",
   "booking_new", "booking_cancelled", "booking_call_now", "hot_lead_waiting", "refund_done", "stock_low", "course_seat_free",
-  "call_tip", "shop_order", "order_new",
+  "call_tip", "shop_order", "order_new", "order_request",
 ];
 
 describe("alertKindFor", () => {
@@ -42,6 +42,13 @@ describe("alertKindFor", () => {
     expect(alertHref(mk("shop_order", { url: "/dashboard/deals/orders/d1" }))).toBe("/dashboard/deals/orders/d1");
     expect(alertHref(mk("shop_order"))).toBe("/dashboard/deals");
     expect(canSeeAlert({ type: "shop_order" }, { isOwner: false, permissions: [] })).toBe(false);
+  });
+
+  it("files a chat order waiting to be accepted under Money and opens it in Orders", () => {
+    const k = alertKindFor("order_request");
+    expect([k.category, k.module]).toEqual(["money", "Online shop"]);
+    expect(alertHref(mk("order_request", { url: "/dashboard/deals?tab=orders&request=r1" }))).toBe("/dashboard/deals?tab=orders&request=r1");
+    expect(canSeeAlert({ type: "order_request" }, { isOwner: false, permissions: [] })).toBe(false);
   });
 
   it("files a shared call tip under Calls and opens the customer it was about", () => {

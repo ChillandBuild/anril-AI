@@ -23,11 +23,11 @@ export interface ShopSettings {
   accept_wait_minutes: number;
 }
 
-/** The waits the page offers, in minutes: 15 minutes to 24 hours (the backend refuses anything outside). */
+/** The waits the page offers, in minutes: 15 minutes to 12 hours (the backend refuses anything outside). */
 export const ACCEPT_WAITS: { minutes: number; label: string }[] = [
   { minutes: 15, label: "15 minutes" }, { minutes: 30, label: "30 minutes" }, { minutes: 60, label: "1 hour" },
   { minutes: 120, label: "2 hours" }, { minutes: 240, label: "4 hours" }, { minutes: 480, label: "8 hours" },
-  { minutes: 720, label: "12 hours" }, { minutes: 1440, label: "24 hours" },
+  { minutes: 720, label: "12 hours" },
 ];
 const DEFAULT_WAIT = 120;
 

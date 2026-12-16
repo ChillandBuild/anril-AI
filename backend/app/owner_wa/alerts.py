@@ -26,13 +26,13 @@ ALERTS = "owner_wa_alerts"
 # alert type -> which template may carry it. Anything not here stays in the bell.
 KINDS = {
     "handover_new": "customer", "hot_lead_waiting": "customer",
-    "order_new": "order", "shop_order": "order",
+    "order_new": "order", "shop_order": "order", "order_request": "order",
     "booking_new": "update", "booking_cancelled": "update", "quote_accepted": "update", "intake_paid": "update",
     "deal_double_payment": "update", "intake_double_payment": "update", "course_seat_free": "update",
     "stock_low": "update", "number_disconnected": "update", "feedback_unhappy": "update",
 }
 # Orders, money and a dead number go at once, day or night. Everything else waits for the morning.
-URGENT = {"order_new", "shop_order", "quote_accepted", "intake_paid", "deal_double_payment", "intake_double_payment",
+URGENT = {"order_new", "shop_order", "order_request", "quote_accepted", "intake_paid", "deal_double_payment", "intake_double_payment",
           "number_disconnected"}
 NIGHT_FROM, MORNING = 21, 8                     # Indian time
 NUDGE_GAP = timedelta(hours=3)                  # between two paid messages, unless it is urgent
@@ -45,7 +45,7 @@ TIDY_DAYS = 90
 _TAG = re.compile(r"\s*\[(?:lead_id|handover_id|[a-z_]+_id):[^\]]*\]")
 _HANDOVER = re.compile(r"\[handover_id:([0-9a-zA-Z-]+)\]")
 _IDS = (("lead", re.compile(r"[?&]lead=([0-9a-f-]{36})")), ("deal", re.compile(r"/orders/([0-9a-f-]{36})")),
-        ("booking", re.compile(r"[?&]booking=([0-9a-f-]{36})")))
+        ("booking", re.compile(r"[?&]booking=([0-9a-f-]{36})")), ("request", re.compile(r"[?&]request=([0-9a-f-]{36})")))
 
 
 def _subject(alert_type: str, message: str, url: str | None) -> str:
@@ -180,9 +180,14 @@ def _says(o: Owner, rows: list[dict]) -> list[Say]:
     if len(rest) == 1:
         row = rest[0]
         deal = re.match(r"deal:([0-9a-f-]{36}):order_new$", row["subject"])
-        told = "\n*Mark ready* also tells the customer." if deal else ""
+        request = re.match(r"request:([0-9a-f-]{36}):order_request$", row["subject"])
+        told = ("\n*Mark ready* also tells the customer." if deal
+                else "\n*Accept* lets the customer pay; *Decline* tells them." if request else "")
+        buttons = ([(f"ow:go:order_ready:{deal.group(1)}", "Mark ready")] if deal
+                   else [(f"ow:go:accept_request:{request.group(1)}", "Accept"),
+                         (f"ow:go:decline_request:{request.group(1)}", "Decline")] if request else [])
         says.append(Say(f"🔔 {row['title']}\n{row.get('body') or ''}{told}{_open_link(row.get('url'))}".strip(),
-                        buttons=[(f"ow:go:order_ready:{deal.group(1)}", "Mark ready")] if deal else []))
+                        buttons=buttons))
     elif rest:
         lines = [f"• {r['title']}" + (f": {send.cut(r['body'], 120)}" if r.get("body") else "") for r in rest[-15:]]
         more = f"\n…and {len(rest) - 15} more in Anril." if len(rest) > 15 else ""

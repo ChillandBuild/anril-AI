@@ -169,6 +169,26 @@ def shop_order_alert(db, tenant_id: str, *, deal_id: str, title: str, text: str)
         return 0
 
 
+def request_url(request_id: str) -> str:
+    """Orders & payments, opened on the order waiting to be accepted."""
+    return f"/dashboard/deals?tab=orders&request={request_id}"
+
+
+def shop_order_request(db, tenant_id: str, request_id: str, *, title: str, text: str) -> int:
+    """A chat order waiting for Accept / Decline (shop_accept): a bell to every money viewer and, where the owner
+    connected their WhatsApp, a message with Accept and Decline buttons. Returns how many were told; never raises."""
+    try:
+        from app.services.notify import notify_user
+        told = 0
+        for uid in money_viewers(db, tenant_id):
+            notify_user(tenant_id, uid, "order_request", title, text, db=db, push_url=request_url(request_id))
+            told += 1
+        return told
+    except Exception as e:
+        logger.warning("alerts: shop_order_request for %s failed: %s", request_id, e)
+        return 0
+
+
 # ── stock running low ─────────────────────────────────────────────────────────
 
 def stock_low(db, tenant_id: str, *, subject_id: str, name: str, quantity_after: int, now: datetime | None = None) -> int:

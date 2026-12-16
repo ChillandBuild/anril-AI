@@ -95,6 +95,8 @@ const KINDS: Record<string, AlertKind> = {
   // "A WhatsApp shop order needs you": paid but short of stock, or a COD order to confirm by phone.
   // The stored link opens that order; the bell draws "money" as the rupee icon.
   shop_order: { category: "money", icon: "money", module: "Online shop", action: fixed("Open order", "/dashboard/deals") },
+  // A chat order waiting for Accept / Decline: the stored link opens Orders on it.
+  order_request: { category: "money", icon: "money", module: "Online shop", action: fixed("Accept or decline", "/dashboard/deals") },
 
   batch_expiry: { category: "stock", icon: "box", module: "Stock", action: fixed("See batches", "/dashboard/catalog?tab=batches") },
   stock_low: { category: "stock", icon: "box", module: "Stock", action: fixed("See stock", "/dashboard/catalog") },

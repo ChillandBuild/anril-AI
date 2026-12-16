@@ -39,13 +39,14 @@ def test_pickup_address_is_tidied_and_kept():
     assert out["pickup_enabled"] is True and out["pickup_address"] == "14 Market Road, Madurai"
 
 
-@pytest.mark.parametrize("wait", [14, 1441, 30.5, "60", True])
-def test_the_wait_is_whole_minutes_from_15_to_24_hours(wait):
+@pytest.mark.parametrize("wait", [14, 721, 1440, 30.5, "60", True])
+def test_the_wait_is_whole_minutes_from_15_minutes_to_12_hours(wait):
+    # 12 hours at most (Prem, 2026-12-16): every message after Send order stays inside WhatsApp's 24-hour window.
     with pytest.raises(ShopError):
         save(accept_first=True, accept_wait_minutes=wait)
 
 
-@pytest.mark.parametrize("wait", [15, 120, 1440])
+@pytest.mark.parametrize("wait", [15, 120, 720])
 def test_a_wait_in_range_is_saved(wait):
     out = save(accept_first=True, accept_wait_minutes=wait)
     assert out["accept_first"] is True and out["accept_wait_minutes"] == wait

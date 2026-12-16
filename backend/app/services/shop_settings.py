@@ -24,7 +24,7 @@ DEFAULTS: dict = {
     "accept_wait_minutes": 120,      # no answer in this long: the order is cancelled
 }
 WELCOME_ON = ("first_message", "every_hi")
-WAIT_MINUTES = (15, 24 * 60)
+WAIT_MINUTES = (15, 720)   # 15 minutes to 12 hours: every reply stays inside WhatsApp's 24-hour window
 
 # How customers order: "web" (today's shop link) or "chat" (inside WhatsApp). Only the Anril team sets it.
 ORDER_MODE_KEY = "shop_order_mode"
@@ -91,7 +91,7 @@ def _wait_minutes(data: dict) -> int:
     value = data.get("accept_wait_minutes", DEFAULTS["accept_wait_minutes"])
     lo, hi = WAIT_MINUTES
     if isinstance(value, bool) or not isinstance(value, (int, float)) or value != int(value) or not lo <= value <= hi:
-        raise ShopError("The wait for accepting an order must be between 15 minutes and 24 hours.")
+        raise ShopError("The wait for accepting an order must be between 15 minutes and 12 hours.")
     return int(value)
 
 

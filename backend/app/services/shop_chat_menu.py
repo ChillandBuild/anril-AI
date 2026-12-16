@@ -423,7 +423,10 @@ async def handle_tap(db, tenant_id: str, lead_id: str, phone: str, payload: str,
     if kind == "addr" and len(parts) == 3:
         return await saved_address(db, tenant_id, lead_id, phone, parts[2], settings)
     if kind == "pay" and len(parts) == 4 and parts[3] in ("online", "cod"):
-        return await pay(db, tenant_id, lead_id, phone, parts[2], parts[3])
+        return await pay(db, tenant_id, lead_id, phone, parts[2], parts[3], settings)
+    if kind == "send" and len(parts) == 3:
+        from app.services import shop_accept
+        return await shop_accept.send(db, tenant_id, lead_id, phone, parts[2], settings)
     return None
 
 
@@ -433,6 +436,7 @@ async def handle_tap(db, tenant_id: str, lead_id: str, phone: str, payload: str,
 # button finds the order the first one made instead of making another.
 
 _PINCODE = re.compile(r"(?<!\d)[1-9]\d{5}(?!\d)")
+STILL_WAITING = "Your order is still waiting for the shop to accept it. We'll message you here."
 
 
 def _who(db, tenant_id: str, lead_id: str, phone: str) -> dict:
@@ -444,7 +448,9 @@ def _who(db, tenant_id: str, lead_id: str, phone: str) -> dict:
 
 async def checkout(db, tenant_id: str, lead_id: str, phone: str, settings: dict) -> bool:
     """The Order button."""
-    from app.services import shop_orders
+    from app.services import shop_accept, shop_orders
+    if settings.get("accept_first") and shop_accept.waiting(db, tenant_id, lead_id):
+        return await _say(db, tenant_id, lead_id, phone, STILL_WAITING)
     try:
         shop_orders._goods(db, tenant_id, lead_id)       # empty cart, gone product, too few left: said now
     except ShopError as e:
@@ -511,8 +517,10 @@ async def saved_address(db, tenant_id: str, lead_id: str, phone: str, address_id
                                                                        "where": f"{rows[0].get('line1') or ''}, {rows[0].get('pincode') or ''}"})
 
 
-async def pay_options(db, tenant_id: str, lead_id: str, phone: str, settings: dict, ship: dict) -> bool:
-    """The total and the ways this business takes money for this order."""
+async def pay_options(db, tenant_id: str, lead_id: str, phone: str, settings: dict, ship: dict,
+                      request_id: str | None = None) -> bool:
+    """The total and the ways this business takes money for this order. With Accept orders first on, the customer
+    first gets Send order (shop_accept.send); request_id = the accepted request, whose pay buttons these are."""
     import uuid
     from app.services import shop_orders
     pickup = ship["ship"] == "pickup"
@@ -533,7 +541,9 @@ async def pay_options(db, tenant_id: str, lead_id: str, phone: str, settings: di
     if not options:
         return await _say(db, tenant_id, lead_id, phone,
                           "Sorry, we can't take payment in this chat right now. Please message us to order.")
-    set_state(db, tenant_id, lead_id, {"step": "pay", "ref": ref, **ship})
+    waits = bool(settings.get("accept_first")) and not request_id
+    set_state(db, tenant_id, lead_id, {"step": "send" if waits else "pay", "ref": ref, **ship,
+                                       **({"request": request_id} if request_id else {})})
     if pickup:
         where, charge = f"Pick up at: {settings.get('pickup_address')}", "No delivery charge"
     else:
@@ -544,12 +554,15 @@ async def pay_options(db, tenant_id: str, lead_id: str, phone: str, settings: di
     cod_extra = int(rules.get("cod_charge_paise") or 0)
     if online.get("cod_allowed") and cod_extra:
         lines.append(f"Cash on delivery adds {_rupees(cod_extra)}.")
-    lines += [where, "How would you like to pay?"]
+    if waits:
+        lines += [where, "The shop accepts each order first. Tap Send order: you pay once they accept."]
+        return await _buttons(db, tenant_id, lead_id, phone, "\n".join(lines), [(f"shop:send:{ref}", "Send order")])
+    lines += [where, ("The shop accepted your order. " if request_id else "") + "How would you like to pay?"]
     return await _buttons(db, tenant_id, lead_id, phone, "\n".join(lines), options)
 
 
-async def pay(db, tenant_id: str, lead_id: str, phone: str, ref: str, payment: str) -> bool:
-    from app.services import orders, shop_orders
+async def pay(db, tenant_id: str, lead_id: str, phone: str, ref: str, payment: str, settings: dict) -> bool:
+    from app.services import orders, shop_accept, shop_orders
     from app.services.deals import order_code
     try:
         earlier = shop_orders._earlier_order(db, tenant_id, lead_id, ref)
@@ -559,6 +572,10 @@ async def pay(db, tenant_id: str, lead_id: str, phone: str, ref: str, payment: s
     if not earlier and (st.get("step") != "pay" or st.get("ref") != ref):
         return await _buttons(db, tenant_id, lead_id, phone, "This checkout has ended. Tap Order to start again.",
                               [("shop:order", "Order"), ("shop:cart", "View cart")])
+    if settings.get("accept_first") and not earlier:
+        problem = shop_accept.ready_to_pay(db, tenant_id, lead_id, st.get("request"))
+        if problem:
+            return await _buttons(db, tenant_id, lead_id, phone, problem, [("shop:order", "Order"), ("shop:cart", "View cart")])
     who = _who(db, tenant_id, lead_id, phone)
     address_raw = {"saved_id": st["saved_id"]} if st.get("saved_id") else st.get("address")
     try:
@@ -568,6 +585,8 @@ async def pay(db, tenant_id: str, lead_id: str, phone: str, ref: str, payment: s
         return await _say(db, tenant_id, lead_id, phone, str(e))
     if not out["again"]:
         set_state(db, tenant_id, lead_id, None)
+        if st.get("request"):
+            shop_accept.mark_placed(db, tenant_id, st["request"])
     deal = out["deal"]
     number, total = order_code(deal), _rupees(int(deal.get("total_paise") or 0))
     pickup = deal.get("handover") == "pickup"

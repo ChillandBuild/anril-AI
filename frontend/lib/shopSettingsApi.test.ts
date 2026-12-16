@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emptyForm, formFromSettings, paiseToRupees, rupeesToPaise, settingsFromForm, validate } from "./shopSettingsApi";
+import { ACCEPT_WAITS, emptyForm, formFromSettings, paiseToRupees, rupeesToPaise, settingsFromForm, validate } from "./shopSettingsApi";
 
 const saved = {
   enabled: true, banner_url: null, categories: ["Sarees"], return_policy: "7 days",
@@ -89,5 +89,7 @@ describe("pickup and accepting orders", () => {
   });
   it("a wait the page doesn't offer falls back to two hours", () => {
     expect(formFromSettings({ ...saved, accept_wait_minutes: 7 }).acceptWaitMinutes).toBe(120);
+    expect(formFromSettings({ ...saved, accept_wait_minutes: 1440 }).acceptWaitMinutes).toBe(120);
+    expect(ACCEPT_WAITS.map((w) => w.minutes).at(-1)).toBe(720);
   });
 });

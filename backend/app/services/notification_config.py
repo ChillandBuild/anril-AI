@@ -62,6 +62,7 @@ _NOTIFICATION_CONFIG_DEFAULT: dict = {
         "refund_done": True,
         "order_new": True,
         "shop_order": True,
+        "order_request": True,
         "sms_low_balance": True,
         "booking_new": True,
         "booking_cancelled": True,

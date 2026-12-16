@@ -33,6 +33,10 @@ SOFT_YES = {"ok", "okay", "seri", "sari", "சரி"}
 THANKS = {"ok", "okay", "thanks", "thank you", "nandri", "நன்றி", "seri", "sari", "சரி"}
 # A button that names its own change, and the argument its id fills.
 GO = {"mark_done": "customer", "order_ready": "order"}
+# Accept / Decline on a chat order waiting for the owner (services/shop_accept.py): the tap is the decision.
+REQUEST_TAPS = {"accept_request": True, "decline_request": False}
+REQUEST_SAID = {"accepted": "Accepted. The customer can pay now.", "declined": "Declined. The customer was told.",
+                "too_late": "This order is no longer waiting: it was already answered or the time ran out."}
 
 CODE_BAD = "That code didn't work. Codes last 10 minutes and work once. Please get a new one in Anril: Settings › Anril in WhatsApp."
 NOT_POSSIBLE = ("I can't do that from WhatsApp. I only help you run your business in Anril. "
@@ -279,7 +283,7 @@ async def _tap(db, value: str, mine: list[dict]) -> tuple[dict | None, list[Say]
             return mine[0], [old]
         act = {"y": cards.yes, "n": cards.no, "u": cards.undo}[verb]
         return link, [await act(Owner(db, link["tenant_id"], link["user_id"]), link["id"], row_id)]
-    table = "deals" if name == "order_ready" else "leads"
+    table = "deals" if name == "order_ready" else "shop_order_requests" if name in REQUEST_TAPS else "leads"
     link = await asyncio.to_thread(_link_of, db, table, "tenant_id", row_id, mine, "tenant_id")
     if not link:
         return mine[0], [old]
@@ -295,6 +299,10 @@ async def _tap(db, value: str, mine: list[dict]) -> tuple[dict | None, list[Say]
             await asyncio.to_thread(_wait, db, link["id"], {"kind": "reply", "lead_id": row_id})
             return link, [Say(f"Type your reply to {lead_label(lead)}. I'll show it to you before it goes. "
                               "Type *cancel* to stop.")]
+        if verb == "go" and name in REQUEST_TAPS:
+            from app.services import shop_accept
+            out = await shop_accept.decide(db, link["tenant_id"], row_id, REQUEST_TAPS[name])
+            return link, [Say(REQUEST_SAID.get(out["status"]) or old.text)]
         if verb == "go" and name in GO:
             step = await asyncio.to_thread(ACTIONS[name].prepare, o, {GO[name]: f"id:{row_id}"})
             return link, [await cards.run_now(o, link["id"], name, step)]

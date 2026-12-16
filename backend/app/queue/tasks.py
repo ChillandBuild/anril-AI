@@ -61,6 +61,7 @@ RETRY_CLASS: dict[str, str] = {
     "booking-reminders": "C",
     "booking-call-now": "C",
     "shop-cod-timeout": "C",
+    "shop-accept-timeout": "C",
     "feedback-ask": "C",
     "visit-loan-followup": "C",
     "course-waitlist-seats": "C",
@@ -535,6 +536,14 @@ async def shop_cod_timeout(timestamp: int) -> None:
     """WhatsApp shop: a cash-on-delivery order not confirmed within 2 hours is cancelled."""
     from app.services.shop_cod import cancel_unconfirmed
     await cancel_unconfirmed()
+
+
+@queue_app.periodic(cron="* * * * *", periodic_id="shop-accept-timeout")
+@queue_app.task(name="shop-accept-timeout", **_one_at_a_time("shop-accept-timeout"), queue="messages")
+async def shop_accept_timeout(timestamp: int) -> None:
+    """Accept orders first: a chat order the owner didn't answer by its accept_by is cancelled and the customer told."""
+    from app.services.shop_accept import expire
+    await expire()
 
 
 @queue_app.periodic(cron="*/5 * * * *", periodic_id="booking-reminders")
