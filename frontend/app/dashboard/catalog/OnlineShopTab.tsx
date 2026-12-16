@@ -11,7 +11,7 @@ import { SwitchPill } from "@/components/ui/controls";
 import { cn } from "@/lib/utils";
 import { pngFileName } from "@/lib/qrLinks";
 import {
-  RETURN_POLICY_MAX, emptyForm, formFromSettings, settingsFromForm, shopSettingsApi, validate,
+  ACCEPT_WAITS, RETURN_POLICY_MAX, emptyForm, formFromSettings, settingsFromForm, shopSettingsApi, validate,
   type CounterQr, type ShopForm, type WelcomeOn,
 } from "@/lib/shopSettingsApi";
 
@@ -376,6 +376,32 @@ export function OnlineShopTab({ canManage }: { canManage: boolean }) {
               {" "}Until then, customers who haven&apos;t messaged you in the last 24 hours get a call from you to confirm. We&apos;ll tell you who to call.
             </span>
           </p>
+        )}
+      </Card>
+
+      <Card title="Pickup" hint="For customers who order inside WhatsApp. The Anril team turns WhatsApp ordering on for your shop.">
+        <SwitchRow title="Allow pickup" on={form.pickupEnabled} onChange={(v) => set("pickupEnabled", v)} disabled={ro}
+          hint={form.pickupEnabled ? "Customers choose Delivery or Pick up. Pickup has no delivery charge." : "Off: every order is delivered."} />
+        {form.pickupEnabled && (
+          <Field label="Pickup address" hint="Sent to the customer when the order is ready.">
+            <input value={form.pickupAddress} onChange={(e) => set("pickupAddress", e.target.value)} disabled={ro} maxLength={200}
+              placeholder="Shop name, street, area, city" className={inputCls} />
+          </Field>
+        )}
+        {form.pickupEnabled && !form.codEnabled && (
+          <p className="text-sm text-ink-muted">Pay at the shop follows Cash on delivery: turn that on to let pickup customers pay at the counter.</p>
+        )}
+      </Card>
+
+      <Card title="Accept orders first" hint="For customers who order inside WhatsApp. Useful when you must check stock or a prescription first.">
+        <SwitchRow title="Accept each order before the customer pays" on={form.acceptFirst} onChange={(v) => set("acceptFirst", v)} disabled={ro}
+          hint={form.acceptFirst ? "You get Accept / Decline for each new order. The customer pays after you accept." : "Off: customers pay right after ordering."} />
+        {form.acceptFirst && (
+          <Field label="Wait for your answer" hint="No answer in this time: the order is cancelled and the customer is told.">
+            <select value={form.acceptWaitMinutes} onChange={(e) => set("acceptWaitMinutes", Number(e.target.value))} disabled={ro} className={inputCls}>
+              {ACCEPT_WAITS.map((w) => <option key={w.minutes} value={w.minutes}>{w.label}</option>)}
+            </select>
+          </Field>
         )}
       </Card>
 

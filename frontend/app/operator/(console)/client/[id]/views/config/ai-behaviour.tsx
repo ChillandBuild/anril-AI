@@ -1,15 +1,15 @@
 "use client";
-import { Image as ImageIcon, Loader2, MessageCircle, Mic, Sparkles } from "lucide-react";
+import { Image as ImageIcon, Loader2, MessageCircle, Mic, ShoppingBag, Sparkles } from "lucide-react";
 import { Select } from "@/components/ui/Select";
 import { OperatorToggle } from "../../../../components/operator-toggle";
-import { OWNER_WHATSAPP_MODES, REPLY_LANGUAGE_MODES, RETRIEVAL_MODES, VOICE_SPEAKERS, type ConfigData } from "./constants";
+import { OWNER_WHATSAPP_MODES, REPLY_LANGUAGE_MODES, SHOP_ORDER_MODES, RETRIEVAL_MODES, VOICE_SPEAKERS, type ConfigData } from "./constants";
 import type { ClientConfig } from "./useClientConfig";
 
 export function AiBehaviourTab({ c, config }: { c: ClientConfig; config: ConfigData }) {
   const {
     autoReplySaving, updateAutoReply, updateAutoReplySource, voiceReplySaving, updateVoiceReplies, voiceSettingSaving, updateVoiceSetting,
     mediaRecommendationSaving, updateMediaRecommendationSetting, retrievalSaving, updateRetrievalMode, replyLanguageSaving, updateReplyLanguageMode,
-    ownerWhatsappSaving, updateOwnerWhatsappMode,
+    ownerWhatsappSaving, updateOwnerWhatsappMode, shopOrderSaving, updateShopOrderMode,
   } = c;
   const voiceSettings = {
     speaker: config.settings.ai_voice_reply_speaker ?? "Kore",
@@ -259,6 +259,47 @@ export function AiBehaviourTab({ c, config }: { c: ClientConfig; config: ConfigD
                     ? "border-primary bg-primary-light text-ink ring-1 ring-primary/10"
                     : "border-border bg-white hover:border-primary-muted"
                 } ${ownerWhatsappSaving && !saving ? "opacity-70" : ""} disabled:cursor-default`}
+              >
+                <div className="flex items-center gap-2 justify-between">
+                  <p className="text-sm font-semibold text-ink">{option.label}</p>
+                  {saving && <Loader2 size={14} className="animate-spin text-primary" />}
+                  {selected && !saving && (
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-success/10 text-success">
+                      Active
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-ink-muted">{option.desc}</p>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* How customers order from the client's Online shop */}
+      <div>
+        <h3 className="text-sm font-semibold text-ink mb-3 flex items-center gap-2">
+          <ShoppingBag size={16} className="text-ink-muted" />
+          How customers order (Online shop)
+        </h3>
+        <p className="mb-4 text-xs leading-relaxed text-ink-muted">
+          Only the Anril team sets this. The client still turns its Online shop, pickup and accept-first on or off itself.
+        </p>
+        <div className="grid gap-4 md:grid-cols-2">
+          {SHOP_ORDER_MODES.map((option) => {
+            const selected = (config.settings.shop_order_mode ?? "web") === option.id;
+            const saving = shopOrderSaving === option.id;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                onClick={() => updateShopOrderMode(option.id)}
+                disabled={!!shopOrderSaving || selected}
+                className={`rounded-card border p-4 text-left shadow-sm transition-all ${
+                  selected
+                    ? "border-primary bg-primary-light text-ink ring-1 ring-primary/10"
+                    : "border-border bg-white hover:border-primary-muted"
+                } ${shopOrderSaving && !saving ? "opacity-70" : ""} disabled:cursor-default`}
               >
                 <div className="flex items-center gap-2 justify-between">
                   <p className="text-sm font-semibold text-ink">{option.label}</p>

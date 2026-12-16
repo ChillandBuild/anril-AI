@@ -16,7 +16,20 @@ export interface ShopSettings {
   cod_max_paise: number | null;
   /** When the three-button WhatsApp menu goes out: a new customer's first message, or every plain "Hi". */
   welcome_on: WelcomeOn;
+  pickup_enabled: boolean;
+  pickup_address: string;
+  /** The business accepts each order before the customer pays; no answer in accept_wait_minutes cancels it. */
+  accept_first: boolean;
+  accept_wait_minutes: number;
 }
+
+/** The waits the page offers, in minutes: 15 minutes to 24 hours (the backend refuses anything outside). */
+export const ACCEPT_WAITS: { minutes: number; label: string }[] = [
+  { minutes: 15, label: "15 minutes" }, { minutes: 30, label: "30 minutes" }, { minutes: 60, label: "1 hour" },
+  { minutes: 120, label: "2 hours" }, { minutes: 240, label: "4 hours" }, { minutes: 480, label: "8 hours" },
+  { minutes: 720, label: "12 hours" }, { minutes: 1440, label: "24 hours" },
+];
+const DEFAULT_WAIT = 120;
 
 export type WelcomeOn = "first_message" | "every_hi";
 
@@ -82,6 +95,10 @@ export interface ShopForm {
   codCharge: string;
   codMax: string;
   welcomeOn: WelcomeOn;
+  pickupEnabled: boolean;
+  pickupAddress: string;
+  acceptFirst: boolean;
+  acceptWaitMinutes: number;
 }
 
 export const RETURN_POLICY_MAX = 300;
@@ -91,6 +108,7 @@ export function emptyForm(): ShopForm {
   return {
     enabled: false, bannerUrl: null, categories: [], returnPolicy: "", deliveryCharge: "0", freeAbove: "",
     minDays: "3", maxDays: "5", codEnabled: false, codCharge: "0", codMax: "", welcomeOn: "first_message",
+    pickupEnabled: false, pickupAddress: "", acceptFirst: false, acceptWaitMinutes: DEFAULT_WAIT,
   };
 }
 
@@ -101,6 +119,8 @@ export function formFromSettings(s: ShopSettings): ShopForm {
     minDays: String(s.arrives_min_days), maxDays: String(s.arrives_max_days), codEnabled: s.cod_enabled,
     codCharge: paiseToRupees(s.cod_charge_paise), codMax: paiseToRupees(s.cod_max_paise),
     welcomeOn: s.welcome_on === "every_hi" ? "every_hi" : "first_message",
+    pickupEnabled: !!s.pickup_enabled, pickupAddress: s.pickup_address ?? "", acceptFirst: !!s.accept_first,
+    acceptWaitMinutes: ACCEPT_WAITS.some((w) => w.minutes === s.accept_wait_minutes) ? s.accept_wait_minutes : DEFAULT_WAIT,
   };
 }
 
@@ -112,6 +132,8 @@ export function settingsFromForm(f: ShopForm): ShopSettings {
     arrives_min_days: Number(f.minDays), arrives_max_days: Number(f.maxDays), cod_enabled: f.codEnabled,
     cod_charge_paise: rupeesToPaise(f.codCharge) ?? 0, cod_max_paise: rupeesToPaise(f.codMax),
     welcome_on: f.welcomeOn,
+    pickup_enabled: f.pickupEnabled, pickup_address: f.pickupAddress.trim(), accept_first: f.acceptFirst,
+    accept_wait_minutes: f.acceptWaitMinutes,
   };
 }
 
@@ -132,5 +154,6 @@ export function validate(f: ShopForm): string | null {
     if (text.trim() === "" || !Number.isInteger(n) || n < 1 || n > 30) return `${label} must be between 1 and 30 days.`;
   }
   if (lo > hi) return "Pick fewer days first: the earliest arrival can't be later than the latest.";
+  if (f.pickupEnabled && !f.pickupAddress.trim()) return "Add the pickup address customers should come to.";
   return null;
 }

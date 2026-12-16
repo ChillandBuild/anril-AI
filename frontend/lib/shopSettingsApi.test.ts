@@ -5,6 +5,7 @@ const saved = {
   enabled: true, banner_url: null, categories: ["Sarees"], return_policy: "7 days",
   delivery_charge_paise: 6000, free_above_paise: null, arrives_min_days: 3, arrives_max_days: 5,
   cod_enabled: true, cod_charge_paise: 3000, cod_max_paise: 500000, welcome_on: "every_hi" as const,
+  pickup_enabled: true, pickup_address: "14 Market Road, Madurai", accept_first: true, accept_wait_minutes: 60,
 };
 
 describe("rupee text and paise", () => {
@@ -69,5 +70,24 @@ describe("welcome menu setting", () => {
     const old: Partial<typeof saved> = { ...saved };
     delete old.welcome_on;
     expect(formFromSettings(old as typeof saved).welcomeOn).toBe("first_message");
+  });
+});
+
+describe("pickup and accepting orders", () => {
+  it("round-trips pickup and the accept wait", () => {
+    const back = settingsFromForm(formFromSettings(saved));
+    expect([back.pickup_enabled, back.pickup_address, back.accept_first, back.accept_wait_minutes])
+      .toEqual([true, "14 Market Road, Madurai", true, 60]);
+  });
+  it("starts with pickup and accepting off and a two-hour wait", () => {
+    const f = emptyForm();
+    expect([f.pickupEnabled, f.pickupAddress, f.acceptFirst, f.acceptWaitMinutes]).toEqual([false, "", false, 120]);
+  });
+  it("pickup needs an address", () => {
+    const f = { ...formFromSettings(saved), pickupAddress: "  " };
+    expect(validate(f)).toMatch(/pickup address/i);
+  });
+  it("a wait the page doesn't offer falls back to two hours", () => {
+    expect(formFromSettings({ ...saved, accept_wait_minutes: 7 }).acceptWaitMinutes).toBe(120);
   });
 });

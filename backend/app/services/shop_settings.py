@@ -18,8 +18,27 @@ DEFAULTS: dict = {
     "cod_charge_paise": 0,
     "cod_max_paise": None,
     "welcome_on": "first_message",   # or "every_hi": a plain greeting from any customer gets the menu
+    "pickup_enabled": False,         # customers may pick the order up instead of delivery
+    "pickup_address": "",
+    "accept_first": False,           # the business accepts each order before the customer pays
+    "accept_wait_minutes": 120,      # no answer in this long: the order is cancelled
 }
 WELCOME_ON = ("first_message", "every_hi")
+WAIT_MINUTES = (15, 24 * 60)
+
+# How customers order: "web" (today's shop link) or "chat" (inside WhatsApp). Only the Anril team sets it.
+ORDER_MODE_KEY = "shop_order_mode"
+ORDER_MODES = ("web", "chat")
+
+
+def order_mode(tenant_id: str) -> str:
+    """web unless the Anril team set chat: missing, unknown or unreadable keeps today's shop link."""
+    from app.config_dynamic import get_setting
+    try:
+        value = str(get_setting(ORDER_MODE_KEY, fallback=None, tenant_id=tenant_id) or "").strip().lower()
+    except Exception:
+        return "web"
+    return value if value in ORDER_MODES else "web"
 
 
 class ShopError(ValueError):
@@ -68,6 +87,14 @@ def _days(data: dict, key: str, label: str) -> int:
     return value
 
 
+def _wait_minutes(data: dict) -> int:
+    value = data.get("accept_wait_minutes", DEFAULTS["accept_wait_minutes"])
+    lo, hi = WAIT_MINUTES
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != int(value) or not lo <= value <= hi:
+        raise ShopError("The wait for accepting an order must be between 15 minutes and 24 hours.")
+    return int(value)
+
+
 def save_shop_settings(db, tenant_id: str, data: dict) -> dict:
     from app.config_dynamic import invalidate_cache
     data = data or {}
@@ -91,6 +118,10 @@ def save_shop_settings(db, tenant_id: str, data: dict) -> dict:
     welcome_on = data.get("welcome_on") or DEFAULTS["welcome_on"]
     if welcome_on not in WELCOME_ON:
         raise ShopError("Choose when the welcome menu is sent.")
+    pickup_on = bool(data.get("pickup_enabled", DEFAULTS["pickup_enabled"]))
+    pickup_address = " ".join(str(data.get("pickup_address") or "").split())[:200]
+    if pickup_on and not pickup_address:
+        raise ShopError("Add the pickup address customers should come to.")
     clean = {
         "enabled": bool(data.get("enabled", DEFAULTS["enabled"])),
         "banner_url": banner,
@@ -104,6 +135,10 @@ def save_shop_settings(db, tenant_id: str, data: dict) -> dict:
         "cod_charge_paise": _paise(data, "cod_charge_paise", "Cash on delivery charge"),
         "cod_max_paise": _paise(data, "cod_max_paise", "Cash on delivery maximum amount", nullable=True, capped=False),
         "welcome_on": welcome_on,
+        "pickup_enabled": pickup_on,
+        "pickup_address": pickup_address,
+        "accept_first": bool(data.get("accept_first", DEFAULTS["accept_first"])),
+        "accept_wait_minutes": _wait_minutes(data),
     }
     if clean["enabled"] and not clean["cod_enabled"]:
         from app.services.payment_razorpay import online_ready

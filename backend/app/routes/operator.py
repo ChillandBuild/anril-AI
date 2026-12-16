@@ -164,6 +164,13 @@ def owner_whatsapp_mode(enabled_features: list[str] | None, settings_map: dict) 
     return value if value in links.MODES else "menus"
 
 
+def shop_order_mode(settings_map: dict) -> str:
+    """web or chat, as the console shows it: anything else reads as web, as the shop does (shop_settings.order_mode)."""
+    from app.services.shop_settings import ORDER_MODES
+    value = str(settings_map.get("shop_order_mode") or "").strip().lower()
+    return value if value in ORDER_MODES else "web"
+
+
 class OwnerWhatsappModePayload(BaseModel):
     mode: Literal["off", "menus", "ai"]
 
@@ -1686,6 +1693,7 @@ def client_config(tenant_id: str, _admin: dict = Depends(get_system_admin)):
             "ai_reply_model": reply_model_or_default(settings_map.get("ai_reply_model")),
             "reply_language_mode": settings_map.get("reply_language_mode", "mirror") or "mirror",
             "owner_whatsapp_mode": owner_whatsapp_mode((tenant.data or {}).get("enabled_features"), settings_map),
+            "shop_order_mode": shop_order_mode(settings_map),
             "deal_idle_close_days": clamp_deal_idle_close_days(settings_map.get(DEAL_IDLE_CLOSE_DAYS_KEY)),
         },
         # Settings > Auto-Reply rows, current state included (services/automation_guards.py).
@@ -1805,6 +1813,9 @@ def update_client_config(
     from app.owner_wa.links import MODE_KEY, MODES
     if MODE_KEY in normalized and normalized[MODE_KEY] not in MODES:
         raise HTTPException(status_code=400, detail="Anril in WhatsApp is menus or ai.")
+    from app.services.shop_settings import ORDER_MODE_KEY, ORDER_MODES
+    if ORDER_MODE_KEY in normalized and normalized[ORDER_MODE_KEY] not in ORDER_MODES:
+        raise HTTPException(status_code=400, detail="Customers order by web or chat.")
 
     db = get_supabase()
     tenant = db.table("tenants").select("id").eq("id", tenant_id).maybe_single().execute()

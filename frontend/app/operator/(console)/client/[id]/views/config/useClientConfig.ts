@@ -5,9 +5,9 @@ import { toast } from "sonner";
 import { getOperatorSms, operatorFetch } from "@/lib/operator";
 import {
   AI_PROVIDERS, IDLE_CLOSE_DAYS_DEFAULT, IDLE_CLOSE_DAYS_MAX, IDLE_CLOSE_DAYS_MIN,
-  OWNER_WHATSAPP_MODES, REPLY_LANGUAGE_MODES, REPLY_MODELS, RETRIEVAL_MODES,
+  OWNER_WHATSAPP_MODES, REPLY_LANGUAGE_MODES, SHOP_ORDER_MODES, REPLY_MODELS, RETRIEVAL_MODES,
   type AiProviderKey, type AstroBridgeFieldKey, type AutoReplyMaster, type CallingProviderData, type ConfigData,
-  type MediaRecommendationSettingKey, type OwnerWhatsappMode, type ReplyLanguageMode, type ReplyModelId, type RetrievalMode, type VoiceSettingKey,
+  type MediaRecommendationSettingKey, type OwnerWhatsappMode, type ReplyLanguageMode, type ReplyModelId, type RetrievalMode, type ShopOrderMode, type VoiceSettingKey,
 } from "./constants";
 import { checklistRows, unsavedFields, type ChecklistRow } from "./setup";
 
@@ -23,6 +23,7 @@ export function useClientConfig(tenantId: string) {
   const [retrievalSaving, setRetrievalSaving] = useState<RetrievalMode | null>(null);
   const [replyLanguageSaving, setReplyLanguageSaving] = useState<ReplyLanguageMode | null>(null);
   const [ownerWhatsappSaving, setOwnerWhatsappSaving] = useState<OwnerWhatsappMode | null>(null);
+  const [shopOrderSaving, setShopOrderSaving] = useState<ShopOrderMode | null>(null);
   // Which Auto-Reply switch is saving: a master key, or "<source>:<ai|template>".
   const [autoReplySaving, setAutoReplySaving] = useState<string | null>(null);
   const [idleCloseDraft, setIdleCloseDraft] = useState<string | null>(null);
@@ -89,6 +90,25 @@ export function useClientConfig(tenantId: string) {
       toast.error("Failed to update reply language. Please try again.");
     } finally {
       setReplyLanguageSaving(null);
+    }
+  }
+
+  async function updateShopOrderMode(mode: ShopOrderMode) {
+    if (!config || (config.settings.shop_order_mode ?? "web") === mode) return;
+    setShopOrderSaving(mode);
+    setError(null);
+    try {
+      await operatorFetch<{ status: string }>(
+        `/api/v1/operator/clients/${tenantId}/config`,
+        { method: "PATCH", body: JSON.stringify({ settings: { shop_order_mode: mode } }) },
+      );
+      setConfig((prev) => prev && { ...prev, settings: { ...prev.settings, shop_order_mode: mode } });
+      toast.success(`Customers now order by ${SHOP_ORDER_MODES.find((m) => m.id === mode)?.label}.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to update how customers order");
+      toast.error("Failed to update how customers order. Please try again.");
+    } finally {
+      setShopOrderSaving(null);
     }
   }
 
@@ -481,7 +501,7 @@ export function useClientConfig(tenantId: string) {
     unsaved, savingAll, saveAll, discardAll, refreshConfig,
     providerSaving, pendingProvider, setPendingProvider, updateProvider,
     retrievalSaving, updateRetrievalMode, replyLanguageSaving, updateReplyLanguageMode,
-    ownerWhatsappSaving, updateOwnerWhatsappMode,
+    ownerWhatsappSaving, updateOwnerWhatsappMode, shopOrderSaving, updateShopOrderMode,
     autoReplySaving, updateAutoReply, updateAutoReplySource,
     voiceReplySaving, updateVoiceReplies, voiceSettingSaving, updateVoiceSetting,
     mediaRecommendationSaving, updateMediaRecommendationSetting,

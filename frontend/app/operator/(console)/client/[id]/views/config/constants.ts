@@ -3,6 +3,7 @@
 export type RetrievalMode = "semantic" | "keyword" | "hybrid";
 export type ReplyLanguageMode = "mirror" | "tanglish" | "english" | "tamil" | "tanglish_escalate_tamil";
 export type OwnerWhatsappMode = "off" | "menus" | "ai";
+export type ShopOrderMode = "web" | "chat";
 export type VoiceSettingKey = "ai_voice_reply_speaker";
 export const IDLE_CLOSE_DAYS_MIN = 2;
 export const IDLE_CLOSE_DAYS_MAX = 90;
@@ -80,6 +81,12 @@ export const OWNER_WHATSAPP_MODES: { id: OwnerWhatsappMode; label: string; desc:
   { id: "ai", label: "AI", desc: "The owner can also type sentences like \"parotta now 25\". Up to about 9 paise per typed message; taps stay free." },
 ];
 
+// How the client's customers order from its Online shop. Set only by the Anril team (config key shop_order_mode).
+export const SHOP_ORDER_MODES: { id: ShopOrderMode; label: string; desc: string }[] = [
+  { id: "web", label: "Web link", desc: "View catalogue sends the shop link; the customer orders on a web page. Every client starts here." },
+  { id: "chat", label: "In chat", desc: "The customer browses, fills a cart and pays inside WhatsApp, with pickup and accept-first if the client turns them on." },
+];
+
 // Gemini's full set of prebuilt TTS voices. Only "Kore" has been live-tested for Tamil/
 // Tanglish accent authenticity (see subsystem-notes.md 2026-07-13/14) -- the others carry
 // the same language-handling capability (Gemini's TTS is LLM-native, not phoneme-based
@@ -155,6 +162,7 @@ export interface ConfigData {
     ai_reply_model: ReplyModelId | null;
     reply_language_mode: ReplyLanguageMode;
     owner_whatsapp_mode?: OwnerWhatsappMode;   // optional: an older backend doesn't send it
+    shop_order_mode?: ShopOrderMode;
     deal_idle_close_days?: number | null;
   };
 }
