@@ -166,13 +166,18 @@ async def _talk(db, tenant_id: str, lead_id: str, phone: str) -> bool:
 
 
 async def handle(db, tenant_id: str, lead_id: str, phone: str, payload: str, text: str,
-                 new_customer: bool) -> bool:
+                 new_customer: bool, *, order: dict | None = None) -> bool:
     """payload = a button tap's id ("" for typed text); new_customer = this is the very first message of a
-    customer the shop never had before (not one who was messaged first, not an ad click). True = handled here."""
+    customer the shop never had before (not one who was messaged first, not an ad click); order = the cart a
+    customer sent from WhatsApp's own catalogue (an "order" message), always answered here. True = handled here."""
     try:
         if payload.startswith(("cod_yes:", "cod_no:")):
             return bool(await shop_cod.handle_button(db, tenant_id, phone, payload))
         settings = get_shop_settings(tenant_id)
+        if order is not None:
+            if settings.get("enabled") and shop_settings.order_mode(tenant_id) == "chat":
+                return await shop_chat_menu.take_order(db, tenant_id, lead_id, phone, order, settings)
+            return await shop_chat_menu.not_open(db, tenant_id, lead_id, phone)
         if not settings.get("enabled"):
             return False
         in_chat = shop_settings.order_mode(tenant_id) == "chat"

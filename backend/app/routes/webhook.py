@@ -450,6 +450,21 @@ async def _handle_business_line_message(db, tenant_id: str, lead_id: str, phone:
     return "pass", None
 
 
+def _order_body(tenant_id: str, msg: dict) -> str:
+    """The chat line for a cart sent from WhatsApp's own catalogue ("Sent a cart: 3 items"). Only a business the
+    Anril team moved to In chat keeps it; for everyone else it stays dropped, as before (no body = skipped)."""
+    from app.services.shop_settings import order_mode
+    if order_mode(tenant_id) != "chat":
+        return ""
+    count = 0
+    for p in ((msg.get("order") or {}).get("product_items") or [])[:30]:
+        try:
+            count += max(int((p or {}).get("quantity") or 0), 0)
+        except (TypeError, ValueError):
+            continue
+    return f"Sent a cart: {count} item{'' if count == 1 else 's'}" if count else ""
+
+
 async def _handle_shop_message(db, tenant_id: str, lead_id: str, phone: str, msg_type: str, msg: dict, body: str,
                                new_customer: bool) -> bool:
     """WhatsApp shop: the welcome on a brand-new customer's first message, the shop / My orders / Talk to us
@@ -458,10 +473,10 @@ async def _handle_shop_message(db, tenant_id: str, lead_id: str, phone: str, msg
     answered by the background task, so it must never be swallowed here. Never raises."""
     try:
         from app.services import shop_chat
-        if msg_type not in ("text", "button", "interactive"):
+        if msg_type not in ("text", "button", "interactive", "order"):
             return False
         payload = _button_payload(msg_type, msg)
-        if payload.startswith(("shop:", "cod_yes:", "cod_no:")) or msg_type == "text":
+        if payload.startswith(("shop:", "cod_yes:", "cod_no:")) or msg_type in ("text", "order"):
             # The 24-hour window (COD confirm buttons, the shop's replies) reads leads.last_inbound_at, which
             # otherwise only the AI path stamps; a message the shop answers never reaches it.
             try:
@@ -469,6 +484,10 @@ async def _handle_shop_message(db, tenant_id: str, lead_id: str, phone: str, msg
                 db.table("leads").update(stamp).eq("id", lead_id).eq("tenant_id", tenant_id).execute()
             except Exception as stamp_err:
                 logger.warning(f"shop: last_inbound_at not stamped for lead {lead_id}: {stamp_err}")
+        if msg_type == "order":
+            # A cart is always the shop's: answered there, and never passed to the AI as "Sent a cart".
+            await shop_chat.handle(db, tenant_id, lead_id, phone, "", "", new_customer, order=msg.get("order") or {})
+            return True
         if msg_type in ("button", "interactive") and not payload.startswith(("shop:", "cod_yes:", "cod_no:")):
             return False
         text = body if msg_type == "text" else ""
@@ -1256,6 +1275,8 @@ async def whatsapp_webhook(
                         lat, lng = loc.get("latitude"), loc.get("longitude")
                         label = ", ".join(p for p in (loc.get("name"), loc.get("address")) if p)
                         body = f"Location: {label}" if label else (f"Location: {lat}, {lng}" if lat and lng else "")
+                    elif msg_type == "order":
+                        body = _order_body(tenant_id, msg)
                     else:
                         body = ""
 

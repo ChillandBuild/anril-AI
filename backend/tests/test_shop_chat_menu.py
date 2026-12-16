@@ -11,7 +11,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.routes import webhook
-from app.services import shop_cart, shop_chat
+from app.services import shop_cart, shop_chat, shop_chat_menu
 from tests.shop_fixture import T1, T2, add_item, add_variant, make_db
 
 LEAD, PHONE = "L1", "+919000000001"
@@ -49,7 +49,8 @@ def sent():
          patch("app.services.ai_reply.send_whatsapp", text), \
          patch.object(shop_chat, "_shop_name", return_value="Meena Books"), \
          patch.object(shop_chat.shop_links, "issue_token", return_value="tok123"), \
-         patch.object(shop_chat, "_automatic_allowed", return_value=True):
+         patch.object(shop_chat, "_automatic_allowed", return_value=True), \
+         patch.object(shop_chat_menu.meta_catalog, "connection", return_value=None):
         yield {"list": lists, "buttons": buttons, "url": url, "text": text}
 
 

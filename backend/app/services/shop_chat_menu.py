@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta, timezone
 
-from app.services import meta_cloud, shop_cart, shop_catalog, shop_cod
+from app.services import meta_catalog, meta_cloud, shop_cart, shop_catalog, shop_cod
 from app.services.deals import _rupees
 from app.services.shop_settings import ShopError
 
@@ -129,8 +129,17 @@ async def _say(db, tenant_id: str, lead_id: str, phone: str, body: str) -> bool:
 # ── screens ──────────────────────────────────────────────────────────────────
 
 async def catalogue(db, tenant_id: str, lead_id: str, phone: str, settings: dict) -> bool:
-    """View catalogue: the categories when there are more than 9 items and the owner made categories, else items."""
+    """View catalogue: WhatsApp's own catalogue when the business's WhatsApp catalogue is on (a failed send falls
+    back to the lists); else the categories when there are more than 9 items and the owner made categories, else items."""
     set_state(db, tenant_id, lead_id, {"step": "browse"})
+    if _whatsapp_catalogue_on(tenant_id):
+        body = "Tap View catalog, add what you need to the cart and send it here. Or type an item's name."
+        try:
+            resp = await meta_cloud.send_catalog_link(phone, body, tenant_id=tenant_id)
+            shop_cod._log(db, tenant_id, lead_id, body, shop_cod._sid(resp))
+            return True
+        except Exception as e:
+            logger.warning("chat shop: WhatsApp catalogue not sent, showing the lists: %s", e)
     items = _in_stock(db, tenant_id)
     if not items:
         return await _say(db, tenant_id, lead_id, phone, "Sorry, nothing is available to order right now.")
@@ -285,6 +294,86 @@ async def typed(db, tenant_id: str, lead_id: str, phone: str, text: str) -> bool
     if len(found) == 1:
         return await item(db, tenant_id, lead_id, phone, found[0]["id"])
     return await _page(db, tenant_id, lead_id, phone, found, "", 0)
+
+
+# ── WhatsApp's own cart ──────────────────────────────────────────────────────
+
+ORDER_LINES_MAX = 30
+
+
+def _whatsapp_catalogue_on(tenant_id: str) -> bool:
+    """The business connected its Meta catalogue and switched "Show on WhatsApp" on."""
+    try:
+        return meta_catalog.connection(tenant_id) is not None
+    except Exception:
+        return False
+
+
+def _from_retailer_id(db, tenant_id: str, rid: str) -> tuple[dict, dict | None] | None:
+    """Meta's product id is Anril's own (meta_catalog.meta_products): the item's id, or the size's id for an item
+    with sizes. Both are read through this business's tenant_id, so another business's id is None."""
+    if not rid:
+        return None
+    try:
+        item = shop_catalog.ready_item(db, tenant_id, rid)
+        if item:
+            return None if shop_catalog.variants_of(db, tenant_id, [rid]).get(rid) else (item, None)
+        rows = (db.table("catalog_item_variants").select("id, catalog_item_id, size, colour, price_paise")
+                .eq("id", rid).eq("tenant_id", tenant_id).limit(1).execute().data or [])
+    except Exception:
+        return None     # an id that isn't one of ours at all (not even a uuid) fails the read
+    item = shop_catalog.ready_item(db, tenant_id, rows[0]["catalog_item_id"]) if rows else None
+    return (item, rows[0]) if item else None
+
+
+async def take_order(db, tenant_id: str, lead_id: str, phone: str, order: dict, settings: dict) -> bool:
+    """The cart a customer sent from WhatsApp's catalogue goes into the same cart the lists fill, at Anril's prices
+    and stock (Meta's item_price is never read). Setting a line, not adding to it, so a repeat changes nothing."""
+    linked = None
+    try:
+        linked = meta_catalog.linked_catalog(tenant_id)
+    except Exception:
+        pass
+    if not linked or str(order.get("catalog_id") or "") != linked[0]:
+        return await _say(db, tenant_id, lead_id, phone, "Sorry, those items are not available right now.")
+    added, skipped, notes = 0, 0, []
+    for p in (order.get("product_items") or [])[:ORDER_LINES_MAX]:
+        target = _from_retailer_id(db, tenant_id, str((p or {}).get("product_retailer_id") or ""))
+        try:
+            qty = int((p or {}).get("quantity") or 0)
+        except (TypeError, ValueError):
+            qty = 0
+        if not target or qty <= 0:
+            skipped += 1
+            continue
+        found, variant = target
+        vid = variant["id"] if variant else None
+        try:
+            lines = shop_cart.set_line(db, tenant_id, lead_id, found["id"], vid, qty)
+        except ShopError:
+            skipped += 1
+            continue
+        added += 1
+        got = next((int(ln["qty"]) for ln in lines if ln["item_id"] == found["id"]
+                    and (ln.get("variant_id") or None) == vid), qty)
+        if got < qty:
+            name = found["name"] + (f" ({_variant_label(variant)})" if variant else "")
+            notes.append(f"{name}: only {got} left, so {got} {'is' if got == 1 else 'are'} in your cart.")
+    if not added:
+        return await _say(db, tenant_id, lead_id, phone, "Sorry, those items are not available right now.")
+    if skipped:
+        notes.append(f"{skipped} {'item is' if skipped == 1 else 'items are'} not available right now and "
+                     f"{'was' if skipped == 1 else 'were'} left out.")
+    set_state(db, tenant_id, lead_id, {"step": "browse"})
+    body = "Got your cart." + ("\n" + "\n".join(notes) if notes else "") + "\n\n" + _cart_text(db, tenant_id, lead_id, settings)
+    return await _buttons(db, tenant_id, lead_id, phone, body,
+                          [("shop:order", "Order"), ("shop:catalogue", "Add more"), ("shop:cart", "View cart")])
+
+
+async def not_open(db, tenant_id: str, lead_id: str, phone: str) -> bool:
+    """A cart came in while this business doesn't take orders in the chat: answered, never sent to the AI."""
+    return await _say(db, tenant_id, lead_id, phone,
+                      "Sorry, we can't take orders in this chat right now. Please message us what you need.")
 
 
 # ── routing ──────────────────────────────────────────────────────────────────

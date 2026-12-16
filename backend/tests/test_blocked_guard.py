@@ -163,6 +163,7 @@ async def test_every_whatsapp_sender_is_guarded(monkeypatch, http):
         lambda: meta_cloud.send_interactive_buttons(PHONE, "pick", [{"id": "a", "title": "A"}], tenant_id=T1),
         lambda: meta_cloud.send_list_message(PHONE, "pick", "Open", [{"title": "S", "rows": [{"id": "1", "title": "One"}]}], tenant_id=T1),
         lambda: meta_cloud.send_catalog_message(PHONE, "see", "cat1", [], tenant_id=T1),
+        lambda: meta_cloud.send_catalog_link(PHONE, "see our items", tenant_id=T1),
         lambda: meta_cloud.send_flow_message(PHONE, "form", "flow1", "tok", "Open", "SCREEN", tenant_id=T1),
     ]
     for call in calls:

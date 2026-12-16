@@ -1049,6 +1049,43 @@ async def send_catalog_message(
     return data
 
 
+async def send_catalog_link(
+    to_number: str,
+    body_text: str,
+    footer_text: Optional[str] = None,
+    phone_number_id: Optional[str] = None,
+    access_token: Optional[str] = None,
+    tenant_id: Optional[str] = None,
+) -> dict:
+    """WhatsApp's own catalogue screen (interactive "catalog_message"): one View catalog button that opens the
+    catalogue linked to the sending number, where the customer fills WhatsApp's cart and sends it back as an
+    "order" message. No product ids are sent, so one product Meta doesn't hold can't fail the message; the header
+    picture is the catalogue's first product. Shape: developers.facebook.com/docs/whatsapp/guides/commerce-guides/
+    share-products-with-customers (checked 2026-12-16)."""
+    if not body_text or not body_text.strip() or len(body_text) > LIST_BODY_MAX:
+        raise ValueError(f"Catalogue body must be 1-{LIST_BODY_MAX} characters")
+    if footer_text and len(footer_text) > 60:
+        raise ValueError(f"Catalogue footer {footer_text!r} exceeds 60 characters")
+    phone_number_id = await _session_number(phone_number_id, to_number, tenant_id)  # the open-window number
+    await guard_whatsapp_recipient(to_number, tenant_id, phone_number_id)  # full block
+    pid, tok = _creds(phone_number_id, access_token, tenant_id)
+    interactive: dict = {"type": "catalog_message", "body": {"text": body_text},
+                         "action": {"name": "catalog_message"}}
+    if footer_text:
+        interactive["footer"] = {"text": footer_text}
+    payload = {"messaging_product": "whatsapp", **_to_fields(to_number), "type": "interactive",
+               "interactive": interactive}
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(f"{_GRAPH_BASE}/{pid}/messages", json=payload,
+                                 headers={"Authorization": f"Bearer {tok}"})
+    if not resp.is_success:
+        logger.error("send_catalog_link failed: %s %s", resp.status_code, resp.text)
+        raise HTTPException(status_code=resp.status_code, detail=resp.text)
+    data = resp.json()
+    _remember_card(tenant_id, data, {"kind": "catalog", "list_button": "View catalog", "rows": []})
+    return data
+
+
 async def download_media_from_meta(
     media_id: str,
     access_token: Optional[str] = None,
