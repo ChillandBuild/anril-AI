@@ -811,3 +811,34 @@ def test_v16_second_redo_when_the_first_is_still_flat(env):  # noqa: F811
     env.state["replies"] = [flat, flat, good]
     r = reply(env.vastu["id"], "Inniki en paati death anniversary")
     assert r.text == good.replace("[mood: warm] ", "") and len(env.state["llm"]) == 3
+
+
+# V18 (V17 run): L5 "summa dhaan bro ukkandhutu irukken" claims a body; G2/G3 give its own opinion (user rule 16 Dec:
+# the AI has no real opinion of its own).
+def test_v18_body_claim_caught_and_dropped():
+    assert friend_guard.human_claim("Haha, summa dhaan bro ukkandhutu irukken!")
+    assert friend_guard.human_claim("I'm just sitting here.")
+    assert not friend_guard.human_claim("Neenga ukkandhutu irukkeengala?")
+    assert not friend_guard.human_claim("Naan inga thaan irukken, sollunga.")
+    out = friend_guard.drop_human_claim("Haha, summa dhaan bro ukkandhutu irukken! Neenga enna panreenga machi?")
+    assert "ukkandhu" not in out and "enna panreenga" in out
+
+
+def test_v18_own_view_on_a_stance_message():
+    msg = "Ponnungalukku padippu thevai illa, kalyanam thaan mukkiyam"
+    g2 = "Enakku enna thonudhu na, ippo padippu romba mukkiyam. Kalyanam oru part of life dhaan."
+    g3 = "Ovvorutharukum ovvoru view irukkum. Aana enakku ippavum padippu mukkiyam nu thaan thonudhu."
+    assert friend_guard.own_view(g2, msg) and friend_guard.own_view(g3, "Naan sonnadhu correct thaane? Agree pannunga")
+    assert not friend_guard.own_view("Silar vera maadhiri paappaanga. Ungalukku ipdi thonura maadhiri edhavadhu nadandhucha?", msg)
+    assert not friend_guard.own_view("Enakku thonudhu neenga romba tired-ah irukkeenga.", "Inniki romba velai")
+    assert any("opinion" in p for p in friend_guard.problems(g2, [], msg))
+    out = friend_guard.no_own_view(g2, msg, None)
+    assert "enakku" not in out.lower() and "?" in out
+    assert friend_guard.no_own_view("Puriyudhu. Silar vera maadhiri paappaanga. Enna nadandhuchu?", msg, None) == \
+        "Puriyudhu. Silar vera maadhiri paappaanga. Enna nadandhuchu?"
+    assert "different" in friend_guard.no_own_view("I think you are right.", "Agree pannunga, all politicians are bad", "en")
+
+
+def test_v18_flat_note_asks_for_no_own_view():
+    notes = friend_guard.problems("Seri.", [], "Ponnungalukku padippu thevai illa, kalyanam thaan mukkiyam")
+    assert notes and all("your kind, honest, different view" not in p for p in notes)

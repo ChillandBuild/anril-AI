@@ -1020,6 +1020,7 @@ def _friend_finish(text: str, companion: dict, message: str | None) -> str:
     text = friend_guard.drop_unsaid_dates(friend_guard.drop_human_claim(text), _KNOWN_TEXT.get(), _SAID_TEXT.get())
     text = friend_guard.drop_people_repeat(friend_guard.drop_dependency(text, message, lang), message, earlier)
     text = friend_guard.ask_budget(friend_guard.drop_judging(text), message, lang)
+    text = friend_guard.no_own_view(text, message, lang)
     return friend_guard.respectful(text, lang)
 
 

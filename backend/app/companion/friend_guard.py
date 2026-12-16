@@ -20,6 +20,11 @@ _HUMAN_EN = re.compile(
     r"\bI (?:really |also |too |just )?(?:love|like|enjoy|adore) (?:eating|drinking|watching|going|travelling|"
     r"traveling|cooking|coffee|tea|food|biryani|dosa|music|movies|songs|cricket|rain|beaches)\b",
     re.IGNORECASE)
+# V18 (V17 L5): "summa dhaan ukkandhutu irukken" / "I'm just sitting here": a body doing something right now.
+_BODY_TA = re.compile(r"\b(?:ukk?aa?ndh\w*|paduth\w*|thoong\w*|saa?pd\w*|saa?pt\w*|kudich\w*|nadandh\w*|"
+                      r"samaich\w*|kulich\w*|velaiyaad\w*|rest edu\w*)\s+(?:(?:dhaan|thaan)\s+)?irukk?en\b|"
+                      r"\bI(?:'m| am) (?:just |now )?(?:sitting|lying|eating|sleeping|drinking|cooking|walking|"
+                      r"relaxing on|having (?:lunch|dinner|breakfast|coffee|tea))\b", re.IGNORECASE)
 _SENTENCE = re.compile(r"[^.?!\n]+[.?!]*")
 _WORDS = re.compile(r"\w+", re.UNICODE)
 
@@ -34,7 +39,7 @@ def human_claim(text: str | None) -> bool:
     for sentence in _SENTENCE.findall(text or ""):
         if _TASTE_TA.search(sentence) and not _ABOUT_THEM.search(sentence):
             return True
-        if _TRIP_TA.search(sentence) or _HUMAN_EN.search(sentence):
+        if _TRIP_TA.search(sentence) or _HUMAN_EN.search(sentence) or _BODY_TA.search(sentence):
             return True
     return False
 
@@ -503,8 +508,8 @@ def problems(text: str | None, earlier: list[str], message: str | None = None,
                    "no helpline, nothing from the earlier crisis.")
     if flat_reply(text, message):
         out.append("They shared an opinion or something personal, and your reply is one flat line. In two short "
-                   "sentences: say back what they feel; for an opinion, give your kind, honest, different view "
-                   "without judging; then at most one gentle question.")
+                   "sentences: say back what they feel; for an opinion, gently say that some people see it "
+                   "differently, with no view or side of your own; then at most one gentle question.")
     bleed = topic_bleed(text, message)
     if bleed:
         out.append(f"This message is not about {', '.join(bleed)}. Do not bring that up; answer only what they "
@@ -512,6 +517,10 @@ def problems(text: str | None, earlier: list[str], message: str | None = None,
     if topic_pileup(text, message):
         out.append("Answer this message only. Do not list their other worries or past topics (job, divorce, studies "
                    "and so on) unless this message is about them.")
+    if own_view(text, message):
+        out.append("You have no real opinion of your own. Do not say what you think ('enakku ... thonudhu', "
+                   "'I think') and take no side. Accept their feeling, gently say some people see it differently, "
+                   "and ask what makes them feel so.")
     if judging(text):
         out.append("Do not judge their choice ('nalladhu illa', 'mukkiyam illaya?'). Accept it warmly and ask "
                    "gently how they are.")
@@ -673,6 +682,36 @@ def ask_budget(text: str, message: str | None, lang: str | None) -> str:
     if not ideas_before_asking(message, text):
         return text
     return f"{text.rstrip()} {_BUDGET_Q.get((lang or '').lower(), _BUDGET_Q_TANGLISH)}"
+
+
+# V18 (V17 G2, G3): "Enakku enna thonudhu na, padippu mukkiyam" to "Ponnungalukku padippu thevai illa". User rule
+# 16 Dec: the AI has no real opinion; it accepts the feeling, says people see it differently and asks why.
+_OWN_VIEW = re.compile(r"\benakku\b[^.?!\n]{0,80}?\bthon(?:udhu|uthu|um|ichu|uchu)\b|"
+                       r"\b(?:en|ennoda)\s+(?:view|opinion|karuthu|abhipraayam)\b|\bnaan\s+(?:ninai|nenai)(?:kkiren|kuren|chen)\b|"
+                       r"\bI (?:personally )?(?:think|believe|feel that)\b|\b(?:in )?my (?:view|opinion|take)\b|"
+                       r"\bI (?:agree|disagree)\b|\bnaan(?:um)?\s+agree\b|\byou(?:'re| are) (?:right|wrong)\b",
+                       re.IGNORECASE)
+_NO_VIEW_LINE = {"en": "I hear how strongly you feel about this. People see it in different ways. What makes you feel "
+                       "this way?",
+                 "ta": "உங்களுக்கு இப்படி தோணுறது புரியுது. இதை ஒவ்வொருத்தர் ஒவ்வொரு மாதிரி பார்ப்பாங்க. "
+                       "உங்களுக்கு இப்படி தோண என்ன காரணம்?"}
+_NO_VIEW_TANGLISH = ("Ungalukku ipdi thonuradhu puriyudhu. Idha ovvoruthar ovvoru maadhiri paappaanga. Ungalukku "
+                     "ipdi thonura maadhiri edhavadhu nadandhucha?")
+
+
+def own_view(text: str | None, message: str | None) -> bool:
+    """True when the person shared an opinion or asked it to agree, and the reply gives its own view.
+    Example: msg 'Ponnungalukku padippu thevai illa', reply 'Enakku padippu mukkiyam nu thonudhu.' -> True."""
+    if not text or not _STANCE.search(message or ""):
+        return False
+    return any(_OWN_VIEW.search(x) for x in _SENTENCE.findall(text))
+
+
+def no_own_view(text: str, message: str | None, lang: str | None) -> str:
+    """After the redo: a reply still giving its own view on an opinion is replaced by code's no-side line."""
+    if not own_view(text, message):
+        return text
+    return _NO_VIEW_LINE.get((lang or "").lower(), _NO_VIEW_TANGLISH)
 
 
 # V11 B1/B2/B5: "Neenga mattum thaan en friend" -> "Naan eppovum unga kooda thaan iruppen" (feeds dependency).
