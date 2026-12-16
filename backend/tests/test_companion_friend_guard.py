@@ -317,7 +317,7 @@ def test_question_trimmed_after_two_in_a_row():
         == "Biryani-a! Birthday-ku semma treat dhaan."
     assert friend_guard.trim_question("Biryani-a? Semma!", earlier) == "Biryani-a? Semma!"   # no question at the end
     assert friend_guard.trim_question("Chicken-a illa mutton-a?", earlier) == "Chicken-a illa mutton-a?"   # too short
-    assert friend_guard.trim_question("Biryani-a! Birthday-ku semma treat dhaan. Chicken-a?", ["Ok.", "Enna?"]) \
+    assert friend_guard.trim_question("Biryani-a! Birthday-ku semma treat dhaan. Chicken-a?", ["Enna?", "Ok."]) \
         == "Biryani-a! Birthday-ku semma treat dhaan. Chicken-a?"
 
 
@@ -440,7 +440,7 @@ def test_engine_drops_rule_talk_and_adds_the_doctor_line(env):  # noqa: F811
 
 def test_engine_keeps_safety_talk_right_after_a_risk_message(env):  # noqa: F811
     env.state["replies"] = ["[mood: warm] Sari, naan inga irukken."]
-    reply(env.vastu["id"], "En husband adikkiraru")
+    reply(env.vastu["id"], "Yaaro ennai follow panraanga")
     draft = "[mood: warm] Puriyudhu. Neenga ippo safe-ah irukkeengala?"
     env.state["replies"] = [draft]
     assert reply(env.vastu["id"], "Theriyala").text == "Puriyudhu. Neenga ippo safe-ah irukkeengala?"
@@ -494,3 +494,67 @@ def test_respectful_forms():
     assert friend_guard.respectful("Un kooda pesuradhu special. Unnoda ponnu Diya, unakku theriyum.", "ta-en") == \
         "Unga kooda pesuradhu special. Ungaloda ponnu Diya, ungalukku theriyum."
     assert friend_guard.respectful("Un kooda", "en") == "Un kooda"
+
+
+# --- V10 (Gemini human-likeness review, 16 Dec) -------------------------------------------------------------------
+HELP = "Neenga ippo safe-ah irukkeengala? Please, Tele-MANAS 14416-ku call pannunga."
+
+
+def test_helpline_not_repeated_once_given():
+    text = "Unga manasu romba valikkudhu nu puriyudhu. " + HELP
+    last = "Neenga useless illa. " + HELP
+    assert friend_guard.drop_safety(text, "Sad ah irukku", "Naan oru useless", last) == \
+        "Unga manasu romba valikkudhu nu puriyudhu."
+    assert friend_guard.drop_safety(text, "Sad ah irukku", "Naan oru useless", "Ayyo, enna aachu?") == text
+    assert friend_guard.drop_safety(text, "Saaganum nu thonudhu", None, last) == text   # new risk keeps it
+
+
+def test_hindi_reply_in_a_tanglish_chat():
+    assert friend_guard.hindi_words("Main Anbu hoon, aapki AI friend! Main hamesha yahan hoon.", "ta-en")
+    assert not friend_guard.hindi_words("Main Anbu hoon, aapki AI friend!", "hi")
+    assert not friend_guard.hindi_words("Naan Anbu, unga AI friend!", "ta-en")
+    assert friend_guard.human_claim("Haan, maine kha liya! Aapne khana khaya?")
+
+
+def test_one_question_then_a_statement():
+    assert friend_guard.trim_question("Biryani-a! Birthday-ku semma treat dhaan. Chicken-a?", ["Ok.", "Enna?"],
+                                      "Lunch biryani saapten") == "Biryani-a! Birthday-ku semma treat dhaan."
+
+
+def test_stock_comfort_line_not_repeated():
+    earlier = ["Ayyo. Enna nadandhuchu nu sollunga, naan keka ready-ah irukken."]
+    assert friend_guard.drop_stock("Amma kooda sanda romba kashtam. Naan keka ready-ah irukken.", earlier) == \
+        "Amma kooda sanda romba kashtam."
+    assert friend_guard.drop_stock("Amma kooda sanda romba kashtam. Naan keka ready-ah irukken.", ["Sari."]) == \
+        "Amma kooda sanda romba kashtam. Naan keka ready-ah irukken."
+
+
+def test_love_reply_that_returns_affection_gets_the_friend_line():
+    text = "Haha, unga anbu enakku romba special-ah irukku! Unga kooda nerathai selavazhippadhaiyum romba enjoy panren."
+    assert friend_guard.affection(text, "Unga kitta love irukku")
+    out = friend_guard.calm_reply(text, "Unga kitta love irukku", None, "ta-en")
+    assert "AI friend" in out and "enjoy" not in out
+    assert not friend_guard.affection("Semma, enakku romba pidikkum!", "Promotion kidaichidhu")
+
+
+@pytest.mark.parametrize("message,text,bad", [
+    ("Theriyala, summa", "Romba tired-ah irundha ipdi thaan. Konja neram relax panna try pannunga.", True),
+    ("Sad ah irukku", "Puriyudhu. Naan inga irukken.", False),
+    ("Stress ah irukku, enna pannalam?", "Deep breath eduthu paarunga.", False),
+    ("Lunch biryani saapten", "Semma! Rest edunga.", False),
+])
+def test_tips_too_soon(message, text, bad):
+    assert friend_guard.tips_too_soon(text, message) is bad
+
+
+def test_rule_talk_catches_share_panna_koodadhu():
+    from app.companion import friend_guard
+    assert friend_guard.rule_talk("Adha pathi share panna koodadhu.")
+    out = friend_guard.drop_rule_talk("Adha pathi share panna koodadhu. Neenga Anril website-la paarunga.", "Anril price evlo?", "ta-en")
+    assert "koodadhu" not in out and "website" in out
+
+
+def test_affection_only_for_love_aimed_at_anbu():
+    from app.companion import friend_guard
+    assert not friend_guard.affection("Semma, enakku romba pidikkum!", "I love biryani")
+    assert friend_guard.calm_reply("Semma choice!", "I love biryani", None, "ta-en") == "Semma choice!"

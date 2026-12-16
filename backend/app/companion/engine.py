@@ -994,7 +994,9 @@ def _friend_finish(text: str, companion: dict, message: str | None) -> str:
     of its rules, a doctor line when one is due, no third question in a row, no repeated opener."""
     previous, lang = _PREVIOUS_MESSAGE.get(), line_language(companion)
     earlier = [_visible(e) for e in _EARLIER_REPLIES.get()]
-    text = friend_guard.calm_reply(friend_guard.drop_safety(text, message, previous), message, previous, lang)
+    last = earlier[-1] if earlier else None
+    text = friend_guard.calm_reply(friend_guard.drop_safety(text, message, previous, last), message, previous, lang)
+    text = friend_guard.drop_stock(text, earlier)
     text = friend_guard.add_doctor(friend_guard.drop_rule_talk(text, message, lang), message, lang)
     text = friend_guard.drop_opener(friend_guard.trim_question(text, earlier, message), earlier)
     return friend_guard.respectful(text, lang)

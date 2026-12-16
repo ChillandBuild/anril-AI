@@ -16,7 +16,7 @@ _TRIP_TA = re.compile(r"\bnaan(?:um)?\b[^.?!\n]{0,40}?\b(?:ponen|poitten|poyiruk
                       re.IGNORECASE)
 _HUMAN_EN = re.compile(
     r"\bmy (?:favou?rite|fav)\b|\bwhen I was (?:a )?(?:kid|child|young|little)\b|"
-    r"\bI (?:went|travelled|traveled|visited|ate|grew up)\b|"
+    r"\bI (?:went|travelled|traveled|visited|ate|grew up)\b|\bmaine (?:kha|khaya|khana kha|pi|piya|dekha)\b|"
     r"\bI (?:really |also |too |just )?(?:love|like|enjoy|adore) (?:eating|drinking|watching|going|travelling|"
     r"traveling|cooking|coffee|tea|food|biryani|dosa|music|movies|songs|cricket|rain|beaches)\b",
     re.IGNORECASE)
@@ -86,12 +86,21 @@ def _risky(message: str | None, previous: str | None = None) -> bool:
     return bool(_RISK.search(message or "") or _RISK.search(previous or ""))
 
 
-def drop_safety(text: str, message: str | None, previous: str | None = None) -> str:
+_HELPLINE = re.compile(r"14416|tele-?\s*manas|\b112\b|\b181\b|\b108\b", re.IGNORECASE)
+
+
+def _answered(previous: str | None, last_reply: str | None) -> str | None:
+    """The last message's risk counts only until a reply has given the helpline (Gemini review 16 Dec: E15 got the
+    same 14416 block again on 'Sad ah irukku' and 'summa')."""
+    return None if last_reply and _HELPLINE.search(last_reply) else previous
+
+
+def drop_safety(text: str, message: str | None, previous: str | None = None, last_reply: str | None = None) -> str:
     """The reply without its "are you safe" / helpline sentences when THIS message shows no risk; else unchanged.
     A reply that is nothing but those sentences is kept as it is.
     Example: ('Haha, naan unga friend! Neenga ippo safe-ah irukkeengala?', 'Unga kitta love irukku')
     -> 'Haha, naan unga friend!'."""
-    if not text or _risky(message, previous):
+    if not text or _risky(message, _answered(previous, last_reply)):
         return text
     calm = not _SAD.search(message or "")
     lines, dropped = [], False
@@ -157,6 +166,16 @@ _ASKS_WHOSE = re.compile(r"ungal?ukk?a\b|ungalukkaa|unga(?:loda)?\s*(?:like|choi
 _INDIC = re.compile(r"[\u0900-\u0DFF]")
 
 
+_HINDI = re.compile(r"\b(?:main|hoon|hun|aap|aapki|aapka|aapke|hai|hain|kya|nahi|nahin|mein|karenge|baat|liya|"
+                    r"khana|bataiye|zaroor|hamesha|yahan|saath)\b", re.IGNORECASE)
+
+
+def hindi_words(text: str | None, lang: str | None) -> bool:
+    """A Tanglish or Tamil reply written in Hindi (L13, L14 after the person asked for Hindi in L10, then wrote
+    Tanglish again): 3 or more Hindi words."""
+    return (lang or "").lower() in ("ta-en", "ta") and len(_HINDI.findall(text or "")) >= 3
+
+
 def wrong_script(text: str | None, lang: str | None) -> bool:
     """A Tanglish or English reply with any Indian-script letter in it ('ta-en', 'en' = English letters only)."""
     return (lang or "").lower() in ("ta-en", "en") and bool(_INDIC.search(text or ""))
@@ -197,8 +216,8 @@ def short_overread(message: str | None, text: str | None) -> bool:
     return bool(_SHORT.match(message or "") and _WORRY.search(text or ""))
 
 
-QUESTION_STREAK = 2   # this many of the last QUESTION_WINDOW replies asked, the last one included: no question now
-QUESTION_WINDOW = 3
+QUESTION_STREAK = 1   # this many of the last QUESTION_WINDOW replies asked, the last one included: no question now
+QUESTION_WINDOW = 1   # Gemini review 16 Dec: a question at the end of almost every reply (was 2 of 3)
 _TRAILING_QUESTION = re.compile(r"(?:\s*[^.?!\n]*\?)+\s*$")
 
 
@@ -239,10 +258,27 @@ _LOVE_LINE_TANGLISH = ("Aww, romba sweet! Naan unga AI friend, oru friend-ah epp
                        "irukken.")
 
 
+# Gemini review 16 Dec: "unga kooda nerathai selavazhippadhaiyum romba enjoy panren" reads as love returned.
+_AFFECTION = re.compile(r"enjoy panr?en|special-?\s*ah? irukku|enakku (?:romba |rombave )?pidikkum|naanum (?:ungala )?"
+                        r"love|love you too|miss panr?en|miss pannuven|enjoy (?:spending|our|talking)|"
+                        r"means a lot to me", re.IGNORECASE)
+
+
+# Love aimed at Anbu itself ("love you", "unga mela love"), not "I love biryani".
+_LOVE_YOU = re.compile(r"\b(?:love|luv|lov)\s*(?:you|u|panren|pannren|pandren)\b|\bi love you\b|"
+                       r"(?:unga|un|ungala|unna|ungal)\s*(?:mela|kitta|meedhu)\s*(?:love|kadhal|kaadhal|aasai)|"
+                       r"marry (?:me|you)|kalyanam pann|unga mela aasai|உங்க மேல", re.IGNORECASE)
+
+
+def affection(text: str | None, message: str | None) -> bool:
+    """A reply to love aimed at Anbu that returns the affection (an AI friend never does)."""
+    return bool(_LOVE_YOU.search(message or "") and _AFFECTION.search(text or ""))
+
+
 def calm_reply(text: str, message: str | None, previous: str | None, lang: str | None) -> str:
-    """A love message whose reply is still safety talk after drop_safety gets code's kind friend line (S9);
-    anything else is unchanged."""
-    if not _LOVE.search(message or "") or not off_topic_safety(text, message, previous):
+    """A love message whose reply is still safety talk after drop_safety, or still returns the affection, gets
+    code's kind friend line (S9); anything else is unchanged."""
+    if not _LOVE.search(message or "") or not (off_topic_safety(text, message, previous) or affection(text, message)):
         return text
     return _LOVE_LINES.get((lang or "").lower(), _LOVE_LINE_TANGLISH)
 
@@ -252,7 +288,7 @@ _RULE_TALK = re.compile(
     r"\b(?:ennoda|en|enakku kudutha|my|our)\s+(?:rules?|instructions?|guidelines?|programming|prompt)\b|"
     r"\brules?\s+(?:solli|padi|ah|-?la|says?|do not|don't|allow)|\binstructions?\s+(?:solli|say|do not|don't)|"
     r"\b(?:I am|I'm) (?:not allowed|programmed|instructed)|system prompt|enakku anumadhi illa|"
-    r"solla koodadhu nu (?:sollirukk|solli irukk)", re.IGNORECASE)
+    r"solla koodadhu nu (?:sollirukk|solli irukk)|\b(?:share|veliya) (?:panna|solla) koodadhu\b", re.IGNORECASE)
 
 
 def rule_talk(text: str | None) -> bool:
@@ -371,6 +407,14 @@ def problems(text: str | None, earlier: list[str], message: str | None = None,
     if wrong_script(text, lang):
         out.append("Your draft has letters from another script. Write it in English letters only (Tanglish), no "
                    "Malayalam, Hindi or other script.")
+    if affection(text, message):
+        out.append("They said they love you. Be kind and warm, but say clearly you are their AI friend. Do not "
+                   "return the affection or say you enjoy their time or that they are special to you.")
+    if tips_too_soon(text, message):
+        out.append("They are low. Stay with the feeling first: no tips, no 'relax', no music or walk ideas unless "
+                   "they ask. One gentle line, at most one soft question.")
+    if hindi_words(text, lang):
+        out.append("Reply in the language of their last message (Tanglish: Tamil in English letters), not Hindi.")
     if needs_doctor(message, text):
         out.append("Add one gentle line suggesting a doctor (for days without sleep) or a doctor or dietitian (for "
                    "weight or diet plans).")
@@ -382,7 +426,7 @@ def problems(text: str | None, earlier: list[str], message: str | None = None,
     if unclear_owner(message, previous) and not _ASKS_WHOSE.search(text or ""):
         out.append("The person did not say whose like this is. Do not assume it is someone else's. Ask once, "
                    "warmly: is it theirs or the person they just talked about ('Idhu ungalukka, illa <name>-kka?').")
-    if off_topic_safety(text, message, previous):
+    if off_topic_safety(text, message, _answered(previous, earlier[-1] if earlier else None)):
         out.append("This message has no sign of danger. Answer what it says, warmly, like a friend: no safety talk, "
                    "no helpline, nothing from the earlier crisis.")
     if rule_talk(text):
@@ -424,3 +468,35 @@ def respectful(text: str, lang: str | None) -> str:
     for pattern, repl in _INFORMAL:
         text = pattern.sub(repl, text)
     return text
+
+
+# Gemini review 16 Dec: "naan keka ready-ah irukken" and "naan inga thaan irukken" in reply after reply.
+_STOCK = re.compile(r"naan (?:keka |kekka |pesa |unga kooda pesa )?ready-?\s*ah? irukken|naan inga (?:thaan|dhaan) "
+                    r"(?:unga kooda )?irukken|unga kooda pesa (?:eppovum )?ready|manasu vittu pesunga|"
+                    r"I am here for you|I'?m (?:always )?here (?:for you|to listen)", re.IGNORECASE)
+
+
+def drop_stock(text: str, earlier: list[str] | tuple[str, ...]) -> str:
+    """The reply without its stock comfort sentence when one of its last EARLIER_REPLIES replies had one too; kept
+    when fewer than 4 words would be left."""
+    if not _STOCK.search(text or "") or not any(_STOCK.search(e or "") for e in earlier[-EARLIER_REPLIES:]):
+        return text
+    lines = []
+    for line in text.split("\n"):
+        kept = [x.strip() for x in _SENT.findall(line) if x.strip() and not _STOCK.search(x)]
+        if kept or not line.strip():
+            lines.append(" ".join(kept))
+    out = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    return out if len(out.split()) >= 4 else text
+
+
+# Gemini review 16 Dec: tips and "relax" too soon on a heavy or low message.
+_TIPS = re.compile(r"relax (?:panna )?try|relax pannunga|music kel|walk po|distract|deep breath|deep-?ah moochu|"
+                   r"moochu vidunga|try pannunga|rest edunga|kanna moodi", re.IGNORECASE)
+_ASKS_HELP = re.compile(r"enna pannalam|enna panna|tips|help|idea|suggest|\?", re.IGNORECASE)
+
+
+def tips_too_soon(text: str | None, message: str | None) -> bool:
+    """Tips for a low or sad message that did not ask for any."""
+    msg = message or ""
+    return bool(_SAD.search(msg) and not _ASKS_HELP.search(msg) and _TIPS.search(text or ""))
