@@ -351,6 +351,35 @@ def test_inside_24_hours_a_normal_message_goes_and_is_listed(db):
     assert db.rows("deal_messages")[0]["kind"] == "ready" and db.rows("messages")[0]["meta_message_id"] == "wamid.1"
 
 
+def _pickup_at(address):
+    import json
+
+    def get(key, fallback=None, tenant_id=None):
+        return json.dumps({"pickup_address": address}) if key == "online_shop" else _connected(key, fallback, tenant_id)
+    return get
+
+
+@pytest.mark.parametrize("handover, said, unsaid", [
+    ("pickup", "ready for pickup at 14 Race Course Road, Coimbatore 641018.", None),
+    ("courier", "is ready.", "Race Course"),
+])
+def test_ready_for_pickup_names_the_pickup_address_and_a_courier_order_does_not(db, handover, said, unsaid):
+    _lead(db, inbound_hours_ago=2)
+    _deal(db, lead_id="L1", stage="won", paid_paise=140000, handover=handover, bill_token="t" * 22)
+    with patch("app.config_dynamic.get_setting", side_effect=_pickup_at("14 Race Course Road, Coimbatore 641018")), \
+         patch("app.services.ai_reply.send_whatsapp", AsyncMock(return_value="wamid.1")) as send:
+        run(orders.notify(db, T, "d1", "ready"))
+    words = send.await_args.args[1]
+    assert said in words and (unsaid is None or unsaid not in words)
+
+
+def test_the_ready_template_carries_the_pickup_address_on_one_line(db):
+    _deal(db, lead_id="L1", stage="won", paid_paise=140000, handover="pickup", bill_token="t" * 22)
+    with patch("app.config_dynamic.get_setting", side_effect=_pickup_at("14 Race Course Road, Coimbatore 641018")):
+        _, params = orders.compose(db, T, db.rows("deals")[0], "ready")
+    assert params[3].startswith("it is ready for pickup at 14 Race Course Road, Coimbatore 641018") and "\n" not in params[3]
+
+
 def test_outside_24_hours_with_no_template_staff_get_a_share_link(db):
     _lead(db, inbound_hours_ago=48)
     _deal(db, lead_id="L1")

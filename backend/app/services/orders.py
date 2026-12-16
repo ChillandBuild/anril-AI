@@ -768,6 +768,16 @@ def _upcoming(deal: dict) -> list[dict]:
 CANCEL_REASON_FOR_CUSTOMER = {"Out of stock": " as it is out of stock", "Customer changed mind": " as you asked"}
 
 
+def _pickup_address(tenant_id: str) -> str:
+    """Where to collect an order: the online shop's pickup address, one line (a template value can't hold a
+    line break). Empty when none is saved or it can't be read, so the message simply says "ready for pickup"."""
+    try:
+        from app.services.shop_settings import get_shop_settings
+        return " ".join(str(get_shop_settings(tenant_id).get("pickup_address") or "").split())
+    except Exception:
+        return ""
+
+
 def compose(db, tenant_id: str, deal: dict, kind: str, *, pay_link: str | None = None) -> tuple[str, list[str]]:
     """(the message as the customer sees it, the 5 values for that kind's template)."""
     lead = {}
@@ -851,10 +861,13 @@ def compose(db, tenant_id: str, deal: dict, kind: str, *, pay_link: str | None =
         return text, [first, number, shop, f"it is cancelled{why}", url]
     cod = deal.get("shop_payment") == "cod"
     if kind == "ready":
-        update = "it is ready for pickup" if deal.get("handover") != "courier" else "it is packed and ready to send"
+        pickup = deal.get("handover") != "courier"
+        address = _pickup_address(tenant_id) if pickup else ""
+        where = f" at {address}" if address else ""
+        update = f"it is ready for pickup{where}" if pickup else "it is packed and ready to send"
         if due:
             update += f", {_rupees(due)} to pay in cash when it arrives" if cod else f", balance {_rupees(due)}"
-        text = f"Vanakkam {first} 🎉 Your order {number} from {shop} is ready" + (" for pickup." if deal.get("handover") != "courier" else ".")
+        text = f"Vanakkam {first} 🎉 Your order {number} from {shop} is ready" + (f" for pickup{where}." if pickup else ".")
         if due and cod:
             text += f"\nPlease keep {_rupees(due)} ready to pay in cash when it arrives."
         elif due:
