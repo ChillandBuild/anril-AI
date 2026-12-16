@@ -18,6 +18,7 @@ QUIET_TIME_ALLOWED_TYPES: frozenset[str] = frozenset({
     "intake_paid", "intake_double_payment", "deal_double_payment", "payment_received",
     "refund_done", "refund_issued",
     "shop_order",  # a WhatsApp shop order that needs a person: a COD order auto-cancels 2 h after placing
+    "order_request",  # a chat order waiting for Accept: cancelled if nobody answers in time (15 min to 12 h)
     "handover_new",
     "number_disconnected", "whatsapp_disconnected",
 })

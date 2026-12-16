@@ -13,6 +13,7 @@ from app.owner_wa import agent, alerts, cards, links, menus, send
 from app.owner_wa.actions import ACTIONS, chats
 from app.owner_wa.actions.base import Ask, Owner, plain, plain_error
 from app.owner_wa.send import MESSAGES, SAVED_CHARS, Say
+from app.services.shop_accept import GONE
 from app.services.wa_identity import lead_label, sender_from
 
 logger = logging.getLogger(__name__)
@@ -36,7 +37,7 @@ GO = {"mark_done": "customer", "order_ready": "order"}
 # Accept / Decline on a chat order waiting for the owner (services/shop_accept.py): the tap is the decision.
 REQUEST_TAPS = {"accept_request": True, "decline_request": False}
 REQUEST_SAID = {"accepted": "Accepted. The customer can pay now.", "declined": "Declined. The customer was told.",
-                "too_late": "This order was already answered or its time ran out."}
+                "too_late": GONE}
 REQUEST_UNTOLD = "Accepted, but the pay message didn't reach the customer on WhatsApp. Please call them to take payment."
 
 CODE_BAD = "That code didn't work. Codes last 10 minutes and work once. Please get a new one in Anril: Settings › Anril in WhatsApp."

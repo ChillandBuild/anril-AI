@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 TABLE = "shop_order_requests"
 WAIT_MIN, WAIT_MAX, WAIT_DEFAULT = 15, 720, 120
 NAME_MAX = 40
+GONE = "This order was already answered or its time ran out."   # the owner's answer to a late Accept / Decline
 EXPIRE_BATCH = 200
 _SHIP_KEYS = ("ship", "address", "saved_id", "where")
 
@@ -45,7 +46,6 @@ async def send(db, tenant_id: str, lead_id: str, phone: str, ref: str, settings:
     """The Send order tap: the cart, pickup or delivery and the address are frozen in a waiting request and the
     owner is told."""
     from app.services import alert_events, shop_chat_menu as menu, shop_orders
-    from app.services.shop_chat import _shop_name
     if waiting(db, tenant_id, lead_id):              # first, so a double tap on Send order hears "still waiting"
         return await menu._say(db, tenant_id, lead_id, phone, menu.STILL_WAITING)
     st = menu.state(db, tenant_id, lead_id)
@@ -80,7 +80,7 @@ async def send(db, tenant_id: str, lead_id: str, phone: str, ref: str, settings:
                  f"Accept or decline it in Orders within {_wait_label(wait)}.")
     except Exception as e:
         logger.warning("shop accept: owner not told about request %s: %s", request_id, e)
-    shop = _shop_name(db, tenant_id) or "The shop"
+    shop = _shop(db, tenant_id)
     return await menu._say(db, tenant_id, lead_id, phone,
                            f"Order sent to {shop}. They accept each order first: you'll hear back here within "
                            f"{_wait_label(wait)}, then you can pay.")
@@ -102,7 +102,6 @@ async def decide(db, tenant_id: str, request_id: str, accept: bool, now: datetim
     and with a decision "told": whether the customer's message went (an accept the customer never got still stands,
     and the owner is asked to call them). Read and claimed through tenant_id: another business's is "not_found"."""
     from app.services import shop_chat_menu as menu
-    from app.services.shop_chat import _shop_name
     now = now or _now()
     rows = (db.table(TABLE).select("*").eq("id", str(request_id)).eq("tenant_id", tenant_id)
             .limit(1).execute().data or [])
@@ -116,7 +115,7 @@ async def decide(db, tenant_id: str, request_id: str, accept: bool, now: datetim
         return {"status": "too_late"}
     req = rows[0]
     lead_id = str(req["lead_id"])
-    phone = menu._who(db, tenant_id, lead_id, "").get("phone") or ""
+    phone = _phone(db, tenant_id, lead_id)
     told = False
     try:
         if accept:
@@ -125,10 +124,8 @@ async def decide(db, tenant_id: str, request_id: str, accept: bool, now: datetim
             at = menu.state(db, tenant_id, lead_id)        # the pay buttons went only if the chat now waits to pay
             told = at.get("step") == "pay" and at.get("request") == str(request_id)
         else:
-            menu.set_state(db, tenant_id, lead_id, None)
-            shop = _shop_name(db, tenant_id) or "The shop"
-            await menu.to_catalogue(db, tenant_id, lead_id, phone,
-                                    f"Sorry, {shop} can't take this order right now. Nothing was charged.")
+            await _turn_away(db, tenant_id, lead_id, f"Sorry, {_shop(db, tenant_id)} can't take this order right now. "
+                                                     "Nothing was charged.")
             told = True
     except Exception as e:  # the decision stands; the owner is told the customer didn't get it
         logger.warning("shop accept: customer not told about request %s: %s", request_id, e)
@@ -160,12 +157,11 @@ async def expire(now: datetime | None = None, db=None) -> int:
     """Every minute: a request nobody answered by accept_by is cancelled and the customer told. Returns how many."""
     from app.db.supabase import get_supabase
     from app.services import shop_chat_menu as menu
-    from app.services.shop_chat import _shop_name
     db = db or get_supabase()
     now = now or _now()
     rows = (db.table(TABLE).select("id, tenant_id, lead_id").eq("status", "waiting").lt("accept_by", now.isoformat())
             .order("accept_by").limit(EXPIRE_BATCH).execute().data or [])
-    done = 0
+    done, shops = 0, {}
     for req in rows:
         tenant_id, lead_id = str(req["tenant_id"]), str(req["lead_id"])
         try:
@@ -175,14 +171,29 @@ async def expire(now: datetime | None = None, db=None) -> int:
             if not claimed:
                 continue
             done += 1
-            menu.set_state(db, tenant_id, lead_id, None)
-            phone = menu._who(db, tenant_id, lead_id, "").get("phone") or ""
-            shop = _shop_name(db, tenant_id) or "The shop"
-            await menu.to_catalogue(db, tenant_id, lead_id, phone,
-                                    f"Sorry, {shop} didn't answer in time, so your order wasn't placed. Nothing was charged.")
+            shop = shops[tenant_id] = shops.get(tenant_id) or _shop(db, tenant_id)     # one read per business a run
+            await _turn_away(db, tenant_id, lead_id, f"Sorry, {shop} didn't answer in time, so your order wasn't "
+                                                     "placed. Nothing was charged.")
         except Exception as e:
             logger.warning("shop accept: request %s not expired: %s", req.get("id"), e)
     return done
+
+
+def _shop(db, tenant_id: str) -> str:
+    from app.services.shop_chat import _shop_name
+    return _shop_name(db, tenant_id) or "The shop"
+
+
+def _phone(db, tenant_id: str, lead_id: str) -> str:
+    from app.services import shop_chat_menu as menu
+    return menu._who(db, tenant_id, lead_id, "").get("phone") or ""
+
+
+async def _turn_away(db, tenant_id: str, lead_id: str, words: str) -> None:
+    """Decline or no answer in time: the chat order ends and the customer is told, with View catalogue."""
+    from app.services import shop_chat_menu as menu
+    menu.set_state(db, tenant_id, lead_id, None)
+    await menu.to_catalogue(db, tenant_id, lead_id, _phone(db, tenant_id, lead_id), words)
 
 
 def list_waiting(db, tenant_id: str, now: datetime | None = None) -> list[dict]:

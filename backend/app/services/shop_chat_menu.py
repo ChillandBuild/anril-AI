@@ -243,10 +243,10 @@ async def put(db, tenant_id: str, lead_id: str, phone: str, item_id: str, varian
 BODY_MAX = 1024     # WhatsApp's limit on a message body
 
 
-def _cart_text(db, tenant_id: str, lead_id: str, settings: dict, room: int = BODY_MAX) -> str:
+def _cart_text(db, tenant_id: str, lead_id: str, settings: dict, room: int = BODY_MAX, view: dict | None = None) -> str:
     """The cart, at most `room` characters: lines that don't fit become "…and N more items", so a long cart never
     pushes the total or the question after it past WhatsApp's limit."""
-    view = shop_cart.view(db, tenant_id, lead_id, settings)
+    view = view or shop_cart.view(db, tenant_id, lead_id, settings)
     if not view["lines"]:
         return "Your cart is empty."
     lines = [f"{ln['qty']} × {ln['name']}{' (' + ln['label'] + ')' if ln['label'] else ''} · "
@@ -575,7 +575,7 @@ async def pay_options(db, tenant_id: str, lead_id: str, phone: str, settings: di
     else:
         lines += [where, ("The shop accepted your order. " if request_id else "") + "How would you like to pay?"]
     rest = "\n".join(lines)
-    body = _cart_text(db, tenant_id, lead_id, rules, room=BODY_MAX - len(rest) - 1) + "\n" + rest
+    body = _cart_text(db, tenant_id, lead_id, rules, room=BODY_MAX - len(rest) - 1, view=view) + "\n" + rest
     if waits:
         return await _buttons(db, tenant_id, lead_id, phone, body, [(f"shop:send:{ref}", "Send order")])
     return await _buttons(db, tenant_id, lead_id, phone, body, options, strict=bool(request_id))

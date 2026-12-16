@@ -5,28 +5,28 @@ import useSWR from "swr";
 import { toast } from "sonner";
 import { Clock, Loader2 } from "lucide-react";
 import { api, type OrderRequest } from "@/lib/api";
-import { rupees } from "./orderUi";
+import { istTime, rupees } from "./orderUi";
 
 /** "answer by 4:30 PM", plus "(in 25 min)" when the deadline is under an hour away. */
 function answerBy(iso: string): string {
-  const at = new Date(iso);
-  const time = at.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
-  const mins = Math.round((at.getTime() - Date.now()) / 60000);
+  const time = istTime(iso);       // shop time, whatever the staff browser's timezone
+  const mins = Math.round((new Date(iso).getTime() - Date.now()) / 60000);
   return mins < 60 ? `answer by ${time} (in ${Math.max(mins, 0)} min)` : `answer by ${time}`;
 }
 
 /** Accept orders first: chat orders waiting for this business. Nothing shows while none wait. Accept sends the
  *  customer the pay buttons; Decline tells them. The list refreshes every minute, so a timed-out order leaves. */
 export function AcceptRequests({ canManage, onDecided }: { canManage: boolean; onDecided?: () => void }) {
+  // Every minute while orders wait; every 5 minutes otherwise (a new one also rings the bell and pushes).
   const { data, mutate } = useSWR("orders-requests", () => api.orders.requests(), {
-    refreshInterval: 60_000, revalidateOnFocus: true,
+    refreshInterval: (d) => (d?.requests.length ? 60_000 : 300_000), revalidateOnFocus: true,
   });
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busy, setBusy] = useState<{ id: string; accept: boolean } | null>(null);
   const requests: OrderRequest[] = data?.requests ?? [];
   if (!requests.length) return null;
 
   async function decide(r: OrderRequest, accept: boolean) {
-    setBusy(r.id + (accept ? ":a" : ":d"));
+    setBusy({ id: r.id, accept });
     try {
       const out = await api.orders.decideRequest(r.id, accept);
       if (!out.told) {
@@ -67,11 +67,11 @@ export function AcceptRequests({ canManage, onDecided }: { canManage: boolean; o
               <div className="flex gap-2">
                 <button type="button" onClick={() => decide(r, false)} disabled={!!busy}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-white px-3 py-1.5 font-label text-xs font-bold text-[#0A1528] hover:bg-slate-50 disabled:opacity-50">
-                  {busy === r.id + ":d" && <Loader2 size={13} className="animate-spin" />} Decline
+                  {busy?.id === r.id && !busy.accept && <Loader2 size={13} className="animate-spin" />} Decline
                 </button>
                 <button type="button" onClick={() => decide(r, true)} disabled={!!busy}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3 py-1.5 font-label text-xs font-bold text-white shadow-sm hover:bg-primary/90 disabled:opacity-50">
-                  {busy === r.id + ":a" && <Loader2 size={13} className="animate-spin" />} Accept
+                  {busy?.id === r.id && busy.accept && <Loader2 size={13} className="animate-spin" />} Accept
                 </button>
               </div>
             )}
