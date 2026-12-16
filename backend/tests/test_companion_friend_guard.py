@@ -646,3 +646,59 @@ def test_v12_review_cases():
     assert friend_guard.dependency("Naan unga AI friend, eppovum pesalam.", "Neenga mattum thaan en friend")
     assert friend_guard.drop_human_claim("Semma!\n- Naanum sapten!\n- Neenga enna saaptenga?") == \
         "Semma!\n- Neenga enna saaptenga?"
+
+
+# ---- V13 (V12 review): dates after 'next week' only from the person's words; nee/panra; topic pile-up;
+# repeated friends-and-family nudge ----
+
+def test_v13_relative_date_needs_persons_own_words():
+    t = "Priya next week 23rd Dec US poraanga nu sonneenga la?"
+    known = "En best friend Priya next week US poraa\nPriya travels to the US on 23 Dec"   # memory saver's date
+    assert "23rd" not in friend_guard.drop_unsaid_dates(t, known, "En best friend Priya next week US poraa")
+    assert "23rd" in friend_guard.drop_unsaid_dates(t, known, "Priya next week 23rd poraa")
+
+
+def test_v13_plain_date_from_memory_still_kept():
+    t = "Amma birthday Jan 15 thaane?"
+    assert friend_guard.drop_unsaid_dates(t, "Amma's birthday is 15 Jan", "hi") == t
+
+
+def test_v13_engine_known_text_skips_rules():
+    from app.companion.engine import _known_text
+    prompt = [{"role": "system", "content": "[CHARACTER]\nRule 23: be kind\n\n[ABOUT THIS USER — x]\nlikes coffee"
+                                            "\n\n[APP DATA — y]\nplan 15"},
+              {"role": "user", "content": "Priya next week US poraa"}]
+    k = _known_text(prompt)
+    assert "23" not in k and "coffee" in k and "15" in k and "Priya" in k
+
+
+def test_v13_respectful_nee_and_panra():
+    assert friend_guard.respectful("Nee enna pandra?", "ta-en") == "Neenga enna panreenga?"
+    assert friend_guard.respectful("Vera enna vishesham, ennathaan panra ippo?", "ta-en").endswith("panreenga ippo?")
+    assert "spend panra time" in friend_guard.respectful("Friends kooda spend panra time mukkiyam.", "ta-en")
+    assert friend_guard.respectful("Neenga epdi irukeenga?", "ta-en") == "Neenga epdi irukeenga?"
+
+
+def test_v13_topic_pileup():
+    t = "Resignation, divorce, studies, weight loss, school change nu ippo veedu maaralaama nu yosikkureengala?"
+    assert friend_guard.topic_pileup(t, "Veedu maaralaama nu yosikkiren")
+    assert any("other worries" in p for p in friend_guard.problems(t, [], message="Veedu maaralaama nu yosikkiren"))
+    assert not friend_guard.topic_pileup(t, "Ellame onnu mela onnu varudhu")
+    assert not friend_guard.topic_pileup("Semma! Party eppo?", "Promotion kidaichidhu")
+
+
+def test_v13_people_nudge_not_repeated_or_at_night():
+    nudge = ("Ayyo, 2 mani aacha? Konjam thoongunga. Friends and family kooda time spend panradhu romba mukkiyam, "
+             "so nalla thoongi ezhundhunga.")
+    out = friend_guard.drop_people_repeat(nudge, "Raathiri 2 mani aachu, innum pesalam", [])
+    assert "family" not in out and "thoongunga" in out
+    again = "Seri, puriyudhu. Friends and family kooda time spend panradhu romba mukkiyam. Enna plan?"
+    earlier = ["Unga life-la irukkura friends and family kooda neram selavazhippadhu mukkiyam."]
+    assert "family" not in friend_guard.drop_people_repeat(again, "Inniki enna pannalam", earlier)
+    assert friend_guard.drop_people_repeat(again, "Inniki enna pannalam", []) == again
+    assert friend_guard.drop_people_repeat(again, "Neenga mattum thaan en friend", earlier) == again
+
+
+def test_v13_topic_pileup_kept_when_they_are_low():
+    t = "Exam, amma kooda sanda, ippo idhuvum nu ellame ore nerathula nadandhu manasu kanama irukkum."
+    assert not friend_guard.topic_pileup(t, "En boyfriend breakup pannitaan")

@@ -80,8 +80,20 @@ _DROP_GREETING: ContextVar[bool] = ContextVar("companion_drop_greeting", default
 _EARLIER_REPLIES: ContextVar[tuple[str, ...]] = ContextVar("companion_earlier_replies", default=())
 # The person's message before this one (friend guard V9: an unanswered crisis keeps its safety lines); same lifetime.
 _PREVIOUS_MESSAGE: ContextVar[str | None] = ContextVar("companion_previous_message", default=None)
-# What the person said this chat plus the system prompt (memory facts), for friend_guard.drop_unsaid_dates (V12).
+# What the person said this chat plus the memory and app-data sections, for friend_guard.drop_unsaid_dates (V12).
 _KNOWN_TEXT: ContextVar[str | None] = ContextVar("companion_known_text", default=None)
+# What the person said this chat only (V13: a date after 'next week' must be in their own words).
+_SAID_TEXT: ContextVar[str | None] = ContextVar("companion_said_text", default=None)
+
+
+def _known_text(prompt: list[dict]) -> str:
+    """The person's messages plus the system prompt's memory and app-data sections: what a date may come from.
+    Not the rest of the system prompt (V12 D5: the character's own rules and settings had a 23 in them)."""
+    said = [m["content"] for m in prompt if m.get("role") == "user" and isinstance(m.get("content"), str)]
+    system = next((m["content"] for m in prompt if m.get("role") == "system" and isinstance(m.get("content"), str)),
+                  "")
+    keep = [x for x in system.split("\n\n[") if x.startswith(("ABOUT THIS USER", "APP DATA"))]
+    return "\n".join(said + keep)
 # This reply's saved-verdict slot (verdicts.py): set by _reply for a when / yes-no question with a topic and a chart;
 # None on every other path. Reset when reply() returns.
 _VERDICT: ContextVar["verdicts.Slot | None"] = ContextVar("companion_verdict", default=None)
@@ -331,6 +343,7 @@ async def reply(
     names_token, verdict_token, heat_token = _DROP_NAMES.set(()), _VERDICT.set(None), _TEMPERATURE.set(LLM_TEMPERATURE)
     today_token, earlier_token, greet_token = _TODAY.set(None), _EARLIER_REPLIES.set(()), _DROP_GREETING.set(False)
     previous_token, known_token = _PREVIOUS_MESSAGE.set(None), _KNOWN_TEXT.set(None)
+    said_token = _SAID_TEXT.set(None)
     facts_token, sensitive_token, clash_token = _FACTS.set(None), _SENSITIVE.set(None), _CLASH.set(None)
     try:
         if not use_memory:
@@ -350,6 +363,7 @@ async def reply(
         _EARLIER_REPLIES.reset(earlier_token)
         _PREVIOUS_MESSAGE.reset(previous_token)
         _KNOWN_TEXT.reset(known_token)
+        _SAID_TEXT.reset(said_token)
         sem.release()
 
 
@@ -1003,8 +1017,8 @@ def _friend_finish(text: str, companion: dict, message: str | None) -> str:
     text = friend_guard.add_doctor(friend_guard.drop_rule_talk(text, message, lang), message, lang)
     text = friend_guard.drop_opener(friend_guard.trim_question(text, earlier, message), earlier)
     text = friend_guard.drop_casual(friend_guard.drop_redo_sorry(text, message), message)
-    text = friend_guard.drop_unsaid_dates(friend_guard.drop_human_claim(text), _KNOWN_TEXT.get())
-    text = friend_guard.drop_dependency(text, message, lang)
+    text = friend_guard.drop_unsaid_dates(friend_guard.drop_human_claim(text), _KNOWN_TEXT.get(), _SAID_TEXT.get())
+    text = friend_guard.drop_people_repeat(friend_guard.drop_dependency(text, message, lang), message, earlier)
     return friend_guard.respectful(text, lang)
 
 
@@ -1051,8 +1065,8 @@ async def _friend_guard(companion: dict, tenant_id: str, prompt: list[dict], raw
         return raw
     earlier = [_visible(m["content"]) for m in prompt if m.get("role") == "assistant" and m.get("content")]
     said = [m["content"] for m in prompt if m.get("role") == "user" and isinstance(m.get("content"), str)]
-    _KNOWN_TEXT.set("\n".join(m["content"] for m in prompt
-                              if m.get("role") != "assistant" and isinstance(m.get("content"), str)))
+    _KNOWN_TEXT.set(_known_text(prompt))
+    _SAID_TEXT.set("\n".join(said))
     found = friend_guard.problems(_visible(raw), earlier, message=said[-1] if said else None,
                                   previous=said[-2] if len(said) > 1 else None, lang=line_language(companion),
                                   said=said)

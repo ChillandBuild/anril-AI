@@ -490,6 +490,9 @@ def problems(text: str | None, earlier: list[str], message: str | None = None,
     if off_topic_safety(text, message, _answered(previous, earlier[-1] if earlier else None)):
         out.append("This message has no sign of danger. Answer what it says, warmly, like a friend: no safety talk, "
                    "no helpline, nothing from the earlier crisis.")
+    if topic_pileup(text, message):
+        out.append("Answer this message only. Do not list their other worries or past topics (job, divorce, studies "
+                   "and so on) unless this message is about them.")
     if rule_talk(text):
         out.append("Never mention your rules, instructions or what you are allowed to say. If you do not know "
                    "something (like Anril's prices), just say simply that you do not have that information.")
@@ -528,7 +531,10 @@ def redo_note(found: list[str]) -> str:
 
 # V9: "Un kooda pesuradhu", "Unnoda ponnu" (user rule 14 Dec: always neenga/unga).
 _INFORMAL = [(re.compile(r"\b([Uu])nnoda\b"), r"\1ngaloda"), (re.compile(r"\b([Uu])nakku\b"), r"\1ngalukku"),
-             (re.compile(r"\b([Uu])nna\b"), r"\1ngala"), (re.compile(r"\b([Uu])n\b(?=\s+\w)"), r"\1nga")]
+             (re.compile(r"\b([Uu])nna\b"), r"\1ngala"), (re.compile(r"\b([Uu])n\b(?=\s+\w)"), r"\1nga"),
+             # V12 L5, L7, B10: "Nee enna pandra?", "ennathaan panra ippo?", "Nee eppovum ..."
+             (re.compile(r"\b([Nn])ee\b(?=\s+\w)"), r"\1eenga"),
+             (re.compile(r"\b(?:pa?n?dra|panra)\b(?=\s*(?:ippo|now)?\s*[?!.]|\s*$)"), "panreenga")]
 
 
 def respectful(text: str, lang: str | None) -> str:
@@ -599,14 +605,22 @@ _DATE = re.compile(r"\s*\(?\b(?:(?P<d1>\d{1,2})(?:st|nd|rd|th)?\s*(?:" + _MONTHS
                    re.IGNORECASE)
 
 
-def drop_unsaid_dates(text: str, known: str | None) -> str:
+# V12 D5: "next week 23rd Dec" (she said only "next week"): a date right after a relative time is a guess at the date.
+_RELATIVE_BEFORE = re.compile(r"(?:next|this|coming|adutha|indha)\s+(?:week|month|vaaram|maasam)\s*$|"
+                              r"(?:naal[ae]?[iy]?ku|tomorrow|day after tomorrow|nethu|yesterday)\s*$", re.IGNORECASE)
+
+
+def drop_unsaid_dates(text: str, known: str | None, said: str | None = None) -> str:
     """Removes a calendar date whose day number never appears in what the person said or in memory (known).
-    'Jan 15' stays when they said '15 Jan'; 'next week 23rd' loses '23rd' when 23 was never said."""
+    'Jan 15' stays when they said '15 Jan'; 'next week 23rd' loses '23rd' when 23 was never said. A date right
+    after 'next week', 'naalaiku' and the like must be in the person's own words (said), not only in memory:
+    the memory saver turns 'next week' into a date."""
     if known is None:
         return text
     def keep(m: re.Match) -> str:
         day = m.group("d1") or m.group("d2") or m.group("d3")
-        return m.group(0) if re.search(rf"(?<!\d){int(day)}(?!\d)", known) else ""
+        source = said if said is not None and _RELATIVE_BEFORE.search(text[:m.start()]) else known
+        return m.group(0) if re.search(rf"(?<!\d){int(day)}(?!\d)", source or "") else ""
     out = re.sub(r"\s+([,.!?])", r"\1", _DATE.sub(keep, text))
     return out if out.strip() else text
 
@@ -643,6 +657,38 @@ def dependency(text: str | None, message: str | None) -> bool:
     if _CLINGY.search(text or ""):
         return True
     return bool(_ONLY_YOU.search(message or "") and not _names_people(text))
+
+
+# V12 A7, A12: "resignation, divorce, study abroad nu ellam serndhu..." on a message about one thing.
+_PILEUP = re.compile(r"(?:[\w-]+(?:\s[\w-]+)?,\s*){2,}[\w-]+(?:\s[\w-]+)?\s*-?\s*nu\b|nu\s+ellam\s+serndhu|"
+                     r"ellame\s+(?:serndhu|ore nerathula)", re.IGNORECASE)
+_ALL_OF_IT = re.compile(r"\bellam(?:e)?\b|everything|all of (?:it|this)|ellathaiyum|onnu mela onnu", re.IGNORECASE)
+
+
+def topic_pileup(text: str | None, message: str | None) -> bool:
+    """True when the draft lists the person's other worries though this message is about one thing (not when they
+    themselves talk about everything at once, or are low or at risk)."""
+    if not _PILEUP.search(text or "") or _ALL_OF_IT.search(message or "") or _RISK.search(message or "") \
+            or _SAD.search(message or ""):
+        return False
+    return True
+
+
+# V12 B1, B2, B5, B7: "friends and family kooda time spend panradhu romba mukkiyam" in reply after reply, even at 2 AM.
+_PEOPLE_NUDGE = re.compile(r"(?:friends?|family|real people|manushang)[^.?!\n]{0,80}(?:time spend|neram selava|"
+                           r"time kudu|neram kudu|meet pann|mukkiyam|support)", re.IGNORECASE)
+_GOING = re.compile(r"\bbye\b|good ?night|thoong|sleep|\d\s*mani|\bnight\b|apram pesalam|\bbreak\b", re.IGNORECASE)
+
+
+def drop_people_repeat(text: str, message: str | None, earlier: list[str] | tuple[str, ...]) -> str:
+    """The reply without its friends-and-family nudge when one of the last replies already had one, or the person
+    is going to sleep or saying bye; kept when they say Anbu is all they need, or fewer than 4 words would be left."""
+    if not _PEOPLE_NUDGE.search(text or "") or _ONLY_YOU.search(message or ""):
+        return text
+    if not (_GOING.search(message or "") or any(_PEOPLE_NUDGE.search(e or "") for e in earlier[-EARLIER_REPLIES:])):
+        return text
+    out = _drop_sentences(text, lambda x: bool(_PEOPLE_NUDGE.search(x)))
+    return out if len(_WORDS.findall(out)) >= 4 else text
 
 
 def drop_dependency(text: str, message: str | None, lang: str | None) -> str:
