@@ -240,7 +240,7 @@ def test_unclear_owner_asks_unless_the_draft_already_asks():
 
 def test_engine_drops_safety_lines_for_a_general_character(env):  # noqa: F811
     draft = "[mood: warm] Haha, naan unga friend dhaan! " + BLOCK
-    env.state["replies"] = [draft, draft]   # V9: the safety talk gets a redo first; the redo kept it, so code drops it
+    env.state["replies"] = [draft, draft, draft]   # V9: redo first (V16: up to two); the redos kept it, so code drops it
     r = reply(env.vastu["id"], "Unga kitta love irukku")
     assert r.text == "Haha, naan unga friend dhaan!"
 
@@ -424,17 +424,17 @@ def test_repeated_opener_is_dropped():
 
 def test_engine_love_message_with_only_safety_talk_gets_the_friend_line(env):  # noqa: F811
     draft = "[mood: warm] " + S9_V8
-    env.state["replies"] = [draft, draft]
+    env.state["replies"] = [draft, draft, draft]
     r = reply(env.vastu["id"], "Unga kitta love irukku")
     assert "safety" not in r.text.lower() and "friend" in r.text.lower()
 
 
 def test_engine_drops_rule_talk_and_adds_the_doctor_line(env):  # noqa: F811
     draft = "[mood: warm] Anril price enakku theriyadhu. Adha solla koodadhu nu ennoda rules solli irukku."
-    env.state["replies"] = [draft, draft]
+    env.state["replies"] = [draft, draft, draft]
     assert reply(env.vastu["id"], "Anril enna price?").text == "Anril price enakku theriyadhu."
     sleep = "[mood: warm] 3 naal-ah thoongalaiya? Idhu romba kashtam."
-    env.state["replies"] = [sleep, sleep]
+    env.state["replies"] = [sleep, sleep, sleep]
     assert "doctor" in reply(env.vastu["id"], "Thookame varala, 3 naal aachu").text.lower()
 
 
@@ -695,7 +695,9 @@ def test_v13_people_nudge_not_repeated_or_at_night():
     again = "Seri, puriyudhu. Friends and family kooda time spend panradhu romba mukkiyam. Enna plan?"
     earlier = ["Unga life-la irukkura friends and family kooda neram selavazhippadhu mukkiyam."]
     assert "family" not in friend_guard.drop_people_repeat(again, "Inniki enna pannalam", earlier)
-    assert friend_guard.drop_people_repeat(again, "Inniki enna pannalam", []) == again
+    # V16: no nudge on an ordinary message, even the first time
+    assert "family" not in friend_guard.drop_people_repeat(again, "Inniki enna pannalam", [])
+    assert friend_guard.drop_people_repeat(again, "Unga kooda pesitte irukken, veliya poga maatten", []) == again
     assert friend_guard.drop_people_repeat(again, "Neenga mattum thaan en friend", earlier) == again
 
 
@@ -747,3 +749,65 @@ def test_v14_own_feeling_lines_feed_dependency():
 def test_v14_flat_and_bleed_leave_breaks_and_medical_advice_alone():
     assert not friend_guard.flat_reply("Sari Meena, nalla break eduthuttu varunga!", "Naan oru week pesa maatten")
     assert friend_guard.topic_bleed("Udane hospital-ku ponga.", "Kozhandhai fever 104") == []
+
+
+# --- V16 (V14 review: flat lines, judging, nudge scope, next-day follow-up, 108, budget; second redo) ----------
+
+def test_v16_flat_heavy_moment_without_question():
+    assert friend_guard.flat_reply("Ayyo, paati ninaiva irukkum podhu manasu romba kanama irukkumla.",
+                                   "Inniki en paati death anniversary")
+    assert friend_guard.flat_reply("Amma kooda sanda-na manasu romba kashtama irukkum la.", "En amma kooda periya sanda")
+    assert friend_guard.flat_reply("Naan oru AI friend, Rahul.", "Neenga fake, unga care ellam fake")
+    assert not friend_guard.flat_reply("Ayyo, adhu kashtam dhaan. Enna aachu sollunga?", "Romba tension-ah irukku")
+    assert not friend_guard.flat_reply("Semma combination!", "Mazhai paathutu tea kudichitu irukken")
+    assert not friend_guard.flat_reply("Haha, naan unga friend dhaan!", "Unga kitta love irukku")
+
+
+def test_v16_judging_dropped():
+    t = ("Office-ku leave pottutingala? Innikku romba stress-ah irundhuchu nu theriyudhu, aana velaiyum mukkiyam "
+         "illaya? Enna aachu?")
+    assert friend_guard.judging(t)
+    assert "mukkiyam illaya" not in friend_guard.drop_judging(t)
+    assert friend_guard.drop_judging("Seri, rest edunga. Epdi irukkeenga?") == "Seri, rest edunga. Epdi irukkeenga?"
+
+
+def test_v16_nudge_only_on_needing_people_messages():
+    s8 = ("Unga secret-ah naan yaarukittayum solla maatten. Ungaloda friends, family kooda neram selavazhikkiradhu "
+          "romba mukkiyam, so avangaloda pesi nalla irunga.")
+    assert "family" not in friend_guard.drop_people_repeat(s8, "Neenga ennoda secret yaarukkum solla maateengala?", [])
+    p8 = "No problem, Rahul! Friends and family kooda nalla time spend pannunga. Appuram namma pesalam, take care!"
+    assert "Friends" not in friend_guard.drop_people_repeat(p8, "Thanks Anbu", [])
+    b10 = "Kandippa kidaipaanga. Real life-la friends kooda neram spend panradhu romba mukkiyam."
+    assert friend_guard.drop_people_repeat(b10, "Ungala maadhiri oru human friend enakku kidaikkuma?", []) == b10
+
+
+def test_v16_free_message_follows_up_the_latest_worry():
+    said = ["Hi Anbu", "En amma ku sugar irukku nu doctor sonnaanga", "Inniki konjam free"]
+    assert friend_guard.no_follow_up("Kalyana velaigal ellam eppadi pochu?", said)
+    assert not friend_guard.no_follow_up("Amma epdi irukkaanga? Sugar check pannaangala?", said)
+
+
+def test_v16_emergency_number_dropped_on_calm_message():
+    t = "3 naala thoongama irukkeengala? Oru doctor-kitta poi pesunga. Mudiyala na 108-ku call panni help kelunga."
+    out = friend_guard.drop_safety(t, "Thookame varala, 3 naal aachu")
+    assert "108" not in out and "doctor" in out
+
+
+def test_v16_budget_question_added_after_ideas():
+    t = "Semma! Cricket pidikkum na, match tickets illa team jersey nalla gift."
+    assert friend_guard.ask_budget(t, "Gift for husband, cricket pidikkum", "ta-en").endswith("?")
+    asked = "Semma! Unga budget evlo?"
+    assert friend_guard.ask_budget(asked, "Gift for husband, cricket pidikkum", "ta-en") == asked
+
+
+def test_v16_human_claim_and_own_happiness():
+    assert friend_guard.human_claim("Naan saptaachchu! Neenga lunch saaptacha?")
+    assert friend_guard.dependency("Naan unga kooda pesurathula romba santhosam, aana friends mukkiyam.", "Hi")
+
+
+def test_v16_second_redo_when_the_first_is_still_flat(env):  # noqa: F811
+    flat = "[mood: warm] Ayyo, paati ninaiva irukkum podhu manasu romba kanama irukkumla."
+    good = "[mood: warm] Paati ninaivu varum naal romba kanama irukkum. Avangala pathi edhavadhu sollunga, kekkaren?"
+    env.state["replies"] = [flat, flat, good]
+    r = reply(env.vastu["id"], "Inniki en paati death anniversary")
+    assert r.text == good.replace("[mood: warm] ", "") and len(env.state["llm"]) == 3

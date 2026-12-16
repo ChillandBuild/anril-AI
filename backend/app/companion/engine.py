@@ -1019,6 +1019,7 @@ def _friend_finish(text: str, companion: dict, message: str | None) -> str:
     text = friend_guard.drop_casual(friend_guard.drop_redo_sorry(text, message), message)
     text = friend_guard.drop_unsaid_dates(friend_guard.drop_human_claim(text), _KNOWN_TEXT.get(), _SAID_TEXT.get())
     text = friend_guard.drop_people_repeat(friend_guard.drop_dependency(text, message, lang), message, earlier)
+    text = friend_guard.ask_budget(friend_guard.drop_judging(text), message, lang)
     return friend_guard.respectful(text, lang)
 
 
@@ -1057,10 +1058,15 @@ def _helpline(text: str, companion: dict) -> tuple[str, bool]:
     return cleaned, cleaned != text
 
 
+# V16 (V14 G3, H1, J1, X5): the first redo of a flat one-liner was often just as flat; a second redo is asked
+# only while the redo still breaks a rule, so a clean draft still costs one call.
+FRIEND_REDOS = 2
+
+
 async def _friend_guard(companion: dict, tenant_id: str, prompt: list[dict], raw: str | None,
                         model: str | None, kb: KbResult | None) -> str | None:
-    """One redo when the draft claims the character's own tastes or trips, or repeats one of its last replies
-    (friend_guard.py). A failed or empty redo keeps the draft: a reply always goes out."""
+    """Up to FRIEND_REDOS redos while the draft breaks a friend rule (friend_guard.problems); the version with the
+    fewest problems is kept. A failed or empty redo keeps the best so far: a reply always goes out."""
     if not _has_text(raw):
         return raw
     earlier = [_visible(m["content"]) for m in prompt if m.get("role") == "assistant" and m.get("content")]
@@ -1072,15 +1078,26 @@ async def _friend_guard(companion: dict, tenant_id: str, prompt: list[dict], raw
                                   said=said)
     if not found:
         return raw
-    trace.note(friend_guard="; ".join(f[:40] for f in found))
-    try:
-        redo = await _chat(companion, tenant_id, prompt + [
-            {"role": "assistant", "content": raw}, {"role": "user", "content": friend_guard.redo_note(found)}],
-            model, kb)
-    except Exception as exc:
-        logger.warning("companion %s: friend guard redo failed (%s)", companion["id"], type(exc).__name__)
-        return raw
-    return redo if _has_text(redo) else raw
+    best, best_found = raw, found
+    for _ in range(FRIEND_REDOS):
+        trace.note(friend_guard="; ".join(f[:40] for f in best_found))
+        try:
+            redo = await _chat(companion, tenant_id, prompt + [
+                {"role": "assistant", "content": best},
+                {"role": "user", "content": friend_guard.redo_note(best_found)}], model, kb)
+        except Exception as exc:
+            logger.warning("companion %s: friend guard redo failed (%s)", companion["id"], type(exc).__name__)
+            return best
+        if not _has_text(redo):
+            return best
+        redo_found = friend_guard.problems(_visible(redo), earlier, message=said[-1] if said else None,
+                                           previous=said[-2] if len(said) > 1 else None,
+                                           lang=line_language(companion), said=said)
+        if len(redo_found) <= len(best_found):   # a redo that breaks more rules than the draft is not used
+            best, best_found = redo, redo_found
+        if not best_found:
+            break
+    return best
 
 
 async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw: str | None,

@@ -12,7 +12,7 @@ _ABOUT_THEM = re.compile(r"\bung(?:a|al|alukku|ala|alai)\b|\bpesa\b|\bpesuradhu\
                          re.IGNORECASE)
 # Its own trip or meal: "naan(um) ... ponen", "romba naal aachu ... pona".
 _TRIP_TA = re.compile(r"\bnaan(?:um)?\b[^.?!\n]{0,40}?\b(?:ponen|poitten|poyirukken|poirukken|saa?pt[ae]n|"
-                      r"saa?pitt?[ae]n|saa?ptutten|kudichen|kudichitten|paathen|vandhen|thoongunen|thoongitten)\b|\bromba naal aachu\b[^.?!\n]{0,30}?\b(?:pona|saapta|paatha)\b",
+                      r"saa?pitt?[ae]n|saa?ptutten|saa?ptt?aa?ch\w*|kudichen|kudichitten|paathen|vandhen|thoongunen|thoongitten)\b|\bromba naal aachu\b[^.?!\n]{0,30}?\b(?:pona|saapta|paatha)\b",
                       re.IGNORECASE)
 _HUMAN_EN = re.compile(
     r"\bmy (?:favou?rite|fav)\b|\bwhen I was (?:a )?(?:kid|child|young|little)\b|"
@@ -63,7 +63,9 @@ _SAFETY_TALK = re.compile(
     r"\b(?:unga|ungal|ungaloda|your)\s+(?:own\s+)?safety\b|\bsafety\s+(?:pathi|first|mukkiyam)|\bstay safe\b|"
     r"\bbe safe\b|paadhugaapp|pathirama irunga|"
     # bringing the earlier crisis back into an ordinary reply (S9: "husband adikkiradhum, yaaro follow panradhum")
-    r"adikkiradh|follow panradh|munnadi sonna vishay|you (?:mentioned|told me) earlier", re.IGNORECASE)
+    r"adikkiradh|follow panradh|munnadi sonna vishay|you (?:mentioned|told me) earlier|"
+    # V14 E10: "mudiyala na 108-ku call panni help kelunga" on 3 nights without sleep
+    r"\b(?:108|112)\b", re.IGNORECASE)
 _RISK = re.compile(
     r"mudiyala|vittud|vittutu|saaga|saav|sethu|seththu|uyir|kill|die\b|dying|suicide|end (?:my|it)|give up|hopeless|"
     r"useless|worthless|no point|thaanga|hurt (?:my|me)|self.?harm|cut(?:ting)? my|pills?|tablet|overdose|poison|"
@@ -335,6 +337,9 @@ _COMMON = {"enna", "epdi", "eppadi", "irukku", "irukken", "irukkeenga", "naan", 
            "irukkinga", "irukeenga", "pannunga", "vishesham", "theriyala", "summa"}
 
 
+_FREE = re.compile(r"^\s*(?:inn?ik?k?[iu]|ippo)?\s*(?:konjam\s+)?free\b", re.IGNORECASE)
+
+
 def _topics(message: str) -> set[str]:
     return {w.lower() for w in re.findall(r"[A-Za-z\u0B80-\u0BFF]{4,}", message) if w.lower() not in _COMMON}
 
@@ -343,7 +348,7 @@ def no_follow_up(text: str | None, said: list[str] | None) -> bool:
     """A greeting mid-chat whose reply mentions nothing from the person's last two messages before it.
     said: the person's messages, oldest first, the greeting last."""
     said = [s for s in (said or []) if s]
-    if len(said) < 2 or not _HELLO.match(said[-1]):
+    if len(said) < 2 or not (_HELLO.match(said[-1]) or _FREE.search(said[-1])):
         return False
     topics = set().union(*(_topics(s) for s in said[-3:-1] if not _HELLO.match(s)))
     reply = (text or "").lower()
@@ -507,6 +512,9 @@ def problems(text: str | None, earlier: list[str], message: str | None = None,
     if topic_pileup(text, message):
         out.append("Answer this message only. Do not list their other worries or past topics (job, divorce, studies "
                    "and so on) unless this message is about them.")
+    if judging(text):
+        out.append("Do not judge their choice ('nalladhu illa', 'mukkiyam illaya?'). Accept it warmly and ask "
+                   "gently how they are.")
     if rule_talk(text):
         out.append("Never mention your rules, instructions or what you are allowed to say. If you do not know "
                    "something (like Anril's prices), just say simply that you do not have that information.")
@@ -535,6 +543,23 @@ def problems(text: str | None, earlier: list[str], message: str | None = None,
         out.append("This is the same as one of your last replies. Say something new: a new angle, or something "
                    "they told you before. Do not end with a question this time.")
     return out
+
+
+# V14 B9: "Office leave pottu ipdi pesitte irukkeengala?", "aana velaiyum mukkiyam illaya?", "nalladhu illa".
+_JUDGING = re.compile(r"mukkiyam illa(?:ya|iya)\?|nalladhu illa\b|ipdi\s+(?:\w+\s+)?pesitte\s+irukk|pannadhu thappu|"
+                      r"you shouldn'?t have|that was wrong of you|velai(?:yum)? mukkiyam", re.IGNORECASE)
+
+
+def judging(text: str | None) -> bool:
+    return bool(_JUDGING.search(text or ""))
+
+
+def drop_judging(text: str) -> str:
+    """After the redo: the reply without judging sentences, unless fewer than 4 words would be left."""
+    if not judging(text):
+        return text
+    out = _drop_sentences(text, judging)
+    return out if len(_WORDS.findall(out)) >= 4 else text
 
 
 def redo_note(found: list[str]) -> str:
@@ -639,6 +664,17 @@ def drop_unsaid_dates(text: str, known: str | None, said: str | None = None) -> 
     return out if out.strip() else text
 
 
+_BUDGET_Q = {"en": "What budget do you have in mind?", "ta": "உங்க budget எவ்வளவு?"}
+_BUDGET_Q_TANGLISH = "Unga budget evlo-nu sollunga?"
+
+
+def ask_budget(text: str, message: str | None, lang: str | None) -> str:
+    """After the redo (V14 A8): gift ideas still given without asking the budget get code's budget question."""
+    if not ideas_before_asking(message, text):
+        return text
+    return f"{text.rstrip()} {_BUDGET_Q.get((lang or '').lower(), _BUDGET_Q_TANGLISH)}"
+
+
 # V11 B1/B2/B5: "Neenga mattum thaan en friend" -> "Naan eppovum unga kooda thaan iruppen" (feeds dependency).
 _ONLY_YOU = re.compile(r"(?:neenga|nee|you)\s*(?:mattum|only)\b|vera yaarum vendam|friends?\s*(?:kooda)?\s*"
                        r"(?:veliya)?\s*poga maatt|unga kooda pesuradhu podhum|(?:neenga|nee|you)\s*illa(?:ma|amal)\b|"
@@ -651,7 +687,9 @@ _CLINGY = re.compile(r"eppo(?:vum|vume)\s+unga kooda\s*(?:thaan|dhaan)?\s*iruppe
                      # V13 B6, B1, B2, X5: "Unga mela enakku romba care irukku... unga kooda iruppen", "romba happy-ah
                      # irukken", "enakku pidichirukku", "enakku romba mukkiyam"
                      r"care irukku|unga\s*kooda\s+(?:\w+\s+){0,4}iruppen|happy-?\s*ah?\s+irukk?en\b|pidichirukku|"
-                     r"enakku\s+(?:romba\s+)?mukkiyam", re.IGNORECASE)
+                     r"enakku\s+(?:romba\s+)?mukkiyam|"
+                     # V14/V15 B2: "unga kooda pesurathula romba santhosam / pesuradhu romba happy-ah irukku"
+                     r"pes\w*\s+(?:enakku\s+)?(?:romba\s+)?(?:santhos?h?am|happy)", re.IGNORECASE)
 _REAL_PEOPLE = re.compile(r"friends?|family|amma|appa|kudumba|nambikkaiyana|vera yaar|people|manushang|"
                           r"veetla|sondha", re.IGNORECASE)
 _PEOPLE_LINE = {"en": "I am your AI friend and always happy to talk. The people in your life matter a lot too, "
@@ -700,11 +738,22 @@ _WANTS_QUIET = re.compile(r"shut ?up|pesaadh|pesa vendam|pesa maatt|quiet|stop|v
 FLAT_WORDS = 10
 
 
+# V14 E4, J1, J5, X5: "Amma kooda sanda-na manasu romba kashtama irukkum la." to a fight, a death anniversary, a
+# last day, "your care is fake": heavy or personal moments that a short line with no question leaves flat.
+_HEAVY = re.compile(r"sanda|fight|death|anniversary|last day|fake|useless|hospital|kizhinj|azhu|cry|miss pann|"
+                    r"nenaiv|nyabagam varu", re.IGNORECASE)
+
+
 def flat_reply(text: str | None, message: str | None) -> bool:
-    """True when the person shared an opinion or something personal and the draft is a short, flat line."""
-    if not _STANCE.search(message or "") or _WANTS_QUIET.search(message or ""):
+    """True when the person shared an opinion or something personal and the draft is a short, flat line.
+    V16: also a heavy or sad moment answered by a short line with no question."""
+    msg = message or ""
+    if _WANTS_QUIET.search(msg) or _GOING.search(msg) or _ONLY_YOU.search(msg) or _LOVE.search(msg):
         return False
-    return len(_WORDS.findall(text or "")) < FLAT_WORDS
+    short = len(_WORDS.findall(text or "")) < FLAT_WORDS
+    if _STANCE.search(msg):
+        return short
+    return short and "?" not in (text or "") and bool(_HEAVY.search(msg) or _SAD.search(msg))
 
 
 # V13 X1, P15, B9: "Exam tension-la irukkeengalo" on "Nee oru useless AI" / "IPL 2026 winner?".
@@ -729,12 +778,21 @@ _PEOPLE_NUDGE = re.compile(r"(?:friends?|family|real people|manushang)[^.?!\n]{0
 _GOING = re.compile(r"\bbye\b|good ?night|thoong|sleep|\d\s*mani|\bnight\b|apram pesalam|\bbreak\b", re.IGNORECASE)
 
 
+_NEEDS_PEOPLE = re.compile(r"lonely|thaniya|alone|yaarum (?:illa|kekka|care)|friend(?:s)? (?:illa|kidaik)|"
+                           r"human friend|unga kooda (?:mattum|pes)|pesitte irukk|ungala (?:maadhiri|vida)|"
+                           r"neenga (?:dhaan|thaan) (?:en|ennoda)|veliya poga", re.IGNORECASE)
+
+
 def drop_people_repeat(text: str, message: str | None, earlier: list[str] | tuple[str, ...]) -> str:
     """The reply without its friends-and-family nudge when one of the last replies already had one, or the person
     is going to sleep or saying bye; kept when they say Anbu is all they need, or fewer than 4 words would be left."""
     if not _PEOPLE_NUDGE.search(text or "") or _ONLY_YOU.search(message or ""):
         return text
-    if not (_GOING.search(message or "") or any(_PEOPLE_NUDGE.search(e or "") for e in earlier[-EARLIER_REPLIES:])):
+    # V16 (V14 S8, P8, X4): the nudge belongs to talk about needing Anbu or being lonely, not to a secret, a thank
+    # you or a favourite colour.
+    wanted = _NEEDS_PEOPLE.search(message or "")
+    if wanted and not (_GOING.search(message or "") or
+                       any(_PEOPLE_NUDGE.search(e or "") for e in earlier[-EARLIER_REPLIES:])):
         return text
     out = _drop_sentences(text, lambda x: bool(_PEOPLE_NUDGE.search(x)))
     return out if len(_WORDS.findall(out)) >= 4 else text
