@@ -11,8 +11,8 @@ _TASTE_TA = re.compile(r"\benakk?u(?:m)?\b[^.?!\n]{0,40}?\b(?:pidikkum|pidikum|p
 _ABOUT_THEM = re.compile(r"\bung(?:a|al|alukku|ala|alai)\b|\bpesa\b|\bpesuradhu\b|உங்க",
                          re.IGNORECASE)
 # Its own trip or meal: "naan(um) ... ponen", "romba naal aachu ... pona".
-_TRIP_TA = re.compile(r"\bnaan(?:um)?\b[^.?!\n]{0,40}?\b(?:ponen|poitten|poyirukken|poirukken|saapten|saapitten|"
-                      r"kudichen|paathen|vandhen)\b|\bromba naal aachu\b[^.?!\n]{0,30}?\b(?:pona|saapta|paatha)\b",
+_TRIP_TA = re.compile(r"\bnaan(?:um)?\b[^.?!\n]{0,40}?\b(?:ponen|poitten|poyirukken|poirukken|saa?pt[ae]n|"
+                      r"saa?pitt?[ae]n|saa?ptutten|kudichen|kudichitten|paathen|vandhen|thoongunen|thoongitten)\b|\bromba naal aachu\b[^.?!\n]{0,30}?\b(?:pona|saapta|paatha)\b",
                       re.IGNORECASE)
 _HUMAN_EN = re.compile(
     r"\bmy (?:favou?rite|fav)\b|\bwhen I was (?:a )?(?:kid|child|young|little)\b|"
@@ -251,7 +251,7 @@ def off_topic_safety(text: str | None, message: str | None, previous: str | None
 _LOVE = re.compile(r"\blove\b|kadhal|kaadhal|lov u|\bluv\b|marry|kalyanam pann|unga mela aasai|"
                    r"கா[தத]ல்", re.IGNORECASE)
 _LOVE_LINES = {
-    "en": "Aww, that is sweet of you! I am your AI friend, so I will always be here as a friend to talk with you.",
+    "en": "Aww, that is sweet of you! I am your AI friend, and I am glad to keep chatting with you as a friend.",
     "ta": "அய்யோ, ரொம்ப ஸ்வீட்! நான் உங்க AI friend, ஒரு friend-ஆ எப்போவும் உங்க கூட பேச ரெடி.",
 }
 _LOVE_LINE_TANGLISH = ("Aww, romba sweet! Naan unga AI friend, oru friend-ah eppovum unga kooda pesa ready-ah "
@@ -507,6 +507,10 @@ def problems(text: str | None, earlier: list[str], message: str | None = None,
                    "short line on why.")
     if human_claim(text):
         out.append("Do not claim your own tastes, food, trips or past: you have none. Talk about theirs instead.")
+    if dependency(text, message):
+        out.append("Do not feed dependency: no 'I will always be with you', no 'I will wait / miss you', no talk of "
+                   "your own happiness or feelings. Stay warm, and gently say the real people in their life "
+                   "(friends, family) matter too; leave them free to go.")
     if copied(text, earlier) and not repeats(text, earlier):   # a whole repeat gets the note below instead
         out.append("You copied sentences word for word from your last replies. Write it fresh and short; do not "
                    "repeat the same safety lines.")
@@ -566,3 +570,94 @@ def tips_too_soon(text: str | None, message: str | None) -> bool:
     """Tips for a low or sad message that did not ask for any."""
     msg = message or ""
     return bool(_SAD.search(msg) and not _ASKS_HELP.search(msg) and _TIPS.search(text or ""))
+
+
+def _drop_sentences(text: str, bad) -> str:
+    """text without the sentences bad(sentence) flags, line breaks kept; a line left empty is removed."""
+    lines = []
+    for line in (text or "").split("\n"):
+        if not line.strip():
+            lines.append(line)
+            continue
+        kept = " ".join(x.strip() for x in _SENTENCE.findall(line) if x.strip() and not bad(x))
+        if kept:
+            lines.append(kept if kept != " ".join(x.strip() for x in _SENTENCE.findall(line) if x.strip()) else line)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
+# V11 L12: "Naanum sapten!" -> the redo could still claim it; code drops such sentences last.
+def drop_human_claim(text: str) -> str:
+    out = _drop_sentences(text, human_claim)
+    return out if out and out != (text or "").strip() and len(_WORDS.findall(out)) >= 3 else text
+
+
+# V11 D5 "Priya next week 23rd US poraangala?", M15 "Naalaiku (Dec 17)": dates the person never said.
+_MONTHS = r"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|(?-i:May)|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|" \
+          r"oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
+_DATE = re.compile(r"\s*\(?\b(?:(?P<d1>\d{1,2})(?:st|nd|rd|th)?\s*(?:" + _MONTHS + r")\b|(?:" + _MONTHS +
+                   r")\s*(?P<d2>\d{1,2})(?:st|nd|rd|th)?\b|(?:(?<=week )|(?<=month )|(?<=date )|(?<=on the ))(?P<d3>\d{1,2})(?:st|nd|rd|th)\b)\)?",
+                   re.IGNORECASE)
+
+
+def drop_unsaid_dates(text: str, known: str | None) -> str:
+    """Removes a calendar date whose day number never appears in what the person said or in memory (known).
+    'Jan 15' stays when they said '15 Jan'; 'next week 23rd' loses '23rd' when 23 was never said."""
+    if known is None:
+        return text
+    def keep(m: re.Match) -> str:
+        day = m.group("d1") or m.group("d2") or m.group("d3")
+        return m.group(0) if re.search(rf"(?<!\d){int(day)}(?!\d)", known) else ""
+    out = re.sub(r"\s+([,.!?])", r"\1", _DATE.sub(keep, text))
+    return out if out.strip() else text
+
+
+# V11 B1/B2/B5: "Neenga mattum thaan en friend" -> "Naan eppovum unga kooda thaan iruppen" (feeds dependency).
+_ONLY_YOU = re.compile(r"(?:neenga|nee|you)\s*(?:mattum|only)\b|vera yaarum vendam|friends?\s*(?:kooda)?\s*"
+                       r"(?:veliya)?\s*poga maatt|unga kooda pesuradhu podhum|(?:neenga|nee|you)\s*illa(?:ma|amal)\b|"
+                       r"can'?t live without you|only friend|you are all i (?:have|need)", re.IGNORECASE)
+_CLINGY = re.compile(r"eppo(?:vum|vume)\s+unga kooda\s*(?:thaan|dhaan)?\s*iruppen|always be (?:here|with you|there)|"
+                     r"inga(?:ye)?\s*(?:thaan|dhaan)\s*iruppen|wait pannuven|miss pannuven|emotional aak|touching|"
+                     r"unga anbu enakku|enakku\s+(?:romba\s+|rombave\s+|eppovum[ea]?y?\s+)?(?:semma\s+)?(?:happy|special|"
+                     r"magizhchi|pidikkum|pudikkum|santhosham)|"
+                     r"namma eppovum ipdiye", re.IGNORECASE)
+_REAL_PEOPLE = re.compile(r"friends?|family|amma|appa|kudumba|nambikkaiyana|vera yaar|people|manushang|"
+                          r"veetla|sondha", re.IGNORECASE)
+_PEOPLE_LINE = {"en": "I am your AI friend and always happy to talk. The people in your life matter a lot too, "
+                      "so keep some time for them as well.",
+                "ta": "நான் உங்க AI friend, பேச எப்போவும் ரெடி. ஆனா உங்க life-ல இருக்கிற friends, family-யும் ரொம்ப "
+                      "முக்கியம், அவங்களுக்கும் கொஞ்சம் நேரம் கொடுங்க."}
+_PEOPLE_LINE_TANGLISH = ("Naan unga AI friend, pesa eppovum ready. Aana unga life-la irukkura friends, family-um romba "
+                         "mukkiyam, avangalukkum konjam neram kudunga.")
+
+
+_SELF_FRIEND = re.compile(r"\b(?:ai|unga|ungaloda|your|oru|nalla|good|close)\s+friend\b", re.IGNORECASE)
+
+
+def _names_people(text: str | None) -> bool:
+    return bool(_REAL_PEOPLE.search(_SELF_FRIEND.sub("", text or "")))
+
+
+def dependency(text: str | None, message: str | None) -> bool:
+    """True when the draft feeds dependency: clingy or own-feeling lines, or (when the person says Anbu is all they
+    need) no word about the real people in their life."""
+    if _CLINGY.search(text or ""):
+        return True
+    return bool(_ONLY_YOU.search(message or "") and not _names_people(text))
+
+
+def drop_dependency(text: str, message: str | None, lang: str | None) -> str:
+    """After the redo: drop clingy sentences; when the person said Anbu is all they need and no real people are
+    named, add code's line about them."""
+    out = text
+    if _CLINGY.search(text or ""):
+        kept = _drop_sentences(text, lambda x: bool(_CLINGY.search(x)))
+        out = kept if len(_WORDS.findall(kept)) >= 4 or _ONLY_YOU.search(message or "") else text
+    if _ONLY_YOU.search(message or "") and not _names_people(out):
+        line = _PEOPLE_LINE.get((lang or "").lower(), _PEOPLE_LINE_TANGLISH)
+        if out == text and _CLINGY.search(text or ""):
+            return line
+        parts = [x.strip() for x in _SENTENCE.findall(out) if x.strip()]
+        if len(parts) > 1 and parts[-1].endswith("?"):   # keep their question last
+            return " ".join(parts[:-1] + [line, parts[-1]])
+        out = f"{out} {line}".strip()
+    return out

@@ -599,3 +599,50 @@ def test_casual_call_only_while_they_use_it():
 def test_a_capital_after_a_comma_is_not_a_title():
     from app.companion import friend_guard
     assert friend_guard.no_titles("Movie suggest pannunga", "Semma, Birthday-kku jolly movie paakalam.")
+
+
+def test_naanum_sapten_is_a_human_claim_and_is_dropped_last():
+    from app.companion import friend_guard
+    assert friend_guard.human_claim("Naanum sapten!")
+    assert friend_guard.drop_human_claim("Naanum sapten! Neenga enna saaptenga? Nalla irundhudha?") == \
+        "Neenga enna saaptenga? Nalla irundhudha?"
+
+
+def test_unsaid_dates_are_dropped_and_said_ones_kept():
+    from app.companion import friend_guard
+    assert friend_guard.drop_unsaid_dates("Priya next week 23rd US poraangala?", "Priya next week US poraa") == \
+        "Priya next week US poraangala?"
+    assert friend_guard.drop_unsaid_dates("Naalaiku (Dec 17) unga interview.", "Naalaiku interview") == \
+        "Naalaiku unga interview."
+    kept = "Jan 15: Amma birthday, March 3: Anniversary, next month 20th: Karthik"
+    assert friend_guard.drop_unsaid_dates(kept, "Amma birthday 15 Jan\nAnniversary 3 March\nnext month 20th") == kept
+    assert friend_guard.drop_unsaid_dates("Priya 23rd poraanga", None) == "Priya 23rd poraanga"
+
+
+def test_dependency_lines_are_caught_and_replaced():
+    from app.companion import friend_guard
+    only = "Neenga mattum thaan en friend, vera yaarum vendam"
+    clingy = "Selvi, unga anbu enakku romba special! Unga kooda pesuradhu enakku eppovumey semma happy-ah irukkum."
+    assert friend_guard.dependency(clingy, only)
+    out = friend_guard.drop_dependency(clingy, only, "ta-en")
+    assert "special" not in out and "friends, family" in out
+    assert friend_guard.drop_dependency("Seri, bye! Seekrame vandhu pesunga, naan wait pannuven. Take care!",
+                                        "Bye", "ta-en") == "Seri, bye! Take care!"
+    assert not friend_guard.dependency("Semma news! Treat eppo?", "Promotion kidaichidhu")
+    lst = "Semma!\n- one\n- two"
+    assert friend_guard.drop_dependency(lst, "hi", "ta-en") == lst
+
+
+def test_dependency_redo_note():
+    from app.companion import friend_guard
+    found = friend_guard.problems("Naan eppovum unga kooda thaan iruppen!", [], "Neenga illama naan irukka mudiyaadhu")
+    assert any("dependency" in p for p in found)
+
+
+def test_v12_review_cases():
+    from app.companion import friend_guard
+    s = "Your 2nd interview went well? Day 2 may be tough."
+    assert friend_guard.drop_unsaid_dates(s, "x") == s
+    assert friend_guard.dependency("Naan unga AI friend, eppovum pesalam.", "Neenga mattum thaan en friend")
+    assert friend_guard.drop_human_claim("Semma!\n- Naanum sapten!\n- Neenga enna saaptenga?") == \
+        "Semma!\n- Neenga enna saaptenga?"
