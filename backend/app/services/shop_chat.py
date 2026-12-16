@@ -149,6 +149,11 @@ async def _my_orders(db, tenant_id: str, lead_id: str, phone: str) -> bool:
 
 async def _talk(db, tenant_id: str, lead_id: str, phone: str) -> bool:
     from app.services.ai_reply import _trigger_chat_escalation
+    if shop_settings.order_mode(tenant_id) == "chat":
+        try:
+            shop_chat_menu.set_state(db, tenant_id, lead_id, None)   # typing now reaches the staff, not the item search
+        except Exception as e:
+            logger.warning("shop chat: browsing not ended for lead %s: %s", lead_id, e)
     try:
         # The chat's own person first, like the photo handover; unassigned chats go to the shared pool.
         _trigger_chat_escalation(lead_id=lead_id, reason="Customer tapped Talk to us", tenant_id=tenant_id,

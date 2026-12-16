@@ -65,9 +65,13 @@ def _variant_label(v: dict | None) -> str:
 # ── where the customer is ────────────────────────────────────────────────────
 
 def state(db, tenant_id: str, lead_id: str) -> dict:
-    """The chat order's step, or {} when there is none or it is older than 2 hours."""
-    rows = (db.table("shop_carts").select("chat_state, chat_state_at").eq("tenant_id", tenant_id)
-            .eq("lead_id", lead_id).limit(1).execute().data or [])
+    """The chat order's step, or {} when there is none, it is older than 2 hours, or it can't be read."""
+    try:
+        rows = (db.table("shop_carts").select("chat_state, chat_state_at").eq("tenant_id", tenant_id)
+                .eq("lead_id", lead_id).limit(1).execute().data or [])
+    except Exception as e:
+        logger.warning("chat shop: state not read: %s", e)
+        return {}
     if not rows or not isinstance(rows[0].get("chat_state"), dict):
         return {}
     try:
@@ -259,15 +263,23 @@ async def line(db, tenant_id: str, lead_id: str, phone: str, item_id: str, varia
 # ── a typed item name ────────────────────────────────────────────────────────
 
 SEARCH_MAX_WORDS = 4
+SEARCH_MIN_CHARS = 3
+
+
+def _matches(words: list[str], name: str) -> bool:
+    """Every typed word starts a word of the name: "geometry" finds "Geometry box", "note 0" finds "Notebook 01".
+    A fragment inside a word does not count, so "ok" never finds "Notebook"."""
+    parts = name.lower().replace("-", " ").split()
+    return all(any(p.startswith(w) for p in parts) for w in words)
 
 
 async def typed(db, tenant_id: str, lead_id: str, phone: str, text: str) -> bool:
     """While browsing, a short typed message that matches item names opens them. No match (or a question,
     a long sentence) = False, and the normal reply answers it."""
-    words = " ".join((text or "").lower().split())
-    if not words or "?" in words or len(words.split()) > SEARCH_MAX_WORDS:
+    flat = " ".join((text or "").lower().split())
+    if len(flat) < SEARCH_MIN_CHARS or "?" in flat or len(flat.split()) > SEARCH_MAX_WORDS:
         return False
-    found = [i for i in _in_stock(db, tenant_id) if words in i["name"].lower()]
+    found = [i for i in _in_stock(db, tenant_id) if _matches(flat.split(), i["name"])]
     if not found:
         return False
     if len(found) == 1:

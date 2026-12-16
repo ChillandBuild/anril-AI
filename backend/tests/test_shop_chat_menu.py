@@ -158,3 +158,16 @@ def test_a_list_tap_reaches_the_shop_and_other_list_taps_are_left_alone(db):
         assert run(webhook._handle_shop_message(db, T1, LEAD, PHONE, "interactive", msg, "Geometry box", False)) is True
         assert handle.call_args.args[4] == "shop:item:geo"
         assert run(webhook._handle_shop_message(db, T1, LEAD, PHONE, "interactive", other, "Sales", False)) is False
+
+
+@pytest.mark.parametrize("said", ["ok", "no", "hi", "2", "not now", "yes please"])
+def test_everyday_words_while_browsing_go_to_the_normal_reply(db, sent, said):
+    tap(db, "shop:catalogue")
+    assert tap(db, text=said) is False
+
+
+def test_talk_to_us_ends_browsing_so_typing_reaches_the_staff(db, sent):
+    tap(db, "shop:catalogue")
+    with patch("app.services.ai_reply._trigger_chat_escalation"):
+        tap(db, "shop:talk")
+    assert tap(db, text="geometry") is False
