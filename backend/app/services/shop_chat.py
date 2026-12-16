@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import re
 
-from app.services import meta_cloud, shop_cod, shop_links
+from app.services import meta_cloud, shop_chat_menu, shop_cod, shop_links, shop_settings
 from app.services.deals import _rupees, order_code
 from app.services.shop_settings import get_shop_settings
 
@@ -170,6 +170,11 @@ async def handle(db, tenant_id: str, lead_id: str, phone: str, payload: str, tex
         settings = get_shop_settings(tenant_id)
         if not settings.get("enabled"):
             return False
+        in_chat = shop_settings.order_mode(tenant_id) == "chat"
+        if in_chat and payload:
+            done = await shop_chat_menu.handle_tap(db, tenant_id, lead_id, phone, payload, settings)
+            if done is not None:
+                return done
         if payload == "shop:catalogue":
             return await _open_shop(db, tenant_id, lead_id, phone)
         if payload == "shop:orders":
@@ -182,8 +187,12 @@ async def handle(db, tenant_id: str, lead_id: str, phone: str, payload: str, tex
         order_words = _wants_orders(text)
         greeting = settings.get("welcome_on") == "every_hi" and is_greeting(text)
         welcome = wants_shop(text) or greeting or (new_customer and bool(text.strip()))
-        if not (order_words or welcome) or not _automatic_allowed(db, tenant_id, lead_id, phone):
+        browsing = (in_chat and not (order_words or welcome)
+                    and shop_chat_menu.state(db, tenant_id, lead_id).get("step") == "browse")
+        if not (order_words or welcome or browsing) or not _automatic_allowed(db, tenant_id, lead_id, phone):
             return False
+        if browsing:
+            return await shop_chat_menu.typed(db, tenant_id, lead_id, phone, text)
         if order_words:
             return await _my_orders(db, tenant_id, lead_id, phone)
         return await _welcome(db, tenant_id, lead_id, phone, settings)

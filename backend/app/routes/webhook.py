@@ -399,7 +399,8 @@ def _button_payload(msg_type: str, msg: dict) -> str:
     if msg_type == "button":
         return ((msg.get("button") or {}).get("payload") or "").strip()
     if msg_type == "interactive":
-        return str(((msg.get("interactive") or {}).get("button_reply") or {}).get("id") or "").strip()
+        reply = (msg.get("interactive") or {})
+        return str((reply.get("button_reply") or reply.get("list_reply") or {}).get("id") or "").strip()
     return ""
 
 

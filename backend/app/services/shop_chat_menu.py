@@ -1,0 +1,310 @@
+"""Ordering inside the WhatsApp chat (Part 2), for a business the Anril team moved to In chat
+(shop_settings.order_mode == "chat"). Any kind of business that sells items: a bookshop, pharmacy, saree shop.
+
+    View catalogue -> categories (more than 9 items) -> items, 9 a page + More -> size -> how many -> cart
+
+Every tap id starts with "shop:" so routes/webhook.py hands it to shop_chat.handle, which sends it here:
+    shop:p:<page>:<category>   a page of items ("" = all; shop:cat:<category> = its first page)
+    shop:item:<item>           an item: its sizes, or how many
+    shop:var:<item>:<variant>  a size: how many
+    shop:qty:<item>:<variant|->:<n>   put n in the cart (0 takes the line out)
+    shop:cart / shop:edit / shop:line:<item>:<variant|->   the cart, the lines to change, one line's how many
+A typed message reaches here only while the customer is browsing (shop_carts.chat_state, 2 hours), and only an
+item name is answered: anything else goes back to the normal reply, so no AI is spent on finding items.
+Every item is read through the business's own tenant_id: another business's id is "not available"."""
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timedelta, timezone
+
+from app.services import meta_cloud, shop_cart, shop_catalog, shop_cod
+from app.services.deals import _rupees
+from app.services.shop_settings import ShopError
+
+logger = logging.getLogger(__name__)
+
+PAGE = 9
+STATE_TTL = timedelta(hours=2)
+TITLE_MAX, DESC_MAX = 24, 72
+NO_VARIANT = "-"
+
+
+# ── what is in stock ─────────────────────────────────────────────────────────
+
+def _in_stock(db, tenant_id: str) -> list[dict]:
+    """Ready products a customer can buy now, A to Z: {id, name, price_paise, category}. One read of each table."""
+    items = shop_catalog._ready_products(db, tenant_id)
+    variants = shop_catalog.variants_of(db, tenant_id, [i["id"] for i in items])
+    holds = shop_catalog._holds(db, tenant_id)
+    out = []
+    for i in items:
+        vs = variants.get(i["id"], [])
+        _, sold_out = shop_catalog._stock_view(i, vs, holds)
+        if sold_out:
+            continue
+        prices = [shop_catalog._unit_price(i, v) for v in vs] or [shop_catalog._unit_price(i, None)]
+        out.append({"id": i["id"], "name": str(i.get("name") or "Item"), "price_paise": min(prices),
+                    "category": str((i.get("attributes") or {}).get("category") or "")})
+    return sorted(out, key=lambda r: r["name"].lower())
+
+
+def _sizes(db, tenant_id: str, item_id: str) -> list[dict]:
+    """The item's sizes / colours that are not sold out."""
+    out = []
+    for v in shop_catalog.variants_of(db, tenant_id, [item_id]).get(item_id, []):
+        left = shop_catalog.available(db, tenant_id, item_id, v["id"])
+        if left is None or left > 0:
+            out.append(v)
+    return out
+
+
+def _variant_label(v: dict | None) -> str:
+    return " / ".join(p for p in ((v or {}).get("size"), (v or {}).get("colour")) if p) if v else ""
+
+
+# ── where the customer is ────────────────────────────────────────────────────
+
+def state(db, tenant_id: str, lead_id: str) -> dict:
+    """The chat order's step, or {} when there is none or it is older than 2 hours."""
+    rows = (db.table("shop_carts").select("chat_state, chat_state_at").eq("tenant_id", tenant_id)
+            .eq("lead_id", lead_id).limit(1).execute().data or [])
+    if not rows or not isinstance(rows[0].get("chat_state"), dict):
+        return {}
+    try:
+        at = datetime.fromisoformat(str(rows[0].get("chat_state_at")).replace("Z", "+00:00"))
+    except ValueError:
+        return {}
+    return rows[0]["chat_state"] if datetime.now(timezone.utc) - at < STATE_TTL else {}
+
+
+def set_state(db, tenant_id: str, lead_id: str, value: dict | None) -> None:
+    db.table("shop_carts").upsert({"tenant_id": tenant_id, "lead_id": lead_id, "chat_state": value,
+                                   "chat_state_at": datetime.now(timezone.utc).isoformat()},
+                                  on_conflict="tenant_id,lead_id").execute()
+
+
+# ── sending ──────────────────────────────────────────────────────────────────
+
+def _row(row_id: str, title: str, desc: str = "") -> dict:
+    """A list row: a name too long for the 24-letter title goes whole into the second line."""
+    title = " ".join(title.split()) or "Item"
+    if len(title) > TITLE_MAX:
+        desc = (title + (" · " + desc if desc else ""))
+        title = title[:TITLE_MAX - 1].rstrip() + "…"
+    row = {"id": row_id, "title": title}
+    if desc:
+        row["description"] = desc if len(desc) <= DESC_MAX else desc[:DESC_MAX - 1].rstrip() + "…"
+    return row
+
+
+async def _list(db, tenant_id: str, lead_id: str, phone: str, body: str, button: str, rows: list[dict]) -> bool:
+    try:
+        resp = await meta_cloud.send_list_message(phone, body[:1024], button, [{"title": "Choose", "rows": rows[:10]}],
+                                                  tenant_id=tenant_id)
+        shop_cod._log(db, tenant_id, lead_id, body, shop_cod._sid(resp))
+    except Exception as e:
+        logger.warning("chat shop: list not sent: %s", e)
+    return True     # the tap was ours either way: it must never fall through to the AI
+
+
+async def _buttons(db, tenant_id: str, lead_id: str, phone: str, body: str, buttons: list[tuple[str, str]]) -> bool:
+    try:
+        resp = await meta_cloud.send_interactive_buttons(phone, body[:1024], [{"id": i, "title": t} for i, t in buttons],
+                                                         tenant_id=tenant_id)
+        shop_cod._log(db, tenant_id, lead_id, body, shop_cod._sid(resp))
+    except Exception as e:
+        logger.warning("chat shop: buttons not sent: %s", e)
+    return True
+
+
+async def _say(db, tenant_id: str, lead_id: str, phone: str, body: str) -> bool:
+    await shop_cod._send_text(db, tenant_id, lead_id, phone, body)
+    return True
+
+
+# ── screens ──────────────────────────────────────────────────────────────────
+
+async def catalogue(db, tenant_id: str, lead_id: str, phone: str, settings: dict) -> bool:
+    """View catalogue: the categories when there are more than 9 items and the owner made categories, else items."""
+    set_state(db, tenant_id, lead_id, {"step": "browse"})
+    items = _in_stock(db, tenant_id)
+    if not items:
+        return await _say(db, tenant_id, lead_id, phone, "Sorry, nothing is available to order right now.")
+    used = {i["category"] for i in items}
+    cats = [c for c in (settings.get("categories") or []) if c in used]
+    if len(items) <= PAGE or not cats:
+        return await _page(db, tenant_id, lead_id, phone, items, "", 0)
+    rows = [_row(f"shop:p:0:{c}", c) for c in cats[:PAGE]]
+    if any(i["category"] not in cats[:PAGE] for i in items):
+        rows.append(_row("shop:p:0:", "All items"))
+    return await _list(db, tenant_id, lead_id, phone, "What would you like to see? Or type an item's name.",
+                       "Categories", rows)
+
+
+async def _page(db, tenant_id: str, lead_id: str, phone: str, items: list[dict], category: str, page: int) -> bool:
+    shown = items[page * PAGE:(page + 1) * PAGE]
+    if not shown:
+        return await catalogue_again(db, tenant_id, lead_id, phone)
+    rows = [_row(f"shop:item:{i['id']}", i["name"], _rupees(i["price_paise"])) for i in shown]
+    if len(items) > (page + 1) * PAGE:
+        rows.append(_row(f"shop:p:{page + 1}:{category}", "More", "The next items"))
+    body = f"{category or 'Our items'}: tap one to add it. Or type an item's name."
+    return await _list(db, tenant_id, lead_id, phone, body, "Items", rows)
+
+
+async def catalogue_again(db, tenant_id: str, lead_id: str, phone: str) -> bool:
+    from app.services.shop_settings import get_shop_settings
+    return await catalogue(db, tenant_id, lead_id, phone, get_shop_settings(tenant_id))
+
+
+async def items(db, tenant_id: str, lead_id: str, phone: str, category: str, page: int) -> bool:
+    set_state(db, tenant_id, lead_id, {"step": "browse"})
+    found = [i for i in _in_stock(db, tenant_id) if not category or i["category"] == category]
+    return await _page(db, tenant_id, lead_id, phone, found, category, max(page, 0))
+
+
+async def item(db, tenant_id: str, lead_id: str, phone: str, item_id: str) -> bool:
+    """An item: its sizes first if it has any, else how many."""
+    found = shop_catalog.ready_item(db, tenant_id, item_id)
+    if not found:
+        return await _say(db, tenant_id, lead_id, phone, "Sorry, that item is not available right now.")
+    if shop_catalog.variants_of(db, tenant_id, [item_id]).get(item_id):
+        sizes = _sizes(db, tenant_id, item_id)
+        if not sizes:
+            return await _say(db, tenant_id, lead_id, phone, f"Sorry, {found['name']} is sold out.")
+        rows = [_row(f"shop:var:{item_id}:{v['id']}", _variant_label(v) or "Option",
+                     _rupees(shop_catalog._unit_price(found, v))) for v in sizes[:10]]
+        return await _list(db, tenant_id, lead_id, phone, f"{found['name']}: which one?", "Choose", rows)
+    return await how_many(db, tenant_id, lead_id, phone, found, None)
+
+
+async def how_many(db, tenant_id: str, lead_id: str, phone: str, found: dict, variant: dict | None,
+                   *, remove: bool = False) -> bool:
+    vid = variant["id"] if variant else None
+    left = shop_catalog.available(db, tenant_id, found["id"], vid)
+    cap = shop_cart.MAX_QTY if left is None else min(shop_cart.MAX_QTY, left)
+    if cap <= 0:
+        return await _say(db, tenant_id, lead_id, phone, f"Sorry, {found['name']} is sold out.")
+    key = f"shop:qty:{found['id']}:{vid or NO_VARIANT}"
+    rows = ([_row(f"{key}:0", "Remove", "Take it out of the cart")] if remove else [])
+    rows += [_row(f"{key}:{n}", str(n)) for n in range(1, cap + 1)][:10 - len(rows)]
+    name = found["name"] + (f" ({_variant_label(variant)})" if variant else "")
+    price = _rupees(shop_catalog._unit_price(found, variant))
+    return await _list(db, tenant_id, lead_id, phone, f"{name}, {price} each. How many?", "How many", rows)
+
+
+# ── the cart ─────────────────────────────────────────────────────────────────
+
+def _variant(db, tenant_id: str, item_id: str, variant_id: str | None) -> dict | None:
+    if not variant_id:
+        return None
+    return next((v for v in shop_catalog.variants_of(db, tenant_id, [item_id]).get(item_id, [])
+                 if v["id"] == variant_id), None)
+
+
+async def put(db, tenant_id: str, lead_id: str, phone: str, item_id: str, variant_id: str | None, qty: int,
+              settings: dict) -> bool:
+    """Set the line to qty (0 takes it out), then show what the cart now holds. shop_cart checks the item is this
+    business's, Ready, the size is its own and the stock is there."""
+    try:
+        shop_cart.set_line(db, tenant_id, lead_id, item_id, variant_id, qty)
+    except ShopError as e:
+        return await _say(db, tenant_id, lead_id, phone, f"Sorry: {e}")
+    set_state(db, tenant_id, lead_id, {"step": "browse"})
+    if qty <= 0:
+        return await cart(db, tenant_id, lead_id, phone, settings)
+    found = shop_catalog.ready_item(db, tenant_id, item_id) or {"name": "Item"}
+    variant = _variant(db, tenant_id, item_id, variant_id)
+    name = found["name"] + (f" ({_variant_label(variant)})" if variant else "")
+    price = _rupees(qty * shop_catalog._unit_price(found, variant)) if found.get("id") else ""
+    body = f"Added {qty} × {name}{' = ' + price if price else ''}.\n\n{_cart_text(db, tenant_id, lead_id, settings)}"
+    return await _buttons(db, tenant_id, lead_id, phone, body,
+                          [("shop:order", "Order"), ("shop:catalogue", "Add more"), ("shop:cart", "View cart")])
+
+
+def _cart_text(db, tenant_id: str, lead_id: str, settings: dict) -> str:
+    view = shop_cart.view(db, tenant_id, lead_id, settings)
+    if not view["lines"]:
+        return "Your cart is empty."
+    lines = [f"{ln['qty']} × {ln['name']}{' (' + ln['label'] + ')' if ln['label'] else ''} · "
+             f"{_rupees(ln['qty'] * ln['unit_price_paise'])}" for ln in view["lines"]]
+    return "Your cart:\n" + "\n".join(lines) + f"\nItems: {_rupees(view.get('items_paise') or 0)}"
+
+
+async def cart(db, tenant_id: str, lead_id: str, phone: str, settings: dict) -> bool:
+    if not shop_cart.get_lines(db, tenant_id, lead_id):
+        return await _buttons(db, tenant_id, lead_id, phone, "Your cart is empty.", [("shop:catalogue", "View catalogue")])
+    return await _buttons(db, tenant_id, lead_id, phone, _cart_text(db, tenant_id, lead_id, settings),
+                          [("shop:order", "Order"), ("shop:catalogue", "Add more"), ("shop:edit", "Change cart")])
+
+
+async def edit(db, tenant_id: str, lead_id: str, phone: str, settings: dict) -> bool:
+    """The cart's lines as a list: tap one to change how many or remove it."""
+    view = shop_cart.view(db, tenant_id, lead_id, settings)
+    if not view["lines"]:
+        return await cart(db, tenant_id, lead_id, phone, settings)
+    rows = [_row(f"shop:line:{ln['item_id']}:{ln.get('variant_id') or NO_VARIANT}", ln["name"],
+                 f"{ln['label'] + ' · ' if ln['label'] else ''}{ln['qty']} in cart") for ln in view["lines"]][:10]
+    return await _list(db, tenant_id, lead_id, phone, "Which one do you want to change?", "Change", rows)
+
+
+async def line(db, tenant_id: str, lead_id: str, phone: str, item_id: str, variant_id: str | None) -> bool:
+    found = shop_catalog.ready_item(db, tenant_id, item_id)
+    if not found:
+        return await _say(db, tenant_id, lead_id, phone, "Sorry, that item is not available right now.")
+    return await how_many(db, tenant_id, lead_id, phone, found, _variant(db, tenant_id, item_id, variant_id),
+                          remove=True)
+
+
+# ── a typed item name ────────────────────────────────────────────────────────
+
+SEARCH_MAX_WORDS = 4
+
+
+async def typed(db, tenant_id: str, lead_id: str, phone: str, text: str) -> bool:
+    """While browsing, a short typed message that matches item names opens them. No match (or a question,
+    a long sentence) = False, and the normal reply answers it."""
+    words = " ".join((text or "").lower().split())
+    if not words or "?" in words or len(words.split()) > SEARCH_MAX_WORDS:
+        return False
+    found = [i for i in _in_stock(db, tenant_id) if words in i["name"].lower()]
+    if not found:
+        return False
+    if len(found) == 1:
+        return await item(db, tenant_id, lead_id, phone, found[0]["id"])
+    return await _page(db, tenant_id, lead_id, phone, found, "", 0)
+
+
+# ── routing ──────────────────────────────────────────────────────────────────
+
+def _vid(part: str) -> str | None:
+    return None if part in ("", NO_VARIANT) else part
+
+
+async def handle_tap(db, tenant_id: str, lead_id: str, phone: str, payload: str, settings: dict) -> bool | None:
+    """A shop: tap for the in-chat order. None = not one of these (shop_chat goes on with its own)."""
+    parts = payload.split(":")
+    kind = parts[1] if len(parts) > 1 else ""
+    if payload == "shop:catalogue":
+        return await catalogue(db, tenant_id, lead_id, phone, settings)
+    if kind == "cat" and len(parts) >= 3:
+        return await items(db, tenant_id, lead_id, phone, ":".join(parts[2:]), 0)
+    if kind == "p" and len(parts) >= 4 and parts[2].isdigit():
+        return await items(db, tenant_id, lead_id, phone, ":".join(parts[3:]), int(parts[2]))
+    if kind == "item" and len(parts) == 3:
+        return await item(db, tenant_id, lead_id, phone, parts[2])
+    if kind == "var" and len(parts) == 4:
+        found = shop_catalog.ready_item(db, tenant_id, parts[2])
+        variant = _variant(db, tenant_id, parts[2], parts[3])
+        if not found or not variant:
+            return await _say(db, tenant_id, lead_id, phone, "Sorry, that is not available right now.")
+        return await how_many(db, tenant_id, lead_id, phone, found, variant)
+    if kind == "qty" and len(parts) == 5 and parts[4].isdigit():
+        return await put(db, tenant_id, lead_id, phone, parts[2], _vid(parts[3]), int(parts[4]), settings)
+    if payload == "shop:cart":
+        return await cart(db, tenant_id, lead_id, phone, settings)
+    if payload == "shop:edit":
+        return await edit(db, tenant_id, lead_id, phone, settings)
+    if kind == "line" and len(parts) == 4:
+        return await line(db, tenant_id, lead_id, phone, parts[2], _vid(parts[3]))
+    return None
