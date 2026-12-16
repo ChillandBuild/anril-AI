@@ -112,13 +112,17 @@ async def _list(db, tenant_id: str, lead_id: str, phone: str, body: str, button:
     return True     # the tap was ours either way: it must never fall through to the AI
 
 
-async def _buttons(db, tenant_id: str, lead_id: str, phone: str, body: str, buttons: list[tuple[str, str]]) -> bool:
+async def _buttons(db, tenant_id: str, lead_id: str, phone: str, body: str, buttons: list[tuple[str, str]],
+                   *, strict: bool = False) -> bool:
+    """strict: raise when WhatsApp refuses, for a send the owner (not a customer tap) made happen."""
     try:
         resp = await meta_cloud.send_interactive_buttons(phone, body[:1024], [{"id": i, "title": t} for i, t in buttons],
                                                          tenant_id=tenant_id)
         shop_cod._log(db, tenant_id, lead_id, body, shop_cod._sid(resp))
     except Exception as e:
         logger.warning("chat shop: buttons not sent: %s", e)
+        if strict:
+            raise
     return True
 
 
@@ -236,13 +240,25 @@ async def put(db, tenant_id: str, lead_id: str, phone: str, item_id: str, varian
                           [("shop:order", "Order"), ("shop:catalogue", "Add more"), ("shop:cart", "View cart")])
 
 
-def _cart_text(db, tenant_id: str, lead_id: str, settings: dict) -> str:
+BODY_MAX = 1024     # WhatsApp's limit on a message body
+
+
+def _cart_text(db, tenant_id: str, lead_id: str, settings: dict, room: int = BODY_MAX) -> str:
+    """The cart, at most `room` characters: lines that don't fit become "…and N more items", so a long cart never
+    pushes the total or the question after it past WhatsApp's limit."""
     view = shop_cart.view(db, tenant_id, lead_id, settings)
     if not view["lines"]:
         return "Your cart is empty."
     lines = [f"{ln['qty']} × {ln['name']}{' (' + ln['label'] + ')' if ln['label'] else ''} · "
              f"{_rupees(ln['qty'] * ln['unit_price_paise'])}" for ln in view["lines"]]
-    return "Your cart:\n" + "\n".join(lines) + f"\nItems: {_rupees(view.get('items_paise') or 0)}"
+    head, tail = "Your cart:", f"Items: {_rupees(view.get('items_paise') or 0)}"
+    shown = list(lines)
+    while shown and len("\n".join([head, *shown, "…and 99 more items", tail])) > room:
+        shown.pop()
+    if len(shown) < len(lines):
+        more = len(lines) - len(shown)
+        shown.append(f"…and {more} more {'item' if more == 1 else 'items'}")
+    return "\n".join([head, *shown, tail])
 
 
 async def cart(db, tenant_id: str, lead_id: str, phone: str, settings: dict) -> bool:
@@ -550,15 +566,19 @@ async def pay_options(db, tenant_id: str, lead_id: str, phone: str, settings: di
         address = ship.get("address") or {}
         where = "Deliver to: " + (ship.get("where") or f"{address.get('line1', '')}, {address.get('pincode', '')}")
         charge = f"Delivery: {_rupees(view['delivery_paise'])}" if view.get("delivery_paise") else "Free delivery"
-    lines = [_cart_text(db, tenant_id, lead_id, rules), charge, f"Total: {_rupees(online['total_paise'])}"]
+    lines = [charge, f"Total: {_rupees(online['total_paise'])}"]
     cod_extra = int(rules.get("cod_charge_paise") or 0)
     if online.get("cod_allowed") and cod_extra:
         lines.append(f"Cash on delivery adds {_rupees(cod_extra)}.")
     if waits:
         lines += [where, "The shop accepts each order first. Tap Send order: you pay once they accept."]
-        return await _buttons(db, tenant_id, lead_id, phone, "\n".join(lines), [(f"shop:send:{ref}", "Send order")])
-    lines += [where, ("The shop accepted your order. " if request_id else "") + "How would you like to pay?"]
-    return await _buttons(db, tenant_id, lead_id, phone, "\n".join(lines), options)
+    else:
+        lines += [where, ("The shop accepted your order. " if request_id else "") + "How would you like to pay?"]
+    rest = "\n".join(lines)
+    body = _cart_text(db, tenant_id, lead_id, rules, room=BODY_MAX - len(rest) - 1) + "\n" + rest
+    if waits:
+        return await _buttons(db, tenant_id, lead_id, phone, body, [(f"shop:send:{ref}", "Send order")])
+    return await _buttons(db, tenant_id, lead_id, phone, body, options, strict=bool(request_id))
 
 
 async def pay(db, tenant_id: str, lead_id: str, phone: str, ref: str, payment: str, settings: dict) -> bool:
@@ -600,6 +620,14 @@ async def pay(db, tenant_id: str, lead_id: str, phone: str, ref: str, payment: s
     if out["cod"] == "short":
         await shop_cod.sold_out(db, tenant_id, deal, who, out["short"])
         return True
+    if out["cod"] != "confirmed":
+        from app.services import alert_events
+        alert_events.shop_order_alert(
+            db, tenant_id, deal_id=str(deal["id"]), title=f"COD order {number} needs confirming",
+            text=f"Anril couldn't confirm {who.get('name') or 'the customer'}'s order on its own. Call them, then tap "
+                 "Mark COD confirmed on the order.")
+        return await _say(db, tenant_id, lead_id, phone,
+                          f"Order {number} is placed: {total}. The shop will confirm it with you here.")
     how = ("Pay at the shop when you pick it up. We'll message you when it's ready." if pickup
            else "Cash on delivery. We'll send it soon.")
     body = f"Order {number} is confirmed: {total}. {how}"

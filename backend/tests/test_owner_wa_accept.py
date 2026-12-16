@@ -69,12 +69,22 @@ async def test_another_businesss_request_is_not_found(customer_side):
 
 
 @pytest.mark.asyncio
+async def test_an_accept_the_customer_never_got_tells_the_owner_to_call(customer_side):
+    db = shop()
+    req = request(db)
+    with patch("app.services.shop_accept.decide", AsyncMock(return_value={"status": "accepted", "told": False})), \
+         running(db) as phone:
+        await send_in(db, tap(f"ow:go:accept_request:{req['id']}"))
+        assert "didn't reach" in phone.last["text"]
+
+
+@pytest.mark.asyncio
 async def test_a_request_already_answered_says_so(customer_side):
     db = shop()
     req = request(db, status="declined")
     with running(db) as phone:
         await send_in(db, tap(f"ow:go:accept_request:{req['id']}"))
-        assert "no longer waiting" in phone.last["text"]
+        assert "already answered" in phone.last["text"]
     assert req["status"] == "declined"
 
 

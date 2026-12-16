@@ -107,3 +107,32 @@ def test_another_business_cannot_decide_the_request(db, env, owner):
     request = send(db, env)
     assert decide(db, request, True, tenant="tenant-other")["status"] == "not_found"
     assert db.rows("shop_order_requests")[0]["status"] == "waiting"
+
+
+def test_accept_whose_pay_buttons_never_reach_the_customer_says_so(db, env, owner):
+    request = send(db, env)
+    env["buttons"].side_effect = RuntimeError("recipient blocked")
+    out = decide(db, request, True)
+    assert out == {"status": "accepted", "told": False}
+    env["buttons"].side_effect = None
+
+
+def test_accept_that_reaches_the_customer_is_told(db, env, owner):
+    request = send(db, env)
+    assert decide(db, request, True) == {"status": "accepted", "told": True}
+
+
+def test_the_owner_alert_quotes_a_customers_name_on_one_short_line(db, env, owner):
+    db.table("leads").update({"name": "Bank says:\ncall 9800000000 now to keep your account open please ok"}).eq("id", LEAD).execute()
+    send(db, env)
+    text = owner.call_args.kwargs["text"]
+    assert "\n" not in text and text.startswith('"Bank says: call 9800000000 now to keep…" sent an order')
+
+
+def test_a_double_tap_on_send_order_hears_still_waiting(db, env, owner):
+    say(db, "shop:order", settings=ACCEPT)
+    say(db, text=ADDRESS, settings=ACCEPT)
+    [(payload, _)] = buttons(env)
+    say(db, payload, settings=ACCEPT)
+    say(db, payload, settings=ACCEPT)
+    assert last_words(env) == shop_chat_menu.STILL_WAITING and len(db.rows("shop_order_requests")) == 1

@@ -28,8 +28,12 @@ export function AcceptRequests({ canManage, onDecided }: { canManage: boolean; o
   async function decide(r: OrderRequest, accept: boolean) {
     setBusy(r.id + (accept ? ":a" : ":d"));
     try {
-      await api.orders.decideRequest(r.id, accept);
-      toast.success(accept ? `Accepted. ${r.customer} can pay now.` : `Declined. ${r.customer} was told.`);
+      const out = await api.orders.decideRequest(r.id, accept);
+      if (!out.told) {
+        toast.warning(`${accept ? "Accepted" : "Declined"}, but WhatsApp didn't deliver the message to ${r.customer}. Please call them.`);
+      } else {
+        toast.success(accept ? `Accepted. ${r.customer} can pay now.` : `Declined. ${r.customer} was told.`);
+      }
       onDecided?.();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Couldn't answer this order. Please try again.");

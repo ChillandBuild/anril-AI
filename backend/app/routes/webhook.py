@@ -1220,7 +1220,7 @@ async def whatsapp_webhook(
                         continue
                     if msg_type not in (
                         "text", "button", "interactive", "audio",
-                        "image", "document", "video", "sticker", "location",
+                        "image", "document", "video", "sticker", "location", "order",
                     ):
                         continue
                     # Meta leaves `from` out for a user with a username it may not share; the WhatsApp ID

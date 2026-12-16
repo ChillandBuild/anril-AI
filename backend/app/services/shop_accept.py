@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 TABLE = "shop_order_requests"
 WAIT_MIN, WAIT_MAX, WAIT_DEFAULT = 15, 720, 120
+NAME_MAX = 40
 EXPIRE_BATCH = 200
 _SHIP_KEYS = ("ship", "address", "saved_id", "where")
 
@@ -45,12 +46,12 @@ async def send(db, tenant_id: str, lead_id: str, phone: str, ref: str, settings:
     owner is told."""
     from app.services import alert_events, shop_chat_menu as menu, shop_orders
     from app.services.shop_chat import _shop_name
+    if waiting(db, tenant_id, lead_id):              # first, so a double tap on Send order hears "still waiting"
+        return await menu._say(db, tenant_id, lead_id, phone, menu.STILL_WAITING)
     st = menu.state(db, tenant_id, lead_id)
     if st.get("step") != "send" or st.get("ref") != ref:
         return await menu._buttons(db, tenant_id, lead_id, phone, "This checkout has ended. Tap Order to start again.",
                                    [("shop:order", "Order"), ("shop:cart", "View cart")])
-    if waiting(db, tenant_id, lead_id):
-        return await menu._say(db, tenant_id, lead_id, phone, menu.STILL_WAITING)
     lines = shop_cart.get_lines(db, tenant_id, lead_id)
     ship = {k: st[k] for k in _SHIP_KEYS if k in st}
     rules = shop_orders.pickup_settings(settings) if ship.get("ship") == "pickup" else settings
@@ -70,11 +71,12 @@ async def send(db, tenant_id: str, lead_id: str, phone: str, ref: str, settings:
         return await menu._say(db, tenant_id, lead_id, phone, menu.STILL_WAITING)
     menu.set_state(db, tenant_id, lead_id, {"step": "waiting", "request": request_id})
     who = menu._who(db, tenant_id, lead_id, phone)
+    name = _quoted(who.get("name"))
     how = "pick up" if ship.get("ship") == "pickup" else "delivery"
     try:
         alert_events.shop_order_request(
             db, tenant_id, request_id, title="New order to accept",
-            text=f"{who.get('name') or 'A customer'} sent an order of {_rupees(int(total))} ({how}). "
+            text=f"{name} sent an order of {_rupees(int(total))} ({how}). "
                  f"Accept or decline it in Orders within {_wait_label(wait)}.")
     except Exception as e:
         logger.warning("shop accept: owner not told about request %s: %s", request_id, e)
@@ -84,9 +86,21 @@ async def send(db, tenant_id: str, lead_id: str, phone: str, ref: str, settings:
                            f"{_wait_label(wait)}, then you can pay.")
 
 
+def _quoted(name) -> str:
+    """The customer's WhatsApp profile name is theirs to type: in the owner's alert it is quoted, on one line and
+    short, so "Bank says: call 98…" can't read as part of Anril's own words."""
+    flat = " ".join(str(name or "").split())
+    if not flat:
+        return "A customer"
+    if len(flat) > NAME_MAX:
+        flat = flat[:NAME_MAX].rsplit(" ", 1)[0] + "…"
+    return f'"{flat}"'
+
+
 async def decide(db, tenant_id: str, request_id: str, accept: bool, now: datetime | None = None) -> dict:
-    """Accept or Decline from the owner. Returns {"status": "accepted" | "declined" | "too_late" | "not_found"}.
-    Read and claimed through tenant_id, so another business's request is "not_found"."""
+    """Accept or Decline from the owner. Returns {"status": "accepted" | "declined" | "too_late" | "not_found"},
+    and with a decision "told": whether the customer's message went (an accept the customer never got still stands,
+    and the owner is asked to call them). Read and claimed through tenant_id: another business's is "not_found"."""
     from app.services import shop_chat_menu as menu
     from app.services.shop_chat import _shop_name
     now = now or _now()
@@ -103,18 +117,22 @@ async def decide(db, tenant_id: str, request_id: str, accept: bool, now: datetim
     req = rows[0]
     lead_id = str(req["lead_id"])
     phone = menu._who(db, tenant_id, lead_id, "").get("phone") or ""
+    told = False
     try:
         if accept:
             await menu.pay_options(db, tenant_id, lead_id, phone, get_shop_settings(tenant_id), dict(req.get("ship") or {}),
                                    request_id=str(request_id))
+            at = menu.state(db, tenant_id, lead_id)        # the pay buttons went only if the chat now waits to pay
+            told = at.get("step") == "pay" and at.get("request") == str(request_id)
         else:
             menu.set_state(db, tenant_id, lead_id, None)
             shop = _shop_name(db, tenant_id) or "The shop"
             await menu.to_catalogue(db, tenant_id, lead_id, phone,
                                     f"Sorry, {shop} can't take this order right now. Nothing was charged.")
-    except Exception as e:  # the decision stands; the owner sees it in Orders
+            told = True
+    except Exception as e:  # the decision stands; the owner is told the customer didn't get it
         logger.warning("shop accept: customer not told about request %s: %s", request_id, e)
-    return {"status": status}
+    return {"status": status, "told": told}
 
 
 def ready_to_pay(db, tenant_id: str, lead_id: str, request_id: str | None) -> str | None:

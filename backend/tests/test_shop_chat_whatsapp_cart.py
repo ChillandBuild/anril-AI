@@ -140,3 +140,22 @@ def test_an_order_message_is_kept_only_for_in_chat_businesses():
         assert webhook._order_body(T1, msg) == "Sent a cart: 3 items"
     with patch("app.services.shop_settings.order_mode", return_value="web"):
         assert webhook._order_body(T1, msg) == ""          # unchanged for everyone else: dropped, as today
+
+
+# ── through the real webhook (the shop handler alone missed a type filter in front of it) ──
+
+@pytest.mark.asyncio
+async def test_a_cart_sent_from_whatsapp_reaches_the_shop_through_the_webhook():
+    import time
+    from unittest.mock import AsyncMock
+    from test_webhook_bsuid import _db as hook_db, _payload, _post
+    db = hook_db()
+    order = {"catalog_id": "cat-1", "text": "",
+             "product_items": [{"product_retailer_id": "geo", "quantity": 2, "item_price": 1, "currency": "INR"}]}
+    msg = {"from": "919840012345", "id": "wamid.order1", "timestamp": str(int(time.time())), "type": "order",
+           "order": order}
+    with patch("app.services.shop_chat.handle", AsyncMock(return_value=True)) as handle, \
+         patch("app.services.shop_settings.order_mode", return_value="chat"):
+        await _post(db, _payload({"contacts": [{"profile": {"name": "Priya"}, "wa_id": "919840012345"}],
+                                  "messages": [msg]}))
+    assert handle.await_count == 1 and handle.await_args.kwargs["order"] == order

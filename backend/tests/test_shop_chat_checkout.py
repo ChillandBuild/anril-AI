@@ -201,3 +201,32 @@ def test_an_empty_cart_cannot_be_ordered(db, env):
     shop_cart.clear(db, T, LEAD)
     say(db, "shop:order")
     assert "empty" in last_words(env).lower() and deals(db) == []
+
+
+@pytest.mark.parametrize("answer", [{"status": "not_open", "short": []}, RuntimeError("rpc down")])
+def test_cod_the_database_did_not_confirm_is_placed_not_confirmed_and_staff_asked_to_call(db, env, answer):
+    say(db, "shop:order")
+    say(db, text="14 Race Course Road, Coimbatore 641018")
+    confirm = MagicMock(side_effect=answer) if isinstance(answer, Exception) else MagicMock(return_value=answer)
+    with patch("app.services.shop_cod.confirm", confirm), \
+         patch("app.services.alert_events.shop_order_alert", MagicMock()) as staff:
+        assert tap(db, env, "Cash on delivery") is not False
+    [deal] = deals(db)
+    assert not deal.get("cod_confirmed_at")
+    words = last_words(env)
+    assert "confirmed" not in words and "will confirm" in words
+    assert staff.call_count == 1 and "Mark COD confirmed" in staff.call_args.kwargs["text"]
+
+
+def test_a_long_cart_still_shows_the_total_and_how_to_pay_within_whatsapps_limit(db, env):
+    lines = []
+    for i in range(30):
+        db.add("catalog_items", id=f"pen{i}", tenant_id=T, name=f"Gel pen blue fine tip {i:02d}", item_type="product",
+               price_paise=2000, gst_rate=0, stock_quantity=9, status="ready")
+        lines.append({"item_id": f"pen{i}", "variant_id": None, "qty": 2})
+    db.rows("shop_carts")[0]["lines"] = lines
+    say(db, "shop:order")
+    say(db, text="14 Race Course Road, Coimbatore 641018")
+    words = last_words(env)
+    assert len(words) <= 1024 and "How would you like to pay?" in words and "Total: ₹" in words
+    assert "Deliver to: 14 Race Course Road" in words and "more" in words

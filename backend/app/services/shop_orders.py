@@ -316,7 +316,11 @@ async def place_in_chat(db, tenant_id: str, lead: dict, client_ref: str, payment
              .eq("id", deal["id"]).eq("tenant_id", tenant_id).is_("cod_asked_at", "null").execute())
         except Exception as e:
             logger.warning("shop: chat COD not marked asked for deal %s: %s", deal["id"], e)
-        result = shop_cod.confirm(db, tenant_id, str(deal["id"]))
+        try:
+            result = shop_cod.confirm(db, tenant_id, str(deal["id"]))
+        except Exception as e:  # the order is written: it stays open for staff to confirm by phone
+            logger.warning("shop: chat COD confirm failed for deal %s: %s", deal["id"], e)
+            result = {"status": "not_open", "short": []}
         out["cod"], out["short"] = result["status"], result["short"]
         out["deal"] = orders._load(db, tenant_id, deal["id"])
     return out

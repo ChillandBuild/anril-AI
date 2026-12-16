@@ -58,7 +58,7 @@ def list_orders(
 
 # ── Accept orders first: chat orders waiting for the business (services/shop_accept.py) ──
 
-REQUEST_GONE = "This order is no longer waiting: it was already answered or the time ran out."
+REQUEST_GONE = "This order was already answered or its time ran out."
 
 
 @router.get("/requests")
@@ -68,13 +68,18 @@ def list_requests(ctx: dict = Depends(require_deals_view)):
 
 
 async def _decide(request_id: str, ctx: dict, accept: bool) -> dict:
+    import uuid
     from app.services import shop_accept
+    try:
+        uuid.UUID(request_id)
+    except ValueError:      # Postgres would refuse it as a uuid: a 404, not a crash
+        raise HTTPException(status_code=404, detail="Order not found.")
     out = await shop_accept.decide(get_supabase(), ctx["tenant_id"], request_id, accept)
     if out["status"] == "not_found":
         raise HTTPException(status_code=404, detail="Order not found.")
     if out["status"] == "too_late":
         raise HTTPException(status_code=409, detail=REQUEST_GONE)
-    return {"status": out["status"]}
+    return {"status": out["status"], "told": bool(out.get("told"))}
 
 
 @router.post("/requests/{request_id}/accept")

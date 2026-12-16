@@ -4832,7 +4832,7 @@ export const api = {
     requests: () => apiFetch<{ requests: OrderRequest[] }>("/api/v1/orders/requests"),
     /** 404 = not this business's; 409 = already answered or the wait ran out. */
     decideRequest: (id: string, accept: boolean) =>
-      apiFetch<{ status: "accepted" | "declined" }>(
+      apiFetch<{ status: "accepted" | "declined"; told: boolean }>(
         `/api/v1/orders/requests/${encodeURIComponent(id)}/${accept ? "accept" : "decline"}`, { method: "POST" }),
   },
   deals: {
