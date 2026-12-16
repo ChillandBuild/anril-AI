@@ -73,7 +73,7 @@ export default function OperatorHomePage() {
 
   return (
     // On a laptop screen and up the home fits the window exactly: no scrolling, the cards share the height.
-    <div className="mx-auto flex w-full max-w-[1240px] flex-col px-8 pb-6 pt-1 lg:h-[calc(100vh-3.5rem)]">
+    <div className="flex w-full flex-col px-7 pb-6 pt-1 lg:h-[calc(100vh-3.5rem)]">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-[0.1em] text-primary">
