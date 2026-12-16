@@ -181,7 +181,7 @@ export default function AiSpendPage() {
   const maxFeatureTotal = Math.max(0, ...(data?.by_feature ?? []).map(f => f.input_tokens + f.output_tokens));
 
   return (
-    <div className="mx-auto max-w-6xl px-6 py-6">
+    <div className="px-7 py-6">
       <div className="mb-5 flex flex-wrap items-start justify-end gap-3">
         <div className="flex flex-col items-end gap-2">
           <div className="inline-flex rounded-lg bg-surface-mid p-0.5">

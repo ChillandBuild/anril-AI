@@ -31,7 +31,7 @@ export default function NeedsAttentionPage() {
     : [];
 
   return (
-    <div className="mx-auto max-w-5xl px-6 py-6">
+    <div className="px-7 py-6">
       <div className="mb-5 flex items-center justify-end">
         <button
           onClick={() => void mutate()}

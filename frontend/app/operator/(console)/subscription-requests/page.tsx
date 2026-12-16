@@ -223,7 +223,7 @@ export default function SubscriptionRequestsPage() {
           <p className="text-sm font-medium text-ink">No {statusFilter} requests</p>
         </div>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
           {requests.map(r => (
             <RequestCard key={r.id} request={r} onReviewed={load} />
           ))}

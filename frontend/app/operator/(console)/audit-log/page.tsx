@@ -96,7 +96,7 @@ export default function AuditLogPage({ searchParams }: { searchParams?: { claude
   const totalPages = Math.ceil(total / limit) || 1;
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-8 py-8">
+    <div className="px-4 py-6 sm:px-7">
       <div className="flex items-center justify-end gap-4 flex-wrap mb-6">
         <div className="flex items-center gap-3 flex-wrap">
           <div className="flex items-center gap-2">

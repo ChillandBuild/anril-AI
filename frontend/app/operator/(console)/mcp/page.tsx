@@ -268,7 +268,7 @@ export default function McpPage() {
   const calls = (data?.recent_calls ?? []).slice(0, 3);
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-8 py-8">
+    <div className="px-4 py-6 sm:px-7">
       <div className="flex items-end justify-end gap-4 flex-wrap mb-6">
         <button
           type="button"

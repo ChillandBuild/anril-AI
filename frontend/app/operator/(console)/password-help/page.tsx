@@ -107,7 +107,7 @@ export default function PasswordHelpPage() {
           <p className="text-sm font-medium text-ink">{filter === "open" ? "Nobody is waiting for a password" : "Nothing done yet"}</p>
         </div>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
           {rows.map((r) => (
             <RequestCard key={r.id} request={r} onDone={load} />
           ))}

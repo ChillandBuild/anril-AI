@@ -55,7 +55,7 @@ export default function PromptTemplatePage() {
   }
 
   return (
-    <div className="max-w-4xl space-y-4 p-8">
+    <div className="space-y-4 px-7 py-6">
       <p className="text-xs leading-relaxed text-ink-muted">
         What differs per client is only their own product description, written on their Knowledge Base page.
       </p>

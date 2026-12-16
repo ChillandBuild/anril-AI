@@ -248,7 +248,7 @@ export default function OperatorPage() {
   }
 
   return (
-    <div className="max-w-6xl mx-auto px-8 py-6">
+    <div className="px-7 py-6">
       {/* Toolbar: the title lives in the console header */}
       <div className="flex items-center justify-between gap-3 mb-5">
         <p className="text-xs font-semibold text-ink-muted">
