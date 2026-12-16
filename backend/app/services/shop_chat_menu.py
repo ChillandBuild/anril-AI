@@ -15,6 +15,7 @@ Every item is read through the business's own tenant_id: another business's id i
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 
 from app.services import meta_catalog, meta_cloud, shop_cart, shop_catalog, shop_cod
@@ -408,4 +409,176 @@ async def handle_tap(db, tenant_id: str, lead_id: str, phone: str, payload: str,
         return await edit(db, tenant_id, lead_id, phone, settings)
     if kind == "line" and len(parts) == 4:
         return await line(db, tenant_id, lead_id, phone, parts[2], _vid(parts[3]))
+    if payload == "shop:order":
+        return await checkout(db, tenant_id, lead_id, phone, settings)
+    if payload == "shop:ship:delivery":
+        return await delivery(db, tenant_id, lead_id, phone, settings)
+    if payload == "shop:ship:pickup":
+        return await pay_options(db, tenant_id, lead_id, phone, settings, {"ship": "pickup"})
+    if kind == "addr" and len(parts) == 3:
+        return await saved_address(db, tenant_id, lead_id, phone, parts[2], settings)
+    if kind == "pay" and len(parts) == 4 and parts[3] in ("online", "cod"):
+        return await pay(db, tenant_id, lead_id, phone, parts[2], parts[3])
     return None
+
+
+# ── checkout ─────────────────────────────────────────────────────────────────
+# Order -> Delivery / Pick up -> address (saved, or typed with the pincode) -> how to pay -> placed.
+# The pay buttons carry a fresh checkout id (ref). It is the order's client_ref, so a second tap of the same
+# button finds the order the first one made instead of making another.
+
+_PINCODE = re.compile(r"(?<!\d)[1-9]\d{5}(?!\d)")
+
+
+def _who(db, tenant_id: str, lead_id: str, phone: str) -> dict:
+    rows = (db.table("leads").select("id, name, phone").eq("id", lead_id).eq("tenant_id", tenant_id)
+            .limit(1).execute().data or [{}])
+    return {"tenant_id": tenant_id, "lead_id": lead_id, "name": rows[0].get("name"),
+            "phone": rows[0].get("phone") or phone}
+
+
+async def checkout(db, tenant_id: str, lead_id: str, phone: str, settings: dict) -> bool:
+    """The Order button."""
+    from app.services import shop_orders
+    try:
+        shop_orders._goods(db, tenant_id, lead_id)       # empty cart, gone product, too few left: said now
+    except ShopError as e:
+        return await _buttons(db, tenant_id, lead_id, phone, str(e),
+                              [("shop:edit", "Change cart"), ("shop:catalogue", "Add more")])
+    if settings.get("pickup_enabled"):
+        set_state(db, tenant_id, lead_id, {"step": "ship"})
+        body = (f"How would you like to get your order?\n\nPick up at: {settings.get('pickup_address')} "
+                "(no delivery charge)")
+        return await _buttons(db, tenant_id, lead_id, phone, body,
+                              [("shop:ship:delivery", "Delivery"), ("shop:ship:pickup", "Pick up")])
+    return await delivery(db, tenant_id, lead_id, phone, settings)
+
+
+async def delivery(db, tenant_id: str, lead_id: str, phone: str, settings: dict) -> bool:
+    saved = shop_cart.saved_addresses(db, tenant_id, lead_id)
+    if not saved:
+        return await ask_address(db, tenant_id, lead_id, phone)
+    set_state(db, tenant_id, lead_id, {"step": "ship"})
+    rows = [_row(f"shop:addr:{a['id']}", a.get("name") or "Saved address",
+                 ", ".join(p for p in (a.get("city"), a.get("pincode")) if p)) for a in saved[:9]]
+    rows.append(_row("shop:addr:new", "New address", "Type a different address"))
+    return await _list(db, tenant_id, lead_id, phone, "Where should we deliver?", "Address", rows)
+
+
+async def ask_address(db, tenant_id: str, lead_id: str, phone: str) -> bool:
+    set_state(db, tenant_id, lead_id, {"step": "address"})
+    return await _say(db, tenant_id, lead_id, phone, "Please type your delivery address in one message: house "
+                      "and street, area, city and the 6-digit pincode.")
+
+
+async def typed_address(db, tenant_id: str, lead_id: str, phone: str, text: str, settings: dict) -> bool:
+    """The address typed while Anril waits for it. No pincode: asked again, unless it is a question (the normal
+    reply answers that and the wait stays). Name and phone come from the chat."""
+    import asyncio
+    from app.services import shop_orders
+    flat = " ".join((text or "").split())
+    pins = _PINCODE.findall(flat)
+    if not pins:
+        if "?" in flat:
+            return False
+        return await _say(db, tenant_id, lead_id, phone, "Please add the 6-digit pincode to your address.")
+    pin = pins[-1]
+    line = " ".join(flat.replace(pin, " ").split()).strip(" ,.-")[:200]
+    who = _who(db, tenant_id, lead_id, phone)
+    raw = {"name": str(who.get("name") or "Customer")[:120], "phone": who["phone"], "line1": line, "line2": "",
+           "city": "", "state": "", "pincode": pin}
+    try:
+        await asyncio.to_thread(shop_orders._clean_address, db, tenant_id, who, raw)
+    except ShopError as e:
+        return await _say(db, tenant_id, lead_id, phone, f"{e} Please type the whole address again.")
+    return await pay_options(db, tenant_id, lead_id, phone, settings, {"ship": "delivery", "address": raw})
+
+
+async def saved_address(db, tenant_id: str, lead_id: str, phone: str, address_id: str, settings: dict) -> bool:
+    if address_id == "new":
+        return await ask_address(db, tenant_id, lead_id, phone)
+    rows = (db.table("customer_addresses").select("id, line1, pincode").eq("id", address_id)
+            .eq("tenant_id", tenant_id).eq("lead_id", lead_id).limit(1).execute().data or [])
+    if not rows:
+        return await _say(db, tenant_id, lead_id, phone, "That saved address is gone. Please type your address.")
+    return await pay_options(db, tenant_id, lead_id, phone, settings, {"ship": "delivery", "saved_id": rows[0]["id"],
+                                                                       "where": f"{rows[0].get('line1') or ''}, {rows[0].get('pincode') or ''}"})
+
+
+async def pay_options(db, tenant_id: str, lead_id: str, phone: str, settings: dict, ship: dict) -> bool:
+    """The total and the ways this business takes money for this order."""
+    import uuid
+    from app.services import shop_orders
+    pickup = ship["ship"] == "pickup"
+    if pickup and not settings.get("pickup_enabled"):
+        return await _say(db, tenant_id, lead_id, phone, "Sorry, pick up is not available right now.")
+    rules = shop_orders.pickup_settings(settings) if pickup else settings
+    try:
+        online = shop_orders.payable(db, tenant_id, lead_id, rules, "online")
+        view = shop_cart.view(db, tenant_id, lead_id, rules)
+    except ShopError as e:
+        return await _say(db, tenant_id, lead_id, phone, str(e))
+    ref = uuid.uuid4().hex
+    options = []
+    if online.get("online_allowed"):
+        options.append((f"shop:pay:{ref}:online", "Pay online"))
+    if online.get("cod_allowed"):
+        options.append((f"shop:pay:{ref}:cod", "Pay at the shop" if pickup else "Cash on delivery"))
+    if not options:
+        return await _say(db, tenant_id, lead_id, phone,
+                          "Sorry, we can't take payment in this chat right now. Please message us to order.")
+    set_state(db, tenant_id, lead_id, {"step": "pay", "ref": ref, **ship})
+    if pickup:
+        where, charge = f"Pick up at: {settings.get('pickup_address')}", "No delivery charge"
+    else:
+        address = ship.get("address") or {}
+        where = "Deliver to: " + (ship.get("where") or f"{address.get('line1', '')}, {address.get('pincode', '')}")
+        charge = f"Delivery: {_rupees(view['delivery_paise'])}" if view.get("delivery_paise") else "Free delivery"
+    lines = [_cart_text(db, tenant_id, lead_id, rules), charge, f"Total: {_rupees(online['total_paise'])}"]
+    cod_extra = int(rules.get("cod_charge_paise") or 0)
+    if online.get("cod_allowed") and cod_extra:
+        lines.append(f"Cash on delivery adds {_rupees(cod_extra)}.")
+    lines += [where, "How would you like to pay?"]
+    return await _buttons(db, tenant_id, lead_id, phone, "\n".join(lines), options)
+
+
+async def pay(db, tenant_id: str, lead_id: str, phone: str, ref: str, payment: str) -> bool:
+    from app.services import orders, shop_orders
+    from app.services.deals import order_code
+    try:
+        earlier = shop_orders._earlier_order(db, tenant_id, lead_id, ref)
+    except ShopError as e:
+        return await _say(db, tenant_id, lead_id, phone, str(e))
+    st = state(db, tenant_id, lead_id)
+    if not earlier and (st.get("step") != "pay" or st.get("ref") != ref):
+        return await _buttons(db, tenant_id, lead_id, phone, "This checkout has ended. Tap Order to start again.",
+                              [("shop:order", "Order"), ("shop:cart", "View cart")])
+    who = _who(db, tenant_id, lead_id, phone)
+    address_raw = {"saved_id": st["saved_id"]} if st.get("saved_id") else st.get("address")
+    try:
+        out = await shop_orders.place_in_chat(db, tenant_id, who, ref, payment, pickup=st.get("ship") == "pickup",
+                                              address_raw=address_raw)
+    except ShopError as e:
+        return await _say(db, tenant_id, lead_id, phone, str(e))
+    if not out["again"]:
+        set_state(db, tenant_id, lead_id, None)
+    deal = out["deal"]
+    number, total = order_code(deal), _rupees(int(deal.get("total_paise") or 0))
+    pickup = deal.get("handover") == "pickup"
+    if deal.get("shop_payment") == "online":
+        if not deal.get("payment_link"):
+            return await _say(db, tenant_id, lead_id, phone, shop_orders.IN_PROGRESS)
+        return await shop_cod._send_url(db, tenant_id, lead_id, phone, f"Order {number}: {total}. Tap below to pay.",
+                                        "Pay now", deal["payment_link"])
+    if out["again"]:
+        return await _say(db, tenant_id, lead_id, phone, f"Order {number} is already placed.")
+    if out["cod"] == "short":
+        await shop_cod.sold_out(db, tenant_id, deal, who, out["short"])
+        return True
+    how = ("Pay at the shop when you pick it up. We'll message you when it's ready." if pickup
+           else "Cash on delivery. We'll send it soon.")
+    body = f"Order {number} is confirmed: {total}. {how}"
+    url = orders.bill_url(deal.get("bill_token"))
+    if url:
+        return await shop_cod._send_url(db, tenant_id, lead_id, phone, body, "View order", url)
+    return await _say(db, tenant_id, lead_id, phone, body)

@@ -197,10 +197,13 @@ async def handle(db, tenant_id: str, lead_id: str, phone: str, payload: str, tex
         order_words = _wants_orders(text)
         greeting = settings.get("welcome_on") == "every_hi" and is_greeting(text)
         welcome = wants_shop(text) or greeting or (new_customer and bool(text.strip()))
-        browsing = (in_chat and not (order_words or welcome)
-                    and shop_chat_menu.state(db, tenant_id, lead_id).get("step") == "browse")
-        if not (order_words or welcome or browsing) or not _automatic_allowed(db, tenant_id, lead_id, phone):
+        step = (shop_chat_menu.state(db, tenant_id, lead_id).get("step")
+                if in_chat and not (order_words or welcome) else None)
+        browsing, addressing = step == "browse", step == "address"
+        if not (order_words or welcome or browsing or addressing) or not _automatic_allowed(db, tenant_id, lead_id, phone):
             return False
+        if addressing:
+            return await shop_chat_menu.typed_address(db, tenant_id, lead_id, phone, text, settings)
         if browsing:
             return await shop_chat_menu.typed(db, tenant_id, lead_id, phone, text)
         if order_words:

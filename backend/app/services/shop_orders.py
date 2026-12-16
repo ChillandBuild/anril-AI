@@ -215,20 +215,24 @@ def _answer(deal: dict, payment: str) -> dict:
             "payment": payment}
 
 
-async def place(db, tenant_id: str, lead: dict, token: str, body: dict) -> dict:
-    """lead = shop_links.resolve(...) for the token; body = {client_ref, payment, address}. Returns
-    {bill_token, pay_url (online only), payment}."""
-    from app.services import shop_links
-    payment = body.get("payment")
-    if payment not in ("online", "cod"):
-        raise ShopError("Pick how you want to pay.")
-    client_ref = str(body.get("client_ref") or "").strip()
-    if not (8 <= len(client_ref) <= 64):
-        raise ShopError("Something went wrong. Please try again.")
+def pickup_settings(settings: dict) -> dict:
+    """Pickup: no delivery charge and no cash-on-delivery charge. Pay at the shop still follows the COD switch
+    and limit (cod_enabled, cod_max_paise)."""
+    return {**settings, "delivery_charge_paise": 0, "free_above_paise": None, "cod_charge_paise": 0}
+
+
+async def _create(db, tenant_id: str, lead: dict, *, payment: str, client_ref: str, address_raw,
+                  pickup: bool, return_url_base: str | None) -> tuple[dict, bool]:
+    """Make the shop order through create_bill: (the order, True when this client_ref already made it). Shared by
+    the web shop and the chat, so prices, GST, stock, the COD clock and one-order-per-press are the same."""
     lead_id = lead["lead_id"]
     if again := _earlier_order(db, tenant_id, lead_id, client_ref):
-        return await _answer_again(db, tenant_id, lead, again)
+        return again, True
     settings = get_shop_settings(tenant_id)
+    if pickup:
+        if not settings.get("pickup_enabled"):
+            raise ShopError("Pick up is not available right now. Please choose delivery.")
+        settings = pickup_settings(settings)
     if payment == "online" and not payment_razorpay.online_ready(tenant_id):
         # Refused before anything is written: no half-made order, no order number used up.
         raise ShopError(ONLINE_PAY_DOWN if settings.get("cod_enabled") else ONLINE_PAY_DOWN_NO_COD)
@@ -236,18 +240,20 @@ async def place(db, tenant_id: str, lead: dict, token: str, body: dict) -> dict:
     q = quote(goods, settings, payment)  # refuses COD when it is off or over the limit on shop prices
     if payment == "cod" and not _cod_within_limit(settings, _bill(db, tenant_id, goods, q)["total_paise"]):
         raise ShopError("Cash on delivery is not available for this order.")
-    # The pincode lookup is a network call (up to 2 s): off the event loop.
-    address, saved_id = await asyncio.to_thread(_clean_address, db, tenant_id, lead, body.get("address"))
+    address, saved_id = None, None
+    if not pickup:
+        # The pincode lookup is a network call (up to 2 s): off the event loop.
+        address, saved_id = await asyncio.to_thread(_clean_address, db, tenant_id, lead, address_raw)
     data = {
-        "mode": "later", "handover": "courier", "method": "link" if payment == "online" else "cash",
+        "mode": "later", "handover": "pickup" if pickup else "courier", "method": "link" if payment == "online" else "cash",
         "advance_paise": 0, "lead_id": lead_id, "phone": lead.get("phone"),
-        "name": lead.get("name") or address.get("name"),  # a new WhatsApp lead often has no name yet
+        "name": lead.get("name") or (address or {}).get("name"),  # a new WhatsApp lead often has no name yet
         "items": _order_items(goods, q), "bill_type": "gst", "client_ref": client_ref, "sold_by_ai": False,
         "source": "whatsapp", "channel": "online", "ship_to": address, "shop_payment": payment,
         "send_invoice_on_paid": True, "send_message": False,
         # COD: the 2-hour confirm clock is part of the order from its first write (never an order without one)
         **({"cod_confirm_by": _cod_clock(COD_CONFIRM_HOURS)} if payment == "cod" else {}),
-        "return_url_base": shop_links.shop_url(token) if payment == "online" else None,
+        "return_url_base": return_url_base if payment == "online" else None,
     }
     try:
         made = await orders.create_bill(db, tenant_id, data)
@@ -265,12 +271,55 @@ async def place(db, tenant_id: str, lead: dict, token: str, body: dict) -> dict:
     if made.get("repeated"):  # another press with this key got there first: it does the follow-up
         if deal.get("lead_id") != lead_id:  # create_bill's same-key check is tenant-wide
             raise ShopError("Something went wrong. Please try again.")
-        return await _answer_again(db, tenant_id, lead, deal)
-    _remember_address(db, tenant_id, lead_id, address, saved_id)
+        return deal, True
+    if address:
+        _remember_address(db, tenant_id, lead_id, address, saved_id)
     shop_cart.clear(db, tenant_id, lead_id)
+    return deal, False
+
+
+async def place(db, tenant_id: str, lead: dict, token: str, body: dict) -> dict:
+    """lead = shop_links.resolve(...) for the token; body = {client_ref, payment, address}. Returns
+    {bill_token, pay_url (online only), payment}."""
+    from app.services import shop_links
+    payment = body.get("payment")
+    if payment not in ("online", "cod"):
+        raise ShopError("Pick how you want to pay.")
+    client_ref = str(body.get("client_ref") or "").strip()
+    if not (8 <= len(client_ref) <= 64):
+        raise ShopError("Something went wrong. Please try again.")
+    deal, again = await _create(db, tenant_id, lead, payment=payment, client_ref=client_ref,
+                                address_raw=body.get("address"), pickup=False,
+                                return_url_base=shop_links.shop_url(token) if payment == "online" else None)
+    if again:
+        return await _answer_again(db, tenant_id, lead, deal)
     if payment == "cod":
         await _finish_cod(db, tenant_id, lead, deal)
     return _answer(deal, payment)
+
+
+async def place_in_chat(db, tenant_id: str, lead: dict, client_ref: str, payment: str, *, pickup: bool,
+                        address_raw) -> dict:
+    """An order finished inside WhatsApp. The Cash on delivery / Pay at the shop tap is the customer's own
+    confirmation (Prem, 2026-12-16), so the order is confirmed at once through the same locked step as a web
+    customer's Confirm tap (stock checked, owner alerted), with no second ask. Returns {deal, again,
+    cod: "confirmed" | "short" | "not_open" | None, short: [names stock can't cover]}."""
+    from app.services import shop_cod
+    if payment not in ("online", "cod"):
+        raise ShopError("Pick how you want to pay.")
+    deal, again = await _create(db, tenant_id, lead, payment=payment, client_ref=client_ref,
+                                address_raw=address_raw, pickup=pickup, return_url_base=None)
+    out = {"deal": deal, "again": again, "cod": None, "short": []}
+    if deal.get("shop_payment") == "cod" and not again:
+        try:  # claimed as asked, so the web order page and a repeat press never send a Confirm / Cancel ask
+            (db.table("deals").update({"cod_asked_at": datetime.now(timezone.utc).isoformat(), "cod_confirm_via": "whatsapp"})
+             .eq("id", deal["id"]).eq("tenant_id", tenant_id).is_("cod_asked_at", "null").execute())
+        except Exception as e:
+            logger.warning("shop: chat COD not marked asked for deal %s: %s", deal["id"], e)
+        result = shop_cod.confirm(db, tenant_id, str(deal["id"]))
+        out["cod"], out["short"] = result["status"], result["short"]
+        out["deal"] = orders._load(db, tenant_id, deal["id"])
+    return out
 
 
 async def _answer_again(db, tenant_id: str, lead: dict, deal: dict) -> dict:
