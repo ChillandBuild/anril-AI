@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { CalendarCheck, ChevronRight, Download, Hourglass, IndianRupee, Loader2, MessageCircle, Package, ReceiptText, Search, Settings2 } from "lucide-react";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { OrderSettingsDialog } from "./orders/OrderSettingsDialog";
+import { AcceptRequests } from "./orders/AcceptRequests";
 import { api, type OrderChip, type OrderRow, type OrdersPage, type RemindAllResult } from "@/lib/api";
 import { Select } from "@/components/ui/Select";
 import { Pagination, usePagedList } from "@/components/ui/Pagination";
@@ -182,6 +183,7 @@ export function OrdersTab({ canManage }: { canManage: boolean }) {
 
   return (
     <div className="space-y-4">
+      <AcceptRequests canManage={canManage} onDecided={() => mutate()} />
       <div className="grid grid-cols-2 gap-2 sm:gap-3 xl:grid-cols-4">
         <Card icon={IndianRupee} tint="bg-emerald-50 text-emerald-700" label="Money in"
           value={cards ? rupees(cards.money_in.paise) : "—"}

@@ -56,6 +56,37 @@ def list_orders(
     )
 
 
+# ── Accept orders first: chat orders waiting for the business (services/shop_accept.py) ──
+
+REQUEST_GONE = "This order is no longer waiting: it was already answered or the time ran out."
+
+
+@router.get("/requests")
+def list_requests(ctx: dict = Depends(require_deals_view)):
+    from app.services import shop_accept
+    return {"requests": shop_accept.list_waiting(get_supabase(), ctx["tenant_id"])}
+
+
+async def _decide(request_id: str, ctx: dict, accept: bool) -> dict:
+    from app.services import shop_accept
+    out = await shop_accept.decide(get_supabase(), ctx["tenant_id"], request_id, accept)
+    if out["status"] == "not_found":
+        raise HTTPException(status_code=404, detail="Order not found.")
+    if out["status"] == "too_late":
+        raise HTTPException(status_code=409, detail=REQUEST_GONE)
+    return {"status": out["status"]}
+
+
+@router.post("/requests/{request_id}/accept")
+async def accept_request(request_id: str, ctx: dict = Depends(require_deals_manage)):
+    return await _decide(request_id, ctx, True)
+
+
+@router.post("/requests/{request_id}/decline")
+async def decline_request(request_id: str, ctx: dict = Depends(require_deals_manage)):
+    return await _decide(request_id, ctx, False)
+
+
 @router.get("/new-bill/options")
 def new_bill_options(ctx: dict = Depends(require_deals_manage)):
     return orders_service.bill_options(get_supabase(), ctx["tenant_id"])

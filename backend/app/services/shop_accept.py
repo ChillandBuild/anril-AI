@@ -165,3 +165,24 @@ async def expire(now: datetime | None = None, db=None) -> int:
         except Exception as e:
             logger.warning("shop accept: request %s not expired: %s", req.get("id"), e)
     return done
+
+
+def list_waiting(db, tenant_id: str, now: datetime | None = None) -> list[dict]:
+    """The Orders page's "Waiting for you to accept": this business's in-time waiting requests, soonest first."""
+    rows = (db.table(TABLE).select("id, lead_id, lines, ship, total_paise, accept_by, created_at")
+            .eq("tenant_id", tenant_id).eq("status", "waiting").gt("accept_by", (now or _now()).isoformat())
+            .order("accept_by").limit(100).execute().data or [])
+    ids = list({str(r["lead_id"]) for r in rows})
+    names = {str(r["id"]): r.get("name") for r in (db.table("leads").select("id, name").eq("tenant_id", tenant_id)
+                                                     .in_("id", ids).execute().data or [])} if ids else {}
+    out = []
+    for r in rows:
+        ship = r.get("ship") or {}
+        address = ship.get("address") or {}
+        how = ("Pick up" if ship.get("ship") == "pickup"
+               else "Delivery to " + (ship.get("where") or ", ".join(p for p in (address.get("line1"), address.get("pincode")) if p)))
+        out.append({"id": r["id"], "customer": names.get(str(r["lead_id"])) or "Customer", "lead_id": r["lead_id"],
+                    "total_paise": int(r.get("total_paise") or 0), "how": how,
+                    "items": sum(int(ln.get("qty") or 0) for ln in r.get("lines") or []),
+                    "accept_by": r["accept_by"], "created_at": r.get("created_at")})
+    return out

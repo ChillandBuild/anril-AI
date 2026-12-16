@@ -4828,6 +4828,12 @@ export const api = {
     /** WhatsApp shop COD order: the customer said yes on the phone. 409 when it can't be confirmed now. */
     codConfirm: (id: string) =>
       apiFetch<{ confirmed: boolean }>(`/api/v1/orders/${encodeURIComponent(id)}/cod-confirm`, { method: "POST" }),
+    /** Accept orders first: chat orders waiting for the business, soonest deadline first. */
+    requests: () => apiFetch<{ requests: OrderRequest[] }>("/api/v1/orders/requests"),
+    /** 404 = not this business's; 409 = already answered or the wait ran out. */
+    decideRequest: (id: string, accept: boolean) =>
+      apiFetch<{ status: "accepted" | "declined" }>(
+        `/api/v1/orders/requests/${encodeURIComponent(id)}/${accept ? "accept" : "decline"}`, { method: "POST" }),
   },
   deals: {
     list: (
@@ -6220,6 +6226,19 @@ async function apiFetchNoContent(path: string, opts: RequestInit): Promise<void>
 
 
 // ── Commerce > Orders & payments ───────────────────────────────────────────────
+/** A chat order waiting for Accept / Decline (backend services/shop_accept.py list_waiting). */
+export interface OrderRequest {
+  id: string;
+  customer: string;
+  lead_id: string;
+  total_paise: number;
+  /** "Pick up" or "Delivery to 14 Race Course Road, 641018" */
+  how: string;
+  items: number;
+  accept_by: string;
+  created_at: string | null;
+}
+
 export type OrderChip = "all" | "waiting" | "advance" | "paid" | "pack" | "quote" | "cancelled";
 export type OrderPaymentState = "paid" | "advance" | "waiting" | "quote" | "cancelled";
 export type OrderDeliveryState = "taken" | "none" | "working" | "ready" | "shipped" | "delivered";
