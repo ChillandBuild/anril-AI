@@ -494,6 +494,8 @@ async def _handle_shop_message(db, tenant_id: str, lead_id: str, phone: str, msg
         return bool(await shop_chat.handle(db, tenant_id, lead_id, phone, payload, text, new_customer))
     except Exception as e:
         logger.error(f"shop message handling failed tenant={tenant_id}: {type(e).__name__}: {e}")
+        if msg_type == "order":     # a cart is the shop's even when it fails: never the AI's "Sent a cart" to answer
+            return True
     return False
 
 

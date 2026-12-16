@@ -136,3 +136,13 @@ def test_a_double_tap_on_send_order_hears_still_waiting(db, env, owner):
     say(db, payload, settings=ACCEPT)
     say(db, payload, settings=ACCEPT)
     assert last_words(env) == shop_chat_menu.STILL_WAITING and len(db.rows("shop_order_requests")) == 1
+
+
+def test_paying_more_than_2_hours_after_the_accept_starts_over_and_places_nothing(db, env, owner):
+    request = send(db, env)
+    decide(db, request, True)
+    old = (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat()
+    db.rows("shop_carts")[0]["chat_state_at"] = old
+    tap(db, env, "Cash on delivery", settings=ACCEPT)
+    assert db.rows("deals") == []
+    assert last_words(env) == "This checkout has ended. Tap Order to start again."

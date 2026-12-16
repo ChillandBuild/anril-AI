@@ -159,3 +159,34 @@ async def test_a_cart_sent_from_whatsapp_reaches_the_shop_through_the_webhook():
         await _post(db, _payload({"contacts": [{"profile": {"name": "Priya"}, "wa_id": "919840012345"}],
                                   "messages": [msg]}))
     assert handle.await_count == 1 and handle.await_args.kwargs["order"] == order
+
+
+def _cart_message():
+    import time
+    order = {"catalog_id": "cat-1", "text": "",
+             "product_items": [{"product_retailer_id": "geo", "quantity": 2, "item_price": 1, "currency": "INR"}]}
+    msg = {"from": "919840012345", "id": f"wamid.order{time.time_ns()}", "timestamp": str(int(time.time())),
+           "type": "order", "order": order}
+    return {"contacts": [{"profile": {"name": "Priya"}, "wa_id": "919840012345"}], "messages": [msg]}
+
+
+@pytest.mark.asyncio
+async def test_on_web_link_a_cart_is_dropped_as_before_and_never_reaches_the_ai():
+    from unittest.mock import AsyncMock
+    from test_webhook_bsuid import _db as hook_db, _payload, _post
+    db = hook_db()
+    with patch("app.services.shop_chat.handle", AsyncMock(return_value=True)) as handle, \
+         patch("app.services.shop_settings.order_mode", return_value="web"):
+        tasks = await _post(db, _payload(_cart_message()))
+    assert not handle.called and not tasks.add_task.called and db.rows("messages") == []
+
+
+@pytest.mark.asyncio
+async def test_a_cart_the_shop_fails_on_is_still_never_passed_to_the_ai():
+    from unittest.mock import AsyncMock
+    from test_webhook_bsuid import _db as hook_db, _payload, _post
+    db = hook_db()
+    with patch("app.services.shop_chat.handle", AsyncMock(side_effect=RuntimeError("boom"))), \
+         patch("app.services.shop_settings.order_mode", return_value="chat"):
+        tasks = await _post(db, _payload(_cart_message()))
+    assert not tasks.add_task.called
