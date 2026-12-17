@@ -13,9 +13,11 @@ from fastapi import HTTPException
 from app.services import auto_messages as am
 from app.services.blocked_guard import RecipientBlocked
 from app.services import private_send as private_send_svc
+from app.services.said_stop import number_said_stop, stop_applies
 from app.services.template_log import template_fields
 from app.services.intake import (
-    _INVALID_PHONE_ERROR, _astro_phone_number_id, _log_partner_message, _partner_error, _partner_reference,
+    _INVALID_PHONE_ERROR, _astro_phone_number_id, _log_partner_message, _partner_error, _partner_opted_out,
+    _partner_reference,
 )
 
 logger = logging.getLogger(__name__)
@@ -124,6 +126,10 @@ async def partner_send_event(payload: dict, tenant_id: str, db) -> tuple[int, di
     if status.upper() != "APPROVED":
         log_partner_send(db, tenant_id, phone=phone, status="failed", reason="template_not_approved", **log)
         return _partner_error(409, "template_not_approved", f"Template status is {status or 'unknown'}")
+    if stop_applies(template) and number_said_stop(db, tenant_id, phone):
+        logger.info(f"Partner event {event} ({reference}) for tenant {tenant_id} not sent: Said stop")
+        log_partner_send(db, tenant_id, phone=phone, status="skipped", reason="opted_out", **log)
+        return _partner_opted_out()
 
     ctx = {"first_name": name.split(" ")[0] if name else "", "full_name": name, "page_url": "", "phone": phone, "extra": extra}
     components = am.build_components(template, rule, ctx)

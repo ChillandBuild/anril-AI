@@ -1050,9 +1050,7 @@ async def notify(db, tenant_id: str, deal_id: str, kind: str, *, user_id: str | 
         result["reason"] = "blocked"
         return result
     result["share_url"] = share_url(phone, text)
-    if lead.get("opted_out"):
-        result["reason"] = "opted_out"
-        return result
+    # Said stop does not stop this (Prem, 2026-12-18): STOP is about offers, this is their own order.
     try:
         from app.config_dynamic import get_setting
         if not (get_setting("meta_phone_number_id", tenant_id=tenant_id) and get_setting("meta_access_token", tenant_id=tenant_id)):
@@ -1174,13 +1172,13 @@ REMIND_ALL_GAP = timedelta(hours=24)
 async def remind_all(db, tenant_id: str, *, channel: str | None = None, days: int | None = 30, state: str = "all",
                      user_id: str | None = None, sender: dict | None = None, dry_run: bool = False) -> dict:
     """v9.2 screen 127: "Remind all" on Still to collect. Same channel + period as the table.
-    Skips anyone reminded in the last 24 hours, said stop, blocked or without a phone; at most 20 a tap
+    Skips anyone reminded in the last 24 hours, blocked or without a phone (Said stop is reminded); at most 20 a tap
     (tap again for the next 20, the ones just sent are then skipped as reminded)."""
     since = _since(days)
 
     def query():
         q = (db.table("deals").select("id, stage, total_paise, paid_paise, refunded_paise, last_reminder_at, "
-                                      "shop_payment, leads(phone, opted_out, blocked_at)")
+                                      "shop_payment, leads(phone, blocked_at)")
              .eq("tenant_id", tenant_id).not_.in_("stage", ["won", "lost"]))
         if channel in ("online", "store"):
             q = q.eq("channel", channel)
@@ -1197,7 +1195,7 @@ async def remind_all(db, tenant_id: str, *, channel: str | None = None, days: in
         if payment_state(d) not in wanted or balance_paise(d) <= 0 or is_cod(d):   # COD pays at the door
             continue
         lead = d.get("leads") or {}
-        if not lead.get("phone") or lead.get("opted_out") or lead.get("blocked_at"):
+        if not lead.get("phone") or lead.get("blocked_at"):  # Said stop still gets it: their own order
             cant += 1
             continue
         last = d.get("last_reminder_at")

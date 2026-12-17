@@ -237,7 +237,7 @@ async def _deliver(db, tenant_id: str, b: dict, *, text: str, template_key: str,
                    buttons: list[dict] | None = None, payloads: list[str] | None = None,
                    text_only: bool = False) -> tuple[str | None, str]:
     """Send one message. Returns (Meta message id | None, reason). reason is "" on success, else
-    one of blocked, opted_out, no_phone, whatsapp_not_connected, outside_24h_no_template."""
+    one of blocked, no_phone, whatsapp_not_connected, outside_24h_no_template."""
     phone = b.get("phone")
     if not phone:
         return None, "no_phone"
@@ -249,8 +249,7 @@ async def _deliver(db, tenant_id: str, b: dict, *, text: str, template_key: str,
     if lead.get("blocked_at") or await blocked_guard.is_blocked(tenant_id, phone):
         logger.info("booking %s: message not sent, the person is blocked", b.get("id"))
         return None, "blocked"
-    if lead.get("opted_out"):
-        return None, "opted_out"
+    # Said stop does not stop this (Prem, 2026-12-18): STOP is about offers, this is their own booking.
     from app.config_dynamic import get_setting
     connected = await _io(lambda: bool(get_setting("meta_phone_number_id", tenant_id=tenant_id)
                                        and get_setting("meta_access_token", tenant_id=tenant_id)))

@@ -145,9 +145,10 @@ def test_event_mode_never_creates_a_lead_but_logs_into_an_existing_leads_chat(db
     assert msg["meta_message_id"] == "wamid.E1" and len(db.rows("leads")) == 1
 
 
-def test_event_mode_has_no_dedupe_no_opt_out_no_quiet_hours_no_delay(db):
+def test_event_mode_has_no_dedupe_no_quiet_hours_no_delay(db):
+    # Said stop does apply since 2026-12-17: tests/test_partner_said_stop.py.
     t, _ = _order_rule(db, delay_minutes=60)
-    db.add("leads", tenant_id=TENANT, phone="+919876543210", opted_out=True)
+    db.add("leads", tenant_id=TENANT, phone="+919876543210", opted_out=False)
     first, send = _post(_event_body(), db)
     second, _ = _post(_event_body(), db, send=send)
     assert first.status_code == second.status_code == 200

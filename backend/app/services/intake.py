@@ -2630,6 +2630,11 @@ async def _partner_switched_off(tenant_id: str) -> tuple[int, dict] | None:
     return _partner_error(409, "auto_reply_off", "Your other app's sends are switched off in Settings > Auto-Reply")
 
 
+def _partner_opted_out() -> tuple[int, dict]:
+    """A marketing template to a number on Customers > Said stop (services/said_stop.py)."""
+    return _partner_error(409, "recipient_opted_out", "This person asked for no more messages (Customers > Said stop)")
+
+
 def _partner_reference(payload: dict) -> str:
     return str(payload.get("reference") or "")[:_PARTNER_REFERENCE_MAX]
 
@@ -2724,7 +2729,7 @@ async def partner_send_template(payload: dict, tenant_id: str, db=None) -> tuple
 
     row = await asyncio.to_thread(
         db.table("message_templates")
-        .select("id,meta_template_id,name,language,status,body_text,header_text,buttons")
+        .select("id,meta_template_id,name,language,status,category,body_text,header_text,buttons")
         .eq("tenant_id", tenant_id)
         .eq("short_code", code)
         .limit(1)
@@ -2768,6 +2773,11 @@ async def partner_send_template(payload: dict, tenant_id: str, db=None) -> tuple
         phone=phone, event=None, template_id=template.get("id"), name=_partner_name(payload),
         extra={"reference": reference} if reference else None,
     )
+    from app.services.said_stop import number_said_stop, stop_applies
+    if stop_applies(template) and await asyncio.to_thread(number_said_stop, db, tenant_id, phone):
+        logger.info(f"Partner template {code} ({reference}) for tenant {tenant_id} not sent: Said stop")
+        await asyncio.to_thread(log_partner_send, db, tenant_id, status="skipped", reason="opted_out", **log)
+        return _partner_opted_out()
     try:
         data = await send_template_message(
             to_number=phone,

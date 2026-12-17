@@ -4,8 +4,9 @@ What it stops, and what still goes, is decided where each sender checks `opted_o
 (broadcast_executor, reengagement_service, silence_nudge, automation_guards,
 scheduled_templates, sms_campaigns, share_product, call_details_share, meta_lead_forms)
 and, since 2026-11-18, the telecalling queue and dialler (see `blocks_calls`). The AI
-agent still answers a person's own message, payment messages still go, and a team
-member can still type in the chat.
+agent still answers a person's own message, payment messages still go, updates about their own
+orders and bookings still go (orders.notify, booking_messages._deliver; Prem 2026-12-18), partner
+UTILITY/AUTHENTICATION templates still go (number_said_stop), and a team member can still type in the chat.
 
 How people get on it is recorded in opted_out_source (migration 281):
   stop_reply  replied STOP / unsubscribe / ஆர்வம் இல்லை   (routes/webhook.py)
@@ -65,6 +66,38 @@ def record_source(db, tenant_id: str, lead_id: str, source: str, detail: str | N
 def blocks_calls(lead: dict) -> bool:
     """A telecaller must not call this person: Said stop, or the call-only Do not call flag."""
     return bool(lead.get("opted_out") or lead.get("do_not_call"))
+
+
+# Meta template categories a Said stop person still gets: OTP codes and receipts, like Anril's own
+# payment messages. Anything else, a missing category included, counts as marketing.
+STILL_SENT_CATEGORIES = ("UTILITY", "AUTHENTICATION")
+
+
+def stop_applies(template: dict) -> bool:
+    return str(template.get("category") or "").upper() not in STILL_SENT_CATEGORIES
+
+
+def _spellings(phone: str) -> list[str]:
+    """How one E.164 number may be stored in leads.phone. Indian numbers also as 91XXXXXXXXXX and
+    XXXXXXXXXX; an overseas number only as itself, so +65 9123 4567 never matches +91 65 9123 4567."""
+    if phone.startswith("+91") and len(phone) == 13:
+        return [phone, phone[1:], phone[3:]]
+    # Not "+" stripped: 6591234567 (Singapore without the +) is also an Indian 10-digit number.
+    return [phone]
+
+
+def number_said_stop(db, tenant_id: str, phone: str | None) -> bool:
+    """Is this number on Customers > Said stop in this business? Any matching lead row counts.
+    On a database error it answers False and logs: the caller's send goes, as before this check."""
+    if not phone:
+        return False
+    try:
+        rows = (db.table("leads").select("opted_out").eq("tenant_id", tenant_id)
+                .in_("phone", _spellings(phone)).execute()).data or []
+    except Exception as e:
+        logger.warning(f"Said stop: lookup failed for tenant {tenant_id}, sending anyway: {e}")
+        return False
+    return any(r.get("opted_out") for r in rows)
 
 
 def add_by_hand(db, tenant_id: str, lead_ids: list[str], user_id: str | None, staff_name: str | None) -> int:

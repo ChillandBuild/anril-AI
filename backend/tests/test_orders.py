@@ -351,6 +351,17 @@ def test_inside_24_hours_a_normal_message_goes_and_is_listed(db):
     assert db.rows("deal_messages")[0]["kind"] == "ready" and db.rows("messages")[0]["meta_message_id"] == "wamid.1"
 
 
+def test_a_customer_who_said_stop_still_gets_order_updates(db):
+    """STOP is about offers (Prem, 2026-12-18): news about their own order still goes."""
+    db.add("leads", id="L1", tenant_id=T, name="Revathi M", phone="+919840012345", opted_out=True,
+           last_inbound_at=(datetime.now(timezone.utc) - timedelta(hours=2)).isoformat(), deleted_at=None)
+    _deal(db, lead_id="L1", stage="awaiting_payment", paid_paise=100000, handover="pickup", bill_token="t" * 22)
+    with patch("app.config_dynamic.get_setting", side_effect=_connected), \
+         patch("app.services.ai_reply.send_whatsapp", AsyncMock(return_value="wamid.1")):
+        out = run(orders.notify(db, T, "d1", "ready", pay_link="https://rzp.io/l/x"))
+    assert (out["sent"], out["via"], out["reason"]) == (True, "text", None)
+
+
 def _pickup_at(address):
     import json
 
@@ -515,26 +526,27 @@ def _open(db, i, **extra):
     return _deal(db, id=f"d{i}", deal_number=i, leads=lead, **extra)
 
 
-def test_remind_all_skips_recent_said_stop_and_paid_then_sends_at_most_20(db):
+def test_remind_all_skips_recent_blocked_and_paid_then_sends_at_most_20(db):
+    # Said stop is NOT skipped since 2026-12-18: a balance reminder is about their own order.
     recent = (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat()
     old = (datetime.now(timezone.utc) - timedelta(hours=30)).isoformat()
     for i in range(1, 26):
         _open(db, i, last_reminder_at=old if i == 1 else None)            # 25 due
     _open(db, 90, last_reminder_at=recent)                                 # reminded 3 h ago
-    _open(db, 91, lead={"opted_out": True})                                # said stop
+    _open(db, 91, lead={"opted_out": True})                                # said stop: still reminded
     _open(db, 92, lead={"blocked_at": recent})                             # blocked
     _open(db, 93, stage="won", paid_paise=240000)                          # paid
     _open(db, 94, paid_paise=240000)                                       # nothing left
     _open(db, 95, stage="quoted")                                          # just a quote
     preview = run(orders.remind_all(db, T, dry_run=True))
-    assert (preview["ready"], preview["will_send"], preview["skipped_recent"], preview["skipped_cant"]) == (25, 20, 1, 2)
+    assert (preview["ready"], preview["will_send"], preview["skipped_recent"], preview["skipped_cant"]) == (26, 20, 1, 1)
     with patch.object(orders, "notify", AsyncMock(return_value={"sent": True})) as sent, \
          patch.object(orders, "_balance_link", AsyncMock(return_value="https://rzp.io/l/x")):
         out = run(orders.remind_all(db, T, dry_run=False))
-        assert (out["sent"], out["left"]) == (20, 5)
+        assert (out["sent"], out["left"]) == (20, 6)
         assert sent.await_count == 20
-        again = run(orders.remind_all(db, T, dry_run=False))              # next tap: only the 5 left
-    assert again["sent"] == 5 and again["skipped_recent"] == 21
+        again = run(orders.remind_all(db, T, dry_run=False))              # next tap: only the 6 left
+    assert again["sent"] == 6 and again["skipped_recent"] == 21
 
 
 def test_remind_all_follows_the_channel_filter_and_counts_share_only(db):

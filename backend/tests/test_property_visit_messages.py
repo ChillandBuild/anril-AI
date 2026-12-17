@@ -77,18 +77,23 @@ def test_other_services_are_untouched(w):
     assert w.sent[0][2] == "anril_booking_reminder"
 
 
-@pytest.mark.parametrize("flag", ["blocked", "opted_out", "lead_blocked"])
-def test_visit_reminder_never_goes_to_blocked_or_opted_out(w, flag):
+@pytest.mark.parametrize("flag", ["blocked", "lead_blocked"])
+def test_visit_reminder_never_goes_to_a_blocked_person(w, flag):
     visit_world(w, window=True, approve_visit=True)
     lead = w.db.rows("leads")[0]
     if flag == "blocked":
         w.blocked = True
-    elif flag == "opted_out":
-        lead["opted_out"] = True
     else:
         lead["blocked_at"] = iso(NOW)
     assert run(bm.send_reminders(w.db, NOW)) == 0
     assert w.sent == []
+
+
+def test_visit_reminder_still_goes_after_stop(w):
+    """STOP is about offers (Prem, 2026-12-18): a reminder for their own visit still goes."""
+    visit_world(w, window=True, approve_visit=True)
+    w.db.rows("leads")[0]["opted_out"] = True
+    assert run(bm.send_reminders(w.db, NOW)) == 1
 
 
 def test_property_name_falls_back_to_the_site(w):

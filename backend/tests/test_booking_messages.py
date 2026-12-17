@@ -179,6 +179,16 @@ def test_lead_blocked_flag_gets_nothing(w):
     assert w.sent == []
 
 
+def test_a_customer_who_said_stop_still_gets_booking_updates(w):
+    """STOP is about offers (Prem, 2026-12-18): news about their own booking still goes."""
+    w.db.rows("leads")[0]["opted_out"] = True
+    w.booking()
+    assert run(bm.send_confirmation(w.db, T1, "bk-1")) is True
+    assert run(bm.send_moved(w.db, T1, "bk-1")) is True
+    assert run(bm.send_cancelled(w.db, T1, "bk-1")) is True
+    assert [s[1] for s in w.sent] == [PHONE] * 3
+
+
 def test_moved_and_cancelled_wording(w):
     w.booking()
     assert run(bm.send_moved(w.db, T1, "bk-1")) is True

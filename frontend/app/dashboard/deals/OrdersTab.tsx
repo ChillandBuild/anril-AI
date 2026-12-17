@@ -281,7 +281,7 @@ export function OrdersTab({ canManage }: { canManage: boolean }) {
               Each gets their pay link on WhatsApp.
               {bulk.left ? ` ${bulk.left} more after this (at most 20 a tap).` : ""}
               {bulk.skipped_recent ? ` Skipped: ${bulk.skipped_recent} reminded in the last day.` : ""}
-              {bulk.skipped_cant ? ` ${bulk.skipped_cant} said stop, are blocked or have no phone.` : ""}
+              {bulk.skipped_cant ? ` ${bulk.skipped_cant} are blocked or have no phone.` : ""}
             </p>
             <button type="button" onClick={() => setBulk(null)} disabled={bulkBusy}
               className="rounded-xl border border-[#e2e8f0] bg-white px-3 py-1.5 font-label text-xs font-bold text-[#334155]">Cancel</button>
