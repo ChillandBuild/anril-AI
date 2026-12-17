@@ -833,3 +833,12 @@ Fixed: a failed pay link left a half-made bill that replayed as "Bill saved"; St
 - **Not proven:** that Meta accepts a *marketing template* sent to a WhatsApp ID (a person with a username and no phone). Do one live test send to a username account before relying on it; no record of one as of 2026-12-14.
 - **Block gap:** someone blocked by phone whose WhatsApp ID was never linked can write again with only a username, and arrives as a new, unblocked lead.
 - **Opt-out reply is fixed Tamil + English for every business:** `_handle_opt_out` in `backend/app/routes/webhook.py` (still so on 2026-12-14). It should follow the business's own language.
+
+## Chat orders (Part 2) — open after 2026-12-17 (migration 402; see `decisions/log.md`)
+- **Product call for Prem:** paying more than 2 hours after an Accept restarts the order (chat state TTL); decide whether an accepted order should keep its state until it is paid or expires.
+- **Price at pay time:** the accepted total isn't rechecked when the customer taps pay; a price changed after Accept charges the new price (the customer sees it before tapping).
+- **Flood risk:** `order_request` is URGENT, so many waiting orders at night all ring at once (same as COD today).
+- **Delivery tracking:** `told` is always true for Decline, and `expire` doesn't record whether the customer was reached. The request insert's catch-all answers "still waiting" on any DB error, and for up to a minute after expiry.
+- **Speed (correct, just chatty):** `_sizes` N+1 per item with many sizes; `take_order` up to ~240 calls for a 30-line WhatsApp cart; `_in_stock` on every typed message; `send()` reads the cart twice; `expire` sends one by one.
+- **Upkeep:** the `order_request` alert type is registered by hand in 4 lists (notifications route, notification_config, alert_catalog, bell `alertKinds.ts`). No frontend test covers `AcceptRequests.tsx`.
+- **Operator console (older, not Part 2):** in a narrow window the client sidebar covers the page content.

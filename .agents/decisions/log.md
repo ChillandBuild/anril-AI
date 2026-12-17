@@ -405,7 +405,7 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **349** | companion reply quality |
 | **350** | message template text |
 
-## DB Migrations Index (351–401, generated from filenames)
+## DB Migrations Index (351–402, generated from filenames)
 
 | Migration | Scope |
 |---|---|
@@ -463,6 +463,7 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **399** | bug_reports + record_bug_report(): the Developer console bug list; backend-only, RLS on. Run live 2026-12-14 |
 | **400** | `whatsapp_windows`: Meta's 24h free-reply window per (lead, business number), so a template inside an open window with THAT number isn't counted; free-text sends go from the number whose window is open. Applied live 2026-12-15 |
 | **401** | `messaging_limit_hourly(p_tenant)`: the 24h limit count split by the hour of each person's LATEST send (when they stop counting), per number + business total (NULL id); read-only, service role only. Applied live 2026-12-16 |
+| **402** | `shop_chat_orders`: `shop_carts.chat_state` + `chat_state_at` (where the customer is in an in-chat order, 2 h TTL) and table `shop_order_requests` (accept-first: waiting → accepted → placed, or declined/expired; one waiting per tenant+lead via a partial unique index; RLS on, no policies). Applied live 2026-12-17 |
 
 ---
 
@@ -2890,3 +2891,10 @@ Mockups approved by Prem: claude.ai artifact R8nZECHR3UYgkNABAiWEWM.
 - **One query per page load:** `_pool_response` reads the hourly split and derives the 24h counts from it (`Hourly.usage()`); `load_usage` is only the fallback when the hourly read fails (then the chart is empty and the panel says the hour view isn't available, never "nobody counted"). Settings (default sender + portfolio name) are read in one `app_settings` query through the request's db, not `get_setting` (that one isn't faked in tests and would reach the live DB).
 - **Upgrade copy:** 250 → 2,000 is "verify your business" (Meta's rule differs at the starter level); from 2,000 up, "use half your limit in 7 days".
 - **Status (2026-12-16):** built, reviewed, tested (backend number tests 188 pass incl. `test_numbers_hourly.py`; vitest `LimitPanel.test.ts`), browser-QA'd locally at 390 / 1024 / 1280 / 1440 with live data. Committed and pushed as `418ff991` ("numbers"). Prem kept the phone line "Next to free up … · N left" as one line on purpose.
+
+## 2026-12-17 — Customers order inside WhatsApp: Part 2 "In chat" ordering (migration 402, live)
+- **What:** a business can be switched from **Web link** (default, unchanged: View catalogue sends the shop page link) to **In chat**: the customer browses Anril's lists or WhatsApp's own catalogue, fills one cart, picks delivery or pickup, gives a saved or typed address and pays online / COD / at the shop, all in the chat. Optional per business: **Pickup** (with a pickup address, named in the ready-for-pickup message) and **Accept orders first** (owner gets Accept / Decline by bell, push and Anril in WhatsApp; wait 15 min to 12 h, default 2 h; no answer = cancelled and the customer is told). Part 1 (Menus mode for Anril in WhatsApp) shipped just before as `e9751790`.
+- **Prem's calls:** only the Anril team flips Web link / In chat (operator console › Configuration › AI behaviour), everyone starts on Web link; the COD / Pay-at-shop tap is the confirmation (no second ask); the accept wait is capped at 12 hours; typed words during an order search items with no AI.
+- **Migration 402** had to be live before the merge, not just before switching a business: the every-minute `shop-accept-timeout` job and the Orders tab's requests call read the table for every business.
+- **Commits:** `d419d21d`…`91b1516d` (13, rebased onto keerthi-sarav's admin-console commits, none overlapping), notes `75c02d57`; pushed 2026-12-17. Verified on the rebased code: backend 14,382 passed / 0 failed, vitest 2,686 passed, tsc 0, lint clean on our files; UI-checked locally on Astro Tamil - ORG (look only, filled Waiting state via in-page fake data).
+- **Left for later:** see `projects/active-backlog.md` › "Chat orders (Part 2) — open after 2026-12-17".
