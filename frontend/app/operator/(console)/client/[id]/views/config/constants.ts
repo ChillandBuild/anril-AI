@@ -78,8 +78,8 @@ export const REPLY_LANGUAGE_MODES: { id: ReplyLanguageMode; label: string; desc:
 // (PATCH /operator/clients/{id}/owner-whatsapp); the client's own Settings cannot change it.
 export const OWNER_WHATSAPP_MODES: { id: OwnerWhatsappMode; label: string; desc: string }[] = [
   { id: "off", label: "Off", desc: "Nobody can connect a phone. Connected phones are treated as normal customers and get no alerts." },
-  { id: "menus", label: "Menus", desc: "Taps, typed numbers and their own words. No AI, so no AI cost. A typed sentence gets the menu back." },
-  { id: "ai", label: "AI", desc: "The owner can also type sentences like \"parotta now 25\". Up to about 9 paise per typed message; taps stay free." },
+  { id: "menus", label: "Taps only", desc: "Taps, typed numbers and their own words. No AI, so no AI cost. A typed sentence gets the menu back." },
+  { id: "ai", label: "Taps + AI", desc: "Everything in Taps only, plus typed sentences like \"parotta now 25\". Up to about 9 paise per typed message; \"menu\" and taps stay free." },
 ];
 
 // How the client's customers order from its Online shop. Set only by the Anril team (config key shop_order_mode).

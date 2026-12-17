@@ -366,3 +366,11 @@ async def test_a_fault_in_the_check_leaves_customers_on_this_number_as_before():
     with running(db), patch.object(inbound, "claim", side_effect=RuntimeError("no such table")):
         await _post(db, payload)
     assert len(db.rows("leads")) == 1
+
+
+def test_the_ai_is_told_a_refund_is_not_a_payment_received():
+    # The model eval (evals/owner_wa) caught "refund Ravi 200 rupees" picked as payment_received:
+    # money going out recorded as money coming in. The prompt must name refunds as not_possible.
+    from app.owner_wa.agent import SYSTEM
+    rule = next(line for line in SYSTEM.splitlines() if "refund" in line.lower())
+    assert "not_possible" in rule and "payment" in rule.lower()

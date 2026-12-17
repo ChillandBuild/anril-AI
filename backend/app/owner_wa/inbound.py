@@ -27,7 +27,8 @@ _UUID = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.IGNORECASE
 YES = {"yes", "y", "yes please", "aama", "aamam", "ama", "amam", "seri", "sari", "ok", "okay", "ஆம்", "ஆமா", "ஆமாம்", "சரி"}
 NO = {"no", "n", "vendam", "venda", "illa", "illai", "cancel", "வேண்டாம்", "இல்லை"}
 UNDO = {"undo", "undo that"}
-HELP = {"help", "hi", "hello", "menu", "start", "vanakkam", "உதவி", "வணக்கம்"}
+HELP = {"help", "hi", "hello", "menu", "மெனு", "start", "vanakkam", "உதவி", "வணக்கம்"}
+MENU = {"menu", "மெனு"}                                 # the tap menu in both modes (Taps + AI on AI)
 WAITING = {"waiting", "who is waiting", "show", "show me"}
 # Also how people say "noted": a yes only straight after the question, never when an alert came in between.
 SOFT_YES = {"ok", "okay", "seri", "sari", "சரி"}
@@ -175,7 +176,8 @@ def welcome(name: str, mode: str = "ai") -> Say:
         return Say(f"Connected to *{name}* ✅\n\nI'll message you here when a customer needs you. Type *menu* any time to "
                    "change stock, prices, orders and more with taps. I show you what I'll do and wait for your *Yes*.")
     return Say(f"Connected to *{name}* ✅\n\nI'll message you here when a customer needs you. You can also type what you want "
-               "changed, in English, Tamil or Tanglish. I show you what I'll do and wait for your *Yes*.\n\nType *help* for examples.")
+               "changed, in English, Tamil or Tanglish. I show you what I'll do and wait for your *Yes*.\n\n"
+               "Type *menu* to choose with taps, or *help* for examples.")
 
 
 def help_text(o: Owner) -> Say:
@@ -189,7 +191,8 @@ def help_text(o: Owner) -> Say:
     lines += ["*Saturday batch full*"] if "courses" in parts else []
     lines += ["*how many leads this week?*"]
     return Say("You can type things like:\n• " + "\n• ".join(lines) + "\n\nI wait for your *Yes* before I do anything you "
-               "type. Broadcasts, refunds and your team stay in Anril.")
+               "type. Broadcasts, refunds and your team stay in Anril. Or tap *Menu* to choose instead of typing.",
+               buttons=[(menus.HOME[0], "Menu")])
 
 
 # ── deciding what a message means ─────────────────────────────────────────────
@@ -238,7 +241,7 @@ async def _answer(db, came: Incoming, mine: list[dict]) -> tuple[dict | None, li
         return link, [await cards.undo(o, link["id"], card["id"]) if card else Say("There is nothing to undo.")]
     on_menus = await asyncio.to_thread(links.mode, db, link["tenant_id"]) == "menus"
     if word in HELP:
-        return link, [await asyncio.to_thread(menus.main_menu if on_menus else help_text, o)]
+        return link, [await asyncio.to_thread(menus.main_menu if on_menus or word in MENU else help_text, o)]
     if word in WAITING:
         return link, [await chats.who_is_waiting(o, {})]
     if on_menus:                                        # the Anril admin chose taps only: no AI for this business

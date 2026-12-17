@@ -29,6 +29,7 @@ const EXAMPLES = [
   ["reply to Lakshmi: your parcel goes today", "sends it after you say Yes"],
   ["chicken biryani over, parotta now 25", "marks one sold out and changes the other's price"],
   ["how many leads this week?", "answers from your reports"],
+  ["menu", "lets you tap instead of typing: Orders, Stock & prices, Chats, Reports"],
 ] as const;
 
 // Menus mode (set by the Anril team): taps only, so the steps are what to tap, not what to type.

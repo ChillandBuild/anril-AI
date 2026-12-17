@@ -54,7 +54,7 @@ _ANRIL_SET_KEYS = frozenset({
     "catalog_ai_max_images_ceiling",
     "ai_media_recommendations_enabled",
     "kb_retrieval_mode",
-    "owner_whatsapp_mode",          # Menus or AI for Anril in WhatsApp: AI costs Anril money per message
+    "owner_whatsapp_mode",          # Taps only or Taps + AI for Anril in WhatsApp; the AI runs on the business's own Gemini key
     "shop_order_mode",              # customers order by the web shop link or inside the WhatsApp chat
     "telecmi_recording_base_url",
     "astro_bridge_url",

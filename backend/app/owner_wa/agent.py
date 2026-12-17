@@ -22,6 +22,7 @@ The message may be English, Tamil, or Tamil in English letters (Tanglish), with 
 - Copy names, replies, notes and answers exactly as they wrote them. Never invent a name, number, price or message.
 - If you can't tell which tool or number they mean, call ask_owner with one short question in their language.
 - If it is not about running this business in Anril, or no tool fits, call not_possible.
+- A refund, or giving money back to a customer, is not a payment received: call not_possible.
 - Earlier messages are only for understanding words like "that one". Never repeat an earlier request."""
 
 ASK_OWNER = {"type": "function", "function": {

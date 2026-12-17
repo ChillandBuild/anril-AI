@@ -91,6 +91,42 @@ async def test_menu_taps_work_for_a_business_on_ai_too():
         phone.ai.assert_not_awaited()
 
 
+# ── Taps + AI: a business on AI can use the menu too ─────────────────────────
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("word", ["menu", "Menu", "மெனு"])
+async def test_on_ai_typing_menu_opens_the_tap_menu(word):
+    db = restaurant("ai")
+    with running(db) as phone:
+        await send_in(db, text(word))
+        assert {"Stock & prices", "Chats", "Reports"} <= set(titles(phone))
+        phone.ai.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_on_ai_help_gives_the_examples_and_a_menu_button():
+    db = restaurant("ai")
+    with running(db) as phone:
+        await send_in(db, text("help"))
+        assert phone.last["text"].startswith("You can type things like")
+        await send_in(db, tap(phone.button("Menu")))
+        assert "Stock & prices" in titles(phone)
+        phone.ai.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_on_ai_words_typed_inside_a_menu_step_stay_in_the_menu():
+    db = restaurant("ai")
+    with running(db) as phone:
+        await send_in(db, text("menu"))
+        for title in ("Stock & prices", "Change a price"):
+            await send_in(db, tap(phone.button(title)))
+        await send_in(db, text("egg parotta"))
+        await send_in(db, text("35"))
+        assert "Egg Parotta: ₹30 → ₹35" in phone.last["text"]
+        phone.ai.assert_not_awaited()
+
+
 # ── changing something with taps ──────────────────────────────────────────────
 
 @pytest.mark.asyncio
@@ -324,7 +360,7 @@ def test_the_owners_settings_page_and_welcome_follow_the_mode(mode, shown):
     with running(db):
         assert route.status({"tenant_id": SHOP, "user_id": OWNER, "role": "owner"})["mode"] == shown
     said = inbound.welcome("Meena Foods", shown).text
-    assert ("Type *menu*" in said) == (shown == "menus") and ("Type *help* for examples" in said) == (shown == "ai")
+    assert "Type *menu*" in said and ("*help* for examples" in said) == (shown == "ai")
 
 
 # ── found in review ───────────────────────────────────────────────────────────
