@@ -1665,6 +1665,8 @@ A team member connects their own phone (Settings › Anril in WhatsApp), then ge
 - `order_new` (bell + push + WhatsApp) is **not** behind the switch: every client with a WhatsApp shop gets the bell. Claimed once per order; a COD order rings when confirmed, never again when the cash arrives.
 - A phone has at most one active link per business (unique index on `(tenant_id, wa_id)`); confirming a phone revokes anyone else's link on it. Codes only work on their own business's number.
 - Tamil trap: vowel signs are marks (`\w` drops them), so compare names with `base.plain`, never a `[^\w\s]` regex.
+- **Two modes, set only in the operator console** (`owner_whatsapp_mode`: `menus` = "Taps only", `ai` = "Taps + AI"; missing = menus). Taps + AI keeps the taps: "menu" / "மெனு" opens the tap menu and help carries a Menu button (`inbound.MENU`). Words typed inside a menu step (item name, new price) go to `menus.typed` first in both modes, so they never reach the AI. The AI runs on the business's own Gemini key.
+- **Re-run the model eval after any change to `agent.SYSTEM` or the actions list:** `cd backend && .venv/bin/python -m evals.owner_wa.run` (27 owner messages, about ₹2 on Astro Tamil - ORG's own key; `--demo` plays one chat in each mode). It caught "refund Ravi 200 rupees" picked as `payment_received`, hence the refund line in SYSTEM. Model choice: decisions/log.md 2026-12-17.
 - Tests: `backend/tests/owner_wa_kit.py` (fake phone, fake AI, per-business numbers, `give_role`) and `tests/test_owner_wa_*.py` (`test_owner_wa_number.py` covers numbers, roles, customer mode, failover window).
 
 ## Anril Brain page and alerts panel (2026-12-07)
