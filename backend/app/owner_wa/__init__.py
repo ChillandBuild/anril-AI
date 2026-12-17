@@ -1,9 +1,8 @@
-"""Anril in WhatsApp: a business owner runs Anril by messaging Anril's own number.
+"""Anril in WhatsApp: a business's team runs Anril by messaging the business's own primary WhatsApp number.
 
-Two businesses are in play on every message, and mixing them up is the one mistake to avoid:
-  - the ASSISTANT's tenant owns the number the owner texts (Anril itself). Only send.py uses it.
-  - the OWNER's tenant is the business being changed. It always comes from the owner's link row
-    (links.py), never from the webhook.
+One number, two kinds of sender. inbound.claim takes a message only when it came in on the business's primary
+number AND the phone has an active link there (and is not in customer mode); everything else is a customer and goes
+the normal way. What a person may do follows their dashboard role (actions/__init__.py NEEDS, checked again at Yes).
 
   links.py    connect a phone, and who a phone may act for
   inbound.py  one message in: a tap, a yes/no, a reply to a customer, or a typed request

@@ -1647,21 +1647,25 @@ Spec `docs/superpowers/specs/2026-12-02-whatsapp-shop-step1-design.md`, plan `do
 - **Typed words during an order** go through `shop_chat._automatic_allowed`, so Auto-Reply off still silences them; taps don't. `shop_chat_menu.py` is in `test_auto_reply_off` EXEMPT for that reason.
 - **Long carts:** WhatsApp bodies cap at 1,024 chars; `pay_options` builds the total and question first and gives `_cart_text` only the room left ("…and N more items").
 
-## Owner assistant: Anril in WhatsApp (`app/owner_wa/`, 2026-12-12, migration 397)
+## Owner assistant: Anril in WhatsApp (`app/owner_wa/`, 2026-12-12 migration 397; own number 2026-12-17 migration 403)
 
-An owner connects their own phone (Settings › Anril in WhatsApp), then gets alerts and changes things by texting Anril's number. Overview in `backend/app/owner_wa/__init__.py`.
+A team member connects their own phone (Settings › Anril in WhatsApp), then gets alerts and changes things by texting **the business's own primary WhatsApp number**. Anril's 90473 number is no longer used for this (2026-12-17). Overview in `backend/app/owner_wa/__init__.py`.
 
-- **Two switches, both off:** env `OWNER_ASSISTANT_PHONE_NUMBER_ID` (empty = off for everybody, the webhook does one string compare and nothing else) and `owner_whatsapp` in a client's `enabled_features`.
-- **Two tenants in every message.** The number belongs to Anril's own tenant (only `send.py` and `templates.py` may use it); the business being changed always comes from the link row. Never use the webhook's tenant for an action: that would change Anril's own account.
+- **One number, two kinds of sender.** `inbound.claim(db, value, msg, tenant_id)` takes a message only when it came in on the primary number (`links.live_number`, `phone_numbers.role='primary'`, cached 60 s, misses too) AND `(tenant, wa_id)` has an active link. Everyone else, and a message on the standby number, is a customer. The webhook calls `note_inbound` first, then `claim`; any error in `claim` falls back to the customer flow.
+- **One switch:** `owner_whatsapp` in the client's `enabled_features`, plus a primary number. Off or no number = the phone is simply a customer (the link is not revoked). The env `OWNER_ASSISTANT_PHONE_NUMBER_ID` is gone (config has `extra=ignore`, so a leftover Render value is harmless).
+- **Roles, not owner-only.** Permission `owner_whatsapp.use` ("Use Anril in WhatsApp", Settings › Roles) lets a person connect. Each action needs the same dashboard permission (`actions/__init__.py` `NEEDS`); teach/forget answers are owner-only (`OWNER_ONLY`, which `normalize_permissions` can never grant). Checked at offer, at Yes (`cards._step`), in menus, taps and reports; alerts follow `alerts.ALERT_NEEDS`. A caller sees only leads with `assigned_to` = their caller id (`Owner.scoped`, same rule as `routes/leads.py`). Permissions are read fresh each message on purpose: removing one stops it at once.
+- **Customer mode.** "customer mode" sets `owner_wa_links.customer_mode_at`; that phone then gets the normal customer replies (to try the shop) until "owner mode" or 2 hours with no message. `ow:` taps and "owner mode" still reach Anril, and owner alerts still arrive.
+- **The 24-hour window is per number.** `send.window_open` needs `last_inbound_at` within 23 h 50 m AND `last_number_id` = today's primary. After a failover to another primary the window counts as closed, so the next alert uses the template.
+- **Templates per business.** The "Show me" templates are submitted to the business's own WABA when its first phone connects (`templates.submit_for`, a background task on confirm; idempotent, never raises), and Meta bills the business. Until approved, alerts wait for the free window. They show in that business's Templates page and broadcast pickers.
 - **Nothing changes before Yes.** `prepare` only reads and writes the "before → after" line with resolved ids; `run` checks the before-values again, so a price edited in Anril meanwhile is refused, not overwritten. An action without `prepare` is a look.
-- **The AI only picks from the list** (`actions/`, limited to the parts the business uses). Buttons, yes/no/undo/help/waiting and the text after Reply use no AI. Adding an action = one entry in `actions/`; keep broadcasts, refunds, team and plan out.
-- **Alerts cost:** free text while the owner wrote in the last 24 hours; after that one paid "Show me" template (3-hour gap, orders exempt, 8 a day), the rest follows free. Night 21:00 to 8:00 waits except orders and money. Templates: `python -m app.owner_wa.templates submit`, only with Prem's OK.
+- **The AI only picks from the list** (`actions/`, limited to the parts the business uses and the person's role). Buttons, yes/no/undo/help/waiting and the text after Reply use no AI. Adding an action = one entry in `actions/` **plus its `NEEDS` permission** (a missing one fails closed as owner-only); keep broadcasts, refunds, team and plan out.
+- **Alerts cost:** free text inside the window; after that one paid "Show me" template (3-hour gap, orders exempt, 8 a day), the rest follows free. Night 21:00 to 8:00 waits except orders and money.
 - **Nothing may strand an alert:** `sending` older than 5 minutes goes back to waiting, 6 refusals then give up, held ones get a later `send_after`. The older paid handover alert (`whatsapp_notify`) skips a phone only when this exact handover was told here (`links.without_connected`); any doubt keeps the older one.
 - **"ok" is a yes only straight after the question** (`SOFT_YES`): people also type it to acknowledge an alert. A message holding a customer's own words is logged as kind `chat` and never shown to the AI.
-- `order_new` (bell + push + WhatsApp) is **not** behind the switches: every client with a WhatsApp shop gets the bell once this is deployed. Claimed once per order; a COD order rings when confirmed, never again when the cash arrives.
-- A connected owner who writes to Anril's number talks to this, not to Anril's own sales AI.
+- `order_new` (bell + push + WhatsApp) is **not** behind the switch: every client with a WhatsApp shop gets the bell. Claimed once per order; a COD order rings when confirmed, never again when the cash arrives.
+- A phone has at most one active link per business (unique index on `(tenant_id, wa_id)`); confirming a phone revokes anyone else's link on it. Codes only work on their own business's number.
 - Tamil trap: vowel signs are marks (`\w` drops them), so compare names with `base.plain`, never a `[^\w\s]` regex.
-- Tests: `backend/tests/owner_wa_kit.py` (fake phone, fake AI) and `tests/test_owner_wa_*.py`.
+- Tests: `backend/tests/owner_wa_kit.py` (fake phone, fake AI, per-business numbers, `give_role`) and `tests/test_owner_wa_*.py` (`test_owner_wa_number.py` covers numbers, roles, customer mode, failover window).
 
 ## Anril Brain page and alerts panel (2026-12-07)
 

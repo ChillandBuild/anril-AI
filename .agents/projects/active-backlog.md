@@ -842,3 +842,10 @@ Fixed: a failed pay link left a half-made bill that replayed as "Bill saved"; St
 - **Speed (correct, just chatty):** `_sizes` N+1 per item with many sizes; `take_order` up to ~240 calls for a 30-line WhatsApp cart; `_in_stock` on every typed message; `send()` reads the cart twice; `expire` sends one by one.
 - **Upkeep:** the `order_request` alert type is registered by hand in 4 lists (notifications route, notification_config, alert_catalog, bell `alertKinds.ts`). No frontend test covers `AcceptRequests.tsx`.
 - **Operator console (older, not Part 2):** in a narrow window the client sidebar covers the page content.
+
+## Anril in WhatsApp on own number — open after 2026-12-17 (migration 403; see `decisions/log.md`)
+- **Reconnect Astro Tamil - ORG's phone** on the live site after the `2021329e` deploy (403 revoked the old link). The first confirm submits the "Show me" templates to its WABA; check they reach APPROVED in its Templates page.
+- **Render env `OWNER_ASSISTANT_PHONE_NUMBER_ID`** is unused now; delete it when convenient (harmless meanwhile).
+- **owner_* templates show in the business's Templates page and broadcast pickers.** Hide them (like any system template) if a client asks or picks one by mistake; `fee_reminder` has the same gap.
+- **Not live-tested:** a staff (non-owner) phone end to end, customer mode on a real phone, and a primary-number failover. Covered by tests only.
+- **Efficiency left (from /simplify):** a team message costs ~13–19 queries (permissions read twice per message; `enqueue` builds an `Owner` per alert; `send_due` runs links one by one). Fine at today's volume; cache access per message if team use grows.

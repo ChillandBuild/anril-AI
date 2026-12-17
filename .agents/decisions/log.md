@@ -405,7 +405,7 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **349** | companion reply quality |
 | **350** | message template text |
 
-## DB Migrations Index (351–402, generated from filenames)
+## DB Migrations Index (351–403, generated from filenames)
 
 | Migration | Scope |
 |---|---|
@@ -464,6 +464,7 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **400** | `whatsapp_windows`: Meta's 24h free-reply window per (lead, business number), so a template inside an open window with THAT number isn't counted; free-text sends go from the number whose window is open. Applied live 2026-12-15 |
 | **401** | `messaging_limit_hourly(p_tenant)`: the 24h limit count split by the hour of each person's LATEST send (when they stop counting), per number + business total (NULL id); read-only, service role only. Applied live 2026-12-16 |
 | **402** | `shop_chat_orders`: `shop_carts.chat_state` + `chat_state_at` (where the customer is in an in-chat order, 2 h TTL) and table `shop_order_requests` (accept-first: waiting → accepted → placed, or declined/expired; one waiting per tenant+lead via a partial unique index; RLS on, no policies). Applied live 2026-12-17 |
+| **403** | `owner_whatsapp_own_number`: `owner_wa_links.last_number_id` (number the person last wrote to; the 24h window is per number) + `customer_mode_at`; partial unique index one active link per (tenant, wa_id); revoked every active/pending link (Anril in WhatsApp moved to each business's own number). Applied live 2026-12-17 |
 
 ---
 
@@ -2898,3 +2899,13 @@ Mockups approved by Prem: claude.ai artifact R8nZECHR3UYgkNABAiWEWM.
 - **Migration 402** had to be live before the merge, not just before switching a business: the every-minute `shop-accept-timeout` job and the Orders tab's requests call read the table for every business.
 - **Commits:** `d419d21d`…`91b1516d` (13, rebased onto keerthi-sarav's admin-console commits, none overlapping), notes `75c02d57`; pushed 2026-12-17. Verified on the rebased code: backend 14,382 passed / 0 failed, vitest 2,686 passed, tsc 0, lint clean on our files; UI-checked locally on Astro Tamil - ORG (look only, filled Waiting state via in-page fake data).
 - **Left for later:** see `projects/active-backlog.md` › "Chat orders (Part 2) — open after 2026-12-17".
+
+## 2026-12-17 — Anril in WhatsApp moves to each business's own number, with roles (migration 403, live)
+- **What:** the team texts the business's own primary WhatsApp number instead of Anril's 90473 number. A connected phone gets Anril; every other sender (and the standby number) gets the normal customer flow. Prem's words: "if the astrotamil admin messages the number should work as a anril for whatsapp ...and for other one's it will ack as usual business number".
+- **Prem's calls:** own number only (90473 dropped); "Show me" templates per business, submitted to its own WABA on the first connect and billed to it, same caps; switch words "customer mode" / "owner mode" (back by itself after 2 h quiet; owner alerts still arrive); primary number only; **roles, not owner-only**: new permission `owner_whatsapp.use` and every action follows the person's existing dashboard permissions ("what if the client want some other his employess to access also it should be configurable based on roles"); reconnect from scratch.
+- **Why a link column for the window, not `whatsapp_windows`:** `last_number_id` keeps the owner-side 23 h 50 m rule and its tests; reusing `wa_windows.open_number_for` was looked at in /simplify and skipped (different margin, test churn). Revisit if the two drift.
+- **Kept on purpose:** permissions read fresh every message (a removed permission stops at once); the chat/reply/accept-request taps keep their own checks because they aren't actions; `primary_number` is a separate helper because `qr_links`/`inbound_leads` fall back to the standby number.
+- **Reviews:** /code-review (1 medium: cache wipe per message, fixed), /security-review (12 attack paths, no high/medium; audit rows now record the real role), /simplify (removed the one-phone-many-businesses code: "switch", `ow:biz`, `links.pick`, `picked_at` no longer written).
+- **Migration 403** applied live 2026-12-17 after the commit and before the push (the new code reads the new columns). Before: 1 active link (Astro Tamil - ORG); after: 0 live links, index present.
+- **Commit:** `2021329e`, pushed 2026-12-17. Verified: backend full suite 14,401 passed / 0 failed before /simplify, 2,395 passed after across every test touching owner WA, roles or the webhook; frontend typecheck + lint clean, 318 navigation tests; UI check on Astro Tamil - ORG locally (business number shown, Roles row present).
+- **Left for later:** see `projects/active-backlog.md` › "Anril in WhatsApp on own number — open after 2026-12-17".
