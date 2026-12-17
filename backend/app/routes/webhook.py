@@ -1150,18 +1150,6 @@ async def whatsapp_webhook(
                 for msg in value.get("messages", []):
                     msg_type = msg.get("type")
                     msg_id = msg.get("id", "")
-                    # A business owner running their own Anril from WhatsApp (app/owner_wa). Never a lead or a
-                    # chat turn. Anybody who is not a connected owner goes on below as a customer, as before.
-                    if owner_inbound.is_assistant_number(meta_phone_number_id):
-                        try:
-                            ours, came = await asyncio.to_thread(owner_inbound.claim, db, value, msg)
-                        except Exception:  # customers write to this number too: treat it as before
-                            logger.exception("owner WhatsApp check failed")
-                            ours, came = False, None
-                        if came:
-                            background_tasks.add_task(owner_inbound.handle, db, came)
-                        if ours:
-                            continue
                     # Meta's 24-hour window is per business number and starts when the customer sends: record it
                     # here, before any branch below can skip the message (services/wa_windows.py).
                     if msg_type in wa_windows.CUSTOMER_MESSAGE_TYPES:
@@ -1170,6 +1158,18 @@ async def whatsapp_webhook(
                             wa_windows.note_inbound, db, tenant_id, meta_phone_number_id, _sender.phone,
                             _sender.user_id, _meta_time(msg.get("timestamp")),
                         )
+                    # The business's own team running Anril from WhatsApp (app/owner_wa), on its primary number.
+                    # Never a lead or a chat turn. Anybody who is not a connected team phone (or is one in customer
+                    # mode) goes on below as a customer, as before.
+                    try:
+                        ours, came = await asyncio.to_thread(owner_inbound.claim, db, value, msg, tenant_id)
+                    except Exception:  # customers write to this number too: treat it as before
+                        logger.exception("owner WhatsApp check failed")
+                        ours, came = False, None
+                    if came:
+                        background_tasks.add_task(owner_inbound.handle, db, came)
+                    if ours:
+                        continue
                     # WhatsApp's "I didn't request a code" button on an OTP message: cancel that
                     # code and tell the client's server. Never a chat turn: no reply, no AI.
                     if msg_type == "button" and (msg.get("button") or {}).get("payload") == otp_service.NOT_REQUESTED_PAYLOAD:

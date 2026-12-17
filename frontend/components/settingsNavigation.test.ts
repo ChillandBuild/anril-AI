@@ -5,6 +5,7 @@ import {
   claudeSettingsOn,
   ownerWhatsappSettingsOn,
   getVisibleSettingsItems,
+  settingsItemVisible,
   groupSettingsItems,
   isSettingsPath,
   SETTINGS_GROUP_INFO,
@@ -58,12 +59,15 @@ describe("Anril AI for Claude", () => {
     expect(claudeSettingsOn(null, ["claude"])).toBe(false);
   });
 
-  it("shows Anril in WhatsApp only to the owner of a client it is switched on for", () => {
+  it("shows Anril in WhatsApp to anyone whose role allows it, for a client it is switched on for", () => {
     expect(getVisibleSettingsItems([]).map((item) => item.label)).not.toContain("Anril in WhatsApp");
     expect(getVisibleSettingsItems([], false, true).map((item) => item.label)).toContain("Anril in WhatsApp");
-    expect(ownerWhatsappSettingsOn("owner", ["owner_whatsapp"])).toBe(true);
-    expect(ownerWhatsappSettingsOn("owner", ["claude"])).toBe(false);
-    expect(ownerWhatsappSettingsOn("caller", ["owner_whatsapp"])).toBe(false);
+    expect(ownerWhatsappSettingsOn(["owner_whatsapp"])).toBe(true);
+    expect(ownerWhatsappSettingsOn(["claude"])).toBe(false);
+    const row = getVisibleSettingsItems([], false, true).find((item) => item.label === "Anril in WhatsApp")!;
+    const access = (perms: string[]) => ({ isSubscribed: true, canAny: (keys: string[]) => keys.some((k) => perms.includes(k)) });
+    expect(settingsItemVisible(row, access(["owner_whatsapp.use"]) as never)).toBe(true);
+    expect(settingsItemVisible(row, access(["settings.manage"]) as never)).toBe(false);
   });
 });
 

@@ -11,7 +11,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from owner_wa_kit import OTHER, SHOP, add, connect, customer, running, send_in, tap, world
+from owner_wa_kit import OTHER, OWNER, SHOP, add, connect, customer, running, send_in, tap, world
 from app.owner_wa import alerts
 from app.owner_wa.actions.base import Owner
 from app.services import alert_events
@@ -95,5 +95,5 @@ def test_the_alert_names_its_request_and_carries_accept_and_decline():
     assert alerts.KINDS["order_request"] == "order" and "order_request" in alerts.URGENT
     row = {"subject": f"request:{rid}:order_request", "title": "New order to accept", "body": "Priya, ₹160",
            "url": url, "alert_type": "order_request"}
-    [say] = alerts._says(Owner(world(), SHOP, "u"), [row])
+    [say] = alerts._says(Owner(world(), SHOP, OWNER), [row])
     assert say.buttons == [(f"ow:go:accept_request:{rid}", "Accept"), (f"ow:go:decline_request:{rid}", "Decline")]

@@ -52,7 +52,7 @@ export function MoreClient() {
   // Each Settings page is its own row, with the gate it had in the old drawer: Team & roles or
   // Plans & subscription stay reachable for people who cannot open the main Settings page.
   const settingsItems = settingsItemsForMember(
-    role, permissions, purchasedFeatures, claudeSettingsOn(role, enabledFeatures), ownerWhatsappSettingsOn(role, enabledFeatures),
+    role, permissions, purchasedFeatures, claudeSettingsOn(role, enabledFeatures), ownerWhatsappSettingsOn(enabledFeatures),
   );
 
   const q = query.trim().toLowerCase();

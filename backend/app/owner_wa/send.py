@@ -1,4 +1,4 @@
-"""Messages to the owner, from Anril's own number. Nothing here reaches a customer.
+"""Messages to the team, from the business's own primary number. Nothing here reaches a customer.
 
 A plain message is allowed for 24 hours after the owner last wrote or tapped, and the first 1,000 a month
 per number are free. Outside that only an approved template goes, and every template is charged: that is why
@@ -34,15 +34,13 @@ def cut(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
-def window_open(link: dict) -> bool:
+def window_open(db, link: dict) -> bool:
+    """Meta's free 24 hours are per business number: a primary that changed since they last wrote has none."""
     last = links.parse(link.get("last_inbound_at")) if link.get("last_inbound_at") else None
-    return bool(last) and links.now_utc() - last < WINDOW
-
-
-def assistant_tenant(db) -> str | None:
-    rows = (db.table("phone_numbers").select("tenant_id").eq("meta_phone_number_id", links.assistant_number_id())
-            .limit(1).execute().data or [])
-    return rows[0]["tenant_id"] if rows else None
+    if not last or links.now_utc() - last >= WINDOW:
+        return False
+    number = links.live_number(db, link["tenant_id"])
+    return number is not None and link.get("last_number_id") == number
 
 
 def _meta_id(resp) -> str | None:
@@ -57,13 +55,17 @@ def log_out(db, link_id: str | None, wa_id: str, kind: str, body: str, meta_id: 
         logger.warning("owner_wa: sent message not saved: %s", type(e).__name__)
 
 
-async def say(db, wa_id: str, what: Say, *, link_id: str | None = None, kind: str = "") -> bool:
-    """Send one message to the owner. Returns False (and logs) when WhatsApp refused it."""
-    tenant = await asyncio.to_thread(assistant_tenant, db)
-    if not tenant:
-        logger.error("owner_wa: the assistant's number is not connected in Anril")
-        return False
-    to = {"phone_number_id": links.assistant_number_id(), "tenant_id": tenant}
+async def say(db, wa_id: str, what: Say, *, tenant_id: str, number_id: str | None = None, link_id: str | None = None,
+              kind: str = "") -> bool:
+    """Send one message to the team member, from number_id (the number they wrote to) or else the business's primary.
+    Returns False (and logs) when WhatsApp refused it."""
+    if not number_id:
+        number = await asyncio.to_thread(links.primary_number, db, tenant_id)
+        if not number:
+            logger.warning("owner_wa: tenant %s has no primary WhatsApp number to write from", tenant_id)
+            return False
+        number_id = number["id"]
+    to = {"phone_number_id": number_id, "tenant_id": tenant_id}
     phone, text = f"+{wa_id}", what.text[:TEXT_MAX]
     try:
         short = text

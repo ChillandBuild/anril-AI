@@ -90,6 +90,8 @@ const ACCESS_MODULES: AccessModule[] = [
   { id: "team", title: "Team", description: "View performance and manage caller operations.", group: "Team", readKeys: ["team.view"], writeKeys: ["team.manage"] },
   { id: "roles", title: "Roles", description: "Review roles or manage user access.", group: "Admin", readKeys: ["roles.view"], writeKeys: ["roles.manage"] },
   { id: "settings", title: "Settings", description: "Review or configure workspace settings.", group: "Admin", readKeys: ["settings.view"], writeKeys: ["settings.manage"] },
+  // One key: it lets a person connect their own phone. What the phone can then do follows the rows above.
+  { id: "owner_whatsapp", title: "Anril in WhatsApp", description: "Connect their own phone and run the business from WhatsApp. Each change still needs its own access above (Catalog to change a price, Orders to accept an order).", group: "Messaging", readKeys: ["owner_whatsapp.use"], writeKeys: [] },
   { id: "dialer", title: "Telecalling Dialer", description: "View or use the calling cockpit.", group: "Telecalling", readKeys: ["telecalling.dialer.view"], writeKeys: ["telecalling.dialer"] },
   { id: "upload", title: "Telecalling Upload", description: "View or upload call lists and batches.", group: "Telecalling", readKeys: ["telecalling.upload.view"], writeKeys: ["telecalling.upload"] },
   { id: "scheduled", title: "Scheduled Calls", description: "View or work callback queues.", group: "Telecalling", readKeys: ["telecalling.scheduled.view"], writeKeys: ["telecalling.scheduled"] },

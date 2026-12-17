@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 
 from app.owner_wa import links
-from app.owner_wa.actions import ACTIONS, parts_in_use
+from app.owner_wa.actions import ACTIONS, check, parts_in_use
 from app.owner_wa.actions import bookings, chats, listings, shop
 from app.owner_wa.actions.base import Ask, Owner, plain, plain_error, rupees
 from app.owner_wa.send import ROW_TITLE_MAX, Say
@@ -106,8 +106,9 @@ AREAS: dict[str, Area] = {
               Field("status", "choice", "Mark it:", (("open", "Open"), ("full", "Full"), ("closed", "Closed"))))),
     )),
 }
-REPORTS = {"sales_today": ("Sales today", "orders"), "sales_week": ("Sales this week", "orders"),
-           "leads_week": ("New leads this week", "")}
+# name -> (title, the part a business must use, the permission it takes)
+REPORTS = {"sales_today": ("Sales today", "orders", "deals.view"), "sales_week": ("Sales this week", "orders", "deals.view"),
+           "leads_week": ("New leads this week", "", "leads.view")}
 
 
 # ── what a list shows ─────────────────────────────────────────────────────────
@@ -133,7 +134,7 @@ def _order_rows(o: Owner, which: str) -> list[dict]:
 
 
 def _leads(o: Owner, ids: list[str] | None = None) -> list[dict]:
-    q = o.db.table("leads").select(chats.LEAD).eq("tenant_id", o.tenant_id).is_("deleted_at", "null")
+    q = o.scoped(o.db.table("leads").select(chats.LEAD).eq("tenant_id", o.tenant_id).is_("deleted_at", "null"))
     if ids is not None:
         found = {r["id"]: r for r in (q.in_("id", ids[:50]).execute().data or [])} if ids else {}
         return [found[i] for i in ids if i in found]
@@ -196,9 +197,21 @@ def resolve(o: Owner, kind: str, wanted: str) -> tuple[str, str]:
 # ── the menus ─────────────────────────────────────────────────────────────────
 
 def main_menu(o: Owner, lead: str = "What would you like to do?") -> Say:
-    parts = parts_in_use(o)
-    rows = [(f"ow:m:a:{key}", area.title, "") for key, area in AREAS.items() if area.part in parts]
+    rows = [(f"ow:m:a:{key}", area.title, "") for key, area in AREAS.items() if _allowed(o, key)]
     return Say(lead, rows=rows + [("ow:m:a:reports", "Reports", "")], rows_button="Menu")
+
+
+def _allowed(o: Owner, key: str) -> list[int]:
+    """The entries of this area the business uses and this person's role allows (their places in the area)."""
+    area = AREAS.get(key)
+    if not area or area.part not in parts_in_use(o):
+        return []
+    return [n for n, e in enumerate(area.entries) if o.can(ACTIONS[e.action].needs)]
+
+
+def _reports(o: Owner) -> dict:
+    parts = parts_in_use(o)
+    return {name: title for name, (title, part, needs) in REPORTS.items() if (not part or part in parts) and o.can(needs)}
 
 
 def _index(text: str) -> int:
@@ -208,13 +221,13 @@ def _index(text: str) -> int:
 
 def _area_menu(o: Owner, key: str) -> Say:
     if key == "reports":
-        parts = parts_in_use(o)
-        rows = [(f"ow:m:r:{name}", title, "") for name, (title, part) in REPORTS.items() if not part or part in parts]
+        rows = [(f"ow:m:r:{name}", title, "") for name, title in _reports(o).items()]
         return Say("Which report?", rows=rows + [(*HOME, "")], rows_button="Reports")
-    area = AREAS.get(key)
-    if not area or area.part not in parts_in_use(o):
+    allowed = _allowed(o, key)
+    if not allowed:
         return main_menu(o)
-    rows = [(f"ow:m:do:{key}:{n}", e.title, "") for n, e in enumerate(area.entries)]
+    area = AREAS[key]
+    rows = [(f"ow:m:do:{key}:{n}", area.entries[n].title, "") for n in allowed]
     return Say(f"{area.title}: what would you like to do?", rows=rows + [(*HOME, "")], rows_button=area.title[:20])
 
 
@@ -269,6 +282,11 @@ async def _next(o: Owner, link: dict, st: dict, change) -> list[Say]:
     """Ask for the next field, or, with all of them in, show the card (a look just answers)."""
     entry = _entry(st)
     action = ACTIONS[entry.action]
+    try:
+        check(o, entry.action)                          # a made-up tap id can name an entry that was not shown
+    except Exception as e:
+        await asyncio.to_thread(_keep, o, link, None)
+        return [Say(_words(e))]
     while st["at"] < len(entry.fields):
         f = entry.fields[st["at"]]
         if f.param in st["args"]:
@@ -418,13 +436,13 @@ def _new_leads(o: Owner) -> str:
     from app.services.reports_common import IST
     today = today_ist()
     monday = datetime.combine(today - timedelta(days=today.weekday()), time(0), tzinfo=IST).isoformat()
-    found = (o.db.table("leads").select("id", count="exact").eq("tenant_id", o.tenant_id).is_("deleted_at", "null")
+    found = (o.scoped(o.db.table("leads").select("id", count="exact").eq("tenant_id", o.tenant_id)).is_("deleted_at", "null")
              .gte("created_at", monday).limit(1).execute())      # an exact count: a list stops at 1,000 rows
     return f"New leads this week (since Monday): {int(found.count or 0):,}."
 
 
 async def report(o: Owner, name: str) -> Say:
-    if name not in REPORTS or (REPORTS[name][1] and REPORTS[name][1] not in parts_in_use(o)):
+    if name not in _reports(o):
         return Say("That report is not here.", buttons=[HOME])
     try:
         words = await asyncio.to_thread(_new_leads, o) if name == "leads_week" else \

@@ -235,14 +235,15 @@ export function AiBehaviourTab({ c, config }: { c: ClientConfig; config: ConfigD
         </div>
       </div>
 
-      {/* Anril in WhatsApp: the owner's own assistant on Anril's number */}
+      {/* Anril in WhatsApp: the team's own assistant, on the business's own primary number */}
       <div>
         <h3 className="text-sm font-semibold text-ink mb-3 flex items-center gap-2">
           <MessageCircle size={16} className="text-ink-muted" />
           Anril in WhatsApp (owner&apos;s assistant)
         </h3>
         <p className="mb-4 text-xs leading-relaxed text-ink-muted">
-          The owner changes stock, prices, orders and chats from their own WhatsApp. Only the Anril team sets this; the client can&apos;t.
+          The owner, and staff whose role allows it, change stock, prices, orders and chats from their own WhatsApp by writing to the
+          business&apos;s primary number. It needs a connected primary number. Only the Anril team sets this; the client can&apos;t.
         </p>
         <div className="grid gap-4 md:grid-cols-3">
           {OWNER_WHATSAPP_MODES.map((option) => {

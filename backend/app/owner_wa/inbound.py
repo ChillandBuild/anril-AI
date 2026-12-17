@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from app.owner_wa import agent, alerts, cards, links, menus, send
-from app.owner_wa.actions import ACTIONS, chats
+from app.owner_wa.actions import ACTIONS, chats, check
 from app.owner_wa.actions.base import Ask, Owner, plain, plain_error
 from app.owner_wa.send import MESSAGES, SAVED_CHARS, Say
 from app.services.shop_accept import GONE
@@ -41,9 +41,10 @@ REQUEST_SAID = {"accepted": "Accepted. The customer can pay now.", "declined": "
 REQUEST_UNTOLD = "Accepted, but the pay message didn't reach the customer on WhatsApp. Please call them to take payment."
 
 CODE_BAD = "That code didn't work. Codes last 10 minutes and work once. Please get a new one in Anril: Settings › Anril in WhatsApp."
-NOT_POSSIBLE = ("I can't do that from WhatsApp. I only help you run your business in Anril. "
+NOT_POSSIBLE = ("I can't do that from WhatsApp, or your role in Anril doesn't allow it. "
                 "Type *help* to see what I can do.")
 TEXT_ONLY = "I can only read typed messages for now. Please type it."
+CUSTOMER_MODE, OWNER_MODE = "customer mode", "owner mode"
 NO_AI = "I couldn't read that just now. Please try again in a minute, or type *waiting* to see who needs a reply."
 
 
@@ -52,10 +53,8 @@ class Incoming:
     wa_id: str
     kind: str       # text, tap, code, other
     value: str      # what they typed, or the id of what they tapped
-
-
-def is_assistant_number(phone_number_id: str | None) -> bool:
-    return bool(phone_number_id) and phone_number_id == links.assistant_number_id()
+    tenant_id: str = ""     # the business whose number it came to
+    number_id: str = ""     # that number's Meta phone_number_id: the reply goes from it
 
 
 def _read(value: dict, msg: dict) -> Incoming | None:
@@ -74,14 +73,23 @@ def _read(value: dict, msg: dict) -> Incoming | None:
     return Incoming(wa_id, "other", str(kind or ""))
 
 
-def claim(db, value: dict, msg: dict) -> tuple[bool, Incoming | None]:
-    """(is it ours, what to do). Not ours: a person who is not a connected owner, who stays a normal
-    customer of the business that owns this number. Ours but None: WhatsApp sent it twice, or a reaction."""
+def claim(db, value: dict, msg: dict, tenant_id: str) -> tuple[bool, Incoming | None]:
+    """(is it ours, what to do), for a message that came to tenant_id's number. Ours only on the business's own
+    primary number, from a phone connected to that business. Everyone else, and a connected phone in customer mode,
+    stays a normal customer of the business. Ours but None: WhatsApp sent it twice, or a reaction."""
+    number_id = str((value.get("metadata") or {}).get("phone_number_id") or "")
+    if not number_id or links.live_number(db, tenant_id) != number_id:
+        return False, None
     came = _read(value, msg)
     if not came:
         return False, None
-    mine = links.active_for_phone(db, came.wa_id)
+    came = Incoming(came.wa_id, came.kind, came.value, tenant_id, number_id)
+    mine = links.active_for_phone(db, tenant_id, came.wa_id)
     if not mine and came.kind != "code":
+        return False, None
+    if mine and _as_customer(mine[0], came):
+        links.wrote(db, mine[0], number_id, customer_mode=True)
+        alerts.reopen(db, mine[0]["id"])
         return False, None
     if came.kind == "other" and came.value in ("reaction", "system", "unsupported"):
         if came.value != "system":
@@ -101,35 +109,41 @@ def claim(db, value: dict, msg: dict) -> tuple[bool, Incoming | None]:
     return True, came
 
 
+def _as_customer(link: dict, came: Incoming) -> bool:
+    """In customer mode everything goes to the business as from any customer, except the word that ends it and a tap
+    on one of Anril's own buttons (an alert still arrives in customer mode, and its buttons still work)."""
+    if not links.in_customer_mode(link):
+        return False
+    return not (came.kind == "tap" and came.value.startswith("ow:")) and not (came.kind == "text" and plain(came.value) == OWNER_MODE)
+
+
+async def _say(db, came: Incoming, what: Say, link_id: str | None = None) -> bool:
+    return await send.say(db, came.wa_id, what, tenant_id=came.tenant_id, number_id=came.number_id, link_id=link_id)
+
+
 async def handle(db, came: Incoming) -> None:
     """Never raises: it runs after the webhook has answered."""
     try:
         if came.kind == "code":
             return await _connect(db, came)
-        mine = await asyncio.to_thread(_usable, db, came.wa_id)
+        mine = await asyncio.to_thread(_usable, db, came)
         if not mine:
-            await send.say(db, came.wa_id, Say("This phone is not connected to Anril any more. An owner can connect it "
-                                               "again in Settings › Anril in WhatsApp."))
+            await _say(db, came, Say("This phone is not connected to Anril any more. Someone allowed to can connect it "
+                                     "again in Settings › Anril in WhatsApp."))
             return
         link, says = await _answer(db, came, mine)
         for what in says:
-            if len(mine) > 1 and link:
-                what.text = f"*{await asyncio.to_thread(business_name, db, link['tenant_id'])}*\n{what.text}"
-            await send.say(db, came.wa_id, what, link_id=(link or mine[0])["id"])
+            await _say(db, came, what, (link or mine[0])["id"])
     except Exception:
         logger.exception("owner_wa: a message was not handled")
-        await send.say(db, came.wa_id, Say("Something went wrong on our side. Please try again."))
+        await _say(db, came, Say("Something went wrong on our side. Please try again."))
 
 
-def _usable(db, wa_id: str) -> list[dict]:
-    mine = [link for link in links.active_for_phone(db, wa_id) if links.still_allowed(db, link)]
-    if mine:
-        now = links.now_utc().isoformat()               # they wrote: WhatsApp's free 24 hours start again
-        db.table(links.LINKS).update({"last_inbound_at": now}).in_("id", [link["id"] for link in mine]).execute()
-        links.forget_cache()
-        for link in mine:
-            link["last_inbound_at"] = now
-            alerts.reopen(db, link["id"])
+def _usable(db, came: Incoming) -> list[dict]:
+    mine = [link for link in links.active_for_phone(db, came.tenant_id, came.wa_id) if links.still_allowed(db, link)]
+    for link in mine:
+        links.wrote(db, link, came.number_id)
+        alerts.reopen(db, link["id"])
     return mine
 
 
@@ -147,13 +161,13 @@ async def _connect(db, came: Incoming) -> None:
                    .gte("created_at", since).limit(CODES_AN_HOUR + 1).execute().data or [])
     if await asyncio.to_thread(tries) > CODES_AN_HOUR:
         return                                          # guessing: say nothing at all
-    link = await asyncio.to_thread(links.use_code, db, came.value, came.wa_id)
+    link = await asyncio.to_thread(links.use_code, db, came.value, came.wa_id, came.tenant_id)
     if not link:
-        await send.say(db, came.wa_id, Say(CODE_BAD))
+        await _say(db, came, Say(CODE_BAD))
         return
-    name = await asyncio.to_thread(business_name, db, link["tenant_id"])
-    await send.say(db, came.wa_id, Say(f"One more step to connect this phone to *{name}*. Go back to Anril and confirm the "
-                                       f"number ending {came.wa_id[-4:]}. Nothing works here until you do."), link_id=link["id"])
+    name = await asyncio.to_thread(business_name, db, came.tenant_id)
+    await _say(db, came, Say(f"One more step to connect this phone to *{name}*. Go back to Anril and confirm the "
+                             f"number ending {came.wa_id[-4:]}. Nothing works here until you do."), link["id"])
 
 
 def welcome(name: str, mode: str = "ai") -> Say:
@@ -188,8 +202,15 @@ async def _answer(db, came: Incoming, mine: list[dict]) -> tuple[dict | None, li
     o = Owner(db, link["tenant_id"], link["user_id"])
     if came.kind != "text" or not came.value:
         return link, [Say(TEXT_ONLY)]
-    waiting_for = _awaiting(link)
     word = plain(came.value)
+    if word in (CUSTOMER_MODE, OWNER_MODE):
+        await asyncio.to_thread(links.set_customer_mode, db, link["id"], word == CUSTOMER_MODE)
+        name = await asyncio.to_thread(business_name, db, link["tenant_id"])
+        if word == CUSTOMER_MODE:
+            return link, [Say(f"Okay, you're a customer now. What you send next goes to *{name}* like any customer's message. "
+                              "Type *owner mode* to come back. I switch back by myself after 2 hours with no message.")]
+        return link, [Say(f"Back to Anril for *{name}*. Type *help* to see what I can do.")]
+    waiting_for = _awaiting(link)
     if waiting_for and waiting_for["kind"] == "reply":
         await asyncio.to_thread(links.set_awaiting, db, link["id"], None)
         if word == "cancel":
@@ -197,7 +218,7 @@ async def _answer(db, came: Incoming, mine: list[dict]) -> tuple[dict | None, li
         return link, await _change(o, link, [("reply_to_customer", {"customer": f"id:{waiting_for['lead_id']}", "message": came.value})])
     menu_at = menus.state(link)
     if menu_at:                                         # part way through a menu: a number, words or a name
-        known = word in YES | NO | UNDO | HELP | WAITING | THANKS | {"switch", "business", "change business"}
+        known = word in YES | NO | UNDO | HELP | WAITING | THANKS
         says = await menus.typed(o, link, menu_at, came.value, _change, known_word=known, stop_word=word in YES | NO)
         if says is not None:
             return link, says
@@ -220,8 +241,6 @@ async def _answer(db, came: Incoming, mine: list[dict]) -> tuple[dict | None, li
         return link, [await asyncio.to_thread(menus.main_menu if on_menus else help_text, o)]
     if word in WAITING:
         return link, [await chats.who_is_waiting(o, {})]
-    if word in ("switch", "business", "change business"):
-        return None, [await asyncio.to_thread(_businesses, db, mine)]
     if on_menus:                                        # the Anril admin chose taps only: no AI for this business
         return link, [await asyncio.to_thread(menus.main_menu, o, "I work with taps. Choose what you need:")]
     return link, await _typed(o, link, came)
@@ -243,12 +262,6 @@ def _wait(db, link_id: str, what: dict) -> None:
     links.set_awaiting(db, link_id, {**what, "until": (links.now_utc() + timedelta(minutes=AWAIT_MINUTES)).isoformat()})
 
 
-def _businesses(db, mine: list[dict]) -> Say:
-    if len(mine) == 1:
-        return Say(f"This phone runs one business: *{business_name(db, mine[0]['tenant_id'])}*.")
-    return Say("Which business?", rows=[(f"ow:biz:{link['id']}", business_name(db, link["tenant_id"]), "") for link in mine])
-
-
 # ── taps ──────────────────────────────────────────────────────────────────────
 
 async def _tap(db, value: str, mine: list[dict]) -> tuple[dict | None, list[Say]]:
@@ -258,18 +271,8 @@ async def _tap(db, value: str, mine: list[dict]) -> tuple[dict | None, list[Say]
     _, verb, *rest = value.split(":", 2)
     rest = rest[0] if rest else ""
     if verb == "show":
-        says = []
-        for link in mine:                               # each business's own name goes on its own alerts
-            name = await asyncio.to_thread(business_name, db, link["tenant_id"]) if len(mine) > 1 else ""
-            says += await alerts.show_now(db, link, name)
-        o = Owner(db, mine[0]["tenant_id"], mine[0]["user_id"])
-        return (None, says) if says else (mine[0], [await chats.who_is_waiting(o, {})])
-    if verb == "biz":
-        link = next((m for m in mine if m["id"] == rest), None)
-        if not link:
-            return None, [old]
-        await asyncio.to_thread(links.pick, db, rest)
-        return link, [Say("Okay, I'm working on this business now. Type *switch* to change.")]
+        says = await alerts.show_now(db, mine[0])
+        return mine[0], says or [await chats.who_is_waiting(Owner(db, mine[0]["tenant_id"], mine[0]["user_id"]), {})]
     if verb == "pick":
         link = mine[0]
         return link, await _picked(Owner(db, link["tenant_id"], link["user_id"]), link, rest)
@@ -290,24 +293,26 @@ async def _tap(db, value: str, mine: list[dict]) -> tuple[dict | None, list[Say]
     if not link:
         return mine[0], [old]
     o = Owner(db, link["tenant_id"], link["user_id"])
-    if link is not mine[0]:                             # what they type next is about this business
-        await asyncio.to_thread(links.pick, db, link["id"])
     try:
         if verb == "chat":
+            o.check("conversations.view")
             return link, [await asyncio.to_thread(chats.chat_card, o, row_id)]
         if verb == "reply":
+            o.check("conversations.reply")
             lead = await asyncio.to_thread(chats.get_lead, o, row_id)
             chats.check_can_reply(lead)
             await asyncio.to_thread(_wait, db, link["id"], {"kind": "reply", "lead_id": row_id})
             return link, [Say(f"Type your reply to {lead_label(lead)}. I'll show it to you before it goes. "
                               "Type *cancel* to stop.")]
         if verb == "go" and name in REQUEST_TAPS:
+            check(o, name)
             from app.services import shop_accept
             out = await shop_accept.decide(db, link["tenant_id"], row_id, REQUEST_TAPS[name])
             if out["status"] == "accepted" and not out.get("told"):
                 return link, [Say(REQUEST_UNTOLD)]
             return link, [Say(REQUEST_SAID.get(out["status"]) or old.text)]
         if verb == "go" and name in GO:
+            check(o, name)
             step = await asyncio.to_thread(ACTIONS[name].prepare, o, {GO[name]: f"id:{row_id}"})
             return link, [await cards.run_now(o, link["id"], name, step)]
     except Exception as e:
@@ -369,6 +374,7 @@ async def _typed(o: Owner, link: dict, came: Incoming) -> list[Say]:
     changes = [(n, a) for n, a in picked.actions if ACTIONS[n].prepare]
     for name, args in looks[:2]:
         try:
+            check(o, name)
             says.append(await ACTIONS[name].run(o, args))
         except Exception as e:
             says.append(Say(_words(e)))
@@ -390,6 +396,7 @@ async def _change(o: Owner, link: dict, calls: list[tuple[str, dict]]) -> list[S
     steps, problems = [], []
     for at, (name, args) in enumerate(calls):
         try:
+            check(o, name)
             steps.append((name, await asyncio.to_thread(ACTIONS[name].prepare, o, args)))
         except Ask as ask:
             if ask.choices:

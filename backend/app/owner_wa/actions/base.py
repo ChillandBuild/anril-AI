@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
+from functools import cached_property
 
 from fastapi import HTTPException
 
@@ -11,19 +12,37 @@ from fastapi import HTTPException
 acting_user: ContextVar[str | None] = ContextVar("owner_wa_acting_user", default=None)
 
 MAX_CHOICES = 10
+NO_ROLE = "Your role in Anril doesn't allow this. Ask the owner if you need it."
 
 
 @dataclass(frozen=True)
 class Owner:
-    """Who is asking, from the link row. tenant_id is the owner's business, never the assistant's."""
+    """Who is asking, from the link row: the owner, or a team member whose role allows Anril in WhatsApp."""
     db: object
     tenant_id: str
     user_id: str
 
+    @cached_property
+    def _access(self) -> dict:
+        from app.owner_wa.links import access
+        return access(self.db, self.tenant_id, self.user_id) or {"role": "", "permissions": [], "caller_id": None}
+
     def ctx(self) -> dict:
-        """The signed-in owner, as the dashboard's own functions expect them."""
-        return {"tenant_id": self.tenant_id, "user_id": self.user_id, "role": "owner", "caller_id": None,
-                "permissions": []}
+        """The person as the dashboard's own functions expect them: their real role and permissions."""
+        return {"tenant_id": self.tenant_id, "user_id": self.user_id, **self._access}
+
+    def can(self, permission: str) -> bool:
+        from app.dependencies.tenant import _has_permission
+        return _has_permission(self._access, permission)
+
+    def check(self, permission: str) -> None:
+        if not self.can(permission):
+            raise Refused(NO_ROLE)
+
+    def scoped(self, query):
+        """A caller sees only the customers given to them, as in the dashboard (routes/leads.py)."""
+        a = self._access
+        return query.eq("assigned_to", a["caller_id"]) if a["role"] == "caller" and a.get("caller_id") else query
 
 
 @dataclass
@@ -61,6 +80,7 @@ class Action:
     params: dict = field(default_factory=dict)
     required: tuple[str, ...] = ()
     part: str = "chats"                                     # shown only to a business that uses this part
+    needs: str = "conversations.view"                       # the dashboard permission it takes (Settings › Roles)
 
     def tool(self) -> dict:
         return {"type": "function", "function": {

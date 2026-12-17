@@ -24,7 +24,7 @@ def ago(value) -> str:
 
 
 def get_lead(o: Owner, lead_id: str) -> dict:
-    rows = (o.db.table("leads").select(LEAD).eq("id", lead_id).eq("tenant_id", o.tenant_id)
+    rows = (o.scoped(o.db.table("leads").select(LEAD).eq("id", lead_id).eq("tenant_id", o.tenant_id))
             .is_("deleted_at", "null").limit(1).execute().data or [])
     if not rows:
         raise Refused("I can't find that customer any more.")
@@ -40,7 +40,7 @@ def find_customer(o: Owner, wanted: str | None) -> dict:
         raise Ask("Which customer?")
 
     def leads():
-        return o.db.table("leads").select(LEAD).eq("tenant_id", o.tenant_id).is_("deleted_at", "null")
+        return o.scoped(o.db.table("leads").select(LEAD).eq("tenant_id", o.tenant_id).is_("deleted_at", "null"))
     number = digits(wanted)
     if len(number) >= 4 and len(number) >= len(wanted.replace(" ", "")) - 3:
         rows = leads().like("phone", f"%{number[-10:]}%").order("last_inbound_at", desc=True, nullsfirst=False).limit(11).execute().data or []
@@ -68,8 +68,8 @@ def _choices(rows: list[dict]) -> list[tuple[str, str, str]]:
 
 
 def pending(o: Owner, lead_id: str | None = None) -> list[dict]:
-    q = (o.db.table("chat_handovers").select("id, lead_id, reason, opened_at").eq("tenant_id", o.tenant_id)
-         .eq("status", "pending"))
+    q = o.scoped(o.db.table("chat_handovers").select("id, lead_id, reason, opened_at").eq("tenant_id", o.tenant_id)
+                 .eq("status", "pending"))
     if lead_id:
         q = q.eq("lead_id", lead_id)
     return q.order("opened_at", desc=True).limit(1000).execute().data or []
@@ -123,7 +123,7 @@ async def who_is_waiting(o: Owner, _args: dict) -> Say:
         if not n:
             return Say("Nobody is waiting for you. 👍")
         latest = list(by_lead)[:WAITING_SHOWN * 2]          # a few spare, in case some were deleted
-        leads = {r["id"]: r for r in (o.db.table("leads").select(LEAD).eq("tenant_id", o.tenant_id)
+        leads = {r["id"]: r for r in (o.scoped(o.db.table("leads").select(LEAD).eq("tenant_id", o.tenant_id))
                                       .in_("id", latest).is_("deleted_at", "null").execute().data or [])}
         rows = [(f"ow:chat:{i}", lead_label(leads[i]), ago(h.get("opened_at")) + (f" · {h['reason']}" if h.get("reason") else ""))
                 for i, h in by_lead.items() if i in leads]
@@ -138,8 +138,9 @@ def chat_card(o: Owner, lead_id: str) -> Say:
     lead = get_lead(o, lead_id)
     words = last_words(o, lead_id)
     text = f"{lead_label(lead)} · {ago(lead.get('last_inbound_at')) or 'no message yet'}" + (f"\n“{words}”" if words else "")
-    buttons = [(f"ow:reply:{lead_id}", "Reply")]
-    if pending(o, lead_id):
+    can_reply = o.can("conversations.reply")           # someone who may only look gets the words, no buttons
+    buttons = [(f"ow:reply:{lead_id}", "Reply")] if can_reply else []
+    if can_reply and pending(o, lead_id):
         buttons.append((f"ow:go:mark_done:{lead_id}", "Mark done"))
     return Say(text, buttons=buttons, kind="chat")
 

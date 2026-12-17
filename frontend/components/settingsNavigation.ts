@@ -42,8 +42,11 @@ export type SettingsNavItem = {
 /** The tenant feature key the operator adds to switch on Anril AI (the Claude connector). */
 export const CLAUDE_FEATURE = "claude";
 export const CLAUDE_SETTINGS_HREF = "/dashboard/settings/claude";
-/** The tenant feature key that switches on Anril in WhatsApp (the owner's own phone). */
+/** The tenant feature key that switches on Anril in WhatsApp (the team's own phones, on the business's number). */
 export const OWNER_WHATSAPP_FEATURE = "owner_whatsapp";
+/** Settings › Roles: "Use Anril in WhatsApp". The owner always has it. */
+export const OWNER_WHATSAPP_PERMISSION = "owner_whatsapp.use";
+export const OWNER_WHATSAPP_HREF = "/dashboard/settings/owner-whatsapp";
 
 export const SETTINGS_HOME_HREF = "/dashboard/settings";
 export const ROLES_HREF = "/dashboard/roles";
@@ -56,7 +59,8 @@ const SUBSCRIPTION_PERMS = ["subscription.view", "subscription.manage"] as const
 
 const settingsPage = (
   href: string, icon: LucideIcon, label: string, group: SettingsGroup, entitlement?: SettingsNavItem["entitlement"],
-): SettingsNavItem => ({ href, icon, label, group, entitlement, permissionAny: SETTINGS_PERMS, needsSubscription: true });
+  permissionAny: readonly string[] = SETTINGS_PERMS,
+): SettingsNavItem => ({ href, icon, label, group, entitlement, permissionAny, needsSubscription: true });
 
 // Order here is the order groups and items render in the sidebar, the Settings
 // home page and the mobile "More" menu: see sidebar.tsx / MoreMenu.tsx.
@@ -75,7 +79,8 @@ export const SETTINGS_ITEMS: SettingsNavItem[] = [
   settingsPage("/dashboard/settings/calling-rules", Clock, "Calling rules", "Connections"),
   settingsPage("/dashboard/settings/meta-charges", Receipt, "Limits & Meta charges", "Connections"),
   settingsPage(CLAUDE_SETTINGS_HREF, Sparkles, "Anril AI for Claude", "Connections", "claude"),
-  settingsPage("/dashboard/settings/owner-whatsapp", MessageCircle, "Anril in WhatsApp", "Connections", "owner_whatsapp"),
+  // Its own permission, not settings.view: a team member whose role has "Use Anril in WhatsApp" connects their own phone.
+  settingsPage(OWNER_WHATSAPP_HREF, MessageCircle, "Anril in WhatsApp", "Connections", "owner_whatsapp", [OWNER_WHATSAPP_PERMISSION]),
   { href: ROLES_HREF, icon: ShieldCheck, label: "Team & roles", group: "Team & roles", permissionAny: ROLES_PERMS, needsSubscription: true },
   settingsPage("/dashboard/settings/alerts", Megaphone, "Alerts", "Alerts & automations", "notifications"),
   settingsPage("/dashboard/settings/notifications", BellRing, "Push & lead claims", "Alerts & automations", "notifications"),
@@ -127,9 +132,9 @@ export function claudeSettingsOn(role: string | null, enabledFeatures: string[])
   return role === "owner" && enabledFeatures.includes(CLAUDE_FEATURE);
 }
 
-/** Anril in WhatsApp: the same rule. Only an owner's phone can be connected. */
-export function ownerWhatsappSettingsOn(role: string | null, enabledFeatures: string[]): boolean {
-  return role === "owner" && enabledFeatures.includes(OWNER_WHATSAPP_FEATURE);
+/** Anril in WhatsApp: only for a client the operator has switched on. Who may open it is the row's own permission. */
+export function ownerWhatsappSettingsOn(enabledFeatures: string[]): boolean {
+  return enabledFeatures.includes(OWNER_WHATSAPP_FEATURE);
 }
 
 /** Entitlement filter only (what the tenant bought / was switched on). Per-user gates are settingsItemsFor / settingsItemsForMember. */

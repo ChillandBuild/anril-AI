@@ -8,9 +8,13 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from owner_wa_kit import (OTHER, OWNER, PHONE, PNID, SHOP, STAFF, add, connect, customer, iso, item, picks, running, send_in,
+from owner_wa_kit import (OTHER, OWNER, PHONE, PNID, SHOP, STAFF, STANDBY, add, connect, customer, iso, item, picks, running, send_in,
                           tap, text, world)
 from app.owner_wa import links
+
+
+def stock_row(db):
+    return db.rows("catalog_items")[0]
 
 
 def stock(db, name):
@@ -46,22 +50,22 @@ async def test_the_whole_connection_needs_the_code_and_then_a_yes_in_anril():
     ctx = {"tenant_id": SHOP, "user_id": OWNER, "role": "owner"}
     with running(db) as phone:
         started = route.start(ctx)
-        assert started["link"].startswith("https://wa.me/919047370380?text=Connect%20Anril%20")
+        assert started["link"].startswith("https://wa.me/919880880000?text=Connect%20Anril%20")   # the shop's own number
         code = started["text"].split()[-1].replace("-", "")
         assert code not in str(db.rows("owner_wa_codes"))            # only its hash is kept
         assert await send_in(db, text(started["text"])) is True
         assert "0001" in phone.last["text"]
-        assert links.active_for_phone(db, PHONE) == []               # the code alone opens nothing
+        assert links.active_for_phone(db, SHOP, PHONE) == []               # the code alone opens nothing
         waiting = route.status(ctx)["waiting"]
         assert waiting["ends"] == "0001"
-        await route.confirm(route.ConfirmBody(id=waiting["id"]), ctx)
+        await route.confirm(route.ConfirmBody(id=waiting["id"]), MagicMock(), ctx)
         assert "Connected to *Meena Foods*" in phone.last["text"]
-        assert len(links.active_for_phone(db, PHONE)) == 1
+        assert len(links.active_for_phone(db, SHOP, PHONE)) == 1
         await send_in(db, text(started["text"], wa="918888888888"))  # the same code again
         assert "didn't work" in phone.last["text"]
-        assert links.active_for_phone(db, "918888888888") == []
+        assert links.active_for_phone(db, SHOP, "918888888888") == []
         assert route.disconnect(ctx) == {"disconnected": 1}
-        assert links.active_for_phone(db, PHONE) == []
+        assert links.active_for_phone(db, SHOP, PHONE) == []
 
 
 @pytest.mark.asyncio
@@ -88,7 +92,7 @@ async def test_another_owner_cannot_confirm_my_phone_and_guessing_codes_goes_qui
         await send_in(db, text(started["text"]))
         pending = db.rows("owner_wa_links")[0]["id"]
         with pytest.raises(HTTPException) as e:
-            await route.confirm(route.ConfirmBody(id=pending), {"tenant_id": OTHER, "user_id": STAFF, "role": "owner"})
+            await route.confirm(route.ConfirmBody(id=pending), MagicMock(), {"tenant_id": OTHER, "user_id": STAFF, "role": "owner"})
         assert e.value.status_code == 409
         for _ in range(12):
             await send_in(db, text("Connect Anril ABCD-EFGH", wa="917777777777"))
@@ -107,9 +111,13 @@ async def test_an_owner_who_lost_access_is_cut_off_at_once(change):
         shop = next(r for r in db.rows("tenants") if r["id"] == SHOP)
         shop.update({"enabled_features": []} if change == "feature" else {"status": "suspended"})
     with running(db) as phone:
-        await send_in(db, text("parotta now 25"))
-    assert "not connected" in phone.last["text"]
-    assert db.rows("owner_wa_links")[0]["status"] == "revoked"
+        ours = await send_in(db, text("parotta now 25"))
+    if change == "role":
+        assert "not connected" in phone.last["text"]
+        assert db.rows("owner_wa_links")[0]["status"] == "revoked"
+    else:                                                            # switched off: the phone is just a customer again
+        assert ours is False and phone.seen == []
+        assert stock_row(db)["price_paise"] == 3000
 
 
 # ── typed changes ─────────────────────────────────────────────────────────────
@@ -330,7 +338,7 @@ async def test_a_customer_silent_for_a_day_cannot_be_sent_free_text():
 # ── the webhook itself ────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("number,linked,ours", [(PNID, True, True), (PNID, False, False), ("", True, False)])
+@pytest.mark.parametrize("number,linked,ours", [(PNID, True, True), (PNID, False, False), (STANDBY, True, False)])
 async def test_the_webhook_hands_over_only_a_connected_owner(number, linked, ours):
     from test_webhook_bsuid import _post
     from app.owner_wa import inbound
@@ -338,9 +346,9 @@ async def test_the_webhook_hands_over_only_a_connected_owner(number, linked, our
     if linked:
         connect(db)
     payload = {"entry": [{"id": "w", "changes": [{"field": "messages", "value": {
-        "messaging_product": "whatsapp", "metadata": {"phone_number_id": PNID},
+        "messaging_product": "whatsapp", "metadata": {"phone_number_id": number},
         "contacts": [{"wa_id": PHONE, "profile": {"name": "Meena"}}], "messages": [text("waiting")]}}]}]}
-    with running(db, number=number):
+    with running(db):
         tasks = await _post(db, payload)
     handed = [c for c in tasks.add_task.call_args_list if c.args[0] is inbound.handle]
     assert bool(handed) is ours

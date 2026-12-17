@@ -136,8 +136,8 @@ export function OwnerWhatsappPanel() {
   if (loadState === "loading") return <AiraLoader inline className="min-h-[200px]" />;
   if (loadState === "not_owner") {
     return (
-      <Plain title="Only the account owner can use this">
-        A connected phone can change prices and message customers, so only the owner can connect one.
+      <Plain title="Your role doesn't include this">
+        Ask the owner to turn on “Use Anril in WhatsApp” for your role in Settings › Team &amp; roles.
       </Plain>
     );
   }
@@ -155,6 +155,14 @@ export function OwnerWhatsappPanel() {
     return (
       <Plain title="Not switched on for your account">
         Ask your Anril account manager to switch on Anril in WhatsApp. Nothing else is needed from you.
+      </Plain>
+    );
+  }
+
+  if (!data.number) {
+    return (
+      <Plain title="Connect a WhatsApp number first">
+        Your team writes to your business&apos;s own WhatsApp number. Connect one in Numbers, then come back here.
       </Plain>
     );
   }
@@ -180,7 +188,7 @@ export function OwnerWhatsappPanel() {
         icon={Smartphone}
         accent="emerald"
         title="Your phone"
-        description={`Anril messages this phone when a customer needs you, and does what you ${onMenus ? "tap" : "type"} after you say Yes.`}
+        description={`Write to your business number, +${data.number}. Anril messages this phone when a customer needs you, and does what you ${onMenus ? "tap" : "type"} after you say Yes. Customers who write to that number still get your normal replies.`}
         status={{ label: connected ? "Connected" : "Not connected", tone: connected ? "on" : "off" }}
       >
         {waiting ? (
@@ -189,7 +197,7 @@ export function OwnerWhatsappPanel() {
               Is <b>the number ending {waiting.ends}</b> your phone?
             </p>
             <p className="mt-1 font-body text-xs text-ink-muted">
-              It will be able to change prices and stock and message your customers.
+              It will be able to do what your role allows, such as changing prices or messaging your customers.
               {connected && ` It replaces the phone ending ${connected.ends}.`}
             </p>
             <div className="mt-4 flex flex-wrap gap-3">
@@ -210,7 +218,7 @@ export function OwnerWhatsappPanel() {
           <div>
             <ol className="list-decimal space-y-3 pl-5 font-body text-sm text-ink-secondary">
               <li>
-                On your phone, send this message to Anril on WhatsApp (+{code.number}):
+                On your phone, send this message on WhatsApp to your business number (+{code.number}):
                 <code className="mt-1.5 block rounded-xl border border-border bg-surface-subtle px-3 py-2 font-mono text-sm text-ink">
                   {code.text}
                 </code>
@@ -279,6 +287,11 @@ export function OwnerWhatsappPanel() {
             </li>
           ))}
         </ul>
+        <p className="mt-3 font-body text-sm text-ink-secondary">
+          <span className="font-semibold text-ink">“customer mode”</span> lets you message your business like a customer, to try
+          it out. <span className="font-semibold text-ink">“owner mode”</span> comes back. It also comes back by itself after
+          2 hours with no message.
+        </p>
         <p className="mt-3 font-body text-xs text-ink-muted">
           Broadcasts, refunds, your team and your plan can only be changed here in Anril. Choose which alerts reach you in Settings › Alerts.
         </p>

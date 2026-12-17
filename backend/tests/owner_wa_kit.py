@@ -7,9 +7,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from fake_supabase import FakeSupabase
 
-ANRIL, SHOP, OTHER = (str(uuid.UUID(int=i)) for i in (1, 2, 3))       # ANRIL owns the number owners write to
+ANRIL, SHOP, OTHER = (str(uuid.UUID(int=i)) for i in (1, 2, 3))       # ANRIL: a business with the feature off
 OWNER, STAFF = str(uuid.UUID(int=11)), str(uuid.UUID(int=12))
-PNID, PHONE = "assistant-pnid", "919000000001"
+PNID, PHONE = "shop-primary-pnid", "919000000001"                    # PNID: SHOP's primary number, where its team writes
+STANDBY, OTHER_PNID = "shop-standby-pnid", "other-primary-pnid"
 NOW = lambda: datetime.now(timezone.utc)  # noqa: E731
 
 
@@ -30,17 +31,36 @@ def world(features=("owner_whatsapp",), mode="ai") -> FakeSupabase:
     db.add("tenants", id=ANRIL, name="Anril", status="active", enabled_features=[])
     db.add("tenants", id=SHOP, name="Meena Foods", status="active", enabled_features=list(features))
     db.add("tenants", id=OTHER, name="Other Shop", status="active", enabled_features=list(features))
-    db.add("phone_numbers", meta_phone_number_id=PNID, tenant_id=ANRIL, number="+919047370380")
+    db.add("phone_numbers", meta_phone_number_id="anril-pnid", tenant_id=ANRIL, number="+919047370380", role="primary",
+           status="active")
+    db.add("phone_numbers", meta_phone_number_id=PNID, tenant_id=SHOP, number="+919880880000", role="primary", status="active")
+    db.add("phone_numbers", meta_phone_number_id=STANDBY, tenant_id=SHOP, number="+919810880000", role="standby", status="active")
+    db.add("phone_numbers", meta_phone_number_id=OTHER_PNID, tenant_id=OTHER, number="+919700000000", role="primary",
+           status="active")
     db.add("tenant_users", tenant_id=SHOP, user_id=OWNER, role="owner")
-    db.add("tenant_users", tenant_id=SHOP, user_id=STAFF, role="member")
+    db.add("tenant_users", tenant_id=SHOP, user_id=STAFF, role="member", role_id=None)
     for tenant in (SHOP, OTHER) if mode else ():
         db.add("app_settings", tenant_id=tenant, key="owner_whatsapp_mode", value=mode)
     return db
 
 
+def give_role(db, user=STAFF, permissions=("owner_whatsapp.use",), tenant=SHOP, caller_id=None) -> str:
+    """A Settings › Roles role with these permissions, given to this person."""
+    role_id = str(uuid.uuid4())
+    db.add("tenant_roles", id=role_id, tenant_id=tenant, name="Shop staff", slug="shop-staff", permissions=list(permissions),
+           is_system_template=False)
+    for row in db.rows("tenant_users"):
+        if row["tenant_id"] == tenant and row["user_id"] == user:
+            row["role_id"] = role_id
+    if caller_id:
+        db.add("callers", id=caller_id, tenant_id=tenant, user_id=user, name="Staff caller", active=True)
+    return role_id
+
+
 def connect(db, tenant=SHOP, user=OWNER, wa=PHONE, **more) -> dict:
     row = {"tenant_id": tenant, "user_id": user, "wa_id": wa, "status": "active", "awaiting": None,
-           "picked_at": iso(), "last_inbound_at": iso(), "confirmed_at": iso(), "created_at": iso(), **more}
+           "last_inbound_at": iso(), "confirmed_at": iso(), "created_at": iso(),
+           "last_number_id": {SHOP: PNID, OTHER: OTHER_PNID}.get(tenant), "customer_mode_at": None, **more}
     return add(db, "owner_wa_links", **row)
 
 
@@ -102,8 +122,7 @@ def picks(*calls):
 
 
 @contextmanager
-def running(db, ai=None, number=PNID):
-    from app.config import settings
+def running(db, ai=None):
     from app.owner_wa import actions, links
     phone = Phone()
     actions._parts.clear()
@@ -119,8 +138,7 @@ def running(db, ai=None, number=PNID):
                 patch("app.services.meta_cloud.send_template_message", phone._got("template")),
                 patch("app.services.ai_reply._llm_chat_with_tools", ai),
                 patch("app.services.ai_reply._llm_chat", chat),
-                patch("app.services.audit_log.record_audit_event", MagicMock()),
-                patch.object(settings, "owner_assistant_phone_number_id", number)]
+                patch("app.services.audit_log.record_audit_event", MagicMock())]
     for p in patches:
         p.start()
     phone.ai, phone.chat = ai, chat
@@ -132,10 +150,10 @@ def running(db, ai=None, number=PNID):
         links.forget_cache()
 
 
-async def send_in(db, msg) -> bool:
-    """One message through the same two steps the webhook uses. Returns whether it was ours."""
+async def send_in(db, msg, number=PNID, tenant=SHOP) -> bool:
+    """One message through the same two steps the webhook uses, on this business's number. Returns whether it was ours."""
     from app.owner_wa import inbound
-    ours, came = inbound.claim(db, {"metadata": {"phone_number_id": PNID}}, msg)
+    ours, came = inbound.claim(db, {"metadata": {"phone_number_id": number}}, msg, tenant)
     if came:
         await inbound.handle(db, came)
     return ours

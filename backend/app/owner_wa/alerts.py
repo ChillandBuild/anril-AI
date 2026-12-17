@@ -31,6 +31,11 @@ KINDS = {
     "deal_double_payment": "update", "intake_double_payment": "update", "course_seat_free": "update",
     "stock_low": "update", "number_disconnected": "update", "feedback_unhappy": "update",
 }
+# What a person must be allowed to see in the dashboard to get it here. Not listed: conversations.view.
+ALERT_NEEDS = {"order_new": "deals.view", "shop_order": "deals.view", "order_request": "deals.view", "quote_accepted": "deals.view",
+               "intake_paid": "deals.view", "deal_double_payment": "deals.view", "intake_double_payment": "deals.view",
+               "booking_new": "bookings.view", "booking_cancelled": "bookings.view", "course_seat_free": "catalog.view",
+               "stock_low": "catalog.view", "number_disconnected": "numbers.view"}
 # Orders, money and a dead number go at once, day or night. Everything else waits for the morning.
 URGENT = {"order_new", "shop_order", "order_request", "quote_accepted", "intake_paid", "deal_double_payment", "intake_double_payment",
           "number_disconnected"}
@@ -73,12 +78,14 @@ def enqueue(tenant_id: str, user_id: str, alert_type: str, title: str, message: 
             now: datetime | None = None) -> bool:
     """Called right after a bell alert is saved for this person. Never raises, and costs nothing while off."""
     try:
-        if alert_type not in KINDS or not links.assistant_number_id() or acting_user.get() == str(user_id):
+        if alert_type not in KINDS or acting_user.get() == str(user_id):
             return False                            # they don't need telling what they just did here themselves
         link = links.active_for_user(tenant_id, user_id, db)
         if not link:
             return False
         db, now = db or get_supabase(), now or links.now_utc()
+        if not Owner(db, tenant_id, user_id).can(ALERT_NEEDS.get(alert_type, "conversations.view")):
+            return False                            # the bell may still show it; WhatsApp follows their role
         text, day = _TAG.sub("", message or "").strip(), now.astimezone(IST).date().isoformat()
         subject = _subject(alert_type, message, url)
         if alert_type == "hot_lead_waiting" and subject.startswith("lead:") and (
@@ -181,6 +188,8 @@ def _says(o: Owner, rows: list[dict]) -> list[Say]:
         row = rest[0]
         deal = re.match(r"deal:([0-9a-f-]{36}):order_new$", row["subject"])
         request = re.match(r"request:([0-9a-f-]{36}):order_request$", row["subject"])
+        if not o.can("deals.manage"):
+            deal = request = None                   # they may see it, not act on it: no buttons
         told = ("\n*Mark ready* also tells the customer." if deal
                 else "\n*Accept* lets the customer pay; *Decline* tells them." if request else "")
         buttons = ([(f"ow:go:order_ready:{deal.group(1)}", "Mark ready")] if deal
@@ -197,8 +206,8 @@ def _says(o: Owner, rows: list[dict]) -> list[Say]:
 
 # ── sending ───────────────────────────────────────────────────────────────────
 
-async def show_now(db, link: dict, name: str = "") -> list[Say]:
-    """They tapped "Show me": everything kept for them, now. name: said on top when the phone runs several businesses."""
+async def show_now(db, link: dict) -> list[Say]:
+    """They tapped "Show me": everything kept for them, now."""
     def read() -> list[Say]:
         since = (links.now_utc() - KEEP).isoformat()
         rows = (db.table(ALERTS).select("*").eq("link_id", link["id"]).eq("status", "waiting").gte("created_at", since)
@@ -207,15 +216,12 @@ async def show_now(db, link: dict, name: str = "") -> list[Say]:
         says = _says(o, [r for r in _take(db, rows, "shown") if _still_needed(o, r)])
         for what in says:
             what.kind = "alert"                         # may hold a customer's own words: the AI never reads it
-            what.text = f"*{name}*\n{what.text}" if name else what.text
         return says
     return await asyncio.to_thread(read)
 
 
 async def send_due(db=None, now: datetime | None = None) -> dict:
     """The every-minute job."""
-    if not links.assistant_number_id():
-        return {"sent": 0}
     db, now = db or get_supabase(), now or links.now_utc()
 
     def due() -> tuple[list[dict], dict[str, dict]]:
@@ -247,11 +253,9 @@ async def _send_for(db, link: dict | None, rows: list[dict], now: datetime) -> i
     await asyncio.to_thread(_mark, db, [r for r in rows if r["id"] not in kept], "skipped", "answered or too old")
     if not fresh:
         return 0
-    from app.owner_wa.inbound import business_name
-    name = await asyncio.to_thread(business_name, db, o.tenant_id)
-    if not send.window_open(link):
-        return await _nudge(db, link, name, fresh, now)
-    several, count = len(await asyncio.to_thread(links.active_for_phone, db, link["wa_id"])) > 1, 0
+    if not await asyncio.to_thread(send.window_open, db, link):
+        return await _nudge(db, link, fresh, now)
+    count = 0
     for group in ([r for r in fresh if _lead_id(r)], [r for r in fresh if not _lead_id(r)]):
         # Customers and the rest are two messages, each with its own outcome: one refused never repeats the other.
         taken = await asyncio.to_thread(_take, db, group, "sending")
@@ -259,8 +263,7 @@ async def _send_for(db, link: dict | None, rows: list[dict], now: datetime) -> i
         try:
             says = await asyncio.to_thread(_says, o, taken)
             for what in says:
-                what.text = f"*{name}*\n{what.text}" if several else what.text
-                ok = await send.say(db, link["wa_id"], what, link_id=link["id"], kind="alert")
+                ok = await send.say(db, link["wa_id"], what, tenant_id=link["tenant_id"], link_id=link["id"], kind="alert")
             ok = ok or not says                         # nothing left to say: the customer was deleted
         except Exception:
             logger.exception("owner_wa: alerts for one owner failed")
@@ -272,7 +275,7 @@ async def _send_for(db, link: dict | None, rows: list[dict], now: datetime) -> i
     return count
 
 
-async def _nudge(db, link: dict, name: str, rows: list[dict], now: datetime) -> int:
+async def _nudge(db, link: dict, rows: list[dict], now: datetime) -> int:
     """Outside the free 24 hours: one paid message for all of them, or none when one went a little while ago."""
     def recent() -> list[str]:
         midnight = datetime.combine(now.astimezone(IST).date(), time(0), tzinfo=IST)
@@ -297,14 +300,16 @@ async def _nudge(db, link: dict, name: str, rows: list[dict], now: datetime) -> 
     elif kind == "customer":
         o = Owner(db, link["tenant_id"], link["user_id"])
         detail = await asyncio.to_thread(lambda: chats.lead_label(chats.get_lead(o, _lead_id(lead_row)))) if _lead_id(lead_row) else detail
-    if not await asyncio.to_thread(templates.approved, db, kind):
+    if not await asyncio.to_thread(templates.approved, db, link["tenant_id"], kind):
         await asyncio.to_thread(_hold, db, rows, now + timedelta(minutes=30))
         return 0                                    # WhatsApp hasn't approved it: they wait for the owner to write
     taken = await asyncio.to_thread(_take, db, rows, "sending")
     if not taken:
         return 0
     try:
-        ok = await templates.nudge(db, link["wa_id"], kind, name, detail, link["id"])
+        from app.owner_wa.inbound import business_name
+        name = await asyncio.to_thread(business_name, db, link["tenant_id"])
+        ok = await templates.nudge(db, link, kind, name, detail)
     except Exception:
         logger.exception("owner_wa: a paid message failed")
         ok = False
@@ -318,8 +323,6 @@ async def _nudge(db, link: dict, name: str, rows: list[dict], now: datetime) -> 
 def tidy(db=None) -> None:
     """Nightly: these tables hold customers' names and words, so they are not kept for ever. What was changed
     stays in the activity log."""
-    if not links.assistant_number_id():
-        return
     db, now = db or get_supabase(), links.now_utc()
     old = (now - timedelta(days=TIDY_DAYS)).isoformat()
     for table in (send.MESSAGES, ALERTS, "owner_wa_actions"):

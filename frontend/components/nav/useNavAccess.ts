@@ -93,6 +93,6 @@ export function useNavAccess(): NavAccessState & { roleLoading: boolean; purchas
     roleLoading,
     purchasedFeatures,
     claudeOn: claudeSettingsOn(role, enabledFeatures),
-    ownerWhatsappOn: ownerWhatsappSettingsOn(role, enabledFeatures),
+    ownerWhatsappOn: ownerWhatsappSettingsOn(enabledFeatures),
   };
 }

@@ -62,6 +62,9 @@ PERMISSION_CATALOG: list[dict] = [
     {"key": "bulk_calls.manage", "label": "Run bulk calls", "group": "Telecalling"},
     {"key": "sms.view", "label": "View SMS campaigns and reports", "group": "SMS"},
     {"key": "sms.manage", "label": "Send SMS and manage SMS templates", "group": "SMS"},
+    # Anril in WhatsApp (app/owner_wa): connect your own phone to the business's number. What it can then do still
+    # follows the other keys (a price change needs catalog.manage, and so on).
+    {"key": "owner_whatsapp.use", "label": "Use Anril in WhatsApp", "group": "Messaging"},
 ]
 
 ALL_PERMISSION_KEYS = [p["key"] for p in PERMISSION_CATALOG]

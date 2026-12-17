@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from owner_wa_kit import ANRIL, OTHER, OWNER, SHOP, STAFF, add, connect, customer, iso, running, send_in, tap, text, world
+from owner_wa_kit import OTHER, OWNER, PNID, SHOP, STAFF, add, connect, customer, iso, running, send_in, tap, text, world
 from app.owner_wa import alerts, links, templates
 
 NOON = datetime(2026, 12, 14, 6, 30, tzinfo=timezone.utc)      # 12:00 in India
@@ -47,8 +47,6 @@ def test_nothing_is_kept_while_off_or_for_people_who_did_not_connect():
     db = world()
     connect(db)
     lead = waiting(db)
-    with running(db, number=""):
-        assert ring(db, lead) is False
     with running(db):
         assert ring(db, lead, user=STAFF) is False
         assert ring(db, lead, alert_type="lead_assigned") is False     # not one of the alerts that go here
@@ -71,7 +69,7 @@ async def test_a_waiting_customer_is_one_free_message_with_a_reply_button():
         await alerts.send_due(db)
         assert len(phone.seen) == 1 and "Where is my order?" in phone.last["text"]
         assert [b["title"] for b in phone.last["buttons"]] == ["Reply", "Mark done"]
-        assert phone.last["tenant_id"] == ANRIL                        # sent from Anril's number, not the shop's
+        assert phone.last["tenant_id"] == SHOP and phone.last["phone_number_id"] == PNID   # the shop's own number
         await send_in(db, tap(phone.button("Mark done")))
         assert db.rows("chat_handovers")[0]["status"] == "resolved"
         await send_in(db, tap(phone.button("Undo")))
@@ -197,8 +195,6 @@ def test_the_older_paid_alert_skips_only_a_phone_told_about_this_handover_here()
         assert left() == phones
         row["status"] = "nudged"                                       # already paid for here: not twice
         assert left() == ["+919222222222"]
-    with running(db, number=""):
-        assert left() == phones
 
 
 # ── nothing lost, nothing twice ───────────────────────────────────────────────
@@ -288,9 +284,6 @@ def test_old_messages_and_codes_are_cleared_away_each_night():
     for days in (1, 100):
         add(db, "owner_wa_messages", wa_id="9", direction="in", kind="text", body=str(days), created_at=iso(hours=24 * days))
         add(db, "owner_wa_codes", code_hash=str(days), expires_at=iso(hours=24 * days + 1))
-    with running(db, number=""):
-        alerts.tidy(db)
-        assert len(db.rows("owner_wa_messages")) == 2
     with running(db):
         alerts.tidy(db)
     assert [m["body"] for m in db.rows("owner_wa_messages")] == ["1"] and db.rows("owner_wa_codes") == []

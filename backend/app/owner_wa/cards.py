@@ -9,7 +9,7 @@ import logging
 from datetime import timedelta
 
 from app.owner_wa import links
-from app.owner_wa.actions import runner
+from app.owner_wa.actions import check, runner
 from app.owner_wa.actions.base import Done, Owner, Step, acting_user, plain_error
 from app.owner_wa.send import Say
 
@@ -101,6 +101,7 @@ async def _step(o: Owner, step: dict) -> tuple[bool, Done]:
     if not run:
         return False, Done("I can't do that any more.")
     try:
+        check(o, step["name"])                          # the role may have changed since the card was shown
         return True, await run(o, step["params"])
     except Exception as e:
         words = plain_error(e)
@@ -149,5 +150,5 @@ async def undo(o: Owner, link_id: str, card_id: str) -> Say:
 
 def _audit(o: Owner, action: str, metadata: dict) -> None:
     from app.services.audit_log import record_audit_event
-    record_audit_event(o.db, tenant_id=o.tenant_id, actor_user_id=o.user_id, actor_role="owner", action=action,
+    record_audit_event(o.db, tenant_id=o.tenant_id, actor_user_id=o.user_id, actor_role=o.ctx()["role"], action=action,
                        target_type="owner_whatsapp", target_id=None, metadata=metadata)

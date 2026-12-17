@@ -47,7 +47,7 @@ async def pick(o: Owner, text: str, earlier: list[tuple[str, str]]) -> Picked:
     from app.routes.ask import _tools_for
     from app.services.ai_reply import DEFAULT_REPLY_MODEL, _llm_chat_with_tools
     actions = await asyncio.to_thread(offered, o)
-    reports = _tools_for(o.ctx())
+    reports = _tools_for(o.ctx()) if o.can("analytics.view") else []   # the dashboard's Ask page takes the same
     report_names = {t["function"]["name"] for t in reports}
     messages = [{"role": "system", "content": SYSTEM.format(today=f"{today_ist():%A %Y-%m-%d}")}]
     if earlier:
