@@ -233,7 +233,8 @@ def test_sends_never_raise(w):
 
 def test_template_specs():
     assert bm.BOOKING_TEMPLATES["update"]["name"] == "anril_booking_update"
-    assert bm.BOOKING_TEMPLATES["update"]["body"] == "Hi {{1}}, your {{2}} booking is on {{3}} with {{4}}. Code {{5}}."
+    assert bm.BOOKING_TEMPLATES["update"]["body"] == (
+        "Hi {{1}}, your {{2}} booking is on {{3}} with {{4}}. Code {{5}}. Reply here if you need help.")
     assert bm.BOOKING_TEMPLATES["reminder"]["name"] == "anril_booking_reminder"
     assert bm.BOOKING_TEMPLATES["reminder"]["buttons"] == ["Yes, coming", "Cancel"]
 

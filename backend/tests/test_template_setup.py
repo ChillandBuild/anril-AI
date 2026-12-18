@@ -251,3 +251,11 @@ async def test_the_made_up_sample_is_a_real_pdf():
         assert await ts._made_up_sample(FakeSupabase(), T, ts.entry("booking_ticket")) == "4::h"
     data = up.await_args.kwargs["file_bytes"]
     assert sniff(data) == ("document", "application/pdf") and saved.called
+
+
+def test_every_ready_made_wording_ends_with_words_not_a_blank():
+    """The Set up page refuses a body whose last blank is followed only by a dot (templateSetupApi.draftProblem),
+    so a ready-made one ending "Code {{5}}." blocked the whole Send button (browser check, 18 Dec 2026)."""
+    import re
+    ending = [e.key for e in ts.entries() if re.search(r"\{\{\d+\}\}[.\s]*$", e.spec.get("body") or "")]
+    assert ending == []

@@ -40,12 +40,12 @@ YES_PREFIX, CANCEL_PREFIX = "bk_yes:", "bk_cancel:"
 BOOKING_TEMPLATES = {
     "update": {
         "name": "anril_booking_update",
-        "body": "Hi {{1}}, your {{2}} booking is on {{3}} with {{4}}. Code {{5}}.",
+        "body": "Hi {{1}}, your {{2}} booking is on {{3}} with {{4}}. Code {{5}}. Reply here if you need help.",
         "examples": ["Priya", "Reading", "Thu 28 Nov, 4:00 PM", "Ravi", "BK-0012"],
     },
     "reminder": {
         "name": "anril_booking_reminder",
-        "body": "Reminder: {{1}}, your {{2}} booking is {{3}} with {{4}}.",
+        "body": "Reminder: {{1}}, your {{2}} booking is {{3}} with {{4}}. Tap a button below to confirm or cancel.",
         "examples": ["Priya", "Reading", "tomorrow, Thu 28 Nov, 4:00 PM", "Ravi"],
         "buttons": [YES_TITLE, CANCEL_TITLE],
     },
