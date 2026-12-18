@@ -6,7 +6,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import require_owner, require_permission
@@ -465,6 +465,9 @@ async def submit_missing_templates(db, tenant_id: str, *, keys: set[str] | None 
             )
         except HTTPException as e:
             problems.append(f"{spec['name']}: {e.detail}")
+        except ValidationError as e:  # wording Meta would refuse: say so, and still submit the others
+            reasons = "; ".join(err["msg"].removeprefix("Value error, ") for err in e.errors())
+            problems.append(f"{spec['name']}: {reasons}")
     return problems
 
 

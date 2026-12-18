@@ -110,7 +110,7 @@ def test_outside_24_hours_a_gst_bill_goes_as_the_pdf_template(db):
     assert header["parameters"][0]["document"] == {"id": "media-1", "filename": "Invoice 2026-27-0045.pdf"}
     assert [v["text"] for v in body["parameters"]] == ["Revathi", "2026-27/0045", "our shop", "₹3,800"]
     assert button["sub_type"] == "url" and button["parameters"][0]["text"] == TOKEN
-    assert "Your GST invoice 2026-27/0045" in out["text"] and out["text"].endswith("Again vaanga!")
+    assert "Your GST invoice 2026-27/0045" in out["text"] and out["text"].endswith(orders.ORDER_TEMPLATES["bill_pdf"]["footer"])
     m["media"].assert_not_awaited()
 
 
@@ -172,7 +172,7 @@ def test_the_bill_templates_carry_a_file_header_footer_and_view_bill_button(db):
     by_name = {p.name: p for p in created}
     assert set(by_name) == {"anril_bill_picture", "anril_bill_pdf"}
     pic = by_name["anril_bill_picture"]
-    assert (pic.header_media_type, pic.header_media_url, pic.footer_text) == ("IMAGE", "4::IMAGE", "Again vaanga!")
+    assert (pic.header_media_type, pic.header_media_url, pic.footer_text) == ("IMAGE", "4::IMAGE", orders.ORDER_TEMPLATES["bill_picture"]["footer"])
     button = pic.buttons[0]
     assert (button.type, button.text) == ("URL", "View bill") and button.url.endswith("/bill/{{1}}")
     assert by_name["anril_bill_pdf"].header_media_type == "DOCUMENT"

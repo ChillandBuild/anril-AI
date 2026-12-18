@@ -36,22 +36,25 @@ REMINDER_HOURS_IST = (10, 19)  # only between 10 AM and 7 PM
 ORDER_TEMPLATES = {
     "bill": {
         "name": "anril_order_bill",
-        "body": "Vanakkam {{1}}, thank you for shopping at {{2}}. Your bill {{3}} for {{4}} is here: {{5}}",
+        "body": "Hi {{1}}, thank you for shopping at {{2}}. Your bill {{3}} for {{4}} is here: {{5}}\n"
+                "Reply here if you need help.",
         "examples": ["Priya", "Demo Silks", "2026-27/0042", "₹10,500", "https://www.anrilaitech.com/bill/abc123"],
     },
     "update": {
         "name": "anril_order_update",
-        "body": "Vanakkam {{1}}, an update on your order {{2}} from {{3}}: {{4}}. Details: {{5}}",
+        "body": "Hi {{1}}, an update on your order {{2}} from {{3}}: {{4}}. Details: {{5}}\n"
+                "Reply here if you need help.",
         "examples": ["Priya", "D-1047", "Demo Silks", "it is ready for pickup, balance ₹7,500", "https://rzp.io/l/abc"],
     },
     "reminder": {
         "name": "anril_payment_reminder",
-        "body": "Vanakkam {{1}}, a gentle reminder from {{2}}: {{3}} is still to pay for order {{4}}. You can pay here: {{5}}",
+        "body": "Hi {{1}}, a gentle reminder from {{2}}: {{3}} is still to pay for order {{4}}. You can pay here: {{5}}\n"
+                "Reply here if you need help.",
         "examples": ["Priya", "Demo Silks", "₹7,500", "D-1047", "https://rzp.io/l/abc"],
     },
     "quote": {
         "name": "anril_order_quote",
-        "body": "Vanakkam {{1}}, here is your quote {{2}} from {{3}}: {{4}}. Total {{5}}. Tap Accept quote to confirm it.",
+        "body": "Hi {{1}}, here is your quote {{2}} from {{3}}: {{4}}. Total {{5}}. Tap Accept quote to confirm it.",
         "examples": ["Suresh", "D-1052", "Demo Silks", "Cotton saree x 100, Silk-cotton saree x 40", "₹1,14,000"],
         "buttons": ["Accept quote", "Ask a question"],
     },
@@ -60,17 +63,17 @@ ORDER_TEMPLATES = {
     "bill_picture": {
         "name": "anril_bill_picture",
         "header": "IMAGE",
-        "body": "Nandri {{1}}! 🙏 Your bill {{2}} from {{3}} for {{4}} is above.",
+        "body": "Thank you {{1}}! 🙏 Your bill {{2}} from {{3}} for {{4}} is above.",
         "examples": ["Kavitha", "2026-27/0045", "Demo Silks", "₹3,800"],
-        "footer": "Again vaanga!",
+        "footer": "Thank you for shopping with us!",
         "view_bill": True,
     },
     "bill_pdf": {
         "name": "anril_bill_pdf",
         "header": "DOCUMENT",
-        "body": "Vanakkam {{1}} 🙏 Your GST invoice {{2}} from {{3}} for {{4}} is attached.",
+        "body": "Hi {{1}} 🙏 Your GST invoice {{2}} from {{3}} for {{4}} is attached.",
         "examples": ["Kavitha", "2026-27/0045", "Demo Silks", "₹3,800"],
-        "footer": "Again vaanga!",
+        "footer": "Thank you for shopping with us!",
         "view_bill": True,
     },
     # WhatsApp shop cash on delivery: the Confirm / Cancel ask when they haven't messaged in 24 hours
