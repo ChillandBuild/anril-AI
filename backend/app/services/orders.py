@@ -913,7 +913,8 @@ def share_url(phone: str | None, text: str) -> str | None:
 def _approved_order_template(db, tenant_id: str, kind: str) -> dict | None:
     from app.services.call_details_share import _approved_templates
     wanted = ORDER_TEMPLATES[TEMPLATE_FOR_KIND[kind]]["name"]
-    return next((t for t in _approved_templates(db, tenant_id) if t.get("name") == wanted), None)
+    return next((t for t in _approved_templates(db, tenant_id, with_media=True, own_files=True)
+                 if t.get("name") == wanted), None)
 
 
 def _approved_media_template(db, tenant_id: str, name: str) -> dict | None:
@@ -1008,14 +1009,20 @@ async def _send_bill_file(db, tenant_id: str, deal: dict, phone: str, caption: s
 
 
 async def _send_order_template(db, tenant_id: str, phone: str, template: dict, values: list[str],
-                               payloads: list[str] | None) -> tuple[str | None, str]:
+                               payloads: list[str] | None, *, lead_id: str | None = None, deal_id: str | None = None,
+                               lead_name: str | None = None) -> tuple[str | None, str]:
     """An approved order template, with quick-reply payloads on its buttons (the quote's
-    Accept / Ask). Returns (Meta message id, the text as the customer sees it)."""
+    Accept / Ask), and its header (services/template_header.py). Returns (Meta message id, the text as the
+    customer sees it). Raises record_files.NoFile when it needs this customer's own file and there is none."""
     from fastapi import HTTPException
+    from app.services import template_header
     from app.services.call_details_share import prepare_template
     from app.services.meta_cloud import send_template_message
-    template, vals, content = prepare_template(db, tenant_id, template["id"], [_one_line(v) for v in values])
-    components = [{"type": "body", "parameters": [{"type": "text", "text": v} for v in vals]}] if vals else []
+    template, vals, content = prepare_template(db, tenant_id, template["id"], [_one_line(v) for v in values],
+                                               own_files=True)
+    header = await template_header.components(db, tenant_id, template, lead_id=lead_id, deal_id=deal_id,
+                                              lead_name=lead_name)
+    components = header + ([{"type": "body", "parameters": [{"type": "text", "text": v} for v in vals]}] if vals else [])
     for index, payload in enumerate(payloads or []):
         components.append({"type": "button", "sub_type": "quick_reply", "index": str(index),
                            "parameters": [{"type": "payload", "payload": payload}]})
@@ -1083,8 +1090,14 @@ async def notify(db, tenant_id: str, deal_id: str, kind: str, *, user_id: str | 
         if not sid:
             template = _approved_order_template(db, tenant_id, kind)
             if template:
-                sid, content = await _send_order_template(db, tenant_id, phone, template, values,
-                                                           [b["id"] for b in buttons] if buttons else None)
+                from app.services.record_files import NoFile
+                try:
+                    sid, content = await _send_order_template(
+                        db, tenant_id, phone, template, values, [b["id"] for b in buttons] if buttons else None,
+                        lead_id=deal.get("lead_id"), deal_id=deal_id, lead_name=lead.get("name"))
+                except NoFile:
+                    result["reason"] = "no_file"
+                    return result
                 via = "template" if sid else None
                 if sid:
                     from app.services.template_log import template_fields

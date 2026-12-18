@@ -343,6 +343,8 @@ def media_header(template: dict) -> dict | None:
     link = template.get("header_media_url")
     if media_type not in MEDIA_HEADERS or not link:
         return None
+    if (template.get("header_source") or "fixed") != "fixed":
+        return None  # each customer's own file (or a bill): the stored link is a sample, never sent
     kind = media_type.lower()
     return {"type": "header", "parameters": [{"type": kind, kind: {"link": link}}]}
 
@@ -436,7 +438,7 @@ async def send_one(db, send: dict) -> bool:
 
     template_rows = (
         db.table("message_templates")
-        .select("id, meta_template_id, name, language, category, body_text, status, header_media_type, header_media_url, header_text, buttons")
+        .select("id, meta_template_id, name, language, category, body_text, status, header_media_type, header_media_url, header_text, buttons, header_source")
         .eq("id", rule["template_id"]).eq("tenant_id", tenant_id).limit(1).execute()
     ).data or []
     if not template_rows or (template_rows[0].get("status") or "").upper() != "APPROVED":
@@ -522,7 +524,7 @@ async def send_preview(db, tenant_id: str, rule: dict, phone: str) -> dict:
     send-log row and no message: it is only a look at what customers will get."""
     rows = (
         db.table("message_templates")
-        .select("name, language, category, body_text, status, header_media_type, header_media_url, header_text, buttons")
+        .select("name, language, category, body_text, status, header_media_type, header_media_url, header_text, buttons, header_source")
         .eq("id", rule["template_id"]).eq("tenant_id", tenant_id).limit(1).execute()
     ).data or []
     if not rows or (rows[0].get("status") or "").upper() != "APPROVED":

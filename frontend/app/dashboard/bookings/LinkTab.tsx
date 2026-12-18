@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
 import { Copy, ExternalLink } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { toast } from "sonner";
@@ -15,7 +16,6 @@ export function LinkTab({ setup, canManage, onChanged }: { setup: BookingSetup; 
   const [switching, setSwitching] = useState(false);
   const [askNew, setAskNew] = useState(false);
   const [newBusy, setNewBusy] = useState(false);
-  const [tplBusy, setTplBusy] = useState(false);
   const problem = validateRules(rules);
   const dirty = JSON.stringify(rules) !== JSON.stringify(setup.settings);
   // Null when the person may not see the link; this tab is for managers, so it is rare.
@@ -69,19 +69,6 @@ export function LinkTab({ setup, canManage, onChanged }: { setup: BookingSetup; 
       toast.error(errorText(err));
     } finally {
       setNewBusy(false);
-    }
-  }
-
-  async function setupTemplates() {
-    setTplBusy(true);
-    try {
-      await bookingsApi.setupTemplates();
-      toast.success("Sent to WhatsApp for approval. This can take a few minutes.");
-      onChanged();
-    } catch (err) {
-      toast.error(errorText(err));
-    } finally {
-      setTplBusy(false);
     }
   }
 
@@ -176,9 +163,9 @@ export function LinkTab({ setup, canManage, onChanged }: { setup: BookingSetup; 
             </li>
           </ul>
           {canManage && !(update.ready && reminder.ready) && (
-            <button type="button" className={BTN_SECONDARY} onClick={() => void setupTemplates()} disabled={tplBusy}>
-              {tplBusy ? "Sending…" : "Set up booking messages"}
-            </button>
+            <Link href="/dashboard/templates/setup?focus=booking_update" className={BTN_SECONDARY}>
+              Set up in Templates →
+            </Link>
           )}
         </section>
       </div>

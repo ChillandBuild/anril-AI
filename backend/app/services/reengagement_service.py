@@ -75,7 +75,7 @@ def _header_component(db, tenant_id: str, template_name: str, lead: dict) -> dic
     each time, or Meta refuses it (#132012 "expected IMAGE, received UNKNOWN").
     A text header with {{1}} gets the lead's name."""
     rows = (
-        db.table("message_templates").select("header_media_type, header_media_url, header_text")
+        db.table("message_templates").select("header_media_type, header_media_url, header_text, header_source")
         .eq("tenant_id", tenant_id).eq("name", template_name).limit(1).execute().data or []
     )
     if not rows:
@@ -83,6 +83,8 @@ def _header_component(db, tenant_id: str, template_name: str, lead: dict) -> dic
     t = rows[0]
     media = (t.get("header_media_type") or "").upper()
     if media in _MEDIA_HEADERS:
+        if (t.get("header_source") or "fixed") != "fixed":
+            raise ValueError(f"Template {template_name} carries each customer's own file; pick another one")
         link = t.get("header_media_url")
         if not link:
             raise ValueError(f"Template {template_name} has a {media} header but no saved media link")

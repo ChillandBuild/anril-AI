@@ -63,7 +63,7 @@ CAP_KEY = "private_send_monthly_cap"
 _RULE_COLUMNS = "id, event, template_id, variables, button_param, enabled"
 _TEMPLATE_COLUMNS = (
     "id, name, language, category, status, body_text, header_text, header_media_type, "
-    "header_media_url, buttons"
+    "header_media_url, buttons, header_source"
 )
 _KEY_COLUMNS = "id, key_prefix, status, created_at, last_seen_at, plugin_version, revoked_at"
 
@@ -314,7 +314,9 @@ def _approved_templates(db, tenant_id: str, template_ids: list[str]) -> dict[str
         db.table("message_templates").select(_TEMPLATE_COLUMNS)
         .eq("tenant_id", tenant_id).in_("id", template_ids).execute()
     ).data or []
-    return {t["id"]: t for t in rows if (t.get("status") or "").upper() == APPROVED}
+    # Each customer's own file (or a bill Anril makes) can't go through the plug-in: it would send the sample.
+    return {t["id"]: t for t in rows if (t.get("status") or "").upper() == APPROVED
+            and (t.get("header_source") or "fixed") == "fixed"}
 
 
 def _public_template(t: dict) -> dict:

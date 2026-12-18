@@ -24,7 +24,8 @@ from app.services.reports_common import phone_cell
 from app.services.wa_identity import is_bsuid
 from app.services.outbound_router import SenderPicker, get_best_number
 from app.services.template_log import template_fields
-from app.services.template_params import HEADER_COLS, body_parameters, header_components, render_body, template_status
+from app.services import template_header
+from app.services.template_params import HEADER_COLS, body_parameters, render_body, template_status
 from app.services.segmentation import new_lead_score_and_segment
 
 logger = logging.getLogger(__name__)
@@ -882,7 +883,9 @@ async def _execute_immediate_send(
                 break
 
             try:
-                components = header_components(tpl_header, _clean_text(lead.name))
+                components = await template_header.components(
+                    db, tenant_id, tpl_header, lead_id=lead_id, lead_name=_clean_text(lead.name),
+                    phone_number_id=sender.get("meta_phone_number_id"))
                 params = body_parameters(tpl_body, body.variable_mapping, lead.extra_cols, _clean_text(lead.name))
                 if params:
                     components.append({"type": "body", "parameters": params})
@@ -1931,7 +1934,10 @@ async def test_send(
     tpl_lang = tpl_row.data[0].get("language") or "en"
     tpl_body = tpl_row.data[0].get("body_text") or ""
 
-    components = header_components(tpl_row.data[0], "Test")
+    try:
+        components = template_header.fixed_components(tpl_row.data[0], "Test")  # a test send shows the sample
+    except template_header.NoFile as e:
+        raise HTTPException(status_code=400, detail=str(e))
     if re.search(r"\{\{\d+\}\}", tpl_body):
         var_count = len(set(re.findall(r"\{\{(\d+)\}\}", tpl_body)))
         sample = body.variable_sample or {}

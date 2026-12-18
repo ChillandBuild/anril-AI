@@ -23,10 +23,12 @@ import {
   AlertCircle,
   HelpCircle,
   MoreHorizontal,
+  ListChecks,
 } from "lucide-react";
 import { API_URL, getAuthHeaders } from "@/lib/api";
 import { Select } from "@/components/ui/Select";
 import { AiraLoader } from "@/components/AiraLoader";
+import { getSetup } from "@/lib/templateSetupApi";
 import { LANGUAGES, STATUS_COLORS } from "./types";
 import type { Template, TemplateUsage } from "./types";
 import { NEEDS_FIX, NEEDS_FIX_STATUSES, NO_FILTERS, filterTemplates, languageOptions, statusNote, usedInOptions } from "./template-filters";
@@ -80,6 +82,7 @@ export default function TemplatesPage() {
   // Where each template is used. Loaded beside the list; if it fails the list still works, just without "Used in".
   const [usage, setUsage] = useState<TemplateUsage>({});
   const [usageReady, setUsageReady] = useState(false);
+  const [setupTodo, setSetupTodo] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -146,6 +149,13 @@ export default function TemplatesPage() {
       setUsageReady(false);
     }
   }
+
+  // Red badge on "Set up templates": how many messages the turned-on features still need. Hidden on any error.
+  useEffect(() => {
+    let alive = true;
+    getSetup().then((v) => { if (alive) setSetupTodo(v.todo); }).catch(() => { if (alive) setSetupTodo(0); });
+    return () => { alive = false; };
+  }, []);
 
   useEffect(() => {
     loadTemplates();
@@ -491,13 +501,30 @@ export default function TemplatesPage() {
                 </>
               )}
             </div>
-            <Link
-              href="/dashboard/templates/new"
-              className="order-first inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full sm:order-none bg-gradient-to-b from-[#06999c] to-[#037a7d] px-3.5 font-label text-[12.5px] font-bold text-white shadow-[0_4px_10px_-4px_rgba(3,130,133,0.5)] transition hover:shadow-[0_6px_14px_-4px_rgba(3,130,133,0.6)]"
-            >
-              <Plus size={14} strokeWidth={2.75} aria-hidden="true" />
-              Create Template
-            </Link>
+            <div className="order-first flex shrink-0 flex-col gap-1.5 pr-1.5 pt-1.5 sm:order-none">
+              <Link
+                href="/dashboard/templates/new"
+                className="inline-flex h-8 w-36 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-gradient-to-b from-[#06999c] to-[#037a7d] px-3.5 font-label text-[12.5px] font-bold text-white shadow-[0_4px_10px_-4px_rgba(3,130,133,0.5)] transition hover:shadow-[0_6px_14px_-4px_rgba(3,130,133,0.6)]"
+              >
+                <Plus size={14} strokeWidth={2.75} aria-hidden="true" />
+                Create Template
+              </Link>
+              <Link
+                href="/dashboard/templates/setup"
+                className="relative inline-flex h-8 w-36 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-primary-700 bg-white px-3.5 font-label text-[12.5px] font-bold text-primary-800 transition hover:bg-primary-50"
+              >
+                <ListChecks size={14} aria-hidden="true" />
+                Set up templates
+                {setupTodo > 0 && (
+                  <span
+                    aria-label={`${setupTodo} still to set up`}
+                    className="absolute -right-1.5 -top-1.5 rounded-full border-2 border-white bg-red-600 px-1.5 text-[10.5px] font-bold leading-4 text-white"
+                  >
+                    {setupTodo}
+                  </span>
+                )}
+              </Link>
+            </div>
           </div>
         </div>
 

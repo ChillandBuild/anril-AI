@@ -13,6 +13,7 @@ import { leadLabel, leadSubLabel } from "@/lib/leadLabel";
 import { CustomerActions } from "./chats/CustomerActions";
 import { LeadForms } from "./chats/LeadForms";
 import { InterestedIn } from "./chats/InterestedIn";
+import { CustomerFiles } from "./chats/CustomerFiles";
 import type { Option } from "./chats/inboxFilters";
 
 // ─── Channel icons ─────────────────────────────────────────────────────────────
@@ -385,6 +386,8 @@ export function LeadDetailsPanel({ lead, team = [], onCollapse, onLeadUpdate }: 
               </button>
             </Section>
           </div>
+
+          <CustomerFiles leadId={lead.id} />
         </div>
       </div>
       <NewDealDialog

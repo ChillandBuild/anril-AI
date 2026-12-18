@@ -458,7 +458,9 @@ async def create_template(
     return await create_template_record(payload, tenant_id)
 
 
-async def create_template_record(payload: CreateTemplate, tenant_id: str) -> dict:
+async def create_template_record(payload: CreateTemplate, tenant_id: str, *, header_source: str = "fixed") -> dict:
+    # header_source (migration 407): which file a media header carries at send time. Set by Anril's own callers
+    # (Set up templates, the bill templates), never by the HTTP body.
     """The whole "send one template to Meta" path. POST / and the Excel bulk upload both
     run it, so a template made either way gets exactly the same checks and the same save."""
     name = payload.name.strip().lower().replace(" ", "_")
@@ -594,6 +596,7 @@ async def create_template_record(payload: CreateTemplate, tenant_id: str) -> dic
         "approved_at": None,
         "rejection_reason": None,
         "remind_on_approval": bool(payload.remind_on_approval),
+        "header_source": header_source if payload.header_media_type else "fixed",
     }
     if payload.header_text:
         db_insert["header_text"] = payload.header_text
@@ -1252,8 +1255,14 @@ async def upload_template_media(
             detail="Media upload isn't set up on the server yet. Please contact Anril support.",
         )
 
-    file_bytes = await file.read()
-    file_type = file.content_type or "application/octet-stream"
+    # The type comes from the file's own bytes and the size is WhatsApp's limit for it (catalog_files):
+    # the browser's word for either is not trusted, and the copy is served from a public bucket.
+    from app.services.catalog_files import FileError, check_upload
+    file_bytes = await file.read(50 * 1024 * 1024 + 1)
+    try:
+        _kind, file_type = check_upload(file_bytes)
+    except FileError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     file_length = len(file_bytes)
 
     handle = await upload_media_for_template(

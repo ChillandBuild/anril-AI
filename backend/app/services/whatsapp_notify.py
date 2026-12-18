@@ -121,6 +121,21 @@ def _build_escalation_components(
     return build_body_components(template, defaults, fields)
 
 
+def escalation_template_id(db, tenant_id: str, cfg: dict) -> str | None:
+    """The template the owner picked for handover alerts, else Anril's ready-made one (Set up templates,
+    anril_staff_handover) once WhatsApp has approved it, so switching alerts on never fails silently."""
+    if cfg.get("template_id"):
+        return cfg["template_id"]
+    from app.services.template_setup import STAFF_ALERT_TEMPLATE
+    try:
+        rows = (db.table("message_templates").select("id").eq("tenant_id", tenant_id)
+                .eq("name", STAFF_ALERT_TEMPLATE["name"]).eq("status", "APPROVED").limit(1).execute()).data or []
+    except Exception:
+        logger.exception("Ready-made handover template lookup failed tenant=%s", tenant_id)
+        return None
+    return rows[0]["id"] if rows else None
+
+
 def queue_escalation_whatsapp_alert(
     db,
     tenant_id: str,
@@ -142,7 +157,7 @@ def queue_escalation_whatsapp_alert(
 
         if not cfg.get("enabled"):
             return
-        template_id = cfg.get("template_id")
+        template_id = escalation_template_id(db, tenant_id, cfg)
         recipient_phones = cfg.get("recipient_phones") or []
         if not template_id or not recipient_phones:
             return
@@ -231,7 +246,7 @@ async def _process_escalation_alert(db, alert: dict) -> None:
     cfg = get_notification_config(tenant_id, db=db).get(
         "whatsapp_escalation_notifications"
     ) or {}
-    template_id = cfg.get("template_id")
+    template_id = escalation_template_id(db, tenant_id, cfg)
     from app.owner_wa.links import without_connected
     recipient_phones = without_connected(db, tenant_id, cfg.get("recipient_phones") or [], lead_id, handover_id)
     if not cfg.get("enabled") or not template_id or not recipient_phones:

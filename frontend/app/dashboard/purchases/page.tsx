@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import useSWR from "swr";
-import { Download, Loader2, MessageCircle, Plus, Send, TrendingDown } from "lucide-react";
+import { Download, Loader2, MessageCircle, Plus, TrendingDown } from "lucide-react";
 import { toast } from "sonner";
 import { API_URL, api, getAuthHeaders } from "@/lib/api";
 import type { SupplierPayMethod, SupplierRow } from "@/lib/api";
@@ -57,7 +57,6 @@ function ErrorBox({ onRetry }: { onRetry: () => void }) {
 
 function OrdersTab({ canManage, canTemplates }: { canManage: boolean; canTemplates: boolean }) {
   const { data, error, mutate } = usePurchaseOrders();
-  const [submitting, setSubmitting] = useState(false);
   const paged = usePagedList(data?.orders ?? []);
   if (error) return <ErrorBox onRetry={() => mutate()} />;
   if (!data) return <AiraLoader inline className="min-h-[40vh]" />;
@@ -67,19 +66,6 @@ function OrdersTab({ canManage, canTemplates }: { canManage: boolean; canTemplat
       openShare((await api.purchases.remindOrder(id)).share_url);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Couldn't open WhatsApp.");
-    }
-  }
-
-  async function submitTemplate() {
-    setSubmitting(true);
-    try {
-      await api.purchases.submitTemplate();
-      toast.success("Sent to WhatsApp for approval. It usually takes a few minutes to a day.");
-      await mutate();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Couldn't send it to WhatsApp.");
-    } finally {
-      setSubmitting(false);
     }
   }
 
@@ -128,10 +114,10 @@ function OrdersTab({ canManage, canTemplates }: { canManage: boolean; canTemplat
               : "To send purchase orders with Confirm / Change date buttons to any supplier, WhatsApp must approve the message once."}
           </p>
           {canTemplates && data.template_status !== "PENDING" && (
-            <button type="button" onClick={submitTemplate} disabled={submitting}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border px-3 font-semibold text-ink hover:bg-surface-low disabled:opacity-60">
-              {submitting ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />} Send for approval
-            </button>
+            <Link href="/dashboard/templates/setup?focus=purchase_order"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border px-3 font-semibold text-ink hover:bg-surface-low">
+              Set up in Templates →
+            </Link>
           )}
         </div>
       )}

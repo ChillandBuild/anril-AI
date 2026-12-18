@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
 import useSWR from "swr";
 import { toast } from "sonner";
 import { SwitchPill } from "@/components/ui/controls";
@@ -34,20 +35,6 @@ export function EveningSummaryCard({ canManage, canSubmit, onChanged }: { canMan
     }
   }
 
-  async function submitTemplate() {
-    setBusy(true);
-    try {
-      await automationsApi.submitEveningTemplate();
-      toast.success("Sent to WhatsApp for approval.");
-      await mutate();
-      onChanged();
-    } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : "Could not send it to WhatsApp.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   if (!data) return <div className="card h-24 animate-pulse rounded-3xl bg-border-subtle" />;
   const v2Note = v2Message(data.v2_status, data.sending);
   const notSent = !data.template_status || !data.v2_status || data.template_status === "REJECTED" || data.v2_status === "REJECTED";
@@ -74,14 +61,12 @@ export function EveningSummaryCard({ canManage, canSubmit, onChanged }: { canMan
         </p>
       )}
       {notSent && canSubmit && (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={submitTemplate}
-          className="mt-3 min-h-10 rounded-xl border border-primary bg-primary px-4 font-label text-sm font-bold text-white disabled:opacity-60"
+        <Link
+          href="/dashboard/templates/setup?focus=evening_summary"
+          className="mt-3 inline-flex min-h-10 items-center rounded-xl border border-primary bg-primary px-4 font-label text-sm font-bold text-white"
         >
-          Send to WhatsApp for approval
-        </button>
+          Set up in Templates →
+        </Link>
       )}
     </section>
   );

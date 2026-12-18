@@ -1,12 +1,13 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
 import useSWR from "swr";
 import { coursesApi } from "@/lib/coursesApi";
 import { SwitchPill } from "@/components/ui/controls";
 import { BTN_SECONDARY, Notice, errorText } from "@/app/dashboard/bookings/bookingsUi";
 import { reminderHelp } from "./coursesLogic";
 
-/** The one switch for fee reminders, plus the button that sends the reminder message to WhatsApp for approval. */
+/** The one switch for fee reminders, plus the link to set up the reminder message in Templates. */
 export function FeeRemindersCard({ canManage }: { canManage: boolean }) {
   const { data, mutate, error } = useSWR("courses/fee-reminders", coursesApi.reminders, { revalidateOnFocus: false });
   const [busy, setBusy] = useState(false);
@@ -40,15 +41,15 @@ export function FeeRemindersCard({ canManage }: { canManage: boolean }) {
       </div>
       {canManage && data && data.template !== "APPROVED" && data.template !== "PENDING" ? (
         <div className="mt-3">
-          <button type="button" className={BTN_SECONDARY} disabled={busy} onClick={() => run(coursesApi.submitReminderTemplate)}>
-            {busy ? "Sending…" : data.template === "REJECTED" ? "Send the message again" : "Send the message to WhatsApp for approval"}
-          </button>
+          <Link href="/dashboard/templates/setup?focus=fee_reminder" className={BTN_SECONDARY}>
+            Set up in Templates →
+          </Link>
         </div>
       ) : canManage && data && linkMissing ? (
         <div className="mt-3">
-          <button type="button" className={BTN_SECONDARY} disabled={busy} onClick={() => run(coursesApi.submitReminderTemplate)}>
-            {busy ? "Sending…" : "Also send the version with a pay link for approval"}
-          </button>
+          <Link href="/dashboard/templates/setup?focus=fee_reminder_link" className={BTN_SECONDARY}>
+            Set up the pay-link version in Templates →
+          </Link>
         </div>
       ) : null}
       {err ? <div className="mt-3"><Notice tone="red">{err}</Notice></div> : null}

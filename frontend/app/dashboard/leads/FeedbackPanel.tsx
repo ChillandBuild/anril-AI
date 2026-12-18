@@ -94,7 +94,6 @@ export function FeedbackPanel() {
   const [offerDraft, setOfferDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [confirmOn, setConfirmOn] = useState(false);
-  const [settingUp, setSettingUp] = useState(false);
 
   const [days, setDays] = useState("30");
   const [report, setReport] = useState<FeedbackReport | null>(null);
@@ -176,20 +175,6 @@ export function FeedbackPanel() {
     }
   }
 
-  async function setUpTemplate() {
-    setSettingUp(true);
-    try {
-      const res = await feedbackApi.setupTemplate();
-      const status = res.template_status ?? res.status ?? "pending";
-      setSettings((cur) => (cur ? { ...cur, template_status: status } : cur));
-      toast.success("Sent to Meta. It usually takes a few minutes to a day.");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not set up the star message");
-    } finally {
-      setSettingUp(false);
-    }
-  }
-
   async function markFixed(id: string) {
     setFixingId(id);
     try {
@@ -263,14 +248,12 @@ export function FeedbackPanel() {
                   {status.label}
                 </span>
                 {canManage && !approved && status.tone !== "wait" && (
-                  <button
-                    type="button"
-                    onClick={() => void setUpTemplate()}
-                    disabled={settingUp}
-                    className="rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-white disabled:opacity-50"
+                  <Link
+                    href="/dashboard/templates/setup?focus=feedback_ask"
+                    className="rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-white"
                   >
-                    {settingUp ? "Sending to Meta…" : status.tone === "bad" ? "Set up the star message again" : "Set up the star message"}
-                  </button>
+                    Set up in Templates →
+                  </Link>
                 )}
               </div>
               <p className="mt-2 text-xs text-[#556274]">

@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
 import useSWR from "swr";
 import { coursesApi, type Batch, type Course } from "@/lib/coursesApi";
 import { BTN_DANGER, BTN_PRIMARY, BTN_SECONDARY, ConfirmSheet, Field, INPUT_CLS, Notice, Sheet, errorText } from "@/app/dashboard/bookings/bookingsUi";
@@ -100,10 +101,9 @@ export function BatchPanel({ course, batchId, canManage, canMoney, canDeals, onC
                 <p className="mt-2 text-xs text-ink-secondary">
                   {help.text}{" "}
                   {canManage && help.canSend ? (
-                    <button type="button" className="font-semibold text-primary underline" disabled={busy}
-                      onClick={() => run(() => coursesApi.submitSeatTemplate(), "Could not send the message to WhatsApp.")}>
-                      Send the seat message for approval
-                    </button>
+                    <Link href="/dashboard/templates/setup?focus=seat_free" className="font-semibold text-primary underline">
+                      Set up in Templates →
+                    </Link>
                   ) : null}
                 </p>
               );

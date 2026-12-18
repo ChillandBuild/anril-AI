@@ -156,10 +156,11 @@ def test_if_the_upload_fails_the_text_bill_goes_instead(db):
 
 def test_the_bill_templates_carry_a_file_header_footer_and_view_bill_button(db):
     from app.routes import orders as route
-    created = []
+    created, sources = [], []
 
-    async def fake_create(payload, tenant_id):
+    async def fake_create(payload, tenant_id, *, header_source="fixed"):
         created.append(payload)
+        sources.append(header_source)
 
     statuses = [{"key": k, "name": t["name"], "body": t["body"], "status": "MISSING" if k.startswith("bill_") else "APPROVED"}
                 for k, t in orders.ORDER_TEMPLATES.items()]
@@ -176,3 +177,4 @@ def test_the_bill_templates_carry_a_file_header_footer_and_view_bill_button(db):
     button = pic.buttons[0]
     assert (button.type, button.text) == ("URL", "View bill") and button.url.endswith("/bill/{{1}}")
     assert by_name["anril_bill_pdf"].header_media_type == "DOCUMENT"
+    assert sources == ["anril", "anril"]  # the bill is made per send, never the sample (migration 407)

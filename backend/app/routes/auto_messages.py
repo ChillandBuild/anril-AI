@@ -522,13 +522,16 @@ def list_templates(ctx: dict = Depends(require_auto_messages_view)):
     count, the header type and whether a URL button has a {{1}} suffix."""
     rows = (
         get_supabase().table("message_templates")
-        .select("id, name, category, language, status, body_text, header_media_type, header_text, buttons")
+        .select("id, name, category, language, status, body_text, header_media_type, header_text, buttons, header_source")
         .eq("tenant_id", ctx["tenant_id"]).execute()
     ).data or []
     out = []
     for t in rows:
         if (t.get("status") or "").upper() != "APPROVED":
             continue
+        if (t.get("header_media_type") or "").upper() in ("IMAGE", "VIDEO", "DOCUMENT") \
+                and (t.get("header_source") or "fixed") != "fixed":
+            continue  # each customer's own file (or a bill): an automatic message has none to send
         out.append({
             "id": t["id"], "name": t["name"], "category": t.get("category"), "language": t.get("language"),
             "body_text": t.get("body_text") or "", "header_media_type": t.get("header_media_type"),

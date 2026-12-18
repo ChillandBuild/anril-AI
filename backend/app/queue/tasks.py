@@ -73,6 +73,7 @@ RETRY_CLASS: dict[str, str] = {
     "comeback-offers": "C",
     "razorpay-refund-check": "B",
     "call-recordings-sweep": "B",
+    "customer-files-sweep": "B",
     "bug-scan": "A",
 }
 
@@ -289,6 +290,15 @@ def call_recordings_sweep(timestamp: int) -> None:
     from app.db.supabase import get_supabase
     from app.services.call_recordings import sweep_orphan_recordings
     sweep_orphan_recordings(get_supabase())
+
+
+@queue_app.periodic(cron="40 22 * * *", periodic_id="customer-files-sweep")  # 04:10 IST
+@queue_app.task(name="customer-files-sweep", queue="maintenance")
+def customer_files_sweep(timestamp: int) -> None:
+    """Delete customers' own files a year after upload (services/record_files.py; kept a year, Prem 18 Dec 2026)."""
+    from app.db.supabase import get_supabase
+    from app.services.record_files import sweep_all_expired
+    sweep_all_expired(get_supabase())
 
 
 # Developer console bug list (services/bug_scan.py). Class A: each run reads only its own 15 minutes, so a missed

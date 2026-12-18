@@ -96,10 +96,9 @@ export function OrdersTab({ canManage }: { canManage: boolean }) {
     () => api.orders.list(query),
     { keepPreviousData: true, revalidateOnFocus: true },
   );
-  const { data: setup, mutate: mutateSetup } = useSWR("orders-whatsapp-setup", () => api.orders.whatsappSetup(), {
+  const { data: setup } = useSWR("orders-whatsapp-setup", () => api.orders.whatsappSetup(), {
     revalidateOnFocus: false,
   });
-  const [submitting, setSubmitting] = useState(false);
   const [bulk, setBulk] = useState<RemindAllResult | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
   useEffect(() => setBulk(null), [chip, channel, days]); // counts belong to the filters they were made for
@@ -167,20 +166,6 @@ export function OrdersTab({ canManage }: { canManage: boolean }) {
     router.push(`/dashboard/deals/orders/${row.id}${focus}`);
   }
 
-  async function submitTemplates() {
-    setSubmitting(true);
-    try {
-      const out = await api.orders.submitTemplates();
-      await mutateSetup(out, { revalidate: false });
-      if (out.problems.length) toast.error(out.problems[0]);
-      else toast.success("Sent to Meta for approval. It usually takes a few hours to 2 days.");
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't submit them");
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
   return (
     <div className="space-y-4">
       <AcceptRequests canManage={canManage} onDecided={() => mutate()} />
@@ -219,12 +204,12 @@ export function OrdersTab({ canManage }: { canManage: boolean }) {
             for customers who haven&apos;t messaged you in 24 hours. Until then you get a &ldquo;Share on WhatsApp&rdquo; button instead.
           </p>
           {canManage ? (
-            <button type="button" onClick={submitTemplates} disabled={submitting}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 font-label text-xs font-bold text-white shadow-sm hover:bg-primary/90 disabled:opacity-50">
-              {submitting && <Loader2 size={13} className="animate-spin" />} Submit them to Meta
-            </button>
+            <Link href="/dashboard/templates/setup?focus=order_bill"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 font-label text-xs font-bold text-white shadow-sm hover:bg-primary/90">
+              Set up in Templates →
+            </Link>
           ) : (
-            <span className="font-label text-xs font-semibold text-on-surface-muted">Ask the owner to submit them</span>
+            <span className="font-label text-xs font-semibold text-on-surface-muted">Ask the owner to set them up</span>
           )}
         </div>
       )}

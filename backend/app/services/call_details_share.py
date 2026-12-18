@@ -143,11 +143,13 @@ def _next_step(db, tenant_id: str, lead_id: str, now: datetime) -> str:
     return next_step_phrase(rows[0]["outcome"], at, now) if at > now else ""
 
 
-def _approved_templates(db, tenant_id: str, *, with_media: bool = False) -> list[dict]:
+def _approved_templates(db, tenant_id: str, *, with_media: bool = False, own_files: bool = False) -> list[dict]:
     """Approved templates on the tenant's current WhatsApp account. Text-only by default,
     because most callers send a body-only message; with_media adds image/video/document
     templates whose file we host (send_approved_template sends it). A row left with Meta's
-    expiring example link (sync couldn't copy it) stays out: that send would fail."""
+    expiring example link (sync couldn't copy it) stays out: that send would fail. own_files adds templates that
+    carry each customer's own file or a bill (header_source not fixed): only order and booking senders, which
+    build that header (services/template_header.py), ask for them."""
     waba_id = get_setting("meta_waba_id", tenant_id=tenant_id)
     if not waba_id:
         return []
@@ -155,7 +157,9 @@ def _approved_templates(db, tenant_id: str, *, with_media: bool = False) -> list
     return [
         r for r in rows
         if (r.get("status") or "").upper() == "APPROVED" and r.get("meta_waba_id") == waba_id
-        and (not r.get("header_media_type") or (with_media and media_header(r) and is_ours(r.get("header_media_url"))))
+        and (not r.get("header_media_type") or (with_media and is_ours(r.get("header_media_url"))
+                                                and (media_header(r) or (r.get("header_source") or "fixed") != "fixed")
+                                                and (own_files or (r.get("header_source") or "fixed") == "fixed")))
     ]
 
 
@@ -180,10 +184,12 @@ def compose_templates(db, tenant_id: str) -> list[dict]:
     ]
 
 
-def prepare_template(db, tenant_id: str, template_id: str, variables: list[str]) -> tuple[dict, list[str], str]:
+def prepare_template(db, tenant_id: str, template_id: str, variables: list[str], *,
+                     own_files: bool = False) -> tuple[dict, list[str], str]:
     """Checks a template is approved on the current WhatsApp account and every blank is filled.
     Returns (template, values, the text as the customer sees it); nothing is sent."""
-    template = next((t for t in _approved_templates(db, tenant_id, with_media=True) if t["id"] == template_id), None)
+    template = next((t for t in _approved_templates(db, tenant_id, with_media=True, own_files=own_files)
+                     if t["id"] == template_id), None)
     if not template:
         raise ShareError("That template isn't approved for this WhatsApp number.")
     values = [one_line(v) for v in variables]
@@ -196,6 +202,8 @@ def prepare_template(db, tenant_id: str, template_id: str, variables: list[str])
 async def send_approved_template(db, tenant_id: str, phone: str, template_id: str, variables: list[str]) -> tuple[str | None, str]:
     """Send one approved template; returns (Meta message id, the text as the customer sees it)."""
     template, values, content = prepare_template(db, tenant_id, template_id, variables)
+    if (template.get("header_media_type") or "") and (template.get("header_source") or "fixed") != "fixed":
+        raise ShareError("This message carries each customer's own file. Send it from their order or booking.")
     header = media_header(template)
     components = ([header] if header else []) + (
         [{"type": "body", "parameters": [{"type": "text", "text": v} for v in values]}] if values else []

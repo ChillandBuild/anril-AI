@@ -269,8 +269,8 @@ async def test_media_upload_falls_back_to_platform_app_id():
     file = MagicMock()
     file.content_type = "image/png"
 
-    async def read():
-        return b"png-bytes"
+    async def read(size=-1):  # the route reads at most WhatsApp's limit
+        return b"\x89PNG\r\n\x1a\n png-bytes"  # a real PNG start: the type is read from the bytes
 
     async def fake_upload(**kwargs):
         upload(**kwargs)
@@ -287,7 +287,7 @@ async def test_media_upload_falls_back_to_platform_app_id():
     assert out == {"header_handle": "4::handle"}
     assert upload.call_args.kwargs["app_id"] == "aira-app"
     # Our own copy is kept so the template stores a link Meta can fetch at send time.
-    assert save_upload.call_args.args[1:] == ("t1", "4::handle", b"png-bytes", "image/png")
+    assert save_upload.call_args.args[1:] == ("t1", "4::handle", b"\x89PNG\r\n\x1a\n png-bytes", "image/png")
 
 
 @pytest.mark.asyncio
@@ -298,8 +298,8 @@ async def test_media_upload_prefers_clients_own_app_id():
     file = MagicMock()
     file.content_type = "video/mp4"
 
-    async def read():
-        return b"mp4"
+    async def read(size=-1):
+        return b"\x00\x00\x00\x18ftypmp42 mp4"  # a real MP4 start: the type is read from the bytes
 
     async def fake_upload(**kwargs):
         captured.update(kwargs)

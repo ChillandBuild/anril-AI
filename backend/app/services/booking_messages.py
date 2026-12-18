@@ -235,7 +235,7 @@ def _cutoff_min(db, tenant_id: str) -> int:
 
 async def _deliver(db, tenant_id: str, b: dict, *, text: str, template_key: str, values: list[str],
                    buttons: list[dict] | None = None, payloads: list[str] | None = None,
-                   text_only: bool = False) -> tuple[str | None, str]:
+                   text_only: bool = False, template_first: bool = False) -> tuple[str | None, str]:
     """Send one message. Returns (Meta message id | None, reason). reason is "" on success, else
     one of blocked, no_phone, whatsapp_not_connected, outside_24h_no_template."""
     phone = b.get("phone")
@@ -258,7 +258,7 @@ async def _deliver(db, tenant_id: str, b: dict, *, text: str, template_key: str,
     from app.services.call_details_share import window_open
 
     sid, content, tpl_log = None, text, {}
-    if window_open(lead.get("last_inbound_at"), _now()):
+    if not template_first and window_open(lead.get("last_inbound_at"), _now()):
         try:
             if buttons:
                 from app.services.meta_cloud import send_interactive_buttons
@@ -271,7 +271,14 @@ async def _deliver(db, tenant_id: str, b: dict, *, text: str, template_key: str,
             logger.warning("booking %s: in-window send failed, trying the template: %s", b.get("id"), e)
             sid = None
     if not sid and not text_only:
-        sid, content = await _send_template(db, tenant_id, phone, template_key, values, payloads)
+        from app.services.record_files import NoFile
+        try:
+            sid, content = await _send_template(db, tenant_id, phone, template_key, values, payloads,
+                                                lead_id=lead.get("id"), booking_id=b.get("id"),
+                                                lead_name=lead.get("name") or b.get("name"))
+        except NoFile:
+            logger.info("booking %s: not sent, the template needs this customer's own file", b.get("id"))
+            return None, "no_file"
         if sid:
             from app.services.template_log import template_fields_by_name
             wanted = BOOKING_TEMPLATES[template_key]["name"] if template_key in BOOKING_TEMPLATES else template_key
@@ -290,18 +297,23 @@ async def _deliver(db, tenant_id: str, b: dict, *, text: str, template_key: str,
 
 
 async def _send_template(db, tenant_id: str, phone: str, key: str, values: list[str],
-                         payloads: list[str] | None) -> tuple[str | None, str]:
+                         payloads: list[str] | None, *, lead_id: str | None = None, booking_id: str | None = None,
+                         lead_name: str | None = None) -> tuple[str | None, str]:
+    """Raises record_files.NoFile when the template carries each customer's own file and this one has none."""
+    from app.services import template_header
     from app.services.call_details_share import _approved_templates, render_template
     from app.services.meta_cloud import send_template_message
 
     # key: a BOOKING_TEMPLATES key, or the name of a site-visit template (services/property_visit_messages.py)
     wanted = BOOKING_TEMPLATES[key]["name"] if key in BOOKING_TEMPLATES else key
-    approved = await _io(_approved_templates, db, tenant_id)
+    approved = await _io(_approved_templates, db, tenant_id, with_media=True, own_files=True)
     template = next((t for t in approved if t.get("name") == wanted), None)
     if not template:
         return None, ""
     vals = [_one_line(v) or "-" for v in values]
-    components = [{"type": "body", "parameters": [{"type": "text", "text": v} for v in vals]}]
+    header = await template_header.components(db, tenant_id, template, lead_id=lead_id, lead_name=lead_name,
+                                              booking_id=booking_id)
+    components = [*header, {"type": "body", "parameters": [{"type": "text", "text": v} for v in vals]}]
     for index, payload in enumerate(payloads or []):
         components.append({"type": "button", "sub_type": "quick_reply", "index": str(index),
                            "parameters": [{"type": "payload", "payload": payload}]})
@@ -348,6 +360,8 @@ async def _send_update(db, tenant_id: str, booking_id: str, kind: str, *, reason
         when = when_text(b["start_at"])
         if kind == "confirmed":
             text, label = confirmation_text(b), when
+            if b.get("status") != "held" and await _send_ticket(db, tenant_id, b):
+                return True
         elif kind == "moved":
             text = (f"Hi {name}, your {b['service_name']} booking {code} is moved to {when} "
                     f"with {b['resource_name']}.")
@@ -370,6 +384,28 @@ async def _send_update(db, tenant_id: str, booking_id: str, kind: str, *, reason
 
 
 # ───────────────────────────────────────────────────────────── bells + lead mirror
+
+async def _send_ticket(db, tenant_id: str, b: dict) -> bool:
+    """E-ticket (Set up templates, phase 6): a confirmed booking with its own file attached goes as the ticket
+    template, the file on top, in place of the plain confirmation. No file or no approved ticket template: the
+    plain confirmation goes as before."""
+    from app.services.call_details_share import _approved_templates
+    from app.services.template_setup import TICKET_TEMPLATE
+    name = TICKET_TEMPLATE["name"]
+    if not any(t.get("name") == name for t in await _io(_approved_templates, db, tenant_id, with_media=True, own_files=True)):
+        return False
+    has_file = await _io(lambda: bool((db.table("record_files").select("id").eq("tenant_id", tenant_id)
+                                       .eq("booking_id", b["id"]).is_("deleted_at", "null").limit(1).execute()).data))
+    if not has_file:
+        return False
+    values = [_first_name(b.get("customer_name")), b["service_name"], when_text(b["start_at"]),
+              booking_code(b.get("number"))]
+    sid, why = await _deliver(db, tenant_id, b, text=confirmation_text(b), template_key=name, values=values,
+                              template_first=True)
+    if not sid:
+        logger.info("booking %s: ticket not sent (%s), sending the plain confirmation", b.get("id"), why)
+    return bool(sid)
+
 
 def bell_recipients(db, tenant_id: str, resource_user_id: str | None = None) -> list[str]:
     """Owners, people with bookings.manage, and the column's own person."""

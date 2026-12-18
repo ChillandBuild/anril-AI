@@ -256,7 +256,7 @@ function MessageCard({ data, canManage, canSubmit, onChanged }: {
   const locked = status === "PENDING" || status === "APPROVED";
   const [language, setLanguage] = useState<BackInStockLanguage>(data.message.language);
   const [body, setBody] = useState(data.message.body);
-  const [busy, setBusy] = useState<"save" | "submit" | null>(null);
+  const [busy, setBusy] = useState<"save" | null>(null);
   const [open, setOpen] = useState(!locked);
 
   useEffect(() => {
@@ -284,20 +284,6 @@ function MessageCard({ data, canManage, canSubmit, onChanged }: {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Couldn't save. Try again.");
       return false;
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function submit() {
-    if (dirty && !(await save())) return;
-    setBusy("submit");
-    try {
-      await api.catalog.submitBackInStockTemplate();
-      toast.success("Sent to WhatsApp for approval. It usually takes a few minutes to a day.");
-      onChanged();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Couldn't send it to WhatsApp. Try again.");
     } finally {
       setBusy(null);
     }
@@ -351,12 +337,11 @@ function MessageCard({ data, canManage, canSubmit, onChanged }: {
                   className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border px-3 text-sm font-semibold text-ink hover:bg-surface-low disabled:opacity-40">
                   {busy === "save" && <Loader2 size={14} className="animate-spin" />} Save
                 </button>
-                {canSubmit && (
-                  <button type="button" onClick={submit} disabled={busy !== null || missing.length > 0}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-primary px-3 text-sm font-semibold text-white hover:bg-primary-dark disabled:opacity-40">
-                    {busy === "submit" ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
-                    {dirty ? "Save & send for approval" : "Send to WhatsApp for approval"}
-                  </button>
+                {canSubmit && !dirty && missing.length === 0 && (
+                  <Link href="/dashboard/templates/setup?focus=back_in_stock"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-primary px-3 text-sm font-semibold text-white hover:bg-primary-dark">
+                    Set up in Templates →
+                  </Link>
                 )}
                 {dirty && <span className="text-xs font-semibold text-amber-700">Unsaved changes</span>}
               </div>

@@ -1206,6 +1206,14 @@ Catalogue was removed from the Nira config on 2026-09-06 for this reason.
 - **Layout trap (pinned Send bar):** `position: sticky; bottom: 0` sticks to the scrolling box's CONTENT edge, so a modal with `p-5` leaves a strip of content peeking under the bar. The scrolling box therefore has `px-5 pt-5` and the content carries its own bottom padding. Keep that if a dialog is restyled. Details that are already filled in fold into one line (`3 details filled in · Edit`); blanks keep them open, and they stay open while typed into.
 - **Tests:** `backend/tests/test_scheduled_templates.py` (service rules, sending outcomes, routes) and `frontend/lib/schedule-time.test.ts`.
 
+## Set up templates and each customer's own file (2026-12-18, migration 407)
+Templates > Set up templates (`services/template_setup.py`, page `app/dashboard/templates/setup/`) lists every ready-made template a business needs, from its switched-on features, and submits them in one go. The specs are the senders' own dicts (ORDER_TEMPLATES etc.), referenced not copied, so the wording sent for approval is the wording the sender fills. One language per template name per business (uniqueness is tenant+name, migration 033).
+- Traps: a template approved WITH a header but sent without one is refused by Meta (#132012). So the page only offers headers where the sender builds them through `services/template_header.py` (HEADER_READY); every other sender stays body-only until moved over.
+- `message_templates.header_source`: fixed = the stored file for everyone; record = this customer's own file (`record_files`, private bucket customer-files); anril = the bill Anril makes. A record template must NEVER fall back to header_media_url: that is the sample Meta reviewed (another customer's invoice). Every old header path (template_params, auto_messages, call_details_share, reengagement, Private Send) refuses or skips record/anril templates.
+- An uploaded Meta media id works only from the number that uploaded it and lives 30 days: `record_files.media_id_for` caches per (file, phone_number_id) for 29 days; broadcasts pass the picked sender's number. No file -> NoFile -> not sent, reason no_file / "No file attached" under Couldn't send (Prem's decision, 18 Dec).
+- pick() only takes this order's/booking's files or files on the customer themself, never another order's. Files are deleted a year after upload (customer-files-sweep, 04:10 IST).
+- Code that selects header_source needs migration 407 applied first, or broadcasts and Private Send fail on the missing column.
+
 ## SMS through Bulk9 (2026-10-30 → 11-04, migrations 237, 239–244)
 
 ### Files, features needing the Bulk9 key, gaps, removals

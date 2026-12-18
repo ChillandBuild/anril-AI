@@ -461,7 +461,7 @@ async def submit_missing_templates(db, tenant_id: str, *, keys: set[str] | None 
                                body_examples=spec["examples"], footer_text=spec.get("footer"),
                                header_media_type=spec.get("header"), header_media_url=header_handle,
                                buttons=buttons or None),
-                tenant_id,
+                tenant_id, header_source="anril" if spec.get("header") else "fixed",
             )
         except HTTPException as e:
             problems.append(f"{spec['name']}: {e.detail}")

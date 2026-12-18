@@ -48,6 +48,11 @@ def _make_db(esc_config: dict | None, lead_segment: str = "A"):
             return t
         if name == "pending_whatsapp_alerts":
             return pwa_table
+        if name == "message_templates":  # no ready-made handover template approved (whatsapp_notify.escalation_template_id)
+            t = MagicMock()
+            (t.select.return_value.eq.return_value.eq.return_value.eq.return_value.limit.return_value
+             .execute.return_value.data) = []
+            return t
         return MagicMock()
 
     db.table.side_effect = table_selector

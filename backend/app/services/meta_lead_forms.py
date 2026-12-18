@@ -472,7 +472,8 @@ def template_values(mapping: list | None, blanks: int, answers: dict[str, str], 
 
 
 MEDIA_HEADERS = ("IMAGE", "VIDEO", "DOCUMENT")
-_TEMPLATE_COLUMNS = "id,meta_template_id,name,language,body_text,status,meta_waba_id,header_media_type,header_media_url,header_text,buttons"
+_TEMPLATE_COLUMNS = ("id,meta_template_id,name,language,body_text,status,meta_waba_id,header_media_type,header_media_url,"
+                     "header_text,buttons,header_source")
 
 
 def sendable_templates(db, tenant_id: str) -> list[dict]:
@@ -490,6 +491,8 @@ def sendable_templates(db, tenant_id: str) -> list[dict]:
         media = (row.get("header_media_type") or "").upper()
         if media and media != "NONE" and (media not in MEDIA_HEADERS or not row.get("header_media_url")):
             continue
+        if media in MEDIA_HEADERS and (row.get("header_source") or "fixed") != "fixed":
+            continue  # each customer's own file: a form lead has none, and the stored file is only a sample
         out.append(row)
     return out
 

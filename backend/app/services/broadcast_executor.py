@@ -17,7 +17,8 @@ from app.services.outbound_router import SenderPicker
 from app.services.segmentation import new_lead_score_and_segment
 from app.services.wa_identity import is_bsuid
 from app.services.template_log import template_fields
-from app.services.template_params import HEADER_COLS, body_parameters, header_components, render_body
+from app.services import template_header
+from app.services.template_params import HEADER_COLS, body_parameters, render_body
 
 logger = logging.getLogger(__name__)
 
@@ -271,7 +272,9 @@ async def execute_broadcast(row: dict) -> dict:
             chosen_name, chosen_lang, chosen_body, chosen_tpl = _random.choice(template_pool)
 
             try:
-                components = header_components(chosen_tpl, lead_name)
+                components = await template_header.components(
+                    db, tenant_id, chosen_tpl, lead_id=lead_id, lead_name=lead_name,
+                    phone_number_id=sender.get("meta_phone_number_id"))
                 params = body_parameters(chosen_body, variable_mapping, extra_cols, lead_name)
                 if params:
                     components.append({"type": "body", "parameters": params})

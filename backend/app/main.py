@@ -21,6 +21,8 @@ from app.routes.intake import public_router as intake_public_router
 from app.routes import intake
 from app.routes import voice_campaigns, voice_campaign_hooks, voice_ai
 from app.routes import call_review
+from app.routes import record_files as record_files_routes
+from app.routes import template_setup as template_setup_routes
 from app.routes import call_translate
 from app.routes import call_teams
 from app.routes.marketplace_intake import public_router as marketplace_public_router
@@ -564,7 +566,10 @@ app.include_router(call_translate.router, prefix="/api/v1/call-translate", tags=
 app.include_router(voice_numbers.router, prefix="/api/v1/voice-numbers", tags=["voice-numbers"], dependencies=_auth)
 app.include_router(app_settings.router, prefix="/api/v1/settings", tags=["settings"], dependencies=_auth)
 app.include_router(templates.public_router, prefix="/api/v1/templates", tags=["templates-webhook"])
+# Before templates.router, so none of its routes reads "setup" as a template id.
+app.include_router(template_setup_routes.router, prefix="/api/v1/templates/setup", tags=["templates"], dependencies=_auth)
 app.include_router(templates.router, prefix="/api/v1/templates", tags=["templates"], dependencies=_auth)
+app.include_router(record_files_routes.router, prefix="/api/v1/customer-files", tags=["customer-files"], dependencies=_auth)
 app.include_router(onboarding.router, prefix="/api/v1/onboarding", tags=["onboarding"], dependencies=_auth)
 app.include_router(team.router, prefix="/api/v1/team", tags=["team"], dependencies=_auth)
 app.include_router(call_teams.router, prefix="/api/v1/call-teams", tags=["call-teams"], dependencies=_auth)

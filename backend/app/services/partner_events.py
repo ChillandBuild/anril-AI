@@ -29,7 +29,7 @@ _EXTRA_VALUE_MAX = 200
 _REASON_MAX = 300
 _TEMPLATE_COLUMNS = (
     "id, meta_template_id, name, language, short_code, status, category, body_text, header_media_type, header_media_url, "
-    "header_text, buttons"
+    "header_text, buttons, header_source"
 )
 
 

@@ -1,8 +1,10 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { Bell, Clock, FileText, MessageSquareText, Moon, Siren, Users, X } from "lucide-react";
 import { api, NotificationConfig, Caller, WabaTemplate } from "@/lib/api";
 import { Select } from "@/components/ui/Select";
+import { getSetup } from "@/lib/templateSetupApi";
 import { ReminderHourRow } from "./ReminderHourRow";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import {
@@ -360,10 +362,39 @@ export function NotificationConfigPanel({ canManage = true }: { canManage?: bool
         state={states.escalation}
         offHint="Off. Nobody is messaged on WhatsApp when a chat needs a human."
         delayNote=", skipped if claimed"
+        readyMadeKey="staff_handover"
         onSave={() => save("escalation")}
         onChange={(next) => patch({ whatsapp_escalation_notifications: next })}
       />
     </SettingsAccordion>
+  );
+}
+
+/** Whether Anril's own alert template is approved: true / false once known, null while loading or if the check failed. */
+function useReadyMadeApproved(templateKey: string | undefined, active: boolean): boolean | null {
+  const [approved, setApproved] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!templateKey || !active) return;
+    let alive = true;
+    getSetup()
+      .then((v) => { if (alive) setApproved(v.templates.find((t) => t.key === templateKey)?.status === "APPROVED"); })
+      .catch(() => { if (alive) setApproved(null); });
+    return () => { alive = false; };
+  }, [templateKey, active]);
+  return approved;
+}
+
+/** With no template picked, Anril's own alert template is used: say whether it is approved yet. */
+function ReadyMadeAlertNote({ templateKey, approved }: { templateKey: string; approved: boolean | null }) {
+  if (approved === null) return null;
+  if (approved) {
+    return <p role="status" className="mt-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">Anril&apos;s ready-made alert will be used.</p>;
+  }
+  return (
+    <p role="status" className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+      This needs one approved template. Without it, no alert goes out.{" "}
+      <Link href={`/dashboard/templates/setup?focus=${templateKey}`} className="font-semibold underline">Set up template</Link>
+    </p>
   );
 }
 
@@ -388,6 +419,7 @@ function WhatsAppAlertCard({
   state,
   offHint,
   delayNote,
+  readyMadeKey,
   onSave,
   onChange,
 }: {
@@ -409,18 +441,24 @@ function WhatsAppAlertCard({
   offHint: string;
   /** Appended to the delay fact, e.g. ", skipped if claimed". */
   delayNote: string;
+  /** Key of Anril's ready-made alert template, used when no template is picked. Escalation card only. */
+  readyMadeKey?: string;
   onSave: () => void;
   onChange: (next: WhatsAppBlock) => void;
 }) {
   const selectedTemplate = approvedTemplates.find((t) => t.id === block.template_id) || null;
-  const incomplete = block.enabled && (!block.template_id || block.recipient_phones.length === 0);
+  const readyMade = useReadyMadeApproved(readyMadeKey, block.enabled && !block.template_id);
+  const needsTemplate = !block.template_id && !(readyMadeKey && readyMade === true);
+  const incomplete = block.enabled && (needsTemplate || block.recipient_phones.length === 0);
   const delay = block.delay_minutes ?? 5;
   const phones = block.recipient_phones;
 
   const summary = !block.enabled ? (
     <SummaryHint>{offHint}</SummaryHint>
   ) : incomplete ? (
-    <SummaryHint tone="warn">Needs a message template and at least one number. Nothing is sent until both are set.</SummaryHint>
+    <SummaryHint tone="warn">
+      {needsTemplate ? "Needs a message template and at least one number. Nothing is sent until both are set." : "Needs at least one number. Nothing is sent until one is added."}
+    </SummaryHint>
   ) : block.target_segments.length === 0 ? (
     <SummaryHint tone="warn">No segments picked, so nothing is sent. Open this card to pick at least one.</SummaryHint>
   ) : (
@@ -498,7 +536,9 @@ function WhatsAppAlertCard({
           <div className="space-y-4">
             {incomplete && (
               <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 font-body text-xs text-amber-700">
-                Pick a message template and add at least one recipient — nothing is sent until both are set.
+                {needsTemplate
+                  ? "Pick a message template and add at least one recipient — nothing is sent until both are set."
+                  : "Add at least one recipient — nothing is sent until one is added."}
               </p>
             )}
 
@@ -542,6 +582,7 @@ function WhatsAppAlertCard({
                 placeholder="Select a template…"
                 options={[{ value: "", label: "No template" }, ...approvedTemplates.map((t) => ({ value: t.id, label: t.name }))]}
               />
+              {readyMadeKey && !block.template_id && <ReadyMadeAlertNote templateKey={readyMadeKey} approved={readyMade} />}
               {selectedTemplate?.category?.toUpperCase() === "MARKETING" && (
                 <p role="status" className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
                   Staff alert set as Marketing: costs more and Meta may block it. Make a Utility copy.

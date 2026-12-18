@@ -35,7 +35,7 @@ def render_body(body: str | None, params: list[dict]) -> str:
 
 
 # message_templates columns header_components() reads.
-HEADER_COLS = "header_media_type,header_media_url,header_text"
+HEADER_COLS = "header_media_type,header_media_url,header_text,header_source"
 
 
 def header_components(template: dict | None, lead_name: str | None) -> list[dict]:
@@ -45,6 +45,11 @@ def header_components(template: dict | None, lead_name: str | None) -> list[dict
     t = template or {}
     media = (t.get("header_media_type") or "").upper()
     if media in ("IMAGE", "VIDEO", "DOCUMENT"):
+        if (t.get("header_source") or "fixed") != "fixed":
+            # Each customer's own file, or one Anril makes: the stored link is only the sample WhatsApp
+            # reviewed. Async senders use services/template_header.components; here, refuse.
+            from app.services.record_files import NoFile
+            raise NoFile("This message carries each customer's own file; it can't go from here.")
         link = t.get("header_media_url")
         if not link:
             return []

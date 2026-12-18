@@ -255,7 +255,6 @@ export function InstantFormsTab() {
   const [dateTo, setDateTo] = useState(() => localDate());
   const [turningOn, setTurningOn] = useState(false);
   const [syncing, setSyncing] = useState(false);
-  const [settingUpHello, setSettingUpHello] = useState(false);
   const [helloBusy, setHelloBusy] = useState<string | null>(null);
 
   const { data: status, error: statusError, mutate: mutateStatus } = useInstantFormsStatus();
@@ -290,19 +289,6 @@ export function InstantFormsTab() {
       toast.error(errorMessage(error));
     } finally {
       setSyncing(false);
-    }
-  }
-
-  async function handleSetupHello() {
-    setSettingUpHello(true);
-    try {
-      await api.instantForms.setupHello();
-      toast.success("Sent to WhatsApp for approval. This usually takes a few minutes.");
-      await mutateOverview();
-    } catch (error) {
-      toast.error(errorMessage(error));
-    } finally {
-      setSettingUpHello(false);
     }
   }
 
@@ -436,9 +422,9 @@ export function InstantFormsTab() {
                 </span>
               </div>
               {canManage && hello.button && (
-                <button type="button" onClick={handleSetupHello} disabled={settingUpHello} className={TOOLBAR_BUTTON}>
-                  {settingUpHello ? "Sending…" : hello.button}
-                </button>
+                <Link href="/dashboard/templates/setup?focus=form_lead_hello" className={TOOLBAR_BUTTON}>
+                  Set up in Templates →
+                </Link>
               )}
             </div>
           )}
