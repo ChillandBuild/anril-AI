@@ -86,40 +86,61 @@
 .channels i { width: 7px; height: 7px; border-radius: 50%; }
 
 .inboxWrap {
-  transform: perspective(1600px) rotateY(calc(var(--mx, 0) * -7deg - 6deg)) rotateX(calc(var(--my, 0) * 4deg + 2deg));
+  /* A gentle tilt: steeper angles smear the chat text. */
+  transform: perspective(1600px) rotateY(calc(var(--mx, 0) * -4deg - 2.5deg)) rotateX(calc(var(--my, 0) * 2.5deg + 1deg));
   animation: panelIn 1.1s var(--ease) 0.35s both;
 }
 @keyframes panelIn { from { opacity: 0; transform: translateY(50px) scale(0.97); } to { opacity: 1; } }
 .inbox {
-  font-size: clamp(9.5px, 0.972cqw, 15px);
+  font-size: clamp(10.5px, 1.05cqw, 16px);
   display: flex; flex-direction: column; gap: 0.93em;
   padding: 1.57em; border-radius: 1.85em; box-sizing: border-box;
-  background: linear-gradient(160deg, rgba(14, 26, 40, 0.93), rgba(9, 16, 26, 0.9));
+  /* Near-solid, so the halftone behind doesn't show through the text. */
+  background: linear-gradient(160deg, rgba(14, 26, 40, 0.98), rgba(9, 16, 26, 0.97));
   border: 1px solid rgba(255, 255, 255, 0.16);
   -webkit-backdrop-filter: blur(26px) saturate(1.2); backdrop-filter: blur(26px) saturate(1.2);
   box-shadow: 0 50px 100px rgba(10, 21, 40, 0.32), 0 12px 30px rgba(10, 21, 40, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.28);
   color: #F2F3F5; font-family: var(--sans);
+  -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
 }
-.inboxTop { display: flex; align-items: center; gap: 0.65em; font-size: 0.8em; font-weight: 600; color: #D5DAE0; }
+.inboxTop { display: flex; align-items: center; gap: 0.65em; font-size: 0.88em; font-weight: 600; color: #E6EAEE; }
 .wa { width: 0.6em; height: 0.6em; border-radius: 50%; background: #25D366; }
 .hot {
   margin-left: auto; padding: 0.4em 0.9em; border-radius: 99px; background: #0FB7BA; color: #03181F;
-  font-size: 0.92em; font-weight: 800; letter-spacing: 0.08em; animation: pulseHot 2.4s ease-in-out infinite;
+  font-size: 0.92em; font-weight: 800; letter-spacing: 0.08em;
+  opacity: 0; transform: scale(0.8); transition: opacity 0.35s, transform 0.35s var(--ease);
 }
+.hot.on { opacity: 1; transform: none; animation: pulseHot 2.4s ease-in-out infinite; }
 @keyframes pulseHot { 0%, 100% { box-shadow: 0 0 12px rgba(15, 183, 186, 0.4); } 50% { box-shadow: 0 0 30px rgba(15, 183, 186, 0.95); } }
-.bubble { margin: 0; padding: 0.8em 1em; font-size: 1em; font-weight: 500; line-height: 1.4; max-width: 78%; }
-.them { align-self: flex-start; border-radius: 1.15em 1.15em 1.15em 0.3em; background: rgba(255, 255, 255, 0.12); }
+/* Room for three bubbles, so the card keeps its height while messages arrive. */
+.msgs { display: flex; flex-direction: column; gap: 0.93em; min-height: 15.5em; }
+.bubble {
+  margin: 0; padding: 0.8em 1em; font-size: 1em; font-weight: 500; line-height: 1.45; max-width: 78%;
+  animation: pop 0.45s var(--ease) both;
+}
+@keyframes pop { from { opacity: 0; transform: translateY(10px) scale(0.97); } }
+.typing { display: inline-flex; gap: 0.35em; align-items: center; padding: 1em 1.1em; }
+.typing i { width: 0.42em; height: 0.42em; border-radius: 50%; background: #fff; opacity: 0.4; animation: blink 1s infinite; }
+.typing i:nth-child(2) { animation-delay: 0.15s; }
+.typing i:nth-child(3) { animation-delay: 0.3s; }
+.them { align-self: flex-start; border-radius: 1.15em 1.15em 1.15em 0.3em; background: rgba(255, 255, 255, 0.14); }
 .us { align-self: flex-end; border-radius: 1.15em 1.15em 0.3em 1.15em; background: linear-gradient(135deg, #0A9296, #067275); color: #fff; max-width: 84%; }
-.short { max-width: 60%; }
 .assign {
   display: flex; align-items: center; gap: 0.75em; padding: 0.85em 1em; border-radius: 1em;
-  background: rgba(0, 0, 0, 0.3); font-size: 0.86em; font-weight: 500; color: #E3E8EE;
+  background: rgba(255, 255, 255, 0.06); font-size: 0.92em; font-weight: 500; color: #EEF1F4;
+  opacity: 0; transform: translateY(0.55em); transition: opacity 0.4s, transform 0.4s var(--ease);
 }
+.assign.on { opacity: 1; transform: none; }
 .assign span {
   display: grid; place-items: center; width: 2.3em; height: 2.3em; flex: none; border-radius: 50%;
   background: #12324A; border: 1px solid rgba(15, 183, 186, 0.6); color: #7DEFF2; font-size: 0.85em; font-weight: 800;
 }
-.note { font-size: 0.66em; letter-spacing: 0.06em; text-transform: uppercase; color: #9AA5B4; }
+.note { font-size: 0.72em; letter-spacing: 0.06em; text-transform: uppercase; color: #AEB7C3; }
+.fade .msgs, .fade .assign, .fade .hot { opacity: 0; transition: opacity 0.45s; }
+.inboxFoot { display: flex; align-items: center; }
+.steps { display: flex; gap: 0.4em; margin-left: auto; }
+.steps i { width: 1.4em; height: 0.25em; border-radius: 0.25em; background: rgba(255, 255, 255, 0.18); transition: background 0.3s; }
+.steps i.on { background: #0FB7BA; }
 
 /* Narrow laptops: the copy runs closer to the pattern, so the wash reaches further. */
 @media (max-width: 1100px) and (min-width: 901px) {
@@ -153,7 +174,8 @@
   .cta .pill { flex: 1 1 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ln > span, .langs, .langs i, .sub, .cta, .channels, .inboxWrap, .hot { animation: none; }
+  .ln > span, .langs, .langs i, .sub, .cta, .channels, .inboxWrap, .hot.on, .bubble, .typing i { animation: none; }
+  .hot, .assign { transition: none; }
   .glCanvas { transition: none; }
   .pill { transition: none; }
 }

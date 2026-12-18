@@ -1,3 +1,5 @@
+"use client";
+import { ENQUIRIES, useChatDemo } from "./useChatDemo";
 import s from "./HomeHero.module.css";
 
 const CHANNELS = [
@@ -21,24 +23,46 @@ export function HeroChannels() {
   );
 }
 
-/** An example customer chat on a dark glass card. Illustrative copy, labelled as an example, no real data. */
+/** The example customer chats on a dark glass card, played one message at a time like the login panel:
+ *  the customer asks, Anril types and replies, HOT lights up, the hand-off line slides in, then the next
+ *  channel. Illustrative copy, labelled as an example, no real data. */
 export function HeroInbox() {
+  const { k, enquiry, frame: f } = useChatDemo();
+
   return (
     <div className={s.inboxWrap} aria-hidden="true">
-      <div className={s.inbox}>
+      <div className={`${s.inbox} ${f.fade ? s.fade : ""}`}>
         <div className={s.inboxTop}>
-          <span className={s.wa} />
-          WhatsApp
-          <b className={s.hot}>HOT</b>
+          <span className={s.wa} style={{ background: enquiry.dot }} />
+          {enquiry.channel}
+          <b className={`${s.hot} ${f.hot ? s.on : ""}`}>HOT</b>
         </div>
-        <p className={`${s.bubble} ${s.them}`}>Is the showroom open on Sunday?</p>
-        <p className={`${s.bubble} ${s.us}`}>Yes, 10 am to 7 pm. Would you like to book a test drive?</p>
-        <p className={`${s.bubble} ${s.them} ${s.short}`}>Yes please, around 4.</p>
-        <div className={s.assign}>
+        <div className={s.msgs}>
+          {enquiry.msgs.slice(0, f.shown).map(([who, text]) => (
+            <p key={`${k}-${text}`} className={`${s.bubble} ${who === "us" ? s.us : s.them}`}>
+              {text}
+            </p>
+          ))}
+          {f.typing && (
+            <p className={`${s.bubble} ${s.us} ${s.typing}`}>
+              <i />
+              <i />
+              <i />
+            </p>
+          )}
+        </div>
+        <div className={`${s.assign} ${f.done ? s.on : ""}`}>
           <span>TC</span>
-          Assigned to a telecaller, full chat on screen
+          {enquiry.end}
         </div>
-        <small className={s.note}>Example</small>
+        <div className={s.inboxFoot}>
+          <small className={s.note}>Example</small>
+          <span className={s.steps}>
+            {ENQUIRIES.map((e, i) => (
+              <i key={e.channel} className={i === k ? s.on : ""} />
+            ))}
+          </span>
+        </div>
       </div>
     </div>
   );
