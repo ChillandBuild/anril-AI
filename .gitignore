@@ -90,3 +90,22 @@ output
 
 # Local undo copies of live client config (hold real client data, never committed)
 /backups/
+
+# Eval results summary: numbers-only digest of the private eval runs (local only, never committed)
+/Anril-Eval-Results-Summary-2026-12-19.md
+
+# Companion memory real-chat evals: private inputs (real chats + hand-checked answer keys) and verbatim-quote reports
+backend/evals/companion_memory/private/
+backend/evals/companion_memory/results/real-latest.md
+backend/evals/companion_memory/results/save-latest.md
+
+# Companion memory real-chat eval tooling (local only: scripts, their test, numbers-only history)
+backend/evals/companion_memory/from_chat.py
+backend/evals/companion_memory/real.py
+backend/evals/companion_memory/save_check.py
+backend/tests/test_eval_save_check.py
+backend/evals/companion_memory/results/real-history.csv
+backend/evals/companion_memory/results/save-history.csv
+
+# Memory branch segregation report (local only, never committed)
+/Anril-Memory-Git-Segregation-Report.md
