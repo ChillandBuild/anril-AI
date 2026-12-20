@@ -1,4 +1,4 @@
-"""The 35 scheduled jobs as Procrastinate periodic tasks (SPEC.md M2). Each task calls its service
+"""The 36 scheduled jobs as Procrastinate periodic tasks (SPEC.md M2). Each task calls its service
 function with no try/except, so a failure marks the job failed. Cron is UTC; IST is UTC+5:30."""
 import asyncio
 import logging
@@ -15,6 +15,7 @@ RETRY_CLASS: dict[str, str] = {
     "token-health-check": "A",
     "reengagement-rules": "C",
     "silence-nudge": "C",
+    "journeys": "C",   # sends to customers: never retried (a retry could send a step twice)
     "assignment-sweep": "A",
     "recycle-contacts": "A",
     "callback-notifications": "C",
@@ -199,6 +200,13 @@ async def astro_push_reconcile(timestamp: int) -> None:
 async def intake_staleness_sweep(timestamp: int) -> None:
     from app.services.intake import sweep_stale_intake_sessions
     await sweep_stale_intake_sessions()
+
+
+@queue_app.periodic(cron="* * * * *", periodic_id="journeys")
+@queue_app.task(name="journeys", **_one_at_a_time("journeys"), queue="messages")
+async def journeys(timestamp: int) -> None:
+    from app.services.journey_runs import process_due
+    await process_due()
 
 
 @queue_app.periodic(cron="* * * * *", periodic_id="auto-messages")

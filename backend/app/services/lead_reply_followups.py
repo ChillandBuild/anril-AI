@@ -441,7 +441,7 @@ async def _send_step(db, tenant_id: str, fu: dict, k: int, offset_minutes: int, 
         return False
     if _already_logged(db, fu["id"], lead_id, cycle, k, table=table):
         return False
-    status, reason, what, sid = await _deliver(db, tenant_id, lead, step, _window_open(lead, now))
+    status, reason, what, sid = await deliver_step(db, tenant_id, lead, step, _window_open(lead, now))
     if status is None:   # no number free / template under review: wait, tried again later
         fc.record_wait(db, table, key_row, reason or "no_sender", now, base)
         return False
@@ -452,8 +452,10 @@ async def _send_step(db, tenant_id: str, fu: dict, k: int, offset_minutes: int, 
     return status in SENT_STATUSES
 
 
-async def _deliver(db, tenant_id: str, lead: dict, step: dict, window_open: bool):
-    """(status, reason, what, meta_message_id) for the row, or (None, ..) when it must simply wait."""
+async def deliver_step(db, tenant_id: str, lead: dict, step: dict, window_open: bool,
+                       reply_source: str = "reengagement"):
+    """(status, reason, what, meta_message_id) for the row, or (None, ..) when it must simply wait.
+    Shared with journeys (journey_runs.py), which pass reply_source="journey" for their chat rows."""
     from app.services import reengagement_service as reng
     from app.services.send_reasons import REASON_TEXT, plain_reason
 
@@ -463,7 +465,7 @@ async def _deliver(db, tenant_id: str, lead: dict, step: dict, window_open: bool
     async def _template(name: str, variables, status: str):
         try:
             sid = await reng.send_followup_template(db, tenant_id, lead, template_name=name,
-                                                    template_variables=variables)
+                                                    template_variables=variables, reply_source=reply_source)
         except reng.NoSenderAvailable as e:
             return None, getattr(e, "reason", "no_sender"), None, None
         except Exception as e:  # noqa: BLE001
@@ -495,7 +497,7 @@ async def _deliver(db, tenant_id: str, lead: dict, step: dict, window_open: bool
     try:
         db.table("messages").insert({
             "lead_id": str(lead["id"]), "tenant_id": tenant_id, "direction": "outbound", "channel": "whatsapp",
-            "content": text, "is_ai_generated": True, "meta_message_id": sid, "reply_source": "reengagement",
+            "content": text, "is_ai_generated": True, "meta_message_id": sid, "reply_source": reply_source,
         }).execute()
     except Exception as e:  # noqa: BLE001 - the text already went out: it still counts as sent
         logger.error("Lead Reply follow-up: chat row not stored for lead %s: %s", lead.get("id"), e)

@@ -886,12 +886,24 @@ def _came_sync(db, tenant_id: str, booking_id: str) -> tuple[dict, dict]:
     return booking, bsetup.get_service(db, tenant_id, booking["service_id"]) or {}
 
 
+def _start_journeys(db, tenant_id: str, booking: dict, trigger: str) -> None:
+    """Start this business's journeys for the customer (journey_runs.py). Came pressed twice starts nothing
+    new (one run per journey and booking). Never raises: a journey problem must not block the booking action."""
+    try:
+        from app.services import journey_runs
+        journey_runs.start_for_event(db, tenant_id, booking.get("lead_id"), trigger, booking["id"],
+                                     service_id=booking.get("service_id"))
+    except Exception:  # noqa: BLE001
+        logger.exception("bookings: journeys did not start for booking %s", booking.get("id"))
+
+
 async def mark_came(db, tenant_id: str, booking_id: str, *, created_by: str | None = None) -> dict:
     """Came: status came, and the order to finish the bill on. If the order cannot be made the booking is
     still marked came, and the reason comes back in order_error. Came again on a came booking with no
     order tries the order once more."""
     from app.services import booking_orders
     booking, service = await asyncio.to_thread(_came_sync, db, tenant_id, booking_id)
+    await asyncio.to_thread(_start_journeys, db, tenant_id, booking, "booking_came")
     try:
         deal_id = await booking_orders.order_for_came(tenant_id, booking, service, created_by=created_by, db=db)
         return {"deal_id": deal_id, "href": f"/dashboard/deals/orders/{deal_id}", "order_error": None}
@@ -909,6 +921,7 @@ def mark_no_show(db, tenant_id: str, booking_id: str) -> dict:
     from app.services import booking_orders
     booking_orders.release_unpaid_order(tenant_id, booking, db)
     sync_lead_mirror(db, tenant_id, booking.get("lead_id"))
+    _start_journeys(db, tenant_id, booking, "booking_no_show")
     return {**booking, **patch}
 
 

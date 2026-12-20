@@ -37,6 +37,9 @@ _UNIQUE = {
     "whatsapp_form_responses": [("tenant_id", "meta_message_id"), ("tenant_id", "flow_token")],
     "whatsapp_form_bookings": [("tenant_id", "design_id", "slot_start", "seat")],
     "owner_wa_messages": [("meta_message_id",)],
+    "journeys": [("tenant_id", "name")],                       # migration 408
+    "journey_runs": [("journey_id", "lead_id", "ref_id")],     # partial: test runs have no lead_id
+    "journey_sends": [("run_id", "step_index")],
 }
 
 # child table -> (column, on-delete behaviour) when a knowledge_documents row is deleted

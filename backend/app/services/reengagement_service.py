@@ -333,6 +333,7 @@ async def send_followup_template(
     *,
     template_name: str,
     template_variables: list[str] | None,
+    reply_source: str = "reengagement",
 ) -> str | None:
     """Send one follow-up template to a lead and store it in the chat. Returns Meta's message id.
     Raises NoSenderAvailable (try again later, write no log row) or another error (a failed send).
@@ -393,7 +394,7 @@ async def send_followup_template(
             "content": f"[Template Broadcast: {template_name}]",
             "is_ai_generated": True,
             "meta_message_id": sid or "",
-            "reply_source": "reengagement",
+            "reply_source": reply_source,
             **template_fields_by_name(db, tenant_id, template_name, values=[p["text"] for p in parameters]),
         }).execute()
     except Exception as e:  # noqa: BLE001 - Meta already accepted it: the send counts, only the chat row is lost

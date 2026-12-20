@@ -770,3 +770,31 @@ def test_med7_booking_uses_the_catalogue_price_and_caps_the_advance_at_it(msgs, 
     row, info = pub(db, service_id=S2)
     assert got == {"price": 15000, "advance": 15000}                   # 20000 advance capped at the live 15000 price
     assert row["advance_paise"] == 15000
+
+
+# ── Journeys (migration 408): Came / Didn't come start the business's journeys ──
+
+def test_came_starts_journeys_for_this_booking(msgs, monkeypatch):
+    from app.services import booking_orders as bo
+    from app.services import journey_runs
+    monkeypatch.setattr(bo, "order_for_came", AsyncMock(return_value="d1"))
+    started = MagicMock(return_value=1)
+    monkeypatch.setattr(journey_runs, "start_for_event", started)
+    db = make_db()
+    row, _ = book(db)
+    run(bk.mark_came(db, T1, row["id"]))
+    started.assert_called_once()
+    args, kwargs = started.call_args
+    assert args[1:5] == (T1, row["lead_id"], "booking_came", row["id"]) and kwargs["service_id"] == row["service_id"]
+
+
+def test_no_show_starts_journeys_and_a_journey_error_never_blocks_it(msgs, monkeypatch):
+    from app.services import journey_runs
+    monkeypatch.setattr(journey_runs, "start_for_event", MagicMock(side_effect=RuntimeError("boom")))
+    db = make_db()
+    row, _ = book(db)
+    monkeypatch.setattr(bk, "_now", lambda: ist("2026-11-24", "12:00"))
+    out = bk.mark_no_show(db, T1, row["id"])
+    assert out["status"] == "no_show" and db.rows("bookings")[0]["status"] == "no_show"
+    args, _ = journey_runs.start_for_event.call_args
+    assert args[1:5] == (T1, row["lead_id"], "booking_no_show", row["id"])

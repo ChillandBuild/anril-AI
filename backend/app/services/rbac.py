@@ -33,6 +33,8 @@ PERMISSION_CATALOG: list[dict] = [
     {"key": "numbers.manage", "label": "Manage numbers pool", "group": "Messaging"},
     {"key": "auto_messages.view", "label": "View auto-messages", "group": "Messaging"},
     {"key": "auto_messages.manage", "label": "Manage auto-messages", "group": "Messaging"},
+    {"key": "journeys.view", "label": "View journeys", "group": "Messaging"},
+    {"key": "journeys.manage", "label": "Manage journeys", "group": "Messaging"},
     {"key": "brain.view", "label": "View Anril Brain", "group": "AI"},
     {"key": "knowledge.view", "label": "View knowledge base", "group": "AI"},
     {"key": "knowledge.manage", "label": "Manage knowledge base", "group": "AI"},
