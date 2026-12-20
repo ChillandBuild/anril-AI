@@ -56,7 +56,7 @@ def set_items(db, tenant_id: str, lead_id: str, item_ids) -> list[dict]:
     from app.services import journey_starts
     for v in valid:                          # journeys "Asks about an item": newly added items only
         if v["id"] not in before:
-            journey_starts.on_item_asked(db, tenant_id, lead_id, v["id"], add=False)
+            journey_starts.on_item_asked(db, tenant_id, lead_id, v["id"])
     return valid
 
 

@@ -487,7 +487,7 @@ async def test_call_step_adds_a_callback_and_moves_on(db, sends):
     assert job["lead_id"] == who["id"] and job["channel"] == "phone" and job["cadence"] == "callback"
     assert job["status"] == "pending" and job["tenant_id"] == T and job["scheduled_for"] == NOW.isoformat()
     assert job["message_preview"] == "Journey: After delivery. Ask how the fit is"
-    assert db.rows("leads")[0]["call_status"] == "callback"
+    assert db.rows("leads")[0]["call_status"] == "new"   # a journey never rewrites the call status
     [row] = history(db)
     assert row["status"] == "sent" and row["what"] == "Added to Leads to call"
     assert runs(db)[0]["next_index"] == 1
@@ -591,3 +591,53 @@ def test_same_ref_key_starts_once(db):
     assert jr.start_for_event(db, T, who["id"], "birthday", None, ref_key="birthday:2026") == 0
     assert jr.start_for_event(db, T, who["id"], "birthday", None, ref_key="birthday:2027") == 1
     assert {r["ref_key"] for r in runs(db)} == {"birthday:2026", "birthday:2027"}
+
+
+# ── second review fixes ──────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_a_moved_booking_is_sent_with_its_new_time(db, sends):
+    journey(db, [step(0, message_content="See you on {when} for {service}")], trigger="booking_paid")
+    who = lead(db)
+    db.add("booking_services", id="s1", tenant_id=T, name="Facial")
+    b = db.add("bookings", tenant_id=T, lead_id=who["id"], service_id="s1", status="booked",
+               start_at="2026-12-30T05:30:00+00:00")
+    jr.start_for_event(db, T, who["id"], "booking_paid", b["id"], context={"service": "Facial", "when": "Wed 30 Dec, 11:00 AM"})
+    db.table("bookings").update({"start_at": "2026-12-31T08:30:00+00:00"}).eq("id", b["id"]).execute()
+    await run(db)
+    assert sends.whatsapp.await_args.args[1] == "See you on Thu 31 Dec, 2:00 PM for Facial"
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_order_stops_its_journey(db, sends):
+    journey(db, [step(0)], trigger="order_paid")
+    who = lead(db)
+    d = db.add("deals", tenant_id=T, lead_id=who["id"], stage="lost")
+    jr.start_for_event(db, T, who["id"], "order_paid", d["id"])
+    await run(db)
+    sends.whatsapp.assert_not_awaited()
+    assert runs(db)[0]["status"] == "stopped" and runs(db)[0]["stop_reason"] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_booking_stops_its_journey(db, sends):
+    journey(db, [step(0)], trigger="booking_paid")
+    who = lead(db)
+    b = db.add("bookings", tenant_id=T, lead_id=who["id"], status="cancelled", start_at="2026-12-30T05:30:00+00:00")
+    jr.start_for_event(db, T, who["id"], "booking_paid", b["id"])
+    await run(db)
+    sends.whatsapp.assert_not_awaited()
+    assert runs(db)[0]["stop_reason"] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_a_quote_is_not_an_order(db, sends):
+    journey(db, [step(60)], trigger="cart_left", stop_on_ordered=True)
+    who = lead(db)
+    jr.start_for_event(db, T, who["id"], "cart_left", None, ref_key="cart:x", at=NOW - timedelta(hours=2))
+    db.add("deals", tenant_id=T, lead_id=who["id"], stage="quoted", created_at=(NOW - timedelta(hours=1)).isoformat())
+    await run(db)
+    sends.whatsapp.assert_awaited_once()
+    db.add("deals", tenant_id=T, lead_id=who["id"], stage="awaiting_payment",
+           created_at=(NOW - timedelta(minutes=30)).isoformat())
+    assert jr._ordered_since(db, runs(db)[0]) is True

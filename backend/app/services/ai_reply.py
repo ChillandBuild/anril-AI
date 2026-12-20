@@ -2681,10 +2681,10 @@ async def generate_reply(
                 except Exception as img_err:
                     logger.warning("Catalog image send failed for lead %s: %s", lead_id, img_err)
 
-        # Journeys "Asks about an item": the items the model showed. Never raises.
+        # Journeys "Asks about an item": the items shown, when the customer's own message asked. Never raises.
         if sid and deal_outcome and deal_outcome.image_item_ids:
             from app.services import journey_starts
-            journey_starts.on_items_shown(db, tenant_id, str(lead_id), deal_outcome.image_item_ids)
+            journey_starts.on_items_shown(db, tenant_id, str(lead_id), deal_outcome.image_item_ids, message)
 
         # Shop files the model picked (send_file), after the words and photos.
         if _wa_phone and sid and deal_outcome and deal_outcome.file_ids:

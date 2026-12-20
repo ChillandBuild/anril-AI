@@ -38,6 +38,8 @@ _WORDS = {
     "ordered": "They placed an order after this journey started",
     "no_call": "They can't be called (Do Not Call or Said stop)",
     "deleted": "The customer was deleted",
+    "cancelled": "The order or booking was cancelled",
+    "replaced": "A newer date replaced it",
 }
 
 # What a test run fills in for a start's details (journey_starts.py; the editor lists them as DETAIL_FIELDS), so the test reads like the real one.
@@ -72,11 +74,13 @@ def _due_after(step: dict, at: datetime, test: bool) -> datetime:
 
 def start_for_event(db, tenant_id: str, lead_id: str | None, trigger: str, ref_id: str | None,
                     service_id: str | None = None, at: datetime | None = None, *, ref_key: str | None = None,
-                    context: dict | None = None, once_while_running: bool = False) -> int:
+                    context: dict | None = None, once_while_running: bool = False,
+                    replace_running: bool = False) -> int:
     """Start a run in every enabled journey with this start. Returns how many started; never raises, so a
     journey problem can never stop the action that called it. ref_id / ref_key say what started it (the
     once-only index lets the same pair start once); context is the run's own details for its steps;
-    once_while_running skips a journey this customer is already in."""
+    once_while_running skips a journey this customer is already in; replace_running stops this customer's running
+    runs of the journey for the same ref_id first (the order's date moved again: only the newest date is said)."""
     if not lead_id:
         return 0
     try:
@@ -93,7 +97,7 @@ def start_for_event(db, tenant_id: str, lead_id: str | None, trigger: str, ref_i
                                        .eq("status", "running").limit(1).execute().data):
                 continue
             try:
-                db.table(RUNS).insert({
+                inserted = db.table(RUNS).insert({
                     "tenant_id": tenant_id, "journey_id": j["id"], "journey_version": j.get("version") or 1,
                     "steps": steps, "lead_id": lead_id, "ref_id": ref_id, "ref_key": ref_key,
                     "context": dict(context or {}), "test_phone": None,
@@ -102,6 +106,11 @@ def start_for_event(db, tenant_id: str, lead_id: str | None, trigger: str, ref_i
                     "created_at": _iso(utcnow()), "updated_at": _iso(utcnow()),
                 }).execute()
                 started += 1
+                if replace_running and ref_id and inserted.data:   # only once the new run exists
+                    (db.table(RUNS).update({"status": "stopped", "stop_reason": "replaced", "next_at": None,
+                                            "hold_until": None, "updated_at": _iso(utcnow())})
+                     .eq("journey_id", j["id"]).eq("lead_id", lead_id).eq("ref_id", ref_id).eq("status", "running")
+                     .neq("id", inserted.data[0]["id"]).execute())
             except Exception as e:  # noqa: BLE001
                 if not fc._is_duplicate(e):    # Came pressed twice: the run already exists
                     raise
@@ -218,14 +227,48 @@ def _booked_since(db, run: dict, now: datetime) -> bool:
     return False
 
 
+ORDER_TRIGGERS = frozenset({"order_paid", "order_delivered", "order_date_moved"})
+BOOKING_REF_TRIGGERS = frozenset({"booking_came", "booking_no_show", "booking_paid"})
+PLACED = ("awaiting_payment", "won")            # a quote is not an order
+
+
+def _ref_cancelled(db, run: dict, trigger: str | None) -> bool:
+    """The order or booking that started the run was cancelled since."""
+    ref = run.get("ref_id")
+    if not ref:
+        return False
+    if trigger in ORDER_TRIGGERS:
+        rows = db.table("deals").select("stage").eq("tenant_id", run["tenant_id"]).eq("id", ref).limit(1).execute().data
+        return bool(rows) and rows[0].get("stage") == "lost"
+    if trigger in BOOKING_REF_TRIGGERS:
+        rows = (db.table("bookings").select("status").eq("tenant_id", run["tenant_id"]).eq("id", ref).limit(1)
+                .execute().data)
+        return bool(rows) and rows[0].get("status") == "cancelled"
+    return False
+
+
+def _fresh_context(db, run: dict, trigger: str | None) -> dict:
+    """The run's details, with the booking's time read again: a booking moved since the run started is said
+    with its new time."""
+    context = dict(run.get("context") or {})
+    if trigger == "booking_paid" and run.get("ref_id") and "when" in context:
+        from app.services.booking_messages import when_text
+        rows = (db.table("bookings").select("start_at").eq("tenant_id", run["tenant_id"]).eq("id", run["ref_id"])
+                .limit(1).execute().data)
+        if rows and rows[0].get("start_at"):
+            context["when"] = when_text(rows[0]["start_at"])
+    return context
+
+
 def _ordered_since(db, run: dict) -> bool:
-    """An order made after the run started, other than the one that started it, and not cancelled."""
+    """An order placed after the run started, other than the one that started it (quotes and cancelled ones
+    don't count)."""
     started = run.get("started_at")
     if not started:
         return False
     rows = (db.table("deals").select("id, stage").eq("tenant_id", run["tenant_id"]).eq("lead_id", run["lead_id"])
             .gt("created_at", started).execute().data or [])
-    return any(str(r["id"]) != str(run.get("ref_id")) and r.get("stage") != "lost" for r in rows)
+    return any(str(r["id"]) != str(run.get("ref_id")) and r.get("stage") in PLACED for r in rows)
 
 
 def _already_sent(db, run: dict, skip: dict, now: datetime) -> bool:
@@ -243,6 +286,8 @@ def check(db, tenant_id: str, run: dict, journey: dict, lead: dict, step: dict, 
     block = lead_blocks_automated_outbound(lead)
     if block:
         return "stop", fc.BLOCK_CODES.get(block, "blocked"), None
+    if _ref_cancelled(db, run, journey.get("trigger")):
+        return "stop", "cancelled", None
     started = _ts(run.get("started_at"))
     last_in = _ts(lead.get("last_inbound_at"))
     if journey.get("stop_on_reply") and last_in and started and last_in > started:
@@ -343,9 +388,10 @@ async def _advance(db, run: dict, journey: dict | None, lead: dict | None, now: 
     if step.get("message_type") == "call":
         _call_step(db, run, k, step, lead, journey.get("name") or "Journey", now)
         return 0
-    status, reason, what, sid = await lr.deliver_step(db, str(run["tenant_id"]), lead, fill_step(step, run, lead),
+    filled = {**run, "context": _fresh_context(db, run, journey.get("trigger"))}
+    status, reason, what, sid = await lr.deliver_step(db, str(run["tenant_id"]), lead, fill_step(step, filled, lead),
                                                       lr._window_open(lead, now), reply_source="journey",
-                                                      values=run.get("context") or {})
+                                                      values=filled["context"])
     if status is None:                       # no number free / template not approved right now
         _record(db, run, k, "waiting", reason or "no_sender")
         _hold(db, run, now + SHORT_HOLD)
@@ -384,7 +430,7 @@ def _call_step(db, run: dict, k: int, step: dict, lead: dict, journey_name: str,
         _record(db, run, k, "skipped", "no_call")
     else:
         note = f"Journey: {journey_name}." + (f" {step['note']}" if step.get("note") else "")
-        callbacks.add_callback(db, str(run["tenant_id"]), lead, _iso(now), note)
+        callbacks.add_callback(db, str(run["tenant_id"]), lead, _iso(now), note, set_status=False)
         try:
             _record(db, run, k, "sent", what="Added to Leads to call")
         except Exception:                    # the call is saved: never add it again (like a sent message)

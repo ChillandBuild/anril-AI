@@ -4,7 +4,8 @@ The booking starts (Came, Didn't come) are called from services/bookings.py. The
 - on_paid: deals.mark_won, after its claim (a booking advance -> booking_paid, else order_paid);
 - on_delivered: orders.move_delivery, action delivered;
 - on_date_moved: orders.change_ready_by, only when staff move the date later;
-- on_item_asked: the AI showing a catalogue item (ai_reply) and staff adding one to Interested in;
+- on_item_asked: staff adding an item to Interested in, and the AI showing one the customer's own message
+  asked about (named it, or asked the price) - not the AI's own suggestions;
 - scan_carts / scan_birthdays: the every-10-minutes job (queue/tasks.py).
 Every function returns how many runs started and never raises: a journey problem must never stop a payment,
 a delivery or a reply. Each run carries its own details for its steps to say; the editor lists the same keys per start
@@ -12,6 +13,7 @@ a delivery or a reply. Each run carries its own details for its steps to say; th
 """
 import functools
 import logging
+import re
 from datetime import date, datetime, timedelta
 
 from app.services import journey_runs as jr
@@ -20,7 +22,8 @@ from app.services.booking_messages import IST, when_text
 logger = logging.getLogger(__name__)
 
 CART_IDLE = timedelta(hours=1)        # a cart untouched this long, with no order since, counts as left
-CART_LOOKBACK = timedelta(hours=25)   # older carts are not picked up (a missed scan never sends days late)
+CART_LOOKBACK = timedelta(hours=4)    # older carts are not picked up: switching the journey on, or a missed scan,
+                                      # never messages a day's worth of old carts
 BIRTHDAY_HOUR = 10                    # birthday runs start from 10:00 AM India time on the day
 PAGE = 100   # ids per in_() filter: PostgREST puts the list in the URL
 
@@ -101,12 +104,16 @@ def on_booking(db, tenant_id: str, booking: dict, trigger: str) -> int:
 
 
 def _booking_paid(db, tenant_id: str, deal: dict) -> int | None:
-    """"A booking advance is paid" for the booking this order belongs to; None when it is no booking's."""
-    booking = (db.table("bookings").select("id, lead_id, service_id, start_at").eq("tenant_id", tenant_id)
+    """"A booking advance is paid" for the booking this order belongs to; None when it is no booking's. Only
+    before the visit: money taken at or after it is no advance (and a booking's order is never "an order is paid")."""
+    booking = (db.table("bookings").select("id, lead_id, service_id, start_at, status").eq("tenant_id", tenant_id)
                .eq("deal_id", deal["id"]).limit(1).execute().data or [])
     if not booking:
         return None
     b = booking[0]
+    starts = jr._ts(b.get("start_at"))
+    if b.get("status") not in ("held", "booked") or not starts or starts <= jr.utcnow():
+        return 0
     context = {"service": _service_name(db, tenant_id, b.get("service_id")), "when": when_text(b.get("start_at"))}
     return _start(db, tenant_id, b.get("lead_id") or deal.get("lead_id"), "booking_paid", b["id"],
                   service_id=b.get("service_id"), context=context)
@@ -146,38 +153,54 @@ def on_delivered(db, tenant_id: str, deal: dict) -> int:
 def on_date_moved(db, tenant_id: str, deal: dict, new_date: date) -> int:
     from app.services import deals
     return _start(db, tenant_id, deal.get("lead_id"), "order_date_moved", deal["id"],
-                  ref_key=f"date:{new_date.isoformat()}",
+                  ref_key=f"date:{new_date.isoformat()}", replace_running=True,
                   context={"order_number": deals.order_code(deal), "new_date": _day_words(new_date)})
 
 
 # ── item asks ────────────────────────────────────────────────────
 
 @_safe
-def on_item_asked(db, tenant_id: str, lead_id: str, item_id: str, *, add: bool = True) -> int:
-    """add: also put the item on the customer's Interested in (the AI path; staff already saved it)."""
+def on_item_asked(db, tenant_id: str, lead_id: str, item_id: str) -> int:
+    """One run per item a day, and none while this customer is already in the journey. Never touches the
+    customer's Interested in: that list is the team's."""
     from app.services import deals
     item = (db.table("catalog_items").select("id, name, price_paise").eq("tenant_id", tenant_id)
             .eq("id", str(item_id)).limit(1).execute().data or [])
     if not item or not lead_id:
         return 0
-    if add:
-        rows = (db.table("leads").select("interested_item_ids").eq("tenant_id", tenant_id).eq("id", str(lead_id))
-                .limit(1).execute().data or [])
-        have = [str(i) for i in ((rows[0].get("interested_item_ids") if rows else None) or [])]
-        if rows and str(item_id) not in have:
-            from app.services.interested_in import MAX_ITEMS     # the newest stay, like the staff list's cap
-            (db.table("leads").update({"interested_item_ids": (have + [str(item_id)])[-MAX_ITEMS:]})
-             .eq("id", str(lead_id)).eq("tenant_id", tenant_id).execute())
     price = item[0].get("price_paise")
     context = {"item": item[0].get("name") or "", "price": deals._rupees(int(price)) if price is not None else ""}
-    return _start(db, tenant_id, lead_id, "item_asked", ref_key=f"item:{item_id}", context=context,
+    day = jr.utcnow().astimezone(IST).date().isoformat()
+    return _start(db, tenant_id, lead_id, "item_asked", ref_key=f"item:{item_id}:{day}", context=context,
                   once_while_running=True)
 
 
+# Asking the price, in English, Tanglish and Tamil.
+_PRICE_WORDS = re.compile(r"\b(price|prices|rate|rates|cost|how much|evlo|evvalavu|evlavu|vilai|amount)\b|விலை|எவ்வளவு|ரேட்",
+                          re.IGNORECASE)
+_PLAIN_WORDS = {"with", "pack", "size", "free", "combo", "item", "pure", "colour", "color", "design", "style",
+                "best", "full", "half", "plain", "small", "large", "medium", "black", "white"}
+
+
+def _asked(message: str, name: str) -> bool:
+    """The customer's message names the item (a word of its name, 4+ letters) or asks the price."""
+    text = (message or "").lower()
+    if _PRICE_WORDS.search(text):
+        return True
+    words = [w for w in re.findall(r"[a-z]+", (name or "").lower()) if len(w) >= 4 and w not in _PLAIN_WORDS]
+    return any(w in text for w in words)
+
+
 @_safe
-def on_items_shown(db, tenant_id: str, lead_id: str, item_ids) -> int:
-    """The catalogue items the AI showed in its reply (ai_reply; already checked against the catalogue)."""
-    return sum(on_item_asked(db, tenant_id, lead_id, str(i)) for i in dict.fromkeys(item_ids or []))
+def on_items_shown(db, tenant_id: str, lead_id: str, item_ids, message: str | None) -> int:
+    """The catalogue items the AI showed in its reply (ai_reply), counted only when the customer's own message
+    asked about them: an item the AI suggested on its own is not an ask."""
+    ids = list(dict.fromkeys(str(i) for i in (item_ids or [])))
+    if not ids or not lead_id:
+        return 0
+    names = {str(r["id"]): r.get("name") or "" for r in (db.table("catalog_items").select("id, name")
+             .eq("tenant_id", tenant_id).in_("id", ids).execute().data or [])}
+    return sum(on_item_asked(db, tenant_id, lead_id, i) for i in ids if i in names and _asked(message or "", names[i]))
 
 
 # ── the every-10-minutes scans ───────────────────────────────────
@@ -192,9 +215,15 @@ def scan_carts(db, now: datetime) -> int:
     tenants = _enabled_tenants(db, "cart_left")
     if not tenants:
         return 0
-    carts = (db.table("shop_carts").select("tenant_id, lead_id, lines, updated_at").in_("tenant_id", list(tenants))
-             .lte("updated_at", jr._iso(now - CART_IDLE)).gte("updated_at", jr._iso(now - CART_LOOKBACK))
-             .execute().data or [])
+    carts: list[dict] = []
+    while True:                              # paged: one answer is capped at the database's row limit
+        page = (db.table("shop_carts").select("tenant_id, lead_id, lines, updated_at").in_("tenant_id", list(tenants))
+                .lte("updated_at", jr._iso(now - CART_IDLE)).gte("updated_at", jr._iso(now - CART_LOOKBACK))
+                .order("tenant_id").order("lead_id")          # the table's key (it has no id column)
+                .range(len(carts), len(carts) + PAGE - 1).execute().data or [])
+        carts += page
+        if len(page) < PAGE:
+            break
     carts = [c for c in carts if c.get("lines") and c.get("lead_id")]
     started = 0
     for tenant_id, journey_ids in tenants.items():
@@ -209,7 +238,7 @@ def scan_carts(db, now: datetime) -> int:
                     .gt("created_at", c["updated_at"]).limit(1).execute().data):
                 continue                     # they ordered after touching the cart
             items = sum(int(line.get("qty") or 1) for line in c["lines"])
-            started += _start(db, tenant_id, lead_id, "cart_left", ref_key=key,
+            started += _start(db, tenant_id, lead_id, "cart_left", ref_key=key, once_while_running=True,
                               context={"cart_link": _cart_link(db, tenant_id, lead_id), "items": str(items)})
     return started
 

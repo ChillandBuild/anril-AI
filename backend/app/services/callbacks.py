@@ -14,8 +14,9 @@ def can_call(lead: dict) -> bool:
 
 
 def add_callback(db, tenant_id: str, lead: dict, when_iso: str, note: str | None,
-                 by_caller_id: str | None = None) -> dict:
-    """Save the call and mark the lead "callback". Callers check can_call() first. Returns the row."""
+                 by_caller_id: str | None = None, *, set_status: bool = True) -> dict:
+    """Save the call and, when set_status, mark the lead "callback" (a person scheduling it; a journey leaves the
+    caller's own status alone: the call list reads these rows, not the status). Callers check can_call() first."""
     row = db.table("follow_up_jobs").insert({
         "lead_id": str(lead["id"]),
         "channel": "phone",
@@ -26,7 +27,7 @@ def add_callback(db, tenant_id: str, lead: dict, when_iso: str, note: str | None
         "scheduled_by_caller_id": by_caller_id,
         "tenant_id": tenant_id,
     }).execute()
-    if lead.get("call_status") not in CLOSED_LEAD_STATUSES and not lead.get("converted_at"):
+    if set_status and lead.get("call_status") not in CLOSED_LEAD_STATUSES and not lead.get("converted_at"):
         # A closed or converted customer keeps their status; the scheduled call is still saved. Never raises
         # once the call is saved, so a caller retrying on an error can't save it twice.
         try:

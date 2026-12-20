@@ -66,7 +66,7 @@ def test_paid_booking_advance_starts_booking_paid(db):
     d = deal(db, who)
     db.add("booking_services", id="s1", tenant_id=T, name="Facial")
     b = db.add("bookings", tenant_id=T, lead_id=who["id"], deal_id=d["id"], service_id="s1",
-               start_at="2026-12-30T05:30:00+00:00")
+               start_at="2026-12-30T05:30:00+00:00", status="booked")
     assert js.on_paid(db, T, d) == 1
     [r] = runs(db, "booking_paid")
     assert r["ref_id"] == b["id"] and r["context"] == {"service": "Facial", "when": "Wed 30 Dec, 11:00 AM"}
@@ -154,16 +154,18 @@ def test_change_ready_by_refuses_delivered_cancelled_and_past(db, fields, value,
 
 # ── item asks ────────────────────────────────────────────────────
 
-def test_item_ask_starts_item_asked_and_adds_interest(db):
+def test_item_ask_starts_item_asked_once_a_day_and_leaves_interested_in_alone(db):
     journey(db, "item_asked")
     who = lead(db, interested_item_ids=["i0"])
     db.add("catalog_items", id="i1", tenant_id=T, name="Silk saree", price_paise=240000)
-    db.add("catalog_items", id="i0", tenant_id=T, name="Old pick", price_paise=100)
     assert js.on_item_asked(db, T, who["id"], "i1") == 1
     [r] = runs(db)
-    assert r["ref_key"] == "item:i1" and r["context"] == {"item": "Silk saree", "price": "₹2,400"}
-    assert db.rows("leads")[0]["interested_item_ids"] == ["i0", "i1"]
-    assert js.on_item_asked(db, T, who["id"], "i1") == 0            # same item: once
+    assert r["ref_key"] == "item:i1:2026-12-21" and r["context"] == {"item": "Silk saree", "price": "₹2,400"}
+    assert db.rows("leads")[0]["interested_item_ids"] == ["i0"]      # staff's list is theirs
+    assert js.on_item_asked(db, T, who["id"], "i1") == 0            # same item, same day: once
+    db.table("journey_runs").update({"status": "finished"}).eq("id", r["id"]).execute()
+    with patch.object(jr, "utcnow", return_value=NOW + timedelta(days=30)):
+        assert js.on_item_asked(db, T, who["id"], "i1") == 1        # asked again a month later
 
 
 def test_item_from_another_business_starts_nothing(db):
@@ -182,7 +184,7 @@ def test_staff_interest_starts_only_new_items(db):
         db.add("catalog_items", id=i, tenant_id=T, name=i, price_paise=100)
     with patch.object(js, "on_item_asked", return_value=1) as asked:
         interested_in.set_items(db, T, who["id"], ["i1", "i2"])
-    asked.assert_called_once_with(db, T, who["id"], "i2", add=False)
+    asked.assert_called_once_with(db, T, who["id"], "i2")
 
 
 # ── carts ────────────────────────────────────────────────────────
@@ -203,7 +205,7 @@ def test_cart_left_an_hour_starts_once(db):
     assert r["ref_key"] == f"cart:{c['updated_at']}" and r["context"] == {"cart_link": "https://x/shop/tok", "items": "2"}
 
 
-@pytest.mark.parametrize("hours_ago,lines", [(0.5, [{"item_id": "i1", "qty": 1}]), (26, [{"item_id": "i1", "qty": 1}]),
+@pytest.mark.parametrize("hours_ago,lines", [(0.5, [{"item_id": "i1", "qty": 1}]), (5, [{"item_id": "i1", "qty": 1}]),
                                               (2, [])])
 def test_fresh_old_or_empty_cart_starts_nothing(db, hours_ago, lines):
     journey(db, "cart_left")
@@ -257,13 +259,18 @@ def test_scans_never_raise():
     assert js.scan_carts(broken, NOW) == 0 and js.scan_birthdays(broken, NOW) == 0
 
 
-def test_items_the_ai_shows_start_once_each_and_never_raise(db):
+def test_items_the_ai_shows_count_only_when_the_customer_asked(db):
+    db.add("catalog_items", id="i1", tenant_id=T, name="Silk Saree", price_paise=100)
+    db.add("catalog_items", id="i2", tenant_id=T, name="Cotton Kurti", price_paise=100)
     with patch.object(js, "on_item_asked", return_value=1) as asked:
-        assert js.on_items_shown(db, T, "l1", ["i1", "i1", "i2"]) == 2
-    assert [c.args[3] for c in asked.call_args_list] == ["i1", "i2"]
-    assert js.on_items_shown(db, T, "l1", None) == 0
+        assert js.on_items_shown(db, T, "l1", ["i1", "i1", "i2"], "Do you have sarees?") == 1   # named
+        assert js.on_items_shown(db, T, "l1", ["i1", "i2"], "hi, good morning") == 0          # AI's own pick
+        assert js.on_items_shown(db, T, "l1", ["i2"], "intha dress evlo?") == 1               # price asked
+        assert js.on_items_shown(db, T, "l1", ["i2"], "இதன் விலை என்ன") == 1                  # price, in Tamil
+    assert [c.args[3] for c in asked.call_args_list] == ["i1", "i2", "i2"]
+    assert js.on_items_shown(db, T, "l1", None, "sarees") == 0
     with patch.object(js, "on_item_asked", side_effect=RuntimeError("boom")):
-        assert js.on_items_shown(db, T, "l1", ["i1"]) == 0
+        assert js.on_items_shown(db, T, "l1", ["i1"], "saree") == 0
 
 
 def test_change_date_route_saves_and_explains_a_refusal(db):
@@ -317,15 +324,13 @@ def test_scans_look_up_runs_in_small_batches(db):
     assert max(sizes) <= 100           # a long in_() list goes in the URL
 
 
-def test_ai_item_asks_keep_interested_in_within_its_cap(db):
-    from app.services.interested_in import MAX_ITEMS
+def test_ai_item_asks_never_touch_interested_in(db):
     journey(db, "item_asked")
-    have = [f"old{i}" for i in range(MAX_ITEMS)]
+    have = [f"old{i}" for i in range(10)]
     who = lead(db, interested_item_ids=have)
-    db.add("catalog_items", id="new", tenant_id=T, name="New", price_paise=100)
-    js.on_item_asked(db, T, who["id"], "new")
-    saved = db.rows("leads")[0]["interested_item_ids"]
-    assert len(saved) == MAX_ITEMS and saved[-1] == "new" and "old0" not in saved
+    db.add("catalog_items", id="new", tenant_id=T, name="New saree", price_paise=100)
+    js.on_items_shown(db, T, who["id"], ["new"], "saree price?")
+    assert db.rows("leads")[0]["interested_item_ids"] == have
 
 
 def test_a_partly_paid_booking_advance_starts_booking_paid_once(db):
@@ -335,7 +340,7 @@ def test_a_partly_paid_booking_advance_starts_booking_paid_once(db):
     d = deal(db, who, stage="quoted", total_paise=200000, paid_paise=0)
     db.add("booking_services", id="s1", tenant_id=T, name="Facial")
     b = db.add("bookings", tenant_id=T, lead_id=who["id"], deal_id=d["id"], service_id="s1",
-               start_at="2026-12-30T05:30:00+00:00")
+               start_at="2026-12-30T05:30:00+00:00", status="booked")
     with patch.object(deals, "_insert_payment", return_value=True), patch.object(deals, "_payment_seen", return_value=False):
         out = deals.record_payment(T, d["id"], 50000, "cash", db=db)
     assert out["status"] == "recorded" and out["won"] is False
@@ -351,3 +356,90 @@ def test_a_partly_paid_order_starts_nothing(db):
     with patch.object(deals, "_insert_payment", return_value=True), patch.object(deals, "_payment_seen", return_value=False):
         deals.record_payment(T, d["id"], 50000, "cash", db=db)
     assert runs(db) == []
+
+
+# ── second review fixes ──────────────────────────────────────────
+
+def test_a_changed_cart_starts_no_second_run_while_one_runs(db):
+    journey(db, "cart_left")
+    who = lead(db)
+    c = cart(db, who, hours_ago=2)
+    with patch.object(js, "_cart_link", return_value="https://x/shop/tok"):
+        assert js.scan_carts(db, NOW) == 1
+        db.table("shop_carts").update({"updated_at": (NOW - timedelta(hours=1.5)).isoformat()}).eq("lead_id", c["lead_id"]).execute()
+        assert js.scan_carts(db, NOW) == 0
+    assert len(runs(db)) == 1
+
+
+def test_cart_scan_reads_every_cart_past_the_row_cap(db):
+    journey(db, "cart_left")
+    db.max_rows = 100
+    for _ in range(150):
+        cart(db, lead(db), hours_ago=2)
+    with patch.object(js, "_cart_link", return_value="https://x/shop/tok"):
+        assert js.scan_carts(db, NOW) == 150
+
+
+def test_moving_the_date_again_replaces_the_earlier_run(db):
+    journey(db, "order_date_moved")
+    d = deal(db, lead(db), stage="awaiting_payment")
+    assert js.on_date_moved(db, T, d, date(2026, 12, 28)) == 1
+    assert js.on_date_moved(db, T, d, date(2026, 12, 31)) == 1
+    old, new = sorted(runs(db), key=lambda r: r["ref_key"])
+    assert old["status"] == "stopped" and old["stop_reason"] == "replaced"
+    assert new["status"] == "running" and new["context"]["new_date"] == "Thu 31 Dec"
+
+
+def _booking(db, who, d, start_at, status="booked"):
+    db.add("booking_services", id="s1", tenant_id=T, name="Facial")
+    return db.add("bookings", tenant_id=T, lead_id=who["id"], deal_id=d["id"], service_id="s1",
+                  start_at=start_at, status=status)
+
+
+def test_paying_at_the_visit_is_no_advance(db):
+    journey(db, "booking_paid")
+    journey(db, "order_paid")
+    who = lead(db)
+    d = deal(db, who, stage="awaiting_payment", paid_paise=0)
+    _booking(db, who, d, (NOW - timedelta(hours=1)).isoformat(), status="came")
+    assert js.on_part_paid(db, T, d) == 0
+    assert js.on_paid(db, T, d) == 0                     # a booking's own order: never "an order is paid"
+    assert runs(db) == []
+
+
+def test_an_advance_before_the_visit_still_starts(db):
+    journey(db, "booking_paid")
+    who = lead(db)
+    d = deal(db, who, stage="awaiting_payment", paid_paise=0)
+    _booking(db, who, d, (NOW + timedelta(days=2)).isoformat())
+    assert js.on_part_paid(db, T, d) == 1
+
+
+def test_moving_back_to_an_earlier_date_keeps_the_running_run(db):
+    journey(db, "order_date_moved")
+    d = deal(db, lead(db), stage="awaiting_payment")
+    js.on_date_moved(db, T, d, date(2026, 12, 31))
+    js.on_date_moved(db, T, d, date(2027, 1, 2))
+    assert js.on_date_moved(db, T, d, date(2026, 12, 31)) == 0      # that date already had its run
+    assert [r["ref_key"] for r in runs(db) if r["status"] == "running"] == ["date:2027-01-02"]
+
+
+def test_cart_scan_reads_only_real_cart_columns(db):
+    """The fake database takes any column; the real shop_carts (migration 364) has no id."""
+    import pathlib
+    import re
+    sql = (pathlib.Path(__file__).parents[1] / "supabase/migrations/364_whatsapp_shop.sql").read_text(encoding="utf-8")
+    block = sql.split("CREATE TABLE IF NOT EXISTS shop_carts (")[1].split(");")[0]
+    real = {m.group(1) for m in re.finditer(r"^\s*([a-z_]+)\s+[a-z]", block, re.M)} - {"primary"}
+    journey(db, "cart_left")
+    asked: list[str] = []
+    real_table = db.table
+    def spy(name):
+        q = real_table(name)
+        if name == "shop_carts":
+            orig = q.select
+            q.select = lambda cols, *a, **k: (asked.append(cols), orig(cols, *a, **k))[1]
+        return q
+    with patch.object(db, "table", side_effect=spy):
+        js.scan_carts(db, NOW)
+    assert asked and all({c.strip() for c in cols.split(",")} <= real for cols in asked), (asked, real)
