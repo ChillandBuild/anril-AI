@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { History, MessageCircle, Smartphone } from "lucide-react";
 import { API_URL, getAuthHeaders } from "@/lib/api";
@@ -6,11 +7,21 @@ import { relTime } from "@/lib/operator";
 import { formatDate } from "@/lib/utils";
 import { AiraLoader } from "@/components/AiraLoader";
 import { ConfirmModal } from "@/components/ConfirmModal";
+import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { SettingsSection } from "./SettingsSection";
 
 type Phone = { id: string; ends: string; since: string | null; last_used: string | null };
 type Recent = { id: string; status: "done" | "undone" | "failed"; result: string | null; created_at: string };
-type Status = { on: boolean; mode?: "menus" | "ai"; number?: string | null; connected?: Phone | null; waiting?: Phone | null; recent?: Recent[] };
+type Status = {
+  on: boolean;
+  mode?: "menus" | "ai";
+  number?: string | null;
+  connected?: Phone | null;
+  waiting?: Phone | null;
+  recent?: Recent[];
+  /** All 3 alert templates approved. They go in from Templates › Set up templates only. */
+  alerts_approved?: boolean;
+};
 type Start = { text: string; number: string; link: string; minutes: number };
 type ApiError = Error & { status?: number };
 
@@ -56,7 +67,24 @@ async function call<T>(path: string, method: "GET" | "POST" = "GET", body?: unkn
   return res.json();
 }
 
+/** The 3 alert templates are sent for approval from Templates › Set up templates only. */
+export function AlertsNotApprovedNote({ canTemplates }: { canTemplates: boolean }) {
+  return (
+    <p role="status" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 font-body text-xs text-amber-800">
+      Alerts reach your WhatsApp only after you message Anril, until WhatsApp approves 3 alert messages.{" "}
+      {canTemplates ? (
+        <Link href="/dashboard/templates/setup?focus=owner_customer_waiting" className="font-semibold underline">
+          Set up in Templates →
+        </Link>
+      ) : (
+        "Ask the owner to set them up in Templates."
+      )}
+    </p>
+  );
+}
+
 export function OwnerWhatsappPanel() {
+  const { role, permissions } = useAuthRole();
   const [data, setData] = useState<Status | null>(null);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error" | "not_owner">("loading");
   const [code, setCode] = useState<(Start & { until: number }) | null>(null);
@@ -169,6 +197,7 @@ export function OwnerWhatsappPanel() {
   }
 
   const connected = data.connected ?? null;
+  const canTemplates = role === "owner" || permissions.includes("templates.manage");
   const onMenus = data.mode === "menus";
 
   return (
@@ -258,6 +287,7 @@ export function OwnerWhatsappPanel() {
                 Disconnect
               </button>
             </div>
+            {data.alerts_approved === false && <AlertsNotApprovedNote canTemplates={canTemplates} />}
           </div>
         ) : (
           <div>

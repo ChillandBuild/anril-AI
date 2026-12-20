@@ -2782,11 +2782,6 @@ export const api = {
       apiFetch<{ templates: { name: string; language: string; status: string; body: string | null }[]; problem: string | null }>(
         "/api/v1/otp-console/whatsapp-templates",
       ),
-    createWhatsappTemplate: (data: { name: string; language: string }) =>
-      apiFetch<{ name: string; language: string; status: string }>("/api/v1/otp-console/whatsapp-templates", {
-        method: "POST",
-        body: JSON.stringify(data),
-      }),
     keys: () => apiFetch<{ keys: OtpKey[] }>("/api/v1/otp-console/keys"),
     createKey: () =>
       apiFetch<{ id: string; key: string; key_prefix: string; created_at: string }>("/api/v1/otp-console/keys", { method: "POST" }),

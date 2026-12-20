@@ -78,7 +78,7 @@ async def test_settings_says_to_connect_a_number_first():
             row["role"] = "standby"
     with running(db):
         assert route.status(OWNER_CTX) == {"on": True, "number": None, "mode": "ai", "connected": None, "waiting": None,
-                                           "recent": []}
+                                           "recent": [], "alerts_approved": False}
         with pytest.raises(HTTPException) as e:
             route.start(OWNER_CTX)
     assert e.value.status_code == 409 and "WhatsApp number" in e.value.detail
@@ -246,33 +246,33 @@ async def test_the_menus_show_staff_only_what_their_role_allows_and_a_made_up_ta
 
 
 @pytest.mark.asyncio
-async def test_connecting_sends_the_alert_templates_for_approval_in_the_business_account():
-    from unittest.mock import MagicMock
-    from app.owner_wa import templates
+async def test_confirming_a_phone_sends_no_template_for_approval():
+    """Set up templates is the only place templates go to WhatsApp (Prem, 2026-12-20)."""
     from app.routes import owner_whatsapp as route
     db = world()
-    tasks = MagicMock()
-    with running(db):
+    made = AsyncMock()
+    with running(db), patch("app.routes.templates.create_template", made), \
+            patch("app.routes.templates.create_template_record", made):
         started = route.start(OWNER_CTX)
         await send_in(db, text(started["text"]))
-        await route.confirm(route.ConfirmBody(id=db.rows("owner_wa_links")[0]["id"]), tasks, OWNER_CTX)
-    tasks.add_task.assert_called_once_with(templates.submit_for, db, SHOP)
-
-
-@pytest.mark.asyncio
-async def test_templates_go_once_each_and_a_failure_never_breaks_anything():
-    from fastapi import HTTPException
+        result = await route.confirm(route.ConfirmBody(id=db.rows("owner_wa_links")[0]["id"]), OWNER_CTX)
+    assert result["connected"]
+    made.assert_not_called()
     from app.owner_wa import templates
+    assert not hasattr(templates, "submit_for")
+
+
+def test_status_says_whether_all_three_alerts_are_approved():
+    from app.routes import owner_whatsapp as route
     db = world()
-    add(db, "message_templates", tenant_id=SHOP, name="owner_customer_waiting", status="APPROVED", meta_waba_id=None)
-    add(db, "message_templates", tenant_id=SHOP, name="owner_new_order", status="REJECTED", meta_waba_id=None)
-    made = AsyncMock(side_effect=[None, HTTPException(400, "Meta said no")])
-    with patch("app.routes.templates.create_template", made), patch("app.config_dynamic.get_setting", return_value=None):
-        await templates.submit_for(db, SHOP)
-    assert [c.args[0].name for c in made.call_args_list] == ["owner_new_order", "owner_account_update"]
-    assert all(c.kwargs["tenant_id"] == SHOP for c in made.call_args_list)
-    with patch("app.config_dynamic.get_setting", return_value=None):
-        assert templates.approved(db, SHOP, "customer") and not templates.approved(db, OTHER, "customer")
+    for name in ("owner_customer_waiting", "owner_new_order"):
+        add(db, "message_templates", tenant_id=SHOP, name=name, status="APPROVED", meta_waba_id=None)
+    with running(db), patch("app.config_dynamic.get_setting", return_value=None):
+        assert route.status(OWNER_CTX)["alerts_approved"] is False
+        add(db, "message_templates", tenant_id=SHOP, name="owner_account_update", status="APPROVED", meta_waba_id=None)
+        assert route.status(OWNER_CTX)["alerts_approved"] is True
+        add(db, "message_templates", tenant_id=OTHER, name="owner_customer_waiting", status="APPROVED", meta_waba_id=None)
+        assert route.status(OWNER_CTX)["alerts_approved"] is True
 
 
 @pytest.mark.asyncio

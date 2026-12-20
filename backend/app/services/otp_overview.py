@@ -192,9 +192,10 @@ def _health_item(key: str, label: str, ok: bool | None, detail: str) -> dict:
 
 def _whatsapp_template_health(db, tenant_id: str, cfg: dict) -> dict:
     label = "WhatsApp code template approved"
-    name, language = cfg.get("wa_template_name"), cfg.get("wa_template_language")
-    if not name or not language:
-        return _health_item("whatsapp_template", label, None, "Not set up")
+    from app.services.otp import OTP_LANGUAGE, OTP_TEMPLATE
+    picked = bool(cfg.get("wa_template_name") and cfg.get("wa_template_language"))
+    # None picked: the code goes out in Anril's own login code template once it is approved (Set up templates).
+    name, language = (cfg["wa_template_name"], cfg["wa_template_language"]) if picked else (OTP_TEMPLATE, OTP_LANGUAGE)
     try:
         rows = (db.table("message_templates").select("status").eq("tenant_id", tenant_id)
                 .eq("name", name).eq("language", language).limit(1).execute()).data or []
@@ -202,6 +203,8 @@ def _whatsapp_template_health(db, tenant_id: str, cfg: dict) -> dict:
         logger.warning("otp overview: could not read message_templates", exc_info=True)
         return _health_item("whatsapp_template", label, None, "Couldn't check right now")
     if not rows:
+        if not picked:
+            return _health_item("whatsapp_template", label, None, "Not set up")
         return _health_item("whatsapp_template", label, False, "Template not found in your WhatsApp templates")
     status = str(rows[0].get("status") or "").upper()
     if status == "APPROVED":

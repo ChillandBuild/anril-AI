@@ -1,8 +1,8 @@
 """WhatsApp shop COD, production fix F3 (live test on kelirsm, 2026-12-10): the COD "Confirm" message outside
 the 24-hour window needs an approved template, and nothing ever submitted one (shop_cod looked for a
 "cod_confirm" template no code made), so every such customer fell to a staff call. Now it is one of the order
-templates: listed and submitted only for a business with shop COD on, and submitted by itself when COD is
-switched on. Also F8: the shop can't be opened with no way to pay."""
+templates: listed and submitted only for a business with shop COD on, from the Set up templates page (since
+2026-12-20 nothing submits it by itself when COD is switched on). Also F8: the shop can't be opened with no way to pay."""
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -68,15 +68,16 @@ async def test_an_approved_cod_template_is_not_submitted_again():
 
 
 @pytest.mark.asyncio
-async def test_saving_shop_settings_with_cod_on_submits_and_a_meta_failure_never_blocks_the_save():
+async def test_saving_shop_settings_with_cod_on_submits_nothing():
+    """Set up templates is the only place templates go to WhatsApp (Prem, 2026-12-20): saving COD on is a plain save."""
     db = make_db()
     body = {**SETTINGS, "cod_enabled": True}
     with patch.object(shop_routes, "get_supabase", return_value=db), \
          patch.object(shop_routes, "save_shop_settings", return_value=body), \
-         patch("app.routes.orders.submit_missing_templates", AsyncMock(side_effect=RuntimeError("meta down"))) as sub:
+         patch("app.routes.orders.submit_missing_templates", AsyncMock()) as sub:
         out = await shop_routes.put_settings(body, {"tenant_id": T1})
     assert out == body
-    assert sub.await_args.kwargs["keys"] == {"cod_confirm"}
+    sub.assert_not_awaited()
 
 
 # ── F8: never a shop with no way to pay ───────────────────────────────────────

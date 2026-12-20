@@ -718,7 +718,7 @@ export function OtpDocs() {
                 <strong>Connect your channels.</strong> Connect SMS (Bulk9) and/or WhatsApp in Anril. You need at least one.
               </Step>
               <Step>
-                <strong>Open Anril OTP → Settings.</strong> Pick an SMS template and a WhatsApp template (an approved authentication template, or choose <strong>Create new</strong> and wait for Meta to approve it). Set the default mode and the rules: code length (4 to 8 digits, default 6), expiry (1 to 30 minutes, default 10), the per-number limit (default 5 codes an hour), and the WhatsApp backup wait (10 to 300 seconds, default 30). Click <strong>Save</strong>.
+                <strong>Open Anril OTP → Settings.</strong> Pick an SMS template and a WhatsApp template (an approved authentication template, or press <strong>Set up in Templates</strong> to send Anril&apos;s login code for approval; once WhatsApp approves it, codes use it). Set the default mode and the rules: code length (4 to 8 digits, default 6), expiry (1 to 30 minutes, default 10), the per-number limit (default 5 codes an hour), and the WhatsApp backup wait (10 to 300 seconds, default 30). Click <strong>Save</strong>.
               </Step>
               <Step>
                 <strong>Create an API key.</strong> On <strong>API &amp; docs</strong>, click <strong>Create key</strong>. Copy it and store it on your server, for example in an environment variable. Anril shows the full key <strong>once</strong> and keeps only a fingerprint, so a lost key cannot be recovered. Create a new one and revoke the old one.

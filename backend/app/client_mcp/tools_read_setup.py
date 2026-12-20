@@ -462,8 +462,8 @@ def _otp_channels(db, tenant: str, cfg: dict) -> dict:
     wa_problem = None
     if not (_has_setting(db, tenant, "meta_phone_number_id") and _has_setting(db, tenant, "meta_access_token")):
         wa_problem = "Connect your WhatsApp number first."
-    elif not cfg.get("wa_template_name") or not cfg.get("wa_template_language"):
-        wa_problem = "Pick an approved WhatsApp authentication template (OTP settings)."
+    elif not otp_svc.wa_template(db, tenant, cfg):
+        wa_problem = "Set up the login code template in Templates, or pick an approved authentication template (OTP settings)."
     return {
         "sms": {"ready": sms_problem is None, "problem": sms_problem},
         "whatsapp": {"ready": wa_problem is None, "problem": wa_problem},

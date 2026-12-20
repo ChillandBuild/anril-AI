@@ -9,13 +9,10 @@ returned exactly once."""
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
-import re
 import time
 from typing import Literal, Optional
 
-import httpx
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -48,8 +45,6 @@ manage = require_any_permission("sms.manage", "settings.manage")
 settings_manage = require_permission("settings.manage")
 
 Mode = Literal["sms", "whatsapp", "both", "sms_then_whatsapp"]
-TEMPLATE_NAME_RE = re.compile(r"[a-z0-9_]{1,60}")
-LANG_RE = re.compile(r"[a-z]{2,3}(_[A-Z]{2})?")
 
 
 def _error(status_code: int, code: str, message: str, headers: dict | None = None) -> JSONResponse:
@@ -186,20 +181,15 @@ class ConsoleVerifyIn(BaseModel):
     code: str = Field(min_length=4, max_length=10)
 
 
-class TemplateCreateIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    name: str = Field(min_length=1, max_length=60)
-    language: str = Field(min_length=2, max_length=10)
-
-
 def _overview(tenant_id: str) -> dict:
     db = get_supabase()
     cfg = svc.get_settings(db, tenant_id)
+    sms, whatsapp = svc.sms_problem(db, tenant_id, cfg), svc.whatsapp_problem(db, tenant_id, cfg)
     return {
         "settings": cfg,
         "channels": {
-            "sms": {"ready": svc.sms_problem(db, tenant_id, cfg) is None, "problem": svc.sms_problem(db, tenant_id, cfg)},
-            "whatsapp": {"ready": svc.whatsapp_problem(tenant_id, cfg) is None, "problem": svc.whatsapp_problem(tenant_id, cfg)},
+            "sms": {"ready": sms is None, "problem": sms},
+            "whatsapp": {"ready": whatsapp is None, "problem": whatsapp},
         },
         "not_requested_7d": svc.not_requested_count(db, tenant_id),
         "failed_updates_7d": svc.failed_webhook_count(db, tenant_id),
@@ -359,48 +349,6 @@ async def console_wa_templates(ctx: dict = Depends(view)):
         for t in items if (t.get("category") or "").upper() == "AUTHENTICATION"
     ]
     return _ok({"templates": templates, "problem": None})
-
-
-@router.post("/whatsapp-templates")
-async def console_wa_template_create(body: TemplateCreateIn, ctx: dict = Depends(settings_manage)):
-    """Submits Anril's standard authentication template: the code, WhatsApp's 'do not share'
-    line, an expiry note and a Copy code button. Meta reviews it; the picker shows its status."""
-    from app.services import meta_cloud
-    if not _key_change_limiter.allow(ctx["tenant_id"]):
-        return _rate_limited()
-    if not TEMPLATE_NAME_RE.fullmatch(body.name):
-        return _error(400, "invalid_name", "Use lowercase letters, numbers and _ only")
-    if not LANG_RE.fullmatch(body.language):
-        return _error(400, "invalid_language", "Unknown language code")
-    waba = _waba(ctx["tenant_id"])
-    token = get_setting("meta_access_token", tenant_id=ctx["tenant_id"])
-    if not waba or not token:
-        return _error(409, "whatsapp_not_connected", "Connect your WhatsApp number first.")
-    cfg = await asyncio.to_thread(svc.get_settings, get_supabase(), ctx["tenant_id"])
-    payload = {
-        "name": body.name, "language": body.language, "category": "AUTHENTICATION",
-        "components": [
-            {"type": "BODY", "add_security_recommendation": True},
-            {"type": "FOOTER", "code_expiration_minutes": int(cfg["expiry_minutes"])},
-            {"type": "BUTTONS", "buttons": [{"type": "OTP", "otp_type": "COPY_CODE", "text": "Copy code"}]},
-        ],
-    }
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post(f"{meta_cloud._GRAPH_BASE}/{waba}/message_templates", json=payload,
-                                     headers={"Authorization": f"Bearer {token}"})
-    except httpx.HTTPError:
-        return _error(502, "whatsapp_unreachable", "WhatsApp did not answer. Try again.")
-    if not resp.is_success:
-        try:
-            err = resp.json().get("error", {})
-            message = err.get("error_user_msg") or err.get("message") or "WhatsApp rejected the template"
-        except (json.JSONDecodeError, ValueError):
-            message = "WhatsApp rejected the template"
-        return _error(400, "template_rejected", str(message)[:300])
-    data = resp.json()
-    _audit(ctx, "tenant.otp_template_submitted", ctx["tenant_id"], {"name": body.name, "language": body.language})
-    return _ok({"name": body.name, "language": body.language, "status": data.get("status") or "PENDING"})
 
 
 # ---------------------------------------------------------------- API keys (owner only)

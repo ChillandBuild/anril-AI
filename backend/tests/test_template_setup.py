@@ -33,7 +33,8 @@ def test_every_template_has_a_label_and_an_example_for_each_blank():
     for e in ts.entries():
         blanks = set(ts._VAR.findall(e.spec["body"]))
         assert len(blanks) == len(e.labels) == len(e.spec["examples"]), e.key
-        assert body_problems(e.spec["body"]) == [], e.key
+        if not e.extra.get("fixed"):  # WhatsApp writes a fixed one (the login code), starting on the code
+            assert body_problems(e.spec["body"]) == [], e.key
         assert e.group in {g for g, _, _ in ts.GROUPS} and e.feature in ts.FEATURE_LABELS, e.key
     assert len({e.key for e in ts.entries()}) == len({e.name for e in ts.entries()}) == len(ts.entries())
 
@@ -259,3 +260,50 @@ def test_every_ready_made_wording_ends_with_words_not_a_blank():
     import re
     ending = [e.key for e in ts.entries() if re.search(r"\{\{\d+\}\}[.\s]*$", e.spec.get("body") or "")]
     assert ending == []
+
+
+# ── The login code (OTP): WhatsApp writes the words, Anril only sends it for approval ──
+
+def test_otp_item_is_in_login_codes_and_needed_once_otp_is_used():
+    item = next(i for i in _overview(_db(), otp=True)["templates"] if i["key"] == "otp_code")
+    assert item["group"] == "codes" and item["name"] == "anril_otp_code" and item["category"] == "AUTHENTICATION"
+    assert item["fixed"] is True and item["needed"] is True and item["status"] == "MISSING"
+    assert "verification code" in item["body"]
+    off = next(i for i in _overview(_db())["templates"] if i["key"] == "otp_code")
+    assert off["needed"] is False
+    assert {"key": "codes", "title": "Login codes"}.items() <= next(
+        g for g in _overview(_db())["groups"] if g["key"] == "codes").items()
+
+
+def test_otp_item_reads_as_picked_when_another_otp_template_is_chosen():
+    db = _db()
+    db.rows("otp_settings").append({"tenant_id": T, "wa_template_name": "my_code", "wa_template_language": "en"})
+    db.rows("otp_settings").append({"tenant_id": "other", "wa_template_name": "theirs", "wa_template_language": "en"})
+    out = _overview(db, otp=True)
+    item = next(i for i in out["templates"] if i["key"] == "otp_code")
+    assert item["picked"] == "my_code" and item["status"] == "APPROVED"
+    assert all(i["key"] != "otp_code" for i in out["templates"] if i["needed"] and i["status"] not in ts.DONE)
+
+
+@pytest.mark.asyncio
+async def test_submitting_otp_sends_the_authentication_template_and_ignores_edits():
+    db = _db()
+    auth = AsyncMock()
+    made = AsyncMock(return_value={})
+    with patch("app.services.otp.submit_auth_template", auth), \
+         patch("app.routes.templates.create_template_record", made), \
+         patch.object(ts, "features_on", return_value=OFF), patch("app.config_dynamic.get_setting", return_value=None):
+        out = await ts.submit(db, T, [{"key": "otp_code", "body": "Your code {{1}} is here, thanks"}])
+    assert out["results"] == [{"key": "otp_code", "ok": True, "status": "PENDING"}]
+    auth.assert_awaited_once_with(db, T)
+    made.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_whatsapp_refusing_the_login_code_is_shown_in_its_words():
+    from app.services.otp import OtpError
+    auth = AsyncMock(side_effect=OtpError(400, "template_rejected", "Name already used"))
+    with patch("app.services.otp.submit_auth_template", auth), \
+         patch.object(ts, "features_on", return_value=OFF), patch("app.config_dynamic.get_setting", return_value=None):
+        out = await ts.submit(_db(), T, [{"key": "otp_code"}])
+    assert out["results"] == [{"key": "otp_code", "ok": False, "problem": "Name already used"}]

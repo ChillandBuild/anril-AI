@@ -22,6 +22,8 @@ interface Props {
   onReset: () => void;
 }
 
+const CATEGORY_LABEL: Record<string, string> = { MARKETING: "Marketing", UTILITY: "Utility", AUTHENTICATION: "Authentication" };
+
 export function TemplateItem({ t, d, open, focused, sendProblem, indented, onToggleOpen, onChange, onReset }: Props) {
   const selectable = isSelectable(t);
   const st = STATUS_TEXT[t.status];
@@ -59,7 +61,7 @@ export function TemplateItem({ t, d, open, focused, sendProblem, indented, onTog
             </span>
             <span className="block truncate text-xs text-ink-muted">{reason} · {t.name}</span>
           </span>
-          <span className="hidden rounded-full bg-indigo-50 px-2 py-0.5 text-[11.5px] font-semibold text-indigo-800 sm:inline">{t.category === "MARKETING" ? "Marketing" : "Utility"}</span>
+          <span className="hidden rounded-full bg-indigo-50 px-2 py-0.5 text-[11.5px] font-semibold text-indigo-800 sm:inline">{CATEGORY_LABEL[t.category] ?? "Utility"}</span>
           <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11.5px] font-semibold ${st.cls}`}>{st.label}</span>
           <ChevronDown size={16} className={`shrink-0 text-ink-muted transition-transform ${open ? "" : "-rotate-90"}`} aria-hidden="true" />
         </button>
@@ -76,6 +78,10 @@ export function TemplateItem({ t, d, open, focused, sendProblem, indented, onTog
               <div className="rounded-lg border border-[#e7e2da] bg-[#fcfcfd] px-3 py-2.5 text-[13px] text-ink">
                 Wording is set on its page.{" "}
                 {ownLink && <Link href={ownLink} className="font-semibold text-primary-700 underline">Open it</Link>}
+              </div>
+            ) : t.fixed ? (
+              <div className="rounded-lg border border-[#e7e2da] bg-[#fcfcfd] px-3 py-2.5 text-[13px] text-ink">
+                WhatsApp writes this message; it can&apos;t be changed. The code and how long it lasts are filled in for each person.
               </div>
             ) : (
               <>
@@ -113,7 +119,7 @@ export function TemplateItem({ t, d, open, focused, sendProblem, indented, onTog
                     ? "Approved. Nothing to send."
                     : t.status === "PENDING"
                       ? "WhatsApp is checking this one. It can be edited again once it answers."
-                      : `Sent to WhatsApp as ${t.category === "MARKETING" ? "Marketing" : "Utility"}.`}
+                      : `Sent to WhatsApp as ${CATEGORY_LABEL[t.category] ?? "Utility"}.`}
                 </div>
               </>
             )}

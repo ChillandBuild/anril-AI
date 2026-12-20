@@ -58,7 +58,7 @@ export function initDraft(t: SetupTemplate): Draft {
 }
 
 export function toSubmitItem(t: SetupTemplate, d: Draft): SubmitItem {
-  if (t.own_page) return { key: t.key };
+  if (t.own_page || t.fixed) return { key: t.key };
   const item: SubmitItem = { key: t.key, body: joinBody(d.pieces).replace(/\s*\u23ce\s*/g, "\n"), footer: d.footer };
   if (!t.header.locked) {
     const media = MEDIA_TYPES.includes(d.headerType);
@@ -73,7 +73,7 @@ export function toSubmitItem(t: SetupTemplate, d: Draft): SubmitItem {
 }
 
 export function draftProblem(t: SetupTemplate, d: Draft): string {
-  if (t.own_page) return "";
+  if (t.own_page || t.fixed) return "";
   const body = bodyProblem(d.pieces);
   if (body) return body;
   if (!t.header.locked && d.headerType === "TEXT" && !d.headerText.trim()) return "Type the header text, or choose None.";

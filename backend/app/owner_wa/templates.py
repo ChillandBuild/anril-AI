@@ -1,13 +1,11 @@
 """The three messages that may go when a team member hasn't written for 24 hours. They go from the business's own
-number, so they live in the business's own WhatsApp account: sent for approval when its first phone connects
-(submit_for), and billed to the business. Until WhatsApp approves them, alerts wait for the person to write."""
+number, so they live in the business's own WhatsApp account: sent for approval from the Set up templates page
+(services/template_setup.py), and billed to the business. Until WhatsApp approves them, alerts wait for the person to write."""
 import asyncio
-import logging
 
 from app.owner_wa import links, send
 from app.services import meta_cloud
 
-logger = logging.getLogger(__name__)
 
 LANGUAGE = "en"
 BUTTON = "Show me"
@@ -19,6 +17,16 @@ SPECS = {
     "update": {"name": "owner_account_update", "examples": ["Meena Textiles", "3 updates are waiting"],
                "body": "Update for {{1}}: there is news in your Anril account.\nDetails: {{2}}\nTap below to see it."},
 }
+
+
+def all_approved(db, tenant_id: str) -> bool:
+    """All three approved in the WhatsApp account connected now (one read; the settings panel asks on every load)."""
+    from app.config_dynamic import get_setting
+    waba = get_setting("meta_waba_id", tenant_id=tenant_id)
+    rows = (db.table("message_templates").select("name, status, meta_waba_id").eq("tenant_id", tenant_id)
+            .in_("name", [s["name"] for s in SPECS.values()]).execute()).data or []
+    ok = {r["name"] for r in rows if (r.get("status") or "").upper() == "APPROVED" and (not waba or r.get("meta_waba_id") == waba)}
+    return all(s["name"] in ok for s in SPECS.values())
 
 
 def approved(db, tenant_id: str, kind: str) -> bool:
@@ -44,21 +52,3 @@ async def nudge(db, link: dict, kind: str, business: str, detail: str) -> bool:
         return False
     await asyncio.to_thread(send.log_out, db, link["id"], wa_id, "template", ": ".join(values), send._meta_id(resp))
     return True
-
-
-async def submit_for(db, tenant_id: str) -> None:
-    """Send the three for approval in this business's WhatsApp account, each only if it isn't there already (or was
-    rejected). Runs after a phone connects. Never raises: a template that didn't go only means alerts wait for a
-    message from the person, and the next phone connected tries again."""
-    from app.routes.templates import CreateTemplate, create_template
-    from app.services.fee_plans import template_status
-    for spec in SPECS.values():
-        try:
-            if await asyncio.to_thread(template_status, db, tenant_id, spec["name"]) not in (None, "REJECTED"):
-                continue
-            await create_template(CreateTemplate(name=spec["name"], category="UTILITY", language=LANGUAGE, body_text=spec["body"],
-                                                 body_examples=spec["examples"], buttons=[{"type": "QUICK_REPLY", "text": BUTTON}]),
-                                  tenant_id=tenant_id, _ctx={})
-        except Exception as e:
-            logger.warning("owner_wa: template %s not sent for approval for %s: %s", spec["name"], tenant_id,
-                           str(getattr(e, "detail", e))[:200])

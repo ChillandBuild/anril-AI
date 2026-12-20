@@ -58,7 +58,7 @@ async def test_the_whole_connection_needs_the_code_and_then_a_yes_in_anril():
         assert links.active_for_phone(db, SHOP, PHONE) == []               # the code alone opens nothing
         waiting = route.status(ctx)["waiting"]
         assert waiting["ends"] == "0001"
-        await route.confirm(route.ConfirmBody(id=waiting["id"]), MagicMock(), ctx)
+        await route.confirm(route.ConfirmBody(id=waiting["id"]), ctx)
         assert "Connected to *Meena Foods*" in phone.last["text"]
         assert len(links.active_for_phone(db, SHOP, PHONE)) == 1
         await send_in(db, text(started["text"], wa="918888888888"))  # the same code again
@@ -92,7 +92,7 @@ async def test_another_owner_cannot_confirm_my_phone_and_guessing_codes_goes_qui
         await send_in(db, text(started["text"]))
         pending = db.rows("owner_wa_links")[0]["id"]
         with pytest.raises(HTTPException) as e:
-            await route.confirm(route.ConfirmBody(id=pending), MagicMock(), {"tenant_id": OTHER, "user_id": STAFF, "role": "owner"})
+            await route.confirm(route.ConfirmBody(id=pending), {"tenant_id": OTHER, "user_id": STAFF, "role": "owner"})
         assert e.value.status_code == 409
         for _ in range(12):
             await send_in(db, text("Connect Anril ABCD-EFGH", wa="917777777777"))

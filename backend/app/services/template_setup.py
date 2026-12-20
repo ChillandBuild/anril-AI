@@ -20,6 +20,7 @@ GROUPS = (
     ("updates", "Updates on an order or booking", "confirmed, moved, cancelled, reminders, tickets"),
     ("owner", "Alerts to you", "a customer waiting, a new order, your evening summary"),
     ("follow", "Follow up", "ratings, lead welcomes, late replies, now available, missed you"),
+    ("codes", "Login codes", "one-time codes for your app or website"),
 )
 HEADER_TYPES = ("NONE", "TEXT", "IMAGE", "DOCUMENT", "VIDEO")
 FILE_SOURCES = ("fixed", "record", "anril")  # same file for all | each customer's own | Anril makes it
@@ -84,7 +85,7 @@ def _entries() -> tuple[Entry, ...]:
     """Built on first use: the specs live in their senders' modules, which import heavier things."""
     from app.owner_wa import templates as owner_templates
     from app.services import (booking_messages, courses, customer_feedback, evening_summary, fee_plans,
-                              meta_lead_forms, orders, property_visit_messages, purchases, stock_asks)
+                              meta_lead_forms, orders, otp, property_visit_messages, purchases, stock_asks)
     o, b, sv = orders.ORDER_TEMPLATES, booking_messages.BOOKING_TEMPLATES, property_visit_messages.SITE_VISIT_TEMPLATES
     show_me = {"buttons": [owner_templates.BUTTON]}
     who = ("Customer name",)
@@ -156,6 +157,11 @@ def _entries() -> tuple[Entry, ...]:
               MISSED_YOU_TEMPLATE, who + ("Offer", "Code", "Ends on", "Business name"), category="MARKETING", new=True),
         Entry("late_reply", "follow", "Late reply", "When you answer a chat after its 24 hours closed", "chats",
               LATE_REPLY_TEMPLATE, who + ("Business name",), new=True),
+        # Login codes: WhatsApp writes an authentication template's words, so they are shown, never edited
+        Entry("otp_code", "codes", "Login code (OTP)", "Sends a one-time code when someone signs in to your app or website",
+              "otp", {"name": otp.OTP_TEMPLATE, "body": otp.OTP_TEMPLATE_BODY, "examples": ["123456"],
+                      "footer": "This code expires in 10 minutes.", "buttons": ["Copy code"]},
+              ("Code",), category="AUTHENTICATION", extra={"fixed": True}),
     )
 
 
@@ -181,7 +187,7 @@ FEATURE_LABELS = {
     "purchases": "Purchase orders", "owner_alerts": "Anril in your WhatsApp", "escalation": "Handover alerts to your team",
     "evening_summary": "Evening summary", "feedback": "Ratings", "lead_forms": "Ad form leads",
     "back_in_stock": "Back in stock", "course_waitlist": "Batch waiting lists", "comeback": "Come-back offer",
-    "chats": "Chats",
+    "chats": "Chats", "otp": "Login codes (OTP)",
 }
 OPTIONAL_FEATURES = {"chats", "comeback"}  # useful, never required: comeback can only be on with an approved pick
 
@@ -239,6 +245,7 @@ def features_on(db, tenant_id: str) -> dict[str, bool]:
         "back_in_stock": _safe(waiting_stock),
         "course_waitlist": _safe(lambda: rows("batch_waitlist")),
         "comeback": _safe(lambda: comeback_offer.get_settings(db, tenant_id).get("on")),
+        "otp": _safe(lambda: rows("otp_settings")),
         "chats": True,
     }
 
@@ -270,6 +277,11 @@ def _picked_elsewhere(db, tenant_id: str, e: Entry) -> str | None:
                        .limit(1).execute()).data or []
                 if row and (row[0].get("status") or "").upper() == "APPROVED":
                     return row[0]["name"]
+        if e.key == "otp_code":  # picked on OTP settings, from approved authentication templates only
+            from app.services import otp
+            cfg = otp.get_settings(db, tenant_id)
+            if cfg.get("wa_template_name") and cfg["wa_template_name"] != otp.OTP_TEMPLATE:
+                return cfg["wa_template_name"]
         if e.key == "missed_you":
             from app.services import comeback_offer
             s = comeback_offer.get_settings(db, tenant_id)
@@ -300,6 +312,7 @@ def overview(db, tenant_id: str) -> dict:
             "key": e.key, "group": e.group, "title": e.title, "purpose": e.purpose, "feature": e.feature,
             "name": e.name, "category": e.category, "status": status, "needed": needed, "new": e.new,
             "variant_of": e.variant_of, "picked": picked, "own_page": bool(e.extra.get("own_page")),
+            "fixed": bool(e.extra.get("fixed")),
             "rejection_reason": (row or {}).get("rejection_reason"),
             "body": (row or {}).get("body_text") or e.spec["body"], "examples": e.spec["examples"],
             "labels": list(e.labels), "buttons": _button_texts(e),
@@ -418,6 +431,7 @@ async def submit(db, tenant_id: str, items: list[dict]) -> dict:
     from fastapi import HTTPException
     from pydantic import ValidationError
     from app.routes.templates import CreateTemplate, UpdateTemplate, create_template_record, update_template_record
+    from app.services.otp import OtpError
     rows = _rows_by_name(db, tenant_id)
     results = []
     for item in items:
@@ -433,7 +447,10 @@ async def submit(db, tenant_id: str, items: list[dict]) -> dict:
                 continue
             if status not in ("MISSING", "REJECTED"):
                 raise SetupError("WhatsApp paused or turned off this message. Open it on the Templates page to fix it.")
-            if e.extra.get("own_page"):
+            if e.extra.get("fixed"):  # the login code: WhatsApp writes its words, so edits are ignored
+                from app.services import otp
+                await otp.submit_auth_template(db, tenant_id)
+            elif e.extra.get("own_page"):
                 await _own_page_submit(db, tenant_id, e)
             else:
                 v = check_edits(e, item.get("body"), item.get("header"), item.get("footer"))
@@ -454,7 +471,7 @@ async def submit(db, tenant_id: str, items: list[dict]) -> dict:
                     await create_template_record(CreateTemplate(name=e.name, category=e.category, language="en",
                                                                 **fields), tenant_id, header_source=v["source"])
             results.append({"key": e.key, "ok": True, "status": "PENDING"})
-        except SetupError as exc:
+        except (SetupError, OtpError) as exc:  # OtpError: WhatsApp's own words about the login code
             results.append({"key": e.key, "ok": False, "problem": str(exc)})
         except HTTPException as exc:
             results.append({"key": e.key, "ok": False, "problem": str(exc.detail)})

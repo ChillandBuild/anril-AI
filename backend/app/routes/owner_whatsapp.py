@@ -4,7 +4,7 @@ only be connected by the person who is signed in here, and it writes to the busi
 import logging
 from urllib.parse import quote
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.db.supabase import get_supabase
@@ -54,7 +54,9 @@ def status(ctx: dict = Depends(_allowed)):
                   .eq("user_id", ctx["user_id"]).in_("status", ["done", "undone", "failed"])
                   .order("created_at", desc=True).limit(RECENT).execute().data or [])
     return {"on": True, "mode": links.mode(db, ctx["tenant_id"]), "number": _number(db, ctx["tenant_id"]),
-            "connected": _phone(mine["active"]), "waiting": _phone(mine["pending"]), "recent": recent}
+            "connected": _phone(mine["active"]), "waiting": _phone(mine["pending"]), "recent": recent,
+            # The alert templates go in from Set up templates only: the panel says when they still need doing.
+            "alerts_approved": templates.all_approved(db, ctx["tenant_id"])}
 
 
 @router.post("/start")
@@ -72,7 +74,7 @@ class ConfirmBody(BaseModel):
 
 
 @router.post("/confirm")
-async def confirm(body: ConfirmBody, background_tasks: BackgroundTasks, ctx: dict = Depends(_on)):
+async def confirm(body: ConfirmBody, ctx: dict = Depends(_on)):
     db = get_supabase()
     link = links.confirm(db, ctx["tenant_id"], ctx["user_id"], body.id)
     if not link:
@@ -82,8 +84,6 @@ async def confirm(body: ConfirmBody, background_tasks: BackgroundTasks, ctx: dic
                        metadata={"ends": link["wa_id"][-4:]})
     await send.say(db, link["wa_id"], inbound.welcome(inbound.business_name(db, ctx["tenant_id"]), links.mode(db, ctx["tenant_id"])),
                    tenant_id=ctx["tenant_id"], link_id=link["id"])
-    # The "Show me" alerts go from this business's own account, so they are sent for approval there (once).
-    background_tasks.add_task(templates.submit_for, db, ctx["tenant_id"])
     return {"connected": _phone(link)}
 
 

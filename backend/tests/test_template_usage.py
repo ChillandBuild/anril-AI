@@ -176,3 +176,12 @@ def test_route_needs_templates_view():
         assert TestClient(app).get("/api/v1/templates/usage").status_code == 403
     finally:
         app.dependency_overrides.clear()
+
+
+def test_anrils_login_code_counts_as_used_by_otp_only_while_no_other_template_is_picked():
+    db = FakeSupabase()
+    mine = tpl(db, T1, "anril_otp_code", category="AUTHENTICATION")
+    db.add("otp_settings", tenant_id=T1, wa_template_name=None)
+    assert labels(usage(db), mine["id"]) == ["OTP & SMS"]
+    db.rows("otp_settings")[0]["wa_template_name"] = "my_own_code"
+    assert labels(usage(db), mine["id"]) == []

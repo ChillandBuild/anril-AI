@@ -312,12 +312,88 @@ def sms_problem(db, tenant_id: str, cfg: dict) -> str | None:
     return None
 
 
-def whatsapp_problem(tenant_id: str, cfg: dict) -> str | None:
+# Anril's own login code template, set up from Templates > Set up templates (services/template_setup.py). Used when
+# the business hasn't picked an authentication template of its own.
+OTP_TEMPLATE = "anril_otp_code"
+OTP_LANGUAGE = "en"
+OTP_TEMPLATE_BODY = "{{1}} is your verification code. For your security, do not share this code."
+
+
+def wa_template(db, tenant_id: str, cfg: dict) -> tuple[str, str] | None:
+    """(name, language) the code goes out in: the picked template first, else Anril's own once WhatsApp approved it."""
+    if cfg.get("wa_template_name") and cfg.get("wa_template_language"):
+        return cfg["wa_template_name"], cfg["wa_template_language"]
+    waba = get_setting("meta_waba_id", tenant_id=tenant_id)
+    rows = (db.table("message_templates").select("status,meta_waba_id").eq("tenant_id", tenant_id)
+            .eq("name", OTP_TEMPLATE).eq("language", OTP_LANGUAGE).execute()).data or []
+    # Only one approved in the WhatsApp account connected now: an earlier account's copy can't be sent from this one.
+    if any(str(r.get("status") or "").upper() == "APPROVED" and (not waba or r.get("meta_waba_id") == waba) for r in rows):
+        return OTP_TEMPLATE, OTP_LANGUAGE
+    return None
+
+
+def whatsapp_problem(db, tenant_id: str, cfg: dict) -> str | None:
     if not get_setting("meta_phone_number_id", tenant_id=tenant_id) or not get_setting("meta_access_token", tenant_id=tenant_id):
         return "Connect your WhatsApp number first."
-    if not cfg.get("wa_template_name") or not cfg.get("wa_template_language"):
-        return "Pick an approved WhatsApp authentication template (OTP settings)."
+    if not wa_template(db, tenant_id, cfg):
+        return "Set up the login code template in Templates, or pick an approved authentication template (OTP settings)."
     return None
+
+
+async def _graph_post(path: str, payload: dict, token: str) -> dict:
+    """One call to WhatsApp's Graph API. Its refusal comes back as an OtpError in WhatsApp's own words."""
+    from app.services import meta_cloud
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.post(f"{meta_cloud._GRAPH_BASE}/{path}", json=payload,
+                                     headers={"Authorization": f"Bearer {token}"})
+    except httpx.HTTPError:
+        raise OtpError(502, "whatsapp_unreachable", "WhatsApp did not answer. Try again.")
+    if not resp.is_success:
+        try:
+            err = resp.json().get("error", {})
+            message = err.get("error_user_msg") or err.get("message") or "WhatsApp rejected the template"
+        except (json.JSONDecodeError, ValueError, AttributeError):
+            message = "WhatsApp rejected the template"
+        raise OtpError(400, "template_rejected", str(message)[:300])
+    try:
+        return resp.json() or {}
+    except (json.JSONDecodeError, ValueError):
+        return {}
+
+
+async def submit_auth_template(db, tenant_id: str) -> None:
+    """Send Anril's login code template for approval: WhatsApp writes the words (the code, its 'do not share' line,
+    the expiry note and a Copy code button). Saved in message_templates so WhatsApp's status updates and the
+    Templates page follow it. A refused one is sent again as an edit of the same template (one per name)."""
+    waba = get_setting("meta_waba_id", tenant_id=tenant_id)
+    token = get_setting("meta_access_token", tenant_id=tenant_id)
+    if not waba or not token:
+        raise OtpError(409, "whatsapp_not_connected", "Connect your WhatsApp number first.")
+    minutes = int(get_settings(db, tenant_id)["expiry_minutes"])
+    components = [
+        {"type": "BODY", "add_security_recommendation": True},
+        {"type": "FOOTER", "code_expiration_minutes": minutes},
+        {"type": "BUTTONS", "buttons": [{"type": "OTP", "otp_type": "COPY_CODE", "text": "Copy code"}]},
+    ]
+    rows = (db.table("message_templates").select("id,meta_template_id,meta_waba_id").eq("tenant_id", tenant_id)
+            .eq("name", OTP_TEMPLATE).limit(1).execute()).data or []
+    row = rows[0] if rows else None
+    saved = {"status": "PENDING", "rejection_reason": None, "approved_at": None, "submitted_at": _iso(_now()),
+             "footer_text": f"This code expires in {minutes} minutes."}
+    if row and row.get("meta_template_id") and row.get("meta_waba_id") == waba:
+        await _graph_post(str(row["meta_template_id"]), {"category": "AUTHENTICATION", "components": components}, token)
+        db.table("message_templates").update(saved).eq("id", row["id"]).eq("tenant_id", tenant_id).execute()
+        return
+    resp = await _graph_post(f"{waba}/message_templates", {"name": OTP_TEMPLATE, "language": OTP_LANGUAGE,
+                                                           "category": "AUTHENTICATION", "components": components}, token)
+    record = {**saved, "tenant_id": tenant_id, "name": OTP_TEMPLATE, "language": OTP_LANGUAGE,
+              "category": "AUTHENTICATION", "body_text": OTP_TEMPLATE_BODY, "meta_template_id": str(resp.get("id") or ""),
+              "meta_waba_id": waba, "buttons": [{"type": "COPY_CODE", "text": "Copy code"}]}
+    if row:  # a row left from another WhatsApp account: reuse it, like the Templates page does
+        db.table("message_templates").update(record).eq("id", row["id"]).eq("tenant_id", tenant_id).execute()
+    else:
+        db.table("message_templates").insert(record).execute()
 
 
 def mode_problems(db, tenant_id: str, mode: str, cfg: dict) -> list[str]:
@@ -327,7 +403,7 @@ def mode_problems(db, tenant_id: str, mode: str, cfg: dict) -> list[str]:
         if p:
             problems.append(p)
     if mode in ("whatsapp", "both", "sms_then_whatsapp"):
-        p = whatsapp_problem(tenant_id, cfg)
+        p = whatsapp_problem(db, tenant_id, cfg)
         if p:
             problems.append(p)
     return problems
@@ -531,9 +607,10 @@ def _wa_components(code: str) -> list[dict]:
 
 async def _send_whatsapp(db, tenant_id: str, row: dict, code: str, cfg: dict, *, backup: bool = False) -> dict:
     from app.services import meta_cloud
+    name, language = wa_template(db, tenant_id, cfg) or (None, None)  # callers check whatsapp_problem first
     try:
         res = await meta_cloud.send_template_message(
-            row["phone"], cfg["wa_template_name"], cfg["wa_template_language"],
+            row["phone"], name, language,
             components=_wa_components(code), tenant_id=tenant_id,
             skip_blocked_check=True,  # the client's website login, not a chat: never blocked
             phone_number_id=sender_for(db, tenant_id, "otp"),  # picked in WhatsApp > Numbers, else Main
@@ -593,8 +670,9 @@ async def _fallback_now(db, tenant_id: str, otp_id: str) -> bool:
         emit(db, tenant_id, row, "whatsapp_failed")
     else:
         cfg = get_settings(db, tenant_id)
-        if whatsapp_problem(tenant_id, cfg):
-            patch = {"whatsapp_status": "failed", "whatsapp_error": whatsapp_problem(tenant_id, cfg)}
+        problem = whatsapp_problem(db, tenant_id, cfg)
+        if problem:
+            patch = {"whatsapp_status": "failed", "whatsapp_error": problem}
             row = _update(db, otp_id, patch) or {**row, **patch}
             emit(db, tenant_id, row, "whatsapp_failed")
         else:

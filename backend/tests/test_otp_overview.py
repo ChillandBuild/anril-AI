@@ -406,3 +406,12 @@ def test_route_reads_the_callers_tenant(db, monkeypatch):
     ctx = {"tenant_id": TENANT, "role": "owner", "permissions": []}
     body = _client(db, monkeypatch, ctx).get("/api/v1/otp-overview").json()
     assert body["month"]["sent"] == 2
+
+
+def test_whatsapp_template_health_follows_anrils_own_login_code_when_none_is_picked(db):
+    db.rows("otp_settings")[0].update(wa_template_name=None)
+    db.rows("message_templates").append({"tenant_id": TENANT, "name": "anril_otp_code", "language": "en", "status": "PENDING"})
+    h = health(run(db), "whatsapp_template")
+    assert h["ok"] is False and "pending" in h["detail"]
+    db.rows("message_templates")[0]["status"] = "APPROVED"
+    assert health(run(db), "whatsapp_template")["ok"] is True

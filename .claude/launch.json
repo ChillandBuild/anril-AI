@@ -33,7 +33,7 @@
       "runtimeExecutable": "C:\\Users\\vskee\\git hub\\Git\\usr\\bin\\bash.exe",
       "runtimeArgs": [
         "-lc",
-        "cd /c/Users/vskee/Desktop/Aira-Ai && bash scripts/dev-backend.sh"
+        "cd /c/Users/vskee/Desktop/anril-AI && bash scripts/dev-backend.sh"
       ],
       "port": 8000
     },

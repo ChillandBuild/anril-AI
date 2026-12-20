@@ -631,3 +631,101 @@ def test_otp_sms_template_picker_hides_other_businesses(env, monkeypatch):
     import json
     body = json.loads(asyncio.run(routes.console_sms_templates(ctx={"tenant_id": TENANT})).body)
     assert {t["sender_id"] for t in body["templates"]} == {"ASTTML"}
+
+
+# ---------------------------------------------------------------- Anril's own login code template (Set up templates)
+
+def _anril_row(env, status, tenant=TENANT):
+    env.db.rows("message_templates").append({"tenant_id": tenant, "name": svc.OTP_TEMPLATE, "language": "en",
+                                             "category": "AUTHENTICATION", "status": status, "meta_waba_id": "waba"})
+
+
+@pytest.mark.asyncio
+async def test_whatsapp_uses_the_picked_template_first(env):
+    _anril_row(env, "APPROVED")
+    await svc.send_code(env.db, TENANT, phone=PHONE, mode="whatsapp", code="482913")
+    assert env.wa.call_args.args[:3] == ("919876543210", "anril_login_code", "en")
+
+
+@pytest.mark.asyncio
+async def test_whatsapp_falls_back_to_anril_otp_code_once_approved(env):
+    env.db.rows("otp_settings")[0]["wa_template_name"] = None
+    _anril_row(env, "APPROVED")
+    _anril_row(env, "APPROVED", tenant=OTHER)
+    cfg = svc.get_settings(env.db, TENANT)
+    assert svc.wa_template(env.db, TENANT, cfg) == ("anril_otp_code", "en")
+    assert svc.whatsapp_problem(env.db, TENANT, cfg) is None
+    await svc.send_code(env.db, TENANT, phone=PHONE, mode="whatsapp", code="482913")
+    assert env.wa.call_args.args[:3] == ("919876543210", "anril_otp_code", "en")
+
+
+def test_whatsapp_problem_when_neither_is_ready(env):
+    env.db.rows("otp_settings")[0]["wa_template_name"] = None
+    _anril_row(env, "PENDING")
+    _anril_row(env, "APPROVED", tenant=OTHER)  # another business's approval never counts
+    cfg = svc.get_settings(env.db, TENANT)
+    assert svc.wa_template(env.db, TENANT, cfg) is None
+    assert "approved" in svc.whatsapp_problem(env.db, TENANT, cfg)
+
+
+@pytest.mark.asyncio
+async def test_submit_auth_template_sends_whatsapps_fixed_message_and_saves_a_row(env, monkeypatch):
+    sent = []
+
+    async def post(path, payload, token):
+        sent.append((path, payload, token))
+        return {"id": "META-1", "status": "PENDING"}
+    monkeypatch.setattr(svc, "_graph_post", post)
+    await svc.submit_auth_template(env.db, TENANT)
+    path, payload, token = sent[0]
+    assert path == "waba/message_templates" and token == "tok"
+    assert payload["name"] == "anril_otp_code" and payload["language"] == "en"
+    assert payload["category"] == "AUTHENTICATION"
+    assert {"type": "FOOTER", "code_expiration_minutes": 10} in payload["components"]
+    row = [r for r in env.db.rows("message_templates") if r["name"] == "anril_otp_code"][0]
+    assert row["tenant_id"] == TENANT and row["status"] == "PENDING" and row["meta_template_id"] == "META-1"
+    assert row["meta_waba_id"] == "waba" and row["category"] == "AUTHENTICATION"
+    assert "verification code" in row["body_text"]
+
+
+@pytest.mark.asyncio
+async def test_a_refused_anril_login_code_is_sent_again_as_an_edit_of_the_same_template(env, monkeypatch):
+    env.db.rows("message_templates").append({"id": "row-1", "tenant_id": TENANT, "name": "anril_otp_code",
+                                             "language": "en", "status": "REJECTED", "meta_template_id": "META-1",
+                                             "meta_waba_id": "waba", "rejection_reason": "INVALID_FORMAT"})
+    sent = []
+
+    async def post(path, payload, token):
+        sent.append(path)
+        return {"success": True}
+    monkeypatch.setattr(svc, "_graph_post", post)
+    await svc.submit_auth_template(env.db, TENANT)
+    assert sent == ["META-1"]
+    rows = [r for r in env.db.rows("message_templates") if r["name"] == "anril_otp_code"]
+    assert len(rows) == 1 and rows[0]["status"] == "PENDING" and rows[0]["rejection_reason"] is None
+
+
+@pytest.mark.asyncio
+async def test_whatsapp_saying_no_comes_back_in_its_own_words(env, monkeypatch):
+    async def post(path, payload, token):
+        raise svc.OtpError(400, "template_rejected", "Name already used")
+    monkeypatch.setattr(svc, "_graph_post", post)
+    with pytest.raises(svc.OtpError) as e:
+        await svc.submit_auth_template(env.db, TENANT)
+    assert e.value.message == "Name already used"
+    assert not [r for r in env.db.rows("message_templates") if r["name"] == "anril_otp_code"]
+
+
+def test_the_old_create_template_route_is_gone():
+    paths = {(r.path, tuple(sorted(r.methods or []))) for r in routes.router.routes}
+    assert not any(p.endswith("/whatsapp-templates") and "POST" in m for p, m in paths)
+
+
+def test_anrils_login_code_from_an_earlier_whatsapp_account_never_counts(env):
+    env.db.rows("otp_settings")[0]["wa_template_name"] = None
+    env.db.rows("message_templates").append({"tenant_id": TENANT, "name": "anril_otp_code", "language": "en",
+                                             "status": "APPROVED", "meta_waba_id": "old-waba"})
+    cfg = svc.get_settings(env.db, TENANT)
+    assert svc.wa_template(env.db, TENANT, cfg) is None
+    env.db.rows("message_templates")[-1]["meta_waba_id"] = "waba"
+    assert svc.wa_template(env.db, TENANT, cfg) == ("anril_otp_code", "en")

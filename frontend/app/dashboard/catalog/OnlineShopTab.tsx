@@ -8,6 +8,7 @@ import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } 
 import { CSS } from "@dnd-kit/utilities";
 import { QRCodeCanvas } from "qrcode.react";
 import { SwitchPill } from "@/components/ui/controls";
+import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
 import { cn } from "@/lib/utils";
 import { pngFileName } from "@/lib/qrLinks";
 import {
@@ -134,7 +135,36 @@ function CounterQrBlock({ qr }: { qr: CounterQr }) {
   );
 }
 
+const COD_MESSAGE_TEXT: Record<string, string> = {
+  PENDING: "WhatsApp is checking your Confirm message. It usually takes a few minutes.",
+  REJECTED: "WhatsApp refused your Confirm message.",
+  MISSING: "WhatsApp hasn't got your Confirm message yet.",
+};
+
+/** Cash on delivery's Confirm message isn't approved yet: it is sent for approval from Set up templates only. */
+export function CodConfirmNote({ status, canTemplates }: { status: string; canTemplates: boolean }) {
+  return (
+    <p className="flex items-start gap-2 rounded-xl bg-surface-low px-3 py-2 text-sm text-ink-muted">
+      <Info size={15} className="mt-0.5 shrink-0" />
+      <span>
+        {COD_MESSAGE_TEXT[status] ?? "WhatsApp paused or turned off your Confirm message."}
+        {status !== "PENDING" && canTemplates && (
+          <>
+            {" "}
+            <Link href="/dashboard/templates/setup?focus=cod_confirm" className="font-semibold text-primary underline">
+              Set up in Templates →
+            </Link>
+          </>
+        )}
+        {" "}Until then, customers who haven&apos;t messaged you in the last 24 hours get a call from you to confirm. We&apos;ll tell you who to call.
+      </span>
+    </p>
+  );
+}
+
 export function OnlineShopTab({ canManage }: { canManage: boolean }) {
+  const { role, permissions } = useAuthRole();
+  const canTemplates = role === "owner" || permissions.includes("templates.manage");
   const [form, setForm] = useState<ShopForm>(emptyForm);
   const [savedKey, setSavedKey] = useState("");
   const [available, setAvailable] = useState<string[]>([]);
@@ -367,15 +397,7 @@ export function OnlineShopTab({ canManage }: { canManage: boolean }) {
           </div>
         )}
         {form.codEnabled && codMessage && codMessage !== "APPROVED" && (
-          <p className="flex items-start gap-2 rounded-xl bg-surface-low px-3 py-2 text-sm text-ink-muted">
-            <Info size={15} className="mt-0.5 shrink-0" />
-            <span>
-              {codMessage === "MISSING" || codMessage === "REJECTED"
-                ? "WhatsApp hasn't approved your Confirm message yet. Press Save to send it again."
-                : "WhatsApp is checking your Confirm message. It usually takes a few minutes."}
-              {" "}Until then, customers who haven&apos;t messaged you in the last 24 hours get a call from you to confirm. We&apos;ll tell you who to call.
-            </span>
-          </p>
+          <CodConfirmNote status={codMessage} canTemplates={canTemplates} />
         )}
       </Card>
 

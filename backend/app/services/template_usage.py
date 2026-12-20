@@ -114,10 +114,9 @@ def _follow_ups(db, tenant_id: str) -> list[dict]:
 
 
 def _otp(db, tenant_id: str) -> list[dict]:
-    return [
-        _hit("otp", name=r["wa_template_name"])
-        for r in _rows(db, "otp_settings", "wa_template_name", tenant_id) if r.get("wa_template_name")
-    ]
+    from app.services.otp import OTP_TEMPLATE  # none picked: OTP sends with Anril's own once approved
+    return [_hit("otp", name=r.get("wa_template_name") or OTP_TEMPLATE)
+            for r in _rows(db, "otp_settings", "wa_template_name", tenant_id)]
 
 
 def _whatsapp_forms(db, tenant_id: str) -> list[dict]:

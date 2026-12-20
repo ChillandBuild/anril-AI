@@ -1,15 +1,16 @@
 "use client";
 
 import { friendlyTemplateName } from "@/lib/templateName";
-import { useState, type FormEvent } from "react";
+import Link from "next/link";
+import { useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { toast } from "sonner";
-import { Copy, Plus } from "lucide-react";
+import { Copy } from "lucide-react";
 import { api, type OtpMode, type OtpOverview, type OtpSettings } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { formatCount } from "../sms/helpers";
 import { usePerm } from "../sms/usePerm";
-import { Btn, Field, LoadError, Modal, Notice, Skeleton, inputCls } from "../sms/ui";
+import { Btn, LoadError, Notice, Skeleton, inputCls } from "../sms/ui";
 import { OTP_OVERVIEW_KEY, otpError } from "./otpShared";
 import { CopyButton, ModeCards, SectionCard, SettingsRow, StatusPill } from "./otpUi";
 
@@ -22,25 +23,14 @@ function waOptionName(t: { name: string; language: string }, all: { name: string
 
 const SMS_TEMPLATES_KEY = "otp:sms-templates";
 const WA_TEMPLATES_KEY = "otp:wa-templates";
+/** Anril's own login code template (backend services/otp.py OTP_TEMPLATE). */
+const ANRIL_OTP_TEMPLATE = "anril_otp_code";
 
 /** Stands in for the code in the template previews. */
 const SAMPLE_CODE = "482913";
 
 const WA_NOTE =
   'WhatsApp shows a Copy code button on these messages. For some accounts WhatsApp also adds an "I didn\'t request a code" button; if a customer taps it, Anril cancels that code and tells your server.';
-
-const WA_LANGUAGES: { value: string; label: string }[] = [
-  { value: "en", label: "English" },
-  { value: "en_US", label: "English (US)" },
-  { value: "hi", label: "Hindi" },
-  { value: "ta", label: "Tamil" },
-  { value: "te", label: "Telugu" },
-  { value: "kn", label: "Kannada" },
-  { value: "ml", label: "Malayalam" },
-  { value: "mr", label: "Marathi" },
-  { value: "bn", label: "Bengali" },
-  { value: "gu", label: "Gujarati" },
-];
 
 /** Form state. Numbers stay as text while typing and are checked on save. */
 type Draft = {
@@ -174,6 +164,7 @@ function waStatusLabel(status: string): string {
 export function SettingsTab() {
   const { can, isOwner } = usePerm();
   const canEdit = can("settings.manage");
+  const canTemplates = can("templates.manage");
   const { data, error, isLoading, mutate } = useSWR(OTP_OVERVIEW_KEY, () => api.otp.overview(), { revalidateOnFocus: false });
 
   if (error && !data) {
@@ -191,10 +182,15 @@ export function SettingsTab() {
       </div>
     );
   }
-  return <SettingsForm overview={data} canEdit={canEdit} isOwner={isOwner} />;
+  return <SettingsForm overview={data} canEdit={canEdit} canTemplates={canTemplates} isOwner={isOwner} />;
 }
 
-function SettingsForm({ overview, canEdit, isOwner }: { overview: OtpOverview; canEdit: boolean; isOwner: boolean }) {
+function SettingsForm({ overview, canEdit, canTemplates, isOwner }: {
+  overview: OtpOverview;
+  canEdit: boolean;
+  canTemplates: boolean;
+  isOwner: boolean;
+}) {
   const { mutate } = useSWRConfig();
   const saved = overview.settings;
   const limits = overview.limits;
@@ -363,7 +359,7 @@ function SettingsForm({ overview, canEdit, isOwner }: { overview: OtpOverview; c
             value={draft.waKey}
             onChange={(v) => set("waKey", v)}
             disabled={disabled}
-            canCreate={canEdit}
+            canSetUp={canTemplates}
             expiryMinutes={expiryPreview}
           />
         </div>
@@ -531,26 +527,27 @@ function WhatsappTemplateRow({
   value,
   onChange,
   disabled,
-  canCreate,
+  canSetUp,
   expiryMinutes,
 }: {
   value: string;
   onChange: (v: string) => void;
   disabled: boolean;
-  canCreate: boolean;
+  canSetUp: boolean;
   expiryMinutes: number;
 }) {
-  const [creating, setCreating] = useState(false);
   const { data, error, isLoading, mutate: reload } = useSWR(WA_TEMPLATES_KEY, () => api.otp.whatsappTemplates(), {
     revalidateOnFocus: false,
   });
   const templates = data?.templates ?? [];
   const known = value === "" || templates.some((t) => `${t.name}|${t.language}` === value);
+  // None picked: codes go out in Anril's own login code once WhatsApp approves it (set up in Templates).
+  const anrilReady = templates.some((t) => t.name === ANRIL_OTP_TEMPLATE && t.status === "APPROVED");
 
   return (
     <SettingsRow
       title="WhatsApp template"
-      description="Must be an approved authentication template. Create one here if you don't have one."
+      description="Must be an approved authentication template. Anril's own is set up in Templates."
     >
       <div className="space-y-3">
         {data?.problem && <Notice tone="warn">{data.problem}</Notice>}
@@ -569,7 +566,7 @@ function WhatsappTemplateRow({
                 disabled={disabled}
                 onChange={(e) => onChange(e.target.value)}
               >
-                <option value="">No template chosen</option>
+                <option value="">{anrilReady ? "Anril's login code (approved)" : "No template chosen"}</option>
                 {templates.map((t) => {
                   const key = `${t.name}|${t.language}`;
                   const approved = t.status === "APPROVED";
@@ -583,10 +580,14 @@ function WhatsappTemplateRow({
               </select>
             )}
           </div>
-          <Btn variant="outline" className="h-10 shrink-0" disabled={!canCreate || disabled} onClick={() => setCreating(true)}>
-            <Plus size={15} aria-hidden="true" />
-            Create new
-          </Btn>
+          {canSetUp && (
+            <Link
+              href="/dashboard/templates/setup?focus=otp_code"
+              className="inline-flex h-10 shrink-0 items-center rounded-xl border border-border px-3 text-sm font-semibold text-ink hover:bg-surface-low"
+            >
+              Set up in Templates →
+            </Link>
+          )}
         </div>
 
         <div>
@@ -606,73 +607,7 @@ function WhatsappTemplateRow({
         <p className="text-xs leading-relaxed text-[#64748b]">{WA_NOTE}</p>
       </div>
 
-      <NewWhatsappTemplate open={creating} onClose={() => setCreating(false)} onCreated={() => void reload()} />
     </SettingsRow>
-  );
-}
-
-function NewWhatsappTemplate({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: () => void }) {
-  return (
-    <Modal open={open} title="Create a WhatsApp login template" onClose={onClose}>
-      <CreateTemplateForm onClose={onClose} onCreated={onCreated} />
-    </Modal>
-  );
-}
-
-const TEMPLATE_NAME_RE = /^[a-z0-9_]+$/;
-
-/** Mounted only while the dialog is open, so each open starts from the defaults. */
-function CreateTemplateForm({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
-  const [name, setName] = useState("anril_login_code");
-  const [language, setLanguage] = useState("en");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const clean = name.trim();
-    if (!TEMPLATE_NAME_RE.test(clean)) {
-      setError("Use only lowercase letters, numbers and underscores.");
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      await api.otp.createWhatsappTemplate({ name: clean, language });
-      toast.success("Sent to WhatsApp for approval. It shows as Ready here once approved.");
-      onCreated();
-      onClose();
-    } catch (err) {
-      setError(otpError(err, "Couldn't create the template. Try again."));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <form onSubmit={submit} className="space-y-4">
-      <Field label="Template name" hint="Lowercase letters, numbers and underscores only.">
-        <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
-      </Field>
-      <Field label="Language">
-        <select className={inputCls} value={language} onChange={(e) => setLanguage(e.target.value)}>
-          {WA_LANGUAGES.map((l) => (
-            <option key={l.value} value={l.value}>
-              {`${l.label} (${l.value})`}
-            </option>
-          ))}
-        </select>
-      </Field>
-      {error && <Notice tone="danger">{error}</Notice>}
-      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        <Btn variant="outline" onClick={onClose} disabled={busy}>
-          Cancel
-        </Btn>
-        <Btn type="submit" busy={busy} disabled={!name.trim()}>
-          Send for approval
-        </Btn>
-      </div>
-    </form>
   );
 }
 

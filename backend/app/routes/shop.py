@@ -66,16 +66,6 @@ async def put_settings(body: dict, ctx: dict = Depends(manage)):
         saved = await run_in_threadpool(save_shop_settings, db, tenant_id, body)
     except ShopError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    if saved.get("cod_enabled"):
-        # The COD Confirm message for customers who haven't messaged in 24 hours needs Meta's approval:
-        # ask for it now (only when missing or rejected). The save stands whatever Meta says.
-        from app.routes.orders import submit_missing_templates
-        try:
-            problems = await submit_missing_templates(db, tenant_id, keys={"cod_confirm"})
-            if problems:
-                logger.warning("shop cod template not submitted tenant=%s: %s", tenant_id, problems)
-        except Exception as e:
-            logger.warning("shop cod template submit failed tenant=%s: %s", tenant_id, e)
     return saved
 
 
