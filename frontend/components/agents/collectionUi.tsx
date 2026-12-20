@@ -116,7 +116,7 @@ export function Tabs<T extends string>({
 
   return (
     <div>
-      <div role="tablist" aria-label={label} className="flex gap-1 overflow-x-auto border-b border-border-subtle px-3">
+      <div role="tablist" aria-label={label} className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-border-subtle px-3">
         {tabs.map((t, i) => {
           const on = t.id === active;
           return (

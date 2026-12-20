@@ -4,7 +4,7 @@ import {
   ShoppingBag, Sparkles, StickyNote, Trophy, Upload, Users, Zap, type LucideIcon,
   BookUser, Code2, History, KeyRound, LayoutDashboard, ListChecks, ReceiptText, SlidersHorizontal,
   Truck, CalendarClock, QrCode, MousePointerClick,
-  Wallet,
+  Wallet, Route,
 } from "lucide-react";
 import {
   SETTINGS_HOME_HREF, SETTINGS_ITEMS, isSettingsPath, settingsItemVisible,
@@ -235,6 +235,16 @@ const BOOKINGS: NavLeaf = {
   icon: CalendarClock,
   visible: (a) => a.isSubscribed && a.canAny(["bookings.view", "bookings.manage"]),
   isActive: (p) => p.startsWith("/dashboard/bookings"),
+};
+
+const JOURNEYS: NavLeaf = {
+  kind: "link",
+  key: "journeys",
+  href: "/dashboard/journeys",
+  label: "Journeys",
+  icon: Route,
+  visible: (a) => a.isSubscribed && a.canAny(["journeys.view", "journeys.manage"]) && a.outboundOn,
+  isActive: (p) => p.startsWith("/dashboard/journeys"),
 };
 
 const prefixPage = (key: string, label: string, href: string, visible: NavPage["visible"]): NavPage => ({
@@ -673,7 +683,7 @@ const SETTINGS_PAGES: readonly NavPage[] = [
 
 const SETTINGS = pagesLeaf({ key: "settings", label: "Settings", icon: Settings, pages: SETTINGS_PAGES });
 
-const ENGAGE: NavSection = { key: "engage", title: "Engage", icon: RadioTower, entries: [INBOUND_LEADS, BOOKINGS, META_ADS, GOOGLE_ADS, AUTO_MESSAGES] };
+const ENGAGE: NavSection = { key: "engage", title: "Engage", icon: RadioTower, entries: [INBOUND_LEADS, BOOKINGS, META_ADS, GOOGLE_ADS, AUTO_MESSAGES, JOURNEYS] };
 const SMS: NavSection = { key: "sms", title: "Anril SMS", icon: MessageSquareText, entries: SMS_PAGES };
 const OTP: NavSection = { key: "otp", title: "Anril OTP", icon: KeyRound, entries: OTP_PAGES };
 const COMMERCE: NavSection = { key: "commerce", title: "Commerce", icon: Coins, entries: [DEALS, CATALOGUE, PURCHASES, EXPENSES] };

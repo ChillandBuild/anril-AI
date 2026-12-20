@@ -19,6 +19,7 @@ export const ADMIN_MODULES: readonly AdminModule[] = [
   { key: "meta-ads", label: "Meta Ads", priority: "high", navKeys: ["meta-ads"] },
   { key: "google-ads", label: "Google Ads", priority: "high", navKeys: ["google-ads"] },
   { key: "auto-messages", label: "Auto-Messages and follow-ups", priority: "high", navKeys: ["auto-messages"] },
+  { key: "journeys", label: "Journeys", priority: "high", navKeys: ["journeys"] },
   { key: "orders", label: "Orders and payments", priority: "high", navKeys: ["deals"] },
   { key: "calling", label: "Calling and bulk calls", priority: "medium", navKeys: ["calling", "leads-to-call", "bulk-calls", "bulk-calls-interested"] },
   { key: "call-reviews", label: "Call reviews and Call IQ", priority: "medium", navKeys: ["call-reviews", "call-iq-live", "call-iq-evaluation", "call-iq-results"] },

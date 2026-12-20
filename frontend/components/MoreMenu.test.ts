@@ -29,7 +29,7 @@ describe("More drawer layout", () => {
       [null, ["Customers"]],
       ["WhatsApp", ["Templates", "Numbers", "QR & links"]],
       ["Anril Setup", ["Anril Brain", "Couldn't answer", "AI report card", "Questions & scoring", "Knowledge Base", "Teach & offers", "Replies & handover"]],
-      ["Engage", ["Inbound Leads", "Bookings", "Meta Ads", "Google Ads", "Auto-Messages"]],
+      ["Engage", ["Inbound Leads", "Bookings", "Meta Ads", "Google Ads", "Auto-Messages", "Journeys"]],
       [null, ["Reach"]],
       ["Anril OTP", ["Send & check", "History", "Setup"]],
       ["Anril SMS", ["Dashboard", "DLT Setup", "Send SMS", "Address Book", "Delivery Reports", "Transactions", "Dev API"]],

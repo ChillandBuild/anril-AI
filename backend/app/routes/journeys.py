@@ -48,6 +48,10 @@ class SettingsIn(BaseModel):
     daily_cap: int
 
 
+class EnabledIn(BaseModel):
+    on: bool
+
+
 def _call(fn, *args):
     try:
         return fn(*args)
@@ -67,6 +71,15 @@ def list_triggers(ctx: dict = Depends(require_view)):
     return {"data": [{"key": k, "label": v} for k, v in svc.TRIGGERS.items()]}
 
 
+@router.get("/services")
+def list_services(ctx: dict = Depends(require_view)):
+    """Names for the "only for some services" picker. Read-only, so it needs no bookings access
+    (Bookings' own /setup creates a settings row on first open)."""
+    rows = (get_supabase().table("booking_services").select("id, name, active").eq("tenant_id", ctx["tenant_id"])
+            .order("sort").execute().data or [])
+    return {"data": rows}
+
+
 @router.get("/settings")
 def read_settings(ctx: dict = Depends(require_view)):
     return {"daily_cap": daily_limit.cap(ctx["tenant_id"]), "max_cap": daily_limit.MAX_CAP}
@@ -81,6 +94,12 @@ def save_settings(body: SettingsIn, ctx: dict = Depends(require_manage)):
     return {"daily_cap": value, "max_cap": daily_limit.MAX_CAP}
 
 
+@router.get("/for-lead/{lead_id}")
+def journeys_for_lead(lead_id: UUID, ctx: dict = Depends(require_view)):
+    """One customer's journeys, for the card in the chat panel."""
+    return {"data": runs_svc.for_lead(get_supabase(), ctx["tenant_id"], str(lead_id))}
+
+
 @router.post("")
 def create_journey(body: JourneyIn, ctx: dict = Depends(require_manage)):
     return _call(svc.create_journey, get_supabase(), ctx["tenant_id"], body.model_dump(), ctx.get("user_id"))
@@ -89,6 +108,17 @@ def create_journey(body: JourneyIn, ctx: dict = Depends(require_manage)):
 @router.patch("/{journey_id}")
 def update_journey(journey_id: UUID, body: JourneyIn, ctx: dict = Depends(require_manage)):
     return _call(svc.update_journey, get_supabase(), ctx["tenant_id"], str(journey_id), body.model_dump())
+
+
+@router.post("/{journey_id}/enabled")
+def set_enabled(journey_id: UUID, body: EnabledIn, ctx: dict = Depends(require_manage)):
+    """On/off. Off always works; on checks the journey first."""
+    return _call(svc.set_enabled, get_supabase(), ctx["tenant_id"], str(journey_id), body.on)
+
+
+@router.get("/{journey_id}/report")
+def journey_report(journey_id: UUID, ctx: dict = Depends(require_view)):
+    return _call(svc.report, get_supabase(), ctx["tenant_id"], str(journey_id))
 
 
 @router.delete("/{journey_id}")

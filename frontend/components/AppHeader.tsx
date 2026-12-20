@@ -337,6 +337,18 @@ function getBaseRouteMetadata(pathname: string, searchParams: URLSearchParams) {
       description: SETTINGS_ROUTE_DESCRIPTIONS[segment] ?? "Account and AI settings.",
     };
   }
+  if (pathname === "/dashboard/journeys") {
+    return {
+      title: "Journeys",
+      description: "Messages that go out by themselves after something happens, step by step.",
+    };
+  }
+  if (pathname.startsWith("/dashboard/journeys/")) {
+    return {
+      title: pathname === "/dashboard/journeys/new" ? "Journeys / New journey" : "Journeys / Journey",
+      description: "Each step waits, then sends your text or a template. Nothing goes out until it is switched on.",
+    };
+  }
   if (pathname === "/dashboard/auto-messages") {
     return {
       title: "Auto-Messages / When something happens",

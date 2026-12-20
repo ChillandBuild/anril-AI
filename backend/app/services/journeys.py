@@ -159,6 +159,55 @@ def update_journey(db, tenant_id: str, journey_id: str, payload: dict) -> dict:
     return {**old, **patch}
 
 
+def set_enabled(db, tenant_id: str, journey_id: str, on: bool) -> dict:
+    """The on/off switch. Turning off never validates, so it always works (a template may have lost its
+    approval since the save); turning on checks the stored journey first. The version doesn't change."""
+    old = get_journey(db, tenant_id, journey_id)
+    if on:
+        validate(db, tenant_id, {**old, "enabled": True})
+    patch = {"enabled": bool(on), "updated_at": _now()}
+    db.table("journeys").update(patch).eq("tenant_id", tenant_id).eq("id", str(old["id"])).execute()
+    return {**old, **patch}
+
+
+_STEP_COUNTS = ("sent", "sent_fallback", "failed", "skipped")
+
+
+def _step_row(index, what: str) -> dict:
+    return {"index": index, "what": what, **{k: 0 for k in _STEP_COUNTS}}
+
+
+def report(db, tenant_id: str, journey_id: str) -> dict:
+    """One journey's results from grouped counts (migration 409; test runs left out). Steps are the journey's
+    current ones; counts for steps an older, longer version had go in a last "Earlier versions" row. Waiting
+    rows are rewritten when the step goes, so "held" is who is held right now."""
+    from app.services.journey_runs import words
+    j = get_journey(db, tenant_id, journey_id)
+    rows = db.rpc("journey_report_counts", {"p_tenant_id": tenant_id, "p_journey_id": str(j["id"])}).execute().data or []
+    current = j.get("steps") or []
+    steps = [_step_row(i, "Your text" if s.get("message_type") == "text" else (s.get("template_name") or "Template"))
+             for i, s in enumerate(current)]
+    earlier = _step_row(None, "Earlier versions")
+    runs = {"running": 0, "finished": 0, "stopped": 0}
+    held, stopped = [], []
+    for r in rows:
+        kind, key, n = r.get("kind"), r.get("key"), int(r.get("n") or 0)
+        if kind == "run_status" and key in runs:
+            runs[key] += n
+        elif kind == "stop_reason":
+            stopped.append({"code": key, "words": words(key), "n": n})
+        elif kind == "waiting_reason":
+            held.append({"code": key, "words": words(key), "n": n})
+        elif kind == "step_status" and key in _STEP_COUNTS:
+            i = r.get("step_index")
+            target = steps[i] if isinstance(i, int) and 0 <= i < len(steps) else earlier
+            target[key] += n
+    if any(earlier[k] for k in _STEP_COUNTS):
+        steps.append(earlier)
+    return {"started": sum(runs.values()), **runs, "steps": steps,
+            "held_now": sorted(held, key=lambda x: -x["n"]), "stopped_why": sorted(stopped, key=lambda x: -x["n"])}
+
+
 def delete_journey(db, tenant_id: str, journey_id: str) -> None:
     """Delete it; its runs and history go with it (ON DELETE CASCADE)."""
     old = get_journey(db, tenant_id, journey_id)

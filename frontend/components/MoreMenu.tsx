@@ -26,7 +26,7 @@ import {
   Zap,
   StickyNote,
   Users,
-  Truck, Wallet, GraduationCap, CalendarClock, QrCode, MousePointerClick } from "lucide-react";
+  Truck, Wallet, GraduationCap, CalendarClock, QrCode, MousePointerClick, Route } from "lucide-react";
 import { isActive } from "@/lib/utils";
 
 const BRAIN_HREF = "/dashboard/brain";
@@ -147,6 +147,7 @@ export const MORE_ITEMS: MoreMenuItem[] = [
       { href: "/dashboard/scheduled-templates", permissionAny: ["leads.manage", "conversations.reply", "telecalling.dialer", "outbound_leads.view", "outbound_leads.manage"], anyFeature: MESSAGING_FEATURES },
     ],
   },
+  { key: "journeys", icon: Route, label: "Journeys", section: "engage", pages: [{ href: "/dashboard/journeys", permissionAny: ["journeys.view", "journeys.manage"], feature: "outbound_messaging" }] },
   { key: "reach", icon: Send, label: "Reach", section: "reach", pages: [{ href: "/dashboard/outbound-leads", permissionAny: ["outbound_leads.view", "outbound_leads.manage"], feature: "outbound_messaging" }] },
   { key: "otp-send", icon: KeyRound, label: "Send & check", section: "otp", pages: [{ href: "/dashboard/otp", permissionAny: OTP_PERMS, exact: true }] },
   { key: "otp-history", icon: History, label: "History", section: "otp", pages: [{ href: "/dashboard/otp/history", permissionAny: OTP_PERMS }] },

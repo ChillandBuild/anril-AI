@@ -14,6 +14,7 @@ import { CustomerActions } from "./chats/CustomerActions";
 import { LeadForms } from "./chats/LeadForms";
 import { InterestedIn } from "./chats/InterestedIn";
 import { CustomerFiles } from "./chats/CustomerFiles";
+import { CustomerJourneys } from "./chats/CustomerJourneys";
 import type { Option } from "./chats/inboxFilters";
 
 // ─── Channel icons ─────────────────────────────────────────────────────────────
@@ -387,6 +388,7 @@ export function LeadDetailsPanel({ lead, team = [], onCollapse, onLeadUpdate }: 
             </Section>
           </div>
 
+          <CustomerJourneys leadId={lead.id} leadName={lead.name} />
           <CustomerFiles leadId={lead.id} />
         </div>
       </div>

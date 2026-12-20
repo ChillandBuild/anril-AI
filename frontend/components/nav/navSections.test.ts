@@ -150,7 +150,7 @@ describe("navSections tab coverage", () => {
     expect(allLeaves()).toHaveLength(OLD_TABS.length - 2 /* settings pages; Inbox & Handover left OLD_TABS, it redirects */ - 2 + 1 - 2 + 1 - 7 + 3 /* Calling, Leads to call, Call reviews */
       + 1 /* Purchases (2026-11-21) */ + 1 /* Teach & offers (2026-11-22) */ + 1 /* Expenses (2026-11-23) */
       + 3 /* Bookings, Google Ads, QR & links (2026-11-23) */ + 1 /* Bulk Calls › Interested (2026-12-03) */
-      + 3 /* Call IQ Live, Evaluation, Results */ + 1 /* Bulk Calls (2026-11-30, moved from Reach) */ + 3 /* Couldn't answer, AI report card, Questions & scoring */);
+      + 3 /* Call IQ Live, Evaluation, Results */ + 1 /* Bulk Calls (2026-11-30, moved from Reach) */ + 3 /* Couldn't answer, AI report card, Questions & scoring */ + 1 /* Journeys (2026-12-20) */);
     expect(allEntries().every((e) => e.kind === "link")).toBe(true);
   });
 
@@ -356,7 +356,17 @@ describe("Phase 2: Auto-Messages row stands for 3 pages", () => {
 
   it("sits in Engage and the old Scheduled templates row is gone", () => {
     const engage = NAV_SECTIONS.find((s) => s.key === "engage")!;
-    expect(engage.entries.map((e) => (e as NavLeaf).label)).toEqual(["Inbound Leads", "Bookings", "Meta Ads", "Google Ads", "Auto-Messages"]);
+    expect(engage.entries.map((e) => (e as NavLeaf).label)).toEqual(["Inbound Leads", "Bookings", "Meta Ads", "Google Ads", "Auto-Messages", "Journeys"]);
+  });
+});
+
+describe("Journeys row", () => {
+  const row = leafByKey("journeys");
+  it("shows with journeys.view and outbound messaging on, and lights for the editor too", () => {
+    expect(row.visible(only(["journeys.view"], { outboundOn: true }))).toBe(true);
+    expect(row.visible(only(["journeys.view"]))).toBe(false);
+    expect(row.visible(only(["auto_messages.view"], { outboundOn: true }))).toBe(false);
+    expect(row.isActive("/dashboard/journeys/new")).toBe(true);
   });
 });
 

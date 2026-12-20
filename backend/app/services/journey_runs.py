@@ -118,6 +118,32 @@ def stop_run(db, tenant_id: str, run_id: str, reason: str = "stopped_by_team") -
     return True
 
 
+FOR_LEAD_DONE = 5
+
+
+def for_lead(db, tenant_id: str, lead_id: str) -> list[dict]:
+    """One customer's journeys for the chat panel: running ones first, then the latest finished or stopped.
+    Test runs have no lead, so they never show here."""
+    rows = (db.table(RUNS).select("id, journey_id, status, stop_reason, next_index, next_at, hold_until, steps, "
+                                  "updated_at").eq("tenant_id", tenant_id).eq("lead_id", str(lead_id))
+            .order("updated_at", desc=True).limit(50).execute().data or [])
+    running = [r for r in rows if r["status"] == "running"]
+    done = [r for r in rows if r["status"] != "running"][:FOR_LEAD_DONE]
+    keep = running + done
+    if not keep:
+        return []
+    names = {str(j["id"]): j["name"] for j in (
+        db.table("journeys").select("id, name").eq("tenant_id", tenant_id)
+        .in_("id", list({str(r["journey_id"]) for r in keep})).execute().data or [])}
+    return [{
+        "run_id": r["id"], "journey_id": r["journey_id"], "journey_name": names.get(str(r["journey_id"])),
+        "status": r["status"], "step": int(r.get("next_index") or 0) + 1, "steps": len(r.get("steps") or []),
+        "next_at": r.get("next_at"), "hold_until": r.get("hold_until"),
+        "stop_words": words(r["stop_reason"]) if r.get("stop_reason") else None,
+        "finished_at": r.get("updated_at") if r["status"] != "running" else None,
+    } for r in keep]
+
+
 # ── the run's rows ───────────────────────────────────────────────
 
 def _finish(db, run: dict, status: str, reason: str | None = None) -> None:

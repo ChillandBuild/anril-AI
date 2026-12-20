@@ -41,6 +41,7 @@ MODULES: tuple[ModuleSpec, ...] = (
     ModuleSpec("meta-ads", "Meta Ads", "high", None, "meta_ad_registry"),
     ModuleSpec("google-ads", "Google Ads", "high", None, "google_ads_spend", "updated_at"),
     ModuleSpec("auto-messages", "Auto-Messages and follow-ups", "high", MESSAGING, "scheduled_template_sends"),
+    ModuleSpec("journeys", "Journeys", "high", ("outbound_messaging",), "journey_runs"),
     ModuleSpec("orders", "Orders and payments", "high", None, "deals"),
     ModuleSpec("calling", "Calling and bulk calls", "medium", TELECALLING, "call_logs"),
     ModuleSpec("call-reviews", "Call reviews and Call IQ", "medium", TELECALLING, "call_logs"),

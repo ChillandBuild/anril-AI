@@ -79,6 +79,7 @@ const ACCESS_MODULES: AccessModule[] = [
   { id: "templates", title: "Templates", description: "Review and manage WhatsApp templates.", group: "Messaging", readKeys: ["templates.view"], writeKeys: ["templates.manage"] },
   { id: "numbers", title: "Numbers Pool", description: "Review and manage sender numbers.", group: "Messaging", readKeys: ["numbers.view"], writeKeys: ["numbers.manage"] },
   { id: "auto_messages", title: "Auto-Messages", description: "Review automatic messages or edit rules and send from the shop counter.", group: "Messaging", readKeys: ["auto_messages.view"], writeKeys: ["auto_messages.manage"] },
+  { id: "journeys", title: "Journeys", description: "See journeys and their reports, or build them, switch them on and stop them for a customer.", group: "Messaging", readKeys: ["journeys.view"], writeKeys: ["journeys.manage"] },
   { id: "knowledge", title: "Knowledge Base", description: "Review and maintain AI answer sources.", group: "AI", readKeys: ["knowledge.view"], writeKeys: ["knowledge.manage"] },
   { id: "brain", title: "Anril Brain", description: "See what Anril has learned. Edits here follow Knowledge Base write access.", group: "AI", readKeys: ["brain.view"], writeKeys: [] },
   { id: "catalog", title: "Catalog", description: "Review and maintain product and service items.", group: "AI", readKeys: ["catalog.view"], writeKeys: ["catalog.manage"] },
