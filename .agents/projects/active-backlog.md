@@ -304,7 +304,7 @@ The 36 partly built ones went on a decision page (https://claude.ai/artifact/9b9
 - [2026-08-23-nested-packages-and-settings-nav-design.md](../../docs/superpowers/specs/2026-08-23-nested-packages-and-settings-nav-design.md) is still approved and unbuilt. An earlier version of the 2026-08-24 button work added a `button_label` field to `intake_config` package nodes, which would have collided with that spec's recursive node shape. **That work was reverted** — `button_label` does not exist anywhere. The nested-packages plan can be written against the current flat node shape with no coordination needed.
 - The settings-nav restructure in that same spec (splitting the Automations tab into `/dashboard/settings/auto-reply`, `/follow-ups`, etc.) now also needs to relocate the new `QuickRepliesPanel`, which currently sits in the Automations tab alongside `IntakeConfigPanel`.
 
-## Dead `animate-in` usages across the frontend (2026-09-05; recounted 17 on 2026-10-08, 18 on 2026-11-12, 14 on 2026-11-23)
+## Dead `animate-in` usages across the frontend (2026-09-05; recounted 17 on 2026-10-08, 18 on 2026-11-12, 14 on 2026-11-23, 16 on 2026-12-20)
 - `tailwindcss-animate` was never installed, so every `animate-in` / `fade-in` / `zoom-in-95` / `slide-in-from-*` class in the repo is inert (see the `subsystem-notes.md` entry under Frontend styling conventions for the verification command). 10 files affected: `dashboard/ClientLayout.tsx`, `dashboard/knowledge/page.tsx`, `telecalling/components/CockpitModals.tsx`, `operator/.../alert-bell.tsx`, `operator/.../command-palette.tsx`, `operator/(console)/page.tsx`, `AiraLoader.tsx`, `conversation-list.tsx`, `MoreMenu.tsx`, `NotificationBell.tsx`.
 - Nothing is broken — these elements just appear instantly instead of animating in, which is why it went unnoticed. Two ways to close it: add the plugin (`npm i -D tailwindcss-animate` + register it in `tailwind.config.ts`, which makes all 17 start animating at once — worth eyeballing before shipping), or delete the dead classes and hand-roll the few that actually want motion. Not urgent; the cost of leaving it is that the next person also writes `animate-in` expecting it to work.
 
@@ -648,10 +648,8 @@ Prem is exploring reselling SMS to Anril tenants under the Anril brand via Fast2
 - Prem's decision 2026-10-23: no client payment in Anril either (no Razorpay recharge) — pending confirmation of the replacement flow.
 - Verified 2026-10-23: user balance API returns both sms_balance (₹) and sms_count; client wallet shows ₹. Add Credit = no_of_sms × per_sms_cost (matches the admin "Add Plan" form); SMS plan price can't be changed via API. Create User response has no API key. SMS webhooks: up to 10 per account (/dev/webhook/v2/sms), custom headers allowed (use a secret header — no HMAC signing), payload has request_id, mobile, status, failure_reason (e.g. "Invalid Header" = wrong sender ID), amount_debited, udf1-3 (echo our campaign/recipient ids). SMS Logs API only covers 3-day windows, so Anril must keep its own history. Client panel menu (pink): DLT SMS, DLT Manual, Address Book, Delivery Reports, Transactions, Dev API, Settings — Address Book, Transactions and Dev API key have no API.
 
-## Chats: auto-archive after delivery — waits on order delivery tracking (deferred 2026-11-17)
-
-- The Archived & blocked mockup had two automatic triggers: "30 days with no reply" (built, migration 274) and **"after an order is delivered"**, which needs delivery tracking the app doesn't have yet. Build it alongside delivery tracking.
-- How: add an `archived_reason` value such as `'order_delivered'` beside `'idle_30d'`; the `unarchive_on_inbound` trigger already brings an archived chat back when the customer writes. Update the label/export text in `frontend/components/chats/ArchivedBlockedPanel.tsx` (it maps `archived_reason`). The same delivery data also unlocks the "Order not sent" filter left out of the Chats Filter panel.
+## Chats Filter: "Order not sent" (open, split out 2026-12-20)
+- Auto-archive after delivery is built (`auto_archive.py`); the Chats Filter panel still has no "Order not sent" filter. The order delivery data it needs now exists.
 
 ## Jothidar AI quality — open after the 20 Nov eval
 - **Style:** half the replies are written Tamil ("இருக்கிறார்") in long blocks despite rule 3 + persona. Next try: 1–2 sample lines rewritten as short spoken 3-paragraph answers (the model copies samples more than rules).
@@ -732,7 +730,7 @@ The user no longer needs the Services page (`/dashboard/services`, intake_config
 4. Check the AI still sells Catalogue items in chat for them (safe mode), full pytest, security pass on the webhook change.
 - Also unapproved from the same day: a paid WhatsApp Booking form that books into the Bookings module (service tick list per form, 15-min hold + one reminder at ~10 min; the form's own diary and `whatsapp_form_bookings` removed). Choices approved, build not approved.
 
-## v9.2 leftovers waves 3–6 — follow-ups (open, 2026-11-29; built uncommitted, ledgers in `.superpowers/sdd/2026-11-29-v92-wave{3..6}/progress.md`)
+## v9.2 leftovers waves 3–6 — follow-ups (open, 2026-11-29; built uncommitted; the `.superpowers/` ledgers were removed 2026-12-20, git history has the work)
 Security / permissions (highest first)
 - RLS: staff can read cost data straight from Supabase with their own login + the anon key — `catalog_items` (FOR ALL member policy: read AND write `cost_price_paise`), and member SELECT on `catalog_item_variants`, `cash_expenses`, `stock_batches`, `stock_counts`, `day_closings`. The P119 switch only guards the API. Fix = migrations tightening those policies; check which frontend screens read those tables directly first.
 - PATCH /settings/ (settings.manage) can write owner-only keys that have their own owner routes: `sales_target`, `claude_daily_send_cap` (skips the owner check and the `claude.cap.change` audit row), order/advance settings, probably inbound result labels. Only `cost_privacy` is blocked now. Fix with a deny-list or allow-list.
