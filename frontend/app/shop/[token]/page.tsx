@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import useSWRInfinite from "swr/infinite";
 import { Loader2, MapPin, RotateCcw, Search, ShieldCheck, Truck, X } from "lucide-react";
-import { failureMessage, listProducts, shopGone, useShop, type ProductPage } from "@/lib/shopApi";
+import { failureMessage, listProducts, saveCode, savedCode, shopGone, useShop, type ProductPage } from "@/lib/shopApi";
 import { CartBar } from "./_parts/CartBar";
 import { ProductCard } from "./_parts/ProductCard";
 import { ClosedOrExpired } from "./_parts/ClosedOrExpired";
@@ -29,6 +29,13 @@ export default function ShopListPage() {
   const [typed, setTyped] = useState("");
   const q = useDebounced(typed.trim(), 300);
   const [category, setCategory] = useState<string | null>(null);
+  // Offers: an offer link (/shop/{token}?code=DIWALI10) keeps its code for checkout.
+  const [offerCode, setOfferCode] = useState("");
+  useEffect(() => {
+    const fromLink = new URLSearchParams(window.location.search).get("code");
+    if (fromLink) saveCode(token, fromLink);
+    setOfferCode(savedCode(token));
+  }, [token]);
 
   const getKey = (index: number, prev: ProductPage | null): PageKey | null => {
     if (prev && prev.next_offset == null) return null;
@@ -65,6 +72,11 @@ export default function ShopListPage() {
 
   return (
     <div className="pb-28">
+      {offerCode && (
+        <p className="mx-4 mt-4 rounded-xl bg-[#E8F3F0] px-3 py-2.5 text-[13px] font-semibold text-[#0E5E52]" role="status">
+          Code {offerCode} will be applied at checkout.
+        </p>
+      )}
       {shop?.banner_url && (
         <div className="px-4 pt-4">
           {/* eslint-disable-next-line @next/next/no-img-element */}

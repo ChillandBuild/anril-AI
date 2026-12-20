@@ -23,6 +23,10 @@ export interface ProductCardData {
   name: string;
   /** The lowest price across its sizes and colours. */
   price_paise: number;
+  /** On offer (a sale or a batch % off): the price before it, struck out. */
+  was_paise?: number | null;
+  /** On sale: when the sale ends ("Ends Mon 2 Nov"). */
+  sale_ends_at?: string | null;
   /** Set only when stock is low ("Only N left"). */
   left: number | null;
   sold_out: boolean;
@@ -39,6 +43,7 @@ export interface ProductOption {
   size: string | null;
   colour: string | null;
   price_paise: number;
+  was_paise?: number | null;
   /** Units left; null when stock is not tracked (always available). */
   available: number | null;
   /** "Only N left": set only when stock is low (same rule as the list card). */
@@ -51,6 +56,8 @@ export interface ProductDetail {
   description: string | null;
   photos: string[];
   price_paise: number;
+  was_paise?: number | null;
+  sale_ends_at?: string | null;
   gst_rate: number;
   options: ProductOption[];
   /** For a product without sizes/colours: units left, null when untracked. */
@@ -67,6 +74,8 @@ export interface CartLine {
   /** "L / Red", or "" when the product has no sizes. */
   label: string;
   unit_price_paise: number;
+  was_paise?: number | null;
+  sale_ends_at?: string | null;
   qty: number;
   /** More in the cart than is left. */
   short: boolean;
@@ -87,6 +96,8 @@ export interface Quote extends CartView {
   gst_paise: number;
   /** The business can take online payments (Razorpay set up). False: checkout shows cash on delivery only. */
   online_allowed: boolean;
+  /** The code sent with the quote: whether it works, how much it takes off and, if not, why not. */
+  coupon?: { code: string; ok: boolean; discount_paise: number; message: string };
 }
 
 export interface SavedAddress {
@@ -112,6 +123,8 @@ export interface OrderBody {
   client_ref: string;
   payment: PaymentChoice;
   address: { saved_id: string } | NewAddress;
+  /** A coupon code (Offers). The server checks it again and refuses the order if it no longer works. */
+  code?: string;
 }
 
 export interface PlacedOrder {
@@ -236,8 +249,8 @@ export const getAddresses = (token: string) =>
 export const lookupPincode = (token: string, pin: string) =>
   call<{ city: string | null; state: string | null }>(`${seg(token)}/pincode/${seg(pin)}`);
 
-export const getQuote = (token: string, payment: PaymentChoice) =>
-  call<Quote>(`${seg(token)}/quote`, { method: "POST", body: { payment } });
+export const getQuote = (token: string, payment: PaymentChoice, code?: string) =>
+  call<Quote>(`${seg(token)}/quote`, { method: "POST", body: code ? { payment, code } : { payment } });
 
 export const placeOrder = (token: string, body: OrderBody) =>
   call<PlacedOrder>(`${seg(token)}/orders`, { method: "POST", body });
@@ -271,6 +284,30 @@ export function rupees(paise: number): string {
   });
 }
 
+const IST_DAY = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short" });
+
+/** "Ends Mon 2 Nov" (India time, as the chat says it), or null when not on sale. */
+export function endsWords(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const p = Object.fromEntries(IST_DAY.formatToParts(new Date(iso)).map((x) => [x.type, x.value]));
+  return `Ends ${p.weekday} ${p.day} ${p.month}`;
+}
+
+const codeKey = (token: string) => `shop-code:${token}`;
+
+/** The coupon code kept for this shop link (an offer link's ?code=, or one typed at checkout). */
+export function savedCode(token: string): string {
+  try { return localStorage.getItem(codeKey(token)) ?? ""; } catch { return ""; }
+}
+
+export function saveCode(token: string, code: string): void {
+  const clean = code.replace(/\s/g, "").toUpperCase().slice(0, 20);
+  try {
+    if (clean) localStorage.setItem(codeKey(token), clean);
+    else localStorage.removeItem(codeKey(token));
+  } catch { /* private mode: the code just isn't kept */ }
+}
+
 /** One key per checkout attempt, so a double tap or a retry makes one order. */
 export function newClientRef(): string {
   const c = globalThis.crypto;
@@ -289,7 +326,9 @@ export function chargeRows(q: Quote): { rows: ChargeRow[]; total: string; gstNot
     { label: "Delivery", value: q.delivery_paise ? rupees(q.delivery_paise) : "Free" },
   ];
   if (q.cod_paise) rows.push({ label: "Cash on delivery charge", value: rupees(q.cod_paise) });
-  const insidePrices = q.items_paise + q.delivery_paise + q.cod_paise === q.total_paise;
+  const off = q.coupon?.ok ? q.coupon.discount_paise : 0;
+  if (off) rows.push({ label: `Code ${q.coupon!.code}`, value: `−${rupees(off)}` });
+  const insidePrices = q.items_paise + q.delivery_paise + q.cod_paise - off === q.total_paise;
   let gstNote: string | null = null;
   if (q.gst_paise > 0) {
     if (insidePrices) gstNote = `Includes GST ${rupees(q.gst_paise)}`;

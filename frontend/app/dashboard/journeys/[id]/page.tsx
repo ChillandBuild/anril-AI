@@ -9,13 +9,14 @@ import { BTN_DANGER, BTN_PRIMARY, BTN_SECONDARY, ConfirmSheet, Field, INPUT_CLS,
 import { Select } from "@/components/ui/Select";
 import { api, type WabaTemplate } from "@/lib/api";
 import { journeysApi, type Journey, type JourneyTrigger } from "@/lib/journeysApi";
+import { cn } from "@/lib/utils";
 import { placeholderCount } from "../../leads/leadReplyLogic";
 import { useJourneyAccess } from "../access";
 import { JourneyReport } from "../JourneyReport";
 import { JourneyRuns } from "../JourneyRuns";
 import { JourneySteps } from "../JourneySteps";
 import { TestSheet } from "../TestSheet";
-import { BOOKING_TRIGGERS, DETAIL_FIELDS, PRESETS, TRIGGER_OPTIONS, defaultFill, draftFromJourney, draftToBody, firstProblem, newDraft, withTrigger,
+import { BOOKING_TRIGGERS, DETAIL_FIELDS, MAX_HOURS_BEFORE, OFFER_TRIGGERS, PRESETS, TRIGGER_OPTIONS, defaultFill, draftFromJourney, draftToBody, firstProblem, newDraft, withTrigger,
   type JourneyDraft } from "../journeysLogic";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -165,6 +166,27 @@ export default function JourneyEditorPage() {
           <p className="text-[13px] text-ink-muted">
             Starts from 10 AM on the day. The birthday comes from the customer&apos;s details: typed in, a CSV column, or an ad or WhatsApp form.
           </p>
+        ) : null}
+        {OFFER_TRIGGERS.has(draft.trigger) ? (
+          <div className="flex flex-col gap-1">
+            <label className="flex items-center gap-2 text-sm text-ink">
+              Start
+              <input type="number" min={1} max={MAX_HOURS_BEFORE} className={cn(INPUT_CLS, "w-20")} value={draft.hoursBefore}
+                disabled={readOnly} aria-label="Hours before the end" onChange={(e) => set({ hoursBefore: e.target.value })} />
+              hours before it ends
+            </label>
+            <p className="text-[13px] text-ink-muted">
+              {draft.trigger === "coupon_unused"
+                ? "For customers who got the code in a broadcast and haven't used it. Stops once they use it or the code ends."
+                : draft.trigger === "sale_ending_cart"
+                  ? "For customers with a sale item in their cart in the last 30 days and no order since. Stops when the sale ends."
+                  : "For customers who asked about a sale item in the last 30 days and haven't ordered since. Stops when the sale ends."}
+            </p>
+            <p className="text-[13px] text-ink-muted">
+              People who join later get only the steps that still fit before the end. A step held for message hours or
+              the daily limit past the end is not sent.
+            </p>
+          </div>
         ) : null}
         {!BOOKING_TRIGGERS.has(draft.trigger) ? null : services ? (
           <div className="flex flex-col gap-2 text-sm text-ink">

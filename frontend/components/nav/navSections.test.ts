@@ -820,11 +820,11 @@ describe('"Do you keep stock of goods?"', () => {
   });
 
   it("catalogueTabs has no batches, count or asked when off, and keeps places as Branches", () => {
-    expect(catalogueTabs(off)).toEqual(["items", "media", "places", "ai-rules", "shop"]);
+    expect(catalogueTabs(off)).toEqual(["items", "media", "places", "ai-rules", "shop", "offers"]);
     expect(catalogueTabLabel("places", "Shop & godown", off)).toBe("Branches");
     expect(catalogueTabLabel("places", "Shop & godown", on)).toBe("Shop & godown");
     expect(catalogueTabLabel("items", "Items", off)).toBe("Items");
-    expect(catalogueTabs(on)).toEqual(["items", "media", "batches", "count", "places", "ai-rules", "asked", "shop"]);
+    expect(catalogueTabs(on)).toEqual(["items", "media", "batches", "count", "places", "ai-rules", "asked", "shop", "offers"]);
   });
 
   it("drops Purchases & suppliers and renames the Catalogue row when off", () => {

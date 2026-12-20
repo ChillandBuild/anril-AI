@@ -37,14 +37,15 @@ def _in_stock(db, tenant_id: str) -> list[dict]:
     items = shop_catalog._ready_products(db, tenant_id)
     variants = shop_catalog.variants_of(db, tenant_id, [i["id"] for i in items])
     holds = shop_catalog._holds(db, tenant_id)
+    live = shop_catalog.offers(db, tenant_id, [i["id"] for i in items])
     out = []
     for i in items:
         vs = variants.get(i["id"], [])
         _, sold_out = shop_catalog._stock_view(i, vs, holds)
         if sold_out:
             continue
-        prices = [shop_catalog._unit_price(i, v) for v in vs] or [shop_catalog._unit_price(i, None)]
-        out.append({"id": i["id"], "name": str(i.get("name") or "Item"), "price_paise": min(prices),
+        out.append({"id": i["id"], "name": str(i.get("name") or "Item"),
+                    "price_paise": min(live.price(i, v).now_paise for v in vs or [None]),
                     "category": str((i.get("attributes") or {}).get("category") or "")})
     return sorted(out, key=lambda r: r["name"].lower())
 
@@ -190,8 +191,9 @@ async def item(db, tenant_id: str, lead_id: str, phone: str, item_id: str) -> bo
         sizes = _sizes(db, tenant_id, item_id)
         if not sizes:
             return await _say(db, tenant_id, lead_id, phone, f"Sorry, {found['name']} is sold out.")
+        live = shop_catalog.offers(db, tenant_id, [item_id])
         rows = [_row(f"shop:var:{item_id}:{v['id']}", _variant_label(v) or "Option",
-                     _rupees(shop_catalog._unit_price(found, v))) for v in sizes[:10]]
+                     _rupees(live.price(found, v).now_paise)) for v in sizes[:10]]
         return await _list(db, tenant_id, lead_id, phone, f"{found['name']}: which one?", "Choose", rows)
     return await how_many(db, tenant_id, lead_id, phone, found, None)
 
@@ -207,7 +209,7 @@ async def how_many(db, tenant_id: str, lead_id: str, phone: str, found: dict, va
     rows = ([_row(f"{key}:0", "Remove", "Take it out of the cart")] if remove else [])
     rows += [_row(f"{key}:{n}", str(n)) for n in range(1, cap + 1)][:10 - len(rows)]
     name = found["name"] + (f" ({_variant_label(variant)})" if variant else "")
-    price = _rupees(shop_catalog._unit_price(found, variant))
+    price = _rupees(shop_catalog.price(db, tenant_id, found, variant).now_paise)
     return await _list(db, tenant_id, lead_id, phone, f"{name}, {price} each. How many?", "How many", rows)
 
 
@@ -234,7 +236,7 @@ async def put(db, tenant_id: str, lead_id: str, phone: str, item_id: str, varian
     found = shop_catalog.ready_item(db, tenant_id, item_id) or {"name": "Item"}
     variant = _variant(db, tenant_id, item_id, variant_id)
     name = found["name"] + (f" ({_variant_label(variant)})" if variant else "")
-    price = _rupees(qty * shop_catalog._unit_price(found, variant)) if found.get("id") else ""
+    price = _rupees(qty * shop_catalog.price(db, tenant_id, found, variant).now_paise) if found.get("id") else ""
     body = f"Added {qty} × {name}{' = ' + price if price else ''}.\n\n{_cart_text(db, tenant_id, lead_id, settings)}"
     return await _buttons(db, tenant_id, lead_id, phone, body,
                           [("shop:order", "Order"), ("shop:catalogue", "Add more"), ("shop:cart", "View cart")])

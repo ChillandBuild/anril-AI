@@ -338,6 +338,8 @@ def _resolve_lines(tenant_id: str, lines: list[dict], db) -> list[dict]:
         ).data or []
         catalog = {r["id"]: r for r in rows}
 
+    from app.services import pricing
+    sales = pricing.live_sales(db, tenant_id) if any(li.get("unit_price_paise") is None for li in lines) else {}
     resolved = []
     for li in lines:
         qty = int(li.get("qty") or 1)
@@ -364,18 +366,20 @@ def _resolve_lines(tenant_id: str, lines: list[dict], db) -> list[dict]:
         if price is None:
             raise DealError(f"No price for {name}")
         batch_extra: dict = {}
+        batch_pct = 0
         if item and item.get("tracks_batches") is True:  # Batches & expiry (310)
             from app.services import stock_batches as sb
             wanted = li.get("batch_id") or None
-            sale, batch = sb.sale_price(db, tenant_id, item_id, (variant or {}).get("id"), int(price), wanted)
+            _, batch = sb.sale_price(db, tenant_id, item_id, (variant or {}).get("id"), int(price), wanted)
             if wanted and not batch:
                 raise DealError(f"That batch of {name} can't be sold (expired or none left). Pick another.")
             if wanted and int(batch.get("quantity") or 0) < qty:
                 raise DealError(f"That batch of {name} has only {batch['quantity']}. Lower the quantity or pick another batch.")
-            if from_catalog:
-                price = sale
+            batch_pct = int((batch or {}).get("discount_pct") or 0)
             if wanted:
                 batch_extra = {"batch_id": wanted}
+        if from_catalog and item:  # the one price (services/pricing.py): a sale or the batch % off, never both
+            price = pricing.price_of(int(price), sale=sales.get(str(item_id)), batch_pct=batch_pct).now_paise
         if price < 0:
             raise DealError("Price must not be negative")
         gst = li.get("gst_rate")
@@ -414,6 +418,18 @@ def _deal_total(tenant_id: str, lines: list[dict], db) -> int:
     return subtotal + tax
 
 
+def discounted_total(tenant_id: str, lines: list[dict], discount_paise: int, db) -> int:
+    """_deal_total after a money-off (a coupon): the discount is spread over the lines exactly as a bill
+    spreads it (orders.compute_bill), and GST, when prices exclude it, is on what is really charged."""
+    if not discount_paise:
+        return _deal_total(tenant_id, lines, db)
+    from app.services.business_details import charges_gst, prices_include_gst
+    from app.services.orders import compute_bill
+    gst = charges_gst(tenant_id, db)
+    return compute_bill(lines, discount_paise=discount_paise, include_gst=prices_include_gst(tenant_id, db) or not gst,
+                        bill_type="gst" if gst else "simple")["total_paise"]
+
+
 def _charges_gst(tenant_id: str, db) -> bool:
     from app.services.business_details import charges_gst
     return charges_gst(tenant_id, db)
@@ -440,6 +456,8 @@ async def create_deal(
     send_link: bool = False,
     advance_paise: int | None = None,
     advance_by_rule: bool = False,
+    discount_paise: int = 0,
+    coupon_id: str | None = None,
     db=None,
 ) -> dict:
     """Create a deal with its lines. stage='won' deducts stock now;
@@ -460,7 +478,7 @@ async def create_deal(
         "deal_number": _next_deal_number(db, tenant_id),
         "stage": "quoted" if stage == "awaiting_payment" else stage,
         "source": source,
-        "total_paise": _deal_total(tenant_id, resolved, db),
+        "total_paise": discounted_total(tenant_id, resolved, discount_paise, db),
         "payment_method": payment_method,
         "notes": notes,
         "created_by": created_by,
@@ -479,8 +497,19 @@ async def create_deal(
         # the link asks only the advance; the rest is paid later (like a staff quote's advance)
         link_amount = int(advance_paise)
         row["advance_paise"] = link_amount
+    if discount_paise:
+        row["discount_paise"] = int(discount_paise)
+    if coupon_id:
+        row["coupon_id"] = coupon_id
     deal = db.table("deals").insert(row).execute().data[0]
     items = _insert_items(tenant_id, deal["id"], resolved, db)
+    if coupon_id:  # Offers: one locked use of the code before any link (services/coupons.py)
+        from app.services import coupons
+        problem = coupons.redeem(db, tenant_id, coupon_id, lead_id, deal["id"], int(discount_paise))
+        if problem:
+            db.table("deal_items").delete().eq("deal_id", deal["id"]).eq("tenant_id", tenant_id).execute()
+            db.table("deals").delete().eq("id", deal["id"]).eq("tenant_id", tenant_id).execute()
+            raise DealError(problem)
 
     result = {"deal": deal, "items": items, "payment_link": None, "message_sent": False, "stock_warnings": []}
     if stage == "won":
@@ -842,6 +871,11 @@ def mark_lost(
     if not claimed.data:
         return None
     warnings = _deduct_for_deal(tenant_id, deal_id, created_by, db, direction=1) if was_won else []
+    try:  # Offers: a cancelled order gives its coupon code back
+        from app.services import coupons
+        coupons.release(db, tenant_id, deal_id)
+    except Exception as e:
+        logger.warning("Deal %s: coupon use not freed: %s", deal_id, e)
     # Property units taken when it was paid go back (no-op for an order that never took any; never raises).
     from app.services import properties
     properties.on_deal_lost(db, tenant_id, deal_id)

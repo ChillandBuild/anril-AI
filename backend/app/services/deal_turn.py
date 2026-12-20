@@ -181,12 +181,21 @@ def _known_prices(db, tenant_id: str, lead_id: str) -> frozenset:
     prices: set[float] = set()
     try:
         rows = (
-            db.table("catalog_items").select("price_paise")
+            db.table("catalog_items").select("id, price_paise, tracks_batches")
             .eq("tenant_id", tenant_id).eq("status", "ready").execute()
         ).data or []
         prices |= deal_engine.price_multiples(r.get("price_paise") for r in rows)
     except Exception:
         logger.warning("Catalog price lookup failed for tenant %s", tenant_id)
+        rows = []
+    try:  # Offers: sale and batch prices are prices the AI may say too
+        from app.services import pricing
+        live = pricing.offers_for(db, tenant_id, [r["id"] for r in rows if r.get("tracks_batches") is True])
+        prices |= deal_engine.price_multiples(
+            live.price(r).now_paise for r in rows
+            if r.get("price_paise") is not None and (live.sale_of(r["id"]) or r.get("tracks_batches") is True))
+    except Exception:
+        logger.warning("Offer price lookup failed for tenant %s", tenant_id)
     prices |= {(d.get("total_paise") or 0) / 100 for d in deal_actions.lead_orders(db, tenant_id, lead_id)}
     return frozenset(p for p in prices if p)
 

@@ -627,7 +627,8 @@ def _open_awaiting_deals(ctx: DealContext) -> list[dict]:
     try:
         deals = (
             ctx.db.table("deals")
-            .select("id,stage,payment_link,total_paise,paid_paise,advance_paise,link_expires_at,razorpay_payment_link_id")
+            .select("id,stage,payment_link,total_paise,paid_paise,advance_paise,link_expires_at,razorpay_payment_link_id,"
+                    "coupon_id,discount_paise")
             .eq("tenant_id", ctx.tenant_id)
             .eq("lead_id", ctx.lead_id)
             .eq("stage", "awaiting_payment")
@@ -703,11 +704,18 @@ def _quote_lines(ctx: DealContext, args: dict) -> tuple[list[dict], str | None]:
         line = {"catalog_item_id": item_id, "name": item["name"], "qty": qty}
         pct = discount if isinstance(discount, int) else 0
         if pct:
+            from app.services import pricing
+            base = int(item["price_paise"])
+            offer = pricing.price_of_row(item, item_id)
+            if offer.sale:  # no extra bargain on a sale item (Offers, 20 Dec)
+                return [], (f"send_quote refused: {item['name']} is on sale at {pricing.rupees(offer.now_paise)}. "
+                            "Quote the sale price, no extra discount.")
             cap = int(item.get("ai_max_discount_pct") or 0)
             if pct > cap:
                 return [], (f"send_quote refused: you may give at most {cap}% off {item['name']}." if cap else
                             f"send_quote refused: no discount is allowed on {item['name']}. Quote the full price.")
-            line["unit_price_paise"] = round(int(item["price_paise"]) * (100 - pct) / 100)
+            # The bargain is off the catalogue price and never stacks with a batch's own % off: the better one.
+            line["unit_price_paise"] = min(round(base * (100 - pct) / 100), offer.now_paise)
         lines.append(line)
     return lines, None
 
@@ -730,13 +738,37 @@ def _stock_problem(ctx: DealContext, lines: list[dict]) -> str | None:
     return None
 
 
-def _quote_text(items: list[dict], total_paise: int, link: str, advance_paise: int = 0) -> str:
+def _quote_text(items: list[dict], total_paise: int, link: str, advance_paise: int = 0,
+                coupon: tuple[str, int] | None = None) -> str:
     from app.services import deals
+    block = deals.quote_summary_block(items, total_paise)
+    if coupon:  # (code, paise off): shown above the total, so the lines and the total add up
+        head, _, total_line = block.rpartition("\n")
+        block = f"{head}\n{coupon[0]}: −{deals._rupees(coupon[1])}\n{total_line}"
     if 0 < advance_paise < total_paise:  # the link asks only the advance (item / shop rule, migration 315)
-        return (deals.quote_summary_block(items, total_paise)
+        return (block
                 + f"\nAdvance to book: {deals._rupees(advance_paise)} (the rest, {deals._rupees(total_paise - advance_paise)}, later)"
                 + f"\n\nPay the advance here: {link}")
-    return deals.quote_summary_block(items, total_paise) + f"\n\nPay here: {link}"
+    return block + f"\n\nPay here: {link}"
+
+
+def _quote_coupon(ctx: DealContext, lines: list[dict], code: str):
+    """(the coupon check, None) or (None, refusal): the code checked on the prices this quote will charge
+    (the sale or batch price, as the AI's catalogue lines show them)."""
+    from app.services import coupons, pricing
+    priced = []
+    for line in lines:
+        item_id = line["catalog_item_id"]
+        offer = pricing.price_of_row(ctx.catalog[item_id], item_id)
+        priced.append({"catalog_item_id": item_id, "qty": line["qty"], "unit_price_paise": offer.now_paise})
+    try:
+        chk = coupons.check(ctx.db, ctx.tenant_id, code, ctx.lead_id, priced)
+    except Exception:
+        logger.exception("Coupon check failed for lead %s", ctx.lead_id)
+        return None, "send_quote refused: the code couldn't be checked right now. Quote without it, or ask the team."
+    if not chk.ok:
+        return None, f"send_quote refused: {chk.message}. Tell the customer."
+    return chk, None
 
 
 def _quote_failed(ctx: DealContext, turn: _Turn) -> str:
@@ -806,15 +838,26 @@ async def _send_quote(ctx: DealContext, args: dict, turn: _Turn) -> str | None:
         return "send_quote " + _PAYMENT_CONCERN_REFUSAL
     if turn.quote_text:
         return "send_quote refused: a quote was already sent this turn."
+    code = str(args.get("coupon_code") or "").strip()
+    if code and args.get("discount_pct"):
+        return "send_quote refused: no extra discount with a coupon code. Quote without discount_pct."
     lines, problem = _quote_lines(ctx, args)
     if problem:
         return problem
     problem = _stock_problem(ctx, lines)
     if problem:
         return problem
-    from app.services import deals
-    for deal in _open_awaiting_deals(ctx):
-        if not _same_lines(deal, lines):
+    from app.services import coupons, deals
+    # An open quote with this code already holds its use: resend it before checking the code again, or a
+    # once-per-customer code would refuse the customer's own quote. An unknown code never reuses one.
+    known = None
+    if code:
+        try:
+            known = coupons.find(ctx.db, ctx.tenant_id, code)
+        except Exception:  # the full check below says what went wrong
+            logger.warning("Coupon lookup failed for lead %s", ctx.lead_id)
+    for deal in (_open_awaiting_deals(ctx) if known or not code else []):
+        if not _same_lines(deal, lines) or deal.get("coupon_id") != (known["id"] if known else None):
             continue
         link = deal["payment_link"]
         advance = int(deal.get("advance_paise") or 0) if not int(deal.get("paid_paise") or 0) else 0
@@ -836,20 +879,34 @@ async def _send_quote(ctx: DealContext, args: dict, turn: _Turn) -> str | None:
             except Exception:
                 logger.exception("Relinking deal %s failed for lead %s", deal["id"], ctx.lead_id)
                 return _quote_failed(ctx, turn)
-        turn.quote_text = _quote_text(deal["items"], deal["total_paise"], link, advance)
+        off = int(deal.get("discount_paise") or 0)
+        turn.quote_text = _quote_text(deal["items"], deal["total_paise"], link, advance,
+                                      (known["code"], off) if known and off else None)
         return None
+    coupon = None
+    if code:
+        coupon, problem = _quote_coupon(ctx, lines, code)
+        if problem:
+            return problem
+    with_code = {"discount_paise": coupon.discount_paise, "coupon_id": coupon.coupon["id"]} if coupon else {}
     try:
         created = await deals.create_deal(
             ctx.tenant_id, ctx.lead_id, lines, "whatsapp", "awaiting_payment", send_link=False,
-            advance_by_rule=not pay_full, db=ctx.db,
+            advance_by_rule=not pay_full, db=ctx.db, **with_code,
         )
+    except deals.DealError as e:
+        if coupon:  # the last use of the code went a moment ago
+            return f"send_quote refused: {e}. Tell the customer."
+        logger.exception("create_deal (send_quote) failed for lead %s", ctx.lead_id)
+        created = {}
     except Exception:
         logger.exception("create_deal (send_quote) failed for lead %s", ctx.lead_id)
         created = {}
     if not created.get("payment_link"):
         return _quote_failed(ctx, turn)
     turn.quote_text = _quote_text(created["items"], created["deal"]["total_paise"], created["payment_link"],
-                                  int(created["deal"].get("advance_paise") or 0))
+                                  int(created["deal"].get("advance_paise") or 0),
+                                  (coupon.coupon["code"], coupon.discount_paise) if coupon else None)
     return None
 
 

@@ -99,13 +99,18 @@ def item_batches(db, tenant_id: str, item_id: str, variant_id: str | None = None
     return sorted(({**r, "label": label(r), "bucket": bucket(r.get("expiry_date"), now)} for r in rows), key=pick_order)
 
 
-def _by_place(db, tenant_id: str, batches: list[dict]) -> list[dict]:
+def _places(db, tenant_id: str) -> list[dict]:
+    return (db.table("stock_places").select("id, bills_from, sort_order").eq("tenant_id", tenant_id)
+            .eq("archived", False).execute().data or [])
+
+
+def _by_place(db, tenant_id: str, batches: list[dict], places: list[dict] | None = None) -> list[dict]:
     """The order a bill takes batches in, as the SQL does: the bill place first, then the other places
-    (their order), and inside a place Sell first, then earliest expiry."""
-    if len({b["place_id"] for b in batches}) < 2:
+    (their order), and inside a place Sell first, then earliest expiry. places: already read, if so."""
+    if len({b.get("place_id") for b in batches}) < 2:
         return batches
-    places = (db.table("stock_places").select("id, bills_from, sort_order").eq("tenant_id", tenant_id)
-              .eq("archived", False).execute().data or [])
+    if places is None:
+        places = _places(db, tenant_id)
     rank = {p["id"]: (not p.get("bills_from"), int(p.get("sort_order") or 0)) for p in places}
     return sorted(batches, key=lambda b: (rank.get(b["place_id"], (True, 999)), pick_order(b)))
 
@@ -333,17 +338,31 @@ def ring_expiry_bells(db=None) -> int:
     return sent
 
 
-def ai_offers(db, tenant_id: str, item_ids: list[str]) -> dict[str, int]:
-    """{item id: discount %} where the batch the next sale takes (items without sizes) has a discount.
-    Read only: the AI reply path never writes."""
+def batch_pcts(db, tenant_id: str, item_ids: list[str]) -> dict[tuple, int]:
+    """{(item id, size/colour id or None): discount %} where the batch the next sale takes has a discount:
+    the same batch sale_price picks (bill place first, then Sell first, then earliest expiry), so the shop,
+    the AI and a bill agree (services/pricing.py). Read only."""
     if not item_ids:
         return {}
-    rows = (db.table("stock_batches").select("catalog_item_id, variant_id, expiry_date, quantity, discount_pct, "
-                                             "sell_first, status, created_at")
+    rows = (db.table("stock_batches").select("id, catalog_item_id, variant_id, place_id, expiry_date, quantity, "
+                                             "discount_pct, sell_first, status, created_at")
             .eq("tenant_id", tenant_id).in_("catalog_item_id", item_ids).eq("status", "active").gt("quantity", 0)
-            .is_("variant_id", "null").limit(5000).execute().data or [])
+            .limit(5000).execute().data or [])
     now = today()
-    first: dict[str, dict] = {}
+    groups: dict[tuple, list[dict]] = {}
     for r in sorted((r for r in rows if sellable(r, now)), key=pick_order):
-        first.setdefault(r["catalog_item_id"], r)
-    return {k: int(v["discount_pct"]) for k, v in first.items() if v.get("discount_pct")}
+        groups.setdefault((str(r["catalog_item_id"]), str(r["variant_id"]) if r.get("variant_id") else None), []).append(r)
+    out = {}
+    places = None  # read once, only when some item's batches sit in two places
+    for key, batches in groups.items():
+        if places is None and len({b.get("place_id") for b in batches}) > 1:
+            places = _places(db, tenant_id)
+        first = _by_place(db, tenant_id, batches, places)[0]
+        if first.get("discount_pct"):
+            out[key] = int(first["discount_pct"])
+    return out
+
+
+def ai_offers(db, tenant_id: str, item_ids: list[str]) -> dict[str, int]:
+    """{item id: discount %} for items without sizes (the AI's catalogue block)."""
+    return {item: pct for (item, variant), pct in batch_pcts(db, tenant_id, item_ids).items() if variant is None}

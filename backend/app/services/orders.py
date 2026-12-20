@@ -1389,6 +1389,7 @@ def _link_problem(e: Exception) -> str:
 def _drop_unsent_bill(db, tenant_id: str, deal_id: str) -> None:
     """Take back a bill whose pay link failed (its items go too). Never raises: the link error is what staff see."""
     try:
+        db.table("coupon_uses").delete().eq("deal_id", deal_id).eq("tenant_id", tenant_id).execute()
         db.table("deal_items").delete().eq("deal_id", deal_id).eq("tenant_id", tenant_id).execute()
         db.table("deals").delete().eq("id", deal_id).eq("tenant_id", tenant_id).execute()
     except Exception as e:
@@ -1505,6 +1506,7 @@ async def create_bill(db, tenant_id: str, data: dict, *, user_id: str | None = N
         **({"shop_payment": shop_payment} if shop_payment else {}),
         **({"cod_confirm_by": data["cod_confirm_by"]} if shop_payment == "cod" and data.get("cod_confirm_by") else {}),
         **({"send_invoice_on_paid": True} if data.get("send_invoice_on_paid") else {}),
+        **({"coupon_id": data["coupon_id"]} if data.get("coupon_id") else {}),
     }
     try:
         deal = db.table("deals").insert(row).execute().data[0]
@@ -1520,6 +1522,12 @@ async def create_bill(db, tenant_id: str, data: dict, *, user_id: str | None = N
         else:
             raise
     deals_service._insert_items(tenant_id, deal["id"], lines, db)
+    if data.get("coupon_id"):  # Offers: one locked use of the code, before any link or payment
+        from app.services import coupons
+        problem = coupons.redeem(db, tenant_id, data["coupon_id"], lead_id, deal["id"], bill["discount_paise"])
+        if problem:  # the last use went to another order a moment ago: take this one back
+            _drop_unsent_bill(db, tenant_id, deal["id"])
+            raise OrderError(problem)
     stock_short = _check_stock(db, tenant_id, lines) if mode == "now" else []
 
     outcome, link, warnings = None, None, []

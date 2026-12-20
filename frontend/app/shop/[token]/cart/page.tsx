@@ -6,7 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import useSWR from "swr";
 import { ArrowLeft, Clock3, ImageOff, Loader2, Lock, MapPin, Plus, ShoppingBag } from "lucide-react";
 import {
-  failureMessage, getAddresses, getQuote, newClientRef, placeOrder, rupees, shopGone, useShop,
+  failureMessage, getAddresses, getQuote, newClientRef, placeOrder, rupees, saveCode, savedCode, shopGone, useShop,
   type NewAddress, type OrderBody, type PaymentChoice, type Quote, type SavedAddress, type ShopApiError,
 } from "@/lib/shopApi";
 import { AddressForm, emptyAddress, validateAddress, type AddressErrors } from "../_parts/AddressForm";
@@ -14,6 +14,7 @@ import { ChargesSummary } from "../_parts/ChargesSummary";
 import { QtyStepper } from "../_parts/ProductCard";
 import { clearPending, placeFailureAction, readPending, savePending, useCart, type PendingPay } from "../_parts/cartStore";
 import { ClosedOrExpired } from "../_parts/ClosedOrExpired";
+import { SaleEnds, WasPrice } from "../_parts/Offer";
 
 // Cart and checkout on one page: lines, where to deliver, how to pay, the server's charges, then
 // "Pay ₹X" (to the Razorpay link) or "Place COD order".
@@ -34,15 +35,24 @@ export default function ShopCartPage() {
   const [payment, setPayment] = useState<PaymentChoice>("online");
   const [placing, setPlacing] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // Offers: the code applied (from an offer link or typed here), read after mount (localStorage).
+  const [code, setCode] = useState("");
+  const [codeInput, setCodeInput] = useState("");
+  useEffect(() => { const c = savedCode(token); setCode(c); setCodeInput(c); }, [token]);
+  function applyCode(next: string) {
+    saveCode(token, next);
+    setCode(savedCode(token));
+    setProblem(null);
+  }
   const quoteOpts = { revalidateOnFocus: false, keepPreviousData: true, shouldRetryOnError: false };
-  const online = useSWR<Quote, ShopApiError>(lines.length && !saving ? ["shop-quote", token, "online", print] : null,
-    () => getQuote(token, "online"), quoteOpts);
+  const online = useSWR<Quote, ShopApiError>(lines.length && !saving ? ["shop-quote", token, "online", print, code] : null,
+    () => getQuote(token, "online", code || undefined), quoteOpts);
   const codAllowed = !!online.data?.cod_allowed;
   // Only the ways this shop can take money are offered: no "Pay online" when Razorpay isn't set up.
   const onlineAllowed = online.data ? online.data.online_allowed !== false : true;
   const noWayToPay = !!online.data && !onlineAllowed && !codAllowed;
-  const cod = useSWR<Quote, ShopApiError>(lines.length && !saving && codAllowed ? ["shop-quote", token, "cod", print] : null,
-    () => getQuote(token, "cod"), quoteOpts);
+  const cod = useSWR<Quote, ShopApiError>(lines.length && !saving && codAllowed ? ["shop-quote", token, "cod", print, code] : null,
+    () => getQuote(token, "cod", code || undefined), quoteOpts);
   const quote = payment === "cod" ? cod.data : online.data;
   const quoteStale = saving || (payment === "cod" ? cod.isValidating : online.isValidating);
 
@@ -124,6 +134,7 @@ export default function ShopCartPage() {
     setPlacing(true);
     try {
       const out = await placeOrder(token, body);
+      if (body.code) saveCode(token, ""); // used: the next order starts without it
       if (out.payment === "online") {
         if (out.pay_url) {
           pendingBody.current = body; // coming back without paying resends this same order for its link
@@ -197,7 +208,9 @@ export default function ShopCartPage() {
     }
     clearPending(token); // a new order replaces any earlier one waiting for payment
     setWaitingOrder(null);
-    await send({ client_ref: clientRef.current ?? newClientRef(), payment, address: addressBody });
+    // A code goes with the order only while it works; the server checks it again.
+    await send({ client_ref: clientRef.current ?? newClientRef(), payment, address: addressBody,
+      ...(quote?.coupon?.ok ? { code: quote.coupon.code } : {}) });
   }
 
   if (recovering) {
@@ -283,7 +296,13 @@ export default function ShopCartPage() {
               <p className="line-clamp-2 text-[14px] font-semibold leading-snug">{l.name}</p>
               {l.label && <p className="text-[12.5px] text-[#5F6A66]">{l.label}</p>}
               <div className="mt-auto flex items-end justify-between gap-2 pt-1.5">
-                <span className="text-[14px] font-bold tabular-nums">{rupees(l.unit_price_paise)}</span>
+                <span className="flex flex-col">
+                  <span className="flex items-baseline gap-1.5">
+                    <span className="text-[14px] font-bold tabular-nums">{rupees(l.unit_price_paise)}</span>
+                    <WasPrice paise={l.was_paise} className="text-[12px]" />
+                  </span>
+                  <SaleEnds iso={l.sale_ends_at} />
+                </span>
                 <div className="w-[124px]">
                   <QtyStepper qty={l.qty} label={l.name}
                     onChange={(qty) => { setProblem(null); void setLine(l.item_id, l.variant_id, qty).catch((e) => setProblem(failureMessage(e))); }} />
@@ -344,6 +363,27 @@ export default function ShopCartPage() {
             </p>
           )}
         </div>
+      </section>
+
+      <section className="mt-7 px-4" aria-labelledby="coupon-code">
+        <h2 id="coupon-code" className="mb-3 text-[11px] font-bold uppercase tracking-[.06em] text-[#5F6A66]">Coupon code</h2>
+        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); applyCode(codeInput); }}>
+          <input value={codeInput} onChange={(e) => setCodeInput(e.target.value.toUpperCase())} maxLength={20}
+            placeholder="Enter code" aria-label="Coupon code" autoCapitalize="characters" autoComplete="off"
+            className="h-11 min-w-0 flex-1 rounded-xl border border-[#D7E0DD] px-3 text-[14px] font-semibold uppercase tracking-wide focus:border-[#0E5E52] focus:outline-none" />
+          {code && codeInput.replace(/\s/g, "") === code ? (
+            <button type="button" onClick={() => { setCodeInput(""); applyCode(""); }}
+              className="h-11 rounded-xl border border-[#D7E0DD] px-4 text-[14px] font-bold text-[#5F6A66]">Remove</button>
+          ) : (
+            <button type="submit" disabled={!codeInput.trim()}
+              className="h-11 rounded-xl border border-[#0E5E52] px-4 text-[14px] font-bold text-[#0E5E52] disabled:opacity-40">Apply</button>
+          )}
+        </form>
+        {code && quote?.coupon && (
+          <p role="status" className={`mt-2 text-[13px] font-semibold ${quote.coupon.ok ? "text-[#0E5E52]" : "text-[#A1321F]"}`}>
+            {quote.coupon.message}
+          </p>
+        )}
       </section>
 
       <section className="mx-4 mt-7 rounded-2xl bg-[#F7F9F8] p-4" aria-label="Charges">

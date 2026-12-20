@@ -107,6 +107,9 @@ class LeadFilters(BaseModel):
     # The clickable KPI cards: "repeat" = 2+ won deals, "quiet" = bought before but not
     # in the last BUYER_QUIET_DAYS days.
     bought: str | None = Field(None, pattern="^(repeat|quiet)$")
+    # Offers: people with a won order that has any of these items, and/or won in the last N days.
+    bought_item_ids: list[UUID] | None = Field(None, max_length=50)
+    bought_within_days: int | None = Field(None, ge=1, le=730)
     # Where the person first came from: qr, google_ads, meta_ad, instant_form, website, inbound,
     # organic, broadcast, or a plain source (upload, manual, whatsapp, ...). See _CAME_FROM_SOURCES.
     came_from: str | None = Field(None, max_length=30)
@@ -453,6 +456,9 @@ def _filtered_leads_query(db, ctx: dict, f: LeadFilters, columns: str = "*", cou
         if not tag_spellings:
             return None
         embeds.append("lead_tags!inner()")
+    bought_embed = bool(f.bought_item_ids or f.bought_within_days)
+    if bought_embed:
+        embeds.append("deals!inner()")
     select_cols = ",".join([columns, *embeds]) if embeds else columns
     query = (db.table("leads").select(select_cols, count=count)
              .eq("tenant_id", tenant_id)
@@ -470,6 +476,14 @@ def _filtered_leads_query(db, ctx: dict, f: LeadFilters, columns: str = "*", cou
         query = query.eq("lead_tags.tenant_id", tenant_id)
         query = (query.eq("lead_tags.tag", tag_spellings[0]) if len(tag_spellings) == 1
                  else query.in_("lead_tags.tag", tag_spellings))
+    if bought_embed:
+        # One filter on the same won order (deals.item_ids, migration 411): never an id list in the URL.
+        query = query.eq("deals.tenant_id", tenant_id).eq("deals.stage", "won")
+        if f.bought_item_ids:
+            query = query.ov("deals.item_ids", [str(i) for i in f.bought_item_ids])
+        if f.bought_within_days:
+            since = (datetime.now(timezone.utc) - timedelta(days=f.bought_within_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            query = query.gte("deals.won_at", since)
     if opted_out_only:
         query = query.eq("opted_out", True)
     elif not include_opted_out:
@@ -587,13 +601,15 @@ def _lead_filters(
     bought: str | None = Query(None, pattern="^(repeat|quiet)$"),
     came_from: str | None = Query(None, max_length=30),
     tag: str | None = Query(None, max_length=30),
+    bought_item_ids: list[UUID] | None = Query(None, max_length=50),
+    bought_within_days: int | None = Query(None, ge=1, le=730),
 ) -> LeadFilters:
     """The Segments filter query parameters, shared by the list, summary and export routes."""
     return LeadFilters(
         segment=segment, assigned_to=assigned_to, source_filter=source_filter, broadcast_id=broadcast_id,
         ad_campaign_id=ad_campaign_id, date_from=date_from, date_to=date_to, search=search,
         reply_window=reply_window, buyer=buyer, group_id=group_id, bought=bought,
-        came_from=came_from, tag=tag,
+        came_from=came_from, tag=tag, bought_item_ids=bought_item_ids, bought_within_days=bought_within_days,
     )
 
 

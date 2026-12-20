@@ -539,6 +539,8 @@ app.include_router(consistency.router, prefix="/api/v1/consistency", tags=["cons
 app.include_router(brain.router, prefix="/api/v1/brain", tags=["brain"], dependencies=_auth)
 app.include_router(brain_sandbox.client_router, prefix="/api/v1/brain", tags=["brain"], dependencies=_auth)
 app.include_router(catalog.router, prefix="/api/v1/catalog", tags=["catalog"], dependencies=_auth)
+from app.routes import coupons as coupons_routes  # noqa: E402
+app.include_router(coupons_routes.router, prefix="/api/v1/coupons", tags=["offers"], dependencies=_auth)
 from app.routes import purchases as purchases_routes  # noqa: E402
 app.include_router(purchases_routes.router, prefix="/api/v1/purchases", tags=["purchases"], dependencies=_auth)
 from app.routes import stock_places as stock_places_routes  # noqa: E402

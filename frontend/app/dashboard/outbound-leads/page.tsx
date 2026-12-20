@@ -26,6 +26,9 @@ import { keepKnown, type LeftOutPerson } from "./leftOut";
 import { SCHEDULE_HOURS_NOTE, dripTimeProblem, scheduleChoices, scheduleProblem } from "./reachSchedule";
 import { campaignFileName, combineSources, consentKind, differentNumbers, listVariableProblem, phoneKey, selectedLine, type BulkLeadItem } from "./reachSources";
 import { SavedNumbersTiles, type SavedCheck } from "./SavedNumbersTiles";
+import useSWR from "swr";
+import { offersApi } from "@/lib/offersApi";
+import { COUPON_BLANKS, blankLabel, couponProblem, mappingToSend, sendableCoupons, withoutCouponBlanks } from "./reachCoupon";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -889,6 +892,8 @@ export default function OutboundLeadsPage() {
   const [templateName, setTemplateName] = useState(searchParams.get("template") ?? "");
   const [scheduleType, setScheduleType] = useState<ScheduleType>("now");
   const [reachOffer, setReachOffer] = useState<ReachOfferDraft>(NO_REACH_OFFER);
+  // Offers: a coupon whose code and each person's offer link can fill template blanks.
+  const [couponId, setCouponId] = useState("");
   const [scheduleAt, setScheduleAt] = useState("");
   const [dripDays, setDripDays] = useState("");
   const [dripSendTime, setDripSendTime] = useState("");
@@ -1047,14 +1052,16 @@ export default function OutboundLeadsPage() {
   // Notebook and group rows beside a file carry only a name and a phone: a {{n}} mapped to another file column
   // would send them "Customer", so it is refused (group people carry only "Name" and "Phone").
   const fileMapping = parsedData?.suggested_mapping;
-  const usedMapping = variableMapping.slice(0, varCount);
+  const usedMapping = withoutCouponBlanks(variableMapping.slice(0, varCount));
+  const { data: allCoupons } = useSWR(templateName ? "coupons" : null, offersApi.coupons, { shouldRetryOnError: false });
+  const coupons = sendableCoupons(allCoupons ?? []);
   const fileNameCol = fileMapping?.name ? [fileMapping.name] : [];
-  const variableProblem = !hasFile ? null
+  const variableProblem = couponProblem(variableMapping.slice(0, varCount), couponId) ?? (!hasFile ? null
     : (hasGroup ? listVariableProblem(usedMapping, ["Name", "Phone"],
         parsedData?.columns?.includes("Name") ? "Name" : null, "group", fileNameCol) : null)
       ?? (hasNotebook ? listVariableProblem(usedMapping,
         ["Name", "Phone", ...fileNameCol, ...(fileMapping?.phone ? [fileMapping.phone] : [])],
-        fileMapping?.name ?? "Name", "notebook") : null);
+        fileMapping?.name ?? "Name", "notebook") : null));
 
   // One mapping slot per {{n}} the selected template uses. Positions are kept
   // as-is; only a template change clears them.
@@ -1544,6 +1551,7 @@ export default function OutboundLeadsPage() {
     setTemplateName("");
     setScheduleType("now");
     setReachOffer(NO_REACH_OFFER);
+    setCouponId("");
     setScheduleAt("");
     setDripDays("");
     setSendError(null);
@@ -1906,7 +1914,8 @@ export default function OutboundLeadsPage() {
         csv_file_url: isGroup || !hasFile ? null : csvFileUrl,
         csv_file_path: isGroup || !hasFile ? null : csvFilePath,
         csv_file_name: isGroup ? null : campaignFileName(hasFile ? csvFileName : null, notebookRows.length),
-        variable_mapping: isGroup ? [] : variableMapping,
+        variable_mapping: mappingToSend(variableMapping, isGroup),
+        coupon_id: couponId || undefined,
         tag_id: selectedTag || undefined,
         offer: reachOfferPayload(reachOffer),
         picks: Array.from(leftOutPicked),
@@ -1962,7 +1971,7 @@ export default function OutboundLeadsPage() {
         const mappedVal = variableMapping[num - 1];
         return (
           <span key={i} className="inline-block px-1.5 py-0.5 rounded bg-primary/10 text-primary font-bold text-[10px] mx-0.5 border border-primary/20">
-            {mappedVal ? `[${mappedVal}]` : `{{${num}}}`}
+            {mappedVal ? `[${blankLabel(mappedVal)}]` : `{{${num}}}`}
           </span>
         );
       }
@@ -2396,7 +2405,30 @@ export default function OutboundLeadsPage() {
                 </div>
 
                 {/* ── Template Variable Mapping ─────────────────────────── */}
-                {templateName && varCount > 0 && listColumns.length > 0 && (
+                {templateName && coupons.length > 0 && (
+                  <div className="bg-surface-low border border-surface-mid rounded-xl p-4 space-y-2">
+                    <p className="font-label text-xs font-bold text-on-surface uppercase tracking-wider">
+                      Add a coupon <span className="normal-case font-normal text-on-surface-muted font-body text-xs">(optional)</span>
+                    </p>
+                    <Select size="sm" aria-label="Coupon" value={couponId}
+                      onChange={(v) => { setCouponId(v); if (!v) setVariableMapping((m) => withoutCouponBlanks(m)); }}
+                      options={[{ value: "", label: "No coupon" }, ...coupons.map((c) => ({ value: c.id, label: c.code }))]} />
+                    {couponId && varCount === 0 ? (
+                      <p className="flex items-start gap-1.5 font-label text-xs text-red-700" role="alert">
+                        <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+                        <span className="min-w-0 break-words">This template has no variable to put the code in. Pick a template that has one, or No coupon.</span>
+                      </p>
+                    ) : (
+                      <p className="font-body text-xs text-on-surface-muted">
+                        {couponId
+                          ? "Pick “Coupon code” or “Offer link” for a template variable below. Each person gets their own shop link with the code applied, and Anril notes who got it."
+                          : "Pick a code from Catalogue › Offers to fill a template variable with it."}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {templateName && varCount > 0 && (listColumns.length > 0 || !!couponId) && (
                   <div className="bg-surface-low border border-surface-mid rounded-xl p-4 space-y-4">
                     <div>
                       <p className="font-label text-xs font-bold text-on-surface uppercase tracking-wider">
@@ -2421,8 +2453,9 @@ export default function OutboundLeadsPage() {
                             }}
                             className="flex-1"
                             options={[
-                              { value: "", label: "— pick a column —" },
-                              ...listColumns.map(c => ({ value: c, label: c })),
+                              { value: "", label: listColumns.length ? "— pick a column —" : "— the usual —" },
+                              ...(isGroup ? [] : listColumns.map(c => ({ value: c, label: c }))),
+                              ...(couponId ? COUPON_BLANKS.map((b) => ({ value: b.value, label: b.label })) : []),
                             ]}
                           />
                         </div>

@@ -1,5 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import useSWR from "swr";
+import { ItemChecklist } from "@/components/ItemChecklist";
 import Link from "next/link";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
@@ -29,7 +31,7 @@ export interface RuleChoices {
   tags?: string[];
 }
 
-type RuleField = "status" | "source" | "added" | "handled" | "reply" | "bought" | "tag" | "spend";
+type RuleField = "status" | "source" | "added" | "handled" | "reply" | "bought" | "items" | "within" | "tag" | "spend";
 
 const FIELD_LABELS: Record<RuleField, string> = {
   status: "Status is",
@@ -38,10 +40,14 @@ const FIELD_LABELS: Record<RuleField, string> = {
   handled: "Handled by",
   reply: "Reply window is",
   bought: "Bought",
+  items: "Bought any of",
+  within: "Bought in the",
   tag: "Tagged",
   spend: "Total spent",
 };
-const FIELD_ORDER: RuleField[] = ["status", "source", "added", "handled", "reply", "bought", "tag", "spend"];
+// The "Add a rule" chip, where cutting " in the" would leave two "Bought" chips.
+const CHIP_LABELS: Partial<Record<RuleField, string>> = { within: "Bought recently" };
+const FIELD_ORDER: RuleField[] = ["status", "source", "added", "handled", "reply", "bought", "items", "within", "tag", "spend"];
 
 const STATUS_CHOICES = [
   { value: "A", label: "Hot" },
@@ -64,6 +70,7 @@ const REPLY_CHOICES = [
   { value: "open", label: "Open (they wrote in 24 hours)" },
   { value: "closed", label: "Closed" },
 ];
+const WITHIN_CHOICES = [7, 30, 60, 90, 180, 365].map((d) => ({ value: String(d), label: `last ${d} days` }));
 const BOUGHT_CHOICES = [
   { value: "repeat", label: "2 or more times" },
   { value: "quiet", label: "Before, not back in 90 days" },
@@ -78,6 +85,8 @@ function fieldsOf(rule: GroupRule): RuleField[] {
   if (rule.assigned_to) out.push("handled");
   if (rule.reply_window) out.push("reply");
   if (rule.bought) out.push("bought");
+  if (rule.bought_item_ids) out.push("items");
+  if (rule.bought_within_days) out.push("within");
   if (rule.tag) out.push("tag");
   if (rule.spend_min_paise !== undefined || rule.spend_max_paise !== undefined) out.push("spend");
   return out;
@@ -91,6 +100,8 @@ function withoutField(rule: GroupRule, field: RuleField): GroupRule {
   if (field === "handled") delete next.assigned_to;
   if (field === "reply") delete next.reply_window;
   if (field === "bought") delete next.bought;
+  if (field === "items") delete next.bought_item_ids;
+  if (field === "within") delete next.bought_within_days;
   if (field === "tag") delete next.tag;
   if (field === "spend") { delete next.spend_min_paise; delete next.spend_max_paise; }
   return next;
@@ -105,6 +116,8 @@ function withDefault(rule: GroupRule, field: RuleField, defaultTag?: string): Gr
     case "handled": return { ...rule, assigned_to: "unassigned" };
     case "reply": return { ...rule, reply_window: "open" };
     case "bought": return { ...rule, bought: "repeat" };
+    case "items": return { ...rule, bought_item_ids: [] };
+    case "within": return { ...rule, bought_within_days: 30 };
     case "tag": return { ...rule, tag: defaultTag ?? "" };
     case "spend": return { ...rule, spend_min_paise: 0 };
   }
@@ -112,6 +125,7 @@ function withDefault(rule: GroupRule, field: RuleField, defaultTag?: string): Gr
 
 function isRuleValid(rule: GroupRule): boolean {
   if (rule.tag !== undefined && !rule.tag.trim()) return false;
+  if (rule.bought_item_ids !== undefined && !rule.bought_item_ids.length) return false;
   const { spend_min_paise: lo, spend_max_paise: hi } = rule;
   if (lo !== undefined && hi !== undefined && lo > hi) return false;
   return fieldsOf(rule).length > 0;
@@ -129,6 +143,9 @@ function RuleEditor({ rule, onChange, choices, disabled, canSeeMoney }: {
   const tagNames = choices.tags ?? [];
   const free = FIELD_ORDER.filter((f) => !used.includes(f) && (f !== "spend" || canSeeMoney) && (f !== "tag" || tagNames.length > 0));
   const [adding, setAdding] = useState(false);
+  const { data: catalogItems } = useSWR(used.includes("items") ? "catalog/items:groups" : null, () => api.catalog.listItems());
+  const itemOptions = useMemo(() => (catalogItems ?? []).map((i) => ({ id: i.id, name: i.name }))
+    .sort((a, b) => a.name.localeCompare(b.name)), [catalogItems]);
   const handledChoices = [
     { value: "unassigned", label: "Nobody (unassigned)" },
     { value: "ai_agent", label: "Anril AI" },
@@ -178,6 +195,18 @@ function RuleEditor({ rule, onChange, choices, disabled, canSeeMoney }: {
       control = (
         <Select size="sm" aria-label="Reply window" disabled={disabled} options={REPLY_CHOICES} value={rule.reply_window ?? ""}
           onChange={(v) => onChange({ ...rule, reply_window: v as GroupRule["reply_window"] })} />
+      );
+    } else if (field === "items") {
+      control = (
+        <div className="min-w-0 flex-1">
+          <ItemChecklist items={itemOptions} picked={rule.bought_item_ids ?? []} disabled={disabled}
+            onChange={(ids) => onChange({ ...rule, bought_item_ids: ids.slice(0, 50) })} />
+        </div>
+      );
+    } else if (field === "within") {
+      control = (
+        <Select size="sm" aria-label="Bought in" disabled={disabled} options={WITHIN_CHOICES} value={String(rule.bought_within_days ?? "")}
+          onChange={(v) => onChange({ ...rule, bought_within_days: Number(v) })} />
       );
     } else if (field === "tag") {
       const names = tagNames.some((t) => t.toLowerCase() === (rule.tag ?? "").toLowerCase()) || !rule.tag
@@ -242,7 +271,7 @@ function RuleEditor({ rule, onChange, choices, disabled, canSeeMoney }: {
               <button key={f} type="button"
                 onClick={() => { onChange(withDefault(rule, f, tagNames[0])); setAdding(false); }}
                 className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-[#334155] hover:bg-slate-200">
-                {FIELD_LABELS[f].replace(/ (is|in the)$/, "")}
+                {CHIP_LABELS[f] ?? FIELD_LABELS[f].replace(/ (is|in the)$/, "")}
               </button>
             ))}
             <button type="button" onClick={() => setAdding(false)} className="px-2 text-xs font-semibold text-[#64748b]">Cancel</button>

@@ -10,6 +10,7 @@ export const MAX_TEXT = 1000;
 export const MAX_WAIT_MINUTES = 400 * 24 * 60;
 export const MAX_SKIP_HOURS = 30 * 24;
 export const MAX_NOTE = 200;
+export const MAX_HOURS_BEFORE = 168;
 /** The star request (services/customer_feedback.py TEMPLATE_NAME). */
 export const STAR_REQUEST_TEMPLATE = "feedback_ask";
 
@@ -23,6 +24,9 @@ export const TRIGGER_LABELS: Record<JourneyTrigger, string> = {
   item_asked: "Asks about an item",
   cart_left: "Leaves items in the cart",
   birthday: "It's their birthday",
+  sale_ending_cart: "A sale ends soon and the item is in their cart",
+  sale_ending_asked: "A sale ends soon on an item they asked about",
+  coupon_unused: "A code ends soon and they haven't used it",
 };
 export const TRIGGER_SHORT: Record<JourneyTrigger, string> = {
   booking_came: "Marked Came",
@@ -34,23 +38,31 @@ export const TRIGGER_SHORT: Record<JourneyTrigger, string> = {
   item_asked: "Asked about an item",
   cart_left: "Left the cart",
   birthday: "Birthday",
+  sale_ending_cart: "Sale ending, in cart",
+  sale_ending_asked: "Sale ending, asked",
+  coupon_unused: "Code ending, not used",
 };
 const TRIGGER_GROUP: Record<JourneyTrigger, string> = {
   booking_came: "Bookings", booking_no_show: "Bookings", booking_paid: "Bookings",
   order_paid: "Orders", order_delivered: "Orders", order_date_moved: "Orders",
   item_asked: "Shopping", cart_left: "Shopping", birthday: "Dates",
+  sale_ending_cart: "Offers", sale_ending_asked: "Offers", coupon_unused: "Offers",
 };
 /** The start picker, grouped. */
 export const TRIGGER_OPTIONS = (Object.keys(TRIGGER_LABELS) as JourneyTrigger[])
   .map((k) => ({ value: k, label: TRIGGER_LABELS[k], group: TRIGGER_GROUP[k] }));
 /** Only these starts have a service ("only for some services"). */
 export const BOOKING_TRIGGERS: ReadonlySet<JourneyTrigger> = new Set<JourneyTrigger>(["booking_came", "booking_no_show", "booking_paid"]);
-const ORDER_STOP_DEFAULT: ReadonlySet<JourneyTrigger> = new Set<JourneyTrigger>(["order_paid", "order_delivered", "item_asked", "cart_left"]);
+/** Only these starts have hours before the offer ends (services/journeys.py OFFER_TRIGGERS). */
+export const OFFER_TRIGGERS: ReadonlySet<JourneyTrigger> = new Set<JourneyTrigger>(["sale_ending_cart", "sale_ending_asked", "coupon_unused"]);
+const ORDER_STOP_DEFAULT: ReadonlySet<JourneyTrigger> = new Set<JourneyTrigger>(["order_paid", "order_delivered", "item_asked", "cart_left",
+  ...Array.from(OFFER_TRIGGERS)]);
 
 /** The run's own details a step can use, per start: what services/journey_starts.py puts in each run's context. */
 export type DetailField = { key: string; label: string };
 const ORDER: DetailField[] = [{ key: "order_number", label: "Order number" }];
 const SERVICE: DetailField[] = [{ key: "service", label: "Service" }];
+const SALE: DetailField[] = [{ key: "item", label: "Item" }, { key: "sale_price", label: "Sale price" }, { key: "ends", label: "Ends on" }];
 export const DETAIL_FIELDS: Record<JourneyTrigger, DetailField[]> = {
   booking_came: SERVICE,
   booking_no_show: SERVICE,
@@ -61,6 +73,9 @@ export const DETAIL_FIELDS: Record<JourneyTrigger, DetailField[]> = {
   item_asked: [{ key: "item", label: "Item" }, { key: "price", label: "Price" }],
   cart_left: [{ key: "cart_link", label: "Cart link" }, { key: "items", label: "Number of items" }],
   birthday: [],
+  sale_ending_cart: [...SALE, { key: "cart_link", label: "Cart link" }],
+  sale_ending_asked: SALE,
+  coupon_unused: [{ key: "code", label: "Coupon code" }, { key: "offer_link", label: "Offer link" }, { key: "ends", label: "Ends on" }],
 };
 
 const UNIT_MINUTES: Record<WaitUnit, number> = { minutes: 1, hours: 60, days: 1440 };
@@ -86,6 +101,8 @@ export interface JourneyDraft {
   name: string;
   trigger: JourneyTrigger;
   services: string[];
+  /** Offer starts: how many hours before the sale or code ends. */
+  hoursBefore: string;
   stopReply: boolean;
   stopBooked: boolean;
   stopOrdered: boolean;
@@ -106,7 +123,7 @@ export function newStep(): DraftStep {
 }
 
 export function newDraft(seed: Partial<JourneyDraft> = {}): JourneyDraft {
-  return { name: "", trigger: "booking_came", services: [], stopReply: false, stopBooked: true, stopOrdered: false,
+  return { name: "", trigger: "booking_came", services: [], hoursBefore: "24", stopReply: false, stopBooked: true, stopOrdered: false,
     enabled: false, steps: [newStep()], ...seed };
 }
 
@@ -127,8 +144,20 @@ export function withTrigger(d: JourneyDraft, trigger: JourneyTrigger): JourneyDr
   const keys = fillKeys(trigger);
   return { ...d, trigger, stopOrdered: ORDER_STOP_DEFAULT.has(trigger),
     services: BOOKING_TRIGGERS.has(trigger) ? d.services : [],
-    steps: d.steps.map((s) => (s.vars.every((v) => keys.has(v)) ? s : { ...s, vars: [] })) };
+    hoursBefore: d.hoursBefore || "24",
+    steps: d.steps.map((s, i) => {
+      const kept = s.vars.every((v) => keys.has(v)) ? s : { ...s, vars: [] };
+      if (i !== 0) return kept;
+      // A blank first step's "wait 1 day" would come due as the offer ends (24 hours before): it goes out at once
+      // instead, and switching back puts the day back. A step someone has worked on is never changed.
+      if (OFFER_TRIGGERS.has(trigger) && sameStep(kept, newStep())) return { ...OFFER_FIRST_STEP };
+      if (!OFFER_TRIGGERS.has(trigger) && sameStep(kept, OFFER_FIRST_STEP)) return newStep();
+      return kept;
+    }) };
 }
+
+const OFFER_FIRST_STEP: DraftStep = { ...newStep(), wait: "0", unit: "minutes" };
+const sameStep = (a: DraftStep, b: DraftStep) => JSON.stringify(a) === JSON.stringify(b);
 
 function stepFrom(s: JourneyStep): DraftStep {
   const { wait, unit } = s.delay_minutes === 0 ? { wait: "0", unit: "minutes" as WaitUnit } : splitMinutes(s.delay_minutes);
@@ -152,6 +181,7 @@ export function draftFromJourney(j: Journey): JourneyDraft {
     name: j.name,
     trigger: j.trigger,
     services: j.trigger_filter?.service_ids ?? [],
+    hoursBefore: String(j.trigger_filter?.hours_before ?? 24),
     stopReply: j.stop_on_reply,
     stopBooked: j.stop_on_booked,
     stopOrdered: Boolean(j.stop_on_ordered),
@@ -165,7 +195,8 @@ export function draftToBody(d: JourneyDraft, varsFor: (templateName: string) => 
   return {
     name: d.name.trim(),
     trigger: d.trigger,
-    trigger_filter: d.services.length && BOOKING_TRIGGERS.has(d.trigger) ? { service_ids: d.services } : {},
+    trigger_filter: OFFER_TRIGGERS.has(d.trigger) ? { hours_before: Number(d.hoursBefore) }
+      : d.services.length && BOOKING_TRIGGERS.has(d.trigger) ? { service_ids: d.services } : {},
     stop_on_reply: d.stopReply,
     stop_on_booked: d.stopBooked,
     stop_on_ordered: d.stopOrdered,
@@ -199,6 +230,10 @@ export type DraftProblem = { step: number | null; message: string };
 export function firstProblem(d: JourneyDraft): DraftProblem | null {
   const name = d.name.trim();
   if (!name || name.length > MAX_NAME) return { step: null, message: `Give the journey a name of up to ${MAX_NAME} characters` };
+  if (OFFER_TRIGGERS.has(d.trigger)) {
+    const h = /^\d+$/.test(d.hoursBefore.trim()) ? Number(d.hoursBefore) : 0;
+    if (h < 1 || h > MAX_HOURS_BEFORE) return { step: null, message: `Pick 1 to ${MAX_HOURS_BEFORE} hours before the end` };
+  }
   if (!d.steps.length) return { step: null, message: "Add at least one step" };
   if (d.steps.length > MAX_STEPS) return { step: null, message: `A journey can have up to ${MAX_STEPS} steps` };
   for (let i = 0; i < d.steps.length; i++) {
@@ -224,6 +259,15 @@ export function firstProblem(d: JourneyDraft): DraftProblem | null {
       if (!s.skipTemplate) return bad(`Step ${n}: pick the template that makes this step skip`);
       const h = /^\d+$/.test(s.skipHours.trim()) ? Number(s.skipHours) : 0;
       if (h < 1 || h > MAX_SKIP_HOURS) return bad(`Step ${n}: the skip window is from 1 to ${MAX_SKIP_HOURS} hours`);
+    }
+  }
+  if (OFFER_TRIGGERS.has(d.trigger)) {
+    // Waits add up from the start; a step due at the end is stopped and never sends.
+    let due = 0;
+    for (let i = 0; i < d.steps.length; i++) {
+      due += waitToMinutes(d.steps[i].wait, d.steps[i].unit) ?? 0;
+      if (due >= Number(d.hoursBefore) * 60) return { step: i + 1,
+        message: `Step ${i + 1}: it would go out after the offer ends (it starts ${Number(d.hoursBefore)} hours before). Shorten the waits` };
     }
   }
   return null;
@@ -296,7 +340,6 @@ export const PRESETS: { key: string; title: string; summary: string; build: () =
 export const COMING_LATER: { title: string; summary: string }[] = [
   { title: "6-month recall", summary: "6 months after the last visit" },
   { title: "Exchange window", summary: "2 days before the exchange window ends" },
-  { title: "Offer ending", summary: "6 hours before an offer they looked at ends" },
 ];
 
 /** Where a customer is in a journey: the chat panel card and Who's in it. `steps` 0 = not known (an older version). */

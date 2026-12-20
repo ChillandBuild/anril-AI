@@ -78,6 +78,10 @@ export interface GroupRule {
   /** Total paid, in paise. Needs the deals.view permission to read or save. */
   spend_min_paise?: number;
   spend_max_paise?: number;
+  /** Offers: a won order with any of these catalogue items (up to 50). */
+  bought_item_ids?: string[];
+  /** Offers: a won order in the last N days (1-730). */
+  bought_within_days?: number;
 }
 
 export interface CustomerGroup {

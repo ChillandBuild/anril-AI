@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  ShopApiError, chargeRows, getCart, getOrder, getProduct, newClientRef, placeOrder, putCartLine, rupees,
-  type Quote,
+  ShopApiError, chargeRows, endsWords, getCart, getOrder, getProduct, getQuote, newClientRef, placeOrder, putCartLine, rupees,
+  savedCode, saveCode, type Quote,
 } from "./shopApi";
 
 function answer(status: number, body: unknown) {
@@ -68,6 +68,14 @@ describe("requests", () => {
     expect(init.method).toBe("PUT");
     expect(JSON.parse(init.body)).toEqual({ item_id: "item-1", variant_id: null, qty: 0 });
   });
+  it("a quote sends the code only when there is one", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await getQuote("tok", "online", "DIWALI10");
+    await getQuote("tok", "cod");
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ payment: "online", code: "DIWALI10" });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ payment: "cod" });
+  });
 });
 
 describe("rupees", () => {
@@ -109,5 +117,35 @@ describe("chargeRows", () => {
   });
   it("no GST line when the shop charges none", () => {
     expect(chargeRows({ ...base, gst_paise: 0 }).gstNote).toBeNull();
+  });
+  it("a working code is its own row and GST stays inside the prices", () => {
+    const q = { ...base, total_paise: 180000, gst_paise: 8571,
+      coupon: { code: "DIWALI10", ok: true, discount_paise: 20000, message: "DIWALI10 applied: ₹200 off" } };
+    expect(chargeRows(q)).toEqual({
+      rows: [{ label: "Items", value: "₹2,000" }, { label: "Delivery", value: "Free" }, { label: "Code DIWALI10", value: "−₹200" }],
+      total: "₹1,800", gstNote: "Includes GST ₹85.71",
+    });
+    expect(chargeRows({ ...q, coupon: { ...q.coupon, ok: false, discount_paise: 0 }, total_paise: 200000 }).rows).toHaveLength(2);
+  });
+});
+
+describe("offers", () => {
+  beforeEach(() => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+    });
+  });
+  it("a sale's end is said as a day", () => {
+    expect(endsWords("2026-11-02T18:29:00Z")).toBe("Ends Mon 2 Nov");
+    expect(endsWords(null)).toBeNull();
+  });
+  it("the offer link's code is kept per shop link until it's cleared", () => {
+    saveCode("tok", " diwali10 ");
+    expect(savedCode("tok")).toBe("DIWALI10");
+    expect(savedCode("other")).toBe("");
+    saveCode("tok", "");
+    expect(savedCode("tok")).toBe("");
   });
 });

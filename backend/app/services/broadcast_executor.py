@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 from app.db.supabase import get_supabase
-from app.services import reach_audience
+from app.services import coupons, reach_audience
 from app.services.entitlements import meter
 from app.services.meta_cloud import send_template_message
 from app.services.outbound_router import SenderPicker
@@ -131,6 +131,13 @@ async def execute_broadcast(row: dict) -> dict:
             _finish(db, row_id, "failed", None,
                     error=f"Template {template_name} is {tpl_status or 'missing'} on Meta, so it can't be sent")
             return {"sent": 0, "failed": 0, "error": "template_not_approved"}
+        coupon = None
+        if row.get("coupon_id"):  # Offers: a code that ended since it was scheduled is never sent
+            try:
+                coupon = coupons.for_broadcast(db, tenant_id, row["coupon_id"])
+            except coupons.CouponError as e:
+                _finish(db, row_id, "failed", None, error=str(e))
+                return {"sent": 0, "failed": 0, "error": "coupon_ended"}
         if tpl_row.data:
             tpl_lang = tpl_row.data[0].get("language") or "en"
             tpl_body = tpl_row.data[0].get("body_text") or ""
@@ -275,7 +282,8 @@ async def execute_broadcast(row: dict) -> dict:
                 components = await template_header.components(
                     db, tenant_id, chosen_tpl, lead_id=lead_id, lead_name=lead_name,
                     phone_number_id=sender.get("meta_phone_number_id"))
-                params = body_parameters(chosen_body, variable_mapping, extra_cols, lead_name)
+                values = coupons.fill_values(db, tenant_id, coupon, lead_id, variable_mapping, extra_cols)
+                params = body_parameters(chosen_body, variable_mapping, values, lead_name)
                 if params:
                     components.append({"type": "body", "parameters": params})
 
@@ -306,6 +314,8 @@ async def execute_broadcast(row: dict) -> dict:
                     "tag_id": tag_id,
                     "extra_cols": extra_cols or None,
                 })
+                if coupon:
+                    coupons.record_send(db, tenant_id, coupon["id"], lead_id, broadcast_id)
                 # Track-only usage metering: one billable send per successfully
                 # delivered recipient. Never blocks/caps — best-effort only.
                 meter(db, tenant_id, "message_sent")

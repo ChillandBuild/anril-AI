@@ -40,6 +40,7 @@ def _goods(db, tenant_id: str, lead_id: str, *, strict: bool = True) -> list[dic
     if strict and not lines:
         raise ShopError("Your cart is empty.")
     goods = []
+    live = shop_catalog.offers(db, tenant_id, [ln["item_id"] for ln in lines])
     for ln in lines:
         item = shop_catalog.ready_item(db, tenant_id, ln["item_id"])
         variant = None
@@ -57,7 +58,7 @@ def _goods(db, tenant_id: str, lead_id: str, *, strict: bool = True) -> list[dic
             raise ShopError(f"Only {left} left of {name}. Change the quantity to continue." if left > 0
                             else f"{name} is sold out. Remove it to continue.")
         goods.append({"catalog_item_id": item["id"], "variant_id": ln.get("variant_id") or None, "qty": qty,
-                      "name": item["name"], "unit_price_paise": shop_catalog._unit_price(item, variant),
+                      "name": item["name"], "unit_price_paise": live.price(item, variant).now_paise,
                       "gst_rate": item.get("gst_rate") or 0})
     return goods
 
@@ -82,7 +83,15 @@ def _order_items(goods: list[dict], q: dict) -> list[dict]:
             + _charge_lines(q))
 
 
-def _bill(db, tenant_id: str, goods: list[dict], q: dict) -> dict:
+def _coupon(db, tenant_id: str, lead_id: str, goods: list[dict], code):
+    """The customer's coupon code checked against the cart at the prices they pay (None when none typed)."""
+    if not str(code or "").strip():
+        return None
+    from app.services import coupons
+    return coupons.check(db, tenant_id, code, lead_id, goods)
+
+
+def _bill(db, tenant_id: str, goods: list[dict], q: dict, discount_paise: int = 0) -> dict:
     """The bill these lines make, priced the way create_bill prices them (_resolve_lines: batch sale prices;
     compute_bill: GST on top when prices exclude it, no GST for a composition or unregistered shop)."""
     try:
@@ -90,7 +99,7 @@ def _bill(db, tenant_id: str, goods: list[dict], q: dict) -> dict:
     except DealError as e:
         raise ShopError(str(e))
     bill_type = "gst" if charges_gst(tenant_id, db) else "simple"
-    return orders.compute_bill(lines, discount_paise=0, include_gst=prices_include_gst(tenant_id, db),
+    return orders.compute_bill(lines, discount_paise=discount_paise, include_gst=prices_include_gst(tenant_id, db),
                                bill_type=bill_type)
 
 
@@ -99,18 +108,24 @@ def _cod_within_limit(settings: dict, total_paise: int) -> bool:
     return cod_max is None or total_paise <= int(cod_max)
 
 
-def payable(db, tenant_id: str, lead_id: str, settings: dict, payment: str) -> dict:
+def payable(db, tenant_id: str, lead_id: str, settings: dict, payment: str, code: str | None = None) -> dict:
     """What the customer will be charged, worked out exactly as the bill will be, so the checkout total and the
-    order total never differ. cod_allowed is re-checked against the real COD bill total."""
+    order total never differ. cod_allowed is re-checked against the real COD bill total. A coupon code is
+    checked here too: "coupon" says whether it works and why not."""
     goods = _goods(db, tenant_id, lead_id, strict=False)
     q = quote(goods, settings, payment)
-    bill = _bill(db, tenant_id, goods, q)
+    chk = _coupon(db, tenant_id, lead_id, goods, code)
+    off = chk.discount_paise if chk and chk.ok else 0
+    bill = _bill(db, tenant_id, goods, q, off)
     # Checkout shows only the ways this business can take money: no "Pay online" without Razorpay.
     out = {"total_paise": bill["total_paise"], "gst_paise": bill["gst_paise"],
            "online_allowed": payment_razorpay.online_ready(tenant_id)}
+    if chk:
+        out["coupon"] = {"code": chk.coupon["code"] if chk.coupon else str(code).strip().upper(), "ok": chk.ok,
+                         "discount_paise": off, "message": chk.message}
     if q["cod_allowed"]:
         cod_q = quote(goods, settings, "cod")
-        out["cod_allowed"] = _cod_within_limit(settings, _bill(db, tenant_id, goods, cod_q)["total_paise"])
+        out["cod_allowed"] = _cod_within_limit(settings, _bill(db, tenant_id, goods, cod_q, off)["total_paise"])
     return out
 
 
@@ -222,7 +237,7 @@ def pickup_settings(settings: dict) -> dict:
 
 
 async def _create(db, tenant_id: str, lead: dict, *, payment: str, client_ref: str, address_raw,
-                  pickup: bool, return_url_base: str | None) -> tuple[dict, bool]:
+                  pickup: bool, return_url_base: str | None, code: str | None = None) -> tuple[dict, bool]:
     """Make the shop order through create_bill: (the order, True when this client_ref already made it). Shared by
     the web shop and the chat, so prices, GST, stock, the COD clock and one-order-per-press are the same."""
     lead_id = lead["lead_id"]
@@ -238,7 +253,11 @@ async def _create(db, tenant_id: str, lead: dict, *, payment: str, client_ref: s
         raise ShopError(ONLINE_PAY_DOWN if settings.get("cod_enabled") else ONLINE_PAY_DOWN_NO_COD)
     goods = _goods(db, tenant_id, lead_id)
     q = quote(goods, settings, payment)  # refuses COD when it is off or over the limit on shop prices
-    if payment == "cod" and not _cod_within_limit(settings, _bill(db, tenant_id, goods, q)["total_paise"]):
+    chk = _coupon(db, tenant_id, lead_id, goods, code)
+    if chk and not chk.ok:  # refused before anything is written; the checkout box already said why
+        raise ShopError(chk.message)
+    off = chk.discount_paise if chk else 0
+    if payment == "cod" and not _cod_within_limit(settings, _bill(db, tenant_id, goods, q, off)["total_paise"]):
         raise ShopError("Cash on delivery is not available for this order.")
     address, saved_id = None, None
     if not pickup:
@@ -254,6 +273,7 @@ async def _create(db, tenant_id: str, lead: dict, *, payment: str, client_ref: s
         # COD: the 2-hour confirm clock is part of the order from its first write (never an order without one)
         **({"cod_confirm_by": _cod_clock(COD_CONFIRM_HOURS)} if payment == "cod" else {}),
         "return_url_base": return_url_base if payment == "online" else None,
+        "discount_paise": off, **({"coupon_id": chk.coupon["id"]} if chk else {}),
     }
     try:
         made = await orders.create_bill(db, tenant_id, data)
@@ -290,7 +310,8 @@ async def place(db, tenant_id: str, lead: dict, token: str, body: dict) -> dict:
         raise ShopError("Something went wrong. Please try again.")
     deal, again = await _create(db, tenant_id, lead, payment=payment, client_ref=client_ref,
                                 address_raw=body.get("address"), pickup=False,
-                                return_url_base=shop_links.shop_url(token) if payment == "online" else None)
+                                return_url_base=shop_links.shop_url(token) if payment == "online" else None,
+                                code=body.get("code"))
     if again:
         return await _answer_again(db, tenant_id, lead, deal)
     if payment == "cod":

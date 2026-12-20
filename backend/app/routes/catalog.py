@@ -1419,3 +1419,39 @@ async def price_list_apply(payload: dict, tenant_id: str = Depends(get_tenant_id
         return await price_list.apply(get_supabase(), tenant_id, rows, ctx.get("user_id"))
     except price_list.PriceListError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+# ---------------------------------------------------------------- Offers: sales (docs/plans/offers.md D2)
+
+
+@router.get("/sales")
+def list_sales(tenant_id: str = Depends(get_tenant_id)):
+    from app.services import sales
+    return {"sales": sales.list_sales(get_supabase(), tenant_id)}
+
+
+def _save_sale(tenant_id: str, payload: dict, ctx: dict, sale_id: str | None = None) -> dict:
+    from app.services import sales
+    try:
+        return sales.save_sale(get_supabase(), tenant_id, payload, ctx.get("user_id"), sale_id=sale_id)
+    except sales.SaleError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/sales")
+def create_sale(payload: dict, tenant_id: str = Depends(get_tenant_id), _ctx: dict = Depends(require_catalog_manage)):
+    return _save_sale(tenant_id, payload, _ctx)
+
+
+@router.patch("/sales/{sale_id}")
+def update_sale(sale_id: UUID, payload: dict, tenant_id: str = Depends(get_tenant_id),
+                _ctx: dict = Depends(require_catalog_manage)):
+    return _save_sale(tenant_id, payload, _ctx, str(sale_id))
+
+
+@router.delete("/sales/{sale_id}")
+def delete_sale(sale_id: UUID, tenant_id: str = Depends(get_tenant_id), _ctx: dict = Depends(require_catalog_manage)):
+    from app.services import sales
+    if not sales.delete_sale(get_supabase(), tenant_id, str(sale_id)):
+        raise HTTPException(status_code=404, detail="That sale doesn't exist")
+    return {"ok": True}

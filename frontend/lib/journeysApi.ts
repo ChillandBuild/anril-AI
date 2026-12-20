@@ -8,7 +8,8 @@ const BASE = "/api/v1/journeys";
 export type JourneyTrigger =
   | "booking_came" | "booking_no_show" | "booking_paid"
   | "order_paid" | "order_delivered" | "order_date_moved"
-  | "item_asked" | "cart_left" | "birthday";
+  | "item_asked" | "cart_left" | "birthday"
+  | "sale_ending_cart" | "sale_ending_asked" | "coupon_unused";
 
 export type JourneyStep = {
   delay_minutes: number;
@@ -29,7 +30,8 @@ export type JourneyStep = {
 export type JourneyBody = {
   name: string;
   trigger: JourneyTrigger;
-  trigger_filter: { service_ids?: string[] };
+  /** service_ids: booking starts only; hours_before: offer starts only (1-168). */
+  trigger_filter: { service_ids?: string[]; hours_before?: number };
   steps: JourneyStep[];
   stop_on_reply: boolean;
   stop_on_booked: boolean;

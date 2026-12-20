@@ -27,8 +27,10 @@ def _base() -> str:
     return (os.environ.get("FRONTEND_URL") or "https://www.anrilaitech.com").rstrip("/")
 
 
-def shop_url(token: str) -> str:
-    return f"{_base()}/shop/{token}"
+def shop_url(token: str, code: str | None = None) -> str:
+    """The customer's shop. With a coupon code (Offers), the shop opens with it applied at checkout."""
+    from urllib.parse import quote
+    return f"{_base()}/shop/{token}" + (f"?code={quote(code)}" if code else "")
 
 
 def product_url(token: str, item_id: str) -> str:

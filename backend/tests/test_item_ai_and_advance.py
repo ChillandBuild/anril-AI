@@ -76,7 +76,7 @@ class TestWhatTheAiMaySay:
     def test_no_discount_keeps_a_batch_clearance_price(self):
         # A near-expiry batch offer is the item's own price on the link: NO DISCOUNT must not hide it.
         text = self._prompt(offers={GOWN: 20})
-        assert "ON OFFER NOW: 20% off, ₹3360" in text and "its ON OFFER NOW price when it has one" in text
+        assert "ON OFFER NOW: 20% off, ₹3,360" in text and "its ON OFFER NOW price when it has one" in text
 
     def test_a_discount_limit_caps_shop_offers_too(self):
         text = self._prompt(ai_max_discount_pct=5)

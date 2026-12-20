@@ -19,6 +19,8 @@ Stored shape (customer_groups.rule jsonb), every key optional but at least one s
   reply_window   "open" | "closed"
   bought         "repeat" | "quiet"
   tag            a Customers tag (matched ignoring case)
+  bought_item_ids    up to 50 catalogue item ids: a won order with any of them (Offers: past buyers)
+  bought_within_days 1..730: a won order in the last N days
   spend_min_paise / spend_max_paise
                  total paid (net of refunds, across all deals) at least / at most this many paise.
                  Rupee figures: saved and shown only to people with deals.view.
@@ -32,7 +34,8 @@ IST = timezone(timedelta(hours=5, minutes=30))
 
 # Keys copied straight onto LeadFilters. added_days is turned into date_from.
 _FILTER_KEYS = ("segment", "buyer", "came_from", "source_filter", "broadcast_id", "ad_campaign_id",
-                "assigned_to", "reply_window", "bought", "tag", "spend_min_paise", "spend_max_paise")
+                "assigned_to", "reply_window", "bought", "tag", "spend_min_paise", "spend_max_paise",
+                "bought_item_ids", "bought_within_days")
 CAME_FROM_CHOICES = ("qr", "google_ads", "meta_ad", "instant_form", "inbound", "organic", "broadcast",
                      "whatsapp", "instagram", "facebook", "telegram", "indiamart", "justdial", "upload", "csv",
                      "manual", "website", "api", "store")  # keep in step with routes/leads.py
@@ -54,6 +57,14 @@ class GroupRule(BaseModel):
     tag: str | None = Field(None, max_length=30)
     spend_min_paise: int | None = Field(None, ge=0, le=MAX_SPEND_PAISE)
     spend_max_paise: int | None = Field(None, ge=0, le=MAX_SPEND_PAISE)
+    bought_item_ids: list[str] | None = Field(None, max_length=50)
+    bought_within_days: int | None = Field(None, ge=1, le=730)
+
+    @field_validator("bought_item_ids")
+    @classmethod
+    def _item_ids(cls, v):
+        ids = list(dict.fromkeys(str(UUID(str(i))) for i in v or []))
+        return ids or None
 
     @field_validator("came_from")
     @classmethod
@@ -135,6 +146,9 @@ def apply_rule(filters, rule: dict):
         if wanted in (None, ""):
             continue
         current = getattr(filters, key)
+        if key == "bought_item_ids" and current:     # UUIDs on the page, strings in the rule
+            current = sorted(str(i) for i in current)
+            wanted = sorted(wanted)
         if current not in (None, "") and current != wanted:
             return None
         updates[key] = wanted
@@ -193,6 +207,11 @@ def describe(rule: dict, names: dict | None = None, show_money: bool = True) -> 
             parts.append(f"spent {_rupees(low)} or more")
         elif high is not None:
             parts.append(f"spent {_rupees(high)} or less")
+    if rule.get("bought_item_ids"):
+        n = len(rule["bought_item_ids"])
+        parts.append(f"bought {n} picked {'item' if n == 1 else 'items'}")
+    if rule.get("bought_within_days"):
+        parts.append(f"bought in the last {rule['bought_within_days']} days")
     if rule.get("added_days"):
         parts.append(f"added in the last {rule['added_days']} days")
     return " · ".join(parts)

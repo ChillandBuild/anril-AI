@@ -13,6 +13,7 @@ import { SizeChips } from "../../_parts/SizeChips";
 import { findLine, useCart } from "../../_parts/cartStore";
 import { MAX_QTY } from "../../_parts/ProductCard";
 import { ClosedOrExpired } from "../../_parts/ClosedOrExpired";
+import { SaleEnds, WasPrice } from "../../_parts/Offer";
 
 // One product: photos to swipe, price, size/colour chips (sold out greyed with "Notify me when back"),
 // delivery and return lines, "Talk to us", and a sticky "Add to cart" / "Buy now".
@@ -75,6 +76,8 @@ function ProductView({ token, item, base, whatsapp, deliveryLine, returnPolicy }
   const lowest = prices.length ? Math.min(...prices) : item.price_paise;
   const varies = prices.some((p) => p !== lowest);
   const price = picked ? picked.price_paise : lowest;
+  const shown = picked ?? (hasOptions ? item.options.find((o) => o.price_paise === lowest) : null);
+  const was = shown ? shown.was_paise : item.was_paise;
   const left = picked ? picked.left : hasOptions ? null : item.left;
   const soldOut = picked
     ? picked.available === 0
@@ -149,7 +152,9 @@ function ProductView({ token, item, base, whatsapp, deliveryLine, returnPolicy }
           <p className="mt-1 flex items-baseline gap-1.5">
             {varies && !picked && <span className="text-[13px] font-medium text-[#5F6A66]">From</span>}
             <span className="font-heading text-[22px] font-bold tabular-nums text-[#13201C]">{rupees(price)}</span>
+            <WasPrice paise={was} className="text-[15px]" />
           </p>
+          {was ? <SaleEnds iso={item.sale_ends_at} className="mt-1" /> : null}
           {soldOut ? (
             <p className="mt-1.5 text-[13px] font-semibold text-[#A1321F]">{picked && hasOptions ? "Sold out in this choice" : "Sold out"}</p>
           ) : left != null ? (

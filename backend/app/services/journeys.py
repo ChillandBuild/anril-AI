@@ -20,9 +20,15 @@ TRIGGERS = {"booking_came": "A booking is marked Came",
             "order_date_moved": "An order's date is moved later",
             "item_asked": "Asks about an item",
             "cart_left": "Leaves items in the cart",
-            "birthday": "It's their birthday"}
+            "birthday": "It's their birthday",
+            # docs/plans/offers.md D7 (migration 411); scanned in services/journey_starts.py
+            "sale_ending_cart": "A sale ends soon and the item is in their cart",
+            "sale_ending_asked": "A sale ends soon on an item they asked about",
+            "coupon_unused": "A code ends soon and they haven't used it"}
 BOOKING_TRIGGERS = frozenset({"booking_came", "booking_no_show", "booking_paid"})  # the only ones with a service
-ORDER_STOP_DEFAULT = frozenset({"order_paid", "order_delivered", "item_asked", "cart_left"})
+OFFER_TRIGGERS = frozenset({"sale_ending_cart", "sale_ending_asked", "coupon_unused"})  # the only ones with hours_before
+HOURS_BEFORE_DEFAULT, MAX_HOURS_BEFORE = 24, 168
+ORDER_STOP_DEFAULT = frozenset({"order_paid", "order_delivered", "item_asked", "cart_left"}) | OFFER_TRIGGERS
 MESSAGE_TYPES = ("text", "template", "call")   # no AI steps yet: the AI writer only knows "you went quiet" nudges
 MAX_NOTE = 200
 MAX_STEPS = 5
@@ -113,15 +119,33 @@ def validate(db, tenant_id: str, payload: dict) -> dict:
                                           .in_("id", service_ids).execute().data or [])}
         if set(service_ids) - own:
             raise JourneyError("Pick one of your own services")
+    trigger_filter: dict = {"service_ids": list(dict.fromkeys(service_ids))} if service_ids else {}
+    hours = (payload.get("trigger_filter") or {}).get("hours_before")
+    if hours is not None and trigger not in OFFER_TRIGGERS:
+        raise JourneyError("Hours before the end are only for offer starts")
+    if trigger in OFFER_TRIGGERS:
+        hours = HOURS_BEFORE_DEFAULT if hours is None else hours
+        if isinstance(hours, bool) or not isinstance(hours, int) or not 1 <= hours <= MAX_HOURS_BEFORE:
+            raise JourneyError(f"Pick 1 to {MAX_HOURS_BEFORE} hours before the end")
+        trigger_filter["hours_before"] = hours
     steps = payload.get("steps") or []
     if not steps:
         raise JourneyError("Add at least one step")
     if len(steps) > MAX_STEPS:
         raise JourneyError(f"A journey can have up to {MAX_STEPS} steps")
+    clean = [_clean_step(db, tenant_id, n, dict(s)) for n, s in enumerate(steps, start=1)]
+    if trigger in OFFER_TRIGGERS:
+        # Waits add up from the start; a step due at the end is stopped as "offer_ended" and never sends.
+        due = 0
+        for n, s in enumerate(clean, start=1):
+            due += s["delay_minutes"]
+            if due >= trigger_filter["hours_before"] * 60:
+                raise JourneyError(f"Step {n}: it would go out after the offer ends (it starts "
+                                   f"{trigger_filter['hours_before']} hours before). Shorten the waits")
     return {
         "name": name, "trigger": trigger,
-        "trigger_filter": {"service_ids": list(dict.fromkeys(service_ids))} if service_ids else {},
-        "steps": [_clean_step(db, tenant_id, n, dict(s)) for n, s in enumerate(steps, start=1)],
+        "trigger_filter": trigger_filter,
+        "steps": clean,
         "stop_on_reply": payload.get("stop_on_reply") is True,
         "stop_on_booked": payload.get("stop_on_booked") is not False,
         "stop_on_ordered": payload["stop_on_ordered"] is True if isinstance(payload.get("stop_on_ordered"), bool)

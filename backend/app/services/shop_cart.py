@@ -68,6 +68,7 @@ def set_line(db, tenant_id: str, lead_id: str, item_id: str, variant_id: str | N
 def view(db, tenant_id: str, lead_id: str, settings: dict, payment: str = "online") -> dict:
     out, goods, kept = [], [], []
     stored = get_lines(db, tenant_id, lead_id)
+    live = shop_catalog.offers(db, tenant_id, [ln["item_id"] for ln in stored])
     for ln in stored:
         item = shop_catalog.ready_item(db, tenant_id, ln["item_id"])
         if not item:
@@ -79,13 +80,14 @@ def view(db, tenant_id: str, lead_id: str, settings: dict, payment: str = "onlin
             if not variant:
                 continue
         kept.append(ln)
-        price = shop_catalog._unit_price(item, variant)
+        offer = live.price(item, variant)
+        price = offer.now_paise
         left = shop_catalog.available(db, tenant_id, item["id"], ln.get("variant_id"))
         qty = int(ln["qty"])
         label = " / ".join(p for p in ((variant or {}).get("size"), (variant or {}).get("colour")) if p)
         photo = (shop_catalog.photos_of(db, tenant_id, [item["id"]], per_item=1).get(item["id"]) or [None])[0]
         out.append({"item_id": item["id"], "variant_id": ln.get("variant_id"), "name": item["name"],
-                    "photo_url": photo, "label": label, "unit_price_paise": price, "qty": qty,
+                    "photo_url": photo, "label": label, "unit_price_paise": price, **shop_catalog.was(offer), "qty": qty,
                     "short": left is not None and qty > left})
         goods.append({"unit_price_paise": price, "qty": qty, "gst_rate": item.get("gst_rate") or 0})
     if len(kept) != len(stored):

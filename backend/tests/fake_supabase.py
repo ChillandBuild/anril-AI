@@ -135,6 +135,7 @@ class FakeSupabase:
             "saved_lead_keys": lambda p: _saved_lead_keys(self, p),
             "shop_cod_holds": lambda p: _shop_cod_holds(self, p),
             "shop_cod_confirm": lambda p: _shop_cod_confirm(self, p),
+            "redeem_coupon": lambda p: _redeem_coupon(self, p),
         }
 
     def table(self, name: str) -> "_Query":
@@ -260,9 +261,19 @@ class _Query:
             lambda r: r.get(column) is not None and wanted <= set(r.get(column)), null_matches_neither=column,
         )
 
+    def _child(self, column: str, test):
+        """A filter on an inner embed's column (`child.col`): keep parents with a child row passing it
+        (children point back via `<parent singular>_id`). Each such filter is checked on its own."""
+        child, col = column.split(".", 1)
+        fk = f"{self.name.rstrip('s')}_id"
+        return self._add_filter(lambda r: any(
+            c.get(fk) == r.get("id") and test(c.get(col)) for c in self.db.rows(child)))
+
     def ov(self, column, values):
         """Array column shares at least one of `values` (PostgREST `ov`)."""
         wanted = set(values)
+        if "." in column:
+            return self._child(column, lambda v: v is not None and bool(wanted & set(v)))
         return self._add_filter(
             lambda r: r.get(column) is not None and bool(wanted & set(r.get(column))), null_matches_neither=column,
         )
@@ -359,6 +370,9 @@ class _Query:
         return self._add_filter(lambda r: self._value(r, column) is None)
 
     def _ordered(self, column, value, op):
+        if "." in column and "->>" not in column:
+            return self._child(column, lambda v: v is not None and op(*_comparable(v, value)))
+
         def compare(r):
             actual = self._value(r, column)
             return actual is not None and op(*_comparable(actual, value))
@@ -748,3 +762,20 @@ def _shop_cod_confirm(db: "FakeSupabase", p: dict) -> dict:
 def _companion_kb_question_tenants(db: "FakeSupabase", _p: dict) -> list[dict]:
     """SELECT DISTINCT tenant_id FROM companion_kb_question_log."""
     return [{"tenant_id": t} for t in sorted({r["tenant_id"] for r in db.rows("companion_kb_question_log")})]
+
+
+def _redeem_coupon(db: "FakeSupabase", p: dict) -> str:
+    """Stand-in for redeem_coupon (migration 411): the uses cap, then one use per customer (once_key)."""
+    coupon = next((c for c in db.rows("coupons") if c["id"] == p["p_coupon_id"] and c["tenant_id"] == p["p_tenant_id"]), None)
+    if not coupon:
+        return "missing"
+    uses = [u for u in db.rows("coupon_uses") if u["coupon_id"] == coupon["id"]]
+    if coupon.get("max_uses") is not None and len(uses) >= coupon["max_uses"]:
+        return "run_out"
+    once_key = p["p_lead_id"] if coupon.get("once_per_customer", True) else None
+    if any(u["deal_id"] == p["p_deal_id"] for u in uses) or (
+            once_key and any(u.get("once_key") == once_key for u in uses)):
+        return "used"
+    db.add("coupon_uses", tenant_id=p["p_tenant_id"], coupon_id=coupon["id"], lead_id=p["p_lead_id"],
+           deal_id=p["p_deal_id"], discount_paise=p["p_discount_paise"], once_key=once_key)
+    return "ok"

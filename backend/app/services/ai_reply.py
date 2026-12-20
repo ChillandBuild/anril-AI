@@ -8,6 +8,7 @@ from app.services.blocked_guard import BLOCKED_DETAIL, RecipientBlocked, is_bloc
 from app.services.growth import record_stage_event, sync_follow_up_jobs
 from app.services.knowledge_service import get_knowledge_context
 from app.services.situations import situations_for
+from app.services import pricing
 from app.services.catalog_retrieval import (
     contention_set,
     classify_gate,
@@ -1532,6 +1533,12 @@ _SEND_QUOTE_TOOL = {
                     "description": ("true only when the customer says they want to pay the full amount now instead of "
                                     "the advance. Omit otherwise: the link then asks only the advance."),
                 },
+                "coupon_code": {
+                    "type": "string",
+                    "description": ("A coupon code the customer typed in this chat (e.g. DIWALI10), exactly as they "
+                                    "wrote it. The code checks it; if it doesn't work you are told why. Never invent "
+                                    "one, and never pass discount_pct with it."),
+                },
             },
             "required": ["item_ids"],
         },
@@ -1638,14 +1645,19 @@ def catalog_prompt(items: list[dict], directive: str, rules: dict, keeps_stock: 
                      "message the price. Do NOT call recommend_catalog_item or send_quote for it")
             item_lines.append(line)
             continue
-        offer = (row.get("offers") or {}).get(row["id"])
-        if offer and row.get("price_paise") is not None:
-            now_rupees = round(row["price_paise"] * (100 - offer) / 100) / 100
-            line += f" — ON OFFER NOW: {offer}% off, ₹{now_rupees:.0f} (the payment link uses this price)"
+        # The one price (services/pricing.py): a sale or the batch's own % off, the bigger, never both.
+        offer = None
+        if row.get("price_paise") is not None:
+            offer = pricing.price_of_row(row, row["id"])
+        if offer and offer.pct:
+            line += f" — ON OFFER NOW: {offer.pct}% off, {pricing.rupees(offer.now_paise)} (the payment link uses this price)"
+            if offer.sale:
+                line += (f" — {offer.sale['name']} till {pricing.day_words(offer.sale['ends_at'])}: write the price as "
+                         f"~{pricing.rupees(offer.base_paise)}~ {pricing.rupees(offer.now_paise)}")
         if row.get("description"):
             line += f" — {row['description']}"
         max_off = int(row.get("ai_max_discount_pct") or 0)
-        if max_off > 0:
+        if max_off > 0 and not (offer and offer.sale):  # no extra bargain on a sale item (Offers, 20 Dec)
             line += (f" — you MAY give up to {max_off}% off, only if the customer asks for a "
                      "lower price (start smaller; pass discount_pct to send_quote)")
             capped = True
@@ -1775,7 +1787,12 @@ def _attach_variants(db, tenant_id: str, items: list[dict]) -> list[dict]:
     except Exception:
         logger.warning("Couldn't read batch offers for the catalog prompt (tenant %s)", tenant_id)
         offers = {}
-    return [{**row, "variants": by_item.get(row["id"], []), "elsewhere": elsewhere, "offers": offers,
+    try:  # Offers: the sales running now
+        sales = pricing.live_sales(db, tenant_id)
+    except Exception:
+        logger.warning("Couldn't read sales for the catalog prompt (tenant %s)", tenant_id)
+        sales = {}
+    return [{**row, "variants": by_item.get(row["id"], []), "elsewhere": elsewhere, "offers": offers, "sales": sales,
              "ai_share_price": (settings.get(row["id"]) or {}).get("ai_share_price", True) is not False,
              "ai_max_discount_pct": int((settings.get(row["id"]) or {}).get("ai_max_discount_pct") or 0),
              "advance_text": _advance_text(row["id"])} for row in items]

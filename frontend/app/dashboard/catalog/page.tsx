@@ -14,6 +14,7 @@ import { ShopGodownTab } from "./ShopGodownTab";
 import { BatchesTab } from "./BatchesTab";
 import { StockCountTab } from "./StockCountTab";
 import { OnlineShopTab } from "./OnlineShopTab";
+import { OffersTab } from "./offers/OffersTab";
 import { catalogueTabLabel, catalogueTabs, type CatalogueTabKey } from "@/components/nav/navSections";
 
 type CatalogTab = CatalogueTabKey;
@@ -27,6 +28,7 @@ const ALL_TABS: { id: CatalogueTabKey; label: string; icon: string }[] = [
   { id: "ai-rules", label: "AI rules", icon: "🤖" },
   { id: "asked", label: "Asked but out of stock", icon: "📉" },
   { id: "shop", label: "Online shop", icon: "🛍️" },
+  { id: "offers", label: "Offers", icon: "🎁" },
 ];
 
 export default function CatalogPage() {
@@ -108,6 +110,7 @@ export default function CatalogPage() {
       {tab === "places" && <ShopGodownTab canManage={canManageCatalog} toolbarSlot={toolbarSlot} />}
       {tab === "ai-rules" && <AiRulesTab canManage={canManageCatalog} />}
       {tab === "shop" && <OnlineShopTab canManage={canManageCatalog} />}
+      {tab === "offers" && <OffersTab canManage={canManageCatalog} />}
       {tab === "asked" && <StockAsksTab canManage={canManageCatalog} canSubmitTemplate={canManageTemplates} toolbarSlot={toolbarSlot} />}
     </div>
   );

@@ -42,12 +42,14 @@ class LineBody(BaseModel):
 
 class QuoteBody(BaseModel):
     payment: str = "online"
+    code: str | None = Field(None, max_length=30)   # a coupon code (Offers)
 
 
 class OrderBody(BaseModel):
     client_ref: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     payment: Literal["online", "cod"]
     address: dict
+    code: str | None = Field(None, max_length=30)
 
 
 @public_router.get("/{token}")
@@ -132,7 +134,7 @@ def quote_cart(token: str, body: QuoteBody):
     try:
         out = shop_cart.view(db, ctx["tenant_id"], ctx["lead_id"], settings, body.payment)
         # The total exactly as the bill will charge it (GST added on top when prices exclude it).
-        out.update(shop_orders.payable(db, ctx["tenant_id"], ctx["lead_id"], settings, body.payment))
+        out.update(shop_orders.payable(db, ctx["tenant_id"], ctx["lead_id"], settings, body.payment, body.code))
         return out
     except ShopError as exc:
         raise _conflict(exc)

@@ -40,12 +40,16 @@ _WORDS = {
     "deleted": "The customer was deleted",
     "cancelled": "The order or booking was cancelled",
     "replaced": "A newer date replaced it",
+    "offer_ended": "The sale or code ended",
+    "offer_used": "They used the code",
+    "too_late": "Joined too late: the sale or code ends before this step",
 }
 
 # What a test run fills in for a start's details (journey_starts.py; the editor lists them as DETAIL_FIELDS), so the test reads like the real one.
 SAMPLE_VALUES = {"order_number": "#1024", "amount": "₹1,250", "new_date": "Tue 30 Dec", "item": "Silk saree",
                  "price": "₹2,400", "cart_link": "https://wa.me/", "items": "2", "service": "Facial",
-                 "when": "Tue 30 Dec, 11:00 AM"}
+                 "when": "Tue 30 Dec, 11:00 AM", "sale_price": "₹1,920", "ends": "Tue 30 Dec", "code": "DIWALI10",
+                 "offer_link": "https://wa.me/"}
 
 # Steps that went out but whose History row could not be written: never sent twice by this process.
 _UNLOGGED: set[tuple[str, int]] = set()
@@ -75,12 +79,13 @@ def _due_after(step: dict, at: datetime, test: bool) -> datetime:
 def start_for_event(db, tenant_id: str, lead_id: str | None, trigger: str, ref_id: str | None,
                     service_id: str | None = None, at: datetime | None = None, *, ref_key: str | None = None,
                     context: dict | None = None, once_while_running: bool = False,
-                    replace_running: bool = False) -> int:
+                    replace_running: bool = False, journey_ids: set[str] | None = None) -> int:
     """Start a run in every enabled journey with this start. Returns how many started; never raises, so a
     journey problem can never stop the action that called it. ref_id / ref_key say what started it (the
     once-only index lets the same pair start once); context is the run's own details for its steps;
     once_while_running skips a journey this customer is already in; replace_running stops this customer's running
-    runs of the journey for the same ref_id first (the order's date moved again: only the newest date is said)."""
+    runs of the journey for the same ref_id first (the order's date moved again: only the newest date is said);
+    journey_ids limits it to these journeys (an offer scan: each journey has its own hours before the end)."""
     if not lead_id:
         return 0
     try:
@@ -92,6 +97,8 @@ def start_for_event(db, tenant_id: str, lead_id: str | None, trigger: str, ref_i
             only = (j.get("trigger_filter") or {}).get("service_ids") or []
             steps = j.get("steps") or []
             if (only and str(service_id) not in {str(x) for x in only}) or not steps:
+                continue
+            if journey_ids is not None and str(j["id"]) not in journey_ids:
                 continue
             if once_while_running and (db.table(RUNS).select("id").eq("journey_id", j["id"]).eq("lead_id", lead_id)
                                        .eq("status", "running").limit(1).execute().data):
@@ -106,6 +113,8 @@ def start_for_event(db, tenant_id: str, lead_id: str | None, trigger: str, ref_i
                     "created_at": _iso(utcnow()), "updated_at": _iso(utcnow()),
                 }).execute()
                 started += 1
+                if inserted.data and _too_late(db, inserted.data[0], _due_after(steps[0], at, False)):
+                    _finish(db, inserted.data[0], "stopped", "too_late")
                 if replace_running and ref_id and inserted.data:   # only once the new run exists
                     (db.table(RUNS).update({"status": "stopped", "stop_reason": "replaced", "next_at": None,
                                             "hold_until": None, "updated_at": _iso(utcnow())})
@@ -175,12 +184,35 @@ def _finish(db, run: dict, status: str, reason: str | None = None) -> None:
                            "updated_at": _iso(utcnow())}).eq("id", run["id"]).execute()
 
 
+def _offer_end(db, run: dict) -> datetime | None:
+    """When the sale or code an offer reminder is about ends (ref_key "sale:<id>" / "coupon:<id>"); None otherwise."""
+    kind, _, ref = str(run.get("ref_key") or "").partition(":")
+    table = {"sale": "sales", "coupon": "coupons"}.get(kind)
+    if not table or not ref or run.get("test_phone"):
+        return None
+    rows = (db.table(table).select("ends_at").eq("tenant_id", run["tenant_id"]).eq("id", ref).limit(1)
+            .execute().data)
+    return _ts(rows[0].get("ends_at")) if rows else None
+
+
+def _too_late(db, run: dict, when: datetime | None) -> bool:
+    """An offer reminder step that would go out at or after the end: it never sends, so the run stops now and says
+    why (people who join late, or a hold for message hours or the daily limit). Waits only add up, so later steps
+    can't fit either."""
+    end = _offer_end(db, run) if when else None
+    return bool(end and when >= end)
+
+
 def _move_on(db, run: dict, k: int, now: datetime) -> None:
     steps = run.get("steps") or []
     if k + 1 >= len(steps):
         _finish(db, run, "finished")
         return
-    db.table(RUNS).update({"next_index": k + 1, "next_at": _iso(_due_after(steps[k + 1], now, bool(run.get("test_phone")))),
+    due = _due_after(steps[k + 1], now, bool(run.get("test_phone")))
+    if _too_late(db, run, due):
+        _finish(db, run, "stopped", "too_late")
+        return
+    db.table(RUNS).update({"next_index": k + 1, "next_at": _iso(due),
                            "hold_until": None, "updated_at": _iso(utcnow())}).eq("id", run["id"]).execute()
 
 
@@ -247,6 +279,26 @@ def _ref_cancelled(db, run: dict, trigger: str | None) -> bool:
     return False
 
 
+SALE_TRIGGERS = frozenset({"sale_ending_cart", "sale_ending_asked"})
+
+
+def _offer_over(db, run: dict, trigger: str | None, now: datetime) -> str | None:
+    """An offer reminder whose sale or code ended (or was switched off or deleted), or whose code they used."""
+    ref = run.get("ref_id")
+    if not ref or trigger not in SALE_TRIGGERS | {"coupon_unused"}:
+        return None
+    table = "sales" if trigger in SALE_TRIGGERS else "coupons"
+    rows = (db.table(table).select("ends_at, enabled").eq("tenant_id", run["tenant_id"]).eq("id", ref).limit(1)
+            .execute().data)
+    if not rows or not rows[0].get("enabled") or (_ts(rows[0].get("ends_at")) or now) <= now:
+        return "offer_ended"
+    if trigger == "coupon_unused" and run.get("lead_id") and (
+            db.table("coupon_uses").select("id").eq("coupon_id", ref).eq("lead_id", run["lead_id"]).limit(1)
+            .execute().data):
+        return "offer_used"
+    return None
+
+
 def _fresh_context(db, run: dict, trigger: str | None) -> dict:
     """The run's details, with the booking's time read again: a booking moved since the run started is said
     with its new time."""
@@ -288,6 +340,9 @@ def check(db, tenant_id: str, run: dict, journey: dict, lead: dict, step: dict, 
         return "stop", fc.BLOCK_CODES.get(block, "blocked"), None
     if _ref_cancelled(db, run, journey.get("trigger")):
         return "stop", "cancelled", None
+    offer = _offer_over(db, run, journey.get("trigger"), now)
+    if offer:
+        return "stop", offer, None
     started = _ts(run.get("started_at"))
     last_in = _ts(lead.get("last_inbound_at"))
     if journey.get("stop_on_reply") and last_in and started and last_in > started:
@@ -309,10 +364,13 @@ def check(db, tenant_id: str, run: dict, journey: dict, lead: dict, step: dict, 
     if team:
         return "wait", team, now + SHORT_HOLD
     if step.get("can_wait", True):
+        hold = None
         if daily_limit.automatic_sent_today(db, tenant_id, str(lead["id"]), now) >= daily_limit.cap(tenant_id):
-            return "wait", "daily_cap", daily_limit.ist_day_start(now) + timedelta(days=1)
-        if not may_send_now(hours, now):
-            return "wait", "hours", next_send_time(hours, now)
+            hold = "daily_cap", daily_limit.ist_day_start(now) + timedelta(days=1)
+        elif not may_send_now(hours, now):
+            hold = "hours", next_send_time(hours, now)
+        if hold:
+            return ("stop", "too_late", None) if _too_late(db, run, hold[1]) else ("wait", hold[0], hold[1])
     return None
 
 

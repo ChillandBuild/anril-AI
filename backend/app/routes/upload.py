@@ -17,7 +17,7 @@ from app.services.delivery_status import nearest_record, nearest_status, parse_t
 from app.services.gemini_client import gemini_extract_contacts_csv
 from app.services.growth import get_or_create_campaign, record_stage_event, sync_follow_up_jobs
 from app.services.meta_cloud import send_template_message
-from app.services import send_reasons
+from app.services import coupons, send_reasons
 from app.services.broadcast_executor import next_send_time
 from app.services import reach_audience, reach_results, reports_campaigns
 from app.services.reports_common import phone_cell
@@ -393,6 +393,8 @@ class BulkSendRequest(BaseModel):
     offer: Optional[ReachOffer] = None
     # People picked on Confirm to send to anyway, despite every pickable skip reason they have (any phone spelling).
     picks: list[str] = []
+    # Offers: a coupon whose code (and each person's offer link) fills the @coupon_code / @offer_link blanks.
+    coupon_id: Optional[str] = Field(None, max_length=64)
 
 
 class ReachPreviewRequest(BaseModel):
@@ -449,6 +451,15 @@ SCHEDULE_HOURS_MESSAGE = "Campaigns can only be scheduled between 9 AM and 9 PM 
 def _check_schedule_hour_or_http(hour_ist: int) -> None:
     if not SCHEDULE_FROM_HOUR_IST <= hour_ist < SCHEDULE_UNTIL_HOUR_IST:
         raise HTTPException(status_code=400, detail=SCHEDULE_HOURS_MESSAGE)
+
+
+def _coupon_or_http(tenant_id: str, body: "BulkSendRequest") -> dict | None:
+    """Offers: the picked coupon (this business's, on, not ended), and every coupon blank has one."""
+    try:
+        coupons.check_mapping(body.variable_mapping, body.coupon_id)
+        return coupons.for_broadcast(get_supabase(), tenant_id, body.coupon_id) if body.coupon_id else None
+    except coupons.CouponError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 def _check_reach_offer_or_http(ctx: dict, body: "BulkSendRequest", starts_on: str | None = None) -> None:
@@ -814,6 +825,7 @@ async def _execute_immediate_send(
     _has_fail_reason: bool,
     skip_reasons: dict | None = None,
     combined: bool = False,
+    coupon: dict | None = None,
 ) -> None:
     """Background worker for an immediate 'Send Now' broadcast. bulk_send() has already
     returned {"status": "queued", ...} to the client by the time this runs — progress is
@@ -895,7 +907,8 @@ async def _execute_immediate_send(
                 components = await template_header.components(
                     db, tenant_id, tpl_header, lead_id=lead_id, lead_name=_clean_text(lead.name),
                     phone_number_id=sender.get("meta_phone_number_id"))
-                params = body_parameters(tpl_body, body.variable_mapping, lead.extra_cols, _clean_text(lead.name))
+                values = coupons.fill_values(db, tenant_id, coupon, lead_id, body.variable_mapping, lead.extra_cols)
+                params = body_parameters(tpl_body, body.variable_mapping, values, _clean_text(lead.name))
                 if params:
                     components.append({"type": "body", "parameters": params})
 
@@ -927,6 +940,8 @@ async def _execute_immediate_send(
                     "meta_message_id": meta_msg_id,
                     "extra_cols": (lead.extra_cols or None),
                 })
+                if coupon:
+                    coupons.record_send(db, tenant_id, coupon["id"], lead_id, broadcast_id)
 
                 if lead_id:
                     try:
@@ -1077,7 +1092,7 @@ async def _execute_immediate_send(
                     "fire_at": next_send_time(tenant_id).isoformat(),
                     "leads_json": [l.model_dump() for l in deferred_leads],
                     "recipient_count": len(deferred_leads),
-                    "variable_mapping": body.variable_mapping,
+                    "variable_mapping": body.variable_mapping, **({"coupon_id": body.coupon_id} if body.coupon_id else {}),
                     "opt_in_source": _campaign_source(deferred_leads, combined) or "unknown",
                     "csv_file_url": body.csv_file_url,
                     "csv_file_path": body.csv_file_path,
@@ -1215,6 +1230,7 @@ async def bulk_send(
         )
 
     _check_reach_offer_or_http(_ctx, body)
+    send_coupon = _coupon_or_http(tenant_id, body)
 
     # A Customers group as the audience: its people are read here from the group (never trusted from the
     # browser), then go through the SAME pipeline below as an uploaded list. People who said stop and
@@ -1300,7 +1316,7 @@ async def bulk_send(
                 "schedule_type": "scheduled",
                 "fire_at": fire_at.isoformat(),
                 "leads_json": leads_payload,
-                "variable_mapping": body.variable_mapping,
+                "variable_mapping": body.variable_mapping, **({"coupon_id": body.coupon_id} if body.coupon_id else {}),
                 "opt_in_source": opt_in_src,
                 "csv_file_url": body.csv_file_url,
                 "csv_file_path": body.csv_file_path,
@@ -1344,7 +1360,7 @@ async def bulk_send(
                     "schedule_type": "drip",
                     "fire_at": _drip_fire_at(i),
                     "leads_json": [l.model_dump() for l in batch],
-                    "variable_mapping": body.variable_mapping,
+                    "variable_mapping": body.variable_mapping, **({"coupon_id": body.coupon_id} if body.coupon_id else {}),
                     "opt_in_source": opt_in_src,
                     "csv_file_url": body.csv_file_url,
                     "csv_file_path": body.csv_file_path,
@@ -1559,7 +1575,7 @@ async def bulk_send(
             "fire_at": broadcast_timestamp.isoformat(),
             "status": "running",
             "leads_json": [],
-            "variable_mapping": body.variable_mapping,
+            "variable_mapping": body.variable_mapping, **({"coupon_id": body.coupon_id} if body.coupon_id else {}),
             "opt_in_source": opt_in_src or "unknown",
             "csv_file_url": body.csv_file_url,
             "csv_file_path": body.csv_file_path,
@@ -1586,6 +1602,7 @@ async def bulk_send(
         _has_fail_reason=_has_fail_reason,
         skip_reasons=skip_reasons,
         combined=combined,
+        coupon=send_coupon,
     ))
 
     _record_reach_offer(db, tenant_id, body, broadcast_id, _ctx.get("user_id"))

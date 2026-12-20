@@ -64,14 +64,19 @@ def _enabled_tenants(db, trigger: str) -> dict[str, list[str]]:
     return out
 
 
-def _started_keys(db, journey_ids: list[str], lead_ids: list[str]) -> set[tuple[str, str]]:
-    """(lead, ref_key) pairs already started in these journeys, so a scan doesn't try them again."""
-    out: set[tuple[str, str]] = set()
+def _started(db, journey_ids: list[str], lead_ids: list[str]) -> set[tuple[str, str, str]]:
+    """(journey, lead, ref_key) already started in these journeys, so a scan doesn't try them again."""
+    out: set[tuple[str, str, str]] = set()
     for i in range(0, len(lead_ids) if journey_ids else 0, PAGE):
-        rows = (db.table("journey_runs").select("lead_id, ref_key").in_("journey_id", journey_ids)
+        rows = (db.table("journey_runs").select("journey_id, lead_id, ref_key").in_("journey_id", journey_ids)
                 .in_("lead_id", lead_ids[i:i + PAGE]).execute().data or [])
-        out |= {(str(r["lead_id"]), r.get("ref_key") or "") for r in rows}
+        out |= {(str(r["journey_id"]), str(r["lead_id"]), r.get("ref_key") or "") for r in rows}
     return out
+
+
+def _started_keys(db, journey_ids: list[str], lead_ids: list[str]) -> set[tuple[str, str]]:
+    """(lead, ref_key) pairs already started in any of these journeys."""
+    return {(lead, key) for _, lead, key in _started(db, journey_ids, lead_ids)}
 
 
 def _live_leads(db, tenant_id: str, lead_ids: list[str]) -> set[str]:
@@ -168,6 +173,11 @@ def on_item_asked(db, tenant_id: str, lead_id: str, item_id: str) -> int:
             .eq("id", str(item_id)).limit(1).execute().data or [])
     if not item or not lead_id:
         return 0
+    try:                                     # for "A sale ends soon on an item they asked about" (Offers)
+        db.table("item_asks").upsert({"tenant_id": tenant_id, "lead_id": str(lead_id), "item_id": str(item_id),
+                                      "asked_at": jr._iso(jr.utcnow())}, on_conflict="tenant_id,lead_id,item_id").execute()
+    except Exception:  # noqa: BLE001 - the ask record must never cost the journey start
+        logger.warning("journeys: item ask not recorded (lead %s, item %s)", lead_id, item_id)
     price = item[0].get("price_paise")
     context = {"item": item[0].get("name") or "", "price": deals._rupees(int(price)) if price is not None else ""}
     day = jr.utcnow().astimezone(IST).date().isoformat()
@@ -279,10 +289,168 @@ def scan_birthdays(db, now: datetime) -> int:
     return started
 
 
+# ── offers ending soon (docs/plans/offers.md D7) ─────────────────
+
+OFFER_LOOKBACK = timedelta(days=30)   # a cart touched or an item asked about longer ago than this is not reminded
+
+
+def _paged(build) -> list[dict]:
+    """Every row of a query (build() makes it, ordered): one answer is capped at the database's row limit."""
+    out: list[dict] = []
+    while True:
+        page = build().range(len(out), len(out) + PAGE - 1).execute().data or []
+        out += page
+        if len(page) < PAGE:
+            return out
+
+
+def _offer_journeys(db, trigger: str) -> dict[str, dict[str, int]]:
+    """{tenant: {journey id: hours before the end}} for the enabled journeys with this start."""
+    from app.services.journeys import HOURS_BEFORE_DEFAULT
+    out: dict[str, dict[str, int]] = {}
+    for j in (db.table("journeys").select("id, tenant_id, trigger_filter").eq("trigger", trigger).eq("enabled", True)
+              .execute().data or []):
+        hours = (j.get("trigger_filter") or {}).get("hours_before") or HOURS_BEFORE_DEFAULT
+        out.setdefault(str(j["tenant_id"]), {})[str(j["id"])] = int(hours)
+    return out
+
+
+def _ending(db, table: str, tenant_id: str, now: datetime, hours: dict[str, int]) -> list[dict]:
+    """This business's sales or codes that are on now and end within the longest of its journeys' hours."""
+    horizon = now + timedelta(hours=max(hours.values()))
+    return (db.table(table).select("*").eq("tenant_id", tenant_id).eq("enabled", True)
+            .lte("starts_at", jr._iso(now)).gt("ends_at", jr._iso(now)).lte("ends_at", jr._iso(horizon))
+            .order("ends_at").execute().data or [])
+
+
+def _due_journeys(hours: dict[str, int], ends_at, now: datetime) -> list[str]:
+    """The journeys whose hours before the end have come for an offer ending at ends_at."""
+    from app.services.pricing import ts
+    left = ts(ends_at) - now
+    return [jid for jid, h in hours.items() if left <= timedelta(hours=h)]
+
+
+def _start_offer(db, tenant_id: str, lead_id: str, trigger: str, ref_id: str, journey_ids: list[str],
+                 done: set, context) -> int:
+    """context() is called only for someone still to start: it makes a shop link (a write), so a scan every
+    10 minutes doesn't remake links for people already started."""
+    key = f"{'coupon' if trigger == 'coupon_unused' else 'sale'}:{ref_id}"
+    todo = {j for j in journey_ids if (j, lead_id, key) not in done}
+    if not todo:
+        return 0
+    return _start(db, tenant_id, lead_id, trigger, ref_id, ref_key=key, context=context(), once_while_running=True,
+                  journey_ids=todo)
+
+
+def _ordered_after(db, tenant_id: str, lead_ids: list[str], since: datetime) -> dict[str, str]:
+    """{lead: their latest order's created_at} for orders placed since (quotes and cancelled ones don't count)."""
+    latest: dict[str, str] = {}
+    for i in range(0, len(lead_ids), PAGE):
+        for r in (db.table("deals").select("lead_id, created_at, stage").eq("tenant_id", tenant_id)
+                  .in_("lead_id", lead_ids[i:i + PAGE]).gte("created_at", jr._iso(since)).execute().data or []):
+            lead = str(r["lead_id"])
+            if r.get("stage") in jr.PLACED and str(r.get("created_at") or "") > latest.get(lead, ""):
+                latest[lead] = str(r["created_at"])
+    return latest
+
+
+def _sale_leads(db, tenant_id: str, trigger: str, item_ids: list[str], now: datetime) -> dict[str, dict[str, str]]:
+    """{lead: {item: when}}: the sale items in their cart (cart touched), or asked about (asked), within 30 days,
+    with no order since."""
+    from app.services.pricing import ts
+    since = now - OFFER_LOOKBACK
+    wanted = set(item_ids)
+    picks: dict[str, dict[str, str]] = {}
+    if trigger == "sale_ending_cart":
+        for c in _paged(lambda: db.table("shop_carts").select("lead_id, lines, updated_at").eq("tenant_id", tenant_id)
+                        .gte("updated_at", jr._iso(since)).order("lead_id")):
+            for line in c.get("lines") or []:
+                if str(line.get("item_id")) in wanted and c.get("lead_id"):
+                    picks.setdefault(str(c["lead_id"]), {})[str(line["item_id"])] = str(c["updated_at"])
+    else:
+        for i in range(0, len(item_ids), PAGE):
+            for a in _paged(lambda: db.table("item_asks").select("lead_id, item_id, asked_at")
+                            .eq("tenant_id", tenant_id).in_("item_id", item_ids[i:i + PAGE])
+                            .gte("asked_at", jr._iso(since)).order("lead_id").order("item_id")):
+                picks.setdefault(str(a["lead_id"]), {})[str(a["item_id"])] = str(a["asked_at"])
+    live = _live_leads(db, tenant_id, list(picks))
+    ordered = _ordered_after(db, tenant_id, list(live), since)
+    out = {}
+    for lead in live:
+        if lead in ordered:
+            picks[lead] = {i: w for i, w in picks[lead].items() if ts(w) >= ts(ordered[lead])}
+        if picks[lead]:
+            out[lead] = picks[lead]
+    return out
+
+
+@_safe
+def scan_sales_ending(db, now: datetime, trigger: str) -> int:
+    from app.services import pricing
+    started = 0
+    for tenant_id, hours in _offer_journeys(db, trigger).items():
+        sales = _ending(db, "sales", tenant_id, now, hours)
+        item_ids = list(dict.fromkeys(str(i) for s in sales for i in s.get("item_ids") or []))
+        if not item_ids:
+            continue
+        leads = _sale_leads(db, tenant_id, trigger, item_ids, now)
+        if not leads:
+            continue
+        items = {str(r["id"]): r for r in (db.table("catalog_items").select("id, name, price_paise, tracks_batches")
+                                          .eq("tenant_id", tenant_id).in_("id", item_ids).execute().data or [])}
+        offers = pricing.offers_for(db, tenant_id, item_ids, now)
+        done = _started(db, list(hours), list(leads))
+        for sale in sales:
+            journey_ids = _due_journeys(hours, sale["ends_at"], now)
+            sale_items = [str(i) for i in sale.get("item_ids") or [] if str(i) in items]
+            for lead_id, picked in leads.items() if journey_ids else ():
+                item_id = next((i for i in sale_items if i in picked), None)
+                if not item_id:
+                    continue
+                def context(item_id=item_id, lead_id=lead_id, sale=sale):
+                    out = {"item": items[item_id].get("name") or "",
+                           "sale_price": pricing.rupees(offers.price(items[item_id]).now_paise),
+                           "ends": pricing.day_words(sale["ends_at"])}
+                    if trigger == "sale_ending_cart":
+                        out["cart_link"] = _cart_link(db, tenant_id, lead_id)
+                    return out
+                started += _start_offer(db, tenant_id, lead_id, trigger, str(sale["id"]), journey_ids, done, context)
+    return started
+
+
+@_safe
+def scan_coupons_unused(db, now: datetime) -> int:
+    from app.services import pricing, shop_links
+    started = 0
+    for tenant_id, hours in _offer_journeys(db, "coupon_unused").items():
+        for c in _ending(db, "coupons", tenant_id, now, hours):
+            journey_ids = _due_journeys(hours, c["ends_at"], now)
+            if not journey_ids:
+                continue
+            got = {str(r["lead_id"]) for r in _paged(lambda: db.table("coupon_sends").select("lead_id")
+                   .eq("tenant_id", tenant_id).eq("coupon_id", c["id"]).order("lead_id")) if r.get("lead_id")}
+            used = {str(r["lead_id"]) for r in _paged(lambda: db.table("coupon_uses").select("lead_id")
+                    .eq("coupon_id", c["id"]).order("lead_id")) if r.get("lead_id")}
+            leads = list(_live_leads(db, tenant_id, sorted(got - used)))
+            done = _started(db, list(hours), leads)
+            for lead_id in leads:
+                def context(lead_id=lead_id, c=c):
+                    link = shop_links.shop_url(shop_links.issue_token(db, tenant_id, lead_id), code=c["code"])
+                    return {"code": c["code"], "offer_link": link, "ends": pricing.day_words(c["ends_at"])}
+                started += _start_offer(db, tenant_id, lead_id, "coupon_unused", str(c["id"]), journey_ids, done,
+                                        context)
+    return started
+
+
+def scan_offer_endings(db, now: datetime) -> int:
+    return (scan_sales_ending(db, now, "sale_ending_cart") + scan_sales_ending(db, now, "sale_ending_asked")
+            + scan_coupons_unused(db, now))
+
+
 def run_scans(db=None, now: datetime | None = None) -> int:
-    """The job (queue/tasks.py journey-starts): both scans. Returns how many runs started."""
+    """The job (queue/tasks.py journey-starts): every scan. Returns how many runs started."""
     if db is None:
         from app.db.supabase import get_supabase
         db = get_supabase()
     now = now or jr.utcnow()
-    return scan_carts(db, now) + scan_birthdays(db, now)
+    return scan_carts(db, now) + scan_birthdays(db, now) + scan_offer_endings(db, now)

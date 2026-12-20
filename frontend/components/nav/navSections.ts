@@ -406,10 +406,10 @@ export function titleWithoutStock(title: string, access: Pick<NavAccess, "keepsS
 }
 
 /** The Catalogue page's tabs. Batches, Stock count and Asked-but-out-of-stock are stock screens; Shop & godown becomes Branches. */
-export type CatalogueTabKey = "items" | "media" | "batches" | "count" | "places" | "ai-rules" | "asked" | "shop";
+export type CatalogueTabKey = "items" | "media" | "batches" | "count" | "places" | "ai-rules" | "asked" | "shop" | "offers";
 // "places" stays: those are branches too (QR links use them). Its stock parts hide inside the tab.
 const STOCK_ONLY_CATALOGUE_TABS: readonly CatalogueTabKey[] = ["batches", "count", "asked"];
-const CATALOGUE_TAB_ORDER: readonly CatalogueTabKey[] = ["items", "media", "batches", "count", "places", "ai-rules", "asked", "shop"];
+const CATALOGUE_TAB_ORDER: readonly CatalogueTabKey[] = ["items", "media", "batches", "count", "places", "ai-rules", "asked", "shop", "offers"];
 
 /** Shop & godown is about stock; without stock the same tab is just Branches. */
 export function catalogueTabLabel(key: CatalogueTabKey, label: string, access: Pick<NavAccess, "keepsStock">): string {

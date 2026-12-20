@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Journey, LeadJourney } from "@/lib/journeysApi";
+import type { WaitUnit } from "../leads/leadReplyLogic";
 import {
   COMING_LATER,
   DETAIL_FIELDS,
@@ -131,7 +132,7 @@ describe("PRESETS", () => {
     expect(PRESETS[1].build().trigger).toBe("booking_no_show");
   });
   it("lists the rest as coming later", () => {
-    expect(COMING_LATER.map((c) => c.title)).toEqual(["6-month recall", "Exchange window", "Offer ending"]);
+    expect(COMING_LATER.map((c) => c.title)).toEqual(["6-month recall", "Exchange window"]);
   });
   it("the new starts stop on an order where it matters, and reorder waits 30 days after delivery", () => {
     const by = (k: string) => PRESETS.find((p) => p.key === k)!.build();
@@ -146,9 +147,11 @@ describe("PRESETS", () => {
 describe("starts", () => {
   it("every start has a label, a short label, a group and its details", () => {
     const keys = Object.keys(TRIGGER_LABELS);
-    expect(keys).toHaveLength(9);
+    expect(keys).toHaveLength(12);
     expect(TRIGGER_OPTIONS.map((o) => o.value).sort()).toEqual([...keys].sort());
-    expect(new Set(TRIGGER_OPTIONS.map((o) => o.group))).toEqual(new Set(["Bookings", "Orders", "Shopping", "Dates"]));
+    expect(new Set(TRIGGER_OPTIONS.map((o) => o.group))).toEqual(new Set(["Bookings", "Orders", "Shopping", "Dates", "Offers"]));
+    expect(DETAIL_FIELDS.coupon_unused.map((f) => f.key)).toEqual(["code", "offer_link", "ends"]);
+    expect(DETAIL_FIELDS.sale_ending_cart.map((f) => f.key)).toEqual(["item", "sale_price", "ends", "cart_link"]);
     keys.forEach((k) => expect(TRIGGER_SHORT[k as keyof typeof TRIGGER_SHORT]).toBeTruthy());
     expect(DETAIL_FIELDS.order_date_moved.map((f) => f.key)).toEqual(["order_number", "new_date"]);
     expect(DETAIL_FIELDS.birthday).toEqual([]);
@@ -158,6 +161,46 @@ describe("starts", () => {
     expect([d.trigger, d.stopOrdered, d.services]).toEqual(["order_paid", true, []]);
     const b = withTrigger(newDraft({ services: ["s1"], stopOrdered: true }), "booking_paid");
     expect([b.stopOrdered, b.services]).toEqual([false, ["s1"]]);
+  });
+});
+
+describe("offer starts", () => {
+  it("an offer start saves its hours before the end, 24 by default, and stops on an order", () => {
+    const d = withTrigger(ready(), "sale_ending_asked");
+    expect([d.hoursBefore, d.stopOrdered]).toEqual(["24", true]);
+    expect(draftToBody({ ...d, hoursBefore: "6" }, varsFor).trigger_filter).toEqual({ hours_before: 6 });
+    expect(draftFromJourney({ ...(draftToBody({ ...d, hoursBefore: "6" }, varsFor) as unknown as Journey), id: "j",
+      version: 1 }).hoursBefore).toBe("6");
+    expect(draftToBody(withTrigger(d, "cart_left"), varsFor).trigger_filter).toEqual({});
+  });
+  it("refuses hours outside 1 to 168, in the server's words", () => {
+    const d = withTrigger(ready(), "coupon_unused");
+    expect(firstProblem({ ...d, hoursBefore: "0" })?.message).toBe("Pick 1 to 168 hours before the end");
+    expect(firstProblem({ ...d, hoursBefore: "200" })?.message).toBe("Pick 1 to 168 hours before the end");
+    expect(firstProblem({ ...withTrigger(ready(), "cart_left"), hoursBefore: "0" })).toBeNull();
+  });
+  it("refuses a step that would go out after the offer ends, in the server's words", () => {
+    const d = withTrigger(ready(), "coupon_unused");
+    const steps = (...w: [string, WaitUnit][]) => w.map(([wait, unit]) => ({ ...d.steps[0], wait, unit }));
+    expect(firstProblem({ ...d, steps: steps(["0", "minutes"], ["23", "hours"]) })).toBeNull();
+    expect(firstProblem({ ...d, steps: steps(["24", "hours"]) })).toEqual(
+      { step: 1, message: "Step 1: it would go out after the offer ends (it starts 24 hours before). Shorten the waits" });
+    expect(firstProblem({ ...d, steps: steps(["12", "hours"], ["12", "hours"]) })?.step).toBe(2);
+  });
+  it("picking an offer start makes a blank first step go out at once, and switching back undoes it", () => {
+    const offer = withTrigger(newDraft(), "sale_ending_cart");
+    expect(offer.steps[0]).toMatchObject({ wait: "0", unit: "minutes" });
+    expect(withTrigger(offer, "cart_left").steps[0]).toEqual(newStep());
+    expect(withTrigger(newDraft(), "cart_left").steps[0]).toMatchObject({ wait: "1", unit: "days" });
+  });
+  it("never changes a first step someone has worked on", () => {
+    const chose = newDraft({ steps: [{ ...newStep(), text: "Last day of the sale!" }] });   // 1 day, on purpose
+    expect(withTrigger(chose, "sale_ending_cart").steps[0]).toMatchObject({ wait: "1", unit: "days" });
+    const edited = newDraft({ steps: [{ ...newStep(), wait: "3", unit: "hours" }] });
+    expect(withTrigger(edited, "sale_ending_cart").steps[0]).toMatchObject({ wait: "3", unit: "hours" });
+    const offerThenTyped = withTrigger(newDraft(), "coupon_unused");
+    offerThenTyped.steps[0] = { ...offerThenTyped.steps[0], text: "Your code ends soon" };
+    expect(withTrigger(offerThenTyped, "cart_left").steps[0]).toMatchObject({ wait: "0", unit: "minutes" });
   });
 });
 

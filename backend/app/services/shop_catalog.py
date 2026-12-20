@@ -1,10 +1,12 @@
 """What the customer sees in the shop: Ready products, their photos, sizes and stock left."""
+from app.services import pricing
 from app.services.shop_settings import ShopError  # noqa: F401  (re-exported for callers)
 
 _MAX_ITEMS = 1000
 _PAGE_MAX = 50
 _BUCKET = "catalog-media"
-_ITEM_COLS = "id, name, description, price_paise, stock_quantity, low_stock_at, gst_rate, attributes"
+
+_ITEM_COLS = "id, name, description, price_paise, stock_quantity, low_stock_at, gst_rate, attributes, tracks_batches"
 
 
 def _ready_products(db, tenant_id: str) -> list[dict]:
@@ -46,10 +48,19 @@ def photos_of(db, tenant_id: str, item_ids: list[str], per_item: int = 10) -> di
     return out
 
 
-def _unit_price(item: dict, variant: dict | None) -> int:
-    if variant and variant.get("price_paise") is not None:
-        return int(variant["price_paise"])
-    return int(item.get("price_paise") or 0)
+def offers(db, tenant_id: str, item_ids) -> pricing.Offers:
+    """The live sales and batch % offs for these items, read once per request (services/pricing.py)."""
+    return pricing.offers_for(db, tenant_id, item_ids)
+
+
+def price(db, tenant_id: str, item: dict, variant: dict | None = None) -> pricing.Price:
+    """What one piece costs now: the one price the shop, the chat and bills all use."""
+    return offers(db, tenant_id, [item["id"]]).price(item, variant)
+
+
+def was(p: pricing.Price) -> dict:
+    """The struck-out price and the sale's end for a card, page or cart line (None when not on offer)."""
+    return {"was_paise": p.base_paise if p.pct else None, "sale_ends_at": (p.sale or {}).get("ends_at")}
 
 
 def _cod_holds(db, tenant_id: str, item_id: str | None = None) -> dict[tuple, int]:
@@ -97,12 +108,13 @@ def list_products(db, tenant_id: str, *, q: str = "", category: str | None = Non
         items = [i for i in items if str((i.get("attributes") or {}).get("category") or "") == category]
     variants = variants_of(db, tenant_id, [i["id"] for i in items])
     holds = _holds(db, tenant_id)
+    live = offers(db, tenant_id, [i["id"] for i in items])
     rows = []
     for i in items:
         vs = variants.get(i["id"], [])
         left, sold_out = _stock_view(i, vs, holds)
-        prices = [_unit_price(i, v) for v in vs] or [_unit_price(i, None)]
-        rows.append({"id": i["id"], "name": i["name"], "price_paise": min(prices),
+        cheapest = min((live.price(i, v) for v in vs or [None]), key=lambda p: p.now_paise)
+        rows.append({"id": i["id"], "name": i["name"], "price_paise": cheapest.now_paise, **was(cheapest),
                      "left": None if sold_out else _low_left(left, i.get("low_stock_at")), "sold_out": sold_out})
     rows.sort(key=lambda r: r["sold_out"])  # stable: in stock first, name order kept
     offset = max(int(offset), 0)
@@ -143,16 +155,20 @@ def product_detail(db, tenant_id: str, item_id: str) -> dict | None:
         return None
     vs = variants_of(db, tenant_id, [item_id]).get(item_id, [])
     low = item.get("low_stock_at")
+    live = offers(db, tenant_id, [item_id])
     options = []
     for v in vs:
         avail = available(db, tenant_id, item_id, v["id"])
+        p = live.price(item, v)
         options.append({"variant_id": v["id"], "size": v.get("size"), "colour": v.get("colour"),
-                        "price_paise": _unit_price(item, v), "available": avail, "left": _low_left(avail, low)})
+                        "price_paise": p.now_paise, "was_paise": was(p)["was_paise"],
+                        "available": avail, "left": _low_left(avail, low)})
     whole = None if vs else available(db, tenant_id, item_id, None)
+    own = live.price(item)
     return {
         "id": item["id"], "name": item["name"], "description": item.get("description"),
         "photos": photos_of(db, tenant_id, [item_id]).get(item_id, []),
-        "price_paise": int(item.get("price_paise") or 0), "gst_rate": float(item.get("gst_rate") or 0),
+        "price_paise": own.now_paise, **was(own), "gst_rate": float(item.get("gst_rate") or 0),
         # "left" uses the same rule as the shop list card, so the card and the page agree.
         "options": options, "available": whole, "left": None if vs else _low_left(whole, low),
     }

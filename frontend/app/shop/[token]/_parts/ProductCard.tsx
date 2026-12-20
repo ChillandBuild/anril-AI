@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { ImageOff, Loader2, Minus, Plus, Trash2 } from "lucide-react";
 import { ShopApiError, failureMessage, rupees, type ProductCardData } from "@/lib/shopApi";
 import { findLine, useCart } from "./cartStore";
+import { SaleEnds, WasPrice } from "./Offer";
 
 export const MAX_QTY = 10;
 
@@ -70,7 +71,11 @@ export function ProductCard({ token, product }: { token: string; product: Produc
       <Link href={href} className="mt-2 line-clamp-2 min-h-[2.5em] text-[13px] font-semibold leading-[1.25] text-[#13201C]">
         {product.name}
       </Link>
-      <p className="mt-0.5 text-[15px] font-bold tabular-nums text-[#13201C]">{rupees(product.price_paise)}</p>
+      <p className="mt-0.5 flex items-baseline gap-1.5">
+        <span className="text-[15px] font-bold tabular-nums text-[#13201C]">{rupees(product.price_paise)}</span>
+        <WasPrice paise={product.was_paise} className="text-[12.5px]" />
+      </p>
+      <SaleEnds iso={product.sale_ends_at} />
 
       <div className="mt-2">
         {product.sold_out ? (

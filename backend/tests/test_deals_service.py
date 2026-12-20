@@ -47,6 +47,14 @@ class _Query:
         self.filters.append(lambda r: r.get(k) in vs)
         return self
 
+    def lte(self, k, v):  # sales.starts_at / ends_at (Offers: services/pricing.live_sales)
+        self.filters.append(lambda r: r.get(k) is not None and r.get(k) <= v)
+        return self
+
+    def gt(self, k, v):
+        self.filters.append(lambda r: r.get(k) is not None and r.get(k) > v)
+        return self
+
     def order(self, *_a, **_k):
         return self
 
