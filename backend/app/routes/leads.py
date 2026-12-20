@@ -1393,6 +1393,8 @@ async def update_lead(lead_id: UUID, updates: LeadUpdate, tenant_id: str = Depen
     if not existing.data:
         raise HTTPException(status_code=404, detail="Lead not found")
     update_data = updates.model_dump(exclude_none=True)
+    if "birthday" in updates.model_fields_set:   # sent as null: cleared
+        update_data["birthday"] = updates.birthday.isoformat() if updates.birthday else None
     if not update_data:
         raise HTTPException(status_code=400, detail="No fields to update")
     result = db.table("leads").update(update_data).eq("id", str(lead_id)).eq("tenant_id", tenant_id).execute()

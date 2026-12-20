@@ -133,9 +133,9 @@ def test_for_lead_lists_running_first_then_five_latest(client, db):
     lead = str(uuid.uuid4())
     j = journey(db)
     for i in range(7):
-        db.add("journey_runs", tenant_id=T, journey_id=j["id"], lead_id=lead, status="finished", steps=[{}, {}],
+        db.add("journey_runs", tenant_id=T, journey_id=j["id"], lead_id=lead, status="finished", steps=[{}, {}], ref_id=str(uuid.uuid4()),
                next_index=1, updated_at=f"2026-12-0{i + 1}T10:00:00+00:00")
-    run = db.add("journey_runs", tenant_id=T, journey_id=j["id"], lead_id=lead, status="running", steps=[{}, {}],
+    run = db.add("journey_runs", tenant_id=T, journey_id=j["id"], lead_id=lead, status="running", steps=[{}, {}], ref_id=str(uuid.uuid4()),
                  next_index=1, next_at="2026-12-24T04:30:00+00:00")
     rows = client.get(f"{URL}/for-lead/{lead}").json()["data"]
     assert len(rows) == 6

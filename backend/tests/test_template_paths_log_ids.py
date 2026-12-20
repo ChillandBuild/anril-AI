@@ -169,3 +169,22 @@ PATHS = [
 @pytest.mark.parametrize("path", PATHS)
 def test_every_template_send_path_adds_the_template_fields(path):
     assert "template_fields" in (SERVICES / path).read_text(encoding="utf-8"), path
+
+
+@pytest.mark.asyncio
+async def test_followup_template_fills_named_values_and_keeps_name_and_phone():
+    """Journeys (docs/plans/journeys-more-starts.md, D3): a run's details fill the variables named after them."""
+    from app.services import reengagement_service as rs
+    db = FakeDB(message_templates=[{**TPL, "body_text": "Hi {{1}}, order {{2}} is now due {{3}}. {{4}}"}])
+    picker = MagicMock()
+    picker.next.return_value = {"meta_phone_number_id": "pn1"}
+    lead = {"id": "L1", "name": "Ravi", "phone": "+919811112222"}
+    send = AsyncMock(return_value={"messages": [{"id": "w1"}]})
+    with patch.object(rs, "SenderPicker", return_value=picker), patch.object(rs, "template_status", return_value="APPROVED"), \
+         patch.object(rs, "_header_component", return_value=None), patch.object(rs, "send_template_message", send):
+        rs._NO_SENDER_UNTIL.clear()
+        await rs.send_followup_template(db, T, lead, template_name="my_template",
+                                        template_variables=["name", "order_number", "new_date", "other"],
+                                        values={"order_number": "#12", "new_date": "30 Dec", "name": "Not this"})
+    body = next(c for c in send.await_args.kwargs["components"] if c["type"] == "body")
+    assert [p["text"] for p in body["parameters"]] == ["Ravi", "#12", "30 Dec", ""]

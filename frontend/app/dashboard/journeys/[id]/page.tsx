@@ -15,9 +15,8 @@ import { JourneyReport } from "../JourneyReport";
 import { JourneyRuns } from "../JourneyRuns";
 import { JourneySteps } from "../JourneySteps";
 import { TestSheet } from "../TestSheet";
-import { PRESETS, TRIGGER_LABELS, draftFromJourney, draftToBody, firstProblem, newDraft, type JourneyDraft } from "../journeysLogic";
-
-const TRIGGERS = (Object.keys(TRIGGER_LABELS) as JourneyTrigger[]).map((k) => ({ value: k, label: TRIGGER_LABELS[k] }));
+import { BOOKING_TRIGGERS, DETAIL_FIELDS, PRESETS, TRIGGER_OPTIONS, defaultFill, draftFromJourney, draftToBody, firstProblem, newDraft, withTrigger,
+  type JourneyDraft } from "../journeysLogic";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -65,7 +64,9 @@ export default function JourneyEditorPage() {
   }, [draft, isNew, saved, search]);
 
   const approved = useMemo(() => (templates ?? []).filter((t: WabaTemplate) => t.status === "APPROVED"), [templates]);
-  const varsFor = (name: string) => (placeholderCount(approved.find((t) => t.name === name)?.body_text) === 0 ? [] : ["name"]);
+  // Unpicked blanks: the name, then this start's details (journeysLogic.defaultFill), as the step editor shows them.
+  const varsFor = (name: string) =>
+    defaultFill(placeholderCount(approved.find((t) => t.name === name)?.body_text), draft ? DETAIL_FIELDS[draft.trigger] : []);
   const dirty = draft ? JSON.stringify(draft) !== base : false;
   const problem = draft ? firstProblem(draft) : null;
   const inItNow = saved?.in_it_now ?? 0;
@@ -158,9 +159,14 @@ export default function JourneyEditorPage() {
       </Field>
 
       <Section title="Starts when">
-        <Select value={draft.trigger} options={TRIGGERS} disabled={readOnly} aria-label="Starts when"
-          onChange={(v) => set({ trigger: v as JourneyTrigger })} />
-        {services ? (
+        <Select value={draft.trigger} options={TRIGGER_OPTIONS} disabled={readOnly} aria-label="Starts when"
+          onChange={(v) => setDraft(withTrigger(draft, v as JourneyTrigger))} />
+        {draft.trigger === "birthday" ? (
+          <p className="text-[13px] text-ink-muted">
+            Starts from 10 AM on the day. The birthday comes from the customer&apos;s details: typed in, a CSV column, or an ad or WhatsApp form.
+          </p>
+        ) : null}
+        {!BOOKING_TRIGGERS.has(draft.trigger) ? null : services ? (
           <div className="flex flex-col gap-2 text-sm text-ink">
             <label className="flex items-center gap-2">
               <input type="radio" name="svc" checked={draft.services.length === 0} disabled={readOnly} onChange={() => set({ services: [] })} />
@@ -194,6 +200,7 @@ export default function JourneyEditorPage() {
           onChange={(steps) => set({ steps })}
           approved={approved}
           allTemplates={templates ?? []}
+          details={DETAIL_FIELDS[draft.trigger]}
           disabled={readOnly}
           problemStep={showProblem ? problem?.step ?? null : null}
         />
@@ -207,6 +214,10 @@ export default function JourneyEditorPage() {
         <label className="flex items-center gap-2 text-sm text-ink">
           <input type="checkbox" checked={draft.stopReply} disabled={readOnly} onChange={(e) => set({ stopReply: e.target.checked })} />
           They reply
+        </label>
+        <label className="flex items-center gap-2 text-sm text-ink">
+          <input type="checkbox" checked={draft.stopOrdered} disabled={readOnly} onChange={(e) => set({ stopOrdered: e.target.checked })} />
+          They place an order
         </label>
         <p className="text-[13px] text-ink-muted">Always: they say STOP, or your team takes over the chat (it waits until the chat is handed back).</p>
       </Section>

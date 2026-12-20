@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { COMING_LATER, PRESETS } from "./journeysLogic";
 
-/** Ready-made journeys: two that work with today's starts, the rest shown as coming later. */
+/** Ready-made journeys: the ones that work with today's starts (saved off), the rest shown as coming later. */
 export function ReadyMade({ canManage }: { canManage: boolean }) {
   return (
     <div className="flex flex-col gap-4">

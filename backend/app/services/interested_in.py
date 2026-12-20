@@ -43,6 +43,8 @@ def items_for(db, tenant_id: str, lead_id: str, item_ids=None) -> list[dict]:
 def set_items(db, tenant_id: str, lead_id: str, item_ids) -> list[dict]:
     """Replace the list. Unknown / other-tenant ids are dropped. Returns what was saved."""
     ids = _clean_ids(item_ids)
+    before = set(_clean_ids((db.table("leads").select("interested_item_ids").eq("id", lead_id).eq("tenant_id", tenant_id)
+                             .limit(1).execute().data or [{}])[0].get("interested_item_ids") or []))
     valid: list[dict] = []
     if ids:
         found = (db.table("catalog_items").select("id,name").eq("tenant_id", tenant_id)
@@ -51,6 +53,10 @@ def set_items(db, tenant_id: str, lead_id: str, item_ids) -> list[dict]:
         valid = [{"id": i, "name": by_id[i].get("name") or ""} for i in ids if i in by_id]
     (db.table("leads").update({"interested_item_ids": [v["id"] for v in valid]})
      .eq("id", lead_id).eq("tenant_id", tenant_id).execute())
+    from app.services import journey_starts
+    for v in valid:                          # journeys "Asks about an item": newly added items only
+        if v["id"] not in before:
+            journey_starts.on_item_asked(db, tenant_id, lead_id, v["id"], add=False)
     return valid
 
 

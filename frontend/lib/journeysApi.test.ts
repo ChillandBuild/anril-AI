@@ -12,6 +12,7 @@ const BODY: JourneyBody = {
   steps: [],
   stop_on_reply: false,
   stop_on_booked: true,
+  stop_on_ordered: false,
   enabled: false,
 };
 

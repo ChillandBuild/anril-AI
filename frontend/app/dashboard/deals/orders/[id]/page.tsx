@@ -83,6 +83,7 @@ export default function OrderPage() {
   const [payAmount, setPayAmount] = useState("");
   const [payMethod, setPayMethod] = useState<(typeof METHODS)[number]["value"]>("cash");
   const [trackOpen, setTrackOpen] = useState(search.get("focus") === "tracking");
+  const [newDate, setNewDate] = useState<string | null>(null);  // the "Change date" box, open while not null
   const [courier, setCourier] = useState("");
   const [tracking, setTracking] = useState("");
   const [codAsk, setCodAsk] = useState(false);
@@ -333,7 +334,26 @@ export default function OrderPage() {
               ))}
             </ol>
             {o.ready_by && o.delivery !== "delivered" && (
-              <p className="mt-3 text-xs text-on-surface-muted">Promised by {new Date(o.ready_by).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })}</p>
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-on-surface-muted">
+                <span>Promised by {new Date(o.ready_by).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })}</span>
+                {canDeliver && newDate === null && (
+                  <button type="button" className="font-bold text-primary hover:underline" onClick={() => setNewDate(o.ready_by!.slice(0, 10))}>
+                    Change date
+                  </button>
+                )}
+                {newDate !== null && (
+                  <>
+                    <input type="date" aria-label="New promised date" value={newDate} min={new Date().toLocaleDateString("en-CA")}
+                      onChange={(e) => setNewDate(e.target.value)}
+                      className="rounded-lg border border-[#e2e8f0] px-2 py-1 text-xs text-[#0A1528]" />
+                    <button type="button" disabled={!!busy || !newDate} className="font-bold text-primary hover:underline disabled:opacity-50"
+                      onClick={() => run("date", () => api.orders.changeReadyBy(o.id, newDate), () => { setNewDate(null); toast.success("Date changed"); })}>
+                      {busy === "date" ? "Saving…" : "Save"}
+                    </button>
+                    <button type="button" className="font-bold hover:underline" onClick={() => setNewDate(null)}>Cancel</button>
+                  </>
+                )}
+              </div>
             )}
             {nextStep && !trackOpen && (
               <button type="button" disabled={!!busy}

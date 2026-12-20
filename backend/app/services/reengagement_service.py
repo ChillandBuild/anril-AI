@@ -334,10 +334,12 @@ async def send_followup_template(
     template_name: str,
     template_variables: list[str] | None,
     reply_source: str = "reengagement",
+    values: dict | None = None,
 ) -> str | None:
     """Send one follow-up template to a lead and store it in the chat. Returns Meta's message id.
     Raises NoSenderAvailable (try again later, write no log row) or another error (a failed send).
-    Shared by these steps and Lead Reply follow-ups (lead_reply_followups.py)."""
+    Shared by these steps and Lead Reply follow-ups (lead_reply_followups.py). values: a journey run's own
+    details (order number, new date...), filling the variables named after them; name and phone stay the lead's."""
     lead_id = lead["id"]
     phone = address(lead)  # the phone, or the WhatsApp ID when Meta gave no phone
     if not template_name:
@@ -353,7 +355,7 @@ async def send_followup_template(
         elif var_name == "phone":
             val = lead.get("phone") or ""
         else:
-            val = ""
+            val = (values or {}).get(var_name) or ""
         parameters.append({"type": "text", "text": str(val)})
 
     components = []

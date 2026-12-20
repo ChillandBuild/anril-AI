@@ -16,6 +16,7 @@ RETRY_CLASS: dict[str, str] = {
     "reengagement-rules": "C",
     "silence-nudge": "C",
     "journeys": "C",   # sends to customers: never retried (a retry could send a step twice)
+    "journey-starts": "A",   # only starts runs; each start's key lets it start once, so the next tick redoes it
     "assignment-sweep": "A",
     "recycle-contacts": "A",
     "callback-notifications": "C",
@@ -207,6 +208,14 @@ async def intake_staleness_sweep(timestamp: int) -> None:
 async def journeys(timestamp: int) -> None:
     from app.services.journey_runs import process_due
     await process_due()
+
+
+@queue_app.periodic(cron="*/10 * * * *", periodic_id="journey-starts")
+@queue_app.task(name="journey-starts", queue="messages")
+def journey_starts(timestamp: int) -> None:
+    """Every 10 minutes: journeys "Leaves items in the cart" and "It's their birthday" (sends nothing itself)."""
+    from app.services.journey_starts import run_scans
+    run_scans()
 
 
 @queue_app.periodic(cron="* * * * *", periodic_id="auto-messages")

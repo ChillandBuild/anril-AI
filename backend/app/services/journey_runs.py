@@ -35,7 +35,15 @@ _WORDS = {
     "hours": "Outside the hours messages go out",
     "window": "They hadn't written in 24 hours and there's no backup template",
     "stopped_by_team": "Stopped by your team",
+    "ordered": "They placed an order after this journey started",
+    "no_call": "They can't be called (Do Not Call or Said stop)",
+    "deleted": "The customer was deleted",
 }
+
+# What a test run fills in for a start's details (journey_starts.py; the editor lists them as DETAIL_FIELDS), so the test reads like the real one.
+SAMPLE_VALUES = {"order_number": "#1024", "amount": "₹1,250", "new_date": "Tue 30 Dec", "item": "Silk saree",
+                 "price": "₹2,400", "cart_link": "https://wa.me/", "items": "2", "service": "Facial",
+                 "when": "Tue 30 Dec, 11:00 AM"}
 
 # Steps that went out but whose History row could not be written: never sent twice by this process.
 _UNLOGGED: set[tuple[str, int]] = set()
@@ -62,10 +70,13 @@ def _due_after(step: dict, at: datetime, test: bool) -> datetime:
 
 # ── starting ─────────────────────────────────────────────────────
 
-def start_for_event(db, tenant_id: str, lead_id: str | None, trigger: str, ref_id: str,
-                    service_id: str | None = None, at: datetime | None = None) -> int:
+def start_for_event(db, tenant_id: str, lead_id: str | None, trigger: str, ref_id: str | None,
+                    service_id: str | None = None, at: datetime | None = None, *, ref_key: str | None = None,
+                    context: dict | None = None, once_while_running: bool = False) -> int:
     """Start a run in every enabled journey with this start. Returns how many started; never raises, so a
-    journey problem can never stop the booking action that called it."""
+    journey problem can never stop the action that called it. ref_id / ref_key say what started it (the
+    once-only index lets the same pair start once); context is the run's own details for its steps;
+    once_while_running skips a journey this customer is already in."""
     if not lead_id:
         return 0
     try:
@@ -78,10 +89,14 @@ def start_for_event(db, tenant_id: str, lead_id: str | None, trigger: str, ref_i
             steps = j.get("steps") or []
             if (only and str(service_id) not in {str(x) for x in only}) or not steps:
                 continue
+            if once_while_running and (db.table(RUNS).select("id").eq("journey_id", j["id"]).eq("lead_id", lead_id)
+                                       .eq("status", "running").limit(1).execute().data):
+                continue
             try:
                 db.table(RUNS).insert({
                     "tenant_id": tenant_id, "journey_id": j["id"], "journey_version": j.get("version") or 1,
-                    "steps": steps, "lead_id": lead_id, "ref_id": ref_id, "test_phone": None,
+                    "steps": steps, "lead_id": lead_id, "ref_id": ref_id, "ref_key": ref_key,
+                    "context": dict(context or {}), "test_phone": None,
                     "started_at": _iso(at), "next_index": 0, "next_at": _iso(_due_after(steps[0], at, False)),
                     "hold_until": None, "status": "running",
                     "created_at": _iso(utcnow()), "updated_at": _iso(utcnow()),
@@ -203,6 +218,16 @@ def _booked_since(db, run: dict, now: datetime) -> bool:
     return False
 
 
+def _ordered_since(db, run: dict) -> bool:
+    """An order made after the run started, other than the one that started it, and not cancelled."""
+    started = run.get("started_at")
+    if not started:
+        return False
+    rows = (db.table("deals").select("id, stage").eq("tenant_id", run["tenant_id"]).eq("lead_id", run["lead_id"])
+            .gt("created_at", started).execute().data or [])
+    return any(str(r["id"]) != str(run.get("ref_id")) and r.get("stage") != "lost" for r in rows)
+
+
 def _already_sent(db, run: dict, skip: dict, now: datetime) -> bool:
     since = now - timedelta(hours=int(skip["hours"]))
     return bool(db.table("messages").select("id").eq("tenant_id", run["tenant_id"]).eq("lead_id", run["lead_id"])
@@ -213,6 +238,8 @@ def _already_sent(db, run: dict, skip: dict, now: datetime) -> bool:
 def check(db, tenant_id: str, run: dict, journey: dict, lead: dict, step: dict, now: datetime,
           hours: dict) -> tuple[str, str, datetime | None] | None:
     """("stop" | "skip" | "wait", reason_code, hold until) or None = send now. First match wins."""
+    if lead.get("deleted_at"):
+        return "stop", "deleted", None
     block = lead_blocks_automated_outbound(lead)
     if block:
         return "stop", fc.BLOCK_CODES.get(block, "blocked"), None
@@ -222,11 +249,15 @@ def check(db, tenant_id: str, run: dict, journey: dict, lead: dict, step: dict, 
         return "stop", "replied", None
     if journey.get("stop_on_booked", True) and _booked_since(db, run, now):
         return "stop", "booked", None
+    if journey.get("stop_on_ordered") and _ordered_since(db, run):
+        return "stop", "ordered", None
     if step.get("skip_if_sent") and _already_sent(db, run, step["skip_if_sent"], now):
         return "skip", "already_sent", None
     due = _ts(run.get("next_at"))
     if due and now - due > SLACK:            # before every wait, so a held step never goes out stale
         return "skip", "expired", None
+    if step.get("message_type") == "call":   # a task for a person: AI replies and a chat takeover don't hold it
+        return None
     if not ai_replies_allowed(tenant_id, "whatsapp", lead.get("source"), is_meta_ad_lead(db, lead)):
         return "wait", "ai_off", now + SHORT_HOLD
     team = lr._team_has_it(db, lead)         # "team" (taken over) or "intake" (booking / payment in progress)
@@ -253,7 +284,8 @@ async def process_due(db=None, now: datetime | None = None) -> int:
            .execute().data or [])
     if not due:
         return 0
-    journeys = {str(j["id"]): j for j in (db.table("journeys").select("id, enabled, stop_on_reply, stop_on_booked")
+    journeys = {str(j["id"]): j for j in (db.table("journeys").select("id, name, enabled, stop_on_reply, stop_on_booked, "
+                                                                     "stop_on_ordered")
                                             .in_("id", list({str(r["journey_id"]) for r in due})).execute().data or [])}
     lead_ids = list({str(r["lead_id"]) for r in due if r.get("lead_id")})
     leads = {str(l["id"]): l for l in (db.table("leads").select("*").in_("id", lead_ids).execute().data or [])} \
@@ -308,8 +340,12 @@ async def _advance(db, run: dict, journey: dict | None, lead: dict | None, now: 
                 _move_on(db, run, k, now)
         return 0
 
-    status, reason, what, sid = await lr.deliver_step(db, str(run["tenant_id"]), lead, step,
-                                                      lr._window_open(lead, now), reply_source="journey")
+    if step.get("message_type") == "call":
+        _call_step(db, run, k, step, lead, journey.get("name") or "Journey", now)
+        return 0
+    status, reason, what, sid = await lr.deliver_step(db, str(run["tenant_id"]), lead, fill_step(step, run, lead),
+                                                      lr._window_open(lead, now), reply_source="journey",
+                                                      values=run.get("context") or {})
     if status is None:                       # no number free / template not approved right now
         _record(db, run, k, "waiting", reason or "no_sender")
         _hold(db, run, now + SHORT_HOLD)
@@ -327,11 +363,45 @@ async def _advance(db, run: dict, journey: dict | None, lead: dict | None, now: 
     return 1 if status in lr.SENT_STATUSES else 0
 
 
+def fill_text(text: str, values: dict) -> str:
+    """{key} in a text step becomes the run's detail; an unknown {key} is left as written."""
+    for key, val in values.items():
+        text = text.replace("{" + key + "}", str(val if val is not None else ""))
+    return text
+
+
+def fill_step(step: dict, run: dict, lead: dict) -> dict:
+    if step.get("message_type") != "text" or "{" not in (step.get("message_content") or ""):
+        return step
+    values = {**(run.get("context") or {}), "name": lead.get("name") or "there"}
+    return {**step, "message_content": fill_text(step["message_content"], values)}
+
+
+def _call_step(db, run: dict, k: int, step: dict, lead: dict, journey_name: str, now: datetime) -> None:
+    """A task for a person: the customer goes to Calling › Leads to call (their own caller, else anyone)."""
+    from app.services import callbacks
+    if not callbacks.can_call(lead):
+        _record(db, run, k, "skipped", "no_call")
+    else:
+        note = f"Journey: {journey_name}." + (f" {step['note']}" if step.get("note") else "")
+        callbacks.add_callback(db, str(run["tenant_id"]), lead, _iso(now), note)
+        try:
+            _record(db, run, k, "sent", what="Added to Leads to call")
+        except Exception:                    # the call is saved: never add it again (like a sent message)
+            _UNLOGGED.add((run["id"], k))
+            raise
+    _move_on(db, run, k, now)
+
+
 # ── test runs ────────────────────────────────────────────────────
 
 async def _test_step(db, run: dict, k: int, step: dict, now: datetime) -> int:
     tenant_id, phone = str(run["tenant_id"]), run["test_phone"]
     kind = step.get("message_type")
+    if kind == "call":                       # nobody is added to Leads to call for a test
+        _record(db, run, k, "sent", what="Call (test run: nobody added)")
+        _move_on(db, run, k, now)
+        return 0
     if kind == "template":
         status, reason, sid = await _test_template(db, tenant_id, phone, step.get("template_name") or "",
                                                    step.get("template_variables") or [])
@@ -339,7 +409,8 @@ async def _test_step(db, run: dict, k: int, step: dict, now: datetime) -> int:
     else:                                    # text (journeys have no AI steps)
         from app.services.ai_reply import get_last_send_error, send_whatsapp
         from app.services.send_reasons import plain_reason
-        sid = await send_whatsapp(phone, step.get("message_content") or "", tenant_id=tenant_id)
+        text = fill_text(step.get("message_content") or "", {**SAMPLE_VALUES, "name": "Test"})
+        sid = await send_whatsapp(phone, text, tenant_id=tenant_id)
         status = "sent" if sid else "failed"
         reason = None if sid else plain_reason(get_last_send_error() or "channel send returned no id")[:300]
         what = "Your text"
@@ -356,7 +427,7 @@ async def _test_template(db, tenant_id: str, phone: str, name: str, variables: l
             .eq("name", name).limit(1).execute().data or [])
     if not rows or (rows[0].get("status") or "").upper() != "APPROVED":
         return "failed", "Meta has not approved this template, so it can't be sent.", None
-    sample = {"name": "Test", "phone": phone}
+    sample = {**SAMPLE_VALUES, "name": "Test", "phone": phone}
     components = []
     header = reng._header_component(db, tenant_id, name, sample)
     if header:

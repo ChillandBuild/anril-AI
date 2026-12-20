@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { api, API_URL, DealSummary, getAuthHeaders, Lead } from "@/lib/api";
-import { ChevronRight, CheckCircle2, Calendar, TrendingUp, MessageCircle, Plus, ShoppingBag } from "lucide-react";
+import { ChevronRight, CheckCircle2, Cake, Calendar, TrendingUp, MessageCircle, Plus, ShoppingBag } from "lucide-react";
 import { SegmentBadge } from "./segment-badge";
 import { describeScoreEvent, type ScoreEventLike } from "./scoreHistory";
 import { NewDealDialog } from "./deals/NewDealDialog";
@@ -13,6 +13,7 @@ import { leadLabel, leadSubLabel } from "@/lib/leadLabel";
 import { CustomerActions } from "./chats/CustomerActions";
 import { LeadForms } from "./chats/LeadForms";
 import { InterestedIn } from "./chats/InterestedIn";
+import { BirthdayField } from "./chats/BirthdayField";
 import { CustomerFiles } from "./chats/CustomerFiles";
 import { CustomerJourneys } from "./chats/CustomerJourneys";
 import type { Option } from "./chats/inboxFilters";
@@ -341,6 +342,10 @@ export function LeadDetailsPanel({ lead, team = [], onCollapse, onLeadUpdate }: 
               {formatDate(lead.created_at)}
               <span className="text-on-surface-muted ml-1.5">({timeAgo(lead.created_at)})</span>
             </p>
+          </Section>
+
+          <Section icon={<Cake size={12} />} title="Birthday">
+            <BirthdayField lead={lead} onLeadUpdate={onLeadUpdate} />
           </Section>
 
           <Section icon={<TrendingUp size={12} />} title="Group history">

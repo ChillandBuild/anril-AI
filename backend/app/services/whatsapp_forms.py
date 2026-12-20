@@ -1184,6 +1184,27 @@ def _record_response(db, tenant_id: str, form_id: str | None, lead_id: str, meta
     return rows[0] if rows else None
 
 
+def _fill_birthday(db, tenant_id: str, lead_id: str, form: dict, answers: dict) -> None:
+    """A date of birth question fills the customer's empty birthday (journeys "It's their birthday").
+    Read by the answer's key or its question label. Never raises: the form reply must go on."""
+    try:
+        from app.services.birthdays import from_answers
+        named = dict(answers)
+        for name, field in ((form.get("answer_map") or {}).get("fields") or {}).items():
+            if name in answers:
+                named[field.get("label") or name] = named[field.get("key") or name] = answers[name]
+        birthday = from_answers(named)
+        if not birthday:
+            return
+        rows = (db.table("leads").select("birthday").eq("id", lead_id).eq("tenant_id", tenant_id)
+                .limit(1).execute().data or [])
+        if rows and not rows[0].get("birthday"):
+            (db.table("leads").update({"birthday": birthday.isoformat()}).eq("id", lead_id)
+             .eq("tenant_id", tenant_id).execute())
+    except Exception:
+        logger.exception("WhatsApp Form birthday failed for tenant %s lead %s", tenant_id, lead_id)
+
+
 def _repeat_outcome(db, tenant_id: str, meta_message_id: str, token: str) -> str:
     """A repeat: the same Meta message again (a retried delivery) is ignored. The same sent form
     submitted again is ignored only if the first one already sent the link; otherwise (a detail
@@ -1261,6 +1282,7 @@ async def handle_submission(
     response = _record_response(db, tenant_id, form["id"], lead_id, meta_message_id, answers, "received")
     if response is None:
         return _repeat_outcome(db, tenant_id, meta_message_id, str(answers.get("flow_token")))
+    _fill_birthday(db, tenant_id, lead_id, form, answers)
     kind = (form.get("answer_map") or {}).get("kind")
     if kind in ("order", "booking"):
         if not is_enabled(db, tenant_id):

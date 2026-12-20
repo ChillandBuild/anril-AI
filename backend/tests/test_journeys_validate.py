@@ -54,15 +54,15 @@ def test_valid_journey_is_cleaned(db):
 
 
 @pytest.mark.parametrize("bad,words", [
-    (payload(trigger="cart_left"), "start"),
+    (payload(trigger="fee_paid"), "start"),
     (payload(name="   "), "name"),
     (payload(name="x" * 81), "name"),
     (payload(steps=[]), "at least one step"),
     (payload(steps=[step()] * 6), "up to 5 steps"),
     (payload(steps=[step(delay_minutes=400 * 24 * 60 + 1)]), "400 days"),
     (payload(steps=[step(delay_minutes=-1)]), "400 days"),
-    (payload(steps=[step(message_type="voice")]), "your text or a template"),
-    (payload(steps=[step(message_type="ai")]), "your text or a template"),
+    (payload(steps=[step(message_type="voice")]), "your text, a template or a call"),
+    (payload(steps=[step(message_type="ai")]), "your text, a template or a call"),
     (payload(steps=[step(message_content="  ")]), "needs a message"),
     (payload(steps=[step(message_type="template", template_name="")]), "approved template"),
     (payload(steps=[step(message_type="template", template_name="draft_one")]), "approved template"),
@@ -81,7 +81,7 @@ def test_rejects_bad_journeys_in_plain_words(db, bad, words):
 
 def test_rejects_unknown_trigger(db):
     with pytest.raises(j.JourneyError):
-        j.validate(db, T, payload(trigger="birthday"))
+        j.validate(db, T, payload(trigger="anniversary"))
 
 
 def test_rejects_zero_or_six_steps(db):
@@ -151,3 +151,39 @@ def test_migration_lets_chat_rows_say_journey():
     assert "messages_reply_source_check" in sql and "'journey'" in sql
     undo = (Path(__file__).resolve().parents[1] / "supabase/migrations/undo/408_journeys_undo.sql").read_text(encoding="utf-8")
     assert "messages_reply_source_check" in undo
+
+
+# ── more starts (docs/plans/journeys-more-starts.md, D1) ─────────
+
+@pytest.mark.parametrize("trigger", ["booking_paid", "order_paid", "order_delivered", "order_date_moved",
+                                     "item_asked", "cart_left", "birthday"])
+def test_new_starts_are_accepted(db, trigger):
+    assert j.validate(db, T, payload(trigger=trigger))["trigger"] == trigger
+
+
+def test_services_only_for_booking_starts(db):
+    service = {"service_ids": ["11111111-1111-1111-1111-111111111111"]}
+    assert j.validate(db, T, payload(trigger="booking_paid", trigger_filter=service))["trigger_filter"] == service
+    with pytest.raises(j.JourneyError, match="booking starts"):
+        j.validate(db, T, payload(trigger="order_paid", trigger_filter=service))
+
+
+@pytest.mark.parametrize("trigger,default", [
+    ("order_paid", True), ("order_delivered", True), ("item_asked", True), ("cart_left", True),
+    ("booking_came", False), ("booking_paid", False), ("birthday", False), ("order_date_moved", False)])
+def test_stop_on_ordered_defaults_per_start(db, trigger, default):
+    assert j.validate(db, T, payload(trigger=trigger))["stop_on_ordered"] is default
+    assert j.validate(db, T, payload(trigger=trigger, stop_on_ordered=not default))["stop_on_ordered"] is (not default)
+
+
+def test_call_step_needs_no_message_and_never_waits(db):
+    [s] = j.validate(db, T, payload(steps=[{"delay_minutes": 0, "message_type": "call", "note": "  Ask about the fit  ",
+                                            "can_wait": True}]))["steps"]
+    assert s["message_type"] == "call" and s["note"] == "Ask about the fit" and s["can_wait"] is False
+    assert s["message_content"] is None and s["template_name"] is None and s["fallback_template_name"] is None
+
+
+def test_call_note_is_capped(db):
+    with pytest.raises(j.JourneyError, match="200"):
+        j.validate(db, T, payload(steps=[{"delay_minutes": 0, "message_type": "call", "note": "x" * 201}]))
+

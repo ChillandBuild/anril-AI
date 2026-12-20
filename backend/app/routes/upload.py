@@ -182,6 +182,14 @@ def _value_for(row: dict, fieldmap: dict[str, str], key: str, fallback: str | No
     return _clean_text(fallback)
 
 
+def _birthday_of(row: dict) -> str | None:
+    """A birthday / DOB / date of birth column (journeys "It's their birthday"). A bad value is left empty;
+    the row still imports. Always a key in the payload: a bulk insert needs the same keys on every row."""
+    from app.services.birthdays import from_answers
+    found = from_answers(row)
+    return found.isoformat() if found else None
+
+
 @router.post("/leads")
 async def upload_leads(
     file: UploadFile = File(...),
@@ -241,6 +249,7 @@ async def upload_leads(
             "score": initial_score,
             "segment": segment_override or initial_segment,
             "tenant_id": tenant_id,
+            "birthday": _birthday_of(row),
         }
         campaign_key = (row_platform, row_campaign_name, row_external_campaign_id, row_spend)
         campaign = None

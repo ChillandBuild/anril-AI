@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { Journey, LeadJourney } from "@/lib/journeysApi";
 import {
   COMING_LATER,
+  DETAIL_FIELDS,
   MAX_WAIT_MINUTES,
+  TRIGGER_LABELS,
+  TRIGGER_OPTIONS,
+  TRIGGER_SHORT,
+  withTrigger,
+  defaultFill,
   PRESETS,
   draftFromJourney,
   draftToBody,
@@ -52,6 +58,7 @@ describe("draftToBody / draftFromJourney", () => {
       trigger_filter: { service_ids: ["s1"] },
       stop_on_reply: true,
       stop_on_booked: true,
+      stop_on_ordered: false,
       enabled: false,
       steps: [
         {
@@ -104,8 +111,9 @@ describe("firstProblem", () => {
 });
 
 describe("PRESETS", () => {
-  it("has the two that work today, and each passes once templates are picked", () => {
-    expect(PRESETS.map((p) => p.key)).toEqual(["next_day_checkin", "missed_you"]);
+  it("has the ones that work today, saved off, and each passes once templates are picked", () => {
+    expect(PRESETS.map((p) => p.key)).toEqual(["next_day_checkin", "missed_you", "cart_left", "item_asked", "birthday", "reorder"]);
+    expect(PRESETS.every((p) => p.build().enabled === false)).toBe(true);
     for (const p of PRESETS) {
       const d = p.build();
       expect(firstProblem(d)).not.toBeNull(); // templates still to pick
@@ -123,7 +131,78 @@ describe("PRESETS", () => {
     expect(PRESETS[1].build().trigger).toBe("booking_no_show");
   });
   it("lists the rest as coming later", () => {
-    expect(COMING_LATER).toHaveLength(7);
+    expect(COMING_LATER.map((c) => c.title)).toEqual(["6-month recall", "Exchange window", "Offer ending"]);
+  });
+  it("the new starts stop on an order where it matters, and reorder waits 30 days after delivery", () => {
+    const by = (k: string) => PRESETS.find((p) => p.key === k)!.build();
+    expect([by("cart_left").trigger, by("cart_left").stopOrdered]).toEqual(["cart_left", true]);
+    expect([by("birthday").trigger, by("birthday").stopOrdered]).toEqual(["birthday", false]);
+    const r = by("reorder");
+    expect([r.trigger, r.steps[0].wait, r.steps[0].unit]).toEqual(["order_delivered", "30", "days"]);
+    expect(by("cart_left").steps[0].text).toContain("{cart_link}");
+  });
+});
+
+describe("starts", () => {
+  it("every start has a label, a short label, a group and its details", () => {
+    const keys = Object.keys(TRIGGER_LABELS);
+    expect(keys).toHaveLength(9);
+    expect(TRIGGER_OPTIONS.map((o) => o.value).sort()).toEqual([...keys].sort());
+    expect(new Set(TRIGGER_OPTIONS.map((o) => o.group))).toEqual(new Set(["Bookings", "Orders", "Shopping", "Dates"]));
+    keys.forEach((k) => expect(TRIGGER_SHORT[k as keyof typeof TRIGGER_SHORT]).toBeTruthy());
+    expect(DETAIL_FIELDS.order_date_moved.map((f) => f.key)).toEqual(["order_number", "new_date"]);
+    expect(DETAIL_FIELDS.birthday).toEqual([]);
+  });
+  it("changing the start sets its stop default and drops services outside bookings", () => {
+    const d = withTrigger(newDraft({ services: ["s1"] }), "order_paid");
+    expect([d.trigger, d.stopOrdered, d.services]).toEqual(["order_paid", true, []]);
+    const b = withTrigger(newDraft({ services: ["s1"], stopOrdered: true }), "booking_paid");
+    expect([b.stopOrdered, b.services]).toEqual([false, ["s1"]]);
+  });
+});
+
+describe("call steps and details", () => {
+  it("a call step saves its note, goes at once and needs no template", () => {
+    const d = ready();
+    d.steps = [{ ...newStep(), kind: "call", note: "  Ask how the fit is  " }];
+    expect(firstProblem(d)).toBeNull();
+    const [step] = draftToBody(d, varsFor).steps;
+    expect(step).toMatchObject({ message_type: "call", note: "Ask how the fit is", can_wait: false, template_name: null,
+      message_content: null, skip_if_sent: null });
+    expect(draftFromJourney({ ...(draftToBody(d, varsFor) as unknown as Journey), id: "j", version: 1 }).steps[0])
+      .toMatchObject({ kind: "call", note: "Ask how the fit is" });
+  });
+  it("refuses a call note over 200 characters, in the server's words", () => {
+    const d = ready();
+    d.steps = [{ ...newStep(), kind: "call", note: "x".repeat(201) }];
+    expect(firstProblem(d)?.message).toBe("Step 1: keep the call note under 200 characters");
+  });
+  it("a template step fills each blank from the picked detail", () => {
+    const d = withTrigger(ready(), "order_date_moved");
+    d.steps = [{ ...newStep(), kind: "template", template: "delay_tpl", vars: ["name", "order_number", "new_date"] }];
+    expect(draftToBody(d, varsFor).steps[0].template_variables).toEqual(["name", "order_number", "new_date"]);
+    expect(draftToBody(d, varsFor).stop_on_ordered).toBe(false);
+  });
+  it("each template blank gets a real detail by default, never an empty one", () => {
+    expect(defaultFill(3, DETAIL_FIELDS.order_date_moved)).toEqual(["name", "order_number", "new_date"]);
+    expect(defaultFill(3, DETAIL_FIELDS.order_delivered)).toEqual(["name", "order_number", "name"]);
+    expect(defaultFill(0, DETAIL_FIELDS.order_paid)).toEqual([]);
+  });
+  it("a new start drops picked blanks it can't fill and flags text it can't fill", () => {
+    const d = withTrigger(ready(), "order_paid");
+    d.steps = [
+      { ...newStep(), kind: "template", template: "t", vars: ["name", "order_number"] },
+      { ...newStep(), kind: "text", text: "Order {order_number} for {name}", backup: "visit_checkin" },
+    ];
+    const b = withTrigger(d, "birthday");
+    expect(b.steps[0].vars).toEqual([]);
+    expect(firstProblem(b)?.message).toBe("Step 2: {order_number} isn't a detail this start has");
+    expect(firstProblem(withTrigger(b, "order_delivered"))).toBeNull();
+  });
+  it("services are sent only for booking starts", () => {
+    const d = withTrigger(ready(), "order_paid");
+    d.services = ["s1"];
+    expect(draftToBody(d, varsFor).trigger_filter).toEqual({});
   });
 });
 

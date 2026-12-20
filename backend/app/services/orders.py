@@ -1290,9 +1290,33 @@ async def move_delivery(db, tenant_id: str, deal_id: str, action: str, *, handov
         link = await _balance_link(db, tenant_id, {**deal, **patch}) if action == "ready" and not is_cod(deal) else None
         message = await notify(db, tenant_id, deal_id, action, user_id=user_id, pay_link=link, sender=sender)
     if action == "delivered":
+        from app.services import journey_starts
         from app.services.auto_archive import archive_after_delivery
         archive_after_delivery(db, tenant_id, deal.get("lead_id"), deal_id)
+        journey_starts.on_delivered(db, tenant_id, {**deal, **patch})   # never raises
     return {"message": message}
+
+
+def change_ready_by(db, tenant_id: str, deal_id: str, ready_by: str) -> dict:
+    """Staff move the promised date. Moved later (and there was a date) -> journeys "An order's date is moved
+    later", once per new date: the delay message is always a person's decision, never automatic."""
+    deal = _load(db, tenant_id, deal_id)
+    if deal["stage"] == "lost":
+        raise OrderError("This order is cancelled")
+    if deal.get("delivery_status") == "delivered" or deal.get("handover") == "taken":
+        raise OrderError("This order is already delivered")
+    try:
+        new = date.fromisoformat(str(ready_by))
+    except ValueError:
+        raise OrderError("Pick a date")
+    if new < _now().astimezone(IST).date():
+        raise OrderError("Pick today or a later date")
+    old = deal.get("ready_by")
+    db.table("deals").update({"ready_by": new.isoformat()}).eq("id", deal_id).eq("tenant_id", tenant_id).execute()
+    if old and new > date.fromisoformat(str(old)[:10]):
+        from app.services import journey_starts
+        journey_starts.on_date_moved(db, tenant_id, deal, new)   # never raises
+    return {"ready_by": new.isoformat()}
 
 
 # ─────────────────────────────────────────────────────────────── New bill

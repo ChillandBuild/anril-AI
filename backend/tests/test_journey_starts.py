@@ -1,0 +1,353 @@
+"""Journey starts from orders, payments, item asks, carts and birthdays
+(docs/plans/journeys-more-starts.md, D4; migration 410)."""
+from datetime import date, datetime, timedelta, timezone
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from app.services import journey_runs as jr
+from app.services import journey_starts as js
+from tests.fake_supabase import FakeSupabase
+
+T, OTHER = "t1", "t2"
+NOW = datetime(2026, 12, 21, 6, 30, tzinfo=timezone.utc)          # Monday 12:00 IST
+
+
+@pytest.fixture
+def db():
+    return FakeSupabase()
+
+
+@pytest.fixture(autouse=True)
+def _clock():
+    with patch.object(jr, "utcnow", return_value=NOW):
+        yield
+
+
+def journey(db, trigger, tenant=T, name=None, **kw):
+    row = dict(tenant_id=tenant, name=name or trigger, trigger=trigger, trigger_filter={}, enabled=True, version=1,
+               steps=[{"delay_minutes": 60, "message_type": "text", "message_content": "Hi"}],
+               stop_on_reply=False, stop_on_booked=True, stop_on_ordered=False)
+    row.update(kw)
+    return db.add("journeys", **row)
+
+
+def lead(db, tenant=T, **kw):
+    return db.add("leads", **{"tenant_id": tenant, "name": "Asha", "phone": "919800000001", **kw})
+
+
+def runs(db, trigger=None):
+    ids = {j["id"] for j in db.rows("journeys") if trigger in (None, j["trigger"])}
+    return [r for r in db.rows("journey_runs") if r["journey_id"] in ids]
+
+
+def deal(db, who, **kw):
+    return db.add("deals", **{"tenant_id": T, "lead_id": who["id"], "deal_number": 12, "order_code": "AST-0012",
+                              "total_paise": 125000, "stage": "won", **kw})
+
+
+# ── paid ─────────────────────────────────────────────────────────
+
+def test_paid_order_starts_order_paid(db):
+    journey(db, "order_paid")
+    journey(db, "booking_paid")
+    who = lead(db)
+    d = deal(db, who)
+    assert js.on_paid(db, T, d) == 1
+    [r] = runs(db, "order_paid")
+    assert r["ref_id"] == d["id"] and r["context"] == {"order_number": "AST-0012", "amount": "₹1,250"}
+    assert runs(db, "booking_paid") == []
+
+
+def test_paid_booking_advance_starts_booking_paid(db):
+    journey(db, "order_paid")
+    journey(db, "booking_paid", trigger_filter={"service_ids": ["s1"]})
+    who = lead(db)
+    d = deal(db, who)
+    db.add("booking_services", id="s1", tenant_id=T, name="Facial")
+    b = db.add("bookings", tenant_id=T, lead_id=who["id"], deal_id=d["id"], service_id="s1",
+               start_at="2026-12-30T05:30:00+00:00")
+    assert js.on_paid(db, T, d) == 1
+    [r] = runs(db, "booking_paid")
+    assert r["ref_id"] == b["id"] and r["context"] == {"service": "Facial", "when": "Wed 30 Dec, 11:00 AM"}
+    assert runs(db, "order_paid") == []
+
+
+def test_mark_won_twice_starts_once(db):
+    from app.services import deals
+    journey(db, "order_paid")
+    who = lead(db)
+    d = deal(db, who, stage="awaiting_payment", paid_paise=125000)
+    with patch.object(deals, "_deduct_for_deal", return_value=[]), \
+         patch("app.services.properties.on_deal_paid"):
+        assert deals.mark_won(T, d["id"], payment_method="cash", db=db)
+        assert deals.mark_won(T, d["id"], payment_method="cash", db=db) is None
+    assert len(runs(db, "order_paid")) == 1
+
+
+def test_a_journey_error_never_breaks_the_action(db):
+    from app.services import deals, orders
+    who = lead(db)
+    d = deal(db, who, stage="awaiting_payment", paid_paise=125000)
+    with patch.object(jr, "start_for_event", side_effect=RuntimeError("boom")), \
+         patch.object(deals, "_deduct_for_deal", return_value=[]), patch("app.services.properties.on_deal_paid"):
+        assert deals.mark_won(T, d["id"], payment_method="cash", db=db)["deal"]["stage"] == "won"
+    with patch.object(js, "_start", side_effect=RuntimeError("boom")):
+        assert js.on_delivered(db, T, d) == 0
+
+
+# ── delivered, date moved ────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_delivered_starts_order_delivered(db):
+    from app.services import orders
+    journey(db, "order_delivered")
+    who = lead(db)
+    d = deal(db, who, delivery_status="ready", handover="pickup")
+    with patch("app.services.auto_archive.archive_after_delivery"):
+        await orders.move_delivery(db, T, d["id"], "delivered", tell_customer=False)
+    [r] = runs(db, "order_delivered")
+    assert r["ref_id"] == d["id"] and r["context"] == {"order_number": "AST-0012"}
+
+
+def test_date_moved_later_starts_once_per_date(db):
+    from app.services import orders
+    journey(db, "order_date_moved")
+    who = lead(db)
+    d = deal(db, who, stage="awaiting_payment", ready_by="2026-12-24")
+    with patch.object(orders, "_now", return_value=NOW):
+        orders.change_ready_by(db, T, d["id"], "2026-12-30")
+        orders.change_ready_by(db, T, d["id"], "2026-12-30")
+        orders.change_ready_by(db, T, d["id"], "2027-01-02")
+    keys = sorted(r["ref_key"] for r in runs(db, "order_date_moved"))
+    assert keys == ["date:2026-12-30", "date:2027-01-02"]
+    first = next(r for r in runs(db) if r["ref_key"] == "date:2026-12-30")
+    assert first["context"] == {"order_number": "AST-0012", "new_date": "Wed 30 Dec"}
+    assert db.rows("deals")[0]["ready_by"] == "2027-01-02"
+
+
+def test_date_moved_earlier_or_first_set_starts_nothing(db):
+    from app.services import orders
+    journey(db, "order_date_moved")
+    who = lead(db)
+    no_date = deal(db, who, stage="awaiting_payment", ready_by=None)
+    dated = deal(db, who, stage="awaiting_payment", ready_by="2026-12-30")
+    with patch.object(orders, "_now", return_value=NOW):
+        orders.change_ready_by(db, T, no_date["id"], "2026-12-28")
+        orders.change_ready_by(db, T, dated["id"], "2026-12-26")
+    assert runs(db) == []
+
+
+@pytest.mark.parametrize("fields,value,words", [
+    ({"stage": "lost"}, "2026-12-30", "cancelled"),
+    ({"delivery_status": "delivered"}, "2026-12-30", "delivered"),
+    ({"handover": "taken"}, "2026-12-30", "delivered"),
+    ({}, "2026-12-20", "today or a later date"),
+    ({}, "30/12/2026", "Pick a date"),
+])
+def test_change_ready_by_refuses_delivered_cancelled_and_past(db, fields, value, words):
+    from app.services import orders
+    d = deal(db, lead(db), **{"stage": "awaiting_payment", **fields})
+    with patch.object(orders, "_now", return_value=NOW), pytest.raises(orders.OrderError, match=words):
+        orders.change_ready_by(db, T, d["id"], value)
+
+
+# ── item asks ────────────────────────────────────────────────────
+
+def test_item_ask_starts_item_asked_and_adds_interest(db):
+    journey(db, "item_asked")
+    who = lead(db, interested_item_ids=["i0"])
+    db.add("catalog_items", id="i1", tenant_id=T, name="Silk saree", price_paise=240000)
+    db.add("catalog_items", id="i0", tenant_id=T, name="Old pick", price_paise=100)
+    assert js.on_item_asked(db, T, who["id"], "i1") == 1
+    [r] = runs(db)
+    assert r["ref_key"] == "item:i1" and r["context"] == {"item": "Silk saree", "price": "₹2,400"}
+    assert db.rows("leads")[0]["interested_item_ids"] == ["i0", "i1"]
+    assert js.on_item_asked(db, T, who["id"], "i1") == 0            # same item: once
+
+
+def test_item_from_another_business_starts_nothing(db):
+    journey(db, "item_asked")
+    who = lead(db)
+    db.add("catalog_items", id="i9", tenant_id=OTHER, name="Theirs", price_paise=100)
+    assert js.on_item_asked(db, T, who["id"], "i9") == 0
+    assert runs(db) == [] and not db.rows("leads")[0].get("interested_item_ids")
+
+
+def test_staff_interest_starts_only_new_items(db):
+    from app.services import interested_in
+    journey(db, "item_asked")
+    who = lead(db, interested_item_ids=["i1"])
+    for i in ("i1", "i2"):
+        db.add("catalog_items", id=i, tenant_id=T, name=i, price_paise=100)
+    with patch.object(js, "on_item_asked", return_value=1) as asked:
+        interested_in.set_items(db, T, who["id"], ["i1", "i2"])
+    asked.assert_called_once_with(db, T, who["id"], "i2", add=False)
+
+
+# ── carts ────────────────────────────────────────────────────────
+
+def cart(db, who, hours_ago, lines=({"item_id": "i1", "qty": 2},)):
+    return db.add("shop_carts", tenant_id=who["tenant_id"], lead_id=who["id"], lines=list(lines),
+                  updated_at=(NOW - timedelta(hours=hours_ago)).isoformat())
+
+
+def test_cart_left_an_hour_starts_once(db):
+    journey(db, "cart_left")
+    who = lead(db)
+    c = cart(db, who, hours_ago=2)
+    with patch.object(js, "_cart_link", return_value="https://x/shop/tok"):
+        assert js.scan_carts(db, NOW) == 1
+        assert js.scan_carts(db, NOW) == 0
+    [r] = runs(db)
+    assert r["ref_key"] == f"cart:{c['updated_at']}" and r["context"] == {"cart_link": "https://x/shop/tok", "items": "2"}
+
+
+@pytest.mark.parametrize("hours_ago,lines", [(0.5, [{"item_id": "i1", "qty": 1}]), (26, [{"item_id": "i1", "qty": 1}]),
+                                              (2, [])])
+def test_fresh_old_or_empty_cart_starts_nothing(db, hours_ago, lines):
+    journey(db, "cart_left")
+    cart(db, lead(db), hours_ago=hours_ago, lines=lines)
+    assert js.scan_carts(db, NOW) == 0
+
+
+def test_cart_with_a_later_order_starts_nothing(db):
+    journey(db, "cart_left")
+    who = lead(db)
+    cart(db, who, hours_ago=3)
+    deal(db, who, created_at=(NOW - timedelta(hours=2)).isoformat())
+    assert js.scan_carts(db, NOW) == 0
+
+
+def test_no_cart_journey_reads_no_carts(db):
+    cart(db, lead(db), hours_ago=2)
+    journey(db, "cart_left", tenant=OTHER)
+    assert js.scan_carts(db, NOW) == 0
+
+
+# ── birthdays ────────────────────────────────────────────────────
+
+def ist(day: date, hour: int) -> datetime:
+    return datetime(day.year, day.month, day.day, hour, tzinfo=js.IST).astimezone(timezone.utc)
+
+
+def test_birthday_starts_after_10_ist_once_a_year(db):
+    journey(db, "birthday")
+    who = lead(db, birthday="1990-12-21", birthday_mmdd=1221)
+    lead(db, birthday="1990-12-22", birthday_mmdd=1222)
+    lead(db, tenant=OTHER, birthday="1990-12-21", birthday_mmdd=1221)
+    assert js.scan_birthdays(db, ist(date(2026, 12, 21), 9)) == 0
+    assert js.scan_birthdays(db, ist(date(2026, 12, 21), 10)) == 1
+    assert js.scan_birthdays(db, ist(date(2026, 12, 21), 15)) == 0
+    [r] = runs(db)
+    assert r["lead_id"] == who["id"] and r["ref_key"] == "birthday:2026"
+
+
+def test_feb_29_birthday_starts_on_feb_28(db):
+    journey(db, "birthday")
+    lead(db, birthday="2000-02-29", birthday_mmdd=229)
+    assert js.scan_birthdays(db, ist(date(2027, 2, 28), 11)) == 1
+    assert js.scan_birthdays(db, ist(date(2028, 2, 28), 11)) == 0   # a leap year: it waits for the 29th
+    assert js.scan_birthdays(db, ist(date(2028, 2, 29), 11)) == 1
+
+
+def test_scans_never_raise():
+    broken = MagicMock()
+    broken.table.side_effect = RuntimeError("db down")
+    assert js.scan_carts(broken, NOW) == 0 and js.scan_birthdays(broken, NOW) == 0
+
+
+def test_items_the_ai_shows_start_once_each_and_never_raise(db):
+    with patch.object(js, "on_item_asked", return_value=1) as asked:
+        assert js.on_items_shown(db, T, "l1", ["i1", "i1", "i2"]) == 2
+    assert [c.args[3] for c in asked.call_args_list] == ["i1", "i2"]
+    assert js.on_items_shown(db, T, "l1", None) == 0
+    with patch.object(js, "on_item_asked", side_effect=RuntimeError("boom")):
+        assert js.on_items_shown(db, T, "l1", ["i1"]) == 0
+
+
+def test_change_date_route_saves_and_explains_a_refusal(db):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.routes import orders as routes
+    app = FastAPI()
+    app.include_router(routes.router, prefix="/api/v1/orders")
+    app.dependency_overrides[routes.require_deals_manage] = lambda: {"tenant_id": T, "user_id": "u1"}
+    d = deal(db, lead(db), stage="awaiting_payment", ready_by="2026-12-24")
+    with patch.object(routes, "get_supabase", return_value=db), patch("app.services.orders._now", return_value=NOW):
+        client = TestClient(app)
+        ok = client.post(f"/api/v1/orders/{d['id']}/ready-by", json={"ready_by": "2026-12-30"})
+        past = client.post(f"/api/v1/orders/{d['id']}/ready-by", json={"ready_by": "2026-12-01"})
+    assert ok.status_code == 200 and ok.json() == {"ready_by": "2026-12-30"}
+    assert past.status_code == 400 and "today or a later date" in past.json()["detail"]
+
+
+def test_booking_came_carries_the_service_name(db):
+    journey(db, "booking_came")
+    who = lead(db)
+    db.add("booking_services", id="s1", tenant_id=T, name="Facial")
+    b = db.add("bookings", tenant_id=T, lead_id=who["id"], service_id="s1", start_at="2026-12-21T05:30:00+00:00")
+    assert js.on_booking(db, T, b, "booking_came") == 1
+    [r] = runs(db)
+    assert r["ref_id"] == b["id"] and r["context"] == {"service": "Facial"}
+
+
+# ── review fixes ─────────────────────────────────────────────────
+
+def test_scans_skip_deleted_customers(db):
+    journey(db, "birthday")
+    journey(db, "cart_left")
+    gone = lead(db, birthday="1990-12-21", birthday_mmdd=1221, deleted_at="2026-12-01T00:00:00+00:00")
+    cart(db, gone, hours_ago=2)
+    assert js.scan_birthdays(db, ist(date(2026, 12, 21), 11)) == 0
+    assert js.scan_carts(db, NOW) == 0
+
+
+def test_scans_look_up_runs_in_small_batches(db):
+    journey(db, "birthday")
+    for _ in range(250):
+        lead(db, birthday="1990-12-21", birthday_mmdd=1221)
+    sizes = []
+    real = js._started_keys
+    def spy(db_, journey_ids, lead_ids):
+        sizes.append(len(lead_ids))
+        return real(db_, journey_ids, lead_ids)
+    with patch.object(js, "_started_keys", side_effect=spy):
+        assert js.scan_birthdays(db, ist(date(2026, 12, 21), 11)) == 250
+    assert max(sizes) <= 100           # a long in_() list goes in the URL
+
+
+def test_ai_item_asks_keep_interested_in_within_its_cap(db):
+    from app.services.interested_in import MAX_ITEMS
+    journey(db, "item_asked")
+    have = [f"old{i}" for i in range(MAX_ITEMS)]
+    who = lead(db, interested_item_ids=have)
+    db.add("catalog_items", id="new", tenant_id=T, name="New", price_paise=100)
+    js.on_item_asked(db, T, who["id"], "new")
+    saved = db.rows("leads")[0]["interested_item_ids"]
+    assert len(saved) == MAX_ITEMS and saved[-1] == "new" and "old0" not in saved
+
+
+def test_a_partly_paid_booking_advance_starts_booking_paid_once(db):
+    from app.services import deals
+    journey(db, "booking_paid")
+    who = lead(db)
+    d = deal(db, who, stage="quoted", total_paise=200000, paid_paise=0)
+    db.add("booking_services", id="s1", tenant_id=T, name="Facial")
+    b = db.add("bookings", tenant_id=T, lead_id=who["id"], deal_id=d["id"], service_id="s1",
+               start_at="2026-12-30T05:30:00+00:00")
+    with patch.object(deals, "_insert_payment", return_value=True), patch.object(deals, "_payment_seen", return_value=False):
+        out = deals.record_payment(T, d["id"], 50000, "cash", db=db)
+    assert out["status"] == "recorded" and out["won"] is False
+    [r] = runs(db)
+    assert r["ref_id"] == b["id"]
+    assert js.on_paid(db, T, {**d, "stage": "won"}) == 0                 # paying the rest starts nothing new
+
+
+def test_a_partly_paid_order_starts_nothing(db):
+    from app.services import deals
+    journey(db, "order_paid")
+    d = deal(db, lead(db), stage="awaiting_payment", total_paise=200000, paid_paise=0)
+    with patch.object(deals, "_insert_payment", return_value=True), patch.object(deals, "_payment_seen", return_value=False):
+        deals.record_payment(T, d["id"], 50000, "cash", db=db)
+    assert runs(db) == []

@@ -696,6 +696,9 @@ def mark_won(
         # A confirmed COD order was announced when it was confirmed; its cash arriving is not a new order.
         from app.services import alert_events
         alert_events.shop_order_new(db, tenant_id, deal_id)
+    # Journeys "An order is paid" / "A booking advance is paid": once, as only this call won the claim. Never raises.
+    from app.services import journey_starts
+    journey_starts.on_paid(db, tenant_id, deal)
     return {"deal": deal, "stock_warnings": warnings}
 
 
@@ -784,6 +787,8 @@ def record_payment(
         patch["stage"] = "awaiting_payment"
     db.table("deals").update(patch).eq("id", deal_id).eq("tenant_id", tenant_id).execute()
     deal = {**deal, **patch, "paid_paise": int(deal.get("paid_paise") or 0) + amount}
+    from app.services import journey_starts
+    journey_starts.on_part_paid(db, tenant_id, deal)   # a booking's advance; never raises
     return {"status": "recorded", "won": False, "deal": deal, "stock_warnings": [],
             "stale_link": res.data if res.data.get("payment_link") else None}
 

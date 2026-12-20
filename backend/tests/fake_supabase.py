@@ -38,9 +38,13 @@ _UNIQUE = {
     "whatsapp_form_bookings": [("tenant_id", "design_id", "slot_start", "seat")],
     "owner_wa_messages": [("meta_message_id",)],
     "journeys": [("tenant_id", "name")],                       # migration 408
-    "journey_runs": [("journey_id", "lead_id", "ref_id")],     # partial: test runs have no lead_id
+    # migration 410: (journey_id, lead_id, coalesce(ref_id,''), coalesce(ref_key,'')); test runs have no lead_id
+    "journey_runs": [("journey_id", "lead_id", "ref_id", "ref_key")],
     "journey_sends": [("run_id", "step_index")],
 }
+
+# table -> columns its unique index wraps in coalesce(.., ''), so NULLs there do collide
+_COALESCED = {"journey_runs": ("ref_id", "ref_key")}
 
 # child table -> (column, on-delete behaviour) when a knowledge_documents row is deleted
 _CASCADES = {
@@ -462,9 +466,13 @@ class _Query:
             created = []
             for p in payloads:
                 for unique in _UNIQUE.get(self.name, []):
-                    # Postgres UNIQUE ignores NULLs.
-                    if all(p.get(c) is not None for c in unique) and any(
-                            all(r.get(c) == p.get(c) for c in unique) for r in self.db.rows(self.name)):
+                    # Postgres UNIQUE ignores NULLs, except where the index coalesces them (_COALESCED).
+                    blank = _COALESCED.get(self.name, ())
+                    def val(row, c):
+                        v = row.get(c)
+                        return "" if v is None and c in blank else v
+                    if all(val(p, c) is not None for c in unique) and any(
+                            all(val(r, c) == val(p, c) for c in unique) for r in self.db.rows(self.name)):
                         raise Exception(f'23505: duplicate key value violates unique constraint on {self.name}')
                 row = {**_DEFAULTS.get(self.name, {}), **p}
                 row.setdefault("id", str(uuid.uuid4()))

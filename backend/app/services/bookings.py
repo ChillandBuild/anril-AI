@@ -889,12 +889,8 @@ def _came_sync(db, tenant_id: str, booking_id: str) -> tuple[dict, dict]:
 def _start_journeys(db, tenant_id: str, booking: dict, trigger: str) -> None:
     """Start this business's journeys for the customer (journey_runs.py). Came pressed twice starts nothing
     new (one run per journey and booking). Never raises: a journey problem must not block the booking action."""
-    try:
-        from app.services import journey_runs
-        journey_runs.start_for_event(db, tenant_id, booking.get("lead_id"), trigger, booking["id"],
-                                     service_id=booking.get("service_id"))
-    except Exception:  # noqa: BLE001
-        logger.exception("bookings: journeys did not start for booking %s", booking.get("id"))
+    from app.services import journey_starts
+    journey_starts.on_booking(db, tenant_id, booking, trigger)   # never raises
 
 
 async def mark_came(db, tenant_id: str, booking_id: str, *, created_by: str | None = None) -> dict:

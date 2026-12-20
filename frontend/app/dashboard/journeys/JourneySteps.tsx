@@ -3,8 +3,8 @@ import { Plus, Trash2 } from "lucide-react";
 import { Select, type SelectOption } from "@/components/ui/Select";
 import { BTN_SECONDARY, INPUT_CLS } from "@/app/dashboard/bookings/bookingsUi";
 import type { WabaTemplate } from "@/lib/api";
-import type { WaitUnit } from "../leads/leadReplyLogic";
-import { MAX_STEPS, MAX_TEXT, STAR_REQUEST_TEMPLATE, newStep, type DraftStep } from "./journeysLogic";
+import { placeholderCount, type WaitUnit } from "../leads/leadReplyLogic";
+import { MAX_NOTE, MAX_STEPS, MAX_TEXT, STAR_REQUEST_TEMPLATE, defaultFill, newStep, type DetailField, type DraftStep } from "./journeysLogic";
 
 const UNITS: SelectOption[] = [
   { value: "minutes", label: "minutes" },
@@ -12,9 +12,11 @@ const UNITS: SelectOption[] = [
   { value: "days", label: "days" },
 ];
 const KINDS: SelectOption[] = [
-  { value: "text", label: "Your text" },
-  { value: "template", label: "A template" },
+  { value: "text", label: "Send your text" },
+  { value: "template", label: "Send a template" },
+  { value: "call", label: "Call them" },
 ];
+const NAME: DetailField = { key: "name", label: "Customer name" };
 
 function templateOptions(list: WabaTemplate[], keep: string): SelectOption[] {
   const opts: SelectOption[] = list.map((t) => ({ value: t.name, label: t.name }));
@@ -23,12 +25,14 @@ function templateOptions(list: WabaTemplate[], keep: string): SelectOption[] {
   return opts;
 }
 
-/** Each step: "Wait [n] [unit], then send" your text (with a backup template) or a template. */
+/** Each step: "Wait [n] [unit], then" send your text (with a backup template), send a template, or call them.
+ *  `details`: what this start knows ({order_number}...), for text and for template blanks. */
 export function JourneySteps({
   steps,
   onChange,
   approved,
   allTemplates,
+  details,
   disabled,
   problemStep,
 }: {
@@ -36,9 +40,12 @@ export function JourneySteps({
   onChange: (steps: DraftStep[]) => void;
   approved: WabaTemplate[];
   allTemplates: WabaTemplate[];
+  details: DetailField[];
   disabled: boolean;
   problemStep: number | null;
 }) {
+  const fields = [NAME, ...details];
+  const fillOptions: SelectOption[] = fields.map((f) => ({ value: f.key, label: f.label }));
   const set = (i: number, patch: Partial<DraftStep>) => onChange(steps.map((s, k) => (k === i ? { ...s, ...patch } : s)));
   const bodyOf = (name: string) => approved.find((t) => t.name === name)?.body_text ?? "";
   const skipOptions = (keep: string) => {
@@ -54,7 +61,9 @@ export function JourneySteps({
     <ol className="flex flex-col gap-3">
       {steps.map((s, i) => {
         const n = i + 1;
-        const preview = s.kind === "text" ? s.text : bodyOf(s.template);
+        const preview = s.kind === "text" ? s.text : s.kind === "call" ? `Added to Leads to call${s.note.trim() ? `: ${s.note.trim()}` : ""}` : bodyOf(s.template);
+        const blanks = s.kind === "template" && details.length ? placeholderCount(bodyOf(s.template)) : 0;
+        const fill = defaultFill(blanks, details).map((v, k) => s.vars[k] ?? v);
         return (
           <li
             key={i}
@@ -86,8 +95,8 @@ export function JourneySteps({
               />
               <Select size="sm" className="w-28" value={s.unit} options={UNITS} disabled={disabled}
                 onChange={(v) => set(i, { unit: v as WaitUnit })} />
-              <span>, then send</span>
-              <Select size="sm" className="w-36" value={s.kind} options={KINDS} disabled={disabled}
+              <span>, then</span>
+              <Select size="sm" className="w-40" value={s.kind} options={KINDS} disabled={disabled}
                 onChange={(v) => set(i, { kind: v as DraftStep["kind"] })} />
             </div>
 
@@ -105,6 +114,16 @@ export function JourneySteps({
                         onChange={(e) => set(i, { text: e.target.value })}
                       />
                     </label>
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-ink-muted">
+                      <span className="font-bold">Details you can use:</span>
+                      {fields.map((f) => (
+                        <button key={f.key} type="button" disabled={disabled} title={`Adds {${f.key}}: ${f.label}`}
+                          className="rounded-md border border-[#e2e8f0] px-1.5 py-0.5 font-mono text-[11px] text-ink hover:border-primary disabled:opacity-60"
+                          onClick={() => set(i, { text: `${s.text}${s.text && !s.text.endsWith(" ") ? " " : ""}{${f.key}}` })}>
+                          {`{${f.key}}`}
+                        </button>
+                      ))}
+                    </div>
                     <div className="flex flex-col gap-1">
                       <span className="text-xs font-bold text-ink-muted">
                         Backup template (WhatsApp only lets your own text go to people who wrote in the last 24 hours)
@@ -113,14 +132,36 @@ export function JourneySteps({
                         disabled={disabled} onChange={(v) => set(i, { backup: v })} />
                     </div>
                   </>
+                ) : s.kind === "call" ? (
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs font-bold text-ink-muted">
+                      Note for the caller (they go to Calling › Leads to call: their own caller, else anyone)
+                    </span>
+                    <textarea
+                      className={`${INPUT_CLS} !h-20 py-2`}
+                      value={s.note}
+                      maxLength={MAX_NOTE + 20}
+                      disabled={disabled}
+                      placeholder="e.g. Ask how the fit is"
+                      onChange={(e) => set(i, { note: e.target.value })}
+                    />
+                  </label>
                 ) : (
                   <div className="flex flex-col gap-1">
                     <span className="text-xs font-bold text-ink-muted">Template</span>
                     <Select value={s.template} options={templateOptions(approved, s.template)} placeholder="Pick an approved template"
-                      disabled={disabled} onChange={(v) => set(i, { template: v })} />
+                      disabled={disabled} onChange={(v) => set(i, { template: v, vars: [] })} />
+                    {fill.map((v, k) => (
+                      <div key={k} className="mt-1 flex items-center gap-2 text-sm text-ink">
+                        <span className="shrink-0">{`Fill {{${k + 1}}} with`}</span>
+                        <Select size="sm" className="w-48" value={v} options={fillOptions} placeholder="Pick" disabled={disabled}
+                          onChange={(val) => set(i, { vars: fill.map((x, m) => (m === k ? val : x)) })} />
+                      </div>
+                    ))}
                   </div>
                 )}
 
+                {s.kind !== "call" && (<>
                 <label className="flex items-start gap-2 text-sm text-ink">
                   <input type="checkbox" className="mt-1" checked={s.canWait} disabled={disabled}
                     onChange={(e) => set(i, { canWait: e.target.checked })} />
@@ -139,10 +180,11 @@ export function JourneySteps({
                     disabled={disabled || !s.skipOn} onChange={(e) => set(i, { skipHours: e.target.value })} />
                   <span>hours</span>
                 </div>
+                </>)}
               </div>
 
               <div aria-label={`Step ${n} preview`} className="rounded-xl bg-[#e7f6ef] p-3">
-                <p className="mb-1 text-[11px] font-bold uppercase tracking-wide text-ink-muted">WhatsApp</p>
+                <p className="mb-1 text-[11px] font-bold uppercase tracking-wide text-ink-muted">{s.kind === "call" ? "Leads to call" : "WhatsApp"}</p>
                 <p className="whitespace-pre-wrap rounded-lg bg-white px-3 py-2 text-[13px] leading-snug text-ink shadow-sm">
                   {preview || <span className="text-ink-muted">The message shows here.</span>}
                 </p>

@@ -780,6 +780,8 @@ def test_came_starts_journeys_for_this_booking(msgs, monkeypatch):
     monkeypatch.setattr(bo, "order_for_came", AsyncMock(return_value="d1"))
     started = MagicMock(return_value=1)
     monkeypatch.setattr(journey_runs, "start_for_event", started)
+    from app.services import journey_starts
+    monkeypatch.setattr(journey_starts, "_any_enabled", lambda *a: True)   # a journey with this start is on
     db = make_db()
     row, _ = book(db)
     run(bk.mark_came(db, T1, row["id"]))
@@ -791,6 +793,8 @@ def test_came_starts_journeys_for_this_booking(msgs, monkeypatch):
 def test_no_show_starts_journeys_and_a_journey_error_never_blocks_it(msgs, monkeypatch):
     from app.services import journey_runs
     monkeypatch.setattr(journey_runs, "start_for_event", MagicMock(side_effect=RuntimeError("boom")))
+    from app.services import journey_starts
+    monkeypatch.setattr(journey_starts, "_any_enabled", lambda *a: True)
     db = make_db()
     row, _ = book(db)
     monkeypatch.setattr(bk, "_now", lambda: ist("2026-11-24", "12:00"))

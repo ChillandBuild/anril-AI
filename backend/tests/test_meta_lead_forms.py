@@ -462,3 +462,17 @@ async def test_consented_audience_skips_everyone_else_and_says_why(consent):
 async def test_owners_resend_still_goes_out():
     status, send, _ = await _send(_db(), False, "consented", manual=True)
     assert status == "sent"
+
+
+# ── birthday (journeys "It's their birthday", migration 410) ───────────────
+
+def test_form_date_of_birth_fills_birthday_once():
+    db = FakeSupabase()
+    db.add("leads", id="L1", tenant_id=TENANT, name=None, collected_data={}, birthday=None)
+    contact = {"name": "Priya", "phone": "919876543210", "email": ""}
+    with patch("app.services.inbound_lead.create_inbound_lead", return_value="L1"):
+        # Meta's own date of birth question answers month first: 03/07/1990 is 7 March.
+        svc._attach_to_lead(db, TENANT, contact, {"date_of_birth": "03/07/1990"}, "Loan form", {"id": "900"})
+        assert db.rows("leads")[0]["birthday"] == "1990-03-07"
+        svc._attach_to_lead(db, TENANT, contact, {"date_of_birth": "01/01/1985"}, "Loan form", {"id": "901"})
+    assert db.rows("leads")[0]["birthday"] == "1990-03-07"      # a filled birthday is never overwritten

@@ -165,6 +165,8 @@ export interface Lead {
   id: string;
   phone: string | null;
   name: string | null;
+  /** YYYY-MM-DD. Feeds the journeys start "It's their birthday" (migration 410). */
+  birthday?: string | null;
   source: string;
   score: number;
   segment: "A" | "B" | "C" | "D";
@@ -3063,7 +3065,7 @@ export const api = {
       return { data: res.data || [], total: res.total ?? 0 };
     },
     get: (id: string) => apiFetch<Lead>(`/api/v1/leads/${id}`),
-    update: (id: string, data: Partial<Pick<Lead, "name" | "score" | "segment">>) =>
+    update: (id: string, data: Partial<Pick<Lead, "name" | "score" | "segment" | "birthday">>) =>
       apiFetch<Lead>(`/api/v1/leads/${id}`, {
         method: "PATCH",
         body: JSON.stringify(data),
@@ -4788,6 +4790,9 @@ export const api = {
       apiFetch<{ message: OrderMessageResult | null; order: OrderDetail }>(
         `/api/v1/orders/${encodeURIComponent(id)}/delivery`, { method: "POST", body: JSON.stringify(body) },
       ),
+    /** Move the promised date (YYYY-MM-DD). Later than before can start the journey "An order's date is moved later". */
+    changeReadyBy: (id: string, readyBy: string) =>
+      apiFetch<{ ready_by: string }>(`/api/v1/orders/${encodeURIComponent(id)}/ready-by`, { method: "POST", body: JSON.stringify({ ready_by: readyBy }) }),
     setHandover: (id: string, handover: "pickup" | "courier") =>
       apiFetch<OrderDetail>(`/api/v1/orders/${encodeURIComponent(id)}/handover`, { method: "PATCH", body: JSON.stringify({ handover }) }),
     send: (id: string, kind: "bill" | "ready" | "shipped" | "delivered") =>

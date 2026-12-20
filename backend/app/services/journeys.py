@@ -12,8 +12,19 @@ from app.services.booking_setup import is_uuid
 from app.services.template_params import template_status
 
 TRIGGERS = {"booking_came": "A booking is marked Came",
-            "booking_no_show": "A booking is marked Didn't come"}
-MESSAGE_TYPES = ("text", "template")   # no AI steps yet: the AI writer only knows "you went quiet" nudges
+            "booking_no_show": "A booking is marked Didn't come",
+            # docs/plans/journeys-more-starts.md (migration 410); started from services/journey_starts.py
+            "booking_paid": "A booking advance is paid",
+            "order_paid": "An order is paid",
+            "order_delivered": "An order is delivered",
+            "order_date_moved": "An order's date is moved later",
+            "item_asked": "Asks about an item",
+            "cart_left": "Leaves items in the cart",
+            "birthday": "It's their birthday"}
+BOOKING_TRIGGERS = frozenset({"booking_came", "booking_no_show", "booking_paid"})  # the only ones with a service
+ORDER_STOP_DEFAULT = frozenset({"order_paid", "order_delivered", "item_asked", "cart_left"})
+MESSAGE_TYPES = ("text", "template", "call")   # no AI steps yet: the AI writer only knows "you went quiet" nudges
+MAX_NOTE = 200
 MAX_STEPS = 5
 MAX_WAIT_MINUTES = 400 * 24 * 60
 MAX_NAME = 80
@@ -44,11 +55,16 @@ def _clean_step(db, tenant_id: str, n: int, s: dict) -> dict:
         raise JourneyError(f"Step {n}: each wait must be from 0 minutes to 400 days")
     kind = s.get("message_type")
     if kind not in MESSAGE_TYPES:
-        raise JourneyError(f"Step {n}: pick your text or a template")
+        raise JourneyError(f"Step {n}: pick your text, a template or a call")
     row = {"delay_minutes": delay, "message_type": kind, "message_content": None, "template_name": None,
            "template_variables": None, "fallback_template_name": None, "fallback_template_variables": None,
            "can_wait": s.get("can_wait") is not False, "skip_if_sent": None}
-    if kind == "template":
+    if kind == "call":                       # a task for a person, not a message: hours and the limit never hold it
+        note = (s.get("note") or "").strip()
+        if len(note) > MAX_NOTE:
+            raise JourneyError(f"Step {n}: keep the call note under {MAX_NOTE} characters")
+        row.update(note=note or None, can_wait=False)
+    elif kind == "template":
         if not _approved(db, tenant_id, s.get("template_name")):
             raise JourneyError(f"Step {n}: pick an approved template")
         row["template_name"] = s["template_name"].strip()
@@ -88,6 +104,8 @@ def validate(db, tenant_id: str, payload: dict) -> dict:
     if trigger not in TRIGGERS:
         raise JourneyError("Pick what makes the journey start")
     service_ids = [str(x) for x in ((payload.get("trigger_filter") or {}).get("service_ids") or [])]
+    if service_ids and trigger not in BOOKING_TRIGGERS:
+        raise JourneyError("Services can only be picked for booking starts")
     if service_ids:
         own = set()
         if all(is_uuid(x) for x in service_ids):
@@ -106,6 +124,8 @@ def validate(db, tenant_id: str, payload: dict) -> dict:
         "steps": [_clean_step(db, tenant_id, n, dict(s)) for n, s in enumerate(steps, start=1)],
         "stop_on_reply": payload.get("stop_on_reply") is True,
         "stop_on_booked": payload.get("stop_on_booked") is not False,
+        "stop_on_ordered": payload["stop_on_ordered"] is True if isinstance(payload.get("stop_on_ordered"), bool)
+        else trigger in ORDER_STOP_DEFAULT,
         "enabled": payload.get("enabled") is True,
     }
 

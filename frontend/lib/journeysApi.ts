@@ -4,11 +4,16 @@ import { apiFetch } from "@/lib/api";
 
 const BASE = "/api/v1/journeys";
 
-export type JourneyTrigger = "booking_came" | "booking_no_show";
+/** services/journeys.py TRIGGERS. The newer ones (migration 410) start from services/journey_starts.py. */
+export type JourneyTrigger =
+  | "booking_came" | "booking_no_show" | "booking_paid"
+  | "order_paid" | "order_delivered" | "order_date_moved"
+  | "item_asked" | "cart_left" | "birthday";
 
 export type JourneyStep = {
   delay_minutes: number;
-  message_type: "text" | "template";
+  /** call: the customer goes to Calling › Leads to call, with `note`. */
+  message_type: "text" | "template" | "call";
   message_content: string | null;
   template_name: string | null;
   template_variables: string[] | null;
@@ -18,6 +23,7 @@ export type JourneyStep = {
   can_wait: boolean;
   /** Skip this step when that template reached the customer in the last `hours`. */
   skip_if_sent: { template_name: string; hours: number } | null;
+  note?: string | null;
 };
 
 export type JourneyBody = {
@@ -27,6 +33,8 @@ export type JourneyBody = {
   steps: JourneyStep[];
   stop_on_reply: boolean;
   stop_on_booked: boolean;
+  /** Stop when they place another order (default on for order, item and cart starts). */
+  stop_on_ordered: boolean;
   enabled: boolean;
 };
 

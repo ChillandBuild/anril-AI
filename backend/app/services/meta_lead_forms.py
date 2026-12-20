@@ -330,7 +330,7 @@ def _attach_to_lead(db, tenant_id: str, contact: dict, answers: dict, form_name:
     if not lead_id:
         return None
     current = (
-        db.table("leads").select("name,collected_data").eq("id", lead_id).eq("tenant_id", tenant_id).limit(1).execute()
+        db.table("leads").select("name,collected_data,birthday").eq("id", lead_id).eq("tenant_id", tenant_id).limit(1).execute()
     ).data or [{}]
     collected = dict(current[0].get("collected_data") or {})
     history = list(collected.get("instant_forms") or [])
@@ -344,6 +344,10 @@ def _attach_to_lead(db, tenant_id: str, contact: dict, answers: dict, form_name:
     patch: dict = {"collected_data": collected}
     if contact["name"] and not current[0].get("name"):
         patch["name"] = contact["name"]
+    if not current[0].get("birthday"):
+        from app.services.birthdays import from_answers
+        if birthday := from_answers(answers, month_first=True):   # Meta answers MM/DD/YYYY
+            patch["birthday"] = birthday.isoformat()
     db.table("leads").update(patch).eq("id", lead_id).eq("tenant_id", tenant_id).execute()
     try:
         db.table("lead_notes").insert({

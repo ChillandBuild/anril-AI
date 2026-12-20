@@ -1,6 +1,6 @@
 from pydantic import BaseModel, field_validator
 from typing import Optional, Literal
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 
 # --- Enums as Literals ---
@@ -39,9 +39,19 @@ class LeadUpdate(BaseModel):
     segment: Optional[SegmentType] = None
     notes: Optional[str] = None
     needs_human_intervention: Optional[bool] = None
+    birthday: Optional[date] = None   # null clears it (routes/leads.update_lead reads model_fields_set)
+
+    @field_validator("birthday")
+    @classmethod
+    def real_birthday(cls, v):
+        from app.services.birthdays import parse
+        if v is not None and parse(v) is None:
+            raise ValueError("Pick a real date of birth")
+        return v
 
 class Lead(LeadBase):
     id: UUID
+    birthday: Optional[date] = None
     created_at: datetime
     updated_at: datetime
     pinned_at: Optional[datetime] = None

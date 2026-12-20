@@ -155,3 +155,11 @@ def test_view_can_read_limit_only_manage_can_change_it(client, who):
     client.limit.set_cap.side_effect = ValueError("The daily limit is from 1 to 10")
     r = client.put(f"{URL}/settings", json={"daily_cap": 50})
     assert r.status_code == 400 and r.json()["detail"] == "The daily limit is from 1 to 10"
+
+
+def test_stop_on_ordered_and_call_note_are_saved(client, db):
+    call = {"delay_minutes": 0, "message_type": "call", "note": "Ask how it went"}
+    r = client.post(URL, json={**body(), "trigger": "order_delivered", "stop_on_ordered": False, "steps": [call]})
+    assert r.status_code == 200
+    saved = db.rows("journeys")[0]
+    assert saved["stop_on_ordered"] is False and saved["steps"][0]["note"] == "Ask how it went"

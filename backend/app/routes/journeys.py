@@ -37,6 +37,7 @@ class JourneyIn(BaseModel):
     steps: list[dict]
     stop_on_reply: bool = False
     stop_on_booked: bool = True
+    stop_on_ordered: bool | None = None   # None: the start's default (svc.ORDER_STOP_DEFAULT)
     enabled: bool = False
 
 

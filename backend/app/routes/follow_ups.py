@@ -10,8 +10,8 @@ from app.db.supabase import get_supabase
 from app.dependencies.tenant import get_tenant_id, get_tenant_and_role, require_owner
 from app.services.ai_reply import generate_reengagement_message, send_whatsapp
 from app.services.call_teams import caller_scope
-from app.services.call_wrapup import CLOSED_LEAD_STATUSES
 from app.services.bookings import IST
+from app.services import callbacks
 from app.services.callback_stats import kept_on_time
 from app.services.growth import build_follow_up_summary, utcnow
 
@@ -195,22 +195,10 @@ async def create_callback(payload: CallbackCreate, ctx: dict = Depends(get_tenan
         raise HTTPException(status_code=403, detail="That lead is not in your team.")
     if scope is None and ctx.get("role") == "caller":
         _assert_own_lead(ctx, lead[0].get("assigned_to"))
-    if lead[0].get("do_not_call") or lead[0].get("opted_out"):
+    if not callbacks.can_call(lead[0]):
         raise HTTPException(status_code=400, detail="This customer can't be called (Do Not Call or Said stop).")
-    row = db.table("follow_up_jobs").insert({
-        "lead_id": payload.lead_id,
-        "channel": "phone",
-        "cadence": "callback",
-        "status": "pending",
-        "scheduled_for": when_iso,
-        "message_preview": (payload.note or "").strip()[:500] or None,
-        "scheduled_by_caller_id": ctx.get("caller_id"),
-        "tenant_id": ctx["tenant_id"],
-    }).execute()
-    if lead[0].get("call_status") not in CLOSED_LEAD_STATUSES and not lead[0].get("converted_at"):
-        # A closed or converted customer keeps their status; the scheduled call is still saved.
-        db.table("leads").update({"call_status": "callback"}).eq("id", payload.lead_id).eq("tenant_id", ctx["tenant_id"]).execute()
-    return row.data[0] if row.data else {}
+    return callbacks.add_callback(db, ctx["tenant_id"], lead[0], when_iso, payload.note,
+                                  by_caller_id=ctx.get("caller_id"))
 
 
 def _callback_viewer(db, ctx: dict) -> tuple[bool, str | None]:

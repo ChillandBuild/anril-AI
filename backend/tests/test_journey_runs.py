@@ -422,3 +422,172 @@ def test_stop_run_ends_it_and_only_for_its_business(db):
     assert jr.stop_run(db, T, rid) is True
     assert runs(db)[0]["status"] == "stopped" and runs(db)[0]["stop_reason"] == "stopped_by_team"
     assert jr.stop_run(db, T, rid) is False
+
+
+# ── more starts (docs/plans/journeys-more-starts.md, D2) ─────────
+
+def order(db, who, minutes_after_start=10, stage="awaiting_payment", **kw):
+    row = dict(tenant_id=T, lead_id=who["id"], stage=stage,
+               created_at=(NOW + timedelta(minutes=minutes_after_start)).isoformat())
+    row.update(kw)
+    return db.add("deals", **row)
+
+
+@pytest.mark.asyncio
+async def test_ordered_since_stops_the_run(db, sends):
+    journey(db, [step(60)], trigger="cart_left", stop_on_ordered=True)
+    who = lead(db)
+    jr.start_for_event(db, T, who["id"], "cart_left", None, ref_key="cart:1")
+    order(db, who)
+    assert await run(db, NOW + timedelta(minutes=60)) == 0
+    sends.whatsapp.assert_not_awaited()
+    assert runs(db)[0]["status"] == "stopped" and runs(db)[0]["stop_reason"] == "ordered"
+
+
+@pytest.mark.asyncio
+async def test_the_order_that_started_it_does_not_stop_it(db, sends):
+    journey(db, [step(60)], trigger="order_paid", stop_on_ordered=True)
+    who = lead(db)
+    mine = order(db, who, minutes_after_start=0)
+    jr.start_for_event(db, T, who["id"], "order_paid", mine["id"])
+    assert await run(db, NOW + timedelta(minutes=60)) == 1
+
+
+@pytest.mark.asyncio
+async def test_cancelled_or_older_order_does_not_stop_it(db, sends):
+    journey(db, [step(60)], trigger="cart_left", stop_on_ordered=True)
+    who = lead(db)
+    order(db, who, stage="lost")
+    order(db, who, minutes_after_start=-60)
+    jr.start_for_event(db, T, who["id"], "cart_left", None, ref_key="cart:1")
+    assert await run(db, NOW + timedelta(minutes=60)) == 1
+
+
+@pytest.mark.asyncio
+async def test_stop_on_ordered_off_keeps_going(db, sends):
+    journey(db, [step(60)], trigger="cart_left", stop_on_ordered=False)
+    who = lead(db)
+    jr.start_for_event(db, T, who["id"], "cart_left", None, ref_key="cart:1")
+    order(db, who)
+    assert await run(db, NOW + timedelta(minutes=60)) == 1
+
+
+def call_step(minutes=0, note="Ask how the fit is"):
+    return step(minutes, kind="call", message_content=None, note=note, can_wait=False)
+
+
+@pytest.mark.asyncio
+async def test_call_step_adds_a_callback_and_moves_on(db, sends):
+    journey(db, [call_step(), step(60)], name="After delivery")
+    who = lead(db, call_status="new")
+    start(db, who)
+    assert await run(db) == 0
+    sends.whatsapp.assert_not_awaited()
+    [job] = db.rows("follow_up_jobs")
+    assert job["lead_id"] == who["id"] and job["channel"] == "phone" and job["cadence"] == "callback"
+    assert job["status"] == "pending" and job["tenant_id"] == T and job["scheduled_for"] == NOW.isoformat()
+    assert job["message_preview"] == "Journey: After delivery. Ask how the fit is"
+    assert db.rows("leads")[0]["call_status"] == "callback"
+    [row] = history(db)
+    assert row["status"] == "sent" and row["what"] == "Added to Leads to call"
+    assert runs(db)[0]["next_index"] == 1
+
+
+@pytest.mark.asyncio
+async def test_call_step_adds_one_callback_even_if_its_history_row_fails(db, sends):
+    journey(db, [call_step(), step(60)])
+    start(db, lead(db))
+    with patch.object(jr, "_record", side_effect=RuntimeError("db hiccup")):
+        await run(db)
+        await run(db, now=NOW + timedelta(minutes=1))
+    assert len(db.rows("follow_up_jobs")) == 1
+    jr._UNLOGGED.clear()
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_customer_is_stopped(db, sends):
+    journey(db, [step(60)])
+    start(db, lead(db, deleted_at="2026-12-01T00:00:00+00:00"))
+    await run(db, now=NOW + timedelta(minutes=61))
+    sends.whatsapp.assert_not_awaited()
+    assert runs(db)[0]["status"] == "stopped" and runs(db)[0]["stop_reason"] == "deleted"
+
+
+@pytest.mark.asyncio
+async def test_call_step_is_not_held_by_ai_off_or_a_team_takeover(db, sends):
+    journey(db, [call_step()])
+    start(db, lead(db))
+    with patch.object(jr, "ai_replies_allowed", return_value=False), \
+         patch.object(jr.lr, "_team_has_it", return_value="team"):
+        await run(db)
+    assert len(db.rows("follow_up_jobs")) == 1
+
+
+@pytest.mark.asyncio
+async def test_call_step_skips_do_not_call(db):
+    journey(db, [call_step()])
+    start(db, lead(db, do_not_call=True))
+    await run(db)
+    assert db.rows("follow_up_jobs") == []
+    [row] = history(db)
+    assert row["status"] == "skipped" and row["reason_code"] == "no_call"
+
+
+@pytest.mark.asyncio
+async def test_call_step_ignores_message_hours_and_daily_limit(db, switches):
+    switches["hours_open"] = False
+    journey(db, [call_step()])
+    who = lead(db)
+    for m in range(5):
+        chat(db, m + 1, lead_id=who["id"])
+    start(db, who)
+    await run(db)
+    assert len(db.rows("follow_up_jobs")) == 1
+
+
+@pytest.mark.asyncio
+async def test_test_run_call_step_adds_nothing(db):
+    j = journey(db, [call_step()])
+    jr.start_test(db, T, j["id"], TEST_PHONE)
+    await run(db, NOW + timedelta(minutes=1))
+    assert db.rows("follow_up_jobs") == []
+    assert history(db)[0]["what"] == "Call (test run: nobody added)"
+
+
+@pytest.mark.asyncio
+async def test_context_fills_template_variables_and_text(db, sends):
+    journey(db, [step(0, message_content="Order {order_number} is now due on {new_date}, {name}.")],
+            trigger="order_date_moved")
+    who = lead(db)
+    jr.start_for_event(db, T, who["id"], "order_date_moved", "d1", ref_key="date:2026-12-30",
+                       context={"order_number": "#12", "new_date": "30 Dec"})
+    await run(db)
+    assert sends.whatsapp.await_args.args[1] == "Order #12 is now due on 30 Dec, Asha."
+
+
+@pytest.mark.asyncio
+async def test_context_reaches_template_sends(db, sends):
+    journey(db, [step(0, kind="template", template_variables=["name", "new_date"])], trigger="order_date_moved")
+    who = lead(db)
+    jr.start_for_event(db, T, who["id"], "order_date_moved", "d1", ref_key="date:2026-12-30",
+                       context={"new_date": "30 Dec"})
+    await run(db)
+    assert sends.template.await_args.kwargs["values"] == {"new_date": "30 Dec"}
+
+
+def test_once_while_running_skips_a_second_start(db):
+    journey(db, [step(60)], trigger="item_asked")
+    who = lead(db)
+    assert jr.start_for_event(db, T, who["id"], "item_asked", None, ref_key="item:a", once_while_running=True) == 1
+    assert jr.start_for_event(db, T, who["id"], "item_asked", None, ref_key="item:b", once_while_running=True) == 0
+    db.table("journey_runs").update({"status": "finished"}).eq("lead_id", who["id"]).execute()
+    assert jr.start_for_event(db, T, who["id"], "item_asked", None, ref_key="item:b", once_while_running=True) == 1
+
+
+def test_same_ref_key_starts_once(db):
+    journey(db, [step(60)], trigger="birthday")
+    who = lead(db)
+    assert jr.start_for_event(db, T, who["id"], "birthday", None, ref_key="birthday:2026") == 1
+    assert jr.start_for_event(db, T, who["id"], "birthday", None, ref_key="birthday:2026") == 0
+    assert jr.start_for_event(db, T, who["id"], "birthday", None, ref_key="birthday:2027") == 1
+    assert {r["ref_key"] for r in runs(db)} == {"birthday:2026", "birthday:2027"}

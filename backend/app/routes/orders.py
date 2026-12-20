@@ -590,6 +590,19 @@ async def delivery(deal_id: str, payload: DeliveryIn, ctx: dict = Depends(requir
     return {**out, "order": orders_service.order_detail(db, ctx["tenant_id"], deal_id)}
 
 
+class ReadyByIn(BaseModel):
+    ready_by: str = Field(min_length=10, max_length=10)
+
+
+@router.post("/{deal_id}/ready-by")
+def change_ready_by(deal_id: str, payload: ReadyByIn, ctx: dict = Depends(require_deals_manage)):
+    """Move the promised date. Later than before: journeys "An order's date is moved later" may tell the customer."""
+    try:
+        return orders_service.change_ready_by(get_supabase(), ctx["tenant_id"], deal_id, payload.ready_by)
+    except OrderError as e:
+        raise _bad(e)
+
+
 @router.post("/{deal_id}/send-quote")
 async def send_quote(deal_id: str, ctx: dict = Depends(require_deals_manage)):
     from app.services.order_quotes import send_quote as send

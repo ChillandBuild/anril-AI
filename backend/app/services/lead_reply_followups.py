@@ -453,7 +453,7 @@ async def _send_step(db, tenant_id: str, fu: dict, k: int, offset_minutes: int, 
 
 
 async def deliver_step(db, tenant_id: str, lead: dict, step: dict, window_open: bool,
-                       reply_source: str = "reengagement"):
+                       reply_source: str = "reengagement", values: dict | None = None):
     """(status, reason, what, meta_message_id) for the row, or (None, ..) when it must simply wait.
     Shared with journeys (journey_runs.py), which pass reply_source="journey" for their chat rows."""
     from app.services import reengagement_service as reng
@@ -465,7 +465,8 @@ async def deliver_step(db, tenant_id: str, lead: dict, step: dict, window_open: 
     async def _template(name: str, variables, status: str):
         try:
             sid = await reng.send_followup_template(db, tenant_id, lead, template_name=name,
-                                                    template_variables=variables, reply_source=reply_source)
+                                                    template_variables=variables, reply_source=reply_source,
+                                                    values=values)
         except reng.NoSenderAvailable as e:
             return None, getattr(e, "reason", "no_sender"), None, None
         except Exception as e:  # noqa: BLE001
