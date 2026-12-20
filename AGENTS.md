@@ -37,9 +37,10 @@
   a regression test that fails before the fix and passes after.
 - New feature, idea or behavior change → ask one question at a time until ~95% sure what the user
   wants (glossary of Prem's terms: [.agents/context/prem-glossary.md](.agents/context/prem-glossary.md));
-  a fully specified one-liner skips this. Then write the plan → show the plan and wait for approval → build.
-- UI change → review the design in the plan before building; after building, run a UI QA pass
-  as the UI test tenant — on the live site, or locally. Local backend ONLY via `make dev-backend`
+  a fully specified one-liner skips this. Then show the plan (a whiteboard flow plus worked examples in chat; a plan file only when another model
+  builds it) and wait for approval → build.
+- UI-only change (stays in the frontend) → build directly, no plan round; after building, run a UI QA pass
+  signed in as the Astro Tamil - ORG tenant — on the live site, or locally. Local backend ONLY via `make dev-backend`
   (plain uvicorn would run the scheduler and message real leads from the live DB; see
   subsystem-notes.md). Point the local frontend at it with NEXT_PUBLIC_API_URL=http://localhost:8000.
 - Auth, webhooks, payments, RLS → also a security review against

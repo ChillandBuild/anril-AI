@@ -34,8 +34,8 @@
 - Plan time → last step before writing a multi-file plan: `git fetch`, then
   `git log origin/main --author=keerthi-sarav --oneline --name-only -20` against the plan's files; list the
   migrations folder on origin/main rather than hardcoding the next number (two plans collided on 2026-08-24).
-- Flow: write the plan yourself as a file (exact files, signatures, test names and inputs), show it, wait for
-  approval → build task by task, each test written first and seen failing → `/code-review` → `/simplify` →
+- Flow: show the plan as a PRD flow on a whiteboard artifact plus worked examples in the chat text (no markdown
+  plan file, no long plan in chat; Prem, 2026-12-10), wait for approval → build task by task, each test written first and seen failing → `/code-review` → `/simplify` →
   verify: run the tests and look at the result before saying done. Bug fix: a regression test first.
 - Another model builds (e.g. Gemini in Antigravity): the plan file sits in the project root, untracked, and must
   stand on its own. Claude reviews every commit. Migrations, live DB changes and pushes stay with Claude and Prem.
@@ -47,7 +47,8 @@
   A worker writing a file over ~100 lines must write it in ~100-line pieces (appending Edits), say almost
   nothing between tool calls, and report in under ~150 words: Sonnet workers die at the 8,192 output-token cap
   and lose the whole run (twice on 2026-11-30).
-- UI change → review the design in the plan before building; after building, run a UI QA pass in the
+- UI-only change (stays in the frontend) → build directly, no plan or approval round (Prem, 2026-12-07); a
+  placement or layout choice is shown as a clickable mockup first. After building, run a UI QA pass in the
   built-in browser, where Prem stays signed in — on the live site, or locally (backend via `make dev-backend` only, frontend pointed at it
   with NEXT_PUBLIC_API_URL=http://localhost:8000).
 - Auth, webhooks, payments, RLS → also `/security-review` + the security-checklist.md;

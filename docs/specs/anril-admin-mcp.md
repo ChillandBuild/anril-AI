@@ -203,10 +203,10 @@ Never plain uvicorn on a laptop (shared live database).
 ## 7. Project structure and code style
 
 ```
-backend/app/mcp/server.py        → builds the MCP server, registers tools
-backend/app/mcp/auth.py          → token check, system-admin check, connection check
-backend/app/mcp/tools_fleet.py   → fleet tools
-backend/app/mcp/tools_client.py  → one-client tools
+backend/app/admin_mcp/server.py        → builds the MCP server, registers tools
+backend/app/admin_mcp/auth.py          → token check, system-admin check, connection check
+backend/app/admin_mcp/tools_fleet.py   → fleet tools
+backend/app/admin_mcp/tools_client.py  → one-client tools
 backend/app/services/mcp_connections.py → connection rows (create, revoke, heartbeat)
 backend/app/routes/operator_mcp.py      → Operator endpoints: list / revoke connection, the 3 NEW reads
 backend/app/main.py              → mount at /mcp, start it in the existing lifespan

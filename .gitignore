@@ -84,6 +84,7 @@ videos/*/capture/app-raw/
 /videos/
 output
 # Playwright CLI output (may contain credentials)
+.playwright-cli/
 
 # Local chart sample (not committed)
 /Chart.json
