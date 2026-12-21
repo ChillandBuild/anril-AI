@@ -38,6 +38,7 @@ export default function CockpitModals({ cockpit }: { cockpit: CallingCockpit }) 
     setWrapupStartedAt,
     wrapupEndedAt,
     setWrapupEndedAt,
+    wrapupMeasuredSeconds,
   } = cockpit;
 
   const simHandoffUrl = simHandoffLead && typeof window !== "undefined"
@@ -159,7 +160,7 @@ export default function CockpitModals({ cockpit }: { cockpit: CallingCockpit }) 
           catalogItems={catalogItems}
           simTiming={
             activeCallProvider === "sim_basic"
-              ? { startedAt: wrapupStartedAt, endedAt: wrapupEndedAt, setStartedAt: setWrapupStartedAt, setEndedAt: setWrapupEndedAt }
+              ? { startedAt: wrapupStartedAt, endedAt: wrapupEndedAt, setStartedAt: setWrapupStartedAt, setEndedAt: setWrapupEndedAt, measuredSeconds: wrapupMeasuredSeconds }
               : null
           }
         />

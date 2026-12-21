@@ -7,6 +7,7 @@ import {
 } from "@/lib/call-wrapup";
 import { TickMark } from "@/components/ui/controls";
 import { draftError, selectConnect, selectOutcome, type WrapupDraft } from "../../lib/wrapup-draft";
+import { typedSeconds, type SimTimes } from "../../lib/sim-timing";
 import QuickTimePicker from "./QuickTimePicker";
 import SalePicker from "./SalePicker";
 import BookVisit from "./BookVisit";
@@ -22,9 +23,7 @@ function chip(selected: boolean): string {
   }`;
 }
 
-export interface SimTiming {
-  startedAt: string;
-  endedAt: string;
+export interface SimTiming extends SimTimes {
   setStartedAt: (value: string) => void;
   setEndedAt: (value: string) => void;
 }
@@ -46,12 +45,6 @@ export interface WrapupModalProps {
 
 const CLOCK_INTERVAL_MS = 30_000;
 
-function simSeconds(t: SimTiming): number | null {
-  if (!t.startedAt || !t.endedAt) return null;
-  const s = Math.round((new Date(t.endedAt).getTime() - new Date(t.startedAt).getTime()) / 1000);
-  return Number.isFinite(s) ? Math.max(0, s) : null;
-}
-
 /** The mandatory two-tap wrap-up, identical for SIM and cloud calls. */
 export default function WrapupModal({
   callee, provider, context, draft, onChange, saving, onSubmit, catalogItems, simTiming, now,
@@ -69,7 +62,8 @@ export default function WrapupModal({
   const noConnect = draft.manualStatus !== null && draft.manualStatus !== "connected";
   const streak = (context?.failed_before ?? 0) + 1;
   const suggested = draft.manualStatus && draft.manualStatus !== "connected" ? context?.retry_suggestions[draft.manualStatus] ?? null : null;
-  const seconds = simTiming ? simSeconds(simTiming) : null;
+  const measured = simTiming?.measuredSeconds ?? null;
+  const seconds = simTiming ? measured ?? typedSeconds(simTiming.startedAt, simTiming.endedAt) : null;
   // Any time the telecaller sets themselves — quick chip, custom pick, or clearing an optional
   // follow-up — stops tracking the server's suggestion (W7); only selectConnect/applyContext may
   // set retrySuggested back to true.
@@ -114,20 +108,28 @@ export default function WrapupModal({
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <p className="font-label text-[11px] font-black tracking-wider text-primary">
-                    Call lasted {seconds !== null ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : "0m"}
+                    {seconds !== null ? `Call lasted ${Math.floor(seconds / 60)}m ${seconds % 60}s` : "Call length not known"}
                   </p>
-                  <p className="mt-0.5 font-body text-[11px] text-[#475569]">Anril can&apos;t read SIM call time, so check it before saving.</p>
+                  <p className="mt-0.5 font-body text-[11px] text-[#475569]">
+                    {measured !== null
+                      ? "Read from the phone's call log."
+                      : seconds !== null
+                        ? "Anril can't read SIM call time, so check it before saving."
+                        : "You can save without it, or tap Edit to add it."}
+                  </p>
                 </div>
-                <button
-                  type="button"
-                  aria-expanded={editTiming}
-                  onClick={() => setEditTiming((v) => !v)}
-                  className="inline-flex min-h-8 shrink-0 items-center px-2 font-label text-xs font-bold text-primary underline"
-                >
-                  {editTiming ? "Done" : "Edit"}
-                </button>
+                {measured === null && (
+                  <button
+                    type="button"
+                    aria-expanded={editTiming}
+                    onClick={() => setEditTiming((v) => !v)}
+                    className="inline-flex min-h-8 shrink-0 items-center px-2 font-label text-xs font-bold text-primary underline"
+                  >
+                    {editTiming ? "Done" : "Edit"}
+                  </button>
+                )}
               </div>
-              {editTiming && (
+              {editTiming && measured === null && (
                 <div className="mt-3 grid gap-2 sm:grid-cols-2">
                 {([["Started", simTiming.startedAt, simTiming.setStartedAt], ["Ended", simTiming.endedAt, simTiming.setEndedAt]] as const).map(([label, value, set]) => (
                   <label key={label} className="block">

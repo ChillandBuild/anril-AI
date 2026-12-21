@@ -138,6 +138,10 @@ class WrapupBooking(BaseModel):
     start_at: str = Field(min_length=1, max_length=40)
 
 
+# A typed-in SIM call length above this is a mistake. Mirrored in the frontend's telecalling/lib/sim-timing.ts.
+MAX_CALL_SECONDS = 24 * 60 * 60
+
+
 class WrapupIn(BaseModel):
     manual_status: ConnectValue
     outcome: OutcomeValue | None = None
@@ -151,7 +155,7 @@ class WrapupIn(BaseModel):
     booking: WrapupBooking | None = None
     manual_started_at: datetime | None = None
     manual_ended_at: datetime | None = None
-    duration_seconds: int | None = Field(default=None, ge=0, le=24 * 60 * 60)
+    duration_seconds: int | None = Field(default=None, ge=0)  # upper limit: MAX_CALL_SECONDS, checked in set_outcome
 
 
 class SimCallEntry(BaseModel):
@@ -1078,7 +1082,7 @@ async def set_outcome(call_log_id: str, payload: WrapupIn, background_tasks: Bac
     db = get_supabase()
     log = (
         db.table("call_logs")
-        .select("caller_id,duration_seconds,lead_id,follow_up_job_id,provider,status,outcome")
+        .select("caller_id,duration_seconds,lead_id,follow_up_job_id,provider,status,outcome,call_sid")
         .eq("id", call_log_id)
         .eq("tenant_id", ctx["tenant_id"])
         .maybe_single()
@@ -1108,9 +1112,13 @@ async def set_outcome(call_log_id: str, payload: WrapupIn, background_tasks: Bac
     except WrapupError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-    # TeleCMI's measured talk time decides scoring; a typed-in duration must never override it.
+    # A measured length (TeleCMI's CDR, or the phone's own call log once Anril Sync has filled in
+    # call_sid) is the truth; a typed-in duration must never override it.
+    measured = is_telecmi or (bool(row.get("call_sid")) and row.get("duration_seconds") is not None)
     log_extra: dict = {}
-    if not is_telecmi:
+    if not measured:
+        if (payload.duration_seconds or 0) > MAX_CALL_SECONDS:
+            raise HTTPException(status_code=400, detail="A call can't last more than 24 hours. Tap Edit and check when it started and ended.")
         if payload.duration_seconds is not None:
             log_extra["duration_seconds"] = payload.duration_seconds
         if payload.manual_started_at is not None:
