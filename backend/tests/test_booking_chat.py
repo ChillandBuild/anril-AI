@@ -301,6 +301,7 @@ def test_no_pay_link_means_no_booking(w, monkeypatch):
     w.tap(ok_id(service=CUT, price=80000, advance=20000))
     (b,) = w.bookings()
     assert b["status"] == "cancelled" and "payment link" in w.last.body and len(w.sent) == 1
+    assert "not booked" in w.last.body and "bkc:talk" in w.choices().values()     # a person, not "try again" for ever
 
 
 def test_a_double_tap_on_confirm_books_once_and_confirms_once(w):

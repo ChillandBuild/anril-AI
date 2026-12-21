@@ -420,6 +420,7 @@ TOO_MANY_HOLDS = "Too many bookings waiting — please confirm one on WhatsApp f
 MAX_UPCOMING_PER_PHONE = 2
 MAX_HOLDS_PER_BUSINESS = 20
 MAX_CUSTOMER_MOVES = 3
+NO_PAY_LINK = "Couldn't make the payment link, please try again"
 # In the WhatsApp chat the number is the customer's own, so the words can say what is in the way.
 CHAT_DAY = "You already have a booking that day."
 CHAT_MAX = f"You already have {MAX_UPCOMING_PER_PHONE} bookings coming up."
@@ -783,7 +784,7 @@ async def create_booking(db, tenant_id: str, *, service_id: str, resource_id: st
                     }).eq("id", saved["id"]).eq("tenant_id", tenant_id).execute()
                     sync_lead_mirror(db, tenant_id, saved.get("lead_id"))
                 await asyncio.to_thread(_undo)
-                raise BookingError("Couldn't make the payment link, please try again", 503)
+                raise BookingError(NO_PAY_LINK, 503)
             info["advance_error"] = str(e) if isinstance(e, booking_orders.BookingOrderError) else "Could not make the payment link"
 
             # Staff/chat: no way to pay, so it is simply booked (as before advances held the slot), error shown.

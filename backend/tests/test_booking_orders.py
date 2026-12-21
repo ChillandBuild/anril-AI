@@ -54,7 +54,7 @@ def test_advance_order_uses_catalogue_line_and_advance_link(monkeypatch):
 
     async def fake_create(tenant_id, lead_id, lines, source, stage="quoted", **kw):
         calls["create"] = (tenant_id, lead_id, lines, source, stage, kw.get("notes"))
-        return {"id": "D1", "total_paise": 50000}
+        return {"deal": {"id": "D1", "total_paise": 50000}, "items": []}   # create_deal's real shape
 
     async def fake_link(tenant_id, deal_id, *, send_whatsapp_message=True, amount_paise=None, db=None):
         calls["link"] = (deal_id, send_whatsapp_message, amount_paise)
@@ -68,6 +68,43 @@ def test_advance_order_uses_catalogue_line_and_advance_link(monkeypatch):
     assert calls["create"] == ("t", "L1", [{"catalog_item_id": "C1", "qty": 1}], "form", "quoted", "Booking BK-0012")
     assert calls["link"] == ("D1", False, 20000)
     db.table.return_value.update.assert_called_with({"deal_id": "D1", "advance_paise": 20000})
+
+
+@pytest.fixture
+def real_orders(monkeypatch):
+    """The real deals.create_deal (only its lookups are faked), so its answer can never drift from what we read."""
+    from tests.test_bookings_engine import T1, make_db
+    db = make_db()
+    db.add("bookings", id="b0000000-0000-4000-8000-000000000001", tenant_id=T1, number=12, deal_id=None, advance_paise=0)
+    line = {"catalog_item_id": "C1", "name": "Reading", "qty": 1, "line_total_paise": 50000}
+    monkeypatch.setattr(deals, "_resolve_lines", lambda *a: [line])
+    monkeypatch.setattr(deals, "discounted_total", lambda *a: 50000)
+    monkeypatch.setattr(deals, "_next_deal_number", lambda *a: 7)
+    monkeypatch.setattr(deals, "_insert_items", lambda *a: [line])
+    monkeypatch.setattr(deals, "_charges_gst", lambda *a: True)
+    return db, T1, {**BOOKING, "id": "b0000000-0000-4000-8000-000000000001"}
+
+
+def test_an_advance_order_works_with_the_real_order_step(real_orders, monkeypatch):
+    """Live 2026-12-21: every advance since 23 Nov failed with KeyError 'id'."""
+    db, tenant, booking = real_orders
+    asked = []
+
+    async def fake_link(tenant_id, deal_id, *, amount_paise=None, **kw):
+        asked.append((deal_id, amount_paise))
+        return {"payment_link": "https://rzp.io/x", "message_sent": False}
+
+    monkeypatch.setattr(deals, "send_payment_link", fake_link)
+    out = asyncio.run(bo.create_advance_order(tenant, booking, SERVICE, 20000, db=db))
+    order = db.rows("deals")[-1]
+    assert out["payment_url"] == "https://rzp.io/x" and asked == [(order["id"], 20000)]
+    assert (db.rows("bookings")[0]["deal_id"], db.rows("bookings")[0]["advance_paise"]) == (order["id"], 20000)
+
+
+def test_came_makes_its_order_with_the_real_order_step(real_orders):
+    db, tenant, booking = real_orders
+    got = asyncio.run(bo.order_for_came(tenant, booking, SERVICE, db=db))
+    assert got == db.rows("deals")[-1]["id"] == db.rows("bookings")[0]["deal_id"]
 
 
 def test_advance_order_needs_customer_and_catalogue_item():
@@ -106,7 +143,7 @@ def test_came_reuses_the_booking_order(monkeypatch):
 
 def test_came_makes_an_order_when_none(monkeypatch):
     async def fake_create(tenant_id, lead_id, lines, source, stage="quoted", **kw):
-        return {"id": "D2", "total_paise": 50000}
+        return {"deal": {"id": "D2", "total_paise": 50000}, "items": []}
 
     monkeypatch.setattr(deals, "create_deal", fake_create)
     db = _db()

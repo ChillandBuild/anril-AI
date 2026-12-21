@@ -410,6 +410,9 @@ async def confirm(c: _Chat, who: str, start: datetime, seen: tuple[int, int]) ->
             return await days(c, who, note=f"{e.message} Please pick another day.")
         if e.message == bk.CHAT_MAX:
             return await _too_many(c)
+        if e.message == bk.NO_PAY_LINK:      # e.g. Razorpay isn't connected: trying again would never help
+            return await c.buttons("Sorry, we couldn't make the payment link, so this is not booked yet. "
+                                   "Our team can help you book it.", [TALK])
         raise
     if row["status"] == "held":
         return await _ask_advance(c, row, info["service"]["name"], info.get("payment_url"))
