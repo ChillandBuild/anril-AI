@@ -4790,7 +4790,8 @@ export const api = {
       apiFetch<OrderSendResult & { payment_link: string }>(`/api/v1/orders/${encodeURIComponent(id)}/remind`, { method: "POST" }),
     remindAll: (body: { channel: "all" | "online" | "store"; days: number; state: "waiting" | "advance"; dry_run: boolean }) =>
       apiFetch<RemindAllResult>("/api/v1/orders/remind-all", { method: "POST", body: JSON.stringify(body) }),
-    delivery: (id: string, body: { action: "working" | "ready" | "shipped" | "delivered"; handover?: "pickup" | "courier"; courier?: string; tracking_id?: string; tell_customer?: boolean }) =>
+    /** `stage` (with action "working") moves the order to that named work stage. */
+    delivery: (id: string, body: { action: "working" | "ready" | "shipped" | "delivered"; stage?: string; handover?: "pickup" | "courier"; courier?: string; tracking_id?: string; tell_customer?: boolean }) =>
       apiFetch<{ message: OrderMessageResult | null; order: OrderDetail }>(
         `/api/v1/orders/${encodeURIComponent(id)}/delivery`, { method: "POST", body: JSON.stringify(body) },
       ),
@@ -4813,7 +4814,7 @@ export const api = {
     sendQuote: (id: string) =>
       apiFetch<OrderSendResult>(`/api/v1/orders/${encodeURIComponent(id)}/send-quote`, { method: "POST" }),
     settings: () => apiFetch<OrderSettings>("/api/v1/orders/settings"),
-    saveSettings: (body: OrderSettings) =>
+    saveSettings: (body: Omit<OrderSettings, "working_label">) =>
       apiFetch<OrderSettings>("/api/v1/orders/settings", { method: "PUT", body: JSON.stringify(body) }),
     dayClosing: (day?: string) => apiFetch<DayClosing>(`/api/v1/orders/day-closing${day ? `?day=${day}` : ""}`),
     addCashExpense: (body: { day?: string; label: string; amount_paise: number; spent_by?: string }) =>
@@ -6252,8 +6253,14 @@ export type RemindAllResult = {
   sent: number; share_only: number; failed: number; left: number;
 };
 
-export type OrderMessageKind = "bill" | "confirmed" | "ready" | "shipped" | "delivered" | "reminder" | "pay_link" | "quote" | "quote_reminder" | "refund" | "cancelled";
+export type OrderMessageKind = "bill" | "confirmed" | "ready" | "shipped" | "delivered" | "reminder" | "pay_link" | "quote" | "quote_reminder" | "refund" | "cancelled" | "stage";
 export type RefundMethod = "razorpay" | "cash" | "upi" | "bank_transfer";
+
+/** One named step between the order and Ready (Order settings). */
+export interface OrderStage { name: string; tell_customer: boolean; /** the owner's own words; "" = the usual line */ message: string }
+/** Where an order is: its own copy of the stage name, its place from 0, and the next stage while it is being worked on. */
+export interface OrderWorkStage { name: string; position: number; total: number; next: string | null }
+export interface OrderStageMove { from: string | null; to: string; by: string | null; at: string }
 
 export interface OrderRow {
   id: string;
@@ -6270,6 +6277,8 @@ export interface OrderRow {
   payment_note: string;
   handover: "taken" | "pickup" | "courier" | null;
   delivery: OrderDeliveryState;
+  /** null before work starts */
+  work_stage: OrderWorkStage | null;
   courier: string | null;
   tracking_id: string | null;
   needs_packing: boolean;
@@ -6326,7 +6335,9 @@ export interface OrderDetail extends OrderRow {
   advance_note: string | null;
   /** deal_item_id -> pieces that can still go back on the shelf (part refund by items). */
   returnable: Record<string, number>;
-  settings: { working_label: string };
+  settings: { working_label: string; stages: Omit<OrderStage, "message">[] };
+  /** Each move between stages, oldest first. */
+  stage_moves: OrderStageMove[];
   /** WhatsApp shop orders only (null for staff-made orders): how they pay and where it goes. */
   shop: OrderShop | null;
 }
@@ -6340,7 +6351,10 @@ export interface OrderShop {
 }
 
 export interface OrderSettings {
+  /** the first stage's name */
   working_label: string;
+  /** 1 to 6, in order */
+  stages: OrderStage[];
   google_review_link: string;
   /** The start of each new order number, e.g. "AST-" gives AST-0011. Old orders keep theirs. */
   order_number_prefix: string;

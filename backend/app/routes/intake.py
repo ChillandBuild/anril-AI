@@ -743,11 +743,13 @@ async def _handle_deal_payment_event(payload: dict, event: str, deal_id: str, te
                 # WhatsApp shop: an abandoned checkout (nothing paid) is cancelled so it stops
                 # cluttering Orders. Its goods go back into the cart, so they can order again.
                 # A shop order with any money on it keeps the normal path below: never cancel paid money.
-                lost = mark_lost(tenant_id, deal_id, "Not paid in 24 hours", only_from=_OPEN_DEAL_STAGES)
+                # Work staff already started (past the first stage) is never cancelled: only its link goes, below.
+                lost = mark_lost(tenant_id, deal_id, "Not paid in 24 hours", only_from=_OPEN_DEAL_STAGES, only_unstarted=True)
                 if lost and shop.get("lead_id"):
                     from app.services.shop_cart import restore_from_order
                     restore_from_order(get_supabase(), tenant_id, shop["lead_id"], deal_id)
-                return {"status": "ok" if lost else "ignored", "event": event}
+                if lost:
+                    return {"status": "ok", "event": event}
             # D2: a link dying is not a lost sale. Clear it, keep the deal open. A COD shop order too:
             # a pay link nobody used just means they pay cash at the door.
             cleared = expire_deal_link(tenant_id, deal_id)

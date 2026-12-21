@@ -275,15 +275,22 @@ async def create_quote(payload: NewQuoteIn, ctx: dict = Depends(require_deals_ma
         raise _bad(e)
 
 
-# ── Order settings (middle step name, Google review link) ──────────────────────
+# ── Order settings (work stages, Google review link) ──────────────────────
 
 @router.get("/settings")
 def get_order_settings(ctx: dict = Depends(require_deals_view)):
     return orders_service.order_settings(ctx["tenant_id"])
 
 
+class StageIn(BaseModel):  # the real limits are in order_stages.clean, which says what is wrong in plain words
+    name: str = Field(max_length=200)
+    tell_customer: bool = False
+    message: str = Field("", max_length=1000)
+
+
 class OrderSettingsIn(BaseModel):
     working_label: str = Field("Working on it", max_length=30)
+    stages: list[StageIn] | None = Field(None, max_length=50)  # None: an old screen, the list stays
     google_review_link: str = Field("", max_length=300)
     order_number_prefix: str | None = Field(None, max_length=8)  # None: keep the saved one
 
@@ -593,6 +600,7 @@ class DeliveryIn(BaseModel):
     courier: str | None = Field(None, max_length=60)
     tracking_id: str | None = Field(None, max_length=80)
     tell_customer: bool = True
+    stage: str | None = Field(None, max_length=30)  # with "working": the named stage to move to
 
 
 @router.post("/{deal_id}/delivery")
@@ -602,7 +610,7 @@ async def delivery(deal_id: str, payload: DeliveryIn, ctx: dict = Depends(requir
         out = await orders_service.move_delivery(
             db, ctx["tenant_id"], deal_id, payload.action, handover=payload.handover, courier=payload.courier,
             tracking_id=payload.tracking_id, tell_customer=payload.tell_customer, user_id=ctx.get("user_id"),
-            sender=_sender(ctx),
+            sender=_sender(ctx), stage=payload.stage,
         )
     except OrderError as e:
         raise _bad(e)
@@ -697,7 +705,7 @@ async def send_update(deal_id: str, payload: SendIn, ctx: dict = Depends(require
 
 
 class SharedIn(BaseModel):
-    kind: Literal["bill", "ready", "shipped", "delivered", "reminder", "pay_link", "refund", "cancelled"]
+    kind: Literal["bill", "ready", "shipped", "delivered", "reminder", "pay_link", "refund", "cancelled", "stage"]
     text: str = Field(..., max_length=2000)
 
 

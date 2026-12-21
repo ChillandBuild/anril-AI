@@ -845,6 +845,7 @@ def mark_lost(
     created_by: str | None = None,
     only_from: tuple[str, ...] | None = None,
     only_unpaid: bool = False,
+    only_unstarted: bool = False,
     db=None,
 ) -> dict | None:
     """A won deal marked lost is a refund/cancelled sale: its stock comes back.
@@ -853,7 +854,8 @@ def mark_lost(
     deal that becomes won between the read and the write is not lost either). Automatic callers
     such as the Razorpay webhook pass the open stages: a won deal is never lost by an event.
     only_unpaid also limits the claiming UPDATE to a deal with nothing paid (orders.close_overdue_orders: a part
-    payment landing between the read and the write is never cancelled with the money on it)."""
+    payment landing between the read and the write is never cancelled with the money on it).
+    only_unstarted, the same way: an order moved past its first work stage (services/order_stages.py)."""
     db = db or get_supabase()
     current = db.table("deals").select("stage").eq("id", deal_id).eq("tenant_id", tenant_id).maybe_single().execute()
     if not current or not current.data or current.data["stage"] == "lost":
@@ -872,6 +874,8 @@ def mark_lost(
         query = query.in_("stage", list(only_from))
     if only_unpaid:
         query = query.eq("paid_paise", 0)
+    if only_unstarted:
+        query = query.is_("work_started_at", "null")
     claimed = query.execute()
     if not claimed.data:
         return None

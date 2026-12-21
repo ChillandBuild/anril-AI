@@ -14,7 +14,7 @@ import secrets
 from datetime import date, datetime, timedelta
 
 from app.services import deals as deals_service
-from app.services import orders
+from app.services import order_stages, orders
 from app.services.deals import DealError
 from app.services.orders import IST, OrderError, _now, _rupees
 
@@ -320,7 +320,7 @@ async def accept_quote(db, tenant_id: str, deal_id: str, *, via: str) -> dict:
     ready_by = (today + timedelta(days=int(deal["ready_in_days"]))).isoformat() if deal.get("ready_in_days") is not None else None
     claimed = (
         db.table("deals").update({"stage": "awaiting_payment", "accepted_at": _now().isoformat(), "ready_by": ready_by,
-                                  "delivery_status": "working"})
+                                  "delivery_status": "working", **order_stages.first(tenant_id)})
         .eq("id", deal_id).eq("tenant_id", tenant_id).eq("stage", "quoted").execute()
     ).data
     if not claimed:

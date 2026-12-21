@@ -15,12 +15,15 @@ import { leadLabelOr, leadSubLabel } from "@/lib/leadLabel";
 import { DeliveryBadge, PaymentBadge, ShopChip, Ticks, dateTime, istTime, reportSend, rupees } from "../orderUi";
 import { RefundDialog } from "../RefundDialog";
 import { stepsFor } from "../orderSteps";
+import { StageControl } from "../StageControl";
+import { canMoveStage, moveText } from "../orderStages";
 import { advanceChangeText, type AdvanceChange } from "@/lib/billBrand";
 
 const KIND_TITLE: Record<string, string> = {
   bill: "Bill", confirmed: "Order confirmed", ready: "Ready", shipped: "On the way", delivered: "Delivered",
   reminder: "Payment reminder", pay_link: "Payment link", quote: "Quote", quote_reminder: "Quote reminder", refund: "Refund",
   cancelled: "Order cancelled", cod_timeout: "Cancelled: no reply", sold_out: "Sold out before confirming",
+  auto_cancelled: "Cancelled: not paid", stage: "Stage update",
 };
 
 const UPCOMING_TITLE: Record<string, string> = {
@@ -156,6 +159,13 @@ export default function OrderPage() {
       setPayOpen(false);
       setPayAmount("");
       if (out.stock_warnings.length) toast.message(`Stock didn't go down for ${out.stock_warnings.map((w) => w.name).join(", ")}: not enough on the shelf.`);
+    });
+  }
+
+  function moveToStage(stage: string) {
+    run("stage", () => api.orders.delivery(o.id, { action: "working", stage }), (out) => {
+      if (!out.message?.sent) toast.success(`Moved to ${stage}`);
+      reportSend(o.id, "stage", out.message, () => mutate());
     });
   }
 
@@ -315,7 +325,7 @@ export default function OrderPage() {
                   </button>
                 ))}
               </div>
-            ) : <DeliveryBadge state={o.delivery} handover={o.handover} courier={o.courier} needsPacking={o.needs_packing} />
+            ) : <DeliveryBadge state={o.delivery} handover={o.handover} courier={o.courier} needsPacking={o.needs_packing} stage={o.work_stage} />
           }>
             <ol className="flex items-start">
               {steps.map((s, i) => (
@@ -354,6 +364,16 @@ export default function OrderPage() {
                   </>
                 )}
               </div>
+            )}
+            {canDeliver && canMoveStage(o) && (
+              <StageControl order={o} busy={!!busy} saving={busy === "stage"} onMove={moveToStage} />
+            )}
+            {(o.stage_moves ?? []).length > 0 && (
+              <ul className="mt-3 space-y-0.5 text-xs text-on-surface-muted" aria-label="Stage moves">
+                {o.stage_moves.map((m, i) => (
+                  <li key={i}><span className="text-[#334155]">{moveText(m)}</span>, {dateTime(m.at)}</li>
+                ))}
+              </ul>
             )}
             {nextStep && !trackOpen && (
               <button type="button" disabled={!!busy}

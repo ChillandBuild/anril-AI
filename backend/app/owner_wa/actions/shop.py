@@ -179,7 +179,7 @@ async def run_price(o: Owner, p: dict) -> Done:
 # ── orders ────────────────────────────────────────────────────────────────────
 
 ORDER = ("id, deal_number, order_code, stage, lead_id, total_paise, paid_paise, handover, delivery_status, "
-         "shop_payment, cod_confirmed_at, created_at")
+         "shop_payment, cod_confirmed_at, created_at, work_stage, work_stage_pos")
 OPEN_DELIVERY = (None, "none", "working", "ready", "shipped")
 METHODS = {"cash": "cash", "upi": "UPI", "card": "card", "bank_transfer": "bank transfer"}
 
@@ -270,6 +270,46 @@ async def run_move(o: Owner, p: dict) -> Done:
     return Done(f"Order {p['label']} is {MOVES[p['to']]}." + _told(out.get("message"), p["who"]))
 
 
+def _stages(o: Owner) -> list[dict]:
+    from app.services import orders
+    return orders.order_settings(o.tenant_id)["stages"]
+
+
+def prepare_stage(o: Owner, args: dict) -> Step:
+    """To the named stage (Order settings), else the next one."""
+    from app.services import order_stages
+    order, stages = find_order(o, args.get("order")), _stages(o)
+    have = order.get("delivery_status") or "none"
+    if have not in ("none", "working") or order.get("handover") == "taken":
+        raise Refused(f"Order {_label(order)} is already {MOVES.get(have, 'with the customer')}.")
+    now = order_stages.current(order, stages)
+    wanted = (args.get("stage") or "").strip() or (now["next"] if now else stages[0]["name"])
+    if not wanted:
+        raise Refused(f"Order {_label(order)} is at its last stage, {now['name']}. Mark it ready next.")
+    stage = next((s for s in stages if order_stages.key_of(s["name"]) == order_stages.key_of(wanted)), None)
+    if not stage:
+        raise Ask(f"Which stage is order {_label(order)} at? {', '.join(s['name'] for s in stages)}.")
+    if now and now["name"] == stage["name"]:
+        raise Refused(f"Order {_label(order)} is already at {stage['name']}.")
+    move = f"{now['name']} → {stage['name']}" if now else stage["name"]
+    told = f" {order['who']} gets a WhatsApp message." if stage["tell_customer"] else ""
+    return Step({"order_id": order["id"], "label": _label(order), "who": order["who"],
+                 "have": now["name"] if now else None, "to": stage["name"]},
+                f"Order {_label(order)} ({order['who']}): {move}.{told}")
+
+
+async def run_stage(o: Owner, p: dict) -> Done:
+    from app.services import order_stages, orders
+    from app.services.actor import sender_fields
+    row = await asyncio.to_thread(orders._load, o.db, o.tenant_id, p["order_id"])
+    now = order_stages.current(row, await asyncio.to_thread(_stages, o))
+    if (row.get("delivery_status") or "none") not in ("none", "working") or (now["name"] if now else None) != p["have"]:
+        raise Refused(f"Order {p['label']} was moved on in the meantime. Nothing was changed or sent.")
+    out = await orders.move_delivery(o.db, o.tenant_id, p["order_id"], "working", stage=p["to"], user_id=o.user_id,
+                                     sender=sender_fields(o.db, o.ctx()))
+    return Done(f"Order {p['label']} is now at {p['to']}." + _told(out.get("message"), p["who"]))
+
+
 def prepare_paid(o: Owner, args: dict) -> Step:
     order = find_order(o, args.get("order"))
     owed = _owed(order)
@@ -319,9 +359,11 @@ async def open_orders(o: Owner, _args: dict) -> Say:
         rows = [r for r in _orders(o) if _is_open(r) and r.get("stage") in ("won", "awaiting_payment")]
         if not rows:
             return Say("No open orders. 👍")
-        lines = []
+        from app.services import order_stages
+        lines, stages = [], _stages(o)
         for r in rows[:10]:
-            state = {"ready": "ready", "shipped": "on the way", "delivered": "delivered"}.get(r.get("delivery_status"), "to pack")
+            state = {"ready": "ready", "shipped": "on the way", "delivered": "delivered"}.get(
+                r.get("delivery_status"), order_stages.for_customer(r, stages) or "to pack")
             lines.append(f"{_label(r)} · {r['who']} · {rupees(r.get('total_paise'))} · {state}"
                          + (f" · {rupees(_owed(r))} to collect" if _owed(r) else " · paid"))
         more = f"\n…and {len(rows) - 10} more in Orders." if len(rows) > 10 else ""
@@ -353,6 +395,8 @@ ACTIONS = [
            ("order",), "orders"),
     Action("order_delivered", "An order reached the customer. The customer is told.", run_move, _prepare_move("delivered"),
            {"order": THE_ORDER}, ("order",), "orders"),
+    Action("order_stage", "An order moved to its next work stage, or to the stage the owner names.", run_stage, prepare_stage,
+           {"order": THE_ORDER, "stage": text_param("The stage's name, only if the owner said one")}, ("order",), "stages"),
     Action("payment_received", "The customer paid the shop directly for an order.", run_paid, prepare_paid,
            {"order": THE_ORDER, "rupees": number_param("Only if the owner said an amount"),
             "method": {"type": "string", "enum": list(METHODS), "description": "How they paid. cash if not said."}},

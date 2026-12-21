@@ -220,6 +220,8 @@ def orders_block(deals: list[dict]) -> str:
     for deal in deals:
         items = ", ".join(f"{i['name']} × {i.get('qty', 1)}" for i in deal.get("items") or []) or "items"
         state = _ORDER_STAGE_TEXT.get(deal.get("stage"), deal.get("stage") or "")
+        if deal.get("now_at"):
+            state += f" — now at: {deal['now_at']}"
         number = order_code(deal)
         lines.append(f"- {number}: {items} — {_rupees(deal.get('total_paise') or 0)} — {state}")
     return (

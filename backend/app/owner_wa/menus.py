@@ -70,6 +70,7 @@ AREAS: dict[str, Area] = {
               (("cash", "Cash"), ("upi", "UPI"), ("card", "Card")))), rows="owed"),
         Entry("send_pay_link", "Send a pay link", (ORDER,), rows="owed"),
         Entry("payment_reminder", "Payment reminder", (ORDER,), rows="owed"),
+        Entry("order_stage", "Move to next stage", (ORDER,), rows="to_move"),    # last: a tap id is a place in this list
     )),
     "stock": Area("Stock & prices", "stock", (
         Entry("mark_sold_out", "Mark sold out", (ITEM,), rows="in_stock"),
@@ -204,9 +205,10 @@ def main_menu(o: Owner, lead: str = "What would you like to do?") -> Say:
 def _allowed(o: Owner, key: str) -> list[int]:
     """The entries of this area the business uses and this person's role allows (their places in the area)."""
     area = AREAS.get(key)
-    if not area or area.part not in parts_in_use(o):
+    parts = parts_in_use(o)
+    if not area or area.part not in parts:
         return []
-    return [n for n, e in enumerate(area.entries) if o.can(ACTIONS[e.action].needs)]
+    return [n for n, e in enumerate(area.entries) if ACTIONS[e.action].part in parts and o.can(ACTIONS[e.action].needs)]
 
 
 def _reports(o: Owner) -> dict:

@@ -110,6 +110,9 @@ def _entries() -> tuple[Entry, ...]:
         # Updates on an order or booking
         Entry("order_update", "updates", "Order update", "Confirmed, ready, shipped, delivered or cancelled", "orders",
               o["update"], who + ("Order number", "Business name", "What changed", "Details link")),
+        Entry("order_stage", "updates", "Order stage",
+              "When an order moves to a stage you tell customers about", "orders", o["order_stage"],
+              who + ("Order number", "Business name", "Stage"), new=True),
         Entry("order_cancelled", "updates", "Order cancelled: not paid",
               "When an order with nothing paid is cancelled on the day you set in Payments", "balance_reminders",
               o["order_cancelled"], who + ("Order number", "Business name"), new=True),

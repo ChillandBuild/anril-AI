@@ -5,14 +5,13 @@ import { toast } from "sonner";
 import { Loader2, Settings2, X } from "lucide-react";
 import { api, type AdvanceRule, type OrderSettings } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { StagesEditor } from "./StagesEditor";
+import { stagesProblem } from "./orderStages";
 
-const STEP_NAMES = ["Working on it", "Stitching", "Packing", "Preparing", "Repairing", "Printing"];
-
-/** Owner only: the shop's advance rule, the middle step's name, the Google review link. */
+/** Owner only: the shop's advance rule, the work stages, the Google review link. */
 export function OrderSettingsDialog({ onClose, canEdit }: { onClose: () => void; canEdit: boolean }) {
   const [settings, setSettings] = useState<OrderSettings | null>(null);
   const [rule, setRule] = useState<AdvanceRule | null>(null);
-  const [custom, setCustom] = useState("");
   const [valueText, setValueText] = useState("");
   const [minText, setMinText] = useState("");
   const [saving, setSaving] = useState(false);
@@ -21,7 +20,6 @@ export function OrderSettingsDialog({ onClose, canEdit }: { onClose: () => void;
     Promise.all([api.orders.settings(), api.orders.advanceRule()]).then(([s, r]) => {
       setSettings(s);
       setRule(r);
-      if (!STEP_NAMES.includes(s.working_label)) setCustom(s.working_label);
       setValueText(r.kind === "none" ? "" : String(r.value));
       setMinText(r.min_total_paise ? String(r.min_total_paise / 100) : "");
     }).catch(() => toast.error("Couldn't load the settings"));
@@ -35,11 +33,12 @@ export function OrderSettingsDialog({ onClose, canEdit }: { onClose: () => void;
 
   async function save() {
     if (!settings || !rule) return;
+    const problem = stagesProblem(settings.stages);
+    if (problem) { toast.error(problem); return; }
     setSaving(true);
     try {
-      const label = custom.trim() || settings.working_label;
       await api.orders.saveSettings({
-        working_label: label, google_review_link: settings.google_review_link.trim(),
+        stages: settings.stages, google_review_link: settings.google_review_link.trim(),
         order_number_prefix: settings.order_number_prefix.trim() || "D-",
       });
       await api.orders.saveAdvanceRule({
@@ -91,22 +90,8 @@ export function OrderSettingsDialog({ onClose, canEdit }: { onClose: () => void;
               )}
             </div>
 
-            <div>
-              <p className="font-label text-xs font-bold text-[#0A1528]">The &ldquo;working on it&rdquo; step</p>
-              <p className="text-xs text-on-surface-muted">What your shop does between the order and Ready. It shows on every order.</p>
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {STEP_NAMES.map((n) => (
-                  <button key={n} type="button" onClick={() => { setSettings({ ...settings, working_label: n }); setCustom(""); }}
-                    aria-pressed={!custom && settings.working_label === n}
-                    className={cn("rounded-full border px-3 py-1.5 font-label text-xs font-bold",
-                      !custom && settings.working_label === n ? "border-primary bg-primary-50 text-primary-800" : "border-[#e2e8f0] text-[#334155]")}>
-                    {n}
-                  </button>
-                ))}
-                <input value={custom} onChange={(e) => setCustom(e.target.value)} maxLength={30} placeholder="Your own word" aria-label="Your own step name"
-                  className="h-8 w-36 rounded-full border border-dashed border-[#cbd5e1] px-3 text-xs focus:outline-none focus:ring-2 focus:ring-primary-200" />
-              </div>
-            </div>
+            <StagesEditor stages={settings.stages} disabled={!canEdit} orderNumber={`${settings.order_number_prefix.trim() || "D-"}0012`}
+              onChange={(stages) => setSettings({ ...settings, stages })} />
 
             <div>
               <label className="font-label text-xs font-bold text-[#0A1528]" htmlFor="order-prefix">Order number start</label>

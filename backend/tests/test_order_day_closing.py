@@ -124,7 +124,8 @@ def test_settings_keep_the_review_link_https_only(db):
         orders.save_order_settings(db, T, {"working_label": "Stitching", "google_review_link": "javascript:alert(1)"})
     with patch("app.config_dynamic.invalidate_cache"), patch("app.config_dynamic.get_setting", return_value=None):
         saved = orders.save_order_settings(db, T, {"working_label": "  Stitching ", "google_review_link": "https://g.page/r/x"})
-    assert saved == {"working_label": "Stitching", "google_review_link": "https://g.page/r/x", "order_number_prefix": "D-"}
+    assert saved == {"working_label": "Stitching", "google_review_link": "https://g.page/r/x", "order_number_prefix": "D-",
+                     "stages": [{"name": "Stitching", "tell_customer": False, "message": ""}]}
 
 
 def _prefix_rows(db):

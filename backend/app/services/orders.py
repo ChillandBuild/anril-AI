@@ -92,6 +92,12 @@ ORDER_TEMPLATES = {
         "body": "Hi {{1}}, order {{2}} from {{3}} was cancelled as it wasn't paid. Want it again? Reply here.",
         "examples": ["Priya", "D-1047", "Demo Silks"],
     },
+    # A named stage with "Tell the customer" on (services/order_stages.py).
+    "order_stage": {
+        "name": "anril_order_stage",
+        "body": "Hi {{1}}, your order {{2}} from {{3}} is now at: {{4}}. We'll update you at the next step.",
+        "examples": ["Priya", "D-1047", "Demo Silks", "Stitching"],
+    },
 }
 VIEW_BILL_EXAMPLE = "sample-bill-link"  # what Meta's reviewer sees after /bill/
 TEMPLATE_FOR_KIND = {"bill": "bill", "confirmed": "update", "ready": "update", "shipped": "update",
@@ -99,7 +105,7 @@ TEMPLATE_FOR_KIND = {"bill": "bill", "confirmed": "update", "ready": "update", "
                      "quote": "quote", "quote_reminder": "quote",
                      # WhatsApp shop COD outcomes: outside the 24-hour window they go by the update template
                      "cancelled": "update", "cod_timeout": "update", "sold_out": "update",
-                     "auto_cancelled": "order_cancelled"}
+                     "auto_cancelled": "order_cancelled", "stage": "order_stage"}
 QUOTE_ACCEPT = "quote_accept:"
 QUOTE_ASK = "quote_ask:"
 
@@ -113,20 +119,28 @@ WORKING_LABELS = ("Working on it", "Stitching", "Packing", "Preparing", "Repairi
 DEFAULT_SETTINGS = {"working_label": "Working on it", "google_review_link": ""}
 
 
-def order_settings(tenant_id: str) -> dict:
-    """The shop's order settings: the middle step's name and the Google review link."""
+def _read_settings(raw: str | None) -> dict:
     import json
-    from app.config_dynamic import get_setting
-    raw = get_setting(SETTINGS_KEY, fallback=None, tenant_id=tenant_id)
+    from app.services import order_stages
     try:
         saved = json.loads(raw) if raw else {}
     except ValueError:
         saved = {}
-    out = dict(DEFAULT_SETTINGS)
+    saved = saved if isinstance(saved, dict) else {}
+    out: dict = dict(DEFAULT_SETTINGS)
     for key in out:
-        value = (saved or {}).get(key)
+        value = saved.get(key)
         if isinstance(value, str) and value.strip():
             out[key] = value.strip()
+    out["stages"] = order_stages.from_saved(saved.get("stages"), out["working_label"])
+    out["working_label"] = out["stages"][0]["name"]
+    return out
+
+
+def order_settings(tenant_id: str) -> dict:
+    """The shop's order settings: the work stages (working_label is the first one's name) and the review link."""
+    from app.config_dynamic import get_setting
+    out = _read_settings(get_setting(SETTINGS_KEY, fallback=None, tenant_id=tenant_id))
     out["order_number_prefix"] = deals_service.order_prefix(tenant_id)
     return out
 
@@ -134,7 +148,7 @@ def order_settings(tenant_id: str) -> dict:
 def save_order_settings(db, tenant_id: str, data: dict) -> dict:
     import json
     from app.config_dynamic import invalidate_cache
-    label = " ".join(str(data.get("working_label") or "").split())[:30] or DEFAULT_SETTINGS["working_label"]
+    from app.services import order_stages
     link = str(data.get("google_review_link") or "").strip()[:300]
     if link and not re.match(r"^https://[^\s]+$", link):
         raise OrderError("The review link must start with https://")
@@ -144,7 +158,18 @@ def save_order_settings(db, tenant_id: str, data: dict) -> dict:
                   else deals_service.clean_order_prefix(data.get("order_number_prefix")))
     except DealError as e:
         raise OrderError(str(e))
-    clean = {"working_label": label, "google_review_link": link}
+    # Read from the table, not the cache: a list half a minute old must not decide what is kept.
+    rows = (db.table("app_settings").select("value").eq("tenant_id", tenant_id).eq("key", SETTINGS_KEY)
+            .limit(1).execute().data or [])
+    before = _read_settings(rows[0].get("value") if rows else None)["stages"]
+    if data.get("stages") is None:  # a screen that only knows the label: it names the first stage
+        label = " ".join(str(data.get("working_label") or "").split())[:30] or DEFAULT_SETTINGS["working_label"]
+        stages = order_stages.clean([{**before[0], "name": label}, *before[1:]])
+    else:
+        stages = order_stages.clean(data["stages"])
+    if stages[0]["name"] != before[0]["name"]:
+        order_stages.keep_old_name(db, tenant_id, before[0]["name"])
+    clean = {"working_label": stages[0]["name"], "google_review_link": link, "stages": stages}
     db.table("app_settings").upsert({
         "tenant_id": tenant_id, "key": SETTINGS_KEY, "value": json.dumps(clean), "is_secret": False,
         "updated_at": "now()",
@@ -461,6 +486,7 @@ ORDER_SELECT = (
     "customer_name, lead_id, reminders_from, reminders_sent, invoice_number, refunded_paise, quote_valid_until, "
     # the WhatsApp shop: cash on delivery rows go to To pack once confirmed and never offer Remind
     "shop_payment, cod_confirmed_at, cod_confirm_by, "
+    "work_stage, work_stage_pos, "
     "leads(id, name, phone, wa_username, wa_user_id, source, ad_name, ad_campaign_id), "
     "deal_items(name, qty, variant_label, catalog_items(item_type)), deal_payments(amount_paise, method, paid_at)"
 )
@@ -539,7 +565,9 @@ def _ago(at: datetime, now: datetime) -> str:
     return f"{mins // (60 * 24)}d ago"
 
 
-def order_row(deal: dict, now: datetime | None = None) -> dict:
+def order_row(deal: dict, now: datetime | None = None, *, stages: list[dict] | None = None) -> dict:
+    """stages (order_settings()["stages"]) adds the work stage the order is at."""
+    from app.services import order_stages
     now = now or _now()
     lead = deal.get("leads") or {}
     items = deal.get("deal_items") or []
@@ -565,6 +593,7 @@ def order_row(deal: dict, now: datetime | None = None) -> dict:
         "payment_note": _payment_note(deal, payments, now),
         "handover": deal.get("handover"),
         "delivery": delivery_state(deal),
+        "work_stage": order_stages.current(deal, stages) if stages else None,
         "courier": deal.get("courier"),
         "tracking_id": deal.get("tracking_id"),
         "needs_packing": needs_packing(deal),
@@ -593,7 +622,8 @@ def list_orders(db, tenant_id: str, *, chip: str = "all", channel: str | None = 
         query = query.gte("created_at", since.isoformat())
     deals = query.order("created_at", desc=True).limit(limit).execute().data or []
     now = _now()
-    rows = [order_row(d, now) for d in deals]
+    stages = order_settings(tenant_id)["stages"]
+    rows = [order_row(d, now, stages=stages) for d in deals]
     if q and q.strip():
         keep = {r["id"] for r in rows if _match_search(r, q)}
         deals = [d for d in deals if d["id"] in keep]
@@ -689,14 +719,16 @@ def order_detail(db, tenant_id: str, deal_id: str) -> dict:
         db.table("deal_refunds").select("id, amount_paise, method, reason, status, credit_note_number, created_at")
         .eq("deal_id", deal_id).eq("tenant_id", tenant_id).order("created_at").execute()
     ).data or []
+    from app.services import order_stages
     from app.services.business_details import get_business_details
     business = get_business_details(tenant_id, db) or {}
+    settings = order_settings(tenant_id)
     ready_preview = None
     if deal.get("stage") != "lost" and deal.get("handover") not in ("taken",) and deal.get("delivery_status") not in ("ready", "shipped", "delivered"):
         ready_preview = compose(db, tenant_id, {**deal, "payment_link": deal.get("payment_link") or "(pay link)"}, "ready")[0] \
             if balance_paise(deal) > 0 else compose(db, tenant_id, deal, "ready")[0]
     return {
-        **order_row({**deal, "leads": lead, "deal_items": items, "deal_payments": payments}),
+        **order_row({**deal, "leads": lead, "deal_items": items, "deal_payments": payments}, stages=settings["stages"]),
         "refunds": [{**r, "method_label": METHOD_LABELS.get(r["method"], "Other")} for r in refunds],
         "refundable_paise": max(int(deal.get("paid_paise") or 0) - int(deal.get("refunded_paise") or 0), 0),
         "razorpay_refundable_paise": _razorpay_refundable(db, tenant_id, deal_id),
@@ -709,7 +741,9 @@ def order_detail(db, tenant_id: str, deal_id: str) -> dict:
         "advance_note": deal.get("advance_note"),
         "advance_changes": advance_changes(db, tenant_id, deal_id),
         "returnable": _returnable(db, tenant_id, deal_id),
-        "settings": {"working_label": order_settings(tenant_id)["working_label"]},
+        "settings": {"working_label": settings["working_label"],
+                     "stages": [{k: s[k] for k in ("name", "tell_customer")} for s in settings["stages"]]},
+        "stage_moves": order_stages.moves(db, tenant_id, deal_id),
         "stage": deal.get("stage"),
         "source": deal.get("source"),
         # WhatsApp shop orders: where to ship and the cash-on-delivery state (None for staff orders).
@@ -912,6 +946,10 @@ def compose(db, tenant_id: str, deal: dict, kind: str, *, pay_link: str | None =
     if kind == "auto_cancelled":
         return (f"Order {number} was cancelled as it wasn't paid. Want it again? Reply here.",
                 [first, number, shop])
+    if kind == "stage":
+        from app.services import order_stages
+        stage = deal.get("_stage") or order_stages.one(deal.get("work_stage") or DEFAULT_SETTINGS["working_label"])
+        return order_stages.words(stage, number), [first, number, shop, stage["name"]]
     cod = deal.get("shop_payment") == "cod"
     if kind == "ready":
         pickup = deal.get("handover") != "courier"
@@ -1172,7 +1210,10 @@ async def notify(db, tenant_id: str, deal_id: str, kind: str, *, user_id: str | 
 
 def log_shared(db, tenant_id: str, deal_id: str, kind: str, text: str, user_id: str | None) -> None:
     """Staff sent it from their own phone with Share on WhatsApp."""
-    _load(db, tenant_id, deal_id)
+    deal = _load(db, tenant_id, deal_id)
+    if kind == "stage" and deal.get("work_stage"):  # told by hand: Anril doesn't tell them again
+        from app.services import order_stages
+        order_stages.claim(db, tenant_id, deal_id, deal["work_stage"])
     db.table("deal_messages").insert({
         "tenant_id": tenant_id, "deal_id": deal_id, "kind": kind, "sent_via": "share",
         "body": (text or "")[:2000], "created_by": user_id,
@@ -1300,14 +1341,19 @@ DELIVERY_ACTIONS = ("working", "ready", "shipped", "delivered")
 
 async def move_delivery(db, tenant_id: str, deal_id: str, action: str, *, handover: str | None = None,
                         courier: str | None = None, tracking_id: str | None = None, tell_customer: bool = True,
-                        user_id: str | None = None, sender: dict | None = None) -> dict:
-    if action not in DELIVERY_ACTIONS:
+                        user_id: str | None = None, sender: dict | None = None, stage: str | None = None) -> dict:
+    """stage: with "working", the named stage to move to (Order settings); without it, the plain working step."""
+    from app.services import order_stages
+    if action not in DELIVERY_ACTIONS or (stage is not None and action != "working"):
         raise OrderError("Unknown step")
     deal = _load(db, tenant_id, deal_id)
     if deal["stage"] == "lost":
         raise OrderError("This order is cancelled")
     if deal.get("handover") == "taken":
         raise OrderError("The customer already took this order")
+    move = order_stages.plan(tenant_id, deal, stage) if action == "working" else None
+    if action == "working" and move is None:
+        return {"message": None}  # already at that stage
     if is_cod(deal) and deal["stage"] == "awaiting_payment" and not deal.get("cod_confirmed_at"):
         # Staff packing a COD order nobody confirmed yet: they have spoken to the customer. It is confirmed
         # in the same locked step as the customer's own tap, so the last piece is never promised twice.
@@ -1318,7 +1364,7 @@ async def move_delivery(db, tenant_id: str, deal_id: str, action: str, *, handov
         if out["status"] != "confirmed":
             raise OrderError("This order can't be confirmed now: it timed out or was cancelled.")
     now = _now().isoformat()
-    patch: dict = {"delivery_status": action}
+    patch: dict = {"delivery_status": action, **(move["patch"] if move else {})}
     if handover in ("pickup", "courier"):
         patch["handover"] = handover
     elif not deal.get("handover"):
@@ -1335,7 +1381,17 @@ async def move_delivery(db, tenant_id: str, deal_id: str, action: str, *, handov
                       "handover": "courier"})
     if action == "delivered":
         patch["delivered_at"] = now
-    db.table("deals").update(patch).eq("id", deal_id).eq("tenant_id", tenant_id).execute()
+    query = db.table("deals").update(patch).eq("id", deal_id).eq("tenant_id", tenant_id)
+    if move and move["stage"]:
+        # Only while it is still being worked on: another person may have marked it ready, sent it or cancelled it.
+        if not (query.neq("stage", "lost").in_("delivery_status", ["none", "working"])
+                .or_("handover.is.null,handover.neq.taken").execute().data):
+            raise OrderError("This order was moved on or cancelled a moment ago. Refresh and look again.")
+        _audit(db, tenant_id, user_id, order_stages.STAGE_MOVED, deal_id, {
+            "from": move["was"], "to": move["stage"]["name"], "by_name": _actor_name(db, tenant_id, user_id)})
+        return {"message": await order_stages.tell(db, tenant_id, deal_id, move["stage"], user_id=user_id, sender=sender)
+                if tell_customer else None}
+    query.execute()
     message = None
     if tell_customer and action in ("ready", "shipped", "delivered"):
         # cash on delivery: the ready message asks them to keep the cash ready, never a pay link
@@ -1540,12 +1596,15 @@ async def create_bill(db, tenant_id: str, data: dict, *, user_id: str | None = N
                 raise  # a live save: staff fix it on screen
             # An offline bill sent later: the sale happened, so it is saved; the old balance is left out and said so.
             skipped = _skipped_previous(settle_id, int(settle_paise), e)
+    from app.services import order_stages
+    first_stage = order_stages.first(tenant_id)
     now = _now().isoformat()
     row = {
         "tenant_id": tenant_id, "lead_id": lead_id, "deal_number": deals_service._next_deal_number(db, tenant_id),
         "stage": "quoted", "source": source, "channel": channel, "handover": handover,
         "delivery_status": "delivered" if mode == "now" else "working",
         "delivered_at": now if mode == "now" else None,
+        **({} if mode == "now" else first_stage),
         "total_paise": total, "discount_paise": bill["discount_paise"], "gst_paise": bill["gst_paise"],
         "bill_type": bill_type, "buyer_gstin": gstin, "buyer_business": (data.get("business") or "").strip()[:120] or None,
         "customer_name": (data.get("name") or "").strip()[:120] or None,
@@ -1906,8 +1965,8 @@ def _booking_orders(db, deal_ids: list[str]) -> set[str]:
 
 
 def _finished(deal: dict) -> bool:
-    """Work done or handed over (Mark ready, shipped, delivered, taken): never cancelled for want of payment."""
-    return bool(deal.get("ready_at")) or deal.get("delivery_status") in ("ready", "shipped", "delivered") \
+    """Work done, handed over, or past its first stage: never cancelled for want of payment."""
+    return bool(deal.get("ready_at") or deal.get("work_started_at")) or deal.get("delivery_status") in ("ready", "shipped", "delivered") \
         or deal.get("handover") == "taken"
 
 
@@ -1955,12 +2014,12 @@ async def _close_overdue_page(db, now: datetime, rows: list[dict], days_for: dic
                 continue  # another run took it
             if int(deal.get("paid_paise") or 0) == 0 and not _finished(deal):
                 lost = deals_service.mark_lost(tenant, deal["id"], f"Not paid in {days} days",
-                                               only_from=("awaiting_payment",), only_unpaid=True, db=db)
+                                               only_from=("awaiting_payment",), only_unpaid=True, only_unstarted=True, db=db)
                 if lost:
                     cancelled += 1
                     await notify(db, tenant, deal["id"], "auto_cancelled")
                     continue
-                deal = _load(db, tenant, deal["id"])  # paid a moment ago: staff hear about it below
+                deal = _load(db, tenant, deal["id"])  # paid, or work moved on, a moment ago: staff hear about it below
                 if deal.get("stage") != "awaiting_payment" or balance_paise(deal) <= 0:
                     continue
             from app.services import alert_events

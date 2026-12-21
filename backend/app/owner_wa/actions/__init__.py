@@ -16,7 +16,7 @@ NEEDS = {
     "add_stock": "catalog.manage", "set_price": "catalog.manage", "property_units": "catalog.manage",
     "property_price": "catalog.manage", "course_batch": "catalog.manage",
     "open_orders": "deals.view", "order_ready": "deals.manage", "order_shipped": "deals.manage",
-    "order_delivered": "deals.manage", "payment_received": "deals.manage", "send_pay_link": "deals.manage",
+    "order_delivered": "deals.manage", "order_stage": "deals.manage", "payment_received": "deals.manage", "send_pay_link": "deals.manage",
     "payment_reminder": "deals.manage",
     "day_bookings": "bookings.view", "move_booking": "bookings.manage", "cancel_booking": "bookings.manage",
     "close_day": "bookings.manage",
@@ -48,6 +48,8 @@ def parts_in_use(o: Owner) -> frozenset[str]:
              .neq("item_type", "course").limit(1).execute().data)
     found = {"chats": True, "stock": bool(sells), "orders": has("deals"), "bookings": has("booking_services"),
              "property": has("catalog_items", "property"), "courses": has("catalog_items", "course")}
+    if found["orders"]:                         # moving between named stages, only when the business has more than one
+        found["stages"] = len(shop._stages(o)) > 1
     parts = frozenset(k for k, on in found.items() if on)
     _parts[o.tenant_id] = (time.monotonic(), parts)
     return parts

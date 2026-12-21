@@ -599,11 +599,11 @@ ORDER_LOOKBACK_LIMIT = 5
 
 def lead_orders(db, tenant_id: str, lead_id: str) -> list[dict]:
     """The lead's most recent product orders (not consultation bookings) with their lines,
-    for the ORDERS prompt block. Never raises."""
+    for the ORDERS prompt block; one being worked on carries "now_at", its work stage. Never raises."""
     try:
         deals = (
             db.table("deals")
-            .select("id,deal_number,order_code,stage,total_paise")
+            .select("id,deal_number,order_code,stage,total_paise,delivery_status,handover,work_stage,work_stage_pos")
             .eq("tenant_id", tenant_id)
             .eq("lead_id", lead_id)
             .is_("intake_session_id", "null")
@@ -611,6 +611,11 @@ def lead_orders(db, tenant_id: str, lead_id: str) -> list[dict]:
             .limit(ORDER_LOOKBACK_LIMIT)
             .execute()
         ).data or []
+        if any(d.get("delivery_status") == "working" for d in deals):
+            from app.services import order_stages, orders
+            stages = orders.order_settings(tenant_id)["stages"]
+            for deal in deals:
+                deal["now_at"] = order_stages.for_customer(deal, stages)
         for deal in deals:
             deal["items"] = (
                 db.table("deal_items").select("name,qty").eq("deal_id", deal["id"]).eq("tenant_id", tenant_id).execute()

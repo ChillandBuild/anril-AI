@@ -2,7 +2,8 @@
 
 import { toast } from "sonner";
 import { Check, CheckCheck, Clock3, Hourglass, PackageCheck, ShoppingBag, Store, Truck, X } from "lucide-react";
-import { api, type OrderDeliveryState, type OrderMessageKind, type OrderMessageResult, type OrderPaymentState, type OrderShop } from "@/lib/api";
+import { api, type OrderDeliveryState, type OrderMessageKind, type OrderMessageResult, type OrderPaymentState, type OrderShop, type OrderWorkStage } from "@/lib/api";
+import { showsStage } from "./orderStages";
 import { cn, formatDate } from "@/lib/utils";
 
 /** ₹1,86,400 (Indian grouping); paise only when there are some. */
@@ -78,19 +79,20 @@ export function ShopChip({ shop, open, paidPaise }: { shop: OrderShop; open: boo
   );
 }
 
-export function deliveryText(state: OrderDeliveryState, handover: string | null, courier?: string | null): string | null {
+export function deliveryText(state: OrderDeliveryState, handover: string | null, courier?: string | null, stage?: OrderWorkStage | null): string | null {
   if (state === "taken") return "Taken in store";
   if (state === "delivered") return handover === "courier" ? "Delivered" : "Picked up";
   if (state === "shipped") return courier ? `Shipped · ${courier}` : "Shipped";
   if (state === "ready") return handover === "courier" ? "Packed" : "Ready for pickup";
+  if (state === "working" && showsStage(handover, stage)) return stage.name;
   if (state === "working") return handover === "courier" ? "To pack" : "Working on it";
   return null;
 }
 
-export function DeliveryBadge({ state, handover, courier, needsPacking }: {
-  state: OrderDeliveryState; handover: string | null; courier?: string | null; needsPacking?: boolean;
+export function DeliveryBadge({ state, handover, courier, needsPacking, stage }: {
+  state: OrderDeliveryState; handover: string | null; courier?: string | null; needsPacking?: boolean; stage?: OrderWorkStage | null;
 }) {
-  const text = deliveryText(state, handover, courier) ?? (needsPacking ? "To pack" : null);
+  const text = deliveryText(state, handover, courier, stage) ?? (needsPacking ? "To pack" : null);
   if (!text) return <span className="text-on-surface-muted">—</span>;
   const Icon = state === "taken" ? Store : state === "shipped" ? Truck : state === "delivered" ? PackageCheck : PackageCheck;
   const tone = state === "taken" || state === "delivered"

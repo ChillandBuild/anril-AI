@@ -51,7 +51,7 @@ async def test_expired_shop_order_is_cancelled():
          patch("app.services.deals.mark_lost", return_value={"deal": {}, "stock_warnings": []}) as lost:
         out = await _handle_deal_payment_event({}, "payment_link.expired", "d1", "t1")
     assert out["status"] == "ok"
-    lost.assert_called_once_with("t1", "d1", "Not paid in 24 hours", only_from=("quoted", "awaiting_payment"))
+    lost.assert_called_once_with("t1", "d1", "Not paid in 24 hours", only_from=("quoted", "awaiting_payment"), only_unstarted=True)
     expire.assert_not_called()
 
 

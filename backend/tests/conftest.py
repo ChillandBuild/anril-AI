@@ -61,6 +61,20 @@ def _no_live_sms_sender_list(monkeypatch):
     monkeypatch.setattr(sms_campaigns, "get_setting", get_setting)
 
 
+@pytest.fixture(autouse=True)
+def _no_live_order_stages(monkeypatch):
+    """Every order screen, bill and move reads the shop's order settings (the work stages), which would reach the
+    real database. Default every test to "never set" (one stage, "Working on it"); a test about them patches
+    config_dynamic.get_setting itself, after this runs."""
+    from app import config_dynamic
+
+    real = config_dynamic.get_setting
+
+    def get_setting(key, fallback=None, tenant_id=None):
+        return fallback if key == "orders_settings" else real(key, fallback, tenant_id=tenant_id)
+    monkeypatch.setattr(config_dynamic, "get_setting", get_setting)
+
+
 def fake_embedding(text: str) -> list[float]:
     """A deterministic 768-dim bag-of-words vector: texts sharing words point the same way."""
     import hashlib

@@ -33,4 +33,12 @@ describe("stepsFor", () => {
     const s = stepsFor(order({ handover: "courier", payments: [pay("advance", "2026-11-10T10:00:00Z")] }));
     expect(s.map((x) => x.key)).toEqual(["ordered", "ready", "shipped", "delivered"]);
   });
+  it("the working step carries the order's own stage, on a courier order too when there are stages", () => {
+    const work_stage = { name: "Trial", position: 2, total: 3, next: null };
+    const settings = { working_label: "Cutting", stages: [] };
+    expect(stepsFor(order({ delivery: "working", work_stage, settings }))[1]).toMatchObject({ key: "working", label: "Trial", done: true });
+    expect(stepsFor(order({ delivery: "none", work_stage: null, settings }))[1]).toMatchObject({ label: "Cutting", done: false });
+    const courier = stepsFor(order({ handover: "courier", delivery: "working", work_stage }));
+    expect(courier.map((x) => x.label)).toEqual(["Ordered", "Trial", "Packed", "Shipped", "Delivered"]);
+  });
 });

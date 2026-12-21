@@ -135,6 +135,20 @@ export function OrdersTab({ canManage }: { canManage: boolean }) {
     }
   }
 
+  async function toStage(row: OrderRow, stage: string) {
+    setBusy(row.id);
+    try {
+      const out = await api.orders.delivery(row.id, { action: "working", stage });
+      if (!out.message?.sent) toast.success(`Moved to ${stage}`);
+      reportSend(row.id, "stage", out.message, () => mutate());
+      await mutate();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Couldn't move it");
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function rowAction(row: OrderRow) {
     if (row.next_action === "remind") {
       setBusy(row.id);
@@ -329,7 +343,13 @@ export function OrdersTab({ canManage }: { canManage: boolean }) {
                       <div className="mt-1 max-w-[200px] truncate text-[11px] text-[#64748b]">{row.payment_note}</div>
                     </td>
                     <td className="px-4 py-3">
-                      <DeliveryBadge state={row.delivery} handover={row.handover} courier={row.courier} needsPacking={row.needs_packing} />
+                      <DeliveryBadge state={row.delivery} handover={row.handover} courier={row.courier} needsPacking={row.needs_packing} stage={row.work_stage} />
+                      {canManage && row.work_stage?.next && (
+                        <button type="button" disabled={busy === row.id} onClick={(e) => { e.stopPropagation(); void toStage(row, row.work_stage!.next!); }}
+                          className="mt-1 block max-w-[180px] truncate font-label text-[11px] font-bold text-primary-700 hover:text-primary-900 disabled:opacity-50">
+                          Next: {row.work_stage.next}
+                        </button>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
                       {canManage || row.next_action === "open" ? (

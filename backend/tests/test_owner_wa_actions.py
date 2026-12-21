@@ -64,6 +64,42 @@ async def test_an_order_is_found_by_customer_and_not_moved_twice(o):
         shop._prepare_move("shipped")(o, {"order": "43"})
 
 
+def stages(db, *names):
+    import json
+    rows = [{"name": n, "tell_customer": True, "message": ""} for n in names]
+    db.add("app_settings", tenant_id=SHOP, key="orders_settings", value=json.dumps({"stages": rows}))
+    return patch("app.config_dynamic.get_setting", side_effect=lambda key, fallback=None, tenant_id=None: next(
+        (r["value"] for r in db.rows("app_settings") if r["key"] == key and r["tenant_id"] == tenant_id), fallback))
+
+
+@pytest.mark.asyncio
+async def test_an_order_goes_to_its_next_stage_or_the_one_named(o):
+    made = order(o, handover="pickup")
+    with stages(o.db, "Cutting", "Stitching", "Trial"):
+        assert "stages" in actions.parts_in_use(o)
+        step = shop.prepare_stage(o, {"order": "43"})
+        assert step.line == "Order MF-0043 (Lakshmi): Cutting → Stitching. Lakshmi gets a WhatsApp message."
+        assert shop.prepare_stage(o, {"order": "43", "stage": "trial"}).params["to"] == "Trial"
+        with pytest.raises(Ask, match="Cutting, Stitching, Trial"):
+            shop.prepare_stage(o, {"order": "43", "stage": "Painting"})
+        with patch("app.services.orders.move_delivery", AsyncMock(return_value={"message": {"sent": True}})) as move:
+            done = await shop.run_stage(o, step.params)
+        assert move.await_args.args[1:] == (SHOP, made["id"], "working") and move.await_args.kwargs["stage"] == "Stitching"
+        assert done.text == "Order MF-0043 is now at Stitching. Lakshmi has been told on WhatsApp."
+        made.update({"work_stage": "Trial", "work_stage_pos": 2})
+        with pytest.raises(Refused, match="last stage"):
+            shop.prepare_stage(o, {"order": "43"})
+        with pytest.raises(Refused, match="meantime"):
+            await shop.run_stage(o, step.params)
+        assert "· Trial ·" in (await shop.open_orders(o, {})).text
+
+
+def test_a_business_with_one_stage_is_never_offered_stages(o):
+    order(o)
+    with stages(o.db, "Packing"):
+        assert "order_stage" not in {a.name for a in actions.offered(o)}
+
+
 @pytest.mark.asyncio
 async def test_cash_is_recorded_for_what_is_owed_and_never_more(o):
     made = order(o, paid_paise=0, stage="awaiting_payment")

@@ -299,7 +299,8 @@ def order_details(order_id: str) -> dict:
             .eq("id", deal["lead_id"]).eq("tenant_id", tenant).maybe_single().execute()
         )
         lead = (found.data if found else None) or {}
-    summary = orders_service.order_row({**deal, "leads": lead, "deal_items": items, "deal_payments": payments})
+    summary = orders_service.order_row({**deal, "leads": lead, "deal_items": items, "deal_payments": payments},
+                                       stages=orders_service.order_settings(tenant)["stages"])
     keep = ("stage", "source", "discount_paise", "gst_paise", "bill_type", "notes", "ready_by", "ready_at",
             "shipped_at", "delivered_at", "won_at", "lost_reason", "invoice_issued_at", "advance_paise")
     return _clean({
