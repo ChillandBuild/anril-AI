@@ -85,6 +85,37 @@ class SaveWrapupTests(_Base):
             "manual_ended_at": "2026-09-27T08:01:35+00:00",
         })
 
+    def test_sim_length_measured_by_the_phone_is_never_overridden(self):
+        """An old open tab still sends end = now: a 55 s call must not become 6 days (or be refused)."""
+        for typed in (10_800, 505_440):
+            body = {"manual_status": "not_picked", "duration_seconds": typed,
+                    "manual_started_at": "2026-12-15T09:35:00+00:00", "manual_ended_at": "2026-12-21T05:59:00+00:00"}
+            for measured in (55, 0):
+                with self.subTest(typed=typed, measured=measured):
+                    res, apply, _ = self._save({**SIM, "call_sid": "4711", "duration_seconds": measured}, body)
+                    self.assertEqual(res.status_code, 200)
+                    self.assertEqual(apply.await_args.kwargs["log_extra"], {})
+
+    def test_unmeasured_sim_call_over_a_day_gets_a_plain_message(self):
+        res, apply, _ = self._save({**SIM, "call_sid": None}, {"manual_status": "not_picked", "duration_seconds": 86_401})
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("24 hours", res.json()["detail"])
+        apply.assert_not_awaited()
+
+    def test_old_unmeasured_sim_call_saves_without_a_length(self):
+        res, apply, _ = self._save({**SIM, "call_sid": None}, {"manual_status": "not_picked"})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(apply.await_args.kwargs["log_extra"], {})
+
+    def test_wrapup_reads_the_phone_apps_call_id(self):
+        db = _log_db(SIM)
+        with patch("app.routes.calls.get_supabase", return_value=db), \
+             patch("app.routes.calls.apply_wrapup", AsyncMock(return_value={"call_status": None, "next_action_at": None, "deal_id": None})), \
+             patch("app.routes.calls.finalize_call_score", return_value=None):
+            self.client.patch(f"/api/v1/calls/{CALL_ID}/outcome", json={"manual_status": "not_picked"})
+        columns = [c.args[0] for c in db.table.return_value.select.call_args_list]
+        self.assertTrue(any("call_sid" in c and "follow_up_job_id" in c for c in columns), columns)
+
     def test_naive_time_is_read_as_ist(self):
         _, apply, _ = self._save(CLOUD, {**WARM, "next_action_at": "2030-01-06T10:00:00"})
         self.assertEqual(apply.await_args.kwargs["wrapup"]["next_action_at"], datetime(2030, 1, 6, 4, 30, tzinfo=timezone.utc))

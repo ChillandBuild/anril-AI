@@ -7,8 +7,9 @@ import { useActiveCall } from "../../contexts/ActiveCallContext";
 import { pickCallbackJobId, type PinnedCallbackJob } from "./pickCallbackJobId";
 import { fetchNotes, fetchTodayCallbacks, saveNote, createCallback } from "./notes-api";
 import { isMobileDialSurface, openNativeDialer } from "./sim-dialer";
-import { formatIstWhen, fromIstInputs, toIstInputs } from "@/lib/call-wrapup";
+import { formatIstWhen } from "@/lib/call-wrapup";
 import { applyContext, applySuggestion, draftError, draftToPayload, emptyDraft, type WrapupDraft } from "./wrapup-draft";
+import { simTimingFromLog, simTimingPayload, simTimingProblem, toDateTimeInput, wrapupSaveError } from "./sim-timing";
 import type { LeadDetailPanelProps } from "../components/LeadDetailPanel";
 
 interface UseCallingCockpitArgs {
@@ -90,6 +91,7 @@ export function useCallingCockpit({ callerId, blockingWrapups, refreshQueue }: U
   const [wrapupSaving, setWrapupSaving] = useState(false);
   const [wrapupStartedAt, setWrapupStartedAt] = useState("");
   const [wrapupEndedAt, setWrapupEndedAt] = useState("");
+  const [wrapupMeasuredSeconds, setWrapupMeasuredSeconds] = useState<number | null>(null);
   const [pendingWrapups, setPendingWrapups] = useState<CallLog[]>([]);
 
   // Live script panel
@@ -124,28 +126,10 @@ export function useCallingCockpit({ callerId, blockingWrapups, refreshQueue }: U
 
   // SIM call timing is entered as tenant-local IST, whatever timezone the telecaller's device is
   // set to -- these always go through call-wrapup.ts's IST helpers, never the machine's own zone.
-  function toDateTimeInput(date: Date) {
-    const { date: d, time: t } = toIstInputs(date);
-    return `${d}T${t}`;
-  }
-
-  function inputToIso(value: string) {
-    if (!value) return undefined;
-    const [d, t] = value.split("T");
-    return fromIstInputs(d, t)?.toISOString();
-  }
-
-  function secondsBetween(start: string, end: string) {
-    const startIso = inputToIso(start);
-    const endIso = inputToIso(end);
-    if (!startIso || !endIso) return undefined;
-    const diff = Math.round((new Date(endIso).getTime() - new Date(startIso).getTime()) / 1000);
-    return Number.isFinite(diff) ? Math.max(0, diff) : undefined;
-  }
-
   function primeSimWrapup(startedAt: Date) {
     setWrapupStartedAt(toDateTimeInput(startedAt));
     setWrapupEndedAt(toDateTimeInput(new Date()));
+    setWrapupMeasuredSeconds(null);
     setCallStatus("ended");
     setShowWrapupModal(true);
   }
@@ -618,6 +602,7 @@ export function useCallingCockpit({ callerId, blockingWrapups, refreshQueue }: U
     setWrapupContext(null);
     setWrapupStartedAt("");
     setWrapupEndedAt("");
+    setWrapupMeasuredSeconds(null);
   }
 
   async function sendSimHandoffToMobile() {
@@ -648,8 +633,10 @@ export function useCallingCockpit({ callerId, blockingWrapups, refreshQueue }: U
     });
     setActiveCallProvider(log.provider ?? "telecmi");
     if (log.provider === "sim_basic") {
-      setWrapupStartedAt(log.manual_started_at ? toDateTimeInput(new Date(log.manual_started_at)) : toDateTimeInput(new Date(log.created_at)));
-      setWrapupEndedAt(log.manual_ended_at ? toDateTimeInput(new Date(log.manual_ended_at)) : toDateTimeInput(new Date()));
+      const timing = simTimingFromLog(log);
+      setWrapupStartedAt(timing.startedAt);
+      setWrapupEndedAt(timing.endedAt);
+      setWrapupMeasuredSeconds(timing.measuredSeconds);
     }
     setCallStatus("ended");
     setShowWrapupModal(true);
@@ -657,7 +644,10 @@ export function useCallingCockpit({ callerId, blockingWrapups, refreshQueue }: U
 
   async function handleWrapupSubmit() {
     if (!activeCallCtx) return;
-    const problem = draftError(wrapupDraft, new Date(), !!wrapupContext?.never_connected);
+    const simTimes = activeCallProvider === "sim_basic"
+      ? { startedAt: wrapupStartedAt, endedAt: wrapupEndedAt, measuredSeconds: wrapupMeasuredSeconds }
+      : null;
+    const problem = draftError(wrapupDraft, new Date(), !!wrapupContext?.never_connected) ?? (simTimes && simTimingProblem(simTimes));
     if (problem) {
       toast.error(problem);
       return;
@@ -683,12 +673,9 @@ export function useCallingCockpit({ callerId, blockingWrapups, refreshQueue }: U
         }
       }
 
-      const isSim = activeCallProvider === "sim_basic";
       const saved = await api.calls.saveWrapup(callLogId, {
         ...draftToPayload(wrapupDraft),
-        duration_seconds: isSim ? secondsBetween(wrapupStartedAt, wrapupEndedAt) : undefined,
-        manual_started_at: isSim ? inputToIso(wrapupStartedAt) : undefined,
-        manual_ended_at: isSim ? inputToIso(wrapupEndedAt) : undefined,
+        ...(simTimes ? simTimingPayload(simTimes) : {}),
       });
       setPinnedCallbackJob(null); // the Interested page's row is closed now; a later call links normally
       const notes = wrapupDraft.notes.trim();
@@ -720,12 +707,7 @@ export function useCallingCockpit({ callerId, blockingWrapups, refreshQueue }: U
       loadCallbacks();
       loadPendingWrapups();
     } catch (err: unknown) {
-      const errorObj = err as { status?: number; message?: string };
-      if (errorObj?.status === 422) {
-        toast.error("The app was updated — please refresh the page and save again.");
-      } else {
-        toast.error(err instanceof Error ? err.message : "Failed to submit wrap-up");
-      }
+      toast.error(wrapupSaveError(err));
     } finally {
       setWrapupSaving(false);
     }
@@ -815,6 +797,7 @@ export function useCallingCockpit({ callerId, blockingWrapups, refreshQueue }: U
     setWrapupStartedAt,
     wrapupEndedAt,
     setWrapupEndedAt,
+    wrapupMeasuredSeconds,
     wrapupSaving,
     handleWrapupSubmit,
     pendingWrapups,
