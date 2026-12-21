@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { AlertTriangle, Power, PowerOff } from "lucide-react";
+import { toast } from "sonner";
 import { operatorFetch } from "@/lib/operator";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import type { OverviewData } from "../types";
@@ -21,11 +22,14 @@ export function SuspendView({ tenantId, overview, onReload, setError }: {
   async function handleToggleStatus() {
     setSaving(true);
     try {
-      await operatorFetch(`/api/v1/operator/clients/${tenantId}/status`, {
+      const res = await operatorFetch<{ attendance_told?: boolean }>(`/api/v1/operator/clients/${tenantId}/status`, {
         method: "PATCH",
         body: JSON.stringify({ status: isActive ? "suspended" : "active" }),
       });
       onReload();
+      if (res?.attendance_told === false) {
+        toast.error("Saved, but Staff Attendance could not be told. Activate and suspend again in a few minutes.");
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to update status");
     } finally {

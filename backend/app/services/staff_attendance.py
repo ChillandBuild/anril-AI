@@ -25,7 +25,7 @@ from urllib.parse import urlencode
 import httpx
 
 from app.config import settings
-from app.config_dynamic import get_setting, invalidate_cache
+from app.config_dynamic import get_setting, get_setting_strict, invalidate_cache
 from app.db.supabase import get_supabase
 
 logger = logging.getLogger(__name__)
@@ -33,8 +33,11 @@ logger = logging.getLogger(__name__)
 SETTINGS_KEY = "staff_attendance"
 FEATURE = "staff_attendance"          # what /team/me lists, so the menu shows the row
 LINK_SECONDS = 120                    # the attendance service accepts at most 300
-RETRY_DELAYS = (0, 10, 20, 30)        # first try + 3 more, about a minute; it handles each message id once
+RETRY_DELAYS = (0, 10, 20, 30, 60, 120, 240)  # about 8 minutes, longer than a deploy of it; it handles each message id once
+TOKEN_RETRY_SECONDS = 60              # after a failed token hand-over, so a hanging service can't tie up our threads
 MIN_SECRET = 32
+_token_wait: dict[str, float] = {}    # tenant -> when to try its token again
+_running: set[asyncio.Task] = set()   # keeps the hand-over tasks alive until they are done
 
 
 class AttendanceError(RuntimeError):
@@ -54,10 +57,11 @@ def _base() -> str:
 
 # ---------- the switch ----------
 
-def get_config(tenant_id: str) -> dict:
-    """This client's switch. Missing or broken = off."""
+def get_config(tenant_id: str, strict: bool = False) -> dict:
+    """This client's switch. Missing or broken = off. strict: a failed database read raises instead of looking like off."""
+    read = get_setting_strict if strict else get_setting
     try:
-        data = json.loads(get_setting(SETTINGS_KEY, tenant_id=tenant_id) or "{}")
+        data = json.loads(read(SETTINGS_KEY, tenant_id=tenant_id) or "{}")
     except (TypeError, ValueError):
         logger.warning("staff_attendance setting is not valid JSON for tenant %s", tenant_id)
         data = {}
@@ -106,8 +110,10 @@ def numbers(tenant_id: str) -> list[dict]:
 def is_attendance_number(tenant_id: str, phone_number_id: str | None) -> bool:
     """Attendance is using this number, so Anril must not send on it or make it Main: customers' answers would go to
     attendance instead of the chats."""
+    if not tenant_id or not phone_number_id:
+        return False
     config = get_config(tenant_id)
-    return config["enabled"] and bool(phone_number_id) and config["phone_number_id"] == phone_number_id
+    return config["enabled"] and config["phone_number_id"] == phone_number_id
 
 
 def _creds(tenant_id: str) -> tuple[str, str, str]:
@@ -136,7 +142,7 @@ def switch_on(tenant_id: str, name: str, phone_number_id: str | None, owner_what
     if whatsapp and not 11 <= len(whatsapp) <= 15:
         raise ValueError("The owner's WhatsApp number needs the country code, like 919876543210.")
 
-    old = get_config(tenant_id)
+    old = get_config(tenant_id, strict=True)
     owner = {"name": name[:60], "username": old["owner_username"] or f"t-{tenant_id}"}  # read only when the company is made
     if whatsapp:
         owner["whatsapp"] = whatsapp
@@ -156,7 +162,7 @@ def switch_on(tenant_id: str, name: str, phone_number_id: str | None, owner_what
 def switch_off(tenant_id: str) -> dict:
     """Pause the company (nothing is deleted there), then save. If the service can't be told, the switch stays on:
     otherwise it would keep messaging the staff while Anril says it is off."""
-    old = get_config(tenant_id)
+    old = get_config(tenant_id, strict=True)
     if old["enabled"]:
         _partner_call({"anril_business_id": tenant_id, "status": "suspended"})
     new = {**old, "enabled": False}
@@ -164,23 +170,26 @@ def switch_off(tenant_id: str) -> dict:
     return new
 
 
-def client_status_changed(tenant_id: str, status: str) -> None:
-    """The client was suspended (or let back in) in Anril: attendance follows. Best effort, it must not block that."""
+def client_status_changed(tenant_id: str, status: str) -> bool:
+    """The client was suspended (or let back in) in Anril: attendance follows. It must not block that, so a failure is
+    returned as False for the console to show."""
     try:
         if get_config(tenant_id)["enabled"]:
             _partner_call({"anril_business_id": tenant_id, "status": status})
+        return True
     except Exception:
         logger.exception("staff attendance was not told that tenant %s is now %s", tenant_id, status)
+        return False
 
 
-def _partner_call(body: dict) -> dict:
+def _partner_call(body: dict, timeout: float = 20) -> dict:
     """POST /api/partner/companies, signed over the exact bytes sent. Upsert by anril_business_id, so it is safe to repeat."""
     raw = json.dumps(body, separators=(",", ":")).encode()
     ts = str(int(time.time()))
     signature = hmac.new((settings.anril_partner_secret or "").encode(), f"{ts}.".encode() + raw, hashlib.sha256).hexdigest()
     try:
         res = httpx.post(
-            f"{_base()}/api/partner/companies", content=raw, timeout=20,
+            f"{_base()}/api/partner/companies", content=raw, timeout=timeout,
             headers={"Content-Type": "application/json", "X-Anril-Timestamp": ts, "X-Anril-Signature": signature},
         )
     except httpx.HTTPError as e:
@@ -206,10 +215,15 @@ def sync_token(tenant_id: str) -> None:
         if not config["enabled"]:
             return
         token, waba, fingerprint = _creds(tenant_id)
-        if not token or not waba or fingerprint == config["creds_print"]:
+        if not token or not waba or fingerprint == config["creds_print"] or time.monotonic() < _token_wait.get(tenant_id, 0):
             return
-        _partner_call({"anril_business_id": tenant_id, "wa_token": token, "waba_id": waba})
-        _save_config(tenant_id, {**config, "creds_print": fingerprint})
+        _token_wait[tenant_id] = time.monotonic() + TOKEN_RETRY_SECONDS
+        _partner_call({"anril_business_id": tenant_id, "wa_token": token, "waba_id": waba}, timeout=5)
+        invalidate_cache(SETTINGS_KEY)
+        now = get_config(tenant_id, strict=True)
+        if now == config:  # the operator changed the switch meanwhile: never put the old one back
+            _save_config(tenant_id, {**config, "creds_print": fingerprint})
+        _token_wait.pop(tenant_id, None)
     except Exception:
         logger.exception("staff attendance did not get tenant %s's new WhatsApp token; trying again on next use", tenant_id)
 
@@ -233,11 +247,12 @@ def with_feature(features: list[str], ctx: dict) -> list[str]:
     return out
 
 
-def sign_in_link(username: str) -> str:
-    """A one-time link that opens the attendance panel signed in as `username`. Only ever the caller's own login."""
+def sign_in_link(username: str, tenant_id: str) -> str:
+    """A one-time link that opens the attendance panel signed in as `username`. The service refuses it unless that login
+    belongs to this tenant's company, so even a wrong stored username can't open another client's."""
     exp, nonce = int(time.time()) + LINK_SECONDS, secrets.token_urlsafe(12)
-    signature = hmac.new((settings.anril_sso_secret or "").encode(), f"{username}.{exp}.{nonce}".encode(), hashlib.sha256).hexdigest()
-    return f"{_base()}/sso?" + urlencode({"u": username, "exp": exp, "n": nonce, "sig": signature})
+    signature = hmac.new((settings.anril_sso_secret or "").encode(), f"{username}.{exp}.{nonce}.{tenant_id}".encode(), hashlib.sha256).hexdigest()
+    return f"{_base()}/sso?" + urlencode({"u": username, "exp": exp, "n": nonce, "b": tenant_id, "sig": signature})
 
 
 # ---------- WhatsApp messages ----------
@@ -267,6 +282,13 @@ def take(payload: dict, tenant_id: str) -> tuple[bool, dict]:
         return (True, {**payload, "entry": entries}) if taken else (False, payload)
     except (KeyError, TypeError, AttributeError):  # an odd body: the normal handling deals with it
         return False, payload
+
+
+def hand_over(raw: bytes, signature: str, tenant_id: str) -> None:
+    """Start forward() on its own: the other messages in the same body never wait for its retries, and can't stop it."""
+    task = asyncio.get_running_loop().create_task(forward(raw, signature, tenant_id))
+    _running.add(task)
+    task.add_done_callback(_running.discard)
 
 
 async def forward(raw: bytes, signature: str, tenant_id: str) -> bool:

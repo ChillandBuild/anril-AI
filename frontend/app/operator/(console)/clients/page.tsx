@@ -3,6 +3,7 @@ import { formatDate } from "@/lib/utils";
 import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, RefreshCw, PowerOff, Power, List, LayoutGrid, Copy, Check, Eye, EyeOff, X } from "lucide-react";
+import { toast } from "sonner";
 import { operatorFetch } from "@/lib/operator";
 import { fleetWaitingByTenant, waitingColumnText, type FleetWaitingResponse } from "@/components/brain/operatorBrain";
 import { OnboardingWizard } from "../components/onboarding-wizard";
@@ -101,12 +102,13 @@ export default function OperatorPage() {
     setStatusLoading(true);
     const newStatus = statusTarget.status === "active" ? "suspended" : "active";
     try {
-      await operatorFetch(`/api/v1/operator/clients/${statusTarget.id}/status`, {
+      const res = await operatorFetch<{ attendance_told?: boolean }>(`/api/v1/operator/clients/${statusTarget.id}/status`, {
         method: "PATCH",
         body: JSON.stringify({ status: newStatus }),
       });
       setStatusTarget(null);
       await load();
+      if (res?.attendance_told === false) toast.error(`${statusTarget.name}: saved, but Staff Attendance could not be told. Do it again in a few minutes.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to update status");
     } finally {
@@ -153,10 +155,11 @@ export default function OperatorPage() {
 
     for (const client of targets) {
       try {
-        await operatorFetch(`/api/v1/operator/clients/${client.id}/status`, {
+        const res = await operatorFetch<{ attendance_told?: boolean }>(`/api/v1/operator/clients/${client.id}/status`, {
           method: "PATCH",
           body: JSON.stringify({ status: bulkAction }),
         });
+        if (res?.attendance_told === false) toast.error(`${client.name}: saved, but Staff Attendance could not be told. Do it again in a few minutes.`);
         succeeded++;
       } catch {
         failedNames.push(client.name);

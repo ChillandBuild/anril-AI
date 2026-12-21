@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { api } from "@/lib/api";
+import { rememberAttendance } from "@/lib/staffAttendanceLogout";
 
 /* Staff Attendance: the attendance panel (its own service) shown inside Anril, signed in as this business's owner.
  * Not the telecallers' attendance, which is Team > Attendance. */
@@ -14,7 +15,9 @@ export default function StaffAttendancePage() {
     setError(null);
     setUrl(null);
     try {
-      setUrl((await api.staffAttendance.link()).url);
+      const link = (await api.staffAttendance.link()).url;
+      rememberAttendance(link);
+      setUrl(link);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not open Staff Attendance.");
     }

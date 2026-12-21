@@ -28,7 +28,7 @@ def open_link(response: Response, background_tasks: BackgroundTasks, ctx: dict =
         raise HTTPException(status_code=404, detail="Staff Attendance is not switched on for this business.")
     background_tasks.add_task(staff_attendance.sync_token, ctx["tenant_id"])
     response.headers["Cache-Control"] = "no-store"
-    return {"url": staff_attendance.sign_in_link(config["owner_username"])}
+    return {"url": staff_attendance.sign_in_link(config["owner_username"], ctx["tenant_id"])}
 
 
 class StaffAttendancePayload(BaseModel):
@@ -40,7 +40,7 @@ class StaffAttendancePayload(BaseModel):
 
 
 def _tenant(tenant_id: str) -> dict:
-    row = get_supabase().table("tenants").select("id, name").eq("id", tenant_id).maybe_single().execute()
+    row = get_supabase().table("tenants").select("id, name, status").eq("id", tenant_id).maybe_single().execute()
     if not row or not row.data:
         raise HTTPException(status_code=404, detail="Tenant not found")
     return row.data
@@ -62,6 +62,8 @@ def get_switch(tenant_id: str, _admin: dict = Depends(get_system_admin)):
 def update_switch(tenant_id: str, payload: StaffAttendancePayload, _admin: dict = Depends(get_system_admin)):
     tenant = _tenant(tenant_id)
     old = _shown(staff_attendance.get_config(tenant_id))
+    if payload.enabled and tenant.get("status") == "suspended":
+        raise HTTPException(status_code=400, detail="This client is suspended. Activate them first.")
     try:
         if payload.enabled:
             new = staff_attendance.switch_on(

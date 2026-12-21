@@ -256,6 +256,12 @@ async def sync_all_numbers_from_meta(
     return {**_pool_response(db, tenant_id, rows), "synced": synced, "failed": failed}
 
 
+def _refuse_attendance_number(db, tenant_id: str, number_id: UUID) -> None:
+    rows = db.table("phone_numbers").select("meta_phone_number_id").eq("id", str(number_id)).eq("tenant_id", tenant_id).limit(1).execute().data
+    if rows and is_attendance_number(tenant_id, rows[0].get("meta_phone_number_id")):
+        raise HTTPException(status_code=400, detail="Staff Attendance uses this number, so it stays paused here. Ask Anril to move attendance to another number first.")
+
+
 @router.patch("/{number_id}")
 async def update_phone_number(
     number_id: UUID,
@@ -295,9 +301,7 @@ async def update_phone_number(
     # is blocked until the client either sets it primary or upgrades.
     attempting_activation = payload.status == "active" or payload.paused_outbound is False
     if payload.role == "primary" or payload.paused_outbound is False:
-        used = db.table("phone_numbers").select("meta_phone_number_id").eq("id", str(number_id)).eq("tenant_id", tenant_id).limit(1).execute().data
-        if used and is_attendance_number(tenant_id, used[0].get("meta_phone_number_id")):
-            raise HTTPException(status_code=400, detail="Staff Attendance uses this number, so it stays paused here. Ask Anril to move attendance to another number first.")
+        _refuse_attendance_number(db, tenant_id, number_id)
     if attempting_activation and payload.role != "primary":
         unlocked_ids = get_unlocked_number_ids(db, tenant_id)
         if str(number_id) not in unlocked_ids:
@@ -384,6 +388,7 @@ async def delete_phone_number(
     """Hard delete a phone number. FK on incidents.phone_number_id is ON
     DELETE SET NULL so historical incidents stay intact, just lose the ref."""
     db = get_supabase()
+    _refuse_attendance_number(db, tenant_id, number_id)  # without its row, Anril can't tell whose messages they are
     active_result = (
         db.table("phone_numbers")
         .select("id")

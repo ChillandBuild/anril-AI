@@ -3,6 +3,7 @@ import { useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { API_URL, getAuthHeaders } from "@/lib/api";
 import { clearRoleCache } from "@/app/dashboard/contexts/AuthRoleContext";
+import { logoutAttendance } from "@/lib/staffAttendanceLogout";
 import { createClient } from "@/lib/supabase/client";
 
 export function useLogout() {
@@ -20,6 +21,7 @@ export function useLogout() {
       });
     } catch {}
     const supabase = createClient();
+    await logoutAttendance();
     await supabase.auth.signOut({ scope: "local" });
     router.push("/login");
     router.refresh();

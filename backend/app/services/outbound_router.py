@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from app.db.supabase import get_supabase
 from app.services.number_health import broadcast_cap, can_broadcast, portfolio_limit
 from app.services.numbers_pool import get_unlocked_number_ids
+from app.services.staff_attendance import is_attendance_number
 from app.services import wa_windows
 from app.services.wa_identity import is_bsuid
 
@@ -202,6 +203,8 @@ def reply_number_for(db, tenant_id: str, last_inbound_phone_number_id: str | Non
     business's number."""
     if not last_inbound_phone_number_id:
         return None
+    if is_attendance_number(tenant_id, last_inbound_phone_number_id):
+        return None  # they wrote before it became the attendance number; their answer would go to attendance
     try:
         rows = (
             db.table("phone_numbers").select("id")

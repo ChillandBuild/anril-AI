@@ -791,9 +791,12 @@ def update_status(tenant_id: str, payload: UpdateStatusPayload, _admin: dict = D
         target_id=tenant_id,
         metadata={"old_status": (current.data or {}).get("status"), "new_status": payload.status},
     )
-    if (current.data or {}).get("status") != payload.status:
-        client_status_changed(tenant_id, payload.status)
-    return {"tenant_id": tenant_id, "status": payload.status}
+    # "suspended" goes out every time, so it can be repeated after a failure; "active" only on a change, because the
+    # attendance seller page can pause a company too.
+    told = True
+    if payload.status == "suspended" or (current.data or {}).get("status") != payload.status:
+        told = client_status_changed(tenant_id, payload.status)
+    return {"tenant_id": tenant_id, "status": payload.status, "attendance_told": told}
 
 
 @router.get("/clients/{tenant_id}/calling-provider")

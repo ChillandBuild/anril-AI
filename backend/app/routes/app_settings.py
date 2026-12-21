@@ -39,7 +39,9 @@ class SettingsUpdate(BaseModel):
 
 # SMS connection settings are operator-managed; tenants cannot replace provider keys or
 # callback secrets through the general settings API. See routes/operator_sms.py.
-OPERATOR_ONLY_PREFIXES = ("sms_", "bulk9_")
+# staff_attendance names the login the owner is signed in as (services/staff_attendance.py): a client who could write it
+# could open another client's attendance.
+OPERATOR_ONLY_PREFIXES = ("sms_", "bulk9_", "staff_attendance")
 
 
 def _operator_only(key: str) -> bool:

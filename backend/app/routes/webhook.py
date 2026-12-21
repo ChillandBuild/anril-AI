@@ -936,7 +936,7 @@ async def whatsapp_webhook(
     # Staff writing to the client's attendance number: the attendance service answers them, never a lead or the AI.
     for_attendance, payload = await asyncio.to_thread(staff_attendance.take, payload, tenant_for_sig)
     if for_attendance:
-        background_tasks.add_task(staff_attendance.forward, raw_body, signature, tenant_for_sig)
+        staff_attendance.hand_over(raw_body, signature, tenant_for_sig)
     for entry in payload.get("entry", []):
         for change in entry.get("changes", []):
             field = change.get("field")

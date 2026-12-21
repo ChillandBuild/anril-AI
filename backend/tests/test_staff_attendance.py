@@ -62,6 +62,7 @@ def db(monkeypatch):
     monkeypatch.setattr(routes, "record_audit_event", lambda _db, **kw: fake.rows("audit").append(kw))
     monkeypatch.setattr(operator_routes, "record_audit_event", lambda _db, **kw: None)
     monkeypatch.setattr(config_dynamic, "_CACHE", {})
+    monkeypatch.setattr(sa, "_token_wait", {})
     monkeypatch.setattr(sa.settings, "attendance_url", "https://attendance.example.com/")
     monkeypatch.setattr(sa.settings, "anril_partner_secret", "p" * 40)
     monkeypatch.setattr(sa.settings, "anril_sso_secret", "s" * 40)
@@ -153,6 +154,29 @@ def test_anril_cannot_start_sending_on_the_attendance_number(db, client, service
     assert db.rows("phone_numbers")[1]["paused_outbound"] is True and db.rows("phone_numbers")[1]["role"] == "standby"
 
 
+def test_the_attendance_number_cannot_be_deleted(db, client, service):
+    """Without its row Anril can't tell whose messages they are, and every check-in would be dropped."""
+    from uuid import UUID
+    db.rows("phone_numbers")[1]["id"] = str(UUID(int=5))
+    _on(client)
+    with pytest.raises(HTTPException) as err:
+        asyncio.run(numbers_routes.delete_phone_number(number_id=UUID(int=5), tenant_id=TENANT, _ctx={}))
+    assert err.value.status_code == 400 and len(db.rows("phone_numbers")) == 2
+
+
+def test_codes_alerts_and_replies_never_go_from_the_attendance_number(db, client, service):
+    from app.services import number_jobs
+    from app.services.outbound_router import reply_number_for
+    row = db.rows("phone_numbers")[1]
+    row["meta_status"] = "CONNECTED"
+    db.rows("app_settings").append({"tenant_id": TENANT, "key": "sender_for_otp", "value": row["id"]})
+    assert number_jobs.sender_for(db, TENANT, "otp") == STAFF_NUMBER
+    assert reply_number_for(db, TENANT, STAFF_NUMBER) == STAFF_NUMBER
+    _on(client)
+    assert number_jobs.sender_for(db, TENANT, "otp") is None      # None = the main number
+    assert reply_number_for(db, TENANT, STAFF_NUMBER) is None
+
+
 def test_customers_are_never_lost_when_the_number_becomes_the_main_one(db, client, service):
     _on(client)
     next(r for r in db.rows("app_settings") if r["key"] == "meta_phone_number_id")["value"] = STAFF_NUMBER
@@ -209,14 +233,50 @@ def test_suspending_the_client_pauses_attendance(db, client, service):
     _on(client)
     client.patch(f"/api/v1/operator/clients/{TENANT}/status", json={"status": "suspended"})
     assert service.calls[-1][1] == {"anril_business_id": TENANT, "status": "suspended"}
-    n = len(service.calls)
-    client.patch(f"/api/v1/operator/clients/{TENANT}/status", json={"status": "suspended"})  # no change: nothing sent
-    assert len(service.calls) == n
     service.code = None  # the service is down: the client is still let back in
     assert client.patch(f"/api/v1/operator/clients/{TENANT}/status", json={"status": "active"}).status_code == 200
+    service.code, n = 200, len(service.calls)
+    client.patch(f"/api/v1/operator/clients/{TENANT}/status", json={"status": "active"})  # no change: the seller's own pause stays
+    assert len(service.calls) == n
+
+
+def test_a_failed_suspend_is_shown_and_can_be_repeated(db, client, service):
+    _on(client)
+    url = f"/api/v1/operator/clients/{TENANT}/status"
+    service.code = None
+    assert client.patch(url, json={"status": "suspended"}).json()["attendance_told"] is False
+    service.code = 200
+    assert client.patch(url, json={"status": "suspended"}).json()["attendance_told"] is True
+    assert service.calls[-1][1] == {"anril_business_id": TENANT, "status": "suspended"}
+
+
+def test_not_for_a_suspended_client(db, client, service):
+    db.rows("tenants")[0]["status"] = "suspended"
+    assert _on(client).status_code == 400 and service.calls == []
+
+
+def test_switching_off_never_forgets_the_company_when_the_database_is_down(db, client, service, monkeypatch):
+    _on(client)
+    config_dynamic._CACHE.clear()
+
+    def down(*_a, **_k):
+        raise config_dynamic.SettingReadError("down")
+    monkeypatch.setattr(sa, "get_setting_strict", down)
+    assert client.patch(URL, json={"enabled": False}).status_code == 502
+    assert _saved(db)["enabled"] is True and _saved(db)["owner_username"] == f"t-{TENANT}"
 
 
 # ---------- who sees it and who can open it ----------
+
+def test_a_client_cannot_read_or_change_the_switch_in_their_own_settings():
+    """It names the login the owner is signed in as: writing it could open another client's salaries and selfies."""
+    from app.routes import app_settings
+    assert app_settings._operator_only(sa.SETTINGS_KEY)  # GET /settings/ leaves these out
+    with pytest.raises(HTTPException) as err:
+        asyncio.run(app_settings.update_settings(
+            app_settings.SettingsUpdate(updates={sa.SETTINGS_KEY: '{"enabled": true}'}), SimpleNamespace(), OWNER, {}))
+    assert err.value.status_code == 403
+
 
 def test_only_the_owner_sees_the_row(db, client, service):
     assert sa.with_feature(["whatsapp"], OWNER) == ["whatsapp"]  # not switched on
@@ -239,7 +299,7 @@ def test_owner_gets_a_one_time_link_for_their_own_company(db, client, service):
     u = urlparse(urls.pop())
     q = {k: v[0] for k, v in parse_qs(u.query).items()}
     assert (u.netloc, u.path, q["u"]) == ("attendance.example.com", "/sso", f"t-{TENANT}")
-    assert q["sig"] == hmac.new(b"s" * 40, f"{q['u']}.{q['exp']}.{q['n']}".encode(), hashlib.sha256).hexdigest()
+    assert q["sig"] == hmac.new(b"s" * 40, f"{q['u']}.{q['exp']}.{q['n']}.{TENANT}".encode(), hashlib.sha256).hexdigest()
 
 
 @pytest.mark.parametrize("ctx,code", [
@@ -288,7 +348,8 @@ def _post_webhook(monkeypatch, body: bytes, good_signature=True):
     monkeypatch.setattr(webhook, "verify_meta_signature", lambda *_a, **_k: good_signature)
     monkeypatch.setattr(webhook.wa_windows, "note_inbound", lambda *a, **k: pytest.fail("reached Anril's own handling"))
     added = []
-    tasks = SimpleNamespace(add_task=lambda fn, *args: added.append((fn, args)))
+    monkeypatch.setattr(sa, "hand_over", lambda *args: added.append(args))
+    tasks = SimpleNamespace(add_task=lambda *a: pytest.fail("Anril handled it"))
     asyncio.run(webhook.whatsapp_webhook(SimpleNamespace(body=read, headers={"x-hub-signature-256": "sha256=abc"}), tasks))
     return added
 
@@ -296,7 +357,7 @@ def _post_webhook(monkeypatch, body: bytes, good_signature=True):
 def test_webhook_passes_the_exact_body_on_and_anril_does_not_handle_it(db, client, service, monkeypatch):
     _on(client)
     body = json.dumps(_body(_change(STAFF_NUMBER)), indent=3).encode()
-    assert _post_webhook(monkeypatch, body) == [(sa.forward, (body, "sha256=abc", TENANT))]
+    assert _post_webhook(monkeypatch, body) == [(body, "sha256=abc", TENANT)]
 
 
 def test_webhook_never_forwards_a_body_with_a_bad_signature(db, client, service, monkeypatch):
@@ -345,3 +406,31 @@ def test_a_new_whatsapp_token_is_passed_on_once(db, client, service):
     sa.sync_token(TENANT)
     assert len(service.calls) == n + 1
     assert service.calls[-1][1] == {"anril_business_id": TENANT, "wa_token": "token-two-" + "y" * 20, "waba_id": WABA}
+
+
+def test_a_switch_changed_during_the_token_hand_over_is_kept(db, client, service, monkeypatch):
+    _on(client)
+    next(r for r in db.rows("app_settings") if r["key"] == "meta_access_token")["value"] = "token-two-" + "y" * 20
+    config_dynamic._CACHE.clear()
+
+    def off_meanwhile(body, timeout):
+        sa._save_config(TENANT, {**sa.get_config(TENANT), "enabled": False})
+        return {}
+    monkeypatch.setattr(sa, "_partner_call", off_meanwhile)
+    sa.sync_token(TENANT)
+    assert _saved(db)["enabled"] is False
+
+
+def test_a_hanging_service_is_not_asked_for_every_message(db, client, service, monkeypatch):
+    _on(client)
+    next(r for r in db.rows("app_settings") if r["key"] == "meta_access_token")["value"] = "token-two-" + "y" * 20
+    config_dynamic._CACHE.clear()
+    tried = []
+
+    def down(body, timeout):
+        tried.append(timeout)
+        raise sa.AttendanceError("down")
+    monkeypatch.setattr(sa, "_partner_call", down)
+    sa.sync_token(TENANT)
+    sa.sync_token(TENANT)
+    assert tried == [5]

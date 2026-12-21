@@ -196,7 +196,7 @@ async def sync_tenant_numbers(db, tenant_id: str, source: str) -> tuple[int, int
                     "role": "standby",
                     "status": "warming",
                     "warm_up_day": 0,
-                    "paused_outbound": False,
+                    "paused_outbound": is_attendance_number(tenant_id, meta_pid),
                     "meta_phone_number_id": meta_pid,
                     "tenant_id": tenant_id,
                 }).execute()

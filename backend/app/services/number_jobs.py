@@ -19,6 +19,7 @@ from datetime import datetime
 
 from app.config_dynamic import get_setting
 from app.services.number_health import broadcast_cap, can_broadcast, is_meta_connected
+from app.services.staff_attendance import is_attendance_number
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,8 @@ def send_block_reason(row: dict) -> str | None:
         return "Removed"
     if not is_meta_connected(row) or not row.get("meta_phone_number_id"):
         return "Not connected to Meta"
+    if is_attendance_number(row.get("tenant_id"), row["meta_phone_number_id"]):
+        return "Used for Staff Attendance"
     return None
 
 
