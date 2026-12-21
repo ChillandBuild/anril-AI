@@ -240,11 +240,11 @@ def test_template_specs():
 
 
 def test_templates_status(w):
-    assert bm.templates_status(w.db, T1) == {"update": None, "reminder": None}
+    assert bm.templates_status(w.db, T1) == {"update": None, "reminder": None, "advance_due": None}
     w.approve("update")
     w.db.add("message_templates", tenant_id=T1, name="anril_booking_reminder", status="rejected", meta_waba_id="waba-1")
     w.db.add("message_templates", tenant_id=T1, name="anril_booking_update", status="APPROVED", meta_waba_id="old-waba")
-    assert bm.templates_status(w.db, T1) == {"update": "APPROVED", "reminder": "REJECTED"}
+    assert bm.templates_status(w.db, T1) == {"update": "APPROVED", "reminder": "REJECTED", "advance_due": None}
 
 
 def test_submit_templates_sends_only_the_missing_ones(w, monkeypatch):
@@ -257,7 +257,7 @@ def test_submit_templates_sends_only_the_missing_ones(w, monkeypatch):
 
     monkeypatch.setattr("app.routes.templates.create_template", create_template)
     out = run(bm.submit_templates(w.db, T1, {}))
-    assert [m.name for m in made] == ["anril_booking_reminder"]
+    assert [m.name for m in made] == ["anril_booking_reminder", "anril_advance_due"]
     assert made[0].category == "UTILITY" and [b.text for b in made[0].buttons] == ["Yes, coming", "Cancel"]
     assert out["problems"] == [] and out["templates"]["reminder"] == "PENDING"
 
@@ -270,7 +270,7 @@ def test_submit_templates_reports_problems(w, monkeypatch):
 
     monkeypatch.setattr("app.routes.templates.create_template", create_template)
     out = run(bm.submit_templates(w.db, T1, {}))
-    assert len(out["problems"]) == 2 and "Meta said no" in out["problems"][0]
+    assert len(out["problems"]) == 3 and "Meta said no" in out["problems"][0]
 
 
 def test_template_bodies_pass_metas_rules():

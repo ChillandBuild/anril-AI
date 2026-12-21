@@ -6,7 +6,7 @@ import { Loader2, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { AiraLoader } from "@/components/AiraLoader";
 import { useAuthRole } from "@/app/dashboard/contexts/AuthRoleContext";
-import { balanceRemindersApi, remindersLine } from "@/lib/balanceRemindersApi";
+import { balanceRemindersApi, remindersLine, unpaidCancelApi } from "@/lib/balanceRemindersApi";
 import { myBusinessApi, type AdvanceOptions, type AdvanceRuleBody, type PaymentsOverview } from "@/lib/myBusinessApi";
 import { cn } from "@/lib/utils";
 import {
@@ -22,7 +22,7 @@ import {
   type AdvanceKind,
 } from "./advanceText";
 import { Card, ErrorBox, PageHeader, StatusDot } from "./MyBusinessUi";
-import { optionsChanged, remindersChanged } from "./paymentsDraft";
+import { CANCEL_DAY_CHOICES, cancelChanged, cancelLine, optionsChanged, remindersChanged } from "./paymentsDraft";
 
 const KINDS: { kind: AdvanceKind; label: string; hint: string }[] = [
   { kind: "none", label: "No advance", hint: "The customer pays when they collect." },
@@ -45,6 +45,9 @@ export default function PaymentsPage() {
   // null = could not read it (no Orders access, or the server said no): the card shows the plain text only.
   const [remindersOn, setRemindersOn] = useState<boolean | null>(null);
   const [remindersDraft, setRemindersDraft] = useState<boolean | null>(null);
+  // undefined = could not read it; null = Off.
+  const [cancelDays, setCancelDays] = useState<number | null | undefined>(undefined);
+  const [cancelDraft, setCancelDraft] = useState<number | null | undefined>(undefined);
   const [options, setOptions] = useState<AdvanceOptions | null>(null);
   const [optionsDraft, setOptionsDraft] = useState<AdvanceOptions | null>(null);
 
@@ -61,6 +64,7 @@ export default function PaymentsPage() {
       ]);
       setOverview(ov);
       balanceRemindersApi.get().then((r) => { setRemindersOn(r.on); setRemindersDraft(r.on); }, () => { setRemindersOn(null); setRemindersDraft(null); });
+      unpaidCancelApi.get().then((r) => { setCancelDays(r.days); setCancelDraft(r.days); }, () => { setCancelDays(undefined); setCancelDraft(undefined); });
       myBusinessApi.advanceOptions().then((o) => { setOptions(o); setOptionsDraft(o); }, () => { setOptions(null); setOptionsDraft(null); });
       if (ruleResult.ok) {
         setRule(ruleResult.r);
@@ -85,12 +89,14 @@ export default function PaymentsPage() {
   const ruleDirty = rule != null && !sameRule(draftRule, rule);
   const optsDirty = optionsChanged(options, optionsDraft);
   const remDirty = remindersChanged(remindersOn, remindersDraft);
-  const dirty = ruleDirty || optsDirty || remDirty;
+  const cancelDirty = cancelChanged(cancelDays, cancelDraft);
+  const dirty = ruleDirty || optsDirty || remDirty || cancelDirty;
 
   function undo() {
     if (rule) setDraft(draftFromRule(rule));
     setOptionsDraft(options);
     setRemindersDraft(remindersOn);
+    setCancelDraft(cancelDays);
   }
 
   // One Save for everything on this page; each part still calls its own API.
@@ -112,6 +118,11 @@ export default function PaymentsPage() {
         const r = await balanceRemindersApi.set(remindersDraft);
         setRemindersOn(r.on);
         setRemindersDraft(r.on);
+      }
+      if (cancelDirty && cancelDraft !== undefined) {
+        const c = await unpaidCancelApi.set(cancelDraft);
+        setCancelDays(c.days);
+        setCancelDraft(c.days);
       }
       toast.success("Saved");
     } catch (e) {
@@ -272,6 +283,30 @@ export default function PaymentsPage() {
               They stop once the balance is paid.{!isOwner && remindersOn != null ? " Only the owner can change this." : ""}
             </p>
           </Card>
+
+          {cancelDraft !== undefined ? (
+            <Card id="cancel-heading" title="Cancel unpaid orders" hint="An order nobody paid anything for stops holding your stock.">
+              <label className="block max-w-xs">
+                <span className="text-sm font-semibold text-ink">Cancel unpaid orders after</span>
+                <select
+                  value={cancelDraft == null ? "off" : String(cancelDraft)}
+                  onChange={(e) => setCancelDraft(e.target.value === "off" ? null : Number(e.target.value))}
+                  disabled={!isOwner || saving}
+                  className={cn(INPUT, "mt-1")}
+                >
+                  <option value="off">Off</option>
+                  {CANCEL_DAY_CHOICES.map((d) => (
+                    <option key={d} value={d}>{d} days</option>
+                  ))}
+                </select>
+              </label>
+              <p className="mt-2 text-sm font-semibold text-ink" aria-live="polite">{cancelLine(cancelDraft)}</p>
+              <p className="mt-1 text-sm text-ink-muted">
+                The balance reminders due before that day go first, so it needs balance reminders on.
+                {!isOwner ? " Only the owner can change this." : ""}
+              </p>
+            </Card>
+          ) : null}
 
           <Card id="refunds-heading" title="Refunds">
             <p className="text-sm text-ink">

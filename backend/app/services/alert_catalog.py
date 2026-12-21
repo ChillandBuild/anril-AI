@@ -47,6 +47,7 @@ _CATALOG: tuple[dict, ...] = (
     {"key": "order_new", "label": "A new WhatsApp shop order", "area": "Orders", "who": ["owner"], "how": ["bell", "push"]},
     {"key": "shop_order", "label": "A WhatsApp shop order needs you", "area": "Money", "who": ["owner"], "how": ["bell", "push"]},
     {"key": "order_request", "label": "A chat order is waiting for you to accept", "area": "Orders", "who": ["owner"], "how": ["bell", "push"]},
+    {"key": "order_balance_due", "label": "An order still owes money after the reminders", "area": "Orders", "who": ["owner"], "how": ["bell", "push"]},
     {"key": "quote_accepted", "label": "A customer accepted a quote", "area": "Orders", "who": ["owner"], "how": ["bell", "push"]},
     {"key": "day_closing", "label": "Cash does not match at day closing", "area": "Orders", "who": ["owner"], "how": ["bell", "push"]},
     {"key": "purchase_order", "label": "A purchase order needs you", "area": "Purchases", "who": ["owner"], "how": ["bell", "push"]},

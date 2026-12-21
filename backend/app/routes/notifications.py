@@ -86,6 +86,7 @@ MONEY_ALERT_TYPES = (
     "order_new",
     "shop_order",
     "order_request",
+    "order_balance_due",
 )
 
 _READ_WINDOW_DAYS = 7

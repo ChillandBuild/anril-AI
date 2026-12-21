@@ -785,6 +785,9 @@ async def _handle_deal_payment_event(payload: dict, event: str, deal_id: str, te
         # paid after staff took cash) -- flag it and tell staff.
         report_extra_deal_payment(tenant_id, deal_id, razorpay_payment_id, db=get_supabase())
         return {"status": "ignored", "detail": "already won"}
+    # A booking waiting for this advance is booked now (confirmation + bell), not at its deadline. Never raises.
+    from app.services import booking_messages
+    await booking_messages.confirm_paid_booking(get_supabase(), tenant_id, deal_id)
     lead_id = result["deal"].get("lead_id")
     lead = (
         get_supabase().table("leads").select("phone").eq("id", lead_id)

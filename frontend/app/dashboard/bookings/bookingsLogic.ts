@@ -416,7 +416,12 @@ export const RULE_LIMITS = {
   min_notice_min: { min: 0, max: 2880 },
   cancel_cutoff_min: { min: 0, max: 2880 },
   no_show_limit: { min: 1, max: 10 },
+  advance_wait_min: { min: 60, max: 1440 }, // a pay link lives 24 h
+  advance_before_min: { min: 0, max: 2880 },
 } as const;
+
+// Shown and typed in hours; stored in minutes.
+const HOUR_RULES = new Set<keyof typeof RULE_LIMITS>(["advance_wait_min", "advance_before_min"]);
 
 /** null when the rules are fine, else the plain-words reason (limits match the database). */
 export function validateRules(r: BookingSettings): string | null {
@@ -425,13 +430,24 @@ export function validateRules(r: BookingSettings): string | null {
     min_notice_min: "Notice",
     cancel_cutoff_min: "Cancel or move cut-off",
     no_show_limit: "Didn't-comes before an advance",
+    advance_wait_min: "Advance wait",
+    advance_before_min: "Advance due before the visit",
   };
   for (const key of Object.keys(RULE_LIMITS) as (keyof typeof RULE_LIMITS)[]) {
     const v = r[key];
     const { min, max } = RULE_LIMITS[key];
-    if (!Number.isInteger(v) || v < min || v > max) return `${labels[key]} must be a whole number from ${min} to ${max}.`;
+    if (Number.isInteger(v) && v >= min && v <= max) continue;
+    if (HOUR_RULES.has(key)) return `${labels[key]} must be from ${min / 60} to ${max / 60} hours.`;
+    return `${labels[key]} must be a whole number from ${min} to ${max}.`;
   }
   return null;
+}
+
+/** The advance deadline rule in plain words, "" while a box is empty. */
+export function advanceHoldWords(r: Pick<BookingSettings, "advance_wait_min" | "advance_before_min">): string {
+  if (Number.isNaN(r.advance_wait_min) || Number.isNaN(r.advance_before_min)) return "";
+  const before = r.advance_before_min > 0 ? `${minutesInWords(r.advance_before_min)} before the visit` : "at the visit time";
+  return `An unpaid advance frees the slot ${minutesInWords(r.advance_wait_min)} after booking, or ${before} if that comes first.`;
 }
 
 /** "3 hours", "90 minutes", "1 hour 30 minutes". */

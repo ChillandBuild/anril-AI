@@ -17,6 +17,10 @@ export interface BookingSettings {
   cancel_cutoff_min: number;
   one_per_day: boolean;
   no_show_limit: number;
+  /** An unpaid advance holds the slot this long after booking (minutes) ... */
+  advance_wait_min: number;
+  /** ... but never later than this long before the visit (minutes). */
+  advance_before_min: number;
 }
 
 export interface BookingService {

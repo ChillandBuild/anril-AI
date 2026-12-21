@@ -86,13 +86,20 @@ ORDER_TEMPLATES = {
         "buttons": ["Confirm", "Cancel"],
         "shop_cod": True,
     },
+    # An order with nothing paid, cancelled on day N after its pay link (close_overdue_orders).
+    "order_cancelled": {
+        "name": "anril_order_cancelled",
+        "body": "Hi {{1}}, order {{2}} from {{3}} was cancelled as it wasn't paid. Want it again? Reply here.",
+        "examples": ["Priya", "D-1047", "Demo Silks"],
+    },
 }
 VIEW_BILL_EXAMPLE = "sample-bill-link"  # what Meta's reviewer sees after /bill/
 TEMPLATE_FOR_KIND = {"bill": "bill", "confirmed": "update", "ready": "update", "shipped": "update",
                      "delivered": "update", "refund": "update", "pay_link": "reminder", "reminder": "reminder",
                      "quote": "quote", "quote_reminder": "quote",
                      # WhatsApp shop COD outcomes: outside the 24-hour window they go by the update template
-                     "cancelled": "update", "cod_timeout": "update", "sold_out": "update"}
+                     "cancelled": "update", "cod_timeout": "update", "sold_out": "update",
+                     "auto_cancelled": "order_cancelled"}
 QUOTE_ACCEPT = "quote_accept:"
 QUOTE_ASK = "quote_ask:"
 
@@ -176,6 +183,46 @@ def save_balance_reminders(db, tenant_id: str, on: bool) -> bool:
     }, on_conflict="tenant_id,key").execute()
     invalidate_cache(REMINDERS_KEY)
     return bool(on)
+
+
+# Settings > Payments & advance: "Cancel unpaid orders after [N] days" (app_settings, "off" or a number).
+CANCEL_DAYS_KEY = "unpaid_cancel_days"
+CANCEL_DAYS_DEFAULT = 8
+CANCEL_DAYS_RANGE = (3, 30)
+
+
+def unpaid_cancel_days(db, tenant_id: str) -> int | None:
+    """Days after the pay link when an order with nothing paid is cancelled; None = Off. Unset = 8.
+    A failed read cancels nothing (unlike the reminder switch, the safe side here is to do nothing)."""
+    try:
+        rows = (db.table("app_settings").select("value").eq("tenant_id", tenant_id).eq("key", CANCEL_DAYS_KEY)
+                .limit(1).execute().data or [])
+    except Exception as e:
+        logger.warning(f"Unpaid-order cancel setting for {tenant_id} unreadable, cancelling nothing: {e}")
+        return None
+    value = str((rows[0].get("value") if rows else "") or "").strip().lower()
+    if not value:
+        return CANCEL_DAYS_DEFAULT
+    if value in ("off", "false", "0", "no"):
+        return None
+    try:
+        days = int(value)
+    except ValueError:
+        return CANCEL_DAYS_DEFAULT
+    return days if CANCEL_DAYS_RANGE[0] <= days <= CANCEL_DAYS_RANGE[1] else CANCEL_DAYS_DEFAULT
+
+
+def save_unpaid_cancel_days(db, tenant_id: str, days: int | None) -> int | None:
+    from app.config_dynamic import invalidate_cache
+    low, high = CANCEL_DAYS_RANGE
+    if days is not None and not low <= int(days) <= high:
+        raise OrderError(f"Pick {low} to {high} days, or Off")
+    db.table("app_settings").upsert({
+        "tenant_id": tenant_id, "key": CANCEL_DAYS_KEY, "value": "off" if days is None else str(int(days)),
+        "is_secret": False, "updated_at": "now()",
+    }, on_conflict="tenant_id,key").execute()
+    invalidate_cache(CANCEL_DAYS_KEY)
+    return None if days is None else int(days)
 
 
 # ─────────────────────────────────────────────────────────────── small helpers
@@ -862,6 +909,9 @@ def compose(db, tenant_id: str, deal: dict, kind: str, *, pay_link: str | None =
         why = CANCEL_REASON_FOR_CUSTOMER.get(deal.get("_reason") or "", "")
         text = f"Vanakkam {first}, order {number} from {shop} is cancelled{why}. Sorry about that. Message us here to order again."
         return text, [first, number, shop, f"it is cancelled{why}", url]
+    if kind == "auto_cancelled":
+        return (f"Order {number} was cancelled as it wasn't paid. Want it again? Reply here.",
+                [first, number, shop])
     cod = deal.get("shop_payment") == "cod"
     if kind == "ready":
         pickup = deal.get("handover") != "courier"
@@ -1161,6 +1211,8 @@ async def take_payment(db, tenant_id: str, deal_id: str, amount_paise: int, meth
     ensure_invoice(db, tenant_id, deal_id)
     if out.get("stale_link"):
         await deals_service.cancel_stale_link(out["stale_link"])
+    from app.services import booking_messages
+    await booking_messages.confirm_paid_booking(db, tenant_id, deal_id)  # a booking's advance taken in cash; never raises
     return out
 
 
@@ -1836,6 +1888,89 @@ def advance_changes(db, tenant_id: str, deal_id: str) -> list[dict]:
 
 # ─────────────────────────────────────────────────────────────── payment reminders (scheduler)
 
+OVERDUE_MAX_PAGES = 20
+CANCEL_GAP = timedelta(hours=20)  # never cancel within this long of the last reminder
+
+
+def _reminders_before(days: int) -> int:
+    """How many reminders fall before the cancel day (5 -> days 1 and 3): those must have gone first."""
+    return sum(1 for d in REMINDER_DAYS if d < days)
+
+
+def _booking_orders(db, deal_ids: list[str]) -> set[str]:
+    """Orders that carry a booking's advance: the booking's own hold frees them (booking_messages.release_holds)."""
+    if not deal_ids:
+        return set()
+    rows = db.table("bookings").select("deal_id").in_("deal_id", deal_ids).execute().data or []
+    return {str(r["deal_id"]) for r in rows if r.get("deal_id")}
+
+
+def _finished(deal: dict) -> bool:
+    """Work done or handed over (Mark ready, shipped, delivered, taken): never cancelled for want of payment."""
+    return bool(deal.get("ready_at")) or deal.get("delivery_status") in ("ready", "shipped", "delivered") \
+        or deal.get("handover") == "taken"
+
+
+async def close_overdue_orders(db, now: datetime, limit: int = 200) -> int:
+    """Day N after the pay link (Settings > Payments, default 8, or Off), once the reminders due before it went: an order
+    with nothing paid, not shop, not started-to-hand-over, is cancelled by the system and the customer is told.
+    Any other order still owing (part-paid, ready, shipped, delivered) rings "Balance still due" for staff
+    instead. Either way once per order: deals.overdue_done_at is claimed first. Returns how many it cancelled."""
+    days_for: dict[str, int | None] = {}
+    cancelled, after = 0, None
+    for _ in range(OVERDUE_MAX_PAGES):  # paged by id: rows skipped every run (cancel Off, not due yet) never starve the rest
+        query = (db.table("deals").select("*").eq("stage", "awaiting_payment").not_.is_("reminders_from", "null")
+                 .is_("shop_payment", "null").is_("overdue_done_at", "null").gte("reminders_sent", _reminders_before(CANCEL_DAYS_RANGE[0])))
+        if after is not None:
+            query = query.gt("id", after)
+        rows = query.order("id").limit(limit).execute().data or []
+        if not rows:
+            break
+        after = rows[-1]["id"]
+        cancelled += await _close_overdue_page(db, now, rows, days_for)
+        if len(rows) < limit:
+            break
+    return cancelled
+
+
+async def _close_overdue_page(db, now: datetime, rows: list[dict], days_for: dict[str, int | None]) -> int:
+    booked = _booking_orders(db, [str(d["id"]) for d in rows])
+    cancelled = 0
+    for deal in rows:
+        try:
+            tenant = deal["tenant_id"]
+            if tenant not in days_for:
+                days_for[tenant] = unpaid_cancel_days(db, tenant)
+            days, start = days_for[tenant], _parse(deal.get("reminders_from"))
+            if days is None or not start or str(deal["id"]) in booked or balance_paise(deal) <= 0:
+                continue
+            if int(deal.get("reminders_sent") or 0) < _reminders_before(days):
+                continue
+            last = _parse(deal.get("last_reminder_at"))
+            if now < start + timedelta(days=days) or (last and now < last + CANCEL_GAP):
+                continue
+            claimed = (db.table("deals").update({"overdue_done_at": now.isoformat()}).eq("id", deal["id"])
+                       .eq("tenant_id", tenant).is_("overdue_done_at", "null").execute()).data
+            if not claimed:
+                continue  # another run took it
+            if int(deal.get("paid_paise") or 0) == 0 and not _finished(deal):
+                lost = deals_service.mark_lost(tenant, deal["id"], f"Not paid in {days} days",
+                                               only_from=("awaiting_payment",), only_unpaid=True, db=db)
+                if lost:
+                    cancelled += 1
+                    await notify(db, tenant, deal["id"], "auto_cancelled")
+                    continue
+                deal = _load(db, tenant, deal["id"])  # paid a moment ago: staff hear about it below
+                if deal.get("stage") != "awaiting_payment" or balance_paise(deal) <= 0:
+                    continue
+            from app.services import alert_events
+            alert_events.order_balance_due(db, tenant, deal_id=deal["id"], label=order_label(deal),
+                                           balance_paise=balance_paise(deal), days=days)
+        except Exception as e:
+            logger.warning(f"Overdue order {deal.get('id')}: {e}")
+    return cancelled
+
+
 async def send_due_reminders(db=None, now: datetime | None = None, limit: int = 200) -> int:
     """Day 1, 3 and 7 after a payment link or Mark ready, between 10 AM and 7 PM IST, while
     something is left to pay. Each reminder makes a fresh link for what is left."""
@@ -1855,6 +1990,10 @@ async def send_due_reminders(db=None, now: datetime | None = None, limit: int = 
         await remind_short(db, now)  # pieces still to come, on the expected date
     except Exception as e:
         logger.warning(f"Purchase order reminders failed: {e}")
+    try:  # before the reminders, so an order reminded in this run is never cancelled in the same run
+        await close_overdue_orders(db, now)
+    except Exception as e:
+        logger.warning(f"Unpaid-order cancels failed: {e}")
     rows = (
         db.table("deals").select("*").eq("stage", "awaiting_payment").not_.is_("reminders_from", "null")
         .is_("shop_payment", "null")  # shop orders: an abandoned online one is cancelled at link expiry, COD is paid at the door

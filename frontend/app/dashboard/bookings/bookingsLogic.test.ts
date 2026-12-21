@@ -3,7 +3,7 @@ import type { Booking, WeekHours } from "@/lib/bookingsApi";
 import {
   addBlock, bookingFlags, canMarkNoShow, canMarkVisit, canSetVisitOutcome, isSiteVisit, visitOutcomeNote, LOAN_HELP_LINE, rupees, sameInstant, clickMinutes, columnAt, copyDayToAll, defaultHours, dropMinutes, freeBands, gridRange,
   historyNote, hoursSummary, normaliseHours, parsePhone, placeBooking, resourcesForService, snapMinutes, summariseDay, timesByPart, validateDay,
-  minutesInWords, paiseToRupeesText, rupeesTextToPaise, templateStatusText, validateRules,
+  advanceHoldWords, minutesInWords, paiseToRupeesText, rupeesTextToPaise, templateStatusText, validateRules,
   validateHours, freeSlotsText,
 } from "./bookingsLogic";
 import { addDays, clock, dayLabel, formatDateTime, formatDay, istOf, mondayOf, toIso, todayIst, weekdayIndex } from "./bookingsTime";
@@ -256,7 +256,8 @@ describe("money fields", () => {
 });
 
 describe("booking-link rules", () => {
-  const ok = { link_on: true, days_ahead: 14, min_notice_min: 60, cancel_cutoff_min: 180, one_per_day: true, no_show_limit: 2 };
+  const ok = { link_on: true, days_ahead: 14, min_notice_min: 60, cancel_cutoff_min: 180, one_per_day: true, no_show_limit: 2,
+    advance_wait_min: 1440, advance_before_min: 180 };
   it("accepts the defaults", () => expect(validateRules(ok)).toBeNull());
   it("keeps to the database limits", () => {
     expect(validateRules({ ...ok, days_ahead: 0 })).toMatch(/Days ahead/);
@@ -266,6 +267,15 @@ describe("booking-link rules", () => {
     expect(validateRules({ ...ok, no_show_limit: 11 })).toMatch(/1 to 10/);
     expect(validateRules({ ...ok, no_show_limit: 1.5 })).not.toBeNull();
     expect(validateRules({ ...ok, min_notice_min: Number.NaN })).not.toBeNull();
+    expect(validateRules({ ...ok, advance_wait_min: 30 })).toMatch(/1 to 24 hours/);
+    expect(validateRules({ ...ok, advance_wait_min: 1500 })).toMatch(/Advance wait/);
+    expect(validateRules({ ...ok, advance_before_min: 2940 })).toMatch(/0 to 48 hours/);
+    expect(validateRules({ ...ok, advance_before_min: 0 })).toBeNull();
+  });
+  it("says when an unpaid advance frees the slot", () => {
+    expect(advanceHoldWords(ok)).toBe("An unpaid advance frees the slot 24 hours after booking, or 3 hours before the visit if that comes first.");
+    expect(advanceHoldWords({ ...ok, advance_before_min: 0 })).toContain("at the visit time");
+    expect(advanceHoldWords({ ...ok, advance_wait_min: Number.NaN })).toBe("");
   });
   it("says minutes in words", () => {
     expect(minutesInWords(45)).toBe("45 minutes");

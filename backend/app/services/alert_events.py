@@ -5,6 +5,7 @@
   hot_lead_waiting   a Hot chat unanswered for 30 minutes  -> the lead's own person + owner, once per lead per day
   shop_order         a WhatsApp shop order needs a person  -> owner + people who can see money (deals.view)
   order_new          a WhatsApp shop order was placed      -> owner + people who can see money (deals.view)
+  order_balance_due  an order still owes money on day N    -> owner + people who can see money (deals.view), once per order
 
 ("Many said stop" is not here: services/reach_quality.py already stops such a campaign and sends campaign_paused.)
 
@@ -150,6 +151,26 @@ def shop_order_new(db, tenant_id: str, deal_id: str) -> int:
         return told
     except Exception as e:
         logger.warning("alerts: shop_order_new for %s failed: %s", deal_id, e)
+        return 0
+
+
+def order_balance_due(db, tenant_id: str, *, deal_id: str, label: str, balance_paise: int, days: int) -> int:
+    """Day N after the pay link (orders.close_overdue_orders) on an order Anril does not cancel (part-paid, or
+    the work is ready or handed over): one bell to every money viewer. The caller claims the order once
+    (deals.overdue_done_at), so this rings once per order. Returns how many were told; never raises."""
+    try:
+        from app.services.deals import _rupees
+        from app.services.notify import notify_user
+        text = (f"{label}: {_rupees(int(balance_paise))} still to pay, {days} days after the pay link and all "
+                "three reminders. Call the customer or send a fresh link.")
+        told = 0
+        for uid in money_viewers(db, tenant_id):
+            notify_user(tenant_id, uid, "order_balance_due", "Balance still due", text, db=db,
+                        push_url=f"/dashboard/deals/orders/{deal_id}")
+            told += 1
+        return told
+    except Exception as e:
+        logger.warning("alerts: order_balance_due for %s failed: %s", deal_id, e)
         return 0
 
 

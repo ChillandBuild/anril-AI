@@ -584,7 +584,7 @@ def _upcoming_live(db, tenant_id: str, phone: str, now: datetime) -> int:
 
 
 def _unchecked_holds(db, tenant_id: str, now: datetime) -> int:
-    rows = (db.table("bookings").select("id").eq("tenant_id", tenant_id).eq("status", "held")
+    rows = (db.table("bookings").select("id").eq("tenant_id", tenant_id).eq("status", "held").eq("source", "link")
             .eq("phone_checked", False).gt("hold_until", iso(now)).execute().data or [])
     return len(rows)
 
@@ -643,14 +643,21 @@ def _create_sync(db, tenant_id: str, *, service_id: str, resource_id: str | None
     advance = 0
     if public or send_advance_link:
         advance = booking_orders.advance_due(tenant_id, service, _no_shows(db, tenant_id, norm), int(settings["no_show_limit"]))
-    hold = public          # a link booking is ALWAYS held: it becomes booked once the phone is proved (and any advance paid)
+    # A link booking is ALWAYS held: it becomes booked once the phone is proved (and any advance paid). Any other
+    # booking that needs an advance (staff, chat) waits held too, until the advance deadline (booking rules).
+    hold = public or advance > 0
+    hold_until = None
+    if public:
+        hold_until = now + timedelta(minutes=HOLD_MINUTES)
+    elif hold:
+        hold_until = bsetup.advance_deadline(now, start, settings)
     end = start + timedelta(minutes=int(service["duration_min"]))
     base = {
         "tenant_id": tenant_id, "lead_id": lead_id, "phone": norm, "customer_name": name,
         "service_id": service_id, "start_at": iso(start), "end_at": iso(end),
         "block_end_at": iso(end + timedelta(minutes=int(service.get("gap_after_min") or 0))),
         "booking_date": day.isoformat(), "day_guard": day_guard, "status": "held" if hold else "booked", "source": source,
-        "advance_paise": advance, "phone_checked": (not public) and source in ("chat", "ai"), "hold_until": iso(now + timedelta(minutes=HOLD_MINUTES)) if hold else None,
+        "advance_paise": advance, "phone_checked": (not public) and source in ("chat", "ai"), "hold_until": iso(hold_until) if hold_until else None,
         "note": (note or "").strip()[:500] or None, "created_by": created_by,
     }
     saved, resource = None, None
@@ -699,6 +706,8 @@ def _release_orphan_order(db, tenant_id: str, booking: dict, err: Exception | No
 
 def _after_create_sync(db, tenant_id: str, saved: dict, service: dict, resource: dict, source: str) -> dict:
     if saved["status"] != "booked":
+        if source != "link":   # staff or chat booking waiting for its advance: it is on the calendar for the lead
+            sync_lead_mirror(db, tenant_id, saved.get("lead_id"), set_booked_at=True)
         return saved       # an unchecked link hold: no lead mirror, no bell, no message. The flip to booked does those.
     sync_lead_mirror(db, tenant_id, saved.get("lead_id"), set_booked_at=True)
     if source in ("link", "ai"):
@@ -712,8 +721,9 @@ async def create_booking(db, tenant_id: str, *, service_id: str, resource_id: st
                          created_by: str | None = None, allowed_resources: list[dict] | None = None) -> tuple[dict, dict]:
     """Make a booking. Returns (row, info) with info = {"payment_url", "advance_error", "service", "resource"}.
 
-    public=True is the customer's link: rules for notice and days ahead apply, and an advance (when due) puts
-    the booking on hold for 15 minutes. Staff bookings are booked straight away. Database work runs in a worker
+    public=True is the customer's link: rules for notice and days ahead apply, and the booking is held 15 minutes
+    for the number check. A staff or chat booking with an advance is held until the advance deadline
+    (booking_setup.advance_deadline); without one it is booked straight away. Database work runs in a worker
     thread; only the real awaits (the order, the WhatsApp message) stay on the event loop.
     """
     from app.services import booking_orders
@@ -738,7 +748,7 @@ async def create_booking(db, tenant_id: str, *, service_id: str, resource_id: st
             saved = await asyncio.to_thread(_reread)
         except Exception as e:     # any failure: a hold with no way to pay must not block the column
             logger.warning("booking %s: advance order failed: %s", saved["id"], e)
-            if hold:
+            if public:
                 def _undo():
                     _release_orphan_order(db, tenant_id, saved, e)
                     db.table("bookings").update({
@@ -750,10 +760,13 @@ async def create_booking(db, tenant_id: str, *, service_id: str, resource_id: st
                 raise BookingError("Couldn't make the payment link, please try again", 503)
             info["advance_error"] = str(e) if isinstance(e, booking_orders.BookingOrderError) else "Could not make the payment link"
 
+            # Staff/chat: no way to pay, so it is simply booked (as before advances held the slot), error shown.
+            patch_no_advance = {"advance_paise": 0, "status": "booked", "hold_until": None}
+
             def _no_advance():
-                db.table("bookings").update({"advance_paise": 0}).eq("id", saved["id"]).eq("tenant_id", tenant_id).execute()
+                db.table("bookings").update(patch_no_advance).eq("id", saved["id"]).eq("tenant_id", tenant_id).execute()
             await asyncio.to_thread(_no_advance)
-            saved = {**saved, "advance_paise": 0}
+            saved = {**saved, **patch_no_advance}
     saved = await asyncio.to_thread(_after_create_sync, db, tenant_id, saved, service, resource, source)
     if saved["status"] == "booked":
         await _message("send_confirmation", db, tenant_id, saved["id"])

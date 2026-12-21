@@ -14,3 +14,10 @@ export function remindersLine(on: boolean): string {
     ? "On: customers get a reminder on days 1, 3 and 7 while money is still to pay."
     : "Off: no automatic reminders. You can still send a payment link yourself.";
 }
+
+/** Settings > Payments & advance: the day an order with nothing paid is cancelled (null = Off). Owner changes it. */
+export const unpaidCancelApi = {
+  get: () => apiFetch<{ days: number | null }>("/api/v1/orders/unpaid-cancel"),
+  set: (days: number | null) =>
+    apiFetch<{ days: number | null }>("/api/v1/orders/unpaid-cancel", { method: "PUT", body: JSON.stringify({ days }) }),
+};

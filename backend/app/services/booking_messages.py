@@ -49,6 +49,13 @@ BOOKING_TEMPLATES = {
         "examples": ["Priya", "Reading", "tomorrow, Thu 28 Nov, 4:00 PM", "Ravi"],
         "buttons": [YES_TITLE, CANCEL_TITLE],
     },
+    # Halfway to an unpaid advance's deadline, once (send_advance_notes). Outside the 24-hour window only.
+    "advance_due": {
+        "name": "anril_advance_due",
+        "body": "Hi {{1}}, please pay the {{2}} advance by {{3}} to keep your booking on {{4}}. Pay here: {{5}} "
+                "Reply here if you need help.",
+        "examples": ["Priya", "₹200", "Thu 28 Nov, 6:00 PM", "Fri 29 Nov, 4:00 PM", "https://rzp.io/l/abc"],
+    },
 }
 
 _ID = r"[A-Za-z0-9\-]{1,64}"
@@ -504,6 +511,8 @@ async def handle_booking_code(db, tenant_id: str, lead_id: str | None, phone: st
         was_held = b.get("status") == "held"
         if was_held:
             b = await confirm_if_ready(db, tenant_id, b)
+            if b.get("status") == "held":
+                b = _extend_to_advance_deadline(db, tenant_id, b)
         flipped = was_held and b.get("status") == "booked"  # confirm_if_ready already told them
         # Only a message that is about the code gets a reply and ends the chat flow. A long
         # message that merely mentions it ("is BK-12 still free on Friday, and also...") is the AI's.
@@ -667,6 +676,39 @@ async def confirm_if_ready(db, tenant_id: str, booking: dict) -> dict:
 confirm_if_paid = confirm_if_ready   # the old name keeps working
 
 
+async def confirm_paid_booking(db, tenant_id: str, deal_id: str) -> int:
+    """Money came in on an order (Razorpay webhook, staff took it): any held booking whose advance it is becomes
+    booked now through confirm_if_ready, not at its deadline. Returns how many were booked. Never raises."""
+    try:
+        rows = await _io(lambda: (db.table("bookings").select("*").eq("tenant_id", tenant_id).eq("deal_id", deal_id)
+                                  .eq("status", "held").execute()).data or [])
+        booked = 0
+        for b in rows:
+            if (await confirm_if_ready(db, tenant_id, b)).get("status") == "booked":
+                booked += 1
+        return booked
+    except Exception as e:
+        logger.warning("booking: confirm for paid order %s failed: %s", deal_id, e)
+        return 0
+
+
+def _extend_to_advance_deadline(db, tenant_id: str, b: dict) -> dict:
+    """A link booking whose number is now confirmed but whose advance is unpaid: its 15-minute hold moves to the
+    advance deadline (booking rules). Never shortens a hold. Returns the booking as it stands."""
+    if int(b.get("advance_paise") or 0) <= 0:
+        return b
+    from app.services import booking_setup
+    created, start, until = _parse(b.get("created_at")), _parse(b.get("start_at")), _parse(b.get("hold_until"))
+    if not (created and start and until):
+        return b
+    deadline = booking_setup.advance_deadline(created, start, booking_setup.get_settings(db, tenant_id))
+    if deadline <= until:
+        return b
+    db.table("bookings").update({"hold_until": _iso(deadline)}).eq("id", b["id"]).eq("tenant_id", tenant_id) \
+        .eq("status", "held").execute()
+    return {**b, "hold_until": _iso(deadline)}
+
+
 HOLD_GRACE = timedelta(minutes=2)       # a slow payment webhook is given this long before a hold is released
 LATE_PAID_LOOKBACK = timedelta(hours=48)
 RELEASE_REASON = "Advance not paid in time"
@@ -761,6 +803,11 @@ async def _release_one(db, tenant_id: str, b: dict, now: datetime) -> bool:
         return True
     await _io(recompute_lead_mirror, db, tenant_id, b.get("lead_id"))
     await send_cancelled(db, tenant_id, b["id"], "The advance was not paid in time")
+    if phone_ok(b):  # a real booking (not a website hold nobody confirmed): staff hear the slot is free again
+        full = await _io(_decorate, db, tenant_id, dict(b))
+        await _io(ring_bell, db, tenant_id, full, "booking_cancelled", "Booking released",
+                  f"{_who(full)}, {full['service_name']} on {when_text(b['start_at'])}: the advance wasn't paid, "
+                  "so the slot is free again.")
     return True
 
 
@@ -782,6 +829,67 @@ async def _sweep_late_payments(db, now: datetime) -> int:
         except Exception as e:
             logger.warning("booking %s: late-payment sweep failed: %s", b.get("id"), e)
     return rung
+
+
+def _note_due(b: dict, now: datetime) -> bool:
+    """Halfway from booking to the advance deadline, still unpaid, not a 15-minute hold."""
+    from app.services.booking_setup import HOLD_MINUTES
+    created, until = _parse(b.get("created_at")), _parse(b.get("hold_until"))
+    if not (created and until) or int(b.get("advance_paise") or 0) <= 0 or not b.get("deal_id"):
+        return False
+    if until - created <= timedelta(minutes=HOLD_MINUTES) or not phone_ok(b):
+        return False
+    return created + (until - created) / 2 <= now < until
+
+
+def _pay_link(db, tenant_id: str, b: dict) -> str | None:
+    rows = (db.table("deals").select("payment_link").eq("id", b["deal_id"]).eq("tenant_id", tenant_id)
+            .limit(1).execute()).data or []
+    return (rows[0].get("payment_link") if rows else None) or None
+
+
+async def _send_advance_note(db, tenant_id: str, b: dict) -> None:
+    from app.services.booking_orders import advance_paid
+    link = await _io(_pay_link, db, tenant_id, b)
+    if not link:  # expired and cleared (a pay link lives 24 h): a note with nothing to tap helps nobody
+        logger.info("booking %s: advance note skipped, no live pay link", b.get("id"))
+        return
+    claimed = await _io(lambda: (db.table("bookings").update({"advance_note_at": _iso(_now())}).eq("id", b["id"])
+                                 .eq("tenant_id", tenant_id).eq("status", "held").is_("advance_note_at", "null")
+                                 .execute()).data)
+    if not claimed or await _io(advance_paid, tenant_id, b, db):
+        return  # another run sent it, or it is paid (confirm_if_ready books it)
+    full = await _io(_decorate, db, tenant_id, dict(b))
+    amount, by, when = _rupees(int(b["advance_paise"])), when_text(b["hold_until"]), when_text(b["start_at"])
+    text = f"Hi {_first_name(b.get('customer_name'))}, pay {amount} by {by} to keep your {when} slot.\nPay here: {link}"
+    sid, why = await _deliver(db, tenant_id, full, text=text, template_key="advance_due",
+                              values=[_first_name(b.get("customer_name")), amount, by, when, link])
+    if not sid:
+        logger.info("booking %s: advance note not sent (%s)", b.get("id"), why)
+
+
+async def send_advance_notes(db, now: datetime) -> int:
+    """Once per hold, halfway to the advance deadline: "Pay ₹200 by 6 PM to keep your 4 PM slot." The stamp
+    (bookings.advance_note_at) is claimed before sending, so it never repeats, even if WhatsApp refuses it."""
+    rows = await _io(lambda: (db.table("bookings").select("*").eq("status", "held").is_("advance_note_at", "null")
+                              .gt("hold_until", _iso(now)).gt("advance_paise", 0).order("hold_until").limit(500).execute()).data or [])
+    from app.services import message_hours
+    hours: dict[str, dict] = {}
+    sent = 0
+    for b in rows:
+        try:
+            tenant = str(b["tenant_id"])
+            if not _note_due(b, now):
+                continue
+            if tenant not in hours:
+                hours[tenant] = await _io(message_hours.get_message_hours, db, tenant)
+            if not message_hours.may_send_now(hours[tenant], now):
+                continue  # halfway fell at night: it goes at the first allowed minute, while the hold lasts
+            await _send_advance_note(db, tenant, b)
+            sent += 1
+        except Exception as e:
+            logger.warning("booking %s: advance note failed: %s", b.get("id"), e)
+    return sent
 
 
 async def release_holds(db=None, now: datetime | None = None) -> int:
@@ -806,6 +914,10 @@ async def release_holds(db=None, now: datetime | None = None) -> int:
         await _sweep_late_payments(db, now)
     except Exception as e:
         logger.warning("booking: late-payment sweep failed: %s", e)
+    try:
+        await send_advance_notes(db, now)
+    except Exception as e:
+        logger.warning("booking: advance notes failed: %s", e)
     return done
 
 

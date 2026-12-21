@@ -9,7 +9,7 @@ import logging
 import re
 import secrets
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -24,15 +24,31 @@ DEFAULT_RULES = {
     "cancel_cutoff_min": 180,
     "one_per_day": True,
     "no_show_limit": 2,
+    "advance_wait_min": 1440,   # an unpaid advance holds the slot this long after booking ...
+    "advance_before_min": 180,  # ... but never later than this long before the visit (migration 412)
 }
 RULE_LIMITS = {
     "days_ahead": (1, 90),
     "min_notice_min": (0, 2880),
     "cancel_cutoff_min": (0, 2880),
     "no_show_limit": (1, 10),
+    "advance_wait_min": (60, 1440),  # a pay link lives 24 h (payment_razorpay._LINK_EXPIRE_SECONDS)
+    "advance_before_min": (0, 2880),
 }
 KINDS = ("person", "chair", "room")
 _HHMM = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+
+def advance_deadline(created: datetime, start: datetime, rules: dict) -> datetime:
+    """When an unpaid advance frees the slot: the earlier of created + advance_wait_min and start -
+    advance_before_min. Already past, or under 15 minutes away (booked late): created + 15 minutes."""
+    def rule(key: str) -> int:
+        value = rules.get(key)
+        return DEFAULT_RULES[key] if value is None else int(value)
+    due = min(created + timedelta(minutes=rule("advance_wait_min")),
+              start - timedelta(minutes=rule("advance_before_min")))
+    shortest = created + timedelta(minutes=HOLD_MINUTES)
+    return due if due > shortest else shortest
 
 
 class BookingError(Exception):

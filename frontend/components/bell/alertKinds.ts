@@ -97,6 +97,8 @@ const KINDS: Record<string, AlertKind> = {
   shop_order: { category: "money", icon: "money", module: "Online shop", action: fixed("Open order", "/dashboard/deals") },
   // A chat order waiting for Accept / Decline: the stored link opens Orders on it.
   order_request: { category: "money", icon: "money", module: "Online shop", action: fixed("Accept or decline", "/dashboard/deals") },
+  // Day N after a pay link: an order Anril doesn't cancel (part-paid, or ready / handed over) still owes money.
+  order_balance_due: { category: "money", icon: "money", module: "Orders", action: fixed("Open order", "/dashboard/deals") },
 
   batch_expiry: { category: "stock", icon: "box", module: "Stock", action: fixed("See batches", "/dashboard/catalog?tab=batches") },
   stock_low: { category: "stock", icon: "box", module: "Stock", action: fixed("See stock", "/dashboard/catalog") },

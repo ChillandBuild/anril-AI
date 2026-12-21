@@ -617,7 +617,7 @@ def test_s2_twenty_unchecked_holds_per_business_then_429_that_mentions_whatsapp(
     for i in range(20):
         db.add("bookings", id=f"h{i}", tenant_id=T1, number=100 + i, phone=f"+9190000{i:05d}", resource_id=R2,
                service_id=S1, start_at=bk.iso(ist("2026-11-30", "10:00")), end_at=bk.iso(ist("2026-11-30", "10:30")),
-               block_end_at=bk.iso(ist("2026-11-30", "10:30")), booking_date="2026-11-30", status="held",
+               block_end_at=bk.iso(ist("2026-11-30", "10:30")), booking_date="2026-11-30", status="held", source="link",
                phone_checked=False, hold_until=bk.iso(NOW + timedelta(minutes=5)), day_guard=False)
     with pytest.raises(BookingError) as e:
         pub(db)

@@ -6,7 +6,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { toast } from "sonner";
 import { SwitchPill } from "@/components/ui/controls";
 import { bookingsApi, type BookingSettings, type BookingSetup } from "@/lib/bookingsApi";
-import { RULE_LIMITS, minutesInWords, templateStatusText, validateRules } from "./bookingsLogic";
+import { RULE_LIMITS, advanceHoldWords, minutesInWords, templateStatusText, validateRules } from "./bookingsLogic";
 import { BTN_DANGER, BTN_PRIMARY, BTN_SECONDARY, ConfirmSheet, Field, INPUT_CLS, Notice, errorText } from "./bookingsUi";
 
 /** The public booking link: copy, QR, on/off, the rules, a new link, and the WhatsApp messages. */
@@ -75,6 +75,10 @@ export function LinkTab({ setup, canManage, onChanged }: { setup: BookingSetup; 
   const num = (key: "days_ahead" | "min_notice_min" | "cancel_cutoff_min" | "no_show_limit") => (e: React.ChangeEvent<HTMLInputElement>) =>
     setRules((r) => ({ ...r, [key]: e.target.value === "" ? Number.NaN : Number(e.target.value) }));
   const show = (n: number) => (Number.isNaN(n) ? "" : String(n));
+  // The two advance rules are typed in hours and stored in minutes.
+  const hours = (key: "advance_wait_min" | "advance_before_min") => (e: React.ChangeEvent<HTMLInputElement>) =>
+    setRules((r) => ({ ...r, [key]: e.target.value === "" ? Number.NaN : Math.round(Number(e.target.value) * 60) }));
+  const showHours = (n: number | undefined) => (n == null || Number.isNaN(n) ? "" : String(n / 60));
   const update = templateStatusText(setup.templates.update);
   const reminder = templateStatusText(setup.templates.reminder);
 
@@ -134,7 +138,14 @@ export function LinkTab({ setup, canManage, onChanged }: { setup: BookingSetup; 
             <Field label="Didn't-comes before an advance" htmlFor="r-ns" hint="After this many, they must pay the advance.">
               <input id="r-ns" inputMode="numeric" value={show(rules.no_show_limit)} onChange={num("no_show_limit")} disabled={!canManage} className={INPUT_CLS} />
             </Field>
+            <Field label="Wait for the advance (hours)" htmlFor="r-adv-wait" hint="A booking that needs an advance waits this long after it is made.">
+              <input id="r-adv-wait" inputMode="decimal" value={showHours(rules.advance_wait_min)} onChange={hours("advance_wait_min")} disabled={!canManage} className={INPUT_CLS} />
+            </Field>
+            <Field label="Advance due before the visit (hours)" htmlFor="r-adv-before" hint="Never later than this long before the visit.">
+              <input id="r-adv-before" inputMode="decimal" value={showHours(rules.advance_before_min)} onChange={hours("advance_before_min")} disabled={!canManage} className={INPUT_CLS} />
+            </Field>
           </div>
+          {advanceHoldWords(rules) ? <p className="text-sm text-ink-secondary">{advanceHoldWords(rules)} Halfway there, the customer gets one reminder to pay.</p> : null}
           <div className="flex items-center justify-between gap-3 rounded-xl border border-[#eef2f6] px-3 py-2">
             <span className="text-sm font-semibold text-ink">One booking per phone per day</span>
             <SwitchPill on={rules.one_per_day} onChange={(v) => setRules((r) => ({ ...r, one_per_day: v }))} disabled={!canManage} aria-label="One booking per phone per day" />

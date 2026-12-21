@@ -312,6 +312,25 @@ def put_balance_reminders(payload: RemindersIn, ctx: dict = Depends(require_owne
     return {"on": orders_service.save_balance_reminders(get_supabase(), ctx["tenant_id"], payload.on)}
 
 
+class CancelDaysIn(BaseModel):
+    days: int | None = None  # None = Off
+
+
+@router.get("/unpaid-cancel")
+def get_unpaid_cancel(ctx: dict = Depends(require_deals_view)):
+    """Settings > Payments: the day an order with nothing paid is cancelled (null = Off; 8 unless changed)."""
+    return {"days": orders_service.unpaid_cancel_days(get_supabase(), ctx["tenant_id"])}
+
+
+@router.put("/unpaid-cancel")
+def put_unpaid_cancel(payload: CancelDaysIn, ctx: dict = Depends(require_owner)):
+    """Owner only: 3 to 30 days, or Off."""
+    try:
+        return {"days": orders_service.save_unpaid_cancel_days(get_supabase(), ctx["tenant_id"], payload.days)}
+    except OrderError as e:
+        raise _bad(e)
+
+
 # ── Day closing ───────────────────────────────────────────────────────────────
 
 def _day_for(db, ctx: dict, summary: dict) -> dict:

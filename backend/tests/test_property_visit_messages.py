@@ -121,7 +121,7 @@ def test_property_business_also_submits_the_site_visit_templates(w, monkeypatch)
     made = _capture(w, monkeypatch)
     run(bm.submit_templates(w.db, T1, {}))
     by = {m.name: m for m in made}
-    assert set(by) == {"anril_booking_update", "anril_booking_reminder", "site_visit_reminder", "loan_help_followup"}
+    assert set(by) == {"anril_booking_update", "anril_booking_reminder", "anril_advance_due", "site_visit_reminder", "loan_help_followup"}
     assert by["site_visit_reminder"].category == "UTILITY" and by["loan_help_followup"].category == "MARKETING"
     assert [b.text for b in by["site_visit_reminder"].buttons] == ["Yes, coming", "Cancel"]
 
@@ -129,7 +129,7 @@ def test_property_business_also_submits_the_site_visit_templates(w, monkeypatch)
 def test_other_businesses_do_not_get_them(w, monkeypatch):
     made = _capture(w, monkeypatch)
     run(bm.submit_templates(w.db, T1, {}))
-    assert {m.name for m in made} == {"anril_booking_update", "anril_booking_reminder"}
+    assert {m.name for m in made} == {"anril_booking_update", "anril_booking_reminder", "anril_advance_due"}
 
 
 # ── the outcome and the 2-day follow-up ─────────────────────────────────────

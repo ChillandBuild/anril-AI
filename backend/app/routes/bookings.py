@@ -137,6 +137,8 @@ class SettingsIn(BaseModel):
     cancel_cutoff_min: int | None = None
     one_per_day: bool | None = None
     no_show_limit: int | None = None
+    advance_wait_min: int | None = None    # an unpaid advance holds the slot this long after booking ...
+    advance_before_min: int | None = None  # ... but never later than this long before the visit
 
 
 @router.put("/settings")
