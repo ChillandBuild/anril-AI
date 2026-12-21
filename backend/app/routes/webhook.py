@@ -12,6 +12,7 @@ from app.services.google_ads_attribution import parse_google_ref
 from app.services.failover import set_portfolio_limit
 from app.services.limit_alerts import handle_account_alert
 from app.services.meta_cloud import tier_from_capability_update
+from app.services import staff_attendance
 from app.services.meta_webhook_verify import matches_any_tenant_verify_token, verify_meta_signature
 from app.services.entitlements import meter
 from app.services.segmentation import new_lead_score_and_segment
@@ -932,6 +933,10 @@ async def whatsapp_webhook(
     if not await asyncio.to_thread(verify_meta_signature, raw_body, signature, tenant_for_sig):
         logger.warning(f"WhatsApp webhook: invalid signature for tenant={tenant_for_sig} — dropping")
         return Response(content="OK", status_code=200)
+    # Staff writing to the client's attendance number: the attendance service answers them, never a lead or the AI.
+    for_attendance, payload = await asyncio.to_thread(staff_attendance.take, payload, tenant_for_sig)
+    if for_attendance:
+        background_tasks.add_task(staff_attendance.forward, raw_body, signature, tenant_for_sig)
     for entry in payload.get("entry", []):
         for change in entry.get("changes", []):
             field = change.get("field")

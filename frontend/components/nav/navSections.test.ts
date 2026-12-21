@@ -38,6 +38,7 @@ const allAccess: NavAccess = {
   telecallingVisible: true,
   telecallingPages: TELECALLING_ITEMS.map((item) => item.href),
   bulkCallsOn: true,
+  staffAttendanceOn: true,
   can: () => true,
   canAny: () => true,
 };
@@ -55,6 +56,7 @@ const noAccess: NavAccess = {
   telecallingVisible: false,
   telecallingPages: [],
   bulkCallsOn: false,
+  staffAttendanceOn: false,
   can: () => false,
   canAny: () => false,
 };
@@ -150,7 +152,7 @@ describe("navSections tab coverage", () => {
     expect(allLeaves()).toHaveLength(OLD_TABS.length - 2 /* settings pages; Inbox & Handover left OLD_TABS, it redirects */ - 2 + 1 - 2 + 1 - 7 + 3 /* Calling, Leads to call, Call reviews */
       + 1 /* Purchases (2026-11-21) */ + 1 /* Teach & offers (2026-11-22) */ + 1 /* Expenses (2026-11-23) */
       + 3 /* Bookings, Google Ads, QR & links (2026-11-23) */ + 1 /* Bulk Calls › Interested (2026-12-03) */
-      + 3 /* Call IQ Live, Evaluation, Results */ + 1 /* Bulk Calls (2026-11-30, moved from Reach) */ + 3 /* Couldn't answer, AI report card, Questions & scoring */ + 1 /* Journeys (2026-12-20) */);
+      + 3 /* Call IQ Live, Evaluation, Results */ + 1 /* Bulk Calls (2026-11-30, moved from Reach) */ + 3 /* Couldn't answer, AI report card, Questions & scoring */ + 1 /* Journeys (2026-12-20) */ + 1 /* Staff Attendance (2026-12-21) */);
     expect(allEntries().every((e) => e.kind === "link")).toBe(true);
   });
 
@@ -459,7 +461,7 @@ describe("v9.2 main menu (Phase 1)", () => {
   it("follows the redesign order and names", () => {
     expect(NAV_MENU.map(row)).toEqual([
       "Chats", "Customers", "WhatsApp", "Anril Setup", "Engage", "Reach",
-      "Anril OTP", "Anril SMS", "Commerce", "Call IQ", "Reports", "Settings",
+      "Anril OTP", "Anril SMS", "Commerce", "Call IQ", "Staff Attendance", "Reports", "Settings",
     ]);
   });
 
@@ -468,6 +470,7 @@ describe("v9.2 main menu (Phase 1)", () => {
       ["Chats", "/dashboard/conversations"],
       ["Customers", "/dashboard/leads"],
       ["Reach", "/dashboard/outbound-leads"],
+      ["Staff Attendance", "/dashboard/staff-attendance"],
       ["Reports", "/dashboard/analytics"],
       ["Settings", "/dashboard/settings"],
     ]);
@@ -771,6 +774,23 @@ describe("Replies & handover is one page (2026-11-23)", () => {
     expect(resolveOpenSection(undefined, NAV_SECTIONS, path)).toBe("aiSetup");
     expect(chipSetFor(path)).toBeNull();
     expect(isSettingsPath(path)).toBe(false);
+  });
+});
+
+describe("Staff Attendance row (main menu, 2026-12-21)", () => {
+  const row = NAV_LINKS.find((leaf) => leaf.key === "staff-attendance")!;
+  const seenBy = (enabledFeatures: string[], subStatus = "active") =>
+    row.visible(buildNavAccess({ role: "owner", permissions: [], enabledFeatures, subStatus }).access);
+
+  it("shows only when the Anril team switched it on, with an active subscription", () => {
+    expect(seenBy(["staff_attendance"])).toBe(true);
+    expect(seenBy(["whatsapp", "telecalling.attendance"])).toBe(false);
+    expect(seenBy(["staff_attendance"], "suspended")).toBe(false);
+  });
+
+  it("is a different page from the telecallers' Team attendance", () => {
+    expect(row.isActive("/dashboard/team")).toBe(false);
+    expect(leafByKey("team").isActive("/dashboard/staff-attendance")).toBe(false);
   });
 });
 

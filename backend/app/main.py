@@ -50,6 +50,7 @@ from app.routes import otp as otp_routes
 from app.routes import lead_details_share
 from app.routes import scheduled_overview
 from app.routes import sms, sms_contacts, sms_webhooks, operator_sms
+from app.routes import staff_attendance
 from app.routes import home
 from app.routes import auto_messages
 from app.routes import auto_messages_sent
@@ -586,6 +587,9 @@ app.include_router(operator.router, prefix="/api/v1/operator", tags=["operator"]
 app.include_router(operator_brain.router, prefix="/api/v1/operator", tags=["operator"])
 app.include_router(operator_bugs.router, prefix="/api/v1/operator", tags=["operator"])
 app.include_router(operator_sms.router, prefix="/api/v1/operator", tags=["operator-sms"])
+# Staff Attendance (all staff, its own menu row): not the telecallers' Team > Attendance.
+app.include_router(staff_attendance.router, prefix="/api/v1/staff-attendance", tags=["staff-attendance"], dependencies=_auth)
+app.include_router(staff_attendance.operator_router, prefix="/api/v1/operator", tags=["operator"])
 app.include_router(operator_mcp.router, prefix="/api/v1/operator", tags=["operator"])
 # Anril AI (client connector): consent screen + Settings page. Each route checks its own login.
 app.include_router(claude_connector.router, prefix="/api/v1/claude", tags=["claude"])

@@ -2,6 +2,7 @@
 import { AlertTriangle, Loader2, RadioTower, Shield, Smartphone } from "lucide-react";
 import { SmsConnectionPanel } from "../SmsConnectionPanel";
 import { BulkCallsView } from "../bulk-calls";
+import { StaffAttendanceView } from "../staff-attendance";
 import { statusBadge } from "./badges";
 import { CRED_KEYS_HANDLED_ELSEWHERE, CRED_LABELS, type ConfigData } from "./constants";
 import type { ClientConfig } from "./useClientConfig";
@@ -80,6 +81,8 @@ export function ChannelsTab({ c, config }: { c: ClientConfig; config: ConfigData
       </div>
 
       <BulkCallsView tenantId={tenantId} />
+
+      <StaffAttendanceView tenantId={tenantId} />
 
       {pendingProvider && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">

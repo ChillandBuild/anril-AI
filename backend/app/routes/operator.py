@@ -31,6 +31,7 @@ from app.services.plan_usage import live_usage_rows
 from app.services import agent_billing
 from app.services.operator_modules import FAILED_WINDOW_DAYS, meta_ads_expired
 from app.services import private_send as private_send_svc
+from app.services.staff_attendance import client_status_changed
 from app.services.voice_ai_meter import month_meter
 from app.services.voice_campaign_common import (
     PHONE_RE,
@@ -790,6 +791,8 @@ def update_status(tenant_id: str, payload: UpdateStatusPayload, _admin: dict = D
         target_id=tenant_id,
         metadata={"old_status": (current.data or {}).get("status"), "new_status": payload.status},
     )
+    if (current.data or {}).get("status") != payload.status:
+        client_status_changed(tenant_id, payload.status)
     return {"tenant_id": tenant_id, "status": payload.status}
 
 

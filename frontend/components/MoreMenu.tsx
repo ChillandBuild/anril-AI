@@ -26,7 +26,7 @@ import {
   Zap,
   StickyNote,
   Users,
-  Truck, Wallet, GraduationCap, CalendarClock, QrCode, MousePointerClick, Route } from "lucide-react";
+  Truck, UserCheck, Wallet, GraduationCap, CalendarClock, QrCode, MousePointerClick, Route } from "lucide-react";
 import { isActive } from "@/lib/utils";
 
 const BRAIN_HREF = "/dashboard/brain";
@@ -49,6 +49,7 @@ export type MoreMenuSection =
   | "sms"
   | "commerce"
   | "callIq"
+  | "staffAttendance"
   | "reports"
   | "settings";
 
@@ -90,6 +91,7 @@ export const MORE_SECTIONS: readonly { key: MoreMenuSection; title: string | nul
   { key: "sms", title: "Anril SMS" },
   { key: "commerce", title: "Commerce" },
   { key: "callIq", title: "Call IQ" },
+  { key: "staffAttendance", title: null },
   { key: "reports", title: null },
   // The Settings box below carries its own "Settings" heading, so the section has none.
   { key: "settings", title: null },
@@ -205,6 +207,7 @@ export const MORE_ITEMS: MoreMenuItem[] = [
   { key: "call-iq-live", icon: RadioTower, label: "Live", section: "callIq", pages: [{ href: "/dashboard/call-iq/live", permissionAny: ["team.view", "telecalling.view"] }] },
   { key: "call-iq-evaluation", icon: ListChecks, label: "Evaluation", section: "callIq", pages: [{ href: "/dashboard/call-iq/evaluation", permissionAny: ["team.view"] }] },
   { key: "call-iq-results", icon: BarChart2, label: "Results", section: "callIq", pages: [{ href: "/dashboard/call-iq/results", permissionAny: ["team.view"] }] },
+  { key: "staff-attendance", icon: UserCheck, label: "Staff Attendance", section: "staffAttendance", pages: [{ href: "/dashboard/staff-attendance", feature: "staff_attendance" }] },
   { key: "analytics", icon: BarChart2, label: "Reports", section: "reports", pages: [{ href: "/dashboard/analytics", permissionAny: ["analytics.view"], anyFeature: MESSAGING_FEATURES }] },
 ];
 

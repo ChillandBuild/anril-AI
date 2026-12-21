@@ -12,6 +12,7 @@ from app.services.outbound_router import Hourly, Usage, load_hourly, load_usage
 from app.services.number_sync import PORTFOLIO_NAME, sync_one_number, sync_tenant_numbers
 from app.services.numbers_pool import get_unlocked_number_ids, numbers_pool_limit
 from app.services import number_jobs
+from app.services.staff_attendance import is_attendance_number
 from app.config_dynamic import invalidate_cache
 
 logger = logging.getLogger(__name__)
@@ -293,6 +294,10 @@ async def update_phone_number(
     # activate a currently-locked number (flip to active, or resume outbound)
     # is blocked until the client either sets it primary or upgrades.
     attempting_activation = payload.status == "active" or payload.paused_outbound is False
+    if payload.role == "primary" or payload.paused_outbound is False:
+        used = db.table("phone_numbers").select("meta_phone_number_id").eq("id", str(number_id)).eq("tenant_id", tenant_id).limit(1).execute().data
+        if used and is_attendance_number(tenant_id, used[0].get("meta_phone_number_id")):
+            raise HTTPException(status_code=400, detail="Staff Attendance uses this number, so it stays paused here. Ask Anril to move attendance to another number first.")
     if attempting_activation and payload.role != "primary":
         unlocked_ids = get_unlocked_number_ids(db, tenant_id)
         if str(number_id) not in unlocked_ids:

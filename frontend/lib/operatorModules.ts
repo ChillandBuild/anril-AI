@@ -37,6 +37,7 @@ export const ADMIN_MODULES: readonly AdminModule[] = [
   { key: "brain", label: "Anril Brain, scoring and teach", priority: "medium", navKeys: ["anril-brain", "couldnt-answer", "ai-report-card", "questions-scoring", "teach-offers", "replies-handover"] },
   { key: "knowledge", label: "Knowledge base", priority: "medium", navKeys: ["knowledge-base"] },
   { key: "team", label: "Team", priority: "low", navKeys: ["team"] },
+  { key: "staff-attendance", label: "Staff Attendance", priority: "medium", navKeys: ["staff-attendance"] },
   { key: "reports", label: "Reports", priority: "low", navKeys: ["analytics"] },
   { key: "settings", label: "Settings", priority: "low", navKeys: ["settings"] },
 ];

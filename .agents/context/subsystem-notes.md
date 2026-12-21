@@ -1707,3 +1707,13 @@ A team member connects their own phone (Settings › Anril in WhatsApp), then ge
 - `token_usage_rollup` splits "groups" by `rate_from` (the change in force that day, null = first price); pass it to `estimate_cost(..., on=)`. Summing a group without it prices new usage at the old rate.
 - **Rates are rupees per 1,000 tokens at ₹96.7 per dollar**; provider pages quote dollars per 1M, so divide by 1,000 and multiply by 96.7. A model with no row costs "unknown" (None), is listed under missing prices and is left out of the totals, so add its price the day it is first used.
 - **Two saved prices are assumptions (2026-12-12), check them against a bill:** `gemini-3.5-flash` from 2026-10-08 is priced as 3.6 Flash, because Google sends that name to 3.6 Flash; `jina-embeddings-v3` uses Jina's $50 pack price.
+
+## Staff Attendance (`services/staff_attendance.py`, 2026-12-21, no migration)
+- Two different attendances. Staff Attendance = all staff, WhatsApp, its own service and `attendance` schema. Team › Attendance = telecallers, `caller_attendance`. Never merge or rename one into the other.
+- Off unless ATTENDANCE_URL, ANRIL_PARTNER_SECRET and ANRIL_SSO_SECRET are all set (secrets 32+ characters, different from each other, same values on the attendance service) AND the operator switched the client on (Operator Console › client › Channels).
+- The attendance number is attendance only. `whatsapp_webhook` takes its messages out right after Meta's signature check and hands over the raw bytes with Meta's signature. Its META_APP_SECRET must therefore equal ours, or every message is refused (401, not retried).
+- That number must never send for Anril: a customer's answer to a campaign would land in attendance. So it must be paused to be picked, `numbers.py` refuses to un-pause it or make it Main, and `number_sync` keeps it paused when it comes back. If it becomes the main number anyway (WhatsApp connected again), `take` leaves its messages in Anril.
+- The main number is `role == "primary"`. `phone_numbers.is_primary` does not mark it.
+- Only the client's owner opens it, never Anril staff acting for a client: the link signs in as the owner.
+- The client's token is saved in several places, so a change is noticed on use (`sync_token` compares a fingerprint), not at each save.
+- The page is an iframe: the attendance service must be on an anril.ai subdomain (else browsers block its login cookie) with Anril's address in its EMBED_ORIGINS.

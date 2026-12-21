@@ -14,6 +14,7 @@ from app.services.failover import ensure_healthy_primary, handle_quality_red
 from app.services.meta_cloud import get_number_quality, get_waba_owner_business, list_waba_phone_numbers
 from app.services.number_health import is_resting, lifecycle_updates, meta_snapshot
 from app.services.numbers_pool import get_unlocked_number_ids, normalize_phone_number
+from app.services.staff_attendance import is_attendance_number
 
 logger = logging.getLogger(__name__)
 
@@ -207,8 +208,9 @@ async def sync_tenant_numbers(db, tenant_id: str, source: str) -> tuple[int, int
 
             if row.get("status") == "archived":
                 # Meta still lists it, so it's back in the pool.
-                db.table("phone_numbers").update({"status": "warming", "paused_outbound": False}).eq("id", row["id"]).eq("tenant_id", tenant_id).execute()
-                row = {**row, "status": "warming", "paused_outbound": False}
+                back = {"status": "warming", "paused_outbound": is_attendance_number(tenant_id, meta_pid)}
+                db.table("phone_numbers").update(back).eq("id", row["id"]).eq("tenant_id", tenant_id).execute()
+                row = {**row, **back}
 
             # Recomputed per number: an insert above can shift who's unlocked.
             unlocked = get_unlocked_number_ids(db, tenant_id)

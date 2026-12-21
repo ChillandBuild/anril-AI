@@ -25,7 +25,7 @@ const USED_MOST: Record<string, string> = {
 };
 
 /** Headings for the sections the drawer showed without one. */
-const FALLBACK_TITLE: Partial<Record<string, string>> = { customers: "Customers", reach: "Reach", reports: "Reports" };
+const FALLBACK_TITLE: Partial<Record<string, string>> = { customers: "Customers", reach: "Reach", staffAttendance: "Staff Attendance", reports: "Reports" };
 
 /**
  * The phone "More" tab: everything that is not Home, Chats, Calls or Customers.

@@ -2730,6 +2730,17 @@ export interface TemplateTranslateParts {
   buttons: { type: string | null; text: string; value: string | null }[];
 }
 
+// Operator Console: a client's Staff Attendance switch. `blocked` says why a number can't be picked.
+export interface OperatorStaffAttendance {
+  enabled: boolean;
+  phone_number_id: string | null;
+  /** The server has the attendance address and secrets. */
+  ready: boolean;
+  /** The client's company was made before (switched on once). */
+  made_before: boolean;
+  numbers: { phone_number_id: string; number: string | null; display_name: string | null; blocked: string | null }[];
+}
+
 // Operator Console: a client's Bulk Calls switch, this month's usage and Anril AI meter.
 export interface OperatorBulkCallsSettings {
   enabled: boolean;
@@ -4129,6 +4140,13 @@ export const api = {
           body: JSON.stringify({ calling_provider: callingProvider }),
         }
       ),
+    getStaffAttendance: (tenantId: string) =>
+      apiFetch<OperatorStaffAttendance>(`/api/v1/operator/clients/${tenantId}/staff-attendance`),
+    updateStaffAttendance: (tenantId: string, body: { enabled: boolean; phone_number_id: string | null; owner_whatsapp: string | null }) =>
+      apiFetch<Pick<OperatorStaffAttendance, "enabled" | "phone_number_id">>(
+        `/api/v1/operator/clients/${tenantId}/staff-attendance`,
+        { method: "PATCH", body: JSON.stringify(body) }
+      ),
     getOperatorBulkCalls: (tenantId: string) =>
       apiFetch<OperatorBulkCalls>(`/api/v1/operator/clients/${tenantId}/bulk-calls`),
     updateOperatorBulkCalls: (tenantId: string, settings: OperatorBulkCallsSettings) =>
@@ -4136,6 +4154,10 @@ export const api = {
         `/api/v1/operator/clients/${tenantId}/bulk-calls`,
         { method: "PATCH", body: JSON.stringify(settings) }
       ),
+  },
+  staffAttendance: {
+    /** A one-time sign-in link (2 minutes): ask for a new one every time the page opens. */
+    link: () => apiFetch<{ url: string }>("/api/v1/staff-attendance/link", { method: "POST" }),
   },
   callTeams: {
     list: () => apiFetch<CallTeamsResponse>("/api/v1/call-teams"),

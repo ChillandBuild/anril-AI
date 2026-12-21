@@ -4,7 +4,7 @@ import {
   ShoppingBag, Sparkles, StickyNote, Trophy, Upload, Users, Zap, type LucideIcon,
   BookUser, Code2, History, KeyRound, LayoutDashboard, ListChecks, ReceiptText, SlidersHorizontal,
   Truck, CalendarClock, QrCode, MousePointerClick,
-  Wallet, Route,
+  Wallet, Route, UserCheck,
 } from "lucide-react";
 import {
   SETTINGS_HOME_HREF, SETTINGS_ITEMS, isSettingsPath, settingsItemVisible,
@@ -29,6 +29,8 @@ export interface NavAccess {
   telecallingPages: readonly string[];
   /** The Anril team switched Bulk Calls on for this client (/team/me lists "bulk_calls"). Optional so fixtures need no change. */
   bulkCallsOn?: boolean;
+  /** The Anril team switched Staff Attendance on, and this is the owner (/team/me lists "staff_attendance" only then). */
+  staffAttendanceOn?: boolean;
   can: (permission: string) => boolean;
   canAny: (permissions: string[]) => boolean;
   /** True for the telecaller role. Optional so existing callers and fixtures need no change. */
@@ -174,6 +176,17 @@ export const ANALYTICS_LINK: NavLeaf = {
   icon: BarChart2,
   visible: (a) => a.isSubscribed && a.can("analytics.view") && a.messagingOn,
   isActive: (p) => p.startsWith("/dashboard/analytics"),
+};
+
+/** All staff, on WhatsApp. Not the telecallers' attendance, which stays under Call IQ > Team. */
+const STAFF_ATTENDANCE: NavLeaf = {
+  kind: "link",
+  key: "staff-attendance",
+  href: "/dashboard/staff-attendance",
+  label: "Staff Attendance",
+  icon: UserCheck,
+  visible: (a) => a.isSubscribed && Boolean(a.staffAttendanceOn),
+  isActive: (p) => p.startsWith("/dashboard/staff-attendance"),
 };
 
 const CONVERSATIONS: NavLeaf = {
@@ -703,6 +716,7 @@ export const NAV_MENU: readonly NavMenuItem[] = [
   { kind: "section", section: SMS },
   { kind: "section", section: COMMERCE },
   { kind: "section", section: CALL_IQ },
+  { kind: "link", leaf: STAFF_ATTENDANCE },
   { kind: "link", leaf: ANALYTICS_LINK },
   { kind: "link", leaf: SETTINGS },
 ];

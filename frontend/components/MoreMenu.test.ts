@@ -18,7 +18,7 @@ function rowsFor(href: string) {
 describe("More drawer layout", () => {
   it("lists sections in the Phase 2 order, with the new names", () => {
     expect(MORE_SECTIONS.map((s) => s.title)).toEqual([
-      null, "WhatsApp", "Anril Setup", "Engage", null, "Anril OTP", "Anril SMS", "Commerce", "Call IQ", null, null,
+      null, "WhatsApp", "Anril Setup", "Engage", null, "Anril OTP", "Anril SMS", "Commerce", "Call IQ", null, null, null,
     ]);
   });
 
@@ -35,9 +35,16 @@ describe("More drawer layout", () => {
       ["Anril SMS", ["Dashboard", "DLT Setup", "Send SMS", "Address Book", "Delivery Reports", "Transactions", "Dev API"]],
       ["Commerce", ["Orders & payments", "Catalogue & stock", "Purchases & suppliers", "Expenses"]],
       ["Call IQ", ["Leads to call", "Call reviews", "Team", "Live", "Evaluation", "Results"]],
+      [null, []],  // Staff Attendance: only when the Anril team switched it on
       [null, ["Reports"]],
       [null, []],
     ]);
+  });
+
+  it("Staff Attendance shows only for a business it is switched on for", () => {
+    const labels = (features: string[]) => getVisibleMoreItems("owner", features, []).map((r) => r.label);
+    expect(labels([...ALL_FEATURES, "staff_attendance"])).toContain("Staff Attendance");
+    expect(labels([...ALL_FEATURES, "telecalling.attendance"])).not.toContain("Staff Attendance");
   });
 
   it("the Users & Roles row moved into the Settings box as Team & roles", () => {
