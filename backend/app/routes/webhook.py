@@ -861,6 +861,13 @@ def _apply_status_updates(db, tenant_id: str, statuses: list) -> None:
                                 .execute()
                         except Exception as _fd_err:
                             logger.warning(f"broadcast_recipients fail_detail update failed: {_fd_err}")
+                # A broadcast that never reached them takes no credit for their later chats.
+                if status == "failed":
+                    try:
+                        from app.services import broadcast_scores
+                        broadcast_scores.drop_failed(db, tenant_id, message_id)
+                    except Exception as _bs_err:
+                        logger.warning(f"Removing the broadcast score for failed {message_id} failed: {_bs_err}")
                 # Lead proved reachable again — clear any stale undeliverable flag.
                 if status in ("delivered", "read") and updated.data:
                     reachable_lead_id = updated.data[0].get("lead_id")
