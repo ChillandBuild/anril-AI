@@ -1,4 +1,4 @@
-import type { Journey, JourneyBody, JourneyHistoryRow, JourneyStep, JourneyTrigger, LeadJourney } from "@/lib/journeysApi";
+import type { Journey, JourneyBody, JourneyHistoryRow, JourneyPriority, JourneyRun, JourneyStep, JourneyTrigger, LeadJourney } from "@/lib/journeysApi";
 import { formatDate } from "@/lib/utils";
 import { HISTORY_STATUS, formatSentIst, splitMinutes, type WaitUnit } from "../leads/leadReplyLogic";
 
@@ -58,6 +58,25 @@ export const OFFER_TRIGGERS: ReadonlySet<JourneyTrigger> = new Set<JourneyTrigge
 const ORDER_STOP_DEFAULT: ReadonlySet<JourneyTrigger> = new Set<JourneyTrigger>(["order_paid", "order_delivered", "item_asked", "cart_left",
   ...Array.from(OFFER_TRIGGERS)]);
 
+/** Service messages: never held by the daily limit or by another journey (services/journey_runs.py SERVICE_TRIGGERS). */
+const SERVICE_TRIGGERS: ReadonlySet<JourneyTrigger> = new Set<JourneyTrigger>(["order_date_moved", "booking_paid"]);
+
+export const PRIORITY_OPTIONS: { value: JourneyPriority; label: string }[] = [
+  { value: "high", label: "High" }, { value: "normal", label: "Normal" }, { value: "low", label: "Low" },
+];
+
+/** The one line under the priority picker. */
+export function priorityHint(trigger: JourneyTrigger): string {
+  return SERVICE_TRIGGERS.has(trigger)
+    ? "This journey tells customers about their own order or booking, so it always goes and never waits for another journey."
+    : "A customer gets one journey message a day. If two are due together, the higher priority goes and the other waits for the next day. A birthday wish always goes on the birthday.";
+}
+
+/** The list's badge: High and Low only. */
+export function priorityBadge(p: JourneyPriority | undefined): string | null {
+  return p === "high" ? "High priority" : p === "low" ? "Low priority" : null;
+}
+
 /** The run's own details a step can use, per start: what services/journey_starts.py puts in each run's context. */
 export type DetailField = { key: string; label: string };
 const ORDER: DetailField[] = [{ key: "order_number", label: "Order number" }];
@@ -107,6 +126,7 @@ export interface JourneyDraft {
   stopBooked: boolean;
   stopOrdered: boolean;
   enabled: boolean;
+  priority: JourneyPriority;
   steps: DraftStep[];
 }
 
@@ -124,7 +144,7 @@ export function newStep(): DraftStep {
 
 export function newDraft(seed: Partial<JourneyDraft> = {}): JourneyDraft {
   return { name: "", trigger: "booking_came", services: [], hoursBefore: "24", stopReply: false, stopBooked: true, stopOrdered: false,
-    enabled: false, steps: [newStep()], ...seed };
+    enabled: false, priority: "normal", steps: [newStep()], ...seed };
 }
 
 /** What can fill a blank or a {key} for this start: the customer's name and the start's details. */
@@ -186,6 +206,7 @@ export function draftFromJourney(j: Journey): JourneyDraft {
     stopBooked: j.stop_on_booked,
     stopOrdered: Boolean(j.stop_on_ordered),
     enabled: j.enabled,
+    priority: j.priority ?? "normal",
     steps: (j.steps ?? []).map(stepFrom),
   };
 }
@@ -201,6 +222,7 @@ export function draftToBody(d: JourneyDraft, varsFor: (templateName: string) => 
     stop_on_booked: d.stopBooked,
     stop_on_ordered: d.stopOrdered,
     enabled: d.enabled,
+    priority: d.priority,
     steps: d.steps.map((s) => {
       const delay_minutes = waitToMinutes(s.wait, s.unit) ?? 0;
       if (s.kind === "call") {
@@ -354,5 +376,12 @@ export function nextStepText(r: Pick<LeadJourney, "status" | "step" | "steps" | 
 
 /** One History line: "Step 1: Sent · Your text · reason". */
 export function historyText(h: Pick<JourneyHistoryRow, "step_index" | "status" | "what" | "reason">): string {
+  if (h.status === "waiting" && h.reason?.startsWith("Waiting")) return `Step ${h.step_index + 1}: ${h.reason}`;
   return [`Step ${h.step_index + 1}: ${HISTORY_STATUS[h.status]?.label ?? h.status}`, h.what, h.reason].filter(Boolean).join(" · ");
+}
+
+/** Why the step a customer is held at has not gone yet; null when nothing holds it. */
+export function waitingReason(r: Pick<JourneyRun, "status" | "next_index" | "history">): string | null {
+  if (r.status !== "running") return null;
+  return r.history.find((h) => h.step_index === (r.next_index ?? 0) && h.status === "waiting")?.reason ?? null;
 }

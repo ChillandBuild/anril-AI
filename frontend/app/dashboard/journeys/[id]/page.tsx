@@ -8,7 +8,7 @@ import { ArrowLeft } from "lucide-react";
 import { BTN_DANGER, BTN_PRIMARY, BTN_SECONDARY, ConfirmSheet, Field, INPUT_CLS, Notice, errorText } from "@/app/dashboard/bookings/bookingsUi";
 import { Select } from "@/components/ui/Select";
 import { api, type WabaTemplate } from "@/lib/api";
-import { journeysApi, type Journey, type JourneyTrigger } from "@/lib/journeysApi";
+import { journeysApi, type Journey, type JourneyPriority, type JourneyTrigger } from "@/lib/journeysApi";
 import { cn } from "@/lib/utils";
 import { placeholderCount } from "../../leads/leadReplyLogic";
 import { useJourneyAccess } from "../access";
@@ -16,7 +16,8 @@ import { JourneyReport } from "../JourneyReport";
 import { JourneyRuns } from "../JourneyRuns";
 import { JourneySteps } from "../JourneySteps";
 import { TestSheet } from "../TestSheet";
-import { BOOKING_TRIGGERS, DETAIL_FIELDS, MAX_HOURS_BEFORE, OFFER_TRIGGERS, PRESETS, TRIGGER_OPTIONS, defaultFill, draftFromJourney, draftToBody, firstProblem, newDraft, withTrigger,
+import { BOOKING_TRIGGERS, DETAIL_FIELDS, MAX_HOURS_BEFORE, OFFER_TRIGGERS, PRESETS, PRIORITY_OPTIONS, TRIGGER_OPTIONS, defaultFill, draftFromJourney, draftToBody, firstProblem, newDraft,
+  priorityHint, withTrigger,
   type JourneyDraft } from "../journeysLogic";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -183,8 +184,8 @@ export default function JourneyEditorPage() {
                   : "For customers who asked about a sale item in the last 30 days and haven't ordered since. Stops when the sale ends."}
             </p>
             <p className="text-[13px] text-ink-muted">
-              People who join later get only the steps that still fit before the end. A step held for message hours or
-              the daily limit past the end is not sent.
+              People who join later get only the steps that still fit before the end. A step held past the end (message
+              hours, the daily limit or another journey that day) is not sent.
             </p>
           </div>
         ) : null}
@@ -226,6 +227,12 @@ export default function JourneyEditorPage() {
           disabled={readOnly}
           problemStep={showProblem ? problem?.step ?? null : null}
         />
+      </Section>
+
+      <Section title="Priority">
+        <Select value={draft.priority} options={PRIORITY_OPTIONS} disabled={readOnly} aria-label="Priority" className="w-48"
+          onChange={(v) => set({ priority: v as JourneyPriority })} />
+        <p className="text-[13px] text-ink-muted">{priorityHint(draft.trigger)}</p>
       </Section>
 
       <Section title="Stops when">

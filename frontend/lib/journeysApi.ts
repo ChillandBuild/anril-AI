@@ -11,6 +11,9 @@ export type JourneyTrigger =
   | "item_asked" | "cart_left" | "birthday"
   | "sale_ending_cart" | "sale_ending_asked" | "coupon_unused";
 
+/** Who goes first when two journeys are due for the same customer on the same day. */
+export type JourneyPriority = "high" | "normal" | "low";
+
 export type JourneyStep = {
   delay_minutes: number;
   /** call: the customer goes to Calling › Leads to call, with `note`. */
@@ -20,7 +23,7 @@ export type JourneyStep = {
   template_variables: string[] | null;
   fallback_template_name: string | null;
   fallback_template_variables: string[] | null;
-  /** false = goes out at once: never held by message hours or the daily limit. */
+  /** false = goes out on time: never held by message hours or the daily limit (one journey message a day still holds it). */
   can_wait: boolean;
   /** Skip this step when that template reached the customer in the last `hours`. */
   skip_if_sent: { template_name: string; hours: number } | null;
@@ -38,6 +41,7 @@ export type JourneyBody = {
   /** Stop when they place another order (default on for order, item and cart starts). */
   stop_on_ordered: boolean;
   enabled: boolean;
+  priority: JourneyPriority;
 };
 
 export type Journey = JourneyBody & {

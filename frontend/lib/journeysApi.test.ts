@@ -14,6 +14,7 @@ const BODY: JourneyBody = {
   stop_on_booked: true,
   stop_on_ordered: false,
   enabled: false,
+  priority: "normal",
 };
 
 function call(n = 0): [string, RequestInit | undefined] {

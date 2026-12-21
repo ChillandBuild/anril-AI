@@ -30,6 +30,7 @@ _WORDS = {
     "team": "Your team has taken over this chat",
     "intake": "A booking or payment is in progress",
     "daily_cap": "Daily limit reached today",
+    "day_total": "Waiting for tomorrow: they already got the day's limit of automatic messages",
     "day_step": "Already got a day-later follow-up today; goes tomorrow",
     "no_sender": "No WhatsApp number free right now",
     "template": "The template isn't approved yet",

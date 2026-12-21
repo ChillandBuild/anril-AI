@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app.db.supabase import get_supabase
 from app.dependencies.tenant import require_permission
-from app.services import astro_bridge, order_refunds, partner_send_mode, razorpay_events, razorpay_oauth
+from app.services import astro_bridge, daily_limit, order_refunds, partner_send_mode, razorpay_events, razorpay_oauth
 from app.services.audit_log import record_audit_event
 from app.services.ai_reply import send_whatsapp
 from app.services.deals import order_code
@@ -527,7 +527,8 @@ async def _handle_payment_event(payload: dict, session_id: str | None, deal_id: 
         )
         receipt = _with_gst_line(receipt, _fetch_session_gst(session_id, tenant_id))
         try:
-            await send_whatsapp(phone, receipt, tenant_id=tenant_id)
+            sid = await send_whatsapp(phone, receipt, tenant_id=tenant_id)
+            daily_limit.note_sent(get_supabase(), tenant_id, lead_id, "receipt", sid)
         except Exception as e:
             logger.error(f"Intake receipt send failed for {phone}: {e}")
 
@@ -820,7 +821,8 @@ async def _handle_deal_payment_event(payload: dict, event: str, deal_id: str, te
         if intake_session_id:
             receipt = _with_gst_line(receipt, _fetch_session_gst(intake_session_id, tenant_id))
         try:
-            await send_whatsapp(phone, receipt, tenant_id=tenant_id)
+            sid = await send_whatsapp(phone, receipt, tenant_id=tenant_id)
+            daily_limit.note_sent(get_supabase(), tenant_id, lead_id, "receipt", sid)
         except Exception as e:
             logger.error(f"Deal receipt send failed for {phone}: {e}")
         if shop and won:
@@ -885,9 +887,11 @@ async def _send_shop_view_order(tenant_id: str, phone: str, shop: dict) -> None:
     if not url:
         return
     try:
-        await meta_cloud.send_cta_url_message(
+        resp = await meta_cloud.send_cta_url_message(
             to_number=phone, body_text="Your order is confirmed. Tap below to see it any time.",
             button_text="View order", button_url=url, tenant_id=tenant_id,
         )
+        daily_limit.note_sent(get_supabase(), tenant_id, shop.get("lead_id"), "view_order",
+                              ((resp or {}).get("messages") or [{}])[0].get("id"))
     except Exception as e:
         logger.info(f"Shop View order button not sent for {phone}: {e}")

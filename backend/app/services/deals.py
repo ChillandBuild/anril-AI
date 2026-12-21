@@ -657,8 +657,10 @@ async def send_payment_link(tenant_id: str, deal_id: str, *, send_whatsapp_messa
         text += f"\n\nPay here: {link['payment_link_url']}"
         try:
             from app.services.ai_reply import send_whatsapp
-            await send_whatsapp(phone, text, tenant_id=tenant_id)
+            sid = await send_whatsapp(phone, text, tenant_id=tenant_id)
             message_sent = True
+            from app.services import daily_limit
+            daily_limit.note_sent(db, tenant_id, deal.get("lead_id"), "pay_link", sid)
         except Exception as e:
             logger.info(f"Deal {deal_id}: payment link WhatsApp send failed (likely outside 24h window): {e}")
     return {"payment_link": link["payment_link_url"], "message_sent": message_sent, "deal_patch": patch}

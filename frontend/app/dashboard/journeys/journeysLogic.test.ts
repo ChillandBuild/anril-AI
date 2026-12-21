@@ -5,6 +5,7 @@ import {
   COMING_LATER,
   DETAIL_FIELDS,
   MAX_WAIT_MINUTES,
+  PRIORITY_OPTIONS,
   TRIGGER_LABELS,
   TRIGGER_OPTIONS,
   TRIGGER_SHORT,
@@ -18,6 +19,9 @@ import {
   newStep,
   historyText,
   nextStepText,
+  priorityBadge,
+  priorityHint,
+  waitingReason,
   waitToMinutes,
   type JourneyDraft,
 } from "./journeysLogic";
@@ -61,6 +65,7 @@ describe("draftToBody / draftFromJourney", () => {
       stop_on_booked: true,
       stop_on_ordered: false,
       enabled: false,
+      priority: "normal",
       steps: [
         {
           delay_minutes: 1440, message_type: "text", message_content: "How are you feeling?",
@@ -279,5 +284,40 @@ describe("historyText", () => {
     expect(historyText({ step_index: 0, status: "sent_fallback", what: "visit_checkin", reason: null })).toBe("Step 1: Backup sent · visit_checkin");
     expect(historyText({ step_index: 1, status: "skipped", what: null, reason: "They already got that message recently" }))
       .toBe("Step 2: Skipped · They already got that message recently");
+  });
+
+  it("says why a step waits for tomorrow without saying Waiting twice", () => {
+    const reason = "Waiting for tomorrow: another journey messaged them today";
+    expect(historyText({ step_index: 0, status: "waiting", what: null, reason })).toBe(`Step 1: ${reason}`);
+  });
+});
+
+describe("waitingReason", () => {
+  const row = { run_id: "r", what: null, reason_code: "journey_day", created_at: "2026-12-21T06:30:00Z" };
+  const why = "Waiting for tomorrow: another journey messaged them today";
+  const history = [{ ...row, step_index: 0, status: "sent" as const, reason: null }, { ...row, step_index: 1, status: "waiting" as const, reason: why }];
+  it("is the reason of the step a running customer is held at", () => {
+    expect(waitingReason({ status: "running", next_index: 1, history })).toBe(why);
+    expect(waitingReason({ status: "running", next_index: 0, history })).toBeNull();
+    expect(waitingReason({ status: "stopped", next_index: 1, history })).toBeNull();
+  });
+});
+
+describe("priority", () => {
+  it("starts at Normal, is saved, and a journey from before it had one reads as Normal", () => {
+    expect(PRIORITY_OPTIONS.map((o) => o.label)).toEqual(["High", "Normal", "Low"]);
+    expect(newDraft().priority).toBe("normal");
+    const body = draftToBody({ ...ready(), priority: "high" }, varsFor);
+    expect(body.priority).toBe("high");
+    expect(draftFromJourney({ ...body, id: "j", version: 1 } as Journey).priority).toBe("high");
+    expect(draftFromJourney({ ...body, priority: undefined, id: "j", version: 1 } as unknown as Journey).priority).toBe("normal");
+  });
+  it("shows a badge for High and Low only", () => {
+    expect([priorityBadge("high"), priorityBadge("normal"), priorityBadge("low"), priorityBadge(undefined)])
+      .toEqual(["High priority", null, "Low priority", null]);
+  });
+  it("says what it does, and that service journeys never wait", () => {
+    expect(priorityHint("birthday")).toContain("one journey message a day");
+    for (const t of ["order_date_moved", "booking_paid"] as const) expect(priorityHint(t)).toContain("always goes");
   });
 });

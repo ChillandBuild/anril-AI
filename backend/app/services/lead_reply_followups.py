@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.config_dynamic import get_setting
 from app.services.wa_identity import address
+from app.services import daily_limit
 from app.services import followup_clock as fc
 from app.services.message_hours import get_message_hours, may_send_now, next_send_time
 from app.services import lead_sources
@@ -412,6 +413,9 @@ def wait_reason(db, tenant_id: str, lead: dict, key: str, day_step: bool,
         return "daily_cap"
     if day_step and any(r.get("day_step") for r in today):
         return "day_step"
+    # The limit above counts only follow-ups; this one counts every automatic message. The stricter one wins.
+    if daily_limit.reached(db, tenant_id, str(lead["id"]), now):
+        return "day_total"
     return None
 
 

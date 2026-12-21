@@ -7,17 +7,21 @@ out through lead_reply_followups.deliver_step (the follow-ups' sender: number pi
 backup template), with its chat row labelled "journey". A held run has hold_until set and isn't looked at
 again before then; next_at stays the true due time, so a step held over 2 days in all is dropped (expired).
 
+One journey message per customer per India day (journey_day.py): of the runs due in the same sweep the highest
+priority goes, then the one that started first; the rest wait for tomorrow. That wait moves next_at too, so giving
+way is never what drops a step. A birthday's wish goes first and on the day, whoever has it. SERVICE_TRIGGERS, call steps and test runs neither take the day nor wait for it.
+
 Test runs (start_test) go to a phone instead of a customer: every wait becomes 1 minute, no checks, no chat rows.
 """
 import logging
 from datetime import datetime, timedelta, timezone
 
-from app.services import daily_limit
+from app.services import daily_limit, journey_day
 from app.services import followup_clock as fc
 from app.services import lead_reply_followups as lr
 from app.services.automation_guards import ai_replies_allowed, lead_blocks_automated_outbound
 from app.services.lead_sources import is_meta_ad_lead
-from app.services.message_hours import get_message_hours, may_send_now, next_send_time
+from app.services.message_hours import IST, get_message_hours, may_send_now, next_send_time
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +47,14 @@ _WORDS = {
     "offer_ended": "The sale or code ended",
     "offer_used": "They used the code",
     "too_late": "Joined too late: the sale or code ends before this step",
+    "daily_cap": "Waiting for tomorrow: they already got the day's limit of automatic messages",
+    journey_day.OTHER_JOURNEY: "Waiting for tomorrow: another journey messaged them today",
+    journey_day.SAME_JOURNEY: "Waiting for tomorrow: this journey already messaged them today",
 }
+
+PRIORITIES = {"high": 0, "normal": 1, "low": 2}    # journeys.priority, first to go first
+# Journeys that are service messages (a delay, a paid booking): the daily limit and the one-a-day rule never hold them.
+SERVICE_TRIGGERS = frozenset({"order_date_moved", "booking_paid"})
 
 # What a test run fills in for a start's details (journey_starts.py; the editor lists them as DETAIL_FIELDS), so the test reads like the real one.
 SAMPLE_VALUES = {"order_number": "#1024", "amount": "₹1,250", "new_date": "Tue 30 Dec", "item": "Silk saree",
@@ -216,6 +227,28 @@ def _move_on(db, run: dict, k: int, now: datetime) -> None:
                            "hold_until": None, "updated_at": _iso(utcnow())}).eq("id", run["id"]).execute()
 
 
+def _only_today(run: dict, journey: dict) -> bool:
+    """A birthday journey's message due on the birthday itself: tomorrow would be wrong. Its later steps can wait."""
+    due, started = _ts(run.get("next_at")), _ts(run.get("started_at"))
+    return bool(journey.get("trigger") == "birthday" and due and started
+                and due.astimezone(IST).date() == started.astimezone(IST).date())
+
+
+def _wait_for_tomorrow(db, run: dict, k: int, step: dict, code: str, now: datetime, hours: dict) -> None:
+    """Another journey step has this customer's day: the same step tomorrow, when messages may go out again. With no
+    message hours (or a step that ignores them) that is the same time tomorrow, never midnight."""
+    until = now + timedelta(days=1)
+    if step.get("can_wait", True) and hours.get("on", True):
+        until = next_send_time(hours, daily_limit.ist_day_start(now) + timedelta(days=1))
+    if _too_late(db, run, until):
+        _record(db, run, k, "skipped", "too_late")
+        _finish(db, run, "stopped", "too_late")
+        return
+    _record(db, run, k, "waiting", code)
+    db.table(RUNS).update({"next_at": _iso(until), "hold_until": _iso(until),
+                           "updated_at": _iso(utcnow())}).eq("id", run["id"]).execute()
+
+
 def _hold(db, run: dict, until: datetime) -> None:
     db.table(RUNS).update({"hold_until": _iso(until), "updated_at": _iso(utcnow())}).eq("id", run["id"]).execute()
 
@@ -365,7 +398,7 @@ def check(db, tenant_id: str, run: dict, journey: dict, lead: dict, step: dict, 
         return "wait", team, now + SHORT_HOLD
     if step.get("can_wait", True):
         hold = None
-        if daily_limit.automatic_sent_today(db, tenant_id, str(lead["id"]), now) >= daily_limit.cap(tenant_id):
+        if journey.get("trigger") not in SERVICE_TRIGGERS and daily_limit.reached(db, tenant_id, str(lead["id"]), now):
             hold = "daily_cap", daily_limit.ist_day_start(now) + timedelta(days=1)
         elif not may_send_now(hours, now):
             hold = "hours", next_send_time(hours, now)
@@ -387,15 +420,20 @@ async def process_due(db=None, now: datetime | None = None) -> int:
            .execute().data or [])
     if not due:
         return 0
-    journeys = {str(j["id"]): j for j in (db.table("journeys").select("id, name, enabled, stop_on_reply, stop_on_booked, "
-                                                                     "stop_on_ordered")
+    journeys = {str(j["id"]): j for j in (db.table("journeys").select("id, name, trigger, enabled, priority, "
+                                                                     "stop_on_reply, stop_on_booked, stop_on_ordered")
                                             .in_("id", list({str(r["journey_id"]) for r in due})).execute().data or [])}
     lead_ids = list({str(r["lead_id"]) for r in due if r.get("lead_id")})
     leads = {str(l["id"]): l for l in (db.table("leads").select("*").in_("id", lead_ids).execute().data or [])} \
         if lead_ids else {}
     hours_by_tenant: dict[str, dict] = {}
     sent = 0
-    for run in due:
+
+    def turn(run: dict) -> tuple:            # who gets the customer's day: a birthday wish, priority, the older run
+        j = journeys.get(str(run["journey_id"])) or {}
+        return (not _only_today(run, j), PRIORITIES.get(j.get("priority"), 1), _ts(run.get("started_at")) or now, _ts(run.get("created_at")) or now)
+
+    for run in sorted(due, key=turn):
         try:
             tenant_id = str(run["tenant_id"])
             if tenant_id not in hours_by_tenant:
@@ -433,7 +471,16 @@ async def _advance(db, run: dict, journey: dict | None, lead: dict | None, now: 
     if verdict:
         action, code, until = verdict
         if action == "wait":
-            _record(db, run, k, "waiting", code)
+            if code == "daily_cap":          # another journey's message can fill the limit: that is giving way too
+                taken = journey_day.taken_by(db, run, now)
+                if taken:
+                    _wait_for_tomorrow(db, run, k, step, taken, now, hours)
+                    return 0
+            reason = None
+            if code == "daily_cap":
+                n = daily_limit.cap(str(run["tenant_id"]))
+                reason = f"Waiting for tomorrow: they already got {n} automatic message{'' if n == 1 else 's'} today"
+            _record(db, run, k, "waiting", code, reason=reason)
             _hold(db, run, until or now + SHORT_HOLD)
         else:
             _record(db, run, k, "skipped", code)
@@ -447,9 +494,22 @@ async def _advance(db, run: dict, journey: dict | None, lead: dict | None, now: 
         _call_step(db, run, k, step, lead, journey.get("name") or "Journey", now)
         return 0
     filled = {**run, "context": _fresh_context(db, run, journey.get("trigger"))}
-    status, reason, what, sid = await lr.deliver_step(db, str(run["tenant_id"]), lead, fill_step(step, filled, lead),
-                                                      lr._window_open(lead, now), reply_source="journey",
-                                                      values=filled["context"])
+    takes_day = journey.get("trigger") not in SERVICE_TRIGGERS
+    if takes_day:                            # last, so a run that is skipped or held never takes the day
+        taken = journey_day.claim(db, run, k, now)
+        if taken == journey_day.BUSY:        # another worker is sending this very step
+            return 0
+        if taken and not _only_today(run, journey):
+            _wait_for_tomorrow(db, run, k, step, taken, now, hours)
+            return 0
+    status = None
+    try:
+        status, reason, what, sid = await lr.deliver_step(db, str(run["tenant_id"]), lead,
+                                                          fill_step(step, filled, lead), lr._window_open(lead, now),
+                                                          reply_source="journey", values=filled["context"])
+    finally:
+        if takes_day and status not in lr.SENT_STATUSES:   # it never left
+            journey_day.give_back(db, run, k, now)
     if status is None:                       # no number free / template not approved right now
         _record(db, run, k, "waiting", reason or "no_sender")
         _hold(db, run, now + SHORT_HOLD)

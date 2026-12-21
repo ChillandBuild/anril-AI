@@ -38,6 +38,7 @@ class JourneyIn(BaseModel):
     stop_on_reply: bool = False
     stop_on_booked: bool = True
     stop_on_ordered: bool | None = None   # None: the start's default (svc.ORDER_STOP_DEFAULT)
+    priority: str | None = None           # None: Normal, or what it already is
     enabled: bool = False
 
 

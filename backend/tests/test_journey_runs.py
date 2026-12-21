@@ -345,9 +345,11 @@ async def test_cant_wait_step_ignores_hours_and_cap_but_counts(db, sends, switch
 
 @pytest.mark.asyncio
 async def test_closed_window_uses_fallback_else_skips(db, sends):
+    # Two customers: one gets one journey message a day (test_journey_safety.py).
     journey(db, [step(0, fallback_template_name="come_back")])
-    journey(db, [step(0)], name="No backup")
+    journey(db, [step(0)], name="No backup", trigger="booking_no_show")
     start(db, lead(db, wrote=NOW - timedelta(days=3)))
+    start(db, lead(db, wrote=NOW - timedelta(days=3), phone="919800000002"), trigger="booking_no_show")
     assert await run(db) == 1
     statuses = sorted((r["status"], r["reason_code"]) for r in history(db))
     assert statuses == [("sent_fallback", None), ("skipped", "window")]

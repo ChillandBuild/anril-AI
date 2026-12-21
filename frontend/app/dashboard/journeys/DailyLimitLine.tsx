@@ -6,7 +6,11 @@ import MessageHoursLink from "@/components/business-details/MessageHoursLink";
 import { BTN_PRIMARY, BTN_SECONDARY, Field, INPUT_CLS, Sheet, errorText } from "@/app/dashboard/bookings/bookingsUi";
 import { journeysApi } from "@/lib/journeysApi";
 
-/** Message hours (the one existing setting) and the journeys' own daily limit per customer. */
+const LIMIT_NAME = "Automatic messages per customer per day";
+const WAITS = "Journeys, follow-ups and offer reminders";
+const ALWAYS_GO = "Broadcasts, order and booking updates, payment messages, auto-messages and replies";
+
+/** Message hours (the one existing setting) and the business's one daily limit per customer (services/daily_limit.py). */
 export function DailyLimitLine({ canManage }: { canManage: boolean }) {
   const { data, mutate } = useSWR("journeys/settings", journeysApi.settings, { revalidateOnFocus: false });
   const [open, setOpen] = useState(false);
@@ -35,7 +39,7 @@ export function DailyLimitLine({ canManage }: { canManage: boolean }) {
       <MessageHoursLink />
       <span aria-hidden className="hidden text-ink-muted sm:inline">·</span>
       <span>
-        A journey step waits once a customer has had {cap} automatic {cap === 1 ? "message" : "messages"} today
+        {LIMIT_NAME}: <b>{cap}</b>
         {canManage ? (
           <>
             {" · "}
@@ -47,7 +51,7 @@ export function DailyLimitLine({ canManage }: { canManage: boolean }) {
       </span>
       {open ? (
         <Sheet
-          title="Daily limit for journeys"
+          title={LIMIT_NAME}
           onClose={() => setOpen(false)}
           footer={
             <>
@@ -56,10 +60,24 @@ export function DailyLimitLine({ canManage }: { canManage: boolean }) {
             </>
           }
         >
-          <Field label={`Automatic messages a customer can get in a day (1–${max})`} htmlFor="journey-cap"
-            hint="Counts every automatic message that day, from any sender. Only journey steps wait for the next day; messages before an appointment never wait.">
+          <Field label={`From 1 to ${max}`} htmlFor="journey-cap"
+            hint="Counts every automatic message that day. Replies to the customer and OTPs don't count.">
             <input id="journey-cap" inputMode="numeric" className={INPUT_CLS} value={value} onChange={(e) => setValue(e.target.value)} />
           </Field>
+          <dl className="flex flex-col gap-2 text-[13px] leading-snug text-ink-secondary">
+            <div>
+              <dt className="font-bold text-ink">Waits for the next day once the limit is reached</dt>
+              <dd>{WAITS}</dd>
+            </div>
+            <div>
+              <dt className="font-bold text-ink">Always goes</dt>
+              <dd>{ALWAYS_GO}</dd>
+            </div>
+          </dl>
+          <p className="text-[13px] leading-snug text-ink-muted">
+            Journeys that start when a booking advance is paid or an order&apos;s date moves always go too. A step
+            you set not to wait skips this limit, but a customer still gets only one journey message a day.
+          </p>
         </Sheet>
       ) : null}
     </div>

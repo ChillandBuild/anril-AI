@@ -42,6 +42,7 @@ _UNIQUE = {
     "journey_runs": [("journey_id", "lead_id", "ref_id", "ref_key")],
     "journey_sends": [("run_id", "step_index")],
     "order_stage_notices": [("deal_id", "stage_key")],          # migration 413
+    "journey_days": [("tenant_id", "lead_id", "day")],          # migration 414
 }
 
 # table -> columns its unique index wraps in coalesce(.., ''), so NULLs there do collide

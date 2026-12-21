@@ -8,11 +8,12 @@ import { Plus } from "lucide-react";
 import { SwitchPill } from "@/components/ui/controls";
 import { BTN_PRIMARY, ConfirmSheet, Notice, errorText } from "@/app/dashboard/bookings/bookingsUi";
 import { journeysApi, type Journey } from "@/lib/journeysApi";
+import { cn } from "@/lib/utils";
 import { useJourneyAccess } from "./access";
 import { DailyLimitLine } from "./DailyLimitLine";
 import { ReadyMade } from "./ReadyMade";
 import { Tabs } from "@/components/agents/collectionUi";
-import { TRIGGER_SHORT } from "./journeysLogic";
+import { TRIGGER_SHORT, priorityBadge } from "./journeysLogic";
 
 type Tab = "on" | "off" | "ready";
 
@@ -115,6 +116,12 @@ export default function JourneysPage() {
                   >
                     <td className="px-4 py-3 font-bold text-ink">
                       <Link href={`/dashboard/journeys/${j.id}`} onClick={(e) => e.stopPropagation()} className="hover:underline">{j.name}</Link>
+                      {priorityBadge(j.priority) ? (
+                        <span className={cn("ml-2 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-bold",
+                          j.priority === "high" ? "bg-amber-100 text-amber-900" : "bg-[#e2e8f0] text-ink-secondary")}>
+                          {priorityBadge(j.priority)}
+                        </span>
+                      ) : null}
                     </td>
                     <td className="px-4 py-3 text-ink-secondary">{TRIGGER_SHORT[j.trigger] ?? j.trigger}</td>
                     <td className="px-4 py-3 text-ink-secondary">{j.steps.length}</td>

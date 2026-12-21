@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { ConfirmSheet, Notice, errorText } from "@/app/dashboard/bookings/bookingsUi";
 import { journeysApi, type JourneyRun } from "@/lib/journeysApi";
 import { formatSentIst } from "../leads/leadReplyLogic";
-import { historyText, nextStepText } from "./journeysLogic";
+import { historyText, nextStepText, waitingReason } from "./journeysLogic";
 
 /** Who is in this journey (newest first), where each one is, and each step's history. */
 export function JourneyRuns({ journeyId, steps, version, canManage }: { journeyId: string; steps: number; version?: number; canManage: boolean }) {
@@ -38,6 +38,7 @@ export function JourneyRuns({ journeyId, steps, version, canManage }: { journeyI
       <ul className="divide-y divide-[#e2e8f0] rounded-xl border border-[#e2e8f0] bg-white">
         {data.map((r) => {
           const name = r.test ? "Test" : r.lead_name || "Customer";
+          const why = waitingReason(r);
           return (
             <li key={r.id} className="px-4 py-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -52,6 +53,7 @@ export function JourneyRuns({ journeyId, steps, version, canManage }: { journeyI
                     // A run keeps the steps it started with; an older version may have had more or fewer.
                     steps: version !== undefined && r.journey_version === version ? steps : 0,
                   })}</p>
+                  {why ? <p className="text-[13px] text-ink-muted">{why}</p> : null}
                 </div>
                 <div className="flex items-center gap-3">
                   {r.history.length ? (

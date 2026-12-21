@@ -29,6 +29,7 @@ BOOKING_TRIGGERS = frozenset({"booking_came", "booking_no_show", "booking_paid"}
 OFFER_TRIGGERS = frozenset({"sale_ending_cart", "sale_ending_asked", "coupon_unused"})  # the only ones with hours_before
 HOURS_BEFORE_DEFAULT, MAX_HOURS_BEFORE = 24, 168
 ORDER_STOP_DEFAULT = frozenset({"order_paid", "order_delivered", "item_asked", "cart_left"}) | OFFER_TRIGGERS
+PRIORITIES = ("high", "normal", "low")         # who goes first when two are due the same day (journey_runs.py)
 MESSAGE_TYPES = ("text", "template", "call")   # no AI steps yet: the AI writer only knows "you went quiet" nudges
 MAX_NOTE = 200
 MAX_STEPS = 5
@@ -109,6 +110,9 @@ def validate(db, tenant_id: str, payload: dict) -> dict:
     trigger = payload.get("trigger")
     if trigger not in TRIGGERS:
         raise JourneyError("Pick what makes the journey start")
+    priority = payload.get("priority") or "normal"
+    if priority not in PRIORITIES:
+        raise JourneyError("Pick High, Normal or Low")
     service_ids = [str(x) for x in ((payload.get("trigger_filter") or {}).get("service_ids") or [])]
     if service_ids and trigger not in BOOKING_TRIGGERS:
         raise JourneyError("Services can only be picked for booking starts")
@@ -145,6 +149,7 @@ def validate(db, tenant_id: str, payload: dict) -> dict:
     return {
         "name": name, "trigger": trigger,
         "trigger_filter": trigger_filter,
+        "priority": priority,
         "steps": clean,
         "stop_on_reply": payload.get("stop_on_reply") is True,
         "stop_on_booked": payload.get("stop_on_booked") is not False,
@@ -192,9 +197,10 @@ def create_journey(db, tenant_id: str, payload: dict, user_id: str | None) -> di
 
 
 def update_journey(db, tenant_id: str, journey_id: str, payload: dict) -> dict:
-    """Edit it. The version goes up only when the steps change; running customers keep their own copy."""
+    """Edit it. The version goes up only when the steps change; running customers keep their own copy. The
+    priority isn't part of that copy: a new one counts for everyone in it from the next message."""
     old = get_journey(db, tenant_id, journey_id)
-    row = validate(db, tenant_id, payload)
+    row = validate(db, tenant_id, {**payload, "priority": payload.get("priority") or old.get("priority")})
     if _name_taken(db, tenant_id, row["name"], but=old["id"]):
         raise JourneyError("You already have a journey with this name")
     version = int(old.get("version") or 1) + (1 if row["steps"] != old.get("steps") else 0)
