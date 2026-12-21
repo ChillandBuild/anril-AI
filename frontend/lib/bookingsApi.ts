@@ -21,6 +21,8 @@ export interface BookingSettings {
   advance_wait_min: number;
   /** ... but never later than this long before the visit (minutes). */
   advance_before_min: number;
+  /** Customers book, move and cancel inside the WhatsApp chat. */
+  chat_on: boolean;
 }
 
 export interface BookingService {

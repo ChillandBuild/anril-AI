@@ -3,7 +3,7 @@ import type { Booking, WeekHours } from "@/lib/bookingsApi";
 import {
   addBlock, bookingFlags, canMarkNoShow, canMarkVisit, canSetVisitOutcome, isSiteVisit, visitOutcomeNote, LOAN_HELP_LINE, rupees, sameInstant, clickMinutes, columnAt, copyDayToAll, defaultHours, dropMinutes, freeBands, gridRange,
   historyNote, hoursSummary, normaliseHours, parsePhone, placeBooking, resourcesForService, snapMinutes, summariseDay, timesByPart, validateDay,
-  advanceHoldWords, minutesInWords, paiseToRupeesText, rupeesTextToPaise, templateStatusText, validateRules,
+  advanceHoldWords, chatBookingState, minutesInWords, paiseToRupeesText, rupeesTextToPaise, templateStatusText, validateRules,
   validateHours, freeSlotsText,
 } from "./bookingsLogic";
 import { addDays, clock, dayLabel, formatDateTime, formatDay, istOf, mondayOf, toIso, todayIst, weekdayIndex } from "./bookingsTime";
@@ -257,7 +257,7 @@ describe("money fields", () => {
 
 describe("booking-link rules", () => {
   const ok = { link_on: true, days_ahead: 14, min_notice_min: 60, cancel_cutoff_min: 180, one_per_day: true, no_show_limit: 2,
-    advance_wait_min: 1440, advance_before_min: 180 };
+    advance_wait_min: 1440, advance_before_min: 180, chat_on: false };
   it("accepts the defaults", () => expect(validateRules(ok)).toBeNull());
   it("keeps to the database limits", () => {
     expect(validateRules({ ...ok, days_ahead: 0 })).toMatch(/Days ahead/);
@@ -276,6 +276,16 @@ describe("booking-link rules", () => {
     expect(advanceHoldWords(ok)).toBe("An unpaid advance frees the slot 24 hours after booking, or 3 hours before the visit if that comes first.");
     expect(advanceHoldWords({ ...ok, advance_before_min: 0 })).toContain("at the visit time");
     expect(advanceHoldWords({ ...ok, advance_wait_min: Number.NaN })).toBe("");
+  });
+  it("lets the chat switch on only with an active service, and always off", () => {
+    const service = { active: true };
+    expect(chatBookingState(ok, [service])).toEqual({ on: false, disabled: false, note: null });
+    expect(chatBookingState(ok, [{ active: false }])).toMatchObject({ on: false, disabled: true, note: expect.stringMatching(/Add a service/) });
+    expect(chatBookingState({ ...ok, chat_on: true }, [])).toMatchObject({ on: true, disabled: false, note: expect.stringMatching(/no service/) });
+    expect(chatBookingState({ ...ok, chat_on: true }, [service])).toEqual({ on: true, disabled: false, note: null });
+  });
+  it("reads a missing chat switch as off", () => {
+    expect(chatBookingState({ chat_on: undefined }, [{ active: true }]).on).toBe(false);
   });
   it("says minutes in words", () => {
     expect(minutesInWords(45)).toBe("45 minutes");

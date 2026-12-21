@@ -1966,6 +1966,7 @@ def build_reply_system_prompt(
     persist: bool = True,
     last_seen_at: str | None = None,
     line_scope=None,
+    chat_booking: bool = False,
 ) -> tuple[str, str, bool]:
     """Assemble the main-brain system prompt, and return the reply language mode it
     was built with (the caller needs that mode for the post-generation script-mismatch
@@ -2161,10 +2162,11 @@ def build_reply_system_prompt(
     # services/ai_teach.py; never raises, adds only the date line if its tables can't be read.
     from app.services import ai_teach
     system_prompt += ai_teach.prompt_block(db, tenant_id, line_scope=line_scope)
-    # Bookings set up (link on + a service): the booking link, the AI's one booking ability.
+    # Bookings set up (link on + a service): the booking link, the AI's one booking ability; or, where the
+    # caller offers the start_booking tool (chat_booking), the tap list in this chat.
     # services/booking_ai.py; never raises, adds nothing when Bookings isn't set up.
     from app.services import booking_ai
-    system_prompt += booking_ai.prompt_block(db, tenant_id)
+    system_prompt += booking_ai.prompt_block(db, tenant_id, chat=chat_booking)
     # v9.2 P1: the business's properties and how to talk about them (budget, BHK, area, loan; offer a site visit).
     # services/properties.py; never raises, adds nothing for a business with no properties.
     from app.services import properties as _properties
@@ -2408,6 +2410,11 @@ async def generate_reply(
                 catalog_tools = [*catalog_tools, file_tool]
         except Exception:
             logger.warning(f"Shop file tool skipped for tenant {tenant_id}")
+    # Booking inside the WhatsApp chat (the owner's switch): the model starts the tap list instead of a link.
+    from app.services import booking_ai
+    chat_booking = (channel or "whatsapp") == "whatsapp" and booking_ai.chat_on(db, tenant_id)
+    if chat_booking:
+        catalog_tools = [*catalog_tools, booking_ai.tool()]
     # v9.2 #216: put the customer on a FULL course batch's waiting list (offered only while a batch is full).
     try:
         from app.services import courses as _courses_tool
@@ -2477,6 +2484,7 @@ async def generate_reply(
             tapped_option_key=None if _is_choice_tap(interactive_id) else interactive_id,
             last_seen_at=last_seen_at,
             line_scope=line_scope,
+            chat_booking=chat_booking,
         )
         # recent_thread already fetched at step 0 (reuse - no extra DB call)
         chat_messages: list[dict] = [{"role": "system", "content": system_prompt}]
@@ -2710,6 +2718,11 @@ async def generate_reply(
                 db, tenant_id, str(lead_id), _wa_phone, deal_outcome.file_ids,
                 channel=channel, phone_number_id=phone_number_id,
             )
+
+        # The booking tap list the model started (start_booking), last: it is what the customer taps next.
+        if _wa_phone and sid and deal_outcome and deal_outcome.booking:
+            from app.services import booking_chat
+            await booking_chat.start(db, tenant_id, str(lead_id), _wa_phone, deal_outcome.booking)
 
     # Track-only usage metering: count once per AI-generated reply that was
     # actually sent (non-None message id). Never blocks/caps — best-effort only.

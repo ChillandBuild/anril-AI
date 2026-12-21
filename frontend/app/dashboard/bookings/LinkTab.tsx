@@ -6,14 +6,14 @@ import { QRCodeSVG } from "qrcode.react";
 import { toast } from "sonner";
 import { SwitchPill } from "@/components/ui/controls";
 import { bookingsApi, type BookingSettings, type BookingSetup } from "@/lib/bookingsApi";
-import { RULE_LIMITS, advanceHoldWords, minutesInWords, templateStatusText, validateRules } from "./bookingsLogic";
+import { RULE_LIMITS, advanceHoldWords, chatBookingState, minutesInWords, templateStatusText, validateRules } from "./bookingsLogic";
 import { BTN_DANGER, BTN_PRIMARY, BTN_SECONDARY, ConfirmSheet, Field, INPUT_CLS, Notice, errorText } from "./bookingsUi";
 
 /** The public booking link: copy, QR, on/off, the rules, a new link, and the WhatsApp messages. */
 export function LinkTab({ setup, canManage, onChanged }: { setup: BookingSetup; canManage: boolean; onChanged: () => void }) {
   const [rules, setRules] = useState<BookingSettings>(setup.settings);
   const [saving, setSaving] = useState(false);
-  const [switching, setSwitching] = useState(false);
+  const [switching, setSwitching] = useState<"link_on" | "chat_on" | null>(null);
   const [askNew, setAskNew] = useState(false);
   const [newBusy, setNewBusy] = useState(false);
   const problem = validateRules(rules);
@@ -31,16 +31,16 @@ export function LinkTab({ setup, canManage, onChanged }: { setup: BookingSetup; 
     }
   }
 
-  async function toggle(on: boolean) {
-    setSwitching(true);
+  async function toggle(key: "link_on" | "chat_on", on: boolean) {
+    setSwitching(key);
     try {
-      await bookingsApi.saveSettings({ ...setup.settings, link_on: on });
-      setRules((r) => ({ ...r, link_on: on }));
+      await bookingsApi.saveSettings({ ...setup.settings, [key]: on });
+      setRules((r) => ({ ...r, [key]: on }));
       onChanged();
     } catch (err) {
       toast.error(errorText(err));
     } finally {
-      setSwitching(false);
+      setSwitching(null);
     }
   }
 
@@ -81,6 +81,7 @@ export function LinkTab({ setup, canManage, onChanged }: { setup: BookingSetup; 
   const showHours = (n: number | undefined) => (n == null || Number.isNaN(n) ? "" : String(n / 60));
   const update = templateStatusText(setup.templates.update);
   const reminder = templateStatusText(setup.templates.reminder);
+  const chat = chatBookingState(setup.settings, setup.services);
 
   return (
     <div className="grid gap-4 lg:grid-cols-2">
@@ -89,7 +90,7 @@ export function LinkTab({ setup, canManage, onChanged }: { setup: BookingSetup; 
           <h2 id="link-h" className="font-display text-lg font-bold text-ink">
             Booking link
           </h2>
-          {canManage && <SwitchPill on={setup.settings.link_on} onChange={(v) => void toggle(v)} loading={switching} aria-label="Booking link is on" />}
+          {canManage && <SwitchPill on={setup.settings.link_on} onChange={(v) => void toggle("link_on", v)} disabled={switching !== null} loading={switching === "link_on"} aria-label="Booking link is on" />}
         </div>
         {!setup.settings.link_on && <Notice tone="amber">The link is off. Customers who open it see that bookings are not available.</Notice>}
         <p className="text-sm text-ink-secondary">Share this with customers. They pick a service, a time, and book without calling.</p>
@@ -121,6 +122,22 @@ export function LinkTab({ setup, canManage, onChanged }: { setup: BookingSetup; 
       </section>
 
       <div className="min-w-0 space-y-4">
+        <section className="space-y-3 rounded-2xl border border-[#e8edf2] bg-white p-4 shadow-sm" aria-labelledby="chat-h">
+          <div className="flex items-center justify-between gap-3">
+            <h2 id="chat-h" className="font-display text-lg font-bold text-ink">
+              Book inside the WhatsApp chat
+            </h2>
+            {canManage && (
+              <SwitchPill on={chat.on} onChange={(v) => void toggle("chat_on", v)} disabled={chat.disabled || switching !== null} loading={switching === "chat_on"} aria-label="Book inside the WhatsApp chat" />
+            )}
+          </div>
+          <p className="text-sm text-ink-secondary">
+            Customers tap a service, a day and a free time in the chat, then Confirm. They can move or cancel there too. The rules below apply, and it works even when the link is off.
+          </p>
+          <p className="text-xs text-ink-muted">It opens when a customer types &ldquo;book&rdquo;, or when the AI sees they want a time.</p>
+          {chat.note && <Notice tone="amber">{chat.note}</Notice>}
+        </section>
+
         <section className="space-y-3 rounded-2xl border border-[#e8edf2] bg-white p-4 shadow-sm" aria-labelledby="rules-h">
           <h2 id="rules-h" className="font-display text-lg font-bold text-ink">
             Rules
