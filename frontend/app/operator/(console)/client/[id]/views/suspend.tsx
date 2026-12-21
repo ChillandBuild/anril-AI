@@ -28,7 +28,7 @@ export function SuspendView({ tenantId, overview, onReload, setError }: {
       });
       onReload();
       if (res?.attendance_told === false) {
-        toast.error("Saved, but Staff Attendance could not be told. Activate and suspend again in a few minutes.");
+        toast.error("Saved, but Staff Attendance did not change with it. Activate and suspend again in a few minutes.");
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to update status");

@@ -90,7 +90,7 @@ export function StaffAttendanceView({ tenantId }: { tenantId: string }) {
           </div>
           {!data.ready && (
             <p className="rounded-xl bg-surface-mid p-3 text-xs text-ink-secondary">
-              Not set up on the server yet: ATTENDANCE_URL, ANRIL_PARTNER_SECRET and ANRIL_SSO_SECRET are needed.
+              Not set up on the server yet: DATABASE_URL and the attendance tables (migration 416) are needed.
             </p>
           )}
           {enabled && (

@@ -61,7 +61,7 @@ MODULES: tuple[ModuleSpec, ...] = (
                also=(("chat_handovers", "opened_at"),), partial=True),  # scoring leaves no record of its own
     ModuleSpec("knowledge", "Knowledge base", "medium", MESSAGING, "knowledge_documents"),
     ModuleSpec("team", "Team", "low", None, "tenant_users"),
-    ModuleSpec("staff-attendance", "Staff Attendance", "medium", None, None),  # its records live in the attendance service
+    ModuleSpec("staff-attendance", "Staff Attendance", "medium", None, None),  # its records are in the schema `attendance`
     ModuleSpec("reports", "Reports", "low", None, None),
     ModuleSpec("settings", "Settings", "low", None, "app_settings", "updated_at"),
 )

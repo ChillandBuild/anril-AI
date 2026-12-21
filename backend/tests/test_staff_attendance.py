@@ -1,17 +1,13 @@
-"""Staff Attendance (its own row in the main menu; NOT the telecallers' Team > Attendance).
+"""Staff Attendance (its own row in the main menu; NOT the telecallers' Team > Attendance): the switch, who may open it,
+and taking staff messages out of the webhook. The feature itself is tested in tests/staff_attendance/.
 
-Example: the operator switches it on for Kelir with a spare number. The attendance service is told about the company,
-staff messages to that number go there (never to leads or the AI), and only Kelir's owner sees the menu row and can
-open it.
+Example: the operator switches it on for Kelir with a spare number. Staff messages to that number go to attendance (never
+to leads or the AI), and only Kelir's owner and the people they gave a role see the menu row.
 """
 import asyncio
-import hashlib
-import hmac
 import json
 from types import SimpleNamespace
-from urllib.parse import parse_qs, urlparse
 
-import httpx
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -24,7 +20,12 @@ from app.routes import operator as operator_routes
 from app.routes import staff_attendance as routes
 from app.routes import webhook
 from app.services import staff_attendance as sa
+from app.staff_attendance import db as att
+from app.staff_attendance import inbound, templates
 from tests.fake_supabase import FakeSupabase
+from tests.staff_attendance import pgtest
+
+pytestmark = pytest.mark.skipif(not pgtest.available(), reason="needs a Postgres on this computer (ATTENDANCE_TEST_DATABASE_URL)")
 
 TENANT = "aaaaaaaa-0000-0000-0000-000000000001"
 OTHER = "aaaaaaaa-0000-0000-0000-000000000002"
@@ -34,20 +35,9 @@ URL = f"/api/v1/operator/clients/{TENANT}/staff-attendance"
 OWNER = {"tenant_id": TENANT, "user_id": "u1", "role": "owner"}
 
 
-class Service:
-    """The attendance service: remembers every partner call and answers `code` (None = it is down)."""
-    def __init__(self):
-        self.calls, self.code, self.body = [], 200, {"owner_username": f"t-{TENANT}"}
-
-    def post(self, url, content=None, headers=None, timeout=None):
-        if self.code is None:
-            raise httpx.ConnectError("down")
-        self.calls.append((url, json.loads(content), content, headers))
-        return httpx.Response(self.code, json=self.body)
-
-
 @pytest.fixture
 def db(monkeypatch):
+    pgtest.empty()
     fake = FakeSupabase()
     fake.rows("tenants").append({"id": TENANT, "name": "Kelir", "status": "active"})
     for num, primary, paused in ((MAIN_NUMBER, True, False), (STAFF_NUMBER, False, True)):
@@ -62,18 +52,8 @@ def db(monkeypatch):
     monkeypatch.setattr(routes, "record_audit_event", lambda _db, **kw: fake.rows("audit").append(kw))
     monkeypatch.setattr(operator_routes, "record_audit_event", lambda _db, **kw: None)
     monkeypatch.setattr(config_dynamic, "_CACHE", {})
-    monkeypatch.setattr(sa, "_token_wait", {})
-    monkeypatch.setattr(sa.settings, "attendance_url", "https://attendance.example.com/")
-    monkeypatch.setattr(sa.settings, "anril_partner_secret", "p" * 40)
-    monkeypatch.setattr(sa.settings, "anril_sso_secret", "s" * 40)
+    monkeypatch.setattr(templates, "ensure", lambda cid: fake.rows("templates_made").append(cid))
     return fake
-
-
-@pytest.fixture
-def service(monkeypatch):
-    s = Service()
-    monkeypatch.setattr(sa.httpx, "post", s.post)
-    return s
 
 
 @pytest.fixture
@@ -101,24 +81,25 @@ def test_off_until_switched_on(db, client):
     assert {n["phone_number_id"]: bool(n["blocked"]) for n in body["numbers"]} == {MAIN_NUMBER: True, STAFF_NUMBER: False}
 
 
-def test_only_the_anril_team_can_switch_it(db, service):
+def test_only_the_anril_team_can_switch_it(db):
     assert TestClient(app).patch(URL, json={"enabled": True}).status_code in (401, 403)
-    assert service.calls == []
+    assert att.companies() == []
 
 
-def test_switching_on_tells_the_attendance_service_and_saves(db, client, service):
+def test_switching_on_makes_the_company_and_saves(db, client):
     res = _on(client, owner_whatsapp="+91 98000 00000")
-    assert res.status_code == 200 and res.json()["enabled"] is True
-    url, sent, raw, headers = service.calls[0]
-    assert url == "https://attendance.example.com/api/partner/companies"
-    assert sent["anril_business_id"] == TENANT and sent["name"] == "Kelir" and sent["status"] == "active"
-    assert (sent["phone_number_id"], sent["waba_id"], sent["wa_token"]) == (STAFF_NUMBER, WABA, TOKEN)
-    assert sent["owner"] == {"name": "Kelir", "username": f"t-{TENANT}", "whatsapp": "919800000000"}
-    good = hmac.new(b"p" * 40, headers["X-Anril-Timestamp"].encode() + b"." + raw, hashlib.sha256).hexdigest()
-    assert headers["X-Anril-Signature"] == good
-    assert _saved(db)["owner_username"] == f"t-{TENANT}"
+    assert res.status_code == 200 and res.json() == {"enabled": True, "phone_number_id": STAFF_NUMBER}
+    company = att.company_by_tenant(TENANT)
+    assert (company["name"], company["phone_number_id"], company["status"]) == ("Kelir", STAFF_NUMBER, "active")
+    assert (company["summary_to"], company["owner_to"], company["wa_number"]) == ("919800000000", "919800000000", "912222222222")
+    assert company["staff_salary_on"] == 0  # staff see their salary only once the client switches it on
+    owner, = att.users(company["id"])
+    assert (owner["role"], owner["phone"], owner["anril_user_id"]) == ("owner", "919800000000", None)
+    assert len(att.leave_types(company["id"])) == 5 and att.default_shift(company["id"])["name"] == "General"
+    assert db.rows("templates_made") == [company["id"]]
     assert db.rows("audit")[0]["action"] == "operator.staff_attendance_updated"
-    assert TOKEN not in json.dumps(_saved(db)) + res.text + json.dumps(db.rows("audit"))
+    assert client.get(URL).json()["made_before"] is True
+    assert TOKEN not in json.dumps(_saved(db)) + res.text + json.dumps(db.rows("audit")) + json.dumps(company)
 
 
 @pytest.mark.parametrize("over,word", [
@@ -127,13 +108,13 @@ def test_switching_on_tells_the_attendance_service_and_saves(db, client, service
     ({"phone_number_id": None}, "Pick"),
     ({"owner_whatsapp": "98000 00000"}, "country code"),
 ])
-def test_refuses_a_wrong_number(db, client, service, over, word):
+def test_refuses_a_wrong_number(db, client, over, word):
     res = _on(client, **over)
     assert res.status_code == 400 and word in res.json()["detail"]
-    assert service.calls == [] and _saved(db) is None
+    assert _saved(db) is None and att.companies() == []
 
 
-def test_the_main_number_is_known_by_its_role(db, client, service):
+def test_the_main_number_is_known_by_its_role(db, client):
     """is_primary is not the marker, and the default-sender setting may be empty."""
     db.rows("app_settings")[:] = [r for r in db.rows("app_settings") if r["key"] != "meta_phone_number_id"]
     res = _on(client, phone_number_id=MAIN_NUMBER)
@@ -141,7 +122,7 @@ def test_the_main_number_is_known_by_its_role(db, client, service):
 
 
 @pytest.mark.parametrize("change", [{"paused_outbound": False}, {"role": "primary"}])
-def test_anril_cannot_start_sending_on_the_attendance_number(db, client, service, change):
+def test_anril_cannot_start_sending_on_the_attendance_number(db, client, change):
     """A campaign from it would bring customers' answers to attendance."""
     from uuid import UUID
     number_id = UUID(int=5)
@@ -154,7 +135,7 @@ def test_anril_cannot_start_sending_on_the_attendance_number(db, client, service
     assert db.rows("phone_numbers")[1]["paused_outbound"] is True and db.rows("phone_numbers")[1]["role"] == "standby"
 
 
-def test_the_attendance_number_cannot_be_deleted(db, client, service):
+def test_the_attendance_number_cannot_be_deleted(db, client):
     """Without its row Anril can't tell whose messages they are, and every check-in would be dropped."""
     from uuid import UUID
     db.rows("phone_numbers")[1]["id"] = str(UUID(int=5))
@@ -164,7 +145,7 @@ def test_the_attendance_number_cannot_be_deleted(db, client, service):
     assert err.value.status_code == 400 and len(db.rows("phone_numbers")) == 2
 
 
-def test_codes_alerts_and_replies_never_go_from_the_attendance_number(db, client, service):
+def test_codes_alerts_and_replies_never_go_from_the_attendance_number(db, client):
     from app.services import number_jobs
     from app.services.outbound_router import reply_number_for
     row = db.rows("phone_numbers")[1]
@@ -177,85 +158,85 @@ def test_codes_alerts_and_replies_never_go_from_the_attendance_number(db, client
     assert reply_number_for(db, TENANT, STAFF_NUMBER) is None
 
 
-def test_customers_are_never_lost_when_the_number_becomes_the_main_one(db, client, service):
+def test_customers_are_never_lost_when_the_number_becomes_the_main_one(db, client):
     _on(client)
     next(r for r in db.rows("app_settings") if r["key"] == "meta_phone_number_id")["value"] = STAFF_NUMBER
     config_dynamic._CACHE.clear()
     payload = _body(_change(STAFF_NUMBER))
-    assert sa.take(payload, TENANT) == (False, payload)
+    assert sa.take(payload, TENANT) == ([], payload)
 
 
-def test_refuses_a_number_anril_still_sends_on(db, client, service):
+def test_refuses_a_number_anril_still_sends_on(db, client):
     db.rows("phone_numbers")[1]["paused_outbound"] = False
     res = _on(client)
-    assert res.status_code == 400 and "Pause" in res.json()["detail"] and service.calls == []
+    assert res.status_code == 400 and "Pause" in res.json()["detail"] and att.companies() == []
 
 
-@pytest.mark.parametrize("code", [None, 401, 409, 500])
-def test_nothing_is_saved_unless_the_service_says_yes(db, client, service, code):
-    service.code, service.body = code, {"error": "no"}
+def test_nothing_is_made_or_saved_when_a_step_fails(db, client, monkeypatch):
+    def broken(*_a, **_k):
+        raise RuntimeError("down")
+    monkeypatch.setattr(att, "add_user", broken)
     assert _on(client).status_code == 502
-    assert _saved(db) is None
+    assert _saved(db) is None and att.companies() == []
 
 
-def test_switching_off_pauses_the_company(db, client, service):
+def test_switching_off_pauses_and_on_again_keeps_everything(db, client):
     _on(client)
+    cid = att.company_by_tenant(TENANT)["id"]
+    att.save_settings(cid, {"summary_morning": "09:00"})
     res = client.patch(URL, json={"enabled": False})
     assert res.status_code == 200 and res.json()["enabled"] is False
-    assert service.calls[-1][1] == {"anril_business_id": TENANT, "status": "suspended"}
-    assert _saved(db)["owner_username"] == f"t-{TENANT}"  # the same login comes back when it is switched on again
-    _on(client)
-    assert service.calls[-1][1]["status"] == "active"
+    assert att.company_by_tenant(TENANT)["status"] == "suspended"
+    _on(client, owner_whatsapp="919800000099")  # only used when the company is made
+    company = att.company_by_tenant(TENANT)
+    assert (company["id"], company["status"], company["summary_morning"], company["summary_to"]) == (cid, "active", "09:00", "")
+    assert [c["new_value"] for c in reversed(att.changes(cid))] == ["active", "suspended", "active"]
 
 
-def test_it_stays_on_when_the_service_could_not_be_told(db, client, service):
-    _on(client)
-    service.code = None
-    assert client.patch(URL, json={"enabled": False}).status_code == 502
-    assert _saved(db)["enabled"] is True
+def test_two_switches_at_once_make_one_company(db, client):
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda _: sa.switch_on(TENANT, "Kelir", STAFF_NUMBER, None), range(4)))
+    assert len(att.companies()) == 1 and len(att.users(1)) == 1
 
 
-def test_saving_again_does_not_send_active_again(db, client, service):
-    """The attendance seller page can pause a company too; a routine save must not undo that."""
-    _on(client)
-    _on(client)
-    assert "status" not in service.calls[-1][1]
+def test_cannot_switch_on_before_the_server_is_set_up(db, client, monkeypatch):
+    monkeypatch.setattr(sa.pg, "configured", lambda: False)
+    body = client.get(URL).json()
+    assert body["ready"] is False and body["made_before"] is False
+    assert _on(client).status_code == 400 and att.companies() == []
 
 
-@pytest.mark.parametrize("key,value", [("anril_sso_secret", None), ("anril_partner_secret", "s" * 40), ("attendance_url", "http://x.com")])
-def test_cannot_switch_on_before_the_server_is_set_up(db, client, service, monkeypatch, key, value):
-    monkeypatch.setattr(sa.settings, key, value)
-    assert client.get(URL).json()["ready"] is False
-    assert _on(client).status_code == 400 and service.calls == []
-
-
-def test_suspending_the_client_pauses_attendance(db, client, service):
-    _on(client)
-    client.patch(f"/api/v1/operator/clients/{TENANT}/status", json={"status": "suspended"})
-    assert service.calls[-1][1] == {"anril_business_id": TENANT, "status": "suspended"}
-    service.code = None  # the service is down: the client is still let back in
-    assert client.patch(f"/api/v1/operator/clients/{TENANT}/status", json={"status": "active"}).status_code == 200
-    service.code, n = 200, len(service.calls)
-    client.patch(f"/api/v1/operator/clients/{TENANT}/status", json={"status": "active"})  # no change: the seller's own pause stays
-    assert len(service.calls) == n
-
-
-def test_a_failed_suspend_is_shown_and_can_be_repeated(db, client, service):
+def test_suspending_the_client_pauses_attendance(db, client):
     _on(client)
     url = f"/api/v1/operator/clients/{TENANT}/status"
-    service.code = None
-    assert client.patch(url, json={"status": "suspended"}).json()["attendance_told"] is False
-    service.code = 200
     assert client.patch(url, json={"status": "suspended"}).json()["attendance_told"] is True
-    assert service.calls[-1][1] == {"anril_business_id": TENANT, "status": "suspended"}
+    assert att.company_by_tenant(TENANT)["status"] == "suspended"
+    client.patch(url, json={"status": "active"})
+    assert att.company_by_tenant(TENANT)["status"] == "active"
+    client.patch(URL, json={"enabled": False})
+    client.patch(url, json={"status": "suspended"})
+    client.patch(url, json={"status": "active"})
+    assert att.company_by_tenant(TENANT)["status"] == "suspended"  # switched off stays off
 
 
-def test_not_for_a_suspended_client(db, client, service):
+def test_a_failed_suspend_is_shown_and_can_be_repeated(db, client, monkeypatch):
+    _on(client)
+    url = f"/api/v1/operator/clients/{TENANT}/status"
+    with monkeypatch.context() as broken:
+        broken.setattr(sa, "_set_status", lambda *_a: 1 / 0)
+        res = client.patch(url, json={"status": "suspended"})
+    assert res.status_code == 200 and res.json()["attendance_told"] is False
+    assert client.patch(url, json={"status": "suspended"}).json()["attendance_told"] is True
+    assert att.company_by_tenant(TENANT)["status"] == "suspended"
+
+
+def test_not_for_a_suspended_client(db, client):
     db.rows("tenants")[0]["status"] = "suspended"
-    assert _on(client).status_code == 400 and service.calls == []
+    assert _on(client).status_code == 400 and att.companies() == []
 
 
-def test_switching_off_never_forgets_the_company_when_the_database_is_down(db, client, service, monkeypatch):
+def test_switching_off_never_forgets_the_company_when_the_database_is_down(db, client, monkeypatch):
     _on(client)
     config_dynamic._CACHE.clear()
 
@@ -263,13 +244,13 @@ def test_switching_off_never_forgets_the_company_when_the_database_is_down(db, c
         raise config_dynamic.SettingReadError("down")
     monkeypatch.setattr(sa, "get_setting_strict", down)
     assert client.patch(URL, json={"enabled": False}).status_code == 502
-    assert _saved(db)["enabled"] is True and _saved(db)["owner_username"] == f"t-{TENANT}"
+    assert _saved(db)["enabled"] is True and att.company_by_tenant(TENANT)["status"] == "active"
 
 
 # ---------- who sees it and who can open it ----------
 
 def test_a_client_cannot_read_or_change_the_switch_in_their_own_settings():
-    """It names the login the owner is signed in as: writing it could open another client's salaries and selfies."""
+    """It is a paid feature, and names the number whose messages are taken out of the chats."""
     from app.routes import app_settings
     assert app_settings._operator_only(sa.SETTINGS_KEY)  # GET /settings/ leaves these out
     with pytest.raises(HTTPException) as err:
@@ -278,40 +259,51 @@ def test_a_client_cannot_read_or_change_the_switch_in_their_own_settings():
     assert err.value.status_code == 403
 
 
-def test_only_the_owner_sees_the_row(db, client, service):
+def _member(user_id, role="caller", **over):
+    return {"tenant_id": TENANT, "user_id": user_id, "role": role, **over}
+
+
+def test_who_sees_the_row(db, client):
     assert sa.with_feature(["whatsapp"], OWNER) == ["whatsapp"]  # not switched on
     _on(client)
     assert sa.with_feature(["whatsapp"], OWNER) == ["whatsapp", "staff_attendance"]
-    assert sa.with_feature(["whatsapp"], {**OWNER, "role": "caller"}) == ["whatsapp"]
+    assert sa.with_feature(["whatsapp"], _member("u2")) == ["whatsapp"]
     assert sa.with_feature(["whatsapp"], {**OWNER, "acting_admin": True}) == ["whatsapp"]
     # a stored feature cannot force the row on
     assert sa.with_feature(["whatsapp", "staff_attendance"], {**OWNER, "tenant_id": OTHER}) == ["whatsapp"]
+    att.add_user(1, {"name": "Priya", "role": "hr", "anril_user_id": "u2"})
+    assert sa.with_feature(["whatsapp"], _member("u2")) == ["whatsapp", "staff_attendance"]
 
 
-def _link(ctx):
-    return routes.open_link(SimpleNamespace(headers={}), SimpleNamespace(add_task=lambda *a: None), ctx)
+def test_the_owner_gets_the_owner_made_with_the_switch(db, client):
+    _on(client, owner_whatsapp="919800000000")
+    ctx = sa.sign_in(OWNER)
+    assert (ctx.user["role"], ctx.user["phone"], ctx.by) == ("owner", "919800000000", "Kelir (Owner)")
+    assert sa.sign_in(OWNER).user["id"] == ctx.user["id"] and len(att.users(1)) == 1
+    att.update_user(1, ctx.user["id"], {"active": 0, "role": "hr"})  # whatever is stored, Anril's owner is the Owner
+    assert sa.sign_in(OWNER).can("users")
 
 
-def test_owner_gets_a_one_time_link_for_their_own_company(db, client, service):
+def test_nobody_else_can_open_it(db, client):
     _on(client)
-    urls = {_link(OWNER)["url"] for _ in range(2)}
-    assert len(urls) == 2  # every link is different
-    u = urlparse(urls.pop())
-    q = {k: v[0] for k, v in parse_qs(u.query).items()}
-    assert (u.netloc, u.path, q["u"]) == ("attendance.example.com", "/sso", f"t-{TENANT}")
-    assert q["sig"] == hmac.new(b"s" * 40, f"{q['u']}.{q['exp']}.{q['n']}.{TENANT}".encode(), hashlib.sha256).hexdigest()
+    for ctx in ({**OWNER, "acting_admin": True},  # Anril staff looking in: salaries and selfies of a client's staff
+                {**OWNER, "tenant_id": OTHER}, _member("u2")):
+        assert sa.sign_in(ctx) is None
+    client.patch(URL, json={"enabled": False})
+    assert sa.sign_in(OWNER) is None
 
 
-@pytest.mark.parametrize("ctx,code", [
-    ({**OWNER, "role": "caller"}, 403),
-    ({**OWNER, "acting_admin": True}, 403),   # Anril staff looking in: never signed in as the owner
-    ({**OWNER, "tenant_id": OTHER}, 404),     # not switched on for that client
-])
-def test_nobody_else_gets_a_link(db, client, service, ctx, code):
+def test_hr_and_branch_managers(db, client):
     _on(client)
-    with pytest.raises(HTTPException) as err:
-        _link(ctx)
-    assert err.value.status_code == code
+    a, b = (att.add_branch(1, {"name": n, "lat": 11.0, "lng": 77.0}) for n in ("A", "B"))
+    att.add_user(1, {"name": "Priya", "role": "hr", "anril_user_id": "hr"})
+    att.add_user(1, {"name": "Mani", "role": "branch_manager", "anril_user_id": "bm", "branch_id": a})
+    hr, bm = sa.sign_in(_member("hr"), office=b), sa.sign_in(_member("bm"), office=b)
+    assert hr.can("salary") and not hr.can("settings") and (hr.branch_id, hr.view) == (None, b)
+    assert not bm.can("salary") and (bm.branch_id, bm.view) == (a, None)  # own office, whatever is asked
+    assert sa.sign_in(_member("hr"), office=999).view is None
+    sa.member_removed(TENANT, "hr")  # taken off the team in Anril
+    assert sa.sign_in(_member("hr")) is None
 
 
 # ---------- WhatsApp messages ----------
@@ -324,22 +316,22 @@ def _body(*changes):
     return {"entry": [{"id": "w", "changes": list(changes)}]}
 
 
-def test_only_messages_to_the_attendance_number_are_taken(db, client, service):
+def test_only_messages_to_the_attendance_number_are_taken(db, client):
     _on(client)
     kept = [_change(MAIN_NUMBER), _change(STAFF_NUMBER, "history")]
-    assert sa.take(_body(_change(STAFF_NUMBER), *kept), TENANT) == (True, _body(*kept))
+    assert sa.take(_body(_change(STAFF_NUMBER), *kept), TENANT) == ([_change(STAFF_NUMBER)["value"]], _body(*kept))
 
 
 @pytest.mark.parametrize("tenant", [TENANT, OTHER])
 def test_nothing_is_taken_when_it_is_off(db, tenant):
     payload = _body(_change(STAFF_NUMBER))
-    assert sa.take(payload, tenant) == (False, payload)
+    assert sa.take(payload, tenant) == ([], payload)
 
 
 @pytest.mark.parametrize("bad", [[], {"entry": None}, {"entry": [1]}, {"entry": [{"changes": [None, {"field": "messages", "value": None}]}]}])
-def test_a_strange_body_is_left_alone(db, client, service, bad):
+def test_a_strange_body_is_left_alone(db, client, bad):
     _on(client)
-    assert sa.take(bad, TENANT) == (False, bad)
+    assert sa.take(bad, TENANT) == ([], bad)
 
 
 def _post_webhook(monkeypatch, body: bytes, good_signature=True):
@@ -347,90 +339,33 @@ def _post_webhook(monkeypatch, body: bytes, good_signature=True):
         return body
     monkeypatch.setattr(webhook, "verify_meta_signature", lambda *_a, **_k: good_signature)
     monkeypatch.setattr(webhook.wa_windows, "note_inbound", lambda *a, **k: pytest.fail("reached Anril's own handling"))
-    added = []
-    monkeypatch.setattr(sa, "hand_over", lambda *args: added.append(args))
-    tasks = SimpleNamespace(add_task=lambda *a: pytest.fail("Anril handled it"))
-    asyncio.run(webhook.whatsapp_webhook(SimpleNamespace(body=read, headers={"x-hub-signature-256": "sha256=abc"}), tasks))
-    return added
+    tasks = []
+    asyncio.run(webhook.whatsapp_webhook(SimpleNamespace(body=read, headers={"x-hub-signature-256": "sha256=abc"}),
+                                         SimpleNamespace(add_task=lambda *a, **k: tasks.append(a))))
+    return tasks
 
 
-def test_webhook_passes_the_exact_body_on_and_anril_does_not_handle_it(db, client, service, monkeypatch):
+def test_webhook_gives_them_to_attendance_and_anril_does_not_handle_them(db, client, monkeypatch):
     _on(client)
-    body = json.dumps(_body(_change(STAFF_NUMBER)), indent=3).encode()
-    assert _post_webhook(monkeypatch, body) == [(body, "sha256=abc", TENANT)]
+    body = json.dumps(_body(_change(STAFF_NUMBER))).encode()
+    assert _post_webhook(monkeypatch, body) == [(inbound.handle, TENANT, [_change(STAFF_NUMBER)["value"]])]
 
 
-def test_webhook_never_forwards_a_body_with_a_bad_signature(db, client, service, monkeypatch):
+def test_webhook_ignores_a_body_with_a_bad_signature(db, client, monkeypatch):
     _on(client)
     assert _post_webhook(monkeypatch, json.dumps(_body(_change(STAFF_NUMBER))).encode(), good_signature=False) == []
 
 
-def _forward(monkeypatch, answers):
-    seen, waits = [], []
-
-    def handler(request):
-        seen.append(request)
-        answer = answers[len(seen) - 1]
-        if answer is None:
-            raise httpx.ConnectError("down")
-        return httpx.Response(answer)
-
-    async def no_wait(seconds):
-        waits.append(seconds)
-    real = httpx.AsyncClient
-    monkeypatch.setattr(sa.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler)))
-    monkeypatch.setattr(sa.asyncio, "sleep", no_wait)
-    return asyncio.run(sa.forward(b'{"a": 1}', "sha256=abc", TENANT)), seen, waits
-
-
-def test_forward_retries_then_succeeds(db, monkeypatch):
-    ok, seen, waits = _forward(monkeypatch, [None, 503, 200])
-    assert ok is True and waits == [10, 20]
-    assert seen[-1].content == b'{"a": 1}' and seen[-1].headers["X-Hub-Signature-256"] == "sha256=abc"
-
-
-def test_forward_does_not_retry_a_refused_signature(db, monkeypatch):
-    ok, seen, _ = _forward(monkeypatch, [401])
-    assert ok is False and len(seen) == 1
-
-
-def test_a_new_whatsapp_token_is_passed_on_once(db, client, service):
-    """Several places save the client's token (connect, reconnect, console, onboarding), so the change is noticed on use."""
+def test_one_bad_message_does_not_stop_the_others(db, client, monkeypatch):
     _on(client)
-    n = len(service.calls)
-    sa.sync_token(TENANT)
-    assert len(service.calls) == n  # unchanged: no call
-    next(r for r in db.rows("app_settings") if r["key"] == "meta_access_token")["value"] = "token-two-" + "y" * 20
-    config_dynamic._CACHE.clear()
-    sa.sync_token(TENANT)
-    sa.sync_token(TENANT)
-    assert len(service.calls) == n + 1
-    assert service.calls[-1][1] == {"anril_business_id": TENANT, "wa_token": "token-two-" + "y" * 20, "waba_id": WABA}
+    seen = []
 
-
-def test_a_switch_changed_during_the_token_hand_over_is_kept(db, client, service, monkeypatch):
-    _on(client)
-    next(r for r in db.rows("app_settings") if r["key"] == "meta_access_token")["value"] = "token-two-" + "y" * 20
-    config_dynamic._CACHE.clear()
-
-    def off_meanwhile(body, timeout):
-        sa._save_config(TENANT, {**sa.get_config(TENANT), "enabled": False})
-        return {}
-    monkeypatch.setattr(sa, "_partner_call", off_meanwhile)
-    sa.sync_token(TENANT)
-    assert _saved(db)["enabled"] is False
-
-
-def test_a_hanging_service_is_not_asked_for_every_message(db, client, service, monkeypatch):
-    _on(client)
-    next(r for r in db.rows("app_settings") if r["key"] == "meta_access_token")["value"] = "token-two-" + "y" * 20
-    config_dynamic._CACHE.clear()
-    tried = []
-
-    def down(body, timeout):
-        tried.append(timeout)
-        raise sa.AttendanceError("down")
-    monkeypatch.setattr(sa, "_partner_call", down)
-    sa.sync_token(TENANT)
-    sa.sync_token(TENANT)
-    assert tried == [5]
+    def answer(company, message):
+        seen.append((company["tenant_id"], message["id"]))
+        if message["id"] == "bad":
+            raise RuntimeError("bug")
+    monkeypatch.setattr(inbound.bot, "handle", answer)
+    inbound.handle(TENANT, [{"messages": [{"id": "bad", "from": "91"}, {"id": "ok", "from": "91"}]}, {"statuses": [{"id": "x", "status": "failed"}]}])
+    assert seen == [(TENANT, "bad"), (TENANT, "ok")]
+    inbound.handle(OTHER, [{"messages": [{"id": "m", "from": "91"}]}])  # no company: nothing happens
+    assert len(seen) == 2

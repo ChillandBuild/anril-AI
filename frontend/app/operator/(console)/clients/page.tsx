@@ -108,7 +108,7 @@ export default function OperatorPage() {
       });
       setStatusTarget(null);
       await load();
-      if (res?.attendance_told === false) toast.error(`${statusTarget.name}: saved, but Staff Attendance could not be told. Do it again in a few minutes.`);
+      if (res?.attendance_told === false) toast.error(`${statusTarget.name}: saved, but Staff Attendance did not change with it. Do it again in a few minutes.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to update status");
     } finally {
@@ -159,7 +159,7 @@ export default function OperatorPage() {
           method: "PATCH",
           body: JSON.stringify({ status: bulkAction }),
         });
-        if (res?.attendance_told === false) toast.error(`${client.name}: saved, but Staff Attendance could not be told. Do it again in a few minutes.`);
+        if (res?.attendance_told === false) toast.error(`${client.name}: saved, but Staff Attendance did not change with it. Do it again in a few minutes.`);
         succeeded++;
       } catch {
         failedNames.push(client.name);

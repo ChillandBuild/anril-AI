@@ -14,6 +14,7 @@ from app.services.audit_log import record_audit_event
 from app.services.call_teams import forget_leader, team_by_caller, teams_led_by_user
 from app.services.cost_privacy import costs_locked, owner_only_on
 from app.services.entitlements import get_purchased_quantity, resolve_entitlements
+from app.services import staff_attendance
 from app.services.rbac import (
     DEFAULT_TELECALLER_PERMISSIONS,
     PERMISSION_CATALOG,
@@ -669,6 +670,7 @@ def delete_user(user_id: str, ctx: dict = Depends(require_roles_manage)):
     forget_leader(db, ctx["tenant_id"], user_id)
     db.table("tenant_users").delete().eq("tenant_id", ctx["tenant_id"]).eq("user_id", user_id).execute()
     invalidate_tenant_cache(user_id)
+    staff_attendance.member_removed(ctx["tenant_id"], user_id)  # also their attendance login on WhatsApp
     try:
         db.auth.admin.delete_user(user_id)
     except Exception:

@@ -278,7 +278,7 @@ function getBaseRouteMetadata(pathname: string, searchParams: URLSearchParams) {
       description: "Your products, prices and stock — what Anril can recommend and sell.",
     };
   }
-  if (pathname === "/dashboard/staff-attendance") {
+  if (pathname.startsWith("/dashboard/staff-attendance")) {
     return { title: "Staff Attendance", description: "Check-in, leave and salary for all your staff, on WhatsApp." };
   }
   if (pathname === "/dashboard/expenses") {

@@ -77,6 +77,7 @@ RETRY_CLASS: dict[str, str] = {
     "call-recordings-sweep": "B",
     "customer-files-sweep": "B",
     "bug-scan": "A",
+    "staff-attendance": "C",
 }
 
 
@@ -683,3 +684,11 @@ async def razorpay_refund_check(timestamp: int) -> None:
     """7 AM IST: ask Razorpay about refunds still pending, and forget webhook event ids older than a week."""
     from app.services.order_refunds import check_pending_razorpay_refunds
     await check_pending_razorpay_refunds()
+
+
+@queue_app.periodic(cron="* * * * *", periodic_id="staff-attendance")
+@queue_app.task(name="staff-attendance", **_one_at_a_time("staff-attendance"), queue="messages")
+def staff_attendance(timestamp: int) -> None:
+    """Reminders, daily summaries, surprise checks and clean-up of Staff Attendance (every client that has it)."""
+    from app.staff_attendance import jobs
+    jobs.run_jobs()

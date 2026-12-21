@@ -42,12 +42,9 @@ class Settings(BaseSettings):
     piopiy_ai_second_agent_id: str | None = None
     voice_ai_secret: str | None = None
     public_base_url: str | None = None
-    # Staff Attendance (services/staff_attendance.py): a separate service with its own tables. Env: ATTENDANCE_URL,
-    # ANRIL_PARTNER_SECRET (signs "make / change this company"), ANRIL_SSO_SECRET (signs the owner's sign-in link).
-    # Each secret has the same value on the attendance service; the two differ from each other. Any unset = feature off.
-    attendance_url: str | None = None
-    anril_partner_secret: str | None = None
-    anril_sso_secret: str | None = None
+    # Staff Attendance: lets a client keep staff selfies in their own Google Drive. Both unset = that button is hidden.
+    attendance_google_client_id: str | None = None
+    attendance_google_client_secret: str | None = None
     # PE-TM binding (DLT Setup): the telemarketer clients bind their entity to. Same for every client.
     sms_tm_name: str = "SID GROUPS PRIVATE LIMITED"
     sms_tm_id: str = "1702178720558766591"

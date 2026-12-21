@@ -1,55 +1,77 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
-import { api } from "@/lib/api";
-import { rememberAttendance } from "@/lib/staffAttendanceLogout";
+import Link from "next/link";
+import { Suspense, useEffect } from "react";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { useAttendance, useScreen } from "./context";
+import { Card, NotYet } from "./parts";
+import { ROOT } from "./tabs";
+import { Downloads } from "./today/Downloads";
+import { DateInput, TeamSelect, Updating, useFilters } from "./filters";
+import { Alerts, Counts } from "./today/Head";
+import { Marks } from "./today/Marks";
+import { PeopleNow } from "./today/PeopleNow";
+import { SurpriseChecks } from "./today/SurpriseChecks";
+import type { TodayData } from "./today/types";
 
-/* Staff Attendance: the attendance panel (its own service) shown inside Anril, signed in as this business's owner.
- * Not the telecallers' attendance, which is Team > Attendance. */
-export default function StaffAttendancePage() {
-  const [url, setUrl] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+export default function TodayPage() {
+  return <Suspense><Today /></Suspense>;
+}
 
-  const open = useCallback(async () => {
-    setError(null);
-    setUrl(null);
-    try {
-      const link = (await api.staffAttendance.link()).url;
-      rememberAttendance(link);
-      setUrl(link);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not open Staff Attendance.");
-    }
-  }, []);
-
+/** Runs `reload` every minute, only while somebody can see the page, and when they come back to it. */
+function useFreshWhileVisible(reload: () => Promise<void>) {
   useEffect(() => {
-    void open();
-  }, [open]);
+    const refresh = () => {
+      if (document.visibilityState === "visible") void reload();
+    };
+    const timer = setInterval(refresh, 60_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [reload]);
+}
 
-  if (error) {
-    return (
-      <div className="rounded-card border border-border bg-white p-6 text-center shadow-sm">
-        <p className="text-sm text-ink">{error}</p>
-        <button type="button" onClick={() => void open()} className="btn-primary mt-4 justify-center">Try again</button>
-      </div>
-    );
-  }
-  if (!url) {
-    return (
-      <div className="flex items-center justify-center gap-2 p-10 text-sm text-ink-muted">
-        <Loader2 size={16} className="animate-spin" /> Opening Staff Attendance
-      </div>
-    );
-  }
+function Today() {
+  const { can } = useAttendance();
+  const { get, set } = useFilters();
+  const { data, error, loading, reload } = useScreen<TodayData>("today", { from: get("from"), show: get("show"), team: get("team") });
+  useFreshWhileVisible(reload);
+  if (!data) return <NotYet error={error} onRetry={reload} />;
+
   return (
-    <iframe
-      src={url}
-      title="Staff Attendance"
-      // The panel asks for the office location ("Use my location"); nothing else is allowed from inside the frame.
-      allow="geolocation"
-      referrerPolicy="no-referrer"
-      className="h-[calc(100dvh-10rem)] min-h-[480px] w-full rounded-card border border-border bg-white shadow-sm"
-    />
+    <>
+      <Card>
+        <div className="flex flex-wrap items-end gap-3">
+          <DateInput label="Day" value={get("from") || data.day} onPick={(from) => set({ from })} />
+          <div className="text-sm">
+            <span id="show-label" className="mb-1 block font-semibold text-ink">Show</span>
+            <SegmentedControl
+              aria-labelledby="show-label"
+              value={get("show") === "review" ? "review" : "all"}
+              onChange={(show) => set({ show: show === "review" ? show : null })}
+              options={[{ value: "all", label: "All" }, { value: "review", label: "Needs review" }]}
+            />
+          </div>
+          <TeamSelect teams={data.teams} value={get("team")} onChange={(team) => set({ team })} />
+          {data.waiting && can("leave") ? (
+            <Link href={`${ROOT}/leave`} className="btn-secondary min-h-10">{data.waiting} leave / request{data.waiting > 1 ? "s" : ""} waiting</Link>
+          ) : null}
+          <Updating loading={loading} error={error} onRetry={reload} />
+        </div>
+      </Card>
+      <Counts counts={data.counts} onReview={() => set({ show: "review" })} />
+      <Alerts alerts={data.alerts} day={data.day} />
+      <PeopleNow data={data} />
+      <Marks data={data} reload={reload} />
+      {data.surprise.on || data.surprise.list.length ? <SurpriseChecks data={data} /> : null}
+      {data.files.length ? <Downloads key={`${data.day}|${data.team}`} data={data} /> : null}
+      {can("salary") ? (
+        <Card title="Salary (Owner and HR only)" note="The month's salary table, the Excel file, “Send to my WhatsApp” and finalising a month are on the Salary page.">
+          <Link href={`${ROOT}/salary?month=${data.day.slice(0, 7)}`} className="btn-secondary min-h-10">Open the Salary page</Link>
+        </Card>
+      ) : null}
+    </>
   );
 }

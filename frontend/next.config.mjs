@@ -19,13 +19,23 @@ const nextConfig = {
   // The Operator Console (the Claude Access consent screen above all) must never be shown inside
   // another site's frame: a hidden frame could trick an admin into clicking Allow. Same for the Developer console.
   async headers() {
-    return ["/operator/:path*", "/developer/:path*"].map((source) => ({
-      source,
-      headers: [
-        { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
-        { key: "X-Frame-Options", value: "DENY" },
-      ],
-    }));
+    const noFrame = [
+      { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+      { key: "X-Frame-Options", value: "DENY" },
+    ];
+    return [
+      ...["/operator/:path*", "/developer/:path*"].map((source) => ({ source, headers: noFrame })),
+      {
+        // Staff open these from WhatsApp: the address is their key, so it must not reach other sites or search engines.
+        source: "/attendance/:path*",
+        headers: [
+          ...noFrame,
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "Permissions-Policy", value: "camera=(self), geolocation=(self)" },
+          { key: "X-Robots-Tag", value: "noindex, nofollow" },
+        ],
+      },
+    ];
   },
   async redirects() {
     return [

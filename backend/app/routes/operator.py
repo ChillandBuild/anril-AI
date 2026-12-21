@@ -31,7 +31,7 @@ from app.services.plan_usage import live_usage_rows
 from app.services import agent_billing
 from app.services.operator_modules import FAILED_WINDOW_DAYS, meta_ads_expired
 from app.services import private_send as private_send_svc
-from app.services.staff_attendance import client_status_changed
+from app.services.staff_attendance import client_status_changed, member_removed as attendance_member_removed
 from app.services.voice_ai_meter import month_meter
 from app.services.voice_campaign_common import (
     PHONE_RE,
@@ -791,11 +791,7 @@ def update_status(tenant_id: str, payload: UpdateStatusPayload, _admin: dict = D
         target_id=tenant_id,
         metadata={"old_status": (current.data or {}).get("status"), "new_status": payload.status},
     )
-    # "suspended" goes out every time, so it can be repeated after a failure; "active" only on a change, because the
-    # attendance seller page can pause a company too.
-    told = True
-    if payload.status == "suspended" or (current.data or {}).get("status") != payload.status:
-        told = client_status_changed(tenant_id, payload.status)
+    told = client_status_changed(tenant_id, payload.status)
     return {"tenant_id": tenant_id, "status": payload.status, "attendance_told": told}
 
 
@@ -2086,6 +2082,9 @@ def delete_team_member(tenant_id: str, caller_id: str, _admin: dict = Depends(ge
 
     if caller.data.get("user_id"):
         db.table("tenant_users").delete().eq("user_id", caller.data["user_id"]).eq("tenant_id", tenant_id).eq("role", "caller").execute()
+        still = db.table("tenant_users").select("user_id").eq("user_id", caller.data["user_id"]).eq("tenant_id", tenant_id).limit(1).execute()
+        if not still.data:  # off the team: their attendance login too, on WhatsApp as well
+            attendance_member_removed(tenant_id, caller.data["user_id"])
 
     return {"deleted": True, "name": caller.data["name"]}
 

@@ -43,11 +43,12 @@ _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 
 
 MIN_SECRET_CHARS = piopiy_client.MIN_SECRET_CHARS  # the word in the path is the only lock: a short one is no lock
-_SECRET_IN_PATH = re.compile(r"(/voice-campaigns/hooks/)[^/?\s]+")
+# and the one-time token of a Staff Attendance link (routes/attendance_public.py)
+_SECRET_IN_PATH = re.compile(r"(/voice-campaigns/hooks/|/public/attendance/(?:check|leave|me/open|screen)/)[^/?\s]+")
 
 
 def hide_secret(path: str) -> str:
-    """'/api/v1/voice-campaigns/hooks/<secret>/cdr' -> '/api/v1/voice-campaigns/hooks/***/cdr'.
+    """'/api/v1/voice-campaigns/hooks/<secret>/cdr' -> '/api/v1/voice-campaigns/hooks/***/cdr', the same for attendance links.
     Used wherever a request path is written down (access log, error log, slow-query log)."""
     return _SECRET_IN_PATH.sub(r"\1***", path)
 

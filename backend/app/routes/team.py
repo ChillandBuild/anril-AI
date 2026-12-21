@@ -12,7 +12,7 @@ from app.services.cost_privacy import costs_locked
 from app.services.keeps_stock import keeps_stock_or_unknown
 from app.services.attendance import build_attendance_map, compute_team_summary, date_range
 from app.services.rbac import ensure_default_roles
-from app.services.staff_attendance import with_feature as with_staff_attendance_feature
+from app.services import staff_attendance
 from app.services.voice_campaign_common import with_bulk_calls_feature
 
 logger = logging.getLogger(__name__)
@@ -95,7 +95,7 @@ def get_me(request: Request, ctx: dict = Depends(get_tenant_and_role)):
         tenant_row.get("enabled_features") or ["whatsapp", "telecalling"]
     )
     enabled_features = with_bulk_calls_feature(enabled_features, ctx["tenant_id"])
-    enabled_features = with_staff_attendance_feature(enabled_features, ctx)
+    enabled_features = staff_attendance.with_feature(enabled_features, ctx)
 
     # Check system admin — use limit(1) instead of maybe_single() to avoid
     # PostgREST 406 on zero rows, which causes the client to return None and
@@ -257,6 +257,7 @@ def remove_member(user_id: str, ctx: dict = Depends(get_tenant_and_role)):
     db.table("tenant_users").delete().eq("user_id", user_id).eq("tenant_id", ctx["tenant_id"]).execute()
     db.table("callers").delete().eq("user_id", user_id).eq("tenant_id", ctx["tenant_id"]).execute()
     invalidate_tenant_cache(user_id)
+    staff_attendance.member_removed(ctx["tenant_id"], user_id)
     return {"removed": True}
 
 

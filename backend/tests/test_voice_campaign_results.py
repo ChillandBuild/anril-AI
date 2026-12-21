@@ -593,6 +593,9 @@ def test_the_secret_word_never_reaches_a_log_line():
     path = "/api/v1/voice-campaigns/hooks/TOPSECRETWORD/keypress?row=abc"
     assert hooks.hide_secret(path) == "/api/v1/voice-campaigns/hooks/***/keypress?row=abc"
     assert hooks.hide_secret("/api/v1/voice-campaigns/123/start") == "/api/v1/voice-campaigns/123/start"
+    for page in ("check/TOKEN", "check/TOKEN/place", "leave/TOKEN", "me/open/TOKEN", "screen/TOKEN"):
+        assert hooks.hide_secret(f"/api/v1/public/attendance/{page}") == f"/api/v1/public/attendance/{page.replace('TOKEN', '***')}"
+    assert hooks.hide_secret("/api/v1/public/attendance/me/selfie/12") == "/api/v1/public/attendance/me/selfie/12"
 
     # uvicorn's access line: ('1.2.3.4:5', 'POST', <path>, '1.1', 200)
     record = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d',

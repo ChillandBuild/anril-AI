@@ -29,7 +29,7 @@ export interface NavAccess {
   telecallingPages: readonly string[];
   /** The Anril team switched Bulk Calls on for this client (/team/me lists "bulk_calls"). Optional so fixtures need no change. */
   bulkCallsOn?: boolean;
-  /** The Anril team switched Staff Attendance on, and this is the owner (/team/me lists "staff_attendance" only then). */
+  /** This login may open Staff Attendance: owner, HR or branch manager there (/team/me lists "staff_attendance" only then). */
   staffAttendanceOn?: boolean;
   can: (permission: string) => boolean;
   canAny: (permissions: string[]) => boolean;

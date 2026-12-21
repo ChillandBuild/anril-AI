@@ -25,7 +25,7 @@ MESSAGES = {
     "unmarked-bookings", "campaign-morning-summary", "order-payment-reminders", "batch-expiry", "alert-sweeps",
     "booking-release-holds", "booking-reminders", "booking-call-now", "shop-cod-timeout", "shop-accept-timeout", "visit-loan-followup", "course-waitlist-seats", "owner-whatsapp-alerts",
     "feedback-ask", "reports-monthly-bells", "evening-summary", "comeback-offers", "fee-reminders", "journeys",
-    "journey-starts",
+    "journey-starts", "staff-attendance",
 }
 CALLS = {"call-ai-sweep", "crm-cutoff-sweep", "call-break-limits"}
 COMPANION = {"companion-memory", "companion-diary", "companion-kb-ingest", "companion-kb-learning", "companion-grade-sample"}
@@ -37,14 +37,14 @@ CLASS_C = {
     "call-alert-summary", "brain-weekly-digest", "unmarked-bookings", "campaign-morning-summary", "order-payment-reminders", "batch-expiry",
     "booking-release-holds", "booking-reminders", "booking-call-now", "shop-cod-timeout", "shop-accept-timeout", "visit-loan-followup", "course-waitlist-seats", "owner-whatsapp-alerts",
     "feedback-ask", "reports-monthly-bells", "call-break-limits", "evening-summary", "comeback-offers", "fee-reminders",
-    "journeys",
+    "journeys", "staff-attendance",
 }
 SYNC_JOBS = {
     "assignment-sweep", "recycle-contacts", "password-help-prune", "callback-notifications", "call-alert-summary",
     "ad-insights-sync", "brain-weekly-digest", "handover-stale-alert", "inbound-stopped-replying", "unmarked-bookings", "campaign-morning-summary", "batch-expiry", "alert-sweeps",
     "expense-repeats", "booking-call-now", "reports-monthly-bells", "call-break-limits",
     "evening-summary", "comeback-offers", "call-recordings-sweep", "customer-files-sweep", "bug-scan",
-    "journey-starts",
+    "journey-starts", "staff-attendance",
 }
 
 # id -> (patch target, is the callee async, receives the Supabase client)
@@ -115,6 +115,7 @@ CALLEES = {
     "fee-reminders": ("app.services.fee_plans.send_fee_reminders", True, False),
     "razorpay-refund-check": ("app.services.order_refunds.check_pending_razorpay_refunds", True, False),
     "bug-scan": ("app.services.bug_scan.scan", False, False),
+    "staff-attendance": ("app.staff_attendance.jobs.run_jobs", False, False),
 }
 
 
@@ -132,7 +133,7 @@ EVERY = {
     "assignment-sweep": 120, "call-ai-sweep": 180,
     "astro-push-reconcile": 300, "intake-staleness-sweep": 300, "handover-stale-alert": 300, "crm-cutoff-sweep": 600,
     "sms-reconcile": 900, "sms-balance-sync": 900, "recycle-contacts": 1800, "instant-forms-catch-up": 600, "ad-insights-sync": 3600, "comeback-offers": 3600,
-    "token-health-check": 4 * 3600, "number-quality-sync": 4 * 3600, "bug-scan": 900,
+    "token-health-check": 4 * 3600, "number-quality-sync": 4 * 3600, "bug-scan": 900, "staff-attendance": 60,
 }
 AT_IST = {
     "companion-memory": (["02:00"], None),
@@ -182,7 +183,7 @@ def _call_task(name: str):
 def test_every_scheduled_job_has_a_periodic_task():
     every = {pid for (_, pid) in queue_app.periodic_registry.periodic_tasks}
     assert every == set(EVERY) | set(AT_IST) | SAFETY_TASKS
-    assert len(_periodic()) == 66
+    assert len(_periodic()) == 67
 
 
 def test_task_name_matches_periodic_id():
@@ -235,7 +236,7 @@ def test_retry_classes():
         want = "B" if job_id in CLASS_B else "C" if job_id in CLASS_C else "A"
         assert cls == want, job_id
     values = list(queue_tasks.RETRY_CLASS.values())
-    assert (values.count("A"), values.count("B"), values.count("C")) == (29, 12, 25)
+    assert (values.count("A"), values.count("B"), values.count("C")) == (29, 12, 26)
 
 
 def test_sync_and_async_split():

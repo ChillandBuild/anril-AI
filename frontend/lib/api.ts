@@ -2734,7 +2734,7 @@ export interface TemplateTranslateParts {
 export interface OperatorStaffAttendance {
   enabled: boolean;
   phone_number_id: string | null;
-  /** The server has the attendance address and secrets. */
+  /** The server can reach the attendance tables. */
   ready: boolean;
   /** The client's company was made before (switched on once). */
   made_before: boolean;
@@ -4154,10 +4154,6 @@ export const api = {
         `/api/v1/operator/clients/${tenantId}/bulk-calls`,
         { method: "PATCH", body: JSON.stringify(settings) }
       ),
-  },
-  staffAttendance: {
-    /** A one-time sign-in link (2 minutes): ask for a new one every time the page opens. */
-    link: () => apiFetch<{ url: string }>("/api/v1/staff-attendance/link", { method: "POST" }),
   },
   callTeams: {
     list: () => apiFetch<CallTeamsResponse>("/api/v1/call-teams"),

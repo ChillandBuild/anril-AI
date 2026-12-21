@@ -15,8 +15,9 @@ export function PwaRegistrar() {
       return;
     }
 
-    // A customer's WhatsApp shop page (/shop/...) is not the Anril app: no service worker or push there.
-    if (window.location.pathname.startsWith("/shop/")) {
+    // A customer's WhatsApp shop page (/shop/...) and the staff attendance pages (/attendance/...) are not the Anril app:
+    // no service worker or push there.
+    if (/^\/(shop|attendance)\//.test(window.location.pathname)) {
       return;
     }
 
