@@ -125,7 +125,7 @@ function RadiusEdit({ office, radius, busy, act }: Pick<CardProps, "office" | "r
     }}>
       <RadiusField value={value} onChange={setValue} radius={radius} label={`Circle of ${office.name} (metres)`} />
       <button type="submit" className="btn-secondary min-h-10" disabled={busy !== null || value === String(office.radius_m)}>
-        {busyLabel(busy, key, "Save", "Saving…")}
+        {busyLabel(busy, key, "Save")}
       </button>
     </form>
   );
@@ -142,7 +142,7 @@ function NetEdit({ office, myNet, busy, act }: Pick<CardProps, "office" | "myNet
       <NetField label={`WiFi address(es) of ${office.name}`} value={value} onChange={setValue} myNet={myNet} office={office.name}
         placeholder="none" />
       <button type="submit" className="btn-secondary min-h-10" disabled={busy !== null || value === office.office_ips}>
-        {busyLabel(busy, key, "Save address", "Saving…")}
+        {busyLabel(busy, key, "Save address")}
       </button>
     </form>
   );
@@ -187,7 +187,7 @@ function Circles({ office, radius, busy, act, ask }: Omit<CardProps, "myNet">) {
             onChange={(latlng) => setForm((f) => ({ ...f, latlng }))} />
           <RadiusField value={form.radius_m} radius={radius} onChange={(radius_m) => setForm((f) => ({ ...f, radius_m }))} />
           <div className="flex gap-2">
-            <button type="submit" className="btn-primary min-h-10" disabled={busy !== null}>{busyLabel(busy, key, "Add circle", "Saving…")}</button>
+            <button type="submit" className="btn-primary min-h-10" disabled={busy !== null}>{busyLabel(busy, key, "Add circle")}</button>
             <button type="button" className="btn-ghost min-h-10" onClick={() => setAdding(false)}>Cancel</button>
           </div>
         </form>

@@ -10,6 +10,8 @@ logger = logging.getLogger(__name__)
 def handle(tenant_id: str, values: list[dict]) -> None:
     """values: Meta's `value` of each "messages" change. One person's messages are answered one at a time, in order, so the
     second of two quick taps sees what the first one did. bot.handle takes each message id once (Meta repeats)."""
+    if not any(v.get("messages") or any(s.get("status") == "failed" for s in v.get("statuses") or []) for v in values):
+        return  # only "sent / delivered / read": about three for every message we send, nothing to do
     company = db.company_by_tenant(tenant_id)
     if not company:
         logger.error("attendance is on for tenant %s but it has no company", tenant_id)

@@ -118,8 +118,10 @@ def sync(cid: int) -> None:
     db.set_templates_check(cid, status, reasons, clock.now(), "")
 
 
-def daily() -> None:
-    """Every active company: read the review, make what is missing."""
+def daily(t: int | None = None) -> None:
+    """Once a day (the first job run of the India day), every active company: read the review, make what is missing."""
+    if not db.kv_claim("templates_day", clock.ist(clock.now() if t is None else t)["day"]):
+        return
     for company in db.companies():
         if company["status"] == "suspended":
             continue

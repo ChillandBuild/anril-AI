@@ -17,6 +17,10 @@ const me = (offices = [NORTH, SOUTH], office: number | null = null): AttendanceM
   name: "Priya", role: "hr", role_name: "HR", company: "Bloom", can: ["view"], office, offices, today: "2026-12-22", number: "91",
 });
 
+/** As the server answers /me: the office asked for when it is one of theirs, else none (services/staff_attendance.sign_in). */
+const server = (offices = [NORTH, SOUTH]) =>
+  api.me.mockImplementation(async (asked) => me(offices, offices.some((o) => o.id === asked) ? (asked as number) : null));
+
 let storage: Map<string, string>;
 beforeEach(() => {
   storage = new Map();
@@ -39,13 +43,13 @@ function Screen() {
 
 describe("the office picker", () => {
   it("an office that is gone after a change is no longer picked, here or in the tab's memory", async () => {
-    api.me.mockResolvedValue(me());
+    server();
     await render(<AttendanceShell><Screen /></AttendanceShell>);
     await type(field("Office"), "2");
     expect(text()).toContain("Picked: 2");
     expect(storage.get("staff_attendance_office")).toBe("2");
 
-    api.me.mockResolvedValue(me([NORTH]));
+    server([NORTH]);
     await click(button("Ask again"));
     expect(api.me).toHaveBeenLastCalledWith(2);
     expect(text()).toContain("Picked: all");
@@ -53,7 +57,7 @@ describe("the office picker", () => {
   });
 
   it("an office that is still there stays picked", async () => {
-    api.me.mockResolvedValue(me());
+    server();
     await render(<AttendanceShell><Screen /></AttendanceShell>);
     await type(field("Office"), "1");
     await click(button("Ask again"));

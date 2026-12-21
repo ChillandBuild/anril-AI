@@ -51,7 +51,7 @@ export function FinalMonths({ months, lastMonth, busy, ask, setMonth }: {
       >
         <TextField label="Month to mark as final" type="month" value={month} max={lastMonth} required onChange={setPicked} />
         <button type="submit" className="btn-primary min-h-10" disabled={busy !== null}>
-          {busyLabel(busy, `final-${month}`, "Mark as final", "Saving…")}
+          {busyLabel(busy, `final-${month}`, "Mark as final")}
         </button>
       </form>
       {months.length ? (
@@ -64,7 +64,7 @@ export function FinalMonths({ months, lastMonth, busy, ask, setMonth }: {
               <td>
                 <button type="button" className="btn-ghost min-h-10" disabled={busy !== null} aria-label={`Open ${m.name} again`}
                   onClick={() => ask(monthQuestion(m.month, m.name, setMonth, false))}>
-                  {busyLabel(busy, `reopen-${m.month}`, "Open again", "Saving…")}
+                  {busyLabel(busy, `reopen-${m.month}`, "Open again")}
                 </button>
               </td>
             </tr>

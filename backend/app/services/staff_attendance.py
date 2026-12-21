@@ -16,6 +16,7 @@ import re
 
 from app.config_dynamic import get_setting, get_setting_strict, invalidate_cache
 from app.db.supabase import get_supabase
+from app.services.number_health import is_meta_connected
 from app.staff_attendance import access, audit, db, pg
 
 logger = logging.getLogger(__name__)
@@ -59,7 +60,7 @@ def numbers(tenant_id: str) -> list[dict]:
     """The client's WhatsApp numbers for the operator to pick from; `blocked` says why one can't be used."""
     rows = (
         get_supabase().table("phone_numbers")
-        .select("number, display_name, meta_phone_number_id, role, paused_outbound, status")
+        .select("number, display_name, meta_phone_number_id, role, paused_outbound, status, meta_status")
         .eq("tenant_id", tenant_id).execute().data or []
     )
     main = get_setting("meta_phone_number_id", tenant_id=tenant_id)
@@ -71,19 +72,31 @@ def numbers(tenant_id: str) -> list[dict]:
         blocked = None
         if row.get("role") == "primary" or pid == main:  # role marks the main number, is_primary does not
             blocked = "This is the client's main number: customers write to it. Attendance needs a number of its own."
+        elif not is_meta_connected(row):
+            blocked = "Meta does not show this number as connected. Sync the client's numbers, or connect it first."
         elif not row.get("paused_outbound"):
             blocked = "Anril still sends on this number. Pause it on the client's Numbers page first."
         out.append({"phone_number_id": pid, "number": row.get("number"), "display_name": row.get("display_name"), "blocked": blocked})
     return out
 
 
+def _live_number(tenant_id: str, from_webhook: bool = False) -> str | None:
+    """The number attendance answers on now, or None. Not when it became the client's main number (WhatsApp connected
+    again): customers write to it, so Anril keeps its messages and sends and answers on it as on any main number."""
+    config = get_config(tenant_id)
+    if not config["enabled"]:
+        return None
+    if config["phone_number_id"] == get_setting("meta_phone_number_id", tenant_id=tenant_id):
+        if from_webhook:
+            logger.error("tenant %s's attendance number is now their main number; its messages stay in Anril", tenant_id)
+        return None
+    return config["phone_number_id"]
+
+
 def is_attendance_number(tenant_id: str, phone_number_id: str | None) -> bool:
     """Attendance is using this number, so Anril must not send on it or make it Main: customers' answers would go to
     attendance instead of the chats."""
-    if not tenant_id or not phone_number_id:
-        return False
-    config = get_config(tenant_id)
-    return config["enabled"] and config["phone_number_id"] == phone_number_id
+    return bool(tenant_id and phone_number_id) and _live_number(tenant_id) == phone_number_id
 
 
 def switch_on(tenant_id: str, name: str, phone_number_id: str | None, owner_whatsapp: str | None) -> dict:
@@ -233,18 +246,14 @@ def take(payload: dict, tenant_id: str) -> tuple[list[dict], dict]:
     """(what was written to this client's attendance number, the payload without it). Call it only after Meta's signature
     was checked for tenant_id; then give the first part to staff_attendance.inbound.handle."""
     try:
-        config = get_config(tenant_id)
-        if not config["enabled"]:
-            return [], payload
-        if config["phone_number_id"] == get_setting("meta_phone_number_id", tenant_id=tenant_id):
-            # It became the client's main number (WhatsApp was connected again): customers write to it, never lose them.
-            logger.error("tenant %s's attendance number is now their main number; its messages stay in Anril", tenant_id)
+        number = _live_number(tenant_id, from_webhook=True)
+        if number is None:
             return [], payload
 
         def ours(change: dict) -> bool:
             if change.get("field") != "messages":
                 return False
-            return (change["value"].get("metadata") or {}).get("phone_number_id") == config["phone_number_id"]
+            return (change["value"].get("metadata") or {}).get("phone_number_id") == number
 
         taken = [c["value"] for entry in payload["entry"] for c in entry["changes"] if ours(c)]
         if not taken:

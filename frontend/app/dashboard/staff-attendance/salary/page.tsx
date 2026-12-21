@@ -94,13 +94,13 @@ function Salary() {
           {data.can_final ? (
             <button type="button" className="btn-primary min-h-10" disabled={busy !== null}
               onClick={() => ask(monthQuestion(data.month, data.month_name, setMonth, true))}>
-              {busyLabel(busy, `final-${data.month}`, "Mark as final", "Saving…")}
+              {busyLabel(busy, `final-${data.month}`, "Mark as final")}
             </button>
           ) : null}
           {data.can_reopen ? (
             <button type="button" className="btn-secondary min-h-10" disabled={busy !== null}
               onClick={() => ask(monthQuestion(data.month, data.month_name, setMonth, false))}>
-              {busyLabel(busy, `reopen-${data.month}`, "Open again", "Saving…")}
+              {busyLabel(busy, `reopen-${data.month}`, "Open again")}
             </button>
           ) : null}
           {data.estimate ? <span className="text-ink-muted">This month has not ended yet: the numbers are so far (an estimate).</span> : null}

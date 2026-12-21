@@ -20,7 +20,7 @@ export interface Option<V extends string | number = string | number> {
 export const options = (list: Option[]): SelectOption[] => list.map((o) => ({ value: String(o.value), label: o.label }));
 
 /** "Saving…" on the pressed button only: busy is the key of the change that runs (useAct). */
-export const busyLabel = (busy: string | null, key: string, idle: string, working: string) => (busy === key ? working : idle);
+export const busyLabel = (busy: string | null, key: string, idle: string, working = "Saving…") => (busy === key ? working : idle);
 
 /** A form on top of the page. It stays open, with everything typed, until the caller takes it away after a good save. */
 export function Dialog({ title, note, submit, busy, danger, onSubmit, onClose, children }: {

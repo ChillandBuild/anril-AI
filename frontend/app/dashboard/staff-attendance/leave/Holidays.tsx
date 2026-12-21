@@ -39,7 +39,7 @@ export function Holidays({ holidays, act, busy }: Changes & { holidays: Holiday[
         <TextField required type="date" label="Day" value={day} onChange={setDay} />
         <TextField required label="Name" maxLength={40} placeholder="Pongal" value={name} onChange={setName} />
         <button type="submit" className="btn-primary min-h-10" disabled={busy !== null}>
-          {busyLabel(busy, "holiday-add", "Add holiday", "Saving…")}
+          {busyLabel(busy, "holiday-add", "Add holiday")}
         </button>
       </form>
       {total ? (

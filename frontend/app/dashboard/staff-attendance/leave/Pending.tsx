@@ -12,7 +12,7 @@ export function DecideButtons({ item, busy, onDecide }: { item: Waiting; busy: s
   const button = (decision: Decision, text: string, label: string) => (
     <RowButton label={`${label}: ${item.name}, ${item.type}, ${item.when}`} primary={decision === "approved"} disabled={busy !== null}
       onClick={() => onDecide(item, decision)}>
-      {busyLabel(busy, `${item.key}:${decision}`, text, "Saving…")}
+      {busyLabel(busy, `${item.key}:${decision}`, text)}
     </RowButton>
   );
   return <div className="flex gap-1.5">{button("approved", item.approve, item.approve)}{button("rejected", "Reject", "Reject")}</div>;

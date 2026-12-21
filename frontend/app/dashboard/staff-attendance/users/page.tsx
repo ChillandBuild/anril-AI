@@ -80,7 +80,7 @@ export default function LoginsPage() {
                       aria-label={`Switch ${u.active ? "off" : "on"} ${u.name}`}
                       onClick={() => (u.active ? switchOff(u) : void setActive(u, true))}
                     >
-                      {busyLabel(busy, `active-${u.id}`, u.active ? "Switch off" : "Switch on", "Saving…")}
+                      {busyLabel(busy, `active-${u.id}`, u.active ? "Switch off" : "Switch on")}
                     </button>
                   ) : null}
                 </div>

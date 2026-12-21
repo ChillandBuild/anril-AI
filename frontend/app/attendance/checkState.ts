@@ -32,7 +32,7 @@ const EMPTY: CheckState = {
 const PHOTO_WIDTH = 480;
 const PHOTO_QUALITY = 0.8;
 
-export const fill = (text: string, values: Record<string, number>) =>
+const fill = (text: string, values: Record<string, number>) =>
   Object.entries(values).reduce((out, [name, value]) => out.replace(`{${name}}`, String(value)), text);
 
 export const canSend = (s: CheckState) =>

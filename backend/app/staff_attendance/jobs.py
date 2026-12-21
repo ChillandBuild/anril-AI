@@ -328,7 +328,7 @@ def run_jobs(t: int | None = None) -> None:
         "leavers": lambda: db.end_leavers(ist(t)["day"]), "check-out": lambda: check_outs(t), "summary": lambda: summaries(t),
         "leave reminder": lambda: leave_reminders(t), "request reminder": lambda: request_reminders(t),
         "surprise check": lambda: surprise.run(t), "selfies to Drive": selfies.move_to_drive, "old selfies": lambda: selfies.delete_old(t),
-        "prune": lambda: prune(t), "templates": templates.daily,
+        "prune": lambda: prune(t), "templates": lambda: templates.daily(t),
     }
     _failed.clear()
     for name, job in jobs.items():

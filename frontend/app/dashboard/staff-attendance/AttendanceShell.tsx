@@ -36,16 +36,23 @@ export function AttendanceShell({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [office, setOffice] = useState<number | null>(null);
 
+  /** Who I am now. The server drops an office that is gone or not theirs (office null): it must not stay picked, or the
+   * screens would keep asking for it. */
+  const ask = useCallback(async () => {
+    const mine = await attendance.me(savedOffice());
+    if (mine.office === null) keepOffice(null);
+    setOffice(mine.office);
+    setMe(mine);
+  }, []);
+
   const load = useCallback(async () => {
     setError(null);
     try {
-      const mine = await attendance.me(savedOffice());
-      setOffice(mine.office); // the server drops an office that is gone or not theirs
-      setMe(mine);
+      await ask();
     } catch (e) {
       setError(textOf(e, "Could not open Staff Attendance."));
     }
-  }, []);
+  }, [ask]);
 
   useEffect(() => {
     void load();
@@ -54,17 +61,11 @@ export function AttendanceShell({ children }: { children: ReactNode }) {
   // After a change: the screen stays as it is if this fails (the server checks every request anyway).
   const refresh = useCallback(async () => {
     try {
-      const asked = savedOffice();
-      const mine = await attendance.me(asked);
-      // an office that was removed (or is no longer theirs) must not stay picked: the screens would ask for it
-      const known = (id: number | null) => id === null || mine.offices.some((o) => o.id === id);
-      if (!known(asked)) keepOffice(null);
-      setOffice((now) => (known(now) ? now : null));
-      setMe(mine);
+      await ask();
     } catch {
       /* the next page load asks again */
     }
-  }, []);
+  }, [ask]);
 
   const pick = (value: string) => {
     keepOffice(value);

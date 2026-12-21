@@ -43,7 +43,8 @@ def db(monkeypatch):
     for num, primary, paused in ((MAIN_NUMBER, True, False), (STAFF_NUMBER, False, True)):
         fake.rows("phone_numbers").append({
             "id": num, "tenant_id": TENANT, "number": "+91" + num[:10], "display_name": None, "meta_phone_number_id": num,
-            "role": "primary" if primary else "standby", "paused_outbound": paused, "status": "active"})
+            "role": "primary" if primary else "standby", "paused_outbound": paused, "status": "active",
+            "meta_status": "CONNECTED"})
     for key, value in (("meta_access_token", TOKEN), ("meta_waba_id", WABA), ("meta_phone_number_id", MAIN_NUMBER)):
         fake.rows("app_settings").append({"tenant_id": TENANT, "key": key, "value": value})
     monkeypatch.setattr("app.db.supabase.get_supabase", lambda: fake)
@@ -164,12 +165,27 @@ def test_customers_are_never_lost_when_the_number_becomes_the_main_one(db, clien
     config_dynamic._CACHE.clear()
     payload = _body(_change(STAFF_NUMBER))
     assert sa.take(payload, TENANT) == ([], payload)
+    # and Anril sends and answers on it again, like on any main number
+    from app.services import number_jobs
+    from app.services.outbound_router import reply_number_for
+    row = next(r for r in db.rows("phone_numbers") if r["meta_phone_number_id"] == STAFF_NUMBER)
+    row["meta_status"] = "CONNECTED"
+    assert not sa.is_attendance_number(TENANT, STAFF_NUMBER)
+    assert number_jobs.send_block_reason(row) != "Used for Staff Attendance"
+    assert reply_number_for(db, TENANT, STAFF_NUMBER) == STAFF_NUMBER
 
 
 def test_refuses_a_number_anril_still_sends_on(db, client):
     db.rows("phone_numbers")[1]["paused_outbound"] = False
     res = _on(client)
     assert res.status_code == 400 and "Pause" in res.json()["detail"] and att.companies() == []
+
+
+def test_refuses_a_number_meta_does_not_show_as_connected(db, client):
+    """Staff would write to it and never get an answer."""
+    db.rows("phone_numbers")[1]["meta_status"] = "DISCONNECTED"
+    res = _on(client)
+    assert res.status_code == 400 and "connected" in res.json()["detail"] and att.companies() == []
 
 
 def test_nothing_is_made_or_saved_when_a_step_fails(db, client, monkeypatch):

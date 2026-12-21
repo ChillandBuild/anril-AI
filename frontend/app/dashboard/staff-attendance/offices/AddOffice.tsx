@@ -41,7 +41,7 @@ export function AddOffice({ radius, myNet, first, busy, act }: Changes & {
           hint="Get this branch's leave requests on WhatsApp. Empty = the company approver in Settings." />
         <div className="flex items-end gap-2 sm:col-span-2">
           <button type="submit" className="btn-primary min-h-10" disabled={busy !== null}>
-            {busyLabel(busy, "office-add", "Save office", "Saving…")}
+            {busyLabel(busy, "office-add", "Save office")}
           </button>
           {first ? null : <button type="button" className="btn-ghost min-h-10" onClick={() => setOpen(false)}>Cancel</button>}
         </div>

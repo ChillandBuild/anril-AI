@@ -212,8 +212,10 @@ class Recording:
             h = state.get(table)
             found = [r[0] for r in _db().execute(f"SELECT to_jsonb(x) FROM attendance.{table} x").fetchall()]
             wanted = [_row(table, r) for r in self.rows(h)] if h else []
-            if table == "server_kv":  # the old daily trial check (Anril has its own trials), before and after
-                wanted, found = ([r for r in rows if r.get("key") != "trial_day"] for rows in (wanted, found))
+            # the old daily trial check (Anril has its own trials); templates_day: the old app ran with DRY_RUN, which returns
+            # before claiming the day, and the recorded companies had no WhatsApp account, so the day claim is all there is
+            if table == "server_kv":
+                wanted, found = ([r for r in rows if r.get("key") not in ("trial_day", "templates_day")] for rows in (wanted, found))
             drop = IGNORED_COLUMNS | ({"at"} if table == "seen_messages" else set())
             a = sorted(json.dumps({k: _number(v) for k, v in r.items() if k not in drop and v is not None}, sort_keys=True, ensure_ascii=False) for r in wanted)
             b = sorted(json.dumps({k: _number(v) for k, v in r.items() if k not in drop and v is not None}, sort_keys=True, ensure_ascii=False) for r in found)

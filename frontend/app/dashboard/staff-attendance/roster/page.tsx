@@ -173,7 +173,7 @@ function SaveBar({ dirty, elsewhere, busy, disabled, onSave, onUndo }: {
       </span>
       {dirty ? <button type="button" className="btn-ghost min-h-10" disabled={disabled} onClick={onUndo}>Undo changes</button> : null}
       <button type="button" className="btn-primary min-h-10" disabled={!dirty || disabled} onClick={onSave}>
-        {busyLabel(busy, "roster-save", elsewhere ? "Save all weeks" : "Save the week", "Saving…")}
+        {busyLabel(busy, "roster-save", elsewhere ? "Save all weeks" : "Save the week")}
       </button>
     </div>
   );

@@ -37,7 +37,7 @@ export function EditLogin({ u, data, act, busy, onClose }: FormProps & { u: Logi
         </div>
         <div className="flex gap-2">
           <button type="submit" className="btn-primary min-h-10" disabled={busy !== null}>
-            {busyLabel(busy, "user-update", "Save", "Saving…")}
+            {busyLabel(busy, "user-update", "Save")}
           </button>
           <button type="button" className="btn-ghost min-h-10" onClick={onClose}>Close</button>
         </div>
@@ -57,7 +57,7 @@ export function EditLogin({ u, data, act, busy, onClose }: FormProps & { u: Logi
           <Select value={staff} onChange={setStaff} options={options(data.staff)} placeholder={u.own_staff} />
         </Field>
         <button type="submit" className="btn-secondary min-h-10" disabled={busy !== null || staff === linked}>
-          {busyLabel(busy, "user-staff", "Save staff record", "Saving…")}
+          {busyLabel(busy, "user-staff", "Save staff record")}
         </button>
       </form>
     </div>

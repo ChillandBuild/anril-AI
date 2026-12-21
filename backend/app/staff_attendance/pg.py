@@ -58,9 +58,7 @@ class _Number(Loader):
 def _configure(conn: psycopg.Connection) -> None:
     for name in ("numeric", "float8"):  # on this connection only: the job queue's own are left alone
         conn.adapters.register_loader(name, _Number)
-    conn.execute(f"SET search_path TO {SCHEMA}")
-    if ROLE:
-        conn.execute(f"SET ROLE {ROLE}")
+    conn.execute(f"SET search_path TO {SCHEMA}" + (f"; SET ROLE {ROLE}" if ROLE else ""))  # one trip, no parameters
     conn.commit()
 
 

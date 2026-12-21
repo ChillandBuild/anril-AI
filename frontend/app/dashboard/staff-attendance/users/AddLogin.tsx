@@ -66,7 +66,7 @@ export function AddLogin({ data, act, busy, onClose }: FormProps) {
       <div className="flex gap-2">
         {nobodyLeft ? null : (
           <button type="submit" className="btn-primary min-h-10" disabled={busy !== null || (kind === "team" && !member)}>
-            {busyLabel(busy, "user-add", "Add", "Saving…")}
+            {busyLabel(busy, "user-add", "Add")}
           </button>
         )}
         <button type="button" className="btn-ghost min-h-10" onClick={onClose}>Cancel</button>

@@ -51,7 +51,7 @@ export default function SettingsPage() {
               <button type="button" className="btn-ghost min-h-10" disabled={busy !== null} onClick={() => setEdits({})}>Undo</button>
             ) : null}
             <button type="submit" className="btn-primary min-h-10" disabled={busy !== null}>
-              {busyLabel(busy, "settings", "Save settings", "Saving…")}
+              {busyLabel(busy, "settings", "Save settings")}
             </button>
           </div>
         </div>
