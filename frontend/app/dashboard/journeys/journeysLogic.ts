@@ -27,6 +27,7 @@ export const TRIGGER_LABELS: Record<JourneyTrigger, string> = {
   sale_ending_cart: "A sale ends soon and the item is in their cart",
   sale_ending_asked: "A sale ends soon on an item they asked about",
   coupon_unused: "A code ends soon and they haven't used it",
+  next_visit_due: "Their next visit is tomorrow",
 };
 export const TRIGGER_SHORT: Record<JourneyTrigger, string> = {
   booking_came: "Marked Came",
@@ -41,9 +42,10 @@ export const TRIGGER_SHORT: Record<JourneyTrigger, string> = {
   sale_ending_cart: "Sale ending, in cart",
   sale_ending_asked: "Sale ending, asked",
   coupon_unused: "Code ending, not used",
+  next_visit_due: "Next visit tomorrow",
 };
 const TRIGGER_GROUP: Record<JourneyTrigger, string> = {
-  booking_came: "Bookings", booking_no_show: "Bookings", booking_paid: "Bookings",
+  booking_came: "Bookings", booking_no_show: "Bookings", booking_paid: "Bookings", next_visit_due: "Bookings",
   order_paid: "Orders", order_delivered: "Orders", order_date_moved: "Orders",
   item_asked: "Shopping", cart_left: "Shopping", birthday: "Dates",
   sale_ending_cart: "Offers", sale_ending_asked: "Offers", coupon_unused: "Offers",
@@ -52,14 +54,14 @@ const TRIGGER_GROUP: Record<JourneyTrigger, string> = {
 export const TRIGGER_OPTIONS = (Object.keys(TRIGGER_LABELS) as JourneyTrigger[])
   .map((k) => ({ value: k, label: TRIGGER_LABELS[k], group: TRIGGER_GROUP[k] }));
 /** Only these starts have a service ("only for some services"). */
-export const BOOKING_TRIGGERS: ReadonlySet<JourneyTrigger> = new Set<JourneyTrigger>(["booking_came", "booking_no_show", "booking_paid"]);
+export const BOOKING_TRIGGERS: ReadonlySet<JourneyTrigger> = new Set<JourneyTrigger>(["booking_came", "booking_no_show", "booking_paid", "next_visit_due"]);
 /** Only these starts have hours before the offer ends (services/journeys.py OFFER_TRIGGERS). */
 export const OFFER_TRIGGERS: ReadonlySet<JourneyTrigger> = new Set<JourneyTrigger>(["sale_ending_cart", "sale_ending_asked", "coupon_unused"]);
 const ORDER_STOP_DEFAULT: ReadonlySet<JourneyTrigger> = new Set<JourneyTrigger>(["order_paid", "order_delivered", "item_asked", "cart_left",
   ...Array.from(OFFER_TRIGGERS)]);
 
 /** Service messages: never held by the daily limit or by another journey (services/journey_runs.py SERVICE_TRIGGERS). */
-const SERVICE_TRIGGERS: ReadonlySet<JourneyTrigger> = new Set<JourneyTrigger>(["order_date_moved", "booking_paid"]);
+const SERVICE_TRIGGERS: ReadonlySet<JourneyTrigger> = new Set<JourneyTrigger>(["order_date_moved", "booking_paid", "next_visit_due"]);
 
 export const PRIORITY_OPTIONS: { value: JourneyPriority; label: string }[] = [
   { value: "high", label: "High" }, { value: "normal", label: "Normal" }, { value: "low", label: "Low" },
@@ -70,6 +72,11 @@ export function priorityHint(trigger: JourneyTrigger): string {
   return SERVICE_TRIGGERS.has(trigger)
     ? "This journey tells customers about their own order or booking, so it always goes and never waits for another journey."
     : "A customer gets one journey message a day. If two are due together, the higher priority goes and the other waits for the next day. A birthday wish always goes on the birthday.";
+}
+
+/** A step's "may wait" tick: service messages wait only for message hours. */
+export function waitLabel(trigger: JourneyTrigger): string {
+  return SERVICE_TRIGGERS.has(trigger) ? "May wait for message hours" : "May wait for message hours and the daily limit";
 }
 
 /** The list's badge: High and Low only. */
@@ -94,6 +101,7 @@ export const DETAIL_FIELDS: Record<JourneyTrigger, DetailField[]> = {
   birthday: [],
   sale_ending_cart: [...SALE, { key: "cart_link", label: "Cart link" }],
   sale_ending_asked: SALE,
+  next_visit_due: [...SERVICE, { key: "next_date", label: "Next visit date" }],
   coupon_unused: [{ key: "code", label: "Coupon code" }, { key: "offer_link", label: "Offer link" }, { key: "ends", label: "Ends on" }],
 };
 
@@ -304,6 +312,7 @@ export const PRESETS: { key: string; title: string; summary: string; build: () =
     build: () => newDraft({
       name: "Next-day check-in",
       trigger: "booking_came",
+      stopBooked: false,   // booking the next visit at the counter must not cancel it
       steps: [{ ...newStep(), wait: "1", unit: "days", kind: "text",
         text: "Hi, thank you for visiting us yesterday. How are you feeling today?",
         skipOn: true, skipTemplate: STAR_REQUEST_TEMPLATE, skipHours: "24" }],
@@ -356,12 +365,51 @@ export const PRESETS: { key: string; title: string; summary: string; build: () =
       steps: [{ ...newStep(), wait: "30", unit: "days", kind: "template" }],
     }), "order_delivered"),
   },
-];
-
-/** On the board but waiting for new starts. Shown without a button. */
-export const COMING_LATER: { title: string; summary: string }[] = [
-  { title: "6-month recall", summary: "6 months after the last visit" },
-  { title: "Exchange window", summary: "2 days before the exchange window ends" },
+  {
+    key: "next_visit",
+    title: "Next visit reminder",
+    summary: "The day before the next visit's date, from 10 AM → send a template. Save the date after marking Came.",
+    build: () => newDraft({
+      name: "Next visit reminder",
+      trigger: "next_visit_due",
+      steps: [{ ...newStep(), wait: "0", unit: "minutes", kind: "template" }],
+    }),
+  },
+  {
+    key: "aftercare",
+    title: "Aftercare tips",
+    summary: "Marked Came → wait 3 hours → send your tips. Change the text to your own advice.",
+    build: () => newDraft({
+      name: "Aftercare tips",
+      trigger: "booking_came",
+      stopBooked: false,   // booking the next visit at the counter must not cancel it
+      steps: [{ ...newStep(), wait: "3", unit: "hours", kind: "text",
+        text: "Hi {name}, thank you for visiting us. Please follow the care tips our team shared with you. If you have any questions, reply here and we will help." }],
+    }),
+  },
+  {
+    key: "recall",
+    title: "6-month recall",
+    summary: "Marked Came → wait 180 days → send a template to come again. Stops when they book.",
+    build: () => newDraft({
+      name: "6-month recall",
+      trigger: "booking_came",
+      steps: [{ ...newStep(), wait: "180", unit: "days", kind: "template" }],
+    }),
+  },
+  {
+    key: "exchange",
+    title: "Exchange window",
+    summary: "Order delivered → wait 5 days → send a template. Suits a 7-day exchange window; change the days to match yours.",
+    build: () => ({
+      ...withTrigger(newDraft({
+        name: "Exchange window",
+        stopBooked: false,
+        steps: [{ ...newStep(), wait: "5", unit: "days", kind: "template" }],
+      }), "order_delivered"),
+      stopOrdered: false,   // a new order must not cancel the reminder about this one
+    }),
+  },
 ];
 
 /** Where a customer is in a journey: the chat panel card and Who's in it. `steps` 0 = not known (an older version). */

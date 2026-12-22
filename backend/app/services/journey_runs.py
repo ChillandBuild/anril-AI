@@ -44,6 +44,9 @@ _WORDS = {
     "deleted": "The customer was deleted",
     "cancelled": "The order or booking was cancelled",
     "replaced": "A newer date replaced it",
+    "next_visit_changed": "The next visit's date was changed or removed",
+    "next_visit_booked": "The next visit is now a booking, which gets its own reminder",
+    "next_visit_passed": "The day of the next visit has passed",
     "offer_ended": "The sale or code ended",
     "offer_used": "They used the code",
     "too_late": "Joined too late: the sale or code ends before this step",
@@ -53,14 +56,15 @@ _WORDS = {
 }
 
 PRIORITIES = {"high": 0, "normal": 1, "low": 2}    # journeys.priority, first to go first
-# Journeys that are service messages (a delay, a paid booking): the daily limit and the one-a-day rule never hold them.
-SERVICE_TRIGGERS = frozenset({"order_date_moved", "booking_paid"})
+# Journeys that are service messages (a delay, a paid booking, an agreed next visit): the daily limit and the
+# one-a-day rule never hold them.
+SERVICE_TRIGGERS = frozenset({"order_date_moved", "booking_paid", "next_visit_due"})
 
 # What a test run fills in for a start's details (journey_starts.py; the editor lists them as DETAIL_FIELDS), so the test reads like the real one.
 SAMPLE_VALUES = {"order_number": "#1024", "amount": "₹1,250", "new_date": "Tue 30 Dec", "item": "Silk saree",
                  "price": "₹2,400", "cart_link": "https://wa.me/", "items": "2", "service": "Facial",
                  "when": "Tue 30 Dec, 11:00 AM", "sale_price": "₹1,920", "ends": "Tue 30 Dec", "code": "DIWALI10",
-                 "offer_link": "https://wa.me/"}
+                 "offer_link": "https://wa.me/", "next_date": "Tue 30 Dec"}
 
 # Steps that went out but whose History row could not be written: never sent twice by this process.
 _UNLOGGED: set[tuple[str, int]] = set()
@@ -312,6 +316,21 @@ def _ref_cancelled(db, run: dict, trigger: str | None) -> bool:
     return False
 
 
+def _next_visit_over(db, run: dict, trigger: str | None, now: datetime) -> str | None:
+    """A next-visit reminder whose date changed, went, became a real booking, or is over. On the day itself it may
+    still go (a hold for message hours): {next_date} is right then, "tomorrow" after that never is."""
+    if trigger != "next_visit_due":
+        return None
+    rows = (db.table("bookings").select("next_visit_on, next_booking_id").eq("tenant_id", run["tenant_id"])
+            .eq("id", run.get("ref_id")).limit(1).execute().data or [{}])
+    if rows[0].get("next_booking_id"):
+        return "next_visit_booked"
+    day = str(run.get("ref_key") or "").removeprefix("next:")
+    if str(rows[0].get("next_visit_on") or "")[:10] != day:
+        return "next_visit_changed"
+    return "next_visit_passed" if now.astimezone(IST).date().isoformat() > day else None
+
+
 SALE_TRIGGERS = frozenset({"sale_ending_cart", "sale_ending_asked"})
 
 
@@ -373,6 +392,9 @@ def check(db, tenant_id: str, run: dict, journey: dict, lead: dict, step: dict, 
         return "stop", fc.BLOCK_CODES.get(block, "blocked"), None
     if _ref_cancelled(db, run, journey.get("trigger")):
         return "stop", "cancelled", None
+    visit = _next_visit_over(db, run, journey.get("trigger"), now)
+    if visit:
+        return "stop", visit, None
     offer = _offer_over(db, run, journey.get("trigger"), now)
     if offer:
         return "stop", offer, None

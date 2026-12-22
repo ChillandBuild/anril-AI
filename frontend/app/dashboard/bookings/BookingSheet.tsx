@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { bookingsApi, type Booking, type BookingResource, type VisitOutcome } from "@/lib/bookingsApi";
 import { FLAG_CLASS, STATUS_CLASS, STATUS_LABEL, bookingFlags, VISIT_OUTCOMES, canMarkNoShow, canMarkVisit, canSetVisitOutcome, customerLabel, isOpen, visitOutcomeNote } from "./bookingsLogic";
 import { formatDateTime } from "./bookingsTime";
+import { NextVisit } from "./NextVisit";
 import { SlotPicker, type PickedSlot } from "./SlotPicker";
 import { BTN_DANGER, BTN_PRIMARY, BTN_SECONDARY, ConfirmSheet, Field, INPUT_CLS, Sheet, errorText } from "./bookingsUi";
 import { cn } from "@/lib/utils";
@@ -284,6 +285,8 @@ export function BookingSheet({
             {visitOutcomeNote(outcome) && <p className="mt-2 text-sm text-ink-secondary">{visitOutcomeNote(outcome)}</p>}
           </div>
         )}
+        <NextVisit booking={{ ...booking, booking_id: booking.id, next_visit: booking.next_visit ?? null }} onChanged={onChanged}
+          className="border-t border-[#eef2f6] pt-3" />
         {canSeeMoney && booking.status === "came" && booking.deal_id && (
           <Link href={`/dashboard/deals/orders/${encodeURIComponent(booking.deal_id)}`} className="inline-block text-sm font-semibold text-primary-700 hover:underline">
             Open the order

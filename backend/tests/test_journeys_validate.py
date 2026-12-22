@@ -187,3 +187,29 @@ def test_call_note_is_capped(db):
     with pytest.raises(j.JourneyError, match="200"):
         j.validate(db, T, payload(steps=[{"delay_minutes": 0, "message_type": "call", "note": "x" * 201}]))
 
+
+# ── the ready-made journeys of 2026-12-22 (frontend journeysLogic.ts PRESETS) ────
+
+DAY = 24 * 60
+_template = dict(message_type="template", template_name="come_back", message_content=None, fallback_template_name=None)
+
+
+@pytest.mark.parametrize("ready_made", [
+    dict(name="Next-day check-in", trigger="booking_came", stop_on_booked=False,
+         steps=[step(delay_minutes=DAY, skip_if_sent={"template_name": "feedback_ask", "hours": 24})]),
+    dict(name="Next visit reminder", trigger="next_visit_due", stop_on_booked=True, steps=[step(delay_minutes=0, **_template)]),
+    dict(name="Aftercare tips", trigger="booking_came", stop_on_booked=False, steps=[step(delay_minutes=180)]),
+    dict(name="6-month recall", trigger="booking_came", stop_on_booked=True, steps=[step(delay_minutes=180 * DAY, **_template)]),
+    dict(name="Exchange window", trigger="order_delivered", stop_on_booked=False, stop_on_ordered=False,
+         steps=[step(delay_minutes=5 * DAY, **_template)]),
+], ids=lambda p: p["name"])
+def test_each_ready_made_journey_is_accepted_and_keeps_its_stops(db, ready_made):
+    out = j.validate(db, T, payload(**ready_made))
+    assert (out["trigger"], out["stop_on_booked"], out["stop_on_ordered"]) == (
+        ready_made["trigger"], ready_made["stop_on_booked"], False)
+    assert out["steps"][0]["delay_minutes"] == ready_made["steps"][0]["delay_minutes"]
+
+
+def test_next_visit_can_be_limited_to_services(db):
+    service = {"service_ids": ["11111111-1111-1111-1111-111111111111"]}
+    assert j.validate(db, T, payload(trigger="next_visit_due", trigger_filter=service))["trigger_filter"] == service

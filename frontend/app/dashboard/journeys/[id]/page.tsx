@@ -17,7 +17,7 @@ import { JourneyRuns } from "../JourneyRuns";
 import { JourneySteps } from "../JourneySteps";
 import { TestSheet } from "../TestSheet";
 import { BOOKING_TRIGGERS, DETAIL_FIELDS, MAX_HOURS_BEFORE, OFFER_TRIGGERS, PRESETS, PRIORITY_OPTIONS, TRIGGER_OPTIONS, defaultFill, draftFromJourney, draftToBody, firstProblem, newDraft,
-  priorityHint, withTrigger,
+  priorityHint, waitLabel, withTrigger,
   type JourneyDraft } from "../journeysLogic";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -168,6 +168,12 @@ export default function JourneyEditorPage() {
             Starts from 10 AM on the day. The birthday comes from the customer&apos;s details: typed in, a CSV column, or an ad or WhatsApp form.
           </p>
         ) : null}
+        {draft.trigger === "next_visit_due" ? (
+          <p className="text-[13px] text-ink-muted">
+            Starts from 10 AM the day before. For customers marked Came with only a next visit date saved, not a booking: a
+            booking has its own reminder. A step due after the visit day is not sent.
+          </p>
+        ) : null}
         {OFFER_TRIGGERS.has(draft.trigger) ? (
           <div className="flex flex-col gap-1">
             <label className="flex items-center gap-2 text-sm text-ink">
@@ -224,6 +230,7 @@ export default function JourneyEditorPage() {
           approved={approved}
           allTemplates={templates ?? []}
           details={DETAIL_FIELDS[draft.trigger]}
+          waitText={waitLabel(draft.trigger)}
           disabled={readOnly}
           problemStep={showProblem ? problem?.step ?? null : null}
         />

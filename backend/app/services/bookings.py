@@ -327,7 +327,7 @@ def _paid(db, tenant_id: str, row: dict) -> bool:
 
 def shape_many(db, tenant_id: str, rows: list[dict], services: dict[str, dict], *, show_money: bool) -> list[dict]:
     """Bookings for the staff screens. Money (advance_paise) only for people who may see money.
-    advance_paid comes from ONE deals read for the whole list."""
+    advance_paid comes from ONE deals read for the whole list, next_visit from one bookings read."""
     paid_map: dict[str, bool] = {}
     need = [r for r in rows if int(r.get("advance_paise") or 0) > 0 and r.get("deal_id")]
     if need:
@@ -336,6 +336,12 @@ def shape_many(db, tenant_id: str, rows: list[dict], services: dict[str, dict], 
             paid_map = booking_orders.advance_paid_many(tenant_id, need, db)
         except Exception as e:
             logger.warning("booking: advance_paid_many failed: %s", e)
+    from app.services import next_visit
+    try:
+        next_visits = next_visit.of_many(db, tenant_id, rows)
+    except Exception as e:
+        logger.warning("booking: next visits not read: %s", e)
+        next_visits = {}
     out_rows = []
     for row in rows:
         svc = services.get(row.get("service_id") or "") or {}
@@ -351,6 +357,7 @@ def shape_many(db, tenant_id: str, rows: list[dict], services: dict[str, dict], 
             "confirmed_at": row.get("confirmed_at"),
             "call_now": bool(row.get("call_now_at")) and not row.get("confirmed_at") and row.get("status") == "booked",
             "note": row.get("note"), "visit_outcome": row.get("visit_outcome"), "pickup": row.get("pickup"),
+            "next_visit": next_visits.get(row["id"]),
         }
         if show_money:
             out["advance_paise"] = advance

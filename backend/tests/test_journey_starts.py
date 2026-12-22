@@ -443,3 +443,91 @@ def test_cart_scan_reads_only_real_cart_columns(db):
     with patch.object(db, "table", side_effect=spy):
         js.scan_carts(db, NOW)
     assert asked and all({c.strip() for c in cols.split(",")} <= real for cols in asked), (asked, real)
+
+
+# ── the next visit is tomorrow (migration 417) ───────────────────
+
+def came(db, who, **kw):
+    """Came last week, the next visit is Tue 22 Dec (the clock is Mon 21 Dec, 12:00 IST)."""
+    return db.add("bookings", **{"tenant_id": T, "lead_id": who["id"], "phone": who["phone"], "service_id": "s1",
+                                 "status": "came", "came_at": "2026-12-14T06:00:00+00:00",
+                                 "start_at": "2026-12-14T05:30:00+00:00", "next_visit_on": "2026-12-22", **kw})
+
+
+def upcoming(db, **kw):
+    return db.add("bookings", **{"tenant_id": T, "lead_id": None, "phone": "+910000000000", "status": "booked",
+                                 "start_at": "2026-12-28T05:30:00+00:00", **kw})
+
+
+def test_next_visit_starts_once_the_day_before_from_10_am(db):
+    journey(db, "next_visit_due")
+    db.add("booking_services", id="s1", tenant_id=T, name="Facial")
+    who = lead(db)
+    b = came(db, who)
+    came(db, lead(db, phone="919800000002"), next_visit_on="2026-12-23")
+    came(db, lead(db, phone="919800000003"), next_visit_on=None)
+    came(db, lead(db, phone="919800000004"), status="no_show")
+    came(db, lead(db, tenant=OTHER), tenant_id=OTHER)
+    assert js.scan_next_visits(db, ist(date(2026, 12, 21), 9)) == 0
+    assert js.scan_next_visits(db, ist(date(2026, 12, 21), 10)) == 1
+    assert js.scan_next_visits(db, ist(date(2026, 12, 21), 15)) == 0
+    [r] = runs(db)
+    assert r["lead_id"] == who["id"] and r["ref_id"] == b["id"] and r["ref_key"] == "next:2026-12-22"
+    assert r["context"] == {"service": "Facial", "next_date": "Tue 22 Dec"}
+
+
+def test_next_visit_runs_in_the_every_10_minutes_job(db):
+    journey(db, "next_visit_due")
+    came(db, lead(db))
+    assert js.run_scans(db, ist(date(2026, 12, 21), 11)) == 1
+
+
+def test_next_visit_skips_someone_marked_came_today(db):
+    journey(db, "next_visit_due")
+    came(db, lead(db), came_at="2026-12-20T18:45:00+00:00")          # 12:15 AM today, India time
+    assert js.scan_next_visits(db, NOW) == 0
+
+
+@pytest.mark.parametrize("by", ["lead", "phone"])
+def test_next_visit_skips_someone_with_a_booking_coming_up(db, by):
+    journey(db, "next_visit_due")
+    who = lead(db)
+    came(db, who)
+    b = upcoming(db, **({"lead_id": who["id"]} if by == "lead" else {"phone": who["phone"]}))
+    for status in ("booked", "held"):
+        db.rows("bookings")[1]["status"] = status
+        assert js.scan_next_visits(db, NOW) == 0
+    db.rows("bookings")[1]["status"] = "cancelled"
+    assert b and js.scan_next_visits(db, NOW) == 1
+
+
+def test_a_past_booking_or_another_customers_is_not_in_the_way(db):
+    journey(db, "next_visit_due")
+    who = lead(db)
+    came(db, who)
+    upcoming(db, lead_id=who["id"], start_at="2026-12-20T05:30:00+00:00")
+    upcoming(db)
+    upcoming(db, tenant_id=OTHER, lead_id=who["id"], phone=who["phone"])
+    assert js.scan_next_visits(db, NOW) == 1
+
+
+def test_next_visit_keeps_to_the_journeys_services_and_leaves_deleted_customers_out(db):
+    journey(db, "next_visit_due", trigger_filter={"service_ids": ["s2"]})
+    came(db, lead(db))
+    came(db, lead(db, phone="919800000002", deleted_at="2026-12-01T00:00:00+00:00"), service_id="s2")
+    assert js.scan_next_visits(db, NOW) == 0
+    came(db, lead(db, phone="919800000003"), service_id="s2")
+    assert js.scan_next_visits(db, NOW) == 1
+
+
+def test_next_visit_reads_every_page(db):
+    journey(db, "next_visit_due")
+    for i in range(230):
+        came(db, lead(db, phone=f"9198{i:08d}"))
+    assert js.scan_next_visits(db, NOW) == 230
+
+
+def test_next_visit_scan_never_raises():
+    broken = MagicMock()
+    broken.table.side_effect = RuntimeError("column next_visit_on does not exist")
+    assert js.scan_next_visits(broken, NOW) == 0

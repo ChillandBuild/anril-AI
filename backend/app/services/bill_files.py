@@ -264,6 +264,9 @@ def bill_png(bill: dict) -> bytes:
         y += 50
     else:
         row(label, amount, f["row"], fill=colour)
+    if bill.get("next_visit"):
+        y += 6
+        centre(f"Next visit: {bill['next_visit']}", f["row"], INK, 50)
     if bill_brand.has_pay_block(brand):
         dashed()
         if brand.get("upi_id"):
@@ -464,6 +467,11 @@ def invoice_pdf(bill: dict) -> bytes:
         total_row("Balance to pay", _rupees(balance), bold=True, colour=AMBER)
     elif paid and not balance:
         total_row("", "Paid in full · thank you", bold=True, colour=GREEN, size=8.5)
+    if bill.get("next_visit"):
+        pdf.ln(4)
+        pdf.set_font("Noto", "B", 10)
+        pdf.set_text_color(*INK)
+        pdf.cell(0, 6, f"Next visit: {bill['next_visit']}", new_x="LMARGIN", new_y="NEXT")
 
     _pay_and_sign(pdf, brand, left, right, _upi_qr_for(bill, brand, business)[1])
 

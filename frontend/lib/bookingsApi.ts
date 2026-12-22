@@ -72,6 +72,14 @@ export interface BookingSetup {
   templates: { update: TemplateState | null; reminder: TemplateState | null };
 }
 
+/** The next visit saved after Came. start_at and booking_id only when it is a real booking; text is what the customer reads. */
+export interface NextVisit {
+  date: string;
+  start_at: string | null;
+  booking_id: string | null;
+  text: string;
+}
+
 export interface Booking {
   id: string;
   number: number;
@@ -102,7 +110,14 @@ export interface Booking {
   visit_outcome?: VisitOutcome | null;
   /** Site visits: where to pick the buyer up. */
   pickup?: string | null;
+  next_visit?: NextVisit | null;
 }
+
+/** What "Next visit" needs to know about a booking; the order page gets it from its order. */
+export type NextVisitBooking = Pick<Booking, "status" | "service_id" | "resource_id" | "lead_id" | "phone" | "customer_name"> & {
+  booking_id: string;
+  next_visit: NextVisit | null;
+};
 
 /** Bookings > Site visits row. */
 export type SiteVisit = Booking & { property_name: string | null; shown_by: string | null; segment: string | null };
@@ -216,6 +231,11 @@ export const bookingsApi = {
   came: (id: string) => apiFetch<{ deal_id: string | null; href: string | null; order_error?: string | null }>(`${BASE}/${encodeURIComponent(id)}/came`, json("POST")),
   visitOutcome: (id: string, outcome: VisitOutcome) =>
     apiFetch<{ visit_outcome: VisitOutcome; loan_followup_due_at: string | null }>(`${BASE}/${encodeURIComponent(id)}/visit-outcome`, json("POST", { outcome })),
+  /** Save a date or a booking as the next visit; {} clears it. */
+  setNextVisit: (id: string, next: { date?: string; booking_id?: string }) =>
+    apiFetch<NextVisit | null>(`${BASE}/${encodeURIComponent(id)}/next-visit`, json("PUT", { date: next.date ?? null, booking_id: next.booking_id ?? null })),
+  /** The booking an order belongs to, or null. */
+  byOrder: (dealId: string) => apiFetch<NextVisitBooking | null>(`${BASE}/by-order/${encodeURIComponent(dealId)}`),
   noShow: (id: string) => apiFetch<Booking>(`${BASE}/${encodeURIComponent(id)}/no-show`, json("POST")),
   siteVisits: () => apiFetch<{ data: SiteVisit[]; service_ready: boolean }>(`${BASE}/site-visits`),
   setPickup: (id: string, pickup: string) =>

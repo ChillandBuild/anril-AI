@@ -643,3 +643,71 @@ async def test_a_quote_is_not_an_order(db, sends):
     db.add("deals", tenant_id=T, lead_id=who["id"], stage="awaiting_payment",
            created_at=(NOW - timedelta(minutes=30)).isoformat())
     assert jr._ordered_since(db, runs(db)[0]) is True
+
+
+# ── their next visit is tomorrow (migration 417) ─────────────────
+
+def next_visit_run(db, **journey_kw):
+    """Started Mon 21 Dec for a visit on Tue 22 Dec; the first step is due at once."""
+    journey(db, [step(0, "template")], trigger="next_visit_due", **journey_kw)
+    who = lead(db)
+    b = db.add("bookings", tenant_id=T, lead_id=who["id"], status="came", next_visit_on="2026-12-22",
+               next_booking_id=None, start_at=(NOW - timedelta(days=7)).isoformat(),
+               created_at=(NOW - timedelta(days=9)).isoformat())
+    assert jr.start_for_event(db, T, who["id"], "next_visit_due", b["id"], at=NOW, ref_key="next:2026-12-22",
+                              context={"service": "Facial", "next_date": "Tue 22 Dec"}, replace_running=True) == 1
+    return db.rows("bookings")[0]
+
+
+@pytest.mark.asyncio
+async def test_next_visit_reminder_goes_and_the_daily_limit_does_not_hold_it(db, sends):
+    next_visit_run(db)
+    with patch.object(daily_limit, "reached", return_value=True):
+        assert await run(db) == 1
+    assert sends.template.await_count == 1 and runs(db)[0]["status"] == "finished"
+    assert db.rows("journey_days") == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change,code", [
+    ({"next_visit_on": "2026-12-29"}, "next_visit_changed"),
+    ({"next_visit_on": None}, "next_visit_changed"),
+    ({"next_visit_on": None, "next_booking_id": "b9"}, "next_visit_booked"),
+])
+async def test_next_visit_changed_cleared_or_booked_stops_the_run(db, sends, change, code):
+    next_visit_run(db).update(change)
+    assert await run(db) == 0
+    r = runs(db)[0]
+    assert (r["status"], r["stop_reason"]) == ("stopped", code) and jr.words(code) != code
+    assert sends.template.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_next_visit_reminder_held_by_message_hours_never_goes_after_the_visit_day(db, sends, switches):
+    next_visit_run(db)
+    switches["hours_open"] = False
+    switches["next_open"] = datetime(2026, 12, 22, 4, 0, tzinfo=timezone.utc)
+    assert await run(db) == 0 and history(db)[0]["reason_code"] == "hours"
+    switches["hours_open"] = True
+    after = datetime(2026, 12, 22, 18, 30, tzinfo=timezone.utc)          # Wed 23 Dec, midnight IST
+    assert await run(db, after) == 0
+    assert (runs(db)[0]["status"], runs(db)[0]["stop_reason"]) == ("stopped", "next_visit_passed")
+
+
+@pytest.mark.asyncio
+async def test_next_visit_reminder_may_still_go_on_the_day_itself(db, sends):
+    next_visit_run(db)
+    assert await run(db, datetime(2026, 12, 22, 4, 0, tzinfo=timezone.utc)) == 1
+
+
+@pytest.mark.asyncio
+async def test_aftercare_still_goes_to_someone_who_booked_again_at_the_counter(db, sends):
+    for name, stops in (("Aftercare tips", False), ("6-month recall", True)):
+        journey(db, [step(180, fallback_template_name="thanks")], name=name, stop_on_booked=stops)
+    who = lead(db)
+    db.add("bookings", id="b1", tenant_id=T, lead_id=who["id"], status="came", start_at=NOW.isoformat())
+    db.add("bookings", id="b2", tenant_id=T, lead_id=who["id"], status="booked",
+           start_at=(NOW + timedelta(days=14)).isoformat(), created_at=(NOW - timedelta(minutes=5)).isoformat())
+    assert start(db, who) == 2
+    assert await run(db, NOW + timedelta(hours=3)) == 1
+    assert sorted((r["status"], r["stop_reason"]) for r in runs(db)) == [("finished", None), ("stopped", "booked")]

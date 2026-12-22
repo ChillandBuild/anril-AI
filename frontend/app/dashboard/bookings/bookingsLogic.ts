@@ -1,7 +1,8 @@
 // Pure rules for the Bookings screens: grid placement, drag snapping, hours validation,
 // flags on a booking, phone checks. No React, so it is unit-tested.
-import type { Booking, BookingResource, BookingSettings, BookingStatus, FreeRanges, FreeTime, HoursBlock, VisitOutcome, WeekHours } from "@/lib/bookingsApi";
-import { hhmmToMinutes, minutesOnDay, minutesToHhmm, weekdayIndex } from "./bookingsTime";
+import type { Booking, BookingResource, BookingService, BookingSettings, BookingStatus, FreeRanges, FreeTime, HoursBlock, VisitOutcome, WeekHours } from "@/lib/bookingsApi";
+import type { NewBookingPrefill } from "./NewBookingDialog";
+import { addDays, addMonths, hhmmToMinutes, isDateString, minutesOnDay, minutesToHhmm, weekdayIndex } from "./bookingsTime";
 
 export const STEP_MIN = 15;
 export const PX_PER_MIN = 1.6;
@@ -123,6 +124,43 @@ export function canSetVisitOutcome(b: Pick<Booking, "status" | "resource_id" | "
 /** "Liked it, thinking" gets the loan-help promise line. */
 export function visitOutcomeNote(outcome: VisitOutcome | null | undefined): string | null {
   return outcome === "liked_thinking" ? LOAN_HELP_LINE : null;
+}
+
+// ── Next visit (after Came): only a date, or a real booking ──────────────────
+
+/** Matches services/next_visit.py. */
+export const NEXT_VISIT_MAX_DAYS = 400;
+
+/** The same people who may mark Came, once it is marked. */
+export function canSetNextVisit(b: Pick<Booking, "status" | "resource_id">, who: { canManage: boolean; myResourceId: string | null }): boolean {
+  return b.status === "came" && (who.canManage || (who.myResourceId !== null && who.myResourceId === b.resource_id));
+}
+
+export function nextVisitChips(today: string): { label: string; date: string }[] {
+  return [
+    { label: "1 week", date: addDays(today, 7) },
+    { label: "2 weeks", date: addDays(today, 14) },
+    { label: "1 month", date: addMonths(today, 1) },
+    { label: "6 months", date: addMonths(today, 6) },
+  ];
+}
+
+/** null when the date can be saved, else the plain-words reason. */
+export function nextVisitDateProblem(date: string, today: string): string | null {
+  if (!isDateString(date)) return "Pick a date";
+  return date > today && date <= addDays(today, NEXT_VISIT_MAX_DAYS) ? null : `Pick a date from tomorrow up to ${NEXT_VISIT_MAX_DAYS} days ahead`;
+}
+
+/** "Pick a time" opens New booking with the same customer, and the same service and column while they are still offered. */
+export function nextVisitPrefill(
+  b: Pick<Booking, "phone" | "customer_name" | "lead_id" | "service_id" | "resource_id">,
+  setup: { services: Pick<BookingService, "id" | "active">[]; resources: Pick<BookingResource, "id" | "active">[] },
+): NewBookingPrefill {
+  const offered = (list: { id: string; active: boolean }[], id: string) => (list.some((x) => x.id === id && x.active) ? id : undefined);
+  return {
+    phone: b.phone, name: b.customer_name ?? undefined, leadId: b.lead_id ?? undefined, source: "walk_in",
+    serviceId: offered(setup.services, b.service_id), resourceId: offered(setup.resources, b.resource_id),
+  };
 }
 
 /** "Didn't come" only makes sense once the booking time has started. */

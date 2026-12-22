@@ -33,6 +33,7 @@ export function JourneySteps({
   approved,
   allTemplates,
   details,
+  waitText,
   disabled,
   problemStep,
 }: {
@@ -41,6 +42,7 @@ export function JourneySteps({
   approved: WabaTemplate[];
   allTemplates: WabaTemplate[];
   details: DetailField[];
+  waitText: string;
   disabled: boolean;
   problemStep: number | null;
 }) {
@@ -165,7 +167,7 @@ export function JourneySteps({
                 <label className="flex items-start gap-2 text-sm text-ink">
                   <input type="checkbox" className="mt-1" checked={s.canWait} disabled={disabled}
                     onChange={(e) => set(i, { canWait: e.target.checked })} />
-                  <span>May wait for message hours and the daily limit</span>
+                  <span>{waitText}</span>
                 </label>
                 <div className="flex flex-wrap items-center gap-2 text-sm text-ink">
                   <label className="flex items-center gap-2">

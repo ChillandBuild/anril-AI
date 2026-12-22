@@ -6641,6 +6641,8 @@ export interface PublicBill {
   pay_link: string | null;
   /** Set while the quote is open: the page shows Accept. */
   quote: { valid_until: string | null; expired: boolean; advance_paise: number; ready_in_days: number | null } | null;
+  /** "Tue 12 Jan, 11:00 AM": the visit after this one, when staff saved it. */
+  next_visit?: string | null;
 }
 
 /** The customer accepts a quote from its page. */

@@ -355,7 +355,7 @@ async def test_other_customers_and_other_businesses_have_their_own_day(db, sends
 # ── C: service journeys ──────────────────────────────────────────
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("trigger", ["order_date_moved", "booking_paid"])
+@pytest.mark.parametrize("trigger", ["order_date_moved", "booking_paid", "next_visit_due"])
 async def test_service_journeys_go_on_a_taken_day_over_the_limit_and_count(db, sends, trigger):
     who = lead(db)
     start(db, journey(db, "Marketing", priority="high"), who)
@@ -363,6 +363,9 @@ async def test_service_journeys_go_on_a_taken_day_over_the_limit_and_count(db, s
     fill_the_limit(db, who, 5)
     before = daily_limit.automatic_sent_today(db, T, who["id"], NOW)
     start(db, journey(db, "Service", step(0, "one"), step(0, "two"), trigger=trigger, priority="low"), who)
+    if trigger == "next_visit_due":       # it is checked against the date on its booking before every step
+        db.add("bookings", id="r1", tenant_id=T, lead_id=who["id"], status="came", next_visit_on="2026-12-22")
+        db.rows("journey_runs")[-1]["ref_key"] = "next:2026-12-22"
     assert await sweep(db) == 1 and await sweep(db) == 1
     assert went(sends) == ["Marketing", "one", "two"]
     assert daily_limit.automatic_sent_today(db, T, who["id"], NOW) == before + 2

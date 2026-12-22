@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { Journey, LeadJourney } from "@/lib/journeysApi";
 import type { WaitUnit } from "../leads/leadReplyLogic";
 import {
-  COMING_LATER,
   DETAIL_FIELDS,
   MAX_WAIT_MINUTES,
   PRIORITY_OPTIONS,
@@ -21,6 +20,7 @@ import {
   nextStepText,
   priorityBadge,
   priorityHint,
+  waitLabel,
   waitingReason,
   waitToMinutes,
   type JourneyDraft,
@@ -118,7 +118,8 @@ describe("firstProblem", () => {
 
 describe("PRESETS", () => {
   it("has the ones that work today, saved off, and each passes once templates are picked", () => {
-    expect(PRESETS.map((p) => p.key)).toEqual(["next_day_checkin", "missed_you", "cart_left", "item_asked", "birthday", "reorder"]);
+    expect(PRESETS.map((p) => p.key)).toEqual(["next_day_checkin", "missed_you", "cart_left", "item_asked", "birthday", "reorder",
+      "next_visit", "aftercare", "recall", "exchange"]);
     expect(PRESETS.every((p) => p.build().enabled === false)).toBe(true);
     for (const p of PRESETS) {
       const d = p.build();
@@ -136,8 +137,19 @@ describe("PRESETS", () => {
     expect(PRESETS[0].build().trigger).toBe("booking_came");
     expect(PRESETS[1].build().trigger).toBe("booking_no_show");
   });
-  it("lists the rest as coming later", () => {
-    expect(COMING_LATER.map((c) => c.title)).toEqual(["6-month recall", "Exchange window"]);
+  it("each has the right start, wait and stops", () => {
+    const facts = (k: string) => {
+      const d = PRESETS.find((p) => p.key === k)!.build();
+      return [d.trigger, `${d.steps[0].wait} ${d.steps[0].unit}`, d.steps[0].kind, d.steps.length, d.stopBooked, d.stopOrdered];
+    };
+    expect(facts("next_visit")).toEqual(["next_visit_due", "0 minutes", "template", 1, true, false]);
+    expect(facts("recall")).toEqual(["booking_came", "180 days", "template", 1, true, false]);
+    // Booking the next visit at the counter must not silently cancel these two.
+    expect(facts("aftercare")).toEqual(["booking_came", "3 hours", "text", 1, false, false]);
+    expect(facts("next_day_checkin")).toEqual(["booking_came", "1 days", "text", 1, false, false]);
+    // Nor may a new order or booking cancel the exchange reminder.
+    expect(facts("exchange")).toEqual(["order_delivered", "5 days", "template", 1, false, false]);
+    expect(PRESETS.find((p) => p.key === "exchange")!.summary).toContain("7-day");
   });
   it("the new starts stop on an order where it matters, and reorder waits 30 days after delivery", () => {
     const by = (k: string) => PRESETS.find((p) => p.key === k)!.build();
@@ -152,7 +164,10 @@ describe("PRESETS", () => {
 describe("starts", () => {
   it("every start has a label, a short label, a group and its details", () => {
     const keys = Object.keys(TRIGGER_LABELS);
-    expect(keys).toHaveLength(12);
+    expect(keys).toHaveLength(13);
+    expect(TRIGGER_OPTIONS.find((o) => o.value === "next_visit_due")).toEqual(
+      { value: "next_visit_due", label: "Their next visit is tomorrow", group: "Bookings" });
+    expect(DETAIL_FIELDS.next_visit_due).toEqual([{ key: "service", label: "Service" }, { key: "next_date", label: "Next visit date" }]);
     expect(TRIGGER_OPTIONS.map((o) => o.value).sort()).toEqual([...keys].sort());
     expect(new Set(TRIGGER_OPTIONS.map((o) => o.group))).toEqual(new Set(["Bookings", "Orders", "Shopping", "Dates", "Offers"]));
     expect(DETAIL_FIELDS.coupon_unused.map((f) => f.key)).toEqual(["code", "offer_link", "ends"]);
@@ -166,6 +181,7 @@ describe("starts", () => {
     expect([d.trigger, d.stopOrdered, d.services]).toEqual(["order_paid", true, []]);
     const b = withTrigger(newDraft({ services: ["s1"], stopOrdered: true }), "booking_paid");
     expect([b.stopOrdered, b.services]).toEqual([false, ["s1"]]);
+    expect(withTrigger(newDraft({ services: ["s1"] }), "next_visit_due").services).toEqual(["s1"]);
   });
 });
 
@@ -318,6 +334,10 @@ describe("priority", () => {
   });
   it("says what it does, and that service journeys never wait", () => {
     expect(priorityHint("birthday")).toContain("one journey message a day");
-    for (const t of ["order_date_moved", "booking_paid"] as const) expect(priorityHint(t)).toContain("always goes");
+    for (const t of ["order_date_moved", "booking_paid", "next_visit_due"] as const) expect(priorityHint(t)).toContain("always goes");
+  });
+  it("names the daily limit on a step only when the limit applies", () => {
+    expect(waitLabel("booking_came")).toBe("May wait for message hours and the daily limit");
+    for (const t of ["order_date_moved", "booking_paid", "next_visit_due"] as const) expect(waitLabel(t)).toBe("May wait for message hours");
   });
 });

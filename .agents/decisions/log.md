@@ -474,6 +474,7 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **413** | `order_stages`: `deals.work_stage` / `work_stage_pos` (the order's own copy of its stage) and `work_started_at` (left the first stage: never auto-cancelled); table `order_stage_notices` (customer told once per stage per order; RLS on, no policies, backend-only); `deal_messages` kind `stage`. The list itself is `app_settings` `orders_settings`.`stages` (1-6). Applied live 2026-12-21. |
 | **414** | `journey_safety`: `journeys.priority` (high / normal / low); table `journey_days` (one journey message per customer per India day: the primary key is the claim); table `automatic_notices` (pay links and receipts, which write no chat row, so the daily limit can count them). Both tables RLS on, no policies, backend-only. The limit is `app_settings` `journey_daily_cap`. Applied live 2026-12-21. |
 | **415** | `booking_in_chat`: `booking_settings.chat_on` (default false): "Book inside the WhatsApp chat", customers book, move and cancel with taps (`services/booking_chat.py`, ids `bkc:`). Code reads a missing column as off. Live 2026-12-21. Plan: docs/plans/group4-chat-booking.md |
+| **417** | `next_visit`: `bookings.next_visit_on` (only a date) or `bookings.next_booking_id` (a real booking), never both (CHECK `bookings_next_visit_one`); `journeys_trigger_check` gains `next_visit_due`. **Applied live 2026-12-22**, before the code. Undo: undo/417_next_visit_undo.sql |
 
 ---
 
@@ -2956,3 +2957,8 @@ Mockups approved by Prem: claude.ai artifact R8nZECHR3UYgkNABAiWEWM.
 - **Dropped, because Anril already has it**: plans and staff limits, the seller page, trials, user names and passwords, backups, the partner API, API keys.
 - **HR and Branch managers** now sign in with their own Anril login (Staff Attendance › Logins links a team member).
 - **Not built yet**: a price in the plans.
+
+## 2026-12-22 — Next visit on a booking, and the last ready-made journeys (migration 417, applied live 2026-12-22)
+- **Decision**: after Came, staff save the next visit on that booking: only a date, or a real booking. Never both. The wording is always "Next visit" (it must suit clinics, salons and tailors). It shows on that order's bill (page, picture, PDF).
+- **Reminders**: a real booking keeps the normal booking reminder. A date is reminded by the new journey start "Their next visit is tomorrow", which the owner switches on. It counts as a service message, like a paid booking.
+- **Ready-made journeys**: added Next visit reminder, Aftercare tips, 6-month recall, Exchange window; nothing is "coming later" now. Next-day check-in and Aftercare tips no longer stop when the customer books again, because booking the next visit at the counter cancelled them silently. Exchange window does not stop on a new order or booking. Journeys already saved keep their own setting.

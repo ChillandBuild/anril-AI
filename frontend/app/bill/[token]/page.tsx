@@ -180,6 +180,8 @@ export default function BillPage() {
           {bill.balance_paise === 0 && bill.paid_paise > 0 && <p className="pt-1 text-right text-xs font-bold text-emerald-700">Paid in full · thank you</p>}
         </dl>
 
+        {bill.next_visit && <p className="mt-6 text-sm font-semibold text-slate-900">Next visit: {bill.next_visit}</p>}
+
         {bill.composition && !q && (
           <p className="mt-6 text-xs text-slate-600">Composition taxable person, not eligible to collect tax on supplies.</p>
         )}

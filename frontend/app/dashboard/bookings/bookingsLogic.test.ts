@@ -4,9 +4,9 @@ import {
   addBlock, bookingFlags, canMarkNoShow, canMarkVisit, canSetVisitOutcome, isSiteVisit, visitOutcomeNote, LOAN_HELP_LINE, rupees, sameInstant, clickMinutes, columnAt, copyDayToAll, defaultHours, dropMinutes, freeBands, gridRange,
   historyNote, hoursSummary, normaliseHours, parsePhone, placeBooking, resourcesForService, snapMinutes, summariseDay, timesByPart, validateDay,
   advanceHoldWords, chatBookingState, minutesInWords, paiseToRupeesText, rupeesTextToPaise, templateStatusText, validateRules,
-  validateHours, freeSlotsText,
+  validateHours, freeSlotsText, canSetNextVisit, nextVisitChips, nextVisitDateProblem, nextVisitPrefill,
 } from "./bookingsLogic";
-import { addDays, clock, dayLabel, formatDateTime, formatDay, istOf, mondayOf, toIso, todayIst, weekdayIndex } from "./bookingsTime";
+import { addDays, addMonths, clock, dayLabel, formatDateTime, formatDay, istOf, mondayOf, toIso, todayIst, weekdayIndex } from "./bookingsTime";
 
 // 2026-11-26 is a Thursday.
 const DATE = "2026-11-26";
@@ -43,6 +43,41 @@ describe("IST time helpers", () => {
     expect(dayLabel("2026-11-27", DATE)).toBe("Tomorrow");
     expect(dayLabel("2026-11-25", DATE)).toBe("Yesterday");
     expect(dayLabel("2026-12-01", DATE)).toBe("Tue 1 Dec");
+  });
+});
+
+describe("next visit", () => {
+  const b = { status: "came" as const, resource_id: "r1", service_id: "s1", phone: "+919876543210", customer_name: "Asha", lead_id: "l1" };
+  it("is for a visit marked Came, by the same people who mark Came", () => {
+    expect(canSetNextVisit(b, { canManage: true, myResourceId: null })).toBe(true);
+    expect(canSetNextVisit(b, { canManage: false, myResourceId: "r1" })).toBe(true);
+    expect(canSetNextVisit(b, { canManage: false, myResourceId: "r2" })).toBe(false);
+    expect(canSetNextVisit(b, { canManage: false, myResourceId: null })).toBe(false);
+    expect(canSetNextVisit({ ...b, status: "booked" }, { canManage: true, myResourceId: null })).toBe(false);
+  });
+  it("offers 1 week, 2 weeks, 1 month and 6 months from today", () => {
+    expect(nextVisitChips("2026-12-22")).toEqual([
+      { label: "1 week", date: "2026-12-29" }, { label: "2 weeks", date: "2027-01-05" },
+      { label: "1 month", date: "2027-01-22" }, { label: "6 months", date: "2027-06-22" }]);
+  });
+  it("a month on from the 31st is the last day of a shorter month", () => {
+    expect(addMonths("2027-01-31", 1)).toBe("2027-02-28");
+    expect(addMonths("2026-08-31", 6)).toBe("2027-02-28");
+    expect(addMonths("2026-12-05", 1)).toBe("2027-01-05");
+  });
+  it("refuses today, the past, over 400 days and nonsense, in the server's words", () => {
+    const words = "Pick a date from tomorrow up to 400 days ahead";
+    for (const bad of ["2026-12-22", "2026-12-01", "2028-01-27"]) expect(nextVisitDateProblem(bad, "2026-12-22")).toBe(words);
+    expect(nextVisitDateProblem("", "2026-12-22")).toBe("Pick a date");
+    for (const ok of ["2026-12-23", "2028-01-26"]) expect(nextVisitDateProblem(ok, "2026-12-22")).toBeNull();
+  });
+  it("fills the new booking with the same customer, service and column", () => {
+    const services = [{ id: "s1", active: true }];
+    const resources = [{ id: "r1", active: true }];
+    expect(nextVisitPrefill(b, { services, resources })).toEqual(
+      { phone: "+919876543210", name: "Asha", leadId: "l1", source: "walk_in", serviceId: "s1", resourceId: "r1" });
+    expect(nextVisitPrefill({ ...b, customer_name: null, lead_id: null }, { services: [{ id: "s1", active: false }], resources: [] }))
+      .toEqual({ phone: "+919876543210", name: undefined, leadId: undefined, source: "walk_in", serviceId: undefined, resourceId: undefined });
   });
 });
 

@@ -17,7 +17,7 @@ import { TRIGGER_SHORT, priorityBadge } from "./journeysLogic";
 
 type Tab = "on" | "off" | "ready";
 
-/** Journeys: messages that go out by themselves, step by step, after a booking is marked Came or Didn't come. */
+/** Journeys: messages that go out by themselves, step by step, after something happens (a visit, an order, a birthday...). */
 export default function JourneysPage() {
   const router = useRouter();
   const { loading, canView, canManage } = useJourneyAccess();
@@ -64,7 +64,7 @@ export default function JourneysPage() {
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <p className="max-w-2xl text-sm text-ink-secondary">
-          Messages that go out by themselves after a booking is marked Came or Didn&apos;t come, one step after another.
+          Messages that go out by themselves after something happens, like a visit, an order or a birthday, one step after another.
           Nothing goes out until you switch a journey on.
         </p>
         {canManage ? (

@@ -18,6 +18,7 @@ import { stepsFor } from "../orderSteps";
 import { StageControl } from "../StageControl";
 import { canMoveStage, moveText } from "../orderStages";
 import { advanceChangeText, type AdvanceChange } from "@/lib/billBrand";
+import { OrderNextVisit } from "@/app/dashboard/bookings/NextVisit";
 
 const KIND_TITLE: Record<string, string> = {
   bill: "Bill", confirmed: "Order confirmed", ready: "Ready", shipped: "On the way", delivered: "Delivered",
@@ -240,6 +241,8 @@ export default function OrderPage() {
               </div>
             </div>
           </Panel>
+
+          {o.stage !== "lost" && <OrderNextVisit orderId={o.id} />}
 
           {o.shop && (() => {
             const shop = o.shop;

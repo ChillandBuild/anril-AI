@@ -27,6 +27,7 @@ from app.services.download_gate import log_download, require_download
 from app.services.reports_common import phone_cell
 from app.services import booking_setup as bsetup
 from app.services import bookings as bk
+from app.services import next_visit
 from app.services.booking_setup import BookingError
 
 logger = logging.getLogger(__name__)
@@ -426,12 +427,30 @@ def get_free_days(service_id: str = Query(..., max_length=64), resource_id: str 
     return {"dates": dates}
 
 
+def _limited_to(db, ctx: dict) -> list[str] | None:
+    """The columns whose past bookings this person may see; None = all of them, switched-off ones included."""
+    limited = bk.only_own_column(ctx, bsetup.list_resources(db, ctx["tenant_id"])) is not None
+    return [r["id"] for r in _visible(db, ctx)] if limited else None       # a linked person: only their own column
+
+
+@router.get("/by-order/{deal_id}")
+def get_by_order(deal_id: str, ctx: dict = Depends(view)):
+    """The booking an order belongs to, for "Next visit" on the order page. null when the order is no booking's,
+    or is in a column this person may not see."""
+    db, tid = get_supabase(), ctx["tenant_id"]
+    b = next_visit.booking_of_order(db, tid, deal_id) if bsetup.is_uuid(deal_id) else None
+    ids = _limited_to(db, ctx) if b else None
+    if not b or (ids is not None and b["resource_id"] not in ids):
+        return None
+    return {"booking_id": b["id"], **{k: b.get(k) for k in ("status", "service_id", "resource_id", "lead_id", "phone",
+                                                          "customer_name")},
+            "next_visit": next_visit.of_booking(db, tid, b)}
+
+
 @router.get("/history")
 def get_history(phone: str = Query(..., max_length=30), ctx: dict = Depends(view)):
     db = get_supabase()
-    everything = bsetup.list_resources(db, ctx["tenant_id"])
-    limited = bk.only_own_column(ctx, everything) is not None       # a linked person sees only their own column
-    ids = [r["id"] for r in _visible(db, ctx)] if limited else None
+    ids = _limited_to(db, ctx)
     with _errors():
         return bk.history(db, ctx["tenant_id"], phone, bsetup.get_settings(db, ctx["tenant_id"]), ids)
 
@@ -507,6 +526,20 @@ async def came(booking_id: str, ctx: dict = Depends(view)):
     if not _money(ctx):
         done = {**done, "href": None}               # the order page is for people who may see money
     return done
+
+
+class NextVisitIn(BaseModel):
+    date: str | None = Field(None, max_length=40)          # YYYY-MM-DD: only a date
+    booking_id: str | None = Field(None, max_length=64)    # or a real booking; neither = clear it
+
+
+@router.put("/{booking_id}/next-visit")
+def put_next_visit(booking_id: str, body: NextVisitIn, ctx: dict = Depends(view)):
+    """Save the next visit after Came: a date or a booking. Same people as Came / Didn't come."""
+    db = get_supabase()
+    with _errors():
+        _may_act(db, ctx, booking_id)
+        return next_visit.save(db, ctx["tenant_id"], booking_id, body.date, body.booking_id)
 
 
 class VisitOutcomeIn(BaseModel):

@@ -2193,6 +2193,7 @@ def public_bill(db, token: str) -> dict | None:
         db.table("deal_payments").select("method").eq("deal_id", deal["id"]).eq("tenant_id", tenant_id).execute()
     ).data or []
     methods = list(dict.fromkeys(METHOD_LABELS.get(p.get("method"), "") for p in paid_by if p.get("method")))
+    from app.services.next_visit import bill_text as next_visit_text
     from app.services.bill_brand import decorate  # logo, signature, PAN, UPI, bank, terms; "Bill of supply" for composition
     return decorate({
         "methods": [m for m in methods if m],
@@ -2221,6 +2222,7 @@ def public_bill(db, token: str) -> dict | None:
         "refunded_paise": int(deal.get("refunded_paise") or 0),
         "pay_link": deal.get("payment_link") if deal.get("stage") == "awaiting_payment" else None,
         "quote": _public_quote(deal),
+        "next_visit": next_visit_text(db, tenant_id, deal),     # "Tue 12 Jan, 11:00 AM", or null
     }, db, tenant_id, business)
 
 

@@ -24,8 +24,10 @@ TRIGGERS = {"booking_came": "A booking is marked Came",
             # docs/plans/offers.md D7 (migration 411); scanned in services/journey_starts.py
             "sale_ending_cart": "A sale ends soon and the item is in their cart",
             "sale_ending_asked": "A sale ends soon on an item they asked about",
-            "coupon_unused": "A code ends soon and they haven't used it"}
-BOOKING_TRIGGERS = frozenset({"booking_came", "booking_no_show", "booking_paid"})  # the only ones with a service
+            "coupon_unused": "A code ends soon and they haven't used it",
+            # migration 417: the date saved on a booking they came for (services/next_visit.py)
+            "next_visit_due": "Their next visit is tomorrow"}
+BOOKING_TRIGGERS = frozenset({"booking_came", "booking_no_show", "booking_paid", "next_visit_due"})  # the only ones with a service
 OFFER_TRIGGERS = frozenset({"sale_ending_cart", "sale_ending_asked", "coupon_unused"})  # the only ones with hours_before
 HOURS_BEFORE_DEFAULT, MAX_HOURS_BEFORE = 24, 168
 ORDER_STOP_DEFAULT = frozenset({"order_paid", "order_delivered", "item_asked", "cart_left"}) | OFFER_TRIGGERS

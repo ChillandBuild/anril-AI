@@ -6,7 +6,7 @@ const BASE = "/api/v1/journeys";
 
 /** services/journeys.py TRIGGERS. The newer ones (migration 410) start from services/journey_starts.py. */
 export type JourneyTrigger =
-  | "booking_came" | "booking_no_show" | "booking_paid"
+  | "booking_came" | "booking_no_show" | "booking_paid" | "next_visit_due"
   | "order_paid" | "order_delivered" | "order_date_moved"
   | "item_asked" | "cart_left" | "birthday"
   | "sale_ending_cart" | "sale_ending_asked" | "coupon_unused";

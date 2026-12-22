@@ -48,6 +48,13 @@ export function addDays(date: string, n: number): string {
   return new Date(utcMs(date) + n * 86_400_000).toISOString().slice(0, 10);
 }
 
+/** The same day `n` months on, or that month's last day when it is shorter (31 Jan + 1 = 28 Feb). */
+export function addMonths(date: string, n: number): string {
+  const [y, m, d] = date.split("-").map(Number);
+  const last = new Date(Date.UTC(y, m - 1 + n + 1, 0));
+  return new Date(Date.UTC(last.getUTCFullYear(), last.getUTCMonth(), Math.min(d, last.getUTCDate()))).toISOString().slice(0, 10);
+}
+
 /** 0 = Monday ... 6 = Sunday (the hours keys). */
 export function weekdayIndex(date: string): number {
   return (new Date(utcMs(date)).getUTCDay() + 6) % 7;

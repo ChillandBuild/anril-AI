@@ -6,7 +6,7 @@ The booking starts (Came, Didn't come) are called from services/bookings.py. The
 - on_date_moved: orders.change_ready_by, only when staff move the date later;
 - on_item_asked: staff adding an item to Interested in, and the AI showing one the customer's own message
   asked about (named it, or asked the price) - not the AI's own suggestions;
-- scan_carts / scan_birthdays: the every-10-minutes job (queue/tasks.py).
+- scan_carts / scan_birthdays / scan_next_visits: the every-10-minutes job (queue/tasks.py).
 Every function returns how many runs started and never raises: a journey problem must never stop a payment,
 a delivery or a reply. Each run carries its own details for its steps to say; the editor lists the same keys per start
 (frontend journeysLogic.ts DETAIL_FIELDS), so a key added here goes there too.
@@ -25,6 +25,7 @@ CART_IDLE = timedelta(hours=1)        # a cart untouched this long, with no orde
 CART_LOOKBACK = timedelta(hours=4)    # older carts are not picked up: switching the journey on, or a missed scan,
                                       # never messages a day's worth of old carts
 BIRTHDAY_HOUR = 10                    # birthday runs start from 10:00 AM India time on the day
+NEXT_VISIT_HOUR = 10                  # next-visit runs start from 10:00 AM India time the day before
 PAGE = 100   # ids per in_() filter: PostgREST puts the list in the URL
 
 
@@ -77,6 +78,16 @@ def _started(db, journey_ids: list[str], lead_ids: list[str]) -> set[tuple[str, 
 def _started_keys(db, journey_ids: list[str], lead_ids: list[str]) -> set[tuple[str, str]]:
     """(lead, ref_key) pairs already started in any of these journeys."""
     return {(lead, key) for _, lead, key in _started(db, journey_ids, lead_ids)}
+
+
+def _started_refs(db, journey_ids: list[str], ref_ids: list[str], ref_key: str) -> set[str]:
+    """Of these bookings, the ones already started in EVERY one of these journeys for this ref_key."""
+    seen: dict[str, set[str]] = {}
+    for i in range(0, len(ref_ids), PAGE):
+        for r in _paged(lambda: db.table("journey_runs").select("id, journey_id, ref_id").in_("journey_id", journey_ids)
+                        .in_("ref_id", ref_ids[i:i + PAGE]).eq("ref_key", ref_key).order("id")):
+            seen.setdefault(str(r["ref_id"]), set()).add(str(r["journey_id"]))
+    return {ref for ref, ran in seen.items() if ran >= set(journey_ids)}
 
 
 def _live_leads(db, tenant_id: str, lead_ids: list[str]) -> set[str]:
@@ -289,6 +300,54 @@ def scan_birthdays(db, now: datetime) -> int:
     return started
 
 
+def _coming_up(db, tenant_id: str, column: str, values: list[str], now: datetime) -> set[str]:
+    """Of these lead ids or phones, the ones with a held or booked booking still to come."""
+    out: set[str] = set()
+    for i in range(0, len(values), PAGE):
+        chunk = values[i:i + PAGE]
+        out |= {str(r[column]) for r in _paged(lambda: db.table("bookings").select(f"id, {column}")
+                .eq("tenant_id", tenant_id).in_(column, chunk).in_("status", ["held", "booked"])
+                .gt("start_at", jr._iso(now)).order("id"))}
+    return out
+
+
+@_safe
+def scan_next_visits(db, now: datetime) -> int:
+    """Bookings they came for whose next visit is only a date (services/next_visit.py), and it is tomorrow. Not
+    for someone with a booking coming up (that has its own reminder), nor marked Came today (they were just told)."""
+    local = now.astimezone(IST)
+    if local.hour < NEXT_VISIT_HOUR:
+        return 0
+    tenants = _enabled_tenants(db, "next_visit_due")
+    if not tenants:
+        return 0
+    day = local.date() + timedelta(days=1)
+    key = f"next:{day.isoformat()}"
+    started = 0
+    for tenant_id, journey_ids in tenants.items():
+        rows = [b for b in _paged(lambda: db.table("bookings").select("id, lead_id, phone, service_id, came_at")
+                                  .eq("tenant_id", tenant_id).eq("status", "came")
+                                  .eq("next_visit_on", day.isoformat()).order("id")) if b.get("lead_id")]
+        leads = list({str(b["lead_id"]) for b in rows})
+        live = _live_leads(db, tenant_id, leads)
+        busy = _coming_up(db, tenant_id, "lead_id", leads, now)
+        busy_phones = _coming_up(db, tenant_id, "phone", list({b["phone"] for b in rows if b.get("phone")}), now)
+        done = _started_refs(db, journey_ids, [str(b["id"]) for b in rows], key)
+        names: dict[str, str] = {}
+        for b in rows:
+            lead_id, came = str(b["lead_id"]), jr._ts(b.get("came_at"))
+            if (str(b["id"]) in done or lead_id not in live or lead_id in busy or b.get("phone") in busy_phones
+                    or (came and came.astimezone(IST).date() == local.date())):
+                continue
+            service = str(b.get("service_id") or "")
+            if service not in names:
+                names[service] = _service_name(db, tenant_id, service)
+            started += _start(db, tenant_id, lead_id, "next_visit_due", b["id"], service_id=b.get("service_id"),
+                              ref_key=key, replace_running=True,
+                              context={"service": names[service], "next_date": _day_words(day)})
+    return started
+
+
 # ── offers ending soon (docs/plans/offers.md D7) ─────────────────
 
 OFFER_LOOKBACK = timedelta(days=30)   # a cart touched or an item asked about longer ago than this is not reminded
@@ -453,4 +512,4 @@ def run_scans(db=None, now: datetime | None = None) -> int:
         from app.db.supabase import get_supabase
         db = get_supabase()
     now = now or jr.utcnow()
-    return scan_carts(db, now) + scan_birthdays(db, now) + scan_offer_endings(db, now)
+    return scan_carts(db, now) + scan_birthdays(db, now) + scan_next_visits(db, now) + scan_offer_endings(db, now)
