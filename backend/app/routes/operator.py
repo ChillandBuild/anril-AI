@@ -18,7 +18,8 @@ from app.dependencies.system_admin import get_system_admin
 from app.services.assignment import get_telecalling_config, save_telecalling_config
 from app.services.audit_log import record_audit_event
 from app.services.automation_guards import CONNECTION_KEYS, source_rows
-from app.services.call_wrapup import connect_rate as wrapup_connect_rate
+from app.services.call_dialer import date_range, dialer_report
+from app.services.call_wrapup import ANSWERED_COLUMNS, connect_rate as wrapup_connect_rate
 from app.services.deal_settings import (
     DEAL_IDLE_CLOSE_DAYS_KEY,
     clamp_deal_idle_close_days,
@@ -2280,7 +2281,7 @@ def client_dashboard_analytics(tenant_id: str, _admin: dict = Depends(get_system
     if "telecalling" in (tenant.data.get("enabled_features") or []):
         calls = (
             db.table("call_logs")
-            .select("id,manual_status")
+            .select(f"id,{ANSWERED_COLUMNS}")
             .eq("tenant_id", tenant_id)
             .gte("created_at", thirty_days_ago)
             .execute()
@@ -2375,7 +2376,14 @@ def client_dashboard_daily_messages(
 
 
 @router.get("/clients/{tenant_id}/dashboard/telecalling")
-def client_dashboard_telecalling(tenant_id: str, section: str = "dialer", _admin: dict = Depends(get_system_admin)):
+def client_dashboard_telecalling(
+    tenant_id: str,
+    section: str = "dialer",
+    from_date: str | None = None,
+    to_date: str | None = None,
+    page: int = 1,
+    _admin: dict = Depends(get_system_admin),
+):
     from datetime import datetime, timezone, timedelta
     db = get_supabase()
     tenant = db.table("tenants").select("id").eq("id", tenant_id).maybe_single().execute()
@@ -2405,29 +2413,11 @@ def client_dashboard_telecalling(tenant_id: str, section: str = "dialer", _admin
         return {"total_batches": total.count or 0, "batches": batches}
 
     elif section == "dialer":
-        today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0).isoformat()
-        calls_today = (
-            db.table("call_logs")
-            .select("id,manual_status")
-            .eq("tenant_id", tenant_id)
-            .gte("created_at", today)
-            .execute()
-        )
-        recent_calls = (
-            db.table("call_logs")
-            .select("id, lead_id, caller_id, duration_seconds, disposition, manual_status, provider, feedback_source, created_at")
-            .eq("tenant_id", tenant_id)
-            .order("created_at", desc=True)
-            .limit(20)
-            .execute()
-        )
-        call_rows = calls_today.data or []
-        call_count = len(call_rows)
-        return {
-            "calls_today": call_count,
-            "connect_rate": round(wrapup_connect_rate(call_rows) * 100, 1),
-            "recent_calls": recent_calls.data or [],
-        }
+        try:
+            start, end = date_range(from_date, to_date)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return dialer_report(db, tenant_id, start, end, page)
 
     elif section == "scheduled":
         pending = (

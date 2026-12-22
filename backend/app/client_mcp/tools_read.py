@@ -106,7 +106,7 @@ def conversations() -> dict:
 
 @client_tool(title="Telecalling")
 def calling_stats(section: str = "dialer") -> dict:
-    """Telecalling. section is one of: dialer (calls today, connect rate, recent calls),
+    """Telecalling. section is one of: dialer (today's calls, 100 newest, with a day summary and connect rate),
     scheduled (callbacks waiting), notes (call notes), upload (uploaded lead lists)."""
     if section not in ("dialer", "scheduled", "notes", "upload"):
         raise ToolError("section must be dialer, scheduled, notes or upload.")

@@ -71,6 +71,7 @@ const KINDS: Record<string, AlertKind> = {
   supplier_message: { category: "needs_you", icon: "chat", module: "Purchases", action: chatAction },
   booking_new: { category: "needs_you", icon: "info", module: "Bookings", action: bookingsAction("Open bookings") },
   booking_cancelled: { category: "needs_you", icon: "alert", module: "Bookings", action: bookingsAction("Open bookings") },
+  booking_moved: { category: "needs_you", icon: "info", module: "Bookings", action: bookingsAction("Open bookings") },
   booking_call_now: { category: "calls", icon: "phone", module: "Bookings", action: bookingsAction("Call now") },
 
   callback_taken_over: { category: "calls", icon: "phone", module: "Calling", action: fixed("Call back list", SCHEDULED) },

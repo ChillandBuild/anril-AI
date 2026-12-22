@@ -4,7 +4,7 @@ Reply times come from the database function analytics_response_times_split (firs
 message, split by who gave it). If that function is not there yet the answer is None, not an error.
 "Handled by Anril AI alone" = new chats of the days minus the people a chat was passed to
 (chat_handovers opened in the days). Calls follow the Calls page: calls by the team, owner's own
-calls left out, "connected" = the caller marked it connected.
+calls left out, "connected" = answered (call_wrapup.is_answered: the phone logged talk time).
 """
 from datetime import date
 

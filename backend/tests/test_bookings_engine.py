@@ -679,6 +679,28 @@ def test_s6_malformed_ids_are_404_or_400_never_a_crash(msgs):
         book(db, lead_id="nope")
 
 
+def test_only_a_customers_move_rings_staff_with_both_times(msgs):
+    db = make_db()
+    row, _ = book(db)
+    msgs.ring_bell.reset_mock()
+    run(bk.move_booking(db, T1, row["id"], ist("2026-11-25", "11:00").isoformat(), R1, by="staff"))
+    msgs.ring_bell.assert_not_called()                      # staff did it themselves
+    run(bk.move_booking(db, T1, row["id"], ist("2026-11-25", "12:00").isoformat(), R1, by="customer"))
+    msgs.ring_bell.assert_called_once()
+    kind, title, text = msgs.ring_bell.call_args.args[3:6]
+    assert (kind, title) == ("booking_moved", "Booking moved")
+    assert "from Wed 25 Nov, 11:00 AM to Wed 25 Nov, 12:00 PM" in text
+
+
+def test_a_failing_alert_never_fails_the_move(msgs):
+    db = make_db()
+    row, _ = book(db)
+    msgs.ring_bell.reset_mock()
+    msgs.ring_bell.side_effect = RuntimeError("down")
+    moved = run(bk.move_booking(db, T1, row["id"], ist("2026-11-25", "16:00").isoformat(), R1, by="customer"))
+    assert moved["moved_count"] == 1
+
+
 def test_s7_a_customer_may_move_three_times_staff_are_not_limited(msgs):
     db = make_db()
     row, _ = book(db, source="link")

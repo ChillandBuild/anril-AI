@@ -149,12 +149,22 @@ class ClientToolsTests(unittest.TestCase):
         for section in ("upload", "dialer", "scheduled", "notes"):
             with patch.object(operator, "client_dashboard_telecalling", return_value={"s": section}) as fn:
                 self.assertEqual(tools_client.client_telecalling("AstroTamil", section=section), {"s": section})
-            fn.assert_called_once_with(tenant_id="tenant-1", section=section, _admin=ADMIN)
+            fn.assert_called_once_with(tenant_id="tenant-1", section=section, from_date=None, to_date=None, page=1, _admin=ADMIN)
+
+    def test_client_telecalling_passes_dates_and_page(self):
+        with patch.object(operator, "client_dashboard_telecalling", return_value={}) as fn:
+            tools_client.client_telecalling("AstroTamil", from_date="2026-12-19", to_date="2026-12-21", page=2)
+        fn.assert_called_once_with(tenant_id="tenant-1", section="dialer", from_date="2026-12-19",
+                                   to_date="2026-12-21", page=2, _admin=ADMIN)
+        with patch.object(operator, "client_dashboard_telecalling") as fn:
+            with self.assertRaises(ToolError):
+                tools_client.client_telecalling("AstroTamil", from_date="2026-12-19")
+        fn.assert_not_called()
 
     def test_client_telecalling_default_and_bad_section(self):
         with patch.object(operator, "client_dashboard_telecalling", return_value={}) as fn:
             tools_client.client_telecalling("AstroTamil")
-        fn.assert_called_once_with(tenant_id="tenant-1", section="dialer", _admin=ADMIN)
+        fn.assert_called_once_with(tenant_id="tenant-1", section="dialer", from_date=None, to_date=None, page=1, _admin=ADMIN)
         with patch.object(operator, "client_dashboard_telecalling") as fn:
             with self.assertRaises(ToolError):
                 tools_client.client_telecalling("AstroTamil", section="everything")

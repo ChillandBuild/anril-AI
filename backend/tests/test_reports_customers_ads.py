@@ -45,7 +45,8 @@ def test_call_numbers_leave_out_the_owners_own_calls():
     mk("c1", "connected", "converted", 120)
     mk("c1", "not_connected", None, 0)
     mk(None, "connected", None, 600)
-    assert rd.call_numbers(db, T1, PERIOD) == {"calls": 2, "connected_calls": 1, "sales_from_calls": 1, "talk_minutes": 2}
+    mk("c1", None, None, 45)  # talked, never tapped: still answered
+    assert rd.call_numbers(db, T1, PERIOD) == {"calls": 3, "connected_calls": 2, "sales_from_calls": 1, "talk_minutes": 3}
 
 
 def test_booking_count_and_missing_table():

@@ -176,9 +176,9 @@ class SmallHelperTests(unittest.TestCase):
         self.assertEqual(cw.sale_lines([{"catalog_item_id": "i1", "qty": 2}], None), [{"catalog_item_id": "i1", "qty": 2}])
         self.assertEqual(cw.sale_lines([], 150000), [{"name": "Sale on call", "qty": 1, "unit_price_paise": 150000}])
 
-    def test_connect_rate_counts_wrapups_only(self):
+    def test_connect_rate_is_answered_over_every_call(self):
         logs = [{"manual_status": "connected"}, {"manual_status": "not_picked"}, {"manual_status": None}, {"manual_status": "busy"}]
-        self.assertEqual(cw.connect_rate(logs), 0.3333)
+        self.assertEqual(cw.connect_rate(logs), 0.25)
         self.assertEqual(cw.connect_rate([]), 0.0)
 
     def test_as_aware_reads_naive_times_as_ist(self):

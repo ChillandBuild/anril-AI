@@ -23,14 +23,14 @@ UTC = timezone.utc
 
 
 class AnalyticsTests(unittest.TestCase):
-    def test_connect_rate_is_connected_over_wrapups(self):
+    def test_connect_rate_is_answered_over_calls(self):
         logs = [
             {"created_at": "2026-09-27T05:00:00+00:00", "manual_status": "connected", "outcome": "converted", "duration_seconds": 60, "caller_id": "c1"},
             {"created_at": "2026-09-27T05:10:00+00:00", "manual_status": "not_picked", "outcome": None, "duration_seconds": 0, "caller_id": "c1"},
             {"created_at": "2026-09-27T05:20:00+00:00", "manual_status": None, "outcome": None, "duration_seconds": None, "caller_id": "c1"},
         ]
         out = analytics._window_aggregate(logs, [], [], datetime(2026, 9, 27, tzinfo=UTC), datetime(2026, 9, 28, tzinfo=UTC), 1)
-        self.assertEqual((out["calls"], out["connect_rate"], out["conversions"]), (3.0, 0.5, 1.0))
+        self.assertEqual((out["calls"], out["connect_rate"], out["conversions"]), (3.0, 0.3333, 1.0))
 
     def test_followups_scheduled_counts_only_call_later_outcomes(self):
         logs = [

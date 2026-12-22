@@ -455,7 +455,10 @@ export function chatBookingState(settings: Pick<Partial<BookingSettings>, "chat_
 export function advanceHoldWords(r: Pick<BookingSettings, "advance_wait_min" | "advance_before_min">): string {
   if (Number.isNaN(r.advance_wait_min) || Number.isNaN(r.advance_before_min)) return "";
   const before = r.advance_before_min > 0 ? `${minutesInWords(r.advance_before_min)} before the visit` : "at the visit time";
-  return `An unpaid advance frees the slot ${minutesInWords(r.advance_wait_min)} after booking, or ${before} if that comes first.`;
+  return (
+    `When your staff book, an unpaid advance frees the slot ${minutesInWords(r.advance_wait_min)} after booking, or ${before} if that comes first; halfway there, the customer gets one reminder to pay. ` +
+    "Customers booking themselves (link or chat) have 7 minutes to pay."
+  );
 }
 
 /** "3 hours", "90 minutes", "1 hour 30 minutes". */

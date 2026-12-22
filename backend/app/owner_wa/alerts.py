@@ -27,14 +27,14 @@ ALERTS = "owner_wa_alerts"
 KINDS = {
     "handover_new": "customer", "hot_lead_waiting": "customer",
     "order_new": "order", "shop_order": "order", "order_request": "order",
-    "booking_new": "update", "booking_cancelled": "update", "quote_accepted": "update", "intake_paid": "update",
+    "booking_new": "update", "booking_cancelled": "update", "booking_moved": "update", "quote_accepted": "update", "intake_paid": "update",
     "deal_double_payment": "update", "intake_double_payment": "update", "course_seat_free": "update",
     "stock_low": "update", "number_disconnected": "update", "feedback_unhappy": "update",
 }
 # What a person must be allowed to see in the dashboard to get it here. Not listed: conversations.view.
 ALERT_NEEDS = {"order_new": "deals.view", "shop_order": "deals.view", "order_request": "deals.view", "quote_accepted": "deals.view",
                "intake_paid": "deals.view", "deal_double_payment": "deals.view", "intake_double_payment": "deals.view",
-               "booking_new": "bookings.view", "booking_cancelled": "bookings.view", "course_seat_free": "catalog.view",
+               "booking_new": "bookings.view", "booking_cancelled": "bookings.view", "booking_moved": "bookings.view", "course_seat_free": "catalog.view",
                "stock_low": "catalog.view", "number_disconnected": "numbers.view"}
 # Orders, money and a dead number go at once, day or night. Everything else waits for the morning.
 URGENT = {"order_new", "shop_order", "order_request", "quote_accepted", "intake_paid", "deal_double_payment", "intake_double_payment",

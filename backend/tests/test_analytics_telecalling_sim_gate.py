@@ -83,7 +83,8 @@ class TelecallingAnalyticsGateTests(unittest.TestCase):
         self.assertEqual(body["quality_avg"], 82.0)
 
     def test_per_caller_connected_today_uses_the_team_connected_rule(self):
-        other = lambda i, caller, status: {**CALL_ROW, "id": f"log{i}", "caller_id": caller, "manual_status": status}
+        other = lambda i, caller, status: {**CALL_ROW, "id": f"log{i}", "caller_id": caller, "manual_status": status,
+                                           "duration_seconds": 40 if status == "connected" else 0}
         rows = [
             CALL_ROW,                                        # c1 connected
             other(2, "c1", "connected"),                     # c1 connected

@@ -360,6 +360,18 @@ def test_button_on_a_finished_booking_says_so(w):
     assert w.row()["confirmed_at"] is None and "no longer active" in w.sent[-1][2]
 
 
+def test_a_move_to_another_person_also_tells_the_one_who_lost_it(w):
+    b = {**w.booking(), "resource_user_id": "u-ravi", "old_resource_user_id": "u-old"}
+    bm.ring_bell(w.db, T1, b, "booking_moved", "Booking moved", "Priya moved it")
+    assert {x["user"] for x in w.bells} == {"u-owner", "u-mgr", "u-ravi", "u-old"} and len(w.bells) == 4
+
+
+def test_a_move_with_the_same_person_rings_each_once(w):
+    b = {**w.booking(), "resource_user_id": "u-ravi", "old_resource_user_id": "u-ravi"}
+    bm.ring_bell(w.db, T1, b, "booking_moved", "Booking moved", "Priya moved it")
+    assert sorted(x["user"] for x in w.bells) == ["u-mgr", "u-owner", "u-ravi"]
+
+
 def test_cancel_button_before_the_cutoff_cancels(w):
     w.booking(start_at=iso(NOW + timedelta(hours=5)), end_at=iso(NOW + timedelta(hours=6)),
               block_end_at=iso(NOW + timedelta(hours=6)))

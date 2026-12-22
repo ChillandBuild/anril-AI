@@ -485,6 +485,23 @@ def notify(db, tenant_id: str, kind: str, booking: dict, *, service_name: str | 
         logger.warning("booking bell failed: %s", e)
 
 
+def _notify_moved(db, tenant_id: str, before: dict, after: dict, service: dict) -> None:
+    """Bell when the customer moved a booking: the old and new time, to the new column's person and, when the
+    column changed, the old one too. Never raises: the move is already saved."""
+    try:
+        from app.services.booking_messages import ring_bell
+        new = bsetup.get_resource(db, tenant_id, after["resource_id"]) or {}
+        old = new if before["resource_id"] == after["resource_id"] else \
+            bsetup.get_resource(db, tenant_id, before["resource_id"]) or {}
+        who = after.get("customer_name") or after.get("phone") or "A customer"
+        ring_bell(db, tenant_id, {**after, "resource_user_id": new.get("user_id"), "old_resource_user_id": old.get("user_id")},
+                  "booking_moved", "Booking moved",
+                  f"{who} moved {service.get('name') or 'a booking'} from {when_text(parse_ts(before['start_at']))} "
+                  f"to {when_text(parse_ts(after['start_at']))}.")
+    except Exception as e:
+        logger.warning("booking %s: moved bell failed: %s", after.get("id"), e)
+
+
 async def _message(name: str, db, tenant_id: str, booking_id: str, **kwargs) -> None:
     """B2's WhatsApp messages (booking_messages.send_*). Never fails the action."""
     try:
@@ -664,11 +681,14 @@ def _create_sync(db, tenant_id: str, *, service_id: str, resource_id: str | None
     if public or in_chat or send_advance_link:
         advance = booking_orders.advance_due(tenant_id, service, _no_shows(db, tenant_id, norm), int(settings["no_show_limit"]))
     # A link booking is ALWAYS held: it becomes booked once the phone is proved (and any advance paid). Any other
-    # booking that needs an advance (staff, chat) waits held too, until the advance deadline (booking rules).
+    # booking that needs an advance waits held too: the customer's own (chat, AI) 7 minutes to pay, staff's until
+    # the advance deadline (booking rules).
     hold = public or advance > 0
     hold_until = None
     if public:
         hold_until = now + timedelta(minutes=HOLD_MINUTES)
+    elif hold and source in bsetup.CUSTOMER_SOURCES:
+        hold_until = bsetup.pay_deadline(now)
     elif hold:
         hold_until = bsetup.advance_deadline(now, start, settings)
     end = start + timedelta(minutes=int(service["duration_min"]))
@@ -832,10 +852,13 @@ def check_customer_move(booking: dict, rules: dict) -> None:
 
 def _moved_hold(booking: dict, start: datetime, rules: dict, now: datetime) -> dict:
     """A slot waiting for its advance gets the new time's deadline (never under 15 minutes from now): the old one
-    could run past the new visit. A link hold still waiting for the number check keeps its 15 minutes."""
+    could run past the new visit. A customer's own booking never gets more than its 7 minutes to pay from now. A
+    link hold still waiting for the number check keeps its 15 minutes."""
     if booking["status"] != "held" or not booking.get("hold_until") or int(booking.get("advance_paise") or 0) <= 0 \
             or (booking.get("source") == "link" and not booking.get("phone_checked")):
         return {}
+    if bsetup.customer_booking(booking):
+        return {"hold_until": iso(max(parse_ts(booking["hold_until"]), bsetup.pay_deadline(now)))}
     created = parse_ts(booking.get("created_at") or now)
     return {"hold_until": iso(max(bsetup.advance_deadline(created, start, rules), now + timedelta(minutes=HOLD_MINUTES)))}
 
@@ -891,6 +914,8 @@ def _move_sync(db, tenant_id: str, booking_id: str, start_at, resource_id: str |
     if not done:
         raise _taken_error()
     sync_lead_mirror(db, tenant_id, booking.get("lead_id"), set_booked_at=True)
+    if by == "customer":
+        _notify_moved(db, tenant_id, booking, done, service)
     return done
 
 

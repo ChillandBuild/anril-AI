@@ -78,8 +78,8 @@ def _book(db, **kw):
     return run(bk.create_booking(db, E_T1, **args))
 
 
-@pytest.mark.parametrize("source", ["phone", "walk_in", "chat"])
-def test_staff_and_chat_bookings_with_an_advance_wait_held_until_b_hours_before(msgs, order, source):
+@pytest.mark.parametrize("source", ["phone", "walk_in"])
+def test_staff_bookings_with_an_advance_wait_held_until_b_hours_before(msgs, order, source):
     row, info = _book(make_db(), source=source)
     assert row["status"] == "held" and info["payment_url"] == "https://rzp.io/l/adv"
     assert row["hold_until"] == bk.iso(eist("2026-11-24", "07:00"))   # 10 AM visit - 3 h, before created + 24 h
@@ -257,7 +257,9 @@ def test_an_unconfirmed_link_hold_is_released_without_a_bell(w):
 
 # ── a link booking: number confirmed -> the advance deadline ────────────────
 
-def test_confirming_the_number_moves_the_hold_to_the_advance_deadline(w):
+def test_confirming_the_number_starts_the_7_minute_pay_window(w):
+    """The customer's own link booking: once the number is proved, the payment step starts and lasts 7 minutes
+    (even if that ends before the 15-minute number check would have)."""
     created = BM_NOW - timedelta(minutes=5)
     w.booking(status="held", source="link", phone_checked=False, advance_paise=20000, deal_id="d1",
               created_at=iso(created), hold_until=iso(created + timedelta(minutes=15)),
@@ -265,12 +267,32 @@ def test_confirming_the_number_moves_the_hold_to_the_advance_deadline(w):
     assert run(bm.handle_booking_code(w.db, T1, "lead-1", PHONE, "BK-0012")) is True
     row = w.row()
     assert row["status"] == "held" and row["phone_checked"] is True
-    assert row["hold_until"] == iso(created + timedelta(hours=24))
+    assert row["hold_until"] == iso(BM_NOW + timedelta(minutes=7))
+
+
+def test_sending_the_code_again_does_not_restart_the_pay_window(w):
+    w.booking(status="held", source="link", phone_checked=False, advance_paise=20000, deal_id="d1",
+              created_at=iso(BM_NOW - timedelta(minutes=5)), hold_until=iso(BM_NOW + timedelta(minutes=10)),
+              start_at=iso(ist(25, 16)), end_at=iso(ist(25, 17)), block_end_at=iso(ist(25, 17)))
+    run(bm.handle_booking_code(w.db, T1, "lead-1", PHONE, "BK-0012"))
+    later = BM_NOW + timedelta(minutes=4)
+    with patch.object(bm, "_now", lambda: later):
+        run(bm.handle_booking_code(w.db, T1, "lead-1", PHONE, "BK-0012"))
+    assert w.row()["hold_until"] == iso(BM_NOW + timedelta(minutes=7))
+
+
+def test_a_staff_booking_confirming_its_number_still_moves_to_the_advance_deadline(w):
+    created = BM_NOW - timedelta(minutes=5)
+    w.booking(status="held", source="phone", phone_checked=False, advance_paise=20000, deal_id="d1",
+              created_at=iso(created), hold_until=iso(created + timedelta(minutes=15)),
+              start_at=iso(ist(25, 16)), end_at=iso(ist(25, 17)), block_end_at=iso(ist(25, 17)))
+    run(bm.handle_booking_code(w.db, T1, "lead-1", PHONE, "BK-0012"))
+    assert w.row()["hold_until"] == iso(created + timedelta(hours=24))
 
 
 def test_confirming_the_number_never_shortens_the_hold(w):
     created = BM_NOW - timedelta(minutes=5)
-    w.booking(status="held", source="link", phone_checked=False, advance_paise=20000, deal_id="d1",
+    w.booking(status="held", source="phone", phone_checked=False, advance_paise=20000, deal_id="d1",
               created_at=iso(created), hold_until=iso(created + timedelta(minutes=15)),
               start_at=iso(ist(23, 12)), end_at=iso(ist(23, 13)), block_end_at=iso(ist(23, 13)))
     run(bm.handle_booking_code(w.db, T1, "lead-1", PHONE, "BK-0012"))
@@ -301,3 +323,176 @@ def test_the_advance_wait_is_at_most_24_hours_because_a_pay_link_lives_24_hours(
     assert bsetup.update_settings(db, E_T1, {"advance_wait_min": 1440})["advance_wait_min"] == 1440
     with pytest.raises(bsetup.BookingError):
         bsetup.update_settings(db, E_T1, {"advance_wait_min": 1500})
+
+
+# ── a customer booking themselves has 7 minutes to pay (Prem, 22 Dec) ───────
+
+@pytest.mark.parametrize("source", ["chat", "ai"])
+def test_a_customer_booking_in_the_chat_is_held_7_minutes(msgs, order, source):
+    row, _ = _book(make_db(), source=source, in_chat=True)
+    assert row["status"] == "held" and row["hold_until"] == bk.iso(NOW + timedelta(minutes=7))
+
+
+def test_a_staff_booking_still_gets_the_owners_advance_deadline(msgs, order):
+    row, _ = _book(make_db(), source="phone", start_at=eist("2026-11-26", "16:00").isoformat())
+    assert row["hold_until"] == bk.iso(NOW + timedelta(hours=24))
+
+
+def test_the_customer_sources_are_real_sources():
+    assert set(bsetup.CUSTOMER_SOURCES) <= set(bk.SOURCES) and bsetup.PAY_MINUTES == 7
+    assert set(bsetup.CUSTOMER_SOURCES) == {"link", "chat", "ai"}
+
+
+def _row(**kw):
+    base = dict(status="held", advance_paise=20000, created_at=bk.iso(NOW - timedelta(minutes=3)),
+                hold_until=bk.iso(NOW + timedelta(minutes=4)), phone_checked=True)
+    base.update(kw)
+    return base
+
+
+@pytest.mark.parametrize("source", ["chat", "ai", "link"])
+def test_a_move_never_gives_a_customer_the_long_hold(source):
+    start = eist("2026-11-28", "16:00")                               # far away: the owner's rule would say 24 h
+    got = bk._moved_hold(_row(source=source), start, {}, NOW)
+    assert got == {"hold_until": bk.iso(NOW + timedelta(minutes=7))}
+    longer = _row(source=source, hold_until=bk.iso(NOW + timedelta(minutes=12)))
+    assert bk._moved_hold(longer, start, {}, NOW) == {"hold_until": bk.iso(NOW + timedelta(minutes=12))}
+
+
+def test_a_move_of_an_unproved_link_hold_keeps_its_number_check():
+    assert bk._moved_hold(_row(source="link", phone_checked=False), eist("2026-11-28", "16:00"), {}, NOW) == {}
+
+
+def test_a_staff_move_keeps_the_owners_deadline():
+    got = bk._moved_hold(_row(source="phone"), eist("2026-11-28", "16:00"), {}, NOW)
+    assert got == {"hold_until": bk.iso(NOW - timedelta(minutes=3) + timedelta(hours=24))}
+
+
+def test_a_customer_hold_is_released_at_its_time_with_no_grace(w):
+    w.booking(status="held", source="chat", phone_checked=True, advance_paise=20000, deal_id="d1",
+              hold_until=iso(BM_NOW - timedelta(seconds=30)))
+    assert run(bm.release_holds(w.db, BM_NOW)) == 1
+    assert w.row()["status"] == "cancelled" and w.row()["cancelled_by"] == "system"
+
+
+def test_a_staff_hold_still_waits_the_grace(w):
+    w.booking(status="held", source="phone", advance_paise=20000, deal_id="d1",
+              hold_until=iso(BM_NOW - timedelta(seconds=30)))
+    assert run(bm.release_holds(w.db, BM_NOW)) == 0 and w.row()["status"] == "held"
+    assert run(bm.release_holds(w.db, BM_NOW + timedelta(minutes=2))) == 1
+    assert w.row()["status"] == "cancelled"
+
+
+def _deal_with_link(w, **kw):
+    row = dict(id="d1", tenant_id=T1, razorpay_payment_link_id="plink_1", payment_link="https://rzp.io/l/adv",
+               link_expires_at=iso(BM_NOW + timedelta(hours=20)), paid_paise=0, stage="awaiting_payment")
+    row.update(kw)
+    w.db.add("deals", **row)
+
+
+@pytest.mark.parametrize("source", ["chat", "phone"])
+def test_release_cancels_the_pay_link_before_freeing_the_slot(w, monkeypatch, source):
+    _deal_with_link(w)
+    seen = []
+
+    async def cancel(plink_id, tenant_id):
+        seen.append((plink_id, tenant_id, w.row()["status"]))
+        return True
+
+    monkeypatch.setattr("app.services.payment_razorpay.cancel_payment_link", cancel)
+    w.booking(status="held", source=source, phone_checked=True, advance_paise=20000, deal_id="d1",
+              hold_until=iso(BM_NOW - timedelta(minutes=3)))
+    assert run(bm.release_holds(w.db, BM_NOW)) == 1
+    assert seen == [("plink_1", T1, "held")] and w.row()["status"] == "cancelled"
+
+
+def test_a_failing_link_cancel_does_not_stop_the_release(w, monkeypatch):
+    _deal_with_link(w)
+
+    async def cancel(plink_id, tenant_id):
+        raise RuntimeError("razorpay down")
+
+    monkeypatch.setattr("app.services.payment_razorpay.cancel_payment_link", cancel)
+    w.booking(status="held", source="chat", phone_checked=True, advance_paise=20000, deal_id="d1",
+              hold_until=iso(BM_NOW - timedelta(minutes=3)))
+    assert run(bm.release_holds(w.db, BM_NOW)) == 1 and w.row()["status"] == "cancelled"
+
+
+def test_a_link_razorpay_wont_cancel_gives_the_payment_two_minutes_to_reach_us(w, monkeypatch):
+    """Paid at 6:59, the webhook is still on its way: Razorpay refuses the cancel, so the slot isn't given away yet."""
+    _deal_with_link(w)
+
+    async def cancel(plink_id, tenant_id):
+        return False
+
+    monkeypatch.setattr("app.services.payment_razorpay.cancel_payment_link", cancel)
+    w.booking(status="held", source="chat", phone_checked=True, advance_paise=20000, deal_id="d1",
+              hold_until=iso(BM_NOW - timedelta(seconds=30)))
+    assert run(bm.release_holds(w.db, BM_NOW)) == 0 and w.row()["status"] == "held"
+    w.paid = True                                      # the webhook lands
+    assert run(bm.release_holds(w.db, BM_NOW + timedelta(minutes=1))) == 1 and w.row()["status"] == "booked"
+
+
+def test_a_link_that_stays_uncancelled_is_released_after_the_two_minutes(w, monkeypatch):
+    _deal_with_link(w)
+
+    async def cancel(plink_id, tenant_id):
+        return False
+
+    monkeypatch.setattr("app.services.payment_razorpay.cancel_payment_link", cancel)
+    w.booking(status="held", source="chat", phone_checked=True, advance_paise=20000, deal_id="d1",
+              hold_until=iso(BM_NOW - timedelta(seconds=30)))
+    assert run(bm.release_holds(w.db, BM_NOW)) == 0
+    assert run(bm.release_holds(w.db, BM_NOW + timedelta(minutes=2))) == 1 and w.row()["status"] == "cancelled"
+
+
+def test_no_cancel_for_another_businesss_order_or_an_expired_link(w, monkeypatch):
+    seen = []
+
+    async def cancel(plink_id, tenant_id):
+        seen.append(plink_id)
+        return True
+
+    monkeypatch.setattr("app.services.payment_razorpay.cancel_payment_link", cancel)
+    _deal_with_link(w, tenant_id="t-2")
+    w.booking(status="held", source="chat", advance_paise=20000, deal_id="d1",
+              hold_until=iso(BM_NOW - timedelta(minutes=3)))
+    _deal_with_link(w, id="d2", razorpay_payment_link_id="plink_2", link_expires_at=iso(BM_NOW - timedelta(minutes=1)))
+    w.booking(id="bk-2", number=13, status="held", source="chat", advance_paise=20000, deal_id="d2",
+              hold_until=iso(BM_NOW - timedelta(minutes=3)), start_at=iso(ist(24, 16)),
+              end_at=iso(ist(24, 17)), block_end_at=iso(ist(24, 17)))
+    assert run(bm.release_holds(w.db, BM_NOW)) == 2 and seen == []
+
+
+def test_a_paid_hold_is_booked_and_its_link_is_left_alone(w, monkeypatch):
+    _deal_with_link(w)
+    seen = []
+
+    async def cancel(plink_id, tenant_id):
+        seen.append(plink_id)
+        return True
+
+    monkeypatch.setattr("app.services.payment_razorpay.cancel_payment_link", cancel)
+    w.paid = True
+    w.booking(status="held", source="chat", phone_checked=True, advance_paise=20000, deal_id="d1",
+              hold_until=iso(BM_NOW - timedelta(minutes=1)))
+    assert run(bm.release_holds(w.db, BM_NOW)) == 1
+    assert w.row()["status"] == "booked" and seen == []
+
+
+def test_a_7_minute_hold_gets_no_halfway_note(w):
+    w.db.add("deals", id="d1", tenant_id=T1, payment_link="https://rzp.io/l/adv", paid_paise=0, stage="awaiting_payment")
+    w.booking(status="held", source="chat", phone_checked=True, advance_paise=20000, deal_id="d1",
+              created_at=iso(BM_NOW - timedelta(minutes=4)), hold_until=iso(BM_NOW + timedelta(minutes=3)),
+              advance_note_at=None)
+    run(bm.release_holds(w.db, BM_NOW))
+    assert w.sent == []
+
+
+def test_the_pay_by_words_say_the_short_window():
+    b = {"source": "chat", "hold_until": iso(BM_NOW + timedelta(minutes=7))}
+    assert bm.pay_by_text(b, BM_NOW) == "within 7 minutes (by 10:07 AM)"
+    assert bm.pay_by_text(b, BM_NOW + timedelta(minutes=5)) == "within 2 minutes (by 10:07 AM)"
+    assert bm.pay_by_text(b, BM_NOW + timedelta(minutes=6, seconds=30)) == "within 1 minute (by 10:07 AM)"
+    staff = {"source": "phone", "hold_until": iso(ist(24, 7))}
+    assert bm.pay_by_text(staff, BM_NOW) == "by " + bm.when_text(iso(ist(24, 7)))
