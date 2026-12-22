@@ -2947,11 +2947,11 @@ Mockups approved by Prem: claude.ai artifact R8nZECHR3UYgkNABAiWEWM.
 - **Rejected**: a separate product (user: it must be a feature); putting it inside Team › Attendance (user: separate); rewriting it in Python (same tested Node code instead); a second webhook at Meta (one Meta app has one webhook address).
 - **Not built yet**: a price in the plans, access for anyone but the owner (HR and branch managers use their own attendance login).
 
-## 2026-12-22 — Staff Attendance is written in Anril's own setup: Python backend, Next.js screens (migration 416, NOT applied live yet)
+## 2026-12-22 — Staff Attendance is written in Anril's own setup: Python backend, Next.js screens (migration 416, applied live 2026-12-22)
 - **Decision**: replaces the "How" of 2026-12-21. The attendance rules, WhatsApp bot, check-in, reports and salary are a Python package `app/staff_attendance/` in our backend; the screens are pages in our dashboard; staff open phone pages under `/attendance/...`. Nothing runs outside Anril.
 - **Why**: the user asked for one setup and one language. It also removes a second server, its cost, two shared secrets, the hand-over of WhatsApp messages between servers (which could lose check-ins during an outage) and a second login inside an iframe.
 - **Rejected**: keeping the Node service (extra server, login cookie inside an iframe); rewriting from the requirements (the agreed rules and the fixes made since would have to be found again). Instead the working code was translated and checked by replaying 12,494 recorded steps of the first version (`tests/staff_attendance/golden.py`).
-- **Tables**: schema `attendance`, 25 tables, reached over `DATABASE_URL` only, never exposed through the API. Selfies: private bucket `attendance-selfies`, or the client's own Google Drive.
+- **Tables**: schema `attendance`, 25 tables, reached over `DATABASE_URL` only, never exposed through the API. Selfies: private bucket `attendance-selfies`, or the client's own Google Drive. Applied live 2026-12-22 (Supabase version `20261222063508`) in one step with dropping the older 32 tables of 2026-12-21, which held no client data; checked after: 25 tables, RLS on all, 0 rows, `anon` / `authenticated` have no access, `attendance_app` can touch none of the `public` tables. The code is not deployed yet, so nothing uses them.
 - **Dropped, because Anril already has it**: plans and staff limits, the seller page, trials, user names and passwords, backups, the partner API, API keys.
 - **HR and Branch managers** now sign in with their own Anril login (Staff Attendance › Logins links a team member).
 - **Not built yet**: a price in the plans.
