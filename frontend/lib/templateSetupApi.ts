@@ -29,6 +29,8 @@ export interface SetupTemplate {
   own_page: boolean;
   /** WhatsApp writes the words (the login code): shown, never edited. */
   fixed?: boolean;
+  /** People agree to these words (the staff welcome): sent as they are. */
+  words_locked?: boolean;
   rejection_reason: string | null;
   /** Wording with {{1}}.. blanks. */
   body: string;

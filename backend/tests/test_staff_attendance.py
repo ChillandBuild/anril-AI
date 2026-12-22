@@ -53,7 +53,7 @@ def db(monkeypatch):
     monkeypatch.setattr(routes, "record_audit_event", lambda _db, **kw: fake.rows("audit").append(kw))
     monkeypatch.setattr(operator_routes, "record_audit_event", lambda _db, **kw: None)
     monkeypatch.setattr(config_dynamic, "_CACHE", {})
-    monkeypatch.setattr(templates, "ensure", lambda cid: fake.rows("templates_made").append(cid))
+    monkeypatch.setattr(templates, "_call", lambda *a, **kw: pytest.fail("switching must send nothing to Meta"))
     return fake
 
 
@@ -97,7 +97,9 @@ def test_switching_on_makes_the_company_and_saves(db, client):
     owner, = att.users(company["id"])
     assert (owner["role"], owner["phone"], owner["anril_user_id"]) == ("owner", "919800000000", None)
     assert len(att.leave_types(company["id"])) == 5 and att.default_shift(company["id"])["name"] == "General"
-    assert db.rows("templates_made") == [company["id"]]
+    assert templates.status_of(company) == {}  # sent only from Templates > Set up templates
+    sa.templates_sent(TENANT, ["staff_welcome", "not_ours"])
+    assert templates.status_of(att.company_by_tenant(TENANT)) == {"staff_welcome": "PENDING"}
     assert db.rows("audit")[0]["action"] == "operator.staff_attendance_updated"
     assert client.get(URL).json()["made_before"] is True
     assert TOKEN not in json.dumps(_saved(db)) + res.text + json.dumps(db.rows("audit")) + json.dumps(company)

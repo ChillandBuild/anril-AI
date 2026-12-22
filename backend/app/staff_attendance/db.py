@@ -91,8 +91,8 @@ def save_settings(cid: int, settings: dict) -> None:
         run(f"UPDATE companies SET {_sets(patch)} WHERE id = %s", *patch.values(), cid)
 
 
-def set_templates_status(cid: int, status: dict) -> None:
-    run("UPDATE companies SET templates_status = %s WHERE id = %s", _json(status), cid)
+def set_templates_status(cid: int, status: dict, reasons: dict) -> None:
+    run("UPDATE companies SET templates_status = %s, templates_reasons = %s WHERE id = %s", _json(status), _json(reasons), cid)
 
 
 def set_templates_check(cid: int, status: dict | None, reasons: dict | None, at: int, error: str) -> None:

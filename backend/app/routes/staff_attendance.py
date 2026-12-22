@@ -20,7 +20,7 @@ from app.dependencies.tenant import get_tenant_and_role
 from app.routes.auto_messages import _client_ip
 from app.services import staff_attendance
 from app.services.audit_log import record_audit_event
-from app.staff_attendance import admin, clock, db, drive, excel, roster, staffimport, templates, views, welcome
+from app.staff_attendance import admin, clock, db, drive, excel, roster, staffimport, views, welcome
 from app.staff_attendance.access import ROLE_NAME, Ctx
 
 logger = logging.getLogger(__name__)
@@ -69,8 +69,7 @@ def get_switch(tenant_id: str, _admin: dict = Depends(get_system_admin)):
 
 
 @operator_router.patch("/clients/{tenant_id}/staff-attendance")
-def update_switch(tenant_id: str, payload: StaffAttendancePayload, background_tasks: BackgroundTasks,
-                  _admin: dict = Depends(get_system_admin)):
+def update_switch(tenant_id: str, payload: StaffAttendancePayload, _admin: dict = Depends(get_system_admin)):
     tenant = _tenant(tenant_id)
     old = _shown(staff_attendance.get_config(tenant_id))
     if payload.enabled and tenant.get("status") == "suspended":
@@ -79,7 +78,6 @@ def update_switch(tenant_id: str, payload: StaffAttendancePayload, background_ta
         if payload.enabled:
             new = staff_attendance.switch_on(
                 tenant_id, tenant.get("name") or "Business", payload.phone_number_id, payload.owner_whatsapp)
-            background_tasks.add_task(templates.ensure, new["company_id"])  # Meta can be slow
         else:
             new = staff_attendance.switch_off(tenant_id)
     except ValueError as e:

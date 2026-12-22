@@ -141,5 +141,6 @@ describe("Settings", () => {
     expect(s.text()).not.toContain("Google Drive");
     expect(s.text()).toContain("leave_request");
     expect(s.text()).toContain("Reason: Too long");
+    expect(s.text()).toContain("Set up templates");
   });
 });

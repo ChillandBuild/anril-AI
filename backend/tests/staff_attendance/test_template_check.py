@@ -15,7 +15,6 @@ def asked(monkeypatch):
     db.add_company("tenant-a", "Asha Traders", "PN_A")
     seen: list[int] = []
     monkeypatch.setattr(templates, "sync", lambda cid: seen.append(cid))
-    monkeypatch.setattr(templates, "ensure", lambda cid: None)
     return seen
 
 

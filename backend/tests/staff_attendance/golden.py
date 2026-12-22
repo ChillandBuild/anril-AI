@@ -60,6 +60,7 @@ WANTED: dict[str, str] = {
     "staffimport.multipartFile": "FastAPI reads uploads", "staffview.cookieHeader": "a cookie", "staffview.home": "HTML",
     "staffview.openSession": "sealed text, not a cookie; test_staffview.py", "staffview.leaveLink": "Anril's address, a new random link",
     "staffview.selfie#8505": "a photo that is not in this storage",
+    "jobs.summaryParams#11353": "cut shorter: leaves room for the client's own words; test_attendance_templates_setup.py",
     "jobs.trials": "Anril's own trials", "jobs.tick": "the job queue runs one copy at a time",
     "calendar.monthGrid": "data, not HTML", "calendar.dayDetail": "data, not HTML",
     "requests.decide#11069": "the old test replaced a database function for this one call",

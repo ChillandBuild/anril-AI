@@ -86,7 +86,9 @@ export function TemplateItem({ t, d, open, focused, sendProblem, indented, onTog
             ) : (
               <>
                 <p className="mb-1.5 text-xs font-semibold text-ink-muted">
-                  Wording: click any underlined words and type to change them. The coloured blanks are filled in by Anril for each customer, so they stay.
+                  {t.words_locked
+                    ? "This message tells people what is recorded before they agree, so its words can't be changed. Anril fills in the coloured blanks."
+                    : "Wording: click any underlined words and type to change them. The coloured blanks are filled in by Anril for each customer, so they stay."}
                 </p>
                 <div className="rounded-lg border border-[#e7e2da] bg-[#fcfcfd] px-3 py-2 leading-[2.3]">
                   {d.pieces.map((p, i) =>
@@ -96,7 +98,7 @@ export function TemplateItem({ t, d, open, focused, sendProblem, indented, onTog
                         value={p.text.split("\n").join(NL)}
                         onChange={(e) => setText(i, e.target.value)}
                         aria-label="Fixed words"
-                        readOnly={!selectable}
+                        readOnly={!selectable || t.words_locked}
                         style={{ width: `${Math.max(3, p.text.length + 2)}ch` }}
                         className="max-w-full border-0 border-b border-dashed border-slate-400 bg-transparent px-0.5 text-[13px] text-ink hover:bg-slate-100 focus:border-primary-600 focus:bg-primary-50 focus:outline-none"
                       />

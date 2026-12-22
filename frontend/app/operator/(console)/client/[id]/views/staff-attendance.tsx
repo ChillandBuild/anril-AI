@@ -78,7 +78,7 @@ export function StaffAttendanceView({ tenantId }: { tenantId: string }) {
               <p className="text-sm font-semibold text-ink">Staff Attendance</p>
               <p className="mt-0.5 text-xs leading-relaxed text-ink-muted">
                 Check-in, leave and salary for all their staff on WhatsApp. Separate from the telecallers&apos; attendance under Team.
-                Switching it off keeps their data.
+                Switching it off keeps their data. Its WhatsApp templates are sent for approval from the client&apos;s Templates › Set up templates.
               </p>
             </div>
             <OperatorToggle

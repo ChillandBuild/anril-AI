@@ -17,7 +17,7 @@ import re
 from app.config_dynamic import get_setting, get_setting_strict, invalidate_cache
 from app.db.supabase import get_supabase
 from app.services.number_health import is_meta_connected
-from app.staff_attendance import access, audit, db, pg
+from app.staff_attendance import access, audit, db, pg, templates
 
 logger = logging.getLogger(__name__)
 
@@ -238,6 +238,12 @@ def member_removed(tenant_id: str, user_id: str) -> None:
             audit.log(company["id"], BY, "Login switched off (removed from the team)", user["name"], "active", "off")
     except Exception:
         logger.exception("staff attendance did not switch off user %s of tenant %s", user_id, tenant_id)
+
+
+def templates_sent(tenant_id: str, names: list[str]) -> None:
+    """Sent to Meta from Templates > Set up templates: Attendance > Settings shows them as waiting at once."""
+    if ready():
+        templates.sent(tenant_id, names)
 
 
 # ---------- WhatsApp messages ----------

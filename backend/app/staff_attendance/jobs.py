@@ -236,8 +236,7 @@ def _one_line(value) -> str:
 
 def summary_params(name: str, label: str, body: str, url: str) -> list[str]:
     """The body (the counts and names) is cut so the whole filled-in template stays under Meta's limit."""
-    text = templates.TEMPLATES["attendance_summary"][0]["text"]
-    room = SUMMARY_MAX - 1 - len(re.sub(r"\{\{\d+\}\}", "", text)) - sum(len(_one_line(v)) for v in (name, label, url))
+    room = SUMMARY_MAX - 1 - templates.WORDS_MAX - sum(len(_one_line(v)) for v in (name, label, url))
     flat = _one_line(body)
     return [name, label, flat if len(flat) <= room else f"{wa.cut(flat, max(0, room - 1))}…", url]
 

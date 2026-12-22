@@ -20,6 +20,7 @@ GROUPS = (
     ("updates", "Updates on an order or booking", "confirmed, moved, cancelled, reminders, tickets"),
     ("owner", "Alerts to you", "a customer waiting, a new order, your evening summary"),
     ("follow", "Follow up", "ratings, lead welcomes, late replies, now available, missed you"),
+    ("attendance", "Staff attendance", "welcome, leave, alerts and summaries to your team"),
     ("codes", "Login codes", "one-time codes for your app or website"),
 )
 HEADER_TYPES = ("NONE", "TEXT", "IMAGE", "DOCUMENT", "VIDEO")
@@ -86,8 +87,10 @@ def _entries() -> tuple[Entry, ...]:
     from app.owner_wa import templates as owner_templates
     from app.services import (booking_messages, courses, customer_feedback, evening_summary, fee_plans,
                               meta_lead_forms, orders, otp, property_visit_messages, purchases, stock_asks)
+    from app.staff_attendance import templates as staff_templates
     o, b, sv = orders.ORDER_TEMPLATES, booking_messages.BOOKING_TEMPLATES, property_visit_messages.SITE_VISIT_TEMPLATES
     show_me = {"buttons": [owner_templates.BUTTON]}
+    staff, short = staff_templates.SPECS, {"body_max": staff_templates.WORDS_MAX}
     who = ("Customer name",)
     return (
         # Bills and payments
@@ -165,6 +168,19 @@ def _entries() -> tuple[Entry, ...]:
               MISSED_YOU_TEMPLATE, who + ("Offer", "Code", "Ends on", "Business name"), category="MARKETING", new=True),
         Entry("late_reply", "follow", "Late reply", "When you answer a chat after its 24 hours closed", "chats",
               LATE_REPLY_TEMPLATE, who + ("Business name",), new=True),
+        # Staff attendance
+        Entry("attendance_welcome", "attendance", "Staff welcome", "To someone you add to Staff Attendance, before they first check in",
+              "staff_attendance", staff["staff_welcome"], ("Staff name", "Business name"),
+              extra={"words_locked": True}),  # what staff agree to: time, location, selfie
+        Entry("attendance_leave_request", "attendance", "Leave request", "To whoever approves leave and other requests",
+              "staff_attendance", staff["leave_request"], ("Staff name", "Type", "Dates", "Reason", "Balance"), extra=short),
+        Entry("attendance_leave_update", "attendance", "Leave update", "To staff, when their leave is approved or rejected",
+              "staff_attendance", staff["leave_update"], ("What changed",), extra=short),
+        Entry("attendance_alert", "attendance", "Attendance alert", "To you, when a check-in needs a look",
+              "staff_attendance", staff["attendance_alert"], ("What happened",), extra=short),
+        Entry("attendance_summary", "attendance", "Attendance summary", "Morning and evening, and the Monday patterns",
+              "staff_attendance", staff["attendance_summary"], ("Business name", "Day", "Summary", "Link to the list"),
+              extra=short),
         # Login codes: WhatsApp writes an authentication template's words, so they are shown, never edited
         Entry("otp_code", "codes", "Login code (OTP)", "Sends a one-time code when someone signs in to your app or website",
               "otp", {"name": otp.OTP_TEMPLATE, "body": otp.OTP_TEMPLATE_BODY, "examples": ["123456"],
@@ -195,7 +211,7 @@ FEATURE_LABELS = {
     "purchases": "Purchase orders", "owner_alerts": "Anril in your WhatsApp", "escalation": "Handover alerts to your team",
     "evening_summary": "Evening summary", "feedback": "Ratings", "lead_forms": "Ad form leads",
     "back_in_stock": "Back in stock", "course_waitlist": "Batch waiting lists", "comeback": "Come-back offer",
-    "chats": "Chats", "otp": "Login codes (OTP)",
+    "chats": "Chats", "otp": "Login codes (OTP)", "staff_attendance": "Staff Attendance",
 }
 OPTIONAL_FEATURES = {"chats", "comeback"}  # useful, never required: comeback can only be on with an approved pick
 
@@ -213,7 +229,7 @@ def features_on(db, tenant_id: str) -> dict[str, bool]:
     use (rows exist), the same rule the Automations list uses. A check that fails reads as off, never raises."""
     from app.owner_wa import links
     from app.services import (booking_setup, comeback_offer, customer_feedback, fee_plans, orders,
-                              property_visit_messages, shop_settings)
+                              property_visit_messages, shop_settings, staff_attendance)
     from app.services.automation_list import _has_rows
     from app.services.automation_store import read_setting
     from app.services.notification_config import get_notification_config
@@ -254,6 +270,7 @@ def features_on(db, tenant_id: str) -> dict[str, bool]:
         "course_waitlist": _safe(lambda: rows("batch_waitlist")),
         "comeback": _safe(lambda: comeback_offer.get_settings(db, tenant_id).get("on")),
         "otp": _safe(lambda: rows("otp_settings")),
+        "staff_attendance": _safe(lambda: staff_attendance.get_config(tenant_id)["enabled"]),
         "chats": True,
     }
 
@@ -306,7 +323,7 @@ def _status(row: dict | None) -> str:
 
 def overview(db, tenant_id: str) -> dict:
     """Everything the Set up page shows: the checklist (switched-on features and what each still needs), then the
-    four groups with every template's status and wording."""
+    groups with every template's status and wording."""
     on = features_on(db, tenant_id)
     rows = _rows_by_name(db, tenant_id)
     items = []
@@ -320,7 +337,7 @@ def overview(db, tenant_id: str) -> dict:
             "key": e.key, "group": e.group, "title": e.title, "purpose": e.purpose, "feature": e.feature,
             "name": e.name, "category": e.category, "status": status, "needed": needed, "new": e.new,
             "variant_of": e.variant_of, "picked": picked, "own_page": bool(e.extra.get("own_page")),
-            "fixed": bool(e.extra.get("fixed")),
+            "fixed": bool(e.extra.get("fixed")), "words_locked": bool(e.extra.get("words_locked")),
             "rejection_reason": (row or {}).get("rejection_reason"),
             "body": (row or {}).get("body_text") or e.spec["body"], "examples": e.spec["examples"],
             "labels": list(e.labels), "buttons": _button_texts(e),
@@ -368,11 +385,14 @@ def check_edits(e: Entry, body: str | None, header: dict | None, footer: str | N
     body = (body if body is not None else e.spec["body"]).strip()
     if sorted(set(_VAR.findall(body)), key=int) != sorted(set(_VAR.findall(e.spec["body"])), key=int):
         raise SetupError("Keep every coloured blank, and add no new ones: Anril fills each one for every customer.")
+    if e.extra.get("words_locked") and body.split() != e.spec["body"].split():
+        raise SetupError("This message tells people what is recorded before they agree, so its words can't be changed.")
     problems = body_problems(body)
     if problems:
         raise SetupError(problems[0])
-    if len(body) > 1024:
-        raise SetupError("Keep the message under 1,024 letters.")
+    most = e.extra.get("body_max", 1024)  # less where long details fill the blanks: 1,024 is WhatsApp's limit for it all
+    if len(body) > most:
+        raise SetupError(f"Keep the message under {most:,} letters.")
 
     fixed = e.spec.get("header")
     header = dict(header or {})
@@ -439,6 +459,7 @@ async def submit(db, tenant_id: str, items: list[dict]) -> dict:
     from fastapi import HTTPException
     from pydantic import ValidationError
     from app.routes.templates import CreateTemplate, UpdateTemplate, create_template_record, update_template_record
+    from app.services.meta_cloud import TemplateContentExistsError
     from app.services.otp import OtpError
     rows = _rows_by_name(db, tenant_id)
     results = []
@@ -481,6 +502,9 @@ async def submit(db, tenant_id: str, items: list[dict]) -> dict:
             results.append({"key": e.key, "ok": True, "status": "PENDING"})
         except (SetupError, OtpError) as exc:  # OtpError: WhatsApp's own words about the login code
             results.append({"key": e.key, "ok": False, "problem": str(exc)})
+        except TemplateContentExistsError:  # made outside this page: a sync brings it in with its status
+            results.append({"key": e.key, "ok": False, "problem": "WhatsApp already has this template. Press Sync on the "
+                                                                  "Templates page to show it here."})
         except HTTPException as exc:
             results.append({"key": e.key, "ok": False, "problem": str(exc.detail)})
         except ValidationError as exc:
@@ -489,7 +513,21 @@ async def submit(db, tenant_id: str, items: list[dict]) -> dict:
         except Exception:
             logger.exception("template setup: %s failed for %s", e.name, tenant_id)
             results.append({"key": e.key, "ok": False, "problem": "Something went wrong. Try again in a minute."})
+    await _tell_attendance(tenant_id, results)
     return {"results": results, **overview(db, tenant_id)}
+
+
+async def _tell_attendance(tenant_id: str, results: list[dict]) -> None:
+    """Attendance > Settings lists its templates too. A failure there never undoes what WhatsApp already took."""
+    import asyncio
+    from app.services import staff_attendance
+    names = [e.name for r in results if r["ok"] and r["status"] == "PENDING"
+             and (e := entry(r["key"])) and e.feature == "staff_attendance"]
+    if names:
+        try:
+            await asyncio.to_thread(staff_attendance.templates_sent, tenant_id, names)
+        except Exception:
+            logger.exception("template setup: attendance not told about %s for %s", names, tenant_id)
 
 
 async def _made_up_sample(db, tenant_id: str, e: Entry) -> str:
