@@ -1,4 +1,5 @@
 """Reports: the shared reads. Every query filters tenant_id; nothing here writes."""
+from app.services.call_wrapup import ANSWERED_COLUMNS, is_answered
 from app.services.inbound_leads_logic import INBOUND_SOURCES
 from app.services.reports_common import Period, chunks, paged, safe
 
@@ -56,12 +57,12 @@ def money_in(db, tenant_id: str, period: Period) -> int:
 
 def call_numbers(db, tenant_id: str, period: Period) -> dict:
     """Calls placed by the team (an owner's own calls, with no caller, are left out, as on the Calls page)."""
-    rows = paged(lambda: db.table("call_logs").select("id,caller_id,manual_status,outcome,duration_seconds")
+    rows = paged(lambda: db.table("call_logs").select(f"id,caller_id,outcome,{ANSWERED_COLUMNS}")
                  .eq("tenant_id", tenant_id).gte("created_at", period.start_iso).lt("created_at", period.end_iso))
     rows = [r for r in rows if r.get("caller_id") is not None]
     return {
         "calls": len(rows),
-        "connected_calls": sum(1 for r in rows if r.get("manual_status") == "connected"),
+        "connected_calls": sum(1 for r in rows if is_answered(r)),
         "sales_from_calls": sum(1 for r in rows if r.get("outcome") == "converted"),
         "talk_minutes": round(sum(int(r.get("duration_seconds") or 0) for r in rows) / 60),
     }

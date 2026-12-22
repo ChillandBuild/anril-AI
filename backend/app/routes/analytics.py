@@ -23,7 +23,7 @@ from app.services.assignment import get_telecalling_config
 from app.services.call_evaluation import strip_evaluation
 from app.services.call_teams import assert_caller_in_scope, caller_scope
 from app.services.call_recordings import sign_recordings
-from app.services.call_wrapup import CONNECTS, OUTCOMES, connect_rate as wrapup_connect_rate
+from app.services.call_wrapup import ANSWERED_COLUMNS, CONNECTS, OUTCOMES, connect_rate as wrapup_connect_rate, is_answered
 from app.services.analytics_compare import (
     CSV_FIELDNAMES,
     align_series,
@@ -422,7 +422,7 @@ async def telecalling_analytics(
 
     logs_today_query = (
         db.table("call_logs")
-        .select("id,duration_seconds,outcome,manual_status,next_action_at,provider,feedback_source,caller_id,created_at,score,score_status,lead_id,leads(created_at,assigned_at)")
+        .select(f"id,{ANSWERED_COLUMNS},outcome,next_action_at,feedback_source,caller_id,created_at,score,score_status,lead_id,leads(created_at,assigned_at)")
         .eq("tenant_id", tenant_id)
         .gte("created_at", range_start_iso)
     )
@@ -556,7 +556,7 @@ async def telecalling_analytics(
         caller_converted[cid_str] = stats_dict.get("converted", 0)
 
     # Team-wide aggregates
-    team_connected_calls = [l for l in logs_today_res if l.get("manual_status") == "connected"]
+    team_connected_calls = [l for l in logs_today_res if is_answered(l)]
     team_connect_rate = wrapup_connect_rate(logs_today_res)
 
     today_dur_all = [l["duration_seconds"] for l in logs_today_res if l.get("duration_seconds") is not None]
@@ -695,8 +695,8 @@ async def telecalling_analytics(
             "caller_id": cid,
             "name": c.get("name"),
             "calls_today": c_calls_count,
-            # the team-wide connected_calls rule (manual_status "connected"), for this caller
-            "connected_today": sum(1 for l in caller_calls if l.get("manual_status") == "connected"),
+            # the team-wide connected_calls rule (call_wrapup.is_answered), for this caller
+            "connected_today": sum(1 for l in caller_calls if is_answered(l)),
             "total_minutes_today": c_talk_minutes_today,
             "conversion_rate": conv_rate,
             "connect_rate": c_connect_rate,
@@ -725,7 +725,7 @@ async def telecalling_analytics(
     comp_logs = (
         await asyncio.to_thread(
             db.table("call_logs")
-            .select("id,duration_seconds,outcome,manual_status,caller_id,created_at")
+            .select(f"id,{ANSWERED_COLUMNS},outcome,caller_id,created_at")
             .eq("tenant_id", tenant_id)
             .gte("created_at", comp_window_start_iso)
             .lt("created_at", today_start.isoformat())

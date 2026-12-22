@@ -221,9 +221,32 @@ def wrapup_context(row: dict | None, failed_before: int, now: datetime) -> dict:
     }
 
 
+# Every query that feeds is_answered or talk_seconds selects these, or the rule silently guesses.
+ANSWERED_COLUMNS = "duration_seconds,manual_status,status,provider,call_sid"
+
+
+def talk_seconds(row: dict) -> int | None:
+    """Talk time the phone or TeleCMI measured. On a SIM call that has not synced (no call_sid) the
+    stored length was typed on the wrap-up form, so it is not talk time."""
+    if row.get("provider") == "sim_basic" and not row.get("call_sid"):
+        return None
+    return row.get("duration_seconds")
+
+
+def is_answered(row: dict) -> bool:
+    """A missed call never counts. Otherwise the measured talk time decides, and the telecaller's
+    Connected tap counts only when there is none."""
+    if row.get("status") in ("no_answer", "missed", "failed"):
+        return False
+    seconds = talk_seconds(row)
+    if seconds is not None:
+        return seconds > 0
+    return row.get("manual_status") == "connected"
+
+
 def connect_rate(logs: Iterable[dict]) -> float:
-    """Connected ÷ all wrap-ups (calls with a tap-1 answer)."""
-    wrapped = [log for log in logs if log.get("manual_status") in CONNECTS]
-    if not wrapped:
+    """Answered ÷ all calls, as a 0-1 fraction."""
+    logs = list(logs)
+    if not logs:
         return 0.0
-    return round(sum(1 for log in wrapped if log["manual_status"] == "connected") / len(wrapped), 4)
+    return round(sum(1 for log in logs if is_answered(log)) / len(logs), 4)

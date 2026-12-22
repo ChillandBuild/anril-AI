@@ -121,12 +121,16 @@ def client_conversations(client: str) -> dict:
 
 
 @admin_tool(title="Client telecalling")
-def client_telecalling(client: str, section: str = "dialer") -> dict:
-    """The Telecalling page for one client. section is "dialer" (today's calls and connect rate), "upload" (contact list uploads), "scheduled" (pending follow-ups) or "notes" (call notes)."""
+def client_telecalling(client: str, section: str = "dialer", from_date: str = "", to_date: str = "", page: int = 1) -> dict:
+    """The Telecalling page for one client. section is "dialer" (calls), "upload" (contact list uploads), "scheduled" (pending follow-ups) or "notes" (call notes).
+
+    The dialer lists every call of today, or of from_date to to_date (YYYY-MM-DD Indian days, same date twice for one day, at most 92), newest first, 100 per page. summary counts all of those days: total, answered (the phone logged talk time), connect_rate (answered as % of total), two_min_plus, no_result (nothing marked). Ask for page 2, 3... until you have summary.total rows."""
     if section not in _TELECALLING_SECTIONS:
         raise ToolError('section must be "upload", "dialer", "scheduled" or "notes".')
     tenant = resolve_client(client)
-    return operator.client_dashboard_telecalling(tenant_id=tenant["id"], section=section, _admin=_ADMIN)
+    from_d, to_d = _date_range(from_date, to_date)
+    return operator.client_dashboard_telecalling(
+        tenant_id=tenant["id"], section=section, from_date=from_d, to_date=to_d, page=page, _admin=_ADMIN)
 
 
 @admin_tool(title="Client configuration")
