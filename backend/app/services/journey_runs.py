@@ -281,11 +281,16 @@ def _handled(db, run: dict, k: int) -> bool:
 
 # ── the checks before every send ─────────────────────────────────
 
-def _booked_since(db, run: dict, now: datetime) -> bool:
+def _booked_since(db, run: dict, now: datetime, trigger: str | None = None) -> bool:
     """A newer booking than the one that started the run: made after it started, or an upcoming visit
-    (held / booked) even if it was made earlier, e.g. at the counter before Came was pressed."""
-    rows = (db.table("bookings").select("id, status, created_at, start_at").eq("tenant_id", run["tenant_id"])
+    (held / booked) even if it was made earlier, e.g. at the counter before Came was pressed. A next-visit
+    reminder stops only for a booking that replaces that visit (next_visit.replaced)."""
+    rows = (db.table("bookings").select("id, status, service_id, created_at, start_at").eq("tenant_id", run["tenant_id"])
             .eq("lead_id", run["lead_id"]).in_("status", ["held", "booked", "came"]).execute().data or [])
+    if trigger == "next_visit_due":
+        from app.services.next_visit import replaced
+        visit = next((r for r in rows if str(r["id"]) == str(run.get("ref_id"))), None)
+        return bool(visit) and replaced(visit, str(run.get("ref_key") or "").removeprefix("next:"), rows, now)
     started = _ts(run.get("started_at"))
     for r in rows:
         if str(r["id"]) == str(run.get("ref_id")):
@@ -402,7 +407,7 @@ def check(db, tenant_id: str, run: dict, journey: dict, lead: dict, step: dict, 
     last_in = _ts(lead.get("last_inbound_at"))
     if journey.get("stop_on_reply") and last_in and started and last_in > started:
         return "stop", "replied", None
-    if journey.get("stop_on_booked", True) and _booked_since(db, run, now):
+    if journey.get("stop_on_booked", True) and _booked_since(db, run, now, journey.get("trigger")):
         return "stop", "booked", None
     if journey.get("stop_on_ordered") and _ordered_since(db, run):
         return "stop", "ordered", None

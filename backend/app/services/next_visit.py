@@ -88,6 +88,27 @@ def bill_text(db, tenant_id: str, deal: dict) -> str | None:
         return None
 
 
+def replaced(visit: dict, day: str, others: list[dict], now) -> bool:
+    """Whether one of the customer's other bookings makes the reminder of this next visit (`day`, YYYY-MM-DD) wrong:
+    - they came again since for the same service (told "22 Dec", came on the 14th);
+    - the same service is booked for a coming day, so that booking is the next visit;
+    - they come for something else by that day anyway, and that booking has its own reminder.
+    A haircut booked for February says nothing about tomorrow's facial. An unknown service counts as the same."""
+    came_for, seen = visit.get("service_id"), visit.get("start_at")
+    for other in others:
+        if str(other["id"]) == str(visit["id"]) or not other.get("start_at"):
+            continue
+        service = other.get("service_id")
+        same = not came_for or not service or str(service) == str(came_for)
+        start = bk.parse_ts(other["start_at"])
+        if other["status"] == "came":
+            if same and seen and start > bk.parse_ts(seen):
+                return True
+        elif start > now and (same or bk.ist_date(start).isoformat() <= day):
+            return True
+    return False
+
+
 # ── saving ───────────────────────────────────────────────────────
 
 def _check_date(value: str) -> str:

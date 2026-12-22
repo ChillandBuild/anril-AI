@@ -501,6 +501,32 @@ def test_next_visit_skips_someone_with_a_booking_coming_up(db, by):
     assert b and js.scan_next_visits(db, NOW) == 1
 
 
+@pytest.mark.parametrize("service,start,goes", [
+    ("s2", "2027-02-28T05:30:00+00:00", 1),        # a haircut in February says nothing about tomorrow's facial
+    ("s2", "2026-12-22T05:30:00+00:00", 0),        # they are coming tomorrow anyway, and that booking reminds them
+    ("s1", "2027-02-28T05:30:00+00:00", 0),        # the same service, booked for another day instead
+])
+def test_only_a_booking_that_replaces_the_next_visit_is_in_the_way(db, service, start, goes):
+    journey(db, "next_visit_due")
+    who = lead(db)
+    came(db, who)
+    upcoming(db, lead_id=who["id"], phone=who["phone"], service_id=service, start_at=start)
+    assert js.scan_next_visits(db, NOW) == goes
+
+
+@pytest.mark.parametrize("service,saved,started", [
+    ("s1", None, 0),              # told "22 Dec", came early on the 14th: nothing to remind about
+    ("s1", "2026-12-22", 1),      # the same date said again on the 14th: one reminder, not two
+    ("s2", None, 1),              # came for something else: the first next visit stands
+])
+def test_next_visit_when_they_came_again_since(db, service, saved, started):
+    journey(db, "next_visit_due")
+    who = lead(db)
+    came(db, who, came_at="2026-12-07T06:00:00+00:00", start_at="2026-12-07T05:30:00+00:00")
+    came(db, who, service_id=service, next_visit_on=saved)
+    assert js.scan_next_visits(db, NOW) == started
+
+
 def test_a_past_booking_or_another_customers_is_not_in_the_way(db):
     journey(db, "next_visit_due")
     who = lead(db)

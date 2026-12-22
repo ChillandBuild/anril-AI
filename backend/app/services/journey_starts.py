@@ -300,21 +300,23 @@ def scan_birthdays(db, now: datetime) -> int:
     return started
 
 
-def _coming_up(db, tenant_id: str, column: str, values: list[str], now: datetime) -> set[str]:
-    """Of these lead ids or phones, the ones with a held or booked booking still to come."""
-    out: set[str] = set()
+def _bookings_since(db, tenant_id: str, column: str, values: list[str], since: str) -> dict[str, list[dict]]:
+    """{lead id or phone: their bookings after `since` that are still on or that they came for}."""
+    out: dict[str, list[dict]] = {}
     for i in range(0, len(values), PAGE):
         chunk = values[i:i + PAGE]
-        out |= {str(r[column]) for r in _paged(lambda: db.table("bookings").select(f"id, {column}")
-                .eq("tenant_id", tenant_id).in_(column, chunk).in_("status", ["held", "booked"])
-                .gt("start_at", jr._iso(now)).order("id"))}
+        for r in _paged(lambda: db.table("bookings").select(f"id, {column}, service_id, status, start_at")
+                        .eq("tenant_id", tenant_id).in_(column, chunk).in_("status", ["held", "booked", "came"])
+                        .gt("start_at", since).order("id")):
+            out.setdefault(str(r[column]), []).append(r)
     return out
 
 
 @_safe
 def scan_next_visits(db, now: datetime) -> int:
     """Bookings they came for whose next visit is only a date (services/next_visit.py), and it is tomorrow. Not
-    for someone with a booking coming up (that has its own reminder), nor marked Came today (they were just told)."""
+    when another booking of theirs replaces it (next_visit.replaced), nor marked Came today (they were just told)."""
+    from app.services.next_visit import replaced
     local = now.astimezone(IST)
     if local.hour < NEXT_VISIT_HOUR:
         return 0
@@ -325,19 +327,21 @@ def scan_next_visits(db, now: datetime) -> int:
     key = f"next:{day.isoformat()}"
     started = 0
     for tenant_id, journey_ids in tenants.items():
-        rows = [b for b in _paged(lambda: db.table("bookings").select("id, lead_id, phone, service_id, came_at")
+        rows = [b for b in _paged(lambda: db.table("bookings").select("id, lead_id, phone, service_id, came_at, start_at")
                                   .eq("tenant_id", tenant_id).eq("status", "came")
                                   .eq("next_visit_on", day.isoformat()).order("id")) if b.get("lead_id")]
         leads = list({str(b["lead_id"]) for b in rows})
         live = _live_leads(db, tenant_id, leads)
-        busy = _coming_up(db, tenant_id, "lead_id", leads, now)
-        busy_phones = _coming_up(db, tenant_id, "phone", list({b["phone"] for b in rows if b.get("phone")}), now)
+        since = min((b["start_at"] for b in rows if b.get("start_at")), default=jr._iso(now), key=jr._ts)
+        by_lead = _bookings_since(db, tenant_id, "lead_id", leads, since)
+        by_phone = _bookings_since(db, tenant_id, "phone", list({b["phone"] for b in rows if b.get("phone")}), since)
         done = _started_refs(db, journey_ids, [str(b["id"]) for b in rows], key)
         names: dict[str, str] = {}
         for b in rows:
             lead_id, came = str(b["lead_id"]), jr._ts(b.get("came_at"))
-            if (str(b["id"]) in done or lead_id not in live or lead_id in busy or b.get("phone") in busy_phones
-                    or (came and came.astimezone(IST).date() == local.date())):
+            if (str(b["id"]) in done or lead_id not in live
+                    or (came and came.astimezone(IST).date() == local.date())
+                    or replaced(b, day.isoformat(), by_lead.get(lead_id, []) + by_phone.get(b.get("phone"), []), now)):
                 continue
             service = str(b.get("service_id") or "")
             if service not in names:

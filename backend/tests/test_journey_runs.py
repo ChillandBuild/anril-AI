@@ -683,6 +683,20 @@ async def test_next_visit_changed_cleared_or_booked_stops_the_run(db, sends, cha
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("service,start,end", [
+    ("s2", "2027-02-28T05:30:00+00:00", ("finished", None)),       # another service, months away
+    ("s1", "2027-02-28T05:30:00+00:00", ("stopped", "booked")),    # the same service, booked instead
+])
+async def test_next_visit_run_stops_only_for_a_booking_that_replaces_it(db, sends, service, start, end):
+    b = next_visit_run(db)
+    b.update(service_id="s1", start_at="2026-12-14T05:30:00+00:00")
+    db.add("bookings", tenant_id=T, lead_id=b["lead_id"], service_id=service, status="booked", start_at=start,
+           created_at="2026-12-14T07:00:00+00:00")
+    await run(db)
+    assert (runs(db)[0]["status"], runs(db)[0]["stop_reason"]) == end
+
+
+@pytest.mark.asyncio
 async def test_next_visit_reminder_held_by_message_hours_never_goes_after_the_visit_day(db, sends, switches):
     next_visit_run(db)
     switches["hours_open"] = False
