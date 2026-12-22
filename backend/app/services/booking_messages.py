@@ -129,6 +129,19 @@ def phone_ok(b: dict) -> bool:
     return bool(b.get("phone_checked")) or b.get("source") != "link"
 
 
+def pay_by_text(b: dict, now: datetime | None = None) -> str:
+    """Until when a held booking's advance can be paid: "within 7 minutes (by 10:07 AM)" for the customer's own
+    short pay window, else "by Tue 24 Nov, 7:00 AM"."""
+    from app.services.booking_setup import PAY_MINUTES, customer_booking
+    until = _parse(b.get("hold_until"))
+    when = when_text(b["hold_until"])
+    left = (until - (now or _now())).total_seconds() if until else None
+    if customer_booking(b) and left is not None and left <= PAY_MINUTES * 60:
+        mins = max(1, round(left / 60))
+        return f"within {mins} minute{'s' if mins != 1 else ''} (by {when.split(', ')[-1]})"
+    return f"by {when}"
+
+
 def _hours_words(minutes: int) -> str:
     if minutes % 60 == 0:
         h = minutes // 60
@@ -388,7 +401,7 @@ async def _send_update(db, tenant_id: str, booking_id: str, kind: str, *, reason
             text = (f"Hi {name}, your {b['service_name']} booking {code} is moved to {when} "
                     f"with {b['resource_name']}.")
             if b.get("status") == "held" and int(b.get("advance_paise") or 0) > 0 and b.get("hold_until"):
-                text += f" Pay the {_rupees(int(b['advance_paise']))} advance by {when_text(b['hold_until'])} to keep it."
+                text += f" Pay the {_rupees(int(b['advance_paise']))} advance {pay_by_text(b)} to keep it."
             label = f"{when} (new time)"
         else:
             text = f"Hi {name}, your {b['service_name']} booking {code} for {when} is cancelled."
@@ -455,12 +468,15 @@ def bell_recipients(db, tenant_id: str, resource_user_id: str | None = None) -> 
 
 
 def ring_bell(db, tenant_id: str, b: dict, kind: str, title: str, message: str) -> None:
-    """Never raises. url opens that day with the booking's sheet."""
+    """Never raises. url opens that day with the booking's sheet. old_resource_user_id: who had it before a move."""
     try:
         from app.services.notify import notify_user
         day = (_parse(b.get("start_at")) or _now()).astimezone(IST).date().isoformat()
         url = f"/dashboard/bookings?date={day}&booking={b['id']}"
-        for uid in bell_recipients(db, tenant_id, b.get("resource_user_id")):
+        ids = bell_recipients(db, tenant_id, b.get("resource_user_id"))
+        if b.get("old_resource_user_id") and str(b["old_resource_user_id"]) not in ids:
+            ids.append(str(b["old_resource_user_id"]))
+        for uid in ids:
             notify_user(tenant_id, uid, kind, title, message, db=db, push_url=url)
     except Exception as e:
         logger.warning("booking %s: bell %s failed: %s", b.get("id"), kind, e)
@@ -516,7 +532,9 @@ def _find_live_by_number(db, tenant_id: str, phone: str, number: int) -> dict | 
 async def number_proved(db, tenant_id: str, b: dict, lead_id: str | None = None) -> dict:
     """The customer answered from the booking's own number (their code, or a tap in the chat): mark it checked and
     link the chat's lead. A held booking may now be complete (booked, and they are told); one that still waits for
-    its advance is kept until the advance deadline. Returns the booking as it stands."""
+    its advance is kept until the advance deadline (a customer's own booking: 7 minutes to pay from now). Returns
+    the booking as it stands."""
+    just_proved = not b.get("phone_checked")
     patch: dict = {"phone_checked": True}
     if lead_id and not b.get("lead_id"):
         patch["lead_id"] = lead_id
@@ -525,7 +543,7 @@ async def number_proved(db, tenant_id: str, b: dict, lead_id: str | None = None)
     if b.get("status") == "held":
         b = await confirm_if_ready(db, tenant_id, b)
         if b.get("status") == "held":
-            b = _extend_to_advance_deadline(db, tenant_id, b)
+            b = _extend_to_advance_deadline(db, tenant_id, b, just_proved)
     return b
 
 
@@ -721,24 +739,31 @@ async def confirm_paid_booking(db, tenant_id: str, deal_id: str) -> int:
         return 0
 
 
-def _extend_to_advance_deadline(db, tenant_id: str, b: dict) -> dict:
-    """A link booking whose number is now confirmed but whose advance is unpaid: its 15-minute hold moves to the
-    advance deadline (booking rules). Never shortens a hold. Returns the booking as it stands."""
+def _extend_to_advance_deadline(db, tenant_id: str, b: dict, just_proved: bool = True) -> dict:
+    """A booking whose number is now confirmed but whose advance is unpaid. The customer's own (link) booking: the
+    payment step starts now and lasts 7 minutes, even if that ends before the 15-minute number check would have;
+    only when the number was just proved, so sending the code again never restarts it. A staff booking: the hold
+    moves to the advance deadline (booking rules), never shortened. Returns the booking as it stands."""
     if int(b.get("advance_paise") or 0) <= 0:
         return b
     from app.services import booking_setup
     created, start, until = _parse(b.get("created_at")), _parse(b.get("start_at")), _parse(b.get("hold_until"))
     if not (created and start and until):
         return b
-    deadline = booking_setup.advance_deadline(created, start, booking_setup.get_settings(db, tenant_id))
-    if deadline <= until:
-        return b
+    if booking_setup.customer_booking(b):
+        if not just_proved:
+            return b
+        deadline = booking_setup.pay_deadline(_now())
+    else:
+        deadline = booking_setup.advance_deadline(created, start, booking_setup.get_settings(db, tenant_id))
+        if deadline <= until:
+            return b
     db.table("bookings").update({"hold_until": _iso(deadline)}).eq("id", b["id"]).eq("tenant_id", tenant_id) \
         .eq("status", "held").execute()
     return {**b, "hold_until": _iso(deadline)}
 
 
-HOLD_GRACE = timedelta(minutes=2)       # a slow payment webhook is given this long before a hold is released
+HOLD_GRACE = timedelta(minutes=2)       # a slow payment webhook is given this long (see release_holds)
 LATE_PAID_LOOKBACK = timedelta(hours=48)
 RELEASE_REASON = "Advance not paid in time"
 
@@ -806,6 +831,27 @@ async def _announce_booked(db, tenant_id: str, b: dict) -> None:
               .eq("tenant_id", tenant_id).execute())
 
 
+async def _cancel_pay_link(db, tenant_id: str, b: dict) -> bool:
+    """Before an unpaid hold is freed, cancel its order's Razorpay link: a link stays payable 24 h, and nobody should
+    pay for a slot already given away. True when nothing can be paid any more (cancelled, expired, or no link);
+    False when Razorpay didn't cancel it: most likely it was just paid. Never raises."""
+    try:
+        if not b.get("deal_id"):
+            return True
+        rows = await _io(lambda: (db.table("deals").select("razorpay_payment_link_id, payment_link, link_expires_at")
+                                  .eq("id", b["deal_id"]).eq("tenant_id", tenant_id).limit(1).execute()).data or [])
+        if not rows or not rows[0].get("razorpay_payment_link_id") or not rows[0].get("payment_link"):
+            return True
+        expires_at = _parse(rows[0].get("link_expires_at"))
+        if expires_at is not None and expires_at <= _now():
+            return True
+        from app.services.payment_razorpay import cancel_payment_link
+        return await cancel_payment_link(rows[0]["razorpay_payment_link_id"], tenant_id)
+    except Exception as e:
+        logger.warning("booking %s: cancelling the pay link failed: %s", b.get("id"), e)
+        return False
+
+
 async def _release_one(db, tenant_id: str, b: dict, now: datetime) -> bool:
     from app.services.booking_orders import advance_paid, release_unpaid_order
     if await _io(advance_paid, tenant_id, b, db):
@@ -816,6 +862,8 @@ async def _release_one(db, tenant_id: str, b: dict, now: datetime) -> bool:
             await _announce_booked(db, tenant_id, {**b, "status": "booked"})
             return True
         return False
+    if not await _cancel_pay_link(db, tenant_id, b) and _parse(b.get("hold_until")) >= now - HOLD_GRACE:
+        return False  # probably just paid: give the payment webhook the grace before the slot goes
     res = await _io(lambda: db.table("bookings").update({
         "status": "cancelled", "cancelled_at": _iso(now), "cancelled_by": "system",
         "cancel_reason": RELEASE_REASON, "updated_at": _iso(now),
@@ -922,19 +970,22 @@ async def send_advance_notes(db, now: datetime) -> int:
 
 
 async def release_holds(db=None, now: datetime | None = None) -> int:
-    """Every minute. A hold past hold_until + 2 min: advance paid -> booked + confirmation;
+    """Every minute. A hold past hold_until (+ 2 min for a staff hold, or when its pay link can't be cancelled): advance paid -> booked + confirmation;
     not paid -> cancelled by the system and its open order closed. If the money arrives in the
     instant of release the booking goes back to booked, or - when the slot was retaken - staff get a
     "call now" bell. The same run rings once for holds released in the last 48 h that were paid since.
     Returns how many holds it touched."""
     db = db or get_supabase()
     now = now or _now()
+    from app.services.booking_setup import customer_booking
     rows = await _io(lambda: (db.table("bookings").select("*").eq("status", "held")
-                              .lt("hold_until", _iso(now - HOLD_GRACE)).order("hold_until")
+                              .lt("hold_until", _iso(now)).order("hold_until")
                               .limit(500).execute()).data or [])
     done = 0
     for b in rows:
         try:
+            if not customer_booking(b) and _parse(b.get("hold_until")) >= now - HOLD_GRACE:
+                continue
             if await _release_one(db, str(b["tenant_id"]), b, now):
                 done += 1
         except Exception as e:

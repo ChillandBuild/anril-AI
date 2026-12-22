@@ -1,8 +1,9 @@
 # PLAN — AI Spend: true cost, Playground split, auto prices, Google credits
 
-Status: DRAFT, waiting for Prem's approval. Untracked, project root. Admin only (operator console).
-Written 2026-12-16 against origin/main 5b32371e (8 companion commits ahead of local main: **pull/rebase before
-Task 1**, they touch `app/companion/engine.py`; nothing in this plan edits engine.py). Next migration: **402**.
+Status: DRAFT, waiting for Prem's approval. Admin only (operator console). Tracked since keerthi-sarav's
+508594df ("admin console", 17 Dec). Written 2026-12-16, revised 2026-12-20 against origin/main 8467c8f7
+(local main = origin). Next migration: **411** (402–410 were taken meanwhile; re-list before writing it).
+The console header moved into `components/console-shell.tsx` (508594df): AI Spend no longer renders its own title.
 
 ## Why (live evidence, 15–16 Dec IST)
 - AI Spend said ₹713 for 2 days. ~₹510 (72%) was Anril AI Tech's Agents use: 2,755 `companion_reply` calls but only
@@ -14,7 +15,8 @@ Task 1**, they touch `app/companion/engine.py`; nothing in this plan edits engin
 - Credits ran out twice (402s: ~300 on 13 Dec, ~55 on 16/17 Dec). Customers got the sorry line; no admin was told
   (`ai_reply.describe_llm_error` shows it in the Playground only).
 - Google offers no API for balance, top-ups, usage, spend or prices (aistudio.google.com/docs/billing, /docs/pricing).
-  Auto-reload stays OFF for now (Prem).
+  The one automatic record of what Google charged is Google Cloud's billing export to BigQuery (Task 5B; not in the
+  AI Studio docs, to be confirmed on our account). Auto-reload stays OFF for now (Prem).
 - Astro Tamil's Agents replies on gemini-3.8-flash average ~20,000 input tokens (1.52M / 76 calls) vs ~4,700 on
   flash-lite: the biggest per-reply cost for a paying client, invisible today.
 
@@ -23,6 +25,13 @@ Task 1**, they touch `app/companion/engine.py`; nothing in this plan edits engin
 2. Prepay; auto-reload off. Top-up field on AI Spend for early warnings + instant out-of-credits alert.
 3. Prices update automatically from Google's official pricing page; auto-apply when checks pass, else Needs attention.
 4. Admin only. Costs shown incl. 18% GST.
+5. Must never be silently wrong (Prem, 20 Dec): thousands of clients, so a wrong price must be caught and fixed
+   by itself. → **Google's own bill is the truth; the price table is only a forecast** (Task 5B). Every rupee on
+   the page says whether it is "verified against Google's bill" or "estimate, not yet verified".
+
+Context that sets the stakes: clients are invoiced per **reply count** on their plan (migration 342,
+`agent_replies {included, monthly_price}`), not per rupee of AI cost. A wrong price changes no client's invoice; it
+misstates Anril's cost and margin, and plans priced on a wrong cost lose money. Task 6 adds the margin guard.
 
 **Correction to what I said in chat:** the Vertex AI pricing page is a different product and its prices can differ
 from AI Studio's, so it is NOT used as a fallback price source. If the AI Studio page can't be read, old prices stay
@@ -30,7 +39,7 @@ and Needs attention says so. (Prem to confirm this is fine.)
 
 ---
 
-## Task 1 — Migration 402 `402_ai_spend_credits.sql` (+ `undo/402_ai_spend_credits.sql`) — Claude only
+## Task 1 — Migration 411 `411_ai_spend_credits.sql` (+ `undo/411_ai_spend_credits.sql`) — Claude only
 Only adds; a backend from before it keeps working (new params default, new keys ignored).
 - `tenant_token_usage.cached_input_tokens bigint NOT NULL DEFAULT 0` — a part of `input_tokens`, never extra.
 - `provider_model_rates.cached_input_rate_per_1k_inr numeric NULL` and the same on `provider_model_rate_changes`
@@ -46,6 +55,15 @@ Only adds; a backend from before it keeps working (new params default, new keys 
 - `ai_price_watch` (id smallint pk = 1, page_hash text, checked_at, ok_at, last_error text, usd_inr numeric
   default 96.7) and `ai_price_watch_log` (id, run_at, model, field, old_value, new_value, effective_from,
   applied bool, reason text).
+- `tenant_token_usage.long_context_calls bigint NOT NULL DEFAULT 0` — calls whose prompt was over 200K tokens
+  (Google bills those at a higher "long context" rate on some models). Detection only: Task 5B prices them from the bill.
+- `ai_bill_daily` (usage_date date, sku_id text, sku_description text, model text null, kind text check in
+  ('input','output','cached','other'), quantity numeric, unit text, cost_inr numeric, currency_rate numeric,
+  loaded_at timestamptz; PK (usage_date, sku_id)) — Google's own charge per day per SKU (Task 5B).
+- `ai_bill_sku_map` (sku_id pk, model text, kind text, confirmed_by uuid null, confirmed_at) — which Google SKU is
+  which model/kind. A SKU not in this map is never guessed (Task 5B).
+- `ai_cost_verification` (usage_date pk, bill_inr, estimate_inr, unassigned_inr, status text check in
+  ('verified','price_corrected','mismatch','bill_missing'), detail jsonb, checked_at).
 - All new tables: RLS on, REVOKE ALL from PUBLIC/anon/authenticated (service role only, like 396).
 - Apply BEFORE the code deploy.
 
@@ -145,6 +163,51 @@ New `app/services/price_watch.py`, queue task `ai-price-watch` (class "B", daily
   - `test_new_model_gets_base_row`.
   - `test_past_usage_keeps_old_price` — estimate_cost on 2026-12-20 unchanged after a 2027-01-01 change.
 
+Role of Task 5 after 5B: it is the **forecast** for today and yesterday (before Google's bill lands) and the early
+notice for announced future changes. It is never the last word: 5B overrules it with the bill.
+Second watcher (cross-check only, never applied alone): LiteLLM's public price map
+(`model_prices_and_context_window.json`, fetched free). If it and the page disagree → Needs attention.
+
+## Task 5B — Google's bill as the truth (planner writes; money-adjacent) — needs Prem's one-time setup
+Why: no price page can be guaranteed readable, and Google has changed Gemini prices with little notice (forum
+reports, 2026). The bill can't be wrong about what Google charged. Google Cloud's **billing export to BigQuery**
+(standard usage cost) holds, per day and per SKU, the quantity (tokens) and the cost in INR. Community reports show
+Gemini API lines per model (SKUs like "Generate content input token count Gemini …", label
+`goog-generativelanguage-model`). **Not yet seen on our account** — step 0 confirms it.
+0. Setup (Prem, ~10 min, click-by-click given at build time): Billing → "My Billing Account" → Billing export →
+   BigQuery → Standard usage cost → a dataset in a Google Cloud project; a service account with BigQuery Data
+   Viewer + Job User; its key in Render env `GCP_BILLING_SA_JSON` (secret, read-only). Export starts the day it
+   is switched on (no back-fill). Check: one query returns yesterday's Gemini rows. If AI Studio charges are NOT
+   in the export, stop and report; Task 5 + weekly "Set actual balance" stay the safety net.
+1. New `app/services/bill_check.py`, queue task `ai-bill-check` (class "B", every 6 h; Google says costs "can take
+   up to 24 hours"). Loads the last 3 IST days of Gemini rows into `ai_bill_daily` (upsert: late rows update).
+2. SKU → model/kind via `ai_bill_sku_map`. New SKU → `price_watch:new_sku` Needs attention with its description
+   and a suggested mapping; until mapped, its cost is counted as **unassigned** (never dropped, never guessed).
+3. Per day, per model and kind: **effective price = cost ÷ quantity** (only when quantity ≥ 100K tokens, so tiny
+   days don't make noise).
+   - Within 1% of the price table → day `verified`.
+   - Off by more → a price changed (or our table is wrong): save a price change from the first day it shows,
+     **from the bill's own numbers** (safe: it is what Google charged), status `price_corrected`, alert
+     "gemini-3.8-flash input is ₹0.1451/1K on Google's bill since 1 Jan (table had ₹0.0725) — corrected".
+4. **Totals always equal the bill.** For a verified day, each client's cost = the bill's ₹ for that model and kind ×
+   the client's share of our metered tokens for it. Tokens Google billed that we never metered → an "Unassigned"
+   row with the gap ("Google billed 2.1M flash-lite tokens Anril didn't record") → alert: that is a metering bug
+   (a code path without `record_tokens`), found within a day.
+5. Bill missing for a day after 36 h → `bill_missing`, warning "Cost not verified since <date>"; the page keeps the
+   estimate badge on those days. Never shown as verified without the bill.
+6. Long-context calls (Task 1 column) > 0 on a model → its cost on those days comes only from the bill.
+- Tests (`tests/test_bill_check.py`, canned export rows, fake BigQuery client):
+  - `test_matching_bill_marks_day_verified`.
+  - `test_price_rise_on_bill_saves_change_from_first_day` — table ₹0.0725, bill 2027-01-01 shows ₹0.1451 → change
+    row from 2027-01-01, status price_corrected, alert text.
+  - `test_small_quantity_day_not_used_for_price` (50K tokens → no change).
+  - `test_unknown_sku_goes_unassigned_and_alerts` — never mapped by guess.
+  - `test_client_costs_sum_to_bill` — two clients 3:1 tokens, bill ₹400 → ₹300 + ₹100, total = bill.
+  - `test_billed_tokens_we_did_not_meter_show_unassigned`.
+  - `test_late_rows_update_the_day` (row arrives on the 2nd load → upsert, re-verified).
+  - `test_bill_missing_after_36h_warns`.
+  - `test_export_unreachable_keeps_estimates_and_alerts` (BigQuery error → no change to prices, alert).
+
 ## Task 6 — Per-client insights (Sonnet worker)
 In `get_client_token_usage` and the fleet leaderboard, per client:
 - `top_features`: top 5 base purposes by cost (incl. GST), each with share %.
@@ -153,8 +216,12 @@ In `get_client_token_usage` and the fleet leaderboard, per client:
   tokens, avg cost per call, per model.
 - `outlier`: true when a client's avg input per reply for a purpose+model is ≥ 2× the fleet median for that pair
   (needs ≥ 3 clients and ≥ 20 calls; else not computed). Reason text: "≈20,000 tokens per reply vs fleet ≈4,700".
+- `margin`: for clients with an `agent_replies` plan, AI cost per live reply vs plan price per included reply
+  (`monthly_price ÷ included`). Below 30% margin → warning "AstroTamil: AI costs ₹1.9 per reply, plan earns ₹2.4"
+  (threshold editable). Uses verified cost when the day is verified, else the estimate (labelled).
 - Tests: `test_per_reply_averages_live_only`, `test_outlier_needs_three_clients`, `test_outlier_flags_2x_median`,
-  `test_top_features_merge_playground_into_base_purpose`.
+  `test_top_features_merge_playground_into_base_purpose`, `test_margin_warning_below_threshold`,
+  `test_margin_skipped_without_plan`.
 
 ## Task 7 — Frontend (admin only) — design reviewed here, built after approval (Sonnet worker, planner QA)
 Files: `frontend/app/operator/(console)/ai-spend/page.tsx` (split into components, it is 567 lines),
@@ -178,24 +245,32 @@ LEADERBOARD  client · cost · Live/Playground split · cost/reply · ⚠ outlie
 PRICES  table as today + "Checked by Anril today 08:30 · last change 1 Jan" + change log
 ```
 Client page `TokenUsageCard`: top features (bars), Live vs Playground, model mix, cost per reply with the outlier
-note in plain words.
+note in plain words, margin line.
+Every rupee figure carries a badge: ✅ "Verified with Google's bill" (day verified/price_corrected) or
+◔ "Estimate — bill not in yet" (today, yesterday, bill_missing). A range mixing both says "₹X verified + ₹Y estimate".
+A "Cost check" strip under the cards: last verified day, any unassigned ₹, any price corrected this month.
+Page title/header now come from `console-shell.tsx`; keep keerthi-sarav's layout (`px-7 py-6`, right-aligned range picker).
 - Checks: `npm run typecheck && npm run lint`; UI QA in the built-in browser (local frontend →
   `bash scripts/dev-backend.sh`), screenshots of AI Spend and Astro Tamil's client page.
 
 ## Task 8 — Docs
 `.agents/context/subsystem-notes.md` "AI Spend metering": cached tokens, source suffix, credits maths, price watch
-(and that no Google API exists). `.agents/decisions/log.md`: migration 402 row + decisions above.
+(and that no Google API exists), bill check (export setup, SKU map, "totals = bill").
+`.agents/decisions/log.md`: migration 411 row + decisions above.
 
 ## Order, checks, who
-1 → 2 → 3 → 4 → 5 → 6 → 7 → 8. Each test written first and seen failing. Then `/code-review`, `/simplify`,
-`cd backend && PYTHONUTF8=1 python -m pytest`, frontend typecheck + lint, UI QA.
-Planner (Opus): migration, Task 4, price-apply/checks in Task 5, every review. Sonnet: Tasks 2, 3, 5 parser, 6, 7.
-Haiku: test tables in test_queue_tasks, docs. No commit/push without Prem's OK; migration applied by Claude with OK.
+1 → 2 → 3 → 4 → 5 → 5B → 6 → 7 → 8. Each test written first and seen failing. Then `/code-review`, `/simplify`,
+`/security-review` (new secret + money figures), `cd backend && PYTHONUTF8=1 python -m pytest`, frontend typecheck
++ lint, UI QA.
+Planner (Opus): migration, Task 4, price-apply/checks in Task 5, all of 5B, every review. Sonnet: Tasks 2, 3,
+5 parser, 6, 7. Haiku: test tables in test_queue_tasks, docs. No commit/push without Prem's OK; migration applied
+by Claude with OK.
 
 ## Costs
 Build: 1 probe call ≈ ₹0.01; first price-watch run ≈ ₹0.75. Running: ≈ ₹2–10/month (LLM only on page change).
-Tokens on disk: one extra bigint per usage row.
+BigQuery: the export table is small (a few hundred rows a day); 4 queries a day stay inside BigQuery's free tier.
+Tokens on disk: two extra bigints per usage row.
 
 ## Not in scope
-Client-facing usage view; auto-reload; reading Google's bill (no API); Vertex as a price source; Jina/Groq prices
-(still manual).
+Client-facing usage view; auto-reload; Vertex as a price source; Jina/Groq prices (still manual; their spend is
+small and not on the Google bill).

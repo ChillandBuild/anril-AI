@@ -68,6 +68,7 @@ _NOTIFICATION_CONFIG_DEFAULT: dict = {
         "sms_low_balance": True,
         "booking_new": True,
         "booking_cancelled": True,
+        "booking_moved": True,
         "feedback_unhappy": True,
         "call_alerts_summary": True,
         "scheduled_template_failed": True,

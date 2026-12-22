@@ -279,10 +279,11 @@ def test_an_advance_holds_the_slot_and_sends_the_pay_link_once(w, order):
     w.pick("Confirm")
     (b,) = w.bookings()
     assert b["status"] == "held" and b["phone_checked"] is True
-    assert b["hold_until"] == bk.iso(ist("2026-11-24", "07:00"))    # the group 3 deadline, not 15 minutes
+    assert b["hold_until"] == bk.iso(NOW + timedelta(minutes=7))    # the customer's own booking: 7 minutes to pay
     assert order.await_args.kwargs["send_whatsapp_message"] is False
     assert [m.url for m in w.sent] == ["https://rzp.io/l/adv"]      # one message, with the pay button
-    assert "₹200" in w.last.body and "Tue 24 Nov, 7:00 AM" in w.last.body and "BK-0001" in w.last.body
+    assert "Pay the ₹200 advance within 7 minutes (by 9:37 AM) to confirm it" in w.last.body
+    assert "BK-0001" in w.last.body
 
 
 def test_too_many_no_shows_pay_an_advance(w, order, monkeypatch):
@@ -449,6 +450,7 @@ def test_move_keeps_the_booking_its_number_and_its_advance(w):
     assert b["start_at"] == bk.iso(ist("2026-11-26", "10:30")) and b["moved_count"] == 1
     assert (b["number"], b["deal_id"], b["advance_paise"], len(w.bookings())) == (1, "d9", 20000, 1)
     assert len(w.sent) == 1 and "is moved to Thu 26 Nov, 10:30 AM" in w.last.body
+    assert w.bells == ["booking_moved"]                              # the customer moved it, so staff hear about it
 
 
 def test_a_double_tap_on_the_move_moves_once(w, monkeypatch):
@@ -488,13 +490,13 @@ def _link_hold(w, **kw):
 
 
 def test_moving_a_link_booking_in_the_chat_proves_the_number(w):
-    """Their own WhatsApp is the number check: the unpaid slot gets the advance deadline, not the 15 minutes."""
+    """Their own WhatsApp is the number check: the unpaid slot gets its 7 minutes to pay, not the 15 minutes."""
     w.db.add("deals", id="d9", tenant_id=T1, stage="awaiting_payment", paid_paise=0, refunded_paise=0)
     b = _link_hold(w, advance_paise=20000, deal_id="d9")
     w.tap(f"bkc:ok:b.{b['id']}:{bc._mins(ist('2026-11-27', '10:00'))}:0:0")
     assert b["phone_checked"] is True and b["status"] == "held"
-    assert b["hold_until"] == bk.iso(NOW + timedelta(days=1))
-    assert "by " + bm.when_text(b["hold_until"]) in w.last.body
+    assert b["hold_until"] == bk.iso(NOW + timedelta(minutes=7))
+    assert "within 7 minutes (by 9:37 AM)" in w.last.body
 
 
 def test_my_booking_confirms_an_unproved_link_booking(w):
@@ -522,7 +524,7 @@ def test_confirming_an_advance_link_booking_in_the_chat_sends_the_pay_button(w):
              payment_link="https://rzp.io/l/adv", total_paise=80000)
     b = _link_hold(w, advance_paise=20000, deal_id="d9")
     w.tap(f"bkc:mine:{b['id']}")
-    assert b["hold_until"] == bk.iso(NOW + timedelta(days=1)) and w.last.url == "https://rzp.io/l/adv"
+    assert b["hold_until"] == bk.iso(NOW + timedelta(minutes=7)) and w.last.url == "https://rzp.io/l/adv"
     other = _link_hold(w, phone="+919000000009", start=ist("2026-11-27", "10:00"))
     w.tap(f"bkc:mine:{other['id']}")
     assert other["phone_checked"] is False and "couldn't find" in w.last.body

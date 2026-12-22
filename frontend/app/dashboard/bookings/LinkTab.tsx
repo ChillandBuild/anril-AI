@@ -162,7 +162,7 @@ export function LinkTab({ setup, canManage, onChanged }: { setup: BookingSetup; 
               <input id="r-adv-before" inputMode="decimal" value={showHours(rules.advance_before_min)} onChange={hours("advance_before_min")} disabled={!canManage} className={INPUT_CLS} />
             </Field>
           </div>
-          {advanceHoldWords(rules) ? <p className="text-sm text-ink-secondary">{advanceHoldWords(rules)} Halfway there, the customer gets one reminder to pay.</p> : null}
+          {advanceHoldWords(rules) ? <p className="text-sm text-ink-secondary">{advanceHoldWords(rules)}</p> : null}
           <div className="flex items-center justify-between gap-3 rounded-xl border border-[#eef2f6] px-3 py-2">
             <span className="text-sm font-semibold text-ink">One booking per phone per day</span>
             <SwitchPill on={rules.one_per_day} onChange={(v) => setRules((r) => ({ ...r, one_per_day: v }))} disabled={!canManage} aria-label="One booking per phone per day" />

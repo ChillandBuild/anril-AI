@@ -14,6 +14,8 @@ from datetime import date, datetime, timedelta, timezone
 logger = logging.getLogger(__name__)
 
 HOLD_MINUTES = 15
+PAY_MINUTES = 7                          # a customer booking themselves has this long to pay the advance (Prem, 22 Dec)
+CUSTOMER_SOURCES = ("link", "chat", "ai")  # booked by the customer: the public page, the chat flow, the AI in the chat
 STEP_MIN = 15
 LIVE = ("held", "booked", "came")
 
@@ -50,6 +52,16 @@ def advance_deadline(created: datetime, start: datetime, rules: dict) -> datetim
               start - timedelta(minutes=rule("advance_before_min")))
     shortest = created + timedelta(minutes=HOLD_MINUTES)
     return due if due > shortest else shortest
+
+
+def pay_deadline(now: datetime) -> datetime:
+    """A customer's own booking at the payment step: the slot is locked PAY_MINUTES, then freed if unpaid.
+    Staff bookings use advance_deadline (the owner's rule) instead."""
+    return now + timedelta(minutes=PAY_MINUTES)
+
+
+def customer_booking(booking: dict) -> bool:
+    return booking.get("source") in CUSTOMER_SOURCES
 
 
 class BookingError(Exception):

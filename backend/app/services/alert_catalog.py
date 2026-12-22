@@ -55,6 +55,7 @@ _CATALOG: tuple[dict, ...] = (
     {"key": "stock_low", "label": "An item is running low (under 3 left)", "area": "Stock", "who": ["owner"], "how": ["bell", "push"]},
     {"key": "course_seat_free", "label": "A course seat freed for someone on the waiting list", "area": "Courses", "who": ["owner"], "how": ["bell", "push"]},
     {"key": "booking_new", "label": "A new booking", "area": "Bookings", "who": ["team"], "how": ["bell", "push"]},
+    {"key": "booking_moved", "label": "A customer moved a booking", "area": "Bookings", "who": ["team"], "how": ["bell", "push"]},
     {"key": "booking_cancelled", "label": "A booking was cancelled", "area": "Bookings", "who": ["team"], "how": ["bell", "push"]},
     {"key": "feedback_unhappy", "label": "An unhappy customer", "area": "Feedback", "who": ["owner"], "how": ["bell", "push"]},
     {"key": "sms_low_balance", "label": "SMS balance is low", "area": "SMS", "who": ["owner"], "how": ["bell", "push"]},

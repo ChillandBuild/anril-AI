@@ -268,7 +268,7 @@ export default function BookingStatusPage() {
 
       {held && expired && (
         <section className="mt-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" role="alert">
-          <p className="text-sm text-slate-700">This time was released because the number wasn&apos;t confirmed. Book again.</p>
+          <p className="text-sm text-slate-700">{steps.numberConfirmed ? "The advance wasn't paid in time, so this time is no longer held. Book again." : "This time was released because the number wasn't confirmed. Book again."}</p>
           <a href={`/book/${encodeURIComponent(token)}`} className={`${primaryBtn} mt-3`}>Book again</a>
         </section>
       )}

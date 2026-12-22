@@ -273,7 +273,10 @@ describe("booking-link rules", () => {
     expect(validateRules({ ...ok, advance_before_min: 0 })).toBeNull();
   });
   it("says when an unpaid advance frees the slot", () => {
-    expect(advanceHoldWords(ok)).toBe("An unpaid advance frees the slot 24 hours after booking, or 3 hours before the visit if that comes first.");
+    expect(advanceHoldWords(ok)).toBe(
+      "When your staff book, an unpaid advance frees the slot 24 hours after booking, or 3 hours before the visit if that comes first; halfway there, the customer gets one reminder to pay. " +
+        "Customers booking themselves (link or chat) have 7 minutes to pay.",
+    );
     expect(advanceHoldWords({ ...ok, advance_before_min: 0 })).toContain("at the visit time");
     expect(advanceHoldWords({ ...ok, advance_wait_min: Number.NaN })).toBe("");
   });

@@ -31,7 +31,7 @@ const KNOWN = [
   "purchase_order", "supplier_message", "unmarked_bookings", "brain_digest", "scheduled_template_failed",
   "intake_trigger_failed", "system_error", "handover_new", "deal_double_payment", "intake_double_payment",
   "intake_paid", "intake_bridge_auth_failed", "intake_astro_push_failed", "intake_reply_undelivered", "lead_hot",
-  "booking_new", "booking_cancelled", "booking_call_now", "hot_lead_waiting", "refund_done", "stock_low", "course_seat_free",
+  "booking_new", "booking_cancelled", "booking_moved", "booking_call_now", "hot_lead_waiting", "refund_done", "stock_low", "course_seat_free",
   "call_tip", "shop_order", "order_new", "order_request", "order_balance_due",
 ];
 
@@ -102,8 +102,8 @@ describe("alertKindFor", () => {
 });
 
 describe("booking alerts", () => {
-  it("new and cancelled bookings need you, with an Open bookings button", () => {
-    for (const t of ["booking_new", "booking_cancelled"]) {
+  it("new, moved and cancelled bookings need you, with an Open bookings button", () => {
+    for (const t of ["booking_new", "booking_moved", "booking_cancelled"]) {
       expect(alertKindFor(t)).toMatchObject({ category: "needs_you", module: "Bookings", action: { label: "Open bookings" } });
     }
   });

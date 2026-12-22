@@ -352,8 +352,8 @@ def _customer_name(db, tenant_id: str, lead_id: str) -> str | None:
 async def _ask_advance(c: _Chat, booking: dict, name: str, url: str | None) -> bool:
     """The one message of a booking that waits for its advance: until when it is held, and the pay button."""
     amount = _rupees(int(booking.get("advance_paise") or 0))
-    body = (f"We are holding {name} on {bm.when_text(booking['start_at'])} for you. Pay the {amount} advance by "
-            f"{bm.when_text(booking['hold_until'])} to confirm it. Code {bm.booking_code(booking['number'])}.")
+    body = (f"We are holding {name} on {bm.when_text(booking['start_at'])} for you. Pay the {amount} advance "
+            f"{bm.pay_by_text(booking, bk._now())} to confirm it. Code {bm.booking_code(booking['number'])}.")
     if not url:
         return await c.say(body)
     if await shop_cod._send_url(c.db, c.tenant_id, c.lead_id, c.phone, body, "Pay advance", url):
