@@ -475,8 +475,6 @@ def _play(rec: Recording, line: str) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    import logging
-    logging.disable(logging.CRITICAL)
     sys.stdout.reconfigure(encoding="utf-8")
     verbose, names = "-v" in argv, [a for a in argv if not a.startswith("-")]
     rec, bad = Recording(), 0
@@ -507,4 +505,6 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    import logging
+    logging.disable(logging.CRITICAL)  # only here: in pytest it would silence every test after this one
     sys.exit(main(sys.argv[1:]))
