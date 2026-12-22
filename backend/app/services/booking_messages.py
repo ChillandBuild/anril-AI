@@ -35,6 +35,7 @@ CALL_NOW_AFTER = timedelta(minutes=60)
 QUIET_FROM, QUIET_TO = 22, 7   # no 2-hour reminder from 10 PM until 7 AM IST
 YES_TITLE, CANCEL_TITLE = "Yes, coming", "Cancel"
 YES_PREFIX, CANCEL_PREFIX = "bk_yes:", "bk_cancel:"
+MOVE_TITLE, CANCEL_BOOKING_TITLE = "Move", "Cancel booking"   # in-window buttons (services/booking_chat.py)
 
 # The two utility templates the owner submits once (Bookings > Booking link > Set up booking messages).
 BOOKING_TEMPLATES = {
@@ -346,6 +347,20 @@ def confirmation_text(b: dict) -> str:
             f"with {b['resource_name']}. Code {code}. Reply here if you need to change it.")
 
 
+def _change_payloads(db, tenant_id: str, b: dict) -> dict | None:
+    """{"move", "cancel"}: tap ids for changing this booking in the chat, or None (the owner's switch is off, or it
+    is past the cut-off). Only for messages inside the 24-hour window: the approved templates keep their buttons."""
+    try:
+        from app.services import booking_chat, bookings
+        settings = booking_chat.settings_if_on(db, tenant_id)
+        if not settings or b.get("status") not in ("held", "booked") or not bookings.before_cutoff(b, settings, _now()):
+            return None
+        return booking_chat.change_payloads(b["id"])
+    except Exception as e:  # the message itself matters more than its buttons
+        logger.warning("booking %s: no Move / Cancel buttons: %s", b.get("id"), e)
+        return None
+
+
 async def send_confirmation(db, tenant_id: str, booking_id: str) -> bool:
     return await _send_update(db, tenant_id, booking_id, "confirmed")
 
@@ -372,6 +387,8 @@ async def _send_update(db, tenant_id: str, booking_id: str, kind: str, *, reason
         elif kind == "moved":
             text = (f"Hi {name}, your {b['service_name']} booking {code} is moved to {when} "
                     f"with {b['resource_name']}.")
+            if b.get("status") == "held" and int(b.get("advance_paise") or 0) > 0 and b.get("hold_until"):
+                text += f" Pay the {_rupees(int(b['advance_paise']))} advance by {when_text(b['hold_until'])} to keep it."
             label = f"{when} (new time)"
         else:
             text = f"Hi {name}, your {b['service_name']} booking {code} for {when} is cancelled."
@@ -379,9 +396,13 @@ async def _send_update(db, tenant_id: str, booking_id: str, kind: str, *, reason
                 text += f" {reason.strip().rstrip('.')}."
             text += " Reply here to book another time."
             label = f"{when} (cancelled)"
+        change = await _io(_change_payloads, db, tenant_id, b) if kind != "cancelled" else None
+        buttons = [{"id": change["move"], "title": MOVE_TITLE},
+                   {"id": change["cancel"], "title": CANCEL_BOOKING_TITLE}] if change else None
         # A held slot is not confirmed yet: text only, inside the window, never the "booking is on" template.
         sid, why = await _deliver(db, tenant_id, b, text=text, template_key="update",
-                                  values=_update_values(b, label), text_only=b.get("status") == "held")
+                                  values=_update_values(b, label), text_only=b.get("status") == "held",
+                                  buttons=buttons)
         if not sid:
             logger.info("booking %s: %s message not sent (%s)", booking_id, kind, why)
         return bool(sid)
@@ -492,6 +513,22 @@ def _find_live_by_number(db, tenant_id: str, phone: str, number: int) -> dict | 
     return None
 
 
+async def number_proved(db, tenant_id: str, b: dict, lead_id: str | None = None) -> dict:
+    """The customer answered from the booking's own number (their code, or a tap in the chat): mark it checked and
+    link the chat's lead. A held booking may now be complete (booked, and they are told); one that still waits for
+    its advance is kept until the advance deadline. Returns the booking as it stands."""
+    patch: dict = {"phone_checked": True}
+    if lead_id and not b.get("lead_id"):
+        patch["lead_id"] = lead_id
+    db.table("bookings").update(patch).eq("id", b["id"]).eq("tenant_id", tenant_id).execute()
+    b = {**b, **patch}
+    if b.get("status") == "held":
+        b = await confirm_if_ready(db, tenant_id, b)
+        if b.get("status") == "held":
+            b = _extend_to_advance_deadline(db, tenant_id, b)
+    return b
+
+
 async def handle_booking_code(db, tenant_id: str, lead_id: str | None, phone: str, text: str) -> bool:
     """Inbound text with "BK-0012" (or "bk 12") for a live booking of THIS phone: mark the phone
     checked, link the chat's lead if empty, send the confirmation (now inside the 24 h window)."""
@@ -502,17 +539,9 @@ async def handle_booking_code(db, tenant_id: str, lead_id: str | None, phone: st
         b = _find_live_by_number(db, tenant_id, phone, int(m.group(1)))
         if not b:
             return False
-        patch: dict = {"phone_checked": True}
-        if lead_id and not b.get("lead_id"):
-            patch["lead_id"] = lead_id
-        db.table("bookings").update(patch).eq("id", b["id"]).eq("tenant_id", tenant_id).execute()
-        b = {**b, **patch}
         # A held website booking may now be complete: paid (or no advance) + number confirmed.
         was_held = b.get("status") == "held"
-        if was_held:
-            b = await confirm_if_ready(db, tenant_id, b)
-            if b.get("status") == "held":
-                b = _extend_to_advance_deadline(db, tenant_id, b)
+        b = await number_proved(db, tenant_id, b, lead_id)
         flipped = was_held and b.get("status") == "booked"  # confirm_if_ready already told them
         # Only a message that is about the code gets a reply and ends the chat flow. A long
         # message that merely mentions it ("is BK-12 still free on Friday, and also...") is the AI's.
@@ -987,6 +1016,9 @@ async def _send_reminder(db, tenant_id: str, b: dict, label: str) -> tuple[str |
             f"with {full['resource_name']}.{contact_line} Will you be there?")
     payloads = [f"{YES_PREFIX}{b['id']}", f"{CANCEL_PREFIX}{b['id']}"]
     buttons = [{"id": payloads[0], "title": YES_TITLE}, {"id": payloads[1], "title": CANCEL_TITLE}]
+    change = await _io(_change_payloads, db, tenant_id, full)
+    if change:      # reply buttons only: the template keeps the two WhatsApp approved
+        buttons.insert(1, {"id": change["move"], "title": MOVE_TITLE})
     sid, why = await _deliver(db, tenant_id, full, text=text, template_key=template_key, values=values,
                               buttons=buttons, payloads=payloads)
     if not sid:

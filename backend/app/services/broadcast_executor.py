@@ -1,4 +1,5 @@
 """Execute a scheduled broadcast row from the scheduled_broadcasts table."""
+import asyncio
 import csv
 import io
 import json
@@ -10,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 from app.db.supabase import get_supabase
-from app.services import coupons, reach_audience
+from app.services import broadcast_scores, coupons, reach_audience
 from app.services.entitlements import meter
 from app.services.meta_cloud import send_template_message
 from app.services.outbound_router import SenderPicker
@@ -394,10 +395,8 @@ async def execute_broadcast(row: dict) -> dict:
         # Each broadcast starts its own scoring slate at the tenant's Cold floor;
         # this intentionally does not modify the lead's global score or segment.
         sent_at = datetime.now(timezone.utc).isoformat()
-        sent_lead_ids_for_bls = [
-            r["lead_id"] for r in recipient_rows
-            if r.get("send_status") == "sent" and r.get("lead_id")
-        ]
+        to_score = await asyncio.to_thread(broadcast_scores.not_failed, db, tenant_id, recipient_rows)
+        sent_lead_ids_for_bls = [r["lead_id"] for r in to_score]
 
         # Freeze previous un-finalized rows for these leads
         if sent_lead_ids_for_bls:
@@ -423,8 +422,7 @@ async def execute_broadcast(row: dict) -> dict:
                 "arc_message_count": 0,
                 "broadcast_sent_at": sent_at,
             }
-            for r in recipient_rows
-            if r.get("send_status") == "sent" and r.get("lead_id")
+            for r in to_score
         ]
         if bls_rows:
             for i in range(0, len(bls_rows), 100):
@@ -435,10 +433,11 @@ async def execute_broadcast(row: dict) -> dict:
                     ).execute()
                 except Exception as bls_err:
                     logger.error(f"broadcast_lead_scores seed failed: {bls_err}")
+            await asyncio.to_thread(broadcast_scores.drop_already_failed, db, tenant_id, to_score)
 
         # Increment broadcast_count in lead_tag_interest for each successfully sent lead
-        if tag_id and bls_rows:
-            sent_lead_ids = [r["lead_id"] for r in bls_rows]
+        sent_lead_ids = [r["lead_id"] for r in recipient_rows if r.get("send_status") == "sent" and r.get("lead_id")]
+        if tag_id and sent_lead_ids:
             try:
                 existing_lti = (
                     db.table("lead_tag_interest")

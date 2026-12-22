@@ -443,6 +443,14 @@ export function validateRules(r: BookingSettings): string | null {
   return null;
 }
 
+/** The "Book inside the WhatsApp chat" switch: needs an active service to turn on; turning off always works. */
+export function chatBookingState(settings: Pick<Partial<BookingSettings>, "chat_on">, services: { active: boolean }[]) {
+  const on = settings.chat_on === true;
+  const ready = services.some((s) => s.active);
+  const note = ready ? null : on ? "There is no service to book, so this does nothing right now. Add a service." : "Add a service first, then turn this on.";
+  return { on, disabled: !on && !ready, note };
+}
+
 /** The advance deadline rule in plain words, "" while a box is empty. */
 export function advanceHoldWords(r: Pick<BookingSettings, "advance_wait_min" | "advance_before_min">): string {
   if (Number.isNaN(r.advance_wait_min) || Number.isNaN(r.advance_before_min)) return "";

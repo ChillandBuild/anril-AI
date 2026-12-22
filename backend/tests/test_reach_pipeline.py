@@ -294,11 +294,11 @@ class PicksTests(ReachBase):
                     "send_status": "sent", "created_at": now_iso(seconds=-5)})
         return phones
 
-    def post(self, phones, picks, lead_extra=None, run_loop=True, **extra):
+    def post(self, phones, picks, lead_extra=None, run_loop=True, send=None, **extra):
         """The real bulk_send; the send loop runs for real (Meta call faked) unless run_loop is False."""
         body = {"leads": [{"phone": p, "opt_in_source": "website", **(lead_extra or {})} for p in phones],
                 "template_name": "diwali", "schedule_type": "now", "picks": picks, **extra}
-        send = AsyncMock(return_value={"messages": [{"id": "wamid.1"}]})
+        send = send or AsyncMock(return_value={"messages": [{"id": "wamid.1"}]})
         held = {}
         with patch("app.routes.upload.template_status", return_value="APPROVED"), \
                 patch("app.routes.upload.get_best_number", new=AsyncMock(return_value={"id": "n1"})), \
@@ -322,6 +322,23 @@ class PicksTests(ReachBase):
                          ("opted_out_skip", "weekly_limit"))
         result = json.loads(next(r for r in self.db.rows("scheduled_broadcasts") if r["id"] == bid)["result"])
         self.assertEqual((result["sent"], result["skipped_weekly_limit"]), (2, 1))
+
+    def test_send_now_keeps_no_score_for_a_send_that_failed_before_the_run_ended(self):
+        from app.routes import webhook
+        for n, phone in enumerate(("+919000000071", "+919000000072")):
+            self.db.rows("leads").append({"id": U(f"fail{n}"), "tenant_id": T1, "phone": phone, "deleted_at": None,
+                                          "opt_in_source": "website"})
+
+        async def reply(*, to_number, **_kw):
+            if to_number.endswith("2"):   # the first one's failure arrives while the run is still sending
+                webhook._apply_status_updates(self.db, T1, [
+                    {"id": "wamid.71", "status": "failed", "errors": [{"code": 131042}]}])
+            return {"messages": [{"id": "wamid." + to_number[-2:]}]}
+
+        out, send = self.post(["+919000000071", "+919000000072"], [], send=AsyncMock(side_effect=reply))
+        self.assertEqual(send.await_count, 2)
+        scored = [r["lead_id"] for r in self.db.rows("broadcast_lead_scores") if r["broadcast_id"] == out["broadcast_id"]]
+        self.assertEqual(scored, [U("fail1")])
 
     def test_a_pick_in_another_spelling_still_counts(self):
         # eli (+919000000005) is already over the limit in the base fixture; the CSV spells her differently.

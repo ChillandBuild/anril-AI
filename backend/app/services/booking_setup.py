@@ -26,6 +26,7 @@ DEFAULT_RULES = {
     "no_show_limit": 2,
     "advance_wait_min": 1440,   # an unpaid advance holds the slot this long after booking ...
     "advance_before_min": 180,  # ... but never later than this long before the visit (migration 412)
+    "chat_on": False,           # customers book, move and cancel inside the WhatsApp chat (migration 415)
 }
 RULE_LIMITS = {
     "days_ahead": (1, 90),
@@ -156,9 +157,22 @@ def public_settings(settings: dict) -> dict:
     return {k: settings.get(k, DEFAULT_RULES[k]) for k in DEFAULT_RULES}
 
 
+def _chat_switch(db, tenant_id: str, on) -> dict:
+    """The patch for "Book inside the WhatsApp chat". The screen sends every rule each time, so an unchanged switch
+    is left out: saving the other rules must work while migration 415 is not applied."""
+    row = (db.table("booking_settings").select("*").eq("tenant_id", tenant_id).limit(1).execute().data or [{}])[0]
+    if on is None or bool(on) == bool(row.get("chat_on")):
+        return {}
+    if "chat_on" not in row:
+        raise BookingError("Booking inside the chat is not ready yet. Please try again later", 503)
+    if on and not list_services(db, tenant_id, active_only=True):
+        raise BookingError("Add a service first, then turn this on")
+    return {"chat_on": bool(on)}
+
+
 def update_settings(db, tenant_id: str, data: dict) -> dict:
     get_settings(db, tenant_id, create=True)
-    patch: dict = {}
+    patch: dict = _chat_switch(db, tenant_id, data.get("chat_on"))
     for key, (low, high) in RULE_LIMITS.items():
         if data.get(key) is None:
             continue

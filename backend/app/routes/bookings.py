@@ -139,12 +139,15 @@ class SettingsIn(BaseModel):
     no_show_limit: int | None = None
     advance_wait_min: int | None = None    # an unpaid advance holds the slot this long after booking ...
     advance_before_min: int | None = None  # ... but never later than this long before the visit
+    chat_on: bool | None = None            # book, move and cancel inside the WhatsApp chat
 
 
 @router.put("/settings")
 def put_settings(body: SettingsIn, ctx: dict = Depends(manage)):
     with _errors():
         saved = bsetup.update_settings(get_supabase(), ctx["tenant_id"], body.model_dump(exclude_unset=True))
+    from app.services import booking_ai
+    booking_ai.clear_cache(ctx["tenant_id"])    # the AI hears about the link / chat switch at once on this server
     return {"settings": bsetup.public_settings(saved)}
 
 

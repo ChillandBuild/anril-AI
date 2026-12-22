@@ -17,6 +17,8 @@ def _fake_module(monkeypatch, *, button=True, code=True, boom=False):
         return button
 
     async def handle_booking_code(db, tenant_id, lead_id, phone, text):
+        if boom:
+            raise RuntimeError("db down")
         seen["code"] = (tenant_id, lead_id, phone, text)
         return code
 
@@ -64,8 +66,10 @@ def test_unmatched_code_goes_on_to_the_ai(monkeypatch):
 
 
 def test_errors_never_raise(monkeypatch):
+    """A tap on our own button stays ours when it fails (before group 4 it went on to the AI); a typed code does not."""
     _fake_module(monkeypatch, boom=True)
-    assert _run("t1", "L1", "+9198", "button", {"button": {"payload": "bk_cancel:x"}}, "Cancel") is False
+    assert _run("t1", "L1", "+9198", "button", {"button": {"payload": "bk_cancel:x"}}, "Cancel") is True
+    assert _run("t1", "L1", "+9198", "text", {}, "BK-0012") is False
 
 
 def test_in_window_reply_button_is_handled(monkeypatch):

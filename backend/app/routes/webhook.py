@@ -371,29 +371,41 @@ async def _transcribe_whatsapp_audio(media_id: str, tenant_id: str) -> tuple[str
 
 
 async def _handle_booking_message(db, tenant_id: str, lead_id: str, phone: str, msg_type: str, msg: dict, body: str) -> bool:
-    """v9.2 Bookings: a reminder's "Yes, coming" / "Cancel" button (payload bk_yes:/bk_cancel:) or a
-    booking code ("BK-0012", sent from the booking page's WhatsApp button). True = handled: the
-    message is already saved in the chat, and it is NOT passed on to the AI. Never raises."""
+    """v9.2 Bookings: a tap on our own booking rows and buttons (bk_yes: / bk_cancel: on a reminder, bkc:... in the
+    chat booking lists) or a booking code ("BK-0012", sent from the booking page's WhatsApp button). True = handled:
+    the message is already saved in the chat, and it is NOT passed on to the AI. A tap is always handled, even one
+    that fails or is stale. Never raises."""
+    payload = _button_payload(msg_type, msg)
+    if payload.startswith(("bk_", "bkc:")):
+        try:
+            from app.services import booking_chat
+            _stamp_inbound(db, tenant_id, lead_id)
+            handle = booking_chat.handle_tap if payload.startswith("bkc:") else booking_chat.handle_reminder_tap
+            await handle(db, tenant_id, lead_id, phone, payload)
+        except Exception as e:
+            logger.error(f"booking tap failed tenant={tenant_id}: {type(e).__name__}: {e}")
+        return True
+    if msg_type != "text" or "bk" not in (body or "").lower():
+        return False
     try:
         from app.services import booking_messages
-        # Outside the 24h window the reminder is a template: a tap arrives as type "button" with
-        # the payload. Inside it the reminder is sent as reply buttons: a tap arrives as type
-        # "interactive" with button_reply.id. Both carry "bk_yes:<id>" / "bk_cancel:<id>".
-        if msg_type == "button":
-            payload = ((msg.get("button") or {}).get("payload") or "").strip()
-        elif msg_type == "interactive":
-            payload = str(((msg.get("interactive") or {}).get("button_reply") or {}).get("id") or "").strip()
-        else:
-            payload = ""
-        if payload.startswith("bk_"):
-            return bool(await booking_messages.handle_booking_button(db, tenant_id, phone, payload))
-        if msg_type in ("button", "interactive"):
-            return False
-        if msg_type == "text" and body and "bk" in body.lower():
-            return bool(await booking_messages.handle_booking_code(db, tenant_id, lead_id, phone, body))
+        return bool(await booking_messages.handle_booking_code(db, tenant_id, lead_id, phone, body))
     except Exception as e:
         logger.error(f"booking message handling failed tenant={tenant_id}: {type(e).__name__}: {e}")
     return False
+
+
+def _inbound_stamp() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _stamp_inbound(db, tenant_id: str, lead_id: str) -> None:
+    """The 24-hour window (confirmations, reply buttons) reads leads.last_inbound_at, which otherwise only the AI
+    path stamps; a message answered before the AI never reaches it. Never raises."""
+    try:
+        db.table("leads").update({"last_inbound_at": _inbound_stamp()}).eq("id", lead_id).eq("tenant_id", tenant_id).execute()
+    except Exception as e:
+        logger.warning(f"last_inbound_at not stamped for lead {lead_id}: {e}")
 
 
 def _button_payload(msg_type: str, msg: dict) -> str:
@@ -479,13 +491,7 @@ async def _handle_shop_message(db, tenant_id: str, lead_id: str, phone: str, msg
             return False
         payload = _button_payload(msg_type, msg)
         if payload.startswith(("shop:", "cod_yes:", "cod_no:")) or msg_type in ("text", "order"):
-            # The 24-hour window (COD confirm buttons, the shop's replies) reads leads.last_inbound_at, which
-            # otherwise only the AI path stamps; a message the shop answers never reaches it.
-            try:
-                stamp = {"last_inbound_at": datetime.now(timezone.utc).isoformat()}
-                db.table("leads").update(stamp).eq("id", lead_id).eq("tenant_id", tenant_id).execute()
-            except Exception as stamp_err:
-                logger.warning(f"shop: last_inbound_at not stamped for lead {lead_id}: {stamp_err}")
+            _stamp_inbound(db, tenant_id, lead_id)
         if msg_type == "order":
             # A cart is always the shop's: answered there, and never passed to the AI as "Sent a cart".
             await shop_chat.handle(db, tenant_id, lead_id, phone, "", "", new_customer, order=msg.get("order") or {})
@@ -708,6 +714,12 @@ async def _process_inbound_message_background(
             from app.services.reply_debounce import wait_for_quiet
             if not await wait_for_quiet(db, tenant_id, lead_id, "meta_message_id", meta_message_id):
                 return
+            # "book", "move my booking": the tap list opens without the AI (the owner's switch). Last before the
+            # reply, so the shop's steps, star feedback, forms and quotes have all had their turn.
+            from app.services import booking_chat
+            if await booking_chat.handle_words(db, tenant_id, lead_id, phone, body):
+                _stamp_inbound(db, tenant_id, lead_id)
+                return
             try:
                 from app.services.context_builder import build_scorer_context
                 context_block = build_scorer_context(lead_id, db)
@@ -863,6 +875,13 @@ def _apply_status_updates(db, tenant_id: str, statuses: list) -> None:
                                 .execute()
                         except Exception as _fd_err:
                             logger.warning(f"broadcast_recipients fail_detail update failed: {_fd_err}")
+                # A broadcast that never reached them takes no credit for their later chats.
+                if status == "failed":
+                    try:
+                        from app.services import broadcast_scores
+                        broadcast_scores.drop_failed(db, tenant_id, message_id)
+                    except Exception as _bs_err:
+                        logger.warning(f"Removing the broadcast score for failed {message_id} failed: {_bs_err}")
                 # Lead proved reachable again — clear any stale undeliverable flag.
                 if status in ("delivered", "read") and updated.data:
                     reachable_lead_id = updated.data[0].get("lead_id")

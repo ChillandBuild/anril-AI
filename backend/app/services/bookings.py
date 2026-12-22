@@ -420,6 +420,11 @@ TOO_MANY_HOLDS = "Too many bookings waiting — please confirm one on WhatsApp f
 MAX_UPCOMING_PER_PHONE = 2
 MAX_HOLDS_PER_BUSINESS = 20
 MAX_CUSTOMER_MOVES = 3
+NO_PAY_LINK = "Couldn't make the payment link, please try again"
+# In the WhatsApp chat the number is the customer's own, so the words can say what is in the way.
+CHAT_DAY = "You already have a booking that day."
+CHAT_MAX = f"You already have {MAX_UPCOMING_PER_PHONE} bookings coming up."
+CHAT_SAME = "You already have a booking at that time."
 
 
 def _phone_day_error(public: bool = False) -> BookingError:
@@ -541,10 +546,14 @@ def _changed() -> BookingError:
     return BookingError(CHANGED, 409)
 
 
-def _transition(db, tenant_id: str, booking_id: str, allowed: tuple[str, ...], patch: dict) -> dict:
-    """Update only while the booking is still in one of `allowed` statuses. Losing a race = a plain 409."""
-    rows = (db.table("bookings").update(patch).eq("id", booking_id).eq("tenant_id", tenant_id)
-            .in_("status", list(allowed)).execute().data or [])
+def _transition(db, tenant_id: str, booking_id: str, allowed: tuple[str, ...], patch: dict, seen_start=None) -> dict:
+    """Update only while the booking is still in one of `allowed` statuses (and, with seen_start, still at that
+    time). Losing a race = a plain 409."""
+    q = (db.table("bookings").update(patch).eq("id", booking_id).eq("tenant_id", tenant_id)
+         .in_("status", list(allowed)))
+    if seen_start is not None:
+        q = q.eq("start_at", seen_start)
+    rows = q.execute().data or []
     if not rows:
         raise _changed()
     return rows[0]
@@ -577,10 +586,20 @@ def clean_public_name(raw: str | None) -> str:
     return text[:60]
 
 
-def _upcoming_live(db, tenant_id: str, phone: str, now: datetime) -> int:
-    rows = (db.table("bookings").select("id").eq("tenant_id", tenant_id).eq("phone", phone)
-            .in_("status", ["held", "booked"]).gte("start_at", iso(now)).execute().data or [])
-    return len(rows)
+def upcoming(db, tenant_id: str, phone: str, now: datetime) -> list[dict]:
+    """This phone's held and booked bookings from now on, soonest first."""
+    return (db.table("bookings").select("*").eq("tenant_id", tenant_id).eq("phone", phone)
+            .in_("status", ["held", "booked"]).gte("start_at", iso(now)).order("start_at").execute().data or [])
+
+
+def _undo_if_beaten(db, tenant_id: str, saved: dict, now: datetime) -> None:
+    """Chat bookings: two Confirm taps can both pass the checks before either is saved. Booking numbers go up in
+    the order they are saved, so the later one sees the earlier one here and takes itself back."""
+    mine = [b for b in upcoming(db, tenant_id, saved["phone"], now) if int(b["number"]) < int(saved["number"])]
+    same = any(parse_ts(b["start_at"]) == parse_ts(saved["start_at"]) for b in mine)
+    if same or len(mine) >= MAX_UPCOMING_PER_PHONE:
+        db.table("bookings").delete().eq("id", saved["id"]).eq("tenant_id", tenant_id).execute()
+        raise BookingError(CHAT_SAME if same else CHAT_MAX, 409)
 
 
 def _unchecked_holds(db, tenant_id: str, now: datetime) -> int:
@@ -592,7 +611,7 @@ def _unchecked_holds(db, tenant_id: str, now: datetime) -> int:
 def _create_sync(db, tenant_id: str, *, service_id: str, resource_id: str | None, start_at, phone: str,
                  customer_name: str | None, lead_id: str | None, source: str, note: str | None,
                  send_advance_link: bool, public: bool, created_by: str | None,
-                 allowed_resources: list[dict] | None) -> dict:
+                 allowed_resources: list[dict] | None, in_chat: bool = False) -> dict:
     """Every database step of making a booking up to and including the insert. Returns what the rest needs."""
     from app.routes.upload import _normalize_phone
     from app.services import booking_orders
@@ -613,18 +632,19 @@ def _create_sync(db, tenant_id: str, *, service_id: str, resource_id: str | None
                                .eq("tenant_id", tenant_id).eq("service_id", service_id).execute().data or []]
     service = bsetup.with_catalog_price(db, tenant_id, service)     # what the order will bill
     settings = bsetup.get_settings(db, tenant_id)
-    candidates = _free_columns(db, tenant_id, service, resource_id, start, settings, staff=not public,
-                               allowed=allowed_resources)
+    candidates = _free_columns(db, tenant_id, service, resource_id, start, settings,
+                               staff=not (public or in_chat), allowed=allowed_resources)
     if not candidates:
         raise BookingError(NOT_FREE, 409)
     day = ist_date(start)
     day_guard = bool(settings.get("one_per_day", True))
+    day_error = BookingError(CHAT_DAY, 409) if in_chat else _phone_day_error(public)
     if day_guard and _phone_has_live(db, tenant_id, norm, day):
-        raise _phone_day_error(public)
+        raise day_error
     now = _now()
+    if (public or in_chat) and len(upcoming(db, tenant_id, norm, now)) >= MAX_UPCOMING_PER_PHONE:
+        raise BookingError(CHAT_MAX, 409) if in_chat else _phone_day_error(True)
     if public:
-        if _upcoming_live(db, tenant_id, norm, now) >= MAX_UPCOMING_PER_PHONE:
-            raise _phone_day_error(True)
         if _unchecked_holds(db, tenant_id, now) >= MAX_HOLDS_PER_BUSINESS:
             raise BookingError(TOO_MANY_HOLDS, 429)
         name = clean_public_name(customer_name)
@@ -641,7 +661,7 @@ def _create_sync(db, tenant_id: str, *, service_id: str, resource_id: str | None
             lead_id = None
 
     advance = 0
-    if public or send_advance_link:
+    if public or in_chat or send_advance_link:
         advance = booking_orders.advance_due(tenant_id, service, _no_shows(db, tenant_id, norm), int(settings["no_show_limit"]))
     # A link booking is ALWAYS held: it becomes booked once the phone is proved (and any advance paid). Any other
     # booking that needs an advance (staff, chat) waits held too, until the advance deadline (booking rules).
@@ -675,9 +695,9 @@ def _create_sync(db, tenant_id: str, *, service_id: str, resource_id: str | None
                     taken = True
                     break
                 if kind == "phone_day":
-                    raise _phone_day_error(public)
+                    raise day_error
                 if kind == "unique" and day_guard and _phone_has_live(db, tenant_id, norm, day):
-                    raise _phone_day_error(public)
+                    raise day_error
                 if kind in ("number", "unique"):
                     continue
                 raise
@@ -685,6 +705,8 @@ def _create_sync(db, tenant_id: str, *, service_id: str, resource_id: str | None
             break
     if not saved:
         raise _taken_error() if candidates and taken else BookingError("Could not save the booking, please try again")
+    if in_chat:
+        _undo_if_beaten(db, tenant_id, saved, now)
     return {"saved": saved, "service": service, "resource": resource, "advance": advance, "hold": hold, "now": now}
 
 
@@ -704,13 +726,14 @@ def _release_orphan_order(db, tenant_id: str, booking: dict, err: Exception | No
         logger.warning("booking %s: could not release the orphan order: %s", booking.get("id"), e)
 
 
-def _after_create_sync(db, tenant_id: str, saved: dict, service: dict, resource: dict, source: str) -> dict:
+def _after_create_sync(db, tenant_id: str, saved: dict, service: dict, resource: dict, source: str,
+                       in_chat: bool = False) -> dict:
     if saved["status"] != "booked":
         if source != "link":   # staff or chat booking waiting for its advance: it is on the calendar for the lead
             sync_lead_mirror(db, tenant_id, saved.get("lead_id"), set_booked_at=True)
         return saved       # an unchecked link hold: no lead mirror, no bell, no message. The flip to booked does those.
     sync_lead_mirror(db, tenant_id, saved.get("lead_id"), set_booked_at=True)
-    if source in ("link", "ai"):
+    if source in ("link", "ai") or in_chat:      # the customer made it, so staff hear about it
         notify(db, tenant_id, "booking_new", saved, service_name=service["name"], resource=resource)
     return saved
 
@@ -718,11 +741,14 @@ def _after_create_sync(db, tenant_id: str, saved: dict, service: dict, resource:
 async def create_booking(db, tenant_id: str, *, service_id: str, resource_id: str | None, start_at, phone: str,
                          customer_name: str | None = None, lead_id: str | None = None, source: str = "phone",
                          note: str | None = None, send_advance_link: bool = False, public: bool = False,
-                         created_by: str | None = None, allowed_resources: list[dict] | None = None) -> tuple[dict, dict]:
+                         created_by: str | None = None, allowed_resources: list[dict] | None = None,
+                         in_chat: bool = False) -> tuple[dict, dict]:
     """Make a booking. Returns (row, info) with info = {"payment_url", "advance_error", "service", "resource"}.
 
     public=True is the customer's link: rules for notice and days ahead apply, and the booking is held 15 minutes
-    for the number check. A staff or chat booking with an advance is held until the advance deadline
+    for the number check. in_chat=True is the customer tapping Confirm in WhatsApp (services/booking_chat.py): the
+    same customer rules, no number check (it is their own chat), and the caller sends the pay link.
+    A staff or chat booking with an advance is held until the advance deadline
     (booking_setup.advance_deadline); without one it is booked straight away. Database work runs in a worker
     thread; only the real awaits (the order, the WhatsApp message) stay on the event loop.
     """
@@ -731,14 +757,15 @@ async def create_booking(db, tenant_id: str, *, service_id: str, resource_id: st
     made = await asyncio.to_thread(
         _create_sync, db, tenant_id, service_id=service_id, resource_id=resource_id, start_at=start_at, phone=phone,
         customer_name=customer_name, lead_id=lead_id, source=source, note=note, send_advance_link=send_advance_link,
-        public=public, created_by=created_by, allowed_resources=allowed_resources)
+        public=public, created_by=created_by, allowed_resources=allowed_resources, in_chat=in_chat)
     saved, service, resource, advance, hold, now = (made[k] for k in ("saved", "service", "resource", "advance", "hold", "now"))
 
     info: dict = {"payment_url": None, "advance_error": None, "service": service, "resource": resource}
     if advance > 0:
         try:
             order = await booking_orders.create_advance_order(
-                tenant_id, saved, service, advance, send_whatsapp_message=not public, created_by=created_by, db=db)
+                tenant_id, saved, service, advance, send_whatsapp_message=not (public or in_chat),
+                created_by=created_by, db=db)
             paid_part = {"deal_id": order["deal_id"], "advance_paise": min(advance, int(order.get("advance") or advance))}
             info["payment_url"] = order.get("payment_url")
 
@@ -748,7 +775,7 @@ async def create_booking(db, tenant_id: str, *, service_id: str, resource_id: st
             saved = await asyncio.to_thread(_reread)
         except Exception as e:     # any failure: a hold with no way to pay must not block the column
             logger.warning("booking %s: advance order failed: %s", saved["id"], e)
-            if public:
+            if public or in_chat:
                 def _undo():
                     _release_orphan_order(db, tenant_id, saved, e)
                     db.table("bookings").update({
@@ -757,7 +784,7 @@ async def create_booking(db, tenant_id: str, *, service_id: str, resource_id: st
                     }).eq("id", saved["id"]).eq("tenant_id", tenant_id).execute()
                     sync_lead_mirror(db, tenant_id, saved.get("lead_id"))
                 await asyncio.to_thread(_undo)
-                raise BookingError("Couldn't make the payment link, please try again", 503)
+                raise BookingError(NO_PAY_LINK, 503)
             info["advance_error"] = str(e) if isinstance(e, booking_orders.BookingOrderError) else "Could not make the payment link"
 
             # Staff/chat: no way to pay, so it is simply booked (as before advances held the slot), error shown.
@@ -767,7 +794,7 @@ async def create_booking(db, tenant_id: str, *, service_id: str, resource_id: st
                 db.table("bookings").update(patch_no_advance).eq("id", saved["id"]).eq("tenant_id", tenant_id).execute()
             await asyncio.to_thread(_no_advance)
             saved = {**saved, **patch_no_advance}
-    saved = await asyncio.to_thread(_after_create_sync, db, tenant_id, saved, service, resource, source)
+    saved = await asyncio.to_thread(_after_create_sync, db, tenant_id, saved, service, resource, source, in_chat)
     if saved["status"] == "booked":
         await _message("send_confirmation", db, tenant_id, saved["id"])
     return saved, info
@@ -794,15 +821,32 @@ def _need_live(booking: dict, what: str) -> None:
         raise BookingError(f"This booking is already {booking['status'].replace('_', ' ')}, so it cannot be {what}")
 
 
+def check_customer_move(booking: dict, rules: dict) -> None:
+    """The owner's cut-off and the limit on how often a customer may move one booking."""
+    _need_live(booking, "moved")
+    if not before_cutoff(booking, rules):
+        raise BookingError("It is too close to the time to change this online. Please call the business", 403)
+    if int(booking.get("moved_count") or 0) >= MAX_CUSTOMER_MOVES:
+        raise BookingError("Please call the business to change it again", 403)
+
+
+def _moved_hold(booking: dict, start: datetime, rules: dict, now: datetime) -> dict:
+    """A slot waiting for its advance gets the new time's deadline (never under 15 minutes from now): the old one
+    could run past the new visit. A link hold still waiting for the number check keeps its 15 minutes."""
+    if booking["status"] != "held" or not booking.get("hold_until") or int(booking.get("advance_paise") or 0) <= 0 \
+            or (booking.get("source") == "link" and not booking.get("phone_checked")):
+        return {}
+    created = parse_ts(booking.get("created_at") or now)
+    return {"hold_until": iso(max(bsetup.advance_deadline(created, start, rules), now + timedelta(minutes=HOLD_MINUTES)))}
+
+
 def _move_sync(db, tenant_id: str, booking_id: str, start_at, resource_id: str | None, by: str,
-               allowed_resources: list[dict] | None) -> dict:
+               allowed_resources: list[dict] | None, seen_start=None) -> dict:
     booking = get_booking(db, tenant_id, booking_id)
     _need_live(booking, "moved")
     settings = bsetup.get_settings(db, tenant_id)
-    if by == "customer" and not before_cutoff(booking, settings):
-        raise BookingError("It is too close to the time to change this online. Please call the business", 403)
-    if by == "customer" and int(booking.get("moved_count") or 0) >= MAX_CUSTOMER_MOVES:
-        raise BookingError("Please call the business to change it again", 403)
+    if by == "customer":
+        check_customer_move(booking, settings)
     start = parse_ts(start_at)
     _check_start(start)
     service = bsetup.get_service(db, tenant_id, booking["service_id"])
@@ -827,12 +871,12 @@ def _move_sync(db, tenant_id: str, booking_id: str, start_at, resource_id: str |
         "moved_count": int(booking.get("moved_count") or 0) + 1,
         # a new time needs a fresh yes and fresh reminders
         "confirmed_at": None, "call_now_at": None, "reminder_day_sent_at": None, "reminder_2h_sent_at": None,
-        "reminder_wamid": None, "updated_at": iso(_now()),
+        "reminder_wamid": None, "updated_at": iso(_now()), **_moved_hold(booking, start, settings, _now()),
     }
     done = None
     for column in candidates:
         try:
-            _transition(db, tenant_id, booking_id, ("held", "booked"), {**patch, "resource_id": column["id"]})
+            _transition(db, tenant_id, booking_id, ("held", "booked"), {**patch, "resource_id": column["id"]}, seen_start)
             done = {**booking, **patch, "resource_id": column["id"]}
             break
         except BookingError:
@@ -851,10 +895,11 @@ def _move_sync(db, tenant_id: str, booking_id: str, start_at, resource_id: str |
 
 
 async def move_booking(db, tenant_id: str, booking_id: str, start_at, resource_id: str | None = None, *,
-                       by: str = "staff", allowed_resources: list[dict] | None = None) -> dict:
+                       by: str = "staff", allowed_resources: list[dict] | None = None, seen_start=None) -> dict:
     """Move to another time (and column). by='customer' only before the cancel/move cutoff and only inside
-    the customer rules (notice, days ahead)."""
-    moved = await asyncio.to_thread(_move_sync, db, tenant_id, booking_id, start_at, resource_id, by, allowed_resources)
+    the customer rules (notice, days ahead). seen_start: the start_at the caller read; moved meanwhile = a 409."""
+    moved = await asyncio.to_thread(_move_sync, db, tenant_id, booking_id, start_at, resource_id, by, allowed_resources,
+                                    seen_start)
     await _message("send_moved", db, tenant_id, booking_id)
     return moved
 

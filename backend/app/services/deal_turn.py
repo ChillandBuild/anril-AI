@@ -15,7 +15,7 @@ import json
 import logging
 import re
 
-from app.services import choices, deal_actions, deal_engine, intake
+from app.services import booking_ai, choices, deal_actions, deal_engine, intake
 
 logger = logging.getLogger(__name__)
 
@@ -596,6 +596,7 @@ class _Attached:
         self.quote: str | None = None
         self.images: list[str] = []
         self.files: list[str] = []
+        self.booking: dict | None = None
         self.handover = False
 
     def add(self, outcome: deal_actions.Outcome) -> None:
@@ -604,10 +605,11 @@ class _Attached:
         self.quote = outcome.quote_text or self.quote
         self.images += [i for i in outcome.image_item_ids if i not in self.images]
         self.files += [f for f in outcome.file_ids if f not in self.files]
+        self.booking = outcome.booking or self.booking
         self.handover = self.handover or outcome.handover
 
     def any(self) -> bool:
-        return bool(self.menu or self.link or self.quote or self.images or self.files)
+        return bool(self.menu or self.link or self.quote or self.images or self.files or self.booking)
 
     def notes(self, ctx: deal_actions.DealContext) -> list[str]:
         lines = []
@@ -622,6 +624,8 @@ class _Attached:
             lines.append(f"Photos of {names} will be sent after your message.")
         if self.files:
             lines.append("The file you picked will be sent right after your message; do not call send_file for it again.")
+        if self.booking:
+            lines.append("The booking list will be sent right after your message; do not call start_booking again.")
         if self.handover:
             lines.append(
                 "A person on the team has been alerted and will reply in this chat. Tell the "
@@ -632,6 +636,7 @@ class _Attached:
     def outcome(self, refusals: tuple[str, ...]) -> deal_actions.Outcome:
         return deal_actions.Outcome(
             self.menu, self.link, refusals, self.handover, self.quote, tuple(self.images), tuple(self.files),
+            self.booking,
         )
 
 
@@ -760,6 +765,9 @@ async def converse_once(
         choice_args = _choice_args(calls)
         if choice_args:
             draft = str(choice_args.get("message") or "") or draft
+        booking_words = _booking_words(calls)
+        if ctx.buttons_enabled and booking_words:
+            draft = draft or booking_words
         draft, removed_url = strip_payment_urls(strip_placeholders(draft))
         draft, invented_links = strip_unverified_links(draft, trusted_text)
         if attempt == 0 and line_said_before and _said_handover_line(draft, handover_line):
@@ -836,7 +844,7 @@ async def _classify_choices(
     """The safety net: a reply that asks a question but matched no choice pattern is read by one
     small timed call, so a pick written in any language still gets its buttons. Statements,
     replies that already carry a menu or a payment link, and channels without buttons skip it."""
-    if (attached.menu or attached.link or attached.quote or attached.handover or not ctx.buttons_enabled
+    if (attached.menu or attached.link or attached.quote or attached.booking or attached.handover or not ctx.buttons_enabled
             or not choices.might_offer_choice(text)):
         return
     found = await choices.classify(text, customer_message, llm, tenant_id, timeout=CHOICE_CLASSIFY_TIMEOUT)
@@ -864,6 +872,9 @@ def _attach_choices(
     naming two or more packages, a question about a detail with fixed options, options
     written inline in the question ("Morning, Afternoon or Evening?")."""
     body, options = choices.extract(text)
+    if attached.booking:
+        attached.menu = None  # the booking list comes right after: one thing to tap, not two
+        return body or text
     if attached.menu and attached.menu.get("kind") == "form":
         return body or CHOICE_BODY_FALLBACK  # a WhatsApp Form the AI chose: its button goes under the words
     if attached.menu and not attached.menu.get("field_key") and not _menu_fits(body, attached.menu, ctx):
@@ -906,16 +917,29 @@ def _attach_choices(
     return body or CHOICE_BODY_FALLBACK
 
 
+def _booking_words(calls: list[dict]) -> str:
+    """The reply that came inside a start_booking call (a fixed line when the model left it out), so starting the
+    booking list never needs a second model call. "" when the call was not made."""
+    args = _tool_args(calls, booking_ai.TOOL_START)
+    if args is None:
+        return ""
+    return str(args.get("message") or "").strip() or booking_ai.START_WORDS
+
+
 def _choice_args(calls: list[dict]) -> dict:
+    return _tool_args(calls, choices.TOOL_NAME) or {}
+
+
+def _tool_args(calls: list[dict], name: str) -> dict | None:
     for call in calls:
         func = call.get("function") or {}
-        if func.get("name") == choices.TOOL_NAME:
+        if func.get("name") == name:
             try:
                 args = json.loads(func.get("arguments") or "{}")
             except (ValueError, TypeError):
                 return {}
             return args if isinstance(args, dict) else {}
-    return {}
+    return None
 
 
 def _offering_levels(ctx: deal_actions.DealContext) -> list[list[dict]]:

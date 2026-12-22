@@ -55,7 +55,7 @@ async def _new_order(tenant_id: str, booking: dict, service: dict, *, created_by
         raise BookingOrderError("This service is not in the catalogue yet; save it again on Services & timings")
     number = f"BK-{int(booking['number']):04d}"
     try:
-        return await deals.create_deal(
+        made = await deals.create_deal(
             tenant_id,
             booking["lead_id"],
             [{"catalog_item_id": service["catalog_item_id"], "qty": 1}],
@@ -65,6 +65,7 @@ async def _new_order(tenant_id: str, booking: dict, service: dict, *, created_by
             created_by=created_by,
             db=db,
         )
+        return made["deal"]
     except deals.DealError as e:
         raise BookingOrderError(str(e)) from e
 

@@ -63,6 +63,7 @@ class Outcome:
     quote_text: str | None = None  # product quote summary + its payment link, rendered by code
     image_item_ids: tuple[str, ...] = ()
     file_ids: tuple[str, ...] = ()  # shop files (catalog_files) sent after the reply
+    booking: dict | None = None     # start_booking: {"what", "service"}, the tap list sent after the reply
 
 
 class _Turn:
@@ -78,12 +79,13 @@ class _Turn:
         self.quote_text: str | None = None
         self.image_item_ids: list[str] = []
         self.file_ids: list[str] = []
+        self.booking: dict | None = None
         self.link_failed = False
 
     def outcome(self) -> Outcome:
         return Outcome(
             self.menu, self.payment_link, tuple(self.refusals), self.handover,
-            self.quote_text, tuple(self.image_item_ids), tuple(self.file_ids),
+            self.quote_text, tuple(self.image_item_ids), tuple(self.file_ids), self.booking,
         )
 
 
@@ -950,6 +952,15 @@ async def _send_file(ctx: DealContext, args: dict, turn: _Turn) -> str | None:
     return None
 
 
+async def _start_booking(ctx: DealContext, args: dict, turn: _Turn) -> str | None:
+    """The booking tap list goes out right after the reply (services/booking_chat.py)."""
+    if not ctx.buttons_enabled:
+        return "start_booking refused: the list only opens on WhatsApp."
+    what = args.get("what") if args.get("what") in ("move", "cancel") else "book"
+    turn.booking = {"what": what, "service": str(args.get("service") or "")}
+    return None
+
+
 async def _note_stock_request(ctx: DealContext, args: dict, turn: _Turn) -> str | None:
     """The customer asked for something out of stock: they go on "Asked but out of stock"
     (services/stock_asks.py), and on the back-in-stock list once wants_message is true."""
@@ -1000,6 +1011,7 @@ _EXECUTORS = {
     "send_form": _send_form,
     "note_out_of_stock_request": _note_stock_request,
     "send_file": _send_file,
+    "start_booking": _start_booking,
     "join_batch_waitlist": _join_course_waitlist,
 }
 

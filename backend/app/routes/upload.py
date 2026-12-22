@@ -17,7 +17,7 @@ from app.services.delivery_status import nearest_record, nearest_status, parse_t
 from app.services.gemini_client import gemini_extract_contacts_csv
 from app.services.growth import get_or_create_campaign, record_stage_event, sync_follow_up_jobs
 from app.services.meta_cloud import send_template_message
-from app.services import coupons, send_reasons
+from app.services import broadcast_scores, coupons, send_reasons
 from app.services.broadcast_executor import next_send_time
 from app.services import reach_audience, reach_results, reports_campaigns
 from app.services.reports_common import phone_cell
@@ -1058,6 +1058,7 @@ async def _execute_immediate_send(
 
             if sent > 0:
                 initial_score, initial_segment = new_lead_score_and_segment(tenant_id)
+                to_score = await asyncio.to_thread(broadcast_scores.not_failed, db, tenant_id, recipient_rows)
                 bls_rows = [
                     {
                         "tenant_id": tenant_id,
@@ -1070,8 +1071,7 @@ async def _execute_immediate_send(
                         "arc_message_count": 0,
                         "broadcast_sent_at": broadcast_timestamp.isoformat(),
                     }
-                    for r in recipient_rows
-                    if r.get("send_status") == "sent" and r.get("lead_id")
+                    for r in to_score
                 ]
                 if bls_rows:
                     for i in range(0, len(bls_rows), 100):
@@ -1082,6 +1082,7 @@ async def _execute_immediate_send(
                             ).execute()
                         except Exception as bls_err:
                             logger.error(f"broadcast_lead_scores seed failed: {bls_err}")
+                    await asyncio.to_thread(broadcast_scores.drop_already_failed, db, tenant_id, to_score)
 
         if deferred_leads:
             try:
@@ -3343,7 +3344,7 @@ async def download_broadcast_tag_csv(
 
     recipients_resp = (
         db.table("broadcast_recipients")
-        .select("lead_id, phone, name, created_at")
+        .select("lead_id, phone, name, created_at, meta_message_id")
         .eq("tenant_id", tenant_id)
         .eq("broadcast_id", broadcast_id)
         .eq("send_status", "sent")
@@ -3441,6 +3442,12 @@ async def download_broadcast_tag_csv(
                 }
         except Exception:
             pass
+    # The window above starts when the broadcast was scheduled, so it misses one sent later. Rows with a message id
+    # (all since August 2026) are matched exactly. A failed lead has no score here, only their own segment.
+    failed_messages = broadcast_scores.failed_messages(
+        db, tenant_id, [r["meta_message_id"] for r in recipients if r.get("meta_message_id")])
+    delivery_failed_ids |= {r["lead_id"] for r in recipients
+                            if r.get("lead_id") and r.get("meta_message_id") in failed_messages}
 
     output = io.StringIO()
     writer = csv.DictWriter(output, fieldnames=["Name", "Phone", "Template", "From Broadcast ID", "HOT", "WARM", "COLD"])
