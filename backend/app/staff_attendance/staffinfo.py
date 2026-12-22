@@ -93,7 +93,7 @@ def attendance_text(company: dict, staff: dict) -> str:
 
 def _day_line(tr, r: dict) -> str:
     times = f" · {nice(r['first_in'])}{' – ' + nice(r['last_out']) if r['last_out'] else ''}" if r["first_in"] else ""
-    return f"• {_short(r['day'])}: {_status_word(tr, r)}{times}{f' ({hm(r['worked_sec'])})' if r['worked_sec'] else ''}"
+    return f"• {_short(r['day'])}: {_status_word(tr, r)}{times}{' (' + hm(r['worked_sec']) + ')' if r['worked_sec'] else ''}"
 
 
 def holiday_text(company: dict, staff: dict | None = None) -> str:

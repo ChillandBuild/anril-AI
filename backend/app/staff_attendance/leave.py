@@ -165,7 +165,7 @@ def balance_line(company: dict, staff: dict, lv: dict) -> str:
     b = leave_balance(company, staff, lv)
     if b["left"] is None:
         return "" if is_paid(company, lv["type"]) else "Loss of pay"
-    return (f"{lv['type']}: {day_word(b['left'])} left{'' if b['year'] == _this_year() else f' in {b["year"]}'}"
+    return (f"{lv['type']}: {day_word(b['left'])} left{'' if b['year'] == _this_year() else ' in ' + str(b['year'])}"
             + (f" · {day_word(b['beyond'])} loss of pay" if b["beyond"] > 0 else ""))
 
 
@@ -268,7 +268,7 @@ def request(company: dict, staff: dict, f: dict, use_link=lambda: True) -> dict:
 # ---------- deciding ----------
 
 def _already(lv: dict) -> dict:
-    return {"ok": False, "message": f"This leave was already {lv['status']}{f' by {lv["decided_by"]}' if lv['decided_by'] else ''}."}
+    return {"ok": False, "message": f"This leave was already {lv['status']}{' by ' + lv['decided_by'] if lv['decided_by'] else ''}."}
 
 
 def decide(company: dict, leave_id: int, approve: bool, by_name: str, by_phone: str | None = None, role: str | None = None,
