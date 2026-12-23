@@ -82,14 +82,7 @@ repo.
 - **TelecallingConfigPanel**: Auto-assign, per-segment routing (A/B/C/D), channels, contact recycling configurations, and shift hour limits.
 
 ## File Map & Routing Guidelines
-- WhatsApp/Meta: [routes/webhook.py](../../backend/app/routes/webhook.py), [services/meta_cloud.py](../../backend/app/services/meta_cloud.py), [services/outbound_router.py](../../backend/app/services/outbound_router.py)
-- Voice/Telecalling: [routes/calls.py](../../backend/app/routes/calls.py), [services/telecmi_client.py](../../backend/app/services/telecmi_client.py), [services/call_ai_pipeline.py](../../backend/app/services/call_ai_pipeline.py), [services/call_wrapup.py](../../backend/app/services/call_wrapup.py)
-- Reassignment/Round-Robin: [services/assignment.py](../../backend/app/services/assignment.py), [routes/assignment_log.py](../../backend/app/routes/assignment_log.py), [main.py (scheduler sweeps)](../../backend/app/main.py)
-- Upload/Scripts/Recycler: [routes/telecalling_upload.py](../../backend/app/routes/telecalling_upload.py), [routes/call_scripts.py](../../backend/app/routes/call_scripts.py), [services/contact_recycler.py](../../backend/app/services/contact_recycler.py)
-- Leads & Scoring: [routes/leads.py](../../backend/app/routes/leads.py), [services/scoring_engine.py](../../backend/app/services/scoring_engine.py)
-- Incidents: [routes/numbers.py](../../backend/app/routes/numbers.py), [services/failover.py](../../backend/app/services/failover.py), [routes/incidents.py](../../backend/app/routes/incidents.py)
-- Broadcasts/Templates: [routes/upload.py](../../backend/app/routes/upload.py), [services/broadcast_executor.py](../../backend/app/services/broadcast_executor.py), [routes/templates.py](../../backend/app/routes/templates.py)
-- Settings & Health: [routes/app_settings.py](../../backend/app/routes/app_settings.py)
+- Moved to [feature-map.md](feature-map.md) (2026-12-24): one block per feature with its pages, routers, timers, core code and tables, under every name it goes by. `scripts/feature_map.py --check` keeps it matching the code.
 
 ## Running the Backend Tests
 - `cd backend && python -m pytest`, run from `backend/`, not the repo root. 4403 tests as of 2026-10-17.

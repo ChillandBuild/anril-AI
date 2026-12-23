@@ -59,6 +59,11 @@ jobs:
           echo "Scanning: $RANGE"
           gitleaks git --redact --no-banner --config .gitleaks.toml --log-opts="$RANGE"
 
+      # Backstop for the pre-commit feature-map check. It lives here, not in the backend tests, because
+      # those are skipped on a push that only touches frontend files, such as a new dashboard page.
+      - name: Feature map matches the code
+        run: python3 scripts/feature_map.py --check
+
   backend:
     name: Backend Tests
     timeout-minutes: 15

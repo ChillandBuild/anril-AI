@@ -67,7 +67,10 @@ To prevent context dilution, general invariants and rules have been split into m
 1.  **Identity, Dev Persona & Code Style Rules**:
     *   Location: [.agents/context/identity.md](.agents/context/identity.md)
     *   Read when: You start a new session or need to review coding styles, formatting preferences, and file/API response conventions.
-2.  **Invariants, Tech Stack & File Map**:
+0.  **Feature Map (where each feature's files are)**:
+    *   Location: [.agents/context/feature-map.md](.agents/context/feature-map.md)
+    *   Read when: The task names a feature (Reach, bookings, OTP…). Grep it for the word and read that one block; it ties the names users, menus, URLs and code use to the files. Map and code disagree → code wins; fix the map and run `python3 scripts/feature_map.py --check`.
+2.  **Invariants, Tech Stack**:
     *   Location: [.agents/context/stack-and-rules.md](.agents/context/stack-and-rules.md)
     *   Read when: Modifying DB calls, working with WhatsApp/TeleCMI webhooks, routing outbound calls, or checking security policies (RLS).
 3.  **Historical Decisions & DB Migrations**:

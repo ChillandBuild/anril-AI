@@ -10,6 +10,7 @@
 
 ## How to Work Efficiently (low context — this is the DEFAULT, no need to be told)
 - The brain is **queried, not loaded**. Never read whole files "to get context."
+- Feature named (Reach, bookings, OTP…)? First grep [feature-map.md](.agents/context/feature-map.md) for the word and read that one block: it ties the names users, menus, URLs and code use to the files. Map and code disagree → code wins; fix the map (`python3 scripts/feature_map.py --write`, then `--check`).
 - Lookup order for ANY task: (1) find the exact file:line with a targeted grep for the symbol, UI string or error text, narrowing in steps (which files mention it → where it is defined → who calls it), (2) the ONE relevant `.agents/context/subsystem-notes.md` section, (3) at most 2–3 targeted reads. Full-file reads are the last resort.
 - Pull ONLY the `.agents/` file the task scope points to (below) — never preload all of them.
 - Searching `.agents/` files: lines there are whole paragraphs, so never print raw hits (measured 2026-11-28: cutting hits saves 56–65%).
@@ -74,7 +75,7 @@
 Read ONLY the file your task's scope points to:
 
 1. [.agents/context/identity.md](.agents/context/identity.md) — new session; code style, formatting, file/API response conventions.
-2. [.agents/context/stack-and-rules.md](.agents/context/stack-and-rules.md) — DB calls, WhatsApp/TeleCMI webhooks, outbound call routing, RLS, tech stack, file map, running tests.
+2. [.agents/context/stack-and-rules.md](.agents/context/stack-and-rules.md) — DB calls, WhatsApp/TeleCMI webhooks, outbound call routing, RLS, tech stack, running tests. Where each feature lives: .agents/context/feature-map.md.
 3. [.agents/decisions/log.md](.agents/decisions/log.md) — why a module was dropped (e.g. Bot Flow Builder), migration history, schema structure.
 4. [.agents/projects/active-backlog.md](.agents/projects/active-backlog.md) — backlog tasks, known tech debt (e.g. orphaned tables).
 5. [.agents/context/subsystem-notes.md](.agents/context/subsystem-notes.md) — broadcasts/delivery, scoring, call evaluation, knowledge RAG, frontend perf, telecalling, chat escalation, operator console: the *why* and the traps the code can't show.

@@ -18,6 +18,12 @@ pre-commit:
       glob: "backend/app/routes/*.py"
       run: sh scripts/hooks/tenant-audit.sh {staged_files}
 
+    # .agents/context/feature-map.md must still match the code: every path real, every dashboard page and
+    # router in a block, generated lines current. Plain Python reading text, well under a second.
+    - name: feature-map
+      run: PY=python3; $PY -c pass 2>/dev/null || PY=python; $PY scripts/feature_map.py --check
+      fail_text: "Feature map is out of date. Fix it, or run: python3 scripts/feature_map.py --write"
+
     # Blocks API keys/tokens in staged changes (Render, Gemini, gitleaks defaults).
     - name: secret-scan
       run: sh scripts/hooks/secret-scan.sh
