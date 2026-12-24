@@ -33,6 +33,15 @@ export const OPERATOR_MODULES = [
 ];
 '''
 
+TASKS_PY = '''
+@queue_app.periodic(cron="* * * * *", periodic_id="scheduled-broadcasts")
+async def scheduled_broadcasts(timestamp: int): ...
+
+@queue_app.periodic(
+    cron="*/5 * * * *", periodic_id='missed-call-sweep')
+async def missed_call_sweep(timestamp: int): ...
+'''
+
 MAP = '''# Feature map
 
 ### Reach (Broadcasts)
@@ -42,6 +51,7 @@ Does: send a template to many people
 Pages: frontend/app/dashboard/outbound-leads/
 Routers: backend/app/routes/upload.py, backend/app/routes/tags.py
 Core code: backend/app/services/broadcast_executor.py (sends in pages)
+Timers: scheduled-broadcasts (every minute)
 <!-- generated:start -->
 <!-- generated:end -->
 
@@ -49,6 +59,7 @@ Core code: backend/app/services/broadcast_executor.py (sends in pages)
 Modules: calling
 Pages: frontend/app/dashboard/calling/
 Routers: backend/app/routes/calls.py
+Timers: missed-call-sweep
 '''
 
 FILES = {
@@ -67,6 +78,7 @@ FILES = {
     "backend/tests/test_broadcast_executor_paging.py": "from app.services import broadcast_executor",
     "backend/tests/test_upload_parse.py": "from app.routes.upload import router",
     "backend/tests/test_calls.py": "import app.routes.calls",
+    "backend/app/queue/tasks.py": TASKS_PY,
 }
 
 
@@ -127,6 +139,19 @@ def test_a_page_with_no_feature_fails(tmp_path):
     assert any("frontend/app/dashboard/staff-attendance/page.tsx" in e for e in errors)
 
 
+def test_a_page_outside_the_dashboard_with_no_feature_fails(tmp_path):
+    files = written(tmp_path, {"frontend/app/operator/(console)/clients/page.tsx": "x"})
+    errors = fm.run_check(tmp_path, files)
+    assert any("frontend/app/operator/(console)/clients/page.tsx" in e for e in errors)
+
+
+def test_claiming_the_whole_app_is_refused(tmp_path):
+    files = written(tmp_path, {".agents/context/feature-map.md": MAP.replace(
+        "Pages: frontend/app/dashboard/calling/", "Pages: frontend/app/")})
+    errors = fm.run_check(tmp_path, files)
+    assert any("whole" in e and "frontend/app/" in e for e in errors)
+
+
 def test_a_router_with_no_feature_fails(tmp_path):
     files = written(tmp_path, {"backend/app/routes/staff_attendance.py": "x"})
     errors = fm.run_check(tmp_path, files)
@@ -159,7 +184,7 @@ def test_claiming_the_whole_dashboard_is_refused(tmp_path):
     files = written(tmp_path, {".agents/context/feature-map.md": MAP.replace(
         "Pages: frontend/app/dashboard/calling/", "Pages: frontend/app/dashboard/")})
     errors = fm.run_check(tmp_path, files)
-    assert any("whole dashboard" in e for e in errors)
+    assert any("whole" in e and "frontend/app/dashboard/" in e for e in errors)
 
 
 def test_a_line_over_200_characters_fails(tmp_path):
@@ -168,6 +193,29 @@ def test_a_line_over_200_characters_fails(tmp_path):
         "Does: send a template to many people", long_line)})
     errors = fm.run_check(tmp_path, files)
     assert any("200" in e for e in errors)
+
+
+def test_route_groups_in_brackets_stay_part_of_the_path():
+    assert fm.items("frontend/app/operator/(console)/clients/ (the client list), frontend/app/(auth)/") == [
+        "frontend/app/operator/(console)/clients/", "frontend/app/(auth)/"]
+
+
+def test_timer_ids_are_read_from_the_queue_file():
+    assert fm.timer_ids(TASKS_PY) == ["scheduled-broadcasts", "missed-call-sweep"]
+
+
+def test_a_timer_with_no_feature_fails(tmp_path):
+    files = written(tmp_path, {"backend/app/queue/tasks.py": TASKS_PY +
+                               '@queue_app.periodic(cron="0 3 * * *", periodic_id="night-clean-up")\n'})
+    errors = fm.run_check(tmp_path, files)
+    assert any("night-clean-up" in e and "no feature" in e for e in errors)
+
+
+def test_a_timer_the_code_no_longer_has_fails(tmp_path):
+    files = written(tmp_path, {".agents/context/feature-map.md": MAP.replace(
+        "Timers: scheduled-broadcasts (every minute)", "Timers: scheduled-broadcasts, old-sweep")})
+    errors = fm.run_check(tmp_path, files)
+    assert any("old-sweep" in e and "backend/app/queue/tasks.py" in e for e in errors)
 
 
 def test_continuation_lines_are_checked_too(tmp_path):
