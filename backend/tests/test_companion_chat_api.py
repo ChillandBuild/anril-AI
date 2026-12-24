@@ -574,6 +574,18 @@ def test_a_tool_pause_does_not_count_but_the_reply_after_it_does(env, counted):
     assert counted == ["t1"]
 
 
+def test_a_failed_reply_does_not_count(env, counted, monkeypatch):
+    """The customer got the sorry line and nothing was saved: not a reply the business pays for (Prem, 25 Dec 2026)."""
+    async def down(*a, **kw):
+        raise RuntimeError("AI provider down")
+    monkeypatch.setattr(engine.ai_reply, "_llm_chat", down)
+    r = env.client.post(f"{PUB}/chat", headers=bearer(env.key), json={
+        "companion_id": env.live["id"], "user_id": "48213", "message": "Vanakkam"})
+    assert r.status_code == 200 and r.json()["reason"] == "ai_provider_error"
+    env.client.post(f"{PUB}/widget/chat", json={**signed(env), "message": "hi"})
+    assert counted == []
+
+
 def test_a_failing_counter_never_breaks_the_reply(env, monkeypatch):
     async def broken(tenant_id):
         raise RuntimeError("db down")

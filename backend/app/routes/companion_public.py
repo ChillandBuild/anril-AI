@@ -281,7 +281,8 @@ async def _log_request(row: dict) -> None:
 
 
 # The calls that end in an agent reply. Each finished one ("status": "done") is +1 on the business's monthly
-# agent_reply counter (Agents -> Usage); a tool pause is not, the reply after the tools is.
+# agent_reply counter (Agents -> Usage); a tool pause is not, the reply after the tools is. A failed reply (it has a
+# "reason": the customer got the sorry line, nothing saved) is not either.
 REPLY_KINDS = frozenset({"chat", "chat_continue", "widget_chat", "widget_continue"})
 # Calls made from the visitor's own browser: a failed reply's reason (reply_failure) is dropped there.
 BROWSER_KINDS = frozenset({"widget_chat", "widget_continue"})
@@ -326,7 +327,7 @@ async def _run(call, kind: str, log: dict) -> JSONResponse:
             "external_user_id": log.get("user_id"), "status": response.status_code,
             "ms": int((time.monotonic() - started) * 1000),
             "created_at": datetime.now(timezone.utc).isoformat(),
-        }, replied, replied and bool(log.get("companion_id")), reason)
+        }, replied and reason is None, replied and bool(log.get("companion_id")), reason)
     return response
 
 
