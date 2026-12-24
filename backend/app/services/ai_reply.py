@@ -960,6 +960,65 @@ def _tag_target(db, lead_id: str, tenant_id: str | None, field: str, message_id:
     return base if latest_id and latest_id != base else None
 
 
+# Meta's "sent outside of allowed window" refusals (Messenger Platform error codes, code 10).
+_DM_WINDOW_SUBCODES = {2534022, 2018278}
+_HUMAN_AGENT = {"messaging_type": "MESSAGE_TAG", "tag": "HUMAN_AGENT"}
+# What the team reads when Meta refuses a late reply (staff route: 409).
+DM_WINDOW_CLOSED = {
+    "instagram": "Instagram did not accept this: they last wrote too long ago. "
+                 "Try replying from the Instagram app, or wait for them to write again.",
+    "facebook": "Facebook did not accept this: they last wrote too long ago. "
+                "Try replying from your Page's inbox, or wait for them to write again.",
+}
+
+
+def _dm_error(resp) -> dict:
+    try:
+        return resp.json().get("error") or {}
+    except Exception:  # noqa: BLE001 - an error page that isn't JSON
+        return {}
+
+
+def _dm_window_closed(resp) -> bool:
+    return resp.status_code >= 400 and _dm_error(resp).get("error_subcode") in _DM_WINDOW_SUBCODES
+
+
+async def _send_dm(channel: str, access_token: str, user_id: str, message: str, reply_to: str | None,
+                   by_person: bool) -> str | None:
+    """One Instagram / Messenger text. Returns Meta's message id, or None with the plain reason in
+    get_last_send_error().
+
+    by_person: a teammate typed it. Only then, and only once Meta says the normal window is closed, it is
+    sent again with the Human Agent tag, which reaches the customer up to 7 days after their last message.
+    Meta decides when the window is closed, not our clock: an ad chat stays open for up to 7 days and a
+    reaction reopens it, and we see neither. Meta forbids this tag on automated messages, and it works for
+    customers only after App Review approves "Human Agent" for our app; until then the late reply is
+    refused, as it was before."""
+    global _LAST_SEND_ERROR
+    _LAST_SEND_ERROR = None
+    name = channel.capitalize()
+    url = f"{GRAPH_BASE}/me/messages"
+    body = {"recipient": {"id": user_id}, "message": {"text": message}}
+    try:
+        async with httpx.AsyncClient() as client:
+            resp = await _post_dm(client, url, access_token, body, reply_to)
+            late = _dm_window_closed(resp)
+            if late and by_person:
+                resp = await _post_dm(client, url, access_token, {**body, **_HUMAN_AGENT}, None)
+            if resp.status_code >= 400:
+                _LAST_SEND_ERROR = (DM_WINDOW_CLOSED[channel] if late
+                                    else _dm_error(resp).get("message") or f"{name} did not accept the message")
+                logger.error(f"{name} send failed to {user_id}: {resp.status_code} {resp.text}")
+                return None
+            mid = resp.json().get("message_id")
+            logger.info(f"{name} sent to {user_id}: mid={mid}{' (human agent tag)' if late else ''}")
+            return mid
+    except Exception as e:
+        _LAST_SEND_ERROR = f"{name} could not be reached. Try again."
+        logger.error(f"{name} send failed to {user_id}: {e}")
+        return None
+
+
 async def _post_dm(client, url: str, access_token: str, body: dict, reply_to: str | None):
     """An Instagram / Messenger send, tagged to the customer's message `reply_to` when given. Meta
     refuses a tag to a message that is gone (400): then it goes out untagged, the answer matters more."""
@@ -973,33 +1032,20 @@ async def _post_dm(client, url: str, access_token: str, body: dict, reply_to: st
 
 
 async def send_instagram(ig_user_id: str, message: str, tenant_id: str | None = None,
-                         reply_to: str | None = None) -> str | None:
+                         reply_to: str | None = None, by_person: bool = False) -> str | None:
     """Send an Instagram DM via Facebook Graph API (Messenger Platform for Instagram).
     Uses Page Access Token — requires pages_messaging + instagram_manage_messages scope.
     """
+    global _LAST_SEND_ERROR
     from app.config_dynamic import get_setting
     if await _blocked_recipient(tenant_id, ig_user_id, "instagram"):
         return None
     access_token = get_setting("instagram_access_token", tenant_id=tenant_id)
     if not access_token:
         logger.error(f"instagram_access_token not configured for tenant {tenant_id} — cannot send Instagram DM")
+        _LAST_SEND_ERROR = "Instagram is not connected"
         return None
-    try:
-        url = f"{GRAPH_BASE}/me/messages"
-        async with httpx.AsyncClient() as client:
-            resp = await _post_dm(client, url, access_token,
-                                  {"recipient": {"id": ig_user_id}, "message": {"text": message}}, reply_to)
-            resp.raise_for_status()
-            data = resp.json()
-            mid = data.get("message_id")
-            logger.info(f"Instagram sent to {ig_user_id}: mid={mid}")
-            return mid
-    except httpx.HTTPStatusError as e:
-        logger.error(f"Instagram send failed to {ig_user_id}: {e.response.status_code} {e.response.text}")
-        return None
-    except Exception as e:
-        logger.error(f"Instagram send failed to {ig_user_id}: {e}")
-        return None
+    return await _send_dm("instagram", access_token, ig_user_id, message, reply_to, by_person)
 
 
 async def send_telegram(tg_user_id: str, message: str, tenant_id: str | None = None,
@@ -1054,31 +1100,18 @@ async def send_telegram(tg_user_id: str, message: str, tenant_id: str | None = N
 
 
 async def send_facebook(fb_user_id: str, message: str, tenant_id: str | None = None,
-                        reply_to: str | None = None) -> str | None:
+                        reply_to: str | None = None, by_person: bool = False) -> str | None:
     """Send a Facebook Messenger message via Graph API. Returns message id or None on failure."""
+    global _LAST_SEND_ERROR
     from app.config_dynamic import get_setting
     if await _blocked_recipient(tenant_id, fb_user_id, "facebook"):
         return None
     access_token = get_setting("facebook_access_token", tenant_id=tenant_id)
     if not access_token:
         logger.error(f"facebook_access_token not configured for tenant {tenant_id} — cannot send Facebook DM")
+        _LAST_SEND_ERROR = "Facebook is not connected"
         return None
-    try:
-        url = f"{GRAPH_BASE}/me/messages"
-        async with httpx.AsyncClient() as client:
-            resp = await _post_dm(client, url, access_token,
-                                  {"recipient": {"id": fb_user_id}, "message": {"text": message}}, reply_to)
-            resp.raise_for_status()
-            data = resp.json()
-            mid = data.get("message_id")
-            logger.info(f"Facebook sent to {fb_user_id}: mid={mid}")
-            return mid
-    except httpx.HTTPStatusError as e:
-        logger.error(f"Facebook send failed to {fb_user_id}: {e.response.status_code} {e.response.text}")
-        return None
-    except Exception as e:
-        logger.error(f"Facebook send failed to {fb_user_id}: {e}")
-        return None
+    return await _send_dm("facebook", access_token, fb_user_id, message, reply_to, by_person)
 
 
 async def generate_reengagement_message(lead_id: str, cadence: str, db=None) -> str:

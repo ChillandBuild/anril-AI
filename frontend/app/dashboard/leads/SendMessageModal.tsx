@@ -112,7 +112,7 @@ export function SendMessageModal({ selectedLeads, onClose, onAfterSend, batchLab
     let failed = 0;
     for (const lead of targets) {
       try {
-        if (mode === "text") await api.leads.sendMessage(lead.id, message.trim());
+        if (mode === "text") await api.leads.sendMessage(lead.id, message.trim(), targets.length > 1);
         else if (template && scheduling && resolved.at) {
           await api.leads.scheduleTemplate(lead.id, {
             template_id: template.id,
