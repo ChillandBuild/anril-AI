@@ -65,6 +65,7 @@ _CATALOG: tuple[dict, ...] = (
     {"key": "template_paused", "label": "WhatsApp paused or turned down a message template", "area": "Messages", "who": ["owner"], "how": ["bell", "push"]},
     {"key": "number_disconnected", "label": "Your WhatsApp number is disconnected", "area": "WhatsApp", "who": ["owner"], "how": ["bell", "push"]},
     {"key": "messaging_limit_not_raised", "label": "WhatsApp didn't raise your daily messaging limit", "area": "WhatsApp", "who": ["owner"], "how": ["bell", "push"]},
+    {"key": "agent_replies_failing", "label": "An AI agent can't answer customers (3 failed replies in a row)", "area": "AI agents", "who": ["owner"], "how": ["bell", "push"]},
     {"key": "campaign_paused", "label": "A campaign was stopped (too many said stop)", "area": "Messages", "who": ["owner"], "how": ["bell", "push"]},
 )
 

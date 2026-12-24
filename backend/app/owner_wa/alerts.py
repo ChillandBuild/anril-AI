@@ -30,6 +30,7 @@ KINDS = {
     "booking_new": "update", "booking_cancelled": "update", "booking_moved": "update", "quote_accepted": "update", "intake_paid": "update",
     "deal_double_payment": "update", "intake_double_payment": "update", "course_seat_free": "update",
     "stock_low": "update", "number_disconnected": "update", "feedback_unhappy": "update",
+    "agent_replies_failing": "update",
 }
 # What a person must be allowed to see in the dashboard to get it here. Not listed: conversations.view.
 ALERT_NEEDS = {"order_new": "deals.view", "shop_order": "deals.view", "order_request": "deals.view", "quote_accepted": "deals.view",
@@ -38,7 +39,7 @@ ALERT_NEEDS = {"order_new": "deals.view", "shop_order": "deals.view", "order_req
                "stock_low": "catalog.view", "number_disconnected": "numbers.view"}
 # Orders, money and a dead number go at once, day or night. Everything else waits for the morning.
 URGENT = {"order_new", "shop_order", "order_request", "quote_accepted", "intake_paid", "deal_double_payment", "intake_double_payment",
-          "number_disconnected"}
+          "number_disconnected", "agent_replies_failing"}
 NIGHT_FROM, MORNING = 21, 8                     # Indian time
 NUDGE_GAP = timedelta(hours=3)                  # between two paid messages, unless it is urgent
 NUDGES_A_DAY = 8

@@ -34,6 +34,7 @@ from app.companion import (app_data_log, chart_check, chat_facts, chip_pair, chi
                            memory_card, memory_refresh, memory_search, name_once, playground, promise_check,
                            rule_router, store, trace, verdicts, tools as app_tools)
 from app.companion.birth_guard import strip_app_data, strip_birth_text
+from app.companion import reply_failure
 from app.companion.memory import forget_providers, provider_for
 from app.companion.models import AppTool, CompanionReply, ToolResult
 from app.companion.packs import astrology, chip_audience, reply_flags
@@ -954,6 +955,7 @@ async def _run_rounds(companion: dict, provider: str, tenant_id: str, conversati
     except Exception as exc:
         logger.warning("companion %s: LLM call failed on round %d (%s)", companion_id, round_no, type(exc).__name__)
         playground.problem(ai_reply.describe_llm_error(exc))
+        reply_failure.record(exc)
     llm_ms = int((time.monotonic() - llm_started) * 1000)
 
     known = {t.name for t in tools}
@@ -1669,7 +1671,8 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
         # The AI call failed (or came back empty): the person gets the sorry line, and nothing is saved,
         # so it isn't counted toward the memory step and isn't read back as something the character said.
         logger.info("companion %s: reply failed, turn not saved", companion_id)
-        return CompanionReply(status="done", text=text, mood=mood, conversation_id=conversation["id"], **shape)
+        return CompanionReply(status="done", text=text, mood=mood, conversation_id=conversation["id"],
+                              reason=reply_failure.take(), **shape)
 
     # Saved with secrets hidden ("my OTP is [hidden]"); the prompt got the message as typed.
     await store.save_message(tenant_id, conversation, "user", memory_card.mask_secrets(user_message))

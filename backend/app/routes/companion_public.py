@@ -14,6 +14,7 @@ Only live characters answer here (drafts are tested in the dashboard). Every err
 Rate limits (in-process, like private_send): 120/min per IP before any DB lookup, 600/min per
 business, 20/min per person. /feedback and /widget/feedback have their own 60/min per person.
 """
+import asyncio
 import logging
 import time
 from datetime import datetime, timezone
@@ -25,7 +26,7 @@ from fastapi.responses import JSONResponse
 from starlette.background import BackgroundTask
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
-from app.companion import engine, keys, site_visitor, store
+from app.companion import engine, keys, reply_failure, site_visitor, store
 from app.companion.models import AppData, AppTool, ReplyLanguage, ToolResult
 from app.companion.reply_format import ReplyFormat
 from app.companion.tools import MAX_TOOLS, ToolsInvalid
@@ -282,16 +283,21 @@ async def _log_request(row: dict) -> None:
 # The calls that end in an agent reply. Each finished one ("status": "done") is +1 on the business's monthly
 # agent_reply counter (Agents -> Usage); a tool pause is not, the reply after the tools is.
 REPLY_KINDS = frozenset({"chat", "chat_continue", "widget_chat", "widget_continue"})
+# Calls made from the visitor's own browser: a failed reply's reason (reply_failure) is dropped there.
+BROWSER_KINDS = frozenset({"widget_chat", "widget_continue"})
 
 
-async def _after_response(row: dict, count_reply: bool) -> None:
-    """Runs after the response is sent: the request log row, then the usage count. Never raises."""
+async def _after_response(row: dict, count_reply: bool, watch: bool = False, reason: str | None = None) -> None:
+    """Runs after the response is sent: the request log row, the usage count, then the failed-reply count
+    (watch: a finished reply of a known character; reason None = it worked). Never raises."""
     await _log_request(row)
     if count_reply:
         try:
             await store.count_agent_reply(row["tenant_id"])
         except Exception as exc:
             logger.warning("companion public api: usage count failed (%s)", type(exc).__name__)
+    if watch:
+        await asyncio.to_thread(reply_failure.observe, row["tenant_id"], row["companion_id"], reason)
 
 
 async def _run(call, kind: str, log: dict) -> JSONResponse:
@@ -299,10 +305,14 @@ async def _run(call, kind: str, log: dict) -> JSONResponse:
     queues one companion_request_log row to be written after the response (no message text), plus
     one agent_reply count when the call finished a reply."""
     started = time.monotonic()
-    replied = False
+    replied, reason = False, None
     try:
         result = await call()
         replied = kind in REPLY_KINDS and isinstance(result, dict) and result.get("status") == "done"
+        if replied:
+            reason = result.get("reason")
+        if kind in BROWSER_KINDS and isinstance(result, dict):
+            result.pop("reason", None)
         response = _json(result)
     except ApiError as exc:
         response = _error(exc)
@@ -316,7 +326,7 @@ async def _run(call, kind: str, log: dict) -> JSONResponse:
             "external_user_id": log.get("user_id"), "status": response.status_code,
             "ms": int((time.monotonic() - started) * 1000),
             "created_at": datetime.now(timezone.utc).isoformat(),
-        }, replied)
+        }, replied, replied and bool(log.get("companion_id")), reason)
     return response
 
 
@@ -354,7 +364,8 @@ async def server_chat(body: ServerChatIn, request: Request):
     "off_topic", "need_details", a button id, "handoff" or "failed" = don't). "text" is then the bubbles joined by
     a blank line. Every reply carries its 2 chips, a "failed" one, a hand-off and questions_left 0 included, and a
     503 ("busy", "companion_not_configured") carries "chips" next to "error" too. Without reply_format those four
-    are null. The format carries over to /chat/continue on its own."""
+    are null. "reason" is null, or on a failed reply (tag "failed"; nothing saved) why, e.g. "ai_credits_used_up"
+    (reply_failure.REASONS); 3 failed replies in a row alert the owner. The widget never gets it. The format carries over to /chat/continue on its own."""
     log = {"companion_id": str(body.companion_id), "user_id": body.user_id}
 
     async def call():
