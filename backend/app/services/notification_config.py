@@ -21,6 +21,7 @@ QUIET_TIME_ALLOWED_TYPES: frozenset[str] = frozenset({
     "order_request",  # a chat order waiting for Accept: cancelled if nobody answers in time (15 min to 12 h)
     "handover_new",
     "number_disconnected", "whatsapp_disconnected",
+    "agent_replies_failing",  # every customer is getting the sorry line (reply_failure.py)
 })
 
 
@@ -77,6 +78,7 @@ _NOTIFICATION_CONFIG_DEFAULT: dict = {
         "template_paused": True,
         "template_approved": True,
         "campaign_paused": True,
+        "agent_replies_failing": True,
     },
     "claimable_threshold_minutes": 15,
     # The daily "chats still waiting for a person" reminder: India hour 6..23, None = Off (Settings > Notifications).

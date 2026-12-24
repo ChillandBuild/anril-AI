@@ -195,6 +195,9 @@ class CompanionReply(BaseModel):
     chips: list[str] | None = None
     button: str | None = None
     tag: str | None = None
+    # A failed reply only (the AI call failed or came back empty; nothing saved): why, as one of
+    # reply_failure.REASONS, e.g. "ai_credits_used_up". None when the reply worked. Server door only: the widget drops it.
+    reason: str | None = None
     # Astrology characters (chart_guard) with a reply_format only; None otherwise (AstroTamil 8 Dec items 5, 6).
     # show_astrologer_card: the app shows its "ask a real astrologer" card only when True (a hand-off, or the person
     # asks for a human, a pooja or a secret question). topic: "marriage_matching" for porutham asks (the app's

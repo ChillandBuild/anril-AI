@@ -52,9 +52,12 @@ def test_playground_problem_is_none_when_the_reply_works(env):  # noqa: F811
     assert r.json()["problem"] is None
 
 
-def test_public_api_never_shows_the_reason(env, monkeypatch):  # noqa: F811
+def test_public_api_never_shows_the_owner_s_sentence(env, monkeypatch):  # noqa: F811
+    """The server door gets a short code since 25 Dec 2026 (AstroTamil asked, tests/test_companion_reply_failure.py),
+    never the owner's own sentence with its billing hint and link."""
     _llm_fails(monkeypatch, _http_error(402, "Your prepayment credits are depleted."))
     r = env.client.post(f"{PUB}/chat", headers=bearer(env.key),
                         json={"companion_id": env.live["id"], "user_id": "48213", "message": "Hiii"})
     assert r.status_code == 200
-    assert "problem" not in r.json() and "credits" not in r.text
+    assert "problem" not in r.json() and "ai.studio" not in r.text and "prepayment" not in r.text
+    assert r.json()["reason"] == "ai_credits_used_up"

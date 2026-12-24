@@ -163,6 +163,9 @@ ${info.snippets.chat_python}
 - \`tag\`: \`counted\` = a real answer (count it against the user's question limit). Anything else
   (\`ask_back\`, \`greeting\`, \`off_topic\`, \`need_details\`, a button id, \`handoff\`, \`failed\`) is not:
   don't count it. \`failed\` = the AI couldn't answer; \`text\` is a polite sorry line.
+- \`reason\` (server door only): null when the reply worked; on a failed reply, why: \`ai_credits_used_up\`,
+  \`ai_billing_problem\`, \`ai_key_refused\`, \`ai_rate_limited\`, \`ai_model_unavailable\`, \`ai_provider_error\` or
+  \`ai_empty_reply\`. Log it; don't show it to the user. After 3 failed replies in a row the owner is alerted.
 - \`sources\`: optional "From: Guide, p. 12" line.
 - Save the reply into the app's own chat history.
 
