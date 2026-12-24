@@ -3128,10 +3128,11 @@ export const api = {
         method: "PATCH",
         body: JSON.stringify({ enabled }),
       }),
-    sendMessage: (id: string, content: string) =>
+    /** bulk: the same text to several leads, so the server never uses Meta's late-reply tag for it. */
+    sendMessage: (id: string, content: string, bulk = false) =>
       apiFetch<Message>(`/api/v1/leads/${id}/send`, {
         method: "POST",
-        body: JSON.stringify({ content }),
+        body: JSON.stringify(bulk ? { content, bulk } : { content }),
       }),
     sendMedia: async (id: string, file: File, caption?: string): Promise<Message> => {
       const authHeaders = await getAuthHeaders();

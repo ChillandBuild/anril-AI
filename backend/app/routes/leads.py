@@ -21,7 +21,7 @@ from app.services.call_transcript import mask_transcripts
 from app.dependencies.tenant import get_tenant_id, get_tenant_and_role, get_owner_tenant_id, require_permission
 from app.models.schemas import Lead, LeadUpdate, LeadWithMessages, Message, PaginatedResponse
 from app.services.ai_reply import (
-    send_whatsapp, send_instagram, send_facebook, get_last_send_error,
+    DM_WINDOW_CLOSED, send_whatsapp, send_instagram, send_facebook, get_last_send_error,
     _call_context_block, _fetch_conversation_summary,
 )
 from app.services.growth import record_stage_event, sync_follow_up_jobs
@@ -77,6 +77,7 @@ class AiToggle(BaseModel):
 
 class HumanMessage(BaseModel):
     content: str
+    bulk: bool = False  # the same text to several picked leads: never Meta's Human Agent tag
 
 
 class AssignPayload(BaseModel):
@@ -1708,7 +1709,7 @@ async def send_human_message(
         ig_id = lead.data.get("ig_user_id")
         if not ig_id:
             raise HTTPException(status_code=400, detail="Instagram lead missing ig_user_id")
-        sid = await send_instagram(ig_id, content, tenant_id=tenant_id)
+        sid = await send_instagram(ig_id, content, tenant_id=tenant_id, by_person=not payload.bulk)
     elif channel == "telegram":
         tg_id = lead.data.get("tg_user_id")
         if not tg_id:
@@ -1719,7 +1720,7 @@ async def send_human_message(
         fb_id = lead.data.get("fb_user_id")
         if not fb_id:
             raise HTTPException(status_code=400, detail="Facebook lead missing fb_user_id")
-        sid = await send_facebook(fb_id, content, tenant_id=tenant_id)
+        sid = await send_facebook(fb_id, content, tenant_id=tenant_id, by_person=not payload.bulk)
     else:
         phone = address(lead.data)
         if not phone:
@@ -1730,6 +1731,8 @@ async def send_human_message(
 
     if not sid:
         meta_err = get_last_send_error() or "unknown error"
+        if meta_err == DM_WINDOW_CLOSED.get(channel):
+            raise HTTPException(status_code=409, detail=meta_err)
         raise HTTPException(status_code=502, detail=f"Channel send failed: {meta_err}")
 
     if channel == "telegram":
