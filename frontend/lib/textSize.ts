@@ -80,8 +80,10 @@ export function saveDarkerText(darker: boolean, storage: StorageLike | null = br
 /**
  * The tiny script app/layout.tsx puts in <head> so the saved choice is on <html> before the first paint
  * (no flash). Plain ES5 on purpose, and kept here beside the logic it repeats; the test runs it.
+ * Plain strings joined with +, never template literals: Next's minifier dropped the `");` after
+ * `${TEXT_SIZE_KEY}` when two templates were joined, and every page threw a SyntaxError (2026-12-24).
  */
 export const TEXT_SIZE_INIT_SCRIPT =
-  `(function(){var s="normal",d="0";try{var a=localStorage.getItem("${TEXT_SIZE_KEY}");` +
-  `if(a==="big"||a==="bigger")s=a;if(localStorage.getItem("${DARKER_TEXT_KEY}")==="1")d="1"}catch(e){}` +
-  `var r=document.documentElement;r.setAttribute("data-text-size",s);r.setAttribute("data-darker-text",d)})();`;
+  '(function(){var s="normal",d="0";try{var a=localStorage.getItem("' + TEXT_SIZE_KEY + '");' +
+  'if(a==="big"||a==="bigger")s=a;if(localStorage.getItem("' + DARKER_TEXT_KEY + '")==="1")d="1"}catch(e){}' +
+  'var r=document.documentElement;r.setAttribute("data-text-size",s);r.setAttribute("data-darker-text",d)})();';

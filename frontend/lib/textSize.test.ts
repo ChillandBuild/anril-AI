@@ -104,3 +104,32 @@ describe("the before-first-paint script", () => {
     expect(run(throwing)).toEqual(normal);
   });
 });
+
+describe("the before-first-paint script after the production minifier", () => {
+  // Next's own minifier, once webpack hoists the module, inlines the two keys into the template literals. Joining
+  // `...${KEY}");` + `if(...` with + made it drop the `");` (live on 2026-12-24: a SyntaxError on every page, and
+  // the saved Text size only applied after the app loaded). Run this file through it and the script must still work.
+  it("survives minification and still applies the saved choice", async () => {
+    const swc = await import("next/dist/build/swc");
+    await swc.loadBindings();
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    // Only what app/layout.tsx keeps after tree-shaking: the two keys and the script (each key then used once).
+    const ts = readFileSync(join(__dirname, "textSize.ts"), "utf8");
+    const kept = ["TEXT_SIZE_KEY", "DARKER_TEXT_KEY", "TEXT_SIZE_INIT_SCRIPT"]
+      .map((name) => ts.match(new RegExp(`^export const ${name} =[\\s\\S]*?;$`, "m"))?.[0].replace(/^export /, ""))
+      .join("\n");
+    const js = await swc.transform(kept, { filename: "textSize.ts", jsc: { parser: { syntax: "typescript" }, target: "es2017" } });
+    // Typed as a string, but it resolves to { code }.
+    const min = (await swc.minify(`${js.code}\nglobalThis.__out = TEXT_SIZE_INIT_SCRIPT;`, {
+      compress: { passes: 2, inline: 3, toplevel: true }, mangle: true,
+    })) as unknown as { code: string };
+    new Function(min.code)();
+    const script = (globalThis as { __out?: string }).__out ?? "";
+    delete (globalThis as { __out?: string }).__out;
+    expect(script).toBe(TEXT_SIZE_INIT_SCRIPT);
+    const r = root();
+    new Function("localStorage", "document", script)(store({ [TEXT_SIZE_KEY]: "big" }), { documentElement: r });
+    expect(r.attrs).toEqual({ "data-text-size": "big", "data-darker-text": "0" });
+  });
+});
