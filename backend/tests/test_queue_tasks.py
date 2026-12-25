@@ -25,7 +25,7 @@ MESSAGES = {
     "unmarked-bookings", "campaign-morning-summary", "order-payment-reminders", "batch-expiry", "alert-sweeps",
     "booking-release-holds", "booking-reminders", "booking-call-now", "shop-cod-timeout", "shop-accept-timeout", "visit-loan-followup", "course-waitlist-seats", "owner-whatsapp-alerts",
     "feedback-ask", "reports-monthly-bells", "evening-summary", "comeback-offers", "fee-reminders", "journeys",
-    "journey-starts", "staff-attendance",
+    "journey-starts", "staff-attendance", "pay-page-sweep",
 }
 CALLS = {"call-ai-sweep", "crm-cutoff-sweep", "call-break-limits"}
 COMPANION = {"companion-memory", "companion-diary", "companion-kb-ingest", "companion-kb-learning", "companion-grade-sample"}
@@ -37,7 +37,7 @@ CLASS_C = {
     "call-alert-summary", "brain-weekly-digest", "unmarked-bookings", "campaign-morning-summary", "order-payment-reminders", "batch-expiry",
     "booking-release-holds", "booking-reminders", "booking-call-now", "shop-cod-timeout", "shop-accept-timeout", "visit-loan-followup", "course-waitlist-seats", "owner-whatsapp-alerts",
     "feedback-ask", "reports-monthly-bells", "call-break-limits", "evening-summary", "comeback-offers", "fee-reminders",
-    "journeys", "staff-attendance",
+    "journeys", "staff-attendance", "pay-page-sweep",
 }
 SYNC_JOBS = {
     "assignment-sweep", "recycle-contacts", "password-help-prune", "callback-notifications", "call-alert-summary",
@@ -95,6 +95,7 @@ CALLEES = {
     "unmarked-bookings": ("app.services.inbound_auto_results.remind_unmarked_bookings", False, False),
     "campaign-morning-summary": ("app.services.campaign_morning_summary.send_morning_summaries", False, False),
     "order-payment-reminders": ("app.services.orders.send_due_reminders", True, False),
+    "pay-page-sweep": ("app.services.pay_page.sweep_unconfirmed_orders", True, False),
     "batch-expiry": ("app.services.stock_batches.ring_expiry_bells", False, False),
     "alert-sweeps": ("app.services.alert_events.sweep_hot_leads", False, False),
     "expense-repeats": ("app.services.expenses.run_repeats", False, False),
@@ -125,7 +126,7 @@ MONDAY = 0
 # The intended schedule, as people say it. Interval jobs: seconds between runs, aligned to the
 # clock. Daily jobs: IST wall-clock times, optionally on one weekday only.
 EVERY = {
-    "scheduled-broadcasts": 60, "reengagement-rules": 60, "silence-nudge": 60, "journeys": 60, "journey-starts": 600,
+    "scheduled-broadcasts": 60, "reengagement-rules": 60, "silence-nudge": 60, "journeys": 60, "journey-starts": 600, "pay-page-sweep": 600,
     "callback-notifications": 60, "pending-whatsapp-alerts": 60, "auto-messages": 60,
     "scheduled-templates": 60, "sms-send": 60, "companion-kb-ingest": 60, "otp-sweep": 60, "voice-campaign-dispatch": 60,
     "meta-catalogue-sync": 60, "booking-release-holds": 60, "owner-whatsapp-alerts": 60, "shop-accept-timeout": 60,
@@ -183,7 +184,7 @@ def _call_task(name: str):
 def test_every_scheduled_job_has_a_periodic_task():
     every = {pid for (_, pid) in queue_app.periodic_registry.periodic_tasks}
     assert every == set(EVERY) | set(AT_IST) | SAFETY_TASKS
-    assert len(_periodic()) == 67
+    assert len(_periodic()) == 68
 
 
 def test_task_name_matches_periodic_id():
@@ -236,7 +237,7 @@ def test_retry_classes():
         want = "B" if job_id in CLASS_B else "C" if job_id in CLASS_C else "A"
         assert cls == want, job_id
     values = list(queue_tasks.RETRY_CLASS.values())
-    assert (values.count("A"), values.count("B"), values.count("C")) == (29, 12, 26)
+    assert (values.count("A"), values.count("B"), values.count("C")) == (29, 12, 27)
 
 
 def test_sync_and_async_split():

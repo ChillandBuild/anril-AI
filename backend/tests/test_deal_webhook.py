@@ -83,3 +83,29 @@ async def test_a_fee_reminder_link_expiring_leaves_the_order_link_alone():
     assert out["status"] == out2["status"] == "ignored"
     clear.assert_not_called()
     lost.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_order_paid_from_the_own_pay_page_settles_like_a_paid_link():
+    """Backup for the pay page: Razorpay's order.paid notice records the payment the same way."""
+    settle = AsyncMock(return_value={"status": "ok"})
+    payload = {"payload": {"payment": {"entity": {"id": "pay_9", "amount": 100}},
+                           "order": {"entity": {"id": "order_9", "notes": {"deal_id": "d1"}}}}}
+    with patch("app.routes.intake.settle_deal_payment", settle):
+        out = await _handle_deal_payment_event(payload, "order.paid", "d1", "t1")
+    assert out == {"status": "ok"}
+    settle.assert_awaited_once_with("t1", "d1", "pay_9", 100)
+
+
+def test_order_notes_name_the_deal():
+    from app.routes.intake import _payment_note_ids
+    payload = {"payload": {"order": {"entity": {"notes": {"deal_id": "d1"}}},
+                           "payment": {"entity": {"notes": []}}}}
+    assert _payment_note_ids(payload) == (None, "d1")
+
+
+def test_an_order_names_its_deal_over_notes_the_browser_set_on_the_payment():
+    from app.routes.intake import _payment_note_ids
+    payload = {"payload": {"order": {"entity": {"notes": {"deal_id": "d-real"}}},
+                           "payment": {"entity": {"notes": {"deal_id": "d-other"}}}}}
+    assert _payment_note_ids(payload) == (None, "d-real")

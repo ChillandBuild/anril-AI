@@ -58,6 +58,7 @@ RETRY_CLASS: dict[str, str] = {
     "alert-sweeps": "A",
     "expense-repeats": "A",
     "order-payment-reminders": "C",
+    "pay-page-sweep": "C",
     "meta-catalogue-sync": "A",
     "booking-release-holds": "C",
     "booking-reminders": "C",
@@ -407,6 +408,15 @@ async def order_payment_reminders(timestamp: int) -> None:
     """Orders & payments: day 1, 3 and 7 reminders while something is left to pay (10 AM-7 PM IST)."""
     from app.services.orders import send_due_reminders
     await send_due_reminders()
+
+
+# Class C: it records payments and sends receipts; never two copies at once.
+@queue_app.periodic(cron="*/10 * * * *", periodic_id="pay-page-sweep")
+@queue_app.task(name="pay-page-sweep", **_one_at_a_time("pay-page-sweep"), queue="messages")
+async def pay_page_sweep(timestamp: int) -> None:
+    """Anril's pay page: record payments whose customer paid and never came back to the page."""
+    from app.services.pay_page import sweep_unconfirmed_orders
+    await sweep_unconfirmed_orders()
 
 
 # Class C: one bell per owner per day (it checks for today's bell first), never two at once.

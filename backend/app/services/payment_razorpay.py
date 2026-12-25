@@ -99,6 +99,104 @@ async def fetch_refund_status(payment_id: str, refund_id: str, tenant_id: str) -
     return resp.json().get("status")
 
 
+async def _get_json(tenant_id: str, path: str) -> dict | None:
+    """GET one Razorpay record as this tenant, or None when it couldn't be read. Never raises.
+    A GET changes nothing, so a 401 on an OAuth token gets one refresh-and-retry."""
+    if not tenant_id:
+        # Never blank: a missing tenant would resolve to the default tenant's keys.
+        return None
+    try:
+        auth = await _auth_kwargs(tenant_id)
+        for attempt in range(2):
+            async with httpx.AsyncClient(auth=auth.get("auth"), timeout=15.0) as client:
+                resp = await client.get(f"{_RAZORPAY_BASE}{path}", headers=auth.get("headers", {}))
+            if resp.status_code != 401 or "auth" in auth or attempt:
+                break
+            auth = await _auth_kwargs(tenant_id, force_refresh=True)
+    except Exception as e:
+        logger.warning(f"Razorpay GET {path.split('?')[0].split('/')[1]} failed: {type(e).__name__}: {e}")
+        return None
+    if not resp.is_success:
+        logger.warning(f"Razorpay GET {path.split('?')[0].split('/')[1]} refused: {resp.status_code}")
+        return None
+    return resp.json()
+
+
+async def fetch_payment_link(plink_id: str, tenant_id: str) -> dict | None:
+    return await _get_json(tenant_id, f"/payment_links/{plink_id}")
+
+
+async def fetch_payment(payment_id: str, tenant_id: str) -> dict | None:
+    return await _get_json(tenant_id, f"/payments/{payment_id}")
+
+
+async def fetch_order(order_id: str, tenant_id: str) -> dict | None:
+    return await _get_json(tenant_id, f"/orders/{order_id}")
+
+
+async def list_orders(tenant_id: str, *, receipt: str | None = None, since: int | None = None) -> list[dict] | None:
+    """This tenant's orders with this receipt, or made since this Unix time (newest first, at most
+    500), or None when Razorpay couldn't be read."""
+    from urllib.parse import urlencode
+    out: list[dict] = []
+    for skip in range(0, 500, 100):
+        query = {"count": 100, "skip": skip, **({"receipt": receipt} if receipt else {}),
+                 **({"from": since} if since else {})}
+        data = await _get_json(tenant_id, f"/orders?{urlencode(query)}")
+        if data is None:
+            return None
+        items = data.get("items") or []
+        out += items
+        if len(items) < 100:
+            break
+    return out
+
+
+async def fetch_order_payments(order_id: str, tenant_id: str) -> list[dict] | None:
+    data = await _get_json(tenant_id, f"/orders/{order_id}/payments")
+    return None if data is None else data.get("items") or []
+
+
+async def create_order(tenant_id: str, amount_paise: int, receipt: str, notes: dict[str, str]) -> dict:
+    """A Razorpay order for Anril's own pay page to open Checkout on (services/pay_page.py).
+    notes.deal_id is what the order.paid webhook and the page's confirm step check."""
+    if not tenant_id:
+        raise RazorpayNotSetUp("No business for this order")
+    resp = await _post(tenant_id, "/orders", json={
+        "amount": int(amount_paise), "currency": "INR", "receipt": receipt[:40], "notes": notes,
+    })
+    if not resp.is_success:
+        error = RazorpayKeysRejected if resp.status_code == 401 else RuntimeError
+        raise error(f"Razorpay order creation failed: {resp.status_code} {resp.text}")
+    return resp.json()
+
+
+async def capture_payment(payment_id: str, amount_paise: int, tenant_id: str) -> bool:
+    """Capture a payment the customer has authorized (an account without auto-capture).
+    True when Razorpay confirms it is captured. Never raises."""
+    if not tenant_id:
+        return False
+    try:
+        resp = await _post(tenant_id, f"/payments/{payment_id}/capture",
+                           json={"amount": int(amount_paise), "currency": "INR"})
+    except Exception as e:
+        logger.warning(f"Razorpay capture of {payment_id} failed: {type(e).__name__}: {e}")
+        return False
+    if not resp.is_success:
+        logger.warning(f"Razorpay capture of {payment_id} refused: {resp.status_code}")
+        return False
+    return resp.json().get("status") == "captured"
+
+
+def checkout_key(tenant_id: str) -> str | None:
+    """The key Razorpay Checkout opens with in the customer's browser: the OAuth public token
+    when connected through Connect with Razorpay (it stands in for key_id), else the pasted
+    key id. Both are meant to be public; the secrets never leave the server."""
+    if get_setting(razorpay_oauth.KEY_ACCOUNT, tenant_id=tenant_id):
+        return get_setting(razorpay_oauth.KEY_PUBLIC, tenant_id=tenant_id) or None
+    return get_setting("razorpay_key_id", tenant_id=tenant_id) or None
+
+
 def _get_webhook_secret(tenant_id: str | None = None) -> str:
     v = get_setting("razorpay_webhook_secret", tenant_id=tenant_id)
     if not v:

@@ -317,6 +317,23 @@ class TestDryRunBlocking:
         uninstall_outbound_guard()
         client.close()
 
+    def test_dry_run_lets_a_razorpay_order_and_capture_through(self, monkeypatch, capture_logs):
+        """Making a Razorpay order, or capturing a payment the customer already made, contacts
+        nobody, so the own pay page can be tested on a laptop. Links stay faked."""
+        monkeypatch.setattr(settings, "outbound_mode", "dry_run")
+        install_outbound_guard()
+        handler, requests_sent = _create_mock_transport()
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        client.post("https://api.razorpay.com/v1/orders", json={"amount": 100})
+        client.post("https://api.razorpay.com/v1/payments/pay_Abc123/capture", json={"amount": 100})
+        client.post("https://api.razorpay.com/v1/payment_links", json={"amount": 100})
+        client.post("https://api.razorpay.com/v1/payments/pay_Abc123/refund", json={"amount": 100})
+        client.post("https://evil.example/v1/orders", json={"amount": 100})
+        assert [str(r.url) for r in requests_sent] == [
+            "https://api.razorpay.com/v1/orders", "https://api.razorpay.com/v1/payments/pay_Abc123/capture"]
+        uninstall_outbound_guard()
+        client.close()
+
     def test_astro_bridge_dry_run_response(self, monkeypatch, capture_logs):
         """dry_run Astro Bridge: response includes success field."""
         monkeypatch.setattr(settings, "outbound_mode", "dry_run")

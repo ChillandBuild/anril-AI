@@ -765,3 +765,28 @@ async def accept_public_quote(token: str):
         raise HTTPException(status_code=404, detail="Quote not found")
     out = await accept_quote(db, rows[0]["tenant_id"], rows[0]["id"], via="page")
     return {"status": out["status"], "payment_link": out.get("payment_link"), "advance_paise": out.get("advance_paise", 0)}
+
+
+# --- Anril's own pay page (/pay/{token} on the frontend; services/pay_page.py) ---
+
+class PayConfirmBody(BaseModel):
+    order_id: str = Field(max_length=64)
+    payment_id: str = Field(max_length=64)
+
+
+@public_router.get("/{token}/pay")
+async def get_pay_page(token: str):
+    from app.services import pay_page
+    return await pay_page.page(get_supabase(), token)
+
+
+@public_router.post("/{token}/pay/start")
+async def start_pay(token: str):
+    from app.services import pay_page
+    return await pay_page.start(get_supabase(), token)
+
+
+@public_router.post("/{token}/pay/confirm")
+async def confirm_pay(token: str, body: PayConfirmBody):
+    from app.services import pay_page
+    return await pay_page.confirm(get_supabase(), token, body.order_id, body.payment_id)

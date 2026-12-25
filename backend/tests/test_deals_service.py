@@ -225,7 +225,8 @@ async def test_awaiting_payment_creates_link_with_deal_id_in_notes(db):
         result = await deals.create_deal(TENANT, "lead-1", [{"catalog_item_id": "earbuds", "qty": 1}], "manual",
                                          "awaiting_payment", send_link=True, db=db)
     assert fake_link.await_args.kwargs["notes"] == {"deal_id": result["deal"]["id"]}
-    assert result["payment_link"] == "https://rzp.io/x"
+    from app.services.pay_page import pay_url
+    assert result["payment_link"] == pay_url(db.tables["deals"][0]["bill_token"])  # Anril's own pay page
     assert result["message_sent"] is False  # link still returned so staff can share it
     assert db.tables["deals"][0]["stage"] == "awaiting_payment"
 
@@ -369,7 +370,8 @@ async def test_an_expired_link_is_replaced_and_the_real_expiry_is_stored(db, rzp
     _open_deal(db, link_expires_at=_in(hours=-1))
     out = await deals.send_payment_link(TENANT, "d-1", db=db)
     deal = db.tables["deals"][0]
-    assert out["payment_link"] == "https://rzp.io/new1" and deal["payment_link"] == "https://rzp.io/new1"
+    from app.services.pay_page import pay_url
+    assert out["payment_link"] == deal["payment_link"] == pay_url(deal["bill_token"])
     assert deal["razorpay_payment_link_id"] == "plink_new1"
     assert deal["link_expires_at"] == rzp.expiry
     assert rzp.cancelled == []  # already dead on Razorpay's side, nothing to cancel
@@ -410,7 +412,7 @@ async def test_a_failed_cancel_still_leaves_the_new_link_in_place(db, rzp):
     rzp.cancel_ok = False
     _open_deal(db, link_expires_at=_in(seconds=20))
     out = await deals.send_payment_link(TENANT, "d-1", db=db)
-    assert out["payment_link"] == "https://rzp.io/new1"
+    assert out["payment_link"] == db.tables["deals"][0]["payment_link"]
     assert db.tables["deals"][0]["razorpay_payment_link_id"] == "plink_new1"
 
 
@@ -422,7 +424,8 @@ async def test_a_raising_cancel_never_breaks_link_creation(db, rzp):
     _open_deal(db, link_expires_at=_in(seconds=20))
     with patch("app.services.payment_razorpay.cancel_payment_link", boom):
         out = await deals.send_payment_link(TENANT, "d-1", db=db)
-    assert out["payment_link"] == "https://rzp.io/new1"
+    assert out["payment_link"] == db.tables["deals"][0]["payment_link"]
+    assert db.tables["deals"][0]["razorpay_payment_link_id"] == "plink_new1"
 
 
 @pytest.mark.asyncio
@@ -504,3 +507,40 @@ async def test_an_order_made_already_paid_gets_one_full_payment_row(db):
     rows = db.tables.get("deal_payments", [])
     assert len(rows) == 1 and rows[0]["kind"] == "full" and rows[0]["method"] == "upi"
     assert rows[0]["amount_paise"] == out["deal"]["total_paise"] == out["deal"]["paid_paise"] > 0
+
+
+@pytest.mark.asyncio
+async def test_a_new_link_sends_anrils_own_pay_page_not_razorpays(db, rzp, monkeypatch):
+    """The customer gets /pay/{bill_token}: it opens Razorpay Checkout with the phone filled in.
+    The Razorpay link is still made and stored (reminders, expiry, the webhook use it)."""
+    from app.services import pay_page
+    monkeypatch.setenv("FRONTEND_URL", "https://www.anrilaitech.com")
+    _open_deal(db, link_expires_at=_in(hours=-1))
+    send = AsyncMock(return_value="wamid.1")
+    with patch("app.services.ai_reply.send_whatsapp", send), \
+         patch("app.services.blocked_guard.is_blocked", AsyncMock(return_value=False)):
+        out = await deals.send_payment_link(TENANT, "d-1", db=db)
+    deal = db.tables["deals"][0]
+    token = deal["bill_token"]
+    assert token and len(token) >= 16
+    assert deal["payment_link"] == out["payment_link"] == pay_page.pay_url(token)
+    assert deal["razorpay_payment_link_id"] == "plink_new1"
+    assert "rzp.io" not in send.await_args.args[1] and pay_page.pay_url(token) in send.await_args.args[1]
+
+
+@pytest.mark.asyncio
+async def test_an_existing_bill_token_is_kept_for_the_pay_page(db, rzp):
+    from app.services import pay_page
+    _open_deal(db, link_expires_at=_in(hours=-1), bill_token="keep_this_token_123")
+    await deals.send_payment_link(TENANT, "d-1", db=db)
+    assert db.tables["deals"][0]["payment_link"] == pay_page.pay_url("keep_this_token_123")
+
+
+@pytest.mark.asyncio
+async def test_a_link_with_its_own_return_page_keeps_razorpays_page(db, rzp):
+    # The WhatsApp shop brings the customer back to its order page through Razorpay's callback.
+    _open_deal(db, link_expires_at=_in(hours=-1))
+    made = await deals.send_payment_link(TENANT, "d-1", db=db, send_whatsapp_message=False,
+                                         callback_url="https://www.anrilaitech.com/shop/t/order/b")
+    assert "/pay/" not in made["payment_link"]
+    assert db.tables["deals"][0]["payment_link"] == made["payment_link"]

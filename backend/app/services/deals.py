@@ -631,8 +631,18 @@ async def send_payment_link(tenant_id: str, deal_id: str, *, send_whatsapp_messa
             tenant_id=tenant_id,
             callback_url=callback_url,
         )
+        # The customer gets Anril's own pay page, not Razorpay's: it opens Razorpay Checkout with
+        # the phone filled in (services/pay_page.py). The Razorpay link stays the thing that is
+        # reminded about, expires and is paid against (the page reads its amount and status).
+        # A link with its own return page (the WhatsApp shop's order page) keeps Razorpay's page.
+        import secrets
+        token = deal.get("bill_token") or secrets.token_urlsafe(16)
+        if callback_url is None:
+            from app.services.pay_page import pay_url
+            link = {**link, "payment_link_url": pay_url(token)}
         patch = {
             "stage": "awaiting_payment",
+            "bill_token": token,
             "payment_link": link["payment_link_url"],
             "razorpay_payment_link_id": link.get("razorpay_payment_link_id"),
             # What Razorpay reports, not a guess: it is the time the customer sees.

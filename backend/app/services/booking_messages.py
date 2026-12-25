@@ -845,8 +845,15 @@ async def _cancel_pay_link(db, tenant_id: str, b: dict) -> bool:
         expires_at = _parse(rows[0].get("link_expires_at"))
         if expires_at is not None and expires_at <= _now():
             return True
+        from app.services.pay_page import order_may_be_paying
         from app.services.payment_razorpay import cancel_payment_link
-        return await cancel_payment_link(rows[0]["razorpay_payment_link_id"], tenant_id)
+        plink = rows[0]["razorpay_payment_link_id"]
+        if not await cancel_payment_link(plink, tenant_id):
+            return False
+        # Anril's pay page pays an order made for the link, which the link's cancel doesn't stop.
+        if "/pay/" not in rows[0]["payment_link"]:
+            return True
+        return not await order_may_be_paying(tenant_id, plink)
     except Exception as e:
         logger.warning("booking %s: cancelling the pay link failed: %s", b.get("id"), e)
         return False

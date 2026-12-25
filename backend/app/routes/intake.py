@@ -390,7 +390,11 @@ def _payment_note_ids(payload: dict) -> tuple[str | None, str | None]:
     # carry the refund's own notes too (order_refunds writes deal_id there).
     payment_entity = payload_data.get("payment", {}).get("entity", {})
     refund_entity = payload_data.get("refund", {}).get("entity", {})
-    for notes in (pl_entity.get("notes"), payment_entity.get("notes"), refund_entity.get("notes")):
+    # order.paid: the order Anril's own pay page made carries deal_id (services/pay_page.py). It
+    # comes before the payment's notes, which the customer's browser can set in Checkout.
+    order_entity = payload_data.get("order", {}).get("entity", {})
+    for notes in (pl_entity.get("notes"), order_entity.get("notes"), payment_entity.get("notes"),
+                  refund_entity.get("notes")):
         # Razorpay sends empty notes as [] rather than {}.
         if isinstance(notes, dict) and (notes.get("booking_id") or notes.get("deal_id")):
             return notes.get("booking_id"), notes.get("deal_id")
@@ -728,7 +732,7 @@ async def _handle_deal_payment_event(payload: dict, event: str, deal_id: str, te
     makes a retried delivery a no-op); expired -> the link is cleared and the deal stays open;
     cancelled -> lost; a failed
     attempt is ignored because the customer can still retry the same link."""
-    from app.services.deals import expire_deal_link, mark_lost, mark_won, record_payment
+    from app.services.deals import expire_deal_link, mark_lost
 
     if event in ("payment_link.expired", "payment_link.cancelled"):
         link_notes = payload.get("payload", {}).get("payment_link", {}).get("entity", {}).get("notes") or {}
@@ -761,12 +765,21 @@ async def _handle_deal_payment_event(payload: dict, event: str, deal_id: str, te
         # must never be un-won -- that would restore its stock and hide a real sale.
         lost = mark_lost(tenant_id, deal_id, "Payment link cancelled", only_from=_OPEN_DEAL_STAGES)
         return {"status": "ok" if lost else "ignored", "event": event}
-    if event != "payment_link.paid":
+    # order.paid: an order Anril's own pay page made (services/pay_page.py), the backup for when
+    # the customer closes the page before it confirms.
+    if event not in ("payment_link.paid", "order.paid"):
         return {"status": "ignored", "event": event}
 
     payment = payload.get("payload", {}).get("payment", {}).get("entity", {})
-    razorpay_payment_id = payment.get("id", "")
-    paid_paise = int(payment.get("amount") or 0)
+    return await settle_deal_payment(tenant_id, deal_id, payment.get("id", ""), int(payment.get("amount") or 0))
+
+
+async def settle_deal_payment(tenant_id: str, deal_id: str, razorpay_payment_id: str, paid_paise: int) -> dict:
+    """A Razorpay payment came in for a deal: record it (a retried delivery of the same payment
+    id is a no-op), confirm a waiting booking, and send the receipt. Shared by the paid-link
+    webhook, the order.paid webhook and the pay page's confirm step."""
+    from app.services.deals import mark_won, record_payment
+
     if paid_paise > 0:
         # A COD shop customer who paid online before it shipped: the COD charge comes off first,
         # so this payment covers the bill.

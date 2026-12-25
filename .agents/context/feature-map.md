@@ -122,30 +122,30 @@ Tests: backend/tests/test_attendance_templates_setup.py, backend/tests/test_meta
 
 ### Orders and payments
 Module: orders
-Also called: Orders & payments, deals, bills, New bill, quotes, invoices, day closing, Form answers, intake, consultations, payment links, WhatsApp shop orders
+Also called: Orders & payments, deals, bills, New bill, quotes, invoices, day closing, Form answers, intake, consultations, payment links, pay page, WhatsApp shop orders
 Does: make quotes and bills, take and track payments and refunds, move orders through stages, close the day
 Pages: frontend/app/dashboard/deals/, frontend/app/dashboard/intake/ (redirect only), frontend/app/dashboard/consultations/ (redirect only),
-  frontend/app/bill/ (public bill page), frontend/app/shop/ (public shop)
+  frontend/app/bill/ (public bill page), frontend/app/pay/ (public pay page: Razorpay Checkout with the phone filled in), frontend/app/shop/ (public shop)
 Menu: frontend/components/nav/navSections.ts (key deals), frontend/components/nav/headerTabs.ts
 Routers: backend/app/routes/orders.py, backend/app/routes/deals.py, backend/app/routes/intake.py (form answers and Razorpay webhook),
   backend/app/routes/shop_public.py
 Also runs from: backend/app/routes/intake.py (Razorpay payment webhooks),
-  backend/app/queue/tasks.py (order-payment-reminders and intake-staleness-sweep and shop-cod-timeout and shop-accept-timeout and razorpay-refund-check),
+  backend/app/queue/tasks.py (order-payment-reminders and intake-staleness-sweep and shop-cod-timeout and shop-accept-timeout and razorpay-refund-check and pay-page-sweep),
   backend/app/routes/webhook.py (shop carts and buttons), backend/app/client_mcp/tools_read_money.py, backend/app/owner_wa/actions/shop.py
-Timers: order-payment-reminders, razorpay-refund-check, astro-push-reconcile, intake-staleness-sweep
-Core code: backend/app/services/orders.py, backend/app/services/deals.py, backend/app/services/payment_razorpay.py,
+Timers: order-payment-reminders, razorpay-refund-check, astro-push-reconcile, intake-staleness-sweep, pay-page-sweep
+Core code: backend/app/services/orders.py, backend/app/services/deals.py, backend/app/services/payment_razorpay.py, backend/app/services/pay_page.py,
   backend/app/services/deal_turn.py
 Watch out: real money and real sends. The UI says Orders but code and URLs say deals. A Link bill writes the order before the Razorpay link.
   Traps: subsystem-notes.md "Offline billing" and "Deal lifecycle" and "WhatsApp shop step 2"
 <!-- generated:start -->
 API: /api/v1/deals, /api/v1/expert-handoff, /api/v1/intake, /api/v1/orders, /api/v1/public/bills
 Tables: app_audit_logs, app_settings, bookings, callers, catalog_item_variants, catalog_items, coupon_uses, deal_counters, deal_item_batches, deal_items, deal_messages,
-  deal_payments, deal_refunds, deals, intake_sessions, leads, message_templates, messages, tenant_users
+  deal_payments, deal_refunds, deals, intake_sessions, leads, message_templates, messages, tenant_users, tenants
 Tests: backend/tests/test_booking_orders.py, backend/tests/test_deal_turn.py, backend/tests/test_deal_turn_send_menu.py, backend/tests/test_deal_turn_written_calls.py,
   backend/tests/test_deals_board_summary.py, backend/tests/test_deals_list_filters.py, backend/tests/test_deals_reports.py, backend/tests/test_deals_service.py,
   backend/tests/test_intake_astro_column.py, backend/tests/test_intake_bridge_auth_alert.py, backend/tests/test_intake_csv.py, backend/tests/test_intake_deal_label.py,
   backend/tests/test_intake_partner_config.py, backend/tests/test_intake_partner_send.py, backend/tests/test_intake_sessions_route.py, backend/tests/test_intake_stats.py,
-  backend/tests/test_orders.py, backend/tests/test_payment_razorpay.py, backend/tests/test_shop_orders.py, backend/tests/test_shop_public.py,
+  backend/tests/test_orders.py, backend/tests/test_pay_page.py, backend/tests/test_payment_razorpay.py, backend/tests/test_shop_orders.py, backend/tests/test_shop_public.py,
   frontend/app/dashboard/deals/new-bill/BillTypePicker.test.tsx, frontend/app/dashboard/deals/new-bill/prefill.test.ts, frontend/app/dashboard/deals/new-bill/unpaidHint.test.ts,
   frontend/app/dashboard/deals/orders/StageViews.test.tsx, frontend/app/dashboard/deals/orders/billMath.test.ts, frontend/app/dashboard/deals/orders/orderStages.test.ts,
   frontend/app/dashboard/deals/orders/orderSteps.test.ts, frontend/app/dashboard/deals/orders/refundReason.test.ts, frontend/app/shop/[token]/_parts/AddressForm.test.ts,

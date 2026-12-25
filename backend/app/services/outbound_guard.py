@@ -23,6 +23,11 @@ _SAFE_HOSTS = frozenset({
 
 _WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
+# Razorpay writes that contact nobody: making an order (Anril's own pay page opens Checkout on
+# it) and capturing a payment the customer already made. Let through so the pay page can be
+# tested on a laptop; payment links (which can notify) and refunds stay faked.
+_RAZORPAY_QUIET_WRITES = re.compile(r"^/v1/(orders|payments/pay_[A-Za-z0-9]+/capture)$")
+
 # Store original send methods for restoration
 _ORIGINAL_ASYNC_CLIENT_SEND: Callable | None = None
 _ORIGINAL_SYNC_CLIENT_SEND: Callable | None = None
@@ -98,6 +103,9 @@ def _is_blocked(request: httpx.Request) -> bool:
     host = request.url.host or ""
 
     if _is_safe_host(host):
+        return False
+
+    if host == "api.razorpay.com" and _RAZORPAY_QUIET_WRITES.match(request.url.path):
         return False
 
     recipient = _extract_recipient(request)
