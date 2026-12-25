@@ -561,6 +561,9 @@ async def test_the_pay_link_goes_as_a_button_under_the_bill(db, rzp):
     assert sent["button_url"] == pay_page.pay_url("keep_this_token_123")
     assert sent["button_text"].startswith("Pay ₹") and len(sent["button_text"]) <= 20
     assert "http" not in sent["body_text"] and sent["body_text"].strip()
+    saved = [m for m in db.tables.get("messages", []) if m.get("meta_message_id") == "wamid.cta"]
+    assert len(saved) == 1 and saved[0]["content"] == sent["body_text"]  # shown in the chat, button and all
+    assert saved[0]["direction"] == "outbound" and saved[0]["lead_id"] == "lead-1"
 
 
 @pytest.mark.asyncio
@@ -574,3 +577,17 @@ async def test_a_refused_button_falls_back_to_the_link_in_the_text(db, rzp):
         out = await deals.send_payment_link(TENANT, "d-1", db=db)
     assert out["message_sent"] is True
     assert pay_page.pay_url("keep_this_token_123") in text.await_args.args[1]
+    saved = [m for m in db.tables.get("messages", []) if m.get("meta_message_id") == "wamid.text"]
+    assert len(saved) == 1 and pay_page.pay_url("keep_this_token_123") in saved[0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_a_link_whatsapp_did_not_take_is_not_reported_as_sent(db, rzp):
+    # No WhatsApp number, or the number refused: staff are told to share the link themselves.
+    _open_deal(db, link_expires_at=_in(hours=-1))
+    with patch("app.services.meta_cloud.send_cta_url_message", AsyncMock(side_effect=RuntimeError("no number"))), \
+         patch("app.services.ai_reply.send_whatsapp", AsyncMock(return_value=None)), \
+         patch("app.services.blocked_guard.is_blocked", AsyncMock(return_value=False)):
+        out = await deals.send_payment_link(TENANT, "d-1", db=db)
+    assert out["message_sent"] is False and out["payment_link"]
+    assert db.tables.get("messages", []) == []
