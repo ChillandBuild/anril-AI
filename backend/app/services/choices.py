@@ -383,7 +383,9 @@ def split_link(text: str) -> Link | None:
     if "/shop/" in urlsplit(url).path:
         label = PRODUCT_LABELS.get(language_of(URL_RE.sub(" ", text)), PRODUCT_LABELS["en"])
         return Link(body, url, label)
-    return Link(body, url, pay_label if _PAYMENT_HOST_RE.match(url) else open_label)
+    # Anril's own pay page (/pay/{token}) is a payment link too.
+    paying = _PAYMENT_HOST_RE.match(url) or urlsplit(url).path.startswith("/pay/")
+    return Link(body, url, pay_label if paying else open_label)
 
 
 def build_detail_menu(field: dict, session_id: str) -> dict | None:

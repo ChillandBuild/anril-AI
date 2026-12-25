@@ -299,3 +299,10 @@ class TestSafetyNet:
         assert not choices.might_offer_choice("Your order ships tomorrow morning.")
         assert choices.might_offer_choice("Which time suits you?")
         assert calls == []
+
+
+def test_anrils_pay_page_link_gets_the_pay_label():
+    from app.services import choices
+    link = choices.split_link("Your bill\nhttps://www.anrilaitech.com/pay/Maqg5wXeBEoLHDQGVmQOsQ")
+    rzp = choices.split_link("Your bill\nhttps://rzp.io/l/abc")
+    assert link.label == rzp.label

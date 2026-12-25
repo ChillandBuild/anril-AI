@@ -544,3 +544,33 @@ async def test_a_link_with_its_own_return_page_keeps_razorpays_page(db, rzp):
                                          callback_url="https://www.anrilaitech.com/shop/t/order/b")
     assert "/pay/" not in made["payment_link"]
     assert db.tables["deals"][0]["payment_link"] == made["payment_link"]
+
+
+@pytest.mark.asyncio
+async def test_the_pay_link_goes_as_a_button_under_the_bill(db, rzp):
+    from app.services import pay_page
+    _open_deal(db, link_expires_at=_in(hours=-1), bill_token="keep_this_token_123")
+    cta = AsyncMock(return_value={"messages": [{"id": "wamid.cta"}]})
+    text = AsyncMock(return_value="wamid.text")
+    with patch("app.services.meta_cloud.send_cta_url_message", cta), \
+         patch("app.services.ai_reply.send_whatsapp", text), \
+         patch("app.services.blocked_guard.is_blocked", AsyncMock(return_value=False)):
+        out = await deals.send_payment_link(TENANT, "d-1", db=db)
+    assert out["message_sent"] is True and text.await_count == 0
+    sent = cta.await_args.kwargs
+    assert sent["button_url"] == pay_page.pay_url("keep_this_token_123")
+    assert sent["button_text"].startswith("Pay ₹") and len(sent["button_text"]) <= 20
+    assert "http" not in sent["body_text"] and sent["body_text"].strip()
+
+
+@pytest.mark.asyncio
+async def test_a_refused_button_falls_back_to_the_link_in_the_text(db, rzp):
+    from app.services import pay_page
+    _open_deal(db, link_expires_at=_in(hours=-1), bill_token="keep_this_token_123")
+    text = AsyncMock(return_value="wamid.text")
+    with patch("app.services.meta_cloud.send_cta_url_message", AsyncMock(side_effect=RuntimeError("not meta"))), \
+         patch("app.services.ai_reply.send_whatsapp", text), \
+         patch("app.services.blocked_guard.is_blocked", AsyncMock(return_value=False)):
+        out = await deals.send_payment_link(TENANT, "d-1", db=db)
+    assert out["message_sent"] is True
+    assert pay_page.pay_url("keep_this_token_123") in text.await_args.args[1]

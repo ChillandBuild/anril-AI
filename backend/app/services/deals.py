@@ -664,10 +664,13 @@ async def send_payment_link(tenant_id: str, deal_id: str, *, send_whatsapp_messa
         text = quote_summary_block(items, deal["total_paise"])
         if amount != deal["total_paise"]:
             text += f"\nTo pay now: {_rupees(amount)}"
-        text += f"\n\nPay here: {link['payment_link_url']}"
         try:
-            from app.services.ai_reply import send_whatsapp
-            sid = await send_whatsapp(phone, text, tenant_id=tenant_id)
+            # The link goes as a "Pay ₹X" button under the bill; where Meta refuses a button the
+            # customer gets the same text with the link in it (deal_turn.send_link).
+            from app.services import choices, deal_turn
+            sid, _ = await deal_turn.send_link(
+                phone, choices.Link(text, link["payment_link_url"], f"Pay {_rupees(amount)}"[:20]),
+                tenant_id=tenant_id, original=f"{text}\n\nPay here: {link['payment_link_url']}")
             message_sent = True
             from app.services import daily_limit
             daily_limit.note_sent(db, tenant_id, deal.get("lead_id"), "pay_link", sid)
