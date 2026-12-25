@@ -9,6 +9,16 @@ import { confirmPay, getPayPage, loadCheckout, PayApiError, rupees, startPay, ty
 // with the customer's phone filled in. "Paid" shows only once the server has checked the payment
 // with Razorpay itself; the browser's word changes nothing.
 
+// Back to WhatsApp: closing WhatsApp's in-app browser lands straight in the chat; wa.me makes
+// WhatsApp look the number up first ("Searching…", seconds). Opened elsewhere, the page can't
+// close itself, so it goes to wa.me.
+function backToChat(chat: string) {
+  window.close();
+  window.setTimeout(() => {
+    if (!document.hidden) window.location.href = chat;
+  }, 300);
+}
+
 type RzpResponse = { razorpay_payment_id: string; razorpay_order_id: string };
 type RzpInstance = { open: () => void; on: (event: string, fn: () => void) => void };
 type RzpCtor = new (options: Record<string, unknown>) => RzpInstance;
@@ -172,7 +182,7 @@ export default function PayPageView() {
           </button>
         )}
         {chat && (done || page.state === "expired" || page.state === "closed") && (
-          <a href={chat} rel="noreferrer" className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#0E5E52] text-[15px] font-bold text-white active:bg-[#0B4C42]">
+          <a href={chat} rel="noreferrer" onClick={(e) => { e.preventDefault(); backToChat(chat); }} className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#0E5E52] text-[15px] font-bold text-white active:bg-[#0B4C42]">
             <MessageCircle size={18} aria-hidden /> Back to WhatsApp
           </a>
         )}

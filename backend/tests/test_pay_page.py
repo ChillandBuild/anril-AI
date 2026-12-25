@@ -359,3 +359,47 @@ async def test_a_held_booking_waits_when_its_order_is_being_paid(rzp):
     rzp.existing = [{"id": "order_Old1234567", "status": "attempted", "amount": 100, "receipt": "plink_1"}]
     assert await booking_messages._cancel_pay_link(db, TENANT, {"id": "b-1", "deal_id": "d-1"}) is False
     assert rzp.cancelled == ["plink_1"]
+
+
+# ── The Paid page shows as soon as Razorpay says paid; the receipt and the rest follow ──
+
+class _Later:
+    """Stands in for FastAPI's BackgroundTasks: runs nothing until asked."""
+
+    def __init__(self):
+        self.tasks = []
+
+    def add_task(self, fn, *args, **kwargs):
+        self.tasks.append((fn, args, kwargs))
+
+    async def run(self):
+        for fn, args, kwargs in self.tasks:
+            await fn(*args, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_confirm_answers_paid_before_the_slow_part_runs(rzp, settle):
+    db, later = _db(), _Later()
+    with settle(db):
+        out = await pay_page.confirm(db, TOKEN, "order_Ord1234567", "pay_Pay1234567", background=later)
+        assert out["state"] == "paid" and out["paid_paise"] == 100 and out["balance_paise"] == 0
+        assert settle.calls == [] and rzp.cancelled == []
+        await later.run()
+    assert settle.calls == [(TENANT, "d-1", "pay_Pay1234567", 100)] and rzp.cancelled == ["plink_1"]
+
+
+@pytest.mark.asyncio
+async def test_an_advance_answers_part_paid_with_the_balance_at_once(rzp, settle):
+    db, later = _db(total_paise=1000), _Later()
+    with settle(db):
+        out = await pay_page.confirm(db, TOKEN, "order_Ord1234567", "pay_Pay1234567", background=later)
+    assert out["state"] == "part_paid" and out["balance_paise"] == 900 and out["paid_paise"] == 100
+
+
+@pytest.mark.asyncio
+async def test_a_payment_already_recorded_is_not_counted_twice(rzp, settle):
+    db, later = _db(stage="won", paid_paise=100), _Later()
+    db.add("deal_payments", tenant_id=TENANT, deal_id="d-1", razorpay_payment_id="pay_Pay1234567")
+    with settle(db):
+        out = await pay_page.confirm(db, TOKEN, "order_Ord1234567", "pay_Pay1234567", background=later)
+    assert out["state"] == "paid" and out["paid_paise"] == 100 and later.tasks == []

@@ -151,9 +151,11 @@ async def start(db, token: str) -> dict:
             "description": number, "prefill": shown["prefill"]}
 
 
-async def confirm(db, token: str, order_id: str, payment_id: str) -> dict:
+async def confirm(db, token: str, order_id: str, payment_id: str, background=None) -> dict:
     """Checkout says it paid. Razorpay is asked directly: the payment must be captured (or is
-    captured now), belong to this order, and the order must have been made for this deal."""
+    captured now), belong to this order, and the order must have been made for this deal.
+    With `background` (FastAPI's BackgroundTasks) the page answers Paid at once and the slow
+    part, recording, receipt, closing the link, runs after; the sweep catches it if that fails."""
     if not _ORDER_ID.match(order_id or "") or not _PAYMENT_ID.match(payment_id or ""):
         raise HTTPException(status_code=400, detail="That payment can't be checked")
     deal = _deal(db, token)
@@ -173,16 +175,33 @@ async def confirm(db, token: str, order_id: str, payment_id: str) -> dict:
     if status != "captured":
         raise HTTPException(status_code=409, detail="The payment didn't go through")
 
-    from app.routes.intake import settle_deal_payment
-    await settle_deal_payment(tenant_id, deal["id"], payment_id, amount)
+    from app.services.deals import _payment_seen
+    if _payment_seen(db, tenant_id, payment_id):
+        return await page(db, token)  # already recorded (the webhook or the sweep was first)
+    if background is None:
+        await _finish(db, token, tenant_id, deal["id"], payment_id, amount, notes.get("plink_id"))
+        return await page(db, token)
+    background.add_task(_finish, db, token, tenant_id, deal["id"], payment_id, amount, notes.get("plink_id"))
+    shown = _shown(db, deal)
+    balance = max(0, shown["balance_paise"] - amount)
+    return {**shown, "paid_paise": shown["paid_paise"] + amount, "balance_paise": balance,
+            "state": "paid" if balance == 0 else "part_paid", "amount_paise": 0}
 
-    deal = _deal(db, token)
-    if deal["stage"] == "won" and notes.get("plink_id"):
-        # Paid in full: the Razorpay link this order stood in for must not be paid on top. Its
-        # "cancelled" notice is ignored for a won order. An order still open after an advance
-        # keeps its link: that notice would close an open order (it expires by itself).
-        await rzp.cancel_payment_link(notes["plink_id"], tenant_id)
-    return await page(db, token)
+
+async def _finish(db, token: str, tenant_id: str, deal_id: str, payment_id: str, amount: int,
+                  plink_id: str | None) -> None:
+    """Record a payment Razorpay confirmed, send the receipt, and close the link once paid in full."""
+    from app.routes.intake import settle_deal_payment
+    try:
+        await settle_deal_payment(tenant_id, deal_id, payment_id, amount)
+        deal = _deal(db, token)
+        if deal["stage"] == "won" and plink_id:
+            # Paid in full: the Razorpay link this order stood in for must not be paid on top. Its
+            # "cancelled" notice is ignored for a won order. An order still open after an advance
+            # keeps its link: that notice would close an open order (it expires by itself).
+            await rzp.cancel_payment_link(plink_id, tenant_id)
+    except Exception as e:  # the sweep records it on its next run
+        logger.error(f"Pay page: recording payment {payment_id} for deal {deal_id} failed: {e}")
 
 
 def _order_deal(order: dict) -> str | None:

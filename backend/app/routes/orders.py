@@ -4,7 +4,7 @@ its secret token and shows only what is printed on the bill."""
 import logging
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
@@ -787,6 +787,6 @@ async def start_pay(token: str):
 
 
 @public_router.post("/{token}/pay/confirm")
-async def confirm_pay(token: str, body: PayConfirmBody):
+async def confirm_pay(token: str, body: PayConfirmBody, background: BackgroundTasks):
     from app.services import pay_page
-    return await pay_page.confirm(get_supabase(), token, body.order_id, body.payment_id)
+    return await pay_page.confirm(get_supabase(), token, body.order_id, body.payment_id, background=background)
