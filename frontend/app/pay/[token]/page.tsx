@@ -9,12 +9,14 @@ import { confirmPay, getPayPage, loadCheckout, PayApiError, rupees, startPay, ty
 // with the customer's phone filled in. "Paid" shows only once the server has checked the payment
 // with Razorpay itself; the browser's word changes nothing.
 
-// Back to WhatsApp: a page the browser lets close itself closes (back to the chat behind it);
-// otherwise wa.me, in the same tap: Chrome hands a link to WhatsApp only straight from a tap,
-// a jump made later (setTimeout) stays in Chrome.
-function backToChat(chat: string) {
-  window.close();
-  window.location.href = chat;
+// Back to WhatsApp, from a test on a real phone (26 Dec): no page button lands in the chat at once.
+// whatsapp:// opens it after WhatsApp's 1-2 s number lookup, in WhatsApp's own browser and in
+// Chrome; a page can't close WhatsApp's browser (window.close does nothing). Only WhatsApp's X
+// and the phone's back are instant, so the page says so. A computer has no whatsapp:// handler
+// for certain: wa.me there. The jump is in the tap itself: Chrome keeps a later jump.
+function backToChat(phone: string) {
+  const onPhone = /Android|iPhone|iPad/i.test(navigator.userAgent);
+  window.location.href = onPhone ? `whatsapp://send?phone=${phone}` : `https://wa.me/${phone}`;
 }
 
 type RzpResponse = { razorpay_payment_id: string; razorpay_order_id: string };
@@ -180,9 +182,14 @@ export default function PayPageView() {
           </button>
         )}
         {chat && (done || page.state === "expired" || page.state === "closed") && (
-          <a href={chat} rel="noreferrer" onClick={(e) => { e.preventDefault(); backToChat(chat); }} className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#0E5E52] text-[15px] font-bold text-white active:bg-[#0B4C42]">
-            <MessageCircle size={18} aria-hidden /> Back to WhatsApp
-          </a>
+          <>
+            <a href={chat} rel="noreferrer" onClick={(e) => { e.preventDefault(); backToChat(page.whatsapp ?? ""); }} className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#0E5E52] text-[15px] font-bold text-white active:bg-[#0B4C42]">
+              <MessageCircle size={18} aria-hidden /> Back to WhatsApp
+            </a>
+            <p className="text-center text-[13px] text-[#5C6B66]">
+              Quickest way back: tap ✕ at the top, or your phone&apos;s back button.
+            </p>
+          </>
         )}
       </div>
       {page.state === "open" && (
