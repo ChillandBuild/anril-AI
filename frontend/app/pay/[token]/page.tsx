@@ -9,14 +9,12 @@ import { confirmPay, getPayPage, loadCheckout, PayApiError, rupees, startPay, ty
 // with the customer's phone filled in. "Paid" shows only once the server has checked the payment
 // with Razorpay itself; the browser's word changes nothing.
 
-// Back to WhatsApp: closing WhatsApp's in-app browser lands straight in the chat; wa.me makes
-// WhatsApp look the number up first ("Searching…", seconds). Opened elsewhere, the page can't
-// close itself, so it goes to wa.me.
+// Back to WhatsApp: a page the browser lets close itself closes (back to the chat behind it);
+// otherwise wa.me, in the same tap: Chrome hands a link to WhatsApp only straight from a tap,
+// a jump made later (setTimeout) stays in Chrome.
 function backToChat(chat: string) {
   window.close();
-  window.setTimeout(() => {
-    if (!document.hidden) window.location.href = chat;
-  }, 300);
+  window.location.href = chat;
 }
 
 type RzpResponse = { razorpay_payment_id: string; razorpay_order_id: string };
