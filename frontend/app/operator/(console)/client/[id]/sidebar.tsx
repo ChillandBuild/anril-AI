@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Phone, ChevronDown, ChevronRight, ArrowLeft, Power } from "lucide-react";
 import { OperatorToggle } from "../../components/operator-toggle";
 import {
-  OPERATOR_NAV_GROUPS, PRODUCT_NAV, TC_SUB_NAV, groupStartsOpen,
+  PRODUCT_NAV, TC_SUB_NAV, groupStartsOpen, visibleOperatorNavGroups,
   type NavGroup, type NavItem, type SectionType,
 } from "./nav";
 
@@ -178,7 +178,7 @@ export function ClientDetailSidebar({
           )}
         </div>
 
-        {OPERATOR_NAV_GROUPS.map((group) => (
+        {visibleOperatorNavGroups().map((group) => (
           <OperatorGroup key={group.label} group={group} activeSection={activeSection}>
             {group.items.map((item) => (
               <NavItemRow

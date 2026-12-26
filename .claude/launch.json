@@ -60,7 +60,7 @@
       "runtimeExecutable": "bash",
       "runtimeArgs": [
         "-c",
-        "cd '/Users/prem/Documents/anril AI/backend' && SCHEDULER_ENABLED=false OUTBOUND_MODE=dry_run OUTBOUND_ALLOW_TO= exec /Users/prem/.local/share/uv/python/cpython-3.11-macos-aarch64-none/bin/python3.11 -c 'import sys,os; sys.path[:0]=[os.getcwd()]+__import__(\"glob\").glob(\".venv/lib/python3.11/site-packages\"); import uvicorn; uvicorn.run(\"app.main:app\", port=8000)'"
+        "cd \"$(git rev-parse --show-toplevel)/backend\" && SCHEDULER_ENABLED=false OUTBOUND_MODE=dry_run OUTBOUND_ALLOW_TO= exec /Users/prem/.local/share/uv/python/cpython-3.11-macos-aarch64-none/bin/python3.11 -c 'import sys,os; sys.path[:0]=[os.getcwd()]+__import__(\"glob\").glob(\".venv/lib/python3.11/site-packages\"); import uvicorn; uvicorn.run(\"app.main:app\", port=8000)'"
       ],
       "port": 8000
     },

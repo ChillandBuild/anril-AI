@@ -2904,6 +2904,38 @@ def delete_client(tenant_id: str, _admin: dict = Depends(get_system_admin)):
 
     tenant_name = tenant.data["name"]
 
+    # Release B first (memories, queued chat text, stored keys): if it can't be erased,
+    # nothing else is wiped, so the client can be deleted again later with nothing stranded.
+    from app.companion import release_b_bootstrap as _rb
+    from app.routes.release_b_config import config_store_if_any as _rb_store
+    _svc = _rb.services()
+    if _svc is not None:
+        _rb.erase_tenant(_svc, str(tenant.data["id"]))   # this route already runs in a worker thread
+    else:
+        _cfg = _rb_store()
+        if _cfg is not None and (_cfg.has_agent_configs(str(tenant.data["id"]))
+                                 or _cfg.list_credential_refs_internal(str(tenant.data["id"]))):
+            raise HTTPException(status_code=503, detail="Release B is not running here, so this client's "
+                                                        "Release B data can't be deleted yet. Try again later.")
+
+    from app.companion import memory_lab
+    if memory_lab.erasure_enabled():
+        try:
+            memory_lab.erase(tenant_id, tenant_wide=True)
+        except memory_lab.ErasureFailed as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from None
+
+    from app.companion.memory_v3 import mem0_host, pilot
+    from app.companion.memory_v3.contracts import ProviderUnavailableError
+    pilot.forget_tenant(str(tenant.data["id"]))
+    try:
+        mem0_host.forget(str(tenant.data["id"]), everything=True)
+    except ProviderUnavailableError:
+        raise HTTPException(status_code=503, detail="Mem0 is not running here, so this client's "
+                                                    "Mem0 data can't be deleted yet. Try again later.") from None
+
+
+
     # Collect login accounts BEFORE the wipe: tenant_users and callers are the
     # only way to find them, and both are cleared below.
     owner_rows = (
@@ -3041,3 +3073,53 @@ def client_audit_logs_csv(
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.get("/clients/{tenant_id}/memory/stuck")
+def stuck_memory(tenant_id: str, _admin: dict = Depends(get_system_admin)):
+    """Mem0 only: unclear charges that stopped this client's memory, and turns parked for a person to decide."""
+    from app.companion.memory_v3 import mem0_host
+
+    _require_tenant(get_supabase(), tenant_id)
+    return _memory_action(lambda: mem0_host.stuck(tenant_id))
+
+
+@router.post("/clients/{tenant_id}/memory/charges/{charge_id}/accept")
+def accept_memory_charge(tenant_id: str, charge_id: int, _admin: dict = Depends(get_system_admin)):
+    """Counts the unclear charge in full and lets this client's memory run again."""
+    from app.companion.memory_v3 import mem0_host
+
+    db = get_supabase()
+    _require_tenant(db, tenant_id)
+    _memory_action(lambda: mem0_host.accept_charge(tenant_id, charge_id))
+    _audit_memory(db, _admin, tenant_id, "operator.memory_charge_accepted", charge_id)
+    return {"ok": True}
+
+
+@router.post("/clients/{tenant_id}/memory/turns/{seq}/retry")
+def retry_memory_turn(tenant_id: str, seq: int, _admin: dict = Depends(get_system_admin)):
+    """Sends a parked turn again. The client may pay for it twice."""
+    from app.companion.memory_v3 import mem0_host
+
+    db = get_supabase()
+    _require_tenant(db, tenant_id)
+    if not _memory_action(lambda: mem0_host.retry_turn(tenant_id, seq)):
+        raise HTTPException(status_code=404, detail="No parked turn with that number for this client")
+    _audit_memory(db, _admin, tenant_id, "operator.memory_turn_retried", seq)
+    return {"ok": True}
+
+
+def _memory_action(work):
+    from app.companion.memory_v3.contracts import ProviderUnavailableError
+
+    try:
+        return work()
+    except ProviderUnavailableError:
+        raise HTTPException(status_code=409, detail="Mem0 is not running on this server") from None
+    except ValueError:
+        raise HTTPException(status_code=404, detail="No unclear charge with that number for this client") from None
+
+
+def _audit_memory(db, admin: dict, tenant_id: str, action: str, target: int) -> None:
+    record_audit_event(db, tenant_id=tenant_id, actor_user_id=admin.get("user_id"), actor_role="system_admin",
+                       action=action, target_type="companion_memory", target_id=str(target), metadata={})

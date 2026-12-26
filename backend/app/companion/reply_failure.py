@@ -9,8 +9,8 @@ back 200 with tag "failed", the business's developer could not tell why, and not
     a reply that works ──> that character's count starts again from 0
 
 The count lives in this process: a restart starts it at 0, so the alert then comes 3 failures later.
-A reply that finishes on /chat/continue (after app tools) still carries its reason but is not counted: that
-call does not name its character. (The last 30 days to 25 Dec 2026 had 1,294 /chat calls and no /chat/continue.)
+Tool continuations count only when the server has resolved the character. A cancelled
+pilot turn neither increments nor clears a streak.
 """
 import logging
 import threading
@@ -27,11 +27,11 @@ ALERT_AFTER = 3
 
 # What the owner reads in the alert, after "<character> could not answer its last 3 customers".
 WHY = {
-    "ai_credits_used_up": "Google says the AI credits on your Gemini key are used up. Add credits at ai.studio/projects.",
-    "ai_billing_problem": "Google says billing isn't set up for your Gemini key's project. Fix it at ai.studio/projects.",
-    "ai_key_refused": "Google refused your Gemini key (wrong, expired or switched off). Check the key at ai.studio/projects.",
-    "ai_rate_limited": "Google is limiting how many requests your Gemini key may make. Check its quota at ai.studio/projects.",
-    "ai_model_unavailable": "Google doesn't offer this character's AI model to your key. Pick another model for it.",
+    "ai_credits_used_up": "AI credits are exhausted. Ask the Anril admin to check provider billing (for Gemini, ai.studio/projects).",
+    "ai_billing_problem": "Ask the Anril admin to check billing for this AI provider.",
+    "ai_key_refused": "The AI provider refused the key. Ask the Anril admin to check it.",
+    "ai_rate_limited": "The AI provider is limiting requests. Ask the Anril admin to check the quota.",
+    "ai_model_unavailable": "The selected AI model is unavailable. Ask the Anril admin to check access.",
     "ai_provider_error": "The AI service had an error on its side, or could not be reached.",
     "ai_empty_reply": "The AI came back with an empty answer.",
 }
@@ -43,12 +43,22 @@ _lock = threading.Lock()
 
 def classify(exc: BaseException) -> str:
     """One code per thing the business can act on. Same reading as ai_reply.describe_llm_error."""
-    if not isinstance(exc, httpx.HTTPStatusError):
-        return "ai_provider_error"
-    code = exc.response.status_code
-    try:
-        body = exc.response.text.lower()
-    except Exception:
+    from .gateway.adapters import ProviderHttpError, RateLimitedError
+    from .gateway.interface import UncertainBillingError
+
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        try:
+            body = exc.response.text.lower()
+        except Exception:
+            body = ""
+    else:
+        # A held reservation can wrap one typed provider error. Ignore arbitrary
+        # exception messages and leave the billing decision with the gateway.
+        cause = exc.__cause__ if isinstance(exc, UncertainBillingError) else exc
+        if not isinstance(cause, (RateLimitedError, ProviderHttpError)):
+            return "ai_provider_error"
+        code = cause.http_status
         body = ""
     if code == 402 or "prepayment" in body or "credits are depleted" in body:
         return "ai_credits_used_up"

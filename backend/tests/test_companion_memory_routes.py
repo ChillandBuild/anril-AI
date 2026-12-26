@@ -82,7 +82,9 @@ def test_bad_ids_are_422(env):
 def test_engine_switch_resets_watermarks_only_on_a_real_change(env):
     import asyncio
     karthik = env.db.rows("companion_end_users")[0]
-    v = env.db.add("companions", tenant_id="t1", name="Vastu Guru", status="live", privacy_mode="A")
+    # Vastu Guru still holds an engine name that no longer exists (as Anbu held 'mem0' until migration 404).
+    v = env.db.add("companions", tenant_id="t1", name="Vastu Guru", status="live", privacy_mode="A",
+                   memory_engine="retired")
 
     def mark():
         for cid in (env.j["id"], v["id"]):
@@ -96,11 +98,10 @@ def test_engine_switch_resets_watermarks_only_on_a_real_change(env):
     assert len(marks()) == 2                                         # no engine change: untouched
     assert env.client.patch(f"{BASE}/{env.j['id']}", json={"memory_engine": "card"}).status_code == 200
     assert len(marks()) == 2                                         # same engine: untouched
-    assert env.client.patch(f"{BASE}/{env.j['id']}", json={"memory_engine": "mem0"}).status_code == 200
-    assert marks() == [v["id"]]                                      # only this character's reset
-    mark()
-    assert env.client.patch(f"{BASE}/{env.j['id']}", json={"memory_engine": "card"}).status_code == 200
-    assert marks() == [v["id"]]
+    assert env.client.patch(f"{BASE}/{env.j['id']}", json={"memory_engine": "mem0"}).status_code == 422
+    assert len(marks()) == 2                                         # mem0 was removed: refused, untouched
+    assert env.client.patch(f"{BASE}/{v['id']}", json={"memory_engine": "card"}).status_code == 200
+    assert marks() == [env.j["id"]]                                  # real change: only Vastu Guru's reset
     assert len(env.db.rows("companion_memory_facts")) == 1          # card facts stay until forget-me
 
 

@@ -1220,6 +1220,7 @@ Templates > Set up templates (`services/template_setup.py`, page `app/dashboard/
 - An uploaded Meta media id works only from the number that uploaded it and lives 30 days: `record_files.media_id_for` caches per (file, phone_number_id) for 29 days; broadcasts pass the picked sender's number. No file -> NoFile -> not sent, reason no_file / "No file attached" under Couldn't send (Prem's decision, 18 Dec).
 - pick() only takes this order's/booking's files or files on the customer themself, never another order's. Files are deleted a year after upload (customer-files-sweep, 04:10 IST).
 - Code that selects header_source needs migration 407 applied first, or broadcasts and Private Send fail on the missing column.
+- The page is stricter than Meta's shared rule: `templateSetupApi.draftProblem` refuses a body whose last blank is followed only by a dot ("Code {{5}}."), while `template_rules.body_problems` and the Create Template builder allow it. One such ready-made wording blocks the whole Send button, so `test_every_ready_made_wording_ends_with_words_not_a_blank` pins every entry (18 Dec, both booking wordings were reworded).
 
 ## SMS through Bulk9 (2026-10-30 → 11-04, migrations 237, 239–244)
 

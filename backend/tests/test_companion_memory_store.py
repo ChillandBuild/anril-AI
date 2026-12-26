@@ -29,9 +29,12 @@ def _days_ago(days: int) -> str:
 
 def test_memory_engine_defaults_to_card_and_rejects_unknown():
     assert CompanionSettings(name="Jothidar AI").memory_engine == "card"
-    assert CompanionUpdate(memory_engine="mem0").changes() == {"memory_engine": "mem0"}
-    with pytest.raises(ValidationError):
-        CompanionSettings(name="Jothidar AI", memory_engine="redis")
+    assert CompanionUpdate(memory_engine="card").changes() == {"memory_engine": "card"}
+    for gone in ("mem0", "redis", "card_v2", "ninai"):               # never built, or not in this build
+        with pytest.raises(ValidationError):
+            CompanionSettings(name="Jothidar AI", memory_engine=gone)
+        with pytest.raises(ValidationError):
+            CompanionUpdate(memory_engine=gone)
 
 
 def test_history_messages_defaults_to_10_and_must_be_2_to_50():

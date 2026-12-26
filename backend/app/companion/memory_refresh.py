@@ -1,4 +1,4 @@
-"""Same-day memory refresh for Level 2 characters (card engine; 'mem0' falls back to it).
+"""Same-day memory refresh for Level 2 characters (card engine).
 
 The character reads only its last history_messages messages, and the card sweep runs at 02:00 IST.
 So after each reply we check, in the background: has this person's unread chat (since the watermark)
@@ -34,6 +34,11 @@ def trigger_at(history: int | None) -> int:
 def schedule(companion: dict, end_user_id: str) -> None:
     """Called after a reply is saved. Starts the background check."""
     if (companion.get("memory_level") or 1) != 2:
+        return
+    from . import release_b_runtime
+    if release_b_runtime.owns_agent(str(companion.get("tenant_id") or ""), companion):
+        return
+    if not store.card_engine_serves(companion):
         return
     task = asyncio.get_running_loop().create_task(_refresh(companion, end_user_id))
     _tasks.add(task)
@@ -92,6 +97,11 @@ async def save_now(companion: dict, end_user_id: str) -> str:
     """The Playground's "Save now": the same claimed day-mode step the Nth message starts, run at once
     (any unread message is enough). It moves the watermark, so the next automatic run and the 02:00
     sweep skip these messages. "busy" when another run holds the pair. Level 2 only (caller checks)."""
+    from . import release_b_runtime
+    if release_b_runtime.owns_agent(str(companion.get("tenant_id") or ""), companion):
+        return "failed"
+    if not store.card_engine_serves(companion):
+        return "failed"
     now = datetime.now(timezone.utc)
     return await memory_sweep.run_claimed(
         companion, end_user_id, memory_sweep.CLAIM_SECONDS,

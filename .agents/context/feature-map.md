@@ -425,7 +425,8 @@ Also called: companions, Aira Companion, characters, chat widget, companion-widg
 Does: chat characters that businesses run inside their own apps or websites through a public chat API. Not WhatsApp
 Pages: frontend/app/dashboard/agents/, frontend/app/companion-widget/
 Menu: frontend/components/agents/agentsNav.ts, frontend/components/nav/products.ts (Sales and Agents switch)
-Routers: backend/app/routes/companions.py, backend/app/routes/companion_kb.py, backend/app/routes/companion_public.py
+Routers: backend/app/routes/companions.py, backend/app/routes/companion_kb.py, backend/app/routes/companion_public.py,
+  backend/app/routes/config_changes.py, backend/app/routes/playground_setups.py, backend/app/routes/release_b_config.py
 Also runs from: backend/app/queue/tasks.py (companion memory and diary and clean-up timers),
   frontend/public/companion-widget.js (script a website embeds)
 Timers: companion-memory, companion-diary, companion-kb-ingest, companion-kb-learning, companion-grade-sample, companion-app-data-prune, companion-chips-prune
@@ -435,11 +436,13 @@ Watch out: every finished public reply is billed, Playground replies are not. An
   Traps: subsystem-notes.md "Companion memory", "Chart guard", "Assistant on Anril's own website"
 <!-- generated:start -->
 API: /api/v1/companion, /api/v1/companion-kb, /api/v1/companions
-Tables: (none found)
+Tables: tenants
 Tests: backend/tests/test_companion_engine.py, backend/tests/test_companion_kb_reply.py, backend/tests/test_companion_kb_routes.py, backend/tests/test_companion_kb_whole_main.py,
   backend/tests/test_companion_memory.py, backend/tests/test_companion_memory_owner_delete.py, backend/tests/test_companion_memory_pilot.py,
   backend/tests/test_companion_memory_router.py, backend/tests/test_companion_memory_routes.py, backend/tests/test_companion_memory_scope.py,
-  backend/tests/test_companion_memory_v2.py, backend/tests/test_companion_prompt.py, frontend/app/companion-widget/links.test.ts
+  backend/tests/test_companion_memory_v2.py, backend/tests/test_companion_prompt.py, backend/tests/test_config_changes_routes.py, backend/tests/test_phase2_prompt.py,
+  backend/tests/test_playground_setups.py, backend/tests/test_playground_setups_isolation.py, backend/tests/test_release_b_memory_privacy.py,
+  frontend/app/companion-widget/links.test.ts
 <!-- generated:end -->
 
 ### Call reviews and Call IQ
@@ -895,8 +898,8 @@ Tests: backend/tests/test_operator_alerts.py, backend/tests/test_operator_attent
   backend/tests/test_operator_master_prompt.py, backend/tests/test_operator_mcp_clients.py, backend/tests/test_operator_me.py, backend/tests/test_operator_modules.py,
   backend/tests/test_operator_owner_whatsapp_mode.py, backend/tests/test_operator_provider_rates.py, backend/tests/test_operator_queue_scheduler.py,
   backend/tests/test_operator_sms.py, backend/tests/test_operator_subscription_requests.py, backend/tests/test_operator_what_aira_saw.py,
-  frontend/app/operator/(console)/client/[id]/components/report.test.ts, frontend/app/operator/(console)/client/[id]/nav.test.ts,
-  frontend/app/operator/(console)/client/[id]/views/config/setup.test.ts
+  frontend/app/operator/(console)/client/[id]/PolicyModelsTable.test.tsx, frontend/app/operator/(console)/client/[id]/components/report.test.ts,
+  frontend/app/operator/(console)/client/[id]/nav.test.ts, frontend/app/operator/(console)/client/[id]/views/config/setup.test.ts
 <!-- generated:end -->
 
 ### Operator attention, requests and audit log

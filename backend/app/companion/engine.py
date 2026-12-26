@@ -20,6 +20,7 @@ still wrong -> the handoff line (basis "handoff"), never a reply with a made-up 
 Logs carry ids, timings and error types only, never message text.
 """
 import asyncio
+import contextlib
 import dataclasses
 import json
 import logging
@@ -31,12 +32,16 @@ from contextvars import ContextVar
 from datetime import date, datetime, timedelta, timezone
 
 from app.companion import (app_data_log, chart_check, chat_facts, chip_pair, chip_repeats, crisis, friend_guard,
-                           memory_card, memory_refresh, memory_search, name_once, playground, promise_check,
+                           memory_card, memory_refresh, memory_search, name_once, playground, playground_ids, promise_check,
                            rule_router, store, trace, verdicts, tools as app_tools)
 from app.companion.birth_guard import strip_app_data, strip_birth_text
 from app.companion import reply_failure
 from app.companion.memory import forget_providers, provider_for
+from app.companion.memory_v3 import native_binding, pilot
+from app.companion import memory_lab, release_b_aux_spend, release_b_runtime
 from app.companion.models import AppTool, CompanionReply, ToolResult
+from app.companion import request_diagnostics
+from app.companion.reply_clock import clock_enabled, reply_clock
 from app.companion.packs import astrology, chip_audience, reply_flags
 from app.companion.kb import learning as kb_learning
 from app.companion.kb import rewrite as kb_rewrite
@@ -44,6 +49,7 @@ from app.companion.kb import search as kb_search
 from app.companion.kb.types import KbResult
 from app.companion.languages import LANGUAGES
 from app.companion.prompt import (build_messages, hide_pasted_chart, label_reply, parse_mood, parse_used, said_talk,
+                                  today_block,
                                   split_working, who_block, window_kind, with_reply_language)
 from app.companion.reply_format import (ASKED_DAYS, ASKED_MAX, ReplyFormat, crisis_bubbles, drop_code_notes, drop_sentences,
                                         drop_window,
@@ -54,12 +60,21 @@ from app.companion.reply_format import (ASKED_DAYS, ASKED_MAX, ReplyFormat, cris
 from app.services import ai_reply
 
 logger = logging.getLogger(__name__)
-
 HISTORY_LIMIT = 10   # default when a character has no history_messages set
 LLM_MAX_TOKENS = 700
 # working_step: the hidden working comes first, then the reply. 1,800 was too few: on 3.8 Flash a long
 # working used all of it and no reply came (the sorry line), live eval 2026-11-18.
 LLM_MAX_TOKENS_WORKING = 3000
+
+
+def _schedule_memory(companion: dict, end_user_id: str) -> None:
+    """After a reply is saved: the card engine's same-day refresh. Release B agents keep their own, and a
+    retired or unknown engine gets none."""
+    if release_b_runtime.owns_agent(companion.get("tenant_id") or "", companion):
+        return
+    if store.card_engine_serves(companion):
+        with request_diagnostics.capture(False):
+            memory_refresh.schedule(companion, end_user_id)  # background; Level 2 only
 
 
 def _max_tokens(companion: dict) -> int:
@@ -68,11 +83,15 @@ LLM_TEMPERATURE = 0.5
 # A when or yes/no question about the chart (prompt.window_kind): asked twice, it should read the chart the same way
 # (AstroTamil, 3 Dec 2026: "the verdict changes when I ask again"). Chat keeps 0.5 so it doesn't sound canned.
 PREDICTION_TEMPERATURE = 0.2
+TOOLS_TEMPERATURE = 0.4   # legacy tool rounds take ai_reply's own default
 LLM_PURPOSE = "companion_reply"
 SLOT_WAIT_SECONDS = 5.0
 ERROR_CHIPS_SECONDS = 2.5   # longest a 503 waits for its 2 chips (error_chips)
 # The person's names to take off the start of a line: set by _reply once the character has answered them today
 # (name_once.py, AstroTamil item 5); empty on every other path. Reset when reply() returns.
+# When the message being answered was sent, for a turn that paused for an app tool: a "forget" in between must win.
+_SAID_AT: ContextVar[float | None] = ContextVar("companion_said_at", default=None)
+_SAID_ON: ContextVar[str | None] = ContextVar("companion_said_on", default=None)   # the person's own calendar day
 _DROP_NAMES: ContextVar[tuple[str, ...]] = ContextVar("companion_drop_names", default=())
 # True once the person had a reply today and didn't greet now: an opening greeting is cut (rule 8, eval 8 Dec)
 _DROP_GREETING: ContextVar[bool] = ContextVar("companion_drop_greeting", default=False)
@@ -107,6 +126,8 @@ _TODAY: ContextVar["date | None"] = ContextVar("companion_today", default=None)
 # close-family member's profile line was last shown (AstroTamil 9 Dec, point 2: once per person per day). The
 # chat history can't tell: the live row keeps only its last 10 messages. None on paths without a person.
 _FACTS: ContextVar["tuple[str, dict] | None"] = ContextVar("companion_facts", default=None)
+# Whether the held note may be saved back (clash bubble, family line): only when memory runs ("on").
+_FACTS_SAVE: ContextVar[bool] = ContextVar("companion_facts_save", default=False)
 # This turn's sensitive question kind (astrology.sensitive_kind): no verdict, no remedy, code's close line last.
 _SENSITIVE: ContextVar[str | None] = ContextVar("companion_sensitive", default=None)
 # This turn's clash (chat_facts.merge): code's first bubble tells it once, then the normal answer (9 Dec, point 5).
@@ -156,6 +177,59 @@ class CompanionMisconfigured(CompanionError):
     """The tenant hasn't set an AI model or its API key."""
 
 
+class ReleaseBNotAvailable(CompanionMisconfigured):
+    """An agent with Release B settings that Release B cannot run here (runtime off, client not approved,
+    settings blocked, or a Playground override Release B does not support). It never falls back to a legacy
+    engine; callers answer it like any misconfigured character."""
+
+
+def _sticky_note_mode(tenant_id: str, companion: dict, person: dict | None, rb_eff, service=None) -> str:
+    """How this turn may use the sticky note (chat_facts), Prem 24 Dec (consent deleted the same day):
+    "on"          memory runs: the note is shown to the AI and updated.
+    "safety_only" memory switched off by the business (legacy level 1, Release B memory off, or Release B
+                  memory not running here) or by Anril's emergency switch: past facts still guard the reply in
+                  code (a married person gets no marriage-timing window), but the AI is not shown them and
+                  nothing is written. Nothing stored is ever deleted here.
+    The person cannot switch memory off from the chat; only these switches can."""
+    from app.companion.lifecycle.runtime_router import emergency_memory_off_enabled
+    if person is None or emergency_memory_off_enabled():
+        return "safety_only"
+    if rb_eff is not None:
+        if service is None:
+            return "safety_only"
+        from app.companion.release_b_engines.contract import Owner
+        owner = Owner(tenant_id, rb_eff.agent_id, person["id"], "")
+        return "on" if service.memory_allowed(rb_eff, owner) is None else "safety_only"
+    return "on" if (companion.get("memory_level") or 1) >= 2 else "safety_only"
+
+
+def _release_b_effective(tenant_id: str, companion: dict, end_user_id: str | None, model: str | None):
+    """The agent's Release B settings, None for a legacy agent; raises ReleaseBNotAvailable otherwise.
+    A Playground test turn gets the settings saved for its test setup instead: its own models, memory
+    store and spending rows. The character itself must be on the new memory system."""
+    test_id = playground.test_agent_id()
+    try:
+        eff = release_b_runtime.get_active_effective(tenant_id, companion, end_user_id=end_user_id)
+        if test_id is not None:
+            if (eff is None or not playground_ids.is_test_agent_id(test_id)
+                    or not test_id.startswith(playground_ids.test_agent_prefix(companion["id"]))):
+                raise ReleaseBNotAvailable("test_setup_not_usable")
+            eff = release_b_runtime.get_active_effective(tenant_id, {**companion, "id": test_id},
+                                                         end_user_id=end_user_id)
+            if eff is None:
+                raise ReleaseBNotAvailable("test_setup_not_usable")
+    except release_b_runtime.ReleaseBUnavailableError as exc:
+        raise ReleaseBNotAvailable(exc.reason) from exc
+    if eff is None:
+        return None
+    ov = playground.current()
+    if (model and model != eff.reply_model_id) or (ov is not None and ov.mode == "agentic"):
+        # The Playground's model picker and agentic mode call models outside the gateway's budget.
+        raise ReleaseBNotAvailable("playground_override_not_supported")
+    playground.answered_by(eff.reply_model_id)   # until a model call says otherwise
+    return eff
+
+
 class TurnExpired(CompanionError):
     """Unknown, expired, already-continued or another tenant's turn_id."""
 
@@ -194,11 +268,6 @@ def handoff_line(companion: dict) -> str:
 def line_language(companion: dict) -> str | None:
     """The code for the fixed lines: the app's reply_language for this reply, else the character's."""
     return companion.get("reply_language_code") or companion.get("language")
-
-
-def _person_today(companion: dict, person: dict):
-    """The person's own date: their app's zone -> else the character's -> else India. Never the server's."""
-    return memory_card.local_today(None, memory_card.zone_for(companion, person.get("timezone")))
 
 
 def character_model(companion: dict | None) -> str:
@@ -249,6 +318,10 @@ async def _chat(companion: dict, tenant_id: str, prompt: list[dict], model: str 
     every call failed. Example: call 1 has not answered at 6 s -> call 2 goes out, answers at 7.4 s ->
     call 2's text is used, call 1 is cancelled."""
     global _backups_out
+    if rb_session := companion.get("_release_b"):
+        return await rb_session.chat(prompt, max_tokens=_max_tokens(companion), temperature=_TEMPERATURE.get())
+    if session := companion.get("_pilot"):
+        return await session.chat(prompt)
 
     def call():
         task = asyncio.create_task(ai_reply._llm_chat(
@@ -289,6 +362,7 @@ async def _chat(companion: dict, tenant_id: str, prompt: list[dict], model: str 
             task.cancel()   # no-op for a finished call
 
 
+@request_diagnostics.async_stage("agent_lookup")
 async def _live_companion(tenant_id: str, companion_id: str, require_live: bool = False,
                           model: str | None = None) -> tuple[dict, str]:
     """The character, checked usable, plus the LLM provider name (of the Playground's picked model,
@@ -301,6 +375,13 @@ async def _live_companion(tenant_id: str, companion_id: str, require_live: bool 
         raise CompanionPaused(companion_id)
     if require_live and companion.get("status") != "live":
         raise CompanionNotLive(companion_id)
+    rb_eff = _release_b_effective(tenant_id, companion, None, model)
+    if rb_eff is not None:
+        try:
+            release_b_runtime.get_runtime().ensure_dispatch_allowed(rb_eff)
+        except release_b_runtime.ReleaseBDispatchBlockedError as exc:
+            raise ReleaseBNotAvailable(",".join(exc.reasons) if getattr(exc, "reasons", None) else "blocked") from exc
+        return companion, release_b_runtime._route_to_provider_name(rb_eff.reply_route)
     try:
         provider, _ = await asyncio.to_thread(ai_reply._provider_for, tenant_id, model or character_model(companion))
     except RuntimeError as exc:
@@ -308,6 +389,7 @@ async def _live_companion(tenant_id: str, companion_id: str, require_live: bool 
     return companion, provider
 
 
+@request_diagnostics.async_stage("slot_wait")
 async def _take_slot(companion_id: str) -> asyncio.Semaphore:
     sem = _slots()
     try:
@@ -340,17 +422,21 @@ async def reply(
     trace.start()
     companion, provider = await _live_companion(tenant_id, companion_id, require_live, model)
     companion = with_reply_language(companion, reply_language)
+    if not use_memory and release_b_runtime.owns_agent(tenant_id, companion):
+        raise ReleaseBNotAvailable("compare_not_supported")   # its model call would skip the budget
     sem = await _take_slot(companion_id)
     names_token, verdict_token, heat_token = _DROP_NAMES.set(()), _VERDICT.set(None), _TEMPERATURE.set(LLM_TEMPERATURE)
     today_token, earlier_token, greet_token = _TODAY.set(None), _EARLIER_REPLIES.set(()), _DROP_GREETING.set(False)
     previous_token, known_token = _PREVIOUS_MESSAGE.set(None), _KNOWN_TEXT.set(None)
     said_token = _SAID_TEXT.set(None)
     facts_token, sensitive_token, clash_token = _FACTS.set(None), _SENSITIVE.set(None), _CLASH.set(None)
+    save_token = _FACTS_SAVE.set(False)
     try:
         if not use_memory:
             return await _reply_without_memory(companion, tenant_id, message, model, app_data,
                                                who_block(display_name, profile_name), reply_format=reply_format)
-        return await _reply(companion, provider, tenant_id, external_user_id, message, display_name, tools,
+        with memory_lab.chat(tenant_id, external_user_id), _aux_booking(tenant_id, companion):
+            return await _reply(companion, provider, tenant_id, external_user_id, message, display_name, tools,
                             model, timezone_name, app_data, profile_name, reply_format)
     finally:
         _DROP_NAMES.reset(names_token)
@@ -359,6 +445,7 @@ async def reply(
         _TEMPERATURE.reset(heat_token)
         _TODAY.reset(today_token)
         _FACTS.reset(facts_token)
+        _FACTS_SAVE.reset(save_token)
         _SENSITIVE.reset(sensitive_token)
         _CLASH.reset(clash_token)
         _EARLIER_REPLIES.reset(earlier_token)
@@ -375,45 +462,85 @@ async def continue_reply(turn_id: str, tenant_id: str, results: list[ToolResult]
     external_user_id (public API): the turn must belong to this person, else TurnExpired."""
     trace.start()   # a resumed turn starts a fresh trace: its first half's memory numbers are not kept
     sem = await _take_slot(f"turn {turn_id}")
+    test_token = None
     try:
-        turn = await store.take_pending_turn(tenant_id, turn_id)
-        if not turn:
-            raise TurnExpired(turn_id)
-        state = turn["messages"]
-        model = state.get("model")   # set only by a Playground turn (owner-test person)
-        companion, provider = await _live_companion(tenant_id, turn["companion_id"], require_live, model)
-        companion = with_reply_language(companion, state.get("reply_language"))
-        conversation = await store.get_conversation(tenant_id, turn["conversation_id"])
-        if not conversation:
-            raise TurnExpired(turn_id)
-        if external_user_id is not None:
-            person = await store.find_end_user(tenant_id, external_user_id)
-            if not person or person["id"] != conversation.get("end_user_id"):
+        with request_diagnostics.stage("setup"):
+            turn = await store.take_pending_turn(tenant_id, turn_id)
+            if not turn:
                 raise TurnExpired(turn_id)
-        tools = [AppTool(**t) for t in turn.get("tools") or []]
-        extra, log = app_tools.round_messages(
-            provider, state.get("assistant_text") or "", state["calls"], results, {t.name for t in tools})
-        # a paused turn from before 9 Dec may still hold "clarify": ignored. Set here, reset in the finally below.
-        clash_token = _CLASH.set(chat_facts.Clash(**state["clash"]) if state.get("clash") else None)
-        sensitive_token = _SENSITIVE.set(state.get("sensitive"))
+            state = turn["messages"]
+            model = state.get("model")   # set only by a Playground turn (owner-test person)
+            if state.get("test_agent_id"):   # a test setup's turn resumes on that setup (checked again below)
+                test_token = playground.enter(playground.Overrides(test_agent_id=state["test_agent_id"]))
+            companion, provider = await _live_companion(tenant_id, turn["companion_id"], require_live, model)
+            request_diagnostics.bind_companion(companion["id"])
+            companion = with_reply_language(companion, state.get("reply_language"))
+            conversation = await store.get_conversation(tenant_id, turn["conversation_id"])
+            if not conversation:
+                raise TurnExpired(turn_id)
+            if external_user_id is not None:
+                person = await store.find_end_user(tenant_id, external_user_id)
+                if not person or person["id"] != conversation.get("end_user_id"):
+                    raise TurnExpired(turn_id)
+            rb_eff = _release_b_effective(tenant_id, companion, conversation["end_user_id"], model)
+            if rb_eff is not None:   # a resumed tool turn still answers, and remembers, through Release B
+                companion = dict(companion, _release_b=release_b_runtime.get_runtime().create_turn_session(
+                    tenant_id=tenant_id, companion=companion, conversation=conversation,
+                    end_user_id=conversation["end_user_id"], message=state.get("user_message") or "",
+                    observation_at=(datetime.fromtimestamp(state["said_at"], timezone.utc) if state.get("said_at")
+                                    else datetime.now(timezone.utc)),
+                    timezone_name=state.get("said_zone") or memory_card.zone_for(companion).key,
+                    effective=rb_eff))
+                provider = release_b_runtime._route_to_provider_name(rb_eff.reply_route)
+            elif not model and playground.current() is None:
+                selected = pilot.select(tenant_id, companion, conversation["end_user_id"])
+                if bool(selected) != ("pilot_started" in state):
+                    raise TurnExpired(turn_id)
+                if selected:
+                    if (state.get("pilot_public") is not selected.public
+                            or state.get("pilot_chart") is not selected.chart):
+                        raise TurnExpired(turn_id)
+                    selected.started = state["pilot_started"]
+                    selected.history = tuple(state.get("pilot_history", []))
+                    if not await selected.current():
+                        raise TurnExpired(turn_id)
+                    companion = dict(companion, _pilot=selected)
+                    provider = "openrouter"
+            native = None if rb_eff is not None else native_binding.for_conversation(tenant_id, companion, conversation)
+            if state.get("native_scope") != (native.identity.idempotency_key(conversation["id"]) if native else None):
+                raise TurnExpired(turn_id)
+            _SAID_AT.set(state.get("said_at"))
+            _SAID_ON.set(state.get("said_on"))
+            tools = [AppTool(**t) for t in turn.get("tools") or []]
+            extra, log = app_tools.round_messages(
+                provider, state.get("assistant_text") or "", state["calls"], results, {t.name for t in tools})
+            # a paused turn from before 9 Dec may still hold "clarify": ignored. Set here, reset in the finally below.
+            clash_token = _CLASH.set(chat_facts.Clash(**state["clash"]) if state.get("clash") else None)
+            sensitive_token = _SENSITIVE.set(state.get("sensitive"))
         try:
-            return await _run_rounds(
-                companion, provider, tenant_id, conversation, state["user_message"],
-                state["prompt"] + extra, tools, int(turn["round"]) + 1, state.get("tool_log", []) + log,
-                time.monotonic(), model=model, kb=KbResult.from_json(state.get("kb")),
-                reply_format=(ReplyFormat(**state["reply_format"]).with_asked(state.get("asked") or [])
-                              if state.get("reply_format") else None),
-                app_data=state.get("app_data"),
-                distress=bool(state.get("distress")),
-                no_window=bool(state.get("no_window")),
-            )
+            with memory_lab.resumed(tenant_id, state.get("lab_origin")), (
+                    _aux_booking(tenant_id, companion) if rb_eff is not None else contextlib.nullcontext()):
+                memory_lab.bind_turn(tenant_id, companion, conversation, native)
+                return await _run_rounds(
+                    companion, provider, tenant_id, conversation, state["user_message"],
+                    state["prompt"] + extra, tools, int(turn["round"]) + 1, state.get("tool_log", []) + log,
+                    time.monotonic(), model=model, kb=KbResult.from_json(state.get("kb")),
+                    reply_format=(ReplyFormat(**state["reply_format"]).with_asked(state.get("asked") or [])
+                                  if state.get("reply_format") else None),
+                    app_data=state.get("app_data"),
+                    distress=bool(state.get("distress")),
+                    no_window=bool(state.get("no_window")),
+                )
         finally:
             _CLASH.reset(clash_token)
             _SENSITIVE.reset(sensitive_token)
     finally:
+        if test_token is not None:
+            playground.leave(test_token)
         sem.release()
 
 
+@request_diagnostics.async_stage("knowledge_retrieval")
 async def _knowledge(tenant_id: str, companion: dict, message: str, history: list[dict],
                      rewrite=None) -> KbResult | None:
     """The passages this character's collection holds for the message. None: the character has no
@@ -449,6 +576,28 @@ def _code_reading(companion: dict, message: str | None) -> bool:
                      or (window_kind(companion, message) and chip_repeats.topics(message))))
 
 
+def _new_memory_engine(companion: dict) -> bool:
+    """A character on a new memory engine (memory_engine "mem0_oss" and later ones), not the card. Used where no
+    conversation is bound, such as the stateless "Without memory" reply."""
+    return (companion.get("memory_engine") or "card") != "card"
+
+
+def _clock_block(now: datetime, zone_key: str, today: date, *, new_memory: bool) -> str:
+    """The prompt's [TODAY] section. New-memory characters (Mem0 host, memory pilot; Release B brings its own)
+    always get the live clock. A card character gets it only with ANRIL_REPLY_CLOCK_ENABLED on; off (the
+    production default) it keeps origin/main's one-line date: today_block(26 Dec 2026) ->
+    "[TODAY]\nToday is Saturday, 26 December 2026. Any date or period you mention is counted from today." """
+    if new_memory or clock_enabled():
+        return reply_clock(now, zone_key)
+    return today_block(today)
+
+
+def _keeps_card(companion: dict) -> bool:
+    """The customer card (chat_facts: married, children, work, city): every chart-guard character, and any other
+    character whose business switched it on (companions.fact_card, Prem 24 Dec; off by default)."""
+    return bool(companion.get("chart_guard") or companion.get("fact_card"))
+
+
 def _shared_rewrite(tenant_id: str, companion: dict, memory, message: str, history: list[dict],
                     with_kb: bool):
     """ONE rewrite call per reply, started here and read by both searches (kb/rewrite.py). None when
@@ -460,16 +609,20 @@ def _shared_rewrite(tenant_id: str, companion: dict, memory, message: str, histo
         return None
     memory_searches = getattr(memory, "searches", False) and (
         ov is None or (ov.mode == "auto" and ov.sources != "knowledge"))   # same test as MemoryCard.context_for
-    wanted = (with_kb and companion.get("knowledge_collection_id")) or memory_searches
+    wanted = (with_kb and companion.get("knowledge_collection_id")) or memory_searches or _keeps_card(companion)
     return asyncio.ensure_future(kb_rewrite.rewrite(tenant_id, message, history)) if wanted else None
 
 
+@request_diagnostics.async_stage("memory_retrieval")
 async def _memory(provider, tenant_id: str, companion: dict, person: dict, message: str, rewrite=None) -> str:
     companion_id = companion["id"]
     try:
         return await provider.context_for(tenant_id, companion_id, person["id"], message,
                                           companion=companion, person=person, rewrite=rewrite) or ""
     except Exception as exc:
+        if getattr(provider, "strict_lookup", False) is True:
+            raise
+        request_diagnostics.failed("memory_retrieval")
         logger.warning("companion %s: memory lookup failed (%s)", companion_id, type(exc).__name__)
         return ""
 
@@ -484,14 +637,18 @@ async def _reply_without_memory(companion: dict, tenant_id: str, message: str,
     today: a fixed date for an eval whose saved chart belongs to that day (its "Current Bhukti" ends on a
     real date); None = the character's own today, as live."""
     started = time.monotonic()
-    _TODAY.set(today or _person_today(companion, {}))
+    now = datetime.now(timezone.utc)
+    zone = memory_card.zone_for(companion)
+    _TODAY.set(today or memory_card.local_today(now, zone))
+    clock = (_clock_block(now, zone.key, memory_card.local_today(now, zone), new_memory=_new_memory_engine(companion))
+             if today is None else None)
     kb = await _knowledge(tenant_id, companion, message, [])
     mood = companion.get("default_mood") or "calm"
-    prompt = _build(companion, mood, kb, "", [], message, today, app_data=app_data, who=who,
+    prompt = _build(companion, mood, kb, "", [], message, today, app_data=app_data, who=who, clock=clock,
                             reply_format=reply_format, topics=chip_repeats.topics(message),
                             record=_rulebook_text(companion, message, app_data) or None)
     _steady(companion, message, kb)
-    _prefetch_asked(tenant_id, reply_format, message)
+    _prefetch_asked(tenant_id, reply_format, message, companion)
     distress = crisis.is_distress(message)
     raw, chart_failed = None, False
     if _off_topic(companion, message, distress):   # code's line, no model call (as live)
@@ -544,34 +701,73 @@ def _safety_note(person: dict | None, now: datetime) -> str:
         return ""
 
 
+def _said_at(started: float) -> float:
+    return _SAID_AT.get() or time.time() - (time.monotonic() - started)
+
+
 async def _reply(companion: dict, provider: str, tenant_id: str, external_user_id: str, message: str,
                  display_name: str | None, tools: list[AppTool], model: str | None = None,
                  timezone_name: str | None = None, app_data: str | None = None,
                  profile_name: str | None = None, reply_format: ReplyFormat | None = None) -> CompanionReply:
     started = time.monotonic()
+    _SAID_AT.set(None)
+    _SAID_ON.set(None)
     companion_id = companion["id"]
-    person = await store.find_or_create_end_user(tenant_id, external_user_id, display_name, timezone_name,
-                                                 profile_name=profile_name)
-    who = who_block(person.get("display_name"), person.get("profile_name"))   # the saved names, not just this message's
-    memory = _provider(companion)
+    with request_diagnostics.stage("setup"):
+        person = await store.find_or_create_end_user(tenant_id, external_user_id, display_name, timezone_name,
+                                                     profile_name=profile_name)
+        who = who_block(person.get("display_name"), person.get("profile_name"))   # the saved names, not just this message's
+        session = None
+        if not model and playground.current() is None:
+            session = pilot.select(tenant_id, companion, person["id"])
+        if session:
+            companion = dict(companion, _pilot=session)
+            provider = "openrouter"
 
-    # History is read before this message is saved, so the prompt doesn't carry it twice. It is read
-    # first because the book search needs it: "and what about Rahu?" only makes sense with the turn before.
-    # The conversation and the history need only the person, not each other, so they are read together.
-    # The questions this person asked this week come along too, so no chip repeats one (chip_repeats.py);
-    # their meaning is looked up while the model writes.
-    conversation, history, reply_format = await asyncio.gather(
-        store.open_conversation(tenant_id, companion_id, person["id"], companion.get("default_mood") or "calm"),
-        store.recent_messages(tenant_id, companion_id, person["id"],
-                              limit=companion.get("history_messages") or HISTORY_LIMIT,
-                              after=person.get("chat_read_after")),
-        _with_asked(reply_format, tenant_id, companion_id, person))
-    _prefetch_asked(tenant_id, reply_format, message)
-    _TODAY.set(_person_today(companion, person))
+        # History is read before this message is saved, so the prompt doesn't carry it twice. It is read
+        # first because the book search needs it: "and what about Rahu?" only makes sense with the turn before.
+        # The conversation and the history need only the person, not each other, so they are read together.
+        # The questions this person asked this week come along too, so no chip repeats one (chip_repeats.py);
+        # their meaning is looked up while the model writes.
+        conversation, history, reply_format = await asyncio.gather(
+            store.open_conversation(tenant_id, companion_id, person["id"], companion.get("default_mood") or "calm"),
+            store.recent_messages(tenant_id, companion_id, person["id"],
+                                  limit=companion.get("history_messages") or HISTORY_LIMIT,
+                                  after=person.get("chat_read_after")),
+            _with_asked(reply_format, tenant_id, companion_id, person))
+        reply_now = datetime.now(timezone.utc)
+        zone = memory_card.zone_for(companion, person.get("timezone"))
+        rb_eff = _release_b_effective(tenant_id, companion, person["id"], model)
+        rb_rt = release_b_runtime.get_runtime() if rb_eff is not None else None
+        rb_session = None
+        if rb_rt is not None and rb_eff is not None:
+            rb_session = rb_rt.create_turn_session(
+                tenant_id=tenant_id,
+                companion=companion,
+                conversation=conversation,
+                end_user_id=person["id"],
+                message=message,
+                observation_at=reply_now,
+                timezone_name=zone.key,
+                effective=rb_eff,
+            )
+            companion = dict(companion, _release_b=rb_session)
+            provider = release_b_runtime._route_to_provider_name(rb_eff.reply_route)
+        native = None if rb_session else native_binding.for_conversation(tenant_id, companion, conversation)
+        memory_lab.bind_turn(tenant_id, companion, conversation, native)
+        memory_lab.reply_event("incoming_message", "passed")
+        memory = rb_session or native or session or _provider(companion)
+        if session:
+            session.history = tuple(history)
+    _prefetch_asked(tenant_id, reply_format, message, companion)
+    today = memory_card.local_today(reply_now, zone)
+    clock = rb_session.reply_clock if rb_session is not None else _clock_block(
+        reply_now, zone.key, today, new_memory=native is not None or session is not None)
+    _TODAY.set(today)
+    _SAID_ON.set(today.isoformat())
     _EARLIER_REPLIES.set(tuple(m.get("content") or "" for m in history if m.get("role") == "assistant"))
     _PREVIOUS_MESSAGE.set(next((m.get("content") for m in reversed(history) if m.get("role") == "user"), None))
-    if name_once.answered_today(history, memory_card.zone_for(companion, person.get("timezone")),
-                                _person_today(companion, person)):   # the name opened today's first reply
+    if name_once.answered_today(history, zone, today):   # the name opened today's first reply
         _DROP_NAMES.set(tuple(n for n in (person.get("profile_name"), person.get("display_name")) if n))
         _DROP_GREETING.set(not name_once.is_greeting(message))
     ov = playground.current()   # None on the live path
@@ -586,28 +782,39 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
             # read while the search runs; the agentic Playground path never uses it
             _no_kb() if agentic else verdicts.find(tenant_id, companion, person, message, app_data),
         )
-        if companion.get("chart_guard") and rewrite is not None:
+        if _keeps_card(companion) and rewrite is not None:
             rw = await kb_rewrite.settled(rewrite)
     finally:
         if rewrite is not None and not rewrite.done():   # memory gave up waiting and nobody else needs it
             rewrite.cancel()
+    if kb and kb.failed:
+        request_diagnostics.failed("knowledge_retrieval")
+    _aux_refused_stop(companion)
     # The message is saved in _finish, together with the reply, and only when the reply worked: a failed
     # turn leaves no "sorry" line in the history for the next prompt or the memory step to read.
 
     now = datetime.now(timezone.utc)
-    facts_record = dict(person.get("chat_facts") or {}) if person else {}
-    facts_before = facts_record   # merge copies: this message's own facts can't explain it away
+    note = _sticky_note_mode(tenant_id, companion, person, rb_eff, rb_rt.memory_service if rb_rt else None)
+    stored = dict(person.get("chat_facts") or {}) if person is not None else {}
+    facts_record = stored if note == "on" else {}   # what the AI is shown: nothing past when memory is off
+    facts_before = stored   # code's safety checks always read past facts; merge copies, so this
+    safety_record = stored  # message's own facts can't explain them away
     facts_dirty = False
     clash: chat_facts.Clash | None = None
-    if companion.get("chart_guard") and rw is not None and person is not None:
+    if _keeps_card(companion) and rw is not None and person is not None:
         # the quotes are the person's own words: birth details are cut before they are saved or shown (birth_guard)
-        found = [dataclasses.replace(f, quote=strip_birth_text(f.quote) or "")
-                 for f in chat_facts.parse_facts(rw.life_facts) if chat_facts.about(f.name, message, f.value)]
-        if found or any(k in facts_record for k in ("open_conflict", "assumed_note")):   # pre-9 Dec rows clean up
+        kept = (chat_facts.keep(f, message) for f in chat_facts.parse_facts(rw.life_facts))
+        found = [dataclasses.replace(f, quote=strip_birth_text(f.quote) or "") for f in kept if f is not None]
+        if note != "on":   # memory off: never saved. Shown: this message only. Code's checks: past + this message
+            facts_record = chat_facts.merge({}, found, now)[0]
+            safety_record = chat_facts.merge(stored, found, now)[0]
+        elif found or any(k in facts_record for k in ("open_conflict", "assumed_note")):   # pre-9 Dec rows clean up
             merged_facts, clash = chat_facts.merge(facts_record, found, now)
             facts_dirty = merged_facts != facts_record   # no write when the message changed nothing
             facts_record = merged_facts
 
+    if note == "on":
+        safety_record = facts_record
     if clash is not None and (facts_record.get(clash.fact) or {}).get("value") == clash.new:
         # the old value lost: verdicts rested on it
         withdraw_topics = (["marriage"] if clash.fact == "marital_status"
@@ -675,7 +882,7 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
 
     married_marriage_when = (
         companion.get("chart_guard")
-        and (facts_record.get("marital_status") or {}).get("value") == "married"
+        and (safety_record.get("marital_status") or {}).get("value") == "married"
         and chip_repeats.topics(message) == {"marriage"}   # "married 5 years, job eppo?" keeps its job window
         and "when" in chip_repeats.kinds(message)
     )
@@ -693,25 +900,31 @@ async def _reply(companion: dict, provider: str, tenant_id: str, external_user_i
     bot_said = [f'{v["topic"]} → "{v["line"]}"' for v in verdict_rows]
     last_assistant = next((m for m in reversed(history) if m.get("role") == "assistant"), None)
     code = last_assistant.get("code_note") if last_assistant else None
-    record = (strip_birth_text(chat_facts.record_block(facts_record, charts=charts, safety=safety, bot_said=bot_said,
-                                                      code=code, clash=clash is not None)) or None
-              if companion.get("chart_guard") else None)   # phase 2: other characters are unchanged
+    if companion.get("chart_guard"):
+        record = strip_birth_text(chat_facts.record_block(facts_record, charts=charts, safety=safety, bot_said=bot_said,
+                                                          code=code, clash=clash is not None)) or None
+    elif _keeps_card(companion):   # the card alone: no chart, safety, bot-said or code lines (astrology only)
+        record = strip_birth_text(chat_facts.record_block(facts_record, charts=None, safety="", bot_said=[],
+                                                          code=None, clash=clash is not None)) or None
+    else:
+        record = None   # characters without the card are unchanged
     linked_text = _rulebook_text(companion, message, app_data)
     record = "\n".join(x for x in (record, linked_text, sensitive and astrology.sensitive_note(sensitive)) if x) or None
     if facts_dirty and playground.current() is None and person is not None:
         await store.set_chat_facts(tenant_id, person["id"], facts_record)
-    if person is not None:
-        _FACTS.set((person["id"], facts_record))
+    if person is not None:   # held for chips (read), the clash bubble and the family line
+        _FACTS.set((person["id"], safety_record if note != "on" else facts_record))
+        _FACTS_SAVE.set(note == "on")   # saved back only while memory runs
 
     msg_topics = chip_repeats.topics(message)
     if agentic:
         return await _agentic(companion, provider, tenant_id, conversation, person, message, history,
                               memory_context, mood, tools, started, model, ov, app_data, who, reply_format,
-                              distress=distress, no_window=no_window)
+                              distress=distress, no_window=no_window, clock=clock)
     if slot is not None and slot.kind == "verdict" and is_small_talk(kb):   # build_messages gives small talk no verdict
         slot = None
     _VERDICT.set(slot)
-    prompt = _build(companion, mood, kb, memory_context, history, message, _person_today(companion, person),
+    prompt = _build(companion, mood, kb, memory_context, history, message, clock=clock,
                             app_data=app_data, who=who, reply_format=reply_format,
                             earlier=slot.earlier if slot else None, earlier_remedy=slot.remedy if slot else None,
                             record=record, topics=msg_topics, no_window=no_window)
@@ -762,7 +975,7 @@ def _asked_texts(fmt: ReplyFormat, message: str) -> list[str]:
     return fmt.asked + newest
 
 
-def _prefetch_asked(tenant_id: str, fmt: ReplyFormat | None, message: str) -> None:
+def _prefetch_asked(tenant_id: str, fmt: ReplyFormat | None, message: str, companion: dict | None = None) -> None:
     if fmt is not None:
         chip_repeats.prefetch(tenant_id, _asked_texts(fmt, message))
 
@@ -814,17 +1027,50 @@ async def error_chips(tenant_id: str, companion_id: str, external_user_id: str, 
         async with asyncio.timeout(ERROR_CHIPS_SECONDS):
             companion, person = await asyncio.gather(store.get_companion(tenant_id, companion_id),
                                                      store.find_end_user(tenant_id, external_user_id))
+            if companion and _release_b_spend_blocked(tenant_id, companion):
+                # A Release B client that is halted or has a held charge spends nothing, not even the chip
+                # meaning check's embedding: the floor chips below need no call.
+                companion = None
             if companion:
                 companion = with_reply_language(companion, reply_language)
                 language = chip_pair.chip_language(companion, message)
                 fmt = await _with_asked(ReplyFormat(), tenant_id, companion_id, person) if person else ReplyFormat()
                 asked = _asked_texts(fmt, message)
-                chips = await chip_pair.two(tenant_id, companion, (person or {}).get("id"), [], asked, language,
-                                            may_seed=False,
-                                            status=_chip_status(companion, (person or {}).get("chat_facts")))
+                with _aux_booking(tenant_id, companion):   # a Release B client's chip embedding is booked too
+                    chips = await chip_pair.two(tenant_id, companion, (person or {}).get("id"), [], asked, language,
+                                                may_seed=False,
+                                                status=_chip_status(companion, (person or {}).get("chat_facts")))
     except Exception as exc:
         logger.warning("companion %s: error chips fell back to the floor (%s)", companion_id, type(exc).__name__)
     return chip_pair.up_to_two(chips, language, asked)
+
+
+def _aux_booking(tenant_id: str, companion: dict):
+    """Inside a Release B agent's turn, the knowledge search, rewrite, judge and chip calls are reserved and
+    booked in that client's spending ledger (release_b_aux_spend); a legacy agent's turn is unchanged."""
+    runtime = release_b_runtime.get_runtime()
+    ledger = getattr(getattr(runtime, "gateway", None), "_ledger", None)
+    if ledger is None or not release_b_runtime.owns_agent(tenant_id, companion):
+        return contextlib.nullcontext()
+    return release_b_aux_spend.turn(ledger, tenant_id, playground.test_agent_id() or str(companion["id"]))
+
+
+def _aux_refused_stop(companion: dict) -> None:
+    """A Release B auxiliary call the ledger refused (no budget, no checked price) or that left a held charge:
+    the reply is refused too, rather than answered without the knowledge it was meant to use (and the held
+    charge would refuse the reply's own reservation anyway)."""
+    if companion.get("_release_b") is not None and (why := release_b_aux_spend.refused()):
+        raise ReleaseBNotAvailable("auxiliary_refused:" + ",".join(sorted(set(why))))
+
+
+def _release_b_spend_blocked(tenant_id: str, companion: dict) -> bool:
+    runtime = release_b_runtime.get_runtime()
+    if runtime is None or not release_b_runtime.owns_agent(tenant_id, companion):
+        return False
+    reasons = runtime.spending_block(tenant_id)
+    if reasons:
+        logger.warning("companion %s: error chips without model calls (%s)", companion.get("id"), ",".join(reasons))
+    return bool(reasons)
 
 
 async def _no_kb() -> None:
@@ -857,7 +1103,9 @@ async def _agentic(companion: dict, provider: str, tenant_id: str, conversation:
                    started: float, model: str | None, ov: "playground.Overrides",
                    app_data: str | None = None, who: str | None = None,
                    reply_format: ReplyFormat | None = None, distress: bool = False,
-                   no_window: bool = False) -> CompanionReply:
+                   no_window: bool = False, *, clock: str) -> CompanionReply:
+    if companion.get("_release_b"):
+        raise ReleaseBNotAvailable("playground_override_not_supported")
     offered = [t for t in (SEARCH_MEMORY, SEARCH_KNOWLEDGE)
                if ov.sources == "all" or (ov.sources == "memories") == (t is SEARCH_MEMORY)]
     if not companion.get("knowledge_collection_id"):
@@ -865,7 +1113,7 @@ async def _agentic(companion: dict, provider: str, tenant_id: str, conversation:
     msg_topics = chip_repeats.topics(message)
     if not offered:   # nothing to search (e.g. knowledge only, no collection): the normal reply path
         ov.note("Agentic: no search tool to offer, replied as usual")
-        prompt = _build(companion, mood, None, memory_context, history, message, _person_today(companion, person),
+        prompt = _build(companion, mood, None, memory_context, history, message, clock=clock,
                                 app_data=app_data, who=who, reply_format=reply_format, topics=msg_topics)
         return await _run_rounds(companion, provider, tenant_id, conversation, message, prompt, tools, 1, [],
                                  started, model=model, reply_format=reply_format, distress=distress,
@@ -874,7 +1122,7 @@ async def _agentic(companion: dict, provider: str, tenant_id: str, conversation:
     # The app's own tools are offered too (search tool names win a clash). An app-tool call here is not
     # run in round 1: round 2 offers the app tools again, after any searches, through the normal pause path.
     app_offered = [t for t in tools if t.name not in search_names]
-    prompt = _build(companion, mood, None, memory_context, history, message, _person_today(companion, person),
+    prompt = _build(companion, mood, None, memory_context, history, message, clock=clock,
                             app_data=app_data, who=who, reply_format=reply_format, topics=msg_topics)
     prompt[0] = {**prompt[0], "content": prompt[0]["content"] + AGENTIC_NOTE}
     llm_started = time.monotonic()
@@ -889,6 +1137,7 @@ async def _agentic(companion: dict, provider: str, tenant_id: str, conversation:
     except Exception as exc:
         logger.warning("companion %s: agentic round failed (%s)", companion["id"], type(exc).__name__)
     llm_ms = int((time.monotonic() - llm_started) * 1000)
+    memory_lab.generated(bool(calls or wants_app or _has_text(raw)), llm_ms)
     if not calls and not wants_app:
         ov.note(f"Round 1: answered without searching ({llm_ms} ms)")
         return await _finish(companion, tenant_id, conversation, message, raw, [], started, llm_ms, None,
@@ -910,7 +1159,7 @@ async def _agentic(companion: dict, provider: str, tenant_id: str, conversation:
             ov.note(f'Round 1: called search_memory("{query}") -> {len(hits)} hits')
         log.append({"name": call["name"], "args": call["args"], "ok": True})
     context = "\n".join(part for part in [memory_context] + found if part)
-    prompt = _build(companion, mood, kb, context, history, message, _person_today(companion, person),
+    prompt = _build(companion, mood, kb, context, history, message, clock=clock,
                             app_data=app_data, who=who, reply_format=reply_format, topics=msg_topics)
     reply = await _run_rounds(companion, provider, tenant_id, conversation, message, prompt, tools, 2, log, started,
                               model=model, kb=kb, reply_format=reply_format, distress=distress,
@@ -943,21 +1192,31 @@ async def _run_rounds(companion: dict, provider: str, tenant_id: str, conversati
     use_tools = bool(tools) and round_no < MAX_ROUNDS
     llm_started = time.monotonic()
     raw, calls = None, []
-    try:
-        if use_tools:
-            raw, raw_calls = await ai_reply._llm_chat_with_tools(
-                prompt, app_tools.to_llm_tools(tools), max_tokens=_max_tokens(companion),
-                tenant_id=tenant_id, purpose=LLM_PURPOSE, **_model_kw(companion, model, kb),
-            )
-            calls = app_tools.normalize_calls(raw_calls)
-        else:
-            raw = await _chat(companion, tenant_id, prompt, model, kb)
-    except Exception as exc:
-        logger.warning("companion %s: LLM call failed on round %d (%s)", companion_id, round_no, type(exc).__name__)
-        playground.problem(ai_reply.describe_llm_error(exc))
-        reply_failure.record(exc)
+    with request_diagnostics.stage("reply_generation"):
+        try:
+            if use_tools and (rb_session := companion.get("_release_b")):
+                raw, raw_calls = await rb_session.chat(prompt, app_tools.to_llm_tools(tools),
+                                                       max_tokens=_max_tokens(companion), temperature=TOOLS_TEMPERATURE)
+                calls = app_tools.normalize_calls(raw_calls)
+            elif use_tools and (session := companion.get("_pilot")):
+                raw, raw_calls = await session.chat(prompt, app_tools.to_llm_tools(tools))
+                calls = app_tools.normalize_calls(raw_calls)
+            elif use_tools:
+                raw, raw_calls = await ai_reply._llm_chat_with_tools(
+                    prompt, app_tools.to_llm_tools(tools), max_tokens=_max_tokens(companion),
+                    tenant_id=tenant_id, purpose=LLM_PURPOSE, **_model_kw(companion, model, kb),
+                )
+                calls = app_tools.normalize_calls(raw_calls)
+            else:
+                raw = await _chat(companion, tenant_id, prompt, model, kb)
+        except Exception as exc:
+            logger.warning("companion %s: LLM call failed on round %d (%s)", companion_id, round_no, type(exc).__name__)
+            request_diagnostics.failed("reply_generation")
+            playground.problem(ai_reply.describe_llm_error(exc))
+            reply_failure.record(exc)
     llm_ms = int((time.monotonic() - llm_started) * 1000)
 
+    memory_lab.generated(bool(calls or _has_text(raw, with_format=reply_format is not None)), llm_ms)
     known = {t.name for t in tools}
     if calls and not any(c["name"] in known for c in calls):
         # The AI asked only for tools the app never sent: answer "tool unavailable" ourselves
@@ -970,8 +1229,24 @@ async def _run_rounds(companion: dict, provider: str, tenant_id: str, conversati
     if calls:
         state = {"prompt": prompt, "calls": calls, "assistant_text": raw or "",
                  "user_message": user_message, "tool_log": tool_log}
+        if origin := memory_lab.origin_for(tenant_id):
+            state["lab_origin"] = origin
+        if native := native_binding.for_conversation(tenant_id, companion, conversation):
+            state["native_scope"] = native.identity.idempotency_key(conversation["id"])
+            state["said_at"] = _said_at(started)
+            state["said_on"] = _SAID_ON.get()
+        if rb_session := companion.get("_release_b"):   # when and where they spoke, for the resumed half
+            state["said_at"] = rb_session.observation_at.timestamp()
+            state["said_on"] = _SAID_ON.get()
+            state["said_zone"] = rb_session.timezone_name
+        if session := companion.get("_pilot"):
+            session.protect_pending(state)
+            state.update(pilot_started=session.started, pilot_public=session.public,
+                         pilot_chart=session.chart, pilot_history=session.safe_history())
         if model:
             state["model"] = model
+        if test_id := playground.test_agent_id():   # the resumed half stays on the test setup
+            state["test_agent_id"] = test_id
         if kb is not None:
             state["kb"] = kb.to_json()
         if reply_format is not None:
@@ -989,19 +1264,21 @@ async def _run_rounds(companion: dict, provider: str, tenant_id: str, conversati
             state["clash"] = dataclasses.asdict(_CLASH.get())
         if _SENSITIVE.get():           # and still ends with the sensitive close line, with no remedy
             state["sensitive"] = _SENSITIVE.get()
-        turn_id = await store.create_pending_turn(
-            tenant_id, companion_id, conversation["id"], state, [t.model_dump() for t in tools], round_no)
+        with request_diagnostics.stage("save_exchange"):
+            turn_id = await store.create_pending_turn(
+                tenant_id, companion_id, conversation["id"], state, [t.model_dump() for t in tools], round_no)
         logger.info("companion %s: paused for %d tool call(s) on round %d (llm %dms)",
                     companion_id, len(calls), round_no, llm_ms)
         return CompanionReply(
             status="tool_call", turn_id=turn_id, conversation_id=conversation["id"],
             tool_calls=[c for c in calls if c["name"] in known],
         )
-    raw, chart_failed = await _chart_guard(companion, tenant_id, prompt, raw, app_data, kb,
-                                           _mood(conversation, companion), model, reply_format,
-                                           user_message=user_message)
-    if _friend_guard_on(companion) and not distress:
-        raw = await _friend_guard(companion, tenant_id, prompt, raw, model, kb)
+    with request_diagnostics.stage("reply_finalize"):
+        raw, chart_failed = await _chart_guard(companion, tenant_id, prompt, raw, app_data, kb,
+                                               _mood(conversation, companion), model, reply_format,
+                                               user_message=user_message)
+        if _friend_guard_on(companion) and not distress:
+            raw = await _friend_guard(companion, tenant_id, prompt, raw, model, kb)
     return await _finish(companion, tenant_id, conversation, user_message, raw, tool_log, started, llm_ms, kb,
                          reply_format, chart_failed, app_data=app_data, distress=distress,
                          no_window=no_window)
@@ -1046,10 +1323,13 @@ talked about), ask once whose it is ("Idhu ungalukka, illa <name>-kka?") before 
 
 def _build(companion: dict, *args, **kwargs) -> list[dict]:
     """build_messages, plus FRIEND_NOTES at the end of the system prompt for companion characters."""
-    prompt = build_messages(companion, *args, **kwargs)
-    if _friend_guard_on(companion) and prompt and prompt[0].get("role") == "system":
-        prompt[0] = {**prompt[0], "content": f"{prompt[0]['content']}\n\n{FRIEND_NOTES}"}
-    return prompt
+    with request_diagnostics.stage("prompt_build"):
+        prompt = build_messages(companion, *args, **kwargs)
+        memory_supplied = bool(args[2] if len(args) > 2 else kwargs.get("memory_context"))
+        memory_lab.prompt_built(memory_supplied)
+        if _friend_guard_on(companion) and prompt and prompt[0].get("role") == "system":
+            prompt[0] = {**prompt[0], "content": f"{prompt[0]['content']}\n\n{FRIEND_NOTES}"}
+        return prompt
 
 
 def _helpline(text: str, companion: dict) -> tuple[str, bool]:
@@ -1164,6 +1444,8 @@ async def _chart_guard(companion: dict, tenant_id: str, prompt: list[dict], raw:
         return found
 
     wrong = _problems(raw)
+    if guard:
+        memory_lab.reply_event("reply_validation", "failed" if wrong else "passed", code="chart_guard")
     if not wrong:
         return raw, False
     ov = playground.current()
@@ -1334,7 +1616,7 @@ async def _clash_first(tenant_id: str, text: str, shape: dict, companion: dict,
     if held:
         record = chat_facts.mark_told(dict(held[1]), clash)
         _FACTS.set((held[0], record))
-        if playground.current() is None:
+        if playground.current() is None and _FACTS_SAVE.get():
             await store.set_chat_facts(tenant_id, held[0], record)
     return text, shape
 
@@ -1414,7 +1696,7 @@ async def _note_family_line(tenant_id: str, text: str, message: str | None) -> N
     on = {m: d for m, d in (record.get("family_line_on") or {}).items() if d == day}
     record = {**record, "family_line_on": {**on, member: day}}
     _FACTS.set((person_id, record))
-    if playground.current() is None:
+    if playground.current() is None and _FACTS_SAVE.get():   # memory off: read for safety, never saved
         await store.set_chat_facts(tenant_id, person_id, record)
 
 
@@ -1625,76 +1907,112 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
     code_note: why code wrote or modified the assistant reply (saved on companion_messages.code_note).
     distress: True when the user message matched crisis.DISTRESS, guaranteeing 14416 in the reply."""
     companion_id = companion["id"]
-    slot = _VERDICT.get()
-    raw = verdicts.keep(raw, slot)   # a repeat question gets its saved verdict back, word for word
-    raw = _window_rules(raw, companion, user_message, app_data, kb, slot, no_window)
-    sensitive = _SENSITIVE.get()
-    if sensitive and code_note is None:   # no verdict and no remedy (AstroTamil 9 Dec, point 3)
-        raw = drop_remedy(drop_window(raw))
-        code_note = f"sensitive: {sensitive}; no verdict or remedy, close line added by code"
-    elif code_note is None:   # code's own lines (porutham, crisis hold, off-topic) are not readings
-        raw = _ensure_remedy(raw, companion, user_message, kb, distress)
-        raw = _ensure_doctor(raw, companion, user_message, distress)
-    text, mood, basis, sources = _read_reply(raw, _mood(conversation, companion), kb, companion,
-                                             reply_format, chart_failed)
-    if sensitive and not _handed_off(basis, companion):   # code's close line is the one referral
-        text = drop_sentences(text, astrology.sensitive_drop) or text
-    if code_note is None and _handed_off(basis, companion):
-        code_note = ("handoff line: the chart facts in the draft were wrong twice" if basis == "handoff"
-                     else "handoff line: no book passage answered this and own reasoning is off")
-    text = name_once.drop_name(text, _DROP_NAMES.get())   # the name opens only the day's first reply
-    if _DROP_GREETING.get():   # so does a greeting, unless they greeted
-        text = name_once.drop_greeting(text)
-    text = _no_chart_talk(text, companion, kb, user_message, distress)
-    if companion.get("chart_guard"):
-        text = _finish_wording(text, app_data, user_message)
-    text = _family_opening(text, companion, user_message, app_data, basis, code_note is not None, distress,
-                           reply_format, kb)
-    if distress:
-        text, added = _helpline(text, companion)
-        if added and code_note is None:
-            code_note = "helpline line added by code: distress words in this message"
-    elif _friend_guard_on(companion):   # no risk in THIS message: no "are you safe" lines (Anbu V6: S9, S14)
-        text = _friend_finish(text, companion, user_message)
-    text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, user_message,
-                                conversation["end_user_id"])
-    text, shape = _date_periods(text, shape, companion, app_data, user_message)
-    if companion.get("chart_guard"):   # the verdict word alone, the period on the next line (AstroTamil 9 Dec)
-        text, shape = _each_bubble(text, shape, split_verdict)
-    if sensitive and not _handed_off(basis, companion):
-        text, shape = _sensitive_close(text, shape, companion)
-    if _CLASH.get() is not None and _has_text(raw, with_format=reply_format is not None):
-        text, shape = await _clash_first(tenant_id, text, shape, companion, user_message)
-    if distress:   # one short care bubble, then the helpline in its own bubble (eval 7 Dec: 430 characters in one)
-        text, shape = _crisis_shape(text, shape, companion)
+    with request_diagnostics.stage("reply_finalize"):
+        slot = _VERDICT.get()
+        raw = verdicts.keep(raw, slot)   # a repeat question gets its saved verdict back, word for word
+        raw = _window_rules(raw, companion, user_message, app_data, kb, slot, no_window)
+        sensitive = _SENSITIVE.get()
+        if sensitive and code_note is None:   # no verdict and no remedy (AstroTamil 9 Dec, point 3)
+            raw = drop_remedy(drop_window(raw))
+            code_note = f"sensitive: {sensitive}; no verdict or remedy, close line added by code"
+        elif code_note is None:   # code's own lines (porutham, crisis hold, off-topic) are not readings
+            raw = _ensure_remedy(raw, companion, user_message, kb, distress)
+            raw = _ensure_doctor(raw, companion, user_message, distress)
+        text, mood, basis, sources = _read_reply(raw, _mood(conversation, companion), kb, companion,
+                                                 reply_format, chart_failed)
+        if sensitive and not _handed_off(basis, companion):   # code's close line is the one referral
+            text = drop_sentences(text, astrology.sensitive_drop) or text
+        if code_note is None and _handed_off(basis, companion):
+            code_note = ("handoff line: the chart facts in the draft were wrong twice" if basis == "handoff"
+                         else "handoff line: no book passage answered this and own reasoning is off")
+        text = name_once.drop_name(text, _DROP_NAMES.get())   # the name opens only the day's first reply
+        if _DROP_GREETING.get():   # so does a greeting, unless they greeted
+            text = name_once.drop_greeting(text)
+        text = _no_chart_talk(text, companion, kb, user_message, distress)
+        if companion.get("chart_guard"):
+            text = _finish_wording(text, app_data, user_message)
+        text = _family_opening(text, companion, user_message, app_data, basis, code_note is not None, distress,
+                               reply_format, kb)
+        if distress:
+            text, added = _helpline(text, companion)
+            if added and code_note is None:
+                code_note = "helpline line added by code: distress words in this message"
+        elif _friend_guard_on(companion):   # no risk in THIS message: no "are you safe" lines (Anbu V6: S9, S14)
+            text = _friend_finish(text, companion, user_message)
+        text, shape = await _shaped(tenant_id, text, raw, basis, kb, companion, reply_format, user_message,
+                                    conversation["end_user_id"])
+        text, shape = _date_periods(text, shape, companion, app_data, user_message)
+        if companion.get("chart_guard"):   # the verdict word alone, the period on the next line (AstroTamil 9 Dec)
+            text, shape = _each_bubble(text, shape, split_verdict)
+        if sensitive and not _handed_off(basis, companion):
+            text, shape = _sensitive_close(text, shape, companion)
+        if _CLASH.get() is not None and _has_text(raw, with_format=reply_format is not None):
+            text, shape = await _clash_first(tenant_id, text, shape, companion, user_message)
+        if distress:   # one short care bubble, then the helpline in its own bubble (eval 7 Dec: 430 characters in one)
+            text, shape = _crisis_shape(text, shape, companion)
     if not _has_text(raw, with_format=reply_format is not None):
         # The AI call failed (or came back empty): the person gets the sorry line, and nothing is saved,
         # so it isn't counted toward the memory step and isn't read back as something the character said.
+        request_diagnostics.failed("reply_generation", "reply_unavailable")
         logger.info("companion %s: reply failed, turn not saved", companion_id)
         return CompanionReply(status="done", text=text, mood=mood, conversation_id=conversation["id"],
                               reason=reply_failure.take(), **shape)
 
     # Saved with secrets hidden ("my OTP is [hidden]"); the prompt got the message as typed.
-    await store.save_message(tenant_id, conversation, "user", memory_card.mask_secrets(user_message))
-    shown = _shown_basis(basis, companion)
-    saved = await store.save_message(tenant_id, conversation, "assistant", memory_card.mask_secrets(text), mood=mood,
-                                     tool_calls=tool_log or None, basis=shown, sources=sources, code_note=code_note,
-                                     chips=shape.get("chips"), reply_tag=shape.get("tag"))
-    if mood != conversation.get("mood"):
-        await store.set_conversation_mood(tenant_id, conversation["id"], mood)
-    if companion.get("chart_guard"):
-        await _note_family_line(tenant_id, text, user_message)
-    if not chart_failed and basis != "handoff":   # a window the chart guard rejected twice is not one to repeat
-        await verdicts.remember(slot, raw)   # only a first answer is saved, and keep() left that one as the model wrote it
-    try:
-        await _provider(companion).record_turn(
-            tenant_id, companion_id, conversation["end_user_id"], user_message, text)
-    except Exception as exc:
-        logger.warning("companion %s: memory record failed (%s)", companion_id, type(exc).__name__)
-    try:
-        memory_refresh.schedule(companion, conversation["end_user_id"])  # background; Level 2 only
-    except Exception as exc:
-        logger.warning("companion %s: memory refresh not scheduled (%s)", companion_id, type(exc).__name__)
+    session = companion.get("_pilot")
+    if session and not await session.current():
+        request_diagnostics.failed("reply_finalize", "reply_unavailable")
+        return CompanionReply(status="done", text=fallback_line(line_language(companion)),
+                              mood=mood, conversation_id=conversation["id"])
+    with request_diagnostics.stage("save_exchange"):
+        user_row = await store.save_message(tenant_id, conversation, "user", memory_card.mask_secrets(user_message))
+        shown = _shown_basis(basis, companion)
+        saved = await store.save_message(tenant_id, conversation, "assistant", memory_card.mask_secrets(text), mood=mood,
+                                         tool_calls=tool_log or None, basis=shown, sources=sources, code_note=code_note,
+                                         chips=shape.get("chips"), reply_tag=shape.get("tag"))
+        if saved and user_row:
+            memory_lab.reply_event("final_reply", "passed", message=user_row.get("id"))
+        if mood != conversation.get("mood"):
+            await store.set_conversation_mood(tenant_id, conversation["id"], mood)
+        if companion.get("chart_guard"):
+            await _note_family_line(tenant_id, text, user_message)
+        if not chart_failed and basis != "handoff":   # a window the chart guard rejected twice is not one to repeat
+            await verdicts.remember(slot, raw)   # only a first answer is saved, and keep() left that one as the model wrote it
+    rb_session = companion.get("_release_b")
+    native = None if rb_session else native_binding.for_conversation(tenant_id, companion, conversation)
+    with request_diagnostics.stage("memory_write"):
+        try:   # the reply is already saved: a memory problem from here on never costs the person their answer
+            if rb_session:
+                from app.companion.memory_privacy import scrub_exchange_for_memory_writer
+
+                scrubbed_user, scrubbed_assistant, _ = scrub_exchange_for_memory_writer(
+                    user_message,
+                    text,
+                )
+                await rb_session.record_saved_turn(
+                    user_row,
+                    saved,
+                    user_message=scrubbed_user,
+                    assistant_message=scrubbed_assistant,
+                )
+            elif session:
+                await session.enqueue(user_row)
+            elif native:
+                await native.record_saved_turn(user_row, saved, said_at=_said_at(started), said_on=_SAID_ON.get())
+            else:
+                await _provider(companion).record_turn(
+                    tenant_id, companion_id, conversation["end_user_id"], user_message, text)
+        except Exception as exc:
+            request_diagnostics.failed("memory_write")
+            request_diagnostics.memory_write("failed")
+            logger.warning("companion %s: memory record failed (%s)", companion_id, type(exc).__name__)
+        try:
+            if not rb_session and not session and not native:
+                _schedule_memory(companion, conversation["end_user_id"])
+        except Exception as exc:
+            request_diagnostics.failed("memory_write")
+            request_diagnostics.memory_write("failed")
+            logger.warning("companion %s: memory refresh not scheduled (%s)", companion_id, type(exc).__name__)
 
     if kb is not None and basis and not playground.changes_search():
         # Background, never raises: the question log keeps only the topic, never the person or the message.
@@ -1706,13 +2024,35 @@ async def _finish(companion: dict, tenant_id: str, conversation: dict, user_mess
     logger.info("companion %s: reply done (llm %dms, total %dms, basis %s)", companion_id, llm_ms, total_ms, basis)
     if playground.current() is None:   # live replies only: a Playground test is not a customer's reply
         trace.note(tool_calls=len(tool_log))
+        used_model = character_model(companion)
+        if rb_session:   # Release B picks its own model; with no model call (a code line), the one it would use
+            used_model = (rb_session.model_used or rb_session.decision.selected_reply_model_id
+                          or rb_session.effective.reply_model_id)
         trace.schedule(tenant_id, companion_id, saved["id"], basis=_logged_basis(basis, shape, reply_format),
-                       model=character_model(companion), llm_ms=llm_ms, total_ms=total_ms)
+                       model=used_model, llm_ms=llm_ms, total_ms=total_ms)
         app_data_log.schedule(tenant_id, companion_id, conversation["end_user_id"], saved["id"], app_data)
     return CompanionReply(
         status="done", text=text, mood=mood, conversation_id=conversation["id"], message_id=saved["id"],
         basis=shown, sources=[{k: s[k] for k in ("document", "page_from", "page_to")} for s in sources], **shape,
     )
+
+
+async def _forget_release_b(tenant_id: str, person_id: str) -> None:
+    """Release B memory is erased too. If this client has Release B agents but Release B isn't running,
+    this raises, so the caller says "try again" instead of claiming the person was forgotten."""
+    from app.companion import release_b_bootstrap
+    from app.routes import release_b_config
+    svc = release_b_bootstrap.services()
+    if svc is None:
+        try:
+            has = release_b_config.get_config_store().has_agent_configs(tenant_id)
+        except Exception:
+            # Settings configured but unreadable: we can't rule out Release B memory, so never claim success.
+            has = release_b_bootstrap.storage_expected()
+        if has:
+            raise ReleaseBNotAvailable("forget_needs_release_b")
+        return
+    await asyncio.to_thread(svc.service.erase_person, tenant_id, person_id)
 
 
 async def forget_person(tenant_id: str, external_user_id: str) -> bool:
@@ -1721,6 +2061,9 @@ async def forget_person(tenant_id: str, external_user_id: str) -> bool:
     ("u42" also forgets "u42~p7"); a profile id forgets just that profile. False if none ever talked here."""
     people = await store.find_person_rows(tenant_id, external_user_id)
     for person in people:
+        # Release B's erase marker first: a memory migration writing Card V1 rows at this very moment is
+        # then always caught, either by the marker (its own check) or by the Card V1 delete just below.
+        await _forget_release_b(tenant_id, person["id"])
         await store.forget_end_user(tenant_id, person["id"])
         for provider in forget_providers():
             await provider.forget(tenant_id, person["id"])

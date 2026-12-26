@@ -418,6 +418,7 @@ async def setup_telegram_webhook(bot_token: str, tenant_id: str) -> tuple[bool, 
 
 @router.get("/")
 async def list_settings(ctx: dict = Depends(require_settings_read)):
+    from app.config_dynamic import SECRET_SETTING_KEYS
     tenant_id = ctx["tenant_id"]
     db = get_supabase()
     result = db.table("app_settings").select("*").eq("tenant_id", tenant_id).order("key").execute()
@@ -430,7 +431,8 @@ async def list_settings(ctx: dict = Depends(require_settings_read)):
         effective_value = db_value
         is_set = effective_value is not None
         source = "db" if db_value else None
-        if row["is_secret"] and is_set and effective_value:
+        secret = row["is_secret"] or row["key"] in SECRET_SETTING_KEYS
+        if secret and is_set and effective_value:
             v = str(effective_value)
             if len(v) > 12:
                 display_value = f"{v[:4]}{'•' * 8}{v[-4:]}"
@@ -441,7 +443,7 @@ async def list_settings(ctx: dict = Depends(require_settings_read)):
         settings.append({
             "key": row["key"],
             "display_value": display_value,
-            "is_secret": row["is_secret"],
+            "is_secret": secret,
             "is_set": is_set,
             "source": source,
             "updated_at": row["updated_at"],

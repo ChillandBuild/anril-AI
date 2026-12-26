@@ -108,10 +108,11 @@ async def _remove_pieces(tenant_id: str, companion_ids: list[str], end_user_id: 
         picked = {refs[r] for r in answer if isinstance(r, str) and r in refs}
         kept |= set(candidates) - picked
         chunk_ids = [candidates[k]["id"] for k in picked if k.startswith("chunk:")]
-        fact_ids = [candidates[k]["id"] for k in picked if k.startswith("fact:")]
+        facts = [candidates[k] for k in picked if k.startswith("fact:")]
+        fact_ids = [f["id"] for f in facts]
         await store.delete_chunks(tenant_id, end_user_id, ids=chunk_ids)
-        for fact_id in fact_ids:
-            await store.delete_fact(tenant_id, fact_id)
+        for fact in facts:
+            await store.delete_fact(tenant_id, fact["id"])
         await memory_search.drop_facts(tenant_id, end_user_id, fact_ids)
         removed += len(picked)
         if not chunk_ids:

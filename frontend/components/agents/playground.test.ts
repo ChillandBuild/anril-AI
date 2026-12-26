@@ -185,6 +185,11 @@ describe("memoryStatusLine", () => {
     });
     expect(memoryStatusLine({ level: 2, unread: 0, saves_at: 8 }, maya).canSave).toBe(false);
   });
+  it("shows no empty or wrong number when there is no count to wait for", () => {
+    const none = null as unknown as number;
+    expect(memoryStatusLine({ level: 2, unread: 0, saves_at: none }, maya)).toEqual({ text: "Maya saves memories from your chats.", canSave: false });
+    expect(memoryStatusLine({ level: 2, unread: 2, saves_at: none }, maya).text).toBe("Maya has 2 messages not saved yet.");
+  });
   it("level 1: says nothing is saved long-term, no button", () => {
     expect(memoryStatusLine({ level: 1, unread: 4, saves_at: 8 }, maya)).toEqual({
       text: "Maya keeps only the last 10 messages; nothing is saved long-term.",
@@ -324,6 +329,8 @@ describe("usedLine", () => {
     expect(usedLine({ card_lines: 6, memory_hits: 0 }, "own", [], "Meena")).toBe("Its notes about Meena · Own reasoning, not from your files");
     expect(usedLine({ card_lines: 0, memory_hits: 1 }, null, [], "Meena")).toBe("1 past chat with Meena · Not from your files");
     expect(usedLine({ card_lines: 0, memory_hits: 3 }, "chat", [], null)).toBe("3 past chats with you · Not from your files");
+    expect(usedLine({ card_lines: 0, memory_hits: 1, kind: "memories" }, "chat", [], "Meena")).toBe("1 memory about Meena · Not from your files");
+    expect(usedLine({ card_lines: 0, memory_hits: 3, kind: "memories" }, "chat", [], null)).toBe("3 memories about you · Not from your files");
   });
   it("says so when nothing was remembered", () => {
     expect(usedLine({ card_lines: 0, memory_hits: 0 }, "chat", [], "Meena")).toBe("Nothing it remembers about Meena yet · Not from your files");

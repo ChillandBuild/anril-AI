@@ -202,15 +202,22 @@ async def sim_embed(
 REAL_LLM = ai_reply._llm_chat
 
 
+def _prompt_modules() -> list:
+    """Modules whose UPPER_CASE prompts name a call."""
+    import importlib
+    return [memory_card, importlib.import_module("app.companion.memory_forget")]
+
+
 def _label_for(system: str) -> str:
-    for mod in (memory_card, __import__("app.companion.memory_forget", fromlist=["x"])):
+    for mod in _prompt_modules():
         for name, value in vars(mod).items():
             if isinstance(value, str) and name.isupper() and len(value) > 80 and system.startswith(value[:200]):
                 return f"{mod.__name__.rsplit('.', 1)[-1]}.{name}"
     return LABEL.get()
 
 
-async def sim_llm(messages, max_tokens=300, tenant_id=None, *, purpose="ai_reply", temperature=0.4, model=None):
+async def sim_llm(messages, max_tokens=300, tenant_id=None, *, purpose="ai_reply", temperature=0.4, model=None,
+                  fallback=None):
     label = _label_for(messages[0]["content"] if messages and messages[0]["role"] == "system" else "")
     if purpose == "companion_kb_rewrite":
         label = purpose
@@ -221,7 +228,7 @@ async def sim_llm(messages, max_tokens=300, tenant_id=None, *, purpose="ai_reply
         calls.append(entry)
     try:
         raw = await REAL_LLM(messages, max_tokens=max_tokens, tenant_id=tenant_id, purpose=purpose,
-                             temperature=temperature, model=model)
+                             temperature=temperature, model=model, fallback=fallback)
         entry["ok"] = bool(raw)
         return raw
     finally:

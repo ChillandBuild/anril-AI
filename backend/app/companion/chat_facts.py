@@ -5,19 +5,51 @@ Live chats sometimes contradict themselves within minutes ("when will I marry" -
 once, in code's first bubble, and the answer carries on (AstroTamil 9 Dec, point 5: don't stop to ask).
 """
 import copy
+import dataclasses
+import os
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
-FACTS = ("marital_status", "children", "earlier_marriage_ended", "work")
+FACTS = ("marital_status", "children", "earlier_marriage_ended", "work", "city")
 VALUES = {
     "marital_status": ("unmarried", "married"),
     "children": ("none", "has_children"),
     "earlier_marriage_ended": ("yes",),
     "work": ("job", "business"),
 }
+# city: where they live now, free text in their own spelling and script (24 Dec, growing-memory plan). Moving is
+# no contradiction: the newer city simply wins, with no clash bubble. Letters and spaces only, up to 4 words, so a
+# street address or pin code is never kept.
+FREE_TEXT = frozenset({"city"})
+_CITY = re.compile(r"[^\W\d_]+(?:[ .'-][^\W\d_]+){0,3}")
+MAX_CITY = 40
 MAX_QUOTE = 120
+
+CITY_FLAG = "ANRIL_CARD_CITY_ENABLED"   # off (the production default): the card is main's four facts, no city
+
+
+def city_enabled() -> bool:
+    return os.getenv(CITY_FLAG, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def facts_in_use() -> tuple[str, ...]:
+    """FACTS, without city while ANRIL_CARD_CITY_ENABLED is off: city is neither read nor shown then, and a
+    city already saved on a person stays saved, untouched."""
+    return FACTS if city_enabled() else tuple(f for f in FACTS if f != "city")
+
+
+def _clean_value(name: str, value) -> str | None:
+    if not isinstance(value, str):
+        return None
+    if name not in FREE_TEXT:
+        return value if value in VALUES[name] else None
+    text = " ".join(value.split())
+    # \w misses Tamil vowel signs (combining marks): drop them before the letters-only check
+    letters = "".join(ch for ch in text if not unicodedata.category(ch).startswith("M"))
+    return text if 2 <= len(text) <= MAX_CITY and _CITY.fullmatch(letters) else None
 
 
 @dataclass(frozen=True)
@@ -26,6 +58,9 @@ class Fact:
     value: str       # one of VALUES[name]
     quote: str       # the person's own words, max 120 chars
     how: str         # "stated" ("I'm married 11 years") or "assumed" ("when will I marry")
+    who: str = ""    # city only: "self" or "other" (whose town the quote is about); "" when the model gave none
+    when: str = ""   # city only: "now", "past", "future", "visit" or "birth"; "" when the model gave none
+    sure: bool = True   # city only (keep()): two checks agreed on this message; False waits as city_pending
 
 
 @dataclass(frozen=True)
@@ -36,6 +71,10 @@ class Clash:
     new: str
     old_at: str      # when the old value was said (ISO time)
     new_how: str     # "stated" ("I'm married") or "assumed" (from a question: "kuzhandhai eppo?")
+
+
+_WHO = ("self", "other")
+_WHEN = ("now", "past", "future", "visit", "birth", "mentioned")
 
 
 def parse_facts(raw: list | None) -> list[Fact]:
@@ -49,12 +88,18 @@ def parse_facts(raw: list | None) -> list[Fact]:
         if not isinstance(item, dict):
             continue
         name = item.get("fact") if "fact" in item else item.get("name")
-        value = item.get("value")
-        if name not in FACTS or not isinstance(value, str) or value not in VALUES[name]:
+        value = _clean_value(name, item.get("value")) if name in facts_in_use() else None
+        if value is None:
             continue
         quote = " ".join(str(item.get("quote") or "").split())[:MAX_QUOTE]
+        if name == "city":   # the town as the quote writes it beats a translated value ("Madurai" for மதுரையில்)
+            town = _clean_value("city", item.get("town"))
+            if town and _names_the_city(quote, town):
+                value = town
         how = item.get("how") if item.get("how") in ("stated", "assumed") else "assumed"
-        out.append(Fact(name=name, value=value, quote=quote, how=how))
+        who = item.get("who") if item.get("who") in _WHO else ""
+        when = item.get("when") if item.get("when") in _WHEN else ""
+        out.append(Fact(name=name, value=value, quote=quote, how=how, who=who, when=when))
     return out
 
 
@@ -77,18 +122,53 @@ def merge(record: dict, found: list[Fact], now: datetime) -> tuple[dict, Clash |
     for fact in found:
         entry = {"value": fact.value, "quote": fact.quote, "at": now_iso, "how": fact.how}
         existing = out.get(fact.name)
+        if fact.name == "city":
+            _merge_city(out, fact, entry)
+            continue
         if not isinstance(existing, dict) or not existing.get("value"):
             out[fact.name] = entry
             continue
-        if existing["value"] == fact.value:
+        if str(existing["value"]).casefold() == fact.value.casefold():
             continue   # same value keeps the older quote ("first child then second child" is no clash)
-        if (clash is None and fact.name != "earlier_marriage_ended"
+        if (clash is None and fact.name != "earlier_marriage_ended" and fact.name not in FREE_TEXT
                 and _pair(fact.name, existing["value"], fact.value) not in (out.get("told") or [])):
             clash = Clash(fact=fact.name, old=existing["value"], new=fact.value,
                           old_at=str(existing.get("at") or ""), new_how=fact.how)
         if not (existing.get("how") == "stated" and fact.how == "assumed"):
             out[fact.name] = entry
     return out, clash
+
+
+def _merge_city(out: dict, fact: Fact, entry: dict) -> None:
+    """A sure city is shown at once (moving is no clash: the newer town wins). A candidate (one check only) waits as
+    city_pending and is shown only when a later message points to the same town: {} + candidate Theni ->
+    {"city_pending": Theni}; then + candidate Theni -> {"city": Theni}. A candidate never unpins a shown city."""
+    shown, waiting = out.get("city"), out.get("city_pending")
+    if isinstance(shown, dict) and str(shown.get("value") or "").casefold() == fact.value.casefold():
+        out.pop("city_pending", None)
+        return   # same town as shown: keep the older quote
+    confirmed = (isinstance(waiting, dict) and str(waiting.get("value") or "").casefold() == fact.value.casefold()
+                 and _norm(str(waiting.get("quote") or "")) != _norm(fact.quote or ""))   # a resend is no 2nd message
+    if fact.sure or confirmed:
+        out["city"] = entry
+        out.pop("city_pending", None)
+    else:
+        out["city_pending"] = entry
+
+
+def keep(fact: Fact, message: str | None) -> Fact | None:
+    """The fact if this message really says it, else None. A city is marked sure only when the model's checked
+    evidence and the clause rule both agree: keep(Fact(city Theni, self, now), "Naan Theni la irukken") -> sure;
+    "Theni dhaan namma ooru, ippo vara inga dhaan" (evidence only) -> not sure, waits for a second message."""
+    if fact.name != "city":
+        return fact if about(fact.name, message, fact.value, evidence=fact) else None
+    text, city = message or "", fact.value
+    clause = _says_they_live_there(text, city)
+    if not (fact.who and fact.when):   # no labels (older answers): the clause rule alone, shown only when it passes
+        return fact if clause else None
+    if not _the_quote_shows_it(text, city, fact, first_person=False):
+        return None                    # the labels or the safety list say it is not their home today
+    return dataclasses.replace(fact, sure=clause and _the_quote_shows_it(text, city, fact))
 
 
 def mark_told(record: dict, clash: Clash) -> dict:
@@ -151,11 +231,105 @@ _SAYS_NONE = re.compile(r"illa|இல்ல|\bno\s+(?:child|children|kids?|baby|
                         r"yet\s+to\s+(?:have|get)", re.I)
 
 
-def about(fact: str, message: str | None, value: str | None = None) -> bool:
+# city: read clause by clause (24 Dec fresh check: a two-word window next to the city missed 9 of 16 real homes, e.g.
+# "Vellore la dhaan naanga irukkom"). A clause pins the city when it names the town and says "I / we live here now",
+# and nothing in that same clause says it is someone else's town, a visit, the past, the future or a birth place.
+_CLAUSES = re.compile(r"[,.!?;:\n]+")
+_LIVES_NOW = re.compile(
+    r"irukk?(?:en|e|om|ōm|aen)\b|vasik\w*(?:ren|rom)|thangi|vela\w*\s+paak?(?:ren|rom)|work\s+pann?\w*(?:ren|rom)"
+    r"|settle\w*\s+aa\w*(?:en|om)|shift\w*\s+aa\w*(?:en|om|ten|tom)\b"
+    r"|\blive[sd]?\s+(?:in|at|there|here)\b|\bliving\b|\bstay(?:ing|s)?\s+(?:in|at)\b|\bbased\s+in\b"
+    r"|\bsettled\s+in\b|\b(?:moved|shifted|relocated)\s+to\b|\bwork(?:ing)?\s+in\b"
+    r"|இருக்கேன்|இருக்கோம்|வசிக்கிறேன்|வசிக்கிறோம்|தங்கி|வேலை\s+(?:பார்க்கிறேன்|பாக்குறேன்|பார்க்கிறோம்)", re.I)
+_SELF = re.compile(r"\b(?:naan|naanum|naanga|naangalum|naama|i|we|me|my\s+family)\b|நான்|நாங்க|நாம", re.I)
+_SOMEONE_ELSE = re.compile(
+    r"\b(?:appa|amma|akka|thangachi|thambi|paiyan|ponnu|magan|magal|husband|wife|kanavar|manaivi|son|daughter"
+    r"|father|mother|brother|sister|friend|uncle|aunt|parents|maamiyar|maamanar)\b"
+    r"|அப்பா|அம்மா|அக்கா|தங்கச்சி|தம்பி|மகன்|மகள்|கணவர்|மனைவி|நண்பர்", re.I)
+# living together, not someone else's town: "with my parents", "amma appa oda irukken", "en husband kooda"
+_REL = (r"(?:appa|amma|akka|thangachi|thambi|paiyan|ponnu|magan|magal|husband|wife|kanavar|manaivi|son|daughter"
+        r"|father|mother|brother|sister|friend|uncle|aunt|parents|maamiyar|maamanar|family|kids|children)")
+_TOGETHER = re.compile(rf"\bwith\s+(?:my|our)\s+(?:{_REL}\s+(?:and\s+)?)*{_REL}\b"
+                       rf"|\b(?:{_REL}\s+)*{_REL}\s+(?:oda|kooda|kuda|udan)\b"
+                       r"|\S+\s+(?:உடன்|கூட)", re.I)
+_NOT_HOME = re.compile(
+    r"temple|kovil|kōvil|trip|pariharam|archanai|darshan|tour|visit|கோவில்|கோயில்|பரிகார|சுற்றுலா"   # a visit
+    r"|irundh|munnadi|used\s+to|\bwas\s+living|\blived\b|இருந்தேன்|இருந்தோம்|முன்னாடி"                # the past
+    r"|\bpor(?:en|om)\b|\bpoga\b|\bpogan|\bplan\b|going\s+to|will\s+(?:move|shift)|aaga\s+por|போறேன்|போறோம்|போகணும்"  # future
+    r"|porand|pirand|born|native|sondha\s*oor|sontha\s*oor|பிறந்|சொந்த\s*ஊர்|பூர்வீக", re.I)         # birth / native
+# the quote must show the person speaking about themselves: an I/we word, a Tamil first-person verb ending
+# (panren, irukkom, -றேன், -கோம்: Tamil marks "I"/"we" in the verb) or a residence word. "Chennai traffic romba
+# mosam" has none of them (24 Dec paid run: pinned Chennai on the model's self/now alone).
+_FIRST_PERSON = re.compile(
+    r"\b(?:i|i'm|i've|we|we're|my|our|me|us|naan|naanum|naanga|naangalum|naama|namma|enga|engal"
+    r"|living|staying|based|settled)\b"
+    r"|\b\w{2,}(?:ren|rom|ken|kom|ten|tom|then|thom|dhen|dhom|ppom|vom)\b|\b\w*[aiou]nom\b"
+    r"|நான்|நாங்க|நாம|\S+(?:றேன்|றோம்|கேன்|கோம்|ேன்|ோம்)(?=\s|$|[,.!?])", re.I)
+_TAMIL_STEMS = (("ம்", "த்"), ("டு", "ட்ட"), ("று", "ற்ற"),   # சேலம் -> சேலத்துல, ஈரோடு -> ஈரோட்டில்
+                ("்", ""))                                     # கரூர் -> கரூரில் (the last mark takes the vowel)
+
+
+def _city_pattern(city: str) -> str:
+    forms = [re.escape(city)] + [re.escape(city[: -len(end)] + stem) for end, stem in _TAMIL_STEMS if city.endswith(end)]
+    return rf"(?<![A-Za-z])(?:{'|'.join(forms)})\S*"
+
+
+def _names_the_city(clause: str, city: str) -> bool:
+    return bool(re.search(_city_pattern(city), clause, re.I))
+
+
+def _without_town(text: str, city: str) -> str:
+    """The text with the town's own name hidden, so a word inside it ("kovil" in Kovilpatti) trips no check."""
+    return re.sub(_city_pattern(city), " TOWN ", text, flags=re.I)
+
+
+def _says_they_live_there(text: str, city: str | None) -> bool:
+    """about("city", "Vellore la dhaan naanga irukkom", "Vellore") -> True;
+    "en appa Trichy la irukkaru" / "Chennai la irukka temple ethu" / "2015 la Chennai la irundhen" -> False."""
+    from app.companion.birth_guard import strip_birth_text
+    if not city:
+        return False
+    for clause in _CLAUSES.split(strip_birth_text(text) or ""):
+        if not _names_the_city(clause, city) or not _LIVES_NOW.search(clause) \
+                or _NOT_HOME.search(_without_town(clause, city)):
+            continue
+        if _SOMEONE_ELSE.search(clause) and not _SELF.search(clause):
+            continue
+        return True
+    return False
+
+
+def _norm(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def _the_quote_shows_it(text: str, city: str | None, ev: "Fact", first_person: bool = True) -> bool:
+    """The model's evidence for a city, checked: about("city", "Tenkasi thaan en ooru, ippavum anga dhaan irukken",
+    "Tenkasi", evidence=Fact(..., quote=<that message>, who="self", when="now")) -> True. The labels must say self and
+    now, the quote must be the person's own words and name the town, and the safety list (a visit, the past, the
+    future, a birth place, someone else's town) still wins over the labels."""
+    quote = ev.quote or ""
+    if not city or ev.who != "self" or ev.when != "now" or not quote.strip():
+        return False
+    if _norm(quote) not in _norm(text) or not _names_the_city(quote, city) \
+            or _NOT_HOME.search(_without_town(quote, city)):
+        return False
+    if first_person and not _FIRST_PERSON.search(quote):   # off for a candidate (keep()): it is never shown alone
+        return False
+    named = [c for c in _CLAUSES.split(quote) if _names_the_city(c, city)]
+    return not any(_SOMEONE_ELSE.search(_TOGETHER.sub(" ", _without_town(c, city))) and not _SELF.search(c)
+                   for c in named)
+
+
+def about(fact: str, message: str | None, value: str | None = None, evidence: "Fact | None" = None) -> bool:
     """The message talks about this fact's subject, and for children="none" says it: about("work", "Veedu vaanga?")
     -> False; about("children", "Kuzhandhai eppo?", "none") -> False; ("innum kuzhandhai illa", "none") -> True."""
-    pattern = _ABOUT.get(fact)
     text = message or ""
+    if fact in FREE_TEXT:
+        if evidence is not None and evidence.who and evidence.when:   # the model labelled it: check its evidence
+            return _the_quote_shows_it(text, value, evidence)
+        return _says_they_live_there(text, value)                     # no labels (older answers): the clause rule
+    pattern = _ABOUT.get(fact)
     if fact == "children" and value == "none" and not _SAYS_NONE.search(text):
         return False
     return bool(pattern and pattern.search(text))
@@ -226,7 +400,7 @@ def record_block(facts: dict, *, charts: str | None, safety: str,
     -> '[CHAT RECORD ...]\\nCHARTS: own chart only (no partner chart)\\n[END CHAT RECORD]'."""
     lines: list[str] = []
     person_parts: list[str] = []
-    for name in FACTS:
+    for name in facts_in_use():
         entry = (facts or {}).get(name)
         if not isinstance(entry, dict) or not entry.get("value"):
             continue

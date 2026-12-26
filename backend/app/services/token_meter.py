@@ -11,8 +11,11 @@ branch on it. Called from inside the provider client wrappers
 """
 import atexit
 import logging
+import contextvars
 import threading
 import time
+
+from app.companion import request_diagnostics
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +25,13 @@ EMBED_PURPOSE_PREFIX = "embed_"
 
 
 def is_embedding(purpose: str | None) -> bool:
-    return bool(purpose) and purpose.startswith(EMBED_PURPOSE_PREFIX)
+    p = purpose or ""
+    if p.startswith(EMBED_PURPOSE_PREFIX):
+        return True
+    for prefix in ("eval_", "sim_playground_", "sim_"):
+        if p.startswith(prefix) and p[len(prefix):].startswith(EMBED_PURPOSE_PREFIX):
+            return True
+    return False
 
 
 PRODUCTS = ("sales", "agents", "testing")
@@ -41,6 +50,15 @@ def product_of(purpose: str | None) -> str:
 
 
 _testing_run = False
+_PLAYGROUND_RUN: contextvars.ContextVar[bool] = contextvars.ContextVar("token_playground_run", default=False)
+
+
+def enter_playground_scope() -> contextvars.Token:
+    return _PLAYGROUND_RUN.set(True)
+
+
+def leave_playground_scope(token: contextvars.Token) -> None:
+    _PLAYGROUND_RUN.reset(token)
 
 
 def mark_process_as_testing() -> None:
@@ -54,7 +72,20 @@ def mark_process_as_testing() -> None:
 def _metered_purpose(purpose: str | None) -> str | None:
     if _testing_run and product_of(purpose) != "testing":
         return f"eval_{purpose or 'unknown'}"
+    if _PLAYGROUND_RUN.get() and product_of(purpose) != "testing":
+        return f"sim_playground_{purpose or 'unknown'}"
     return purpose
+
+
+# Set by app.companion.release_b_aux_spend around one Release B auxiliary call: the raw usage the
+# provider reported is appended here (None stays None, never 0), so that call is booked in the ledger.
+USAGE_TAP: contextvars.ContextVar[list | None] = contextvars.ContextVar("token_usage_tap", default=None)
+
+
+def _tap(entry: tuple) -> None:
+    tap = USAGE_TAP.get()
+    if tap is not None:
+        tap.append(entry)
 
 
 def record_tokens(
@@ -71,6 +102,8 @@ def record_tokens(
     None (provider omitted the block) still records the call with zero tokens
     so call counts stay trustworthy even if a provider drops the field.
     """
+    _tap(("llm", model, input_tokens, output_tokens))
+    request_diagnostics.record_usage("llm", input_tokens, output_tokens)
     if not tenant_id:
         return
     try:
@@ -108,12 +141,15 @@ def record_embedding_tokens(
     add_token_usage_batch (migration 385). Embeddings run on every reply and in large backfills, so
     one write per call would queue thousands of DB round trips and rewrite one hot row per
     client. The IST day is taken now, at call time. Never raises."""
+    _tap(("embedding", model, tokens, 0))
+    request_diagnostics.record_usage("embedding", tokens)
     if not tenant_id:
         logger.warning(f"embedding call not metered: no tenant (purpose={purpose}, model={model})")
         return
     try:
         if not is_embedding(purpose):
             purpose = EMBED_PURPOSE_PREFIX + purpose
+        purpose = _metered_purpose(purpose) or purpose
         key = (tenant_id, _ist_today(), purpose, provider, model)
         with _lock:
             bucket = _pending.setdefault(key, [0, 0])

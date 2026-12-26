@@ -3,6 +3,7 @@ function with no try/except, so a failure marks the job failed. Cron is UTC; IST
 import asyncio
 import logging
 
+
 from app.queue.app import queue_app
 from app.services.scoring_rules import MORNING_SUMMARY_HOUR_IST
 

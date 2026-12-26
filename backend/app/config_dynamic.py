@@ -19,6 +19,7 @@ SECRET_SETTING_KEYS = frozenset({
     "groq_api_key",
     "gemini_api_key",
     "openai_api_key",
+    "openrouter_api_key",
     "jina_api_key",
     "meta_access_token",
     "meta_webhook_verify_token",

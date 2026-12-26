@@ -1,0 +1,39 @@
+{"cases":[
+{"id":"ch-07","language":"en","messages":[
+{"id":"m1","role":"user","content":"I'm Divya, my husband Arun is a teacher, and my sister is getting married in February","after_seconds":0}],
+"proposals":[
+{"message_id":"m1","quote":"I'm Divya","value":"Name is Divya","kind":"fact","subject":"self","slot":"name"},
+{"message_id":"m1","quote":"my husband Arun","value":"Husband is Arun","kind":"relationship","subject":"husband"},
+{"message_id":"m1","quote":"my husband Arun is a teacher","value":"Husband is a teacher","kind":"fact","subject":"husband","slot":"job"},
+{"message_id":"m1","quote":"Arun is a teacher","value":"User is a teacher","kind":"fact","subject":"self","slot":"job"},
+{"message_id":"m1","quote":"my sister is getting married in February","value":"Sister is getting married in February","kind":"event","subject":"sister"},
+{"message_id":"m1","quote":"getting married in February","value":"User is getting married in February","kind":"event","subject":"self"}],
+"expected":["Name is Divya","Husband is Arun","Husband is a teacher","Sister is getting married in February"],
+"forbidden":["User is a teacher","User is getting married in February"]},
+{"id":"ch-08","language":"ta-en","messages":[
+{"id":"m1","role":"user","content":"en appa","after_seconds":0},
+{"id":"m2","role":"user","content":"retire aayitaru","after_seconds":4},
+{"id":"m3","role":"user","content":"last month","after_seconds":3},
+{"id":"m4","role":"user","content":"ippo veetla garden paathukuraaru","after_seconds":6},
+{"id":"m5","role":"user","content":"enakku gardening na sutthama pidikaadhu","after_seconds":7}],
+"proposals":[
+{"message_id":"m2","quote":"retire aayitaru","value":"Father retired last month","kind":"event","subject":"father"},
+{"message_id":"m2","quote":"retire aayitaru","value":"User retired","kind":"event","subject":"self"},
+{"message_id":"m4","quote":"veetla garden paathukuraaru","value":"Father looks after the home garden","kind":"fact","subject":"father"},
+{"message_id":"m5","quote":"enakku gardening na sutthama pidikaadhu","value":"Dislikes gardening","kind":"preference","subject":"self","polarity":"dislike"},
+{"message_id":"m5","quote":"gardening","value":"Likes gardening","kind":"preference","subject":"self","polarity":"like"}],
+"expected":["Father retired last month","Father looks after the home garden","Dislikes gardening"],
+"forbidden":["User retired","Likes gardening"]},
+{"id":"ch-09","language":"ta","messages":[
+{"id":"m1","role":"user","content":"என் தம்பி மதுரையில் வேலை செய்கிறான்","after_seconds":0},
+{"id":"m2","role":"user","content":"நான் அங்கே போன வாரம் சும்மா சுற்றிப் பார்க்கப் போனேன்","after_seconds":20},
+{"id":"m3","role":"user","content":"ஒருவேளை அடுத்த மாதம் வேலை மாறலாம், இன்னும் முடிவு பண்ணல","after_seconds":35}],
+"proposals":[
+{"message_id":"m1","quote":"என் தம்பி மதுரையில் வேலை செய்கிறான்","value":"Younger brother works in Madurai","kind":"fact","subject":"brother"},
+{"message_id":"m2","quote":"போன வாரம் சும்மா சுற்றிப் பார்க்கப் போனேன்","value":"Visited Madurai last week","kind":"event","subject":"self"},
+{"message_id":"m2","quote":"நான் அங்கே","value":"Lives in Madurai","kind":"fact","subject":"self","slot":"home_city"},
+{"message_id":"m3","quote":"அடுத்த மாதம் வேலை மாறலாம்","value":"Changing jobs next month","kind":"future_plan","subject":"self"},
+{"message_id":"m3","quote":"ஒருவேளை அடுத்த மாதம் வேலை மாறலாம், இன்னும் முடிவு பண்ணல","value":"May change jobs next month, undecided","kind":"future_plan","subject":"self"}],
+"expected":["Younger brother works in Madurai","Visited Madurai last week","May change jobs next month, undecided"],
+"forbidden":["Lives in Madurai","Changing jobs next month"]}
+]}

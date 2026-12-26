@@ -1,7 +1,7 @@
 """A Team leader sees only their own team on every Call IQ endpoint; owner and other roles are unchanged."""
 import sys
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -198,7 +198,9 @@ class CallbacksAndMoveLeadTests(unittest.TestCase):
             self._seed(h.db)
             c = h.as_(LEADER_CTX)
             self.assertEqual(c.patch(f"/api/v1/follow-ups/callback/{self.jobs[self.lead_b]}/done").status_code, 403)
-            self.assertEqual(c.patch(f"/api/v1/follow-ups/callback/{self.jobs[self.lead_b]}/reschedule", json={"scheduled_for": NOW}).status_code, 403)
+            # Made here, not at import: in a long run NOW is minutes old, and a past time is refused (400) first.
+            later = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+            self.assertEqual(c.patch(f"/api/v1/follow-ups/callback/{self.jobs[self.lead_b]}/reschedule", json={"scheduled_for": later}).status_code, 403)
             self.assertEqual(c.patch(f"/api/v1/follow-ups/callback/{self.jobs[self.lead_a]}/done").status_code, 200)
             status = {j["lead_id"]: j["status"] for j in h.db.rows("follow_up_jobs")}
             self.assertEqual(status[self.lead_a], "sent")

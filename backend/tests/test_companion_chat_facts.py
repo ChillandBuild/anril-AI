@@ -3,8 +3,17 @@
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+import pytest
+
 from app.companion.chat_facts import (CLASH_ENDING, Clash, Fact, clash_line, mark_told, merge, parse_facts,
                                       record_block)
+
+
+@pytest.fixture(autouse=True)
+def _city_on(monkeypatch):
+    """These tests cover the city fact, which production keeps off (ANRIL_CARD_CITY_ENABLED) until Prem turns it on."""
+    monkeypatch.setenv("ANRIL_CARD_CITY_ENABLED", "true")
+
 
 NOW = datetime(2026, 12, 9, 10, 30, tzinfo=timezone.utc)
 DEC3 = "2026-12-03T10:00:00+00:00"
@@ -196,3 +205,59 @@ def test_no_children_counts_only_when_they_say_so():
                  "We have no kids yet, when will we?", "No child yet"):
         assert about("children", said, "none"), said
     assert about("children", "En paiyan studies epdi?", "has_children")   # unchanged
+
+
+# --- city: the town they live in now (24 Dec, growing-memory plan: the sticky note keeps current facts) -------
+
+from datetime import datetime as _dt, timezone as _tz
+
+import app.companion.chat_facts as _cf
+
+
+def _city(value, quote="", how="stated"):
+    return _cf.parse_facts([{"fact": "city", "value": value, "quote": quote, "how": how}])
+
+
+def test_city_is_free_text_in_any_script_but_never_an_address():
+    assert [f.value for f in _city("Chennai")] == ["Chennai"]
+    assert [f.value for f in _city("  கோயம்புத்தூர் ")] == ["கோயம்புத்தூர்"]
+    assert [f.value for f in _city("New  Delhi")] == ["New Delhi"]
+    for bad in ("", "12 Anna Nagar 600040", "x", "a b c d e", "Chennai" * 10, 7):
+        assert _city(bad) == []
+
+
+def test_moving_is_not_a_clash_and_the_newer_city_wins():
+    t1, t2 = _dt(2026, 6, 1, tzinfo=_tz.utc), _dt(2026, 12, 20, tzinfo=_tz.utc)
+    rec, clash = _cf.merge({}, _city("Chennai", "Chennai la irukken"), t1)
+    rec, clash = _cf.merge(rec, _city("Coimbatore", "ippo Coimbatore shift aayitom"), t2)
+    assert clash is None and rec["city"]["value"] == "Coimbatore"
+    rec, _ = _cf.merge(rec, _city("coimbatore", "Coimbatore weather"), t2)   # same place: older quote kept
+    assert rec["city"]["quote"] == "ippo Coimbatore shift aayitom"
+
+
+def test_a_city_counts_only_when_the_message_names_it():
+    assert _cf.about("city", "Naan Chennai la irukken", "Chennai")
+    assert _cf.about("city", "நான் கோயம்புத்தூர்ல இருக்கேன்", "கோயம்புத்தூர்")
+    assert not _cf.about("city", "Velai eppo kidaikum?", "Chennai")      # a model guess, not their words
+    assert not _cf.about("city", "I was born in Madurai", "Madurai")      # a birth place is a birth detail
+    assert not _cf.about("city", "naan Madurai la porandhen", "Madurai")  # Tanglish birth place
+    assert not _cf.about("city", "Chennai temple ku polama?", "Chennai")  # a trip, not where they live
+    assert not _cf.about("city", "my sister lives in Salem", "Salem")     # someone else's town
+    assert _cf.about("city", "en husband um naanum Chennai la irukkom", "Chennai")
+    assert _cf.about("city", "naan Coimbatore-la vela paakren", "Coimbatore")   # the rewrite prompt's own example
+    assert _cf.about("city", "Trichy la thangi padikiren, exam pass aaguma?", "Trichy")   # staying and studying
+    assert _cf.about("city", "Chennai la thangi vela paakren", "Chennai")
+    assert _cf.about("city", "நான் திருச்சியில் தங்கி படிக்கிறேன்", "திருச்சி")
+    assert _cf.about("city", "நாங்க சேலத்துல இருக்கோம்", "சேலம்")   # -ம் becomes -த்து before a case ending
+    assert not _cf.about("city", "சேலத்துல இருக்கற கோவில் எது?", "சேலம்")   # the temple in Salem, not where they live
+    assert not _cf.about("city", "en paiyan Chennai la thangi padikiraan", "Chennai")   # her son, not her
+    assert _cf.about("city", "I live in Pune now", "Pune")
+    assert not _cf.about("city", "Chennai ku eppo polam, naan nalla irukken", "Chennai")
+    assert not _cf.about("city", "my sister lives in Salem, can I visit?", "Salem")
+    assert not _cf.about("city", "Chennai la irukka temple ethu", "Chennai")
+
+
+def test_the_record_shows_the_city():
+    rec = {"city": {"value": "Madurai", "quote": "Madurai la irukken", "at": "x", "how": "stated"}}
+    block = _cf.record_block(rec, charts=None, safety="", bot_said=[], code=None)
+    assert 'city=Madurai ("Madurai la irukken")' in block

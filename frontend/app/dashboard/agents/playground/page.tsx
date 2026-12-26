@@ -2,16 +2,19 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { companionsApi, type CompanionAppTool, type CompanionModel, type PlaygroundDefaults, type PlaygroundSources, type TestPerson } from "@/lib/api";
-import { useCharacters } from "@/components/agents/CharacterSelect";
+import { CharacterSelect, useCharacters } from "@/components/agents/CharacterSelect";
 import { PlaygroundAdvanced } from "@/components/agents/PlaygroundAdvanced";
 import { PlaygroundChat } from "@/components/agents/PlaygroundChat";
+import { PlaygroundModes, PlaygroundSetupsView, useSetups } from "@/components/agents/PlaygroundModelTest";
+import { AddMemoriesMode, SearchMemoriesMode } from "@/components/agents/PlaygroundMemoryModes";
 import { FALLBACK_DEFAULTS } from "@/components/agents/playground";
 import { CARD, ErrorNote, LoadingRows } from "@/components/agents/ui";
+import { settingsScreenOn } from "@/lib/settingsScreen";
 
 /**
  * Chat with a character exactly as website visitors will get it, with a small closed "Advanced"
- * section under it. Example: Maya on Gemini 3.1; the owner tries 3.5 for one chat, then "Use for
- * Maya" saves it. In Advanced, "Files only" makes the next test message answer from files alone.
+ * section under it. In Advanced, "Files only" makes the next test message answer from files alone.
+ * A character on the new memory also has "Try other models": test other setups, then review before anything goes live.
  */
 const TECH_KEY = "pg-tech-lines";
 
@@ -25,6 +28,8 @@ function readTech(): boolean {
 
 export default function PlaygroundPage() {
   const { characters, selected, select, replace, error } = useCharacters();
+  const { store, snap } = useSetups(selected?.id ?? null);
+  const status = snap?.status ?? "loading";
   const [live, setLive] = useState<PlaygroundDefaults>(FALLBACK_DEFAULTS);
   const [models, setModels] = useState<CompanionModel[]>([]);
   const [sources, setSources] = useState<PlaygroundSources>("all");
@@ -64,28 +69,66 @@ export default function PlaygroundPage() {
         </div>
       ) : (
         <section className={`${CARD} p-[18px] max-md:p-3`} aria-label="Playground">
-          <PlaygroundChat
-            character={selected}
-            characters={characters}
-            onSelectCharacter={select}
-            onCharacterSaved={replace}
-            sources={sources}
-            live={live}
-            models={models}
-            tools={tools}
-            techLines={techLines}
-            onPerson={setPerson}
-          />
-          <PlaygroundAdvanced
-            character={selected}
-            live={live}
-            sources={sources}
-            onSources={setSources}
-            techLines={techLines}
-            onTechLines={changeTechLines}
-            tools={tools}
-            onTools={setTools}
-            person={person}
+          {status === "ready" && (   // new memory confirmed: card characters never see this, not even while loading
+            <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
+              <div><h1 className="text-lg font-semibold text-ink">Memory Lab</h1><p className="text-sm text-ink-secondary">Try a conversation with {selected.name} and inspect what gets remembered.</p></div>
+              <span className="rounded-full bg-surface-mid px-3 py-1 text-xs text-ink-secondary">Playground tests</span>
+            </div>
+          )}
+          <PlaygroundModes
+            status={status}
+            chat={
+              <>
+                <PlaygroundChat
+                  character={selected}
+                  characters={characters}
+                  onSelectCharacter={select}
+                  hideModel={status !== "not_applicable"}
+                  onCharacterSaved={settingsScreenOn() ? undefined : replace}   // off (production): main's "Use for <name>"
+                  sources={sources}
+                  live={live}
+                  models={models}
+                  tools={tools}
+                  techLines={techLines}
+                  onPerson={setPerson}
+                />
+                <PlaygroundAdvanced
+                  character={selected}
+                  live={live}
+                  sources={sources}
+                  onSources={setSources}
+                  techLines={techLines}
+                  onTechLines={changeTechLines}
+                  tools={tools}
+                  onTools={setTools}
+                  person={person}
+                />
+              </>
+            }
+            other={
+              <div className="space-y-3">
+                <CharacterSelect characters={characters} value={selected.id} onChange={select} inline />
+                {store && snap && (
+                  <PlaygroundSetupsView key={selected.id} store={store} snap={snap} language={selected.language} />
+                )}
+              </div>
+            }
+            add={
+              store && snap ? (
+                <div className="space-y-3">
+                  <CharacterSelect characters={characters} value={selected.id} onChange={select} inline />
+                  <AddMemoriesMode store={store} snap={snap} />
+                </div>
+              ) : null
+            }
+            search={
+              store && snap ? (
+                <div className="space-y-3">
+                  <CharacterSelect characters={characters} value={selected.id} onChange={select} inline />
+                  <SearchMemoriesMode store={store} snap={snap} />
+                </div>
+              ) : null
+            }
           />
         </section>
       )}

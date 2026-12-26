@@ -37,6 +37,8 @@ export function KbDialog({
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        // An open dropdown is drawn outside this panel: let Escape close just that list.
+        if (e.target instanceof Element && e.target.closest("[data-radix-popper-content-wrapper]")) return;
         e.stopPropagation();
         close.current();
         return;

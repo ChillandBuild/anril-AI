@@ -5,7 +5,7 @@ import { Bug } from "lucide-react";
 import { operatorFetch } from "@/lib/operator";
 import { ClientDetailSidebar } from "./sidebar";
 import { setLeaveGuard } from "../../leave-guard";
-import { sectionFromUrl, type SectionType } from "./nav";
+import { policyScreenEnabled, sectionFromUrl, type SectionType } from "./nav";
 import { configTabFromUrl, type ConfigTab } from "./views/config/setup";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { OverviewView } from "./views/overview";
@@ -17,6 +17,7 @@ import { TeamView } from "./views/team";
 import { RolesView } from "./views/roles";
 import { TelecallingView } from "./views/telecalling";
 import { ConfigView } from "./views/config";
+import { AgentPolicyPanel } from "./AgentPolicyPanel";
 import { BrainView } from "./views/brain";
 import { HealthView } from "./views/health";
 import { ManagementView } from "./views/management";
@@ -185,6 +186,7 @@ export default function ClientDetailPage() {
     "tc-notes": { title: "Telecalling / Notes", desc: "Call notes from telecallers." },
     brain: { title: "Anril Brain", desc: "What Anril knows, what is waiting on the client, and how customers are handled (read-only)." },
     config: { title: "Configuration", desc: "Credential status and key settings." },
+    "ai-policy": { title: "AI & Memory Policy", desc: "Allowed models, engines, provider routes, masked credential references, safety limits, and stuck recovery." },
     entitlements: { title: "Entitlements & Usage", desc: "Current purchased items, subscription status, and usage this cycle (read-only)." },
     "private-send": { title: "Private Send", desc: "Client-side sending: license keys, plan cap, reply routing and usage." },
     "token-usage": { title: "Token Consumption", desc: "AI provider token usage and estimated cost, on this client's own API keys." },
@@ -332,6 +334,8 @@ function SectionContent({ section, tenantId, overview, onReload, setError, onOpe
           onUnsavedChange={onConfigUnsaved}
         />
       );
+    case "ai-policy":
+      return policyScreenEnabled() ? <AgentPolicyPanel tenantId={tenantId} /> : null;
     case "entitlements":
       return <EntitlementsView tenantId={tenantId} />;
     case "private-send":

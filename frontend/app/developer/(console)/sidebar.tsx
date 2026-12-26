@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Activity, Bot, Bug, CalendarClock, LogOut, ScrollText, SlidersHorizontal, type LucideIcon } from "lucide-react";
+import { Activity, Bot, BrainCircuit, Bug, CalendarClock, LogOut, ScrollText, SlidersHorizontal, type LucideIcon } from "lucide-react";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { AnrilLogo } from "@/components/logo";
 import { createClient } from "@/lib/supabase/client";
@@ -18,7 +18,13 @@ const ICONS: Record<DeveloperSlug, LucideIcon> = {
 };
 
 /** A column on a laptop; on a phone, a bar on top whose links scroll sideways. */
-export function DeveloperSidebar({ userEmail }: { userEmail: string }) {
+export function DeveloperSidebar({ userEmail, memoryLab = false, offline = false }: {
+  userEmail: string;
+  /** Memory Lab is switched on for this server (MEMORY_LAB). */
+  memoryLab?: boolean;
+  /** Isolated local mode: nobody is signed in, so only Memory Lab opens and there is no Sign out. */
+  offline?: boolean;
+}) {
   const pathname = usePathname();
   const router = useRouter();
   const [confirmSignOut, setConfirmSignOut] = useState(false);
@@ -28,6 +34,11 @@ export function DeveloperSidebar({ userEmail }: { userEmail: string }) {
   useEffect(() => {
     currentLink.current?.scrollIntoView({ block: "nearest", inline: "center" });
   }, [pathname]);
+
+  const links = [
+    ...(offline ? [] : DEVELOPER_NAV.map(({ slug, label }) => ({ href: `/developer/${slug}`, label, Icon: ICONS[slug] }))),
+    ...(memoryLab ? [{ href: "/developer/memory-lab", label: "Memory Lab", Icon: BrainCircuit }] : []),
+  ];
 
   async function signOut() {
     await createClient().auth.signOut({ scope: "local" });
@@ -44,13 +55,11 @@ export function DeveloperSidebar({ userEmail }: { userEmail: string }) {
       </div>
 
       <nav aria-label="Developer console" className="flex gap-1 overflow-x-auto px-3 pb-3 lg:flex-1 lg:flex-col lg:overflow-y-auto">
-        {DEVELOPER_NAV.map(({ slug, label }) => {
-          const href = `/developer/${slug}`;
+        {links.map(({ href, label, Icon }) => {
           const active = pathname === href || (pathname?.startsWith(`${href}/`) ?? false);
-          const Icon = ICONS[slug];
           return (
             <Link
-              key={slug}
+              key={href}
               ref={active ? currentLink : undefined}
               href={href}
               aria-current={active ? "page" : undefined}
@@ -66,14 +75,16 @@ export function DeveloperSidebar({ userEmail }: { userEmail: string }) {
       </nav>
 
       <div className="absolute right-3 top-3 lg:static lg:border-t lg:border-border lg:p-3">
-        <button
-          type="button"
-          onClick={() => setConfirmSignOut(true)}
-          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-ink-secondary transition-colors hover:bg-surface-mid hover:text-ink"
-        >
-          <LogOut size={16} aria-hidden />
-          Sign out
-        </button>
+        {!offline && (
+          <button
+            type="button"
+            onClick={() => setConfirmSignOut(true)}
+            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-ink-secondary transition-colors hover:bg-surface-mid hover:text-ink"
+          >
+            <LogOut size={16} aria-hidden />
+            Sign out
+          </button>
+        )}
         <p className="hidden truncate px-3 pt-1 text-xs text-ink-muted lg:block" title={userEmail}>{userEmail}</p>
       </div>
 

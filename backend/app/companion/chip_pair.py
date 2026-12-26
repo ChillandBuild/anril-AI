@@ -34,6 +34,7 @@ import re
 import time
 from datetime import datetime, timedelta, timezone
 
+from app.companion import request_diagnostics
 from app.companion import chip_repeats, store
 from app.companion.languages import LANGUAGES
 from app.companion.packs import chip_audience
@@ -229,7 +230,8 @@ async def two(tenant_id: str, companion: dict, person_id: str | None, ideas: lis
 
 def _background(coro) -> None:
     try:
-        task = asyncio.get_running_loop().create_task(coro)
+        with request_diagnostics.capture(False):
+            task = asyncio.get_running_loop().create_task(coro)
         _tasks.add(task)
         task.add_done_callback(_tasks.discard)
     except Exception as exc:

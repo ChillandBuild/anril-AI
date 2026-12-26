@@ -16,6 +16,7 @@ import asyncio
 import logging
 from datetime import date
 
+from app.companion import request_diagnostics
 from app.companion import memory_card, memory_embed, playground, store
 
 logger = logging.getLogger(__name__)
@@ -40,6 +41,7 @@ TRIGRAM_FLOOR = 0.47
 FUSION = "gated"
 QUERY_EMBED_SECONDS = 2.0   # a slow embedding API costs the reply at most this; trigram still runs
 MIN_TRIGRAM_WORDS = 2       # "ok" / "hi" would match any window holding that word
+INDEX_NOW_SECONDS = 1.5     # card v2: embedding limit when a turn is indexed at once; slower = stored with no vector
 HEADER = "From earlier conversations (old, dated; the card above wins if they disagree):"
 
 
@@ -72,26 +74,54 @@ def windows(messages: list[dict], before: list[dict]) -> list[list[dict]]:
 
 
 async def index_messages(tenant_id: str, companion_id: str, end_user_id: str, messages: list[dict],
-                         zone) -> int:
-    """Stores the search windows for messages a memory run just read. Returns the count."""
+                         zone, *, embed_timeout: float | None = None) -> int:
+    """Stores the search windows for messages a memory run just read. Returns the count.
+    embed_timeout: past it the windows are stored with no vector (the hourly job fills it in)."""
     if not messages:
         return 0
     cutoff = await store.read_after(tenant_id, end_user_id)  # set when an owner deleted a memory
     before = store.after_cutoff(
         await store.messages_before(tenant_id, companion_id, end_user_id, messages[0]["created_at"], OVERLAP),
         cutoff)
+    from app.companion.memory_sweep import NOT_KEPT, _drop_turns
+    before = await _drop_turns(tenant_id, companion_id, end_user_id, before, NOT_KEPT)   # the overlap too
     messages = store.after_cutoff(messages, cutoff, roles=("assistant",))  # the person's own words were erased
     if not messages:
         return 0
     wins = windows(messages, before)
     texts = ["\n".join(_line(m) for m in w) for w in wins]
-    vectors = await memory_embed.embed(texts, "document", tenant_id)
+    if embed_timeout is None:
+        vectors = await memory_embed.embed(texts, "document", tenant_id)
+    else:
+        try:
+            vectors = await asyncio.wait_for(memory_embed.embed(texts, "document", tenant_id), embed_timeout)
+        except asyncio.TimeoutError:
+            logger.warning("companion %s: embedding timed out, %d window(s) stored with no vector",
+                           companion_id, len(texts))
+            vectors = [None] * len(texts)
     rows = [{"tenant_id": tenant_id, "companion_id": companion_id, "end_user_id": end_user_id,
              "kind": "messages", "source_key": str(w[0]["id"]),
              "day": memory_card.local_day_of(w[0]["created_at"], zone).isoformat(),
              "text": t[:4000], "embedding": _vec(v)} for w, t, v in zip(wins, texts, vectors)]
     await store.upsert_chunks(rows)
     return len(rows)
+
+
+async def index_recent(tenant_id: str, companion_id: str, end_user_id: str, zone, count: int = 40) -> int:
+    """Card v2: the newest `count` messages are searchable right after a reply, before the save job runs.
+    The embedding gets INDEX_NOW_SECONDS; past it (or on an error) the window is stored with no vector, and
+    trigram search finds it anyway. Honors the owner-delete cutoff like index_messages. Never raises."""
+    try:
+        # The unread messages after the save watermark, not simply the newest few: the windows then start at
+        # the same message the save job's own indexing starts at, so both write the same source_keys and the
+        # job's upsert replaces these rows (with a vector) instead of adding overlapping copies every turn.
+        mark = (await store.get_state(tenant_id, companion_id, end_user_id)).get("last_message_at")
+        messages = await store.messages_after(tenant_id, companion_id, end_user_id, mark, count)
+        return await index_messages(tenant_id, companion_id, end_user_id, messages, zone,
+                                    embed_timeout=INDEX_NOW_SECONDS)
+    except Exception as exc:
+        logger.warning("companion %s: indexing the newest turn failed (%s)", companion_id, type(exc).__name__)
+        return 0
 
 
 async def index_diary(tenant_id: str, companion_id: str, end_user_id: str, day: str, text: str) -> None:
@@ -210,6 +240,7 @@ async def search(tenant_id: str, companion_id: str, end_user_id: str, message: s
                 memory_embed.embed([query] + extra, "query", tenant_id, model=model, retries=False),
                 QUERY_EMBED_SECONDS))
         except asyncio.TimeoutError:
+            request_diagnostics.failed("memory_retrieval")
             logger.warning("companion %s: memory search embedding timed out", companion_id)
             vectors = []
         vectors += [None] * (1 + len(extra) - len(vectors))
@@ -222,6 +253,7 @@ async def search(tenant_id: str, companion_id: str, end_user_id: str, message: s
                                      return_exceptions=True)
         failed = [part for part in found if isinstance(part, BaseException)]
         if failed:   # the other versions' hits are kept: a rewrite can only add
+            request_diagnostics.failed("memory_retrieval")
             logger.warning("companion %s: %d of %d memory searches failed (%s)", companion_id, len(failed),
                            len(found), type(failed[0]).__name__)
         rows = best_rows([row for part in found if not isinstance(part, BaseException) for row in part])
@@ -230,6 +262,7 @@ async def search(tenant_id: str, companion_id: str, end_user_id: str, message: s
         playground.used_memories(len(hits))
         return hits
     except Exception as exc:
+        request_diagnostics.failed("memory_retrieval")
         logger.warning("companion %s: memory search failed (%s)", companion_id, type(exc).__name__)
         return []
 

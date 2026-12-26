@@ -207,9 +207,9 @@ export function TestPersonChips({
   const text = confirm ? confirmText(confirm) : null;
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-1">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <span className="shrink-0 text-ink-secondary">chatting as</span>
-        <div ref={menuRef} className="relative min-w-0">
+        <div ref={menuRef} className="relative min-w-0 max-w-full flex-1">
           <button
             type="button"
             aria-haspopup="true"
@@ -217,7 +217,7 @@ export function TestPersonChips({
             aria-label={current ? `Chatting as ${personText(current)}. Change customer` : "Choose a customer"}
             onClick={() => (open ? closeMenu() : setOpen(true))}
             disabled={people === null}
-            className="inline-flex h-7 max-w-[240px] items-center gap-1.5 rounded-full border border-border bg-white px-2.5 text-[12.5px] text-ink transition-colors hover:bg-surface-mid focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 disabled:opacity-60"
+            className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border border-border bg-white px-2.5 text-[12.5px] text-ink transition-colors hover:bg-surface-mid focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 disabled:opacity-60 sm:max-w-[240px]"
           >
             <span className="h-2 w-2 shrink-0 rounded-full bg-primary" aria-hidden="true" />
             <span className="truncate">{current ? personText(current) : "Loading…"}</span>

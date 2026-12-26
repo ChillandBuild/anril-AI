@@ -1,0 +1,174 @@
+{
+  "path_a_native_baseline": {
+    "stored_record_count": 6,
+    "native_ids": [
+      "920e95a4-2732-4cc4-a69f-0159f7945b5d",
+      "a206fc40-78d9-46ad-9af0-1c8165d844ea",
+      "d08ad685-1a39-49ba-a135-1b618bac28ba",
+      "54981b5d-4413-4e45-98ec-33963c52d427",
+      "397e140a-8012-475b-9193-ff4bf34cc7bb",
+      "69ca8307-11cc-4618-bee9-0623dd0be1f1"
+    ],
+    "all_native_ids": [
+      "397e140a-8012-475b-9193-ff4bf34cc7bb",
+      "54981b5d-4413-4e45-98ec-33963c52d427",
+      "69ca8307-11cc-4618-bee9-0623dd0be1f1",
+      "920e95a4-2732-4cc4-a69f-0159f7945b5d",
+      "a206fc40-78d9-46ad-9af0-1c8165d844ea",
+      "d08ad685-1a39-49ba-a135-1b618bac28ba"
+    ],
+    "original_text_exact_match": true,
+    "metadata_preservation": true,
+    "search_result_identity": true,
+    "ranking_order": true,
+    "relevance_scores": true,
+    "unclassified_retention": true,
+    "extra_model_calls": 0,
+    "extra_embedding_calls": 0,
+    "extra_storage_ops": 0,
+    "processing_overhead_ms": 0.0,
+    "context_token_overhead": 0,
+    "context_tokens": 58,
+    "elapsed_ms": 3.5079
+  },
+  "path_b_adapter_no_classification": {
+    "stored_record_count": 6,
+    "native_ids": [
+      "920e95a4-2732-4cc4-a69f-0159f7945b5d",
+      "a206fc40-78d9-46ad-9af0-1c8165d844ea",
+      "d08ad685-1a39-49ba-a135-1b618bac28ba",
+      "54981b5d-4413-4e45-98ec-33963c52d427",
+      "397e140a-8012-475b-9193-ff4bf34cc7bb",
+      "69ca8307-11cc-4618-bee9-0623dd0be1f1"
+    ],
+    "all_native_ids": [
+      "397e140a-8012-475b-9193-ff4bf34cc7bb",
+      "54981b5d-4413-4e45-98ec-33963c52d427",
+      "69ca8307-11cc-4618-bee9-0623dd0be1f1",
+      "920e95a4-2732-4cc4-a69f-0159f7945b5d",
+      "a206fc40-78d9-46ad-9af0-1c8165d844ea",
+      "d08ad685-1a39-49ba-a135-1b618bac28ba"
+    ],
+    "original_text_exact_match": true,
+    "metadata_preservation": true,
+    "search_result_identity": true,
+    "ranking_order": true,
+    "relevance_scores": true,
+    "unclassified_retention": true,
+    "extra_model_calls": 0,
+    "extra_embedding_calls": 0,
+    "extra_storage_ops": 0,
+    "processing_overhead_ms": 1.1613,
+    "context_token_overhead": 0,
+    "context_tokens": 58,
+    "elapsed_ms": 4.6692,
+    "unknown_fields_clean": true,
+    "cross_scope_clean": true,
+    "categories_summary": {
+      "397e140a-8012-475b-9193-ff4bf34cc7bb": {
+        "categories": [],
+        "status": "disabled"
+      },
+      "54981b5d-4413-4e45-98ec-33963c52d427": {
+        "categories": [],
+        "status": "disabled"
+      },
+      "69ca8307-11cc-4618-bee9-0623dd0be1f1": {
+        "categories": [],
+        "status": "disabled"
+      },
+      "920e95a4-2732-4cc4-a69f-0159f7945b5d": {
+        "categories": [],
+        "status": "disabled"
+      },
+      "a206fc40-78d9-46ad-9af0-1c8165d844ea": {
+        "categories": [],
+        "status": "disabled"
+      },
+      "d08ad685-1a39-49ba-a135-1b618bac28ba": {
+        "categories": [],
+        "status": "disabled"
+      }
+    }
+  },
+  "path_c_adapter_deterministic_classification": {
+    "stored_record_count": 6,
+    "native_ids": [
+      "920e95a4-2732-4cc4-a69f-0159f7945b5d",
+      "a206fc40-78d9-46ad-9af0-1c8165d844ea",
+      "d08ad685-1a39-49ba-a135-1b618bac28ba",
+      "54981b5d-4413-4e45-98ec-33963c52d427",
+      "397e140a-8012-475b-9193-ff4bf34cc7bb",
+      "69ca8307-11cc-4618-bee9-0623dd0be1f1"
+    ],
+    "all_native_ids": [
+      "397e140a-8012-475b-9193-ff4bf34cc7bb",
+      "54981b5d-4413-4e45-98ec-33963c52d427",
+      "69ca8307-11cc-4618-bee9-0623dd0be1f1",
+      "920e95a4-2732-4cc4-a69f-0159f7945b5d",
+      "a206fc40-78d9-46ad-9af0-1c8165d844ea",
+      "d08ad685-1a39-49ba-a135-1b618bac28ba"
+    ],
+    "original_text_exact_match": true,
+    "metadata_preservation": true,
+    "search_result_identity": true,
+    "ranking_order": true,
+    "relevance_scores": true,
+    "unclassified_retention": true,
+    "extra_model_calls": 0,
+    "extra_embedding_calls": 0,
+    "extra_storage_ops": 0,
+    "processing_overhead_ms": 2.8355,
+    "context_token_overhead": 0,
+    "context_tokens": 58,
+    "elapsed_ms": 6.3433,
+    "unknown_fields_clean": true,
+    "cross_scope_clean": true,
+    "categories_summary": {
+      "397e140a-8012-475b-9193-ff4bf34cc7bb": {
+        "categories": [
+          "semantic",
+          "procedural"
+        ],
+        "status": "classified"
+      },
+      "54981b5d-4413-4e45-98ec-33963c52d427": {
+        "categories": [],
+        "status": "unclassified"
+      },
+      "69ca8307-11cc-4618-bee9-0623dd0be1f1": {
+        "categories": [
+          "procedural"
+        ],
+        "status": "classified"
+      },
+      "920e95a4-2732-4cc4-a69f-0159f7945b5d": {
+        "categories": [
+          "episodic"
+        ],
+        "status": "classified"
+      },
+      "a206fc40-78d9-46ad-9af0-1c8165d844ea": {
+        "categories": [
+          "semantic"
+        ],
+        "status": "classified"
+      },
+      "d08ad685-1a39-49ba-a135-1b618bac28ba": {
+        "categories": [],
+        "status": "unknown"
+      }
+    }
+  },
+  "invariants": {
+    "zero_loss": true,
+    "zero_rewriting": true,
+    "zero_invented_metadata": true,
+    "zero_ranking_change": true,
+    "zero_classification_llm_calls": true,
+    "zero_extra_embed_calls": true,
+    "zero_missing_category_rejection": true,
+    "zero_cross_scope_leakage": true
+  },
+  "all_invariants_passed": true
+}

@@ -166,6 +166,4 @@ def test_level1_hooks_do_nothing_and_level2_uses_the_card():
     assert run(p.record_turn("t1", "c1", "u1", "hi", "hello")) is None
     assert run(p.forget("t1", "u1")) is None
     assert isinstance(memory.provider_for(1), memory.Level1History)
-    assert isinstance(memory.provider_for(1, "mem0"), memory.Level1History)
     assert isinstance(memory.provider_for(2), MemoryCard)
-    assert isinstance(memory.provider_for(2, "mem0"), MemoryCard)  # mem0 not built yet: card fallback

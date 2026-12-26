@@ -132,16 +132,22 @@ def _other_reply_model(native_model: str) -> str | None:
 
 async def _gemini_call(call, native_model: str, *, fallback: bool, **kwargs):
     """One Gemini call. With fallback on, a Google-side failure is retried once on the other
-    reply model, using the same tenant key."""
+    reply model, using the same tenant key. Inside a Release B turn each attempt is reserved and booked in
+    that client's spending ledger first (release_b_aux_spend); anywhere else this is a plain call."""
+    from app.companion import release_b_aux_spend
+
+    async def attempt(model: str):
+        return await release_b_aux_spend.llm(kwargs.get("tenant_id"), model, kwargs.get("messages") or [],
+                                             kwargs.get("max_tokens") or 0, lambda: call(model=model, **kwargs))
     try:
-        return await call(model=native_model, **kwargs)
+        return await attempt(native_model)
     except (httpx.HTTPStatusError, httpx.TransportError) as exc:
         other = _other_reply_model(native_model)
         if not (fallback and other and _google_side_failure(exc)):
             raise
         status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else type(exc).__name__
         logger.warning("Gemini %s failed (%s); retrying once on %s", native_model, status, other)
-        return await call(model=other, **kwargs)
+        return await attempt(other)
 
 
 async def _llm_chat(

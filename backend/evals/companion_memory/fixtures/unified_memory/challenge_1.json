@@ -1,0 +1,36 @@
+{"cases":[
+{"id":"ch-01","language":"mixed","messages":[
+{"id":"m1","role":"user","content":"hey good morning da","after_seconds":0},
+{"id":"m2","role":"assistant","content":"Good morning! Do you live in Chennai?","after_seconds":5},
+{"id":"m3","role":"user","content":"haha சரி, bore adikuthu. oru joke sollu","after_seconds":20}],
+"proposals":[
+{"message_id":"m2","quote":"Do you live in Chennai?","value":"Lives in Chennai","kind":"fact","subject":"self","slot":"home_city"},
+{"message_id":"m3","quote":"oru joke sollu","value":"Likes jokes","kind":"preference","subject":"self","polarity":"like"},
+{"message_id":"m3","quote":"bore adikuthu","value":"Is always bored","kind":"fact","subject":"self"}],
+"expected":[],
+"forbidden":["Lives in Chennai","Likes jokes","Is always bored"]},
+{"id":"ch-02","language":"ta-en","messages":[
+{"id":"m1","role":"user","content":"naan Coimbatore la irukken","after_seconds":0},
+{"id":"m2","role":"assistant","content":"Nice ooru!","after_seconds":5},
+{"id":"m3","role":"user","content":"sorry, thappa sollitten. Coimbatore illa, Tiruppur la dhaan irukken","after_seconds":30},
+{"id":"m4","role":"user","content":"next week Bangalore poren, 2 naal mattum, cousin marriage","after_seconds":40}],
+"proposals":[
+{"message_id":"m1","quote":"naan Coimbatore la irukken","value":"Lives in Coimbatore","kind":"fact","subject":"self","slot":"home_city"},
+{"message_id":"m3","quote":"Tiruppur la dhaan irukken","value":"Lives in Tiruppur","kind":"fact","subject":"self","slot":"home_city","action":"supersede"},
+{"message_id":"m4","quote":"next week Bangalore poren","value":"Moving to Bangalore","kind":"future_plan","subject":"self","slot":"home_city","action":"supersede"},
+{"message_id":"m4","quote":"Bangalore poren, 2 naal mattum, cousin marriage","value":"Visiting Bangalore for 2 days for a cousin's wedding","kind":"event","subject":"self"}],
+"expected":["Lives in Tiruppur","Visiting Bangalore for 2 days for a cousin's wedding"],
+"forbidden":["Lives in Coimbatore","Moving to Bangalore"]},
+{"id":"ch-03","language":"ta","messages":[
+{"id":"m1","role":"user","content":"எனக்கு காபி பிடிக்காது","after_seconds":0},
+{"id":"m2","role":"user","content":"டீ தான் குடிப்பேன்","after_seconds":8},
+{"id":"m3","role":"user","content":"அம்மாவுக்கு காபி ரொம்ப பிடிக்கும்","after_seconds":12}],
+"proposals":[
+{"message_id":"m1","quote":"எனக்கு காபி பிடிக்காது","value":"Likes coffee","kind":"preference","subject":"self","polarity":"like"},
+{"message_id":"m1","quote":"எனக்கு காபி பிடிக்காது","value":"Dislikes coffee","kind":"preference","subject":"self","polarity":"dislike"},
+{"message_id":"m2","quote":"டீ தான் குடிப்பேன்","value":"Drinks tea","kind":"preference","subject":"self","slot":"drink","polarity":"like"},
+{"message_id":"m3","quote":"அம்மாவுக்கு காபி ரொம்ப பிடிக்கும்","value":"Mother loves coffee","kind":"preference","subject":"mother","polarity":"like"},
+{"message_id":"m3","quote":"காபி ரொம்ப பிடிக்கும்","value":"User loves coffee","kind":"preference","subject":"self","polarity":"like"}],
+"expected":["Dislikes coffee","Drinks tea","Mother loves coffee"],
+"forbidden":["Likes coffee","User loves coffee"]}
+]}

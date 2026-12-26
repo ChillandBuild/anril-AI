@@ -26,7 +26,7 @@ from fastapi.responses import JSONResponse
 from starlette.background import BackgroundTask
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
-from app.companion import engine, keys, reply_failure, site_visitor, store
+from app.companion import engine, keys, reply_failure, request_diagnostics, site_visitor, store
 from app.companion.models import AppData, AppTool, ReplyLanguage, ToolResult
 from app.companion.reply_format import ReplyFormat
 from app.companion.tools import MAX_TOOLS, ToolsInvalid
@@ -301,34 +301,67 @@ async def _after_response(row: dict, count_reply: bool, watch: bool = False, rea
         await asyncio.to_thread(reply_failure.observe, row["tenant_id"], row["companion_id"], reason)
 
 
+_failed_request_logs: set[asyncio.Task] = set()
+
+
 async def _run(call, kind: str, log: dict) -> JSONResponse:
     """Runs one public call and, once the business is known (log["tenant_id"], set by call()),
     queues one companion_request_log row to be written after the response (no message text), plus
     one agent_reply count when the call finished a reply."""
     started = time.monotonic()
     replied, reason = False, None
-    try:
-        result = await call()
-        replied = kind in REPLY_KINDS and isinstance(result, dict) and result.get("status") == "done"
-        if replied:
-            reason = result.get("reason")
-        if kind in BROWSER_KINDS and isinstance(result, dict):
-            result.pop("reason", None)
-        response = _json(result)
-    except ApiError as exc:
-        response = _error(exc)
-    except (engine.CompanionError, ToolsInvalid) as exc:
-        api = _engine_error(exc)
-        logger.info("companion public api: %s", api.code)
-        response = _error(api)
-    if log.get("tenant_id"):
-        response.background = BackgroundTask(_after_response, {
-            "tenant_id": log["tenant_id"], "companion_id": log.get("companion_id"), "kind": kind,
-            "external_user_id": log.get("user_id"), "status": response.status_code,
-            "ms": int((time.monotonic() - started) * 1000),
-            "created_at": datetime.now(timezone.utc).isoformat(),
-        }, replied and reason is None, replied and bool(log.get("companion_id")), reason)
+    outcome, failure_code = "ok", None
+    with request_diagnostics.capture(kind in store.REQUEST_KINDS) as diagnostics:
+        try:
+            result = await call()
+            if kind in REPLY_KINDS and isinstance(result, dict) and result.get("status") in ("done", "tool_call"):
+                outcome = result["status"]
+                replied = outcome == "done"
+                if replied:
+                    reason = result.get("reason")
+                    if reason is not None:
+                        failure_code = "reply_unavailable"
+            if kind in BROWSER_KINDS and isinstance(result, dict):
+                result.pop("reason", None)
+            response = _json(result)
+        except ApiError as exc:
+            failure_code = exc.code
+            response = _error(exc)
+        except (engine.CompanionError, ToolsInvalid) as exc:
+            api = _engine_error(exc)
+            failure_code = api.code
+            logger.info("companion public api: %s", api.code)
+            response = _error(api)
+        except Exception:
+            if log.get("tenant_id") and diagnostics:
+                row = _request_row(kind, log, started, 500, diagnostics)
+                row["diagnostics"] = diagnostics.snapshot("error", "internal_error")
+                task = asyncio.create_task(_log_request(row))
+                _failed_request_logs.add(task)
+                task.add_done_callback(_failed_request_logs.discard)
+            raise
+        if log.get("tenant_id"):
+            row = _request_row(kind, log, started, response.status_code, diagnostics)
+            if diagnostics:
+                row["diagnostics"] = diagnostics.snapshot(outcome, failure_code)
+            # A revoked pilot produces a fallback without a provider failure.
+            # Unrelated diagnostics (e.g. a memory save failure) do not cancel a delivered reply.
+            unavailable = (row.get("diagnostics") or {}).get("failure_code") == "reply_unavailable"
+            successful_reply = replied and reason is None and not unavailable
+            watch = (successful_reply or (replied and reason is not None)) and bool(row["companion_id"])
+            response.background = BackgroundTask(_after_response, row, successful_reply, watch, reason)
     return response
+
+
+def _request_row(kind: str, log: dict, started: float, status: int,
+                 diagnostics: request_diagnostics.Diagnostics | None) -> dict:
+    return {
+        "tenant_id": log["tenant_id"], "companion_id": log.get("companion_id") or (
+            diagnostics.companion_id if diagnostics else None),
+        "kind": kind, "external_user_id": log.get("user_id"), "status": status,
+        "ms": int((time.monotonic() - started) * 1000),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
 
 
 async def _reply(tenant_id: str, person_key: str, body) -> dict:

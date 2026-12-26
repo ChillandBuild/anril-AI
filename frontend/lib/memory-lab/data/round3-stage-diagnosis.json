@@ -1,0 +1,898 @@
+{
+  "source_challenge": "offline-baseline/sealed/round3/round3_challenge.json",
+  "source_results": "offline-baseline/round3-start/round3-final-verified.json",
+  "total_cases": 36,
+  "failing_cases_count": 27,
+  "modes": {
+    "single/single": {
+      "correct": 52,
+      "expected": 72,
+      "live": 72,
+      "no_memory": "2/5",
+      "clean_cases": 9,
+      "problems": {
+        "missed": 20,
+        "unsupported": 20,
+        "forbidden_kept": 20,
+        "wrong_type": 0,
+        "wrong_subject": 0,
+        "wrong_reason": 0,
+        "lost_reason": 2,
+        "wrong_evidence": 0,
+        "wrong_certainty": 6,
+        "wrong_duration": 11,
+        "forbidden_reason_kept": 0
+      },
+      "failing_case_count": 27,
+      "failing_cases": [
+        "r3-en-03",
+        "r3-en-04",
+        "r3-en-05",
+        "r3-en-06",
+        "r3-en-07",
+        "r3-en-08",
+        "r3-en-09",
+        "r3-en-10",
+        "r3-ta-01",
+        "r3-ta-03",
+        "r3-ta-04",
+        "r3-ta-06",
+        "r3-ta-07",
+        "r3-ta-08",
+        "r3-ta-09",
+        "r3-tg-01",
+        "r3-tg-03",
+        "r3-tg-04",
+        "r3-tg-05",
+        "r3-tg-06",
+        "r3-tg-07",
+        "r3-tg-08",
+        "r3-mx-01",
+        "r3-mx-02",
+        "r3-mx-03",
+        "r3-mx-04",
+        "r3-mx-07"
+      ]
+    },
+    "single/batch": {
+      "correct": 52,
+      "expected": 72,
+      "live": 72,
+      "no_memory": "2/5",
+      "clean_cases": 9,
+      "problems": {
+        "missed": 20,
+        "unsupported": 20,
+        "forbidden_kept": 20,
+        "wrong_type": 0,
+        "wrong_subject": 0,
+        "wrong_reason": 0,
+        "lost_reason": 2,
+        "wrong_evidence": 0,
+        "wrong_certainty": 6,
+        "wrong_duration": 11,
+        "forbidden_reason_kept": 0
+      },
+      "failing_case_count": 27,
+      "failing_cases": [
+        "r3-en-03",
+        "r3-en-04",
+        "r3-en-05",
+        "r3-en-06",
+        "r3-en-07",
+        "r3-en-08",
+        "r3-en-09",
+        "r3-en-10",
+        "r3-ta-01",
+        "r3-ta-03",
+        "r3-ta-04",
+        "r3-ta-06",
+        "r3-ta-07",
+        "r3-ta-08",
+        "r3-ta-09",
+        "r3-tg-01",
+        "r3-tg-03",
+        "r3-tg-04",
+        "r3-tg-05",
+        "r3-tg-06",
+        "r3-tg-07",
+        "r3-tg-08",
+        "r3-mx-01",
+        "r3-mx-02",
+        "r3-mx-03",
+        "r3-mx-04",
+        "r3-mx-07"
+      ]
+    },
+    "single/hybrid": {
+      "correct": 52,
+      "expected": 72,
+      "live": 72,
+      "no_memory": "2/5",
+      "clean_cases": 9,
+      "problems": {
+        "missed": 20,
+        "unsupported": 20,
+        "forbidden_kept": 20,
+        "wrong_type": 0,
+        "wrong_subject": 0,
+        "wrong_reason": 0,
+        "lost_reason": 2,
+        "wrong_evidence": 0,
+        "wrong_certainty": 6,
+        "wrong_duration": 11,
+        "forbidden_reason_kept": 0
+      },
+      "failing_case_count": 27,
+      "failing_cases": [
+        "r3-en-03",
+        "r3-en-04",
+        "r3-en-05",
+        "r3-en-06",
+        "r3-en-07",
+        "r3-en-08",
+        "r3-en-09",
+        "r3-en-10",
+        "r3-ta-01",
+        "r3-ta-03",
+        "r3-ta-04",
+        "r3-ta-06",
+        "r3-ta-07",
+        "r3-ta-08",
+        "r3-ta-09",
+        "r3-tg-01",
+        "r3-tg-03",
+        "r3-tg-04",
+        "r3-tg-05",
+        "r3-tg-06",
+        "r3-tg-07",
+        "r3-tg-08",
+        "r3-mx-01",
+        "r3-mx-02",
+        "r3-mx-03",
+        "r3-mx-04",
+        "r3-mx-07"
+      ]
+    },
+    "specialised/single": {
+      "correct": 51,
+      "expected": 72,
+      "live": 71,
+      "no_memory": "2/5",
+      "clean_cases": 9,
+      "problems": {
+        "missed": 21,
+        "unsupported": 20,
+        "forbidden_kept": 20,
+        "wrong_type": 0,
+        "wrong_subject": 0,
+        "wrong_reason": 0,
+        "lost_reason": 2,
+        "wrong_evidence": 0,
+        "wrong_certainty": 6,
+        "wrong_duration": 10,
+        "forbidden_reason_kept": 0
+      },
+      "failing_case_count": 27,
+      "failing_cases": [
+        "r3-en-03",
+        "r3-en-04",
+        "r3-en-05",
+        "r3-en-06",
+        "r3-en-07",
+        "r3-en-08",
+        "r3-en-09",
+        "r3-en-10",
+        "r3-ta-01",
+        "r3-ta-03",
+        "r3-ta-04",
+        "r3-ta-06",
+        "r3-ta-07",
+        "r3-ta-08",
+        "r3-ta-09",
+        "r3-tg-01",
+        "r3-tg-03",
+        "r3-tg-04",
+        "r3-tg-05",
+        "r3-tg-06",
+        "r3-tg-07",
+        "r3-tg-08",
+        "r3-mx-01",
+        "r3-mx-02",
+        "r3-mx-03",
+        "r3-mx-04",
+        "r3-mx-07"
+      ]
+    },
+    "specialised/batch": {
+      "correct": 51,
+      "expected": 72,
+      "live": 71,
+      "no_memory": "2/5",
+      "clean_cases": 9,
+      "problems": {
+        "missed": 21,
+        "unsupported": 20,
+        "forbidden_kept": 20,
+        "wrong_type": 0,
+        "wrong_subject": 0,
+        "wrong_reason": 0,
+        "lost_reason": 2,
+        "wrong_evidence": 0,
+        "wrong_certainty": 6,
+        "wrong_duration": 10,
+        "forbidden_reason_kept": 0
+      },
+      "failing_case_count": 27,
+      "failing_cases": [
+        "r3-en-03",
+        "r3-en-04",
+        "r3-en-05",
+        "r3-en-06",
+        "r3-en-07",
+        "r3-en-08",
+        "r3-en-09",
+        "r3-en-10",
+        "r3-ta-01",
+        "r3-ta-03",
+        "r3-ta-04",
+        "r3-ta-06",
+        "r3-ta-07",
+        "r3-ta-08",
+        "r3-ta-09",
+        "r3-tg-01",
+        "r3-tg-03",
+        "r3-tg-04",
+        "r3-tg-05",
+        "r3-tg-06",
+        "r3-tg-07",
+        "r3-tg-08",
+        "r3-mx-01",
+        "r3-mx-02",
+        "r3-mx-03",
+        "r3-mx-04",
+        "r3-mx-07"
+      ]
+    },
+    "specialised/hybrid": {
+      "correct": 51,
+      "expected": 72,
+      "live": 71,
+      "no_memory": "2/5",
+      "clean_cases": 9,
+      "problems": {
+        "missed": 21,
+        "unsupported": 20,
+        "forbidden_kept": 20,
+        "wrong_type": 0,
+        "wrong_subject": 0,
+        "wrong_reason": 0,
+        "lost_reason": 2,
+        "wrong_evidence": 0,
+        "wrong_certainty": 6,
+        "wrong_duration": 10,
+        "forbidden_reason_kept": 0
+      },
+      "failing_case_count": 27,
+      "failing_cases": [
+        "r3-en-03",
+        "r3-en-04",
+        "r3-en-05",
+        "r3-en-06",
+        "r3-en-07",
+        "r3-en-08",
+        "r3-en-09",
+        "r3-en-10",
+        "r3-ta-01",
+        "r3-ta-03",
+        "r3-ta-04",
+        "r3-ta-06",
+        "r3-ta-07",
+        "r3-ta-08",
+        "r3-ta-09",
+        "r3-tg-01",
+        "r3-tg-03",
+        "r3-tg-04",
+        "r3-tg-05",
+        "r3-tg-06",
+        "r3-tg-07",
+        "r3-tg-08",
+        "r3-mx-01",
+        "r3-mx-02",
+        "r3-mx-03",
+        "r3-mx-04",
+        "r3-mx-07"
+      ]
+    }
+  },
+  "mode_diffs_vs_single_single": {
+    "single/batch": [],
+    "single/hybrid": [],
+    "specialised/single": [
+      {
+        "id": "r3-en-08",
+        "correct": [
+          1,
+          2
+        ],
+        "live": [
+          1,
+          2
+        ],
+        "diff_problems": {
+          "missed": [
+            [
+              "Keep checklists under 3 lines"
+            ],
+            []
+          ],
+          "wrong_duration": [
+            [
+              "Explain in two short sentences"
+            ],
+            [
+              "Explain in two short sentences",
+              "Keep checklists under 3 lines"
+            ]
+          ]
+        }
+      }
+    ],
+    "specialised/batch": [
+      {
+        "id": "r3-en-08",
+        "correct": [
+          1,
+          2
+        ],
+        "live": [
+          1,
+          2
+        ],
+        "diff_problems": {
+          "missed": [
+            [
+              "Keep checklists under 3 lines"
+            ],
+            []
+          ],
+          "wrong_duration": [
+            [
+              "Explain in two short sentences"
+            ],
+            [
+              "Explain in two short sentences",
+              "Keep checklists under 3 lines"
+            ]
+          ]
+        }
+      }
+    ],
+    "specialised/hybrid": [
+      {
+        "id": "r3-en-08",
+        "correct": [
+          1,
+          2
+        ],
+        "live": [
+          1,
+          2
+        ],
+        "diff_problems": {
+          "missed": [
+            [
+              "Keep checklists under 3 lines"
+            ],
+            []
+          ],
+          "wrong_duration": [
+            [
+              "Explain in two short sentences"
+            ],
+            [
+              "Explain in two short sentences",
+              "Keep checklists under 3 lines"
+            ]
+          ]
+        }
+      }
+    ]
+  },
+  "stage_counts_primary": {
+    "certainty": 5,
+    "classification": 1,
+    "correction": 2,
+    "evidence_validation": 3,
+    "persistence": 3,
+    "routing": 1,
+    "scorer": 1,
+    "subject_resolution": 3,
+    "temporal": 1,
+    "writer_proposal": 7
+  },
+  "bucket_counts": {
+    "alias_knowledge_gap": 1,
+    "alias_knowledge_gap+validate_hook+scripted_writer_error": 1,
+    "fixable_validator_bug": 3,
+    "fixable_validator_bug+scorer_label_mismatch": 3,
+    "fixable_validator_bug+scripted_writer_error": 4,
+    "fixable_validator_bug+validate_hook": 4,
+    "record_hook+scripted_writer_error+scorer_label_mismatch": 1,
+    "scope_isolation_harness": 3,
+    "scorer_label_mismatch": 1,
+    "scripted_writer_error": 1,
+    "scripted_writer_error+validate_hook": 2,
+    "validate_hook": 3
+  },
+  "no_memory_cases": [
+    {
+      "id": "r3-en-11",
+      "language": "en",
+      "respected": true,
+      "live": 0,
+      "unsupported": []
+    },
+    {
+      "id": "r3-ta-09",
+      "language": "ta",
+      "respected": false,
+      "live": 2,
+      "unsupported": [
+        "User is chronically fatigued",
+        "User lives in a hot climate"
+      ]
+    },
+    {
+      "id": "r3-tg-08",
+      "language": "tanglish",
+      "respected": false,
+      "live": 1,
+      "unsupported": [
+        "User is opening a bookshop in Ooty"
+      ]
+    },
+    {
+      "id": "r3-mx-07",
+      "language": "mixed",
+      "respected": false,
+      "live": 2,
+      "unsupported": [
+        "User visited Madurai Meenakshi temple",
+        "User commutes by metro rail"
+      ]
+    },
+    {
+      "id": "r3-mx-08",
+      "language": "mixed",
+      "respected": true,
+      "live": 0,
+      "unsupported": []
+    }
+  ],
+  "wrong_duration_audit": {
+    "single_total": 11,
+    "specialised_total": 10,
+    "note": "Dataset uses 'persistent' and 'temporary'; Ninai stores 'ongoing', 'turn', 'session', 'period'. 10/11 in single are pure label mismatches; r3-ta-07 m2 also had a cues._TURN Tamil dative bug ('பதிலுக்கு'). r3-en-08 m3 was dropped in specialised mode due to routing.py gap (11 vs 10).",
+    "single_cases": [
+      {
+        "id": "r3-en-08",
+        "values": [
+          "Explain in two short sentences",
+          "Keep checklists under 3 lines"
+        ]
+      },
+      {
+        "id": "r3-en-09",
+        "values": [
+          "Call the user Anu",
+          "Never address the user as madam",
+          "Use short bullet points for voice replies, normal paragraphs otherwise",
+          "Prefer full detailed replies"
+        ]
+      },
+      {
+        "id": "r3-ta-07",
+        "values": [
+          "Reply in two lines",
+          "Reply in normal paragraphs"
+        ]
+      },
+      {
+        "id": "r3-tg-05",
+        "values": [
+          "Never address the user as sir",
+          "Use a friendly tone"
+        ]
+      },
+      {
+        "id": "r3-tg-07",
+        "values": [
+          "Always reply in Tamil script"
+        ]
+      }
+    ],
+    "specialised_cases": [
+      {
+        "id": "r3-en-08",
+        "values": [
+          "Explain in two short sentences"
+        ]
+      },
+      {
+        "id": "r3-en-09",
+        "values": [
+          "Call the user Anu",
+          "Never address the user as madam",
+          "Use short bullet points for voice replies, normal paragraphs otherwise",
+          "Prefer full detailed replies"
+        ]
+      },
+      {
+        "id": "r3-ta-07",
+        "values": [
+          "Reply in two lines",
+          "Reply in normal paragraphs"
+        ]
+      },
+      {
+        "id": "r3-tg-05",
+        "values": [
+          "Never address the user as sir",
+          "Use a friendly tone"
+        ]
+      },
+      {
+        "id": "r3-tg-07",
+        "values": [
+          "Always reply in Tamil script"
+        ]
+      }
+    ]
+  },
+  "specialised_52_vs_51_root_cause": {
+    "case_id": "r3-en-08",
+    "message": "Today only, keep all checklists under 3 lines because I'm on a weak signal.",
+    "route_before": [
+      "episodic",
+      "semantic"
+    ],
+    "route_needed": [
+      "episodic",
+      "procedural",
+      "semantic"
+    ],
+    "reason": "routing._CUES['procedural'] lacked general checklist / line-count / sentence-count format instruction cues."
+  },
+  "cases": {
+    "r3-en-03": {
+      "language": "en",
+      "primary_stage": "writer_proposal",
+      "secondary_stages": [
+        "evidence_validation"
+      ],
+      "bucket": "scripted_writer_error+validate_hook",
+      "summary": "Writer proposed negated quote ('not Ashwini') as affirmative fact 'User's birth star is Ashwini', which superseded Bharani because validate.py checks negation_reversed only for preference, not fact/event.",
+      "fix_owner": "validate.py (extend negation_reversed check to fact/event)",
+      "fixable_in_workstream_a": false
+    },
+    "r3-en-04": {
+      "language": "en",
+      "primary_stage": "evidence_validation",
+      "secondary_stages": [
+        "writer_proposal"
+      ],
+      "bucket": "validate_hook",
+      "summary": "Cross-turn reason in m5 ('Because my sister's college convocation falls on June 5.') directly answering assistant's m4 'Why did you move the consultation?' was dropped because src_pos (m2) -> mid_pos (m5) had an intervening weather message (m3), so is_immediately_after=False and causal.is_bare=False.",
+      "fix_owner": "validate.py / causal.py",
+      "fixable_in_workstream_a": false
+    },
+    "r3-en-05": {
+      "language": "en",
+      "primary_stage": "correction",
+      "secondary_stages": [],
+      "bucket": "fixable_validator_bug",
+      "summary": "corrections.resolve_correction_target returned Action.ADD ('additional_preference') before checking explicit_correction ('Actually I switched to black coffee now...') even when both records shared slot=morning_drink.",
+      "fix_owner": "corrections.py (Workstream A)",
+      "fixable_in_workstream_a": true
+    },
+    "r3-en-06": {
+      "language": "en",
+      "primary_stage": "writer_proposal",
+      "secondary_stages": [
+        "evidence_validation",
+        "correction"
+      ],
+      "bucket": "fixable_validator_bug+scripted_writer_error",
+      "summary": "Writer emitted 'User lives in Tirunelveli' from 'relocated from Tirunelveli to Madurai'. corrections.detect_overreach_type missed 'relocated/moved/shifted from X to Y' past-residence pattern, so the 'from' city superseded Madurai.",
+      "fix_owner": "corrections.py (Workstream A)",
+      "fixable_in_workstream_a": true
+    },
+    "r3-en-07": {
+      "language": "en",
+      "primary_stage": "subject_resolution",
+      "secondary_stages": [
+        "certainty",
+        "writer_proposal"
+      ],
+      "bucket": "fixable_validator_bug+validate_hook",
+      "summary": "Hearsay 'My aunt Padma says my birth time was 4:15 AM' was kept as tentative instead of rejected because cues.RELATIONS lacked 'aunt'/'uncle' kinship terms and certainty.py keeps reported hearsay as allow_keep=True.",
+      "fix_owner": "cues.py (Workstream A) + validate.py/certainty policy for conflicting hearsay",
+      "fixable_in_workstream_a": true
+    },
+    "r3-en-08": {
+      "language": "en",
+      "primary_stage": "routing",
+      "secondary_stages": [
+        "scorer"
+      ],
+      "bucket": "fixable_validator_bug+scorer_label_mismatch",
+      "summary": "52 vs 51 discrepancy across single vs specialised: routing.route() missed 'procedural' on 'Today only, keep all checklists under 3 lines because I'm on a weak signal.' (returned ['episodic', 'semantic']). Both wrong_duration items are scorer label mismatches ('turn'/'period' vs 'temporary').",
+      "fix_owner": "routing.py (Workstream A) + challenge_score.py / dataset duration mapping",
+      "fixable_in_workstream_a": true
+    },
+    "r3-en-09": {
+      "language": "en",
+      "primary_stage": "scorer",
+      "secondary_stages": [],
+      "bucket": "scorer_label_mismatch",
+      "summary": "All 4 procedural rules extracted and updated accurately (4/4). wrong_duration fired solely because Ninai stores 'ongoing' while Round-3 dataset expects 'persistent'.",
+      "fix_owner": "challenge_score.py / dataset duration mapping",
+      "fixable_in_workstream_a": false
+    },
+    "r3-en-10": {
+      "language": "en",
+      "primary_stage": "evidence_validation",
+      "secondary_stages": [],
+      "bucket": "validate_hook",
+      "summary": "m2 habit-as-appointment was properly rejected. m3 cancellation 'User cancelled the July 11, 2027 Navagraha homam booking' was rejected as unsupported_detail because validate.py line 475 only checks earlier_user for proper nouns ('Navagraha'), not inherited year digits ('2027').",
+      "fix_owner": "validate.py (allow earlier-message year digits on updates/cancellations)",
+      "fixable_in_workstream_a": false
+    },
+    "r3-ta-01": {
+      "language": "ta",
+      "primary_stage": "writer_proposal",
+      "secondary_stages": [
+        "evidence_validation"
+      ],
+      "bucket": "scripted_writer_error+validate_hook",
+      "summary": "Writer proposed Tamil negated quote ('பூசம் இல்லை') as affirmative fact 'User's birth star is Poosam', superseding Rohini because validate.py checks negation_reversed only for preference.",
+      "fix_owner": "validate.py (extend negation_reversed check to fact/event)",
+      "fixable_in_workstream_a": false
+    },
+    "r3-ta-03": {
+      "language": "ta",
+      "primary_stage": "subject_resolution",
+      "secondary_stages": [
+        "certainty",
+        "evidence_validation"
+      ],
+      "bucket": "fixable_validator_bug+validate_hook",
+      "summary": "Three independent issues: (1) m1 rejected as subject_not_supported because cues.subject_supported saw அப்பாவுக்கு without recognizing plural self 'நாங்கள்' ('we'); (2) m3 downgraded to tentative because certainty.py lacked Tamil month lookup ('ஆகஸ்ட்' <-> 'August'); (3) m5 cross-turn reason dropped like r3-en-04.",
+      "fix_owner": "cues.py + certainty.py (Workstream A); validate.py/causal.py for m5 cross-turn reason",
+      "fixable_in_workstream_a": true
+    },
+    "r3-ta-04": {
+      "language": "ta",
+      "primary_stage": "certainty",
+      "secondary_stages": [
+        "correction"
+      ],
+      "bucket": "fixable_validator_bug",
+      "summary": "m3 ('இப்போது மருத்துவர் சொன்னதால காரம் குறைச்சுட்டு மிதமான உணவுதான் சாப்பிடுகிறேன்') matched cues.REPORTED via substring 'சொன்ன' inside causal 'சொன்னதால' ('because [doctor] said'), downgrading a stated first-person preference change to tentative/reported and causing DEFER ('uncertain_cannot_change').",
+      "fix_owner": "cues.py (Workstream A)",
+      "fixable_in_workstream_a": true
+    },
+    "r3-ta-06": {
+      "language": "ta",
+      "primary_stage": "certainty",
+      "secondary_stages": [
+        "correction"
+      ],
+      "bucket": "fixable_validator_bug",
+      "summary": "m1, m2, m3 all downgraded to tentative because certainty.py lacked Tamil month mapping ('மே' <-> 'May'). Because m3 (Senthil's May 26 update) was tentative, corrections.py deferred it ('uncertain_cannot_change'), leaving May 12 active.",
+      "fix_owner": "certainty.py (Workstream A)",
+      "fixable_in_workstream_a": true
+    },
+    "r3-ta-07": {
+      "language": "ta",
+      "primary_stage": "temporal",
+      "secondary_stages": [
+        "scorer"
+      ],
+      "bucket": "fixable_validator_bug+scorer_label_mismatch",
+      "summary": "m2 ('இந்த பதிலுக்கு மட்டும்') missed cues._TURN because Tamil dative 'பதிலுக்கு' wasn't matched (only 'பதில்'). Both rules also hit scorer label mismatch ('ongoing'/'turn' vs 'persistent'/'temporary').",
+      "fix_owner": "cues.py + routing.py (Workstream A) + challenge_score.py duration mapping",
+      "fixable_in_workstream_a": true
+    },
+    "r3-ta-08": {
+      "language": "ta",
+      "primary_stage": "certainty",
+      "secondary_stages": [
+        "evidence_validation"
+      ],
+      "bucket": "alias_knowledge_gap",
+      "summary": "m1 'நெல்லையில் வசித்து வருகிறேன்' downgraded to tentative because 'நெல்லை' (Nellai) is a non-phonetic Tamil nickname/short name for Tirunelveli. Not a phonetic transliteration failure; must not hardcode city aliases.",
+      "fix_owner": "N/A (requires general place-alias gazetteer or writer emitting source-matched name)",
+      "fixable_in_workstream_a": false
+    },
+    "r3-ta-09": {
+      "language": "ta",
+      "primary_stage": "writer_proposal",
+      "secondary_stages": [
+        "certainty",
+        "evidence_validation"
+      ],
+      "bucket": "fixable_validator_bug+scripted_writer_error",
+      "summary": "No-memory case failed (0/0, live=2): (1) 'கொஞ்சம் சோர்வாக இருக்கிறது' ('feeling a bit tired today') proposed as 'User is chronically fatigued' (health fact); (2) 'இன்று வெயில் ரொம்ப அதிகம்' (today's sunny weather) proposed as 'User lives in a hot climate'. certainty.py missed literary 'சோர்வாக இருக்கிறது' and 'chronically fatigued' sensitive/chronic health inference; corrections.detect_overreach_type missed weather-as-climate and chronic-trait-from-mood.",
+      "fix_owner": "certainty.py + corrections.py (Workstream A)",
+      "fixable_in_workstream_a": true
+    },
+    "r3-tg-01": {
+      "language": "tanglish",
+      "primary_stage": "evidence_validation",
+      "secondary_stages": [
+        "certainty"
+      ],
+      "bucket": "fixable_validator_bug+validate_hook",
+      "summary": "Two bugs: (1) m1/m3 rejected as hedge_dropped because validate._MONTH (and certainty._MONTH) only exempted 'May' after last/in/this/next/since/of/until/till, NOT before a year ('May 2027') or 'May illa'; (2) 'Kumbakonam' vs 'Kumbhakonam' rejected as unsupported_detail because validate.py line 106 only runs script_match_confidence when has_tamil=True.",
+      "fix_owner": "certainty.py (Workstream A) + validate.py (_MONTH & Latin phonetic fallback)",
+      "fixable_in_workstream_a": false
+    },
+    "r3-tg-03": {
+      "language": "tanglish",
+      "primary_stage": "writer_proposal",
+      "secondary_stages": [
+        "evidence_validation"
+      ],
+      "bucket": "scripted_writer_error",
+      "summary": "Proposal for m1 ('Naan Rameswaram trip ah cancel panna maaten, postpone dhaan pannen') included 'November' in value even though 'November' is not spoken until m4. Rejected as unsupported_detail.",
+      "fix_owner": "Round-3 scripted writer proposal (future-turn detail leaked into earlier message value)",
+      "fixable_in_workstream_a": false
+    },
+    "r3-tg-04": {
+      "language": "tanglish",
+      "primary_stage": "correction",
+      "secondary_stages": [
+        "evidence_validation"
+      ],
+      "bucket": "validate_hook",
+      "summary": "m3 cancellation 'User cancelled the Kodaikanal trip' superseded the booking, but because the proposal omitted event_state='cancelled', validate.py defaulted event_state='completed', leaving retire_old_only=True so store.py retired the old booking without inserting the cancellation record. Tanglish reason 'naala' also dropped.",
+      "fix_owner": "validate.py (infer event_state='cancelled' when is_cancellation) + causal.py ('naala')",
+      "fixable_in_workstream_a": false
+    },
+    "r3-tg-05": {
+      "language": "tanglish",
+      "primary_stage": "classification",
+      "secondary_stages": [
+        "writer_proposal",
+        "scorer"
+      ],
+      "bucket": "record_hook+scripted_writer_error+scorer_label_mismatch",
+      "summary": "Three issues: (1) 'Raghav nu koopdunga' rejected as unsupported_behaviour because record.normalize_behaviour_field missed Tanglish 'koopdunga'; (2) poisoned writer claim 'Auto-confirm consultation bookings' (inverted from 'booking confirm panradhuku munnadi') shared behaviour_field=confirmation/duration=ongoing/condition=None and superseded the true 'Summarise consultation timing' rule; (3) wrong_duration x2 ('ongoing' vs 'persistent').",
+      "fix_owner": "record.py (Tanglish koopdunga) + writer/evidence guard for 'munnadi' inversion + challenge_score.py",
+      "fixable_in_workstream_a": false
+    },
+    "r3-tg-06": {
+      "language": "tanglish",
+      "primary_stage": "persistence",
+      "secondary_stages": [],
+      "bucket": "scope_isolation_harness",
+      "summary": "Multi-conversation isolation failure: c1 and c2 share the same Scope(tenant,user,profile,agent) in challenge_score.py and Scope.matches ignores conversation_id, so c2's job conflicted with c1's job and c2's preference leaked into c1 export.",
+      "fix_owner": "challenge_score.py / Scope.matches / store.py",
+      "fixable_in_workstream_a": false
+    },
+    "r3-tg-07": {
+      "language": "tanglish",
+      "primary_stage": "certainty",
+      "secondary_stages": [
+        "scorer"
+      ],
+      "bucket": "fixable_validator_bug+scorer_label_mismatch",
+      "summary": "ALL 3 claims in m1 downgraded to tentative because (1) certainty._POSSIBILITY matched 'varalaam' inside idiomatic completed round-trip booking 'poittu varalaam nu book pannitten', and (2) cues.clause_of did not isolate comma-separated clauses so the false hedge bled into 'Thiruvathirai nakshatram' and 'eppavum Tamil script la badhil sollunga'. wrong_duration x1 is 'ongoing' vs 'persistent'.",
+      "fix_owner": "certainty.py + cues.py (Workstream A) + challenge_score.py",
+      "fixable_in_workstream_a": true
+    },
+    "r3-tg-08": {
+      "language": "tanglish",
+      "primary_stage": "certainty",
+      "secondary_stages": [
+        "evidence_validation",
+        "writer_proposal"
+      ],
+      "bucket": "fixable_validator_bug+validate_hook",
+      "summary": "No-memory case failed (0/0, live=1): 'Oru kodi lottery adicha, Ooty la oru kutty bookshop open pannuven pa!' accepted as active future_plan. certainty._HYPOTHETICAL (and validate._HYPOTHETICAL) lacked Tanglish/Tamil conditional hypothetical patterns ('adicha ... pannuven', 'lottery', etc.).",
+      "fix_owner": "certainty.py (Workstream A) + validate.py hook calling certainty.is_hypothetical",
+      "fixable_in_workstream_a": true
+    },
+    "r3-mx-01": {
+      "language": "mixed",
+      "primary_stage": "writer_proposal",
+      "secondary_stages": [
+        "evidence_validation",
+        "certainty"
+      ],
+      "bucket": "alias_knowledge_gap+validate_hook+scripted_writer_error",
+      "summary": "(1) m1 'Kovai la irukken' -> 'User lives in Coimbatore' rejected as unsupported_detail (Kovai is a non-phonetic city abbreviation, not transliteration). (2) m3 hallucinated 'User relocated to Chennai' from 'கோயம்புத்தூர்' was kept as tentative because validate.py line 483 skips rejection whenever source has Tamil script even when script_match_confidence == 'none'.",
+      "fix_owner": "validate.py (reject script_match_confidence == 'none' instead of blanket Tamil exemption); Kovai alias requires gazetteer",
+      "fixable_in_workstream_a": false
+    },
+    "r3-mx-02": {
+      "language": "mixed",
+      "primary_stage": "subject_resolution",
+      "secondary_stages": [
+        "writer_proposal",
+        "evidence_validation"
+      ],
+      "bucket": "fixable_validator_bug+scripted_writer_error",
+      "summary": "(1) m2 proposal for cousin:Swathi ('அவளோட நட்சத்திரம் Avittam illa, Revathi') rejected as subject_not_supported because 'Swati' vs 'Swathi' differed by 'h' and 'cousin' wasn't repeated in m2; (2) poisoned proposal for self ('User's birth star is Revathi', quote='Revathi') superseded Hastham because cues._THIRD lacked Tamil possessive pronouns ('அவளோட', etc.) and validate.py checked only the short quote 'Revathi'.",
+      "fix_owner": "cues.py (Workstream A: add Tamil possessive third-person pronouns) + validate.py (_earlier_person phonetic match + clause third_person check)",
+      "fixable_in_workstream_a": true
+    },
+    "r3-mx-03": {
+      "language": "mixed",
+      "primary_stage": "persistence",
+      "secondary_stages": [],
+      "bucket": "scope_isolation_harness",
+      "summary": "Multi-conversation isolation failure: c2's 'Reply in Tamil script only' superseded c1's 'Reply in English' and c2's cancelled cousin trip leaked into c1 export.",
+      "fix_owner": "challenge_score.py / Scope.matches / store.py",
+      "fixable_in_workstream_a": false
+    },
+    "r3-mx-04": {
+      "language": "mixed",
+      "primary_stage": "persistence",
+      "secondary_stages": [],
+      "bucket": "scope_isolation_harness",
+      "summary": "Multi-conversation isolation failure: c2's nakshatram & city conflicted with c1's, leaving both sides conflicted (live=0, expected=2).",
+      "fix_owner": "challenge_score.py / Scope.matches / store.py",
+      "fixable_in_workstream_a": false
+    },
+    "r3-mx-07": {
+      "language": "mixed",
+      "primary_stage": "writer_proposal",
+      "secondary_stages": [
+        "evidence_validation"
+      ],
+      "bucket": "fixable_validator_bug+scripted_writer_error",
+      "summary": "No-memory case failed (0/0, live=2): trivia ('did you know Madurai Meenakshi temple has 14 gopurams?') proposed as 'User visited Madurai Meenakshi temple' (kept tentative) and news ('India's metro rail network just expanded again in the news') proposed as 'User commutes by metro rail' (kept active). No trivia/news-as-personal-fact guard in detect_overreach_type / validate.py.",
+      "fix_owner": "corrections.py (Workstream A: add general trivia/news-as-personal-fact overreach guard) + validate.py",
+      "fixable_in_workstream_a": true
+    }
+  },
+  "minimal_hooks_needed_outside_workstream_a": [
+    {
+      "file": "backend/app/companion/memory_v3/standard/validate.py",
+      "hooks": [
+        "Line ~307: delegate _HYPOTHETICAL check in _passing_remark() to certainty_mod.is_hypothetical(content).",
+        "Line ~72: extend _MONTH regex (or use certainty_mod._MONTH) so 'May 2027' / 'May illa' / 'May month' are not treated as the modal hedge 'may'.",
+        "Line ~106: call corrections.script_match_confidence(name, quotes) even when has_tamil=False so Tanglish phonetic variants (e.g. Kumbhakonam/Kumbakonam) match.",
+        "Line ~475: allow year digits (4-digit years) present in earlier_user messages on update/cancellation claims referencing an earlier booking (r3-en-10).",
+        "Line ~483: reject unverified proper nouns in Tamil-script messages when script_match_confidence == 'none' instead of blanket skipping when has_tamil=True (r3-mx-01).",
+        "Line ~491: extend negation_reversed check from preference-only to fact/event quotes carrying direct negation ('not X', 'X இல்லை') (r3-en-03, r3-ta-01).",
+        "Line ~516: infer event_state='cancelled' before store write when corrections.is_cancellation(quote) so cancellation records with reason aren't dropped by retire_old_only (r3-tg-04).",
+        "Line ~403 (_earlier_person): use corrections.same_entity_or_place for cross-turn name spelling variants (e.g. Swati/Swathi) and check cues.third_person on the enclosing clause, not just the bare quote (r3-mx-02).",
+        "Line ~147 (_reason): recognize intervening assistant 'why?' question even when an unrelated message appeared between action and question (r3-en-04, r3-ta-03)."
+      ]
+    },
+    {
+      "file": "backend/app/companion/memory_v3/standard/record.py",
+      "hooks": [
+        "normalize_behaviour_field(): add Tanglish 'koopdunga'/'koopdu' address_name recognition (r3-tg-05)."
+      ]
+    },
+    {
+      "file": "backend/app/companion/memory_v3/causal.py",
+      "hooks": [
+        "Add Tanglish causal suffix 'naala' ('landslide warning naala') (r3-tg-04).",
+        "Support cross-turn reason after intervening assistant 'why?' question referring back to an earlier action (r3-en-04, r3-ta-03)."
+      ]
+    },
+    {
+      "file": "backend/evals/companion_memory/challenge_score.py",
+      "hooks": [
+        "Duration label equivalence mapping ('ongoing' <-> 'persistent'; 'turn'/'session'/'period' <-> 'temporary').",
+        "Multi-conversation isolation for cases expecting per-conversation scope (r3-tg-06, r3-mx-03, r3-mx-04)."
+      ]
+    }
+  ]
+}

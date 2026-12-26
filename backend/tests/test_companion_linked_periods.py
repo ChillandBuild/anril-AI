@@ -826,3 +826,13 @@ def test_family_line_once_a_day_even_after_10_other_messages(env):
         reply(env.jothidar["id"], f"Sari, kelvi {n}", app_data=app)
     r = reply(env.jothidar["id"], "En husband job epdi irukum?", app_data=app)
     assert _line_count(r, "husband") == 0
+
+
+def test_family_line_is_never_written_while_memory_is_off(env):
+    # 24 Dec: with memory off the note is read for safety only; the once-a-day mark is never saved.
+    app = _family_env(env)
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["memory_level"] = 1
+    env.state["replies"] = [_HUSBAND_READING]
+    first = reply(env.jothidar["id"], "Ok en husband health pathi solria", app_data=app)
+    assert _line_count(first, "husband") == 1
+    assert "family_line_on" not in (env.db.rows("companion_end_users")[0].get("chat_facts") or {})

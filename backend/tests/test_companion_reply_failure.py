@@ -161,3 +161,20 @@ def test_the_alert_is_a_known_always_on_owner_alert():
     assert reply_failure.ALERT_TYPE in alert_catalog.alert_keys()
     assert reply_failure.ALERT_TYPE in notification_config.ALWAYS_ON_TYPES
     assert reply_failure.ALERT_TYPE in alerts.KINDS and reply_failure.ALERT_TYPE in alerts.URGENT
+
+
+@pytest.mark.parametrize("status, expected", [
+    (429, "ai_rate_limited"), (402, "ai_credits_used_up"), (401, "ai_key_refused"),
+    (403, "ai_key_refused"), (404, "ai_model_unavailable"), (503, "ai_provider_error"),
+])
+def test_managed_gateway_preserves_failure_codes(status, expected):
+    from app.companion.gateway.adapters import ProviderHttpError, RateLimitedError
+    from app.companion.gateway.interface import UncertainBillingError
+
+    error = RateLimitedError() if status == 429 else ProviderHttpError(status)
+    wrapped = UncertainBillingError("credit text is not evidence", reservation_id="test", error_code="provider")
+    wrapped.__cause__ = error
+    assert reply_failure.classify(error) == expected
+    assert reply_failure.classify(wrapped) == expected
+    wrapped.__cause__ = ValueError("402 credits are depleted")
+    assert reply_failure.classify(wrapped) == "ai_provider_error"

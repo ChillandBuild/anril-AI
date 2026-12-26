@@ -1,0 +1,497 @@
+{
+  "audit_metadata": {
+    "mem0_version": "2.2.1",
+    "audit_mode": "offline_real_memory_instance",
+    "network_blocked": true,
+    "cost_inr": 0,
+    "embedding_dims": 768,
+    "generated_at_utc": "2026-12-22T11:11:13.181972+00:00",
+    "valid_statuses": [
+      "hosted_service_only",
+      "native_but_disabled",
+      "requires_anril_extension",
+      "requires_optional_dependency",
+      "unsupported_in_installed_oss",
+      "untested",
+      "working_and_tested"
+    ]
+  },
+  "telemetry_and_isolation": {
+    "env_mem0_telemetry": "false",
+    "module_mem0_telemetry_flag": false,
+    "client_telemetry_posthog_is_none": true,
+    "oss_telemetry_instance_is_none": true,
+    "default_when_env_unset": "True (mem0/memory/telemetry.py:14 reads os.environ.get('MEM0_TELEMETRY', 'True') at import time)",
+    "mem0_dir_overridden": true,
+    "setup_config_import_side_effect": "mem0/memory/main.py:454 invokes setup_config() at import time, creating <MEM0_DIR>/config.json with a random UUID user_id",
+    "network_blocked": true,
+    "cost_inr": 0,
+    "has_telemetry_vector_store_attr": false
+  },
+  "optional_dependencies": {
+    "qdrant_client": {
+      "installed": true,
+      "version": "unknown"
+    },
+    "fastembed": {
+      "installed": false,
+      "version": null
+    },
+    "spacy": {
+      "installed": false,
+      "version": null
+    },
+    "rank_bm25": {
+      "installed": false,
+      "version": null
+    },
+    "cohere": {
+      "installed": false,
+      "version": null
+    },
+    "zeroentropy": {
+      "installed": false,
+      "version": null
+    },
+    "torch": {
+      "installed": false,
+      "version": null
+    },
+    "transformers": {
+      "installed": false,
+      "version": null
+    },
+    "sentence_transformers": {
+      "installed": false,
+      "version": null
+    },
+    "posthog": {
+      "installed": true,
+      "version": "8.19.1"
+    },
+    "openai": {
+      "installed": true,
+      "version": "3.74.1"
+    }
+  },
+  "status_counts": {
+    "working_and_tested": 10,
+    "requires_optional_dependency": 5,
+    "hosted_service_only": 1
+  },
+  "capabilities": {
+    "1_native_fact_extraction": {
+      "status": "working_and_tested",
+      "summary": "infer=True executes real V3 phased batch extraction with ADDITIVE_EXTRACTION_PROMPT (ADD-only JSON contract {'memory': [{'id','text','attributed_to','linked_memory_ids'?}]}). Note: docstring falsely claims add/update/delete; DEFAULT_UPDATE_MEMORY_PROMPT is dead code.",
+      "evidence": {
+        "add_result": {
+          "results": [
+            {
+              "id": "29478cf8-2af9-4b94-b472-9a974a2379ea",
+              "memory": "User lives in Chennai and drinks filter coffee",
+              "event": "ADD"
+            }
+          ]
+        },
+        "system_prompt_is_additive": true,
+        "system_prompt_mentions_linked_memory_ids": true,
+        "user_prompt_sections": [
+          "## Summary",
+          "## Last k Messages",
+          "## Recently Extracted Memories",
+          "## Existing Memories",
+          "## New Messages",
+          "## Observation Date",
+          "## Current Date"
+        ],
+        "response_format_requested": {
+          "type": "json_object"
+        },
+        "stored_payload_keys": [
+          "attributed_to",
+          "created_at",
+          "hash",
+          "id",
+          "memory",
+          "metadata",
+          "score",
+          "updated_at",
+          "user_id"
+        ],
+        "docstring_mismatch": "Memory.add() docstring (main.py:790) claims LLM decides add/update/delete, but _add_to_vector_store() runs V3 ADD-only ADDITIVE_EXTRACTION_PROMPT; DEFAULT_UPDATE_MEMORY_PROMPT is dead code."
+      },
+      "source_refs": [
+        "mem0/memory/main.py:760-879",
+        "mem0/memory/main.py:918-1045",
+        "mem0/configs/prompts.py:468-1062"
+      ]
+    },
+    "2_duplicate_detection": {
+      "status": "working_and_tested",
+      "summary": "Exact-text MD5 deduplication works both cross-call (vs top-10 vector search results) and within-batch. No algorithmic vector-similarity dedup exists; paraphrases rely solely on LLM prompt.",
+      "evidence": {
+        "cross_call_exact_md5_result": {
+          "results": []
+        },
+        "in_batch_exact_md5_result_count": 1,
+        "algorithmic_semantic_dedup": false,
+        "mechanism": "hashlib.md5(text.encode()).hexdigest() checked against existing_hashes from top-10 vector search + seen_hashes in current batch (main.py:1009-1026)."
+      },
+      "source_refs": [
+        "mem0/memory/main.py:1007-1026"
+      ]
+    },
+    "3_semantic_retrieval": {
+      "status": "working_and_tested",
+      "summary": "Dense cosine vector search on local Qdrant with threshold gating and score_and_rank normalization returns matching memories.",
+      "evidence": {
+        "query": "filter coffee Chennai",
+        "hit_count": 1,
+        "top_memory": "User lives in Chennai and drinks filter coffee",
+        "top_score": 0.6193931354585953
+      },
+      "source_refs": [
+        "mem0/memory/main.py:1642-1745",
+        "mem0/vector_stores/qdrant.py:415-435",
+        "mem0/utils/scoring.py:60-139"
+      ]
+    },
+    "4_keyword_retrieval": {
+      "status": "requires_optional_dependency",
+      "summary": "Qdrant collection creates the 'bm25' named sparse vector slot (Modifier.IDF), but BM25 encoding requires optional package 'fastembed' (not installed) and lemmatization requires 'spacy' (not installed). keyword_search() returns None silently.",
+      "evidence": {
+        "has_bm25_sparse_slot": true,
+        "fastembed_installed": false,
+        "spacy_installed": false,
+        "rank_bm25_installed": false,
+        "keyword_search_return": null
+      },
+      "source_refs": [
+        "mem0/vector_stores/qdrant.py:93-126",
+        "mem0/vector_stores/qdrant.py:154-164",
+        "mem0/vector_stores/qdrant.py:454-484",
+        "mem0/utils/lemmatization.py:22-33"
+      ]
+    },
+    "5_hybrid_retrieval": {
+      "status": "requires_optional_dependency",
+      "summary": "score_and_rank() implements adaptive additive fusion (semantic + bm25 + entity_boost), but without fastembed and spacy both bm25_score and entity_boost stay 0.0 and max_possible_score stays 1.0 (pure semantic fallback).",
+      "evidence": {
+        "score_details": {
+          "semantic_score": 0.6193931354585953,
+          "bm25_score": 0.0,
+          "entity_boost": 0.0,
+          "raw_score": 0.6193931354585953,
+          "max_possible_score": 1.0,
+          "final_score": 0.6193931354585953,
+          "threshold": 0.05
+        },
+        "bm25_active": false,
+        "entity_boost_active": false,
+        "max_possible_score": 1.0
+      },
+      "source_refs": [
+        "mem0/memory/main.py:1660-1701",
+        "mem0/utils/scoring.py:94-136"
+      ]
+    },
+    "6_entity_extraction": {
+      "status": "requires_optional_dependency",
+      "summary": "extract_entities() calls spaCy en_core_web_sm via mem0.utils.spacy_models.get_nlp_full(); because spacy is not installed, it returns [] silently.",
+      "evidence": {
+        "spacy_installed": false,
+        "extracted_entities_sample": []
+      },
+      "source_refs": [
+        "mem0/utils/entity_extraction.py:751-772",
+        "mem0/utils/spacy_models.py:21-66"
+      ]
+    },
+    "7_entity_linking": {
+      "status": "requires_optional_dependency",
+      "summary": "Phase 7 entity_store linking depends on extract_entities_batch() (spaCy), so entity_store is never populated. Separately, LLM-emitted linked_memory_ids in ADDITIVE_EXTRACTION_PROMPT is completely ignored by _add_to_vector_store().",
+      "evidence": {
+        "entity_store_initialized_after_add": false,
+        "entity_count": 0,
+        "llm_linked_memory_ids_dropped": true
+      },
+      "source_refs": [
+        "mem0/memory/main.py:1017-1041",
+        "mem0/memory/main.py:1100-1204"
+      ]
+    },
+    "8_metadata_filtering": {
+      "status": "working_and_tested",
+      "summary": "Qdrant supports equality, eq/ne, gt/gte/lt/lte (numeric + ISO datetime), in/nin, contains/icontains, wildcard '*', and logical AND/OR/NOT.",
+      "evidence": {
+        "eq_categories": [
+          "work"
+        ],
+        "gte_priorities": [
+          3,
+          5
+        ],
+        "in_count": 2,
+        "and_count": 1,
+        "or_count": 2,
+        "not_categories": [
+          "profile",
+          "reminder",
+          null
+        ],
+        "wildcard_count": 4
+      },
+      "source_refs": [
+        "mem0/memory/main.py:1480-1490",
+        "mem0/memory/main.py:1538-1640",
+        "mem0/vector_stores/qdrant.py:265-413"
+      ]
+    },
+    "9_temporal_functionality": {
+      "status": "hosted_service_only",
+      "summary": "Basic created_at/updated_at ISO UTC auto-stamping and Qdrant DatetimeRange filtering work, but timestamp=, reference_date=, and project.update(decay=True) all explicitly raise ValueError saying they are not supported in OSS (platform-only).",
+      "evidence": {
+        "created_at_auto_stamped": true,
+        "datetime_range_filter_hits": 4,
+        "add_timestamp_error": "ValueError: The timestamp parameter is not supported by the OSS Memory SDK.",
+        "search_reference_date_error": "ValueError: The reference_date parameter is not supported by the OSS Memory SDK.",
+        "project_decay_error": "ValueError: The decay parameter is not supported by the OSS Memory SDK."
+      },
+      "source_refs": [
+        "mem0/memory/main.py:817-818",
+        "mem0/memory/main.py:1446-1447",
+        "mem0/memory/main.py:469-471",
+        "mem0/memory/notices.py:130-134"
+      ]
+    },
+    "10_explicit_updates": {
+      "status": "working_and_tested",
+      "summary": "update(memory_id, text=..., metadata=..., expiration_date=...) re-embeds, updates Qdrant payload/vector, appends UPDATE history row, and ignores identity-key spoofing (user_id/agent_id/run_id/actor_id). data= alias is deprecated.",
+      "evidence": {
+        "update_response": {
+          "message": "Memory updated successfully!"
+        },
+        "updated_text": "User builds backend APIs with Python FastAPI and PostgreSQL",
+        "updated_metadata": {
+          "category": "work",
+          "priority": 5,
+          "reviewed": true
+        },
+        "identity_spoof_blocked": true,
+        "history_events": [
+          "ADD",
+          "UPDATE"
+        ]
+      },
+      "source_refs": [
+        "mem0/memory/main.py:143-162",
+        "mem0/memory/main.py:1829-1881",
+        "mem0/memory/main.py:2052-2112"
+      ]
+    },
+    "11_explicit_deletion": {
+      "status": "working_and_tested",
+      "summary": "delete(memory_id) removes the vector from Qdrant so get() returns None (delete_all batches by 1000). PRIVACY TRAP: _delete_memory() still persists plaintext old_memory in SQLite history.db with event='DELETE' and is_deleted=1.",
+      "evidence": {
+        "delete_response": {
+          "message": "Memory deleted successfully!"
+        },
+        "get_after_delete_is_none": true,
+        "history_rows_after_delete": 2,
+        "history_leaks_plaintext_old_memory": true,
+        "deleted_history_event": "DELETE",
+        "deleted_history_is_deleted": true
+      },
+      "source_refs": [
+        "mem0/memory/main.py:1883-1958",
+        "mem0/memory/main.py:2114-2142",
+        "mem0/memory/storage.py:150-191"
+      ]
+    },
+    "12_memory_expiration": {
+      "status": "working_and_tested",
+      "summary": "expiration_date (YYYY-MM-DD) hides expired memories from search(show_expired=False) and get_all(show_expired=False), and includes them when show_expired=True.",
+      "evidence": {
+        "expired_id_hidden_in_search": true,
+        "future_id_visible_in_search": true,
+        "expired_id_shown_when_flag_true": true,
+        "expired_id_hidden_in_get_all": true,
+        "expired_id_shown_in_get_all_when_flag_true": true
+      },
+      "source_refs": [
+        "mem0/memory/main.py:427-452",
+        "mem0/memory/main.py:820-829",
+        "mem0/memory/main.py:1369-1370",
+        "mem0/memory/main.py:1684-1685"
+      ]
+    },
+    "13_history": {
+      "status": "working_and_tested",
+      "summary": "history(memory_id) returns ordered SQLite audit rows (ADD/UPDATE/DELETE). PRIVACY TRAPS: (1) retains plaintext deleted text in history.old_memory; (2) saves raw user/assistant messages in SQLite 'messages' table (cap 10/scope) even on empty extraction {'memory': []} or malformed non-JSON LLM output; (3) malformed JSON silently returns {'results': []} indistinguishable from empty extraction.",
+      "evidence": {
+        "empty_extraction_result": {
+          "results": []
+        },
+        "empty_extraction_saved_raw_messages_count": 1,
+        "empty_extraction_raw_message_retained": true,
+        "malformed_json_result": {
+          "results": []
+        },
+        "malformed_json_indistinguishable_from_empty": true,
+        "malformed_json_saved_raw_messages_count": 1,
+        "llm_exception_raises_llmerror": true,
+        "llm_error_message": "LLM extraction failed: Simulated 429 rate limit"
+      },
+      "source_refs": [
+        "mem0/memory/main.py:957-992",
+        "mem0/memory/main.py:1043-1045",
+        "mem0/memory/main.py:1072-1076",
+        "mem0/memory/main.py:1207",
+        "mem0/memory/main.py:1960-1973",
+        "mem0/memory/storage.py:128-148",
+        "mem0/memory/storage.py:257-296"
+      ]
+    },
+    "14_search_explanations": {
+      "status": "working_and_tested",
+      "summary": "search(..., explain=True) attaches score_details containing semantic_score, bm25_score, entity_boost, raw_score, max_possible_score, final_score, and threshold.",
+      "evidence": {
+        "score_details_keys": [
+          "bm25_score",
+          "entity_boost",
+          "final_score",
+          "max_possible_score",
+          "raw_score",
+          "semantic_score",
+          "threshold"
+        ],
+        "score_details": {
+          "semantic_score": 0.6193931354585953,
+          "bm25_score": 0.0,
+          "entity_boost": 0.0,
+          "raw_score": 0.6193931354585953,
+          "max_possible_score": 1.0,
+          "final_score": 0.6193931354585953,
+          "threshold": 0.05
+        }
+      },
+      "source_refs": [
+        "mem0/memory/main.py:1740-1741",
+        "mem0/utils/scoring.py:126-136"
+      ]
+    },
+    "15_reranking": {
+      "status": "requires_optional_dependency",
+      "summary": "Memory.search(rerank=True) executes self.reranker.rerank() when configured (verified with injected BaseReranker), but default reranker is None (silent no-op) and built-in provider deps (cohere, zeroentropy, torch, transformers, sentence_transformers) are not installed. LLMReranker uses LlmFactory and requires an LLM provider.",
+      "evidence": {
+        "default_rerank_true_adds_rerank_score": false,
+        "injected_reranker_called": true,
+        "injected_reranker_top_has_rerank_score": true,
+        "injected_reranker_promoted_fastapi": true,
+        "cohere_installed": false,
+        "zeroentropy_installed": false,
+        "sentence_transformers_installed": false,
+        "torch_installed": false,
+        "transformers_installed": false
+      },
+      "source_refs": [
+        "mem0/memory/main.py:505-511",
+        "mem0/memory/main.py:1513-1519",
+        "mem0/utils/factory.py:226-280"
+      ]
+    },
+    "16_persistent_vector_storage": {
+      "status": "working_and_tested",
+      "summary": "Local on-disk Qdrant (path=..., on_disk=True) persists vectors, payloads, and SQLite history across close+reopen. OPERATIONAL TRAP: Memory.close() only closes SQLite self.db, not self.vector_store.client, so reopening in-process without closing vector_store.client hits Qdrant's folder lock.",
+      "evidence": {
+        "persisted_id": "6ce5d697-f3d9-41da-bce1-b69e59d7a3d3",
+        "reopened_get_memory": "User prefers Tamil audio summaries",
+        "reopened_search_count": 1,
+        "reopened_history_count": 1,
+        "reopen_after_close_only_error": "RuntimeError: Storage folder /tmp/mem0_native_audit_pkbe6ztn/persist/qdrant is already accessed by another instance of Qdrant client. If you require concurrent access, use Qdrant server instead."
+      },
+      "source_refs": [
+        "mem0/vector_stores/qdrant.py:63-91",
+        "mem0/memory/main.py:2176-2180"
+      ]
+    }
+  },
+  "contradiction_and_add_only_audit": {
+    "step_1_add": {
+      "results": [
+        {
+          "id": "d5ec41e0-3b17-4dd0-b674-bb0c7901425c",
+          "memory": "User lives in Chennai and drinks filter coffee",
+          "event": "ADD"
+        }
+      ]
+    },
+    "step_2_add": {
+      "results": [
+        {
+          "id": "878266eb-8b60-4eca-bc17-92f5f79f7705",
+          "memory": "User moved to Madurai",
+          "event": "ADD"
+        }
+      ]
+    },
+    "step_2_saw_existing_chennai_in_prompt": true,
+    "memories_after_move": [
+      "User moved to Madurai",
+      "User lives in Chennai and drinks filter coffee"
+    ],
+    "count_after_move": 2,
+    "both_old_and_new_active": true,
+    "llm_linked_memory_ids_persisted": false,
+    "legacy_update_event_result": {
+      "results": [
+        {
+          "id": "d610688e-08cc-401e-afa5-75f9d31e3e0e",
+          "memory": "User lives in Coimbatore (sent with event=UPDATE)",
+          "event": "ADD"
+        }
+      ]
+    },
+    "legacy_delete_event_result": {
+      "results": []
+    },
+    "count_after_legacy_events": 3,
+    "legacy_delete_actually_deleted_chennai": false,
+    "verdict": "Native Mem0 OSS 2.2.1 infer=True is strictly ADD-only. It never executes UPDATE or DELETE on contradictions, even if the LLM explicitly returns event='UPDATE' or event='DELETE'. It also drops LLM-emitted linked_memory_ids.",
+    "status": "requires_anril_extension"
+  },
+  "privacy_traps": {
+    "delete_plaintext_in_history_db": {
+      "confirmed": true,
+      "table": "history",
+      "columns": [
+        "old_memory",
+        "new_memory"
+      ],
+      "source_ref": "mem0/memory/main.py:2126-2136",
+      "detail": "Calling delete(memory_id) removes the Qdrant point but writes the full deleted plaintext memory into SQLite history.old_memory with event='DELETE', is_deleted=1."
+    },
+    "raw_messages_saved_on_empty_extraction": {
+      "confirmed": true,
+      "table": "messages",
+      "retention_cap_per_scope": 10,
+      "source_ref": "mem0/memory/main.py:988-991, 1043-1045, 1072-1076, 1207; mem0/memory/storage.py:257-296",
+      "detail": "save_messages() writes raw user/assistant messages into SQLite messages table even when LLM returns {'memory': []}, hash dedup empties records, or JSON parsing fails."
+    },
+    "malformed_llm_reply_silent_empty": {
+      "confirmed": true,
+      "source_ref": "mem0/memory/main.py:973-991",
+      "detail": "Non-JSON / malformed LLM output is caught and coerced to extracted_memories = [], saving raw messages and returning {'results': []} indistinguishable from 'nothing to remember'. (By contrast, raised LLM exceptions become LLMError at line 971.)"
+    },
+    "telemetry_default_on_at_import_time": {
+      "confirmed": true,
+      "source_ref": "mem0/memory/telemetry.py:14-23, 188; mem0/memory/main.py:53, 516-542",
+      "detail": "MEM0_TELEMETRY defaults to 'True' and is read once at module import time. Must set MEM0_TELEMETRY=false BEFORE importing mem0; otherwise PostHog client is instantiated and a migrations_qdrant telemetry store is created under MEM0_DIR."
+    },
+    "import_time_mem0_dir_config_write": {
+      "confirmed": true,
+      "source_ref": "mem0/memory/main.py:454; mem0/memory/setup.py:11-12, 56-68",
+      "detail": "Importing mem0.memory.main calls setup_config(), creating <MEM0_DIR>/config.json with a generated UUID user_id unless MEM0_DIR is redirected."
+    }
+  }
+}

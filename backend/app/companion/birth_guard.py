@@ -19,6 +19,14 @@ import re
 
 HIDDEN = "[birth details hidden]"
 
+# Tamil locative words that talk about a chart/time span rather than a physical birth place.
+NON_PLACE_TA_LOCATIVES: tuple[str, ...] = (
+    "ஜாதகத்தில்",
+    "நட்சத்திரத்தில்",
+    "ராசியில்",
+    "லக்னத்தில்",
+)
+
 # Keys an app may use for birth details (compared lower-case, with "-", " " and "." as "_").
 _BIRTH_KEY = re.compile(
     r"^(?:birth.*|.*_?dob|dob_?.*|date_of_birth|time_of_birth|place_of_birth|birth_?place|tob|pob|lat|latitude|"

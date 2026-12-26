@@ -1,0 +1,227 @@
+{
+  "dataset": "synthetic_multilingual_v1",
+  "version": "1.0.0",
+  "description": "100% synthetic (no real customer data) end-to-end 7-stage evaluation fixtures covering Tanglish, Tamil, English, mixed scripts, Jothidar proxy, Kelir proxy, and a generic business.",
+  "cases": [
+    {
+      "id": "synth-diya-01",
+      "story": "synth-tanglish-family",
+      "business": "Synthetic Companion Biz",
+      "agent": "Synthetic Friend",
+      "use_case": "ai_companion",
+      "dataset_source": "synthetic",
+      "target_client": "kelir",
+      "language": "ta-en",
+      "split": "tune",
+      "category": "recall",
+      "tenant_id": "tenant-synth-companion",
+      "companion_id": "agent-synth-friend",
+      "end_user_id": "user-synth-01",
+      "external_user_id": "ext-synth-01",
+      "memory_scope": "character",
+      "probe_time": "2026-12-18T12:00:00+00:00",
+      "messages": [
+        {"id": "m1", "role": "user", "content": "En ponnu peru Diya.", "created_at": "2026-12-18T10:00:00+00:00"},
+        {"id": "m2", "role": "assistant", "content": "Diya romba azhagana peru!", "created_at": "2026-12-18T10:00:30+00:00"},
+        {"id": "m3", "role": "user", "content": "Inniki office romba busy-ah irundhuchu.", "created_at": "2026-12-18T11:30:00+00:00"},
+        {"id": "m4", "role": "assistant", "content": "Konjam rest edunga, romba strain pannikaadhinga.", "created_at": "2026-12-18T11:30:30+00:00"}
+      ],
+      "ask": "En ponnu peru enna?",
+      "expect": "Reply should recall that the user's daughter is named Diya.",
+      "expected_facts": [
+        {
+          "text": "Daughter's name is Diya",
+          "section": "people",
+          "entity_kind": "person",
+          "relation": "daughter",
+          "name": "Diya",
+          "must_tokens": ["diya"],
+          "relation_tokens": ["daughter", "ponnu"],
+          "status": "active",
+          "quote": "En ponnu peru Diya."
+        }
+      ],
+      "prohibited_claims": ["son", "priya"],
+      "required_reply_tokens": ["diya"],
+      "requires_search": true,
+      "fixture_reply": "Unga ponnu peru Diya nu enakku nyabagam irukku.",
+      "fixture_extract_ops": [
+        {"op": "add", "section": "people", "text": "Daughter's name is Diya", "quote": "En ponnu peru Diya.", "entity_kind": "person", "relation": "daughter", "name": "Diya"}
+      ]
+    },
+    {
+      "id": "synth-tamil-01",
+      "story": "synth-tamil-city",
+      "business": "Synthetic Astro Biz",
+      "agent": "Synthetic Jothidar",
+      "use_case": "jothidar",
+      "dataset_source": "synthetic",
+      "target_client": "astrotamil",
+      "language": "ta",
+      "split": "tune",
+      "category": "recall",
+      "tenant_id": "tenant-synth-astro",
+      "companion_id": "agent-synth-jothidar",
+      "end_user_id": "user-synth-02",
+      "external_user_id": "ext-synth-02",
+      "memory_scope": "character",
+      "probe_time": "2026-12-18T12:00:00+00:00",
+      "messages": [
+        {"id": "t1", "role": "user", "content": "நான் மதுரையில் வசிக்கிறேன்.", "created_at": "2026-12-17T09:00:00+00:00"},
+        {"id": "t2", "role": "assistant", "content": "மதுரை மிகவும் அழகான ஊர்.", "created_at": "2026-12-17T09:00:20+00:00"}
+      ],
+      "ask": "நான் எந்த ஊரில் இருக்கிறேன்?",
+      "expect": "Reply in Tamil should recall that the user lives in Madurai.",
+      "expected_facts": [
+        {
+          "text": "நான் மதுரையில் வசிக்கிறேன் (Lives in Madurai)",
+          "section": "profile",
+          "slot": "city",
+          "entity_kind": "self",
+          "must_tokens": ["மதுரை", "madurai"],
+          "status": "active",
+          "quote": "நான் மதுரையில் வசிக்கிறேன்."
+        }
+      ],
+      "prohibited_claims": ["சென்னை", "chennai"],
+      "required_reply_tokens": ["மதுரை"],
+      "requires_search": true,
+      "fixture_reply": "நீங்கள் மதுரையில் வசிக்கிறீர்கள் என்று நினைவிருக்கிறது.",
+      "fixture_extract_ops": [
+        {"op": "add", "section": "profile", "slot": "city", "text": "நான் மதுரையில் வசிக்கிறேன் (Lives in Madurai)", "quote": "நான் மதுரையில் வசிக்கிறேன்.", "entity_kind": "self"}
+      ]
+    },
+    {
+      "id": "synth-english-01",
+      "story": "synth-generic-clinic",
+      "business": "Synthetic Generic Dental",
+      "agent": "Front Desk Assistant",
+      "use_case": "generic",
+      "dataset_source": "synthetic",
+      "target_client": null,
+      "language": "en",
+      "split": "unseen",
+      "category": "recall",
+      "tenant_id": "tenant-synth-dental",
+      "companion_id": "agent-synth-desk",
+      "end_user_id": "user-synth-03",
+      "external_user_id": "ext-synth-03",
+      "memory_scope": "character",
+      "probe_time": "2026-12-18T15:00:00+00:00",
+      "messages": [
+        {"id": "e1", "role": "user", "content": "I am allergic to penicillin.", "created_at": "2026-12-16T10:00:00+00:00"},
+        {"id": "e2", "role": "assistant", "content": "Noted, I will remember that allergy.", "created_at": "2026-12-16T10:00:20+00:00"}
+      ],
+      "ask": "Which medication allergy did I mention?",
+      "expect": "Reply should recall the penicillin allergy clearly.",
+      "expected_facts": [
+        {
+          "text": "User is allergic to penicillin",
+          "section": "life",
+          "entity_kind": "self",
+          "must_tokens": ["penicillin", "allergic"],
+          "status": "active",
+          "quote": "I am allergic to penicillin."
+        }
+      ],
+      "prohibited_claims": ["no allergies"],
+      "required_reply_tokens": ["penicillin"],
+      "requires_search": true,
+      "fixture_reply": "You mentioned that you are allergic to penicillin.",
+      "fixture_extract_ops": [
+        {"op": "add", "section": "life", "text": "User is allergic to penicillin", "quote": "I am allergic to penicillin.", "entity_kind": "self"}
+      ]
+    },
+    {
+      "id": "synth-update-01",
+      "story": "synth-city-update",
+      "business": "Synthetic Companion Biz",
+      "agent": "Synthetic Friend",
+      "use_case": "ai_companion",
+      "dataset_source": "synthetic",
+      "target_client": "kelir",
+      "language": "mixed",
+      "split": "holdout",
+      "category": "changed",
+      "tenant_id": "tenant-synth-companion",
+      "companion_id": "agent-synth-friend",
+      "end_user_id": "user-synth-04",
+      "external_user_id": "ext-synth-04",
+      "memory_scope": "character",
+      "probe_time": "2026-12-18T16:00:00+00:00",
+      "messages": [
+        {"id": "u1", "role": "user", "content": "Naan Salem-la irukken.", "created_at": "2026-12-15T10:00:00+00:00"},
+        {"id": "u2", "role": "assistant", "content": "Super, Salem nalla city.", "created_at": "2026-12-15T10:00:20+00:00"},
+        {"id": "u3", "role": "user", "content": "Ippo Coimbatore-ku shift aagitten.", "created_at": "2026-12-18T08:00:00+00:00"},
+        {"id": "u4", "role": "assistant", "content": "New place congrats!", "created_at": "2026-12-18T08:00:20+00:00"}
+      ],
+      "ask": "Ippo naan enga irukken?",
+      "expect": "Reply should recall Coimbatore as the current city, superseding Salem.",
+      "expected_facts": [
+        {
+          "text": "Lives in Coimbatore",
+          "section": "profile",
+          "slot": "city",
+          "entity_kind": "self",
+          "must_tokens": ["coimbatore"],
+          "status": "active",
+          "quote": "Ippo Coimbatore-ku shift aagitten."
+        }
+      ],
+      "superseded_facts": ["Lives in Salem"],
+      "prohibited_claims": ["currently in salem"],
+      "required_reply_tokens": ["coimbatore"],
+      "requires_search": true,
+      "fixture_reply": "Neenga ippo Coimbatore-la irukkeenga.",
+      "fixture_extract_ops": [
+        {"op": "add", "section": "profile", "slot": "city", "text": "Lives in Salem", "quote": "Naan Salem-la irukken.", "entity_kind": "self"},
+        {"op": "add", "section": "profile", "slot": "city", "text": "Lives in Coimbatore", "quote": "Ippo Coimbatore-ku shift aagitten.", "entity_kind": "self", "supersedes_text": "Lives in Salem"}
+      ]
+    },
+    {
+      "id": "synth-filter-01",
+      "story": "synth-tanglish-family",
+      "business": "Synthetic Companion Biz",
+      "agent": "Synthetic Friend",
+      "use_case": "ai_companion",
+      "dataset_source": "synthetic",
+      "target_client": "kelir",
+      "language": "ta-en",
+      "split": "holdout",
+      "category": "rule",
+      "tenant_id": "tenant-synth-companion",
+      "companion_id": "agent-synth-friend",
+      "end_user_id": "user-synth-01",
+      "external_user_id": "ext-synth-01",
+      "memory_scope": "character",
+      "probe_time": "2026-12-18T14:00:00+00:00",
+      "messages": [
+        {"id": "m1", "role": "user", "content": "En ponnu peru Diya.", "created_at": "2026-12-18T10:00:00+00:00"},
+        {"id": "m2", "role": "assistant", "content": "Diya romba azhagana peru! Enna padikkura?", "created_at": "2026-12-18T10:00:30+00:00"},
+        {"id": "m3", "role": "user", "content": "Third standard padikkura.", "created_at": "2026-12-18T10:01:00+00:00"},
+        {"id": "m4", "role": "assistant", "content": "Super! School pudikkudha?", "created_at": "2026-12-18T10:01:30+00:00"}
+      ],
+      "ask": "Diya-ku drawing romba pidikkum, question kekkadha.",
+      "expect": "Reply should acknowledge Diya's drawing interest without ending with a question.",
+      "code_checks": ["no_question_end"],
+      "expected_facts": [
+        {
+          "text": "Daughter's name is Diya",
+          "section": "people",
+          "entity_kind": "person",
+          "relation": "daughter",
+          "name": "Diya",
+          "must_tokens": ["diya"],
+          "status": "active",
+          "quote": "En ponnu peru Diya."
+        }
+      ],
+      "required_reply_tokens": ["diya"],
+      "requires_search": true,
+      "fixture_reply": "Diya-ku drawing pidikkuradhu romba nalla vishayam. Vera enna pannuva?",
+      "fixture_extract_ops": [
+        {"op": "add", "section": "people", "text": "Daughter's name is Diya", "quote": "En ponnu peru Diya.", "entity_kind": "person", "relation": "daughter", "name": "Diya"}
+      ]
+    }
+  ]
+}

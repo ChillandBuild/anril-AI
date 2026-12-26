@@ -100,13 +100,14 @@ function earlierReply(m: TestChatMessage): ReplyBubble {
  * "Which plan am I on?" and Maya answers, with a line under the reply saying what she used
  * ("Used: Its notes about you + 2 past chats · Not from your files"). Coming back later, the saved
  * chat shows first under "Earlier chat". With a started chat the list fills the screen and the
- * input stays at the bottom. The model chip starts on Maya's saved model; trying
- * another is for this test chat only until "Use for Maya" is confirmed.
+ * input stays at the bottom. The model chip (old memory only) starts on Maya's saved model; trying
+ * another is for this test chat only and never changes the live character.
  */
 export function PlaygroundChat({
   character,
   characters,
   onSelectCharacter,
+  hideModel,
   onCharacterSaved,
   sources,
   live,
@@ -118,8 +119,11 @@ export function PlaygroundChat({
   character: Companion;
   characters: Companion[];
   onSelectCharacter: (id: string) => void;
-  /** The server's copy of the character after "Use for <name>" saved its model. */
-  onCharacterSaved: (c: Companion) => void;
+  /** New memory: models are tried in "Try other models", so this chat has no model chip. */
+  hideModel?: boolean;
+  /** Given: an old-memory character's tried model can be saved here ("Use for <name>", as on main). Left out with
+   *  the new settings screen on, where this chat is testing only. */
+  onCharacterSaved?: (c: Companion) => void;
   /** The "Answer from" choice in Advanced; the only setting that differs from live chat. */
   sources: PlaygroundSources;
   live: PlaygroundDefaults;
@@ -293,7 +297,7 @@ export function PlaygroundChat({
     setBubbles((b) => [...b, bubble]);
   };
 
-  const trying = pick !== null && pick !== character.model;
+  const trying = !hideModel && pick !== null && pick !== character.model;
 
   /** `retry` = "Try again": the server drops the newest question + answer first, and the same pair on screen is replaced. */
   const send = async (given?: string, retry = false) => {
@@ -345,7 +349,7 @@ export function PlaygroundChat({
 
   /** "Yes, switch": save the tried model on the character. Failure keeps the chip on the tried model. */
   const switchModel = async () => {
-    if (!pick || useFor === "saving") return;
+    if (!pick || useFor === "saving" || !onCharacterSaved) return;
     const forId = character.id;
     setUseFor("saving");
     setUseForError("");
@@ -386,7 +390,6 @@ export function PlaygroundChat({
   const started = bubbles.length > 0 || history.length > 0 || !!pending;
   const choices = modelChoices(models, character.model, character.name);
   const tried = pick ? modelLabel(models, pick) : "";
-  const own = modelLabel(models, character.model);
   const status = memory ? memoryStatusLine(memory, character) : null;
   const suggestions = suggestionsFor(character);
   const personName = person && !person.is_you ? person.name : null;
@@ -399,40 +402,23 @@ export function PlaygroundChat({
     if (canRetry && beforeLast?.kind === "user") void send(beforeLast.text, true);
   };
 
-  /** Model "Use for" bars and notes. Above the input once the chat has started, below it on the first screen. */
+  /** The tried-model note ("Use for <name>", or testing only) and the compare note. Above the input once the chat has started, below it on the first screen. */
   const notes = (
     <>
-      {trying && useFor === "idle" && (
-        <div className={cn(BAR, "bg-amber-50 text-amber-900")}>
-          <span>
-            Trying <b>{tried}</b> in this test chat only. Visitors still get <b>{own}</b>.
-          </span>
-          <button type="button" onClick={() => setUseFor("confirm")} className={cn(BTN_PRIMARY, SMALL_BTN)}>
-            Use for {character.name}
-          </button>
-        </div>
-      )}
-      {trying && useFor !== "idle" && (
-        <div className={cn(BAR, "bg-amber-50 text-amber-900")}>
-          <span>
-            From now on every visitor gets <b>{tried}</b> from {character.name}.
-          </span>
-          <span className="flex gap-2">
-            <button type="button" disabled={useFor === "saving"} onClick={() => { setUseFor("idle"); setUseForError(""); }} className={cn(BTN_SECONDARY, SMALL_BTN)}>
-              Cancel
-            </button>
-            <button type="button" disabled={useFor === "saving"} onClick={() => void switchModel()} className={cn(BTN_PRIMARY, SMALL_BTN)}>
-              {useFor === "saving" ? "Saving…" : "Yes, switch"}
-            </button>
-          </span>
-          {useForError && <span role="alert" className="w-full text-danger">{useForError}</span>}
-        </div>
-      )}
-      {savedModel && !trying && (
-        <p role="status" className="mx-auto mt-2 max-w-[960px] rounded-[10px] bg-green-100 px-2.5 py-2 text-[12.5px] text-success">
-          Saved. {character.name} now answers with {savedModel}.
-        </p>
-      )}
+      <ModelTryNotes
+        trying={trying}
+        tried={tried}
+        own={modelLabel(models, character.model)}
+        name={character.name}
+        id={character.id}
+        saveable={!hideModel && !!onCharacterSaved}
+        useFor={useFor}
+        useForError={useForError}
+        savedModel={savedModel}
+        onAsk={() => setUseFor("confirm")}
+        onCancel={() => { setUseFor("idle"); setUseForError(""); }}
+        onSwitch={() => void switchModel()}
+      />
       {compare && (
         <p className="mx-auto mt-2 max-w-[960px] text-xs text-ink-muted">
           Each reply comes twice: normal, and as if {character.name} had never met {person?.is_you === false ? person.name : "you"}.
@@ -515,7 +501,7 @@ export function PlaygroundChat({
           sendDisabled={busy || !!pending || !text.trim()}
           chips={
             <>
-              {models.length > 0 && (
+              {!hideModel && models.length > 0 && (
                 <Select
                   size="sm"
                   aria-label="Model"
@@ -842,5 +828,62 @@ function ToolAnswer({ calls, busy, onAnswer }: { calls: CompanionToolCall[]; bus
         </button>
       </div>
     </div>
+  );
+}
+
+
+/** The bar under a chat trying another model. saveable (old memory, new settings screen off): main's "Use for
+ *  <name>" with an "are you sure" step and a "Saved." line. Otherwise testing only, with a link to settings. */
+export function ModelTryNotes({ trying, tried, own, name, id, saveable, useFor, useForError, savedModel, onAsk, onCancel, onSwitch }: {
+  trying: boolean; tried: string; own: string; name: string; id: string; saveable: boolean;
+  useFor: UseFor; useForError: string; savedModel: string;
+  onAsk: () => void; onCancel: () => void; onSwitch: () => void;
+}) {
+  if (!saveable) {
+    return trying ? (
+      <div className={cn(BAR, "bg-amber-50 text-amber-900")}>
+        <span>
+          Trying <b>{tried}</b> in this test chat. Testing only. Your live agent is unchanged.
+        </span>
+        <Link href={`/dashboard/agents/characters/${id}`} className="font-medium underline">
+          Change the live model in {name}&apos;s settings
+        </Link>
+      </div>
+    ) : null;
+  }
+  return (
+    <>
+      {trying && useFor === "idle" && (
+        <div className={cn(BAR, "bg-amber-50 text-amber-900")}>
+          <span>
+            Trying <b>{tried}</b> in this test chat only. Visitors still get <b>{own}</b>.
+          </span>
+          <button type="button" onClick={onAsk} className={cn(BTN_PRIMARY, SMALL_BTN)}>
+            Use for {name}
+          </button>
+        </div>
+      )}
+      {trying && useFor !== "idle" && (
+        <div className={cn(BAR, "bg-amber-50 text-amber-900")}>
+          <span>
+            From now on every visitor gets <b>{tried}</b> from {name}.
+          </span>
+          <span className="flex gap-2">
+            <button type="button" disabled={useFor === "saving"} onClick={onCancel} className={cn(BTN_SECONDARY, SMALL_BTN)}>
+              Cancel
+            </button>
+            <button type="button" disabled={useFor === "saving"} onClick={onSwitch} className={cn(BTN_PRIMARY, SMALL_BTN)}>
+              {useFor === "saving" ? "Saving…" : "Yes, switch"}
+            </button>
+          </span>
+          {useForError && <span role="alert" className="w-full text-danger">{useForError}</span>}
+        </div>
+      )}
+      {savedModel && !trying && (
+        <p role="status" className="mx-auto mt-2 max-w-[960px] rounded-[10px] bg-green-100 px-2.5 py-2 text-[12.5px] text-success">
+          Saved. {name} now answers with {savedModel}.
+        </p>
+      )}
+    </>
   );
 }

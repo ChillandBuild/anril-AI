@@ -252,3 +252,34 @@ def test_route_rejects_bad_tool_lists_with_422(env, client):
     assert client.post(url, json={"message": "hi", "tools": big}).status_code == 422
     assert client.post("/api/v1/companions/test-chat/continue",
                        json={"turn_id": "not-a-uuid", "results": []}).status_code == 422
+
+
+@pytest.mark.parametrize("actor,label", [("48213","connected_api"), ("owner-test:secret","playground")])
+def test_lab_origin_survives_tool_round_trip(env, monkeypatch, actor, label):
+    from app.companion import memory_lab as lab
+    monkeypatch.setenv("MEMORY_LAB_EVENTS", "1")
+    monkeypatch.setenv("MEMORY_LAB_EVENT_KEY", "x" * 32)
+    monkeypatch.setenv("MEMORY_LAB_TENANTS", '{"t1":"synthetic"}')
+    monkeypatch.setenv("MEMORY_LAB_CONNECTED_TENANTS", "t1")
+    records = []
+    monkeypatch.setattr(lab, "_enqueue", records.append)
+    monkeypatch.setattr(engine, "_schedule_memory", lambda *a: None)
+    env.db.rows("companions")[0].update(memory_level=2)
+    bind = lab.bind_turn   # only Mem0 turns are recorded: mark this one as a Mem0 turn
+    monkeypatch.setattr(lab, "bind_turn", lambda t, c, conv, native: bind(t, c, conv, object()))
+    origins = []
+    rounds = engine._run_rounds
+
+    async def observed(*args, **kwargs):
+        origins.append(lab.origin_for("t1"))
+        return await rounds(*args, **kwargs)
+
+    monkeypatch.setattr(engine, "_run_rounds", observed)
+    env.state["script"] = [("", [call()]), ("[mood: warm] Ungal lagnam Kumbham.", [])]
+    first = run(engine.reply(env.j["id"], "t1", actor, "Please check my chart", tools=[GET_CHART]))
+    run(engine.continue_reply(first.turn_id, "t1", [ToolResult(id="call_1", output=CHART)]))
+    assert len(origins) == 2 and origins[0] and origins[0] == origins[1]
+    assert lab.origin_for("t1") is None
+    assert records and {r["chatSource"] for r in records} == {label}
+    assert len({r["traceId"] for r in records}) == 1
+    assert records[-1]["stage"] == "final_reply"

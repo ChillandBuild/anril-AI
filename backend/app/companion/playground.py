@@ -16,7 +16,7 @@ Context variables are copied into tasks made by asyncio.gather / wait_for / to_t
 share the same Overrides object, so what a child task records is visible to the route.
 """
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from typing import Iterator, Literal
 
@@ -46,6 +46,9 @@ class Overrides:
     memory_hits: int | None = None      # past moments found by the memory search
     card_lines: int | None = None       # lines of the memory card (its notes about the person)
     working: str | None = None          # the hidden working the reply wrote first (working_step), cut from the reply
+    test_agent_id: str | None = None    # a test setup's own agent id: its models, memories and spending
+    answered_by: str | None = None      # new memory system only: the model of the last reply call
+    supplied_memories: list[dict] | None = None   # the memories that reached the prompt; None: not looked
 
     def note(self, line: str) -> None:
         self.trace.append(line)
@@ -58,12 +61,31 @@ def current() -> Overrides | None:
     return _current.get()
 
 
+def enter(overrides: Overrides) -> tuple[Token, Token]:
+    """use() for code that can't be wrapped in a with block; give the result to leave()."""
+    from app.services import token_meter
+    return (_current.set(overrides), token_meter.enter_playground_scope())
+
+
+def leave(tokens: Token | tuple[Token, Token]) -> None:
+    from app.services import token_meter
+    if isinstance(tokens, tuple):
+        cur_tok, meter_tok = tokens
+        token_meter.leave_playground_scope(meter_tok)
+        _current.reset(cur_tok)
+    else:
+        _current.reset(tokens)
+
+
 @contextmanager
 def use(overrides: Overrides) -> Iterator[Overrides]:
+    from app.services import token_meter
     token = _current.set(overrides)
+    meter_tok = token_meter.enter_playground_scope()
     try:
         yield overrides
     finally:
+        token_meter.leave_playground_scope(meter_tok)
         _current.reset(token)
 
 
@@ -72,7 +94,8 @@ def changes_search() -> bool:
     not feed the live question log or shortcut counters). False on the live path."""
     ov = _current.get()
     return ov is not None and (ov.results is not None or ov.memory_floor is not None or ov.judge_min is not None
-                               or not ov.rerank or not ov.rewrite or ov.mode != "auto")
+                               or not ov.rerank or not ov.rewrite or ov.mode != "auto"
+                               or ov.test_agent_id is not None)
 
 
 def problem(text: str) -> None:
@@ -88,6 +111,29 @@ def used_memories(hits: int) -> None:
     ov = _current.get()
     if ov is not None:
         ov.memory_hits = hits
+
+
+def supplied(memories: list[dict]) -> None:
+    """The memories the reply was actually given; a no-op on the live path."""
+    ov = _current.get()
+    if ov is not None:
+        ov.supplied_memories = memories
+
+
+def answered_by(model_id: str) -> None:
+    """The model the live settings (or a test setup) really used; a no-op on the live path."""
+    ov = _current.get()
+    if ov is not None:
+        ov.answered_by = model_id
+
+
+def test_agent_id() -> str | None:
+    """The test setup this request runs on, else None."""
+    ov = _current.get()
+    return ov.test_agent_id if ov is not None else None
+
+
+test_agent_id.__test__ = False   # not a test
 
 
 def note(line: str) -> None:

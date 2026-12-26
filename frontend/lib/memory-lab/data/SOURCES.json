@@ -1,0 +1,108 @@
+[
+ {
+  "file": "round2-first-run.json",
+  "sourcePath": "offline-baseline/round2-first-run.json",
+  "copiedAt": "2026-12-22T12:20:48Z",
+  "sha256": "f9918fecd536a1e3644390775323bbbe898fcba56132cd1795bc7d2a945c1fa8"
+ },
+ {
+  "file": "round2-final-corrected.json",
+  "sourcePath": "offline-baseline/round2-final-corrected.json",
+  "copiedAt": "2026-12-22T12:20:48Z",
+  "sha256": "c45173ef00f026df2827c4b184247d1cd725adf67e0c57beb106d6dd288b76ff"
+ },
+ {
+  "file": "round3-first-run.json",
+  "sourcePath": "offline-baseline/round3-start/round3-first-run.json",
+  "copiedAt": "2026-12-22T12:20:48Z",
+  "sha256": "e5c553b756edbf2f140f6d90b26063b0e36074e2d4e7dc4676b4463be81e0f81"
+ },
+ {
+  "file": "round3-final-verified.json",
+  "sourcePath": "offline-baseline/round3-start/round3-final-verified.json",
+  "copiedAt": "2026-12-22T12:20:48Z",
+  "sha256": "39da04ea871dbbf1ccc181b971da52fd0a273a233fb1f3f428ea63bb106f7f02"
+ },
+ {
+  "file": "round2-final-r2.json",
+  "sourcePath": "offline-baseline/round4-start/final-r2.json",
+  "copiedAt": "2026-12-22T12:20:48Z",
+  "sha256": "0123a2d70c2367f2deb2dfbc128aa204a3cef8b944a0f07191266bfd9ba3c6ed"
+ },
+ {
+  "file": "round3-final-r3.json",
+  "sourcePath": "offline-baseline/round4-start/final-r3.json",
+  "copiedAt": "2026-12-22T12:20:48Z",
+  "sha256": "0942a42c32c0555ce147122d9d1a2006562f966aabca743c1fb22ad8f6abca83"
+ },
+ {
+  "file": "round4-first-r4-locked.json",
+  "sourcePath": "offline-baseline/round4-start/first-r4-locked.json",
+  "copiedAt": "2026-12-22T12:20:48Z",
+  "sha256": "f807367c50744426b99576b5ccb1282c3bebb0448966a1238a1643c6b7a738da"
+ },
+ {
+  "file": "round3-stage-diagnosis.json",
+  "sourcePath": "offline-baseline/round4-start/round3-stage-diagnosis.json",
+  "copiedAt": "2026-12-22T12:20:48Z",
+  "sha256": "95c4597a9911478486f6b44754822358bce43110c76d91b99d4b0749430837ce"
+ },
+ {
+  "file": "round4-native-comparison.json",
+  "sourcePath": "offline-baseline/round4-start/native-comparison.json",
+  "copiedAt": "2026-12-22T12:20:48Z",
+  "sha256": "8207ea52c73bd9ea9977760e307d173bdcc3d94264844d3d0bfa791af2ef75fe"
+ },
+ {
+  "file": "round2-config-matrix.json",
+  "sourcePath": "offline-baseline/round2-config-matrix.json",
+  "copiedAt": "2026-12-22T12:20:48Z",
+  "sha256": "25e81cfa22973d27f67792b0a0db1b600f30e2b394160901dd32c23128b45605"
+ },
+ {
+  "file": "round3-timing-comparison.json",
+  "sourcePath": "offline-baseline/round3-start/timing-comparison.json",
+  "copiedAt": "2026-12-22T12:20:48Z",
+  "sha256": "95a15154ab09ee679bb95d35a87db329df74eb670b98dad64c1d3da66d55be9d"
+ },
+ {
+  "file": "round2_challenge.json",
+  "sourcePath": "offline-baseline/sealed/round2_challenge.json",
+  "copiedAt": "2026-12-22T12:20:48Z",
+  "sha256": "eca1f163c7f65d85487e82937b2b766270d213c763ae53997c875dc6f7278476"
+ },
+ {
+  "file": "round3_challenge.json",
+  "sourcePath": "offline-baseline/sealed/round3/round3_challenge.json",
+  "copiedAt": "2026-12-22T12:20:48Z",
+  "sha256": "181b770e98167d836a502410dfd498bba33d522e5916d755e12d339ec8247681"
+ },
+ {
+  "file": "unified-cases.csv",
+  "sourcePath": "backend/evals/companion_memory/results/unified-cases.csv",
+  "copiedAt": "2026-12-22T12:20:48Z",
+  "sha256": "a777fbc7224b0fa638f61c894ce838cd3b2f0a6213a6af7724984f3ab9aaaac3"
+ },
+ {
+  "file": "unified-synthetic-cases.csv",
+  "sourcePath": "backend/evals/companion_memory/results/unified-synthetic-cases.csv",
+  "copiedAt": "2026-12-22T12:20:48Z",
+  "sha256": "f34e7d0efb8e5880a9a20180fd09428f01a36f9a481044abb8873e6154bac417"
+ },
+ {
+  "file": "round3-mem0-capability-audit.json",
+  "sourcePath": "offline-baseline/round3-start/mem0-capability-audit.json",
+  "copiedAt": "2026-12-22T12:20:48Z",
+  "sanitised": true,
+  "originalSha256": "f8842c9a2be9629101ace192f7642a375b49c85cb29badc89363610598be9b55",
+  "sha256": "772089687f0f92a22fee78c36f24a05cd4ed7f81e641d9a21bb720ecc4ee8d45"
+ },
+ {
+  "file": "round4-domains.json",
+  "sourcePath": "offline-baseline/sealed/round4/round4_challenge.json",
+  "copiedAt": "2026-12-22T12:20:48Z",
+  "sha256": "344f2198fa6b73e796ee36544b3d53a2ca5eccd9148b5ed45333d4dbd9e36d26",
+  "derived": "case id -> domain only",
+  "originalSha256": "f8391b92e38ef9184b3b2e8a6d09fb03d28a99b5778656493af013f7d5b6b7b3"
+ }
+]

@@ -1,11 +1,13 @@
 "use client";
 import { formatDate } from "@/lib/utils";
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Archive, Plus, RotateCcw, Trash2, UserRound } from "lucide-react";
 import { companionsApi, type Companion } from "@/lib/api";
 import { LANGUAGE_LABEL, nextDraftName } from "@/components/agents/characterForm";
+import { CreateAgentDialog } from "@/components/agents/CreateAgentDialog";
+import { createDraft, createOnce } from "@/components/agents/createAgent";
 import { CharacterDeleteDialog, type DeleteChoice } from "@/components/agents/CharacterDeleteDialog";
 import { MobileRecordCard, MobileRecordHeader } from "@/components/MobileRecord";
 import { Tabs } from "@/components/agents/collectionUi";
@@ -41,6 +43,9 @@ function Characters() {
   const [target, setTarget] = useState<Companion | null>(null);
   const [restoring, setRestoring] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
+  // Set when the server needs a memory engine, memory writer and reply model: the name to start the form with.
+  const [picking, setPicking] = useState<string | null>(null);
+  const createLock = useRef(false);
   const characterPages = usePagedList(characters ?? [], view);
 
   const load = useCallback(() => {
@@ -59,20 +64,26 @@ function Characters() {
     router.replace(next === "archived" ? "/dashboard/agents/characters?tab=archived" : "/dashboard/agents/characters", { scroll: false });
   };
 
-  const create = async () => {
-    setCreating(true);
-    setError("");
-    try {
-      // Names stay unique across archived ones too, so count every name the business has.
-      const archived = view === "archived" ? characters ?? [] : await companionsApi.list(true).catch(() => []);
-      const active = view === "active" ? characters ?? [] : await companionsApi.list().catch(() => []);
-      const made = await companionsApi.create({ name: nextDraftName([...active, ...archived].map((c) => c.name)), status: "draft" });
-      router.push(`/dashboard/agents/characters/${made.id}`);
-    } catch (e) {
-      setError((e as Error).message || "Could not create a character.");
+  const create = () =>
+    createOnce(createLock, async () => {
+      setCreating(true);
+      setError("");
+      try {
+        // Names stay unique across archived ones too, so count every name the business has.
+        const archived = view === "archived" ? characters ?? [] : await companionsApi.list(true).catch(() => []);
+        const active = view === "active" ? characters ?? [] : await companionsApi.list().catch(() => []);
+        const name = nextDraftName([...active, ...archived].map((c) => c.name));
+        const made = await createDraft(companionsApi.create, name);
+        if (made) {
+          router.push(`/dashboard/agents/characters/${made.id}`);
+          return;
+        }
+        setPicking(name);
+      } catch (e) {
+        setError((e as Error).message || "Could not create a character.");
+      }
       setCreating(false);
-    }
-  };
+    });
 
   const restore = async (c: Companion) => {
     setRestoring(c.id);
@@ -242,6 +253,14 @@ function Characters() {
           )}
         </Tabs>
       </section>
+
+      {picking !== null && (
+        <CreateAgentDialog
+          initialName={picking}
+          onClose={() => setPicking(null)}
+          onCreated={(id) => router.push(`/dashboard/agents/characters/${id}`)}
+        />
+      )}
 
       {target && (
         <CharacterDeleteDialog

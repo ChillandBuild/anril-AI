@@ -126,3 +126,14 @@ def test_forget_wipes_remembered_facts_and_watermarks_across_characters(env):
     for table in ("companion_memory_facts", "companion_memory_state"):
         assert mine(env, table, karthik["id"]) == []
         assert len(mine(env, table, meena["id"])) == 2
+
+
+def test_forget_also_clears_the_sticky_note(env):
+    """The chat record (marital status, children, work, in the person's own words) is learnt from their chat:
+    a forget-me that deletes the chat must not leave it to greet them again (24 Dec, growing-memory plan)."""
+    say(env, "jothidar", "48213")
+    person = next(p for p in env.db.rows("companion_end_users") if p["external_user_id"] == "48213")
+    person["chat_facts"] = {"marital_status": {"value": "married", "quote": "my husband", "at": "x", "how": "stated"}}
+    asyncio.run(engine.forget_person("t1", "48213"))
+    person = next(p for p in env.db.rows("companion_end_users") if p["external_user_id"] == "48213")
+    assert person["chat_facts"] == {}

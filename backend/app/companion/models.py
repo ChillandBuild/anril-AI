@@ -98,13 +98,26 @@ class CompanionSettings(_CardFields):
     full_main_resource: bool = False         # send the main resource whole with every real question (≤40,000 chars)
     working_step: bool = False               # think in a hidden <working> block before replying (not small talk)
     chart_guard: bool = False                # astrology: no birth details to the model, replies checked against the chart
+    fact_card: bool = False                  # customer card (married, children, work, city) for any character; chart_guard has it
     topic_rules: bool = False                # send only "always" rules plus rules matching the message's topics
     kb_judge_off: bool = False               # skip the KB judge call when topic_rules is on (keep top 2 passages)
     memory_level: Literal[1, 2] = 1          # 3 (graph memory) is not built
-    memory_engine: Literal["card", "mem0"] = "card"   # which Level 2 engine; ignored at Level 1
+    memory_engine: Literal["card"] = "card"   # which Level 2 engine; ignored at Level 1 ('mem0' removed, 405)
     history_messages: int = Field(10, ge=2, le=50)   # recent messages every reply reads
     privacy_mode: Literal["A", "B"] = "A"
     status: Literal["draft", "live", "paused"] = "draft"
+
+
+class CompanionCreate(CompanionSettings):
+    """POST /companions: a new character plus the three picks a business on the new memory system makes.
+    The picks are saved with the agent's settings, never in the companions table. Blank = not picked."""
+    memory_engine_id: str | None = None
+    reply_model_id: str | None = None
+    memory_writer_model_id: str | None = None
+
+    def settings(self) -> CompanionSettings:
+        picks = {"memory_engine_id", "reply_model_id", "memory_writer_model_id"}
+        return CompanionSettings.model_validate(self.model_dump(exclude=picks))
 
 
 class CompanionUpdate(_CardFields):
@@ -129,10 +142,11 @@ class CompanionUpdate(_CardFields):
     full_main_resource: bool | None = None
     working_step: bool | None = None
     chart_guard: bool | None = None
+    fact_card: bool | None = None
     topic_rules: bool | None = None
     kb_judge_off: bool | None = None
     memory_level: Literal[1, 2] | None = None
-    memory_engine: Literal["card", "mem0"] | None = None
+    memory_engine: Literal["card"] | None = None
     history_messages: int | None = Field(None, ge=2, le=50)
     privacy_mode: Literal["A", "B"] | None = None
     status: Literal["draft", "live", "paused"] | None = None

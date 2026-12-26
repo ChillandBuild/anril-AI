@@ -13,6 +13,7 @@ clicks Save now, and finds Meena with a "Playground" tag on the Memories page.
 import secrets
 import string
 
+from app.companion import playground_ids
 from app.companion import engine, store
 from app.companion.keys import OWNER_TEST_PREFIX
 
@@ -35,6 +36,8 @@ def you_id(login_id: str) -> str:
 def is_own(external_user_id: str, login_id: str) -> bool:
     """True for this login's "You" or one of its test customers. Another login's test people and
     real customers are never this login's to chat as, save early, start over or delete."""
+    if playground_ids.is_test_person(external_user_id):   # a test setup's person: only its own routes
+        return False
     you = you_id(login_id)
     return external_user_id == you or external_user_id.startswith(you + ":")
 

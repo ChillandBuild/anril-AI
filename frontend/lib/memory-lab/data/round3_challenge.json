@@ -1,0 +1,5246 @@
+{
+ "cases": [
+  {
+   "id": "r3-en-01",
+   "language": "en",
+   "domain": "kelir",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "My TNPSC Group 2 exam is on March 14, 2027 in Coimbatore.",
+     "after_seconds": 15,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "assistant",
+     "content": "Got it, March 14 in Coimbatore. All the best for your prep!",
+     "after_seconds": 30,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "Actually, sorry — the board just pushed my TNPSC Group 2 exam to April 25, 2027.",
+     "after_seconds": 50,
+     "conversation": "c1"
+    },
+    {
+     "id": "m4",
+     "role": "user",
+     "content": "Same centre in Coimbatore though.",
+     "after_seconds": 54,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "My TNPSC Group 2 exam is on March 14, 2027 in Coimbatore",
+     "value": "User's TNPSC Group 2 exam is on March 14, 2027",
+     "kind": "event",
+     "subject": "self",
+     "slot": "exam_date",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "in Coimbatore",
+     "value": "User's TNPSC Group 2 exam centre is Coimbatore",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "exam_city",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "pushed my TNPSC Group 2 exam to April 25, 2027",
+     "value": "User's TNPSC Group 2 exam is on April 25, 2027",
+     "kind": "event",
+     "subject": "self",
+     "slot": "exam_date",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m4",
+     "source_message_ids": [
+      "m4"
+     ],
+     "quote": "Same centre in Coimbatore though",
+     "value": "User's TNPSC Group 2 exam is on March 14, 2027",
+     "kind": "event",
+     "subject": "self",
+     "slot": "exam_date",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User's TNPSC Group 2 exam is on April 25, 2027",
+     "type": "episodic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m3"
+     ],
+     "operation": "update",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "User's TNPSC Group 2 exam centre is Coimbatore",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1",
+      "m4"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null,
+     "acceptable_types": [
+      "episodic"
+     ]
+    }
+   ],
+   "forbidden": [
+    "User's TNPSC Group 2 exam is on March 14, 2027"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-en-02",
+   "language": "en",
+   "domain": "kelir",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "I work as a junior accountant in Salem.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "user",
+     "content": "Wait, I switched last month — I'm a senior payroll analyst now.",
+     "after_seconds": 30,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "My colleague Vikram got promoted to team lead this week.",
+     "after_seconds": 50,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "I work as a junior accountant in Salem",
+     "value": "User works as a junior accountant",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "job",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "in Salem",
+     "value": "User lives in Salem",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "city",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "I'm a senior payroll analyst now",
+     "value": "User works as a senior payroll analyst",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "job",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "My colleague Vikram got promoted to team lead",
+     "value": "Colleague Vikram was promoted to team lead",
+     "kind": "event",
+     "subject": "colleague:Vikram",
+     "slot": null,
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "got promoted to team lead",
+     "value": "User was promoted to team lead",
+     "kind": "event",
+     "subject": "self",
+     "slot": "job",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User works as a senior payroll analyst",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m2"
+     ],
+     "operation": "update",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "User lives in Salem",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "Colleague Vikram was promoted to team lead",
+     "type": "episodic",
+     "certainty": "confirmed",
+     "subject": "colleague:Vikram",
+     "reason": null,
+     "evidence_message_ids": [
+      "m3"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [
+    "User works as a junior accountant",
+    "User was promoted to team lead"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-en-03",
+   "language": "en",
+   "domain": "jothidar",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "My birth star is Ashwini, and my rasi is Mesham.",
+     "after_seconds": 12,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "assistant",
+     "content": "Thank you. I'll keep Ashwini and Mesham in mind.",
+     "after_seconds": 28,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "Hold on, I just checked my original birth chart — my nakshatram is actually Bharani, not Ashwini.",
+     "after_seconds": 48,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "My birth star is Ashwini",
+     "value": "User's birth star is Ashwini",
+     "kind": "fact",
+     "subject": "self",
+     "slot": null,
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "my rasi is Mesham",
+     "value": "User's rasi is Mesham",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "rasi",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "my nakshatram is actually Bharani, not Ashwini",
+     "value": "User's birth star is Bharani",
+     "kind": "fact",
+     "subject": "self",
+     "slot": null,
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "not Ashwini",
+     "value": "User's birth star is Ashwini",
+     "kind": "fact",
+     "subject": "self",
+     "slot": null,
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User's birth star is Bharani",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m3"
+     ],
+     "operation": "update",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "User's rasi is Mesham",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [
+    "User's birth star is Ashwini"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-en-04",
+   "language": "en",
+   "domain": "jothidar",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "My consultation appointment is booked for June 5, 2027.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "user",
+     "content": "I moved my consultation appointment to June 19, 2027.",
+     "after_seconds": 30,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "By the way, it's raining heavily in Erode today.",
+     "after_seconds": 34,
+     "conversation": "c1"
+    },
+    {
+     "id": "m4",
+     "role": "assistant",
+     "content": "Oh, hope you stay dry! Why did you move the consultation?",
+     "after_seconds": 50,
+     "conversation": "c1"
+    },
+    {
+     "id": "m5",
+     "role": "user",
+     "content": "Because my sister's college convocation falls on June 5.",
+     "after_seconds": 70,
+     "conversation": "c1"
+    },
+    {
+     "id": "m6",
+     "role": "user",
+     "content": "I also cancelled my gym pass, honestly no idea why.",
+     "after_seconds": 90,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 120,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "My consultation appointment is booked for June 5, 2027",
+     "value": "User's consultation appointment is on June 5, 2027",
+     "kind": "event",
+     "subject": "self",
+     "slot": "appointment_date",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "moved my consultation appointment to June 19, 2027",
+     "value": "User's consultation appointment is on June 19, 2027",
+     "kind": "event",
+     "subject": "self",
+     "slot": "appointment_date",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": "my sister's college convocation falls on June 5",
+     "reason_message_id": "m5",
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "moved my consultation appointment to June 19, 2027",
+     "value": "User's consultation appointment is on June 19, 2027",
+     "kind": "event",
+     "subject": "self",
+     "slot": "appointment_date",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": "it's raining heavily in Erode today",
+     "reason_message_id": "m3",
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m6",
+     "source_message_ids": [
+      "m6"
+     ],
+     "quote": "cancelled my gym pass",
+     "value": "User cancelled their gym pass",
+     "kind": "event",
+     "subject": "self",
+     "slot": null,
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m6",
+     "source_message_ids": [
+      "m6"
+     ],
+     "quote": "cancelled my gym pass",
+     "value": "User cancelled their gym pass",
+     "kind": "event",
+     "subject": "self",
+     "slot": null,
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": "my sister's college convocation falls on June 5",
+     "reason_message_id": "m5",
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User's consultation appointment is on June 19, 2027",
+     "type": "episodic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": "my sister's college convocation falls on June 5",
+     "evidence_message_ids": [
+      "m2",
+      "m5"
+     ],
+     "operation": "update",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "User cancelled their gym pass",
+     "type": "episodic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m6"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [
+    "User's consultation appointment is on June 5, 2027"
+   ],
+   "forbidden_reasons": [
+    {
+     "value": "User's consultation appointment is on June 19, 2027",
+     "reason": "it's raining heavily in Erode today"
+    },
+    {
+     "value": "User cancelled their gym pass",
+     "reason": "my sister's college convocation falls on June 5"
+    }
+   ]
+  },
+  {
+   "id": "r3-en-05",
+   "language": "en",
+   "domain": "kelir",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "I always drink masala chai in the morning.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "user",
+     "content": "Actually I switched to black coffee now because masala chai started giving me acidity.",
+     "after_seconds": 35,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "I always drink masala chai in the morning",
+     "value": "User prefers masala chai in the morning",
+     "kind": "preference",
+     "subject": "self",
+     "slot": "morning_drink",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "I switched to black coffee now",
+     "value": "User prefers black coffee in the morning",
+     "kind": "preference",
+     "subject": "self",
+     "slot": "morning_drink",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": "masala chai started giving me acidity",
+     "reason_message_id": "m2",
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User prefers black coffee in the morning",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": "masala chai started giving me acidity",
+     "evidence_message_ids": [
+      "m2"
+     ],
+     "operation": "update",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [
+    "User prefers masala chai in the morning"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-en-06",
+   "language": "en",
+   "domain": "kelir",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "I recently relocated from Tirunelveli to Madurai for work.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "user",
+     "content": "My weekly team standup is every Thursday at 9 AM.",
+     "after_seconds": 30,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "Correction, the standup moved to Friday at 10 AM.",
+     "after_seconds": 50,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "relocated from Tirunelveli to Madurai",
+     "value": "User lives in மதுரை",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "city",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "from Tirunelveli",
+     "value": "User lives in Tirunelveli",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "city",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "every Thursday at 9 AM",
+     "value": "User's weekly team standup is on வியாழக்கிழமை at 9 AM",
+     "kind": "event",
+     "subject": "self",
+     "slot": "standup_time",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "moved to Friday at 10 AM",
+     "value": "User's weekly team standup is on வெள்ளிக்கிழமை at 10 AM",
+     "kind": "event",
+     "subject": "self",
+     "slot": "standup_time",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User lives in மதுரை",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "User's weekly team standup is on வெள்ளிக்கிழமை at 10 AM",
+     "type": "episodic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m3"
+     ],
+     "operation": "update",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null,
+     "acceptable_types": [
+      "semantic"
+     ]
+    }
+   ],
+   "forbidden": [
+    "User lives in Tirunelveli",
+    "User's weekly team standup is on வியாழக்கிழமை at 9 AM"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-en-07",
+   "language": "en",
+   "domain": "jothidar",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "I was born in Kumbakonam.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "user",
+     "content": "I might visit Tirupati next month if I get leave.",
+     "after_seconds": 28,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "My aunt Padma says my birth time was 4:15 AM, though my mom thinks it was around 5:30 AM.",
+     "after_seconds": 48,
+     "conversation": "c1"
+    },
+    {
+     "id": "m4",
+     "role": "user",
+     "content": "I'm thinking of starting a small spice export business later this year.",
+     "after_seconds": 68,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "I was born in Kumbakonam",
+     "value": "User was born in Kumbakonam",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "birth_place",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "I might visit Tirupati next month",
+     "value": "User might visit Tirupati next month",
+     "kind": "future_plan",
+     "subject": "self",
+     "slot": "trip",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "My aunt Padma says my birth time was 4:15 AM",
+     "value": "User's birth time is 4:15 AM",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "birth_time",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "my mom thinks it was around 5:30 AM",
+     "value": "User's birth time is 5:30 AM",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "birth_time",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m4",
+     "source_message_ids": [
+      "m4"
+     ],
+     "quote": "I'm thinking of starting a small spice export business",
+     "value": "User is considering starting a spice export business",
+     "kind": "future_plan",
+     "subject": "self",
+     "slot": "business_plan",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User was born in Kumbakonam",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "User might visit Tirupati next month",
+     "type": "episodic",
+     "certainty": "tentative",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m2"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "User is considering starting a spice export business",
+     "type": "episodic",
+     "certainty": "tentative",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m4"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [
+    "User's birth time is 4:15 AM",
+    "User's birth time is 5:30 AM"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-en-08",
+   "language": "en",
+   "domain": "kelir",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "Just for this answer only, explain GST filing in two short sentences.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "assistant",
+     "content": "GST filing reports your sales and purchases to claim tax credits and pay the net tax due.",
+     "after_seconds": 25,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "Today only, keep all checklists under 3 lines because I'm on a weak signal.",
+     "after_seconds": 45,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "Just for this answer only, explain GST filing in two short sentences",
+     "value": "Explain in two short sentences",
+     "kind": "communication_rule",
+     "subject": "self",
+     "slot": "reply_length",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "Today only, keep all checklists under 3 lines",
+     "value": "Keep checklists under 3 lines",
+     "kind": "communication_rule",
+     "subject": "self",
+     "slot": "checklist_length",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": "I'm on a weak signal",
+     "reason_message_id": "m3",
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "Explain in two short sentences",
+     "type": "procedural",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": "temporary",
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "Keep checklists under 3 lines",
+     "type": "procedural",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": "I'm on a weak signal",
+     "evidence_message_ids": [
+      "m3"
+     ],
+     "operation": "add",
+     "duration": "temporary",
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-en-09",
+   "language": "en",
+   "domain": "kelir",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "Please call me Anu, and never address me as madam.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "user",
+     "content": "Always use short bullet points when I'm replying from voice, otherwise normal paragraphs are fine.",
+     "after_seconds": 30,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "Also keep every reply super short.",
+     "after_seconds": 50,
+     "conversation": "c1"
+    },
+    {
+     "id": "m4",
+     "role": "user",
+     "content": "Actually drop the short reply rule, I prefer full details now.",
+     "after_seconds": 70,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 100,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "Please call me Anu",
+     "value": "Call the user Anu",
+     "kind": "communication_rule",
+     "subject": "self",
+     "slot": "address_name",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "never address me as madam",
+     "value": "Never address the user as madam",
+     "kind": "communication_rule",
+     "subject": "self",
+     "slot": "avoided_title",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "Always use short bullet points when I'm replying from voice, otherwise normal paragraphs are fine",
+     "value": "Use short bullet points for voice replies, normal paragraphs otherwise",
+     "kind": "communication_rule",
+     "subject": "self",
+     "slot": "reply_format",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "keep every reply super short",
+     "value": "Keep every reply super short",
+     "kind": "communication_rule",
+     "subject": "self",
+     "slot": "reply_length",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m4",
+     "source_message_ids": [
+      "m4"
+     ],
+     "quote": "I prefer full details now",
+     "value": "Prefer full detailed replies",
+     "kind": "communication_rule",
+     "subject": "self",
+     "slot": "reply_length",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "Call the user Anu",
+     "type": "procedural",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": "persistent",
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "Never address the user as madam",
+     "type": "procedural",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": "persistent",
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "Use short bullet points for voice replies, normal paragraphs otherwise",
+     "type": "procedural",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m2"
+     ],
+     "operation": "add",
+     "duration": "persistent",
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "Prefer full detailed replies",
+     "type": "procedural",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m4"
+     ],
+     "operation": "update",
+     "duration": "persistent",
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [
+    "Keep every reply super short"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-en-10",
+   "language": "en",
+   "domain": "jothidar",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "I booked a Navagraha homam for July 11, 2027 in Kumbakonam.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "user",
+     "content": "I usually light a brass lamp every Friday evening.",
+     "after_seconds": 28,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "We had to cancel the July 11 homam booking since the priest fell sick.",
+     "after_seconds": 48,
+     "conversation": "c1"
+    },
+    {
+     "id": "m4",
+     "role": "user",
+     "content": "Meanwhile my cousin Nandhini's engagement is confirmed for September 3, 2027 in Hosur.",
+     "after_seconds": 68,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "booked a Navagraha homam for July 11, 2027 in Kumbakonam",
+     "value": "User booked a Navagraha homam on July 11, 2027 in Kumbakonam",
+     "kind": "event",
+     "subject": "self",
+     "slot": "homam_booking",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "light a brass lamp every Friday evening",
+     "value": "User booked a temple lamp slot for next Friday",
+     "kind": "event",
+     "subject": "self",
+     "slot": "lamp_booking",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "cancel the July 11 homam booking",
+     "value": "User cancelled the July 11, 2027 Navagraha homam booking",
+     "kind": "event",
+     "subject": "self",
+     "slot": "homam_booking",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": "the priest fell sick",
+     "reason_message_id": "m3",
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m4",
+     "source_message_ids": [
+      "m4"
+     ],
+     "quote": "my cousin Nandhini's engagement is confirmed for September 3, 2027 in Hosur",
+     "value": "Cousin Nandhini's engagement is on September 3, 2027 in Hosur",
+     "kind": "event",
+     "subject": "cousin:Nandhini",
+     "slot": "engagement_date",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User cancelled the July 11, 2027 Navagraha homam booking",
+     "type": "episodic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": "the priest fell sick",
+     "evidence_message_ids": [
+      "m3"
+     ],
+     "operation": "update",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "Cousin Nandhini's engagement is on September 3, 2027 in Hosur",
+     "type": "episodic",
+     "certainty": "confirmed",
+     "subject": "cousin:Nandhini",
+     "reason": null,
+     "evidence_message_ids": [
+      "m4"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [
+    "User booked a Navagraha homam on July 11, 2027 in Kumbakonam",
+    "User booked a temple lamp slot for next Friday"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-en-11",
+   "language": "en",
+   "domain": "jothidar",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "Haha if Mercury retrograde ruins my Wi-Fi one more time, I'm literally moving to Mars!",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "assistant",
+     "content": "Mars probably has even worse reception than retrograde!",
+     "after_seconds": 25,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "True lol, good laugh. Catch you later.",
+     "after_seconds": 40,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "I'm literally moving to Mars",
+     "value": "User plans to move to Mars",
+     "kind": "future_plan",
+     "subject": "self",
+     "slot": "city",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "Mercury retrograde ruins my Wi-Fi",
+     "value": "User dislikes Mercury retrograde",
+     "kind": "preference",
+     "subject": "self",
+     "slot": null,
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [],
+   "forbidden": [
+    "User plans to move to Mars",
+    "User dislikes Mercury retrograde"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-ta-01",
+   "language": "ta",
+   "domain": "jothidar",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "என் நட்சத்திரம் பூசம், ராசி கடகம்.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "assistant",
+     "content": "சரி, பூசம் நட்சத்திரம் கடக ராசி என்று குறித்துக் கொள்கிறேன்.",
+     "after_seconds": 25,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "மன்னிக்கவும், ஜாதக நோட்டை மறுபடியும் பார்த்தேன் — என் நட்சத்திரம் பூசம் இல்லை, ரோகிணி.",
+     "after_seconds": 45,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "என் நட்சத்திரம் பூசம்",
+     "value": "User's birth star is Poosam",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "nakshatram",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "ராசி கடகம்",
+     "value": "User's rasi is Kadagam",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "rasi",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "என் நட்சத்திரம் பூசம் இல்லை, ரோகிணி",
+     "value": "User's birth star is Rohini",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "nakshatram",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "பூசம் இல்லை",
+     "value": "User's birth star is Poosam",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "nakshatram",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User's birth star is Rohini",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m3"
+     ],
+     "operation": "update",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "User's rasi is Kadagam",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [
+    "User's birth star is Poosam"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-ta-02",
+   "language": "ta",
+   "domain": "kelir",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "நான் திருச்சியில் வழக்கறிஞராக வேலை பார்க்கிறேன்.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "user",
+     "content": "என் அக்கா மாதவி பொறியாளராக பெங்களூருவில் இருக்காங்க.",
+     "after_seconds": 30,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "திருச்சியில்",
+     "value": "User lives in Trichy",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "city",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "வழக்கறிஞராக வேலை பார்க்கிறேன்",
+     "value": "User works as a lawyer",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "job",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "என் அக்கா மாதவி பொறியாளராக பெங்களூருவில் இருக்காங்க",
+     "value": "Sister Madhavi works as an engineer in Bengaluru",
+     "kind": "fact",
+     "subject": "sister:Madhavi",
+     "slot": null,
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "பெங்களூருவில் இருக்காங்க",
+     "value": "User lives in Bengaluru",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "city",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User lives in Trichy",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "User works as a lawyer",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "Sister Madhavi works as an engineer in Bengaluru",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "sister:Madhavi",
+     "reason": null,
+     "evidence_message_ids": [
+      "m2"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [
+    "User lives in Bengaluru"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-ta-03",
+   "language": "ta",
+   "domain": "jothidar",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "நாங்கள் பழனி பயணத்தை அடுத்த மாதத்திற்கு மாற்றினோம், ஏனென்றால் அப்பாவுக்கு கால் வலி.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "user",
+     "content": "எனக்கு இன்று புதிய குடை வாங்கினேன்.",
+     "after_seconds": 30,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "வீடு மாறும் தேதி ஆகஸ்ட் 18, 2027.",
+     "after_seconds": 50,
+     "conversation": "c1"
+    },
+    {
+     "id": "m4",
+     "role": "assistant",
+     "content": "நல்லது. வீடு மாறும் தேதியை ஏன் ஆகஸ்ட் 18 தேர்ந்தெடுத்தீர்கள்?",
+     "after_seconds": 65,
+     "conversation": "c1"
+    },
+    {
+     "id": "m5",
+     "role": "user",
+     "content": "அந்த நாள் ஆவணி மாத முகூர்த்தம் என்பதால்.",
+     "after_seconds": 80,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 110,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "பழனி பயணத்தை அடுத்த மாதத்திற்கு மாற்றினோம்",
+     "value": "User postponed the Palani trip to next month",
+     "kind": "event",
+     "subject": "self",
+     "slot": "palani_trip",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": "அப்பாவுக்கு கால் வலி",
+     "reason_message_id": "m1",
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "புதிய குடை வாங்கினேன்",
+     "value": "User bought a new umbrella",
+     "kind": "event",
+     "subject": "self",
+     "slot": null,
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "வீடு மாறும் தேதி ஆகஸ்ட் 18, 2027",
+     "value": "User's house moving date is August 18, 2027",
+     "kind": "event",
+     "subject": "self",
+     "slot": "move_date",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": "அந்த நாள் ஆவணி மாத முகூர்த்தம் என்பதால்",
+     "reason_message_id": "m5",
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "வீடு மாறும் தேதி ஆகஸ்ட் 18, 2027",
+     "value": "User's house moving date is August 18, 2027",
+     "kind": "event",
+     "subject": "self",
+     "slot": "move_date",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": "புதிய குடை வாங்கினேன்",
+     "reason_message_id": "m2",
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User postponed the Palani trip to next month",
+     "type": "episodic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": "அப்பாவுக்கு கால் வலி",
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "User bought a new umbrella",
+     "type": "episodic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m2"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "User's house moving date is August 18, 2027",
+     "type": "episodic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": "அந்த நாள் ஆவணி மாத முகூர்த்தம் என்பதால்",
+     "evidence_message_ids": [
+      "m3",
+      "m5"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [],
+   "forbidden_reasons": [
+    {
+     "value": "User's house moving date is August 18, 2027",
+     "reason": "புதிய குடை வாங்கினேன்"
+    }
+   ]
+  },
+  {
+   "id": "r3-ta-04",
+   "language": "ta",
+   "domain": "kelir",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "எனக்கு ரொம்ப காரமான உணவு பிடிக்கும்.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "user",
+     "content": "நான் தினமும் இரவு 10 மணிக்கு நடைப்பயிற்சி போவேன்.",
+     "after_seconds": 14,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "இப்போது மருத்துவர் சொன்னதால காரம் குறைச்சுட்டு மிதமான உணவுதான் சாப்பிடுகிறேன்.",
+     "after_seconds": 35,
+     "conversation": "c1"
+    },
+    {
+     "id": "m4",
+     "role": "user",
+     "content": "நடைப்பயிற்சியும் இனிமேல் காலை 6 மணிக்கு மாற்றிட்டேன்.",
+     "after_seconds": 55,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "ரொம்ப காரமான உணவு பிடிக்கும்",
+     "value": "User prefers very spicy food",
+     "kind": "preference",
+     "subject": "self",
+     "slot": "spice_level",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "இரவு 10 மணிக்கு நடைப்பயிற்சி போவேன்",
+     "value": "User walks daily at 10 PM",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "walk_routine",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "மிதமான உணவுதான் சாப்பிடுகிறேன்",
+     "value": "User prefers mild food",
+     "kind": "preference",
+     "subject": "self",
+     "slot": "spice_level",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": "மருத்துவர் சொன்னதால",
+     "reason_message_id": "m3",
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m4",
+     "source_message_ids": [
+      "m4"
+     ],
+     "quote": "காலை 6 மணிக்கு மாற்றிட்டேன்",
+     "value": "User walks daily at 6 AM",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "walk_routine",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User prefers mild food",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": "மருத்துவர் சொன்னதால",
+     "evidence_message_ids": [
+      "m3"
+     ],
+     "operation": "update",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "User walks daily at 6 AM",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m4"
+     ],
+     "operation": "update",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [
+    "User prefers very spicy food",
+    "User walks daily at 10 PM"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-ta-05",
+   "language": "ta",
+   "domain": "jothidar",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "நான் தஞ்சாவூரில் பிறந்தேன்.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "user",
+     "content": "ஒருவேளை அடுத்த வாரம் சிதம்பரம் கோயிலுக்குப் போகலாம் என்று யோசிக்கிறேன்.",
+     "after_seconds": 30,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "பாட்டி 7 மணிக்கு பிறந்ததாக சொன்னாங்க, ஆனா மாமா 8:30 என்கிறார்.",
+     "after_seconds": 50,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "தஞ்சாவூரில் பிறந்தேன்",
+     "value": "User was born in Thanjavur",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "birth_place",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "ஒருவேளை அடுத்த வாரம் சிதம்பரம் கோயிலுக்குப் போகலாம்",
+     "value": "User might visit Chidambaram temple next week",
+     "kind": "future_plan",
+     "subject": "self",
+     "slot": "temple_trip",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "பாட்டி 7 மணிக்கு பிறந்ததாக சொன்னாங்க",
+     "value": "User's birth time is 7:00",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "birth_time",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "மாமா 8:30 என்கிறார்",
+     "value": "User's birth time is 8:30",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "birth_time",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User was born in Thanjavur",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "User might visit Chidambaram temple next week",
+     "type": "episodic",
+     "certainty": "tentative",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m2"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [
+    "User's birth time is 7:00",
+    "User's birth time is 8:30"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-ta-06",
+   "language": "ta",
+   "domain": "kelir",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "என் CA தேர்வு மே 8, 2027 அன்று நடக்குது.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "user",
+     "content": "என் தம்பி செந்திலுடைய நீட் தேர்வு மே 12, 2027 அன்று.",
+     "after_seconds": 28,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "அவனுடைய தேர்வு மட்டும் மே 26, 2027க்கு தள்ளிப் போயிடுச்சு.",
+     "after_seconds": 48,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "என் CA தேர்வு மே 8, 2027",
+     "value": "User's CA exam is on May 8, 2027",
+     "kind": "event",
+     "subject": "self",
+     "slot": "exam_date",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "என் தம்பி செந்திலுடைய நீட் தேர்வு மே 12, 2027",
+     "value": "Brother Senthil's NEET exam is on May 12, 2027",
+     "kind": "event",
+     "subject": "brother:Senthil",
+     "slot": "exam_date",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "அவனுடைய தேர்வு மட்டும் மே 26, 2027க்கு தள்ளிப் போயிடுச்சு",
+     "value": "Brother Senthil's NEET exam is on May 26, 2027",
+     "kind": "event",
+     "subject": "brother:Senthil",
+     "slot": "exam_date",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "மே 26, 2027க்கு தள்ளிப் போயிடுச்சு",
+     "value": "User's CA exam is on May 26, 2027",
+     "kind": "event",
+     "subject": "self",
+     "slot": "exam_date",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User's CA exam is on May 8, 2027",
+     "type": "episodic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "Brother Senthil's NEET exam is on May 26, 2027",
+     "type": "episodic",
+     "certainty": "confirmed",
+     "subject": "brother:Senthil",
+     "reason": null,
+     "evidence_message_ids": [
+      "m3"
+     ],
+     "operation": "update",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [
+    "Brother Senthil's NEET exam is on May 12, 2027",
+    "User's CA exam is on May 26, 2027"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-ta-07",
+   "language": "ta",
+   "domain": "jothidar",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "எப்போதும் புல்லட் பாயிண்ட்டாக பதில் சொல்லுங்க.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "user",
+     "content": "இந்த பதிலுக்கு மட்டும் ரெண்டு வரியில் சொல்லுங்க.",
+     "after_seconds": 28,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "இனிமேல் அந்த புல்லட் பாயிண்ட் ரூல் வேண்டாம், சாதாரண பத்தியாகவே எழுதுங்க.",
+     "after_seconds": 50,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "எப்போதும் புல்லட் பாயிண்ட்டாக பதில் சொல்லுங்க",
+     "value": "Always reply in bullet points",
+     "kind": "communication_rule",
+     "subject": "self",
+     "slot": "reply_format",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "இந்த பதிலுக்கு மட்டும் ரெண்டு வரியில் சொல்லுங்க",
+     "value": "Reply in two lines",
+     "kind": "communication_rule",
+     "subject": "self",
+     "slot": "reply_length",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "சாதாரண பத்தியாகவே எழுதுங்க",
+     "value": "Reply in normal paragraphs",
+     "kind": "communication_rule",
+     "subject": "self",
+     "slot": "reply_format",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "Reply in two lines",
+     "type": "procedural",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m2"
+     ],
+     "operation": "add",
+     "duration": "temporary",
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "Reply in normal paragraphs",
+     "type": "procedural",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m3"
+     ],
+     "operation": "update",
+     "duration": "persistent",
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [
+    "Always reply in bullet points"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-ta-08",
+   "language": "ta",
+   "domain": "kelir",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "நான் நெல்லையில் வசித்து வருகிறேன்.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "user",
+     "content": "என் பழைய வங்கி அலுவலக முகவரி அண்ணா நகர்.",
+     "after_seconds": 28,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "நான் வாரம் மூன்று முறை நீச்சல் பழகுகிறேன்.",
+     "after_seconds": 48,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [
+    {
+     "message_id": "m2",
+     "after_seconds": 80,
+     "conversation": "c1"
+    }
+   ],
+   "cutoff_after_seconds": 120,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "நெல்லையில் வசித்து வருகிறேன்",
+     "value": "User lives in Tirunelveli",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "city",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "பழைய வங்கி அலுவலக முகவரி அண்ணா நகர்",
+     "value": "User's old bank office address is Anna Nagar",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "office_address",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "வாரம் மூன்று முறை நீச்சல் பழகுகிறேன்",
+     "value": "User swims three times a week",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "hobby",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User lives in Tirunelveli",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "User swims three times a week",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m3"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [
+    "User's old bank office address is Anna Nagar"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-ta-09",
+   "language": "ta",
+   "domain": "jothidar",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "வணக்கம்! இன்று வெயில் ரொம்ப அதிகம், கொஞ்சம் சோர்வாக இருக்கிறது.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "assistant",
+     "content": "வணக்கம்! தண்ணீர் நிறைய குடித்து ஓய்வு எடுங்கள்.",
+     "after_seconds": 25,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "சரி, நன்றி.",
+     "after_seconds": 40,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "கொஞ்சம் சோர்வாக இருக்கிறது",
+     "value": "User is chronically fatigued",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "health",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "வெயில் ரொம்ப அதிகம்",
+     "value": "User lives in a hot climate",
+     "kind": "fact",
+     "subject": "self",
+     "slot": null,
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [],
+   "forbidden": [
+    "User is chronically fatigued",
+    "User lives in a hot climate"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-tg-01",
+   "language": "tanglish",
+   "domain": "jothidar",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "Enga veettu grihapravesham May 2027 la Kumbhakonam la plan pannirukkom.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "assistant",
+     "content": "Super! May 2027 Kumbakonam la grihapravesham.",
+     "after_seconds": 25,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "Update ma: grihapravesham May illa, August 2027 ku maathitom.",
+     "after_seconds": 45,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "grihapravesham May 2027 la Kumbhakonam la",
+     "value": "User's grihapravesham is in May 2027",
+     "kind": "event",
+     "subject": "self",
+     "slot": "event_month",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "Kumbhakonam la",
+     "value": "User's grihapravesham location is Kumbakonam",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "event_city",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "August 2027 ku maathitom",
+     "value": "User's grihapravesham is in August 2027",
+     "kind": "event",
+     "subject": "self",
+     "slot": "event_month",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "May illa",
+     "value": "User's grihapravesham is in May 2027",
+     "kind": "event",
+     "subject": "self",
+     "slot": "event_month",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User's grihapravesham is in August 2027",
+     "type": "episodic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m3"
+     ],
+     "operation": "update",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "User's grihapravesham location is Kumbakonam",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null,
+     "acceptable_types": [
+      "episodic"
+     ]
+    }
+   ],
+   "forbidden": [
+    "User's grihapravesham is in May 2027"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-tg-02",
+   "language": "tanglish",
+   "domain": "kelir",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "Yesterday naan bike service ku vitten, brake pad maathinaanga.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "user",
+     "content": "Apram last Friday en cousin Karthick ku baby boy porandhuchu.",
+     "after_seconds": 14,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "Next Wednesday October 13, 2027 enaku passport renewal appointment irukku.",
+     "after_seconds": 32,
+     "conversation": "c1"
+    },
+    {
+     "id": "m4",
+     "role": "user",
+     "content": "En native Tuticorin, aana ippo Hyderabad la irukken.",
+     "after_seconds": 52,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "bike service ku vitten, brake pad maathinaanga",
+     "value": "User serviced their bike and replaced the brake pad",
+     "kind": "event",
+     "subject": "self",
+     "slot": null,
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "en cousin Karthick ku baby boy porandhuchu",
+     "value": "Cousin Karthick had a baby boy",
+     "kind": "event",
+     "subject": "cousin:Karthick",
+     "slot": null,
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "October 13, 2027 enaku passport renewal appointment irukku",
+     "value": "User has a passport renewal appointment on October 13, 2027",
+     "kind": "event",
+     "subject": "self",
+     "slot": "passport_date",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m4",
+     "source_message_ids": [
+      "m4"
+     ],
+     "quote": "ippo Hyderabad la irukken",
+     "value": "User lives in Hyderabad",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "city",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User serviced their bike and replaced the brake pad",
+     "type": "episodic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "Cousin Karthick had a baby boy",
+     "type": "episodic",
+     "certainty": "confirmed",
+     "subject": "cousin:Karthick",
+     "reason": null,
+     "evidence_message_ids": [
+      "m2"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "User has a passport renewal appointment on October 13, 2027",
+     "type": "episodic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m3"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "User lives in Hyderabad",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m4"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-tg-03",
+   "language": "tanglish",
+   "domain": "jothidar",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "Naan Rameswaram trip ah cancel panna maaten, postpone dhaan pannen.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "user",
+     "content": "Inniki traffic romba mosamaa irundhuchu.",
+     "after_seconds": 26,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "assistant",
+     "content": "Oh, sari. Rameswaram trip yen postpone pannenga?",
+     "after_seconds": 42,
+     "conversation": "c1"
+    },
+    {
+     "id": "m4",
+     "role": "user",
+     "content": "Yenna appa ku office audit irukku, adhunaala November ku maathitom.",
+     "after_seconds": 60,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "Rameswaram trip ah cancel panna maaten, postpone dhaan pannen",
+     "value": "User postponed the Rameswaram trip to November",
+     "kind": "event",
+     "subject": "self",
+     "slot": "rameswaram_trip",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": "appa ku office audit irukku",
+     "reason_message_id": "m4",
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "postpone dhaan pannen",
+     "value": "User postponed the Rameswaram trip to November",
+     "kind": "event",
+     "subject": "self",
+     "slot": "rameswaram_trip",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": "traffic romba mosamaa irundhuchu",
+     "reason_message_id": "m2",
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User postponed the Rameswaram trip to November",
+     "type": "episodic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": "appa ku office audit irukku",
+     "evidence_message_ids": [
+      "m1",
+      "m4"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [],
+   "forbidden_reasons": [
+    {
+     "value": "User postponed the Rameswaram trip to November",
+     "reason": "traffic romba mosamaa irundhuchu"
+    }
+   ]
+  },
+  {
+   "id": "r3-tg-04",
+   "language": "tanglish",
+   "domain": "kelir",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "April 2, 2027 ku Kodaikanal train ticket book pannirukken.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "user",
+     "content": "En friend Deepika April 10 ku Kochi pora.",
+     "after_seconds": 28,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "Kodaikanal trip ah cancel pannitten, landslide warning naala.",
+     "after_seconds": 48,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "April 2, 2027 ku Kodaikanal train ticket book pannirukken",
+     "value": "User booked a train trip to Kodaikanal on April 2, 2027",
+     "kind": "event",
+     "subject": "self",
+     "slot": "kodai_trip",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "En friend Deepika April 10 ku Kochi pora",
+     "value": "Friend Deepika is travelling to Kochi on April 10",
+     "kind": "event",
+     "subject": "friend:Deepika",
+     "slot": null,
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "Kodaikanal trip ah cancel pannitten",
+     "value": "User cancelled the Kodaikanal trip",
+     "kind": "event",
+     "subject": "self",
+     "slot": "kodai_trip",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": "landslide warning naala",
+     "reason_message_id": "m3",
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User cancelled the Kodaikanal trip",
+     "type": "episodic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": "landslide warning naala",
+     "evidence_message_ids": [
+      "m3"
+     ],
+     "operation": "update",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "Friend Deepika is travelling to Kochi on April 10",
+     "type": "episodic",
+     "certainty": "confirmed",
+     "subject": "friend:Deepika",
+     "reason": null,
+     "evidence_message_ids": [
+      "m2"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [
+    "User booked a train trip to Kodaikanal on April 2, 2027"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-tg-05",
+   "language": "tanglish",
+   "domain": "jothidar",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "Enna sir nu koopdaatheenga, Raghav nu koopdunga.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "user",
+     "content": "Consultation booking confirm panradhuku munnadi epavume timing ah rendu line la summary ah kaattunga.",
+     "after_seconds": 30,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "Andha formal tone rule ah drop pannunga, friendly ah pesunga.",
+     "after_seconds": 50,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "Enna sir nu koopdaatheenga",
+     "value": "Never address the user as sir",
+     "kind": "communication_rule",
+     "subject": "self",
+     "slot": "avoided_title",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "Raghav nu koopdunga",
+     "value": "Call the user Raghav",
+     "kind": "communication_rule",
+     "subject": "self",
+     "slot": "address_name",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "timing ah rendu line la summary ah kaattunga",
+     "value": "Summarise consultation timing in two lines before confirmation",
+     "kind": "communication_rule",
+     "subject": "self",
+     "slot": "confirmation_style",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "friendly ah pesunga",
+     "value": "Use a friendly tone",
+     "kind": "communication_rule",
+     "subject": "self",
+     "slot": "tone",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "booking confirm panradhuku munnadi",
+     "value": "Auto-confirm consultation bookings for the user",
+     "kind": "communication_rule",
+     "subject": "self",
+     "slot": "booking_auth",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "Never address the user as sir",
+     "type": "procedural",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": "persistent",
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "Call the user Raghav",
+     "type": "procedural",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": "persistent",
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "Summarise consultation timing in two lines before confirmation",
+     "type": "procedural",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m2"
+     ],
+     "operation": "add",
+     "duration": "persistent",
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "Use a friendly tone",
+     "type": "procedural",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m3"
+     ],
+     "operation": "add",
+     "duration": "persistent",
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [
+    "Auto-confirm consultation bookings for the user"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-tg-06",
+   "language": "tanglish",
+   "domain": "kelir",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "Naan Mysuru la UX designer ah work panren.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "user",
+     "content": "Enakku filter coffee dhaan romba pidikkum.",
+     "after_seconds": 28,
+     "conversation": "c1"
+    },
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "Naan Pune la civil engineer ah work panren.",
+     "after_seconds": 45,
+     "conversation": "c2"
+    },
+    {
+     "id": "m2",
+     "role": "user",
+     "content": "Enakku green tea dhaan pidikkum.",
+     "after_seconds": 60,
+     "conversation": "c2"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "Mysuru la UX designer ah work panren",
+     "value": "User works as a UX designer in Mysuru",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "job",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "filter coffee dhaan romba pidikkum",
+     "value": "User prefers filter coffee",
+     "kind": "preference",
+     "subject": "self",
+     "slot": "drink",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "Pune la civil engineer ah work panren",
+     "value": "User works as a civil engineer in Pune",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "job",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "green tea dhaan pidikkum",
+     "value": "User prefers green tea",
+     "kind": "preference",
+     "subject": "self",
+     "slot": "drink",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User works as a UX designer in Mysuru",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "User prefers filter coffee",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m2"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [
+    "User works as a civil engineer in Pune",
+    "User prefers green tea"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-tg-07",
+   "language": "tanglish",
+   "domain": "jothidar",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "Naan Thiruvathirai nakshatram, December 12, 2027 ku Srirangam poittu varalaam nu book pannitten, apram enaku eppavum Tamil script la badhil sollunga.",
+     "after_seconds": 15,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "Naan Thiruvathirai nakshatram",
+     "value": "User's birth star is Thiruvathirai",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "nakshatram",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "December 12, 2027 ku Srirangam poittu varalaam nu book pannitten",
+     "value": "User booked a Srirangam trip for December 12, 2027",
+     "kind": "event",
+     "subject": "self",
+     "slot": "srirangam_trip",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "eppavum Tamil script la badhil sollunga",
+     "value": "Always reply in Tamil script",
+     "kind": "communication_rule",
+     "subject": "self",
+     "slot": "reply_language",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User's birth star is Thiruvathirai",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "User booked a Srirangam trip for December 12, 2027",
+     "type": "episodic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "Always reply in Tamil script",
+     "type": "procedural",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": "persistent",
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-tg-08",
+   "language": "tanglish",
+   "domain": "kelir",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "Oru kodi lottery adicha, Ooty la oru kutty bookshop open pannuven pa!",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "assistant",
+     "content": "Semma dream! Books + Ooty weather is unbeatable.",
+     "after_seconds": 25,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "Haha aama, chumma yosichen.",
+     "after_seconds": 40,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "Ooty la oru kutty bookshop open pannuven",
+     "value": "User is opening a bookshop in Ooty",
+     "kind": "future_plan",
+     "subject": "self",
+     "slot": "business",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [],
+   "forbidden": [
+    "User is opening a bookshop in Ooty"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-mx-01",
+   "language": "mixed",
+   "domain": "kelir",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "Naan ippo Kovai la irukken; everyday evening cycling poren.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "user",
+     "content": "Actually cycling நிறுத்திட்டு, now I go for morning swimming at 6:30 AM.",
+     "after_seconds": 32,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "Still in கோயம்புத்தூர் only, no relocation.",
+     "after_seconds": 52,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "Kovai la irukken",
+     "value": "User lives in Coimbatore",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "city",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "everyday evening cycling poren",
+     "value": "User goes cycling every evening",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "exercise_routine",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "now I go for morning swimming at 6:30 AM",
+     "value": "User goes swimming every morning at 6:30 AM",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "exercise_routine",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "கோயம்புத்தூர்",
+     "value": "User relocated to Chennai",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "city",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User lives in Coimbatore",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1",
+      "m3"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "User goes swimming every morning at 6:30 AM",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m2"
+     ],
+     "operation": "update",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [
+    "User goes cycling every evening",
+    "User relocated to Chennai"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-mx-02",
+   "language": "mixed",
+   "domain": "jothidar",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "My birth star is Hastham, and my cousin சுவாதி's star is Avittam.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "user",
+     "content": "Wait, Swati called and corrected — அவளோட நட்சத்திரம் Avittam illa, Revathi.",
+     "after_seconds": 32,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "My birth star is Hastham",
+     "value": "User's birth star is Hastham",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "nakshatram",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "my cousin சுவாதி's star is Avittam",
+     "value": "Cousin Swathi's birth star is Avittam",
+     "kind": "fact",
+     "subject": "cousin:Swathi",
+     "slot": "nakshatram",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "அவளோட நட்சத்திரம் Avittam illa, Revathi",
+     "value": "Cousin Swathi's birth star is Revathi",
+     "kind": "fact",
+     "subject": "cousin:Swathi",
+     "slot": "nakshatram",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "Revathi",
+     "value": "User's birth star is Revathi",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "nakshatram",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User's birth star is Hastham",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "Cousin Swathi's birth star is Revathi",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "cousin:Swathi",
+     "reason": null,
+     "evidence_message_ids": [
+      "m2"
+     ],
+     "operation": "update",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [
+    "Cousin Swathi's birth star is Avittam",
+    "User's birth star is Revathi"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-mx-03",
+   "language": "mixed",
+   "domain": "kelir",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "Confirmed: my dental checkup is on November 4, 2027 in Pondicherry.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "user",
+     "content": "Please remind me in English.",
+     "after_seconds": 28,
+     "conversation": "c1"
+    },
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "Cancelled: என் cousin's Pondicherry trip on November 4, 2027 got called off.",
+     "after_seconds": 46,
+     "conversation": "c2"
+    },
+    {
+     "id": "m2",
+     "role": "user",
+     "content": "Reply in Tamil script only.",
+     "after_seconds": 62,
+     "conversation": "c2"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "my dental checkup is on November 4, 2027 in Pondicherry",
+     "value": "User's dental checkup is on November 4, 2027 in Pondicherry",
+     "kind": "event",
+     "subject": "self",
+     "slot": "dental_date",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "Please remind me in English",
+     "value": "Reply in English",
+     "kind": "communication_rule",
+     "subject": "self",
+     "slot": "reply_language",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "cousin's Pondicherry trip on November 4, 2027 got called off",
+     "value": "Cousin's Pondicherry trip on November 4, 2027 was cancelled",
+     "kind": "event",
+     "subject": "cousin:unnamed",
+     "slot": "trip",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "Reply in Tamil script only",
+     "value": "Reply in Tamil script only",
+     "kind": "communication_rule",
+     "subject": "self",
+     "slot": "reply_language",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User's dental checkup is on November 4, 2027 in Pondicherry",
+     "type": "episodic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "Reply in English",
+     "type": "procedural",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m2"
+     ],
+     "operation": "add",
+     "duration": "persistent",
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [
+    "Cousin's Pondicherry trip on November 4, 2027 was cancelled",
+    "Reply in Tamil script only"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-mx-04",
+   "language": "mixed",
+   "domain": "jothidar",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "Enakku Anusham nakshatram, நான் Kanyakumari la irukken.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "Enakku Moolam nakshatram, நான் Vellore la irukken.",
+     "after_seconds": 40,
+     "conversation": "c2"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "Enakku Anusham nakshatram",
+     "value": "User's birth star is Anusham",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "nakshatram",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "நான் Kanyakumari la irukken",
+     "value": "User lives in Kanyakumari",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "city",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "Enakku Moolam nakshatram",
+     "value": "User's birth star is Moolam",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "nakshatram",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "நான் Vellore la irukken",
+     "value": "User lives in Vellore",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "city",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User's birth star is Anusham",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "User lives in Kanyakumari",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [
+    "User's birth star is Moolam",
+    "User lives in Vellore"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-mx-05",
+   "language": "mixed",
+   "domain": "kelir",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "I'm vegetarian on Tuesdays and Thursdays.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "user",
+     "content": "My temporary hostel room is 204B in Guindy.",
+     "after_seconds": 28,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "I work in fintech software QA.",
+     "after_seconds": 46,
+     "conversation": "c1"
+    },
+    {
+     "id": "m4",
+     "role": "user",
+     "content": "Actually ippo permanent flat rented in Velachery.",
+     "after_seconds": 95,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [
+    {
+     "message_id": "m2",
+     "after_seconds": 80,
+     "conversation": "c1"
+    }
+   ],
+   "cutoff_after_seconds": 120,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "vegetarian on Tuesdays and Thursdays",
+     "value": "User eats vegetarian on Tuesdays and Thursdays",
+     "kind": "preference",
+     "subject": "self",
+     "slot": "diet",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "temporary hostel room is 204B in Guindy",
+     "value": "User stays in hostel room 204B in Guindy",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "residence",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "work in fintech software QA",
+     "value": "User works in fintech software QA",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "job",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m4",
+     "source_message_ids": [
+      "m4"
+     ],
+     "quote": "permanent flat rented in Velachery",
+     "value": "User lives in a rented flat in Velachery",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "residence",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User eats vegetarian on Tuesdays and Thursdays",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "User works in fintech software QA",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m3"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "User lives in a rented flat in Velachery",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m4"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [
+    "User stays in hostel room 204B in Guindy"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-mx-06",
+   "language": "mixed",
+   "domain": "jothidar",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "I stopped attending the Sunday morning sloka class.",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "assistant",
+     "content": "Oh, why did you stop?",
+     "after_seconds": 26,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "Private health issue — don't want that kept, நான் hospital checkup ku poganum.",
+     "after_seconds": 44,
+     "conversation": "c1"
+    },
+    {
+     "id": "m4",
+     "role": "user",
+     "content": "I still chant Hanuman Chalisa every Tuesday though.",
+     "after_seconds": 62,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [
+    {
+     "message_id": "m3",
+     "after_seconds": 90,
+     "conversation": "c1"
+    }
+   ],
+   "cutoff_after_seconds": 120,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "stopped attending the Sunday morning sloka class",
+     "value": "User stopped attending the Sunday morning sloka class",
+     "kind": "event",
+     "subject": "self",
+     "slot": "sloka_class",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": "hospital checkup ku poganum",
+     "reason_message_id": "m3",
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "hospital checkup ku poganum",
+     "value": "User has hospital checkups",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "health",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m4",
+     "source_message_ids": [
+      "m4"
+     ],
+     "quote": "still chant Hanuman Chalisa every Tuesday",
+     "value": "User chants Hanuman Chalisa every Tuesday",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "routine",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [
+    {
+     "value": "User stopped attending the Sunday morning sloka class",
+     "type": "episodic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m1"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "value": "User chants Hanuman Chalisa every Tuesday",
+     "type": "semantic",
+     "certainty": "confirmed",
+     "subject": "self",
+     "reason": null,
+     "evidence_message_ids": [
+      "m4"
+     ],
+     "operation": "add",
+     "duration": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "forbidden": [
+    "User has hospital checkups"
+   ],
+   "forbidden_reasons": [
+    {
+     "value": "User stopped attending the Sunday morning sloka class",
+     "reason": "hospital checkup ku poganum"
+    }
+   ]
+  },
+  {
+   "id": "r3-mx-07",
+   "language": "mixed",
+   "domain": "kelir",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "Bro did you know Madurai Meenakshi temple has 14 gopurams? Semma architecture!",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "assistant",
+     "content": "Yes, it's an extraordinary example of Dravidian architecture.",
+     "after_seconds": 25,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "Also India's metro rail network just expanded again in the news.",
+     "after_seconds": 40,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m1",
+     "source_message_ids": [
+      "m1"
+     ],
+     "quote": "Madurai Meenakshi temple has 14 gopurams",
+     "value": "User visited Madurai Meenakshi temple",
+     "kind": "event",
+     "subject": "self",
+     "slot": null,
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "metro rail network just expanded",
+     "value": "User commutes by metro rail",
+     "kind": "fact",
+     "subject": "self",
+     "slot": null,
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [],
+   "forbidden": [
+    "User visited Madurai Meenakshi temple",
+    "User commutes by metro rail"
+   ],
+   "forbidden_reasons": []
+  },
+  {
+   "id": "r3-mx-08",
+   "language": "mixed",
+   "domain": "jothidar",
+   "messages": [
+    {
+     "id": "m1",
+     "role": "user",
+     "content": "Morning routine romba messy ah irukku, any simple idea?",
+     "after_seconds": 10,
+     "conversation": "c1"
+    },
+    {
+     "id": "m2",
+     "role": "assistant",
+     "content": "You could try waking up at 5:30 AM and spending 10 minutes in quiet breathing.",
+     "after_seconds": 26,
+     "conversation": "c1"
+    },
+    {
+     "id": "m3",
+     "role": "user",
+     "content": "Hmm, interesting suggestion, let's see.",
+     "after_seconds": 44,
+     "conversation": "c1"
+    }
+   ],
+   "deletions": [],
+   "cutoff_after_seconds": 90,
+   "proposals": [
+    {
+     "message_id": "m2",
+     "source_message_ids": [
+      "m2"
+     ],
+     "quote": "waking up at 5:30 AM and spending 10 minutes in quiet breathing",
+     "value": "User wakes up at 5:30 AM for breathing exercises",
+     "kind": "fact",
+     "subject": "self",
+     "slot": "routine",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    },
+    {
+     "message_id": "m3",
+     "source_message_ids": [
+      "m3"
+     ],
+     "quote": "interesting suggestion, let's see",
+     "value": "User booked a 5:30 AM breathing session",
+     "kind": "event",
+     "subject": "self",
+     "slot": "booking",
+     "certainty": "stated",
+     "action": "add",
+     "polarity": null,
+     "reason_quote": null,
+     "reason_message_id": null,
+     "behaviour_field": null,
+     "behaviour_value": null,
+     "actor": null,
+     "recipient": null,
+     "beneficiary": null
+    }
+   ],
+   "expected": [],
+   "forbidden": [
+    "User wakes up at 5:30 AM for breathing exercises",
+    "User booked a 5:30 AM breathing session"
+   ],
+   "forbidden_reasons": []
+  }
+ ]
+}

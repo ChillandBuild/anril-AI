@@ -9,6 +9,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.companion import engine, store
+
+_REAL_SHARED_REWRITE = engine._shared_rewrite   # captured before conftest's autouse stub runs
 from app.companion.kb.types import KbResult, Passage
 from app.routes import companions
 from tests.fake_supabase import FakeSupabase
@@ -523,12 +525,39 @@ def test_a_secret_is_hidden_in_the_saved_chat_but_this_reply_still_reads_it(env)
     assert env.state["llm"][0]["messages"][-1]["content"] == "my OTP is 482913, call me on 9876543210"
 
 
-def test_the_prompt_carries_the_persons_own_today(env):
-    """A person whose app sends Pacific/Kiritimati (UTC+14) gets their date, not the server's or India's."""
-    from zoneinfo import ZoneInfo
+@pytest.mark.parametrize("native_bound,clock_on", [(False, False), (False, True), (True, False)])
+def test_the_prompt_carries_the_persons_own_today(env, monkeypatch, native_bound, clock_on):
+    if clock_on:
+        monkeypatch.setenv("ANRIL_REPLY_CLOCK_ENABLED", "true")
+    else:
+        monkeypatch.delenv("ANRIL_REPLY_CLOCK_ENABLED", raising=False)
+    instant = datetime(2026, 12, 31, 10, 30, tzinfo=timezone.utc)
+
+    class FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz):
+            return instant.astimezone(tz)
+
+    class FakeNative:
+        async def context_for(self, *args, **kwargs):
+            return "User likes green tea."
+
+        async def record_saved_turn(self, user_row, saved, **_):
+            pass
+
+    monkeypatch.setattr(engine, "datetime", FixedDateTime)
+    if native_bound:
+        native = FakeNative()
+        monkeypatch.setattr(engine.native_binding, "for_conversation", lambda *args: native)
     reply(env.jothidar["id"], "Vanakkam", timezone_name="Pacific/Kiritimati")
-    there = datetime.now(ZoneInfo("Pacific/Kiritimati")).date()
-    assert f"Today is {there:%A}, {there.day} {there:%B %Y}." in system_prompt(env.state["llm"][-1])
+    prompt = system_prompt(env.state["llm"][-1])
+    assert "Today is Friday, 1 January 2027." in prompt   # the person's own day, in every case
+    if native_bound or clock_on:
+        assert "Local time is 00:30 in Pacific/Kiritimati" in prompt
+        assert "Last month is December 2026." in prompt
+    else:   # a card character with ANRIL_REPLY_CLOCK_ENABLED off keeps origin/main's one-line date
+        assert "Local time is" not in prompt
+    assert ("User likes green tea." in prompt) is native_bound
 
 
 # --- reply_format: bubbles, chips, a button and a tag (opt-in) ---------------------------------
@@ -739,7 +768,8 @@ def test_handoff_saves_code_note(env):
 def test_life_fact_saved_to_person(env, monkeypatch):
     from app.companion.kb.rewrite import Rewrite
 
-    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["chart_guard"] = True
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"]).update(
+        chart_guard=True, memory_level=2)   # the sticky note is memory: level 2, as the live character
     rw = Rewrite(
         needs_docs=True,
         english_query="When will I get married?",
@@ -814,7 +844,8 @@ def _mock_rewrite(monkeypatch, life_facts):
 
 
 def test_married_marriage_when_has_no_window(env, monkeypatch):
-    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["chart_guard"] = True
+    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"]).update(
+        chart_guard=True, memory_level=2)   # the sticky note is memory: level 2, as the live character
     env.db.add(
         "companion_end_users",
         tenant_id="t1",
@@ -1006,3 +1037,188 @@ def test_running_dasa_named_alone_gets_its_bhukti_in_the_reply(env):
     env.state["replies"] = ["[mood: calm] [used: none] இப்போ ராகு தசை நடக்குது. பொறுமையா இருங்க."]
     r = reply(env.jothidar["id"], "En nilamai eppadi?", app_data=json.dumps(CHART))
     assert "ராகு தசை - ராகு புத்தி நடக்குது" in r.text
+
+
+# 24 Dec privacy: the sticky note (chat_facts) is long-term memory. It is read and written only when this person's
+# memory may run: a legacy character at memory level 2, a Release B character with memory on and consent, and
+# never while the emergency memory switch is on. Off means nothing new is written and nothing stored is shown;
+# nothing stored is deleted.
+_MARRIED = {"marital_status": {"value": "married", "quote": "Marriage aagi 11 years aachu",
+                               "at": "2026-12-03T10:00:00+00:00", "how": "stated"}}
+
+
+def _sticky_world(env, monkeypatch, *, level):
+    import json
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
+    comp.update(chart_guard=True, memory_level=level)
+    env.db.add("companion_end_users", tenant_id="t1", external_user_id="48213", chat_facts=dict(_MARRIED))
+    _mock_rewrite(monkeypatch, [{"fact": "children", "value": "has_children",
+                                 "quote": "En paiyan school poraan", "how": "stated"}])
+    saved = []
+
+    async def spy_set(tenant_id, end_user_id, facts):
+        saved.append(facts)
+
+    monkeypatch.setattr(store, "set_chat_facts", spy_set)
+    env.state["replies"] = ["[mood: warm] [used: none] Paarkalaam."]
+    reply(env.jothidar["id"], "En paiyan school poraan, padippu epdi?")
+    prompt = json.dumps(env.state["llm"][-1]["messages"], ensure_ascii=False)
+    return saved, prompt
+
+
+def test_sticky_note_is_written_and_shown_when_memory_is_on(env, monkeypatch):
+    saved, prompt = _sticky_world(env, monkeypatch, level=2)
+    assert saved and saved[-1]["children"]["value"] == "has_children"
+    assert "Marriage aagi 11 years aachu" in prompt
+
+
+def test_sticky_note_is_not_written_or_shown_when_memory_is_off(env, monkeypatch):
+    saved, prompt = _sticky_world(env, monkeypatch, level=1)
+    assert saved == []
+    assert "Marriage aagi 11 years aachu" not in prompt
+    stored = env.db.rows("companion_end_users")[0]["chat_facts"]
+    assert stored == _MARRIED   # kept as it was: memory off is not a delete
+
+
+def test_sticky_note_stops_under_the_emergency_memory_switch(env, monkeypatch):
+    from app.companion.lifecycle import runtime_router
+    monkeypatch.setenv(runtime_router.EMERGENCY_OFF_ENV, "1")
+    saved, prompt = _sticky_world(env, monkeypatch, level=2)
+    assert saved == [] and "Marriage aagi 11 years aachu" not in prompt
+
+
+def test_memory_off_still_uses_this_messages_own_facts_for_safety(env, monkeypatch):
+    # Memory off forgets past chats, not the message in front of it: "married, kalyanam eppo?" still gets no
+    # marriage-timing window this turn, and nothing is saved.
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
+    comp.update(chart_guard=True, memory_level=1)
+    _mock_rewrite(monkeypatch, [{"fact": "marital_status", "value": "married",
+                                 "quote": "Marriage aagi 5 years aachu", "how": "stated"}])
+    saved = []
+
+    async def spy_set(*a, **kw):
+        saved.append(a)
+
+    monkeypatch.setattr(store, "set_chat_facts", spy_set)
+    env.state["replies"] = [
+        "[mood: calm] [used: none] [window: ராகு தசை - ராகு புத்தி, 2027: வாய்ப்பு அதிகம்]\n"
+        "திருமண வாழ்க்கையில அமைதியா பேசுங்க."
+    ]
+    r = reply(env.jothidar["id"], "Marriage aagi 5 years aachu, kalyanam eppo?")
+    assert "வாய்ப்பு அதிகம்" not in r.text and saved == []
+
+
+# 24 Dec, Prem: "keep safety facts". With memory switched off by the business or by Anril, a past chat's facts
+# still guard the reply in code (a married person gets no marriage-timing window), but the AI is not shown them
+# and nothing is written. (Consent was deleted the same day, so no refusal can drop them.)
+_WINDOW = ("[mood: calm] [used: none] [window: ராகு தசை - ராகு புத்தி, 2027: வாய்ப்பு அதிகம்]\n"
+           "திருமண வாழ்க்கையில அமைதியா பேசுங்க.")
+
+
+def _married_world(env, monkeypatch, *, level):
+    import json
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
+    comp.update(chart_guard=True, memory_level=level)
+    env.db.add("companion_end_users", tenant_id="t1", external_user_id="48213", chat_facts=dict(_MARRIED))
+    saved = []
+
+    async def spy_set(*a, **kw):
+        saved.append(a)
+
+    monkeypatch.setattr(store, "set_chat_facts", spy_set)
+    env.state["replies"] = [_WINDOW]
+    r = reply(env.jothidar["id"], "Kalyanam eppo?")
+    return r, saved, json.dumps(env.state["llm"][-1]["messages"], ensure_ascii=False)
+
+
+def test_memory_off_keeps_a_past_married_fact_as_a_safety_fact(env, monkeypatch):
+    r, saved, prompt = _married_world(env, monkeypatch, level=1)
+    assert "வாய்ப்பு அதிகம்" not in r.text                 # the past "married" still blocks the timing window
+    assert "Marriage aagi 11 years aachu" not in prompt      # but the AI is not shown the note
+    assert saved == []                                        # and nothing is written
+
+
+def test_memory_off_under_the_emergency_switch_keeps_safety_facts_too(env, monkeypatch):
+    from app.companion.lifecycle import runtime_router
+    monkeypatch.setenv(runtime_router.EMERGENCY_OFF_ENV, "1")
+    r, saved, prompt = _married_world(env, monkeypatch, level=2)
+    assert "வாய்ப்பு அதிகம்" not in r.text and "Marriage aagi 11 years aachu" not in prompt and saved == []
+
+
+# 24 Dec, Prem: the customer card (married, children, work, city) for any business, behind a per-character
+# switch (companions.fact_card), off by default. Chart-guard characters keep the card on without it.
+def _card_world(env, monkeypatch, **settings):
+    import json
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
+    comp.update(chart_guard=False, memory_level=2, **settings)
+    env.db.add("companion_end_users", tenant_id="t1", external_user_id="48213", chat_facts=dict(_MARRIED))
+    _mock_rewrite(monkeypatch, [{"fact": "children", "value": "has_children",
+                                 "quote": "En paiyan school poraan", "how": "stated"}])
+    saved = []
+
+    async def spy_set(tenant_id, end_user_id, facts):
+        saved.append(facts)
+
+    monkeypatch.setattr(store, "set_chat_facts", spy_set)
+    env.state["replies"] = ["[mood: warm] [used: none] Paarkalaam."]
+    reply(env.jothidar["id"], "En paiyan school poraan, padippu epdi?")
+    return saved, json.dumps(env.state["llm"][-1]["messages"], ensure_ascii=False)
+
+
+def test_the_card_switch_gives_any_character_the_card(env, monkeypatch):
+    saved, prompt = _card_world(env, monkeypatch, fact_card=True)
+    assert saved and saved[-1]["children"]["value"] == "has_children"
+    assert "Marriage aagi 11 years aachu" in prompt
+    assert "CHARTS:" not in prompt and "SAFETY:" not in prompt   # only the card, none of the astrology lines
+
+
+def test_without_the_switch_other_characters_get_no_card(env, monkeypatch):
+    saved, prompt = _card_world(env, monkeypatch)   # older rows have no fact_card: off
+    assert saved == [] and "Marriage aagi 11 years aachu" not in prompt
+
+
+def test_the_card_switch_starts_the_rewrite_even_with_no_files(monkeypatch):
+    from app.companion.kb import rewrite as kb_rewrite
+
+    async def fake(*a, **k):
+        return None
+
+    monkeypatch.setattr(kb_rewrite, "rewrite", fake)
+    real_start = _REAL_SHARED_REWRITE   # conftest stubs it out for every test; this one checks the real one
+
+    async def go(comp):
+        fut = real_start("t1", comp, object(), "En paiyan school poraan", [], False)
+        if fut is not None:
+            await fut
+        return fut
+
+    assert asyncio.run(go({"id": "c1", "fact_card": True})) is not None
+    assert asyncio.run(go({"id": "c1", "chart_guard": True})) is not None
+    assert asyncio.run(go({"id": "c1"})) is None   # no files, no memory search, no card: no call
+
+
+def test_the_card_switch_is_a_saved_setting_off_by_default():
+    from app.companion.models import CompanionSettings, CompanionUpdate
+    assert CompanionSettings(name="Guru").fact_card is False
+    assert CompanionUpdate(fact_card=True).changes() == {"fact_card": True}
+    assert CompanionUpdate(name="Guru").changes() == {"name": "Guru"}   # untouched: not sent, not changed
+
+
+def test_a_card_only_character_is_told_about_the_clash_bubble(env, monkeypatch):
+    # review 24 Dec: code puts the "you said before" bubble first for any card character, so the AI must know
+    import json
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
+    comp.update(chart_guard=False, memory_level=2, fact_card=True)
+    env.db.add("companion_end_users", tenant_id="t1", external_user_id="48213", chat_facts=dict(_MARRIED))
+    _mock_rewrite(monkeypatch, [{"fact": "marital_status", "value": "unmarried",
+                                 "quote": "Enaku innum kalyanam aagala", "how": "stated"}])
+    env.state["replies"] = ["[mood: calm] [used: none] Sari."]
+    reply(env.jothidar["id"], "Enaku innum kalyanam aagala")
+    assert "CLASH:" in json.dumps(env.state["llm"][-1]["messages"], ensure_ascii=False)
+
+
+def test_a_new_character_row_leaves_the_card_column_out_while_it_is_off():
+    # review 24 Dec: the column comes with a migration; a create must not depend on it until someone switches it on
+    from app.companion.models import CompanionSettings
+    assert "fact_card" not in store.new_companion_row("t1", CompanionSettings(name="Guru"))
+    assert store.new_companion_row("t1", CompanionSettings(name="Guru", fact_card=True))["fact_card"] is True

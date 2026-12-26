@@ -333,3 +333,17 @@ def test_the_night_sweep_keeps_the_chart_guard_rule(env, monkeypatch):
       {"op":"add","section":"threads","text":"worried about a delayed marriage","quote":"Kalyanam late aagudhu nu worry"}]''')
     assert sweep() == {"ok": 1}
     assert facts(env) == ["worried about a delayed marriage"]
+
+
+def test_parked_retry_skips_card_v2_characters(env, monkeypatch):
+    v2c = env.db.add("companions", tenant_id="t1", name="Anbu", language="en", memory_level=2,
+                     memory_engine="card_v2")
+
+    async def pairs(tenant_id):
+        return [{"companion_id": v2c["id"], "end_user_id": "u1", "skipped": [{"tries": 0}]}]
+
+    async def boom(*a, **k):
+        raise AssertionError("a card_v2 pair must not be retried by the v1 parked job")
+    monkeypatch.setattr(store, "pairs_with_skipped", pairs)
+    monkeypatch.setattr(memory_sweep, "run_claimed", boom)
+    assert asyncio.run(memory_sweep.run_parked(NOW)) == {}

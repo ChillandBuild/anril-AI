@@ -3,7 +3,7 @@ import {
   LayoutDashboard, MessageSquare, Users, RadioTower, Upload,
   FileCheck, Layers, BookOpen, BarChart2, Phone, Calendar, StickyNote,
   Wrench, Activity, Settings, Settings2, Database, FileText, Trash2, Cpu,
-  ShieldCheck, Brain, Lock, LayoutGrid, PowerOff,
+  ShieldCheck, Brain, Lock, LayoutGrid, PowerOff, SlidersHorizontal,
 } from "lucide-react";
 
 export type SectionType =
@@ -11,7 +11,7 @@ export type SectionType =
   | "inbound" | "outbound" | "templates" | "numbers"
   | "knowledge" | "analytics" | "team" | "roles"
   | "tc-upload" | "tc-dialer" | "tc-scheduled" | "tc-notes"
-  | "modules" | "brain" | "config" | "entitlements" | "private-send" | "token-usage" | "health" | "management" | "data-ops" | "audit-logs" | "suspend" | "delete-client";
+  | "modules" | "brain" | "config" | "ai-policy" | "entitlements" | "private-send" | "token-usage" | "health" | "management" | "data-ops" | "audit-logs" | "suspend" | "delete-client";
 
 export type NavItem = {
   key: SectionType;
@@ -66,6 +66,7 @@ export const OPERATOR_NAV_GROUPS: NavGroup[] = [
     label: "Setup",
     items: [
       { key: "config", icon: Wrench, label: "Configuration" },
+      { key: "ai-policy", icon: SlidersHorizontal, label: "AI & Memory Policy" },
       { key: "brain", icon: Brain, label: "Anril Brain" },
       { key: "private-send", icon: Lock, label: "Private Send" },
     ],
@@ -102,7 +103,19 @@ export const VALID_SECTIONS: SectionType[] = [
   ...OPERATOR_NAV_GROUPS.flatMap((g) => g.items.map((i) => i.key)),
 ];
 
-export function sectionFromUrl(value: string | null): SectionType {
+// Release B's AI & Memory Policy screen stays hidden unless this build switches it on (off in production).
+// The backend answers 404 for its API too while ANRIL_RELEASE_B_POLICY_UI_ENABLED is off.
+export function policyScreenEnabled(flag = process.env.NEXT_PUBLIC_RELEASE_B_POLICY_UI_ENABLED): boolean {
+  return flag === "1" || flag === "true";
+}
+
+export function visibleOperatorNavGroups(enabled = policyScreenEnabled()): NavGroup[] {
+  if (enabled) return OPERATOR_NAV_GROUPS;
+  return OPERATOR_NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => i.key !== "ai-policy") }));
+}
+
+export function sectionFromUrl(value: string | null, policyEnabled = policyScreenEnabled()): SectionType {
+  if (value === "ai-policy" && !policyEnabled) return "overview";
   return VALID_SECTIONS.find((s) => s === value) ?? "overview";
 }
 

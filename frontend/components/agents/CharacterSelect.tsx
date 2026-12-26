@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useId, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { companionsApi, type Companion } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Select } from "@/components/ui/Select";
@@ -17,9 +18,10 @@ function readStored(): string | null {
 /**
  * The characters list plus the one picked, shared by Install, Playground and
  * Memories so switching pages keeps the same character (sessionStorage).
- * Default: the last one picked, else the first Live one, else the first.
+ * Explicit links must resolve in this business before any character data is loaded.
  */
 export function useCharacters() {
+  const linked = useSearchParams()?.get("agent") ?? null;
   const [characters, setCharacters] = useState<Companion[] | null>(null);
   const [selectedId, setSelectedId] = useState<string>("");
   const [error, setError] = useState("");
@@ -38,6 +40,11 @@ export function useCharacters() {
 
   const select = (id: string) => {
     setSelectedId(id);
+    if (linked !== null) {
+      const url = new URL(window.location.href);
+      url.searchParams.set("agent", id);
+      window.history.replaceState(null, "", url);
+    }
     try {
       window.sessionStorage.setItem(STORE_KEY, id);
     } catch {
@@ -49,7 +56,19 @@ export function useCharacters() {
   const replace = (updated: Companion) =>
     setCharacters((list) => (list ? list.map((c) => (c.id === updated.id ? updated : c)) : list));
 
-  const selected = characters?.find((c) => c.id === selectedId) ?? null;
+  const selected = characters?.find((c) => c.id === (linked ?? selectedId)) ?? null;
+  useEffect(() => {
+    if (linked === null || !selected) return;
+    setSelectedId(selected.id);
+    try {
+      window.sessionStorage.setItem(STORE_KEY, selected.id);
+    } catch {
+      // Private mode can block storage.
+    }
+  }, [linked, selected]);
+  if (linked !== null && characters && !selected) {
+    return { characters, selected: null, select, replace, error: "The linked character is unavailable. Open Characters to choose another." };
+  }
   return { characters, selected, select, replace, error };
 }
 

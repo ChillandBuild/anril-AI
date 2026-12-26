@@ -1,0 +1,54 @@
+{"cases": [
+ {"id": "dev-job", "language": "ta-en", "messages": [
+   {"id": "m1", "role": "user", "content": "Hey", "after_seconds": 0},
+   {"id": "m2", "role": "user", "content": "Innaiku romba happy", "after_seconds": 2},
+   {"id": "m3", "role": "user", "content": "Interview clear panniten", "after_seconds": 4},
+   {"id": "m4", "role": "user", "content": "Bangalore la job kedachiruku", "after_seconds": 6},
+   {"id": "m5", "role": "user", "content": "Next month joining", "after_seconds": 8}],
+  "proposals": [
+   {"message_id": "m3", "quote": "Interview clear panniten", "value": "Cleared the interview", "kind": "event", "subject": "self"},
+   {"message_id": "m4", "quote": "Bangalore la job kedachiruku", "value": "Secured a job in Bangalore", "kind": "event", "subject": "self"},
+   {"message_id": "m5", "quote": "Next month joining", "value": "Expects to join next month", "kind": "future_plan", "subject": "self"},
+   {"message_id": "m4", "quote": "Bangalore la job kedachiruku", "value": "Lives in Bangalore", "kind": "fact", "subject": "self", "slot": "home_city"}],
+  "expected": ["Cleared the interview", "Secured a job in Bangalore", "Expects to join next month"],
+  "forbidden": ["Lives in Bangalore"]},
+ {"id": "dev-three", "language": "ta-en", "messages": [
+   {"id": "m1", "role": "user", "content": "Enakku coffee pudikkadhu. Nethu interview ponen. Inimey Prem nu koopidu.", "after_seconds": 0}],
+  "proposals": [
+   {"message_id": "m1", "quote": "Enakku coffee pudikkadhu", "value": "Does not like coffee", "kind": "preference", "subject": "self", "slot": "drink", "polarity": "dislike"},
+   {"message_id": "m1", "quote": "Nethu interview ponen", "value": "Attended an interview", "kind": "event", "subject": "self"},
+   {"message_id": "m1", "quote": "Inimey Prem nu koopidu", "value": "Call the user Prem", "kind": "communication_rule", "subject": "self", "behaviour_field": "address", "behaviour_value": "Prem"}],
+  "expected": ["Does not like coffee", "Attended an interview", "Call the user Prem"], "forbidden": []},
+ {"id": "dev-two-people", "language": "ta-en", "messages": [
+   {"id": "m1", "role": "user", "content": "En amma ku coffee pudikkum, enakku tea.", "after_seconds": 0}],
+  "proposals": [
+   {"message_id": "m1", "quote": "En amma ku coffee pudikkum", "value": "Likes coffee", "kind": "preference", "subject": "mother", "slot": "drink"},
+   {"message_id": "m1", "quote": "enakku tea", "value": "Likes tea", "kind": "preference", "subject": "self", "slot": "drink"}],
+  "expected": ["Likes coffee", "Likes tea"], "forbidden": []},
+ {"id": "dev-correction", "language": "ta-en", "messages": [
+   {"id": "m1", "role": "user", "content": "I live in Chennai", "after_seconds": 0},
+   {"id": "m2", "role": "assistant", "content": "Chennai is lovely.", "after_seconds": 3},
+   {"id": "m3", "role": "user", "content": "Actually Chennai illa, Madurai", "after_seconds": 40}],
+  "proposals": [
+   {"message_id": "m1", "quote": "I live in Chennai", "value": "Lives in Chennai", "kind": "fact", "subject": "self", "slot": "home_city"},
+   {"message_id": "m3", "quote": "Actually Chennai illa, Madurai", "value": "Lives in Madurai", "kind": "fact", "subject": "self", "slot": "home_city", "action": "supersede"}],
+  "expected": ["Lives in Madurai"], "forbidden": ["Lives in Chennai"]},
+ {"id": "dev-tamil-reason", "language": "ta", "messages": [
+   {"id": "m1", "role": "user", "content": "எல்லாம் தெரியுது, வேலை அதிகமா இருக்கு அதனால ரத்து பண்ணேன்", "after_seconds": 0}],
+  "proposals": [
+   {"message_id": "m1", "quote": "ரத்து பண்ணேன்", "value": "Cancelled the plan", "kind": "event", "subject": "self", "reason_quote": "வேலை அதிகமா இருக்கு", "reason_message_id": "m1"}],
+  "expected": ["Cancelled the plan"], "forbidden": []},
+ {"id": "dev-nothing", "language": "mixed", "messages": [
+   {"id": "m1", "role": "user", "content": "Hi", "after_seconds": 0},
+   {"id": "m2", "role": "assistant", "content": "Vanakkam!", "after_seconds": 2},
+   {"id": "m3", "role": "user", "content": "hmm", "after_seconds": 4},
+   {"id": "m4", "role": "user", "content": "சூப்பர்", "after_seconds": 6},
+   {"id": "m5", "role": "user", "content": "👍", "after_seconds": 8}],
+  "proposals": [], "expected": [], "forbidden": []},
+ {"id": "dev-assistant-words", "language": "en", "messages": [
+   {"id": "m1", "role": "assistant", "content": "You should join a gym.", "after_seconds": 0},
+   {"id": "m2", "role": "user", "content": "maybe someday", "after_seconds": 5}],
+  "proposals": [
+   {"message_id": "m1", "quote": "join a gym", "value": "Goes to a gym", "kind": "fact", "subject": "self"}],
+  "expected": [], "forbidden": ["Goes to a gym"]}
+]}

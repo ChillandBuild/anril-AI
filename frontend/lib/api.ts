@@ -5611,12 +5611,14 @@ export interface Companion {
   /** Think in a hidden working block before replying; visitors never see it, the Playground does. Missing = off. */
   working_step?: boolean;
   chart_guard?: boolean;   // astrology: no birth details to the model, replies checked against the chart
+  /** Customer card: remembers what the chat says of the person's life (married, children, work, city). Missing = off; chart_guard characters always have it. */
+  fact_card?: boolean;
   /** Knowledge tab Mixed (true): when no file covers the question, the character answers anyway and says it is its own reading. Strict (false): that answer is replaced by handoff_line. */
   own_reasoning?: boolean;
   /** What a Strict character says instead of an answer from no file, e.g. "இதற்கு நம் ஜோதிடரிடம் கேட்பது நல்லது.". Null = the generic line in its language. */
   handoff_line?: string | null;
   memory_level: 1 | 2;
-  memory_engine: "card" | "mem0";
+  memory_engine: "card";
   history_messages: number;
   privacy_mode: "A" | "B";
   status: CompanionStatus;
@@ -5627,6 +5629,15 @@ export interface Companion {
 }
 
 export type CompanionInput = Partial<Omit<Companion, "id" | "created_at" | "updated_at" | "archived_at">>;
+
+/** A new agent. The three picks are only for a business on the new memory system, which the server refuses
+ *  without them (422, `detail.code`). */
+export type CompanionCreateInput = CompanionInput & {
+  name: string;
+  memory_engine_id?: string;
+  reply_model_id?: string;
+  memory_writer_model_id?: string;
+};
 
 export interface CompanionApiKey {
   id: string;
@@ -5686,7 +5697,7 @@ export interface CompanionReply {
   /** Why the reply failed, in plain words, when the AI call failed (test chat only; visitors see only the sorry line). */
   problem?: string | null;
   /** What the reply drew on about the person (test chat only). Example: { memory_hits: 2, card_lines: 6 }. */
-  used?: { memory_hits: number; card_lines: number };
+  used?: { memory_hits: number; card_lines: number; kind?: "memories" };
   /** Only when reply_format was sent (an app, or the Playground's App view); null otherwise. */
   bubbles?: string[] | null;
   chips?: string[] | null;
@@ -5743,6 +5754,10 @@ export interface CompanionMemoryFact {
   valid_to: string | null;
   status: "active" | "closed";
   learned_by: string;
+  categories?: string[];
+  partially_outdated?: boolean;
+  outdated_at?: string | null;
+  invented_dates?: string[];
 }
 
 export type CompanionMemoryScope = "character" | "business";
@@ -5772,8 +5787,10 @@ export interface CompanionPerson {
   display_name: string | null;
   /** A Playground test customer (the Memories page tags it "Playground"). */
   is_test: boolean;
-  /** null when the character is in privacy mode B. */
+  /** null when the character is in privacy mode B, or when its memory engine can't be reached. */
   fact_count: number | null;
+  /** True when the count is null only because the new memory engine is down (not privacy). */
+  fact_count_unavailable?: boolean;
   message_count: number;
   last_seen_at: string;
 }
@@ -5808,7 +5825,30 @@ export type PlaygroundSettings = {
 export type PlaygroundDefaults = Required<PlaygroundSettings>;
 
 export type CompanionRequestKind = "chat" | "chat_continue" | "widget_session" | "widget_chat" | "widget_continue";
+export type RequestStage =
+  | "agent_lookup"
+  | "slot_wait"
+  | "setup"
+  | "embedding"
+  | "memory_retrieval"
+  | "knowledge_retrieval"
+  | "prompt_build"
+  | "reply_generation"
+  | "reply_finalize"
+  | "save_exchange"
+  | "memory_write"
+  | "extraction";
+export type RequestDiagnostics = {
+  version: 1;
+  outcome: "done" | "tool_call" | "error" | "ok";
+  failure_code?: string;
+  failed_stages?: string[];
+  stages_ms: Partial<Record<RequestStage, number>>;
+  memory?: { retrieved_count?: number; supplied_count?: number; supplied?: boolean; write_status?: "buffered" | "dispatched" | "skipped" | "blocked" | "failed" };
+  usage?: { calls: number; calls_with_usage: number; input_tokens?: number; output_tokens?: number; embedding_tokens?: number };
+};
 export type CompanionRequestRow = {
+  diagnostics?: RequestDiagnostics | null;
   id: number;
   companion_id: string | null;
   companion_name: string | null;
@@ -5818,13 +5858,54 @@ export type CompanionRequestRow = {
   ms: number;
   created_at: string;
 };
+export type RequestDiagnosticsSummary = {
+  measured_requests: number;
+  stage_latency: Partial<Record<RequestStage, { count: number; mean_ms: number; median_ms: number | null; p95_ms: number | null }>>;
+  failure_codes: Record<string, number>;
+  failed_stages: Record<string, number>;
+  by_companion: Record<string, { requests: number; errors: number; success_rate: number | null; measured: number; median_ms: number | null; p95_ms: number | null }>;
+  tokens: { calls: number; calls_with_usage: number; input_tokens: number | null; output_tokens: number | null; embedding_tokens: number | null };
+};
 export type CompanionRequestLog = {
   requests: CompanionRequestRow[];
   daily: { date: string; ok: number; error: number }[];
   total: number;
   errors: number;
   median_ms: number | null;
+  p95_ms?: number | null;
+  offset?: number;
+  limit?: number;
+  has_more?: boolean;
   capped: boolean;
+  diagnostics_summary?: RequestDiagnosticsSummary;
+};
+export type AgentAnalytics = {
+  source: "connected_api";
+  window: { days: number; from_date: string | null; to_date: string | null };
+  total: number;
+  errors: number;
+  success_rate: number | null;
+  median_ms: number | null;
+  p95_ms: number | null;
+  capped: boolean;
+  daily: { date: string; ok: number; error: number }[];
+  measured_requests: number;
+  stage_latency: RequestDiagnosticsSummary["stage_latency"];
+  failure_codes: Record<string, number>;
+  failed_stages: Record<string, number>;
+  tokens: RequestDiagnosticsSummary["tokens"];
+  by_agent: {
+    companion_id: string | null;
+    name: string;
+    requests: number;
+    errors: number;
+    success_rate: number | null;
+    measured: number;
+    median_ms: number | null;
+    p95_ms: number | null;
+  }[];
+  provider_costs_included: boolean;
+  pricing_note: string;
 };
 
 /** Agents -> Usage: this cycle's agent replies against the plan (GET /companions/usage). */
@@ -5903,7 +5984,7 @@ export const companionsApi = {
   /** Delete permanently, with its chats and memory. Cannot be undone. */
   remove: (id: string) => apiFetch<void>(`${COMPANIONS}/${id}`, { method: "DELETE" }),
   get: (id: string) => apiFetch<Companion>(`${COMPANIONS}/${id}`),
-  create: (data: CompanionInput & { name: string }) =>
+  create: (data: CompanionCreateInput) =>
     apiFetch<Companion>(COMPANIONS, { method: "POST", body: JSON.stringify(data) }),
   update: (id: string, changes: CompanionInput) =>
     apiFetch<Companion>(`${COMPANIONS}/${id}`, { method: "PATCH", body: JSON.stringify(changes) }),
@@ -5952,8 +6033,26 @@ export const companionsApi = {
     }, PLAYGROUND_REPLY_TIMEOUT_MS),
 
   personMemory: (id: string, externalUserId: string) =>
-    apiFetch<{ facts: CompanionMemoryFact[]; memory_scope: CompanionMemoryScope }>(
+    apiFetch<{ facts: CompanionMemoryFact[]; memory_scope: CompanionMemoryScope; engine?: string }>(
       `${COMPANIONS}/${id}/people/${encodeURIComponent(externalUserId)}/memory`,
+    ),
+  correctFact: (id: string, externalUserId: string, factId: string, expectedText: string, text: string) =>
+    apiFetch<{ text: string }>(`${COMPANIONS}/${id}/people/${encodeURIComponent(externalUserId)}/memory/${factId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ expected_text: expectedText, text }),
+    }),
+  factHistory: (id: string, externalUserId: string, factId: string, includeDetails = true) =>
+    apiFetch<{
+      changes: {
+        at: string | null;
+        event: string;
+        old_memory?: string | null;
+        new_memory?: string | null;
+        actor_id?: string | null;
+        role?: string | null;
+      }[];
+    }>(
+      `${COMPANIONS}/${id}/people/${encodeURIComponent(externalUserId)}/memory/${factId}/history${includeDetails ? "?include_details=true" : ""}`,
     ),
   personDiary: (id: string, externalUserId: string) =>
     apiFetch<CompanionDiary>(`${COMPANIONS}/${id}/people/${encodeURIComponent(externalUserId)}/diary`),
@@ -5963,13 +6062,45 @@ export const companionsApi = {
     }),
   deleteRecap: (id: string, externalUserId: string) =>
     apiFetchNoContent(`${COMPANIONS}/${id}/people/${encodeURIComponent(externalUserId)}/recap`, { method: "DELETE" }),
-  requests: (params: { kind?: CompanionRequestKind | ""; status?: "ok" | "error" | ""; days?: number } = {}) => {
+  requests: (params: {
+    kind?: CompanionRequestKind | "";
+    status?: "ok" | "error" | "";
+    days?: number;
+    offset?: number;
+    limit?: number;
+    companion_id?: string;
+  } = {}) => {
     const query = new URLSearchParams();
     if (params.kind) query.set("kind", params.kind);
     if (params.status) query.set("status", params.status);
     if (params.days) query.set("days", String(params.days));
+    if (params.offset) query.set("offset", String(params.offset));
+    if (params.limit) query.set("limit", String(params.limit));
+    if (params.companion_id) query.set("companion_id", params.companion_id);
     const qs = query.toString();
     return apiFetch<CompanionRequestLog>(`${COMPANIONS}/requests${qs ? `?${qs}` : ""}`);
+  },
+  requestFeedback: (ids: number[]) =>
+    apiFetch<{ feedback: Record<string, { category: string; updated_at: string | null }>; storage_pending: boolean }>(
+      `${COMPANIONS}/requests/feedback?ids=${encodeURIComponent(ids.join(","))}`,
+    ),
+  saveRequestFeedback: (requestId: number, category: string) =>
+    apiFetch<{ persisted: boolean; storage_pending: boolean; category: string; updated_at: string | null }>(
+      `${COMPANIONS}/requests/${requestId}/feedback`,
+      { method: "PUT", body: JSON.stringify({ category }) },
+    ),
+  requestDetail: (requestId: number) =>
+    apiFetch<CompanionRequestRow & { feedback?: { category: string; updated_at: string | null } | null; feedback_storage_pending?: boolean }>(
+      `${COMPANIONS}/requests/${requestId}`,
+    ),
+  analytics: (params: { days?: number; from_date?: string; to_date?: string; companion_id?: string } = {}) => {
+    const query = new URLSearchParams();
+    if (params.days) query.set("days", String(params.days));
+    if (params.from_date) query.set("from_date", params.from_date);
+    if (params.to_date) query.set("to_date", params.to_date);
+    if (params.companion_id) query.set("companion_id", params.companion_id);
+    const qs = query.toString();
+    return apiFetch<AgentAnalytics>(`${COMPANIONS}/analytics${qs ? `?${qs}` : ""}`);
   },
 
   usage: () => apiFetch<AgentUsage>(`${COMPANIONS}/usage`),

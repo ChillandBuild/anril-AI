@@ -2,13 +2,24 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Archive, RotateCcw, Trash2 } from "lucide-react";
+import { Archive, GitCompareArrows, RotateCcw, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { companionKbApi, companionsApi, type ApiError, type Companion, type CompanionModel, type CompanionStatus, type KbCollection } from "@/lib/api";
-import { LANGUAGES, LANGUAGE_LABEL, MOODS, changedFields, collectionIdOf, linesToList, answerModeOf, genericHandoff, handoffLineOf, withIndustry, type AnswerMode } from "@/components/agents/characterForm";
+import {
+  agentConfigApi,
+  isLegacyPinned,
+  type AgentConfig,
+  type CatalogPayload,
+  type CustomerAllowedPolicy,
+  type EffectiveConfig,
+} from "@/lib/agentConfigApi";
+import { LANGUAGES, LANGUAGE_LABEL, MOODS, changedFields, collectionIdOf, isLegacyCompanion, linesToList, answerModeOf, genericHandoff, handoffLineOf, withIndustry, type AnswerMode } from "@/components/agents/characterForm";
 import { saveErrorMessage } from "@/components/agents/formErrors";
 import { BTN_PRIMARY, BTN_SECONDARY, CARD, Field, INPUT, StatusPill } from "@/components/agents/ui";
 import { CharacterDeleteDialog } from "@/components/agents/CharacterDeleteDialog";
+import { AgentConfigPanel } from "@/components/agents/AgentConfigPanel";
+import { ConfigHistory } from "@/components/agents/ConfigHistory";
+import { MigrationPreviewDialog } from "@/components/agents/MigrationPreviewDialog";
 import { Select } from "@/components/ui/Select";
 import { SegmentedControl, type SegmentOption } from "@/components/ui/SegmentedControl";
 
@@ -19,14 +30,22 @@ export const STATUS_OPTIONS: { value: CompanionStatus; label: string; dot: strin
   { value: "paused", label: "Paused", dot: "#d97706" },
 ];
 
-type Tab = "persona" | "memory" | "knowledge";
+type Tab = "persona" | "memory" | "knowledge" | "ai-config";
 type Errors = Record<string, string>;
 
-const TABS: { id: Tab; label: string }[] = [
+const BASE_TABS: { id: Tab; label: string }[] = [
   { id: "persona", label: "Persona" },
   { id: "memory", label: "Memory" },
   { id: "knowledge", label: "Knowledge" },
 ];
+
+export interface CharacterEditorProps {
+  initial: Companion;
+  initialAgentConfig?: AgentConfig | null;
+  initialEffectiveConfig?: EffectiveConfig | null;
+  initialAllowedPolicy?: CustomerAllowedPolicy | null;
+  initialCatalog?: CatalogPayload | null;
+}
 
 /**
  * Edit one character. Example: the owner opens Maya, sets
@@ -34,7 +53,13 @@ const TABS: { id: Tab; label: string }[] = [
  * one PATCH with just those three fields. Switching "Answer from its own reasoning"
  * off sends just { own_reasoning: false }.
  */
-export function CharacterEditor({ initial }: { initial: Companion }) {
+export function CharacterEditor({
+  initial,
+  initialAgentConfig,
+  initialEffectiveConfig,
+  initialAllowedPolicy,
+  initialCatalog,
+}: CharacterEditorProps) {
   const [saved, setSaved] = useState(initial);
   const [draft, setDraft] = useState(initial);
   const [tab, setTab] = useState<Tab>("persona");
@@ -44,8 +69,67 @@ export function CharacterEditor({ initial }: { initial: Companion }) {
   const [justSaved, setJustSaved] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [agentConfig, setAgentConfig] = useState<AgentConfig | null>(initialAgentConfig ?? null);
+  const [effectiveConfig, setEffectiveConfig] = useState<EffectiveConfig | null>(initialEffectiveConfig ?? null);
+  const [allowedPolicy, setAllowedPolicy] = useState<CustomerAllowedPolicy | null>(initialAllowedPolicy ?? null);
+  const [catalog, setCatalog] = useState<CatalogPayload | null>(initialCatalog ?? null);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [configLoadError, setConfigLoadError] = useState<string | null>(null);
+  const [migrationOpen, setMigrationOpen] = useState(false);
+  // The panel keeps its own copy of the settings: a new number makes it start again from freshly loaded ones.
+  const [loads, setLoads] = useState(0);
+  const [saves, setSaves] = useState(0);
   const router = useRouter();
   const archived = Boolean(saved.archived_at);
+
+  const loadAgentConfig = useCallback(async () => {
+    setConfigLoadError(null);
+    setCatalogError(null);
+    const [cfgRes, catRes] = await Promise.allSettled([
+      agentConfigApi.getConfig(saved.id),
+      agentConfigApi.getCatalog(),
+    ]);
+
+    if (cfgRes.status === "fulfilled") {
+      const bundle = cfgRes.value;
+      setAgentConfig(bundle.config ?? null);
+      setEffectiveConfig(bundle.effective);
+      setLoads((n) => n + 1);
+      if (bundle.allowed) setAllowedPolicy(bundle.allowed);
+      if (bundle.catalog) {
+        setCatalog(bundle.catalog);
+        setCatalogError(null);
+      } else if (catRes.status === "fulfilled") {
+        setCatalog(catRes.value);
+        setCatalogError(
+          catRes.value.policy_configured === false
+            ? "Could not load your model choices, so changes are paused."
+            : null,
+        );
+      } else {
+        setCatalog(null);
+        setCatalogError("Could not load your model choices, so changes are paused.");
+      }
+    } else {
+      const status = (cfgRes.reason as { status?: number } | undefined)?.status;
+      // 503: the server has no settings store yet, so there is nothing to show or retry.
+      if (status !== 404 && status !== 503) {
+        setConfigLoadError("Could not load your model choices, so changes are paused.");
+      }
+    }
+  }, [saved.id]);
+
+  useEffect(() => {
+    if (initialAgentConfig !== undefined || initialEffectiveConfig !== undefined) return;
+    loadAgentConfig();
+  }, [initialAgentConfig, initialEffectiveConfig, loadAgentConfig]);
+
+  const legacyPinned = isLegacyPinned(effectiveConfig, agentConfig) && isLegacyCompanion(saved);
+  // Hidden unless this build switches it on (off in production); the backend answers 404 for it too.
+  const settingsScreen = ["1", "true"].includes(process.env.NEXT_PUBLIC_RELEASE_B_SETTINGS_UI_ENABLED ?? "");
+  const tabs = agentConfig && settingsScreen
+    ? [...BASE_TABS, { id: "ai-config" as Tab, label: "AI & Memory Settings" }]
+    : BASE_TABS;
 
   const restore = async () => {
     setRestoring(true);
@@ -152,8 +236,20 @@ export function CharacterEditor({ initial }: { initial: Companion }) {
         </div>
       )}
 
-      <div role="tablist" aria-label="Character settings" className="flex gap-1 border-b border-border-subtle">
-        {TABS.map((t) => {
+      {configLoadError && !agentConfig && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/20 bg-danger/5 px-4 py-3 text-xs text-danger"
+        >
+          <span>{configLoadError}</span>
+          <button type="button" onClick={loadAgentConfig} className={BTN_SECONDARY}>
+            Retry
+          </button>
+        </div>
+      )}
+
+      <div role="tablist" aria-label="Character settings" className="flex gap-1 overflow-x-auto border-b border-border-subtle whitespace-nowrap">
+        {tabs.map((t) => {
           const hasError = Object.keys(errors).some((f) => errors[f] && tabOf(f) === t.id);
           return (
             <button
@@ -165,7 +261,7 @@ export function CharacterEditor({ initial }: { initial: Companion }) {
               aria-controls={`panel-${t.id}`}
               onClick={() => setTab(t.id)}
               className={cn(
-                "-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors",
+                "-mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium transition-colors",
                 tab === t.id ? "border-primary text-primary" : "border-transparent text-ink-secondary hover:text-ink",
               )}
             >
@@ -176,16 +272,82 @@ export function CharacterEditor({ initial }: { initial: Companion }) {
         })}
       </div>
 
-      <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className={CARD}>
-        {tab === "persona" && <PersonaTab draft={draft} set={set} errors={errors} />}
-        {tab === "memory" && <MemoryTab draft={draft} set={set} errors={errors} />}
-        {tab === "knowledge" && <KnowledgeTab draft={draft} set={set} errors={errors} />}
-      </div>
+      {tab === "ai-config" && agentConfig && effectiveConfig ? (
+        <div role="tabpanel" id="panel-ai-config" aria-labelledby="tab-ai-config" className="space-y-4">
+          <AgentConfigPanel
+            key={loads}
+            agentId={saved.id}
+            initialConfig={agentConfig}
+            initialEffective={effectiveConfig}
+            allowedPolicy={allowedPolicy}
+            catalog={catalog}
+            catalogError={catalogError}
+            onReload={async () => {
+              await loadAgentConfig();
+              setSaves((n) => n + 1);   // the history below shows the other person's version too
+            }}
+            onSaved={(nextCfg, nextEff) => {
+              setAgentConfig(nextCfg);
+              setEffectiveConfig(nextEff);
+              setSaves((n) => n + 1);
+            }}
+          />
+          {effectiveConfig.mode !== "legacy_pinned" && (
+            <section id="settings-history" aria-label="Settings history" className="scroll-mt-4 space-y-3">
+              <h2 className="text-sm font-semibold text-ink">Settings history</h2>
+              <ConfigHistory key={saves} characterId={saved.id} onRestored={() => void loadAgentConfig()} />
+            </section>
+          )}
+        </div>
+      ) : (
+        <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className={CARD}>
+          {tab === "persona" && <PersonaTab draft={draft} set={set} errors={errors} />}
+          {tab === "memory" && <MemoryTab draft={draft} set={set} errors={errors} />}
+          {tab === "knowledge" && <KnowledgeTab draft={draft} set={set} errors={errors} />}
+        </div>
+      )}
+
+      {legacyPinned && (
+        <div className={cn(CARD, "flex flex-wrap items-center justify-between gap-3 border-dashed")}>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-sm font-semibold text-ink">Legacy memory engine pinned</p>
+              <span className="rounded-full bg-surface-mid px-2 py-0.5 font-mono text-[11px] text-ink-secondary">
+                {effectiveConfig?.engine ?? saved.memory_engine}
+              </span>
+            </div>
+            <p className="mt-0.5 text-xs text-ink-secondary">
+              Existing settings stay unchanged until you explicitly run a verified migration.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMigrationOpen(true)}
+            className={BTN_SECONDARY}
+          >
+            <GitCompareArrows size={15} aria-hidden="true" />
+            Preview migration
+          </button>
+        </div>
+      )}
+
+      <MigrationPreviewDialog
+        open={migrationOpen}
+        agentId={saved.id}
+        agentName={saved.name}
+        sourceEngine={(effectiveConfig?.engine as "card" | "card_v2" | "mem0_oss" | "ninai") ?? saved.memory_engine}
+        onClose={() => setMigrationOpen(false)}
+        onAcknowledged={() => {
+          setMigrationOpen(false);
+          // Nothing moves yet: the server refuses to run a migration until it can copy into the new engine.
+          setMessage("Preview read. Moving memories to the new engine isn't available yet, so nothing has changed.");
+        }}
+      />
     </div>
   );
 }
 
-const MEMORY_FIELDS = new Set(["memory_level", "memory_engine", "history_messages", "privacy_mode"]);
+const MEMORY_FIELDS = new Set(["memory_level", "memory_engine", "history_messages", "privacy_mode", "fact_card"]);
 function tabOf(field: string): Tab {
   if (MEMORY_FIELDS.has(field)) return "memory";
   if (field === "knowledge_collection_id" || field === "own_reasoning" || field === "handoff_line" || field === "full_main_resource") return "knowledge";
@@ -416,22 +578,6 @@ function MemoryTab({ draft, set, errors }: TabProps) {
           />
         </div>
       </Field>
-      {draft.memory_level === 2 && (
-        <Field id="memory_engine" label="Memory engine" error={errors.memory_engine}>
-          <div>
-            <SegmentedControl
-              id="memory_engine"
-              aria-labelledby="memory_engine-label"
-              value={draft.memory_engine}
-              onChange={(v) => set("memory_engine", v)}
-              options={[
-                { value: "card", label: "Card (built in)" },
-                { value: "mem0", label: "mem0" },
-              ]}
-            />
-          </div>
-        </Field>
-      )}
       <Field id="history_messages" label="Recent messages read" hint="2 to 50. Every reply reads this many recent messages." error={errors.history_messages}>
         <input
           id="history_messages"
@@ -455,7 +601,42 @@ function MemoryTab({ draft, set, errors }: TabProps) {
           ]}
         />
       </Field>
+      {process.env.NEXT_PUBLIC_COMPANION_FACT_CARD_ENABLED === "true" && (
+        <FactCardField draft={draft} set={set} errors={errors} />
+      )}
     </div>
+  );
+}
+
+/**
+ * Memory tab "Customer card". Example: a tuition helper with it on hears "En paiyan 8th padikkiraan" once and
+ * still knows "has children" next week. Chart-checked characters (astrology) always keep the card, so for them
+ * the box shows ticked and locked.
+ */
+export function FactCardField({ draft, set }: TabProps) {
+  // The saved character has no fact_card key until DRAFT_companion_fact_card.sql runs, and saving one would fail.
+  // Hidden until then; it appears by itself once the column exists.
+  if (!("fact_card" in draft)) return null;
+  const locked = draft.chart_guard ?? false;
+  return (
+    <label className={`flex items-start gap-2 text-sm font-medium text-ink md:col-span-2 ${locked ? "cursor-not-allowed opacity-70" : "cursor-pointer"}`}>
+      <input
+        type="checkbox"
+        id="fact_card"
+        checked={locked || (draft.fact_card ?? false)}
+        disabled={locked}
+        onChange={(e) => set("fact_card", e.target.checked)}
+        className="mt-1 h-3.5 w-3.5 accent-primary"
+      />
+      <span>
+        Customer card
+        <span className="mt-0.5 block text-xs font-normal text-ink-muted">
+          {locked
+            ? "Always on for chart-checked characters."
+            : "Remembers what each person says about their life (married, children, work, city) and uses it in later chats. Works while memory is on. Each reply waits a moment longer while the message is read."}
+        </span>
+      </span>
+    </label>
   );
 }
 

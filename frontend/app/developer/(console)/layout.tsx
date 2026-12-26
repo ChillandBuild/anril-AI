@@ -16,7 +16,7 @@ export default async function DeveloperLayout({ children }: { children: React.Re
 
   return (
     <div className="min-h-screen bg-background lg:flex">
-      <DeveloperSidebar userEmail={user.email || ""} />
+      <DeveloperSidebar userEmail={user.email || ""} memoryLab={process.env.MEMORY_LAB === "developer"} />
       <main className="min-w-0 flex-1">{children}</main>
     </div>
   );

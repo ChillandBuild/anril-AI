@@ -8,16 +8,18 @@ backstory can't open a fake "[PLATFORM RULES]" header of its own.
 """
 import re
 from collections.abc import Mapping
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from app.companion import request_diagnostics
 from app.companion.birth_guard import strip_app_data, strip_birth_text
 from app.companion.kb.types import KbResult, Passage
 from app.companion.languages import LANGUAGES, read_language
 from app.companion.platform_rules import (
     MOODS, OUTPUT_RULE, OWN_REASONING_ALLOWED, OWN_REASONING_OFF, PLATFORM_RULES, WORKING_RULE,
 )
+from app.companion.reply_clock import reply_clock
 
 if TYPE_CHECKING:   # reply_format imports fence from here, so the real import is inside build_messages
     from app.companion.reply_format import ReplyFormat
@@ -376,13 +378,12 @@ def knowledge_block(kb: KbResult | None) -> str:
 DEFAULT_ZONE = "Asia/Kolkata"     # = memory_card.DEFAULT_ZONE
 
 
-def _character_today(settings: Mapping) -> date:
-    """Today in the character's zone, else India. The engine passes the person's own today instead."""
+def _character_clock(settings: Mapping) -> str:
     try:
         zone = ZoneInfo(str(settings.get("timezone") or DEFAULT_ZONE).strip())
     except (ZoneInfoNotFoundError, ValueError):
         zone = ZoneInfo(DEFAULT_ZONE)
-    return datetime.now(zone).date()
+    return reply_clock(datetime.now(timezone.utc), zone.key)
 
 
 def today_block(today: date) -> str:
@@ -397,9 +398,11 @@ def build_messages(settings: Mapping, mood: str, kb: KbResult | None, memory_con
                    app_data: str | None = None, who: str | None = None,
                    reply_format: "ReplyFormat | None" = None, earlier: str | None = None,
                    earlier_remedy: str | None = None, record: str | None = None,
-                   topics: set[str] | None = None, no_window: bool = False) -> list[dict]:
-    """settings is a companions row (or any mapping with the character-card keys). today: the person's
-    own date (their app's zone); None = the character's zone, else India. app_data: what the client's
+                   topics: set[str] | None = None, no_window: bool = False,
+                   clock: str | None = None) -> list[dict]:
+    """settings is a companions row (or any mapping with the character-card keys). clock is the person's
+    live clock. Without a clock, today pins a date for replay, or the character's zone supplies the live clock.
+    app_data: what the client's
     app sent about this person with this message (models.app_data_text); None = no APP DATA section.
     who: who_block(...), placed just before APP DATA; None = no WHO section. reply_format: the request's
     chat-bubble format; its [REPLY FORMAT] section goes right after OUTPUT. None = no section.
@@ -409,6 +412,7 @@ def build_messages(settings: Mapping, mood: str, kb: KbResult | None, memory_con
     record: CHAT RECORD block prepended to the final user turn (never to history/memory/KB).
     no_window: code drops any window line this turn (a sensitive question, a married person's marriage date), so
     the prompt asks for none."""
+    original_memory = memory_context
     guard = bool(settings.get("chart_guard"))
     if guard:   # birth date, time and place never reach the model (birth_guard.py)
         app_data = strip_app_data(app_data)
@@ -421,7 +425,7 @@ def build_messages(settings: Mapping, mood: str, kb: KbResult | None, memory_con
     sections.append(_character_block(settings, topics=topics, small_talk=small_talk))
     current = mood if mood in MOODS else (settings.get("default_mood") or "calm")
     sections.append(f"[MOOD]\nYour current mood with this user: {current}. Let it colour your tone, not your facts.")
-    sections.append(today_block(today or _character_today(settings)))
+    sections.append(clock or (today_block(today) if today is not None else _character_clock(settings)))
     if settings.get("working_step") and not small_talk:   # not for small talk
         sections.append(WORKING_RULE)
     sections.append(OUTPUT_RULE)
@@ -439,7 +443,9 @@ def build_messages(settings: Mapping, mood: str, kb: KbResult | None, memory_con
     sections.append(knowledge_block(kb))
     if guard:
         sections.append(chart_rules(app_data))
-    sections.append(MEMORY_LABEL + "\n" + (fence(memory_context or "") or "none"))
+    memory_text = fence(memory_context or "")
+    request_diagnostics.supplied(bool(memory_text), intact=memory_context == original_memory)
+    sections.append(MEMORY_LABEL + "\n" + (memory_text or "none"))
     if who:
         sections.append(who)
     if app_data and fence(app_data):

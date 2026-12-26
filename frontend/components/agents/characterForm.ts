@@ -100,6 +100,7 @@ export function changedFields(original: Companion, draft: Companion): CompanionI
   if (ownReasoningOn(original) !== ownReasoningOn(draft)) out.own_reasoning = ownReasoningOn(draft);
   if ((original.full_main_resource ?? false) !== (draft.full_main_resource ?? false)) out.full_main_resource = draft.full_main_resource ?? false;
   if ((original.working_step ?? false) !== (draft.working_step ?? false)) out.working_step = draft.working_step ?? false;
+  if ((original.fact_card ?? false) !== (draft.fact_card ?? false)) out.fact_card = draft.fact_card ?? false;
   if (handoffLineOf(original).trim() !== handoffLineOf(draft).trim()) out.handoff_line = handoffLineOf(draft).trim() || null;
   // Missing and null both mean "same as the AI model", so an untouched older character sends nothing.
   if ((original.small_talk_model ?? null) !== (draft.small_talk_model ?? null)) out.small_talk_model = draft.small_talk_model ?? null;
@@ -110,4 +111,12 @@ export function changedFields(original: Companion, draft: Companion): CompanionI
  * Example: "jothidar ai " matches "Jothidar AI"; "Jothidar" does not. */
 export function nameMatches(typed: string, name: string): boolean {
   return typed.trim().length > 0 && typed.trim().toLowerCase() === name.trim().toLowerCase();
+}
+
+/**
+ * Legacy agents (no Release B config saved yet) remain pinned to their existing memory engine
+ * and settings until an owner explicitly runs a previewed, verified migration.
+ */
+export function isLegacyCompanion(c: Pick<Companion, "memory_engine">): boolean {
+  return c.memory_engine === "card";
 }

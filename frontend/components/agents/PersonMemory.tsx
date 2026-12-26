@@ -30,6 +30,10 @@ export function PersonMemory({
   person: CompanionPerson;
   onForgotten: () => void;
 }) {
+  const [engine, setEngine] = useState<string | null>(null);
+  const [loadedScope, setLoadedScope] = useState("");
+  const requestId = useRef(0);
+  const scope = JSON.stringify([characterId, person.external_user_id]);
   const [facts, setFacts] = useState<CompanionMemoryFact[] | null>(null);
   const [error, setError] = useState("");
   const [privateReason, setPrivateReason] = useState("");
@@ -42,12 +46,15 @@ export function PersonMemory({
     setError("");
     setPrivateReason("");
     setFacts(null);
+    setEngine(null);
+    setLoadedScope("");
+    const request = ++requestId.current;
     companionsApi
       .personMemory(characterId, person.external_user_id)
-      .then((r) => setFacts(r.facts))
-      .catch((e: ApiError) => (e.status === 403 ? setPrivateReason(e.message) : setError(e.message || "Could not load the memory.")));
-  }, [characterId, person.external_user_id]);
-  useEffect(load, [load]);
+      .then((r) => { if (request === requestId.current) { setFacts(r.facts); setEngine(r.engine ?? null); setLoadedScope(scope); } })
+      .catch((e: ApiError) => { if (request === requestId.current) { if (e.status === 403) setPrivateReason(e.message); else setError(e.message || "Could not load the memory."); } });
+  }, [characterId, person.external_user_id, scope]);
+  useEffect(() => { const requests = requestId; setView("list"); setConfirmForget(false); load(); return () => { requests.current++; }; }, [load]);
 
   const deleteFact = async (fact: CompanionMemoryFact) => {
     try {
@@ -94,30 +101,45 @@ export function PersonMemory({
         </div>
       ) : facts === null && !error ? (
         <LoadingRows rows={3} />
-      ) : facts ? (
+      ) : facts && loadedScope === scope ? (
         <>
-          <div role="tablist" aria-label="View" className="flex gap-1">
-            {(["list", "diary", "graph"] as const).map((v) => (
+          <div role="tablist" aria-label="View" className="flex flex-wrap gap-1 border-b border-border-subtle">
+            {(engine === "mem0_oss" ? (["list", "graph"] as const) : (["list", "diary", "graph"] as const)).map((v) => (
               <button
                 key={v}
                 type="button"
                 role="tab"
                 aria-selected={view === v}
                 onClick={() => setView(v)}
-                className={cn("rounded-lg px-3 py-1 text-xs font-medium capitalize", view === v ? "bg-primary/10 text-primary" : "text-ink-secondary hover:bg-surface-mid")}
+                className={cn(
+                  "-mb-px border-b-2 px-3 py-2 text-xs font-semibold capitalize transition-colors",
+                  view === v ? "border-primary text-primary" : "border-transparent text-ink-secondary hover:text-ink",
+                )}
               >
-                {v}
+                {v === "list" ? "Memories" : v === "graph" ? "Fact graph" : "Diary"}
               </button>
             ))}
           </div>
-          {view === "diary" ? (
+          {view === "diary" && engine !== "mem0_oss" ? (
             <DiaryView characterId={characterId} externalUserId={person.external_user_id} name={name} />
           ) : facts.length === 0 ? (
             <p className="text-sm text-ink-secondary">No facts remembered about {name} yet.</p>
           ) : view === "list" ? (
-            <FactList facts={facts} onDelete={deleteFact} />
+            engine === "mem0_oss" ? (
+              <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_240px]">
+                <FactList key={scope} facts={facts} onDelete={deleteFact} native characterId={characterId} externalUserId={person.external_user_id} onReload={load} />
+                <aside className="space-y-3">
+                  <ProfileSnapshot native count={facts.length} />
+                </aside>
+              </div>
+            ) : (
+              <FactList key={scope} facts={facts} onDelete={deleteFact} native={false} characterId={characterId} externalUserId={person.external_user_id} onReload={load} />
+            )
           ) : (
-            <FactGraph name={name} facts={facts} />
+            <div className="space-y-2">
+              <GraphLockNote native={engine === "mem0_oss"} />
+              <FactGraph name={name} facts={facts} />
+            </div>
           )}
         </>
       ) : null}
@@ -137,27 +159,229 @@ export function PersonMemory({
   );
 }
 
-function FactList({ facts, onDelete }: { facts: CompanionMemoryFact[]; onDelete: (f: CompanionMemoryFact) => void }) {
+export function FactList({ facts, onDelete, native, characterId, externalUserId, onReload }: { facts: CompanionMemoryFact[]; onDelete: (f: CompanionMemoryFact) => void; native: boolean; characterId: string; externalUserId: string; onReload: () => void }) {
+  const [filter, setFilter] = useState<string>("all");
+  const filterTags = useMemo(() => {
+    const tags = new Set<string>();
+    for (const f of facts) {
+      tags.add(SECTION_LABEL[f.section]);
+      if (Array.isArray(f.categories)) {
+        for (const c of f.categories) tags.add(c);
+      }
+    }
+    return Array.from(tags);
+  }, [facts]);
+
+  const visible = useMemo(() => {
+    if (filter === "all") return facts;
+    return facts.filter(
+      (f) => SECTION_LABEL[f.section] === filter || (Array.isArray(f.categories) && f.categories.includes(filter)),
+    );
+  }, [facts, filter]);
+
   return (
-    <ul className="divide-y divide-border-subtle">
-      {facts.map((f) => (
-        <li key={f.id} className="flex items-start gap-3 py-2.5">
-          <span className="mt-0.5 w-16 shrink-0 text-xs font-medium uppercase tracking-wide text-ink-muted">{SECTION_LABEL[f.section]}</span>
-          <div className="min-w-0 flex-1">
-            <p className={cn("text-sm text-ink", f.status === "closed" && "text-ink-muted line-through")}>{f.text}</p>
-            <p className="text-xs text-ink-muted">
-              Learned by {f.learned_by}
-              {f.valid_from ? ` · since ${formatDate(f.valid_from)}` : ""}
-              {f.status === "closed" ? ` · no longer true${f.valid_to ? ` from ${formatDate(f.valid_to)}` : ""}` : ""}
-            </p>
-          </div>
-          <button type="button" onClick={() => onDelete(f)} aria-label={`Delete fact: ${f.text}`} className="rounded-lg p-1.5 text-ink-muted hover:bg-danger/5 hover:text-danger">
-            <Trash2 size={14} aria-hidden="true" />
+    <div className="space-y-3">
+      {filterTags.length > 1 && (
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter memories by topic">
+          <button
+            type="button"
+            aria-pressed={filter === "all"}
+            onClick={() => setFilter("all")}
+            className={cn(
+              "rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors",
+              filter === "all"
+                ? "border-primary/40 bg-primary/10 text-primary"
+                : "border-border-subtle bg-white text-ink-secondary hover:bg-surface-mid",
+            )}
+          >
+            All ({facts.length})
           </button>
-        </li>
-      ))}
-    </ul>
+          {filterTags.map((tag) => (
+            <button
+              key={tag}
+              type="button"
+              aria-pressed={filter === tag}
+              onClick={() => setFilter(tag)}
+              className={cn(
+                "rounded-md border px-2.5 py-1 text-[11px] font-semibold capitalize transition-colors",
+                filter === tag
+                  ? "border-primary/40 bg-primary/10 text-primary"
+                  : "border-border-subtle bg-white text-ink-secondary hover:bg-surface-mid",
+              )}
+            >
+              {tag.replace(/_/g, " ")}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="overflow-hidden rounded-xl border border-border-subtle">
+        <div className="flex items-center justify-between border-b border-border-subtle px-4 py-2.5">
+          <div>
+            <h3 className="text-sm font-semibold text-ink">Memory explorer</h3>
+            <p className="text-[11px] text-ink-muted">Facts learned from conversations</p>
+          </div>
+          <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-primary">
+            {visible.length} {visible.length === 1 ? "fact" : "facts"}
+          </span>
+        </div>
+        <ul className="divide-y divide-border-subtle">
+          {visible.map((f) => (
+            <li key={f.id} className="px-4 py-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="rounded bg-primary/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-primary">
+                    {SECTION_LABEL[f.section]}
+                  </span>
+                  {f.categories?.map((cat) => (
+                    <span
+                      key={cat}
+                      className="rounded bg-surface-mid px-2 py-0.5 text-[10px] font-medium capitalize text-ink-secondary"
+                    >
+                      {cat.replace(/_/g, " ")}
+                    </span>
+                  ))}
+                  {f.partially_outdated && (
+                    <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                      Partially outdated
+                    </span>
+                  )}
+                  {f.invented_dates && f.invented_dates.length > 0 && (
+                    <span className="rounded bg-danger/10 px-2 py-0.5 text-[10px] font-semibold text-danger">
+                      Unverified date
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onDelete(f)}
+                  aria-label={`Delete fact: ${f.text}`}
+                  className="shrink-0 rounded-lg p-1 text-ink-muted hover:bg-danger/5 hover:text-danger"
+                >
+                  <Trash2 size={14} aria-hidden="true" />
+                </button>
+              </div>
+              {native && <FactActions key={f.id} fact={f} characterId={characterId} externalUserId={externalUserId} onReload={onReload} />}
+              <p className={cn("mt-1.5 text-sm text-ink", f.status === "closed" && "text-ink-muted line-through")}>
+                {f.text}
+              </p>
+              <p className="mt-1 text-[11px] text-ink-muted">
+                Learned by {f.learned_by}
+                {f.valid_from ? ` · since ${formatDate(f.valid_from)}` : ""}
+                {f.status === "closed" ? ` · no longer true${f.valid_to ? ` from ${formatDate(f.valid_to)}` : ""}` : ""}
+              </p>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
   );
+}
+
+
+function FactActions({ fact, characterId, externalUserId, onReload }: { fact: CompanionMemoryFact; characterId: string; externalUserId: string; onReload: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(fact.text);
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [history, setHistory] = useState<{
+    at: string | null;
+    event: string;
+    old_memory?: string | null;
+    new_memory?: string | null;
+    actor_id?: string | null;
+    role?: string | null;
+  }[] | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const loadHistory = async () => {
+    if (showHistory) { setShowHistory(false); return; }
+    setShowHistory(true);
+    setError("");
+    setBusy(true);
+    try { const result = await companionsApi.factHistory(characterId, externalUserId, fact.id); if (mounted.current) setHistory(result.changes); }
+    catch (e) { if (mounted.current) setError((e as Error).message || "Could not load history."); }
+    finally { if (mounted.current) setBusy(false); }
+  };
+  const save = async () => {
+    setBusy(true); setError("");
+    try { await companionsApi.correctFact(characterId, externalUserId, fact.id, fact.text, text.trim()); if (mounted.current) onReload(); }
+    catch (e) { if (mounted.current) { setError((e as Error).message || "Could not update this fact."); setConfirm(false); } }
+    finally { if (mounted.current) setBusy(false); }
+  };
+  return <div className="mt-2 space-y-2 text-xs">
+    <div className="flex flex-wrap gap-2">
+      <button type="button" className={BTN_SECONDARY} aria-label={`Edit fact: ${fact.text}`} onClick={() => { setEditing(true); setText(fact.text); setError(""); }}>Edit</button>
+      <button type="button" className={BTN_SECONDARY} aria-expanded={showHistory} aria-label={`History for fact: ${fact.text}`} onClick={() => void loadHistory()}>History</button>
+    </div>
+    {editing && <div className="space-y-2"><label className="block" htmlFor={`edit-fact-${fact.id}`}>Corrected fact</label><textarea id={`edit-fact-${fact.id}`} className="w-full rounded-lg border border-border-subtle p-2 text-sm" value={text} onChange={(e) => { setText(e.target.value); setConfirm(false); }} />
+      {!confirm ? <div className="flex gap-2"><button type="button" className={BTN_SECONDARY} disabled={!text.trim() || text.trim() === fact.text || busy} onClick={() => setConfirm(true)}>Review correction</button><button type="button" className={BTN_SECONDARY} onClick={() => setEditing(false)}>Cancel</button></div> : <div role="alertdialog" aria-label="Confirm fact correction" className="space-y-2 rounded-lg bg-surface-mid p-3"><p>Saving may re-embed this fact and incur a provider charge. Confirm to update it.</p><div className="flex gap-2"><button type="button" className={BTN_SECONDARY} disabled={busy} onClick={() => void save()}>{busy ? "Saving…" : "Confirm correction"}</button><button type="button" className={BTN_SECONDARY} disabled={busy} onClick={() => setConfirm(false)}>Cancel</button></div></div>}
+    </div>}
+    {error && <p role="alert" className="text-danger">{error}</p>}
+    {showHistory && (
+      <div aria-live="polite" className="rounded-lg border border-border-subtle bg-surface-mid/30 p-2.5">
+        {busy && !history ? (
+          "Loading history…"
+        ) : history ? (
+          history.length ? (
+            <ul className="space-y-2">
+              {history.map((change, i) => {
+                const sourceLabel = change.actor_id || change.role || "Not recorded";
+                const eventLabel =
+                  change.event === "ADD"
+                    ? "Added"
+                    : change.event === "UPDATE"
+                      ? "Updated"
+                      : change.event === "DELETE"
+                        ? "Deleted"
+                        : change.event;
+                return (
+                  <li key={i} className="space-y-1 border-b border-border-subtle pb-2 last:border-b-0 last:pb-0">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <span className={cn(
+                        "rounded-full px-2 py-0.5 text-[10px] font-semibold",
+                        change.event === "DELETE"
+                          ? "bg-danger/10 text-danger"
+                          : change.event === "UPDATE"
+                            ? "bg-primary/10 text-primary"
+                            : "bg-success/10 text-success",
+                      )}>
+                        {eventLabel}
+                      </span>
+                      <span className="text-[11px] text-ink-muted">
+                        {change.at ? formatDate(change.at) : "Time not available"} · Source: {sourceLabel}
+                      </span>
+                    </div>
+                    {change.old_memory != null || change.new_memory != null ? (
+                      <div className="space-y-0.5 text-[11px]">
+                        {change.old_memory != null && (
+                          <p className="text-ink-muted">
+                            <span className="font-medium">Previous:</span>{" "}
+                            <span className="line-through">{change.old_memory || "—"}</span>
+                          </p>
+                        )}
+                        {change.new_memory != null && (
+                          <p className="text-ink">
+                            <span className="font-medium">Current:</span> {change.new_memory || "—"}
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-ink-muted">Previous/current text not recorded for this entry.</p>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            "No history available."
+          )
+        ) : null}
+      </div>
+    )}
+  </div>;
 }
 
 /** "2026-11-09" → "9 Nov 2026", read as a calendar day (never shifted by the viewer's timezone). */
@@ -176,20 +400,34 @@ function recapLabel(day: string | null): string {
 
 type DiaryTarget = { kind: "today" } | { kind: "day"; day: string };
 
+/** 409: this character's memory system keeps no diary. That's a fact to state, not a failure to retry. */
+export function diaryLoadFailure(e: ApiError): { kind: "not_kept" | "error"; message: string } {
+  if (e.status === 409) {
+    return { kind: "not_kept", message: e.message || "The diary isn't available for this character's memory system." };
+  }
+  return { kind: "error", message: e.message || "Could not load the diary." };
+}
+
 /** The character's own diary about this person: what it re-reads before each reply. */
 function DiaryView({ characterId, externalUserId, name }: { characterId: string; externalUserId: string; name: string }) {
   const [diary, setDiary] = useState<CompanionDiary | null>(null);
   const [error, setError] = useState("");
+  const [notKept, setNotKept] = useState("");
   const [target, setTarget] = useState<DiaryTarget | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(() => {
     setError("");
+    setNotKept("");
     setDiary(null);
     companionsApi
       .personDiary(characterId, externalUserId)
       .then(setDiary)
-      .catch((e: ApiError) => setError(e.message || "Could not load the diary."));
+      .catch((e: ApiError) => {
+        const out = diaryLoadFailure(e);
+        if (out.kind === "not_kept") setNotKept(out.message);
+        else setError(out.message);
+      });
   }, [characterId, externalUserId]);
   useEffect(load, [load]);
 
@@ -213,6 +451,7 @@ function DiaryView({ characterId, externalUserId, name }: { characterId: string;
     }
   };
 
+  if (notKept) return <p className="text-sm text-ink-secondary">{notKept}</p>;
   if (error) return <ErrorNote message={error} onRetry={load} />;
   if (!diary) return <LoadingRows rows={3} />;
   if (!diary.today && diary.days.length === 0) {
@@ -393,5 +632,36 @@ function FactGraph({ name, facts }: { name: string; facts: CompanionMemoryFact[]
         ))}
       </svg>
     </div>
+  );
+}
+
+
+/** The new memory's roadmap card next to the memories list. Card memory (every live character today): none. */
+export function ProfileSnapshot({ native, count }: { native: boolean; count: number }) {
+  if (!native) return null;
+  return (
+    <div className="rounded-xl border border-primary/15 bg-primary/[0.03] p-4">
+      <span className="inline-flex items-center gap-1 rounded bg-primary/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-primary">
+        <Lock size={10} aria-hidden="true" /> Profile snapshot
+      </span>
+      <h3 className="mt-2.5 text-sm font-semibold text-ink">Derived profile locked</h3>
+      <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
+        Automatic customer profiles unlock only after live memory accuracy reaches 100% and Phase 5 is approved.
+      </p>
+      <div className="mt-3 border-t border-primary/10 pt-2.5 text-xs text-ink-muted">
+        {count} stored {count === 1 ? "memory" : "memories"}
+      </div>
+    </div>
+  );
+}
+
+/** The note above the fact graph about the relationship map to come (new memory only). */
+export function GraphLockNote({ native }: { native: boolean }) {
+  if (!native) return null;
+  return (
+    <p className="flex items-center gap-1.5 rounded-lg bg-surface-mid/60 px-3 py-2 text-xs text-ink-secondary">
+      <Lock size={12} className="shrink-0 text-ink-muted" aria-hidden="true" />
+      Showing stored memories grouped by section. The entity relationship map unlocks in Phase 5 after 100% live accuracy verification.
+    </p>
   );
 }

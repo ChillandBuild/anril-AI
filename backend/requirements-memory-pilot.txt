@@ -1,0 +1,3 @@
+# Optional dependencies for hosts with the Anril memory pilot enabled.
+-r requirements.txt
+qdrant-client==1.20.1

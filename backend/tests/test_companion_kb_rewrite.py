@@ -165,3 +165,40 @@ def test_parse_rewrite_bad_life_facts_is_empty():
     for bad in ("not a list", 123, {"fact": "marital_status"}, None, ["bad"]):
         r = rw.parse_rewrite(answer(life_facts=bad))
         assert r is not None and r.life_facts == []
+
+
+def test_the_rewrite_prompt_asks_for_the_city_they_live_in_not_a_birth_place():
+    import app.companion.kb.rewrite as _rw
+    text = _rw._SYSTEM if hasattr(_rw, "_SYSTEM") else ""
+    text = text or next(v for k, v in vars(_rw).items() if isinstance(v, str) and "life_facts:" in v)
+    assert "- city:" in text and "birth" in text.split("- city:")[1].split("\n")[0]
+
+
+def test_the_city_is_written_in_the_script_the_message_uses():
+    # 24 Dec free-key check: Tamil-script messages came back as "Coimbatore", the code gate found no such word
+    # in the message and dropped a real city (3 of 3 missed)
+    import app.companion.kb.rewrite as _rw
+    line = _rw.REWRITE_PROMPT.split("- city:")[1].split("\n")[0]
+    assert "script" in line and "கோயம்புத்தூர்" in line
+
+
+def test_the_city_fact_asks_who_lives_there_and_when():
+    import app.companion.kb.rewrite as _rw
+    fmt = next(l for l in _rw.REWRITE_PROMPT.splitlines() if l.startswith("Each item:"))
+    line = _rw.REWRITE_PROMPT.split("- city:")[1].split("\n")[0] + fmt   # the labels live in the format line
+    assert '"who"' in line and '"when"' in line and all(w in line for w in ("self", "other", "now", "past",
+                                                                            "future", "visit", "birth"))
+
+
+def test_the_item_format_line_itself_carries_who_and_when():
+    # 24 Dec paid run: with the labels only in the city sentence, 0 of 83 city items had them; the model follows
+    # the "Each item:" format line
+    import app.companion.kb.rewrite as _rw
+    fmt = next(l for l in _rw.REWRITE_PROMPT.splitlines() if l.startswith("Each item:"))
+    assert '"who"' in fmt and '"when"' in fmt
+
+
+def test_a_city_item_asks_for_the_town_as_the_quote_writes_it():
+    import app.companion.kb.rewrite as _rw
+    fmt = next(l for l in _rw.REWRITE_PROMPT.splitlines() if l.startswith("Each item:"))
+    assert '"town"' in fmt and '"தேனி"' in fmt   # an example town that is in none of the eval sets

@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from app.companion import request_diagnostics
 from app.companion import alerts, chart_check, store, trace
 from app.services import ai_reply
 
@@ -113,7 +114,8 @@ def _fact_line(fact: dict) -> str:
         when = start
     else:
         when = f"since {start}" if start else ""
-    return f"{fact['text']} ({when})" if when else fact["text"]
+    line = f"{fact['text']} ({when})" if when else fact["text"]
+    return f"{line} (unsure)" if fact.get("certainty") == "unsure" else line   # card v2 only: v1 rows are 'sure'
 
 
 def _group(fact: dict, today: date | None) -> str | None:
@@ -407,8 +409,17 @@ def names_secret(text: str) -> bool:
     return bool(_SECRET_WORDS.search(text) or _PIN.search(text))
 
 
-def _is_sensitive(text: str) -> bool:
-    return bool(_DIGIT_RUN.search(_ISO_DATE.sub(" ", text)) or names_secret(text) or _EMAIL.search(text)
+def gives_secret(text: str) -> bool:
+    """The text gives a secret's VALUE ("OTP 482913", "password is tiger123", "ATM pin 4821"). Card v2 uses
+    this instead of names_secret, so "someone asked her for her OTP" (a scam warning) is kept (Prem, 18 Dec)."""
+    text = _ISO_DATE.sub(" ", text)   # a date next to a secret word is not its value ("an OTP on 2026-12-16")
+    return bool(_PIN.search(text) or _KEY_THEN_NUMBER.search(text) or _NUMBER_THEN_KEY.search(text)
+                or _PASSWORD_VALUE.search(text))
+
+
+def _is_sensitive(text: str, values_only: bool = False) -> bool:
+    secret = gives_secret(text) if values_only else names_secret(text)
+    return bool(_DIGIT_RUN.search(_ISO_DATE.sub(" ", text)) or secret or _EMAIL.search(text)
                 or _PAN.search(text) or _ADDRESS.search(text))
 
 
@@ -465,11 +476,11 @@ def _clean_note(value, cap: int) -> str | None:
     return text
 
 
-def _clean_text(value) -> str | None:
+def _clean_text(value, values_only: bool = False) -> str | None:
     if not isinstance(value, str):
         return None
     text = " ".join(value.split())
-    if not text or len(text) > MAX_TEXT or _is_sensitive(text):
+    if not text or len(text) > MAX_TEXT or _is_sensitive(text, values_only):
         return None
     return text
 
@@ -497,29 +508,31 @@ def find_source(quote, messages: list[dict]) -> dict | None:
     return None
 
 
-def _receipt(op: dict, messages: list[dict]) -> tuple[str, str | None] | None:
+def _receipt(op: dict, messages: list[dict], values_only: bool = False) -> tuple[str, str | None] | None:
     """(quote to store, source message id) for an add or update, or None when it has no receipt.
     Long digit runs in the quote become "[number]"; a quote that names a secret is refused."""
     source = find_source(op.get("quote"), messages)
     if source is None:
         return None
     quote = redact(" ".join(op["quote"].split()))[:MAX_TEXT]
-    if names_secret(quote):
+    if (gives_secret if values_only else names_secret)(quote):
         return None
     return quote, source.get("id")
 
 
-def validate_ops(ops: list[dict], refs: dict[str, dict], messages: list[dict]) -> tuple[list[dict], int, int]:
+def validate_ops(ops: list[dict], refs: dict[str, dict], messages: list[dict], *,
+                 values_only: bool = False) -> tuple[list[dict], int, int]:
     """Keeps the well-formed ops (at most 10). Returns (kept, number dropped, how many of those were an
-    add or update with no receipt: no quote, or a quote not found in what the PERSON wrote)."""
+    add or update with no receipt: no quote, or a quote not found in what the PERSON wrote).
+    values_only (card v2): a secret word blocks a fact only when its value comes with it."""
     kept, seen_refs, unquoted = [], set(), 0
     for op in ops[:MAX_OPS]:
         kind = op.get("op")
         if kind == "add":
-            text = _clean_text(op.get("text"))
+            text = _clean_text(op.get("text"), values_only)
             if op.get("section") not in store.FACT_SECTIONS or not text:
                 continue
-            receipt = _receipt(op, messages)
+            receipt = _receipt(op, messages, values_only)
             if not receipt:
                 unquoted += 1
                 continue
@@ -532,10 +545,10 @@ def validate_ops(ops: list[dict], refs: dict[str, dict], messages: list[dict]) -
         if kind not in OPS or not isinstance(ref, str) or ref not in refs or ref in seen_refs:
             continue
         if kind == "update":
-            text = _clean_text(op.get("text"))
+            text = _clean_text(op.get("text"), values_only)
             if not text:
                 continue
-            receipt = _receipt(op, messages)
+            receipt = _receipt(op, messages, values_only)
             if not receipt:
                 unquoted += 1
                 continue
@@ -937,9 +950,10 @@ class MemoryCard:
                                                      today=today, rewrite=rw)
 
         facts, (recap, diary, cleaning), (small_talk, hits) = await asyncio.gather(
-            visible_facts(tenant_id, companion_id, end_user_id),
+            self._card_facts(tenant_id, companion_id, end_user_id),
             day_state(tenant_id, companion_id, end_user_id, today),
             routed_hits())
+        request_diagnostics.retrieved(len(hits))
         if cleaning:   # an owner delete is still being cleaned up: the card only (day_state emptied the rest)
             hits = []
             logger.info("companion %s: memory cleanup not finished, card only for this reply", companion_id)
@@ -947,8 +961,8 @@ class MemoryCard:
         elif small_talk:
             diary = ""
             playground.note("Memories: small talk, nothing searched, recent days left out")
-        card = render(facts, today=today)
         card_off = ov is not None and not ov.memory_card
+        card = await self._card_text(tenant_id, companion_id, end_user_id, facts, today, shown=not card_off)
         shown = [f for f in facts if _group(f, today)]
         left_out = sum(_fact_line(f) not in card for f in shown)
         if left_out:   # still reachable: every active fact is also in the long-term search
@@ -965,6 +979,7 @@ class MemoryCard:
         if card_off:   # nothing from the card reaches the prompt, so search hits are not deduped against it
             card, recap, diary = "", "", ""
         recap, diary, found, dropped = fit_memory(card, recap, diary, hits, today)
+        request_diagnostics.retrieved(prepared=sum(line.startswith("- ") for line in found.splitlines()))
         trace.note(card_lines=len([ln for ln in card.splitlines() if ln.strip()]), facts_left_out=left_out,
                    hits=len(hits), small_talk=bool(small_talk), memory_cleaning=bool(cleaning),
                    dropped_earlier_today=dropped.get("earlier today", 0),
@@ -973,6 +988,15 @@ class MemoryCard:
             logger.info("companion %s: memory over %d characters, left out %s", companion_id, JOINT_CAP,
                         ", ".join(f"{n} line(s) of {name}" for name, n in dropped.items()))
         return "\n".join(part for part in (card, recap, diary, found) if part)
+
+    async def _card_facts(self, tenant_id: str, companion_id: str, end_user_id: str) -> list[dict]:
+        """Where the card's facts come from. Card v2 overrides this and _card_text, nothing else."""
+        return await visible_facts(tenant_id, companion_id, end_user_id)
+
+    async def _card_text(self, tenant_id: str, companion_id: str, end_user_id: str, facts: list[dict],
+                         today: date, *, shown: bool = True) -> str:
+        """The card block. `shown` is False when the Playground hides it from the prompt."""
+        return render(facts, today=today)
 
     async def record_turn(self, tenant_id: str, companion_id: str, end_user_id: str,
                           user_msg: str, reply: str) -> None:

@@ -9,6 +9,7 @@ import re
 import unicodedata
 from datetime import datetime, timedelta, timezone
 
+from app.companion import playground_ids, request_diagnostics
 from app.companion.models import CompanionSettings
 from app.db.supabase import get_supabase
 from app.services.pagination import fetch_all_rows
@@ -28,8 +29,22 @@ def _is_unique_violation(exc: Exception) -> bool:
     return getattr(exc, "code", None) == "23505" or "23505" in str(exc) or "duplicate key" in str(exc)
 
 
-async def create_companion(tenant_id: str, settings: CompanionSettings) -> dict:
+def new_companion_row(tenant_id: str, settings: CompanionSettings) -> dict:
+    """The insert for a new character. fact_card is left out while off (the column's own default is false), so
+    creating a character never depends on that column (DRAFT_companion_fact_card.sql) until a business uses it."""
     row = {**settings.model_dump(mode="json"), "tenant_id": tenant_id}
+    if not row.get("fact_card"):
+        row.pop("fact_card", None)
+    return row
+
+
+def _missing_fact_card_column(exc: Exception) -> bool:
+    code = getattr(exc, "code", None)
+    return code in ("42703", "PGRST204") and "fact_card" in str(exc)
+
+
+async def create_companion(tenant_id: str, settings: CompanionSettings) -> dict:
+    row = new_companion_row(tenant_id, settings)
 
     def _q():
         return get_supabase().table("companions").insert(row).execute().data
@@ -39,6 +54,15 @@ async def create_companion(tenant_id: str, settings: CompanionSettings) -> dict:
     except Exception as exc:
         if _is_unique_violation(exc):
             raise DuplicateCompanionName(settings.name) from exc
+        if "fact_card" in row and _missing_fact_card_column(exc):
+            if row.get("fact_card") is True:
+                raise ValueError("Customer card migration (DRAFT_companion_fact_card.sql) has not been applied yet.") from exc
+            logger.warning("companions.fact_card column missing; retrying insert without fact_card")
+            fallback_row = {k: v for k, v in row.items() if k != "fact_card"}
+            rows = await asyncio.to_thread(
+                lambda: get_supabase().table("companions").insert(fallback_row).execute().data
+            )
+            return rows[0]
         raise
     return rows[0]
 
@@ -52,6 +76,12 @@ async def get_companion(tenant_id: str, companion_id: str) -> dict | None:
         )
     rows = await asyncio.to_thread(_q)
     return rows[0] if rows else None
+
+
+def card_engine_serves(companion: dict) -> bool:
+    """Whether the card memory jobs may work for this character. A retired or unknown engine gets none:
+    it must not be processed as 'card'. (A missing value is 'card'.)"""
+    return (companion.get("memory_engine") or "card") in ("card", "mem0_oss")
 
 
 async def list_companions(tenant_id: str, *, archived: bool | None = None) -> list[dict]:
@@ -88,6 +118,13 @@ async def restore_companion(tenant_id: str, companion_id: str) -> dict | None:
 async def delete_companion(tenant_id: str, companion_id: str) -> bool:
     """Delete permanently. Its conversations, messages, memory and KB logs go with it (ON DELETE
     CASCADE on every companion_* child table). Collections and books belong to the business and stay."""
+    from app.companion.memory_v3 import mem0_host, pilot
+    from app.companion import memory_lab
+    if memory_lab.erasure_enabled():
+        await asyncio.to_thread(memory_lab.erase, tenant_id, agent=companion_id)
+    await pilot.forget_agent(tenant_id, companion_id)
+    await asyncio.to_thread(mem0_host.forget, tenant_id, companion_id)
+
     def _q():
         return (
             get_supabase().table("companions").delete()
@@ -115,6 +152,18 @@ async def update_companion(tenant_id: str, companion_id: str, changes: dict) -> 
     except Exception as exc:
         if _is_unique_violation(exc):
             raise DuplicateCompanionName(changes.get("name", "")) from exc
+        if "fact_card" in payload and _missing_fact_card_column(exc):
+            if payload.get("fact_card") is True:
+                raise ValueError("Customer card migration (DRAFT_companion_fact_card.sql) has not been applied yet.") from exc
+            logger.warning("companions.fact_card column missing; retrying update without fact_card")
+            fallback_payload = {k: v for k, v in payload.items() if k != "fact_card"}
+            if set(fallback_payload.keys()) <= {"updated_at"}:
+                return await get_companion(tenant_id, companion_id)
+            rows = await asyncio.to_thread(
+                lambda: get_supabase().table("companions").update(fallback_payload)
+                .eq("tenant_id", tenant_id).eq("id", companion_id).execute().data
+            )
+            return rows[0] if rows else None
         raise
     return rows[0] if rows else None
 
@@ -265,7 +314,7 @@ async def recent_messages(tenant_id: str, companion_id: str, end_user_id: str, l
     `after` (companion_end_users.chat_read_after): nothing sent at or before it is returned, so the
     character never re-reads the chat from before an owner deleted a memory."""
     def _q():
-        q = (get_supabase().table("companion_messages").select("role, content, mood, created_at, code_note")
+        q = (get_supabase().table("companion_messages").select("id, role, content, mood, created_at, code_note")
              .eq("tenant_id", tenant_id).eq("companion_id", companion_id).eq("end_user_id", end_user_id))
         if after:
             q = q.gt("created_at", after)
@@ -420,20 +469,42 @@ def _scan(build) -> list[dict]:
     return rows
 
 
-async def erase_words(tenant_id: str, end_user_id: str, quote: str) -> dict:
-    """Cuts the person's words out of every saved message of theirs (with any character) and deletes
-    the search pieces that carry them. A message with nothing left is deleted. The words are matched
+async def erase_words(tenant_id: str, end_user_id: str, quote: str, *,
+                      companion_id: str | None = None, message_ids: list[str] | None = None) -> dict:
+    """Remove words from cited messages for one character or all saved messages for legacy deletes.
+    Associated search pieces and messages with no text left are deleted. The words are matched
     the way the receipt was (case, punctuation and spacing do not matter).
     {"messages": n, "pieces": n, "capped": bool}; capped = the person has more saved chat than was
     checked. No marker is left: the person must not learn a delete exists."""
-    if _quote_pattern(quote) is None:
+    if (companion_id is None) != (message_ids is None):
+        raise ValueError("Scoped redaction requires a character and source message ids")
+    if _quote_pattern(quote) is None or message_ids == []:
         return {"messages": 0, "pieces": 0, "capped": False}
 
     def _q():
         db = get_supabase()
-        rows = _scan(lambda: db.table("companion_messages").select("id, content")
-                     .eq("tenant_id", tenant_id).eq("end_user_id", end_user_id).eq("role", "user")
-                     .order("created_at", desc=True))
+
+        def scoped(q):
+            q = q.eq("tenant_id", tenant_id).eq("end_user_id", end_user_id)
+            return q.eq("companion_id", companion_id) if companion_id is not None else q
+
+        def messages():
+            q = scoped(db.table("companion_messages").select("id, content, created_at")).eq("role", "user")
+            if message_ids is not None:
+                q = q.in_("id", message_ids)
+            return q.order("created_at", desc=True)
+
+        rows = _scan(messages)
+        starts = set()
+        if message_ids is not None:
+            # A search window stores the ID of its first message, not every contributing ID.
+            from app.companion.memory_search import WINDOW
+            for row in rows:
+                starts.add(str(row["id"]))
+                earlier = (scoped(db.table("companion_messages").select("id"))
+                           .lt("created_at", row["created_at"]).order("created_at", desc=True)
+                           .limit(WINDOW - 1).execute().data or [])
+                starts.update(str(m["id"]) for m in earlier)
         changed = 0
         for row in rows:                      # read everything first: a delete would shift the pages
             content = row.get("content") or ""
@@ -442,16 +513,15 @@ async def erase_words(tenant_id: str, end_user_id: str, quote: str) -> dict:
                 continue
             q = db.table("companion_messages")
             q = q.update({"content": left}) if left else q.delete()
-            q.eq("tenant_id", tenant_id).eq("id", row["id"]).execute()
+            scoped(q).eq("role", "user").eq("id", row["id"]).execute()
             changed += 1
-        pieces = _scan(lambda: db.table("companion_memory_chunks").select("id, text")
-                       .eq("tenant_id", tenant_id).eq("end_user_id", end_user_id).eq("kind", "messages")
-                       .order("created_at", desc=True))
+        pieces = _scan(lambda: scoped(db.table("companion_memory_chunks").select("id, text, source_key"))
+                       .eq("kind", "messages").order("created_at", desc=True))
         hit = [r["id"] for r in pieces
-               if quote_spans(unicodedata.normalize("NFC", r.get("text") or ""), quote)]
+               if (message_ids is None or r.get("source_key") in starts)
+               and quote_spans(unicodedata.normalize("NFC", r.get("text") or ""), quote)]
         for start in range(0, len(hit), 100):
-            (db.table("companion_memory_chunks").delete().eq("tenant_id", tenant_id)
-             .in_("id", hit[start:start + 100]).execute())
+            scoped(db.table("companion_memory_chunks").delete()).in_("id", hit[start:start + 100]).execute()
         return {"messages": changed, "pieces": len(hit),
                 "capped": len(rows) >= ERASE_SCAN or len(pieces) >= ERASE_SCAN}
     return await asyncio.to_thread(_q)
@@ -590,7 +660,46 @@ async def list_test_people(tenant_id: str, prefix: str) -> list[dict]:
             get_supabase().table("companion_end_users").select("id, external_user_id, display_name, profile_name")
             .eq("tenant_id", tenant_id).like("external_user_id", prefix + "%").is_("forgotten_at", "null")
             .order("first_seen_at").execute().data or [])
-    return await asyncio.to_thread(_q)
+    # A test setup's own person is not one of the owner's Playground chips (nor counted in the 10).
+    return [r for r in await asyncio.to_thread(_q) if not playground_ids.is_test_person(r["external_user_id"])]
+
+
+async def list_setup_people(tenant_id: str, prefix: str) -> list[dict]:
+    """The test people of Playground test setups whose external id starts with `prefix`, oldest first."""
+    def _q():
+        return (get_supabase().table("companion_end_users").select("*")
+                .eq("tenant_id", tenant_id).like("external_user_id", prefix + "%").is_("forgotten_at", "null")
+                .order("first_seen_at").execute().data or [])
+    return [r for r in await asyncio.to_thread(_q) if playground_ids.is_test_person(r["external_user_id"])]
+
+
+async def count_replies(tenant_id: str, companion_id: str, end_user_id: str) -> int:
+    """How many messages of this person this character has answered (saved replies)."""
+    def _q():
+        return (get_supabase().table("companion_messages").select("id", count="exact")
+                .eq("tenant_id", tenant_id).eq("companion_id", companion_id).eq("end_user_id", end_user_id)
+                .eq("role", "assistant").limit(1).execute())
+    res = await asyncio.to_thread(_q)
+    return int(res.count or 0)
+
+
+async def clear_test_chat(tenant_id: str, end_user_id: str) -> None:
+    """A test setup's "New chat": that test person's conversations go, their memories stay. Refuses anyone
+    who is not a test setup's person."""
+    def _q():
+        db = get_supabase()
+        row = (db.table("companion_end_users").select("external_user_id").eq("tenant_id", tenant_id)
+               .eq("id", end_user_id).limit(1).execute().data or [])
+        if not row or not playground_ids.is_test_person(row[0]["external_user_id"]):
+            raise ValueError("not a test setup's person")
+        ids = [c["id"] for c in (db.table("companion_conversations").select("id").eq("tenant_id", tenant_id)
+                                 .eq("end_user_id", end_user_id).execute().data or [])]
+        if ids:
+            (db.table("companion_pending_turns").delete().eq("tenant_id", tenant_id)
+             .in_("conversation_id", ids).execute())
+        db.table("companion_messages").delete().eq("tenant_id", tenant_id).eq("end_user_id", end_user_id).execute()
+        db.table("companion_conversations").delete().eq("tenant_id", tenant_id).eq("end_user_id", end_user_id).execute()
+    await asyncio.to_thread(_q)
 
 
 async def set_test_app_data(tenant_id: str, end_user_id: str, app_data: str | None,
@@ -620,11 +729,28 @@ async def forget_end_user(tenant_id: str, end_user_id: str) -> None:
     """Hard-deletes the person's pending turns, messages and conversations with every character
     of this tenant, then blanks their name and stamps forgotten_at. The person row stays, so a
     later message starts fresh (empty history, default mood) under the same external id."""
+    from app.companion.memory_v3 import mem0_host, pilot
+    await pilot.forget_user(tenant_id, end_user_id)
+    await asyncio.to_thread(mem0_host.forget, tenant_id, person=end_user_id)
+
     def _q():
         db = get_supabase()
         conv_ids = [c["id"] for c in (
             db.table("companion_conversations").select("id")
             .eq("tenant_id", tenant_id).eq("end_user_id", end_user_id).execute().data or [])]
+        from app.companion import memory_lab
+        if memory_lab.erasure_enabled():
+            all_ids = []
+            offset = 0
+            while True:
+                page = (db.table("companion_conversations").select("id")
+                        .eq("tenant_id", tenant_id).eq("end_user_id", end_user_id)
+                        .order("id").range(offset, offset + 999).execute().data or [])
+                all_ids.extend(row["id"] for row in page)
+                if len(page) < 1000:
+                    break
+                offset += len(page)
+            memory_lab.erase(tenant_id, conversations=all_ids)
         if conv_ids:
             (db.table("companion_pending_turns").delete()
              .eq("tenant_id", tenant_id).in_("conversation_id", conv_ids).execute())
@@ -639,7 +765,10 @@ async def forget_end_user(tenant_id: str, end_user_id: str) -> None:
             logger.warning("companion forget: verdicts not deleted (%s)", type(exc).__name__)
         (db.table("companion_conversations").delete()
          .eq("tenant_id", tenant_id).eq("end_user_id", end_user_id).execute())
-        (db.table("companion_end_users").update({"display_name": None, "profile_name": None, "forgotten_at": _now()})
+        # chat_facts: the sticky note is learnt from the chat deleted above. crisis_until stays: a safety lock
+        # runs out on its own and must not be lifted by a forget-me.
+        (db.table("companion_end_users").update({"display_name": None, "profile_name": None, "chat_facts": {},
+                                                 "forgotten_at": _now()})
          .eq("tenant_id", tenant_id).eq("id", end_user_id).execute())
     await asyncio.to_thread(_q)
 
@@ -719,7 +848,7 @@ async def list_people(tenant_id: str, companion_id: str, q: str = "", limit: int
              "is_test": u["external_user_id"].startswith("owner-test:"),   # a Playground test customer
              **stats[u["id"]]}
             for u in users
-            if not u.get("forgotten_at") and (
+            if not u.get("forgotten_at") and not playground_ids.is_test_person(u["external_user_id"]) and (
                 not needle or needle in u["external_user_id"].lower()
                 or needle in (u.get("display_name") or "").lower()
                 or needle in (u.get("profile_name") or "").lower())
@@ -747,10 +876,20 @@ REQUEST_LOG_PAGE = 100       # newest rows shown in the Requests table
 REQUEST_LOG_SCAN = 20000     # rows read for the daily counts (a busy month for one business)
 
 
+def _missing_request_diagnostics(exc: Exception) -> bool:
+    return getattr(exc, "code", None) in ("42703", "PGRST204") and "diagnostics" in str(exc)
+
+
 async def log_request(row: dict) -> None:
     """One public API call: who, which character, how it went. Never message text."""
     def _q():
-        get_supabase().table("companion_request_log").insert(row).execute()
+        table = get_supabase().table("companion_request_log")
+        try:
+            table.insert(row).execute()
+        except Exception as exc:
+            if "diagnostics" not in row or not _missing_request_diagnostics(exc):
+                raise
+            table.insert({k: v for k, v in row.items() if k != "diagnostics"}).execute()
     await asyncio.to_thread(_q)
 
 
@@ -1010,15 +1149,133 @@ async def replies_by_day(tenant_id: str, since: str) -> dict:
     return {"daily": [{"date": d, **daily[d]} for d in sorted(daily)], "capped": len(rows) >= REQUEST_LOG_SCAN}
 
 
-async def request_log(tenant_id: str, *, kind: str | None = None, status: str | None = None,
-                      days: int = 7) -> dict:
-    """The Requests page. status "ok" = below 400, "error" = 400 and up. Example: days=7 →
-    the newest 100 rows, plus per-day ok/error counts and totals for the 7 days."""
-    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+def _missing_feedback_table(exc: Exception) -> bool:
+    code = getattr(exc, "code", None)
+    text = str(exc)
+    return (code in ("42P01", "PGRST205") or "Could not find the table" in text) and "companion_request_feedback" in text
+
+
+def _percentile(sorted_vals: list[int], pct: float) -> int | None:
+    if not sorted_vals:
+        return None
+    idx = min(len(sorted_vals) - 1, max(0, int(round((len(sorted_vals) - 1) * pct))))
+    return sorted_vals[idx]
+
+
+def _summarize_diagnostics(stats: list[dict]) -> dict:
+    """Aggregate stage latencies, failure breakdowns, and reported token counts over full window."""
+    stage_samples: dict[str, list[int]] = {}
+    failure_codes: dict[str, int] = {}
+    failed_stages: dict[str, int] = {}
+    by_companion: dict[str, dict] = {}
+    measured_count = 0
+    calls_total = 0
+    calls_with_usage = 0
+    input_tokens = 0
+    output_tokens = 0
+    embedding_tokens = 0
+    has_input = has_output = has_embed = False
+    for r in stats:
+        cid = str(r.get("companion_id") or "unknown")
+        g = by_companion.setdefault(cid, {"requests": 0, "errors": 0, "measured": 0, "times": []})
+        g["requests"] += 1
+        status_code = int(r.get("status") or 0)
+        is_err = status_code >= 400
+        ms_val = int(r.get("ms") or 0)
+        g["times"].append(ms_val)
+        diag = request_diagnostics.sanitize(r.get("diagnostics"))
+        if diag is not None:
+            measured_count += 1
+            g["measured"] += 1
+            if diag.get("outcome") == "error":
+                is_err = True
+            code = diag.get("failure_code")
+            if code:
+                failure_codes[code] = failure_codes.get(code, 0) + 1
+            for st in diag.get("failed_stages") or ():
+                failed_stages[st] = failed_stages.get(st, 0) + 1
+            for st, st_ms in (diag.get("stages_ms") or {}).items():
+                stage_samples.setdefault(st, []).append(int(st_ms))
+            usage = diag.get("usage")
+            if usage:
+                calls_total += int(usage.get("calls") or 0)
+                calls_with_usage += int(usage.get("calls_with_usage") or 0)
+                if "input_tokens" in usage:
+                    input_tokens += int(usage["input_tokens"])
+                    has_input = True
+                if "output_tokens" in usage:
+                    output_tokens += int(usage["output_tokens"])
+                    has_output = True
+                if "embedding_tokens" in usage:
+                    embedding_tokens += int(usage["embedding_tokens"])
+                    has_embed = True
+        if is_err:
+            g["errors"] += 1
+    stage_latency = {}
+    for st, vals in stage_samples.items():
+        s = sorted(vals)
+        stage_latency[st] = {
+            "count": len(s),
+            "mean_ms": round(sum(s) / len(s)),
+            "median_ms": _percentile(s, 0.5),
+            "p95_ms": _percentile(s, 0.95),
+        }
+    agents_out = {}
+    for cid, g in by_companion.items():
+        t = sorted(g["times"])
+        agents_out[cid] = {
+            "requests": g["requests"],
+            "errors": g["errors"],
+            "success_rate": round((g["requests"] - g["errors"]) / g["requests"], 4) if g["requests"] else None,
+            "measured": g["measured"],
+            "median_ms": _percentile(t, 0.5),
+            "p95_ms": _percentile(t, 0.95),
+        }
+    return {
+        "measured_requests": measured_count,
+        "stage_latency": stage_latency,
+        "failure_codes": failure_codes,
+        "failed_stages": failed_stages,
+        "by_companion": agents_out,
+        "tokens": {
+            "calls": calls_total,
+            "calls_with_usage": calls_with_usage,
+            "input_tokens": input_tokens if has_input else None,
+            "output_tokens": output_tokens if has_output else None,
+            "embedding_tokens": embedding_tokens if has_embed else None,
+        },
+    }
+
+
+async def request_log(
+    tenant_id: str,
+    *,
+    kind: str | None = None,
+    status: str | None = None,
+    days: int = 7,
+    offset: int = 0,
+    limit: int = REQUEST_LOG_PAGE,
+    companion_id: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+) -> dict:
+    """The Requests and Analytics pages. status "ok" = below 400, "error" = 400 and up."""
+    safe_limit = max(1, min(REQUEST_LOG_PAGE, int(limit)))
+    safe_offset = max(0, int(offset))
+    since = (
+        f"{from_date}T00:00:00+00:00"
+        if from_date
+        else (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    )
+    until = f"{to_date}T23:59:59.999999+00:00" if to_date else None
 
     def _base(columns: str):
         q = (get_supabase().table("companion_request_log").select(columns)
              .eq("tenant_id", tenant_id).gte("created_at", since))
+        if until:
+            q = q.lte("created_at", until)
+        if companion_id:
+            q = q.eq("companion_id", companion_id)
         if kind:
             q = q.eq("kind", kind)
         if status == "ok":
@@ -1028,10 +1285,27 @@ async def request_log(tenant_id: str, *, kind: str | None = None, status: str | 
         return q
 
     def _q():
-        rows = (_base("id, companion_id, kind, external_user_id, status, ms, created_at")
-                .order("created_at", desc=True).limit(REQUEST_LOG_PAGE).execute().data or [])
-        stats = (_base("status, ms, created_at").order("created_at", desc=True)
-                 .limit(REQUEST_LOG_SCAN).execute().data or [])
+        columns = "id, companion_id, kind, external_user_id, status, ms, created_at"
+        has_diagnostics = True
+        try:
+            q = _base(f"{columns}, diagnostics").order("created_at", desc=True)
+            rows = (q.range(safe_offset, safe_offset + safe_limit - 1).execute().data or []) if safe_offset else (
+                q.limit(safe_limit).execute().data or [])
+        except Exception as exc:
+            if not _missing_request_diagnostics(exc):
+                raise
+            has_diagnostics = False
+            q = _base(columns).order("created_at", desc=True)
+            rows = (q.range(safe_offset, safe_offset + safe_limit - 1).execute().data or []) if safe_offset else (
+                q.limit(safe_limit).execute().data or [])
+        for row in rows:
+            row["diagnostics"] = request_diagnostics.sanitize(row.get("diagnostics"))
+        if has_diagnostics:
+            stats = (_base("companion_id, status, ms, created_at, diagnostics").order("created_at", desc=True)
+                     .limit(REQUEST_LOG_SCAN).execute().data or [])
+        else:
+            stats = (_base("companion_id, status, ms, created_at").order("created_at", desc=True)
+                     .limit(REQUEST_LOG_SCAN).execute().data or [])
         return rows, stats
     rows, stats = await asyncio.to_thread(_q)
 
@@ -1046,8 +1320,92 @@ async def request_log(tenant_id: str, *, kind: str | None = None, status: str | 
         "total": len(stats),
         "errors": sum(1 for r in stats if int(r["status"]) >= 400),
         "median_ms": times[len(times) // 2] if times else None,
+        "p95_ms": _percentile(times, 0.95),
+        "offset": safe_offset,
+        "limit": safe_limit,
+        "has_more": safe_offset + len(rows) < len(stats),
         "capped": len(stats) >= REQUEST_LOG_SCAN,
+        "diagnostics_summary": _summarize_diagnostics(stats),
     }
+
+
+async def get_request_by_id(tenant_id: str, request_id: int) -> dict | None:
+    """Single Connected API request row (tenant-scoped, sanitized, zero private text)."""
+    def _q():
+        columns = "id, companion_id, kind, external_user_id, status, ms, created_at"
+        try:
+            rows = (
+                get_supabase().table("companion_request_log").select(f"{columns}, diagnostics")
+                .eq("tenant_id", tenant_id).eq("id", request_id).limit(1).execute().data or []
+            )
+        except Exception as exc:
+            if not _missing_request_diagnostics(exc):
+                raise
+            rows = (
+                get_supabase().table("companion_request_log").select(columns)
+                .eq("tenant_id", tenant_id).eq("id", request_id).limit(1).execute().data or []
+            )
+        if not rows:
+            return None
+        row = rows[0]
+        row["diagnostics"] = request_diagnostics.sanitize(row.get("diagnostics"))
+        return row
+    return await asyncio.to_thread(_q)
+
+
+async def get_request_feedback(tenant_id: str, request_ids: list[int]) -> dict:
+    """Fetch persisted trace feedback for a list of request IDs. Returns storage_pending=True if unmigrated."""
+    if not request_ids:
+        return {"feedback": {}, "storage_pending": False}
+
+    def _q():
+        try:
+            rows = (
+                get_supabase().table("companion_request_feedback")
+                .select("request_id, category, updated_at")
+                .eq("tenant_id", tenant_id)
+                .in_("request_id", request_ids[:200])
+                .execute().data or []
+            )
+            return {
+                "feedback": {
+                    str(r["request_id"]): {"category": r["category"], "updated_at": r.get("updated_at")}
+                    for r in rows
+                },
+                "storage_pending": False,
+            }
+        except Exception as exc:
+            if _missing_feedback_table(exc):
+                return {"feedback": {}, "storage_pending": True}
+            raise
+    return await asyncio.to_thread(_q)
+
+
+async def save_request_feedback(tenant_id: str, request_id: int, category: str, actor_user_id: str | None) -> dict:
+    """Upsert persisted trace feedback. Returns persisted=False, storage_pending=True if unmigrated."""
+    row = {
+        "tenant_id": tenant_id,
+        "request_id": request_id,
+        "category": category,
+        "actor_user_id": actor_user_id,
+        "updated_at": _now(),
+    }
+
+    def _q():
+        try:
+            data = (
+                get_supabase().table("companion_request_feedback")
+                .upsert(row, on_conflict="tenant_id,request_id")
+                .execute().data or []
+            )
+            saved = data[0] if data else row
+            return {"persisted": True, "storage_pending": False, "category": saved["category"],
+                    "updated_at": saved.get("updated_at")}
+        except Exception as exc:
+            if _missing_feedback_table(exc):
+                return {"persisted": False, "storage_pending": True, "category": category, "updated_at": None}
+            raise
+    return await asyncio.to_thread(_q)
 
 
 FACT_SEARCH_SCAN = 2000   # newest facts read per character for the Playground memory search
@@ -1145,7 +1503,7 @@ async def list_facts(tenant_id: str, end_user_id: str, companion_id: str | None 
     def _base():
         q = (get_supabase().table("companion_memory_facts").select("*")
              .eq("tenant_id", tenant_id).eq("end_user_id", end_user_id))
-        return q.eq("companion_id", companion_id) if companion_id else q
+        return q.eq("companion_id", companion_id) if companion_id is not None else q
 
     def _q():
         active = _base().eq("status", "active").order("created_at").execute().data or []
@@ -1234,10 +1592,9 @@ async def update_fact_text(tenant_id: str, fact_id: str, text: str, *, quote: st
 
 async def delete_fact(tenant_id: str, fact_id: str) -> bool:
     def _q():
-        return (
-            get_supabase().table("companion_memory_facts").delete()
-            .eq("tenant_id", tenant_id).eq("id", fact_id).execute().data
-        )
+        q = (get_supabase().table("companion_memory_facts").delete()
+             .eq("tenant_id", tenant_id).eq("id", fact_id))
+        return q.execute().data
     return bool(await asyncio.to_thread(_q))
 
 
@@ -1449,7 +1806,7 @@ async def level2_companions() -> list[dict]:
     def _q():
         return (
             get_supabase().table("companions")
-            .select("id, tenant_id, language, memory_level, memory_engine, timezone, history_messages, chart_guard")
+            .select("id, tenant_id, language, memory_level, memory_engine, timezone, history_messages, chart_guard, industry")
             .eq("memory_level", 2).order("created_at").execute().data
         )
     return await asyncio.to_thread(_q) or []
@@ -1475,10 +1832,14 @@ async def memory_states_full(tenant_id: str, companion_id: str) -> list[dict]:
 async def active_conversations(tenant_id: str, companion_id: str, since: str) -> list[dict]:
     """This character's conversations with a message after `since`, oldest activity first
     (paged past 1000 rows)."""
-    return await fetch_all_rows(lambda: (
+    from app.companion.memory_v3 import mem0_host, pilot
+    if mem0_host.owns_agent(tenant_id, companion_id):
+        return []
+    rows = await fetch_all_rows(lambda: (
         get_supabase().table("companion_conversations").select("end_user_id, last_message_at")
         .eq("tenant_id", tenant_id).eq("companion_id", companion_id).gt("last_message_at", since)
         .order("last_message_at")))
+    return [row for row in rows if not pilot.owns_pair(tenant_id, companion_id, row["end_user_id"])]
 
 
 async def message_exists(tenant_id: str, message_id: str) -> bool:

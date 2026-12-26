@@ -20,7 +20,12 @@ HANDOFF = "Idharku engal team-idam ketpadhu nalladhu."
 
 
 def _guard(env, on=True):
-    next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])["chart_guard"] = on
+    # The live chart-guard character runs at memory level 2 (checked 24 Dec); the sticky note is memory, so a
+    # level-1 character would not keep one (test_sticky_note_is_not_written_or_shown_when_memory_is_off).
+    comp = next(c for c in env.db.rows("companions") if c["id"] == env.jothidar["id"])
+    comp["chart_guard"] = on
+    if on:
+        comp["memory_level"] = 2
 
 
 def test_a_wrong_fact_gets_one_redo_that_lists_it(env):

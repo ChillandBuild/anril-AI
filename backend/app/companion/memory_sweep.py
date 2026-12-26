@@ -21,7 +21,8 @@ import logging
 import time as clock
 from datetime import date, datetime, timedelta, timezone
 
-from app.companion import alerts, memory_card, memory_search, store
+from app.companion import alerts, memory_card, memory_search, release_b_runtime, store
+from app.companion.release_b_engines.jobs import RESOLVED_FOR_REPLAY as FACTS
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +61,10 @@ async def _due_pairs(now: datetime) -> list[tuple[dict, str, str | None, int, st
     since = (now - LOOKBACK).isoformat()
     due: list[tuple[dict, str, str | None, int, str]] = []
     for companion in await store.level2_companions():
+        if not store.card_engine_serves(companion):
+            continue
+        if release_b_runtime.owns_agent(companion["tenant_id"], companion):
+            continue
         tenant_id, companion_id = companion["tenant_id"], companion["id"]
         states = await store.memory_states(tenant_id, companion_id)
         latest: dict[str, str] = {}
@@ -79,7 +84,9 @@ async def _after_extract(companion: dict, end_user_id: str, messages: list[dict]
     the card is already written, and the hourly job re-embeds pieces stored without a vector."""
     tenant_id, companion_id = companion["tenant_id"], companion["id"]
     try:
-        await memory_search.index_messages(tenant_id, companion_id, end_user_id, messages, zone)
+        await memory_search.index_messages(tenant_id, companion_id, end_user_id,
+                                           await _drop_turns(tenant_id, companion_id, end_user_id, messages,
+                                                             NOT_KEPT), zone)
         await memory_search.index_facts(tenant_id, companion_id, end_user_id, result.closed + result.written,
                                         today)
         await memory_search.drop_facts(tenant_id, end_user_id, result.deleted)
@@ -94,13 +101,51 @@ async def _park(companion: dict, end_user_id: str, messages: list[dict], mark: s
     Raises when the list can't be written: the watermark then stays put and the messages wait where they are."""
     tenant_id, companion_id = companion["tenant_id"], companion["id"]
     try:
-        await memory_search.index_messages(tenant_id, companion_id, end_user_id, messages, zone)
+        await memory_search.index_messages(tenant_id, companion_id, end_user_id,
+                                           await _drop_turns(tenant_id, companion_id, end_user_id, messages,
+                                                             NOT_KEPT), zone)
     except Exception as exc:
         logger.warning("companion %s: search indexing of parked messages failed for %s (%s)", companion_id,
                        end_user_id, type(exc).__name__)
     after = (_ts(messages[0]["created_at"]) - timedelta(microseconds=1)).isoformat()
     await store.park_messages(tenant_id, companion_id, end_user_id, after=after,
                               through=messages[-1]["created_at"], count=len(messages), mark=mark)
+
+
+NOT_KEPT = ("not_allowed",)          # for search and the diary: only what may not be kept at all
+
+
+def skipped_turns(tenant_id: str, companion_id: str, end_user_id: str, message_ids: list[str],
+                  states: tuple[str, ...] = FACTS) -> set[str]:
+    """User message ids (turns) in one of `states` in Release B's durable turn record: 'learned' (Mem0 already
+    learned it: an agent that moved to Mem0 and back) or 'not_allowed' (memory could not be kept when it was
+    said). Raises if the record cannot be read: that run fails and is retried, rather than reading the turn."""
+    from app.companion import release_b_bootstrap
+    return release_b_bootstrap.turns_dealt_with(tenant_id, companion_id, message_ids, states)
+
+
+async def _drop_turns(tenant_id: str, companion_id: str, end_user_id: str, messages: list[dict],
+                      states: tuple[str, ...] = FACTS) -> list[dict]:
+    """Drop each turn in `states`: its user message and the replies that follow it, up to the next user
+    message. Replies at the start of the list belong to the user message just before it."""
+    from app.companion import release_b_bootstrap
+    if not messages or not release_b_bootstrap.has_turn_records():
+        return messages
+    ids = [str(m["id"]) for m in messages if m["role"] == "user" and m.get("id")]
+    lead = None
+    if messages[0]["role"] != "user":
+        before = await store.messages_before(tenant_id, companion_id, end_user_id, messages[0]["created_at"], 10)
+        lead = next((str(m["id"]) for m in reversed(before) if m["role"] == "user" and m.get("id")), None)
+    skip = skipped_turns(tenant_id, companion_id, end_user_id, ids + ([lead] if lead else []), states)
+    if not skip:
+        return messages
+    kept, dropping = [], lead in skip
+    for m in messages:
+        if m["role"] == "user":
+            dropping = str(m.get("id")) in skip
+        if not dropping:
+            kept.append(m)
+    return kept
 
 
 async def _sweep_pair(companion: dict, end_user_id: str, mark: str | None, failures: int, last_at: str,
@@ -135,9 +180,10 @@ async def _sweep_pair(companion: dict, end_user_id: str, mark: str | None, failu
         if newest["role"] == "user" and now - _ts(newest["created_at"]) < SETTLE and not full:
             return outcome or "waiting"  # the reply is probably still being written
         new_recap = None
-        if any(m["role"] == "user" for m in messages):
+        learn = await _drop_turns(tenant_id, companion_id, end_user_id, messages, FACTS)
+        if any(m["role"] == "user" for m in learn):
             try:
-                result = await memory_card.extract(tenant_id, companion, end_user_id, messages,
+                result = await memory_card.extract(tenant_id, companion, end_user_id, learn,
                                                    recap if day_chunk else None, today=today)
             except Exception as exc:
                 if mode == "day":
@@ -182,6 +228,11 @@ async def _sweep_pair(companion: dict, end_user_id: str, mark: str | None, failu
 async def run_claimed(companion: dict, end_user_id: str, seconds: int, work) -> str:
     """Runs `work()` only while this process holds the pair; "busy" when another run has it."""
     tenant_id, companion_id = companion["tenant_id"], companion["id"]
+    if release_b_runtime.owns_agent(tenant_id, companion):
+        return "busy"
+    from app.companion.memory_v3 import pilot
+    if pilot.owns_pair(tenant_id, companion_id, end_user_id):
+        return "busy"
     if not await store.claim_pair(tenant_id, companion_id, end_user_id, seconds):
         return "busy"
     try:
@@ -219,10 +270,11 @@ async def _retry_parked(companion: dict, end_user_id: str, now: datetime) -> str
                                               rng["through"], CHUNK)
         if not messages:
             break
-        if any(m["role"] == "user" for m in messages):
+        learn = await _drop_turns(tenant_id, companion_id, end_user_id, messages, FACTS)
+        if any(m["role"] == "user" for m in learn):
             said_on = memory_card.local_day_of(messages[-1]["created_at"], zone)
             try:
-                result = await memory_card.extract(tenant_id, companion, end_user_id, messages, None,
+                result = await memory_card.extract(tenant_id, companion, end_user_id, learn, None,
                                                    today=said_on, late=True)
             except Exception as exc:
                 rng["tries"] = int(rng.get("tries") or 0) + 1
@@ -268,7 +320,9 @@ async def run_parked(now: datetime | None = None, skip: set[tuple[str, str]] | N
     for tenant_id in dict.fromkeys(c["tenant_id"] for c in companions.values()):
         for row in await store.pairs_with_skipped(tenant_id):
             companion = companions.get(row["companion_id"])
-            if not companion or all(r.get("dead") for r in row.get("skipped") or []) \
+            if not companion or not store.card_engine_serves(companion) \
+                    or release_b_runtime.owns_agent(companion["tenant_id"], companion) \
+                    or all(r.get("dead") for r in row.get("skipped") or []) \
                     or (row["companion_id"], row["end_user_id"]) in (skip or ()):
                 continue
             try:
@@ -321,7 +375,7 @@ async def _day_messages(tenant_id: str, companion_id: str, end_user_id: str, day
     out: list[dict] = []
     while True:
         page = await store.messages_page(tenant_id, companion_id, end_user_id, start, end, DIARY_MESSAGES)
-        out.extend(page)
+        out.extend(await _drop_turns(tenant_id, companion_id, end_user_id, page, NOT_KEPT))
         if len(page) < DIARY_MESSAGES:
             break
         start = page[-1]["created_at"]
@@ -432,6 +486,8 @@ async def run_diary_job(now: datetime | None = None, budget_seconds: float = JOB
     since = (now - timedelta(days=DIARY_CATCHUP + 1)).isoformat()
     pairs: list[tuple[dict, str]] = []
     for companion in await store.level2_companions():
+        if release_b_runtime.owns_agent(companion["tenant_id"], companion):
+            continue
         seen: set[str] = set()
         for conv in await store.active_conversations(companion["tenant_id"], companion["id"], since):
             if conv["end_user_id"] not in seen:
@@ -480,47 +536,62 @@ async def run_diary_job(now: datetime | None = None, budget_seconds: float = JOB
 BACKFILL_PAGE = 48
 
 
-async def _backfill_pair(companion: dict, end_user_id: str, mark: str | None) -> int:
-    """Indexes this pair's history up to its watermark (newer messages are the sweep's)."""
+async def _backfill_pair(companion: dict, end_user_id: str, mark: str | None, *,
+                         since: str | None = None) -> int:
+    """Indexes history to the watermark, optionally just the gap after an earlier backfill."""
     tenant_id, companion_id = companion["tenant_id"], companion["id"]
     zone = await zone_of(companion, end_user_id)
     # messages_page's end is exclusive: one microsecond past the watermark keeps the watermark's own message.
     end = (_ts(mark) + timedelta(microseconds=1)).isoformat() if mark else datetime.now(timezone.utc).isoformat()
-    start, total = "1970-01-01T00:00:00+00:00", 0
+    start, total = since or "1970-01-01T00:00:00+00:00", 0
+    indexed_at = datetime.now(timezone.utc).isoformat()
     while True:
         page = await store.messages_page(tenant_id, companion_id, end_user_id, start, end, BACKFILL_PAGE)
         if not page:
             break
-        total += await memory_search.index_messages(tenant_id, companion_id, end_user_id, page, zone)
+        total += await memory_search.index_messages(
+            tenant_id, companion_id, end_user_id,
+            await _drop_turns(tenant_id, companion_id, end_user_id, page, NOT_KEPT), zone)
         start = page[-1]["created_at"]
         if len(page) < BACKFILL_PAGE:
             break
-    for row in await store.diary_since(tenant_id, companion_id, end_user_id, "1970-01-01"):
-        await memory_search.index_diary(tenant_id, companion_id, end_user_id, str(row["day"])[:10], row["text"])
-    facts = [f for f in await store.list_facts(tenant_id, end_user_id, companion_id) if not f.get("expired_at")]
-    await memory_search.index_facts(tenant_id, companion_id, end_user_id, facts,
-                                    memory_card.local_today(None, zone))
-    await store.update_state(tenant_id, companion_id, end_user_id,
-                             {"search_backfilled_at": datetime.now(timezone.utc).isoformat()})
+    if since is None:
+        for row in await store.diary_since(tenant_id, companion_id, end_user_id, "1970-01-01"):
+            await memory_search.index_diary(tenant_id, companion_id, end_user_id, str(row["day"])[:10], row["text"])
+        facts = [f for f in await store.list_facts(tenant_id, end_user_id, companion_id) if not f.get("expired_at")]
+        await memory_search.index_facts(tenant_id, companion_id, end_user_id, facts,
+                                        memory_card.local_today(None, zone))
+    await store.update_state(tenant_id, companion_id, end_user_id, {"search_backfilled_at": indexed_at})
     return total
 
 
 async def _backfill_claimed(companion: dict, end_user_id: str):
     """Inside the claim, so it can't race a run (or a forget-that) on the same pair."""
-    state = await store.get_state(companion["tenant_id"], companion["id"], end_user_id)
-    if state.get("search_backfilled_at"):
-        return 0
-    return await _backfill_pair(companion, end_user_id, state.get("last_message_at"))
+    from app.companion import release_b_bootstrap
+    tenant_id, agent_id = companion["tenant_id"], companion["id"]
+    state = await store.get_state(tenant_id, agent_id, end_user_id)
+    since = state.get("search_backfilled_at")
+    if since:
+        latest = await asyncio.to_thread(release_b_bootstrap.last_learned_turns, tenant_id, agent_id, end_user_id)
+        if latest.get(end_user_id, 0) <= _ts(since).timestamp():
+            return 0
+    return await _backfill_pair(companion, end_user_id, state.get("last_message_at"), since=since)
 
 
 async def run_search_backfill(budget_seconds: float = JOB_BUDGET) -> dict[str, int]:
-    """One-time: every Level 2 pair not yet backfilled, newest activity first. Re-run until "left" is 0."""
+    """Index missing Level 2 history, including gaps after a character returns from Release B."""
+    from app.companion import release_b_bootstrap
     started = clock.monotonic()
     counts = {"pairs": 0, "windows": 0, "left": 0, "failed": 0}
     todo: list[tuple[str, dict, str, str | None]] = []
     for companion in await store.level2_companions():
+        if release_b_runtime.owns_agent(companion["tenant_id"], companion):
+            continue
+        latest = await asyncio.to_thread(release_b_bootstrap.last_learned_turns,
+                                         companion["tenant_id"], companion["id"])
         for row in await store.memory_states_full(companion["tenant_id"], companion["id"]):
-            if not row.get("search_backfilled_at"):
+            since = row.get("search_backfilled_at")
+            if not since or latest.get(row["end_user_id"], 0) > _ts(since).timestamp():
                 todo.append((str(row.get("updated_at") or ""), companion, row["end_user_id"],
                              row.get("last_message_at")))
     todo.sort(key=lambda t: t[0], reverse=True)

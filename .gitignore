@@ -110,3 +110,11 @@ backend/evals/companion_memory/results/save-history.csv
 
 # Memory branch segregation report (local only, never committed)
 /Anril-Memory-Git-Segregation-Report.md
+
+# Companion memory unified eval private outputs (raw chats, drafts, quotes, recordings)
+backend/evals/companion_memory/results/private/
+backend/evals/companion_memory/results/runs/
+backend/evals/companion_memory/results/*.private.*
+backend/evals/companion_memory/results/*.recording.jsonl
+backend/evals/companion_memory/real_stories/
+backend/evals/companion_memory/save_gold/

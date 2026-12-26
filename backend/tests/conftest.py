@@ -1,6 +1,10 @@
 """Shared fixtures. Nothing here changes what a test sees except state that would otherwise
 leak between tests."""
+import os
+
 import pytest
+
+os.environ["MEM0_TELEMETRY"] = "false"   # mem0 reads it once, at its first import by any test
 
 
 @pytest.fixture(autouse=True)
@@ -142,6 +146,19 @@ def _no_live_blocked_lookup(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_live_chat_cutoff_lookup(monkeypatch):
+    """Before every Mem0 save, Release B reads the person's chat cutoff (release_b_bootstrap.
+    turns_before_chat_cutoff). A test that gives Card V1's store its own database (store.get_supabase) is
+    read from it; any other test reads an empty in-memory one (no owner ever deleted a memory)."""
+    from app.companion import release_b_bootstrap, store
+    from tests.fake_supabase import FakeSupabase
+
+    real, empty = store.get_supabase, FakeSupabase()
+    monkeypatch.setattr(release_b_bootstrap, "_chat_db",
+                        lambda: empty if store.get_supabase is real else store.get_supabase())
+
+
+@pytest.fixture(autouse=True)
 def _no_real_network(monkeypatch):
     """Tests never leave the machine. A call nobody faked (301 tests on 2026-11-26 read app_settings
     through the real client) is refused at once, the way an unreachable database fails, with no retry wait: on
@@ -162,3 +179,21 @@ def _no_real_network(monkeypatch):
     # postgrest 2.34+ (what CI installs; requirements.txt has no upper pin) also retries a failed GET
     # itself, sleeping 1 s, 2 s, 4 s: 14 s per settings read. Its arguments changed between versions.
     monkeypatch.setattr("postgrest._sync.request_builder.get_retry_delay", lambda *a, **k: 0, raising=False)
+
+
+# ---- Release B stores: every existing store test also runs against a throwaway Postgres ----------------------------
+from tests.release_b_pg_support import pg_cluster, pg_target, release_b_backend   # noqa: E402,F401  (fixtures)
+from tests.release_b_pg_modules import EXCLUDED_TESTS, PG_MODULES                 # noqa: E402
+
+
+def pytest_generate_tests(metafunc):
+    if metafunc.module.__name__.rsplit(".", 1)[-1] in PG_MODULES and "release_b_backend" in metafunc.fixturenames:
+        metafunc.parametrize("release_b_backend", ["sqlite", "postgres"], indirect=True)
+
+
+def pytest_collection_modifyitems(config, items):
+    """Drop the Postgres twin of a test that is about a SQLite file itself (see release_b_pg_modules.EXCLUDED_TESTS)."""
+    dropped = [i for i in items if i.nodeid.rsplit("/", 1)[-1] in EXCLUDED_TESTS]
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+        items[:] = [i for i in items if i not in dropped]

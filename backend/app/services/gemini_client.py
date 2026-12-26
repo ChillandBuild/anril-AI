@@ -22,11 +22,14 @@ def _record(tenant_id: str | None, purpose: str, model: str, data: dict) -> None
     total_input_tokens / total_output_tokens plus separately-counted thought and
     tool-use tokens, which bill like output and are folded into output here."""
     usage = data.get("usage") or {}
+    if purpose in ("companion_reply", "companion_memory"):
+        from app.companion import memory_lab
+        memory_lab.note_usage(tenant_id, purpose, model, usage)
     output_total = (
         (usage.get("total_output_tokens") or 0)
         + (usage.get("total_thought_tokens") or 0)
         + (usage.get("total_tool_use_tokens") or 0)
-    ) if usage else None
+    ) if usage and usage.get("total_output_tokens") is not None else None   # missing stays missing, not 0
     record_tokens(tenant_id, purpose, "gemini", model, usage.get("total_input_tokens"), output_total)
 # gemini-2.5-flash-preview-tts hard-400'd on every request ("Model tried to generate
 # text, but it should only be used for TTS") on 2026-07-17, confirmed dead at Google's

@@ -31,7 +31,9 @@ _slots = asyncio.Semaphore(4)   # per process, so a backfill can't starve the re
 
 
 class MemoryEmbedError(RuntimeError):
-    pass
+    def __init__(self, message: str, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code     # the provider's HTTP status, when it answered
 
 
 def _gemini_text(text: str, kind: str) -> str:
@@ -49,7 +51,8 @@ async def _post(url: str, headers: dict, payload: dict, retries: bool = True) ->
         if resp.status_code not in (429, 500, 502, 503, 504):
             break
     if resp is None or resp.status_code != 200:
-        raise MemoryEmbedError(f"embedding HTTP {resp.status_code if resp is not None else 'none'}")
+        raise MemoryEmbedError(f"embedding HTTP {resp.status_code if resp is not None else 'none'}",
+                               resp.status_code if resp is not None else None)
     return resp.json() or {}
 
 
@@ -58,13 +61,51 @@ async def _gemini(texts: list[str], kind: str, tenant_id: str, retries: bool = T
     payload = {"requests": [{"model": f"models/{_GEMINI_MODEL}",
                              "content": {"parts": [{"text": _gemini_text(t, kind)}]},
                              "outputDimensionality": DIM} for t in texts]}
-    data = await _post(_GEMINI_URL, {"x-goog-api-key": key, "Content-Type": "application/json"}, payload, retries)
-    record_embedding_tokens(tenant_id, _METER_PURPOSE, "gemini", _GEMINI_MODEL,
-                            (data.get("usageMetadata") or {}).get("promptTokenCount"))
+    headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
+    from app.companion import release_b_aux_spend
+    if release_b_aux_spend._active(tenant_id) is None:
+        data = await _post(_GEMINI_URL, headers, payload, retries)
+        record_embedding_tokens(tenant_id, _METER_PURPOSE, "gemini", _GEMINI_MODEL,
+                                (data.get("usageMetadata") or {}).get("promptTokenCount"))
+    else:
+        data = await _booked_attempts(tenant_id, [_gemini_text(t, kind) for t in texts], headers, payload, retries)
     return [e.get("values") or [] for e in data.get("embeddings") or []]
 
 
+async def _booked_attempts(tenant_id: str, texts: list[str], headers: dict, payload: dict, retries: bool) -> dict:
+    """Inside a Release B turn: every HTTP attempt is its own reservation, booked from Google's count, so a
+    500 then a 200 books both, a 429 is released, and a 5xx stays held (and stops the retries)."""
+    from app.companion import release_b_aux_spend
+
+    async def one() -> dict:
+        async with _slots:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.post(_GEMINI_URL, headers=headers, json=payload)
+        if resp.status_code != 200:
+            raise MemoryEmbedError(f"embedding HTTP {resp.status_code}", resp.status_code)
+        data = resp.json() or {}
+        record_embedding_tokens(tenant_id, _METER_PURPOSE, "gemini", _GEMINI_MODEL,
+                                (data.get("usageMetadata") or {}).get("promptTokenCount"))
+        return data
+
+    last: MemoryEmbedError | None = None
+    for delay in (_RETRY_DELAYS if retries else _RETRY_DELAYS[:1]):
+        if delay:
+            await asyncio.sleep(delay)
+        try:
+            return await release_b_aux_spend.embedding(tenant_id, _GEMINI_MODEL, texts, 1, one)
+        except MemoryEmbedError as exc:
+            if exc.status_code not in (429, 500, 502, 503, 504):
+                raise
+            last = exc
+    raise last or MemoryEmbedError("embedding HTTP none")
+
+
 async def _jina(texts: list[str], kind: str, tenant_id: str, retries: bool = True) -> list[list[float]]:
+    from app.companion import release_b_aux_spend
+    if release_b_aux_spend._active(tenant_id) is not None:      # no checked Jina price: refused, never free
+        release_b_aux_spend._TURN.get().refused.append("pricing_unavailable:jina")
+        raise release_b_aux_spend.AuxSpendRefused("pricing_unavailable")
     key = require_tenant_setting("jina_api_key", tenant_id)
     payload = {"model": _JINA_MODEL, "task": "retrieval.query" if kind == "query" else "retrieval.passage",
                "dimensions": DIM, "input": texts}

@@ -16,6 +16,12 @@ host=github.com
 
 ## Active Backlog
 
+### Set up templates + customer files — open items (shipped 18 Dec 2026, commits 7dc645a2 / 54617d46 / 1d95ed6d)
+- **Upload caps not built (security review MEDIUM):** only 50 MB per file + the global 200/min per user. Proposed to Prem, numbers not yet approved: 20 uploads/min per staff member, 2 GB per business (raisable per plan), 50 live files per customer. Needs `/security-review`.
+- **Never run for real:** "Send to Meta" on the setup page, upload/open/delete in the Files card, a real send carrying a customer's own file.
+- **Code review LOW, left:** record templates make sync Supabase calls and retry sleeps inside async send loops.
+- **Customer journey moments (17 Dec PDFs in Prem's Downloads), rechecked against code 18 Dec:** 17 Yes / 10 Partly / 14 No of 41. Still No: struck-out old price, coupon at checkout, offer-ending reminder, abandoned cart, booking fully in chat, next-day check-in, next sitting + aftercare, 6-month recall, order delay, stitching stages, exchange/reorder reminders, birthday wish, a Journeys engine (trigger, wait, send), collision rules/versions/test mode. Prem hasn't chosen a next build.
+
 ### Safe mode write lock — not built, deferred by Prem (2026-12-15)
 - **Risk, still true:** `make dev-backend` / `scripts/dev-backend.sh` blocks sends but still saves to the LIVE database, and the live server's jobs act on those rows. Starting a bulk call locally saves `status = running` and `voice-campaign-dispatch` phones real people; `POST /follow-ups/run` locally gets a fake "sent" and marks the live job sent. Checked in code 2026-12-15: no lock exists.
 - **The plan (written 2026-12-08, file trashed 2026-12-15):** in `outbound_guard.py`, when `outbound_mode == "dry_run"`, refuse every Supabase `/rest/v1/` write (POST/PUT/PATCH/DELETE) with a 403 `SAFE_MODE` error, except read-only RPCs and rows for businesses in a new `dry_run_write_tenants` setting (`DRY_RUN_WRITE_TENANTS`, default empty). Tests first in `tests/test_safe_mode_write_lock.py`; `test_outbound_guard.py::test_dry_run_allows_supabase` changes. Does not cover plain uvicorn, Storage uploads or sign-in; the full fix is a separate test database.

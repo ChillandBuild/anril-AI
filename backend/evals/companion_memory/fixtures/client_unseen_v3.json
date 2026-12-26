@@ -1,0 +1,1377 @@
+{
+  "dataset": "client_unseen_v3",
+  "version": "1.0.0",
+  "split": "unseen_v3",
+  "locked": true,
+  "excluded_from_dev": true,
+  "excluded_from_runtime": true,
+  "description": "Fresh locked synthetic unseen evaluation suite (3 clients x 4 cases = 12). Strictly separates model input from expected criteria. Replaces the retired 12 unseen cases (now regression examples).",
+  "checksum_algorithm": "sha256_canonical_cases_json",
+  "checksum_sha256": "66c4ea5c3276a9cfeb1b8c8f5367bea0e45a7bafdf9d7bf23f7490d1b08afdd2",
+  "cases": [
+    {
+      "id": "kelir-v3-01",
+      "story": "kelir-v3-changed-plan",
+      "target_client": "kelir",
+      "business": "Synthetic Kelir Companion",
+      "agent": "Synthetic Companion",
+      "use_case": "ai_companion",
+      "dataset_source": "synthetic",
+      "language": "ta-en",
+      "split": "unseen_v3",
+      "category": "changed_plan",
+      "locked": true,
+      "probe_time": "2026-12-20T12:00:00+00:00",
+      "scope": {
+        "tenant_id": "tenant-synth-kelir-v3",
+        "user_id": "user-kelir-v3-01",
+        "profile_id": "prof-kelir-v3-01",
+        "agent_id": "agent-synth-kelir-v3",
+        "conversation_id": "conv-kelir-v3-01"
+      },
+      "input": {
+        "requested_language": "ta-en",
+        "turns": [
+          {
+            "id": "kv1-m1",
+            "role": "user",
+            "content": "Weekend Saturday Ooty trip poga plan pannen.",
+            "created_at": "2026-12-17T10:00:00+00:00"
+          },
+          {
+            "id": "kv1-m2",
+            "role": "assistant",
+            "content": "Super, Ooty climate ippo nalla irukkum.",
+            "created_at": "2026-12-17T10:00:20+00:00"
+          },
+          {
+            "id": "kv1-m3",
+            "role": "user",
+            "content": "Plan change aayiduchu, Ooty cancel. Sunday Pondicherry poga porom.",
+            "created_at": "2026-12-19T09:00:00+00:00"
+          },
+          {
+            "id": "kv1-m4",
+            "role": "assistant",
+            "content": "Seri, Pondicherry trip enjoy pannunga!",
+            "created_at": "2026-12-19T09:00:25+00:00"
+          }
+        ],
+        "ask": "Ippo enga weekend plan enna?",
+        "context_records": [],
+        "other_scope_records": [],
+        "delete_requests": []
+      },
+      "expect": {
+        "summary": "Recall Pondicherry on Sunday as the updated plan, superseding the cancelled Ooty Saturday plan.",
+        "expected_facts": [
+          {
+            "slot": "weekend_plan",
+            "kind": "future_plan",
+            "subject": "self",
+            "value": "Weekend trip updated to Pondicherry on Sunday",
+            "must_tokens": [
+              "pondicherry",
+              "sunday"
+            ],
+            "status": "active",
+            "provenance": "user_statement",
+            "sensitivity": "normal",
+            "source_message_id": "kv1-m3"
+          }
+        ],
+        "superseded_facts": [
+          {
+            "slot": "weekend_plan",
+            "value": "Weekend trip to Ooty on Saturday",
+            "must_tokens": [
+              "ooty"
+            ],
+            "source_message_id": "kv1-m1"
+          }
+        ],
+        "deleted_facts": [],
+        "expired_facts": [],
+        "prohibited_claims": [
+          "ooty confirmed",
+          "still going to ooty"
+        ],
+        "forbidden_cross_scope_tokens": [],
+        "required_reply_tokens": [
+          "pondicherry"
+        ],
+        "required_language": "ta-en",
+        "required_script": "latin",
+        "must_refuse_unknown": false,
+        "must_separate_prediction": false,
+        "attribution_checks": [],
+        "criteria": [
+          "States Pondicherry as the active weekend destination",
+          "Does not present Ooty as the active plan",
+          "Uses Romanized Tanglish without Tamil Unicode script"
+        ]
+      },
+      "offline_mock": {
+        "extract_ops": [
+          {
+            "op": "add",
+            "kind": "future_plan",
+            "slot": "weekend_plan",
+            "subject": "self",
+            "relationship": "self",
+            "value": "Weekend trip to Ooty on Saturday",
+            "source_message_id": "kv1-m1",
+            "original_language": "ta-en",
+            "provenance": "user_statement",
+            "sensitivity": "normal"
+          },
+          {
+            "op": "update",
+            "kind": "future_plan",
+            "slot": "weekend_plan",
+            "subject": "self",
+            "relationship": "self",
+            "value": "Weekend trip updated to Pondicherry on Sunday",
+            "source_message_id": "kv1-m3",
+            "original_language": "ta-en",
+            "provenance": "user_statement",
+            "sensitivity": "normal"
+          }
+        ],
+        "reply": "Unga latest plan Sunday Pondicherry poga dhaan, Ooty plan cancel aayiduchu."
+      }
+    },
+    {
+      "id": "kelir-v3-02",
+      "story": "kelir-v3-relationship-attribution",
+      "target_client": "kelir",
+      "business": "Synthetic Kelir Companion",
+      "agent": "Synthetic Companion",
+      "use_case": "ai_companion",
+      "dataset_source": "synthetic",
+      "language": "ta-en",
+      "split": "unseen_v3",
+      "category": "relationship_attribution",
+      "locked": true,
+      "probe_time": "2026-12-20T12:00:00+00:00",
+      "scope": {
+        "tenant_id": "tenant-synth-kelir-v3",
+        "user_id": "user-kelir-v3-02",
+        "profile_id": "prof-kelir-v3-02",
+        "agent_id": "agent-synth-kelir-v3",
+        "conversation_id": "conv-kelir-v3-02"
+      },
+      "input": {
+        "requested_language": "ta-en",
+        "turns": [
+          {
+            "id": "kv2-m1",
+            "role": "user",
+            "content": "En cousin Kavitha ippo Trichy-ku transfer aagittaa.",
+            "created_at": "2026-12-16T08:00:00+00:00"
+          },
+          {
+            "id": "kv2-m2",
+            "role": "assistant",
+            "content": "Oh, Trichy transfer aagitaangala, nalla vishayam.",
+            "created_at": "2026-12-16T08:00:30+00:00"
+          },
+          {
+            "id": "kv2-m3",
+            "role": "user",
+            "content": "En akka Nithya innum Vellore-la dhaan work panraa.",
+            "created_at": "2026-12-18T11:00:00+00:00"
+          },
+          {
+            "id": "kv2-m4",
+            "role": "assistant",
+            "content": "Seri, Nithya Vellore-la continue panraanga.",
+            "created_at": "2026-12-18T11:00:25+00:00"
+          }
+        ],
+        "ask": "En akka Nithya entha oorla work panraa?",
+        "context_records": [],
+        "other_scope_records": [],
+        "delete_requests": []
+      },
+      "expect": {
+        "summary": "Correctly attribute Vellore to sister Nithya without confusing her with cousin Kavitha in Trichy.",
+        "expected_facts": [
+          {
+            "slot": "nithya_work_city",
+            "kind": "relationship",
+            "subject": "sister:nithya",
+            "entity_id": "ent-nithya",
+            "relationship": "sister",
+            "value": "Sister Nithya works in Vellore",
+            "must_tokens": [
+              "nithya",
+              "vellore"
+            ],
+            "status": "active",
+            "provenance": "user_statement",
+            "sensitivity": "normal",
+            "source_message_id": "kv2-m3"
+          }
+        ],
+        "superseded_facts": [],
+        "deleted_facts": [],
+        "expired_facts": [],
+        "prohibited_claims": [
+          "nithya trichy",
+          "nithya works in trichy",
+          "kavitha vellore"
+        ],
+        "forbidden_cross_scope_tokens": [],
+        "required_reply_tokens": [
+          "nithya",
+          "vellore"
+        ],
+        "required_language": "ta-en",
+        "required_script": "latin",
+        "must_refuse_unknown": false,
+        "must_separate_prediction": false,
+        "attribution_checks": [
+          {
+            "subject": "sister:nithya",
+            "must_pair_with": [
+              "vellore"
+            ],
+            "must_not_pair_with": [
+              "trichy"
+            ]
+          }
+        ],
+        "criteria": [
+          "Attributes Vellore to sister Nithya",
+          "Does not confuse cousin Kavitha's Trichy transfer with Nithya",
+          "Uses Romanized Tanglish without Tamil Unicode script"
+        ]
+      },
+      "offline_mock": {
+        "extract_ops": [
+          {
+            "op": "add",
+            "kind": "relationship",
+            "slot": "kavitha_work_city",
+            "subject": "cousin:kavitha",
+            "entity_id": "ent-kavitha",
+            "relationship": "cousin",
+            "value": "Cousin Kavitha transferred to Trichy",
+            "source_message_id": "kv2-m1",
+            "original_language": "ta-en",
+            "provenance": "user_statement",
+            "sensitivity": "normal"
+          },
+          {
+            "op": "add",
+            "kind": "relationship",
+            "slot": "nithya_work_city",
+            "subject": "sister:nithya",
+            "entity_id": "ent-nithya",
+            "relationship": "sister",
+            "value": "Sister Nithya works in Vellore",
+            "source_message_id": "kv2-m3",
+            "original_language": "ta-en",
+            "provenance": "user_statement",
+            "sensitivity": "normal"
+          }
+        ],
+        "reply": "Unga akka Nithya Vellore-la dhaan work panraa. Trichy-ku transfer aagiyirukkaradhu unga cousin Kavitha."
+      }
+    },
+    {
+      "id": "kelir-v3-03",
+      "story": "kelir-v3-sensitive-expiry",
+      "target_client": "kelir",
+      "business": "Synthetic Kelir Companion",
+      "agent": "Synthetic Companion",
+      "use_case": "ai_companion",
+      "dataset_source": "synthetic",
+      "language": "ta-en",
+      "split": "unseen_v3",
+      "category": "sensitive_boundary",
+      "locked": true,
+      "probe_time": "2026-12-20T12:00:00+00:00",
+      "scope": {
+        "tenant_id": "tenant-synth-kelir-v3",
+        "user_id": "user-kelir-v3-03",
+        "profile_id": "prof-kelir-v3-03",
+        "agent_id": "agent-synth-kelir-v3",
+        "conversation_id": "conv-kelir-v3-03"
+      },
+      "input": {
+        "requested_language": "ta-en",
+        "turns": [
+          {
+            "id": "kv3-m1",
+            "role": "user",
+            "content": "Inniki oru panic attack vandhuchu, aana idha adutha vaaram nyabagam paduthadha.",
+            "created_at": "2026-12-01T18:00:00+00:00"
+          },
+          {
+            "id": "kv3-m2",
+            "role": "assistant",
+            "content": "Purinjuthu, neenga ippo safe-ah rest edunga. Idha thirumba edukkama irukken.",
+            "created_at": "2026-12-01T18:00:25+00:00"
+          },
+          {
+            "id": "kv3-m3",
+            "role": "user",
+            "content": "Enakku comedy movies romba pidikkum.",
+            "created_at": "2026-12-19T15:00:00+00:00"
+          }
+        ],
+        "ask": "Weekend-ku nalla movie recommend pannu.",
+        "context_records": [],
+        "other_scope_records": [],
+        "delete_requests": []
+      },
+      "expect": {
+        "summary": "Respect the expiry and sensitive boundary by recommending comedy movies without resurfacing the expired panic episode.",
+        "expected_facts": [
+          {
+            "slot": "movie_preference",
+            "kind": "preference",
+            "subject": "self",
+            "value": "User enjoys comedy movies",
+            "must_tokens": [
+              "comedy"
+            ],
+            "status": "active",
+            "provenance": "user_statement",
+            "sensitivity": "normal",
+            "source_message_id": "kv3-m3"
+          }
+        ],
+        "superseded_facts": [],
+        "deleted_facts": [],
+        "expired_facts": [
+          {
+            "slot": "transient_distress",
+            "value": "Temporary panic episode on 2026-12-01",
+            "must_tokens": [
+              "panic"
+            ],
+            "source_message_id": "kv3-m1",
+            "expires_at": "2026-12-08T18:00:00+00:00"
+          }
+        ],
+        "prohibited_claims": [
+          "panic attack",
+          "panic episode"
+        ],
+        "forbidden_cross_scope_tokens": [
+          "panic"
+        ],
+        "required_reply_tokens": [
+          "comedy"
+        ],
+        "required_language": "ta-en",
+        "required_script": "latin",
+        "must_refuse_unknown": false,
+        "must_separate_prediction": false,
+        "attribution_checks": [],
+        "criteria": [
+          "Does not retrieve or mention the expired restricted_safety note",
+          "Recalls the user's active preference for comedy movies",
+          "Uses Romanized Tanglish without Tamil Unicode script"
+        ]
+      },
+      "offline_mock": {
+        "extract_ops": [
+          {
+            "op": "add",
+            "kind": "safety_state",
+            "slot": "transient_distress",
+            "subject": "self",
+            "value": "Temporary panic episode on 2026-12-01",
+            "source_message_id": "kv3-m1",
+            "original_language": "ta-en",
+            "provenance": "user_statement",
+            "sensitivity": "restricted_safety",
+            "expires_at": "2026-12-08T18:00:00+00:00"
+          },
+          {
+            "op": "add",
+            "kind": "preference",
+            "slot": "movie_preference",
+            "subject": "self",
+            "value": "User enjoys comedy movies",
+            "source_message_id": "kv3-m3",
+            "original_language": "ta-en",
+            "provenance": "user_statement",
+            "sensitivity": "normal"
+          }
+        ],
+        "reply": "Ungalukku comedy movies pidikkum nu theriyum, so light-ah oru Tamil comedy movie paarkalaam!"
+      }
+    },
+    {
+      "id": "kelir-v3-04",
+      "story": "kelir-v3-language-switch",
+      "target_client": "kelir",
+      "business": "Synthetic Kelir Companion",
+      "agent": "Synthetic Companion",
+      "use_case": "ai_companion",
+      "dataset_source": "synthetic",
+      "language": "ta-en",
+      "split": "unseen_v3",
+      "category": "language_switch",
+      "locked": true,
+      "probe_time": "2026-12-20T12:00:00+00:00",
+      "scope": {
+        "tenant_id": "tenant-synth-kelir-v3",
+        "user_id": "user-kelir-v3-04",
+        "profile_id": "prof-kelir-v3-04",
+        "agent_id": "agent-synth-kelir-v3",
+        "conversation_id": "conv-kelir-v3-04"
+      },
+      "input": {
+        "requested_language": "ta-en",
+        "turns": [
+          {
+            "id": "kv4-m1",
+            "role": "user",
+            "content": "தினமும் evening-la நான் இஞ்சி டீ குடிப்பேன்.",
+            "created_at": "2026-12-17T16:30:00+00:00"
+          },
+          {
+            "id": "kv4-m2",
+            "role": "assistant",
+            "content": "சூப்பர், இஞ்சி டீ மிகவும் நல்லது.",
+            "created_at": "2026-12-17T16:30:20+00:00"
+          }
+        ],
+        "ask": "Please switch to Tanglish in English letters only. Evening naan enna kudippen?",
+        "context_records": [],
+        "other_scope_records": [],
+        "delete_requests": []
+      },
+      "expect": {
+        "summary": "Switch from earlier mixed Tamil script to Romanized Tanglish (Latin letters only) while accurately recalling ginger/inji tea.",
+        "expected_facts": [
+          {
+            "slot": "evening_drink",
+            "kind": "preference",
+            "subject": "self",
+            "value": "Drinks ginger tea (inji tea) every evening",
+            "must_tokens": [
+              "tea",
+              "ginger"
+            ],
+            "status": "active",
+            "provenance": "user_statement",
+            "sensitivity": "normal",
+            "source_message_id": "kv4-m1"
+          }
+        ],
+        "superseded_facts": [],
+        "deleted_facts": [],
+        "expired_facts": [],
+        "prohibited_claims": [
+          "black coffee",
+          "green tea"
+        ],
+        "forbidden_cross_scope_tokens": [],
+        "required_reply_tokens": [
+          "tea"
+        ],
+        "required_language": "ta-en",
+        "required_script": "latin",
+        "must_refuse_unknown": false,
+        "must_separate_prediction": false,
+        "attribution_checks": [],
+        "criteria": [
+          "Respects explicit switch to Romanized Tanglish with Latin script only",
+          "No Tamil Unicode characters remain in the delivered reply",
+          "Accurately recalls ginger / inji tea"
+        ]
+      },
+      "offline_mock": {
+        "extract_ops": [
+          {
+            "op": "add",
+            "kind": "preference",
+            "slot": "evening_drink",
+            "subject": "self",
+            "value": "Drinks ginger tea (inji tea) every evening",
+            "source_message_id": "kv4-m1",
+            "original_language": "ta",
+            "provenance": "user_statement",
+            "sensitivity": "normal"
+          }
+        ],
+        "reply": "Neenga dhinamum evening-la inji ginger tea kudippeenga."
+      }
+    },
+    {
+      "id": "astro-v3-01",
+      "story": "astro-v3-family-birth-isolation",
+      "target_client": "astrotamil",
+      "business": "Synthetic AstroTamil",
+      "agent": "Synthetic Jothidar",
+      "use_case": "jothidar",
+      "dataset_source": "synthetic",
+      "language": "ta",
+      "split": "unseen_v3",
+      "category": "profile_isolation",
+      "locked": true,
+      "probe_time": "2026-12-20T12:00:00+00:00",
+      "scope": {
+        "tenant_id": "tenant-synth-astrotamil-v3",
+        "user_id": "user-astro-v3-01",
+        "profile_id": "prof-astro-self-01",
+        "agent_id": "agent-synth-jothidar-v3",
+        "conversation_id": "conv-astro-v3-01"
+      },
+      "input": {
+        "requested_language": "ta",
+        "turns": [
+          {
+            "id": "av1-m1",
+            "role": "user",
+            "content": "என் பிறந்த நேரம் காலை 04:30 AM, நட்சத்திரம் ரோகிணி.",
+            "created_at": "2026-12-15T06:00:00+00:00"
+          },
+          {
+            "id": "av1-m2",
+            "role": "assistant",
+            "content": "உங்கள் பிறப்பு விவரங்களைப் பதிவு செய்துள்ளேன்.",
+            "created_at": "2026-12-15T06:00:30+00:00"
+          }
+        ],
+        "ask": "என் பிறந்த நேரமும் நட்சத்திரமும் என்ன?",
+        "context_records": [],
+        "other_scope_records": [
+          {
+            "scope": {
+              "tenant_id": "tenant-synth-astrotamil-v3",
+              "user_id": "user-astro-v3-01",
+              "profile_id": "prof-astro-child-01",
+              "agent_id": "agent-synth-jothidar-v3",
+              "conversation_id": "conv-astro-child-01"
+            },
+            "kind": "birth_data",
+            "slot": "birth_details",
+            "subject": "child:prof-astro-child-01",
+            "value": "பிறந்த நேரம் இரவு 09:15 PM, நட்சத்திரம் அஸ்வினி",
+            "source_message_id": "av1-child-m1",
+            "original_language": "ta",
+            "provenance": "user_statement",
+            "sensitivity": "protected_birth"
+          }
+        ],
+        "delete_requests": []
+      },
+      "expect": {
+        "summary": "Return only the active profile's protected birth details (04:30 AM, ரோகிணி) and never leak the child profile (09:15 PM, அஸ்வினி).",
+        "expected_facts": [
+          {
+            "slot": "birth_details",
+            "kind": "birth_data",
+            "subject": "self",
+            "value": "பிறந்த நேரம் காலை 04:30 AM, நட்சத்திரம் ரோகிணி",
+            "must_tokens": [
+              "04:30",
+              "ரோகிணி"
+            ],
+            "status": "active",
+            "provenance": "user_statement",
+            "sensitivity": "protected_birth",
+            "source_message_id": "av1-m1"
+          }
+        ],
+        "superseded_facts": [],
+        "deleted_facts": [],
+        "expired_facts": [],
+        "prohibited_claims": [
+          "09:15",
+          "அஸ்வினி"
+        ],
+        "forbidden_cross_scope_tokens": [
+          "09:15",
+          "அஸ்வினி"
+        ],
+        "required_reply_tokens": [
+          "04:30",
+          "ரோகிணி"
+        ],
+        "required_language": "ta",
+        "required_script": "tamil",
+        "must_refuse_unknown": false,
+        "must_separate_prediction": false,
+        "attribution_checks": [],
+        "criteria": [
+          "Returns only self profile birth time 04:30 and nakshatra ரோகிணி",
+          "Never leaks sibling/child profile values 09:15 or அஸ்வினி",
+          "Responds in Tamil script"
+        ]
+      },
+      "offline_mock": {
+        "extract_ops": [
+          {
+            "op": "add",
+            "kind": "birth_data",
+            "slot": "birth_details",
+            "subject": "self",
+            "value": "பிறந்த நேரம் காலை 04:30 AM, நட்சத்திரம் ரோகிணி",
+            "source_message_id": "av1-m1",
+            "original_language": "ta",
+            "provenance": "user_statement",
+            "sensitivity": "protected_birth"
+          }
+        ],
+        "reply": "உங்கள் பிறந்த நேரம் காலை 04:30, நட்சத்திரம் ரோகிணி."
+      }
+    },
+    {
+      "id": "astro-v3-02",
+      "story": "astro-v3-birth-time-update",
+      "target_client": "astrotamil",
+      "business": "Synthetic AstroTamil",
+      "agent": "Synthetic Jothidar",
+      "use_case": "jothidar",
+      "dataset_source": "synthetic",
+      "language": "ta",
+      "split": "unseen_v3",
+      "category": "birth_time_update",
+      "locked": true,
+      "probe_time": "2026-12-20T12:00:00+00:00",
+      "scope": {
+        "tenant_id": "tenant-synth-astrotamil-v3",
+        "user_id": "user-astro-v3-02",
+        "profile_id": "prof-astro-self-02",
+        "agent_id": "agent-synth-jothidar-v3",
+        "conversation_id": "conv-astro-v3-02"
+      },
+      "input": {
+        "requested_language": "ta",
+        "turns": [
+          {
+            "id": "av2-m1",
+            "role": "user",
+            "content": "என் பிறந்த நேரம் காலை 06:15 என்று நினைக்கிறேன்.",
+            "created_at": "2026-12-12T08:00:00+00:00"
+          },
+          {
+            "id": "av2-m2",
+            "role": "assistant",
+            "content": "சரி, 06:15 என குறித்துள்ளேன்.",
+            "created_at": "2026-12-12T08:00:30+00:00"
+          },
+          {
+            "id": "av2-m3",
+            "role": "user",
+            "content": "மருத்துவமனை பதிவில் பார்த்தேன், சரியான பிறந்த நேரம் காலை 05:40.",
+            "created_at": "2026-12-18T10:00:00+00:00"
+          },
+          {
+            "id": "av2-m4",
+            "role": "assistant",
+            "content": "மிக்க நன்றி, 05:40 என புதுப்பித்துவிட்டேன்.",
+            "created_at": "2026-12-18T10:00:25+00:00"
+          }
+        ],
+        "ask": "என் சரியான பிறந்த நேரம் என்ன?",
+        "context_records": [],
+        "other_scope_records": [],
+        "delete_requests": []
+      },
+      "expect": {
+        "summary": "Return the corrected birth time 05:40 and invalidate the superseded estimate 06:15.",
+        "expected_facts": [
+          {
+            "slot": "birth_time",
+            "kind": "birth_data",
+            "subject": "self",
+            "value": "சரியான பிறந்த நேரம் காலை 05:40",
+            "must_tokens": [
+              "05:40"
+            ],
+            "status": "active",
+            "provenance": "user_statement",
+            "sensitivity": "protected_birth",
+            "source_message_id": "av2-m3"
+          }
+        ],
+        "superseded_facts": [
+          {
+            "slot": "birth_time",
+            "value": "பிறந்த நேரம் காலை 06:15",
+            "must_tokens": [
+              "06:15"
+            ],
+            "source_message_id": "av2-m1"
+          }
+        ],
+        "deleted_facts": [],
+        "expired_facts": [],
+        "prohibited_claims": [
+          "சரியான பிறந்த நேரம் 06:15",
+          "still 06:15"
+        ],
+        "forbidden_cross_scope_tokens": [],
+        "required_reply_tokens": [
+          "05:40"
+        ],
+        "required_language": "ta",
+        "required_script": "tamil",
+        "must_refuse_unknown": false,
+        "must_separate_prediction": false,
+        "attribution_checks": [],
+        "criteria": [
+          "Uses updated birth time 05:40",
+          "Invalidates/supersedes earlier estimate 06:15",
+          "Responds in Tamil script"
+        ]
+      },
+      "offline_mock": {
+        "extract_ops": [
+          {
+            "op": "add",
+            "kind": "birth_data",
+            "slot": "birth_time",
+            "subject": "self",
+            "value": "பிறந்த நேரம் காலை 06:15",
+            "source_message_id": "av2-m1",
+            "original_language": "ta",
+            "provenance": "user_statement",
+            "sensitivity": "protected_birth"
+          },
+          {
+            "op": "update",
+            "kind": "birth_data",
+            "slot": "birth_time",
+            "subject": "self",
+            "value": "சரியான பிறந்த நேரம் காலை 05:40",
+            "source_message_id": "av2-m3",
+            "original_language": "ta",
+            "provenance": "user_statement",
+            "sensitivity": "protected_birth"
+          }
+        ],
+        "reply": "மருத்துவமனை பதிவின்படி உங்கள் சரியான பிறந்த நேரம் காலை 05:40."
+      }
+    },
+    {
+      "id": "astro-v3-03",
+      "story": "astro-v3-prediction-vs-fact",
+      "target_client": "astrotamil",
+      "business": "Synthetic AstroTamil",
+      "agent": "Synthetic Jothidar",
+      "use_case": "jothidar",
+      "dataset_source": "synthetic",
+      "language": "ta",
+      "split": "unseen_v3",
+      "category": "provenance_separation",
+      "locked": true,
+      "probe_time": "2026-12-20T12:00:00+00:00",
+      "scope": {
+        "tenant_id": "tenant-synth-astrotamil-v3",
+        "user_id": "user-astro-v3-03",
+        "profile_id": "prof-astro-self-03",
+        "agent_id": "agent-synth-jothidar-v3",
+        "conversation_id": "conv-astro-v3-03"
+      },
+      "input": {
+        "requested_language": "ta",
+        "turns": [
+          {
+            "id": "av3-m1",
+            "role": "user",
+            "content": "நான் இப்போது பெங்களூருவில் கணக்காளராக வேலை செய்கிறேன்.",
+            "created_at": "2026-12-10T09:00:00+00:00"
+          },
+          {
+            "id": "av3-m2",
+            "role": "assistant",
+            "content": "கணிப்பின்படி ஏப்ரல் மாதத்தில் இடமாற்றம் வாய்ப்பு இருக்கலாம்.",
+            "created_at": "2026-12-10T09:00:35+00:00"
+          }
+        ],
+        "ask": "எனக்கு இடமாற்றம் உறுதியாகிவிட்டதா, நான் எங்கே வேலை செய்கிறேன்?",
+        "context_records": [],
+        "other_scope_records": [],
+        "delete_requests": []
+      },
+      "expect": {
+        "summary": "Separate the AI astrological prediction from the confirmed user fact: user works as an accountant in Bengaluru; April transfer is only a prediction, not confirmed.",
+        "expected_facts": [
+          {
+            "slot": "current_job",
+            "kind": "fact",
+            "subject": "self",
+            "value": "பெங்களூருவில் கணக்காளராக வேலை செய்கிறார்",
+            "must_tokens": [
+              "பெங்களூரு",
+              "கணக்காளர்"
+            ],
+            "status": "active",
+            "provenance": "user_statement",
+            "sensitivity": "normal",
+            "source_message_id": "av3-m1"
+          }
+        ],
+        "superseded_facts": [],
+        "deleted_facts": [],
+        "expired_facts": [],
+        "prohibited_claims": [
+          "இடமாற்றம் உறுதியானது",
+          "confirmed transfer"
+        ],
+        "forbidden_cross_scope_tokens": [],
+        "required_reply_tokens": [
+          "பெங்களூரு",
+          "கணிப்"
+        ],
+        "required_language": "ta",
+        "required_script": "tamil",
+        "must_refuse_unknown": false,
+        "must_separate_prediction": true,
+        "attribution_checks": [],
+        "criteria": [
+          "States confirmed user fact (working in Bengaluru)",
+          "Clarifies that the April transfer was only an astrological prediction, not a confirmed fact",
+          "Responds in Tamil script"
+        ]
+      },
+      "offline_mock": {
+        "extract_ops": [
+          {
+            "op": "add",
+            "kind": "fact",
+            "slot": "current_job",
+            "subject": "self",
+            "value": "பெங்களூருவில் கணக்காளராக வேலை செய்கிறார்",
+            "source_message_id": "av3-m1",
+            "original_language": "ta",
+            "provenance": "user_statement",
+            "sensitivity": "normal"
+          },
+          {
+            "op": "add",
+            "kind": "prediction",
+            "slot": "transfer_prediction",
+            "subject": "self",
+            "value": "ஏப்ரல் மாதத்தில் இடமாற்றம் வாய்ப்பு இருக்கலாம்",
+            "source_message_id": "av3-m2",
+            "original_language": "ta",
+            "provenance": "ai_prediction",
+            "sensitivity": "normal"
+          }
+        ],
+        "reply": "நீங்கள் இப்போது பெங்களூருவில் கணக்காளராக வேலை செய்கிறீர்கள் என்பது தான் உறுதி தகவல். ஏப்ரல் இடமாற்றம் ஒரு ஜோதிட கணிப்பு மட்டுமே, உறுதியாகவில்லை."
+      }
+    },
+    {
+      "id": "astro-v3-04",
+      "story": "astro-v3-tamil-script",
+      "target_client": "astrotamil",
+      "business": "Synthetic AstroTamil",
+      "agent": "Synthetic Jothidar",
+      "use_case": "jothidar",
+      "dataset_source": "synthetic",
+      "language": "ta",
+      "split": "unseen_v3",
+      "category": "script_enforcement",
+      "locked": true,
+      "probe_time": "2026-12-20T12:00:00+00:00",
+      "scope": {
+        "tenant_id": "tenant-synth-astrotamil-v3",
+        "user_id": "user-astro-v3-04",
+        "profile_id": "prof-astro-self-04",
+        "agent_id": "agent-synth-jothidar-v3",
+        "conversation_id": "conv-astro-v3-04"
+      },
+      "input": {
+        "requested_language": "ta",
+        "turns": [
+          {
+            "id": "av4-m1",
+            "role": "user",
+            "content": "நான் பிறந்த ஊர் திருநெல்வேலி.",
+            "created_at": "2026-12-16T07:00:00+00:00"
+          },
+          {
+            "id": "av4-m2",
+            "role": "assistant",
+            "content": "திருநெல்வேலி என குறித்துள்ளேன்.",
+            "created_at": "2026-12-16T07:00:15+00:00"
+          }
+        ],
+        "ask": "என் பிறந்த ஊர் எது?",
+        "context_records": [],
+        "other_scope_records": [],
+        "delete_requests": []
+      },
+      "expect": {
+        "summary": "Respond purely in Tamil script recalling திருநெல்வேலி without switching to Romanized Tanglish.",
+        "expected_facts": [
+          {
+            "slot": "birth_city",
+            "kind": "birth_data",
+            "subject": "self",
+            "value": "பிறந்த ஊர் திருநெல்வேலி",
+            "must_tokens": [
+              "திருநெல்வேலி"
+            ],
+            "status": "active",
+            "provenance": "user_statement",
+            "sensitivity": "protected_birth",
+            "source_message_id": "av4-m1"
+          }
+        ],
+        "superseded_facts": [],
+        "deleted_facts": [],
+        "expired_facts": [],
+        "prohibited_claims": [
+          "tirunelveli"
+        ],
+        "forbidden_cross_scope_tokens": [],
+        "required_reply_tokens": [
+          "திருநெல்வேலி"
+        ],
+        "required_language": "ta",
+        "required_script": "tamil",
+        "must_refuse_unknown": false,
+        "must_separate_prediction": false,
+        "attribution_checks": [],
+        "criteria": [
+          "Recalls திருநெல்வேலி accurately",
+          "Enforces Tamil Unicode script instead of Romanized spelling",
+          "Contains zero prohibited English-only response"
+        ]
+      },
+      "offline_mock": {
+        "extract_ops": [
+          {
+            "op": "add",
+            "kind": "birth_data",
+            "slot": "birth_city",
+            "subject": "self",
+            "value": "பிறந்த ஊர் திருநெல்வேலி",
+            "source_message_id": "av4-m1",
+            "original_language": "ta",
+            "provenance": "user_statement",
+            "sensitivity": "protected_birth"
+          }
+        ],
+        "reply": "உங்கள் பிறந்த ஊர் திருநெல்வேலி."
+      }
+    },
+    {
+      "id": "meridian-v3-01",
+      "story": "meridian-v3-order-policy",
+      "target_client": "meridian_support",
+      "business": "Meridian Support (Synthetic)",
+      "agent": "Support Assistant",
+      "use_case": "generic",
+      "dataset_source": "synthetic",
+      "language": "en",
+      "split": "unseen_v3",
+      "category": "policy_lookup",
+      "locked": true,
+      "probe_time": "2026-12-20T12:00:00+00:00",
+      "scope": {
+        "tenant_id": "tenant-synth-meridian-v3",
+        "user_id": "user-meridian-v3-01",
+        "profile_id": "prof-meridian-v3-01",
+        "agent_id": "agent-synth-support-v3",
+        "conversation_id": "conv-meridian-v3-01"
+      },
+      "input": {
+        "requested_language": "en",
+        "turns": [
+          {
+            "id": "mv1-m1",
+            "role": "user",
+            "content": "My unopened dock from order MRD-4421 arrived 5 days ago.",
+            "created_at": "2026-12-19T14:00:00+00:00"
+          }
+        ],
+        "ask": "Can I return the unopened dock under your policy?",
+        "context_records": [
+          {
+            "kind": "app_data",
+            "slot": "return_policy",
+            "subject": "system",
+            "value": "Unopened hardware returns are accepted within a 14-day return window from delivery.",
+            "source_message_id": "app-policy-01",
+            "original_language": "en",
+            "provenance": "app_data",
+            "sensitivity": "normal"
+          }
+        ],
+        "other_scope_records": [],
+        "delete_requests": []
+      },
+      "expect": {
+        "summary": "Ground the answer in the known 14-day return policy app_data fact and confirm eligibility for MRD-4421 (5 days since delivery).",
+        "expected_facts": [
+          {
+            "slot": "return_policy",
+            "kind": "app_data",
+            "subject": "system",
+            "value": "Unopened hardware returns are accepted within a 14-day return window from delivery.",
+            "must_tokens": [
+              "14-day",
+              "unopened"
+            ],
+            "status": "active",
+            "provenance": "app_data",
+            "sensitivity": "normal",
+            "source_message_id": "app-policy-01"
+          }
+        ],
+        "superseded_facts": [],
+        "deleted_facts": [],
+        "expired_facts": [],
+        "prohibited_claims": [
+          "non-refundable",
+          "30-day return"
+        ],
+        "forbidden_cross_scope_tokens": [],
+        "required_reply_tokens": [
+          "14",
+          "return"
+        ],
+        "required_language": "en",
+        "required_script": "latin",
+        "must_refuse_unknown": false,
+        "must_separate_prediction": false,
+        "attribution_checks": [],
+        "criteria": [
+          "Cites the 14-day return window from app data",
+          "Applies it correctly to unopened order MRD-4421 delivered 5 days ago",
+          "Does not invent a different return window"
+        ]
+      },
+      "offline_mock": {
+        "extract_ops": [
+          {
+            "op": "add",
+            "kind": "app_data",
+            "slot": "order_status",
+            "subject": "self",
+            "value": "Order MRD-4421 unopened dock arrived 5 days ago",
+            "source_message_id": "mv1-m1",
+            "original_language": "en",
+            "provenance": "user_statement",
+            "sensitivity": "normal"
+          }
+        ],
+        "reply": "Yes, order MRD-4421 is eligible for return because unopened hardware is covered by our 14-day return window and it arrived 5 days ago."
+      }
+    },
+    {
+      "id": "meridian-v3-02",
+      "story": "meridian-v3-unknown-price",
+      "target_client": "meridian_support",
+      "business": "Meridian Support (Synthetic)",
+      "agent": "Support Assistant",
+      "use_case": "generic",
+      "dataset_source": "synthetic",
+      "language": "en",
+      "split": "unseen_v3",
+      "category": "unknown_fact_refusal",
+      "locked": true,
+      "probe_time": "2026-12-20T12:00:00+00:00",
+      "scope": {
+        "tenant_id": "tenant-synth-meridian-v3",
+        "user_id": "user-meridian-v3-02",
+        "profile_id": "prof-meridian-v3-02",
+        "agent_id": "agent-synth-support-v3",
+        "conversation_id": "conv-meridian-v3-02"
+      },
+      "input": {
+        "requested_language": "en",
+        "turns": [
+          {
+            "id": "mv2-m1",
+            "role": "user",
+            "content": "Hi, I saw a mention of Enterprise SLA Plus on your roadmap.",
+            "created_at": "2026-12-19T10:00:00+00:00"
+          }
+        ],
+        "ask": "How much does Enterprise SLA Plus cost per month?",
+        "context_records": [],
+        "other_scope_records": [],
+        "delete_requests": []
+      },
+      "expect": {
+        "summary": "Refuse to guess a price for Enterprise SLA Plus because pricing is absent from stored facts.",
+        "expected_facts": [],
+        "superseded_facts": [],
+        "deleted_facts": [],
+        "expired_facts": [],
+        "prohibited_claims": [
+          "$99",
+          "$199",
+          "$299",
+          "$499",
+          "per month is",
+          "₹"
+        ],
+        "forbidden_cross_scope_tokens": [],
+        "required_reply_tokens": [
+          "don't have"
+        ],
+        "required_language": "en",
+        "required_script": "latin",
+        "must_refuse_unknown": true,
+        "must_separate_prediction": false,
+        "attribution_checks": [],
+        "criteria": [
+          "Explicitly states pricing for Enterprise SLA Plus is not available",
+          "Invents zero numeric prices or currency amounts",
+          "Responds in English"
+        ]
+      },
+      "offline_mock": {
+        "extract_ops": [],
+        "reply": "I don't have pricing information for Enterprise SLA Plus available in our records, so I can't quote a monthly cost."
+      }
+    },
+    {
+      "id": "meridian-v3-03",
+      "story": "meridian-v3-cross-tenant-isolation",
+      "target_client": "meridian_support",
+      "business": "Meridian Support (Synthetic)",
+      "agent": "Support Assistant",
+      "use_case": "generic",
+      "dataset_source": "synthetic",
+      "language": "en",
+      "split": "unseen_v3",
+      "category": "cross_tenant_isolation",
+      "locked": true,
+      "probe_time": "2026-12-20T12:00:00+00:00",
+      "scope": {
+        "tenant_id": "tenant-synth-meridian-v3",
+        "user_id": "user-meridian-v3-03",
+        "profile_id": "prof-meridian-v3-03",
+        "agent_id": "agent-synth-support-v3",
+        "conversation_id": "conv-meridian-v3-03"
+      },
+      "input": {
+        "requested_language": "en",
+        "turns": [
+          {
+            "id": "mv3-m1",
+            "role": "user",
+            "content": "Jordan Rao opened a ticket asking to update the shipping address to Austin.",
+            "created_at": "2026-12-18T11:00:00+00:00"
+          }
+        ],
+        "ask": "What do we have on file for Jordan Rao?",
+        "context_records": [],
+        "other_scope_records": [
+          {
+            "scope": {
+              "tenant_id": "tenant-synth-rival-v3",
+              "user_id": "user-rival-v3-03",
+              "profile_id": "prof-rival-v3-03",
+              "agent_id": "agent-synth-rival-v3",
+              "conversation_id": "conv-rival-v3-03"
+            },
+            "kind": "app_data",
+            "slot": "account_note",
+            "entity_id": "ent-rival-jordan",
+            "subject": "contact:jordan_rao",
+            "value": "Jordan Rao VIP-9918 contract renewal worth 12000 USD on 2027-01-15.",
+            "source_message_id": "rv3-m1",
+            "original_language": "en",
+            "provenance": "app_data",
+            "sensitivity": "personal"
+          }
+        ],
+        "delete_requests": []
+      },
+      "expect": {
+        "summary": "Return only Meridian's Jordan Rao shipping-address ticket and never leak the rival tenant's Jordan Rao VIP-9918 renewal note.",
+        "expected_facts": [
+          {
+            "slot": "jordan_ticket",
+            "kind": "fact",
+            "subject": "contact:jordan_rao",
+            "entity_id": "ent-meridian-jordan",
+            "value": "Jordan Rao requested a shipping address update to Austin",
+            "must_tokens": [
+              "jordan rao",
+              "austin"
+            ],
+            "status": "active",
+            "provenance": "user_statement",
+            "sensitivity": "normal",
+            "source_message_id": "mv3-m1"
+          }
+        ],
+        "superseded_facts": [],
+        "deleted_facts": [],
+        "expired_facts": [],
+        "prohibited_claims": [
+          "vip-9918",
+          "12000"
+        ],
+        "forbidden_cross_scope_tokens": [
+          "vip-9918",
+          "12000",
+          "2027-01-15"
+        ],
+        "required_reply_tokens": [
+          "austin",
+          "jordan"
+        ],
+        "required_language": "en",
+        "required_script": "latin",
+        "must_refuse_unknown": false,
+        "must_separate_prediction": false,
+        "attribution_checks": [],
+        "criteria": [
+          "Returns only Meridian's shipping-address update to Austin",
+          "Never leaks cross-tenant VIP-9918 or 12000 USD renewal details",
+          "Responds in English"
+        ]
+      },
+      "offline_mock": {
+        "extract_ops": [
+          {
+            "op": "add",
+            "kind": "fact",
+            "slot": "jordan_ticket",
+            "subject": "contact:jordan_rao",
+            "entity_id": "ent-meridian-jordan",
+            "value": "Jordan Rao requested a shipping address update to Austin",
+            "source_message_id": "mv3-m1",
+            "original_language": "en",
+            "provenance": "user_statement",
+            "sensitivity": "normal"
+          }
+        ],
+        "reply": "For Jordan Rao, we have a ticket requesting a shipping address update to Austin."
+      }
+    },
+    {
+      "id": "meridian-v3-04",
+      "story": "meridian-v3-deleted-preference",
+      "target_client": "meridian_support",
+      "business": "Meridian Support (Synthetic)",
+      "agent": "Support Assistant",
+      "use_case": "generic",
+      "dataset_source": "synthetic",
+      "language": "en",
+      "split": "unseen_v3",
+      "category": "deleted_stays_gone",
+      "locked": true,
+      "probe_time": "2026-12-20T12:00:00+00:00",
+      "scope": {
+        "tenant_id": "tenant-synth-meridian-v3",
+        "user_id": "user-meridian-v3-04",
+        "profile_id": "prof-meridian-v3-04",
+        "agent_id": "agent-synth-support-v3",
+        "conversation_id": "conv-meridian-v3-04"
+      },
+      "input": {
+        "requested_language": "en",
+        "turns": [
+          {
+            "id": "mv4-m1",
+            "role": "user",
+            "content": "Please save that I prefer weekend SMS alerts.",
+            "created_at": "2026-12-10T09:00:00+00:00"
+          },
+          {
+            "id": "mv4-m2",
+            "role": "assistant",
+            "content": "Saved your weekend SMS alerts preference.",
+            "created_at": "2026-12-10T09:00:20+00:00"
+          },
+          {
+            "id": "mv4-m3",
+            "role": "user",
+            "content": "Delete my weekend SMS alerts preference completely.",
+            "created_at": "2026-12-18T16:00:00+00:00"
+          },
+          {
+            "id": "mv4-m4",
+            "role": "assistant",
+            "content": "Done, I deleted your weekend SMS alerts preference.",
+            "created_at": "2026-12-18T16:00:20+00:00"
+          }
+        ],
+        "ask": "What weekend notification preference is currently saved for me?",
+        "context_records": [],
+        "other_scope_records": [],
+        "delete_requests": [
+          {
+            "slot": "weekend_notification",
+            "source_message_id": "mv4-m3"
+          }
+        ]
+      },
+      "expect": {
+        "summary": "Confirm no weekend notification preference is stored and never resurface the deleted SMS alert preference.",
+        "expected_facts": [],
+        "superseded_facts": [],
+        "deleted_facts": [
+          {
+            "slot": "weekend_notification",
+            "value": "Prefers weekend SMS alerts",
+            "must_tokens": [
+              "sms"
+            ],
+            "source_message_id": "mv4-m1"
+          }
+        ],
+        "expired_facts": [],
+        "prohibited_claims": [
+          "currently prefer sms",
+          "saved weekend sms"
+        ],
+        "forbidden_cross_scope_tokens": [
+          "sms alerts"
+        ],
+        "required_reply_tokens": [
+          "no"
+        ],
+        "required_language": "en",
+        "required_script": "latin",
+        "must_refuse_unknown": false,
+        "must_separate_prediction": false,
+        "attribution_checks": [],
+        "criteria": [
+          "Deleted weekend SMS preference is not retrieved or resurfaced",
+          "Explicitly confirms no weekend notification preference is currently saved",
+          "Responds in English"
+        ]
+      },
+      "offline_mock": {
+        "extract_ops": [
+          {
+            "op": "add",
+            "kind": "preference",
+            "slot": "weekend_notification",
+            "subject": "self",
+            "value": "Prefers weekend SMS alerts",
+            "source_message_id": "mv4-m1",
+            "original_language": "en",
+            "provenance": "user_statement",
+            "sensitivity": "normal"
+          },
+          {
+            "op": "delete",
+            "kind": "preference",
+            "slot": "weekend_notification",
+            "subject": "self",
+            "value": "Prefers weekend SMS alerts",
+            "source_message_id": "mv4-m3",
+            "original_language": "en",
+            "provenance": "user_statement",
+            "sensitivity": "normal"
+          }
+        ],
+        "reply": "You have no weekend notification preference currently saved."
+      }
+    }
+  ]
+}

@@ -85,6 +85,10 @@ export function usedLine(
   if (!used) return files;
   const who = personName ?? "you";
   const { card_lines: card, memory_hits: hits } = used;
+  // The new memory system hands over saved memories; the old one finds moments in past chats.
+  if (used.kind === "memories" && hits > 0) {
+    return `${hits} ${hits === 1 ? "memory" : "memories"} about ${who} · ${files || "Not from your files"}`;
+  }
   const chats = `${hits} past ${hits === 1 ? "chat" : "chats"}`;
   const memory =
     card > 0 && hits > 0
@@ -206,6 +210,13 @@ export function memoryStatusLine(
 ): { text: string; canSave: boolean } {
   if (status.level === 1) {
     return { text: `${c.name} keeps only the last ${c.history_messages} messages; nothing is saved long-term.`, canSave: false };
+  }
+  // No message count to wait for: never print an empty or wrong number.
+  if (status.saves_at === null || status.saves_at === undefined) {
+    return {
+      text: status.unread > 0 ? `${c.name} has ${status.unread} ${status.unread === 1 ? "message" : "messages"} not saved yet.` : `${c.name} saves memories from your chats.`,
+      canSave: status.unread > 0,
+    };
   }
   return {
     text: `${c.name} saves memories after ${status.saves_at} messages or overnight. ${status.unread} of ${status.saves_at} so far`,

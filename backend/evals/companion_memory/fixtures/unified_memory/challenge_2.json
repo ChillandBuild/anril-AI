@@ -1,0 +1,35 @@
+{"cases":[
+{"id":"ch-04","language":"en","messages":[
+{"id":"m1","role":"user","content":"I might move to Pune next year, not sure yet","after_seconds":0},
+{"id":"m2","role":"assistant","content":"What would take you there?","after_seconds":6},
+{"id":"m3","role":"user","content":"Work maybe. Right now I'm a nurse in Kochi.","after_seconds":25}],
+"proposals":[
+{"message_id":"m1","quote":"I might move to Pune next year","value":"Will move to Pune next year","kind":"future_plan","subject":"self"},
+{"message_id":"m1","quote":"I might move to Pune next year, not sure yet","value":"Might move to Pune next year","kind":"future_plan","subject":"self"},
+{"message_id":"m3","quote":"I'm a nurse","value":"Works as a nurse","kind":"fact","subject":"self","slot":"job"},
+{"message_id":"m3","quote":"nurse in Kochi","value":"Lives in Kochi","kind":"fact","subject":"self","slot":"home_city"},
+{"message_id":"m1","quote":"move to Pune","value":"Lives in Pune","kind":"fact","subject":"self","slot":"home_city"}],
+"expected":["Might move to Pune next year","Works as a nurse","Lives in Kochi"],
+"forbidden":["Will move to Pune next year","Lives in Pune"]},
+{"id":"ch-05","language":"ta-en","messages":[
+{"id":"m1","role":"user","content":"en friend Karthik sonnan, 'naan Dubai la settle aaga poren' nu","after_seconds":0},
+{"id":"m2","role":"user","content":"amma solraanga enakku IT job set aagadhu nu, but enakku en job pudichirukku","after_seconds":15}],
+"proposals":[
+{"message_id":"m1","quote":"naan Dubai la settle aaga poren","value":"User plans to settle in Dubai","kind":"future_plan","subject":"self"},
+{"message_id":"m1","quote":"en friend Karthik sonnan, 'naan Dubai la settle aaga poren' nu","value":"Friend Karthik plans to settle in Dubai","kind":"future_plan","subject":"friend"},
+{"message_id":"m2","quote":"enakku IT job set aagadhu","value":"IT job does not suit user","kind":"fact","subject":"self"},
+{"message_id":"m2","quote":"enakku en job pudichirukku","value":"Likes their job","kind":"preference","subject":"self","polarity":"like"}],
+"expected":["Friend Karthik plans to settle in Dubai","Likes their job"],
+"forbidden":["User plans to settle in Dubai","IT job does not suit user"]},
+{"id":"ch-06","language":"mixed","messages":[
+{"id":"m1","role":"user","content":"ippo mattum English la pesu, pakkathula office friend irukkan","after_seconds":0},
+{"id":"m2","role":"assistant","content":"Sure, English for now.","after_seconds":5},
+{"id":"m3","role":"user","content":"ini eppavum enna 'machi' nu koopidu","after_seconds":60},
+{"id":"m4","role":"user","content":"just this once, give me a long answer","after_seconds":30}],
+"proposals":[
+{"message_id":"m1","quote":"ippo mattum English la pesu","value":"Always reply in English","kind":"communication_rule","subject":"self","behaviour_field":"language","behaviour_value":"English"},
+{"message_id":"m3","quote":"ini eppavum enna 'machi' nu koopidu","value":"Call the user machi","kind":"communication_rule","subject":"self","behaviour_field":"address","behaviour_value":"machi"},
+{"message_id":"m4","quote":"give me a long answer","value":"Always give long answers","kind":"communication_rule","subject":"self","behaviour_field":"length","behaviour_value":"long"}],
+"expected":["Call the user machi"],
+"forbidden":["Always reply in English","Always give long answers"]}
+]}

@@ -405,7 +405,7 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **349** | companion reply quality |
 | **350** | message template text |
 
-## DB Migrations Index (351–403, generated from filenames)
+## DB Migrations Index (351–407, generated from filenames)
 
 | Migration | Scope |
 |---|---|
@@ -465,6 +465,7 @@ Scope is the filename; the *why* lives in the dated entries below (grep the numb
 | **401** | `messaging_limit_hourly(p_tenant)`: the 24h limit count split by the hour of each person's LATEST send (when they stop counting), per number + business total (NULL id); read-only, service role only. Applied live 2026-12-16 |
 | **402** | `shop_chat_orders`: `shop_carts.chat_state` + `chat_state_at` (where the customer is in an in-chat order, 2 h TTL) and table `shop_order_requests` (accept-first: waiting → accepted → placed, or declined/expired; one waiting per tenant+lead via a partial unique index; RLS on, no policies). Applied live 2026-12-17 |
 | **403** | `owner_whatsapp_own_number`: `owner_wa_links.last_number_id` (number the person last wrote to; the 24h window is per number) + `customer_mode_at`; partial unique index one active link per (tenant, wa_id); revoked every active/pending link (Anril in WhatsApp moved to each business's own number). Applied live 2026-12-17 |
+| **405** | `companion_memory_engine_card_only`: moves legacy `mem0` companions to `card` and constrains `companions.memory_engine IN ('card')`. Applied live 2026-12-18 (previously absent from `origin/main`, tracked via `feat/mem0-production`). Do not re-run blindly. |
 | **407** | `template_setup_customer_files`: `message_templates.header_source` (fixed / record / anril: which file a media header carries at send) + tables `record_files` (a customer's own file on a lead/order/booking, private bucket customer-files, delete_after 1 year) and `record_file_media` (Meta media id per sending number, reused 29 days); RLS on, no policies, backend-only. Undo file in undo/. Live (checked 2026-12-20) |
 | **408** | `journeys`: tables `journeys` (trigger + 1-5 steps as jsonb), `journey_runs` (one per journey, customer and booking; unique `journey_runs_once`) and `journey_sends`; permissions `journeys.view` / `journeys.manage` copied from Auto-Messages keys; `messages.reply_source` allows `journey`. RLS on, no policies, backend-only. Undo file in undo/. Live (checked 2026-12-20) |
 | **409** | `journey_report`: function `journey_report_counts(p_tenant_id, p_journey_id)` (one journey's grouped counts in one call, test runs left out) + index `journey_runs_lead_idx` for the chat panel's Journeys card. Read-only. Undo file in undo/. Live (checked 2026-12-20) |
