@@ -344,11 +344,16 @@ def test_inside_24_hours_a_normal_message_goes_and_is_listed(db):
     _lead(db, inbound_hours_ago=2)
     _deal(db, lead_id="L1", stage="awaiting_payment", paid_paise=100000, handover="pickup", bill_token="t" * 22)
     with patch("app.config_dynamic.get_setting", side_effect=_connected), \
-         patch("app.services.ai_reply.send_whatsapp", AsyncMock(return_value="wamid.1")) as send:
+         patch("app.services.meta_cloud.send_cta_url_message", AsyncMock(return_value={"messages": [{"id": "wamid.1"}]})) as cta, \
+         patch("app.services.ai_reply.send_whatsapp", AsyncMock(return_value="wamid.2")) as send:
         out = run(orders.notify(db, T, "d1", "ready", pay_link="https://rzp.io/l/x"))
     assert (out["sent"], out["via"]) == (True, "text")
-    assert "ready for pickup" in send.await_args.args[1] and "₹1,400" in send.await_args.args[1]
+    # The pay link goes as a Pay button under the words, never in the text (Prem, 26 Dec).
+    body = cta.await_args.kwargs["body_text"]
+    assert cta.await_args.kwargs["button_url"] == "https://rzp.io/l/x" and send.await_count == 0
+    assert "ready for pickup" in body and "₹1,400" in body and "rzp.io" not in body
     assert db.rows("deal_messages")[0]["kind"] == "ready" and db.rows("messages")[0]["meta_message_id"] == "wamid.1"
+    assert db.rows("messages")[0]["content"] == body
 
 
 def test_a_customer_who_said_stop_still_gets_order_updates(db):
@@ -357,7 +362,7 @@ def test_a_customer_who_said_stop_still_gets_order_updates(db):
            last_inbound_at=(datetime.now(timezone.utc) - timedelta(hours=2)).isoformat(), deleted_at=None)
     _deal(db, lead_id="L1", stage="awaiting_payment", paid_paise=100000, handover="pickup", bill_token="t" * 22)
     with patch("app.config_dynamic.get_setting", side_effect=_connected), \
-         patch("app.services.ai_reply.send_whatsapp", AsyncMock(return_value="wamid.1")):
+         patch("app.services.meta_cloud.send_cta_url_message", AsyncMock(return_value={"messages": [{"id": "wamid.1"}]})):
         out = run(orders.notify(db, T, "d1", "ready", pay_link="https://rzp.io/l/x"))
     assert (out["sent"], out["via"], out["reason"]) == (True, "text", None)
 
@@ -576,3 +581,51 @@ def test_a_bill_sent_twice_with_the_same_send_once_key_is_made_once(db):
     sent2.assert_not_awaited()
     other, _ = _bill(db, phone="98400 12345", client_ref="dev-xyz98765")
     assert other["order"]["id"] != out["order"]["id"] and len(db.rows("deals")) == 2
+
+
+def test_outside_24_hours_an_approved_pay_now_template_carries_the_link_in_its_button(db):
+    """Prem, 26 Dec: the pay link goes as a Pay now button in templates too, once Meta approves that version."""
+    from app.services.pay_page import pay_url
+    _lead(db, inbound_hours_ago=48)
+    _deal(db, lead_id="L1")
+    old = {"id": "tpl", "name": "anril_payment_reminder", "body_text": orders.ORDER_TEMPLATES["reminder"]["body"]}
+    pay = {"id": "tpp", "name": "anril_payment_reminder_pay", "body_text": orders.ORDER_TEMPLATES["reminder_pay"]["body"]}
+    with patch("app.config_dynamic.get_setting", side_effect=_connected), \
+         patch("app.services.call_details_share._approved_templates", return_value=[old, pay]), \
+         patch("app.services.meta_cloud.send_template_message", AsyncMock(return_value={"messages": [{"id": "wamid.2"}]})) as tpl:
+        out = run(orders.notify(db, T, "d1", "reminder", pay_link=pay_url("Maqg5wXeBEoLHDQGVmQOsQ")))
+    assert (out["sent"], out["via"]) == (True, "template")
+    assert tpl.await_args.args[1] == "anril_payment_reminder_pay"
+    body, button = tpl.await_args.kwargs["components"]
+    assert [p["text"] for p in body["parameters"]][2:] == ["₹2,400", "D-0001"] or len(body["parameters"]) == 4
+    assert all("http" not in p["text"] for p in body["parameters"])
+    assert (button["sub_type"], button["index"]) == ("url", "0")
+    assert button["parameters"] == [{"type": "text", "text": "Maqg5wXeBEoLHDQGVmQOsQ"}]
+    assert "http" not in out["text"]
+
+
+def test_a_razorpay_link_still_goes_by_the_old_template_with_the_link_in_the_words(db):
+    _lead(db, inbound_hours_ago=48)
+    _deal(db, lead_id="L1")
+    old = {"id": "tpl", "name": "anril_payment_reminder", "body_text": orders.ORDER_TEMPLATES["reminder"]["body"]}
+    pay = {"id": "tpp", "name": "anril_payment_reminder_pay", "body_text": orders.ORDER_TEMPLATES["reminder_pay"]["body"]}
+    with patch("app.config_dynamic.get_setting", side_effect=_connected), \
+         patch("app.services.call_details_share._approved_templates", return_value=[old, pay]), \
+         patch("app.services.meta_cloud.send_template_message", AsyncMock(return_value={"messages": [{"id": "wamid.2"}]})) as tpl:
+        run(orders.notify(db, T, "d1", "reminder", pay_link="https://rzp.io/l/x"))
+    assert tpl.await_args.args[1] == "anril_payment_reminder"
+
+
+@pytest.mark.parametrize("extra", [{"paid_paise": 240000}, {"shop_payment": "cod"}])
+def test_a_ready_update_never_says_pay_now_when_nothing_is_due_online(db, extra):
+    """An old link still on the order, or a cash on delivery order: the plain update goes, not Pay now."""
+    from app.services.pay_page import pay_url
+    _lead(db, inbound_hours_ago=48)
+    _deal(db, lead_id="L1", handover="pickup", payment_link=pay_url("Maqg5wXeBEoLHDQGVmQOsQ"), **extra)
+    old = {"id": "tpu", "name": "anril_order_update", "body_text": orders.ORDER_TEMPLATES["update"]["body"]}
+    pay = {"id": "tpp", "name": "anril_order_update_pay", "body_text": orders.ORDER_TEMPLATES["update_pay"]["body"]}
+    with patch("app.config_dynamic.get_setting", side_effect=_connected), \
+         patch("app.services.call_details_share._approved_templates", return_value=[old, pay]), \
+         patch("app.services.meta_cloud.send_template_message", AsyncMock(return_value={"messages": [{"id": "wamid.2"}]})) as tpl:
+        run(orders.notify(db, T, "d1", "ready"))
+    assert tpl.await_args.args[1] == "anril_order_update"

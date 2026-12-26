@@ -429,7 +429,9 @@ def _wanted_templates(tenant_id: str) -> dict:
     """The order templates this business needs: the shop's COD one only when shop cash on delivery is on."""
     from app.services.shop_settings import get_shop_settings
     cod = bool(get_shop_settings(tenant_id).get("cod_enabled"))
-    return {k: t for k, t in orders_service.ORDER_TEMPLATES.items() if cod or not t.get("shop_cod")}
+    # The Pay now versions are optional upgrades, set up from Set up templates, so this page never nags for them.
+    return {k: t for k, t in orders_service.ORDER_TEMPLATES.items()
+            if (cod or not t.get("shop_cod")) and not t.get("pay_button")}
 
 
 def _template_status(db, tenant_id: str) -> list[dict]:

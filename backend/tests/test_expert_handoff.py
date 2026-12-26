@@ -236,10 +236,13 @@ async def test_route_intake_sends_payment_link_on_confirmation_yes():
     }
     db = _session_db(existing_session=session)
     with patch.object(eh, "create_payment_link", new=AsyncMock(return_value={"payment_link_url": "https://rzp.io/x", "razorpay_payment_link_id": "plink_1"})), \
-         patch.object(eh, "_send_and_log", new=AsyncMock()) as send:
+         patch.object(eh, "_send_link_and_log", new=AsyncMock()) as send:
         consumed = await eh.route_intake("lead-1", "t-1", "+91999", "yes correct", db=db)
     assert consumed is True
-    assert "https://rzp.io/x" in send.call_args[0][1]
+    # A "Pay ₹29" button to Anril's pay page for that link, never the bare link (Prem, 26 Dec).
+    from app.services.pay_page import link_pay_url
+    _phone, _body, label, url = send.call_args[0][:4]
+    assert label == "Pay ₹29" and url == link_pay_url("t-1", "plink_1")
 
 
 @pytest.mark.asyncio

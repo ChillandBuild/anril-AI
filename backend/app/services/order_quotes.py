@@ -366,8 +366,8 @@ async def _say(db, tenant_id: str, lead_id: str, text: str) -> None:
         rows = db.table("leads").select("phone").eq("id", lead_id).eq("tenant_id", tenant_id).limit(1).execute().data
         if not rows or not rows[0].get("phone"):
             return
-        from app.services.ai_reply import send_whatsapp
-        sid = await send_whatsapp(rows[0]["phone"], text, tenant_id=tenant_id)
+        from app.services.deal_turn import send_text_with_pay_button  # a pay link goes as a Pay button
+        sid, text = await send_text_with_pay_button(rows[0]["phone"], text, tenant_id=tenant_id)
         db.table("messages").insert({"lead_id": lead_id, "tenant_id": tenant_id, "direction": "outbound",
                                      "channel": "whatsapp", "content": text, "is_ai_generated": False,
                                      "meta_message_id": sid}).execute()

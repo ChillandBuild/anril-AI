@@ -41,6 +41,14 @@ FEE_LINK_TEMPLATE = {
              "Pay here: {{6}} or reply here and we will help."),
     "examples": ["Ravi", "Bright Academy", "Rs 5,000", "Python batch", "28 Nov", "https://rzp.io/l/AbC123"],
 }
+# The same with the pay link in a Pay now button (Prem, 26 Dec): tried first once Meta approves it.
+FEE_PAY_TEMPLATE = {
+    "name": "fee_reminder_pay",
+    "body": ("Hi {{1}}, a fee reminder from {{2}}. {{3}} for {{4}} is due on {{5}}. "
+             "Tap Pay now below to pay, or reply here and we will help."),
+    "examples": ["Ravi", "Bright Academy", "Rs 5,000", "Python batch", "28 Nov"],
+    "pay_button": True,
+}
 
 
 class FeeError(Exception):
@@ -387,12 +395,14 @@ async def submit_template(db, tenant_id: str, ctx: dict | None = None) -> dict:
     from fastapi import HTTPException
     from app.routes.templates import CreateTemplate, create_template
 
-    for tpl, required in ((FEE_TEMPLATE, True), (FEE_LINK_TEMPLATE, False)):
+    for tpl, required in ((FEE_TEMPLATE, True), (FEE_LINK_TEMPLATE, False), (FEE_PAY_TEMPLATE, False)):
         if template_status(db, tenant_id, tpl["name"]) not in (None, "REJECTED"):
             continue
         try:
+            from app.services.pay_page import pay_button
             await create_template(CreateTemplate(name=tpl["name"], category="UTILITY", language="en",
-                                                 body_text=tpl["body"], body_examples=tpl["examples"]),
+                                                 body_text=tpl["body"], body_examples=tpl["examples"],
+                                                 buttons=[pay_button()] if tpl.get("pay_button") else None),
                                   tenant_id=tenant_id, _ctx=ctx or {})
         except HTTPException as e:
             if required:
@@ -466,8 +476,15 @@ def _unclaim(db, tenant_id: str, claim_id: str) -> None:
 async def _send_one(db, tenant_id: str, template: dict, phone: str, values: list[str]) -> tuple[str, str] | None:
     from app.services.call_details_share import render_template
     from app.services.meta_cloud import send_template_message
+    suffix = None
+    if template.get("_pay_button"):  # the part's link (last value) goes in the Pay now button
+        from app.services.pay_page import pay_suffix
+        suffix, values = pay_suffix(values[-1]), values[:-1]
     vals = [" ".join(str(v).split()) or "-" for v in values]
     components = [{"type": "body", "parameters": [{"type": "text", "text": v} for v in vals]}]
+    if suffix:
+        from app.services.pay_page import pay_button_component
+        components.append(pay_button_component(suffix))
     resp = await send_template_message(phone, template["name"], template.get("language") or "en",
                                        components=components, tenant_id=tenant_id)
     sid = ((resp or {}).get("messages") or [{}])[0].get("id")
@@ -486,7 +503,10 @@ async def _tenant_ready(db, tenant_id: str) -> dict | None:
     approved = await _io(_approved_templates, db, tenant_id)
     plain = next((t for t in approved if t.get("name") == FEE_TEMPLATE["name"]), None)
     link = next((t for t in approved if t.get("name") == FEE_LINK_TEMPLATE["name"]), None)
-    # The link one is tried first; "_plain" is what goes out when no pay link can be made for a part.
+    pay = next((t for t in approved if t.get("name") == FEE_PAY_TEMPLATE["name"]), None)
+    # Pay now first, then the link in the words; "_plain" is what goes out when no pay link can be made.
+    if pay:
+        return {**pay, "_pay_button": True, "_link": link, "_plain": plain}
     return {**link, "_plain": plain} if link else plain
 
 
@@ -530,6 +550,9 @@ async def _part_link(db, tenant_id: str, plan: dict, index: int, kind: str, phon
             notes={"deal_id": str(plan["deal_id"]), "fee_plan_id": str(plan["id"]), "fee_part": str(index)},
             amount_paise=amount, customer_name=name or "Student", customer_phone=phone,
             description=f"Fee part {index + 1}", tenant_id=tenant_id)
+        if link.get("razorpay_payment_link_id"):  # Anril's pay page for this part (phone filled in)
+            from app.services.pay_page import link_pay_url
+            return link_pay_url(tenant_id, link["razorpay_payment_link_id"])
         return link.get("payment_link_url") or None
     except Exception as e:
         logger.info("fee reminder: no pay link for plan %s part %s: %s", plan.get("id"), index, e)
@@ -642,9 +665,18 @@ async def _remind_part(db, tenant_id, plan, enrol, lead, index, part, kind, temp
         values = [_first_name(enrol.get("student_name") or lead.get("name")), business,
                   _rupees(part["amount_paise"]), book[0].get("name") or "your course",
                   day_text(_day(part["due_on"]))]
-        if template.get("name") == FEE_LINK_TEMPLATE["name"]:
+        if template.get("name") in (FEE_LINK_TEMPLATE["name"], FEE_PAY_TEMPLATE["name"]):
             link = await _part_link(db, tenant_id, plan, index, kind, phone,
                                     enrol.get("student_name") or lead.get("name") or "")
+            if link and template.get("_pay_button"):
+                from app.services.pay_page import pay_suffix
+                if not pay_suffix(link):  # not Anril's pay page: the button can't carry it
+                    template = template.get("_link") or template.get("_plain")
+                    if template is None:
+                        await _io(_unclaim, db, tenant_id, claim)
+                        return 0
+                    if template.get("name") != FEE_LINK_TEMPLATE["name"]:
+                        link = None
             if link:
                 values.append(link)
             elif template.get("_plain"):

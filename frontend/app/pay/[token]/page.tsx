@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { CheckCircle2, Clock3, Loader2, Lock, MessageCircle, RefreshCw, XCircle } from "lucide-react";
+import { CheckCircle2, Clock3, Loader2, Lock, MessageCircle, RefreshCw, ShoppingBag, XCircle } from "lucide-react";
 import { confirmPay, getPayPage, loadCheckout, PayApiError, rupees, startPay, type PayPage } from "@/lib/payPageApi";
 
 // Anril's own pay page, opened from the WhatsApp "Pay here" link. Pay opens Razorpay Checkout
@@ -19,6 +19,10 @@ function backToChat(phone: string) {
   window.location.href = onPhone ? `whatsapp://send?phone=${phone}` : `https://wa.me/${phone}`;
 }
 
+// The WhatsApp shop's order page, when the shop sent the customer here (?back=/shop/…/order/…).
+// Only that exact path on this site: never a way out to another site.
+const SHOP_BACK = /^\/shop\/[A-Za-z0-9_-]{8,64}\/order\/[A-Za-z0-9_-]{16,64}$/;
+
 type RzpResponse = { razorpay_payment_id: string; razorpay_order_id: string };
 type RzpInstance = { open: () => void; on: (event: string, fn: () => void) => void };
 type RzpCtor = new (options: Record<string, unknown>) => RzpInstance;
@@ -30,6 +34,11 @@ export default function PayPageView() {
   const [busy, setBusy] = useState<"" | "opening" | "confirming">("");
   const [problem, setProblem] = useState<string | null>(null);
   const [unconfirmed, setUnconfirmed] = useState<{ order: string; payment: string } | null>(null);
+  const [shopBack, setShopBack] = useState<string | null>(null);
+  useEffect(() => {
+    const back = new URLSearchParams(window.location.search).get("back") || "";
+    setShopBack(SHOP_BACK.test(back) ? back : null);
+  }, []);
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -140,7 +149,7 @@ export default function PayPageView() {
 
       <section className="mt-8 rounded-2xl border border-[#E3E7E5] p-4" aria-label="Order details">
         <div className="flex items-baseline justify-between gap-3">
-          <p className="font-heading text-[15px] font-bold">Order {page.number}</p>
+          <p className="font-heading text-[15px] font-bold">{page.number ? `Order ${page.number}` : "Payment"}</p>
           <p className="truncate text-[12.5px] font-semibold text-[#5F6A66]">{page.business}</p>
         </div>
         <ul className="mt-3 space-y-1.5 text-[14px] text-[#43504C]">
@@ -181,7 +190,12 @@ export default function PayPageView() {
             {busy === "opening" ? "Opening payment…" : `Pay ${rupees(page.amount_paise)}`}
           </button>
         )}
-        {chat && (done || page.state === "expired" || page.state === "closed") && (
+        {shopBack && (done || page.state === "expired" || page.state === "closed") && (
+          <a href={shopBack} className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#0E5E52] text-[15px] font-bold text-white active:bg-[#0B4C42]">
+            <ShoppingBag size={18} aria-hidden /> Back to your order
+          </a>
+        )}
+        {!shopBack && chat && (done || page.state === "expired" || page.state === "closed") && (
           <>
             <a href={chat} rel="noreferrer" onClick={(e) => { e.preventDefault(); backToChat(page.whatsapp ?? ""); }} className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#0E5E52] text-[15px] font-bold text-white active:bg-[#0B4C42]">
               <MessageCircle size={18} aria-hidden /> Back to WhatsApp

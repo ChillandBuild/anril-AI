@@ -53,8 +53,8 @@ def test_checklist_shows_only_switched_on_features_and_counts_what_is_left():
     assert [c["feature"] for c in out["checklist"]] == ["bookings"]
     statuses = {t["key"]: t["status"] for t in out["checklist"][0]["templates"]}
     assert statuses == {"booking_update": "MISSING", "booking_reminder": "PENDING", "booking_ticket": "MISSING",
-                        "advance_due": "MISSING"}
-    assert out["todo"] == 1  # the update; the reminder waits for Meta and the e-ticket is optional
+                        "advance_due": "MISSING", "advance_due_pay": "MISSING"}
+    assert out["todo"] == 1  # the update; the reminder waits for Meta, the e-ticket and Pay now are optional
     assert "Cash on delivery" in out["off"] and "Bookings" not in out["off"]
 
 

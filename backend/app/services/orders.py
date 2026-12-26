@@ -52,6 +52,22 @@ ORDER_TEMPLATES = {
                 "Reply here if you need help.",
         "examples": ["Priya", "Demo Silks", "₹7,500", "D-1047", "https://rzp.io/l/abc"],
     },
+    # The same two with the pay link in a Pay now button (Prem, 26 Dec), used once Meta approves them; the
+    # link-in-the-words ones above go until then, and for any link that isn't Anril's own pay page.
+    "reminder_pay": {
+        "name": "anril_payment_reminder_pay",
+        "body": "Hi {{1}}, a gentle reminder from {{2}}: {{3}} is still to pay for order {{4}}. Tap Pay now below to pay.\n"
+                "Reply here if you need help.",
+        "examples": ["Priya", "Demo Silks", "₹7,500", "D-1047"],
+        "pay_button": True,
+    },
+    "update_pay": {
+        "name": "anril_order_update_pay",
+        "body": "Hi {{1}}, an update on your order {{2}} from {{3}}: {{4}}. Tap Pay now below to pay.\n"
+                "Reply here if you need help.",
+        "examples": ["Priya", "D-1047", "Demo Silks", "it is ready for pickup, balance ₹7,500"],
+        "pay_button": True,
+    },
     "quote": {
         "name": "anril_order_quote",
         "body": "Hi {{1}}, here is your quote {{2}} from {{3}}: {{4}}. Total {{5}}. Tap Accept quote to confirm it.",
@@ -998,11 +1014,21 @@ def share_url(phone: str | None, text: str) -> str | None:
     return f"https://wa.me/{digits}?text={quote(text)}"
 
 
-def _approved_order_template(db, tenant_id: str, kind: str) -> dict | None:
+def _approved_order_template(db, tenant_id: str, kind: str, *, key: str | None = None) -> dict | None:
     from app.services.call_details_share import _approved_templates
-    wanted = ORDER_TEMPLATES[TEMPLATE_FOR_KIND[kind]]["name"]
+    wanted = ORDER_TEMPLATES[key or TEMPLATE_FOR_KIND[kind]]["name"]
     return next((t for t in _approved_templates(db, tenant_id, with_media=True, own_files=True)
                  if t.get("name") == wanted), None)
+
+
+def _pay_now_template(db, tenant_id: str, kind: str, values: list[str]) -> tuple[dict, list[str], str] | None:
+    """(the approved Pay now version, its 4 values, the button's pay token) when this message's link ({{5}}) is
+    Anril's own pay page and that version is approved; else None and the old template goes."""
+    from app.services.pay_page import pay_suffix
+    key = f"{TEMPLATE_FOR_KIND[kind]}_pay"
+    suffix = pay_suffix(values[4]) if key in ORDER_TEMPLATES and len(values) == 5 else None
+    template = _approved_order_template(db, tenant_id, kind, key=key) if suffix else None
+    return (template, values[:4], suffix) if template else None
 
 
 def _approved_media_template(db, tenant_id: str, name: str) -> dict | None:
@@ -1098,7 +1124,7 @@ async def _send_bill_file(db, tenant_id: str, deal: dict, phone: str, caption: s
 
 async def _send_order_template(db, tenant_id: str, phone: str, template: dict, values: list[str],
                                payloads: list[str] | None, *, lead_id: str | None = None, deal_id: str | None = None,
-                               lead_name: str | None = None) -> tuple[str | None, str]:
+                               lead_name: str | None = None, url_suffix: str | None = None) -> tuple[str | None, str]:
     """An approved order template, with quick-reply payloads on its buttons (the quote's
     Accept / Ask), and its header (services/template_header.py). Returns (Meta message id, the text as the
     customer sees it). Raises record_files.NoFile when it needs this customer's own file and there is none."""
@@ -1114,6 +1140,9 @@ async def _send_order_template(db, tenant_id: str, phone: str, template: dict, v
     for index, payload in enumerate(payloads or []):
         components.append({"type": "button", "sub_type": "quick_reply", "index": str(index),
                            "parameters": [{"type": "payload", "payload": payload}]})
+    if url_suffix:  # a Pay now template: the pay page's token fills the button's link
+        from app.services.pay_page import pay_button_component
+        components.append(pay_button_component(url_suffix, len(payloads or [])))
     try:
         resp = await send_template_message(phone, template["name"], template.get("language") or "en",
                                            components=components, tenant_id=tenant_id)
@@ -1171,18 +1200,23 @@ async def notify(db, tenant_id: str, deal_id: str, kind: str, *, user_id: str | 
                 from app.services.meta_cloud import send_interactive_buttons
                 resp = await send_interactive_buttons(phone, text[:1024], buttons, tenant_id=tenant_id)
                 sid = ((resp or {}).get("messages") or [{}])[0].get("id")
-            else:
-                from app.services.ai_reply import send_whatsapp
-                sid = await send_whatsapp(phone, text, tenant_id=tenant_id)
+            else:  # a pay link in it goes as a Pay button
+                from app.services.deal_turn import send_text_with_pay_button
+                sid, content = await send_text_with_pay_button(phone, text, tenant_id=tenant_id)
             via = "text" if sid else None
         if not sid:
-            template = _approved_order_template(db, tenant_id, kind)
+            # Pay now only when money is still owed online: never for a paid order or cash on delivery.
+            owed_online = balance_paise(deal) > 0 and deal.get("shop_payment") != "cod"
+            pay_now = _pay_now_template(db, tenant_id, kind, values) if owed_online else None
+            template, url_suffix = (pay_now[0], pay_now[2]) if pay_now else (_approved_order_template(db, tenant_id, kind), None)
+            if pay_now:
+                values = pay_now[1]
             if template:
                 from app.services.record_files import NoFile
                 try:
                     sid, content = await _send_order_template(
                         db, tenant_id, phone, template, values, [b["id"] for b in buttons] if buttons else None,
-                        lead_id=deal.get("lead_id"), deal_id=deal_id, lead_name=lead.get("name"))
+                        lead_id=deal.get("lead_id"), deal_id=deal_id, lead_name=lead.get("name"), url_suffix=url_suffix)
                 except NoFile:
                     result["reason"] = "no_file"
                     return result

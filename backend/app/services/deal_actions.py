@@ -453,6 +453,9 @@ async def _create_payment_link(ctx: DealContext, args: dict, turn: _Turn) -> str
             ),
             tenant_id=ctx.tenant_id,
         )
+        # The customer gets Anril's pay page (phone filled in), not Razorpay's own page.
+        from app.services.pay_page import link_pay_url
+        link = {**link, "payment_link_url": link_pay_url(ctx.tenant_id, link["razorpay_payment_link_id"])}
     except Exception:
         logger.exception("Payment link creation failed for session %s", session["id"])
         _handover_for_failed_link(ctx, turn, "Payment link could not be created for a package")

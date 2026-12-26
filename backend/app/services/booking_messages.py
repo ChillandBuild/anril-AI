@@ -57,6 +57,14 @@ BOOKING_TEMPLATES = {
                 "Reply here if you need help.",
         "examples": ["Priya", "₹200", "Thu 28 Nov, 6:00 PM", "Fri 29 Nov, 4:00 PM", "https://rzp.io/l/abc"],
     },
+    # The same with the pay link in a Pay now button (Prem, 26 Dec), used once Meta approves it.
+    "advance_due_pay": {
+        "name": "anril_advance_due_pay",
+        "body": "Hi {{1}}, please pay the {{2}} advance by {{3}} to keep your booking on {{4}}. Tap Pay now below to pay. "
+                "Reply here if you need help.",
+        "examples": ["Priya", "₹200", "Thu 28 Nov, 6:00 PM", "Fri 29 Nov, 4:00 PM"],
+        "pay_button": True,
+    },
 }
 
 _ID = r"[A-Za-z0-9\-]{1,64}"
@@ -151,10 +159,15 @@ def _hours_words(minutes: int) -> str:
 
 # ───────────────────────────────────────────────────────────── templates
 
+def _own_page_templates() -> dict:
+    """The templates the Bookings page sets up: the Pay now version is an optional upgrade from Set up templates."""
+    return {k: t for k, t in BOOKING_TEMPLATES.items() if not t.get("pay_button")}
+
+
 def _template_rows(db, tenant_id: str) -> dict:
     from app.config_dynamic import get_setting
     waba_id = get_setting("meta_waba_id", tenant_id=tenant_id)
-    names = [t["name"] for t in BOOKING_TEMPLATES.values()]
+    names = [t["name"] for t in _own_page_templates().values()]
     rows = (
         db.table("message_templates").select("name, status, meta_waba_id").eq("tenant_id", tenant_id)
         .in_("name", names).execute()
@@ -166,7 +179,7 @@ def templates_status(db, tenant_id: str) -> dict:
     """{"update": status|None, "reminder": status|None}. None = never submitted."""
     by_name = _template_rows(db, tenant_id)
     out = {}
-    for key, t in BOOKING_TEMPLATES.items():
+    for key, t in _own_page_templates().items():
         row = by_name.get(t["name"])
         out[key] = ((row.get("status") or "PENDING").upper()) if row else None
     return out
@@ -180,7 +193,7 @@ async def submit_templates(db, tenant_id: str, ctx: dict | None = None) -> dict:
 
     status = templates_status(db, tenant_id)
     problems: list[str] = []
-    for key, spec in BOOKING_TEMPLATES.items():
+    for key, spec in _own_page_templates().items():
         if status.get(key) not in (None, "REJECTED"):
             continue
         try:
@@ -285,9 +298,9 @@ async def _deliver(db, tenant_id: str, b: dict, *, text: str, template_key: str,
                 from app.services.meta_cloud import send_interactive_buttons
                 resp = await send_interactive_buttons(phone, text[:1024], buttons, tenant_id=tenant_id)
                 sid = ((resp or {}).get("messages") or [{}])[0].get("id")
-            else:
-                from app.services.ai_reply import send_whatsapp
-                sid = await send_whatsapp(phone, text, tenant_id=tenant_id)
+            else:  # a pay link in it goes as a Pay button
+                from app.services.deal_turn import send_text_with_pay_button
+                sid, content = await send_text_with_pay_button(phone, text, tenant_id=tenant_id)
         except Exception as e:  # fall through to the template
             logger.warning("booking %s: in-window send failed, trying the template: %s", b.get("id"), e)
             sid = None
@@ -328,7 +341,16 @@ async def _send_template(db, tenant_id: str, phone: str, key: str, values: list[
     # key: a BOOKING_TEMPLATES key, or the name of a site-visit template (services/property_visit_messages.py)
     wanted = BOOKING_TEMPLATES[key]["name"] if key in BOOKING_TEMPLATES else key
     approved = await _io(_approved_templates, db, tenant_id, with_media=True, own_files=True)
-    template = next((t for t in approved if t.get("name") == wanted), None)
+    # A link to Anril's own pay page goes in the Pay now version's button once Meta has approved it.
+    from app.services.pay_page import pay_button_component, pay_suffix
+    pay_now = BOOKING_TEMPLATES.get(f"{key}_pay")
+    suffix = pay_suffix(values[-1]) if pay_now and values else None
+    template = next((t for t in approved if suffix and t.get("name") == pay_now["name"]), None)
+    if template:
+        values = values[:-1]
+    else:
+        suffix = None
+        template = next((t for t in approved if t.get("name") == wanted), None)
     if not template:
         return None, ""
     vals = [_one_line(v) or "-" for v in values]
@@ -338,6 +360,8 @@ async def _send_template(db, tenant_id: str, phone: str, key: str, values: list[
     for index, payload in enumerate(payloads or []):
         components.append({"type": "button", "sub_type": "quick_reply", "index": str(index),
                            "parameters": [{"type": "payload", "payload": payload}]})
+    if suffix:
+        components.append(pay_button_component(suffix, len(payloads or [])))
     resp = await send_template_message(phone, template["name"], template.get("language") or "en",
                                        components=components, tenant_id=tenant_id)
     sid = ((resp or {}).get("messages") or [{}])[0].get("id")

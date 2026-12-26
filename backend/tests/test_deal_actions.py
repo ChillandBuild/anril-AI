@@ -12,6 +12,8 @@ import pytest
 
 from app.services import deal_actions, deal_engine, intake
 
+from app.services.pay_page import link_pay_url  # booking links open Anril's pay page
+
 LEAD, TENANT, PHONE = "lead-1", "tenant-1", "+910000000000"
 
 CONFIG = {
@@ -274,7 +276,7 @@ class TestCreatePaymentLink:
         run([call("select_offering", key="one_question")])
         run([call("save_details", fields={"name": "Ravi", "birth_date": "12-03-1994"})])
         out = run([call("create_payment_link", amount=1)])
-        assert out.payment_link == "https://rzp.io/l/1" and not out.refusals
+        assert out.payment_link == link_pay_url(TENANT, "plink_1") and not out.refusals
         assert world.links[0]["amount_paise"] == 4900
         s = next(iter(world.sessions.values()))
         assert s["status"] == "awaiting_payment" and s["payment_link"] == out.payment_link
@@ -777,7 +779,7 @@ class TestLinkCancel:
 
     def test_link_creation_stores_the_razorpay_plink_id(self, world):
         s = self._first_link(world)
-        assert s["razorpay_payment_link_id"] == "plink_1" and s["payment_link"] == "https://rzp.io/l/1"
+        assert s["razorpay_payment_link_id"] == "plink_1" and s["payment_link"] == link_pay_url(TENANT, "plink_1")
         assert world.cancelled == []
 
     def test_regenerating_a_dead_price_link_cancels_the_old_plink_after_storing_the_new_one(self, world):
@@ -796,13 +798,13 @@ class TestLinkCancel:
         s["payment_link_expires_at"] = _in(hours=10)
         s["amount_paise"] = 1  # price moved: the stored link is stale
         out = run([call("create_payment_link")], NO_DETAILS_CONFIG)
-        assert out.payment_link == "https://rzp.io/l/2" and s["razorpay_payment_link_id"] == "plink_2"
+        assert out.payment_link == link_pay_url(TENANT, "plink_2") and s["razorpay_payment_link_id"] == "plink_2"
         assert world.cancelled == ["plink_1"]
 
     def test_a_live_link_is_reused_and_nothing_is_cancelled(self, world):
         self._first_link(world)
         out = run([call("create_payment_link")], NO_DETAILS_CONFIG)
-        assert out.payment_link == "https://rzp.io/l/1" and world.cancelled == []
+        assert out.payment_link == link_pay_url(TENANT, "plink_1") and world.cancelled == []
 
     def test_an_expired_link_needs_no_cancel_call(self, world):
         s = self._first_link(world)

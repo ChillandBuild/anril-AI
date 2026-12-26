@@ -380,10 +380,12 @@ def test_part_link_is_made_on_its_own_for_what_is_owed_and_never_touches_the_ord
     import asyncio
     db, plan = world(THREE)
     db.rows("deals")[0].update(total_paise=900000, paid_paise=100000)
-    made = AsyncMock(return_value={"payment_link_url": "https://rzp.io/l/f1"})
+    made = AsyncMock(return_value={"payment_link_url": "https://rzp.io/l/f1", "razorpay_payment_link_id": "plink_F1"})
     with patch("app.services.payment_razorpay.create_payment_link", made), \
             patch("app.services.deals.send_payment_link", AsyncMock()) as order_link:
-        assert asyncio.run(fp._part_link(db, T, plan, 0, "due", "+919876543210", "Ravi")) == "https://rzp.io/l/f1"
+        # The student gets Anril's pay page for this part (phone filled in), not Razorpay's page.
+        from app.services.pay_page import link_pay_url
+        assert asyncio.run(fp._part_link(db, T, plan, 0, "due", "+919876543210", "Ravi")) == link_pay_url(T, "plink_F1")
     order_link.assert_not_awaited()
     kw = made.await_args.kwargs
     assert kw["amount_paise"] == 200000 and kw["notes"]["fee_plan_id"] == "P1" and kw["notes"]["deal_id"] == "D1"

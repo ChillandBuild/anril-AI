@@ -499,44 +499,48 @@ async def _handle_payment_event(payload: dict, session_id: str | None, deal_id: 
         sent = await notify_payment_failed(session_id)
         return {"status": "ok" if sent else "ignored", "event": event}
 
-    if event != "payment_link.paid":
+    # order.paid: an order Anril's own pay page made for this booking's link (services/pay_page.py).
+    if event not in ("payment_link.paid", "order.paid"):
         return {"status": "ignored", "event": event}
 
-    razorpay_payment_id = (
-        payload.get("payload", {}).get("payment", {}).get("entity", {}).get("id", "")
-    )
-    amount_paid_paise = (
-        payload.get("payload", {}).get("payment", {}).get("entity", {}).get("amount")
-    )
-
-    result = confirm_intake_payment(session_id, razorpay_payment_id, amount_paid_paise=amount_paid_paise)
-    if result:
-        phone = result["phone"]
-        tenant_id = result["tenant_id"]
-        lead_id = result["lead_id"]
-        customer_name = result["customer_name"]
-
-        # Best-effort: a bridge outage must not block the receipt or the paid
-        # transition. The astro-push-reconcile job re-drives whatever fails here.
-        try:
-            pushed = await astro_bridge.push_consultation(result["session"], result["lead"], tenant_id)
-            if pushed:
-                record_astro_bridge_ids(session_id, tenant_id, pushed)
-        except Exception as e:
-            logger.error(f"Astro bridge consultation push failed for session {session_id}: {e}")
-
-        service_noun = get_intake_config(tenant_id)["service_noun"]
-        receipt = await compose_payment_receipt(
-            lead_id=lead_id, tenant_id=tenant_id, customer_name=customer_name, service_noun=service_noun,
-        )
-        receipt = _with_gst_line(receipt, _fetch_session_gst(session_id, tenant_id))
-        try:
-            sid = await send_whatsapp(phone, receipt, tenant_id=tenant_id)
-            daily_limit.note_sent(get_supabase(), tenant_id, lead_id, "receipt", sid)
-        except Exception as e:
-            logger.error(f"Intake receipt send failed for {phone}: {e}")
-
+    payment = payload.get("payload", {}).get("payment", {}).get("entity", {})
+    await settle_intake_payment(session_id, payment.get("id", ""), payment.get("amount"))
     return {"status": "ok"}
+
+
+async def settle_intake_payment(session_id: str, razorpay_payment_id: str, amount_paid_paise: int | None) -> bool:
+    """A Razorpay payment came in for a form-answers or AI-chat booking: mark it paid (a repeat of
+    the same payment id is a no-op), push it to the astro bridge, send the receipt. Shared by the
+    paid-link webhook, the order.paid webhook and the pay page. True when it was marked paid now."""
+    result = confirm_intake_payment(session_id, razorpay_payment_id, amount_paid_paise=amount_paid_paise)
+    if not result:
+        return False
+    phone = result["phone"]
+    tenant_id = result["tenant_id"]
+    lead_id = result["lead_id"]
+    customer_name = result["customer_name"]
+
+    # Best-effort: a bridge outage must not block the receipt or the paid
+    # transition. The astro-push-reconcile job re-drives whatever fails here.
+    try:
+        pushed = await astro_bridge.push_consultation(result["session"], result["lead"], tenant_id)
+        if pushed:
+            record_astro_bridge_ids(session_id, tenant_id, pushed)
+    except Exception as e:
+        logger.error(f"Astro bridge consultation push failed for session {session_id}: {e}")
+
+    service_noun = get_intake_config(tenant_id)["service_noun"]
+    receipt = await compose_payment_receipt(
+        lead_id=lead_id, tenant_id=tenant_id, customer_name=customer_name, service_noun=service_noun,
+    )
+    receipt = _with_gst_line(receipt, _fetch_session_gst(session_id, tenant_id))
+    try:
+        sid = await send_whatsapp(phone, receipt, tenant_id=tenant_id)
+        daily_limit.note_sent(get_supabase(), tenant_id, lead_id, "receipt", sid)
+    except Exception as e:
+        logger.error(f"Intake receipt send failed for {phone}: {e}")
+
+    return True
 
 
 async def _send_invoice_if_asked(tenant_id: str, deal_id: str) -> bool:

@@ -42,7 +42,7 @@ async def test_collecting_asks_in_the_tenant_language():
 
 
 @pytest.mark.asyncio
-async def test_payment_message_keeps_the_real_url_and_uses_composed_intro():
+async def test_payment_message_is_a_pay_button_to_anrils_page_under_the_composed_intro():
     db = MagicMock()
     sent: list[str] = []
     session = _session(
@@ -57,11 +57,12 @@ async def test_payment_message_keeps_the_real_url_and_uses_composed_intro():
          patch.object(ik, "resolve_language_mode", return_value="tamil"), \
          patch.object(ik, "gather_context", new=AsyncMock(return_value=([], ""))), \
          patch.object(ik, "compose_line", new=AsyncMock(return_value="இதோ உங்க பேமெண்ட் லிங்க்:")), \
-         patch.object(ik, "create_payment_link", new=AsyncMock(return_value={"payment_link_url": "https://rzp.io/rzp/ABC"})), \
-         patch.object(ik, "_send_and_log", new=AsyncMock(side_effect=lambda p, t, *a, **k: sent.append(t))):
+         patch.object(ik, "create_payment_link", new=AsyncMock(return_value={"payment_link_url": "https://rzp.io/rzp/ABC", "razorpay_payment_link_id": "plink_ABC"})), \
+         patch.object(ik, "_send_link_and_log", new=AsyncMock(side_effect=lambda p, body, label, url, *a, **k: sent.append((body, label, url)))):
         consumed = await ik.route_intake(lead_id="l-1", tenant_id="t-1", phone="+91", body="சரி", db=db)
     assert consumed is True
-    assert sent == ["இதோ உங்க பேமெண்ட் லிங்க்:\nhttps://rzp.io/rzp/ABC"]
+    from app.services.pay_page import link_pay_url
+    assert sent == [("இதோ உங்க பேமெண்ட் லிங்க்:", "Pay ₹29", link_pay_url("t-1", "plink_ABC"))]
 
 
 @pytest.mark.asyncio

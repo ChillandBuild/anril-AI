@@ -274,7 +274,8 @@ class TestSubmission:
         assert session["collected_data"] == {"name": "Prem", "birth_date": "2003-11-19", "gender": "Male"}
         assert session["status"] == deal_engine.AWAITING_PAYMENT_STATUS
         assert len(world.links) == 1 and len(links) == 1
-        assert links[0].url == "https://rzp.io/l/1"
+        from app.services.pay_page import link_pay_url  # Anril's pay page for the booking's link
+        assert links[0].url == link_pay_url(TENANT, "plink_1")
         response = db.rows("whatsapp_form_responses")[0]
         assert response["outcome"] == "link_sent" and "flow_token" not in response["answers"]
 

@@ -361,6 +361,11 @@ def url_key(url: str) -> str:
     return re.sub(r"^https?://(?:www\.)?", "", trim_url(url).lower()).rstrip("/")
 
 
+def is_pay_url(url: str) -> bool:
+    """A Razorpay link, or Anril's own pay page (/pay/{token})."""
+    return bool(_PAYMENT_HOST_RE.match(url or "")) or urlsplit(url or "").path.startswith("/pay/")
+
+
 def split_link(text: str) -> Link | None:
     """One https link in a message becomes a URL button: (the message without it, the link,
     the button label). None for no link, two different links (Meta allows one per message),
@@ -384,8 +389,7 @@ def split_link(text: str) -> Link | None:
         label = PRODUCT_LABELS.get(language_of(URL_RE.sub(" ", text)), PRODUCT_LABELS["en"])
         return Link(body, url, label)
     # Anril's own pay page (/pay/{token}) is a payment link too.
-    paying = _PAYMENT_HOST_RE.match(url) or urlsplit(url).path.startswith("/pay/")
-    return Link(body, url, pay_label if paying else open_label)
+    return Link(body, url, pay_label if is_pay_url(url) else open_label)
 
 
 def build_detail_menu(field: dict, session_id: str) -> dict | None:

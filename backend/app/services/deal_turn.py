@@ -404,6 +404,17 @@ async def send_link(
         return sid, False
 
 
+async def send_text_with_pay_button(phone: str, text: str, *, tenant_id: str) -> tuple[str | None, str]:
+    """Plain text, except a message carrying a pay link: the link goes as a Pay button under the
+    words, never as a bare link (Prem, 26 Dec). Returns (message id, what to save to the chat)."""
+    link = choices.split_link(text)
+    if link and choices.is_pay_url(link.url):
+        sid, as_button = await send_link(phone, link, tenant_id=tenant_id, original=text)
+        return sid, (link.body if as_button else text)
+    from app.services.ai_reply import send_whatsapp
+    return await send_whatsapp(phone, text, tenant_id=tenant_id), text
+
+
 def _db():
     from app.db.supabase import get_supabase
 

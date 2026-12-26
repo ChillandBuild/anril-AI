@@ -943,6 +943,23 @@ async def _send_and_log(phone: str, text: str, tenant_id: str, lead_id: str, db)
         )
 
 
+async def _send_link_and_log(phone: str, body: str, label: str, url: str, tenant_id: str, lead_id: str, db) -> None:
+    """A pay link goes as a URL button under the words (the link only in the text if Meta refuses
+    the button), and is saved to the chat either way. Same non-raising contract as _send_and_log."""
+    from app.services import choices, deal_turn
+    with_link = f"{body}\n{url}"
+    mid, as_button = await deal_turn.send_link(phone, choices.Link(body, url, label[:20]), tenant_id=tenant_id,
+                                               original=with_link)
+    try:
+        db.table("messages").insert({
+            "lead_id": lead_id, "tenant_id": tenant_id, "direction": "outbound", "channel": "whatsapp",
+            "content": body if as_button else with_link, "is_ai_generated": True, "meta_message_id": mid,
+            "reply_source": "expert_handoff",
+        }).execute()
+    except Exception:
+        logger.exception("Intake pay link sent but logging it failed for lead %s", lead_id)
+
+
 async def _send_buttons_and_log(phone: str, body_text: str, buttons: list[dict], tenant_id: str, lead_id: str, db) -> None:
     """Same non-raising-into-caller contract as _send_and_log -- see its docstring."""
     from app.services.meta_cloud import send_interactive_buttons
@@ -1429,6 +1446,9 @@ async def route_intake(
                     ),
                     tenant_id=tenant_id,
                 )
+                # The customer gets Anril's pay page (phone filled in), not Razorpay's own page.
+                from app.services.pay_page import link_pay_url
+                link = {**link, "payment_link_url": link_pay_url(tenant_id, link["razorpay_payment_link_id"])}
                 _update_session(session["id"], {
                     "status": "awaiting_payment",
                     **gst_fields,
@@ -1443,9 +1463,8 @@ async def route_intake(
                     thread=thread,
                     knowledge=knowledge,
                 )
-                await _send_and_log(
-                    phone,
-                    f"{intro}\n{link['payment_link_url']}",
+                await _send_link_and_log(
+                    phone, intro, f"Pay {_rupees(gst_fields['amount_paise'])}", link["payment_link_url"],
                     tenant_id, lead_id, db,
                 )
             except Exception as e:
@@ -1907,7 +1926,7 @@ async def notify_payment_failed(session_id: str, db=None) -> bool:
         language_mode=language_mode,
         customer_message="",
     )
-    await _send_and_log(phone, f"{text}\n{row['payment_link']}", tenant_id, lead_id, db)
+    await _send_link_and_log(phone, text, "Pay now", row["payment_link"], tenant_id, lead_id, db)
     return True
 
 

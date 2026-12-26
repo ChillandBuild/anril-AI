@@ -537,13 +537,23 @@ async def test_an_existing_bill_token_is_kept_for_the_pay_page(db, rzp):
 
 
 @pytest.mark.asyncio
-async def test_a_link_with_its_own_return_page_keeps_razorpays_page(db, rzp):
-    # The WhatsApp shop brings the customer back to its order page through Razorpay's callback.
+async def test_a_shop_order_link_opens_anrils_page_with_the_way_back_to_the_order(db, rzp, monkeypatch):
+    # The WhatsApp shop's "Pay online": Anril's pay page, then "Back to your order".
+    from app.services import pay_page
+    monkeypatch.setenv("FRONTEND_URL", "https://www.anrilaitech.com")
+    _open_deal(db, link_expires_at=_in(hours=-1), bill_token="keep_this_token_123")
+    made = await deals.send_payment_link(TENANT, "d-1", db=db, send_whatsapp_message=False,
+                                         callback_url="https://www.anrilaitech.com/shop/shop_token_abcdefghijklmnopqrstuv/order/keep_this_token_123")
+    assert made["payment_link"] == pay_page.pay_url("keep_this_token_123") + "?back=/shop/shop_token_abcdefghijklmnopqrstuv/order/keep_this_token_123"
+    assert db.tables["deals"][0]["payment_link"] == made["payment_link"]
+
+
+@pytest.mark.asyncio
+async def test_a_return_page_elsewhere_keeps_razorpays_page(db, rzp):
     _open_deal(db, link_expires_at=_in(hours=-1))
     made = await deals.send_payment_link(TENANT, "d-1", db=db, send_whatsapp_message=False,
-                                         callback_url="https://www.anrilaitech.com/shop/t/order/b")
+                                         callback_url="https://example.com/thanks")
     assert "/pay/" not in made["payment_link"]
-    assert db.tables["deals"][0]["payment_link"] == made["payment_link"]
 
 
 @pytest.mark.asyncio

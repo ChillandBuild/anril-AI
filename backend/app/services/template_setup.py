@@ -102,17 +102,28 @@ def _entries() -> tuple[Entry, ...]:
               o["bill_picture"], who + ("Bill number", "Business name", "Amount"), file_sources=("anril",)),
         Entry("payment_reminder", "pay", "Payment reminder with pay link", "When an order still has money to pay",
               "balance_reminders", o["reminder"], who + ("Business name", "Amount due", "Order number", "Pay link")),
+        Entry("payment_reminder_pay", "pay", "Payment reminder with Pay now button",
+              "When an order still has money to pay: the link goes in a Pay now button", "balance_reminders",
+              o["reminder_pay"], who + ("Business name", "Amount due", "Order number"), new=True,
+              variant_of="payment_reminder"),
         Entry("fee_reminder", "pay", "Payment reminder: fees", "A fee part that is due", "fee_reminders",
               fee_plans.FEE_TEMPLATE, who + ("Business name", "Amount", "What it is for", "Due date"),
               variant_of="payment_reminder"),
         Entry("fee_reminder_link", "pay", "Payment reminder: fees with pay link", "A fee part that is due, with a link",
               "fee_reminders", fee_plans.FEE_LINK_TEMPLATE,
               who + ("Business name", "Amount", "What it is for", "Due date", "Pay link"), variant_of="payment_reminder"),
+        Entry("fee_reminder_pay", "pay", "Payment reminder: fees with Pay now button",
+              "A fee part that is due: the link goes in a Pay now button", "fee_reminders", fee_plans.FEE_PAY_TEMPLATE,
+              who + ("Business name", "Amount", "What it is for", "Due date"), new=True, variant_of="payment_reminder"),
         Entry("cod_confirm", "pay", "Cash on delivery: confirm", "Asks the customer to confirm a cash on delivery order",
               "cod", o["cod_confirm"], who + ("Order number", "Amount")),
         # Updates on an order or booking
         Entry("order_update", "updates", "Order update", "Confirmed, ready, shipped, delivered or cancelled", "orders",
               o["update"], who + ("Order number", "Business name", "What changed", "Details link")),
+        Entry("order_update_pay", "updates", "Order update with Pay now button",
+              "Confirmed with an advance, or ready with a balance: the link goes in a Pay now button", "orders",
+              o["update_pay"], who + ("Order number", "Business name", "What changed"), new=True,
+              variant_of="order_update"),
         Entry("order_stage", "updates", "Order stage",
               "When an order moves to a stage you tell customers about", "orders", o["order_stage"],
               who + ("Order number", "Business name", "Stage"), new=True),
@@ -127,6 +138,9 @@ def _entries() -> tuple[Entry, ...]:
               b["reminder"], who + ("Item or service", "When", "With whom")),
         Entry("advance_due", "pay", "Booking advance due", "Halfway to the time a booking's unpaid advance frees the slot",
               "bookings", b["advance_due"], who + ("Advance", "Pay by", "Booking time", "Pay link"), new=True),
+        Entry("advance_due_pay", "pay", "Booking advance due with Pay now button",
+              "The advance reminder with the link in a Pay now button", "bookings", b["advance_due_pay"],
+              who + ("Advance", "Pay by", "Booking time"), new=True, variant_of="advance_due"),
         Entry("site_visit_reminder", "updates", "Booking reminder: visit", "Before a site visit", "property_visits",
               sv["site_visit_reminder"], who + ("Business name", "Place", "When", "Who to call"),
               variant_of="booking_reminder"),
@@ -363,6 +377,8 @@ def _button_texts(e: Entry) -> list[str]:
     texts = list(e.spec.get("buttons") or e.extra.get("buttons") or [])
     if e.spec.get("view_bill"):
         texts.append("View bill")
+    if e.spec.get("pay_button"):
+        texts.append("Pay now")
     return texts
 
 
@@ -430,6 +446,9 @@ def _buttons(e: Entry) -> list:
     if e.spec.get("view_bill"):
         from app.services import orders
         out.append(Button(type="URL", text="View bill", url=orders.bill_url("{{1}}"), url_example=orders.VIEW_BILL_EXAMPLE))
+    if e.spec.get("pay_button"):
+        from app.services.pay_page import pay_button
+        out.append(pay_button())
     return out
 
 
